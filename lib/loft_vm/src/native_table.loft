@@ -23,7 +23,8 @@ pub fn names() -> vector<text> {
 pub fn of(b: ir::Bundle) -> vector<text> {
   out = names();
   for d in b.data.definitions {
-    bodyless = match d.code[0] ?? ir::NdNull {
+    d_body = &b.data.bodies[d#index]!;
+    bodyless = match d_body.code[0] ?? ir::NdNull {
       NdNull => true,
       _ => false,
     };

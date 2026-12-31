@@ -73,7 +73,8 @@ pub fn record_all(data: &Data) {
     let mut found = Vec::new();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
-        if !matches!(def.def_type, DefType::Function) || def.variables.done {
+        let def_body = data.body(d_nr);
+        if !matches!(def.def_type, DefType::Function) || def_body.variables.done {
             continue;
         }
         let reads = spent_reads(data, d_nr);
@@ -107,10 +108,11 @@ pub fn take(def: &crate::data::Definition) -> Vec<SpentRead> {
 #[must_use]
 pub fn spent_reads(data: &Data, d_nr: u32) -> Vec<SpentRead> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut flow = Flow {
         data,
-        frame: Frame::new(data, def),
-        func: &def.variables,
+        frame: Frame::new(data, def, def_body),
+        func: &def_body.variables,
         copy_d: data.def_nr("OpCopyRecord"),
         append_d: data.def_nr("OpAppendVector"),
         loops: Vec::new(),
@@ -121,7 +123,7 @@ pub fn spent_reads(data: &Data, d_nr: u32) -> Vec<SpentRead> {
         candidate: None,
         met: false,
     };
-    flow.stmt(&def.code, Some(HashMap::new()));
+    flow.stmt(&def_body.code, Some(HashMap::new()));
     flow.found
 }
 
@@ -133,10 +135,11 @@ pub fn spent_reads(data: &Data, d_nr: u32) -> Vec<SpentRead> {
 #[must_use]
 pub fn read_after_move(data: &Data, d_nr: u32, at: &Value, t: u16) -> Option<bool> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut flow = Flow {
         data,
-        frame: Frame::new(data, def),
-        func: &def.variables,
+        frame: Frame::new(data, def, def_body),
+        func: &def_body.variables,
         copy_d: data.def_nr("OpCopyRecord"),
         append_d: data.def_nr("OpAppendVector"),
         loops: Vec::new(),
@@ -147,7 +150,7 @@ pub fn read_after_move(data: &Data, d_nr: u32, at: &Value, t: u16) -> Option<boo
         candidate: Some((std::ptr::from_ref(at) as usize, t)),
         met: false,
     };
-    flow.stmt(&def.code, Some(HashMap::new()));
+    flow.stmt(&def_body.code, Some(HashMap::new()));
     flow.met.then_some(!flow.found.is_empty())
 }
 

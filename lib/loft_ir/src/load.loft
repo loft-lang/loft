@@ -14,6 +14,12 @@ pub fn load(path: text) -> ir::Bundle? {
   if !store_load(b, path) {
     return null;
   }
+  // The store matches the fields it knows by name, so an image that keeps its code elsewhere opens
+  // with none: each definition has its body beside it, or this is not the layout read here.
+  if len(b.data.bodies) != len(b.data.definitions) {
+    eprintln("{path}: an image with {len(b.data.definitions)} definitions and {len(b.data.bodies)} bodies — it was written by another loft; write it again with this one (`loft --emit-image`)");
+    return null;
+  }
   b
 }
 

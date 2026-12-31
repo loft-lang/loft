@@ -284,6 +284,7 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
     return false;
   }
   def = el::def(e, d);
+  def_body = el::body(e, d);
   if !binds::loft_named(def.name) {
     return false;
   }
@@ -292,7 +293,7 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
   if fact != null {
     return fact! != own::ABSENT;
   }
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   // (A function whose body this walk has not read yet has one: it takes the buffer it is handed.)
   if code is NdNull {
     return !e.bodied_ahead.contains(d) && !el_walk::body_unread(e, d);

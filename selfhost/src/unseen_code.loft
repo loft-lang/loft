@@ -54,20 +54,21 @@ pub fn of_program(b: ir::Bundle, kids: scope_fn::Kids) -> Answers {
   dropped: vector<ir::TypeT> = [];
   for d in 0..nd {
     def = &b.data.definitions[d]!;
+    def_body = &b.data.bodies[d]!;
     if type_hooks::is_drop_function(def) && len(def.attributes) > 0 && len(def.attributes[0]!.typedef) > 0 {
       hooks += [Hook { d: d, of: def.attributes[0]!.typedef[0]!, met: false }];
     }
     says = own::placed_fact(b, d, FACT);
     if says != null {
       yes[d] = says! != own::ABSENT;
-    } else if len(def.code) == 0 || (def.code[0]! is NdNull) {
+    } else if len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
       yes[d] = def.def_type == 1 && !def.name.starts_with("Op");
     } else {
       bodied[d] = true;
       callers += [d];
       from = len(callees);
       starts += [from];
-      yes[d] = read_body(b, def.code[0]!, callees, from);
+      yes[d] = read_body(b, def_body.code[0]!, callees, from);
     }
   }
   starts += [len(callees)];
@@ -106,7 +107,7 @@ fn may_release(b: ir::Bundle, of: ir::TypeT, bodied: vector<boolean>, yes: vecto
   added = false;
   for d in 0..len(bodied) {
     if bodied[d]! && !yes[d]! {
-      def = &b.data.definitions[d]!;
+      def = &b.data.bodies[d]!;
       for v in 0..scope_fn::count(def.variables) {
         if scope_fn::type_may_hold_in(b, scope_fn::tp(def.variables, v), goals, kids) {
           yes[d] = true;

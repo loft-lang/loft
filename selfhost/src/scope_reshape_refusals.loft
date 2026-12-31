@@ -273,11 +273,12 @@ fn callee_answers(b: ir::Bundle, d: integer, param: integer, field: integer, dep
     return -1;
   }
   def = b.data.definitions[d];
-  if def == null || def!.def_type != 1 || len(def!.code) == 0 || !scope_fn::is_argument(def!.variables, param) || param >= len(def!.attributes) || def!.attributes[param]!.name != (def!.variables.variables[param]?.name ?? "") {
+  def_body = b.data.bodies[d];
+  if def == null || def!.def_type != 1 || len(def_body!.code) == 0 || !scope_fn::is_argument(def_body!.variables, param) || param >= len(def!.attributes) || def!.attributes[param]!.name != (def_body!.variables.variables[param]?.name ?? "") {
     return -1;
   }
-  f = def!.variables;
-  code = def!.code[0]!;
+  f = def_body!.variables;
+  code = def_body!.code[0]!;
   answers: vector<ir::Node> = [];
   tail = scope_fn::unspan(code);
   #ends "tail steps into the last operator of its block or insert each round; the IR is a finite tree"
@@ -634,7 +635,7 @@ fn check_call(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, callee: 
   if known && (callee >= len(walker.dend) || walker.dstart[callee]! == walker.dend[callee]!) {
     return;
   }
-  caller_def = &b.data.definitions[cx.d_nr]!;
+  caller_def = &b.data.bodies[cx.d_nr]!;
   f = &caller_def.variables;
   cdef_nr = if known { callee } else { cx.d_nr };
   cdef = &b.data.definitions[cdef_nr]!;
@@ -774,7 +775,7 @@ fn check_call(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, callee: 
 }
 
 fn message(b: ir::Bundle, cx: Ctx, known: boolean, cdef_nr: integer, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>, cleared: vector<integer>, arg: ir::Node) -> text {
-  caller_def = &b.data.definitions[cx.d_nr]!;
+  caller_def = &b.data.bodies[cx.d_nr]!;
   f = &caller_def.variables;
   cdef = &b.data.definitions[cdef_nr]!;
   cname = scope_fn::name(f, pv);
@@ -974,7 +975,7 @@ fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean 
 // to a callee: the call-site check may refuse that call for the argument the author wrote.
 #long "inherited"
 fn view_refusals(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, line: integer, out: vector<ReshapeRefusal>, temps: &vector<integer>) {
-  def = &b.data.definitions[cx.d_nr]!;
+  def = &b.data.bodies[cx.d_nr]!;
   f = &def.variables;
   body = def.code[0]!;
   ends = scope_view_walk::view_ends_on(walker, b, cx.d_nr, body, f, cx.defs, line, false);
@@ -1130,12 +1131,13 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> 
 pub fn def_reshape_hazards_on(walker: scope_view_walk::VWCache, b: ir::Bundle, d_nr: integer, ops: own::Ops, keep: boolean, hazards: &vector<GrowthHazard>, drop_defs: vector<boolean> = []) -> vector<ReshapeRefusal> {
   mine: vector<ReshapeRefusal> = [];
   def = &b.data.definitions[d_nr]!;
-  if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
+  def_body = &b.data.bodies[d_nr]!;
+  if def.def_type != 1 || len(def_body.code) == 0 || (scope_fn::is_null(def_body.code[0]!)) {
     return mine;
   }
-  code = def.code[0]!;
-  defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
-  cx = Ctx { d_nr: d_nr, file: def.position.file, copies: own_copies_on(walker, b, code, def.variables), kept: scope_capture_keep::kept(code, def.variables), defs: defs, calls: 0, keep: keep, hazards: [], drop_defs: drop_defs };
+  code = def_body.code[0]!;
+  defs = if has_fn_var(def_body.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
+  cx = Ctx { d_nr: d_nr, file: def.position.file, copies: own_copies_on(walker, b, code, def_body.variables), kept: scope_capture_keep::kept(code, def_body.variables), defs: defs, calls: 0, keep: keep, hazards: [], drop_defs: drop_defs };
   all: vector<ReshapeRefusal> = [];
   temps: vector<integer> = [];
   called: vector<integer> = [];

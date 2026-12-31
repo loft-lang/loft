@@ -129,7 +129,8 @@ pub fn rewrite(data: &mut Data, database: &mut Stores, d_nr: u32) {
         return;
     }
     let def = data.def(d_nr);
-    if !def.is_loft_defined() || !matches!(def.returned(), Type::Optional(_)) {
+    let def_body = data.body(d_nr);
+    if !def.is_loft_defined(def_body) || !matches!(def.returned(), Type::Optional(_)) {
         return;
     }
     let Type::Vector(content, _) = def.returned().ret_promo_base() else {
@@ -170,7 +171,7 @@ pub fn rewrite(data: &mut Data, database: &mut Stores, d_nr: u32) {
     if cx.sentinel == u32::MAX || cx.replace == u32::MAX {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     cx.walk(&mut code, true);
     // A local the answer is bound to (`__ret_N = if … { null } else { … }; return __ret_N`)
     // answers through its assignments, when its exits are all that read it: a local read
@@ -194,5 +195,5 @@ pub fn rewrite(data: &mut Data, database: &mut Stores, d_nr: u32) {
     if !cx.temps.is_empty() {
         cx.walk(&mut code, true);
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }

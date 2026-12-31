@@ -69,7 +69,7 @@ pub fn total(data: &Data, free: &HashSet<u32>) -> HashSet<u32> {
 }
 
 fn body_total(data: &Data, f: u32, total: &HashSet<u32>) -> bool {
-    !data.def(f).code().any_node(&mut |n| match n {
+    !data.body(f).code().any_node(&mut |n| match n {
         Value::Loop(_) | Value::CallRef(..) | Value::Yield(_) => true,
         Value::Call(d, _) => {
             (*d as usize) >= data.definitions.len()
@@ -104,11 +104,12 @@ pub fn sharing_of(
     total: &HashSet<u32>,
 ) -> Option<Sharing> {
     let def = data.def(w);
-    if !free.contains(&w) || def.variables.done {
+    let def_body = data.body(w);
+    if !free.contains(&w) || def_body.variables.done {
         return None;
     }
     let mut calls: Vec<(u32, &[Value])> = Vec::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Call(d, args) = n.unspan()
             && *d != w
             && total.contains(d)
@@ -124,7 +125,7 @@ pub fn sharing_of(
     let attrs = def.attributes();
     // Attribute `i` is the `i`-th argument variable (a promoted return buffer keeps the
     // placeholder's attribute and name, so a lookup by name finds the retired placeholder).
-    let arg_vars = def.variables.arguments();
+    let arg_vars = def_body.variables.arguments();
     if arg_vars.len() != attrs.len() {
         return None;
     }
@@ -139,7 +140,7 @@ pub fn sharing_of(
             let own_result = def
                 .hidden_return_buffer_attr()
                 .is_some_and(|k| arg_vars[k] == *x);
-            if def.variables.is_argument(*x) && !own_result {
+            if def_body.variables.is_argument(*x) && !own_result {
                 return None;
             }
             continue;
@@ -151,7 +152,7 @@ pub fn sharing_of(
         pos.push(p);
         params.push(*x);
     }
-    if def
+    if def_body
         .code()
         .any_node(&mut |n| matches!(n, Value::Set(x, _) if params.contains(x)))
     {
@@ -179,12 +180,13 @@ pub fn variant(
     // parameter before it must be the variable of its own index (`a == v`).  A hidden buffer
     // after it may be a promoted local anywhere; it keeps its place in `arguments()` order.
     let def = data.def(wrapper);
+    let def_body = data.body(wrapper);
     let at = def
         .attributes()
         .iter()
         .position(|a| a.hidden)
         .unwrap_or(def.attributes().len());
-    let args = def.variables.arguments();
+    let args = def_body.variables.arguments();
     if args.len() != def.attributes().len() || (0..at).any(|i| args[i] as usize != i) {
         return None;
     }
@@ -198,7 +200,7 @@ pub fn variant(
         VARIANT,
     );
     let given = insert_param(data, var_fn, at, &given_tp);
-    let mut code = std::mem::replace(&mut data.definitions[var_fn as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[var_fn as usize].code, Value::Null);
     let inner = sharing.f;
     let uses = buffer_uses(std::iter::once(&code));
     hand_in(
@@ -211,7 +213,7 @@ pub fn variant(
         &|b| uses.throwaway(b),
         &given_tp,
     );
-    data.definitions[var_fn as usize].code = code;
+    data.bodies[var_fn as usize].code = code;
     Some((var_fn, at))
 }
 
@@ -220,7 +222,8 @@ pub fn variant(
 /// it, and attribute-space deps past `k` moved up one.
 pub(crate) fn insert_param(data: &mut Data, def_nr: u32, at: usize, tp: &Type) -> u16 {
     let def = &mut data.definitions[def_nr as usize];
-    let mut code = std::mem::replace(&mut def.code, Value::Null);
+    let def_body = &mut data.bodies[def_nr as usize];
+    let mut code = std::mem::replace(&mut def_body.code, Value::Null);
     // The body's own result type is the function's return type: its deps are ATTRIBUTE
     // indices, which the new parameter moves as it moves the attributes' (`shift` below) — not
     // frame variables for the renumber, which read `[1]` (a hidden buffer's attribute) as the
@@ -232,7 +235,7 @@ pub(crate) fn insert_param(data: &mut Data, def_nr: u32, at: usize, tp: &Type) -
         }
         _ => None,
     };
-    let vars = &mut def.variables;
+    let vars = &mut def_body.variables;
     let mut given = vars.add_unique("given", tp, u16::MAX);
     vars.become_argument(given);
     while given as usize > at {
@@ -268,7 +271,7 @@ pub(crate) fn insert_param(data: &mut Data, def_nr: u32, at: usize, tp: &Type) -
     // A parameter as the parser declares one: an attribute that is not `mutable` is an
     // operator's CONSTANT operand, which a call does not push — the frame would be short.
     let attr = Attribute {
-        name: def.variables.name(given).to_string(),
+        name: def_body.variables.name(given).to_string(),
         typedef: tp.clone(),
         mutable: true,
         constant: false,
@@ -278,7 +281,7 @@ pub(crate) fn insert_param(data: &mut Data, def_nr: u32, at: usize, tp: &Type) -
         nullable: true,
         primary: false,
         hidden: false,
-        name_made: def.variables.made(given),
+        name_made: def_body.variables.made(given),
         work_buffer: false,
         pub_field: false,
         value: Value::Null,
@@ -297,7 +300,7 @@ pub(crate) fn insert_param(data: &mut Data, def_nr: u32, at: usize, tp: &Type) -
         .enumerate()
         .map(|(i, a)| (a.name.clone(), i))
         .collect();
-    def.code = code;
+    def_body.code = code;
     given
 }
 

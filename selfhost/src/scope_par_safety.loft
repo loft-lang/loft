@@ -23,6 +23,7 @@ pub fn walk_sub_rule_pure(b: ir::Bundle, d: integer, visited: &vector<integer>, 
   }
   visited += [d];
   def = b.data.definitions[d] ?? return false;
+  def_body = b.data.bodies[d] ?? return false;
   if def.def_type != el::DT_FUNCTION {
     return false;
   }
@@ -37,7 +38,7 @@ pub fn walk_sub_rule_pure(b: ir::Bundle, d: integer, visited: &vector<integer>, 
   if fact != null {
     return fact! != own::ABSENT;
   }
-  nodes_pure(b, def.code[0] ?? ir::NdNull, visited, known)
+  nodes_pure(b, def_body.code[0] ?? ir::NdNull, visited, known)
 }
 
 fn nodes_pure(b: ir::Bundle, n: ir::Node, visited: &vector<integer>, known: vector<integer>) -> boolean {

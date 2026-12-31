@@ -499,8 +499,9 @@ pub(crate) fn loop_record_zeros(
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let mut out = LoopRecords::default();
     if matches!(body, Value::Null)
         || body.any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_)))

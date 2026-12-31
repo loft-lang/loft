@@ -224,7 +224,7 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
   root = -1;
   if name == "OpNewRecord" || name == "OpNewRecordNP" || name == "OpFinishRecord" {
     vtp = 0;
-    _ = opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
+    _ = opt_push::mint_target(x.b, x.b.data.bodies[w.index]!, name, args, path, root, vtp);
     minting = if path == "" { -1 } else { window_at(w, path) };
     if minting < 0 {
       return none();
@@ -475,7 +475,7 @@ pub fn open_text_windows(x: Cx, w: W, lp: ir::Block, ind: integer) -> integer {
       }
     }
   }
-  f = x.b.data.definitions[w.index]!.variables;
+  f = x.b.data.bodies[w.index]!.variables;
   opened = 0;
   seen: vector<integer> = [];
   for t in site_vars {

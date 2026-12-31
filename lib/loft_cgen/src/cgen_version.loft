@@ -82,7 +82,7 @@ pub fn leaf_of(x: Cx, d: integer) -> opt_version::Leaf {
     l = opt_version::no_leaf();
   }
   if l.some {
-    x.b.data.definitions[d].code = [opt_version::marked(x.b, d, l)];
+    x.b.data.bodies[d].code = [opt_version::marked(x.b, d, l)];
     x.v_leaves[d] = l;
     x.v_state[d] = 1;
   } else {
@@ -129,7 +129,7 @@ fn register_callees(x: Cx, caller: integer, l: opt_version::Leaf) -> boolean {
       }
     } else {
       x.v_parts[c] = part;
-      x.b.data.definitions[c].code = [opt_version::marked(x.b, c, part)];
+      x.b.data.bodies[c].code = [opt_version::marked(x.b, c, part)];
     }
   }
   true
@@ -207,7 +207,7 @@ pub fn mark_sites(x: Cx, vd: integer) {
     return;
   }
   x.v_sites[vd] = true;
-  code = x.b.data.definitions[vd]!.code[0] ?? ir::NdNull;
+  code = x.b.data.bodies[vd]!.code[0] ?? ir::NdNull;
   any = [false];
   callees: vector<integer> = [];
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
@@ -229,7 +229,7 @@ pub fn mark_sites(x: Cx, vd: integer) {
     return;
   }
   counter = [0];
-  x.b.data.definitions[vd].code = [wrap_sites(x, x.b.data.definitions[vd]!.code[0]!, counter)];
+  x.b.data.bodies[vd].code = [wrap_sites(x, x.b.data.bodies[vd]!.code[0]!, counter)];
 }
 
 fn wrap_sites(x: Cx, v: ir::Node, counter: vector<integer>) -> ir::Node {
@@ -440,7 +440,7 @@ fn version_loop(x: Cx, w: W, b: ir::Block, ind: integer) {
     return;
   }
   rc = loop_shape::range_counters(b, x.b.data.definitions) ?? return;
-  d = x.b.data.definitions[w.index]!;
+  d = x.b.data.bodies[w.index]!;
   rebound = opt_hoist::rebound_vars(x.b, d, b);
   for op in b.operators {
     opt_non_sentinel::collect_escapes(x.b, op, rebound);
@@ -639,7 +639,7 @@ fn site(x: Cx, w: W, levels: vector<Level>, rebound: vector<boolean>, s: Site, i
   if !l.some || !fi.some || len(args) >= 64 {
     return;
   }
-  def = x.b.data.definitions[d]!;
+  def = x.b.data.bodies[d]!;
   def_args: vector<integer> = [];
   for v in def.variables.variables {
     if v.argument {
@@ -669,7 +669,7 @@ fn site(x: Cx, w: W, levels: vector<Level>, rebound: vector<boolean>, s: Site, i
       NdVar { n } => { root = n; sum = sc_f[p#index]!; },
       _ => {
         evict: vector<integer> = [];
-        root = opt_inputs::path_scalar(x.b, x.b.data.definitions[w.index]!, arg, sc_f[p#index]!, sum, evict);
+        root = opt_inputs::path_scalar(x.b, x.b.data.bodies[w.index]!, arg, sc_f[p#index]!, sum, evict);
         if root < 0 {
           return;
         }

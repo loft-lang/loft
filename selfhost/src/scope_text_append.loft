@@ -38,7 +38,8 @@ fn name_of(b: ir::Bundle, d: integer) -> text {
 
 fn has_body(b: ir::Bundle, d: integer) -> boolean {
   x = b.data.definitions[d];
-  x != null && x!.def_type == 1 && len(x!.code) > 0 && !(x!.code[0]! is NdNull)
+  x_body = b.data.bodies[d];
+  x != null && x!.def_type == 1 && len(x_body!.code) > 0 && !(x_body!.code[0]! is NdNull)
 }
 
 fn is_text_var(f: ir::Function, v: integer) -> boolean {
@@ -132,7 +133,8 @@ fn quiet_functions(b: ir::Bundle) -> vector<boolean> {
   while changed {
     changed = false;
     for d in b.data.definitions {
-      if quiet[d#index]! && noisy(b, d.code[0]!, Walk { f: d.variables, quiet: quiet, holder: -1, place: [] }) {
+      d_body = &b.data.bodies[d#index]!;
+      if quiet[d#index]! && noisy(b, d_body.code[0]!, Walk { f: d_body.variables, quiet: quiet, holder: -1, place: [] }) {
         quiet[d#index] = false;
         changed = true;
       }
@@ -219,7 +221,7 @@ struct Ask {
 // The work texts of `d` that may start empty; `quiet` is filled at the first site that needs it.
 pub fn accepted(b: ir::Bundle, d: integer, read: integer, replace: integer, set: integer, quiet: &vector<boolean>) -> vector<integer> {
   out: vector<integer> = [];
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   body = def.code[0] ?? ir::NdNull;
   walk(b, body, Ask { read: read, replace: replace, set: set, body: body, f: def.variables }, quiet, out);
   out

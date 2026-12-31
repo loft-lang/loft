@@ -135,8 +135,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
@@ -146,16 +147,17 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         // `re_bind` walks the body it is asked about, so the original stays in place while a
         // copy is patched; only a body that holds a let-go is copied.
         let mut found = false;
-        def.code()
+        def_body
+            .code()
             .walk(&mut |n| found |= let_go_of(n, data).is_some());
         if !found {
             continue;
         }
-        let mut code = def.code().clone();
+        let mut code = def_body.code().clone();
         let mut removed = 0usize;
-        patch_lists(&mut code, data, d, def.variables(), &mut removed);
+        patch_lists(&mut code, data, d, def_body.variables(), &mut removed);
         if removed > 0 {
-            data.definitions[d as usize].code = code;
+            data.bodies[d as usize].code = code;
         }
         total += removed;
     }

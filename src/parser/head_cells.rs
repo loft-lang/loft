@@ -185,7 +185,7 @@ impl Parser {
             .collect();
         // A local that is itself a `&` link names another place: it never gets a head node.
         let is_link = |p: &Self, f: u32, v: u16| {
-            let name = p.data.definitions[f as usize].variables.name(v);
+            let name = p.data.bodies[f as usize].variables.name(v);
             p.slot_links
                 .get(f, name)
                 .is_some_and(|x| x.field || x.other)
@@ -198,7 +198,7 @@ impl Parser {
             {
                 continue;
             }
-            let vars = &self.data.definitions[f as usize].variables;
+            let vars = &self.data.bodies[f as usize].variables;
             if !vars.exists(v) || vars.is_argument(v) || vars.head_cell(v) != u32::MAX {
                 continue;
             }
@@ -230,7 +230,7 @@ impl Parser {
                 let a = self.data.add_attribute(&mut self.lexer, cell, "f", field);
                 self.data.set_attr_nullable(cell, a, true);
             }
-            self.data.definitions[f as usize]
+            self.data.bodies[f as usize]
                 .variables
                 .set_head_cell(v, cell, dense);
         }
@@ -238,7 +238,7 @@ impl Parser {
         self.head_handed.clear();
         self.late_local_sources.clear();
         for (f, link, v) in links {
-            let field = self.data.definitions[f as usize].variables.head_cell(v) != u32::MAX;
+            let field = self.data.bodies[f as usize].variables.head_cell(v) != u32::MAX;
             if let Some(facts) = self.slot_links.get_mut(f, &link) {
                 if field {
                     facts.field = true;

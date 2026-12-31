@@ -133,7 +133,8 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   to that same commit and runs the job again, which starts the checks; the job prints both commands.
 - **A branch reaches the joins as an offer.**  `scripts/integration.py check` runs the steps that
   the files it changed since `integration-ready` call for; `offer` records the pushed, green commit
-  on GitHub with the suite commit it pins, its issues and what was run.
+  on GitHub with the suite commit it pins, its issues and what was run.  On a machine with more
+  agents a check waits for its turn, and cargo from our scripts waits behind it (`scripts/cargo_turn.py`).
 - **A queue checks every offer before it is joined** (`.github/workflows/offer-queue.yml`): all that
   wait in one batch, at most six machines, never beside a run of a pull request or of `integration`.
   `offers` says of each `waiting`, `checked` or `refused` with the program and the message, on any

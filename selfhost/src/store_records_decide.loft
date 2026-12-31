@@ -74,7 +74,7 @@ pub fn only_call_answers(r: Run, st: State, x: integer) -> boolean {
 
 // The stores `x` names that no other local does, a call's return buffer apart.
 fn answers_only(r: Run, st: State, x: integer) -> vector<integer> {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   [for sk in stores_of(state_pts(st, x)) if len([for ve in st.vars if ve.v != x && pts_has(ve.pts, pt_store(sk)) && !scope_fn::fn_label(f, ve.v).starts_with("__ref_") { 1 }]) == 0 { sk }]
 }
 
@@ -629,7 +629,7 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
           NdCall { def_nr: g, args: ga } => {
             g_nm = if g >= 0 && g < len(r.b.data.definitions) { r.b.data.definitions[g]!.name } else { "" };
             xv = first_var(ga, 0);
-            vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+            vars = r.b.data.bodies[r.d_nr]!.variables.variables;
             if g_nm == "OpGetInt4" && (const_offset(ga, 1) ?? -1) == 0 && xv != null && xv! >= 0 && xv! < len(vars) {
               vtp = vars[xv!]!.type_def[0] ?? ir::TyVoid;
               // (A default's holder is typed as the value it is left with, `text as E ?? d`.)
@@ -688,7 +688,7 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
                 x_stores = stores_of(state_pts(s, xv!));
                 // `@FR-L-CapOwn` — the record releases what this slot holds, hooks and all, so `x`
                 // owes none for the elements a call delivered in that store.
-                record = match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[rw!]!.type_def[0] ?? ir::TyVoid) { TyReference { n, dep: _ } => n, _ => -1 };
+                record = match binds::base(r.b.data.bodies[r.d_nr]!.variables.variables[rw!]!.type_def[0] ?? ir::TyVoid) { TyReference { n, dep: _ } => n, _ => -1 };
                 slot_off = const_offset(ga, 1);
                 if record >= 0 && slot_off != null && iset_has(type_cascade_frees(r, record), slot_off!) && !env_on("LOFT_RECORDS_NO_SLOT_OWES_HOOK") {
                   for sk in x_stores {

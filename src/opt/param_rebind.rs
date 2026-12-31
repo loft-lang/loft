@@ -68,7 +68,7 @@ fn call_is(v: &Value, op: u32, args: &[u16]) -> bool {
 /// The heap parameters a function records at entry: `OpPutRef(w, c)`, `c` a by-value
 /// argument, `w` a local.
 fn entry_witnesses(code: &Value, data: &Data, ops: &Ops, d: u32) -> Vec<(u16, u16)> {
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     let mut found = Vec::new();
     code.any_node(&mut |n| {
         if let Value::Call(g, a) = n
@@ -91,7 +91,7 @@ fn entry_witnesses(code: &Value, data: &Data, ops: &Ops, d: u32) -> Vec<(u16, u1
 /// A local `buf` that only a call writes: its init, its frees and the call arguments are all it
 /// is named in, so its store is one a callee minted and never the caller's.
 fn fresh_buffer(code: &Value, buf: u16, data: &Data, d: u32, free: u32) -> bool {
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     if vars.is_argument(buf) || vars.is_captured(buf) {
         return false;
     }
@@ -238,7 +238,7 @@ fn deferred_at(stmts: &[Value], at: usize, param: u16, wit: u16, cx: &Cx) -> Opt
 
 /// A local that only ever holds null or a store minted into it.
 fn minted_only(code: &Value, x: u16, cx: &Cx) -> bool {
-    let vars = cx.data.def(cx.d).variables();
+    let vars = cx.data.body(cx.d).variables();
     if vars.is_argument(x) || vars.is_captured(x) {
         return false;
     }
@@ -280,7 +280,7 @@ fn fresh_rebind(op: &Value, param: u16, wit: u16, cx: &Cx) -> bool {
                         crate::bind_lowering::re_bind(
                             cx.data,
                             cx.d,
-                            cx.data.def(cx.d).variables(),
+                            cx.data.body(cx.d).variables(),
                             param,
                             val
                         )
@@ -558,7 +558,7 @@ fn entry_pair(op: &Value, ops: &Ops) -> Option<(u16, u16)> {
 /// The entry witness of each by-value heap parameter in the top statement list, with the
 /// index of the statement that takes it ([`entry_pair`]).
 fn entry_puts(top: &[Value], data: &Data, d: u32, ops: &Ops) -> Vec<(u16, u16, usize)> {
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     top.iter()
         .enumerate()
         .filter_map(|(at, op)| {
@@ -646,8 +646,9 @@ fn fold_kept_params(data: &mut Data, ops: &Ops, report: bool) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
@@ -655,15 +656,15 @@ fn fold_kept_params(data: &mut Data, ops: &Ops, report: bool) -> usize {
         {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let folded = fold_function(&mut code, data, d, ops);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if report {
             for c in &folded {
                 eprintln!(
                     "param-kept\t{}\t{}",
                     data.def(d).name(),
-                    data.def(d).variables().name(*c)
+                    data.body(d).variables().name(*c)
                 );
             }
         }
@@ -692,8 +693,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = fold_kept_params(data, &ops, mode == "report");
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
@@ -701,14 +703,14 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         {
             continue;
         }
-        let pairs = entry_witnesses(def.code(), data, &ops, d);
+        let pairs = entry_witnesses(def_body.code(), data, &ops, d);
         let mut accepted = Vec::new();
         for (c, w) in pairs {
-            let vars = data.def(d).variables();
+            let vars = data.body(d).variables();
             let cx = Cx {
                 data,
                 d,
-                code: data.def(d).code(),
+                code: data.body(d).code(),
                 ops: &ops,
             };
             match verdict(c, w, &cx) {
@@ -738,14 +740,14 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if accepted.is_empty() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         for (c, w) in accepted {
             apply(&mut code, c, w, &ops, data, d);
             // The witness was `skip_free` because it named the caller's store; now it owns
             // what the body made, and the interpreter drops a `skip_free` slot's free.
-            data.definitions[d as usize].variables.clear_skip_free(w);
+            data.bodies[d as usize].variables.clear_skip_free(w);
         }
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
     total
 }

@@ -191,10 +191,10 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
 // most.
 pub fn holds_too_much(b: ir::Bundle, d: integer, natives: vector<text>) -> boolean {
   if !coded(b, d) { return false; }
-  def = b.data.definitions[d]!;
-  if def.code[0] == null { return false; }
+  def_body = b.data.bodies[d]!;
+  if def_body.code[0] == null { return false; }
   // (Three quarters: the writer keeps a few values more than the tree has.)
-  held = frame::needed(def.variables) + values_held(b, def.variables, def.code[0]!);
+  held = frame::needed(def_body.variables) + values_held(b, def_body.variables, def_body.code[0]!);
   if held < frame::most() * 3 / 4 { return false; }
   why: vector<text> = [""];
   starts: vector<u32> = [for _ in 0..len(b.data.definitions) + 1 { 0 }];
@@ -435,9 +435,10 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     return component_call(b, name);
   }
   def = b.data.definitions[def_nr]!;
+  def_body = b.data.bodies[def_nr]!;
   // (A `#native` without a symbol of its own has the name of its definition; one with a symbol may share it with
   // the function of the library that calls it.)
-  if !bgen::body_null(def) || def.c_sig == "" {
+  if !bgen::body_null(def_body) || def.c_sig == "" {
     return component_call(b, name);
   }
   why = "";
@@ -626,7 +627,8 @@ fn tuple_refs_at(elems: vector<ir::TypeT>, start: integer, out: vector<integer>)
 // One generator's frame facts (`RunGenShape`).
 fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
   def = b.data.definitions[d]!;
-  f = def.variables;
+  def_body = b.data.bodies[d]!;
+  f = def_body.variables;
   g = ir::RunGen { def: d, zone2: 0, text_args: [], ref_args: [], text_locals: [], owned_locals: [], tuple_refs: [] };
   // `@FR-G-Arg-Share`: the arguments' byte offsets, each after the stepped sizes of those before it (`def_code` /
   // `frame::position`).
@@ -703,7 +705,8 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
 pub fn gens(b: ir::Bundle) -> vector<ir::RunGen> {
   out: vector<ir::RunGen> = [];
   for d in b.data.definitions {
-    body = match d.code[0] {
+    d_body = &b.data.bodies[d#index]!;
+    body = match d_body.code[0] {
       null => false,
       NdNull => false,
       _ => true,
@@ -801,6 +804,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
   }
   out: vector<ir::RunFnRef> = [];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 {
       continue;
     }
@@ -844,7 +848,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
         _ => {}
       }
     }
-    body = match d.code[0] {
+    body = match d_body.code[0] {
       null => false,
       NdNull => false,
       _ => true,
@@ -1094,7 +1098,7 @@ fn worker_input_code(def: ir::Definition) -> integer {
 
 pub fn workers(b: ir::Bundle) -> vector<ir::RunWorker> {
   defs: vector<integer> = [];
-  for d in b.data.definitions {
+  for d in b.data.bodies {
     if len(d.code) > 0 {
       walk_workers(b, d.code[0]!, defs);
     }

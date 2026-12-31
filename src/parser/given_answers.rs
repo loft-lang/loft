@@ -93,9 +93,10 @@ impl Parser {
     /// The closure `of` names as given to `d`: how a message says it, and the way out.
     fn given_name(&self, d: u32, of: &Gives) -> (String, String) {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if let Some(&p) = of.params.first() {
-            let name = def.variables.name(p).to_string();
-            let tp = def.variables.tp(p).clone();
+            let name = def_body.variables.name(p).to_string();
+            let tp = def_body.variables.tp(p).clone();
             return (
                 format!("a closure it was given (`{name}`)"),
                 self.calls_it(&name, &tp),
@@ -139,8 +140,9 @@ impl Parser {
         let mut found: Vec<(Position, String)> = Vec::new();
         for d in 0..self.data.definitions() {
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             if !matches!(def.def_type, DefType::Function)
-                || def.variables.done
+                || def_body.variables.done
                 || !matches!(def.returned().base(), Type::Function(..))
             {
                 continue;
@@ -192,16 +194,17 @@ impl Parser {
     /// The refusal of `d`, which answers a given closure at one exit and its own at another.
     fn mixed_answer(&self, d: u32, of: &Gives) -> String {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         let mut leaves = Vec::new();
         let mut line = def.position.line;
-        exits(def.code(), &mut line, true, &mut leaves);
+        exits(def_body.code(), &mut line, true, &mut leaves);
         let (mut given, mut own) = (None, None);
         for (leaf, line) in leaves {
             let mut one = Gives::default();
             value_gives(
                 &self.data,
-                &def.variables,
-                def.code(),
+                &def_body.variables,
+                def_body.code(),
                 leaf,
                 &mut HashSet::default(),
                 &mut HashSet::default(),

@@ -735,11 +735,12 @@ pub fn place_call_repeats(b: ir::Bundle, d: integer) -> boolean {
 }
 
 fn only_reads(b: ir::Bundle, d: integer, depth: integer) -> boolean {
-  if depth > 6 || !ir_pass_tree::has_body(b.data.definitions[d]!) {
+  if depth > 6 || !ir_pass_tree::has_body(b.data.definitions[d]!, b.data.bodies[d]!) {
     return false;
   }
   def = b.data.definitions[d]!;
-  !acts(b, def.code[0]!, def.variables, scope_pure::params(def), depth)
+  def_body = b.data.bodies[d]!;
+  !acts(b, def_body.code[0]!, def_body.variables, scope_pure::params(def, def_body), depth)
 }
 
 // A write stays in the call when it goes to a value the call made: not to a parameter, nor to a local
@@ -907,7 +908,7 @@ pub fn moves_a_list_here(b: ir::Bundle, n: ir::Node, disturbs: vector<boolean>) 
       nm = def_name(b, d);
       if nm.starts_with("Op") {
         scope_args::is_vector_mutator(nm) || is_growth_op(nm) || nm == "OpCopyRecord"
-      } else if ir_pass_tree::has_body(b.data.definitions[d]!) {
+      } else if ir_pass_tree::has_body(b.data.definitions[d]!, b.data.bodies[d]!) {
         disturbs[d] ?? true
       } else {
         !scope_pure_reuse::pure_native(b, d) && writes_a_heap_parameter(b, d)

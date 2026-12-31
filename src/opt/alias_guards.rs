@@ -77,17 +77,18 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
         {
             continue;
         }
-        let vars = def.variables();
+        let vars = def_body.variables();
         let mut guards: Vec<(u16, u16)> = Vec::new();
-        def.code().any_node(&mut |n| {
+        def_body.code().any_node(&mut |n| {
             match n {
                 Value::Call(g, args) if *g == guarded => {
                     if let Some(pair) = var_pair(args) {
@@ -110,7 +111,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if guards.is_empty() {
             continue;
         }
-        let mut p = partition(&[def.code()], vars, data);
+        let mut p = partition(&[def_body.code()], vars, data);
         guards.sort_unstable();
         guards.dedup();
         guards.retain(|&(w, r)| decidable(vars, &mut p, w, r));
@@ -129,7 +130,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             }
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         code.map_nodes(&mut |n| {
             let lowered = match &*n {
                 Value::Call(g, args) if *g == guarded => var_pair(args)
@@ -151,7 +152,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                 *n = l;
             }
         });
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
     total
 }

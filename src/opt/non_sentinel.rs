@@ -217,11 +217,11 @@ fn proven_params(data: &Data) -> std::sync::Arc<HashMap<u32, Vec<bool>>> {
     let mut called: std::collections::HashSet<u32> = std::collections::HashSet::new();
     let n = data.definitions.len();
     for d in 0..n as u32 {
-        let def = data.def(d);
-        if !matches!(def.code(), Value::Block(_)) {
+        let def_body = data.body(d);
+        if !matches!(def_body.code(), Value::Block(_)) {
             continue;
         }
-        def.code().walk(&mut |v| match v {
+        def_body.code().walk(&mut |v| match v {
             Value::FnRef(f, _, _) => {
                 values.insert(f.unsigned_abs());
             }
@@ -260,11 +260,11 @@ fn proven_params(data: &Data) -> std::sync::Arc<HashMap<u32, Vec<bool>>> {
     // walk order — which a parameter's fact is read against.
     let mut sites: HashMap<u32, Vec<(u32, Vec<Value>)>> = HashMap::new();
     for c in 0..n as u32 {
-        let def = data.def(c);
-        if !matches!(def.code(), Value::Block(_)) {
+        let def_body = data.body(c);
+        if !matches!(def_body.code(), Value::Block(_)) {
             continue;
         }
-        def.code().walk(&mut |v| {
+        def_body.code().walk(&mut |v| {
             if let Value::Call(f, args) = v
                 && assumed.contains_key(f)
             {
@@ -303,8 +303,8 @@ fn proven_params(data: &Data) -> std::sync::Arc<HashMap<u32, Vec<bool>>> {
             }
             for (c, args) in sites.get(&f).map_or(&[][..], Vec::as_slice) {
                 let facts = caller_facts.entry(*c).or_insert_with(|| {
-                    let def = data.def(*c);
-                    non_sentinel_vars(data, def.variables(), def.code())
+                    let def_body = data.body(*c);
+                    non_sentinel_vars(data, def_body.variables(), def_body.code())
                 });
                 if !args.get(i).is_some_and(|a| non_sentinel(data, facts, a)) {
                     if crate::env_once!(std::env::var("LOFT_TRACE_NN_PARAMS").is_ok()) {
@@ -360,12 +360,13 @@ fn as_flags(
 pub(crate) fn candidate_params(data: &Data, d: u32) -> Option<Vec<bool>> {
     use crate::data::Type;
     let def = data.def(d);
-    if !matches!(def.code(), Value::Block(_)) {
+    let def_body = data.body(d);
+    if !matches!(def_body.code(), Value::Block(_)) {
         return None;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut escaped: std::collections::HashSet<u16> = std::collections::HashSet::new();
-    collect_escapes(data, def.code(), &mut escaped);
+    collect_escapes(data, def_body.code(), &mut escaped);
     let flags: Vec<bool> = def
         .attributes()
         .iter()
@@ -380,7 +381,7 @@ pub(crate) fn candidate_params(data: &Data, d: u32) -> Option<Vec<bool>> {
                 && vars.is_argument(p)
                 && !escaped.contains(&p)
                 // a parameter the body rebinds holds what it is given only until then
-                && !assigned_in(def.code(), p)
+                && !assigned_in(def_body.code(), p)
         })
         .collect();
     flags.iter().any(|f| *f).then_some(flags)
@@ -427,19 +428,19 @@ pub fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
     {
         return known;
     }
-    let def = data.def(d_nr);
-    if !matches!(def.code(), Value::Block(_)) {
+    let def_body = data.body(d_nr);
+    if !matches!(def_body.code(), Value::Block(_)) {
         return false;
     }
     // Pessimistic entry: a recursive callee reads itself as unproven.
     data.nn_memo
         .with(|m: &mut NnMemo| m.returns.insert(d_nr, false));
-    let vars = non_sentinel_vars(data, def.variables(), def.code());
+    let vars = non_sentinel_vars(data, def_body.variables(), def_body.code());
     // A `Loop` tail is no exit (`@FR-R-TailSelf`'s frame loop returns only from inside it), so
     // the `return`s below are every exit.
-    let tail = def.code().tail();
+    let tail = def_body.code().tail();
     let mut every_exit = matches!(tail.unspan(), Value::Loop(_)) || non_sentinel(data, &vars, tail);
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         if let Value::Return(inner) = n
             && !non_sentinel(data, &vars, inner)
         {
@@ -546,7 +547,7 @@ pub fn non_sentinel_vars_seeded(
     let d = data.fn_def_nr(function);
     if data.nn_memo.with(|m: &mut NnMemo| m.param_proof)
         && (d as usize) < data.definitions.len()
-        && std::ptr::eq(data.def(d).variables(), function)
+        && std::ptr::eq(data.body(d).variables(), function)
         && let Some(flags) = proven_params(data).get(&d)
     {
         for (i, f) in flags.iter().enumerate() {

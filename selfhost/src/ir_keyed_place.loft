@@ -139,7 +139,7 @@ pub fn site(b: ir::Bundle, stmt: ir::Node, d_nr: integer) -> Site {
   // The buffer is the literal's alone: outside this statement only its null declaration and its
   // frees name it.
   inside = mentions(stmt, buf);
-  code = b.data.definitions[d_nr]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[d_nr]!.code[0] ?? ir::NdNull;
   if mentions(code, buf) != inside + freed(b, code, buf) {
     return none();
   }

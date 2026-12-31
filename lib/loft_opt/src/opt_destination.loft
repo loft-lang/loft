@@ -178,14 +178,15 @@ fn buffer_uses(b: ir::Bundle, code: ir::Node, sh: Shape, bad: &boolean) -> boole
 
 fn compute_shape(b: ir::Bundle, d: integer, vo: integer) -> Shape {
   def = b.data.definitions[d]!;
-  if !binds::is_loft_defined(def) || (len(def.returned) > 0 && (binds::base(def.returned[0]!) is TyIterator)) {
+  def_body = b.data.bodies[d]!;
+  if !binds::is_loft_defined(def, def_body) || (len(def.returned) > 0 && (binds::base(def.returned[0]!) is TyIterator)) {
     return no_shape();
   }
-  rb = opt_hoist::retbuf_var(def);
+  rb = opt_hoist::retbuf_var(def, def_body);
   if rb < 0 {
     return no_shape();
   }
-  rd = match binds::base(def.variables.variables[rb]!.type_def[0] ?? ir::TyVoid) {
+  rd = match binds::base(def_body.variables.variables[rb]!.type_def[0] ?? ir::TyVoid) {
     TyReference { n, dep: _ } => n,
     _ => return no_shape(),
   };
@@ -244,7 +245,7 @@ fn compute_shape(b: ir::Bundle, d: integer, vo: integer) -> Shape {
   }
   sh = Shape { rb: rb, vo: moved_off, vend: moved_off + b.types[moved_tp]!.size, vt: moved_tp, scalars: sorted };
   bad = false;
-  if len(def.code) == 0 || !buffer_uses(b, def.code[0]!, sh, bad) || bad {
+  if len(def_body.code) == 0 || !buffer_uses(b, def_body.code[0]!, sh, bad) || bad {
     if trace() {
       println("destination: {def.name} declines — its buffer has an unaccounted mention");
     }
@@ -802,7 +803,7 @@ pub fn site(b: ir::Bundle, ops: vector<ir::Node>, i: integer, d: integer, m: Mem
     levels += [Level { callee: w.callee, call_args: [], at: w.at, shape: shapes[lv]!, ok: k, dest: arm.dests[lv]!, pre: pre, post: post, else_v: failing }];
   }
   // The calls' arguments: no reach into the container; a scalar of an earlier result named.
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   reach = opt_append_twin::views(f, arm.container);
   for w in wins {
     out: vector<ir::Node> = [];
@@ -825,7 +826,7 @@ pub fn site(b: ir::Bundle, ops: vector<ir::Node>, i: integer, d: integer, m: Mem
   }
   // The results belong to the window: every mention of them lies inside it.
   w0 = wins[0]!;
-  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[d]!.code[0] ?? ir::NdNull;
   for r in rs {
     inside = 0;
     for j in w0.first..w0.last + 1 {

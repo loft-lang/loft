@@ -267,7 +267,7 @@ pub fn callee_written_params(b: ir::Bundle, callee: integer, memo: &vector<Writt
   if placed != null {
     return placed!;
   }
-  def = b.data.definitions[callee]!;
+  def = b.data.bodies[callee]!;
   body = def.code[0] ?? ir::NdNull;
   if el_ir::unspan(body) is NdNull {
     return [];

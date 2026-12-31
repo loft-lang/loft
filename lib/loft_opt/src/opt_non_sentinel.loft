@@ -96,7 +96,7 @@ pub fn walk(node: ir::Node, f: fn(ir::Node)) {
 }
 
 // Is `code` (a definition's body, a box of one) a block — a loft body?
-pub fn has_body(d: ir::Definition) -> boolean {
+pub fn has_body(d: ir::Body) -> boolean {
   if len(d.code) == 0 {
     return false;
   }
@@ -222,7 +222,7 @@ pub fn callee_returns_non_sentinel(b: ir::Bundle, p: Proof, d: integer) -> boole
   if known >= 0 {
     return known == 1;
   }
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   if !has_body(def) {
     return false;
   }
@@ -319,11 +319,12 @@ fn scalar_number(t: ir::TypeT) -> boolean {
 // body that the body never rebinds and never lends.  Empty where there is none.
 pub fn candidate_params(b: ir::Bundle, d: integer) -> vector<boolean> {
   def = b.data.definitions[d]!;
-  if !has_body(def) {
+  def_body = b.data.bodies[d]!;
+  if !has_body(def_body) {
     return [];
   }
-  vars = def.variables.variables;
-  code = def.code[0]!;
+  vars = def_body.variables.variables;
+  code = def_body.code[0]!;
   escaped: vector<boolean> = [for _ in 0..len(vars) { false }];
   collect_escapes(b, code, escaped);
   assigned: vector<boolean> = [for _ in 0..len(vars) { false }];
@@ -448,7 +449,7 @@ fn proven_params(b: ir::Bundle, p: Proof) {
   // Functions used as values: their callers are not all visible.
   values: vector<boolean> = [for _ in 0..n { false }];
   called: vector<boolean> = [for _ in 0..n { false }];
-  for def in defs {
+  for def in b.data.bodies {
     if has_body(def) {
       mark_called(def.code[0]!, defs, values, called);
     }
@@ -468,7 +469,7 @@ fn proven_params(b: ir::Bundle, p: Proof) {
   }
   // The call sites of every candidate: callers in definition order, a caller's in walk order.
   sites: vector<Site> = [];
-  for def in defs {
+  for def in b.data.bodies {
     if has_body(def) {
       sites_in(def.code[0]!, def#index, candidate, sites);
     }
@@ -595,7 +596,7 @@ pub fn non_sentinel_vars(b: ir::Bundle, p: Proof, d: integer) -> vector<boolean>
 // `non_sentinel_vars_seeded`: the same with the parameters `extra` seeded as proven — the ones
 // a call site's arguments prove, for the twin that site calls.
 pub fn non_sentinel_vars_seeded(b: ir::Bundle, p: Proof, d: integer, extra: vector<integer>) -> vector<boolean> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   count = len(def.variables.variables);
   vars: vector<boolean> = [for _ in 0..count { false }];
   if len(def.code) == 0 {
@@ -652,7 +653,7 @@ pub fn non_sentinel_vars_seeded(b: ir::Bundle, p: Proof, d: integer, extra: vect
 // and does not escape is assumed, and each round drops one with an assignment the proof does
 // not accept.
 fn greatest_integer_locals(b: ir::Bundle, p: Proof, d: integer, escaped: vector<boolean>, vars: vector<boolean>) {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   code = def.code[0]!;
   count = len(vars);
   set: vector<boolean> = [for _ in 0..count { false }];

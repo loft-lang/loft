@@ -1613,10 +1613,10 @@ pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
       last.hidden && !last.work_buffer && el_types::base(last.typedef[0] ?? ir::TyVoid) is TyVector
     },
     NdCallRef { var, args: _ } => {
-      if e.context < 0 || var < 0 || var >= len(el::def(e, e.context).variables.variables) {
+      if e.context < 0 || var < 0 || var >= len(el::body(e, e.context).variables.variables) {
         return true;
       }
-      match el_types::base(el::def(e, e.context).variables.variables[var].type_def[0] ?? ir::TyVoid) {
+      match el_types::base(el::body(e, e.context).variables.variables[var].type_def[0] ?? ir::TyVoid) {
         TyFunction { result, consts } => el_types::base(result) is TyVector && ((consts >> 32) & 1) == 0,
         _ => true
       }

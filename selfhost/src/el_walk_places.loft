@@ -3259,7 +3259,8 @@ pub fn followable_call(e: el::El, d: integer, args: vector<ir::Node>, vectors: v
     return -1;
   }
   def = el::def(e, d);
-  if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) || d < e.base_def_count {
+  def_body = el::body(e, d);
+  if def.def_type != el::DT_FUNCTION || len(def_body.code) == 0 || (el_ir::unspan(def_body.code[0]!) is NdNull) || d < e.base_def_count {
     return -1;
   }
   if len(el_types::deps(def.returned[0] ?? ir::TyVoid)) > 0 || len(args) != len(def.attributes) || def.name.contains("@") {
@@ -3288,7 +3289,7 @@ pub fn followable_call(e: el::El, d: integer, args: vector<ir::Node>, vectors: v
   if handed < 0 || !(el_types::base(def.attributes[handed]!.typedef[0] ?? ir::TyVoid) is TyVector) {
     return -1;
   }
-  if removes_once(e, def.code[0]!, handed) { handed } else { -1 }
+  if removes_once(e, def_body.code[0]!, handed) { handed } else { -1 }
 }
 
 // `stmt` with each call `followable_call` admits written as the removal it makes,
@@ -3435,17 +3436,17 @@ pub fn add_form(e: el::El, d: integer, name: text, why: text) -> integer {
   e.minting_made = saved_made;
   twin = ir::Definition { ..el::def(e, d) };
   twin.name = name;
-  twin.variables.name = name;
   twin.parent = el::NONE;
   twin.pub_visible = false;
   twin.synthetic = why;
   e.b.data.definitions[form] = twin;
+  e.b.data.bodies[form] = ir::Body { ..el::body(e, d) };
   // (The body and the table are copies, read after `add_def`: `orig` names the definitions
   // as they were before the form was added.)
-  e.b.data.definitions[form].code = [el_ir::clone_node(el::def(e, d).code[0]!)];
-  fv = scope_fn::copy_function(el::def(e, d).variables);
+  e.b.data.bodies[form].code = [el_ir::clone_node(el::body(e, d).code[0]!)];
+  fv = scope_fn::copy_function(el::body(e, d).variables);
   fv.name = name;
-  e.b.data.definitions[form].variables = fv;
+  e.b.data.bodies[form].variables = fv;
   form
 }
 
@@ -3474,7 +3475,7 @@ fn walk_followed_form(e: el::El, callee: integer, param: integer, index_tp: ir::
     slot = scope_pure_reuse::insert_param(e.b, form, count + 2, ir::TyRefVar { inner: opt_tp });
     own_p = scope_pure_reuse::insert_param(e.b, form, count + 3, ir::TyRefVar { inner: ir::TyBoolean });
   }
-  code = el_ir::clone_node(el::def(e, form).code[0] ?? ir::NdNull);
+  code = el_ir::clone_node(el::body(e, form).code[0] ?? ir::NdNull);
   scope = match el_ir::unspan(code) { NdBlock { block } => if len(block) > 0 { block[0]!.scope } else { 0 }, _ => 0 };
   fs = FormSite {
     pv: param,
@@ -3490,10 +3491,10 @@ fn walk_followed_form(e: el::El, callee: integer, param: integer, index_tp: ir::
     size: lv.size_node,
     keep_tp: keep_tp
   };
-  fvars = scope_fn::copy_function(el::def(e, form).variables);
+  fvars = scope_fn::copy_function(el::body(e, form).variables);
   code = form_rewrite(e, fvars, code, fs, ids);
-  e.b.data.definitions[form].variables = fvars;
-  e.b.data.definitions[form].code = [code];
+  e.b.data.bodies[form].variables = fvars;
+  e.b.data.bodies[form].code = [code];
   form
 }
 

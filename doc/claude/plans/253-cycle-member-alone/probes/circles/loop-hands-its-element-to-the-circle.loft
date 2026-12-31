@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Copy`.  The usual walk over a tree: each element is handed to the circle, which writes it and keeps a reference to it.  A copy of `k` answers `1 2 0`.
+// EXPECT: 11 12 2
+
+struct D { v: integer }
+enum Nd { Leaf { d: D }, Many { kids: vector<Nd> } }
+struct Hit { at: reference<Nd> }
+fn walk(n: Nd, out: vector<Hit>) {
+  match n {
+    Many { kids } => { for k in kids { step(k, out); } },
+    Leaf { d } => { d.v += 10; out += [Hit { at: &n }]; }
+  }
+}
+fn step(n: Nd, out: vector<Hit>) { walk(n, out); }
+fn val(n: Nd) -> integer { match n { Leaf { d } => d.v, _ => 0 } }
+fn main() {
+  t = Many { kids: [Leaf { d: D { v: 1 } }, Leaf { d: D { v: 2 } }] };
+  out: vector<Hit> = [];
+  walk(t, out);
+  same = 0;
+  match t { Many { kids } => { for h in out { for k in kids { if &k == &h.at { same += 1; } } } println("{val(kids[0]!)} {val(kids[1]!)} {same}"); }, _ => {} }
+}

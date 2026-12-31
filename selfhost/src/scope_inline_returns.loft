@@ -145,7 +145,7 @@ fn collect_returns(n: ir::Node, out: vector<ir::Node>) {
 }
 
 // Each `return`'s value, plus the body's own tail.
-fn return_sites(d: ir::Definition) -> vector<ir::Node> {
+fn return_sites(d: ir::Body) -> vector<ir::Node> {
   sites: vector<ir::Node> = [];
   if len(d.code) == 0 {
     return sites;
@@ -174,7 +174,7 @@ fn return_sites(d: ir::Definition) -> vector<ir::Node> {
 }
 
 // The variable of `d`'s hidden return-buffer argument when its return has no deps, or -1.
-fn value_return_buffer_var(d: ir::Definition) -> integer {
+fn value_return_buffer_var(d: ir::Definition, d_body: ir::Body) -> integer {
   if len(scope_fn::depend(returned_of(d))) > 0 {
     return -1;
   }
@@ -182,7 +182,7 @@ fn value_return_buffer_var(d: ir::Definition) -> integer {
   if a == null {
     return -1;
   }
-  v = binds::var_named(d.variables, d.attributes[a!]!.name);
+  v = binds::var_named(d_body.variables, d.attributes[a!]!.name);
   if v == MAX { -1 } else { v }
 }
 
@@ -273,10 +273,10 @@ fn fnref_param_site(site: ir::Node, vars: ir::Function, slots: &vector<integer>)
 
 // Does every return site of `d` hand back a store the body owns?  False for a body with no return
 // site.
-fn monomorph_return_is_fresh(d: ir::Definition, null_ref: integer, self_nr: integer) -> boolean {
-  vars = d.variables;
-  buf = value_return_buffer_var(d);
-  sites = return_sites(d);
+fn monomorph_return_is_fresh(d: ir::Definition, d_body: ir::Body, null_ref: integer, self_nr: integer) -> boolean {
+  vars = d_body.variables;
+  buf = value_return_buffer_var(d, d_body);
+  sites = return_sites(d_body);
   if len(sites) == 0 {
     return false;
   }
@@ -293,20 +293,20 @@ fn monomorph_return_is_fresh(d: ir::Definition, null_ref: integer, self_nr: inte
 // (`-> P["__retbuf"]`, a capture copied into it) answers a store the call owns.  The
 // promoted-buffer reading that refuses it — the caller copies out of its own buffer — is a
 // direct call's.
-fn value_call_return_is_fresh(d: ir::Definition, null_ref: integer, self_nr: integer) -> boolean {
-  buf = value_return_buffer_var(d);
+fn value_call_return_is_fresh(d: ir::Definition, d_body: ir::Body, null_ref: integer, self_nr: integer) -> boolean {
+  buf = value_return_buffer_var(d, d_body);
   a = binds::hidden_return_buffer_attr(d);
   deps = scope_fn::depend(returned_of(d));
   if buf < 0 && a != null && len(deps) == 1 && deps[0] == a! {
-    v = binds::var_named(d.variables, d.attributes[a!]!.name);
+    v = binds::var_named(d_body.variables, d.attributes[a!]!.name);
     buf = if v == MAX { -1 } else { v };
   }
-  sites = return_sites(d);
+  sites = return_sites(d_body);
   if len(sites) == 0 {
     return false;
   }
   for site in sites {
-    if !site_is_fresh(site, d.variables, buf, null_ref, self_nr) {
+    if !site_is_fresh(site, d_body.variables, buf, null_ref, self_nr) {
       return false;
     }
   }
@@ -315,7 +315,7 @@ fn value_call_return_is_fresh(d: ir::Definition, null_ref: integer, self_nr: int
 
 // Does any return site hand back what a fn-ref parameter answered (loft#1176)?  Then who owns the
 // result is the caller's closure's fact, which no signature of this body carries.
-fn has_fnref_return_site(d: ir::Definition) -> boolean {
+fn has_fnref_return_site(d: ir::Body) -> boolean {
   for site in return_sites(d) {
     slots: vector<integer> = [];
     if fnref_param_site(site, d.variables, slots) {
@@ -327,10 +327,10 @@ fn has_fnref_return_site(d: ir::Definition) -> boolean {
 
 // The argument slots of the fn-ref parameters whose answers the return sites of `d` hand
 // back; null where a site is neither fresh nor readable.
-fn monomorph_fnref_return_slots(d: ir::Definition, null_ref: integer) -> vector<integer>? {
-  vars = d.variables;
-  buf = value_return_buffer_var(d);
-  sites = return_sites(d);
+fn monomorph_fnref_return_slots(d: ir::Definition, d_body: ir::Body, null_ref: integer) -> vector<integer>? {
+  vars = d_body.variables;
+  buf = value_return_buffer_var(d, d_body);
+  sites = return_sites(d_body);
   if len(sites) == 0 {
     return null;
   }
@@ -351,10 +351,10 @@ fn monomorph_fnref_return_slots(d: ir::Definition, null_ref: integer) -> vector<
 
 // The callees whose answers the return sites of `d` hand back directly; null where a site is
 // neither already fresh nor exactly such a call.
-fn monomorph_direct_call_return_targets(d: ir::Definition, null_ref: integer) -> vector<integer>? {
-  vars = d.variables;
-  buf = value_return_buffer_var(d);
-  sites = return_sites(d);
+fn monomorph_direct_call_return_targets(d: ir::Definition, d_body: ir::Body, null_ref: integer) -> vector<integer>? {
+  vars = d_body.variables;
+  buf = value_return_buffer_var(d, d_body);
+  sites = return_sites(d_body);
   if len(sites) == 0 {
     return null;
   }
@@ -380,9 +380,9 @@ fn monomorph_direct_call_return_targets(d: ir::Definition, null_ref: integer) ->
 // returns no borrowed view and is itself proven fresh, chained through instances to
 // `DELEGATION_DEPTH`.  A target returning a borrow of a parameter is fresh here too, because the
 // instance copies what it is handed (loft#1820).
-fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Definition, depth: integer) -> boolean {
+fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Definition, d_body: ir::Body, depth: integer) -> boolean {
   null_ref = s.ops.null_ref_sentinel;
-  targets = monomorph_direct_call_return_targets(d, null_ref);
+  targets = monomorph_direct_call_return_targets(d, d_body, null_ref);
   if targets == null {
     return false;
   }
@@ -393,16 +393,17 @@ fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Def
     }
     guard_body(s, t);
     target = b.data.definitions[t]!;
-    if !binds::has_code(target) {
+    target_body = b.data.bodies[t]!;
+    if !binds::has_code(target_body) {
       return false;
     }
     ok = false;
     if own::returns_borrowed_view(target) {
       ok = instance_copies && binds::hidden_return_buffer_attr(target) != null;
-    } else if monomorph_return_is_fresh(target, null_ref, t) {
+    } else if monomorph_return_is_fresh(target, target_body, null_ref, t) {
       ok = true;
     } else if binds::split_key_kind(target.name) == KEY_INSTANCE && depth < DELEGATION_DEPTH {
-      ok = delegated_return_is_fresh_at(s, b, target, depth + 1);
+      ok = delegated_return_is_fresh_at(s, b, target, target_body, depth + 1);
     }
     if !ok {
       return false;
@@ -416,9 +417,9 @@ fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Def
 // The target must pass both reads: the deps proxy, and the body-shaped proof, which refuses a
 // capture read through the hidden `__closure` the proxy reads as no borrow (loft#1114,
 // `formal/closures.md` D-clo-9).
-fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, d: ir::Definition) -> boolean {
+fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, d: ir::Definition, d_body: ir::Body) -> boolean {
   null_ref = s.ops.null_ref_sentinel;
-  slots = monomorph_fnref_return_slots(d, null_ref);
+  slots = monomorph_fnref_return_slots(d, d_body, null_ref);
   if slots == null {
     return false;
   }
@@ -434,15 +435,16 @@ fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir
       // An unresolved target (a fn-typed parameter, a slot two lambdas share, a function written
       // in the call) answers what every function made a value answers (`@FR-O-Opaque`): a store
       // its caller owns — unless the slot's type is a place return (`-> &T`).
-      if !scope_variants::value_call_answers_owned(scope_fn::tp(d.variables, slot)) {
+      if !scope_variants::value_call_answers_owned(scope_fn::tp(d_body.variables, slot)) {
         return false;
       }
       continue;
     }
     guard_body(s, tn!);
     target = b.data.definitions[tn!]!;
-    fresh = if env_variable("LOFT_NO_VALUE_CALL_BUFFER_FRESH") != null { monomorph_return_is_fresh(target, null_ref, tn!) } else { value_call_return_is_fresh(target, null_ref, tn!) };
-    if !binds::has_code(target) || own::returns_borrowed_view(target) || !fresh {
+    target_body = b.data.bodies[tn!]!;
+    fresh = if env_variable("LOFT_NO_VALUE_CALL_BUFFER_FRESH") != null { monomorph_return_is_fresh(target, target_body, null_ref, tn!) } else { value_call_return_is_fresh(target, target_body, null_ref, tn!) };
+    if !binds::has_code(target_body) || own::returns_borrowed_view(target) || !fresh {
       return false;
     }
   }
@@ -540,7 +542,8 @@ pub fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     };
   }
   def = b.data.definitions[target!]!;
-  if !binds::has_code(def) {
+  def_body = b.data.bodies[target!]!;
+  if !binds::has_code(def_body) {
     return null;
   }
   rt = returned_of(def);
@@ -1358,6 +1361,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     return null;
   }
   def = b.data.definitions[fn_nr]!;
+  def_body = b.data.bodies[fn_nr]!;
   rt = returned_of(def);
   returned = scope_fn::peeled(rt);
   opt = rt is TyOptional;
@@ -1380,19 +1384,19 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   }
   monomorph_returns_a_borrow = (def.name.starts_with("t_") || is_inst) && own::returns_borrowed_view(def);
   lift_owned_return = false;
-  if has_fnref_return_site(def) {
-    lift_owned_return = monomorph_fnref_return_is_fresh(s, b, val, def);
+  if has_fnref_return_site(def_body) {
+    lift_owned_return = monomorph_fnref_return_is_fresh(s, b, val, def, def_body);
   } else if def.name.starts_with("n_") || kind == KEY_FREE_OVERLOAD || kind == KEY_METHOD || monomorph_returns_a_borrow {
     lift_owned_return = true;
   } else if def.name.starts_with("t_") || is_inst {
-    if binds::hidden_return_buffer_attr(def) != null || monomorph_return_is_fresh(def, s.ops.null_ref_sentinel, fn_nr) || delegated_return_is_fresh_at(s, b, def, 0) {
+    if binds::hidden_return_buffer_attr(def) != null || monomorph_return_is_fresh(def, def_body, s.ops.null_ref_sentinel, fn_nr) || delegated_return_is_fresh_at(s, b, def, def_body, 0) {
       lift_owned_return = true;
     } else if !opt && own::heap_def_nr(returned) != null {
       scope_scan::oracle_guard(s, val);
       lift_owned_return = is_join(own::return_ownership_of(b, s.own_ops, fn_nr));
     }
   }
-  has_body = binds::has_code(def);
+  has_body = binds::has_code(def_body);
   // (The return buffer is asked by POSITION, `hidden_return_buffer_attr`: a buffer renamed onto
   // a local, `RetPromotion::Rename`, is still the callee's buffer, `@FR-O-Oracle`.)
   if lift_owned_return && has_body {

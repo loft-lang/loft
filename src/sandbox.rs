@@ -651,9 +651,9 @@ enum Load {
 
 /// What the body of `fn_dnr` names itself; `loads` gains one entry per call of a loader.
 fn referenced_by_body(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>, loads: &mut Vec<Load>) {
-    let def = data.def(fn_dnr);
-    let func = &def.variables;
-    def.code.walk(&mut |v| match v {
+    let def_body = data.body(fn_dnr);
+    let func = &def_body.variables;
+    def_body.code.walk(&mut |v| match v {
         Value::Call(d, args) => {
             out.insert(*d);
             if loads_values(data, *d) {
@@ -663,7 +663,7 @@ fn referenced_by_body(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>, loads: &
                 });
             }
             // A `fn(...)`-typed parameter receives its argument as a fn-ref.
-            let callee = &data.def(*d).variables;
+            let callee = &data.body(*d).variables;
             let params = callee.arguments();
             for (i, arg) in args.iter().enumerate() {
                 if let Some(slot) = params.get(i)
@@ -1142,7 +1142,7 @@ pub fn reference_position(data: &Data, from: u32, symbol: u32) -> Option<Positio
         v.for_each_child(&mut |c| scan(c, target, cur, found));
     }
     let mut found = None;
-    let code = &data.def(from).code;
+    let code = &data.body(from).code;
     scan(code, &|d| d == symbol, None, &mut found);
     let runs_more = |d| {
         loads_values(data, d) || (compiler_wrote(data, d) && !upgrade_names::is_drain(data.def(d)))
@@ -1827,7 +1827,7 @@ fn intrinsic_complexity(data: &Data, f: u32) -> (u32, Vec<(u32, u32)>) {
         v.for_each_child(&mut |c| scan(c, child_nesting, max_leaf, calls));
     }
     let (mut max_leaf, mut calls) = (0, Vec::new());
-    scan(&data.def(f).code, 0, &mut max_leaf, &mut calls);
+    scan(&data.body(f).code, 0, &mut max_leaf, &mut calls);
     (max_leaf, calls)
 }
 
@@ -2010,16 +2010,16 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
         }
         v.for_each_child(&mut |c| scan(data, c, nesting, st));
     }
-    let def = data.def(f);
+    let def_body = data.body(f);
     let mut st = St {
-        vars: &def.variables,
+        vars: &def_body.variables,
         reset: HashSet::new(),
         max_leaf: 0,
         coeff: 0,
         text_growth: false,
         calls: Vec::new(),
     };
-    scan(data, &def.code, 0, &mut st);
+    scan(data, &def_body.code, 0, &mut st);
     (st.max_leaf, st.coeff, st.text_growth, st.calls)
 }
 

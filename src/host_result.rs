@@ -94,7 +94,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         HashSet::new()
     };
     for d_nr in 0..data.definitions() {
-        if data.def_type(d_nr) != DefType::Function || !data.def(d_nr).is_loft_defined() {
+        if data.def_type(d_nr) != DefType::Function
+            || !data.def(d_nr).is_loft_defined(data.body(d_nr))
+        {
             continue;
         }
         match admit(data, d_nr, &ops) {
@@ -128,12 +130,12 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                 if static_bodies() {
                     let hs = split_store_body(data, d_nr, &ops, &shape);
                     for f in [d_nr, hs] {
-                        data.definitions[f as usize].variables.reset_intervals();
+                        data.bodies[f as usize].variables.reset_intervals();
                         crate::scopes::compute_function_intervals(data, f);
                         crate::scopes::assign_function_slots(data, f);
                     }
                 } else {
-                    data.definitions[d_nr as usize].variables.reset_intervals();
+                    data.bodies[d_nr as usize].variables.reset_intervals();
                     crate::scopes::compute_function_intervals(data, d_nr);
                     crate::scopes::assign_function_slots(data, d_nr);
                 }
@@ -281,6 +283,7 @@ fn plain_return(tp: &Type) -> bool {
 #[allow(clippy::too_many_lines)]
 fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let Some(buf_at) = def.hidden_return_buffer_attr() else {
         return Err(NO_SELF_CALL);
     };
@@ -290,7 +293,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
         Type::Optional(_) => return Err(NO_SELF_CALL),
         _ => return Err(NO_SELF_CALL),
     };
-    let code = def.code();
+    let code = def_body.code();
     // Every call to itself is a bind `l = f(…, w)` handed a work ref of its own.
     let mut calls = 0;
     code.walk(&mut |n| {
@@ -301,7 +304,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
     if calls == 0 {
         return Err(NO_SELF_CALL);
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let buf = vars.var(def.attributes()[buf_at].var_name());
     if buf == u16::MAX || !vars.is_argument(buf) {
         return Err("the buffer is not a parameter");
@@ -566,11 +569,11 @@ impl Check<'_> {
 }
 
 fn rewrite(data: &mut Data, d_nr: u32, ops: &Ops, mut shape: Shape) -> Shape {
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let tp = i32::from(shape.tp);
     // The parser renamed the answered local onto the buffer: split it off again.
     if let Some(at) = shape.results.iter().position(|r| *r == shape.buf) {
-        let vars = &mut data.definitions[d_nr as usize].variables;
+        let vars = &mut data.bodies[d_nr as usize].variables;
         let scope = match code.unspan() {
             Value::Block(bl) => bl.scope,
             _ => u16::MAX,
@@ -586,13 +589,13 @@ fn rewrite(data: &mut Data, d_nr: u32, ops: &Ops, mut shape: Shape) -> Shape {
         shape.results[at] = local;
     }
     for r in &shape.results {
-        data.definitions[d_nr as usize]
+        data.bodies[d_nr as usize]
             .variables
             .mark_deferred_first_bind(*r);
     }
     place(&mut code, &shape, ops, &[]);
     adopt_and_release(&mut code, &shape, ops, tp);
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     shape
 }
 
@@ -805,9 +808,9 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
         "a store body (@PLN239 P4 S4, @FR-R-HostStore)",
     );
     let free_in = data.def_nr("OpFreeRecordIn");
-    let mut code = std::mem::replace(&mut data.definitions[hs as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[hs as usize].code, Value::Null);
     store_body(&mut code, d_nr, hs, shape, ops, free_in);
-    data.definitions[hs as usize].code = code;
+    data.bodies[hs as usize].code = code;
     // `@FR-R-TailSelf` — the calls to itself are the store body's now, and each is handed the
     // buffer that body holds, which is what a jump keeps: the parser's promise goes with them.
     if data.tail_self_admitted.remove(&d_nr) {
@@ -815,13 +818,14 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
     }
     // The entry body.
     let def = &mut data.definitions[d_nr as usize];
-    let (scope, result) = match def.code.unspan() {
+    let def_body = &mut data.bodies[d_nr as usize];
+    let (scope, result) = match def_body.code.unspan() {
         Value::Block(bl) => (bl.scope, bl.result.clone()),
         _ => (0, def.returned.clone()),
     };
-    let rec_tp = def.variables.tp(shape.results[0]).without_deps();
-    let store = def.variables.add_unique("hs_store", &rec_tp, scope);
-    let answer = def.variables.add_unique("hs_answer", &rec_tp, scope);
+    let rec_tp = def_body.variables.tp(shape.results[0]).without_deps();
+    let store = def_body.variables.add_unique("hs_store", &rec_tp, scope);
+    let answer = def_body.variables.add_unique("hs_answer", &rec_tp, scope);
     let args: Vec<Value> = def
         .attributes
         .iter()
@@ -830,7 +834,7 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
             if i == shape.buf_at {
                 Value::Call(ops.store_buf, vec![Value::Var(store)])
             } else {
-                Value::Var(def.variables.var(a.var_name()))
+                Value::Var(def_body.variables.var(a.var_name()))
             }
         })
         .collect();
@@ -843,7 +847,7 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
         Value::Set(answer, Box::new(Value::Call(hs, args))),
         Value::Return(Box::new(Value::Var(answer))),
     ];
-    def.code = Value::Block(Box::new(crate::data::Block {
+    def_body.code = Value::Block(Box::new(crate::data::Block {
         name: "host_store_entry",
         operators,
         result,
@@ -909,7 +913,7 @@ fn handed_a_store(data: &Data, store_buf: u32) -> HashSet<u32> {
     let mut out = HashSet::new();
     for d in 0..data.definitions() {
         if data.def_type(d) == DefType::Function {
-            walk(&data.def(d).code, store_buf, &mut out);
+            walk(&data.body(d).code, store_buf, &mut out);
         }
     }
     out

@@ -87,8 +87,8 @@ pub fn apply_marks(b: ir::Bundle, marks: vector<Mark>) {
         mine += [o];
       }
     }
-    code = b.data.definitions[m.d]!.code[0] ?? continue;
-    b.data.definitions[m.d].code = [mark_tree(code, "", mine)];
+    code = b.data.bodies[m.d]!.code[0] ?? continue;
+    b.data.bodies[m.d].code = [mark_tree(code, "", mine)];
   }
 }
 
@@ -311,18 +311,18 @@ pub fn block_name(x: ir::Node) -> text {
 
 // The type of variable `v` of definition `d`.
 pub fn var_tp(b: ir::Bundle, d: integer, v: integer) -> ir::TypeT {
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   if v < 0 || v >= len(f.variables) { ir::TyVoid } else { f.variables[v]!.type_def[0] ?? ir::TyVoid }
 }
 
 pub fn var_name(b: ir::Bundle, d: integer, v: integer) -> text {
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   if v < 0 || v >= len(f.variables) { "" } else { f.variables[v]!.name }
 }
 
 // The variable named `nm` in definition `d`, -1 for none.
 pub fn var_named(b: ir::Bundle, d: integer, nm: text) -> integer {
-  for e in b.data.definitions[d]!.variables.names {
+  for e in b.data.bodies[d]!.variables.names {
     if e.name == nm {
       return e.nr;
     }
@@ -466,7 +466,8 @@ pub fn loft_fn(b: ir::Bundle, d: integer) -> boolean {
     return false;
   }
   def = b.data.definitions[d]!;
-  if def.def_type != 1 || def.name.starts_with("Op") || def.rust != "" || len(def.code) == 0 || (def.code[0]! is NdNull) {
+  def_body = b.data.bodies[d]!;
+  if def.def_type != 1 || def.name.starts_with("Op") || def.rust != "" || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
     return false;
   }
   match cgen_types::base(def.returned[0] ?? ir::TyVoid) {
@@ -1288,7 +1289,7 @@ fn region_of(b: ir::Bundle, c: vector<boolean>, p: DvPlan, root: integer, bv: in
       continue;
     }
     s = Scan { b: b, c: c, p: p, d: g, root: g == root, frame: frame, calls: [], why: "", sites: 0 };
-    walk(s, b.data.definitions[g]!.code[0] ?? ir::NdNull);
+    walk(s, b.data.bodies[g]!.code[0] ?? ir::NdNull);
     if s.why != "" {
       r.why = "{op_name(b, g)}: {s.why}";
       return r;
@@ -1331,6 +1332,7 @@ fn region_of(b: ir::Bundle, c: vector<boolean>, p: DvPlan, root: integer, bv: in
 // whose other parameters cannot alias it (numbers and texts only); -1 for none.
 fn root_frame(b: ir::Bundle, c: vector<boolean>, d: integer) -> integer {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   frame = -1;
   for a in def.attributes {
     pv = param_var(b, d, a#index);
@@ -1364,7 +1366,7 @@ fn root_frame(b: ir::Bundle, c: vector<boolean>, d: integer) -> integer {
     return -1;
   }
   // It hands the frame to a call that answers a decoded value.
-  hands = hands_frame(b, c, def.code[0] ?? ir::NdNull, frame);
+  hands = hands_frame(b, c, def_body.code[0] ?? ir::NdNull, frame);
   if trace_on() {
     trace("{def.name}: frame candidate `{var_name(b, d, frame)}`, hands it to a decoder: {hands}");
   }
@@ -1400,7 +1402,7 @@ fn hands_frame(b: ir::Bundle, c: vector<boolean>, x: ir::Node, bv: integer) -> b
 // it, into a byte-string field of a view type.  Its holders are marked lazy.
 fn span_locals(b: ir::Bundle, p: DvPlan, d: integer, frame: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
-  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[d]!.code[0] ?? ir::NdNull;
   cands: vector<integer> = [];
   slice_cands(b, code, frame, cands);
   for bs in cands {

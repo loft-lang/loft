@@ -365,7 +365,8 @@ fn walk_terms_node(b: ir::Bundle, f: ir::Function, n: ir::Node, tw: TermsWalk) {
 
 fn terms_of(b: ir::Bundle, d_nr: integer) -> Terms {
   def = b.data.definitions[d_nr]!;
-  f = def.variables;
+  def_body = b.data.bodies[d_nr]!;
+  f = def_body.variables;
   temps: vector<TempTerms> = [];
   for t in 0..len(f.variables) {
     if is_source_var(f, t) {
@@ -396,8 +397,8 @@ fn terms_of(b: ir::Bundle, d_nr: integer) -> Terms {
     made: [],
     seen: []
   };
-  if len(def.code) > 0 {
-    walk_terms_node(b, f, def.code[0]!, tw);
+  if len(def_body.code) > 0 {
+    walk_terms_node(b, f, def_body.code[0]!, tw);
   }
   temps = tw.temps;
   for t in 0..len(f.variables) {
@@ -667,7 +668,7 @@ struct PrescanState {
 }
 
 fn walk_body_prescan(r: Run, n: ir::Node, nid: integer, ps: PrescanState) {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   match n {
     NdSet { var: x, inner: val } => {
       mark_retain_leaves(r.sub_size, val, nid + 1, r.ops.coro_retain, r.retain_binds);
@@ -1018,8 +1019,9 @@ fn run_fn(
   shapes_enabled: boolean
 ) -> Run {
   def = b.data.definitions[d_nr]!;
+  def_body = b.data.bodies[d_nr]!;
   defs = own::function_defs(b, d_nr, ops.own_ops);
-  f = def.variables;
+  f = def_body.variables;
   params: vector<integer> = [];
   records: vector<integer> = [];
   for vr in f.variables {
@@ -1030,7 +1032,7 @@ fn run_fn(
       records = iset_add(records, vr#index);
     }
   }
-  body = def.code[0]!;
+  body = def_body.code[0]!;
   sub_size: vector<integer> = [];
   total_nodes = measure_tree(body, sub_size);
 
@@ -1059,7 +1061,7 @@ fn run_fn(
     lease_copied: [],
     tagged: [],
     rel: [],
-    shapes: store_records_shapes::shapes_start(def, shapes_enabled)
+    shapes: store_records_shapes::shapes_start(def_body, shapes_enabled)
   };
   for p in params {
     st.vars = vpts_put(st.vars, p, [pt_param(p)]);
@@ -1201,9 +1203,10 @@ pub fn is_analysed_fn(b: ir::Bundle, d: integer) -> boolean {
     return false;
   }
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   def.def_type == 1
-    && len(def.code) > 0
-    && !(binds::unspan_node(def.code[0]!) is NdNull)
+    && len(def_body.code) > 0
+    && !(binds::unspan_node(def_body.code[0]!) is NdNull)
     && !def.name.starts_with("Op")
 }
 
@@ -1247,7 +1250,7 @@ fn callees_of(b: ir::Bundle, d: integer) -> vector<integer> {
   if !is_analysed_fn(b, d) {
     return [];
   }
-  walk_callees(b, b.data.definitions[d]!.code[0]!, [])
+  walk_callees(b, b.data.bodies[d]!.code[0]!, [])
 }
 
 fn reachable_closure(b: ir::Bundle, roots: vector<integer>) -> vector<integer> {
@@ -1846,8 +1849,9 @@ fn parse_record_row(b: ir::Bundle, d_nr: integer, finding: text) -> LifetimeRow 
     }
   }
   def = b.data.definitions[d_nr]!;
+  def_body = b.data.bodies[d_nr]!;
   LifetimeRow {
-    file: def.variables.file,
+    file: def_body.variables.file,
     function: def.name,
     line: line,
     kind: kind,
@@ -1944,9 +1948,10 @@ fn collect_lifetime_rows(
   }
   for sf in scope_fs {
     def = b.data.definitions[sf.d_nr]!;
-    vnm = def.variables.variables[sf.var_nr]!.name;
+    def_body = b.data.bodies[sf.d_nr]!;
+    vnm = def_body.variables.variables[sf.var_nr]!.name;
     rows = insert_row_sorted_dedup(rows, LifetimeRow {
-      file: def.variables.file,
+      file: def_body.variables.file,
       function: def.name,
       line: sf.line,
       kind: "out-of-scope",
@@ -1956,9 +1961,10 @@ fn collect_lifetime_rows(
   }
   for uf in unwritten_fs {
     def = b.data.definitions[uf.d_nr]!;
-    vnm = def.variables.variables[uf.var_nr]!.name;
+    def_body = b.data.bodies[uf.d_nr]!;
+    vnm = def_body.variables.variables[uf.var_nr]!.name;
     rows = insert_row_sorted_dedup(rows, LifetimeRow {
-      file: def.variables.file,
+      file: def_body.variables.file,
       function: def.name,
       line: uf.line,
       kind: "unwritten-free",
@@ -1968,9 +1974,10 @@ fn collect_lifetime_rows(
   }
   for uf in read_fs {
     def = b.data.definitions[uf.d_nr]!;
-    vnm = def.variables.variables[uf.var_nr]!.name;
+    def_body = b.data.bodies[uf.d_nr]!;
+    vnm = def_body.variables.variables[uf.var_nr]!.name;
     rows = insert_row_sorted_dedup(rows, LifetimeRow {
-      file: def.variables.file,
+      file: def_body.variables.file,
       function: def.name,
       line: uf.line,
       kind: "unwritten-read",
@@ -1980,13 +1987,14 @@ fn collect_lifetime_rows(
   }
   for te in text_ends::findings(b, 0) {
     def = b.data.definitions[te.d_nr]!;
+    def_body = b.data.bodies[te.d_nr]!;
     rows = insert_row_sorted_dedup(rows, LifetimeRow {
-      file: def.variables.file,
+      file: def_body.variables.file,
       function: def.name,
       line: te.line,
       kind: "text-after-free",
       rule: "@FR-H-Free",
-      reason: "`{def.variables.variables[te.var_nr]!.name}` is answered after it was released on the way to the `return`: the caller reads freed bytes"
+      reason: "`{def_body.variables.variables[te.var_nr]!.name}` is answered after it was released on the way to the `return`: the caller reads freed bytes"
     });
   }
   rows
@@ -2006,13 +2014,14 @@ pub fn lifetime_lines_by_def(b: ir::Bundle) -> vector<text> {
   rows = collect_lifetime_rows(b, ab, sfs, ufs, store_scope_check::unwritten_read_findings(b, all_fn_nrs));
   out: vector<text> = [];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 {
       out += [""];
       continue;
     }
     chunk = "";
     for r in rows {
-      if r.file == d.variables.file && r.function == d.name {
+      if r.file == d_body.variables.file && r.function == d.name {
         chunk += "  {format_lifetime_row(r)}\n";
       }
     }
@@ -2158,24 +2167,28 @@ pub fn observe(b: ir::Bundle, from: integer) {
       ufs = store_scope_check::unwritten_check_findings(b, all_fn_nrs);
       for sf in sfs {
         def = b.data.definitions[sf.d_nr]!;
-        vnm = def.variables.variables[sf.var_nr]!.name;
+        def_body = b.data.bodies[sf.d_nr]!;
+        vnm = def_body.variables.variables[sf.var_nr]!.name;
         eprintln("RED {def.name}: store-out-of-scope {vnm} (v{sf.var_nr}) of scope {sf.var_scope} used in scope {sf.use_scope} (@FR-B-Scope)");
       }
       for uf in ufs {
         def = b.data.definitions[uf.d_nr]!;
-        vnm = def.variables.variables[uf.var_nr]!.name;
+        def_body = b.data.bodies[uf.d_nr]!;
+        vnm = def_body.variables.variables[uf.var_nr]!.name;
         eprintln("RED {def.name}: store-unwritten-free {vnm} (v{uf.var_nr}) released where a path never wrote it (line {uf.line}) (@FR-H-Free)");
       }
       rfs = store_scope_check::unwritten_read_findings(b, all_fn_nrs);
       for uf in rfs {
         def = b.data.definitions[uf.d_nr]!;
-        vnm = def.variables.variables[uf.var_nr]!.name;
+        def_body = b.data.bodies[uf.d_nr]!;
+        vnm = def_body.variables.variables[uf.var_nr]!.name;
         eprintln("RED {def.name}: store-unwritten-read {vnm} (v{uf.var_nr}) read where nothing has written it yet (line {uf.line}) (@FR-H-Read)");
       }
       tes = text_ends::findings(b, lo);
       for te in tes {
         def = b.data.definitions[te.d_nr]!;
-        eprintln("RED {def.name}: text-after-free {def.variables.variables[te.var_nr]!.name} (v{te.var_nr}) answered after its release (line {te.line}) (@FR-H-Free)");
+        def_body = b.data.bodies[te.d_nr]!;
+        eprintln("RED {def.name}: text-after-free {def_body.variables.variables[te.var_nr]!.name} (v{te.var_nr}) answered after its release (line {te.line}) (@FR-H-Free)");
       }
       eprintln("SCOPE-CHECK: {len(sfs) + len(ufs) + len(rfs) + len(tes)} RED finding(s)");
     }

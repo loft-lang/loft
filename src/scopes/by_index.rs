@@ -158,15 +158,16 @@ fn shape_of(
     links: &HashMap<u16, Value>,
 ) -> Result<Shape, &'static str> {
     let def = data.def(callee);
-    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+    let def_body = data.body(callee);
+    if !matches!(def.def_type, DefType::Function) || matches!(def_body.code, Value::Null) {
         return Err("not a function with a body");
     }
-    if def.variables.done {
+    if def_body.variables.done {
         return Err("the callee is compiled already");
     }
     // The parameters up to the element and the container are the first variables, in order
     // (a hidden buffer after them may be a local promoted anywhere).
-    let params = def.variables.arguments();
+    let params = def_body.variables.arguments();
     let upto = elem.max(container);
     if params.len() != def.attributes.len()
         || params.len() <= upto
@@ -180,7 +181,7 @@ fn shape_of(
     let Ok(p) = u16::try_from(elem) else {
         return Err("too many parameters");
     };
-    let ptp = def.variables.tp(p);
+    let ptp = def_body.variables.tp(p);
     let inner = match ptp.base() {
         Type::RefVar(i) => i.as_ref(),
         t => t,
@@ -189,7 +190,7 @@ fn shape_of(
         return Err("the element parameter is no record");
     }
     let mut rebound = false;
-    def.code.walk(&mut |n| {
+    def_body.code.walk(&mut |n| {
         if matches!(n, Value::Set(v, _) if *v == p) {
             rebound = true;
         }
@@ -273,12 +274,13 @@ fn build(data: &mut Data, callee: u32, shape: &Shape, name: &str) -> (u32, u16, 
         })
         .collect();
     let def = &mut data.definitions[form as usize];
-    let mut code = std::mem::replace(&mut def.code, Value::Null);
+    let def_body = &mut data.bodies[form as usize];
+    let mut code = std::mem::replace(&mut def_body.code, Value::Null);
     let scope = match &code {
         Value::Block(bl) => bl.scope,
         _ => 0,
     };
-    let vars = &mut def.variables;
+    let vars = &mut def_body.variables;
     let orig = vars.name(p).to_string();
     let el_tp = match vars.tp(p).base() {
         Type::RefVar(i) => i.as_ref().clone(),
@@ -306,7 +308,7 @@ fn build(data: &mut Data, callee: u32, shape: &Shape, name: &str) -> (u32, u16, 
         bl.operators
             .insert(0, Value::Set(el, Box::new(bind.clone())));
     }
-    def.code = code;
+    def_body.code = code;
     (form, el, bind)
 }
 
@@ -397,10 +399,10 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let mut queue: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
-            let def = data.def(d);
+            let (def, def_body) = (data.def(d), data.body(d));
             matches!(def.def_type, DefType::Function)
-                && !def.variables.done
-                && !matches!(def.code, Value::Null)
+                && !def_body.variables.done
+                && !matches!(def_body.code, Value::Null)
         })
         .collect();
     let removed: RemovedParams = super::disturbance::removed_params_map(data);
@@ -435,9 +437,9 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
         // The calls, decided on the body as it stands.
         let mut decided: Vec<(*const Value, u32, Shape, Vec<Value>)> = Vec::new();
         {
-            let def = data.def(caller);
+            let def_body = data.body(caller);
             let mut calls: Vec<&Value> = Vec::new();
-            def.code.walk(&mut |n| {
+            def_body.code.walk(&mut |n| {
                 if by_call.contains_key(&std::ptr::from_ref(n)) {
                     calls.push(n);
                 }
@@ -480,10 +482,10 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
             };
             to.insert(node, (form, new_args));
         }
-        let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[caller as usize].code, Value::Null);
         let mut kept: HashMap<u32, Vec<Value>> = HashMap::new();
         retarget(&mut code, &to, &mut kept);
-        data.definitions[caller as usize].code = code;
+        data.bodies[caller as usize].code = code;
         for (form, originals) in kept {
             if let Some(m) = made.iter_mut().find(|m| m.form == form) {
                 m.callers.push((caller, originals));
@@ -533,12 +535,12 @@ pub(crate) fn withdraw_refused(data: &mut Data, database: &crate::database::Stor
             }
             for (caller, originals) in &m.callers {
                 let mut code =
-                    std::mem::replace(&mut data.definitions[*caller as usize].code, Value::Null);
+                    std::mem::replace(&mut data.bodies[*caller as usize].code, Value::Null);
                 let mut left = originals.iter();
                 restore(&mut code, m.form, &mut left);
-                data.definitions[*caller as usize].code = code;
+                data.bodies[*caller as usize].code = code;
             }
-            data.definitions[m.form as usize].code = Value::Null;
+            data.bodies[m.form as usize].code = Value::Null;
         }
     }
 }

@@ -176,9 +176,10 @@ fn synth_cascades(e: el::El, h: Hook) {
     seen: vector<text> = [];
     #ends "one pass over the definitions: a `__frames_` walk is added once per keyed type (`seen`), and reaching one adds nothing new"
     for d in e.b.data.definitions {
+      d_body = &e.b.data.bodies[d#index]!;
       kts: vector<ir::TypeT> = [for a in d.attributes { a.typedef[0] ?? ir::TyVoid }];
       if d.def_type == el::DT_FUNCTION {
-        kts += [for v in d.variables.variables { v.type_def[0] ?? ir::TyVoid }];
+        kts += [for v in d_body.variables.variables { v.type_def[0] ?? ir::TyVoid }];
       }
       for kt in kts {
         kb = el_types::without_deps(el_types::base(kt));
@@ -300,15 +301,15 @@ fn arm_drop_marks(e: el::El, h: Hook) {
 // that is bracketed already stays.
 fn bracket(e: el::El, tg: integer, known_type: integer, enter: integer, leave: integer) {
   self_var = -1;
-  for v in el::def(e, tg).variables.variables {
+  for v in el::body(e, tg).variables.variables {
     if (v.name == "self" || v.name == "both") && self_var < 0 {
       self_var = v#index;
     }
   }
-  if self_var < 0 || len(el::def(e, tg).code) == 0 {
+  if self_var < 0 || len(el::body(e, tg).code) == 0 {
     return;
   }
-  code = el::def(e, tg).code[0]!;
+  code = el::body(e, tg).code[0]!;
   armed = match code { NdBlock { block } => match block[0]!.operators[0] ?? ir::NdNull { NdCall { def_nr: fd } => fd == enter, _ => false }, _ => false };
   if armed {
     return;
@@ -323,9 +324,9 @@ fn bracket(e: el::El, tg: integer, known_type: integer, enter: integer, leave: i
     // `@FR-R-TailSelf`) marks this record released before it, so the self-call stays its tail.
     tail_self = match el_ir::unspan(el_ir::last(bl.operators)) { NdIf { cond: _, t: tc, f: _ } => match el_ir::unspan(tc) { NdCall { def_nr: cd } => cd == tg, _ => false }, _ => false };
     bl.operators = if tail_self { [first] + bl.operators[..len(bl.operators) - 1] + [last, el_ir::last(bl.operators)] } else { [first] + bl.operators + [last] };
-    e.b.data.definitions[tg].code = [ir::NdBlock { block: [bl] }];
+    e.b.data.bodies[tg].code = [ir::NdBlock { block: [bl] }];
   } else {
-    e.b.data.definitions[tg].code = [el_ir::v_block([first, code, last], ir::TyVoid, "drop_once")];
+    e.b.data.bodies[tg].code = [el_ir::v_block([first, code, last], ir::TyVoid, "drop_once")];
   }
 }
 
@@ -948,7 +949,7 @@ fn fill_keyed_frames(e: el::El, w: integer, tp: ir::TypeT) {
 
 // `finish_drop_cascade`: the body, and the variables it made.
 fn finish(e: el::El, c: integer, vars: el_vars::Vars, ops: vector<ir::Node>, name: text) {
-  e.b.data.definitions[c].code = [el_ir::v_block(ops, ir::TyVoid, name)];
-  e.b.data.definitions[c].variables = el_vars::stored(vars);
+  e.b.data.bodies[c].code = [el_ir::v_block(ops, ir::TyVoid, name)];
+  e.b.data.bodies[c].variables = el_vars::stored(vars);
 }
 

@@ -150,7 +150,8 @@ pub fn check_par_bodies(e: el::El) {
       continue;
     }
     def = el::def(e, c.def_nr);
-    written = written_by_closures(e, def.variables, c.body, def.code[0] ?? ir::NdNull);
+    def_body = el::body(e, c.def_nr);
+    written = written_by_closures(e, def_body.variables, c.body, def_body.code[0] ?? ir::NdNull);
     for n in c.names {
       if written.contains(n) {
         el::diag_error(e, c.at, c.refusals[n#index]!);

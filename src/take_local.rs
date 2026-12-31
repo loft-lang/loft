@@ -182,20 +182,20 @@ struct Plan {
 
 /// Rewrite every admitted rebind in function `d_nr`.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
-    if !enabled() || !data.def(d_nr).is_loft_defined() {
+    if !enabled() || !data.def(d_nr).is_loft_defined(data.body(d_nr)) {
         return;
     }
     let Some(ops) = Ops::lookup(data) else {
         return;
     };
-    if !has_rebind_shape(data.def(d_nr).code(), &ops) {
+    if !has_rebind_shape(data.body(d_nr).code(), &ops) {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let whole = code.clone();
     let mut fired = 0usize;
     visit(&mut code, &whole, data, d_nr, &ops, &mut fired);
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     crate::rewrite_census::fired("R-MoveLast/local", fired);
 }
 
@@ -282,7 +282,7 @@ fn admit(
     ops: &Ops,
 ) -> Option<Plan> {
     let (wit, dst, tp, ft, src) = rebind_shape(stmts, at, ops)?;
-    let vars = data.def(d_nr).variables();
+    let vars = data.body(d_nr).variables();
     let trace = |why: &'static str| {
         if crate::rewrite_census::declines_wanted() {
             let site = format!("{}:{}", data.def(d_nr).name(), vars.name(dst));

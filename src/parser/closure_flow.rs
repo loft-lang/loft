@@ -203,11 +203,11 @@ fn kept_here(
     forwards: &mut Vec<(u32, u16, u32, usize)>,
     yielded: &mut FxHashSet<u16>,
 ) -> FxHashSet<u16> {
-    let def = data.def(function);
-    let vars = def.variables();
+    let def_body = data.body(function);
+    let vars = def_body.variables();
     let is_fn_param = |v: u16| vars.is_argument(v) && holds_fn(vars.tp(v));
     let mut found = Written::default();
-    found.walk(&def.code, data, vars);
+    found.walk(&def_body.code, data, vars);
     let Written {
         numbers: written,
         from,
@@ -316,11 +316,11 @@ pub(crate) fn closure_keeps_fact(data: &Data, d: u32) -> Option<String> {
 /// to that write.  Anything else carries nothing here: a fn-typed value is judged where it
 /// is passed (@C93's function-argument refusal, `check_closure_keeps`).
 fn carriers_of(data: &Data, function: u32) -> FxHashMap<u16, String> {
-    let def = data.def(function);
+    let def_body = data.body(function);
     let mut lambda_of: FxHashMap<u16, i32> = FxHashMap::default();
     let mut writes: Vec<(u16, u16)> = Vec::new();
     let mut from: Vec<(u16, u16)> = Vec::new();
-    def.code.walk(&mut |n| match n {
+    def_body.code.walk(&mut |n| match n {
         Value::Set(t, v) => {
             if let Value::Int(d) = v.unspan() {
                 lambda_of.insert(*t, *d);
@@ -381,12 +381,12 @@ fn worker_params_here(
     function: u32,
     forwards: &mut Vec<(u32, u16, u32, usize)>,
 ) -> FxHashSet<u16> {
-    let def = data.def(function);
-    let vars = def.variables();
+    let def_body = data.body(function);
+    let vars = def_body.variables();
     let mut from: Vec<(u16, u16)> = Vec::new();
     let mut extras: Vec<u16> = Vec::new();
     let mut calls: Vec<(u32, usize, u16)> = Vec::new();
-    def.code.walk(&mut |n| match n {
+    def_body.code.walk(&mut |n| match n {
         Value::Set(t, v) => {
             let mut s = Vec::new();
             sources(v, &mut s);
@@ -396,11 +396,12 @@ fn worker_params_here(
         }
         Value::Call(d, args) => {
             let callee = data.def(*d);
+            let callee_body = data.body(*d);
             if callee.name().starts_with("n_parallel_") && callee.is_stdlib() {
                 for a in args.iter().skip(5) {
                     sources(a, &mut extras);
                 }
-            } else if callee.is_loft_defined() {
+            } else if callee.is_loft_defined(callee_body) {
                 for (k, a) in args.iter().enumerate() {
                     let mut s = Vec::new();
                     sources(a, &mut s);
@@ -513,8 +514,9 @@ impl Parser {
                         continue;
                     }
                     let def = self.data.def(callee);
+                    let def_body = self.data.body(callee);
                     let callee_name = def.name().trim_start_matches("n_").to_string();
-                    let param = def.variables().name(a).to_string();
+                    let param = def_body.variables().name(a).to_string();
                     diagnostic_at!(
                         self.lexer,
                         &r.at,
