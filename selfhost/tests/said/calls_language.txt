@@ -1408,3 +1408,28 @@ fn main() -> vector<integer> {
   v
 }
 --- loft 0 --emit-c <d>/plain.c <d>/plain.loft
+=== any_all_and_count_if_are_no_methods_of_a_list
+--- file any2.loft
+fn main() {
+  v = [1, 2, 3];
+  println("{any(v, |x| { x > 1 })} {all(v, |x| { x > 1 })} {count_if(v, |x| { x > 1 })}");
+  println("{v.any(fn(x: integer) -> boolean { x > 1 })}");
+  println("{v.all(fn(x: integer) -> boolean { x > 1 })}");
+  println("{v.count_if(fn(x: integer) -> boolean { x > 1 })}");
+}
+--- loft 3 LOFT_ERRORS=compact --interpret any2.loft
+Error: Unknown field vector<integer>.any at any2.loft:4:19
+Error: Unknown field vector<integer>.all at any2.loft:5:19
+Error: Unknown field vector<integer>.count_if at any2.loft:6:24
+=== a_test_named_behind_the_folders_of_its_libraries
+--- file l/q.loft
+pub fn q() -> integer { 1 }
+--- file a.loft
+use q;
+fn test_a() { assert(q::q() == 1, "one"); }
+fn test_b() { assert(q::q() == 2, "two"); }
+--- loft 0 --tests --lib l a.loft::test_a >out 2>err
+--- lacks err
+is refused
+--- has out
+test result: ok. 1 passed

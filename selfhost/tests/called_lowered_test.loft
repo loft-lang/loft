@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a program is lowered to and what the compiler tells about it: the order of its frees, the trace of its parse,
+// and which advice reaches the author of a library and which its user.
+// The cases are `said/calls_lowered.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the C, the listing, the trace and the advice a program gets, and what it prints.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_what_a_program_is_lowered_to() { called::part_holds("calls_lowered", 13, 0, 2); }
+fn test_what_a_program_is_lowered_to_second() { called::part_holds("calls_lowered", 13, 1, 2); }

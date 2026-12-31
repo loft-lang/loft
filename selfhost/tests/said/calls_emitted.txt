@@ -1,0 +1,774 @@
+=== the_switch_takes_every_apart_header_away
+--- loft 0 --ship --native --native-emit on.c <loft>/tests/scripts/a-vector-built-across-a-writing-call-keeps-its-elements.loft >said 2>said2
+--- counts on.c
+6 loft_ph_new(
+39 loft_vec_append(
+--- loft 0 LOFT_NO_APART_MINT=1 --ship --native --native-emit off.c <loft>/tests/scripts/a-vector-built-across-a-writing-call-keeps-its-elements.loft >said 2>said2
+--- counts off.c
+2 loft_ph_new(
+43 loft_vec_append(
+--- loft 0 --native <loft>/tests/scripts/a-vector-built-across-a-writing-call-keeps-its-elements.loft >out 2>err
+--- loft 0 LOFT_NO_APART_MINT=1 --native <loft>/tests/scripts/a-vector-built-across-a-writing-call-keeps-its-elements.loft >out2 2>err2
+--- same out out2
+=== the_switch_emits_no_apart_record
+--- loft 0 --ship --native --native-emit on.c <loft>/tests/scripts/158-apart-records.loft >said 2>said2
+--- counts on.c
+24 __apr(
+19 loft_apr_push(
+--- loft 0 LOFT_NO_APART_RECORDS=1 --ship --native --native-emit off.c <loft>/tests/scripts/158-apart-records.loft >said 2>said2
+--- counts off.c
+0 __apr(
+1 loft_apr_push(
+--- loft 0 --native <loft>/tests/scripts/158-apart-records.loft >out 2>err
+--- loft 0 LOFT_NO_APART_RECORDS=1 --native <loft>/tests/scripts/158-apart-records.loft >out2 2>err2
+--- same out out2
+=== the_switch_leaves_every_record_in_the_store
+--- loft 0 --ship --native --native-emit on.c <loft>/tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft >said 2>said2
+--- counts on.c
+29 __apv(
+--- loft 0 LOFT_NO_APART=1 --ship --native --native-emit off.c <loft>/tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft >said 2>said2
+--- counts off.c
+0 __apv(
+--- loft 0 --native <loft>/tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft >out 2>err
+--- loft 0 LOFT_NO_APART=1 --native <loft>/tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft >out2 2>err2
+--- same out out2
+=== the_switch_emits_no_twin_and_no_twin_call
+--- loft 0 LOFT_NO_RANGED_CALLS=1 --native --native-emit on.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-p-callee-inputs-cells.loft >said 2>said2
+--- counts on.c
+58 __inv(
+26 __vp(
+--- loft 0 LOFT_NO_RANGED_CALLS=1 LOFT_NO_CALLEE_INPUTS=1 --native --native-emit off.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-p-callee-inputs-cells.loft >said 2>said2
+--- counts off.c
+0 __inv(
+0 __vp(
+--- loft 0 LOFT_NO_RANGED_CALLS=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-p-callee-inputs-cells.loft >out 2>err
+--- loft 0 LOFT_NO_RANGED_CALLS=1 LOFT_NO_CALLEE_INPUTS=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-p-callee-inputs-cells.loft >out2 2>err2
+--- same out out2
+=== the_switch_emits_no_twin_and_no_twin_call_for_a_path_argument
+--- loft 0 LOFT_NO_RANGED_CALLS=1 --native --native-emit on.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-ac-vector-param-cells.loft >said 2>said2
+--- counts on.c
+66 __inv(
+--- loft 0 LOFT_NO_RANGED_CALLS=1 LOFT_NO_CALLEE_INPUTS=1 --native --native-emit off.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-ac-vector-param-cells.loft >said 2>said2
+--- counts off.c
+0 __inv(
+--- loft 0 LOFT_NO_RANGED_CALLS=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-ac-vector-param-cells.loft >out 2>err
+--- loft 0 LOFT_NO_RANGED_CALLS=1 LOFT_NO_CALLEE_INPUTS=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-ac-vector-param-cells.loft >out2 2>err2
+--- same out out2
+=== the_switch_restores_every_prefill
+--- loft 0 --native --lean --native-emit on.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-y-complete-write-cells.loft >said 2>said2
+--- counts on.c
+13 loft_fill(
+--- loft 0 LOFT_NO_COMPLETE_WRITE=1 --native --lean --native-emit off.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-y-complete-write-cells.loft >said 2>said2
+--- counts off.c
+19 loft_fill(
+--- loft 0 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-y-complete-write-cells.loft >out 2>err
+--- loft 0 LOFT_NO_COMPLETE_WRITE=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-y-complete-write-cells.loft >out2 2>err2
+--- same out out2
+=== the_switch_restores_the_delivery_copies
+--- loft 0 --native --native-emit on.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-u-retbuf-adopt-cells.loft >said 2>said2
+--- counts on.c
+21 loft_vec_get(
+12 loft_vh_of(
+--- loft 0 LOFT_NO_RETBUF_ADOPT=1 --native --native-emit off.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-u-retbuf-adopt-cells.loft >said 2>said2
+--- counts off.c
+17 loft_vec_get(
+16 loft_vh_of(
+--- loft 0 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-u-retbuf-adopt-cells.loft >out 2>err
+--- loft 0 LOFT_NO_RETBUF_ADOPT=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-u-retbuf-adopt-cells.loft >out2 2>err2
+--- same out out2
+=== the_switch_emits_no_site
+--- loft 0 --native --native-emit on.c <loft>/tests/scripts/158-rotate.loft >said 2>said2
+--- counts on.c
+5 __nk(
+--- loft 0 LOFT_NO_HAND_OVER=1 --native --native-emit off.c <loft>/tests/scripts/158-rotate.loft >said 2>said2
+--- counts off.c
+0 __nk(
+--- loft 0 --native <loft>/tests/scripts/158-rotate.loft >out 2>err
+--- loft 0 LOFT_NO_HAND_OVER=1 --native <loft>/tests/scripts/158-rotate.loft >out2 2>err2
+--- same out out2
+=== the_switch_restores_the_vector_everywhere
+--- loft 0 --native --native-emit on.c <loft>/tests/scripts/157-lazy-split.loft >said 2>said2
+--- counts on.c
+29 loft_ls_of(
+29 loft_ls_next(
+--- loft 0 LOFT_NO_LAZY_SPLIT=1 --native --native-emit off.c <loft>/tests/scripts/157-lazy-split.loft >said 2>said2
+--- counts off.c
+2 loft_ls_of(
+2 loft_ls_next(
+--- loft 0 --native <loft>/tests/scripts/157-lazy-split.loft >out 2>err
+--- loft 0 LOFT_NO_LAZY_SPLIT=1 --native <loft>/tests/scripts/157-lazy-split.loft >out2 2>err2
+--- same out out2
+=== the_switch_restores_the_per_iteration_reads
+--- loft 0 --native --native-emit on.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-s-mint-hoist-cells.loft >said 2>said2
+--- counts on.c
+3 loft_ph_put8(
+10 loft_ph_new(
+--- loft 0 LOFT_NO_MINT_HOIST=1 --native --native-emit off.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-s-mint-hoist-cells.loft >said 2>said2
+--- counts off.c
+0 loft_ph_put8(
+2 loft_ph_new(
+--- loft 0 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-s-mint-hoist-cells.loft >out 2>err
+--- loft 0 LOFT_NO_MINT_HOIST=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-s-mint-hoist-cells.loft >out2 2>err2
+--- same out out2
+=== the_switch_hoists_no_push
+--- loft 0 LOFT_NO_APART_VECTOR=1 --native --native-emit on.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-q-hoisted-push-cells.loft >said 2>said2
+--- counts on.c
+10 loft_ph_put8(
+4 loft_ph_put4(
+39 loft_ph_prealloc(
+--- loft 0 LOFT_NO_APART_VECTOR=1 LOFT_NO_PUSH_HOIST=1 --native --native-emit off.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-q-hoisted-push-cells.loft >said 2>said2
+--- counts off.c
+0 loft_ph_put8(
+0 loft_ph_put4(
+5 loft_ph_prealloc(
+--- loft 0 LOFT_NO_APART_VECTOR=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-q-hoisted-push-cells.loft >out 2>err
+--- loft 0 LOFT_NO_APART_VECTOR=1 LOFT_NO_PUSH_HOIST=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-q-hoisted-push-cells.loft >out2 2>err2
+--- same out out2
+=== the_switch_restores_the_runtime_reads
+--- loft 0 --native --native-emit on.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-n-view-def-header-cells.loft >said 2>said2
+--- counts on.c
+17 loft_vh_of(
+28 loft_vh_same(
+21 loft_vec_get(
+--- loft 0 LOFT_NO_VIEW_HOIST=1 --native --native-emit off.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-n-view-def-header-cells.loft >said 2>said2
+--- counts off.c
+9 loft_vh_of(
+15 loft_vh_same(
+32 loft_vec_get(
+--- loft 0 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-n-view-def-header-cells.loft >out 2>err
+--- loft 0 LOFT_NO_VIEW_HOIST=1 --native <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-n-view-def-header-cells.loft >out2 2>err2
+--- same out out2
+=== the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-apart-records.loft >out 2>err
+--- has out
+apart records ok
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 --ship <loft>/tests/scripts/158-apart-records.loft >o0 2>e0
+--- same out o0
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_APART_RECORDS=1 --ship <loft>/tests/scripts/158-apart-records.loft >o1 2>e1
+--- same out o1
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_HAND_OVER=1 --ship <loft>/tests/scripts/158-apart-records.loft >o2 2>e2
+--- same out o2
+=== the_cells_answer_the_interpreter_in_both_switch_states_under_the_falsifiers
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-rotate.loft >out 2>err
+--- has out
+rotate ok
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 --native <loft>/tests/scripts/158-rotate.loft >o0 2>e0
+--- same out o0
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_HAND_OVER=1 --native <loft>/tests/scripts/158-rotate.loft >o1 2>e1
+--- same out o1
+=== the_cells_of_an_apart_value_hold_on_the_release_build
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 --ship <loft>/tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 LOFT_NO_APART=1 --ship <loft>/tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft >out 2>err
+--- has out
+ok
+=== the_vector_cells_hold_with_the_rule_off
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 LOFT_NO_APART_VECTOR=1 --native <loft>/tests/scripts/a-local-float-vector-lives-in-an-inline-buffer.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 LOFT_NO_APART_VECTOR=1 --ship <loft>/tests/scripts/a-local-float-vector-lives-in-an-inline-buffer.loft >out 2>err
+--- has out
+ok
+=== the_roots_and_the_twins_are_where_the_cells_say
+--- loft 0 --ship --native --native-emit on.c <loft>/tests/scripts/a-decoded-value-is-read-at-its-position.loft >said 2>said2
+--- has on.c n_checked__fr(loft_cx
+__ps(cx
+--- has on.c n_deep__fr(loft_cx
+__ps(cx
+--- has on.c n_err_code__fr(loft_cx
+__ps(cx
+--- has on.c n_find__fr(loft_cx
+__ps(cx
+--- has on.c n_flag__fr(loft_cx
+__ps(cx
+--- has on.c n_flag_num__fr(loft_cx
+__ps(cx
+--- has on.c n_has_key__fr(loft_cx
+__ps(cx
+--- has on.c n_lookup__fr(loft_cx
+__ps(cx
+--- has on.c n_num__fr(loft_cx
+__ps(cx
+--- has on.c n_req_op__fr(loft_cx
+__ps(cx
+--- has on.c n_status__fr(loft_cx
+__ps(cx
+--- has on.c n_total__fr(loft_cx
+__ps(cx
+--- counts on.c
+60 __ps(cx
+14 __psw
+2  n_dec__ps(loft_cx
+2  n_find_in__ps(loft_cx
+2  n_get__ps(loft_cx
+2  n_get_at__ps(loft_cx
+2  n_map_at__ps(loft_cx
+2  n_num_of__ps(loft_cx
+2  n_rd__ps(loft_cx
+2  n_sum_items__ps(loft_cx
+2  n_text_of__ps(loft_cx
+=== the_switch_builds_every_decoded_value
+--- loft 0 LOFT_NO_DECODE_STRUCTURE=1 --ship --native --native-emit off.c <loft>/tests/scripts/a-decoded-value-is-read-at-its-position.loft >said 2>said2
+--- lacks off.c
+__ps(
+__psw
+=== the_cells_of_a_decoded_value_hold_on_the_release_build
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 --ship <loft>/tests/scripts/a-decoded-value-is-read-at-its-position.loft >out 2>err
+--- has out
+done
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 LOFT_NO_DECODE_STRUCTURE=1 --ship <loft>/tests/scripts/a-decoded-value-is-read-at-its-position.loft >out 2>err
+--- has out
+done
+=== the_roots_and_the_region_are_where_the_cells_say
+--- loft 0 --ship --native --native-emit on.c <loft>/tests/scripts/a-decoded-text-is-read-where-it-lies.loft >said 2>said2
+--- has on.c n_copied(loft_cx
+cx->dv_frame = v
+--- has on.c n_count_unread(loft_cx
+cx->dv_frame = v
+--- has on.c n_first_key__wr(loft_cx
+cx->dv_frame = v
+--- has on.c n_lookup(loft_cx
+cx->dv_frame = v
+--- has on.c n_measure(loft_cx
+cx->dv_frame = v
+--- has on.c n_mixed(loft_cx
+cx->dv_frame = v
+--- has on.c n_nested__wr(loft_cx
+cx->dv_frame = v
+--- has on.c n_shout(loft_cx
+cx->dv_frame = v
+--- has on.c n_walk_values(loft_cx
+cx->dv_frame = v
+--- counts on.c
+9 cx->dv_frame = v
+6 /* @FR-R-DecodeView */
+2  n_dec__dv%%(loft_cx%%) {
+2  n_get__dv%%(loft_cx%%) {
+4  n_read_v__dv%%(loft_cx%%) {
+2  n_text_of__dv%%(loft_cx%%) {
+=== the_switch_keeps_every_field_owned
+--- loft 0 LOFT_NO_DECODE_VIEW=1 --ship --native --native-emit off.c <loft>/tests/scripts/a-decoded-text-is-read-where-it-lies.loft >said 2>said2
+--- lacks off.c
+cx->dv_frame = v
+/* @FR-R-DecodeView */
+n_dec__dv
+n_get__dv
+n_read_v__dv
+n_text_of__dv
+=== the_cells_of_a_decoded_text_hold_on_the_release_build
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 --ship <loft>/tests/scripts/a-decoded-text-is-read-where-it-lies.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 LOFT_NO_DECODE_VIEW=1 --ship <loft>/tests/scripts/a-decoded-text-is-read-where-it-lies.loft >out 2>err
+--- has out
+ok
+=== direct_slice_and_byte_range_field_literals_are_admitted_as_spans
+--- file p.loft
+enum Val {
+  VNull,
+  VInt { value: integer },
+  VText { value: text },
+  VBytes { value: vector<u8> },
+  VMap { entries: vector<Entry> },
+}
+struct Entry { key: Val, value: Val }
+struct Dec { value: Val, next: integer, ok: boolean }
+
+fn read_v(bytes: vector<u8>, pos: integer, depth: integer) -> Dec {
+  n = len(bytes);
+  if pos + 1 >= n || depth > 8 { return Dec { value: VNull, next: pos, ok: false }; }
+  tag = bytes[pos] ?? 0;
+  arg = bytes[pos + 1] ?? 0;
+  at = pos + 2;
+  if tag == 1 { return Dec { value: VInt { value: arg - 100 }, next: at, ok: true }; }
+  if tag == 3 {
+    if at + arg > n { return Dec { value: VNull, next: pos, ok: false }; }
+    return Dec { value: VBytes { value: bytes[at..at + arg] }, next: at + arg, ok: true };
+  }
+  if tag == 2 {
+    if at + arg > n { return Dec { value: VNull, next: pos, ok: false }; }
+    return Dec { value: VText { value: text_from_byte_range(bytes, at, at + arg) }, next: at + arg, ok: true };
+  }
+  if tag == 4 {
+    entries: vector<Entry> = [];
+    p = at;
+    mok = true;
+    for _ in 0..arg {
+      kd = read_v(bytes, p, depth + 1);
+      if !kd.ok { mok = false; break; }
+      vd = read_v(bytes, kd.next, depth + 1);
+      if !vd.ok { mok = false; break; }
+      entries += [Entry { key: kd.value, value: vd.value }];
+      p = vd.next;
+    }
+    if !mok { return Dec { value: VNull, next: pos, ok: false }; }
+    return Dec { value: VMap { entries: entries }, next: p, ok: true };
+  }
+  return Dec { value: VNull, next: pos, ok: false };
+}
+
+fn dec(bytes: vector<u8>) -> Dec { read_v(bytes, 0, 0) }
+
+fn lookup_op(frame: vector<u8>, want: text) -> text {
+  d = dec(frame);
+  if !d.ok { return "bad"; }
+  match d.value {
+    VMap { entries } => {
+      for e in entries {
+        match e.key {
+          VText { value } => {
+            if value == want {
+              match e.value { VText { value: v } => { return "{v}:{len(entries)}"; }, _ => {} }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  return "miss";
+}
+
+fn main() {
+  // Map of 2 entries: ("op" -> "ping"), ("raw" -> bytes [9, 8, 7])
+  frame: vector<u8> = [
+    4, 2,
+    2, 2, 111 as u8, 112 as u8,
+    2, 4, 112 as u8, 105 as u8, 110 as u8, 103 as u8,
+    2, 3, 114 as u8, 97 as u8, 119 as u8,
+    3, 3, 9, 8, 7
+  ];
+  bad: vector<u8> = [4, 2, 2, 2, 111 as u8, 112 as u8, 2, 9, 65 as u8];
+  println("{lookup_op(frame, \"op\")} {lookup_op(frame, \"nope\")} {lookup_op(bad, \"op\")}");
+}
+--- loft 0 --ship --native --native-emit p.c p.loft >said 2>said2
+--- has p.c
+cx->dv_frame = v
+/* @FR-R-DecodeView */
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --interpret p.loft
+ping:2 miss bad
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --ship p.loft
+ping:2 miss bad
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_DECODE_VIEW=1 --ship p.loft
+ping:2 miss bad
+=== a_bind_nothing_reads_after_leaves_no_store_test
+--- loft 0 introspect <loft>/tests/fixtures/closure_bind_move.loft >ir 2>said
+--- lacks ir n_every_pass:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_one_pass:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_called_before:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_per_arm:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_built_scalar:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_built_vector:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_built_on_some:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_built_per_arm:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_built_generator:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_waits_twice:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_waits_on_one_path:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_waits_in_a_pass:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- lacks ir n_lent_to_a_call:ir
+OpDistinctStore
+OpStoreLive
+OpFnRefDetachShared
+--- has ir n_called_after:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_two_names:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_handed_on:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_built_capture_read:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_built_view_read:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_built_outer:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_waits_past_no_pass:ir
+OpDistinctStore
+OpFnRefDetachShared
+=== the_switch_puts_the_store_tests_back
+--- loft 0 LOFT_NO_KEEP_MOVE=1 introspect <loft>/tests/fixtures/closure_bind_move.loft >ir 2>said
+--- has ir n_every_pass:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_one_pass:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_called_before:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_per_arm:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_built_scalar:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_built_vector:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_built_on_some:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_built_per_arm:ir
+OpDistinctStore
+OpStoreLive
+--- has ir n_built_generator:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_waits_twice:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_waits_on_one_path:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_waits_in_a_pass:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_lent_to_a_call:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_called_after:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_two_names:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_handed_on:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- has ir n_built_capture_read:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_built_view_read:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_built_outer:ir
+OpDistinctStore
+OpFnRefDetachShared
+OpStoreLive
+--- has ir n_waits_past_no_pass:ir
+OpDistinctStore
+OpFnRefDetachShared
+=== a_loop_calling_an_in_place_setter_hoists_and_a_grower_blocks
+--- file p.loft
+struct Cv { data: vector<integer>, count: integer }
+fn setp(cv: Cv, i: integer, v: integer) { d = &cv.data; if i >= 0 && i < len(d) { d[i] = v; } }
+fn grow(cv: Cv, v: integer) { cv.data += [v]; }
+fn c_setter() -> integer {
+  src: vector<integer> = [3, 5, 7, 9];
+  cv = Cv { data: [0, 0, 0, 0], count: 0 };
+  for i in 0..len(src) { setp(cv, i, src[i]? * 2); }
+  cv.data[3]?
+}
+fn c_grower() -> integer {
+  cv = Cv { data: [1, 2, 3], count: 0 };
+  s = 0;
+  for i in 0..3 { s += cv.data[i]?; grow(cv, 10 + i); }
+  s
+}
+fn main() { println("{c_setter()} {c_grower()}"); }
+--- loft 0 --native-emit p.c p.loft >said 2>said2
+--- counts p.c n_c_setter__fr(loft_cx
+1 loft_vh_of(cx, loft_field(
+--- counts p.c n_c_setter(loft_cx
+0 loft_vh_of(cx, loft_field(
+--- lacks p.c n_c_grower__fr(loft_cx
+loft_vh_of(
+--- lacks p.c n_c_grower(loft_cx
+loft_vh_of(
+--- loft 0 LOFT_NO_INPLACE_CALLEE_HOIST=1 LOFT_NO_APART_HEADERS=1 --native-emit off.c p.loft >said 2>said2
+--- lacks off.c n_c_setter__fr(loft_cx
+loft_vh_of(
+--- lacks off.c n_c_setter(loft_cx
+loft_vh_of(
+=== a_static_dispatched_call_lowers_to_a_direct_call
+--- file p.loft
+enum Entity { Fireball { n: integer }, IceWall { n: integer }, Crate { n: integer } }
+fn hit(f: Fireball, w: IceWall) -> integer { f.n * 10 + w.n }
+fn hit(f: Fireball, c: Crate) -> integer { f.n * 100 + c.n }
+fn hit(a: Entity, b: Entity) -> integer { a.n * 0 + b.n * 0 }
+fn main() {
+  f = Fireball { n: 1 };
+  w = IceWall { n: 2 };
+  c = Crate { n: 3 };
+  println("{hit(f, w)} {hit(f, c)}");
+}
+--- file m.loft
+enum Entity { Fireball { n: integer }, IceWall { n: integer }, Crate { n: integer } }
+fn hit_fw(f: Fireball, w: IceWall) -> integer { f.n * 10 + w.n }
+fn hit_fc(f: Fireball, c: Crate) -> integer { f.n * 100 + c.n }
+fn hit_ee(a: Entity, b: Entity) -> integer { a.n * 0 + b.n * 0 }
+fn main() {
+  f = Fireball { n: 1 };
+  w = IceWall { n: 2 };
+  c = Crate { n: 3 };
+  println("{hit_fw(f, w)} {hit_fc(f, c)}");
+}
+--- loft 0 --introspect p.loft >ir 2>said
+--- loft 0 --introspect m.loft >mono 2>said
+--- lacks ir
+t_6Entity_hit
+--- order ir n_main
+0[0]: return-address  @abs=
+0[8]: ReserveFrame(size=64)
+3[72]: InitText(var[8]) var=__work_1[8]:text
+6[72]: [6] InitRef(var[32]) var=f[32]:ref(Fireball)
+9[72]: DatabaseNP(var[32], db_tp=
+) type=Fireball
+15[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+18[88]: ConstInt(val=1) -> integer
+27[96]: SetInt(v1: ref(reference), fld=8, val: integer)
+30[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+33[88]: ConstEnum(val=1) -> boolean
+35[96]: SetEnum(v1: ref(reference), fld=0, val: boolean)
+38[72]: [7] InitRef(var[44]) var=w[44]:ref(IceWall)
+41[72]: DatabaseNP(var[44], db_tp=
+) type=IceWall
+47[72]: VarRef(var[44]) -> ref(reference) type=IceWall
+var=w[44]:ref(IceWall)
+50[88]: ConstInt(val=2) -> integer
+59[96]: SetInt(v1: ref(reference), fld=8, val: integer)
+62[72]: VarRef(var[44]) -> ref(reference) type=IceWall
+var=w[44]:ref(IceWall)
+65[88]: ConstEnum(val=2) -> boolean
+67[96]: SetEnum(v1: ref(reference), fld=0, val: boolean)
+70[72]: [8] InitRef(var[56]) var=c[56]:ref(Crate)
+73[72]: DatabaseNP(var[56], db_tp=
+) type=Crate
+79[72]: VarRef(var[56]) -> ref(reference) type=Crate
+var=c[56]:ref(Crate)
+82[88]: ConstInt(val=3) -> integer
+91[96]: SetInt(v1: ref(reference), fld=8, val: integer)
+94[72]: VarRef(var[56]) -> ref(reference) type=Crate
+var=c[56]:ref(Crate)
+97[88]: ConstEnum(val=3) -> boolean
+99[96]: SetEnum(v1: ref(reference), fld=0, val: boolean)
+102[72]: [9] ClearText(var[8]) var=__work_1[8]:text
+105[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+108[88]: VarRef(var[44]) -> ref(reference) type=IceWall
+var=w[44]:ref(IceWall)
+111[104]: Call(d_nr=
+, args_size=32, fn=f_16Fireball#IceWall_hit)
+130[80]: ConstInt(val=0) -> integer
+139[88]: FormatInt(var[8], val: integer, radix=10, width: integer, token=32, plus=false, note=false, dir=2)
+147[72]: ConstText(_value=" ") -> text
+150[88]: AppendText(var[8], v1: text)
+153[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+156[88]: VarRef(var[56]) -> ref(reference) type=Crate
+var=c[56]:ref(Crate)
+159[104]: Call(d_nr=
+, args_size=32, fn=f_14Fireball#Crate_hit)
+178[80]: ConstInt(val=0) -> integer
+187[88]: FormatInt(var[8], val: integer, radix=10, width: integer, token=32, plus=false, note=false, dir=2)
+195[72]: VarText(var[8]) -> text var=__work_1[8]:text
+198[88]: Call(d_nr=
+, args_size=16, fn=n_println)
+217[72]: VarRef(var[56]) -> ref(reference) type=Crate
+var=c[56]:ref(Crate)
+220[88]: FreeRef(v1: ref(reference)) ; [store-free]
+221[72]: InitRefSentinel(var[56])
+224[72]: VarRef(var[44]) -> ref(reference) type=IceWall
+var=w[44]:ref(IceWall)
+227[88]: FreeRef(v1: ref(reference)) ; [store-free]
+228[72]: InitRefSentinel(var[44])
+231[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+234[88]: FreeRef(v1: ref(reference)) ; [store-free]
+235[72]: InitRefSentinel(var[32])
+238[72]: FreeText(var[8])
+241[72]: Return(ret=0, value=0, discard=72)
+--- order mono n_main
+0[0]: return-address  @abs=
+0[8]: ReserveFrame(size=64)
+3[72]: InitText(var[8]) var=__work_1[8]:text
+6[72]: [6] InitRef(var[32]) var=f[32]:ref(Fireball)
+9[72]: DatabaseNP(var[32], db_tp=
+) type=Fireball
+15[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+18[88]: ConstInt(val=1) -> integer
+27[96]: SetInt(v1: ref(reference), fld=8, val: integer)
+30[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+33[88]: ConstEnum(val=1) -> boolean
+35[96]: SetEnum(v1: ref(reference), fld=0, val: boolean)
+38[72]: [7] InitRef(var[44]) var=w[44]:ref(IceWall)
+41[72]: DatabaseNP(var[44], db_tp=
+) type=IceWall
+47[72]: VarRef(var[44]) -> ref(reference) type=IceWall
+var=w[44]:ref(IceWall)
+50[88]: ConstInt(val=2) -> integer
+59[96]: SetInt(v1: ref(reference), fld=8, val: integer)
+62[72]: VarRef(var[44]) -> ref(reference) type=IceWall
+var=w[44]:ref(IceWall)
+65[88]: ConstEnum(val=2) -> boolean
+67[96]: SetEnum(v1: ref(reference), fld=0, val: boolean)
+70[72]: [8] InitRef(var[56]) var=c[56]:ref(Crate)
+73[72]: DatabaseNP(var[56], db_tp=
+) type=Crate
+79[72]: VarRef(var[56]) -> ref(reference) type=Crate
+var=c[56]:ref(Crate)
+82[88]: ConstInt(val=3) -> integer
+91[96]: SetInt(v1: ref(reference), fld=8, val: integer)
+94[72]: VarRef(var[56]) -> ref(reference) type=Crate
+var=c[56]:ref(Crate)
+97[88]: ConstEnum(val=3) -> boolean
+99[96]: SetEnum(v1: ref(reference), fld=0, val: boolean)
+102[72]: [9] ClearText(var[8]) var=__work_1[8]:text
+105[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+108[88]: VarRef(var[44]) -> ref(reference) type=IceWall
+var=w[44]:ref(IceWall)
+111[104]: Call(d_nr=
+, args_size=32, fn=n_hit_fw)
+130[80]: ConstInt(val=0) -> integer
+139[88]: FormatInt(var[8], val: integer, radix=10, width: integer, token=32, plus=false, note=false, dir=2)
+147[72]: ConstText(_value=" ") -> text
+150[88]: AppendText(var[8], v1: text)
+153[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+156[88]: VarRef(var[56]) -> ref(reference) type=Crate
+var=c[56]:ref(Crate)
+159[104]: Call(d_nr=
+, args_size=32, fn=n_hit_fc)
+178[80]: ConstInt(val=0) -> integer
+187[88]: FormatInt(var[8], val: integer, radix=10, width: integer, token=32, plus=false, note=false, dir=2)
+195[72]: VarText(var[8]) -> text var=__work_1[8]:text
+198[88]: Call(d_nr=
+, args_size=16, fn=n_println)
+217[72]: VarRef(var[56]) -> ref(reference) type=Crate
+var=c[56]:ref(Crate)
+220[88]: FreeRef(v1: ref(reference)) ; [store-free]
+221[72]: InitRefSentinel(var[56])
+224[72]: VarRef(var[44]) -> ref(reference) type=IceWall
+var=w[44]:ref(IceWall)
+227[88]: FreeRef(v1: ref(reference)) ; [store-free]
+228[72]: InitRefSentinel(var[44])
+231[72]: VarRef(var[32]) -> ref(reference) type=Fireball
+var=f[32]:ref(Fireball)
+234[88]: FreeRef(v1: ref(reference)) ; [store-free]
+235[72]: InitRefSentinel(var[32])
+238[72]: FreeText(var[8])
+241[72]: Return(ret=0, value=0, discard=72)
+=== keyed_element_is_typed_as_a_borrow
+--- file p.loft
+struct Z { q: integer, r: integer }
+fn zmake(n: integer) -> hash<Z[q, r]> {
+  zv: hash<Z[q, r]> = [];
+  for zi in 0..n { zv[zi + 7, 0] = Z { q: zi + 7, r: 0 }; }
+  zv
+}
+fn ztail(n: integer) -> Z { zmake(n)[7, 0] ?? Z { q: -1, r: -1 } }
+fn main() { println("{ztail(3).q}"); }
+--- loft 0 introspect p.loft >ir 2>said
+--- has ir n_ztail:ir
+inline_container
+materialized_view_return
+--- loft 0 --interpret p.loft
+7
+=== the_c_guards_the_walk_and_calls_the_ranged_twin
+--- loft 0 --emit-c on.c <loft>/tests/scripts/a-window-walk-guards-its-bounds-once-and-calls-plain-helpers.loft >said 2>said2
+--- has on.c
++ UINT64_C(1048576) <= UINT64_C(2097152)
+__rg(
+--- loft 0 LOFT_NO_RANGED_CALLS=1 --emit-c off.c <loft>/tests/scripts/a-window-walk-guards-its-bounds-once-and-calls-plain-helpers.loft >said 2>said2
+--- lacks off.c
+UINT64_C(1048576)
+__rg(
+=== a_run_of_one_constant_is_one_fill_and_anything_else_keeps_its_pushes
+--- loft 0 introspect <loft>/tests/scripts/a-run-of-one-constant-is-one-repeat-fill.loft >ir 2>said
+--- loft 0 LOFT_NO_REPEAT_RUN=1 introspect <loft>/tests/scripts/a-run-of-one-constant-is-one-repeat-fill.loft >off 2>said
+--- counts ir n_zero:ir
+1 OpAppendCopy(
+--- lacks off n_zero:ir
+OpAppendCopy(
+--- counts ir n_r2:ir
+1 OpAppendCopy(
+--- lacks off n_r2:ir
+OpAppendCopy(
+--- counts ir n_r3:ir
+1 OpAppendCopy(
+--- lacks off n_r3:ir
+OpAppendCopy(
+--- counts ir n_r4:ir
+0 OpAppendCopy(
+--- lacks off n_r4:ir
+OpAppendCopy(
+--- counts ir n_r5:ir
+2 OpAppendCopy(
+--- lacks off n_r5:ir
+OpAppendCopy(
+--- counts ir n_r6:ir
+2 OpAppendCopy(
+--- lacks off n_r6:ir
+OpAppendCopy(
+--- counts ir n_r7:ir
+1 OpAppendCopy(
+--- lacks off n_r7:ir
+OpAppendCopy(
+--- counts ir n_r8:ir
+1 OpAppendCopy(
+--- lacks off n_r8:ir
+OpAppendCopy(
+--- counts ir n_r9:ir
+0 OpAppendCopy(
+--- lacks off n_r9:ir
+OpAppendCopy(
+--- counts ir n_r11:ir
+1 OpAppendCopy(
+--- lacks off n_r11:ir
+OpAppendCopy(

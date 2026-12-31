@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a program copies out of a container that changes while a view of it is in use (@FR-B-Disturb).
+// The cases are `said/calls_disturb.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: what the program prints, the copies `LOFT_TRACE_DISTURB` names, and the advice.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_what_is_copied_out_of_a_container_that_changes() { called::holds("calls_disturb", 10); }

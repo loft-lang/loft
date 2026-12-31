@@ -1,0 +1,68 @@
+// The field answered is handed over in its record's own store, at an exit that also releases a
+// local another exit may answer.
+//
+// @FR-R-ReturnField, @FR-N-Store, @FR-O-Unique.
+// @falsified-at: 73d1ae8285
+//   CHANNEL: interp, native
+//   WITNESS: "Incorrect var __ret_3[65535]": the compiler stops on `chosen`.
+//   HOLDS: `early`, whose local is bound after the first exit, compiled there.
+//
+// In a function that may answer null, the copy of a field stands behind a test and binds the
+// answer, and the frees after it are kept off that answer.  The hand-over takes the bind away
+// with the copy; the free of `o`, which the last exit answers, still named it.
+
+struct In { n: integer, tag: text }
+struct Pair { a: In, b: In }
+
+fn made(n: integer) -> Pair {
+  Pair { a: In { n: n, tag: "a{n}" }, b: In { n: n + 1, tag: "b{n}" } }
+}
+
+fn through(p: Pair) -> Pair { p }
+
+fn part(n: integer) -> In { In { n: n, tag: "p{n}" } }
+
+fn maybe(v: vector<In>, i: integer) -> In? {
+  if i > 2 { null } else { v[i] ?? part(i) }
+}
+
+fn chosen(v: vector<In>, p: Pair, i: integer) -> In? {
+  o = maybe(v, i);
+  d = through(p);
+  if i == 1 { return d.a; }
+  if i == 2 { return o; }
+  o = maybe(v, i + 1);
+  if o == null { return d.b; }
+  o
+}
+
+fn early(v: vector<In>, p: Pair, i: integer) -> In? {
+  d = through(p);
+  if i == 1 { return d.a; }
+  c = maybe(v, i);
+  if c == null { return null; }
+  c
+}
+
+fn said(r: In?) -> text {
+  if r == null { "null" } else { "{r!.n}{r!.tag}" }
+}
+
+fn test_each_exit_answers_its_own() {
+  v = [part(0), part(1)];
+  p = made(7);
+  want = ["1p1", "7a7", "2p2", "8b7"];
+  first = ["0p0", "7a7", "2p2", "null"];
+  for round in 0..3 {
+    for i in 0..4 {
+      assert(said(chosen(v, p, i)) == want[i]!, "chosen {round}.{i}");
+      assert(said(early(v, p, i)) == first[i]!, "early {round}.{i}");
+    }
+  }
+  assert(len(v) == 2 && said(v[0]) == "0p0" && said(v[1]) == "1p1", "the list is as it was");
+  assert(said(p.a) == "7a7" && said(p.b) == "8b7", "the pair is as it was");
+}
+
+fn main() {
+  test_each_exit_answers_its_own();
+}
