@@ -440,7 +440,7 @@ impl State {
             }
             return Ok(());
         }
-        let vars = &d.def(fn_d_nr).variables();
+        let vars = &d.body(fn_d_nr).variables();
         writeln!(
             f,
             "[STACK] variables for fn_d_nr={fn_d_nr} ({}):",
@@ -710,7 +710,8 @@ impl State {
             return out;
         }
         let def = data.def(fn_d_nr);
-        let vars = &def.variables();
+        let def_body = data.body(fn_d_nr);
+        let vars = &def_body.variables();
         // @PLN120 A — liveness comes from the one frame query, so this panel and the
         // captured breakpoint frame cannot drift apart.  It returns only the locals
         // in lexical scope at `code_pos`, each tagged with whether the frame still
@@ -969,7 +970,7 @@ impl State {
         // Sort by slot, then by liveness so live variables come first within
         // each slot (slot coalescing groups multiple vars at the same offset).
         vars.sort_by_key(|v| (v.slot, !v.live));
-        let total_vars = data.def(fn_d_nr).variables().count();
+        let total_vars = data.body(fn_d_nr).variables().count();
         let live_count = vars.iter().filter(|v| v.live).count();
         // When LOFT_DUMP_VARS_LIVE is set, hide stale (slot-coalesced inactive)
         // variables — only show what is actually live at this code position.
@@ -1062,7 +1063,7 @@ impl State {
                 "{}: {}[{stack_pos}]",
                 data.attr_name(d_nr, a_nr),
                 data.attr_type(d_nr, a_nr)
-                    .show(data, data.def(d_nr).variables())
+                    .show(data, data.body(d_nr).variables())
             )?;
             stack_pos += size(&data.attr_type(d_nr, a_nr), &Context::Argument);
         }
@@ -1073,7 +1074,7 @@ impl State {
                 " -> {}",
                 data.def(d_nr)
                     .returned
-                    .show(data, data.def(d_nr).variables())
+                    .show(data, data.body(d_nr).variables())
             )?;
         }
         writeln!(f)?;
@@ -1134,7 +1135,7 @@ impl State {
                 f,
                 "{}: {}",
                 a.name,
-                a.typedef.show(data, data.def(d_nr).variables())
+                a.typedef.show(data, data.body(d_nr).variables())
             )?;
         } else {
             write!(f, "{}={}", a.name, self.dump_attribute(a))?;
@@ -1217,7 +1218,7 @@ impl State {
                 write!(
                     f,
                     " -> {}",
-                    def.returned().show(data, data.def(d_nr).variables())
+                    def.returned().show(data, data.body(d_nr).variables())
                 )?;
             }
             if let Some(t) = self.types.get(&p)
@@ -1235,7 +1236,7 @@ impl State {
                 }
             }
             if annotate_slots && let Some(v) = self.vars.get(&p) {
-                let vars = data.def(d_nr).variables();
+                let vars = data.body(d_nr).variables();
                 write!(
                     f,
                     " var={}[{}]:{}",
@@ -1758,7 +1759,7 @@ impl State {
                     let annotation =
                         if config.annotate_slots && d_nr != u32::MAX && code != u32::MAX {
                             self.vars.get(&key).map_or(String::new(), |&v| {
-                                format!("={}", data.def(d_nr).variables().name(v))
+                                format!("={}", data.body(d_nr).variables().name(v))
                             })
                         } else {
                             String::new()
@@ -1785,7 +1786,7 @@ impl State {
                     let annotation =
                         if config.annotate_slots && d_nr != u32::MAX && code != u32::MAX {
                             if let Some(&v) = self.vars.get(&code) {
-                                format!("={}", data.def(d_nr).variables().name(v))
+                                format!("={}", data.body(d_nr).variables().name(v))
                             } else {
                                 String::new()
                             }

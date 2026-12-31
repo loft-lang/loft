@@ -91,10 +91,11 @@ fn drop_in(data: &Data, d: u32, ops: &mut [Value], replace: u32, field: u32) -> 
             // A view no statement replaces its buffer with is not this rule's pattern.
             if crate::rewrite_census::declines_wanted() && replaces(after, replace, b, x) {
                 let def = data.def(d);
+                let def_body = data.body(d);
                 crate::rewrite_census::declined_in(
                     "R-SelfReplace",
                     def.name(),
-                    def.variables().name(x),
+                    def_body.variables().name(x),
                     why,
                 );
             }
@@ -131,7 +132,7 @@ pub fn rewrite_program(data: &mut Data) {
         if data.def_type(d) != DefType::Function || !data.def(d).is_loft_defined() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d_nr].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr].code, Value::Null);
         if let Value::Block(b) = code.unspan_mut() {
             let n = drop_in(data, d, &mut b.operators, replace, field);
             if n > 0 && trace() {
@@ -139,7 +140,7 @@ pub fn rewrite_program(data: &mut Data) {
             }
             fired += n;
         }
-        data.definitions[d_nr].code = code;
+        data.bodies[d_nr].code = code;
     }
     // @decline-owed: a view bound outside the body's own statement list; one whose view or
     //   buffer is disturbed after the bind reports

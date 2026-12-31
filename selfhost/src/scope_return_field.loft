@@ -40,8 +40,8 @@ struct Cx {
 }
 
 // Every admitted field return of `d`.
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
-  if env_variable("LOFT_NO_RETURN_FIELD") != null || !binds::is_loft_defined(d) {
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_RETURN_FIELD") != null || !binds::is_loft_defined(d, d_body) {
     return code;
   }
   ops = ops_of(b) ?? return code;
@@ -77,8 +77,8 @@ fn ops_of(b: ir::Bundle) -> Ops? {
 // exit whose operators are `bl_ops`?  The source half of the admission (the copy reads a field of
 // a record local the frame owns), asked by the scope pass before it releases a return join per
 // arm; `false` where this pass never takes the exit.
-pub fn may_take(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function, bl_ops: vector<ir::Node>) -> boolean {
-  if env_variable("LOFT_NO_RETURN_FIELD") != null || !binds::is_loft_defined(d) {
+pub fn may_take(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Node, f: ir::Function, bl_ops: vector<ir::Node>) -> boolean {
+  if env_variable("LOFT_NO_RETURN_FIELD") != null || !binds::is_loft_defined(d, d_body) {
     return false;
   }
   ops = ops_of(b) ?? return false;

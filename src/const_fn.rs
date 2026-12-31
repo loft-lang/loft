@@ -39,7 +39,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
     if !crate::keys::const_view_enabled() || data.def_type(d_nr) != DefType::Function {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     if data.def(d_nr).literal_const != u32::MAX {
         copy_from_twin(&mut code, data, database, d_nr);
     }
@@ -47,7 +47,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
         &mut |n| matches!(n, Value::Call(f, _) if data.def(*f).literal_const != u32::MAX),
     );
     if calls_one {
-        let n_vars = data.def(d_nr).variables().var_count();
+        let n_vars = data.body(d_nr).variables().var_count();
         let marked = |f: u32| data.def(f).literal_const != u32::MAX;
         let uses = crate::use_analysis::read_only_uses(&code, n_vars, data, &marked, true);
         let mut cx = Cx {
@@ -72,7 +72,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
             }
         }
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 struct Cx<'a> {

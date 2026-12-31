@@ -56,8 +56,8 @@ pub fn ref_arg_offsets(def: &Definition) -> Vec<u32> {
 /// stepped width as `scopes.rs` lays them — which the first resume zeroes, so a local never
 /// written reads back empty when an abandoned frame is released.
 #[must_use]
-pub fn zone2_size(def: &Definition) -> usize {
-    let vars = &def.variables();
+pub fn zone2_size(def_body: &crate::data::Body) -> usize {
+    let vars = &def_body.variables();
     let step = |s: u16| crate::variables::aligned_stack_step(u32::from(s)) as u16;
     let local_start: u16 = vars
         .arguments()
@@ -82,8 +82,8 @@ pub fn zone2_size(def: &Definition) -> usize {
 
 /// The slots of the text locals, whose texts an abandoned suspended frame releases.
 #[must_use]
-pub fn text_local_slots(def: &Definition) -> Vec<u16> {
-    let vars = &def.variables();
+pub fn text_local_slots(def_body: &crate::data::Body) -> Vec<u16> {
+    let vars = &def_body.variables();
     (0..vars.count())
         .filter(|&v| !vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Text(_)))
         .map(|v| vars.stack(v))
@@ -104,15 +104,15 @@ pub fn text_local_slots(def: &Definition) -> Vec<u16> {
 /// step into a `_ncr_N` and hands it to `x`), and what its slot still names is another's or
 /// gone.  `LOFT_NO_STOP_ENDED_LOCALS=1` releases such a local too.
 #[must_use]
-pub fn owned_store_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16> {
+pub fn owned_store_locals(data: &crate::data::Data, def: &Definition, def_body: &crate::data::Body) -> Vec<u16> {
     use crate::data::Value;
-    let vars = &def.variables();
+    let vars = &def_body.variables();
     let by_body = !crate::env_once!(std::env::var_os("LOFT_NO_STOPPED_FRAME_CASCADE").is_some());
     let free_ref = data.def_nr("OpFreeRef");
     // What the body releases each local with: `Some(true)` a plain `OpFreeRef`, `Some(false)`
     // only a guarded one (`OpFreeRefIfDistinct`, `…OrHandUp`, …), `None` nothing.
     let mut released: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Call(d, args) = n
             && let Some(Value::Var(x)) = args.first().map(Value::unspan)
             && data.def(*d).name().starts_with("OpFreeRef")
@@ -125,7 +125,7 @@ pub fn owned_store_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16
     let by_scope = !crate::env_once!(std::env::var_os("LOFT_NO_STOP_ENDED_LOCALS").is_some());
     let mut stops: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
     if by_scope {
-        yields_by_scope(def.code(), &mut stops);
+        yields_by_scope(def_body.code(), &mut stops);
     }
     (0..vars.count())
         .filter(|&v| {
@@ -164,7 +164,7 @@ pub fn owned_store_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16
 /// the body runs none on it — the skip-capable `OpDropAllExcept` included, whose skip only
 /// its own site knows.  `LOFT_NO_STOPPED_FRAME_CASCADE=1` answers `None` throughout.
 #[must_use]
-pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, v: u16) -> Option<u32> {
+pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, def_body: &crate::data::Body, v: u16) -> Option<u32> {
     use crate::data::Value;
     if crate::env_once!(std::env::var_os("LOFT_NO_STOPPED_FRAME_CASCADE").is_some()) {
         return None;
@@ -173,12 +173,12 @@ pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, v: u16) -> Op
     // stop: a discarded value's `_discard_N` runs its hook at its statement's end, and its
     // slot then holds a sibling scope's value.  Its routine runs only where the scope holds
     // them all; elsewhere the release frees its store plainly, as before.
-    let scope = def.variables().scope(v);
-    if !every_yield_inside(def.code(), scope, false) {
+    let scope = def_body.variables().scope(v);
+    if !every_yield_inside(def_body.code(), scope, false) {
         return None;
     }
     let mut found = None;
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if found.is_none()
             && let Value::Call(d, args) = n
             && let [a] = args.as_slice()
@@ -198,9 +198,9 @@ pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, v: u16) -> Op
 /// its closure is left out: a stopped frame cannot ask, and the closure stays allocated.
 /// `LOFT_NO_STOP_FN_LOCALS=1` answers none.
 #[must_use]
-pub fn stopped_fn_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16> {
+pub fn stopped_fn_locals(data: &crate::data::Data, def_body: &crate::data::Body) -> Vec<u16> {
     use crate::data::Value;
-    let vars = &def.variables();
+    let vars = &def_body.variables();
     let is_fn = |v: u16| !vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Function(..));
     if crate::env_once!(std::env::var_os("LOFT_NO_STOP_FN_LOCALS").is_some())
         || !(0..vars.count()).any(is_fn)
@@ -212,7 +212,7 @@ pub fn stopped_fn_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16>
     let detach = data.def_nr("OpFnRefDetachShared");
     let mut released: Vec<u16> = Vec::new();
     let mut asked: Vec<u16> = Vec::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         let Value::Call(d, args) = n else { return };
         if *d == free_ref {
             if let Some(Value::Var(v)) = args.first().map(Value::unspan) {
@@ -229,7 +229,7 @@ pub fn stopped_fn_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16>
         }
     });
     let mut stops: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
-    yields_by_scope(def.code(), &mut stops);
+    yields_by_scope(def_body.code(), &mut stops);
     (0..vars.count())
         .filter(|&v| {
             is_fn(v)
@@ -285,8 +285,8 @@ fn every_yield_inside(code: &crate::data::Value, scope: u16, inside: bool) -> bo
 
 /// The slots of [`owned_store_locals`]: what the interpreter reads out of a suspended frame.
 #[must_use]
-pub fn owned_store_local_slots(data: &crate::data::Data, def: &Definition) -> Vec<u16> {
-    owned_store_local_vars(data, def)
+pub fn owned_store_local_slots(data: &crate::data::Data, def: &Definition, def_body: &crate::data::Body) -> Vec<u16> {
+    owned_store_local_vars(data, def, def_body)
         .into_iter()
         .map(|(_, slot)| slot)
         .collect()
@@ -295,9 +295,9 @@ pub fn owned_store_local_slots(data: &crate::data::Data, def: &Definition) -> Ve
 /// [`owned_store_locals`] with each one's slot, for a reader that also asks a local's
 /// [`stopped_cascade`].
 #[must_use]
-pub fn owned_store_local_vars(data: &crate::data::Data, def: &Definition) -> Vec<(u16, u16)> {
-    let vars = &def.variables();
-    owned_store_locals(data, def)
+pub fn owned_store_local_vars(data: &crate::data::Data, def: &Definition, def_body: &crate::data::Body) -> Vec<(u16, u16)> {
+    let vars = &def_body.variables();
+    owned_store_locals(data, def, def_body)
         .into_iter()
         .map(|v| (v, vars.stack(v)))
         .filter(|&(_, slot)| slot != u16::MAX)
@@ -322,7 +322,9 @@ pub fn owned_store_local_vars(data: &crate::data::Data, def: &Definition) -> Vec
 pub fn stopped_frame_release(data: &crate::data::Data, d: u32) -> Vec<(u16, Option<u16>)> {
     use crate::data::Value;
     let def = data.def(d);
-    let owned = owned_store_locals(data, def);
+    let def_body = data.body(d);
+    let def_body = data.body(d);
+    let owned = owned_store_locals(data, def, def_body);
     let mut pairs: Vec<(u16, u16)> = Vec::new();
     if !crate::env_once!(std::env::var_os("LOFT_C_PLAIN_ABANDON_FREE").is_some()) {
         let if_distinct = data.def_nr("OpFreeRefIfDistinct");
@@ -331,7 +333,7 @@ pub fn stopped_frame_release(data: &crate::data::Data, d: u32) -> Vec<(u16, Opti
                 pairs.push((v, w));
             }
         };
-        def.code().walk(&mut |n| match n {
+        def_body.code().walk(&mut |n| match n {
             Value::Call(op, args) if *op == if_distinct => {
                 if let [a, w] = args.as_slice()
                     && let (Value::Var(a), Value::Var(w)) = (a.unspan(), w.unspan())

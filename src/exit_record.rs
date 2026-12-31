@@ -79,16 +79,17 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
         return;
     };
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !def.is_loft_defined() {
         return;
     }
     let Some(rb) = crate::exit_vector::own_return_buffer(data, d_nr) else {
         return;
     };
-    let Value::Block(body) = def.code().unspan() else {
+    let Value::Block(body) = def_body.code().unspan() else {
         return;
     };
-    let function = def.variables();
+    let function = def_body.variables();
     let mut plans = Vec::new();
     // Built at the first candidate: most functions with a return buffer mint no record local.
     let mut guard: Option<Value> = None;
@@ -107,7 +108,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
             continue;
         };
         if guard.is_none() {
-            guard = crate::exit_vector::exit_guard(def.code(), rb, data);
+            guard = crate::exit_vector::exit_guard(def_body.code(), rb, data);
             if guard.is_none() {
                 return;
             }
@@ -117,7 +118,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
             database,
             function,
             &ops,
-            def.code(),
+            def_body.code(),
             &body.operators,
             idx,
             *local,
@@ -165,7 +166,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
 /// Each admitted local becomes a view of its field: the mint the buffer's ensure, the bind of
 /// the place and the release of what it held; the copy and the frees go.
 fn apply(data: &mut Data, d_nr: u32, plans: &[Plan], rb: u16, guard: &Value, ops: &Ops) {
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     for plan in plans {
         crate::rewrite_census::fired("R-ExitVector/record", 1);
         if let Value::Block(bl) = code.unspan_mut() {
@@ -186,11 +187,11 @@ fn apply(data: &mut Data, d_nr: u32, plans: &[Plan], rb: u16, guard: &Value, ops
         }
         drop_sites(&mut code, plan.local, ops);
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     // Each local is now a VIEW of the buffer's field, never an owner: typed so, a bind of
     // the place is no copy (B-View-Base) and no exit releases it.
     for plan in plans {
-        let vars = &mut data.definitions[d_nr as usize].variables;
+        let vars = &mut data.bodies[d_nr as usize].variables;
         let tp = vars.tp(plan.local).depending(rb);
         vars.set_type(plan.local, tp);
     }

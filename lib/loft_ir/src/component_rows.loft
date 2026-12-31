@@ -16,7 +16,8 @@ pub fn is_row(c: const ir::ImageCLib) -> boolean { c.shim == "" && c.archive == 
 // The row of the component that carries `d`, a `#native` function without a body, -1 for none.
 pub fn row_of(b: ir::Bundle, d: integer) -> integer {
   def = &b.data.definitions[d]!;
-  if def.native == "" || def.c_sig != "" || len(def.code) > 0 && !(def.code[0]! is NdNull) {
+  def_body = &b.data.bodies[d]!;
+  if def.native == "" || def.c_sig != "" || len(def_body.code) > 0 && !(def_body.code[0]! is NdNull) {
     return -1;
   }
   file = def.position.file;

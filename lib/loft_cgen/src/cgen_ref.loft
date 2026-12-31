@@ -610,7 +610,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     n = x.b.types[tp].size;
     foreign = false;
     hv = loop_shape::var_of(loop_shape::unspan(args[0]));
-    vars = x.b.data.definitions[w.index]!.variables.variables;
+    vars = x.b.data.bodies[w.index]!.variables.variables;
     if hv >= 0 && hv < len(vars) {
       kt = root_type(x.b, vars[hv]!.type_def);
       if kt >= 0 {
@@ -1124,7 +1124,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     n = x.b.types[tp].size;
     foreign = false;
     hv = loop_shape::var_of(loop_shape::unspan(args[0]));
-    vars = x.b.data.definitions[w.index]!.variables.variables;
+    vars = x.b.data.bodies[w.index]!.variables.variables;
     if hv >= 0 && hv < len(vars) {
       kt = root_type(x.b, vars[hv]!.type_def);
       if kt >= 0 {
@@ -2215,7 +2215,7 @@ pub fn filed_record(b: ir::Bundle, v: ir::Node) -> integer {
 fn lazy_unit(x: Cx) -> boolean {
   if x.lazy < 0 {
     bound = [false];
-    for d in x.b.data.definitions {
+    for d in x.b.data.bodies {
       if len(d.code) > 0 && !bound[0]! {
         bound[0] = calls_bind_lazy(x.b, d.code[0]!);
       }
@@ -2526,7 +2526,7 @@ fn clear_releases_nothing(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
   }
   match loop_shape::unspan(v) {
     NdVar { n } => {
-      match binds::base(b.data.definitions[w.index]!.variables.variables[n]!.type_def[0] ?? ir::TyVoid) {
+      match binds::base(b.data.bodies[w.index]!.variables.variables[n]!.type_def[0] ?? ir::TyVoid) {
         TyVector { inner, dep: _ } => {
           match binds::base(inner) {
             TyInteger { spec: _ } => true,
@@ -2638,7 +2638,7 @@ pub fn reserve_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: in
   // the run's one growth is the reservation — so its pushes write through one header and its
   // held record address.
   header = (env_variable("LOFT_NO_PUSH_RUN_HEADER") ?? "0") == "0" && (env_variable("LOFT_NO_VECTOR_HOIST") ?? "0") == "0";
-  def = x.b.data.definitions[w.index]!;
+  def = x.b.data.bodies[w.index]!;
   for val in vals {
     if header && !opt_push::run_value_plain(x.b, def, first.root, val) {
       header = false;

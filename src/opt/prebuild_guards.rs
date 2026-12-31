@@ -132,26 +132,27 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
         {
             continue;
         }
-        let vars = def.variables();
+        let vars = def_body.variables();
         let once: Vec<u16> = (0..vars.count())
             .filter(|&w| vars.label(w).starts_with("___clos_") && !vars.is_argument(w))
-            .filter(|&w| built_once(def.code(), w, data))
+            .filter(|&w| built_once(def_body.code(), w, data))
             .collect();
         if once.is_empty() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let mut removed = 0usize;
         patch_lists(&mut code, &once, data, &mut removed);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         total += removed;
     }
     total

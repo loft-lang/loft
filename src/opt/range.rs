@@ -222,6 +222,7 @@ pub fn range<F: RangeFacts + ?Sized>(
                 return None;
             }
             let def = data.def(*d_nr);
+            let def_body = data.body(*d_nr);
             // A guarded field read (`@FR-R-RangedCall`): the run-time test in front of the
             // code proved the field in range, and nothing in it writes the field.
             if def.name() == "OpGetInt"
@@ -230,7 +231,7 @@ pub fn range<F: RangeFacts + ?Sized>(
                 return rv.field(*p, i64::from(*f));
             }
             op_range(data, nn, rv, def.name(), args, depth)
-                .or_else(|| call_range(data, nn, rv, def, args, None, depth))
+                .or_else(|| call_range(data, nn, rv, def, def_body, args, None, depth))
         }
         _ => None,
     }
@@ -424,7 +425,7 @@ fn call_range<F: RangeFacts + ?Sized>(
     data: &Data,
     nn: &HashMap<u16, bool>,
     rv: &F,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     args: &[Value],
     elem: Option<u16>,
     depth: u8,
@@ -437,14 +438,14 @@ fn call_range<F: RangeFacts + ?Sized>(
     if depth >= CALL_DEPTH || out_of_sight(data, def) {
         return None;
     }
-    let Value::Block(body) = def.code() else {
+    let Value::Block(body) = def_body.code() else {
         return None;
     };
     let attrs = def.attributes();
     if attrs.len() != args.len() {
         return None;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut nn2: HashMap<u16, bool> = HashMap::new();
     let mut rv2 = Ranges::default();
     let mut key: Vec<Option<Range>> = Vec::with_capacity(args.len());
@@ -489,8 +490,8 @@ fn call_range<F: RangeFacts + ?Sized>(
         m.long_depth += 1;
     });
     // The longer body: its own facts under the parameters' seeds.
-    let code = def.code();
-    let callee_nn = super::non_sentinel::non_sentinel_vars(data, def.variables(), code);
+    let code = def_body.code();
+    let callee_nn = super::non_sentinel::non_sentinel_vars(data, def_body.variables(), code);
     let seeded = Ranges {
         vars: rv2.vars,
         ..Ranges::default()
@@ -607,10 +608,11 @@ pub fn elem_range<F: RangeFacts + ?Sized>(
         Value::Return(inner) => elem_range(data, nn, rv, inner, i, depth),
         Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
             let def = data.def(*d);
+            let def_body = data.body(*d);
             if !def.is_loft_defined() {
                 return None;
             }
-            call_range(data, nn, rv, def, args, Some(i), depth)
+            call_range(data, nn, rv, def, def_body, args, Some(i), depth)
         }
         _ => None,
     }
@@ -1166,7 +1168,7 @@ fn seed_accumulators(
             .iter()
             .position(|arg| matches!(arg.unspan(), Value::Var(var) if *var == acc))?;
         let param = u16::try_from(param).ok()?;
-        let body = &data.def(callee).code;
+        let body = &data.body(callee).code;
         if matches!(body, Value::Null) {
             return None;
         }

@@ -1782,7 +1782,8 @@ impl Scopes<'_> {
             _ => return None,
         };
         let def = data.def(d_nr);
-        if def.code == Value::Null
+        let def_body = data.body(d_nr);
+        if def_body.code == Value::Null
             || crate::use_analysis::callref_capture_blocks(data, self.d_nr, val)
         {
             return None;

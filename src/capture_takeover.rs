@@ -109,7 +109,7 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     // at the escape and leave the run-time take-over below.
     // `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
     if !crate::env_once!(std::env::var_os("LOFT_NO_ESCAPE_MOVE").is_some()) {
-        let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
         // A fn-ref owner (loft#2831) is left to the run-time take-over: the escape move reads
         // a record owner's store as the local itself.
         let records: Vec<_> = owners
@@ -118,7 +118,7 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
             .cloned()
             .collect();
         let moved = escape_moves(data, database, d_nr, &records, &mut code);
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
         owners.retain(|(o, _, _)| !moved.contains(o));
         if owners.is_empty() {
             return;
@@ -139,7 +139,7 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
         database: data.def_nr("OpDatabase"),
         drop_fn_ref: data.def_nr("OpDropFnRef"),
     };
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let cx = Cx {
         data,
         d_nr,
@@ -148,7 +148,7 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     };
     let mut held = Vec::new();
     cx.visit(&mut code, &mut held);
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// The block the escape move places after an escape: the closure's owner slot takes the
@@ -373,7 +373,7 @@ fn escape_moves(
     owners: &[(u16, Vec<Capture>, Hooks)],
     code: &mut Value,
 ) -> Vec<u16> {
-    let vars = &data.def(d_nr).variables;
+    let vars = &data.body(d_nr).variables;
     let candidates: Vec<u16> = owners
         .iter()
         .filter(|(o, _, h)| {
@@ -844,10 +844,10 @@ fn owners(
     database: &crate::database::Stores,
     d_nr: u32,
 ) -> Vec<(u16, Vec<Capture>, Hooks)> {
-    let vars = &data.def(d_nr).variables;
+    let vars = &data.body(d_nr).variables;
     let mut out: Vec<(u16, Vec<Capture>, Hooks)> = Vec::new();
     let mut refused: Vec<u16> = Vec::new();
-    data.def(d_nr).code.any_node(&mut |n| {
+    data.body(d_nr).code.any_node(&mut |n| {
         let called = match n.unspan() {
             Value::Call(f, args) => Some((*f, args)),
             // `p = wrapc; p(f)` reaches `wrapc`.
@@ -948,7 +948,7 @@ fn owners(
 
 /// Is `v` a function-value local of `d_nr`?
 fn is_fn_local(data: &Data, d_nr: u32, v: u16) -> bool {
-    let vars = &data.def(d_nr).variables;
+    let vars = &data.body(d_nr).variables;
     v < vars.count() && matches!(vars.tp(v).base(), Type::Function(..))
 }
 
@@ -958,7 +958,7 @@ fn is_fn_local(data: &Data, d_nr: u32, v: u16) -> bool {
 /// nothing here (its caller does).  Every take-over is guarded at run time by the holder's
 /// slot naming the owner's record, so an owner listed here that never holds it takes nothing.
 fn fn_owners(data: &Data, d_nr: u32, a: u16) -> Vec<u16> {
-    let vars = &data.def(d_nr).variables;
+    let vars = &data.body(d_nr).variables;
     if !is_fn_local(data, d_nr, a) || vars.is_argument(a) {
         return Vec::new();
     }
@@ -968,7 +968,7 @@ fn fn_owners(data: &Data, d_nr: u32, a: u16) -> Vec<u16> {
     let mut at = 0;
     while let Some(&held) = out.get(at) {
         at += 1;
-        data.def(d_nr).code.any_node(&mut |n| {
+        data.body(d_nr).code.any_node(&mut |n| {
             if let Value::Set(t, val) = n
                 && *t == held
                 && matches!(val.unspan(), Value::Call(..))
@@ -982,7 +982,7 @@ fn fn_owners(data: &Data, d_nr: u32, a: u16) -> Vec<u16> {
             false
         });
     }
-    data.def(d_nr).code.any_node(&mut |n| {
+    data.body(d_nr).code.any_node(&mut |n| {
         if let Value::Set(t, val) = n
             && matches!(val.unspan(), Value::Var(x) if *x == a)
             && *t != a
@@ -1167,7 +1167,8 @@ fn answer_records(data: &Data, f: u32, every_exit: bool) -> Vec<u32> {
             .unwrap_or_default();
     }
     let def = data.def(f);
-    if !def.is_loft_defined() || matches!(def.code.unspan(), Value::Null) {
+    let def_body = data.body(f);
+    if !def.is_loft_defined() || matches!(def_body.code.unspan(), Value::Null) {
         return Vec::new();
     }
     let Type::Function(_, _, deps, _) = def.returned().base() else {
@@ -1178,10 +1179,10 @@ fn answer_records(data: &Data, f: u32, every_exit: bool) -> Vec<u32> {
         let DepEntry::CalleeFrame(w) = e else {
             continue;
         };
-        if w >= def.variables.count() {
+        if w >= def_body.variables.count() {
             continue;
         }
-        if let Type::Reference(record, _) = def.variables.tp(w).base() {
+        if let Type::Reference(record, _) = def_body.variables.tp(w).base() {
             out.push(*record);
         }
     }
@@ -1217,8 +1218,9 @@ pub(crate) fn handed_on(data: &Data, f: u32) -> Vec<(usize, u32, usize)> {
             .unwrap_or_default();
     }
     let def = data.def(f);
+    let def_body = data.body(f);
     if !def.is_loft_defined()
-        || matches!(def.code.unspan(), Value::Null)
+        || matches!(def_body.code.unspan(), Value::Null)
         || !matches!(def.returned().base(), Type::Function(..))
     {
         return Vec::new();
@@ -1229,10 +1231,10 @@ pub(crate) fn handed_on(data: &Data, f: u32) -> Vec<(usize, u32, usize)> {
             let Value::Var(v) = arg.unspan() else {
                 continue;
             };
-            if !def.variables.is_argument(*v) || crate::closure_copy::is_given(data, f, *v) {
+            if !def_body.variables.is_argument(*v) || crate::closure_copy::is_given(data, f, *v) {
                 continue;
             }
-            let name = def.variables.name(*v);
+            let name = def_body.variables.name(*v);
             let param = def.attributes().iter().position(|a| a.name == name);
             if let Some(p) = param
                 && !def.attributes()[p].hidden
@@ -1399,7 +1401,7 @@ impl Cx<'_> {
     }
 
     fn is_fn_var(&self, v: u16) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         v < vars.count() && matches!(vars.tp(v).base(), Type::Function(..))
     }
 
@@ -1463,8 +1465,7 @@ impl Cx<'_> {
         if *op != self.ops.ref_is_null
             || !self
                 .data
-                .def(self.d_nr)
-                .variables
+                .body(self.d_nr).variables
                 .is_compiler_generated(*owner)
         {
             return None;
@@ -1487,7 +1488,7 @@ impl Cx<'_> {
             Value::Call(d, args) if *d == self.ops.database => {
                 match args.first().map(Value::unspan) {
                     Some(Value::Var(o))
-                        if self.data.def(self.d_nr).variables.is_compiler_generated(*o) =>
+                        if self.data.body(self.d_nr).variables.is_compiler_generated(*o) =>
                     {
                         *o
                     }
@@ -1536,7 +1537,7 @@ impl Cx<'_> {
         if self.data.def(*d).name() != "OpClearVector" {
             return None;
         }
-        let o = store_owner(&self.data.def(self.d_nr).variables, *v);
+        let o = store_owner(&self.data.body(self.d_nr).variables, *v);
         self.owners
             .iter()
             .any(|(x, _, h)| *x == o && matches!(h, Hooks::Captured | Hooks::Element))
@@ -1624,7 +1625,7 @@ impl Cx<'_> {
     /// `Hooks::Element` holder captured, else null).  Null where the type has none —
     /// `owners` offers either plan only where it does.
     fn except_release(&self, o: u16, skip: i32, depth: i32, at: Value) -> Value {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let Type::Reference(r, _) = vars.tp(o).base() else {
             return Value::Null;
         };

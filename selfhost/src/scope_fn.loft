@@ -595,7 +595,7 @@ pub fn value_call(n: ir::Node) -> integer {
 // (loft#2984), or a generic's (`own::answers_unnamed_list`, loft#3554)?
 pub fn answers_own_list(b: ir::Bundle, n: ir::Node) -> boolean {
   value_call(n) >= 0 || match unspan(n) {
-    NdCall { def_nr } => own::answers_unnamed_list(b.data.definitions[def_nr]!),
+    NdCall { def_nr } => own::answers_unnamed_list(b.data.definitions[def_nr]!, b.data.bodies[def_nr]!),
     _ => false
   }
 }

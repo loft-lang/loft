@@ -35,17 +35,18 @@ pub fn declare_with_holder(b: ir::Bundle, from: integer) {
   set_ref = scope_fn::def_nr(b, "OpSetDbRef");
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 || len([for x in d.variables.variables if x.captured { 1 }]) == 0 || !captures_in_loop(d.code[0]!, false, set_ref) {
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type != 1 || len(d_body.code) == 0 || len([for x in d_body.variables.variables if x.captured { 1 }]) == 0 || !captures_in_loop(d_body.code[0]!, false, set_ref) {
         continue;
       }
       // A closure may hold another: each round moves what one of them holds a step out.
       moved = true;
       while moved {
-        s = Span { b: b, f: d.variables, set_ref: set_ref, all: mentions(d.code[0]!, d.variables) };
-        done = declare(s, d.code[0]!, []);
+        s = Span { b: b, f: d_body.variables, set_ref: set_ref, all: mentions(d_body.code[0]!, d_body.variables) };
+        done = declare(s, d_body.code[0]!, []);
         moved = done.moved;
         if moved {
-          d.code = [done.node];
+          d_body.code = [done.node];
         }
       }
     }

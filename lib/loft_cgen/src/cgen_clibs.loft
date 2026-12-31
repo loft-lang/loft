@@ -107,8 +107,9 @@ fn bound_by(b: ir::Bundle, file: text) -> text {
 // variant of it, no hoisted input.
 pub fn bind_twins(b: ir::Bundle) {
   for def in b.data.definitions {
-    if def.c_sig != "" && len(def.code) > 0 && def.code[0]! != NdNull {
-      b.data.definitions[def#index].code = [ir::NdNull];
+    def_body = &b.data.bodies[def#index]!;
+    if def.c_sig != "" && len(def_body.code) > 0 && def_body.code[0]! != NdNull {
+      b.data.bodies[def#index].code = [ir::NdNull];
     }
   }
 }
@@ -122,8 +123,9 @@ pub struct TwinBody {
 pub fn twin_bodies(b: ir::Bundle) -> vector<TwinBody> {
   out: vector<TwinBody> = [];
   for def in b.data.definitions {
-    if def.c_sig != "" && len(def.code) > 0 && def.code[0]! != NdNull {
-      out += [TwinBody { d: def#index, code: [for n in def.code { n }] }];
+    def_body = &b.data.bodies[def#index]!;
+    if def.c_sig != "" && len(def_body.code) > 0 && def_body.code[0]! != NdNull {
+      out += [TwinBody { d: def#index, code: [for n in def_body.code { n }] }];
     }
   }
   out
@@ -133,7 +135,7 @@ pub fn twin_bodies(b: ir::Bundle) -> vector<TwinBody> {
 // definitions, and the interpreter runs the body.
 pub fn put_back(b: ir::Bundle, bodies: const vector<TwinBody>) {
   for t in bodies {
-    b.data.definitions[t.d].code = [for n in t.code { n }];
+    b.data.bodies[t.d].code = [for n in t.code { n }];
   }
 }
 
@@ -428,7 +430,8 @@ pub fn tables(b: ir::Bundle, st: per_file::PlacedState, roots: vector<integer>) 
 // component loft ships (`library_native`)?
 pub fn is_forwarded(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  (len(def.code) == 0 || def.code[0]! == NdNull) && def.native != "" && (opt_native_refusal::in_binary(def.native) != "" || cgen_page::serves(b, d) || component_rows::row_of(b, d) >= 0)
+  def_body = b.data.bodies[d]!;
+  (len(def_body.code) == 0 || def_body.code[0]! == NdNull) && def.native != "" && (opt_native_refusal::in_binary(def.native) != "" || cgen_page::serves(b, d) || component_rows::row_of(b, d) >= 0)
 }
 
 // `forwarded_native`: a one-line forward to the runtime, `static inline`.

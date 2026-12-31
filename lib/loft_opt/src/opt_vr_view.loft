@@ -356,7 +356,7 @@ pub fn view_leaf_plan(b: ir::Bundle, ops: own::Ops, dmap: vector<opt_vr_disturb:
   if len(views) == 0 {
     return out;
   }
-  body = b.data.definitions[d]!.code[0]!;
+  body = b.data.bodies[d]!.code[0]!;
   sz = opt_vr_shape::sizes(body);
   exits: vector<integer> = [];
   find_exits(b, body, 0, sz, leaves, record, exits);
@@ -623,7 +623,7 @@ fn sites_in(items: vector<ir::Node>, first: integer, sz: vector<integer>, is_lis
 // value local bound from one stands before the bind or outside the bind's statement list, or
 // because a statement between the bind and its last read may disturb a place a leaf views.
 pub fn view_sites_declined(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, caller: integer, views: vector<opt_vr_layout::VView>, admitted: vector<integer>, locals: vector<integer>, vr: opt_vr_layout::ValueRecords, declined: vector<boolean>) {
-  def = b.data.definitions[caller]!;
+  def = b.data.bodies[caller]!;
   body = def.code[0]!;
   sz = opt_vr_shape::sizes(body);
   sites: vector<Site> = [];

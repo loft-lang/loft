@@ -129,7 +129,7 @@ fn mixes_ownership(b: ir::Bundle, cx: Cx, f: ir::Function, v: integer) -> boolea
     return false;
   }
   if !cx.mixed_read {
-    cx.mixed = scope_witness::witnessed_mix_locals(b, cx.caller, b.data.definitions[cx.caller]!.code[0]!, f);
+    cx.mixed = scope_witness::witnessed_mix_locals(b, cx.caller, b.data.bodies[cx.caller]!.code[0]!, f);
     cx.mixed_read = true;
   }
   contains(cx.mixed, v)
@@ -157,7 +157,8 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
   built: vector<Built> = [];
   queue: vector<integer> = [];
   for d in b.data.definitions {
-    if d#index >= from && d.def_type == 1 && len(d.code) > 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d#index >= from && d.def_type == 1 && len(d_body.code) > 0 {
       queue += [d#index];
     }
   }
@@ -173,8 +174,8 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     lend_kept_deep(b, ops, from, caller, queue);
     lend_copies(b, ops, from, caller, queue);
     hand_over_closures(b, ops, from, caller, built, queue);
-    f = b.data.definitions[caller]!.variables;
-    body = b.data.definitions[caller]!.code[0]!;
+    f = b.data.bodies[caller]!.variables;
+    body = b.data.bodies[caller]!.code[0]!;
     cx = Cx { caller: caller, kept: loop_kept(b, caller, from), out: [], setk: 0, defs: own::function_defs(b, caller, ops), mixed: [], mixed_read: false };
     own::share(ops, caller);
     sites(b, ops, from, cx, f, body);
@@ -216,12 +217,12 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     // The local's dep on itself was the shared callee's borrowed answer; the moved one answers a
     // store the local owns, as the shared bind's join leaves it once placed.
     for w in rt.owners {
-      t = b.data.definitions[caller]!.variables.variables[w]!.type_def[0] ?? ir::TyVoid;
-      b.data.definitions[caller].variables.variables[w].type_def = [ir_pass_tree::without_deps(t)];
+      t = b.data.bodies[caller]!.variables.variables[w]!.type_def[0] ?? ir::TyVoid;
+      b.data.bodies[caller].variables.variables[w].type_def = [ir_pass_tree::without_deps(t)];
     }
     // Where the walks disagree, a decision lands on another call: stop rather than miscompile.
     assert(rt.k == len(targets), "the variant pass's two walks met another number of sites in {b.data.definitions[caller]!.name}");
-    b.data.definitions[caller].code = [code];
+    b.data.bodies[caller].code = [code];
   }
 }
 
@@ -234,9 +235,9 @@ fn settle_exits(b: ir::Bundle, caller: integer) {
     return;
   }
   scope_held_answer::fold_held_answer(b, caller);
-  if scope_held_answer::any_exit(b, b.data.definitions[caller]!.variables, b.data.definitions[caller]!.code[0]!, true, false) {
-    apart = scope_held_answer::exit_by_arm(b.data.definitions[caller]!.code[0]!);
-    b.data.definitions[caller].code = [apart];
+  if scope_held_answer::any_exit(b, b.data.bodies[caller]!.variables, b.data.bodies[caller]!.code[0]!, true, false) {
+    apart = scope_held_answer::exit_by_arm(b.data.bodies[caller]!.code[0]!);
+    b.data.bodies[caller].code = [apart];
   }
 }
 
@@ -261,7 +262,7 @@ fn given_at_exit(b: ir::Bundle, ops: own::Ops, x: Exits, f: ir::Function, call: 
     }
     if env_variable("LOFT_NO_WITNESS_MOVE_DECLINE") == null {
       if !x.mixed_read {
-        x.mixed = scope_witness::witnessed_mix_locals(b, x.caller, b.data.definitions[x.caller]!.code[0]!, f);
+        x.mixed = scope_witness::witnessed_mix_locals(b, x.caller, b.data.bodies[x.caller]!.code[0]!, f);
         x.mixed_read = true;
       }
       if contains(x.mixed, v) {
@@ -293,8 +294,8 @@ fn vars_read(n: ir::Node, out: vector<integer>) {
 // which answers it or releases it, and the answer is the caller's own.  On the shared body the answer
 // and the argument's temporary are two names for one closure, and each released it.
 fn hand_over_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, built: vector<Built>, queue: vector<integer>) {
-  f = b.data.definitions[caller]!.variables;
-  body = b.data.definitions[caller]!.code[0]!;
+  f = b.data.bodies[caller]!.variables;
+  body = b.data.bodies[caller]!.code[0]!;
   calls: vector<ir::Node> = [];
   masks: vector<integer> = [];
   x = Exits { from: from, caller: caller, mixed: [], mixed_read: false };
@@ -325,11 +326,11 @@ fn hand_over_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integ
   }
   at = Moving { k: 0, temps: [] };
   code = name_moved(b, body, targets, at);
-  b.data.definitions[caller].code = [code];
+  b.data.bodies[caller].code = [code];
   // The temporary a call through the answer is made from was typed a borrow of the argument.
   for t in at.temps {
     if scope_fn::is_compiler_generated(f, t) {
-      b.data.definitions[caller].variables.variables[t].skip_free = false;
+      b.data.bodies[caller].variables.variables[t].skip_free = false;
     }
   }
 }
@@ -406,14 +407,14 @@ fn lend_copies(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, que
     return;
   }
   k = len(b.data.definitions);
-  if !calls_answer(b, b.data.definitions[caller]!.code[0]!) {
+  if !calls_answer(b, b.data.bodies[caller]!.code[0]!) {
     return;
   }
   // Copies of its own: a copier added to the program moves the definitions.
-  held: vector<ir::Node> = [b.data.definitions[caller]!.code[0]!];
-  f = scope_fn::copy_function(b.data.definitions[caller]!.variables);
+  held: vector<ir::Node> = [b.data.bodies[caller]!.code[0]!];
+  f = scope_fn::copy_function(b.data.bodies[caller]!.variables);
   code = lend(b, ops, from, caller, f, held[0]!, held[0]!, false);
-  b.data.definitions[caller].code = [code];
+  b.data.bodies[caller].code = [code];
   for d in k..len(b.data.definitions) {
     queue += [d];
   }
@@ -601,7 +602,7 @@ struct Builds {
 // `@FR-L-CapOwn` — is the closure parameter `p` of `def` held by no closure `def` builds, or by one,
 // built once, whose record has an owner slot for it (`p__own`)?  That record can then own it.  A
 // closure that captures another name for it has no such slot.
-fn captured_once(b: ir::Bundle, def: ir::Definition, body: ir::Node, p: integer) -> boolean {
+fn captured_once(b: ir::Bundle, def: ir::Body, body: ir::Node, p: integer) -> boolean {
   seen = Builds { count: 0, ok: true };
   count_builds(b, def.variables, body, p, false, seen);
   seen.ok && seen.count <= 1
@@ -1047,7 +1048,7 @@ fn has_yield_or_par(n: ir::Node) -> boolean {
 }
 
 pub fn body_of(b: ir::Bundle, d: integer) -> ir::Node {
-  b.data.definitions[d]!.code[0] ?? ir::NdNull
+  b.data.bodies[d]!.code[0] ?? ir::NdNull
 }
 
 // The value a block yields: its last operator, through nested blocks.
@@ -1084,8 +1085,9 @@ pub fn copied_callee(b: ir::Bundle, from: integer, caller: integer, g: integer) 
     return false;
   }
   def = b.data.definitions[g]!;
+  def_body = b.data.bodies[g]!;
   def.def_type == 1
-    && ir_pass_tree::has_body(def)
+    && ir_pass_tree::has_body(def, def_body)
     && def.rust == ""
     && def.native == ""
     && !ir_pass_tree::is_operator(def)
@@ -1264,8 +1266,9 @@ fn handed_at(b: ir::Bundle, caller: integer, f: ir::Function, g: integer, v: int
 // itself, or a value that does not borrow it?  "" yes, else why not.
 fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, mask: integer, fn_ref: boolean, from: integer, open: vector<Built>) -> text {
   def = b.data.definitions[g]!;
+  def_body = b.data.bodies[g]!;
   attrs = def.attributes;
-  p = scope_fn::var(def.variables, attrs[i]!.name);
+  p = scope_fn::var(def_body.variables, attrs[i]!.name);
   for d in depend(def.returned[0] ?? ir::TyVoid) {
     // A lambda's record, the callee's own, is not one of them.
     if d != NONE && d != i && !(fn_ref && d >= CALLEE_FRAME) && !has_bit(mask, d) && !(d < len(attrs) && attrs[d]!.hidden) {
@@ -1276,23 +1279,23 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
   // whose body still writes the parameter's slot (a lowering of the compiler's) stays shared.  A call through
   // a fn-ref writes every slot a closure captured, so a fn-ref parameter no closure captured is
   // not reached that way (@FR-L-CapWrite).
-  uncaptured = fn_ref && !scope_fn::is_captured(def.variables, p);
+  uncaptured = fn_ref && !scope_fn::is_captured(def_body.variables, p);
   body = body_of(b, g);
   // Reading which function a parameter names writes nothing: a closure's build does.
   if writes_slot_anywhere(b, body, p, false, uncaptured, fn_ref) {
     return "the callee writes the parameter's slot";
   }
-  if fn_ref && !captured_once(b, def, body, p) {
+  if fn_ref && !captured_once(b, def_body, body, p) {
     return "a closure of the callee holds the parameter, and not as its one owner";
   }
   // The moved body owns these: an exit may hand one on (`given_at_exit`).
-  given = [for q in 0..len(attrs) if fn_ref && has_bit(mask, q) && env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && !scope_fn::is_captured(def.variables, scope_fn::var(def.variables, attrs[q]!.name)) { scope_fn::var(def.variables, attrs[q]!.name) }];
+  given = [for q in 0..len(attrs) if fn_ref && has_bit(mask, q) && env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && !scope_fn::is_captured(def_body.variables, scope_fn::var(def_body.variables, attrs[q]!.name)) { scope_fn::var(def_body.variables, attrs[q]!.name) }];
   ok = true;
   answered = false;
   rets: vector<ir::Node> = [];
   returns_in(body, rets);
   for x in rets {
-    ok = ok && leaf_answers(b, ops, g, def.variables, p, x, true, given, from, open);
+    ok = ok && leaf_answers(b, ops, g, def_body.variables, p, x, true, given, from, open);
     answered = answered || var_of(last_value(x)) == p;
   }
   tail = true;
@@ -1303,7 +1306,7 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
       if valued && k > 0 {
         l = block[0]!.operators[k - 1]!;
         answered = answered || var_of(last_value(l)) == p;
-        tail = leaf_answers(b, ops, g, def.variables, p, l, true, given, from, open);
+        tail = leaf_answers(b, ops, g, def_body.variables, p, l, true, given, from, open);
       }
     },
     _ => {}
@@ -1705,7 +1708,7 @@ fn lend_kept_deep(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, 
   if scope_closure_copy::off() {
     return;
   }
-  f = b.data.definitions[caller]!.variables;
+  f = b.data.bodies[caller]!.variables;
   sets: vector<Bound> = [];
   all_sets(body_of(b, caller), Counter { n: 0 }, sets);
   cx = Cx { caller: caller, kept: [], out: [], setk: 0, defs: own::function_defs(b, caller, ops), mixed: [], mixed_read: false };
@@ -1733,7 +1736,7 @@ fn lend_kept_deep(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, 
   held: vector<ir::Node> = [body_of(b, caller)];
   own_f = scope_fn::copy_function(f);
   code = copy_at(b, ops, from, caller, own_f, held[0]!, held[0]!, wanted, Counter { n: 0 });
-  b.data.definitions[caller].code = [code];
+  b.data.bodies[caller].code = [code];
   for d in k..len(b.data.definitions) {
     queue += [d];
   }
@@ -1980,7 +1983,7 @@ fn loop_kept(b: ir::Bundle, caller: integer, from: integer) -> vector<integer> {
   if has_yield_or_par(body) {
     return kept;
   }
-  f = b.data.definitions[caller]!.variables;
+  f = b.data.bodies[caller]!.variables;
   at: vector<integer> = [for _ in 0..scope_fn::count(f) { -2 }];
   loop_walk(body, -1, at, LoopIds { next: 0 });
   for o in at {
@@ -2331,12 +2334,13 @@ pub fn value_call_answers_owned(t: ir::TypeT) -> boolean {
 
 fn retbuf_var(b: ir::Bundle, g: integer) -> integer {
   def = b.data.definitions[g]!;
+  def_body = b.data.bodies[g]!;
   i = ir_vr_shape::hidden_return_buffer_attr(def);
   if i < 0 {
     return -1;
   }
-  v = scope_fn::var(def.variables, def.attributes[i]!.name);
-  if v < 0 || v >= scope_fn::count(def.variables) { -1 } else { v }
+  v = scope_fn::var(def_body.variables, def.attributes[i]!.name);
+  if v < 0 || v >= scope_fn::count(def_body.variables) { -1 } else { v }
 }
 
 // `u = f(…)` takes the copy variant: the call is a run-time
@@ -2425,6 +2429,7 @@ fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, ma
     return answers_param_whole_in(b, ops, g, i, mask, false, 0, []);
   }
   def = b.data.definitions[g]!;
+  def_body = b.data.bodies[g]!;
   attrs = def.attributes;
   for d in depend(def.returned[0] ?? ir::TyVoid) {
     if d != NONE && !has_bit(mask, d) && !(d < len(attrs) && attrs[d]!.hidden) {
@@ -2432,13 +2437,13 @@ fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, ma
     }
   }
   masked = masked_params(b, g, mask);
-  p = scope_fn::var(def.variables, attrs[i]!.name);
+  p = scope_fn::var(def_body.variables, attrs[i]!.name);
   // A call through a function value counts as a write of every slot, but it reaches only the
   // slots a closure captured (`@FR-L-CapWrite`): a parameter none captured is not written so.
-  if writes_slot_anywhere(b, body, p, false, !scope_fn::is_captured(def.variables, p), false) {
+  if writes_slot_anywhere(b, body, p, false, !scope_fn::is_captured(def_body.variables, p), false) {
     return "the callee writes the parameter's slot";
   }
-  cl = copy_locals(b, def.variables, body, masked, retbuf_var(b, g));
+  cl = copy_locals(b, def_body.variables, body, masked, retbuf_var(b, g));
   lv = Leaves { masked: masked, views: cl.views, joins: cl.joins, arms: arms, copied: copied };
   ok = true;
   rets: vector<ir::Node> = [];
@@ -2458,7 +2463,8 @@ fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, ma
 
 fn masked_params(b: ir::Bundle, g: integer, mask: integer) -> vector<integer> {
   def = b.data.definitions[g]!;
-  [for a in def.attributes if has_bit(mask, a#index) { scope_fn::var(def.variables, a.name) }]
+  def_body = b.data.bodies[g]!;
+  [for a in def.attributes if has_bit(mask, a#index) { scope_fn::var(def_body.variables, a.name) }]
 }
 
 fn all_in(deps: vector<integer>, set: vector<integer>) -> boolean {
@@ -2706,10 +2712,10 @@ fn copy_leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, val: 
       return (c != g && !binds::may_return_a_borrow(b, ops, c)) || (whole && copies_call_leaf(b, g, c, args, lv.copied));
     },
     // A call through a function value answers a store this body owns (S7's premise).
-    NdCallRef { var: fv } => return value_call_answers_owned(tp(b.data.definitions[g]!.variables, fv)),
+    NdCallRef { var: fv } => return value_call_answers_owned(tp(b.data.bodies[g]!.variables, fv)),
     _ => {}
   }
-  vars = b.data.definitions[g]!.variables;
+  vars = b.data.bodies[g]!.variables;
   base = match own::ownership_of(b, ops, g, val) {
     Owned => return true,
     Borrowed { base } => base,
@@ -3101,7 +3107,7 @@ pub fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[g]!];
   b.data.definitions[t].name = name;
-  b.data.definitions[t].variables.name = name;
+  b.data.bodies[t].variables.name = name;
   b.data.definitions[t].parent = 4294967295;
   b.data.definitions[t].pub_visible = false;
   b.data.definitions[t].synthetic = why;
@@ -3125,7 +3131,7 @@ fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> inte
 fn copy_body(b: ir::Bundle, ops: own::Ops, v: integer, mask: integer, of: integer, copied: vector<integer> = []) {
   w = retbuf_var(b, v);
   masked = masked_params(b, v, mask);
-  vars = b.data.definitions[v]!.variables;
+  vars = b.data.bodies[v]!.variables;
   code = body_of(b, v);
   returned = b.data.definitions[v]!.returned[0] ?? ir::TyVoid;
   rtd = copied_record(returned);
@@ -3172,7 +3178,7 @@ fn copy_body(b: ir::Bundle, ops: own::Ops, v: integer, mask: integer, of: intege
     code = copy_joins(b, code, j, params, w, co);
     t = tp(vars, j);
     // The buffer itself, once each bind of it is a copy, views nothing.
-    b.data.definitions[v].variables.variables[j].type_def = [if j == w { ir_pass_tree::without_deps(t) } else { ir_pass_tree::with_deps(t, [w]) }];
+    b.data.bodies[v].variables.variables[j].type_def = [if j == w { ir_pass_tree::without_deps(t) } else { ir_pass_tree::with_deps(t, [w]) }];
   }
   match code {
     NdBlock { block } => {
@@ -3190,7 +3196,7 @@ fn copy_body(b: ir::Bundle, ops: own::Ops, v: integer, mask: integer, of: intege
     },
     _ => {}
   }
-  b.data.definitions[v].code = [code];
+  b.data.bodies[v].code = [code];
   b.data.definitions[v].returned = [new_returned];
 }
 
@@ -3288,7 +3294,8 @@ fn fill_record_value_body(b: ir::Bundle, ops: own::Ops, t: integer, of: integer)
 // Does `d` answer a part of a parameter, by a view every exit of its body could copy instead?
 pub fn answers_a_part(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  !def.returned_ref && len(def.type_params) == 0 && len(def.code) > 0 && !(def.code[0]! is ir::NdNull)
+  def_body = b.data.bodies[d]!;
+  !def.returned_ref && len(def.type_params) == 0 && len(def_body.code) > 0 && !(def_body.code[0]! is ir::NdNull)
     && copied_record(def.returned[0] ?? ir::TyVoid) >= 0 && returns_a_parameter(b, d) && retbuf_var(b, d) >= 0
 }
 
@@ -3359,14 +3366,14 @@ fn vector_forwarder(b: ir::Bundle, f: integer, callee: integer) {
     NdBlock { block } => { scope = block[0]!.scope; },
     _ => {}
   }
-  vt = ir_pass_tree::without_deps(tp(b.data.definitions[f]!.variables, w));
-  own_v = ir_pass_tree::add_unique(b.data.definitions[f].variables, "vown", vt, scope);
+  vt = ir_pass_tree::without_deps(tp(b.data.bodies[f]!.variables, w));
+  own_v = ir_pass_tree::add_unique(b.data.bodies[f].variables, "vown", vt, scope);
   args: vector<ir::Node> = [];
   for a in b.data.definitions[f]!.attributes {
     if a#index == buf {
       args += [ir::NdVar { n: own_v }];
     } else {
-      args += [ir::NdVar { n: scope_fn::var(b.data.definitions[f]!.variables, a.name) }];
+      args += [ir::NdVar { n: scope_fn::var(b.data.bodies[f]!.variables, a.name) }];
     }
   }
   returned = ir_pass_tree::with_deps(b.data.definitions[f]!.returned[0] ?? ir::TyVoid, [buf]);
@@ -3378,7 +3385,7 @@ fn vector_forwarder(b: ir::Bundle, f: integer, callee: integer) {
   ];
   // (The body's result names the buffer by its VARIABLE; the return, by its attribute.)
   bl = ir_pass_tree::block("vector_value_body", ops, ir_pass_tree::with_deps(returned, [w]), scope);
-  b.data.definitions[f].code = [ir::NdBlock { block: [bl] }];
+  b.data.bodies[f].code = [ir::NdBlock { block: [bl] }];
   b.data.definitions[f].returned = [returned];
 }
 
@@ -3392,7 +3399,7 @@ fn refill_twin(b: ir::Bundle, g: integer, t: integer, why: text) {
   position = ir::Position { file: at.file, line: at.line, pos: at.pos };
   b.data.definitions[t] = b.data.definitions[g]!;
   b.data.definitions[t].name = name;
-  b.data.definitions[t].variables.name = name;
+  b.data.bodies[t].variables.name = name;
   b.data.definitions[t].source = source;
   b.data.definitions[t].position = position;
   b.data.definitions[t].parent = 4294967295;
@@ -3473,21 +3480,21 @@ fn variant(b: ir::Bundle, g: integer, mask: integer) -> integer {
     if !has_bit(mask, i) {
       continue;
     }
-    p = scope_fn::var(b.data.definitions[v]!.variables, a.name);
-    ptp = tp(b.data.definitions[v]!.variables, p);
-    own_v = ir_pass_tree::add_unique(b.data.definitions[v].variables, "mv", ptp, scope);
+    p = scope_fn::var(b.data.bodies[v]!.variables, a.name);
+    ptp = tp(b.data.bodies[v]!.variables, p);
+    own_v = ir_pass_tree::add_unique(b.data.bodies[v].variables, "mv", ptp, scope);
     // The local is read wherever the parameter was, so it carries the parameter's count: a
     // fresh local's single use reads as a last use, which a bind would move from.
-    b.data.definitions[v].variables.variables[own_v].uses = b.data.definitions[v]!.variables.variables[p]!.uses;
+    b.data.bodies[v].variables.variables[own_v].uses = b.data.bodies[v]!.variables.variables[p]!.uses;
     code = ir_pass_tree::renumber(code, p, own_v);
-    for x in b.data.definitions[v]!.variables.variables {
+    for x in b.data.bodies[v]!.variables.variables {
       xt = x.type_def[0] ?? ir::TyVoid;
-      b.data.definitions[v].variables.variables[x#index].type_def = [ir_type_deps::renumber_type(xt, p, own_v)];
+      b.data.bodies[v].variables.variables[x#index].type_def = [ir_type_deps::renumber_type(xt, p, own_v)];
     }
     // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
     // closure the local now owns.
     if is_fn_ref(ptp) {
-      code = adopt_captured(b, b.data.definitions[v]!.variables, code, own_v, p);
+      code = adopt_captured(b, b.data.bodies[v]!.variables, code, own_v, p);
     }
     bind = if is_fn_ref(ptp) { ir::NdVar { n: p } } else { call(alias, [ir::NdVar { n: p }]) };
     entry += [scope_fn::v_set(own_v, bind)];
@@ -3506,7 +3513,7 @@ fn variant(b: ir::Bundle, g: integer, mask: integer) -> integer {
   if is_fn_ref(new_returned) {
     code = scope_held_answer::exit_by_arm(code);
   }
-  b.data.definitions[v].code = [code];
+  b.data.bodies[v].code = [code];
   b.data.definitions[v].returned = [new_returned];
   v
 }

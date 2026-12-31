@@ -344,8 +344,8 @@ fn companion_loose(data: &Data, x: &Value, c: u16, held: &HashSet<u16>) -> bool 
 
 /// The variables of `def` that may be held inline: `vector<float>` locals that no closure
 /// captures, and the work-buffer parameters (any other parameter carries the caller's elements).
-fn candidates(def: &crate::data::Definition) -> HashSet<u16> {
-    let vars = def.variables();
+fn candidates(def: &crate::data::Definition, def_body: &crate::data::Body) -> HashSet<u16> {
+    let vars = def_body.variables();
     let mut cand: HashSet<u16> = HashSet::default();
     for v in 0..vars.count() {
         if !is_float_vector(vars.tp(v)) || vars.is_captured(v) {
@@ -377,16 +377,18 @@ pub fn roles(data: &Data, def_nr: u32) -> Option<VecRoles> {
         return None;
     }
     let def = data.def(def_nr);
-    if matches!(def.returned().base(), Type::Iterator(..)) || *def.code() == Value::Null {
+    let def_body = data.body(def_nr);
+    let def_body = data.body(def_nr);
+    if matches!(def.returned().base(), Type::Iterator(..)) || *def_body.code() == Value::Null {
         return None;
     }
-    let vars = def.variables();
-    let cand = candidates(def);
+    let vars = def_body.variables();
+    let cand = candidates(def, def_body);
     if cand.is_empty() {
         return None;
     }
     let mut yields = false;
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         if matches!(n, Value::Yield(_) | Value::Parallel(_)) {
             yields = true;
         }
@@ -403,7 +405,7 @@ pub fn roles(data: &Data, def_nr: u32) -> Option<VecRoles> {
         loose: HashSet::default(),
         used: HashSet::default(),
     };
-    w.walk(def.code());
+    w.walk(def_body.code());
     let trace = std::env::var("LOFT_TRACE_APART").is_ok_and(|v| v != "0");
     let mut held: HashSet<u16> = HashSet::default();
     for &v in &cand {
@@ -443,7 +445,7 @@ pub fn roles(data: &Data, def_nr: u32) -> Option<VecRoles> {
                 if shared
                     || held.contains(&c)
                     || vars.is_argument(c)
-                    || companion_loose(data, def.code(), c, &held)
+                    || companion_loose(data, def_body.code(), c, &held)
                 {
                     kept_in_store(def.name(), vars.name(v), "its companion has another use");
                     if trace {

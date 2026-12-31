@@ -993,9 +993,9 @@ fn attribute_from_parsed(p: &Parsed) -> Result<Attribute, TypeDecodeError> {
 
 /// Serialise a [`Definition`] to JSON (portable IR; see module note on scope).
 #[must_use]
-pub fn definition_to_json(d: &Definition) -> String {
+pub fn definition_to_json(d: &Definition, d_body: &crate::data::Body) -> String {
     let mut out = String::new();
-    write_definition(&mut out, d);
+    write_definition(&mut out, d, d_body);
     out
 }
 
@@ -1083,7 +1083,7 @@ fn write_field_group_list(out: &mut String, list: &[LinkedFieldGroup]) {
     out.push(']');
 }
 
-fn write_definition(out: &mut String, d: &Definition) {
+fn write_definition(out: &mut String, d: &Definition, d_body: &crate::data::Body) {
     out.push_str("{\"name\":");
     write_str(out, &d.name);
     let _ = write!(
@@ -1098,7 +1098,7 @@ fn write_definition(out: &mut String, d: &Definition) {
     out.push_str(",\"attributes\":");
     write_attribute_list(out, &d.attributes);
     out.push_str(",\"code\":");
-    write_value(out, &d.code);
+    write_value(out, &d_body.code);
     out.push_str(",\"returned\":");
     write_type(out, &d.returned);
     let _ = write!(out, ",\"returned_not_null\":{}", d.returned_not_null);
@@ -1170,7 +1170,7 @@ fn write_definition(out: &mut String, d: &Definition) {
     // final stack_pos.  Only the fields codegen reads are stored (see the
     // snapshot seam in src/variables/mod.rs).  Empty for type-level defs.
     out.push_str(",\"variables\":");
-    write_variables(out, &d.variables);
+    write_variables(out, &d_body.variables);
     out.push('}');
 }
 
@@ -1551,7 +1551,7 @@ pub fn data_to_json(data: &Data) -> String {
         if i > 0 {
             out.push(',');
         }
-        write_definition(&mut out, data.def(d_nr));
+        write_definition(&mut out, data.def(d_nr), data.body(d_nr));
     }
     out.push(']');
     write_data_tables(&mut out, data);
@@ -1763,8 +1763,8 @@ pub fn compare_data(reference: &Data, loaded: &Data) -> Result<(), DataDiff> {
         });
     }
     for d_nr in 0..rn {
-        let r = definition_to_json(reference.def(d_nr));
-        let l = definition_to_json(loaded.def(d_nr));
+        let r = definition_to_json(reference.def(d_nr), reference.body(d_nr));
+        let l = definition_to_json(loaded.def(d_nr), loaded.body(d_nr));
         if r != l {
             let at = r
                 .char_indices()

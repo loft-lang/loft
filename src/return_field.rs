@@ -78,6 +78,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
         return;
     };
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !def.is_loft_defined() {
         return;
     }
@@ -86,19 +87,19 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
     };
     // Only a materialised exit is rewritten, bare or under its presence test; a body with none
     // pays for no walk and no bind table.
-    if !def
-        .code
+    if !def_body.code
         .any_node(&mut |n| matches!(n, Value::Block(bl) if bl.name == "materialized_view_return"))
     {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let binds = field_binds(&ops, &code);
     let mut cx = Cx {
         data,
         database,
-        function: def.variables(),
+        function: def_body.variables(),
         ops: &ops,
         rb,
         name: def.name(),
@@ -107,7 +108,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
     };
     cx.walk(&mut code);
     let fired = cx.fired;
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     if fired > 0 {
         crate::rewrite_census::fired("R-ReturnField", fired);
     }
@@ -115,10 +116,11 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
 
 fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
     let name = def.attributes().get(idx)?.var_name();
-    let v = def.variables().var(name);
-    (v != u16::MAX && def.variables().is_argument(v)).then_some(v)
+    let v = def_body.variables().var(name);
+    (v != u16::MAX && def_body.variables().is_argument(v)).then_some(v)
 }
 
 struct Cx<'a> {
@@ -228,6 +230,7 @@ pub(crate) fn may_take(data: &Data, function: &Function, d_nr: u32, bl: &Block) 
         return false;
     };
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !def.is_loft_defined() {
         return false;
     }
@@ -240,7 +243,7 @@ pub(crate) fn may_take(data: &Data, function: &Function, d_nr: u32, bl: &Block) 
     }) else {
         return false;
     };
-    let binds = field_binds(&ops, &def.code);
+    let binds = field_binds(&ops, &def_body.code);
     source_root(&ops, function, &binds, src)
         .is_ok_and(|root| owned_local(function, rb, root).is_ok())
 }

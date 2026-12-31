@@ -463,20 +463,21 @@ pub(super) fn hand_over_each_pass(data: &mut Data, stores: &Stores, d_nr: u32) {
         return;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !matches!(def.def_type, DefType::Function) {
         return;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut found = Found::default();
-    found.walk(def.code(), vars, data, 0, false);
+    found.walk(def_body.code(), vars, data, 0, false);
     if found.hosted.is_empty() || found.loops == 0 {
         return;
     }
     // A closure that ends with its pass, or in a struct that stays in this frame, borrows: it is
     // no holder here.
-    let mut borrowing = handed_host_records(data, vars, def.code());
-    borrowing.extend(pass_confined_records(data, vars, def.code()));
-    found.uses.note(def.code(), vars, data);
+    let mut borrowing = handed_host_records(data, vars, def_body.code());
+    borrowing.extend(pass_confined_records(data, vars, def_body.code()));
+    found.uses.note(def_body.code(), vars, data);
     found.stays = found.uses.staying(vars);
     let borrows = |r: u16| match vars.tp(r).base() {
         Type::Reference(t, _) => borrowing.contains(t),
@@ -508,7 +509,7 @@ pub(super) fn hand_over_each_pass(data: &mut Data, stores: &Stores, d_nr: u32) {
         distinct: data.def_nr("OpDistinctStore"),
         free_if: data.def_nr("OpFreeRefIfDistinct"),
     };
-    let vars = &mut data.definitions[d_nr as usize].variables;
+    let vars = &mut data.bodies[d_nr as usize].variables;
     for (i, g) in moves.given.iter_mut().enumerate() {
         g.owner.declare(&mut moves.names, vars, "pass", i + 1);
         if g.hand.is_some() || g.host.is_some() {
@@ -519,18 +520,18 @@ pub(super) fn hand_over_each_pass(data: &mut Data, stores: &Stores, d_nr: u32) {
         }
     }
     let first = std::mem::take(&mut moves.names.first);
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     moves.place(
         &mut code,
         &mut 0,
         &mut Vec::new(),
         data,
-        data.def(d_nr).variables(),
+        data.body(d_nr).variables(),
     );
     if let Value::Block(bl) = code.unspan_mut() {
         bl.operators.splice(0..0, first);
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// The record a fn field's write builds, with the number of the lambda it writes beside it.
@@ -1147,8 +1148,9 @@ pub(super) fn release_rebuilt_once(data: &mut Data, d_nr: u32) {
         return;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !matches!(def.def_type, DefType::Function)
-        || !(0..def.variables().count()).any(|v| def.variables().label(v).starts_with("__disp_"))
+        || !(0..def_body.variables().count()).any(|v| def_body.variables().label(v).starts_with("__disp_"))
     {
         return;
     }
@@ -1156,9 +1158,9 @@ pub(super) fn release_rebuilt_once(data: &mut Data, d_nr: u32) {
         data.def_nr("OpCopyRecord"),
         data.def_nr("OpFreeRefIfDistinct"),
     );
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
-    settle(&mut code, data.def(d_nr).variables(), copy, free_if);
-    data.definitions[d_nr as usize].code = code;
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
+    settle(&mut code, data.body(d_nr).variables(), copy, free_if);
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// [`release_rebuilt_once`] over one node.

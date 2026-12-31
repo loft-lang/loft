@@ -56,12 +56,13 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
         return;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !matches!(def.def_type, DefType::Function) {
         return;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut assigned = vec![0u32; vars.count() as usize];
-    def.code.walk(&mut |n| {
+    def_body.code.walk(&mut |n| {
         if let Value::Set(v, _) = n
             && let Some(times) = assigned.get_mut(*v as usize)
         {
@@ -86,9 +87,9 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
     }
     let owned = released.into_iter().map(|v| (v, Held::Sole, true));
     let locals = locals.into_iter().map(|v| (v, Held::Unknown, false));
-    let borrowers = Borrowers::of(data, vars, def.code());
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
-    let mut vars = data.def(d_nr).variables().clone();
+    let borrowers = Borrowers::of(data, vars, def_body.code());
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
+    let mut vars = data.body(d_nr).variables().clone();
     let mut temps = 0;
     for (v, start, through) in owned.chain(locals) {
         let ended = borrowers.ended_at(&code, v);
@@ -116,9 +117,10 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
         walk.visit(&mut code, None);
     }
     let def = &mut data.definitions[d_nr as usize];
-    def.code = code;
+    let def_body = &mut data.bodies[d_nr as usize];
+    def_body.code = code;
     if temps > 0 {
-        def.variables = vars;
+        def_body.variables = vars;
     }
 }
 
@@ -191,9 +193,10 @@ pub(crate) fn released_here(call: &Value, vars: &Function, data: &Data) -> bool 
 pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
     for &d_nr in fresh {
         let def = data.def(d_nr);
-        let vars = def.variables();
+        let def_body = data.body(d_nr);
+        let vars = def_body.variables();
         let mut found = Vec::new();
-        def.code().walk(&mut |n| {
+        def_body.code().walk(&mut |n| {
             if let Value::Block(b) = n
                 && b.name == "fn_call_tmp"
                 && let Some(Value::Set(v, call)) = b.operators.first().map(bound_last)
@@ -204,7 +207,7 @@ pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
             }
         });
         for v in found {
-            data.definitions[d_nr as usize].variables.clear_skip_free(v);
+            data.bodies[d_nr as usize].variables.clear_skip_free(v);
         }
     }
 }
@@ -410,7 +413,7 @@ pub(super) fn follow(
 ) -> Followed {
     let mut walk = Walk {
         data,
-        vars: &mut data.def(d_nr).variables().clone(),
+        vars: &mut data.body(d_nr).variables().clone(),
         v,
         borrowers: &Borrowers::default(),
         ended: &HashMap::default(),
@@ -427,7 +430,7 @@ pub(super) fn follow(
         refused: false,
         looped: false,
         ties: if through {
-            tied_builds(data.def(d_nr).variables(), code, v)
+            tied_builds(data.body(d_nr).variables(), code, v)
         } else {
             HashSet::default()
         },

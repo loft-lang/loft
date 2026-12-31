@@ -3666,7 +3666,8 @@ impl ReplSession {
                 None
             } else {
                 let def = self.parser.data.def(d);
-                let vars = &def.variables;
+                let def_body = self.parser.data.body(d);
+                let vars = &def_body.variables;
                 (0..vars.count())
                     .find(|&i| vars.name(i) == "__t")
                     .map(|i| vars.tp(i).show(&self.parser.data, vars))
@@ -5701,6 +5702,7 @@ impl ReplSession {
         let data = &self.parser.data;
         for d in 0..data.definitions() {
             let def = data.def(d);
+            let def_body = data.body(d);
             if def.def_type != DefType::Function
                 || !def.name.starts_with("n_")
                 || def.name.starts_with("n_repl")
@@ -5709,7 +5711,7 @@ impl ReplSession {
                 continue;
             }
             let user = def.name.strip_prefix("n_").unwrap_or(&def.name);
-            let ret = def.returned.show(data, &def.variables);
+            let ret = def.returned.show(data, &def_body.variables);
             println!("{user} -> {ret}");
         }
     }
@@ -5842,7 +5844,8 @@ impl ReplSession {
             let d = self.parser.data.def_nr(&format!("n_{name}"));
             if d != u32::MAX {
                 let def = self.parser.data.def(d);
-                let v = &def.variables;
+                let def_body = self.parser.data.body(d);
+                let v = &def_body.variables;
                 for i in 0..v.count() {
                     if let Some(idx) = v
                         .name(i)
@@ -5956,7 +5959,8 @@ impl ReplSession {
                 None
             } else {
                 let def = self.parser.data.def(d);
-                let vars = &def.variables;
+                let def_body = self.parser.data.body(d);
+                let vars = &def_body.variables;
                 let mut found = None;
                 for i in 0..vars.count() {
                     if vars.name(i) == "__t" {

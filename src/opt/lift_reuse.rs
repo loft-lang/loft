@@ -50,8 +50,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
         {
@@ -62,7 +63,8 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         };
         let _census = crate::rewrite_census::InBody::enter("ir", data.def(d).name());
         let def = &mut data.definitions[d as usize];
-        if let Value::Block(bl) = def.code.unspan_mut() {
+        let def_body = &mut data.bodies[d as usize];
+        if let Value::Block(bl) = def_body.code.unspan_mut() {
             let ops = std::mem::take(&mut bl.operators);
             bl.operators = ops
                 .into_iter()
@@ -73,16 +75,16 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         // A shared variable is live across top-level operators of the body, so the body's scope
         // is the one that encloses every use (`@FR-B-Scope`); its first lift's may be a block's.
-        let body_scope = match def.code.unspan() {
+        let body_scope = match def_body.code.unspan() {
             Value::Block(bl) => bl.scope,
             _ => 0,
         };
         for &(from, to) in &plan.renames {
-            def.code.renumber_frame_var(from, to);
-            def.variables.renumber_frame_in_types(from, to);
-            def.variables.move_scope(to, body_scope);
+            def_body.code.renumber_frame_var(from, to);
+            def_body.variables.renumber_frame_in_types(from, to);
+            def_body.variables.move_scope(to, body_scope);
         }
-        def.variables.reset_intervals();
+        def_body.variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, d);
         crate::scopes::assign_function_slots(data, d);
         if trace() {
@@ -112,8 +114,9 @@ struct Plan {
 /// The plan for function `d`, or `None` where no lift takes another's variable.
 fn plan(data: &Data, d: u32) -> Option<Plan> {
     let def = data.def(d);
-    let vars = def.variables();
-    let Value::Block(bl) = def.code().unspan() else {
+    let def_body = data.body(d);
+    let vars = def_body.variables();
+    let Value::Block(bl) = def_body.code().unspan() else {
         return None;
     };
     let ops = &bl.operators;

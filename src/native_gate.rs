@@ -372,6 +372,7 @@ fn fn_decline(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> Option<Decl
         return None; // cycle — already being checked higher up the stack
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !matches!(def.def_type(), DefType::Function) || data.is_interface_or_bound_stub(d_nr) {
         return Some(Decline::NotFunction);
     }
@@ -401,7 +402,7 @@ fn fn_decline(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> Option<Decl
     {
         return Some(Decline::Yield);
     }
-    walk_decline(def.code(), d_nr, data, visited)
+    walk_decline(def_body.code(), d_nr, data, visited)
 }
 
 /// [`walk_decline`] as the yes/no the gate asks (the unit tests' spelling).
@@ -453,7 +454,7 @@ fn walk_decline(v: &Value, owner: u32, data: &Data, visited: &mut HashSet<u32>) 
         // (@PLN199 C2) — for the signatures that call back carries.
         Value::CallRef(v_nr, args) => {
             let carried = owner < data.definitions()
-                && crate::fnref::upcall_carries(data.def(owner).variables().tp(*v_nr));
+                && crate::fnref::upcall_carries(data.body(owner).variables().tp(*v_nr));
             if carried {
                 all(args, visited)
             } else {
@@ -566,7 +567,7 @@ pub fn export_set(data: &Data) -> HashSet<u32> {
     shared_store_dispatchable(data)
         .into_iter()
         .filter(|&d| {
-            let code = &data.def(d).code;
+            let code = &data.body(d).code;
             *code != Value::Null && crate::loop_kernel_rewrite::loops_beyond_kernels(data, code)
         })
         .collect()

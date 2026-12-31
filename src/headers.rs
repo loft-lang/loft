@@ -307,7 +307,7 @@ pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
 }
 
 /// Every number definition `def` holds as a declaration ([`declaration`]).
-pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
+pub(crate) fn map_definition(def: &mut Definition, def_body: &mut crate::data::Body, m: &mut Numbers) {
     m.def_nr(&mut def.parent);
     m.def_nr(&mut def.closure_record);
     m.def_nr(&mut def.instance_of);
@@ -328,8 +328,8 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
     }
     // A constant's value and a generic template's body (`declaration_of`); every other header
     // definition's is `Null`, and its variable table empty.
-    map_value(&mut def.code, m);
-    def.variables.for_each_type_mut(|t| map_type(t, m));
+    map_value(&mut def_body.code, m);
+    def_body.variables.for_each_type_mut(|t| map_type(t, m));
     for a in &mut def.attributes {
         map_type(&mut a.typedef, m);
         map_value(&mut a.value, m);
@@ -348,7 +348,7 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
 /// built in — two programs reaching a callee before or after its caller number the caller's
 /// buffers differently — while a caller fills it by position and no call can name it.
 #[must_use]
-pub fn declaration(def: &Definition) -> Definition {
+pub fn declaration(def: &Definition, def_body: &crate::data::Body) -> Definition {
     let mut d = def.clone();
     if d.def_type != crate::data::DefType::Constant {
         d.code = Value::Null;
@@ -360,7 +360,7 @@ pub fn declaration(def: &Definition) -> Definition {
         .iter()
         .rposition(|a| !a.work_buffer)
         .map_or(0, |i| i + 1);
-    d.variables = def.variables.leading_arguments(kept);
+    d.variables = def_body.variables.leading_arguments(kept);
     let vars = usize::from(d.variables.count());
     for (i, a) in d.attributes.iter_mut().enumerate() {
         if a.hidden && a.name.starts_with("__ref_") {
@@ -851,6 +851,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         if at == 1 && !own.is_empty() {
             for d in 0..data.definitions() {
                 let def = data.def(d);
+                let def_body = data.body(d);
                 if def.source == source
                     && def.def_type() == crate::data::DefType::Vector
                     && let Type::Vector(elm, _) = def.returned().base()
@@ -876,8 +877,8 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
                         crate::data::DefType::Function | crate::data::DefType::Generic
                     )
                 {
-                    for v in 0..def.variables.count() {
-                        let mut tp = def.variables.tp(v).base().clone();
+                    for v in 0..def_body.variables.count() {
+                        let mut tp = def_body.variables.tp(v).base().clone();
                         if !crate::typedef::is_keyed(&tp) || data.mentions_type_var(&tp) {
                             continue;
                         }
@@ -1052,7 +1053,7 @@ fn shared_by_place<'a>(
 
 /// Does `d`'s body call a store loader?  A placed function answers from its header.
 fn calls_a_store_load(data: &Data, d: u32) -> bool {
-    data.def(d).code.any_node(
+    data.body(d).code.any_node(
         &mut |v| matches!(v, Value::Call(c, _) if crate::upgrade_names::is_loader(data.def(*c))),
     )
 }
@@ -1139,7 +1140,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     let finals: Vec<u32> = placed
         .iter()
         .copied()
-        .filter(|&d| data.is_generic_template(d) && *data.def(d).code() != Value::Null)
+        .filter(|&d| data.is_generic_template(d) && *data.body(d).code() != Value::Null)
         .collect();
     data.final_templates.extend(finals);
     // Any other travelling body is compiled in its own unit: it leaves the declaration, so this
@@ -1149,12 +1150,13 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     for &d in placed {
         if (data.body_travels(d) || data.is_plain_default_fn(d))
             && !data.is_generic_template(d)
-            && *data.def(d).code() != Value::Null
+            && *data.body(d).code() != Value::Null
         {
             let def = &mut data.definitions[d as usize];
-            let code = std::mem::replace(&mut def.code, Value::Null);
+            let def_body = &mut data.bodies[d as usize];
+            let code = std::mem::replace(&mut def_body.code, Value::Null);
             let mut vars = std::mem::replace(
-                &mut def.variables,
+                &mut def_body.variables,
                 crate::variables::Function::new(&def.name, ""),
             );
             vars.done = false;
@@ -1164,7 +1166,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     // A lambda's instance stays a function of this program, its scope pass still to run.
     for &d in placed {
         if lambda_instance(data, d) {
-            data.definitions[d as usize].variables.done = false;
+            data.bodies[d as usize].variables.done = false;
         }
     }
     data.bodied_elsewhere
@@ -1622,7 +1624,7 @@ fn written_callees(
     (open, read): (&mut Vec<u32>, &mut Vec<u32>),
     out: &mut Vec<u32>,
 ) {
-    data.def(of).code().walk(&mut |v| {
+    data.body(of).code().walk(&mut |v| {
         let Value::Call(c, _) = v else { return };
         let origin = data.twins.origin_of(*c);
         if origin == d && *c != d && !open.contains(c) {
@@ -1695,7 +1697,7 @@ fn reaches_of(data: &Data, source: u16) -> Vec<(String, String)> {
         .filter(|&d| data.def(d).source == source)
         .flat_map(|d| {
             let mut out = Vec::new();
-            static_callees(data.def(d).code(), &mut out);
+            static_callees(data.body(d).code(), &mut out);
             out
         })
         .chain(data.importer_types_of(source))
@@ -1933,8 +1935,9 @@ fn without_lines(json: &str) -> String {
 #[must_use]
 pub fn declaration_of(data: &Data, d: u32) -> Definition {
     let def = data.def(d);
+    let def_body = data.body(d);
     if !data.body_carried(d) {
-        return declaration(def);
+        return declaration(def, def_body);
     }
     let mut whole = def.clone();
     // A placed function's body is no part of its declaration here: it waits apart
@@ -1979,7 +1982,8 @@ pub fn components_of_file(file: &str) -> u64 {
 /// An outside definition as a header names it: its key as its name, nothing else.
 fn stub(data: &Data, keys: &Keys, d: u32) -> Definition {
     let def = data.def(d);
-    let mut s = declaration(def);
+    let def_body = data.body(d);
+    let mut s = declaration(def, def_body);
     s.name = keys.def(d);
     s.source = u16::MAX;
     s.parent = u32::MAX;
@@ -2830,6 +2834,7 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
         .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
     for (mut decl, &d) in decls.into_iter().zip(&p.defs) {
         let def = &mut data.definitions[d as usize];
+        let def_body = &mut data.bodies[d as usize];
         // The type a native's heap answer is copied out of its argument's store with.
         def.native_answer_tp = decl.native_answer_tp;
         // A body names tuples, wrappers, instances and type rows that were not made yet when
@@ -2839,14 +2844,14 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
             decl.variables.done = false;
             *body = (decl.code, decl.variables);
         } else if def.def_type == crate::data::DefType::Constant {
-            def.code = decl.code;
+            def_body.code = decl.code;
         } else if (def.def_type == crate::data::DefType::Generic
             || def.synthetic == Some("lambda_instance"))
-            && def.code != Value::Null
+            && def_body.code != Value::Null
         {
             decl.variables.done = false;
-            def.code = decl.code;
-            def.variables = decl.variables;
+            def_body.code = decl.code;
+            def_body.variables = decl.variables;
         }
         // A buffer the declaration waits for is not among its parameters yet.
         let waits = data.withheld_text.contains_key(&d);

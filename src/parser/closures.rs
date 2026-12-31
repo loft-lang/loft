@@ -494,6 +494,7 @@ pub(super) fn callee_param_writes(
         return v;
     }
     let def = data.def(fn_nr);
+    let def_body = data.body(fn_nr);
     let n = def.attributes().len();
     // A function placed from its header has no body here: the header says what it writes
     // (`Data::written_elsewhere`), as `use_analysis::callee_written_params` reads it.
@@ -505,13 +506,13 @@ pub(super) fn callee_param_writes(
     }
     // Break recursion: insert a placeholder before walking the body.
     cache.insert(fn_nr, vec![false; n]);
-    if *def.code() == Value::Null || n == 0 {
+    if *def_body.code() == Value::Null || n == 0 {
         return vec![false; n];
     }
     // Walked in place: every borrow here is shared, and a clone of each callee's whole body
     // per question was most of `loft check`'s time on a large program.
     let mut written = crate::fxhash::FxHashSet::default();
-    find_written_vars(def.code(), data, def.variables(), &mut written, cache);
+    find_written_vars(def_body.code(), data, def_body.variables(), &mut written, cache);
     let result: Vec<bool> = (0..n).map(|i| written.contains(&(i as u16))).collect();
     // Monotone merge with any prior placeholder entry.
     let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
@@ -597,6 +598,7 @@ impl ParamWalk {
             return approx.clone();
         }
         let def = data.def(fn_nr);
+        let def_body = data.body(fn_nr);
         let n = def.attributes().len();
         let field = match kind {
             ParamKind::Reassigns => crate::data::PARAMS_REASSIGNS,
@@ -606,7 +608,7 @@ impl ParamWalk {
         if let Some(v) = data.placed_params(fn_nr, field, n) {
             return v;
         }
-        if *def.code() == Value::Null || n == 0 {
+        if *def_body.code() == Value::Null || n == 0 {
             let none = vec![false; n];
             self.done.insert(fn_nr, none.clone());
             return none;
@@ -671,27 +673,28 @@ impl ParamWalk {
     /// What `fn_nr`'s own body does, its callees asked through this walk.
     fn local(&mut self, fn_nr: u32, data: &Data, kind: ParamKind) -> Vec<bool> {
         let def = data.def(fn_nr);
+        let def_body = data.body(fn_nr);
         let n = def.attributes().len();
         let mut out = vec![false; n];
         match kind {
-            ParamKind::Reassigns => collect_param_reassigns(def.code(), data, n, &mut out, self),
+            ParamKind::Reassigns => collect_param_reassigns(def_body.code(), data, n, &mut out, self),
             ParamKind::RebindsOwned => {
-                collect_param_rebinds_owned(def.code(), fn_nr, data, n, &mut out, self);
+                collect_param_rebinds_owned(def_body.code(), fn_nr, data, n, &mut out, self);
             }
             ParamKind::WholeWrites => {
-                collect_param_whole_writes(def.code(), data, n, &mut out, self);
+                collect_param_whole_writes(def_body.code(), data, n, &mut out, self);
                 // The link binds are the body's, whichever parameter they reach: collected
                 // once.
                 let binds = if out.iter().all(|w| *w) {
                     Vec::new()
                 } else {
-                    var_link_binds(def.code(), data)
+                    var_link_binds(def_body.code(), data)
                 };
                 for (p, slot) in out.iter_mut().enumerate() {
                     if !*slot {
                         let links = links_of(&binds, p as u16);
                         if !links.is_empty() {
-                            def.code().walk(&mut |node| {
+                            def_body.code().walk(&mut |node| {
                                 if writes_whole_through(node, data, &links) {
                                     *slot = true;
                                 }
@@ -870,7 +873,8 @@ pub(super) fn collect_param_reassigns(
 /// count is no parameter.
 fn param_attr(data: &Data, fn_nr: u32, v: u16, n_params: usize) -> Option<usize> {
     let def = data.def(fn_nr);
-    let vars = def.variables();
+    let def_body = data.body(fn_nr);
+    let vars = def_body.variables();
     if v >= vars.count() || !vars.is_argument(v) {
         return None;
     }
@@ -1075,14 +1079,14 @@ impl Parser {
             && (base as usize) < attrs_n
             && !self.data.def(d_nr).attributes()[base as usize].hidden
             && self.param_may_lend(d_nr, base as usize)
-            && matches!(&self.data.def(d_nr).code, Value::Block(bl)
+            && matches!(&self.data.body(d_nr).code, Value::Block(bl)
             if Self::every_return_leaf_views_one_of_as(
                 &self.data,
                 &bl.operators,
                 &[base],
                 g_nr,
                 collection_return_views_whole_binds(&new_returned),
-                &self.data.def(d_nr).variables,
+                &self.data.body(d_nr).variables,
             ))
         {
             // Written directly: `set_returned` refuses a second write on purpose (a return
@@ -1132,7 +1136,8 @@ impl Parser {
     /// copy it and drop the instance's copy.
     pub(super) fn monomorph_views_of_params(&self, d_nr: u32, g_nr: u32) -> Option<Vec<u16>> {
         let def = self.data.def(d_nr);
-        let Value::Block(bl) = &def.code else {
+        let def_body = self.data.body(d_nr);
+        let Value::Block(bl) = &def_body.code else {
             return None;
         };
         let params: Vec<u16> = def
@@ -1189,7 +1194,7 @@ impl Parser {
                 .operators
                 .iter()
                 .enumerate()
-                .any(|(i, op)| bare_param_leaf(op, &def.variables, i + 1 == n))
+                .any(|(i, op)| bare_param_leaf(op, &def_body.variables, i + 1 == n))
         {
             return None;
         }
@@ -1199,7 +1204,7 @@ impl Parser {
             &params,
             g_nr,
             collection_return_views_whole_binds(def.returned()),
-            &def.variables,
+            &def_body.variables,
         )
         .then_some(params)
     }
@@ -1607,7 +1612,7 @@ pub(crate) fn settle_param_writes(data: &Data) {
 fn param_writes_of(data: &Data) -> ParamWrites {
     let mut cur: crate::fxhash::FxHashMap<u32, Vec<bool>> = crate::fxhash::FxHashMap::default();
     let fns: Vec<u32> = (0..data.definitions())
-        .filter(|&d| *data.def(d).code() != Value::Null && !data.def(d).attributes().is_empty())
+        .filter(|&d| *data.body(d).code() != Value::Null && !data.def(d).attributes().is_empty())
         .collect();
     for d in 0..data.definitions() {
         let n = data.def(d).attributes().len();
@@ -1632,7 +1637,7 @@ fn param_writes_of(data: &Data) -> ParamWrites {
     let mut seen = crate::fxhash::FxHashSet::default();
     for &d in &fns {
         seen.clear();
-        data.def(d).code().any_node(&mut |n| {
+        data.body(d).code().any_node(&mut |n| {
             if let Value::Call(c, _) = n
                 && *c != d
                 && seen.insert(*c)
@@ -1648,8 +1653,9 @@ fn param_writes_of(data: &Data) -> ParamWrites {
     while let Some(d) = queue.pop_front() {
         queued.remove(&d);
         let def = data.def(d);
+        let def_body = data.body(d);
         let mut written = crate::fxhash::FxHashSet::default();
-        find_written_vars(def.code(), data, def.variables(), &mut written, &mut cur);
+        find_written_vars(def_body.code(), data, def_body.variables(), &mut written, &mut cur);
         let entry = cur.get_mut(&d).expect("every definition has an entry");
         let mut grew = false;
         for (i, w) in entry.iter_mut().enumerate() {
@@ -1724,7 +1730,7 @@ impl Parser {
                 todo.extend(inner.iter().copied());
             }
         }
-        let code = self.data.def(parent_d).code().clone();
+        let code = self.data.body(parent_d).code().clone();
         let closure_writes = self
             .value_capture_writes
             .get(&parent_d)

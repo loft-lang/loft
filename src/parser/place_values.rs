@@ -77,6 +77,7 @@ impl Parser {
     /// with a `&` parameter, and under `LOFT_NO_VALUE_BODY=1`.
     fn value_body(&mut self, d_nr: u32) -> u32 {
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         // A vector answer's value body forwards (`variants::vector_forwarder`): it calls `d_nr`
         // and copies the answer, so it needs no body of `d_nr`'s own.
         let vector = matches!(def.returned().base(), Type::Vector(..));
@@ -94,7 +95,7 @@ impl Parser {
             });
         if self.first_pass
             || !borrows
-            || def.variables.done && !vector
+            || def_body.variables.done && !vector
             || def.name.starts_with("n___lambda")
             || def.closure_record() != u32::MAX
             || def.returned_ref
@@ -168,7 +169,7 @@ impl Parser {
         self.data.definitions[t_nr as usize].synthetic = Some(why);
         let step = wrap(self, Value::Call(d_nr, args));
         let body = v_block(vec![Value::Return(Box::new(step))], returned, why);
-        self.data.definitions[t_nr as usize].code = body;
+        self.data.bodies[t_nr as usize].code = body;
         self.data.set_body(t_nr, tvars);
         self.data.def_used(t_nr);
         self.data.def_used(d_nr);

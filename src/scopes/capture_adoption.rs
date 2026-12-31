@@ -52,8 +52,8 @@ pub(super) fn mark_borrowed_captures(
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let function = &data.def(d_nr).variables;
-        let mut builds = capture_build_backings(data, function, data.def(d_nr).code());
+        let function = &data.body(d_nr).variables;
+        let mut builds = capture_build_backings(data, function, data.body(d_nr).code());
         // The body has its releases by now; which record borrows was settled before them.
         if let Some(read) = function.capture_builds() {
             builds
@@ -101,7 +101,7 @@ pub(super) fn mark_borrowed_captures(
                         || (crate::keys::loop_buffer_capture_borrows()
                             && (!crate::keys::call_buffer_rebind_detach()
                                 || super::backings::rotated_through_buffers(
-                                    data.def(d_nr).code(),
+                                    data.body(d_nr).code(),
                                     data,
                                     c,
                                 ))
@@ -111,7 +111,7 @@ pub(super) fn mark_borrowed_captures(
                             // …from a CALL's buffer: a capture the loop reassigns from literals
                             // is released by identity (`rebound_captures`) with the record
                             // owning, and a borrow there leaves its stores to nobody (2357).
-                            && assigned_from_call_buffer(data.def(d_nr).code(), function, c)
+                            && assigned_from_call_buffer(data.body(d_nr).code(), function, c)
                             && builds.backing.get(&c).is_some_and(|&b| {
                                 (function.label(b).starts_with("__ref_")
                                     || function.label(b).starts_with("__vdb_"))
@@ -140,7 +140,7 @@ pub(super) fn mark_borrowed_captures(
         // stores, and grouping by name made the second borrow one the first never held —
         // measured as a leaked `S` in
         // `a-captured-local-reassigned-after-the-build-frees-its-own-store.loft`.
-        let held = held_closures(data, function, data.def(d_nr).code(), &builds, &adopters);
+        let held = held_closures(data, function, data.body(d_nr).code(), &builds, &adopters);
         for (_, group) in adopters {
             if group.len() < 2 {
                 continue;
@@ -248,14 +248,14 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
     }
     for &d in fresh {
         if data.def(d).def_type != DefType::Function
-            || !ReleaseOps::holds_a_record(data, &data.def(d).variables)
+            || !ReleaseOps::holds_a_record(data, &data.body(d).variables)
         {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         {
             let data: &Data = data;
-            let vars = &data.def(d).variables;
+            let vars = &data.body(d).variables;
             // `@PLN239` P1c S3 — a Confined or OneHolder record is released on one route only,
             // so its cascade needs no liveness test: its own null test says whether it holds a
             // store.  `LOFT_NO_CLASSED_CASCADE=1` keeps the liveness test.
@@ -295,7 +295,7 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
                 ops.patch(list, data, vars, database, &plain, &own);
             });
         }
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
 }
 
@@ -639,8 +639,8 @@ fn prune_empty_cascades(data: &mut Data) {
             {
                 continue;
             }
-            if matches!(data.def(d).code(), Value::Block(bl) if bl.name == "drop_cascade")
-                && effectless(data.def(d).code(), &pruned)
+            if matches!(data.body(d).code(), Value::Block(bl) if bl.name == "drop_cascade")
+                && effectless(data.body(d).code(), &pruned)
             {
                 pruned.push(d);
             }
@@ -663,7 +663,7 @@ fn prune_empty_cascades(data: &mut Data) {
     }
     for d in 0..data.definitions() {
         if !pruned.contains(&d) {
-            drop_calls(&mut data.definitions[d as usize].code, &pruned);
+            drop_calls(&mut data.bodies[d as usize].code, &pruned);
         }
     }
     for d in pruned {
@@ -764,15 +764,15 @@ fn strip_borrowed_displaced_releases(
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let mut code = data.def(d_nr).code().clone();
+        let mut code = data.body(d_nr).code().clone();
         strip(
             &mut code,
-            data.def(d_nr).variables(),
+            data.body(d_nr).variables(),
             &offs,
             get_dbref,
             frees,
         );
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }
 
@@ -806,7 +806,7 @@ fn strip_borrowed_capture_walk(
         let cascade = data.drop_cascade_nr(record);
         if cascade != u32::MAX {
             guard_on_owner(
-                &mut data.definitions[cascade as usize].code,
+                &mut data.bodies[cascade as usize].code,
                 (get_dbref, conv_bool),
                 off,
                 own_off,
@@ -837,7 +837,7 @@ fn strip_borrowed_capture_walk(
     }
     let cascade = data.drop_cascade_nr(record);
     if cascade != u32::MAX {
-        scrub(&mut data.definitions[cascade as usize].code, get_dbref, off);
+        scrub(&mut data.bodies[cascade as usize].code, get_dbref, off);
     }
 }
 
@@ -1354,7 +1354,7 @@ pub(super) fn arm_released_records(
     adopters: &HashMap<(u16, u32), Vec<(u16, u32, usize)>>,
     leaving: &[u16],
 ) -> std::collections::BTreeMap<u16, Vec<u16>> {
-    let code = data.def(d_nr).code();
+    let code = data.body(d_nr).code();
     let mut out: std::collections::BTreeMap<u16, Vec<u16>> =
         leaving.iter().map(|&v| (v, Vec::new())).collect();
     if !crate::keys::arm_capture_release() {
@@ -1450,7 +1450,7 @@ pub(super) fn captors_of_record(
     w: Option<u16>,
     name: u16,
 ) -> Vec<(u16, u16)> {
-    let code = data.def(d_nr).code();
+    let code = data.body(d_nr).code();
     let linked = link_written_closure_records(data, function, d_nr);
     let (adopters, _) = capture_store_adopters(data, function, builds);
     let mut out: Vec<(u16, u16)> = Vec::new();
@@ -1537,7 +1537,7 @@ impl ArmLetsGo {
             shared: Vec::new(),
             frame: Vec::new(),
         };
-        let held = held_closures(data, function, data.def(d_nr).code(), builds, adopters);
+        let held = held_closures(data, function, data.body(d_nr).code(), builds, adopters);
         for group in adopters.values() {
             for &(_, record, a) in group.iter().filter(|(l, _, _)| *l == r) {
                 let c = super::capture_builds::captured_local(data, function, builds, r, record, a);
@@ -1552,7 +1552,7 @@ impl ArmLetsGo {
                     .collect();
                 // A captured closure this exit's arms release or hand out by themselves is
                 // released there, never by a record that stays (`if d { g } else { fwd }`).
-                let code = data.def(d_nr).code();
+                let code = data.body(d_nr).code();
                 let by_itself = if let Some(w) = captured_record(function, code, c) {
                     released.contains_key(&w)
                 } else {
@@ -1833,7 +1833,7 @@ fn group_is_pairwise_exclusive(
             names
         })
         .collect();
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     group.iter().enumerate().all(|(i, (la, _, _))| {
         group[i + 1..]
             .iter()
@@ -2032,7 +2032,7 @@ pub(super) fn group_leaver_is_per_run(
     }
     let database = data.def_nr("OpDatabase");
     let mut bound: HashMap<u16, Vec<u16>> = HashMap::default();
-    data.def(d_nr).code().walk(&mut |n| {
+    data.body(d_nr).code().walk(&mut |n| {
         if let Value::Set(h, rhs) = n.unspan()
             && let Value::Block(b) = rhs.unspan()
             && b.name == "fn_ref_with_closure"
@@ -2062,7 +2062,7 @@ pub(super) fn group_leaver_is_per_run(
 /// Not for a build in a loop: its records coexist, and the capture's owner slot carries the store
 /// from one to the next (`ClosureKeep::kept_captures`).
 fn a_name_decides_the_leaver(data: &Data, function: &Function, d_nr: u32, locals: &[u16]) -> bool {
-    let code = data.def(d_nr).code();
+    let code = data.body(d_nr).code();
     let mut handed: Vec<u16> = returned_records_by_arm(data, function, d_nr).concat();
     handed.retain(|r| locals.contains(r));
     handed.sort_unstable();
@@ -2104,7 +2104,7 @@ fn leaving_captors(data: &Data, function: &Function, d_nr: u32, h: u16) -> Vec<(
     let set_dbref = data.def_nr("OpSetDbRef");
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut out: Vec<(u16, i32)> = Vec::new();
-    data.def(d_nr).code().walk(&mut |n| {
+    data.body(d_nr).code().walk(&mut |n| {
         if let Value::Call(d, args) = n.unspan()
             && *d == set_dbref
             && let [into, at, held] = args.as_slice()
@@ -2143,7 +2143,7 @@ pub(super) fn leaver_slots(
     rets: &[u16],
 ) -> Vec<LeaverSlot> {
     // Every fn-ref local that may hold record `r`, a copy of one included.
-    let code = data.def(d_nr).code();
+    let code = data.body(d_nr).code();
     let names: Vec<(u16, Vec<u16>)> = (0..function.count())
         .filter(|&h| {
             matches!(function.tp(h).base(), Type::Function(..))
@@ -2238,7 +2238,7 @@ pub(super) fn per_run_capture_owners(
             c == v || super::capture_builds::may_take_backing(builds, local, c, v)
         })
         .collect();
-    if union.len() > 1 && assigned_once(data.def(d_nr).code(), v) && {
+    if union.len() > 1 && assigned_once(data.body(d_nr).code(), v) && {
         let mut sorted = union.clone();
         sorted.sort_unstable();
         group_leaver_is_per_run(data, function, d_nr, builds, &sorted)
@@ -2326,7 +2326,7 @@ fn adoption_owners(
 
 /// The closure records each value in return position may hand out, one entry per arm.
 fn returned_records_by_arm(data: &Data, function: &Function, d_nr: u32) -> Vec<Vec<u16>> {
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     let mut sources = Vec::new();
     let leaves = returned_leaves(data, function, body, &mut sources);
     leaves
@@ -2411,7 +2411,7 @@ pub(super) fn owning_record_locals(
         && matches!(function.tp(v).base(), Type::Function(..)))
     .then(|| format!("{name}__clos"));
     let (adopters, _) = capture_store_adopters(data, function, builds);
-    let held = held_closures(data, function, data.def(d_nr).code(), builds, &adopters);
+    let held = held_closures(data, function, data.body(d_nr).code(), builds, &adopters);
     for group in adopters.values() {
         // `@FR-L-CapOne` — every member owns where the records CANNOT COEXIST, the same condition
         // `mark_borrowed_captures` uses to leave them all owning.  The two must agree by
@@ -2633,7 +2633,7 @@ fn records_holding(data: &Data, function: &Function, d_nr: u32, v: u16) -> Vec<u
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut latest: HashMap<u16, Vec<u16>> = HashMap::default();
     let mut out = Vec::new();
-    data.def(d_nr).code().walk(&mut |n| match n.unspan() {
+    data.body(d_nr).code().walk(&mut |n| match n.unspan() {
         Value::Set(f, rhs) if matches!(function.tp(*f).base(), Type::Function(..)) => {
             let held = match rhs.unspan() {
                 Value::Var(g) => latest.get(g).cloned().unwrap_or_default(),
@@ -2675,7 +2675,7 @@ fn records_holding(data: &Data, function: &Function, d_nr: u32, v: u16) -> Vec<u
 /// the question of who frees its own, now emptied, store
 /// ([`record_store_leaves_frame`]).
 pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32) -> Vec<u16> {
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     let mut sources: Vec<u16> = Vec::new();
     body.walk(&mut |n| {
         if let Value::Return(inner) = n.unspan() {
@@ -3261,7 +3261,7 @@ pub(super) fn left_behind_records(
     if crate::env_once!(std::env::var_os("LOFT_NO_HOSTED_CAPTURE_RELEASE").is_some()) {
         return Vec::new();
     }
-    let hosts = field_host_builds(data, function, data.def(d_nr).code());
+    let hosts = field_host_builds(data, function, data.body(d_nr).code());
     if hosts.is_empty() {
         return Vec::new();
     }
@@ -3341,7 +3341,7 @@ pub(super) fn record_store_leaves_frame(
 fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<u16> {
     let mut out = Vec::new();
     let mut sources: Vec<u16> = Vec::new();
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     let returns_fn = matches!(data.def(d_nr).returned().base(), Type::Function(..));
     if crate::env_once!(crate::keys::env_set("LOFT_NO_EXPLICIT_RETURN_DELIVERED")) {
         body.walk(&mut |n| {
@@ -3536,7 +3536,7 @@ pub(super) fn link_written_closure_records(
         (0..def.attributes().len())
             .any(|i| def.releases_param(i) && function.var(def.attributes()[i].var_name()) == v)
     };
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     body.walk(&mut |n| {
         if let Value::Set(v, value) = n.unspan()
             && is_fn_link(*v)

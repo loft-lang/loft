@@ -61,7 +61,7 @@ pub(crate) fn copy_before_releases(data: &mut Data, fresh: &[u32]) {
 /// Does an exit of `d` answer what a call of one of `known` answered?
 fn hands_on(data: &Data, d: u32, known: &HashSet<u32>) -> bool {
     crate::scopes::any_exit(
-        data.def(d).code(),
+        data.body(d).code(),
         &mut |e| matches!(e.unspan(), Value::Call(g, _) if known.contains(g)),
     )
 }
@@ -69,7 +69,8 @@ fn hands_on(data: &Data, d: u32, known: &HashSet<u32>) -> bool {
 /// Has `d` a local whose release may write what `d` answers?
 fn release_may_write_the_answer(data: &Data, d: u32) -> bool {
     let def = data.def(d);
-    let vars = &def.variables;
+    let def_body = data.body(d);
+    let vars = &def_body.variables;
     let answer = def.returned();
     let mut asked: Vec<Type> = Vec::new();
     (0..vars.count()).any(|v| {

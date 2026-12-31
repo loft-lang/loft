@@ -372,6 +372,7 @@ fn check_sandboxed_syn_body(
     SandboxProfile { name: dfn.profile, allow_libs: [], allow: [], native_ffi: false, max_input_n: 0, max_depth: 0, max_string_len: 0, data_budget: 0 }
   };
   def = b.data.definitions[dfn.def_nr]!;
+  def_body = b.data.bodies[dfn.def_nr]!;
   pos_str = "{def.position.file}:{def.position.line}:{if def.position.pos > 0 { def.position.pos } else { 1 }}";
 
   // Track which variables are script-owned locals (constructed from a struct/vector literal) vs
@@ -389,7 +390,7 @@ fn check_sandboxed_syn_body(
     }
   }
   local_struct: vector<SandboxDesig> = [];
-  for vr in def.variables.variables {
+  for vr in def_body.variables.variables {
     if !vr.argument {
       snames: vector<text> = [];
       if len(vr.type_def) > 0 {
@@ -564,7 +565,7 @@ fn check_sandboxed_syn_body(
         }
       }
       SLet { name: lname, amp, tp, e: rhs } => {
-        if tp == null && !amp && !is_link_to(p, rhs) && name_written(def, links, lname, "=") {
+        if tp == null && !amp && !is_link_to(p, rhs) && name_written(def, def_body, links, lname, "=") {
           errors += [raw_write_refusal(dfn, pos_str)];
         }
       }
@@ -574,7 +575,7 @@ fn check_sandboxed_syn_body(
         }
       }
       SVarAttr { var, attr } => {
-        if attr == "remove" && removal_reaches_host(def, links, walked, var) {
+        if attr == "remove" && removal_reaches_host(def, def_body, links, walked, var) {
           errors += [raw_write_refusal(dfn, pos_str)];
         }
       }
@@ -594,7 +595,7 @@ fn list_write_refusal(
   b: ir::Bundle,
   cap_info: SyntaxCapInfo,
   dfn: DesigFn,
-  def: ir::Definition,
+  def: ir::Definition, def_body: ir::Body,
   prof: SandboxProfile,
   has_prof: boolean,
   pos_str: text,
@@ -602,9 +603,9 @@ fn list_write_refusal(
   w: el::ListWrite
 ) -> text? {
   hosts = if w.root == "" {
-    len([for h in w.held if reaches_parameter(def, links, h) { 1 }]) > 0
+    len([for h in w.held if reaches_parameter(def, def_body, links, h) { 1 }]) > 0
   } else if w.whole {
-    name_written(def, links, w.root, "+=")
+    name_written(def, def_body, links, w.root, "+=")
   } else {
     write_reaches_host(e, b, def, prof, has_prof, links, w.root)
   };
@@ -635,7 +636,7 @@ fn written_place(
   b: ir::Bundle,
   cap_info: SyntaxCapInfo,
   dfn: DesigFn,
-  def: ir::Definition,
+  def: ir::Definition, def_body: ir::Body,
   prof: SandboxProfile,
   has_prof: boolean,
   pos_str: text,
@@ -680,7 +681,7 @@ fn written_place(
       }
     }
     SName { name: lname, member: lmem } => {
-      if lmem == "" && name_written(def, links, lname, op) {
+      if lmem == "" && name_written(def, def_body, links, lname, op) {
         out += [raw_write_refusal(dfn, pos_str)];
       }
     }
@@ -689,7 +690,7 @@ fn written_place(
       held = recv != null && (match p.nodes[recv!]! { SName { member } => member == "", _ => false });
       root_var = root_ident_of(p, recv);
       host = if held {
-        name_written(def, links, root_var, "=")
+        name_written(def, def_body, links, root_var, "=")
       } else {
         root_var == "" || write_reaches_host(e, b, def, prof, has_prof, links, root_var)
       };
@@ -768,8 +769,8 @@ fn loops_walked(p: syntax::Syntax, nodes: vector<integer>) -> vector<PlaceLink> 
 }
 
 // Is `def`'s variable `nr` one its caller hands it?  The buffer the compiler adds for the answer is not.
-fn given(def: ir::Definition, nr: integer) -> boolean {
-  vr = def.variables.variables[nr];
+fn given(def: ir::Definition, def_body: ir::Body, nr: integer) -> boolean {
+  vr = def_body.variables.variables[nr];
   if vr == null || !vr!.argument {
     return false;
   }
@@ -782,7 +783,7 @@ fn given(def: ir::Definition, nr: integer) -> boolean {
 }
 
 // Does a name lead to a parameter, over what its type says it borrows from and the links made to it?
-fn reaches_parameter(def: ir::Definition, links: vector<PlaceLink>, name: text) -> boolean {
+fn reaches_parameter(def: ir::Definition, def_body: ir::Body, links: vector<PlaceLink>, name: text) -> boolean {
   names: vector<text> = [name];
   at = 0;
   #ends "a name is queued once, and `at` advances one per round"
@@ -792,16 +793,16 @@ fn reaches_parameter(def: ir::Definition, links: vector<PlaceLink>, name: text) 
     if cur == "" {
       return true;
     }
-    for vr in def.variables.variables {
+    for vr in def_body.variables.variables {
       if vr.name != cur {
         continue;
       }
-      if given(def, vr#index) {
+      if given(def, def_body, vr#index) {
         return true;
       }
       if len(vr.type_def) > 0 {
         for d in own::depend_of(vr.type_def[0]!) {
-          held = def.variables.variables[d];
+          held = def_body.variables.variables[d];
           if held != null && !names.contains(held!.name) {
             names += [held!.name];
           }
@@ -823,25 +824,25 @@ fn reaches_parameter(def: ir::Definition, links: vector<PlaceLink>, name: text) 
 fn write_reaches_host(
   e: el::El,
   b: ir::Bundle,
-  def: ir::Definition,
+  def: ir::Definition, def_body: ir::Body,
   prof: SandboxProfile,
   has_prof: boolean,
   links: vector<PlaceLink>,
   name: text
 ) -> boolean {
   known = false;
-  for vr in def.variables.variables {
+  for vr in def_body.variables.variables {
     if vr.name != name {
       continue;
     }
     known = true;
-    if given(def, vr#index) || len(vr.type_def) == 0 {
+    if given(def, def_body, vr#index) || len(vr.type_def) == 0 {
       return true;
     }
     host = match vr.type_def[0]! {
-      TyReference { n } => !has_prof || profile_allows_lib(prof, def_lib_name(e, b, n)) || reaches_parameter(def, links, name),
-      TyVector { inner: _ } => reaches_parameter(def, links, name),
-      TyRefVar { inner: _ } => reaches_parameter(def, links, name),
+      TyReference { n } => !has_prof || profile_allows_lib(prof, def_lib_name(e, b, n)) || reaches_parameter(def, def_body, links, name),
+      TyVector { inner: _ } => reaches_parameter(def, def_body, links, name),
+      TyRefVar { inner: _ } => reaches_parameter(def, def_body, links, name),
       _ => true
     };
     if host {
@@ -854,18 +855,18 @@ fn write_reaches_host(
 // Does writing the variable `name` as a whole, or appending to it, change the host's data?  A `&`
 // parameter is the caller's variable, and a link to a place of the host's is that place.  Any other
 // local is the script's to assign; an append to one goes into the collection it holds.
-fn name_written(def: ir::Definition, links: vector<PlaceLink>, name: text, op: text) -> boolean {
+fn name_written(def: ir::Definition, def_body: ir::Body, links: vector<PlaceLink>, name: text, op: text) -> boolean {
   for l in links {
     if l.name == name {
-      return reaches_parameter(def, links, name);
+      return reaches_parameter(def, def_body, links, name);
     }
   }
-  for vr in def.variables.variables {
+  for vr in def_body.variables.variables {
     if vr.name == name && len(vr.type_def) > 0 {
-      if given(def, vr#index) && (vr.type_def[0]! is TyRefVar) {
+      if given(def, def_body, vr#index) && (vr.type_def[0]! is TyRefVar) {
         return true;
       }
-      if op == "+=" && is_collection(vr.type_def[0]!) && reaches_parameter(def, links, name) {
+      if op == "+=" && is_collection(vr.type_def[0]!) && reaches_parameter(def, def_body, links, name) {
         return true;
       }
     }
@@ -875,17 +876,17 @@ fn name_written(def: ir::Definition, links: vector<PlaceLink>, name: text, op: t
 
 // `x#remove` changes the collection the loop over `x` walks, or the one the cursor `x` stands in.  No
 // right names a removal, so a script removes from its own data alone.
-fn removal_reaches_host(def: ir::Definition, links: vector<PlaceLink>, walked: vector<PlaceLink>, name: text) -> boolean {
+fn removal_reaches_host(def: ir::Definition, def_body: ir::Body, links: vector<PlaceLink>, walked: vector<PlaceLink>, name: text) -> boolean {
   looped = false;
   for w in walked {
     if w.name == name {
       looped = true;
-      if reaches_parameter(def, links, w.root) {
+      if reaches_parameter(def, def_body, links, w.root) {
         return true;
       }
     }
   }
-  !looped && reaches_parameter(def, links, name)
+  !looped && reaches_parameter(def, def_body, links, name)
 }
 
 fn is_collection(t: ir::TypeT) -> boolean {

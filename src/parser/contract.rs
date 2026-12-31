@@ -34,7 +34,8 @@ impl Parser {
         let mut rebinds_walk = crate::parser::ParamWalk::default();
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
-            if def.def_type() != DefType::Function || def.is_stdlib() || *def.code() == Value::Null
+            let def_body = self.data.body(d_nr);
+            if def.def_type() != DefType::Function || def.is_stdlib() || *def_body.code() == Value::Null
             {
                 continue;
             }

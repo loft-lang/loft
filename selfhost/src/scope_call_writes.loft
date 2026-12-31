@@ -277,7 +277,7 @@ pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boole
     }
     return of_header;
   }
-  def = &b.data.definitions[callee]!;
+  def = &b.data.bodies[callee]!;
   if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, callee) {
     return 0;
   }
@@ -359,7 +359,7 @@ pub fn hands_to_a_value_call(b: ir::Bundle, callee: integer, param: integer, vis
   if callee < 0 || callee >= len(b.data.definitions) {
     return false;
   }
-  def = &b.data.definitions[callee]!;
+  def = &b.data.bodies[callee]!;
   key = callee * 65536 + param;
   if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, key) {
     return false;
@@ -459,7 +459,7 @@ pub fn seed_hand_on(cw_mask: vector<integer>, callee: integer, p: integer) {
 // Each hand-on goes to `onward` as its caller, callee, position and parameter.
 fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>, onward: vector<integer>) {
   for d in 0..nd {
-    def = &b.data.definitions[d]!;
+    def = &b.data.bodies[d]!;
     if len(def.code) > 0 && !(def.code[0]! is NdNull) {
       cw_mask[nd + d] = value_call_params(b, def.variables, def.code[0]!);
       own_calls: vector<integer> = [];
@@ -497,7 +497,7 @@ fn close_hand_ons(nd: integer, cw_mask: vector<integer>, onward: vector<integer>
 fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, onward: vector<integer>) {
   builders: vector<integer> = [];
   for d in 0..nd {
-    def = &b.data.definitions[d]!;
+    def = &b.data.bodies[d]!;
     if len(def.code) > 0 && !(def.code[0]! is NdNull) && builds_a_closure(def.code[0]!, nd) {
       builders += [d];
     }
@@ -507,7 +507,7 @@ fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mas
   while grew {
     grew = false;
     for d in builders {
-      def = &b.data.definitions[d]!;
+      def = &b.data.bodies[d]!;
       by_closure: vector<integer> = [];
       closure_written_captures_in(b, def.code[0]!, cw_done, cw_mask, by_closure);
       for v in by_closure {
@@ -862,12 +862,13 @@ fn lambda_written_fields(b: ir::Bundle, d_nr: integer, answered: boolean, cw_don
     return [];
   }
   def = &b.data.definitions[d_nr]!;
-  if len(def.code) == 0 {
+  def_body = &b.data.bodies[d_nr]!;
+  if len(def_body.code) == 0 {
     return [];
   }
   // The variable LABELLED `__closure` (`@FR-B-Name`): a program's own `__closure` is not it.
   cp = -1;
-  for x in def.variables.variables {
+  for x in def_body.variables.variables {
     if own::label_of(x) == "__closure" {
       cp = x#index;
       break;
@@ -879,16 +880,16 @@ fn lambda_written_fields(b: ir::Bundle, d_nr: integer, answered: boolean, cw_don
   vis: vector<integer> = [for x in visiting { x }];
   vis += [d_nr];
   written: vector<integer> = [];
-  walk_lambda_written(b, def.code[0]!, cp, answered || def.returned_ref, cw_done, cw_mask, vis, written);
+  walk_lambda_written(b, def_body.code[0]!, cp, answered || def.returned_ref, cw_done, cw_mask, vis, written);
   // A write through a name the lambda made of a capture (`l = &o.a`, the variable of a loop over
   // `o.items`) is one through the capture.
-  names = written_through_locals(b, def.code[0]!, cw_done, cw_mask);
-  names_reach_their_places(b, def.variables, def.code[0]!, names);
+  names = written_through_locals(b, def_body.code[0]!, cw_done, cw_mask);
+  names_reach_their_places(b, def_body.variables, def_body.code[0]!, names);
   // A name can stand for a place of another one: a walk over a keyed collection reads its elements
   // off a list of them, which is what names the collection.
-  for _ in 0..len(def.variables.variables) + 1 {
+  for _ in 0..len(def_body.variables.variables) + 1 {
     known = len(names);
-    written_names_of_captures(b, def.variables, def.code[0]!, cp, names, written);
+    written_names_of_captures(b, def_body.variables, def_body.code[0]!, cp, names, written);
     if len(names) == known {
       break;
     }
@@ -945,7 +946,7 @@ pub fn lambda_reads_capture(b: ir::Bundle, d_nr: integer, at: integer) -> boolea
   if d_nr < 0 || d_nr >= len(b.data.definitions) {
     return false;
   }
-  def = &b.data.definitions[d_nr]!;
+  def = &b.data.bodies[d_nr]!;
   if len(def.code) == 0 {
     return false;
   }
@@ -1236,7 +1237,7 @@ fn note_builds(b: ir::Bundle, n: ir::Node, f: ir::Function, k: KeptBuilds) {
 // view of one written, none handed on in a closure of its own?  A copy of its closure then answers
 // what the closure does, whoever calls either (loft#2929).
 pub fn only_reads_captures(b: ir::Bundle, d_nr: integer) -> boolean {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   if len(def.code) == 0 {
     return false;
   }

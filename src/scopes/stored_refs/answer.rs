@@ -36,11 +36,11 @@ pub(super) fn delivered_in(data: &Data, function: &Function, value: &Value) -> O
 }
 
 /// Every local of `def` a call delivers its answer in.
-pub(super) fn own_buffers(data: &Data, def: &Definition) -> HashSet<u16> {
+pub(super) fn own_buffers(data: &Data, def_body: &crate::data::Body) -> HashSet<u16> {
     let mut out = HashSet::default();
-    def.code().walk(&mut |n| {
-        if let Some(w) = delivered_in(data, &def.variables, n)
-            && !def.variables.is_argument(w)
+    def_body.code().walk(&mut |n| {
+        if let Some(w) = delivered_in(data, &def_body.variables, n)
+            && !def_body.variables.is_argument(w)
         {
             out.insert(w);
         }
@@ -49,8 +49,8 @@ pub(super) fn own_buffers(data: &Data, def: &Definition) -> HashSet<u16> {
 }
 
 /// The variables of the hidden parameters that are work buffers.
-pub(super) fn work_buffers(def: &Definition) -> HashSet<u16> {
-    let arguments = def.variables.arguments();
+pub(super) fn work_buffers(def: &Definition, def_body: &crate::data::Body) -> HashSet<u16> {
+    let arguments = def_body.variables.arguments();
     let marked = def.attributes().iter().zip(arguments);
     marked
         .filter(|(a, _)| a.hidden && a.work_buffer)
@@ -191,7 +191,7 @@ impl Walk<'_> {
             {
                 return FnValues::default();
             }
-            let code = self.data.def(self.d_nr).code();
+            let code = self.data.body(self.d_nr).code();
             let mut out = FnValues {
                 targets: crate::scopes::phase::collect_fnref_targets(code, function),
                 ..FnValues::default()

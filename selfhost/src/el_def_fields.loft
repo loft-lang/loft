@@ -1745,7 +1745,7 @@ pub fn fold_text(e: el::El, n: integer) -> text? {
       if cd < 0 || el::def(e, cd).def_type != el::DT_CONSTANT {
         return null;
       }
-      match el_ir::unspan(el::def(e, cd).code[0] ?? ir::NdNull) { NdText { s: cs } => cs, _ => null }
+      match el_ir::unspan(el::body(e, cd).code[0] ?? ir::NdNull) { NdText { s: cs } => cs, _ => null }
     },
     SBin { op, l, r } => {
       if op != "+" {

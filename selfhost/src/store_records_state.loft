@@ -248,7 +248,7 @@ pub fn var_name(r: Run, v: integer) -> text {
   if v == COPY_SRC_NAME {
     return "the copy's source";
   }
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
   if v >= MEMBER_BASE {
     t = (v & (MEMBER_BASE - 1)) >> 4;
     i = v & 15;
@@ -268,7 +268,7 @@ pub fn run_label(r: Run, v: integer) -> text {
   if v == FREED_NAME || v == COPY_SRC_NAME {
     return "";
   }
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if v >= MEMBER_BASE {
     return own::var_label(f, (v & (MEMBER_BASE - 1)) >> 4);
   }
@@ -290,7 +290,7 @@ pub fn is_scalar_tp(t: ir::TypeT) -> boolean {
 }
 
 pub fn is_closure_record(r: Run, w: integer) -> boolean {
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
   w >= 0 && w < len(vars) && own::label_of(vars[w]!).starts_with("___clos_")
 }
 
@@ -939,8 +939,9 @@ pub fn is_generator(r: Run, d: integer) -> boolean {
     return false;
   }
   def = r.b.data.definitions[d]!;
-  binds::is_loft_defined(def)
-    && !(binds::unspan_node(def.code[0] ?? ir::NdNull) is NdNull)
+  def_body = r.b.data.bodies[d]!;
+  binds::is_loft_defined(def, def_body)
+    && !(binds::unspan_node(def_body.code[0] ?? ir::NdNull) is NdNull)
     && binds::base(def.returned[0] ?? ir::TyVoid) is TyIterator
 }
 
@@ -1091,8 +1092,8 @@ fn walk_drop_offsets(b: ir::Bundle, n: ir::Node, free_ref: integer, get_dbref: i
 pub fn type_cascade_frees(r: Run, d: integer) -> vector<integer> {
   nm = ir::def_label(r.b.data.definitions[d]!);
   dd = scope_fn::def_nr(r.b, "t_{len(nm)}{nm}_OpDropAll");
-  if dd >= 0 && len(r.b.data.definitions[dd]!.code) > 0 {
-    drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref)
+  if dd >= 0 && len(r.b.data.bodies[dd]!.code) > 0 {
+    drop_all_offsets(r.b, r.b.data.bodies[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref)
   } else {
     []
   }
@@ -1136,7 +1137,7 @@ pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
   if site < 0 || site >= len(r.sites) {
     return null;
   }
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
   has_out = false;
   out: vector<integer> = [];
   for v in r.sites[site]!.holders {
@@ -1174,10 +1175,10 @@ pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
     if d.known_type == rec_tp && ir::def_label(d).starts_with("__closure_") {
       drop_nm = "t_{len(d.name)}{d.name}_OpDropAll";
       dd = scope_fn::def_nr(r.b, drop_nm);
-      if dd < 0 || len(r.b.data.definitions[dd]!.code) == 0 {
+      if dd < 0 || len(r.b.data.bodies[dd]!.code) == 0 {
         return [];
       }
-      offs = drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref);
+      offs = drop_all_offsets(r.b, r.b.data.bodies[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref);
       return if len(offs) > 0 { iset_add(offs, HELD_SLOT) } else { offs };
     }
   }
@@ -1483,7 +1484,7 @@ fn fa_dec(arm: text, rec: integer, base: integer, src: integer) -> FirstArmDec {
 // where the view is elided (F9b, @PLN157 § V-g), and copies any other (F9c).
 #long "inherited"
 pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if v < 0 || v >= len(f.variables) {
     return fa_dec("F13", -1, -1, -1);
   }
@@ -1656,7 +1657,7 @@ pub struct SrReBind {
 // the null it may hold counts as a free that goes first, as its dense twin's does (@PLN160).
 pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
   rb0 = binds::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, v, value);
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   vr = f.variables[v]!;
   nullable_local = binds::nullable_local(f, v);
   reads_view = binds::rhs_reads_a_view_of(r.b, r.d_nr, f, value, v);
@@ -1765,10 +1766,10 @@ pub const WB_NULL_MAYBE = 4;
 // Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag`, the cell a `&`
 // parameter of an out-of-line field points at (`@PLN219`)?
 pub fn is_slot_cell(b: ir::Bundle, d_nr: integer, w: integer) -> boolean {
-  if d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.definitions[d_nr]!.code) == 0 {
+  if d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.bodies[d_nr]!.code) == 0 {
     return false;
   }
-  walk_is_slot_cell(b, b.data.definitions[d_nr]!.code[0]!, w)
+  walk_is_slot_cell(b, b.data.bodies[d_nr]!.code[0]!, w)
 }
 
 fn walk_is_slot_cell(b: ir::Bundle, n: ir::Node, w: integer) -> boolean {
@@ -1825,7 +1826,7 @@ fn is_null_write_rhs(b: ir::Bundle, rhs: ir::Node) -> boolean {
 }
 
 fn fresh_write_target(b: ir::Bundle, d: integer, p: integer) -> boolean {
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   if p < 0 || p >= len(f.variables) || !f.variables[p]!.argument {
     return false;
   }
@@ -1872,7 +1873,8 @@ fn fresh_write_or_forward(b: ir::Bundle, own_ops: own::Ops, d: integer, p: integ
     NdCall { def_nr: callee, args } => {
       if callee >= 0 && callee < len(b.data.definitions) {
         cdef = b.data.definitions[callee]!;
-        if len(cdef.code) > 0 && !(binds::unspan_node(cdef.code[0]!) is NdNull) && !cdef.name.starts_with("Op") {
+        cdef_body = b.data.bodies[callee]!;
+        if len(cdef_body.code) > 0 && !(binds::unspan_node(cdef_body.code[0]!) is NdNull) && !cdef.name.starts_with("Op") {
           for a in args {
             if (first_var([a], 0) ?? -1) == p {
               inner_wb = write_back_of_depth(b, own_ops, callee, a#index, depth + 1);
@@ -1928,14 +1930,15 @@ fn any_fresh_write_node(b: ir::Bundle, own_ops: own::Ops, d: integer, p: integer
 
 fn top_write_back_depth(b: ir::Bundle, own_ops: own::Ops, d: integer, i: integer, depth: integer) -> integer {
   def = b.data.definitions[d]!;
-  if i < 0 || i >= len(def.attributes) || len(def.code) == 0 {
+  def_body = b.data.bodies[d]!;
+  if i < 0 || i >= len(def.attributes) || len(def_body.code) == 0 {
     return WB_NONE;
   }
   p = i;
   if !fresh_write_target(b, d, p) {
     return WB_NONE;
   }
-  ops = match binds::unspan_node(def.code[0]!) {
+  ops = match binds::unspan_node(def_body.code[0]!) {
     NdBlock { block } => block[0]!.operators,
     _ => return WB_NONE,
   };
@@ -1970,7 +1973,8 @@ fn top_write_back_depth(b: ir::Bundle, own_ops: own::Ops, d: integer, i: integer
       NdCall { def_nr: callee, args } => {
         if callee >= 0 && callee < len(b.data.definitions) {
           cdef = b.data.definitions[callee]!;
-          if len(cdef.code) > 0 && !(binds::unspan_node(cdef.code[0]!) is NdNull) && !cdef.name.starts_with("Op") {
+          cdef_body = b.data.bodies[callee]!;
+          if len(cdef_body.code) > 0 && !(binds::unspan_node(cdef_body.code[0]!) is NdNull) && !cdef.name.starts_with("Op") {
             for a in args {
               if (first_var([a], 0) ?? -1) == p {
                 wb = write_back_of_depth(b, own_ops, callee, a#index, depth + 1);
@@ -2003,13 +2007,14 @@ pub fn write_back_of_depth(b: ir::Bundle, own_ops: own::Ops, d: integer, i: inte
     return WB_NONE;
   }
   def = b.data.definitions[d]!;
-  if i < 0 || i >= len(def.attributes) || len(def.code) == 0 || !fresh_write_target(b, d, i) {
+  def_body = b.data.bodies[d]!;
+  if i < 0 || i >= len(def.attributes) || len(def_body.code) == 0 || !fresh_write_target(b, d, i) {
     return WB_NONE;
   }
-  if any_fresh_write_node(b, own_ops, d, i, def.code[0]!, depth, false) {
+  if any_fresh_write_node(b, own_ops, d, i, def_body.code[0]!, depth, false) {
     return WB_MAYBE;
   }
-  if any_fresh_write_node(b, own_ops, d, i, def.code[0]!, depth, true) {
+  if any_fresh_write_node(b, own_ops, d, i, def_body.code[0]!, depth, true) {
     return WB_NULL_MAYBE;
   }
   WB_NONE
@@ -2028,17 +2033,18 @@ pub fn replaces_keyed_in_place(b: ir::Bundle, d: integer, i: integer, depth: int
     return false;
   }
   def = b.data.definitions[d]!;
-  if i < 0 || i >= len(def.attributes) || len(def.code) == 0 || i >= len(def.variables.variables) {
+  def_body = b.data.bodies[d]!;
+  if i < 0 || i >= len(def.attributes) || len(def_body.code) == 0 || i >= len(def_body.variables.variables) {
     return false;
   }
-  inner = match binds::base(def.variables.variables[i]!.type_def[0] ?? ir::TyVoid) {
+  inner = match binds::base(def_body.variables.variables[i]!.type_def[0] ?? ir::TyVoid) {
     TyRefVar { inner: t } => t,
     _ => return false,
   };
   if !binds::is_keyed(binds::base(inner)) {
     return false;
   }
-  walk_replaces_keyed(b, def.code[0]!, i, depth)
+  walk_replaces_keyed(b, def_body.code[0]!, i, depth)
 }
 
 fn walk_replaces_keyed(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> boolean {

@@ -63,15 +63,14 @@ pub(super) fn bind_members(data: &mut Data, fresh: &[u32]) {
     }
     for &d in fresh {
         let mut tuples = false;
-        data.def(d)
-            .code
+        data.body(d).code
             .walk(&mut |n| tuples |= matches!(n, Value::Tuple(_)));
         if !tuples || !matches!(data.def(d).def_type, DefType::Function) {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let mut binds = Binds {
-            vars: data.definitions[d as usize].variables.clone(),
+            vars: data.bodies[d as usize].variables.clone(),
             data,
             members: Vec::new(),
             snaps: Vec::new(),
@@ -81,8 +80,8 @@ pub(super) fn bind_members(data: &mut Data, fresh: &[u32]) {
         };
         binds.body(&mut code);
         let vars = binds.vars;
-        data.definitions[d as usize].variables = vars;
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].variables = vars;
+        data.bodies[d as usize].code = code;
     }
 }
 

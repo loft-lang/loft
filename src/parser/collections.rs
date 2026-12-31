@@ -7163,7 +7163,7 @@ use #count instead"
             vec![Value::Return(Box::new(body_call))]
         };
         let body = v_block(ops, ret_type.clone(), "destructure_wrapper");
-        self.data.definitions[wrapper_d_nr as usize].code = body;
+        self.data.bodies[wrapper_d_nr as usize].code = body;
         self.data.set_body(wrapper_d_nr, wrapper_vars);
         self.data.def_used(wrapper_d_nr);
 
@@ -7551,7 +7551,7 @@ use #count instead"
             if is_fn_ref
                 && !self.first_pass
                 && fn_d_nr != u32::MAX
-                && worker_returns_capturing_closure(self.data.def(fn_d_nr).code())
+                && worker_returns_capturing_closure(self.data.body(fn_d_nr).code())
             {
                 diagnostic!(
                     self.lexer,
@@ -9224,6 +9224,7 @@ use #count instead"
                 continue;
             }
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             let Some((slot, item)) = def
                 .attributes()
                 .iter()
@@ -9236,11 +9237,10 @@ use #count instead"
                 || matches!(item.typedef.peel_link().base(), Type::Vector(..))
                 || crate::data::is_keyed(item.typedef.peel_link());
             // A `const` parameter's write is refused where it is written.
-            let declared_const = def
-                .variables
+            let declared_const = def_body.variables
                 .arguments()
                 .get(slot)
-                .is_some_and(|p| def.variables.is_const_any(*p));
+                .is_some_and(|p| def_body.variables.is_const_any(*p));
             if !heap || declared_const || !crate::parser::callee_writes_param(d, &self.data, slot) {
                 continue;
             }

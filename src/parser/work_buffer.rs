@@ -65,7 +65,7 @@ impl Parser {
         // program with neither a candidate nor a promotion never builds it.
         let mut calls = None;
         if crate::keys::result_buffer_enabled()
-            && (0..n_defs).any(|d| !super::result_buffer::result_refs(self.data.def(d)).is_empty())
+            && (0..n_defs).any(|d| !super::result_buffer::result_refs(self.data.body(d)).is_empty())
         {
             let graph = static_calls(&self.data);
             let again = super::result_buffer::runs_again(&self.data, &graph);
@@ -175,7 +175,7 @@ impl Parser {
     /// here already is, and promoting it would only make the next round mint another.
     fn promote_work_refs_in(&mut self, d: u32, calls: &CallGraph) -> usize {
         let refs: Vec<u16> = {
-            let vars = &self.data.definitions[d as usize].variables;
+            let vars = &self.data.bodies[d as usize].variables;
             in_claim_order(
                 vars,
                 (0..vars.count())
@@ -189,10 +189,10 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d as usize].variables,
+            &mut self.data.bodies[d as usize].variables,
         );
         self.context = d;
-        let mut code = std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
         let trace = crate::keys::trace_work_buffer();
         let mut promoted = 0;
         for r in refs {
@@ -239,10 +239,10 @@ impl Parser {
                 }
             }
         }
-        self.data.definitions[d as usize].code = code;
+        self.data.bodies[d as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d as usize].variables,
+            &mut self.data.bodies[d as usize].variables,
         );
         self.context = saved_ctx;
         promoted
@@ -324,6 +324,7 @@ impl Parser {
         addr_taken: &HashSet<u32>,
     ) -> Option<&'static str> {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if def.def_type() != DefType::Function {
             return Some("not a function");
         }
@@ -363,11 +364,10 @@ impl Parser {
         if addr_taken.contains(&d) {
             return Some("its address is taken");
         }
-        if !matches!(def.code().unspan(), Value::Block(_)) {
+        if !matches!(def_body.code().unspan(), Value::Block(_)) {
             return Some("no body");
         }
-        if def
-            .code()
+        if def_body.code()
             .any_node(&mut |v| matches!(v, Value::Yield(..) | Value::Parallel(..)))
         {
             return Some("a body that suspends or forks");
@@ -380,14 +380,14 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d as usize].variables,
+            &mut self.data.bodies[d as usize].variables,
         );
         self.context = d;
         // A re-entry into a parsed function: the pooled counters were reset when its table
         // was stored, so the witness minted below would otherwise REUSE (and retype) a
         // `__ref_N` the parse already gave to something live (`sync_work_counters`).
         self.vars.sync_work_counters();
-        let mut code = std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
         let mut promoted = 0;
         let trace = crate::keys::trace_work_buffer();
         let ops = Ops::new(&self.data);
@@ -460,10 +460,10 @@ impl Parser {
                 }
             }
         }
-        self.data.definitions[d as usize].code = code;
+        self.data.bodies[d as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d as usize].variables,
+            &mut self.data.bodies[d as usize].variables,
         );
         self.context = saved_ctx;
         promoted
@@ -606,7 +606,7 @@ impl Parser {
         }
         for &c in callers {
             crate::data::checkpoint_def("parse/work-buffers/patch-callers", &self.data, c);
-            let calls_promoted = self.data.def(c).code.any_node(&mut |v| {
+            let calls_promoted = self.data.body(c).code.any_node(&mut |v| {
                 matches!(v, Value::Call(d, args) if promoted.contains(d) && args.len() < self.data.attributes(*d))
             });
             if !calls_promoted {
@@ -615,7 +615,7 @@ impl Parser {
             let saved_ctx = self.context;
             std::mem::swap(
                 &mut self.vars,
-                &mut self.data.definitions[c as usize].variables,
+                &mut self.data.bodies[c as usize].variables,
             );
             self.context = c;
             let before: HashSet<u16> = self.vars.work_ref_vars().into_iter().collect();
@@ -623,7 +623,7 @@ impl Parser {
             // says why); every buffer minted below must be a fresh one.
             self.vars.sync_work_counters();
             let mut code =
-                std::mem::replace(&mut self.data.definitions[c as usize].code, Value::Null);
+                std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
             if crate::keys::work_buffer_pool_enabled() {
                 self.work_buffer_pool = Some(std::mem::take(&mut pool));
             }
@@ -665,10 +665,10 @@ impl Parser {
                 }
                 order_head_work_inits(&self.vars, &mut bl.operators, self.data.def(c).name());
             }
-            self.data.definitions[c as usize].code = code;
+            self.data.bodies[c as usize].code = code;
             std::mem::swap(
                 &mut self.vars,
-                &mut self.data.definitions[c as usize].variables,
+                &mut self.data.bodies[c as usize].variables,
             );
             self.context = saved_ctx;
         }
@@ -777,7 +777,7 @@ pub(crate) fn order_head_work_inits(vars: &Function, ops: &mut [Value], fn_name:
 fn address_taken_defs(data: &Data) -> HashSet<u32> {
     let mut out = HashSet::new();
     for d in 0..data.definitions.len() as u32 {
-        data.def(d).code.walk(&mut |v| match v {
+        data.body(d).code.walk(&mut |v| match v {
             Value::FnRef(f, _, _) if *f >= 0 => {
                 out.insert(*f as u32);
             }
@@ -838,7 +838,7 @@ pub(crate) fn static_calls(data: &Data) -> CallGraph {
     for d in 0..n as u32 {
         let from = callees.len();
         starts.push(from as u32);
-        data.def(d).code.walk(&mut |v| {
+        data.body(d).code.walk(&mut |v| {
             if let Value::Call(c, _) = v
                 && !callees[from..].contains(c)
             {

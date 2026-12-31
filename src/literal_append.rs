@@ -31,11 +31,11 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         return;
     }
     let trace = std::env::var("LOFT_TRACE_LITERAL_APPEND").is_ok();
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     // The candidates and the function-wide mention counts are taken on the code as it stands.
     let mut sites: Vec<(u16, usize)> = Vec::new(); // (L, statements in its run)
     {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         code.walk(&mut |n| {
             if let Value::Block(bl) | Value::Loop(bl) = n {
                 for at in 0..bl.operators.len() {
@@ -78,7 +78,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
             }
         });
         if trace {
-            let vars = data.def(d_nr).variables();
+            let vars = data.body(d_nr).variables();
             eprintln!(
                 "literal-append: {} builds `{}` in its element",
                 data.def(d_nr).name(),
@@ -86,7 +86,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
             );
         }
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     // @decline-owed: a literal local that is a parameter, captured or nullable; a field
     //   write that is no scalar setter; a value that is not
     //   simple (it may read a record the element's mint moves) or that names the element or the
@@ -154,7 +154,8 @@ fn simple(v: &Value, data: &Data, vars: &crate::variables::Function) -> bool {
         Value::Var(x) => *x < vars.count() && scalar(vars.tp(*x)),
         Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
             let def = data.def(*d);
-            matches!(def.code(), Value::Null)
+            let def_body = data.body(*d);
+            matches!(def_body.code(), Value::Null)
                 && def.name().starts_with("Op")
                 && !def.attributes().is_empty()
                 && def

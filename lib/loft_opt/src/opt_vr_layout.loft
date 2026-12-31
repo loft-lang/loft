@@ -207,10 +207,11 @@ fn var_named(f: ir::Function, nm: text) -> integer {
 // -1 none.
 pub fn param_vars(b: ir::Bundle, vr: ValueRecords, d: integer) -> vector<integer> {
   def = b.data.definitions[d]!;
-  out: vector<integer> = [for _ in def.variables.variables { -1 }];
+  def_body = b.data.bodies[d]!;
+  out: vector<integer> = [for _ in def_body.variables.variables { -1 }];
   for p in vr.params {
     if p.d == d && p.idx < len(def.attributes) {
-      pv = var_named(def.variables, def.attributes[p.idx]!.name);
+      pv = var_named(def_body.variables, def.attributes[p.idx]!.name);
       if pv >= 0 {
         out[pv] = p.key;
       }
@@ -443,12 +444,12 @@ fn owning_local(f: ir::Function, v: integer) -> boolean {
 }
 
 // `own_return_buffer`: a function's hidden return-buffer variable, -1 none.
-pub fn own_return_buffer(d: ir::Definition) -> integer {
+pub fn own_return_buffer(d: ir::Definition, d_body: ir::Body) -> integer {
   a = binds::hidden_return_buffer_attr(d) ?? -1;
   if a < 0 {
     return -1;
   }
-  var_named(d.variables, d.attributes[a]!.name)
+  var_named(d_body.variables, d.attributes[a]!.name)
 }
 
 // `schema_reaches`: does type `k`'s layout hold a record of type `tp`?
@@ -550,7 +551,7 @@ fn int_of(x: ir::Node) -> integer {
 
 // `native_writes_existing`: one native call's verdict — may it write an existing record of
 // type `tp`?
-fn native_writes_existing(b: ir::Bundle, d: ir::Definition, def: ir::Definition, args: vector<ir::Node>, tp: integer, fresh: vector<boolean>) -> boolean {
+fn native_writes_existing(b: ir::Bundle, d: ir::Body, def: ir::Definition, args: vector<ir::Node>, tp: integer, fresh: vector<boolean>) -> boolean {
   name = def.name;
   if IN_PLACE_SET_OPS.contains(name) {
     if len(args) > 0 && fresh_rooted(b, args[0]!, fresh) {
@@ -608,7 +609,7 @@ fn native_writes_existing(b: ir::Bundle, d: ir::Definition, def: ir::Definition,
   false
 }
 
-fn typed_apart(b: ir::Bundle, d: ir::Definition, arg: ir::Node, tp: integer) -> boolean {
+fn typed_apart(b: ir::Bundle, d: ir::Body, arg: ir::Node, tp: integer) -> boolean {
   u = loop_shape::unspan(arg);
   match u {
     NdVar { n } => n < len(d.variables.variables) && !holds_schema_type(b, d.variables.variables[n]!.type_def[0] ?? ir::TyVoid, tp),
@@ -648,9 +649,9 @@ fn any_assumed(e: Existing) -> boolean {
 // `may_write_existing`: may `node` — or any loft callee it reaches — write a record of type `tp`
 // that exists before the call?  `fresh` carries the mint variables across one list's
 // statements.
-pub fn may_write_existing(b: ir::Bundle, d: ir::Definition, node: ir::Node, tp: integer, fresh: vector<boolean>, buffer: integer, e: Existing) -> boolean {
+pub fn may_write_existing(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, node: ir::Node, tp: integer, fresh: vector<boolean>, buffer: integer, e: Existing) -> boolean {
   match node {
-    NdSpan { pos: _, inner } => return may_write_existing(b, d, inner, tp, fresh, buffer, e),
+    NdSpan { pos: _, inner } => return may_write_existing(b, d, d_body, inner, tp, fresh, buffer, e),
     NdSet { var, inner } => {
       minted = false;
       match loop_shape::unspan(inner) {
@@ -659,7 +660,7 @@ pub fn may_write_existing(b: ir::Bundle, d: ir::Definition, node: ir::Node, tp: 
             p = "";
             r = -1;
             vt = -1;
-            minted = !(opt_push::mint_target(b, d, "OpNewRecord", args, p, r, vt) is NdNull);
+            minted = !(opt_push::mint_target(b, d_body, "OpNewRecord", args, p, r, vt) is NdNull);
           }
         },
         _ => {},
@@ -677,7 +678,8 @@ pub fn may_write_existing(b: ir::Bundle, d: ir::Definition, node: ir::Node, tp: 
         return true;
       }
       def = b.data.definitions[def_nr]!;
-      if len(def.code) > 0 && !(def.code[0]! is NdNull) {
+      def_body = b.data.bodies[def_nr]!;
+      if len(def_body.code) > 0 && !(def_body.code[0]! is NdNull) {
         if callee_writes_existing(b, def_nr, tp, e) {
           return true;
         }
@@ -689,10 +691,10 @@ pub fn may_write_existing(b: ir::Bundle, d: ir::Definition, node: ir::Node, tp: 
           fresh[fv] = false;
         }
       }
-      if (name == "OpDatabase" || name == "OpDatabaseNP") && len(args) > 0 && (loop_shape::unspan(args[0]!) is NdVar) && owning_local(d.variables, var_of(args[0]!)) {
+      if (name == "OpDatabase" || name == "OpDatabaseNP") && len(args) > 0 && (loop_shape::unspan(args[0]!) is NdVar) && owning_local(d_body.variables, var_of(args[0]!)) {
         fresh[var_of(args[0]!)] = true;
       }
-      if native_writes_existing(b, d, def, args, tp, fresh) {
+      if native_writes_existing(b, d_body, def, args, tp, fresh) {
         return true;
       }
       }
@@ -703,7 +705,7 @@ pub fn may_write_existing(b: ir::Bundle, d: ir::Definition, node: ir::Node, tp: 
     _ => {},
   }
   for c in el_ir::children(node) {
-    if may_write_existing(b, d, c, tp, fresh, buffer, e) {
+    if may_write_existing(b, d, d_body, c, tp, fresh, buffer, e) {
       return true;
     }
   }
@@ -723,9 +725,10 @@ fn callee_writes_existing(b: ir::Bundle, cd: integer, tp: integer, e: Existing) 
   }
   e.active[cd] = true;
   def = b.data.definitions[cd]!;
-  own_buf = own_return_buffer(def);
-  inner_fresh: vector<boolean> = [for v in def.variables.variables { v#index == own_buf }];
-  k = may_write_existing(b, def, def.code[0]!, tp, inner_fresh, own_buf, e);
+  def_body = b.data.bodies[cd]!;
+  own_buf = own_return_buffer(def, def_body);
+  inner_fresh: vector<boolean> = [for v in def_body.variables.variables { v#index == own_buf }];
+  k = may_write_existing(b, def, def_body, def_body.code[0]!, tp, inner_fresh, own_buf, e);
   e.active[cd] = false;
   e.assumed[cd] = false;
   if !any_assumed(e) {
@@ -825,15 +828,16 @@ pub fn tuple_param_candidates(b: ir::Bundle, w: opt_writes::Writes, vr: ValueRec
   }
   ex = new_existing(b);
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     d_nr = def#index;
     if def.def_type != 1 || def.rust != "" || (len(def.returned) > 0 && (cgen_types::base(def.returned[0]!) is TyIterator)) {
       continue;
     }
-    if len(def.code) == 0 {
+    if len(def_body.code) == 0 {
       continue;
     }
-    body_ops: vector<ir::Node> = match loop_shape::unspan(def.code[0]!) { NdBlock { block } => block[0]!.operators, _ => continue };
-    if has_yield(def.code[0]!) || type_hooks::is_drop_function(def) {
+    body_ops: vector<ir::Node> = match loop_shape::unspan(def_body.code[0]!) { NdBlock { block } => block[0]!.operators, _ => continue };
+    if has_yield(def_body.code[0]!) || type_hooks::is_drop_function(def) {
       continue;
     }
     rebound_done = false;
@@ -875,13 +879,13 @@ pub fn tuple_param_candidates(b: ir::Bundle, w: opt_writes::Writes, vr: ValueRec
       if view {
         continue;
       }
-      pv = var_named(def.variables, a.name);
+      pv = var_named(def_body.variables, a.name);
       if pv < 0 {
         continue;
       }
       if !rebound_done {
         rebound_done = true;
-        rebound = opt_hoist::rebound_vars(b, def, block_of(def.code[0]!));
+        rebound = opt_hoist::rebound_vars(b, def_body, block_of(def_body.code[0]!));
       }
       if rebound[pv]! {
         continue;
@@ -891,8 +895,8 @@ pub fn tuple_param_candidates(b: ir::Bundle, w: opt_writes::Writes, vr: ValueRec
         if !opt_writes::call_writes_store(b, w, d_nr) || opt_writes::retbuf_only_writer(b, w, d_nr) {
           written_state = 1;
         } else {
-          own_buf = own_return_buffer(def);
-          fresh: vector<boolean> = [for v in def.variables.variables { v#index == own_buf }];
+          own_buf = own_return_buffer(def, def_body);
+          fresh: vector<boolean> = [for v in def_body.variables.variables { v#index == own_buf }];
           typed = true;
           for op in without_terminal_copies(b, body_ops) {
             if typed && !opt_wset::body_writes(b, w, d_nr, op, fresh, wset) {
@@ -906,10 +910,10 @@ pub fn tuple_param_candidates(b: ir::Bundle, w: opt_writes::Writes, vr: ValueRec
       if written_state == 1 {
         sound = !reaches_record(wset, tp);
       } else {
-        own_buf = own_return_buffer(def);
-        fresh2: vector<boolean> = [for v in def.variables.variables { v#index == own_buf }];
+        own_buf = own_return_buffer(def, def_body);
+        fresh2: vector<boolean> = [for v in def_body.variables.variables { v#index == own_buf }];
         for op in without_terminal_copies(b, body_ops) {
-          if sound && may_write_existing(b, def, op, tp, fresh2, own_buf, ex) {
+          if sound && may_write_existing(b, def, def_body, op, tp, fresh2, own_buf, ex) {
             sound = false;
           }
         }

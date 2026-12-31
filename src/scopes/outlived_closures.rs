@@ -111,9 +111,10 @@ fn is_closure(t: &Type) -> bool {
 impl<'a> Places<'a> {
     fn of(data: &'a Data, d: u32, asked: &'a HashSet<u32>) -> Self {
         let def = data.def(d);
+        let def_body = data.body(d);
         let mut out = Places {
             data,
-            vars: &def.variables,
+            vars: &def_body.variables,
             asked,
             set_slot: data.def_nr("OpSetDbRef"),
             closure_of: data.def_nr("OpFnRefClosure"),
@@ -126,7 +127,7 @@ impl<'a> Places<'a> {
             blocks: 0,
             line: def.position.line,
         };
-        out.walk(&def.code, None);
+        out.walk(&def_body.code, None);
         out
     }
 
@@ -430,8 +431,9 @@ fn held_through(data: &Data, g: u32, asked: &HashSet<u32>) -> Vec<Held> {
             .unwrap_or_default();
     }
     let def = data.def(g);
+    let def_body = data.body(g);
     if !def.is_loft_defined()
-        || matches!(def.code.unspan(), Value::Null)
+        || matches!(def_body.code.unspan(), Value::Null)
         || asked.contains(&g)
         || !def.attributes().iter().any(|a| is_closure(&a.typedef))
     {
@@ -441,7 +443,7 @@ fn held_through(data: &Data, g: u32, asked: &HashSet<u32>) -> Vec<Held> {
     further.insert(g);
     let mut places = Places::of(data, g, &further);
     places.built_in_place();
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     let parameter = |v: u16| {
         let name = vars.name(v);
         vars.is_argument(v)
@@ -473,9 +475,11 @@ fn held_through(data: &Data, g: u32, asked: &HashSet<u32>) -> Vec<Held> {
 /// The refusals of definition `d`.
 pub(super) fn refusals(data: &Data, d: u32) -> Vec<ReshapeRefusal> {
     let def = data.def(d);
+    let def_body = data.body(d);
+    let def_body = data.body(d);
     if crate::env_once!(crate::keys::env_set("LOFT_NO_OUTLIVED_CLOSURE_REFUSAL"))
         || !matches!(def.def_type, DefType::Function)
-        || matches!(def.code, Value::Null)
+        || matches!(def_body.code, Value::Null)
         // A twin's calls are those of the function it was made from.
         || def.name.contains('@')
     {
@@ -500,15 +504,15 @@ pub(super) fn refusals(data: &Data, d: u32) -> Vec<ReshapeRefusal> {
             out.push(ReshapeRefusal {
                 file: def.position.file.to_string(),
                 line: p.line,
-                message: message(data, def, p, holder, by),
+                message: message(data, def, def_body, p, holder, by),
             });
         }
     }
     out
 }
 
-fn message(data: &Data, def: &crate::data::Definition, p: &Put, holder: u16, by: u32) -> String {
-    let vars = &def.variables;
+fn message(data: &Data, def: &crate::data::Definition, def_body: &crate::data::Body, p: &Put, holder: u16, by: u32) -> String {
+    let vars = &def_body.variables;
     let spelled = |v: u16| {
         let name = vars.name(v);
         name.split('#').next().unwrap_or(name).to_string()

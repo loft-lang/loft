@@ -83,7 +83,7 @@ fn collect_calls(value: &crate::data::Value, out: &mut HashSet<u32>) {
 pub fn callees(data: &crate::data::Data, d_nr: u32) -> HashSet<u32> {
     let mut out = HashSet::new();
     if (d_nr as usize) < data.definitions() as usize {
-        collect_calls(&data.def(d_nr).code, &mut out);
+        collect_calls(&data.body(d_nr).code, &mut out);
     }
     out
 }

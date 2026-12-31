@@ -24,21 +24,21 @@ pub(super) fn declare_with_holder(data: &mut Data, fresh: &[u32]) {
         return;
     }
     for &d in fresh {
-        let vars = &data.def(d).variables;
+        let vars = &data.body(d).variables;
         if !(0..vars.count()).any(|v| vars.is_captured(v))
-            || !captures_in_loop(data.def(d).code(), false, data.def_nr("OpSetDbRef"))
+            || !captures_in_loop(data.body(d).code(), false, data.def_nr("OpSetDbRef"))
         {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let vars = &data.def(d).variables;
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let vars = &data.body(d).variables;
         // A closure may hold another: each round moves what one of them holds a step out.
         let mut moved = true;
         while moved {
             let all = mentions(&code);
             moved = declare(&mut code, None, &all, vars, data);
         }
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
 }
 

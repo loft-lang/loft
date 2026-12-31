@@ -224,6 +224,7 @@ impl Parser {
     /// `___cursor_slice`) walks, read off its first argument; `None` for any other function.
     fn cursor_elem_db_tp(&mut self, d_nr: u32, is_coroutine: bool, def_name: &str) -> Option<u16> {
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         // `@FR-R-CursorPlain` — the plain twin notes nothing: no holder of its cursor can
         // remove an item.
         if !is_coroutine
@@ -232,8 +233,8 @@ impl Parser {
         {
             return None;
         }
-        let &v_arg = def.variables.arguments().first()?;
-        let Type::Vector(vtp, _) = def.variables.tp(v_arg).peel_link().base().clone() else {
+        let &v_arg = def_body.variables.arguments().first()?;
+        let Type::Vector(vtp, _) = def_body.variables.tp(v_arg).peel_link().base().clone() else {
             return None;
         };
         let vec_tp = self.data.type_def_nr(&vtp);
@@ -281,11 +282,11 @@ impl Parser {
 
         for d_nr in 0..def_count {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function)
-                || self.data.def(d_nr).variables.done
+                || self.data.body(d_nr).variables.done
             {
                 continue;
             }
-            if matches!(self.data.def(d_nr).code.unspan(), Value::Null) {
+            if matches!(self.data.body(d_nr).code.unspan(), Value::Null) {
                 continue;
             }
             crate::data::checkpoint_def("parse/moved-vector-walks", &self.data, d_nr);
@@ -296,10 +297,10 @@ impl Parser {
                 continue;
             }
 
-            let code_snapshot = self.data.definitions[d_nr as usize].code.clone();
-            let links = collect_local_links(&code_snapshot, &self.data.def(d_nr).variables, self);
+            let code_snapshot = self.data.bodies[d_nr as usize].code.clone();
+            let links = collect_local_links(&code_snapshot, &self.data.body(d_nr).variables, self);
             let aliases =
-                collect_local_source_aliases(&code_snapshot, &self.data.def(d_nr).variables, self);
+                collect_local_source_aliases(&code_snapshot, &self.data.body(d_nr).variables, self);
             let fnref_targets = collect_fnref_targets(&code_snapshot);
             // `LOFT_NO_WALK_CLOSURE_BUILDS=1` reads them off the emptied definition, as none.
             let clos_builds =
@@ -308,7 +309,7 @@ impl Parser {
                 } else {
                     collect_closure_builds(
                         &code_snapshot,
-                        &self.data.def(d_nr).variables,
+                        &self.data.body(d_nr).variables,
                         &self.data,
                         self,
                     )
@@ -351,20 +352,20 @@ impl Parser {
             let saved_ctx = self.context;
             std::mem::swap(
                 &mut self.vars,
-                &mut self.data.definitions[d_nr as usize].variables,
+                &mut self.data.bodies[d_nr as usize].variables,
             );
             self.context = d_nr;
             let mut code =
-                std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+                std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
             let scope = match code.unspan() {
                 Value::Block(b) => b.scope,
                 _ => 0,
             };
             self.rewrite_walks_in_value(&mut code, scope, env.decl_line, &mut env);
-            self.data.definitions[d_nr as usize].code = code;
+            self.data.bodies[d_nr as usize].code = code;
             std::mem::swap(
                 &mut self.vars,
-                &mut self.data.definitions[d_nr as usize].variables,
+                &mut self.data.bodies[d_nr as usize].variables,
             );
             self.context = saved_ctx;
             all_diags.extend(env.diagnostics);
@@ -388,14 +389,14 @@ impl Parser {
         }
         let def_count = self.data.definitions();
         for d_nr in 0..def_count {
-            if !is_stdlib_sort_fn(&self.data, d_nr) || self.data.def(d_nr).variables.done {
+            if !is_stdlib_sort_fn(&self.data, d_nr) || self.data.body(d_nr).variables.done {
                 continue;
             }
-            let Some(&self_var) = self.data.def(d_nr).variables.arguments().first() else {
+            let Some(&self_var) = self.data.body(d_nr).variables.arguments().first() else {
                 continue;
             };
             let guard = Value::Call(op_reordered, vec![Value::Var(self_var)]);
-            let code = &mut self.data.definitions[d_nr as usize].code;
+            let code = &mut self.data.bodies[d_nr as usize].code;
             prepend_stmt_once(code, guard, op_reordered);
         }
     }
@@ -409,7 +410,7 @@ impl Parser {
             Value::Call(c, _) if self.data.def(*c).name().starts_with("Op") => {
                 Some("no place: an operator's result")
             }
-            Value::Call(c, _) if matches!(self.data.def(*c).code.unspan(), Value::Null) => {
+            Value::Call(c, _) if matches!(self.data.body(*c).code.unspan(), Value::Null) => {
                 Some("no place: a native call's result")
             }
             Value::Call(_, _) => Some("no place: a call's result"),
@@ -438,7 +439,7 @@ impl Parser {
         var_holds_ref: &mut HashMap<u16, bool>,
         caller_sharing: &mut HashMap<u16, Vec<u16>>,
     ) -> Result<Vec<(u16, u16)>, &'static str> {
-        let vars = &self.data.def(caller).variables;
+        let vars = &self.data.body(caller).variables;
         // @PLN241 P1d — a choice is apart when each of its arms is.
         for (choice, other, swap) in [(a, b, false), (b, a, true)] {
             if let Some(arms) = choice_arms(choice) {
@@ -640,7 +641,7 @@ impl Parser {
         let (tail, ops) = b.operators.split_last()?;
         let raw = self.replace_place_of(tail)?;
         let root = resolve_full_place(&raw, links, aliases).root;
-        let vars = &self.data.def(caller).variables;
+        let vars = &self.data.body(caller).variables;
         let opened = |s: u16| {
             ops.iter().any(|op| {
                 matches!(op.unspan(), Value::Call(d, a)
@@ -716,7 +717,7 @@ impl Parser {
         let is_user_fn = |d: u32| {
             (d as usize) < self.data.definitions.len()
                 && matches!(self.data.def(d).def_type, DefType::Function)
-                && !matches!(self.data.def(d).code.unspan(), Value::Null)
+                && !matches!(self.data.body(d).code.unspan(), Value::Null)
         };
         let mut pairs_memo: HashMap<(u32, u16), Vec<(u16, u16)>> = HashMap::default();
         let pairs_of = |memo: &mut HashMap<(u32, u16), Vec<(u16, u16)>>,
@@ -761,13 +762,14 @@ impl Parser {
             }
             crate::data::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
             let def = self.data.def(caller);
+            let def_body = self.data.body(caller);
             numbers.clear();
             let is_number = |tp: &Type| matches!(tp.base(), Type::Integer(_));
             let answers_number = is_number(&def.returned);
             if answers_number {
-                note_numbers(&def.code, &mut numbers);
+                note_numbers(&def_body.code, &mut numbers);
             }
-            def.code.walk(&mut |n| match n {
+            def_body.code.walk(&mut |n| match n {
                 Value::Call(d, args) => {
                     called.insert(*d);
                     for (a, p) in args.iter().zip(&self.data.def(*d).attributes) {
@@ -776,18 +778,18 @@ impl Parser {
                         }
                     }
                 }
-                Value::Set(v, inner) if is_number(def.variables.tp(*v)) => {
+                Value::Set(v, inner) if is_number(def_body.variables.tp(*v)) => {
                     note_numbers(inner, &mut numbers);
                 }
                 Value::Return(inner) if answers_number => note_numbers(inner, &mut numbers),
                 Value::Block(bl) if is_number(&bl.result) => note_numbers(n, &mut numbers),
                 _ => {}
             });
-            let links = collect_local_links(&def.code, &def.variables, self);
-            let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
+            let links = collect_local_links(&def_body.code, &def_body.variables, self);
+            let aliases = collect_local_source_aliases(&def_body.code, &def_body.variables, self);
             let mut var_holds_ref: HashMap<u16, bool> = HashMap::default();
             let mut caller_sharing: HashMap<u16, Vec<u16>> = HashMap::default();
-            def.code.walk(&mut |n| match n {
+            def_body.code.walk(&mut |n| match n {
                 // A function value is a `FnRef`, or its definition number as a plain integer
                 // (`g = f`, a field, an argument).  An integer that happens to be a
                 // function's number counts too, the refusing direction, except where a slot of
@@ -889,13 +891,14 @@ impl Parser {
         }
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
+            let def_body = self.data.body(d_nr);
             if !matches!(def.def_type, DefType::Function)
-                || matches!(def.code.unspan(), Value::Null)
+                || matches!(def_body.code.unspan(), Value::Null)
             {
                 continue;
             }
-            let targets = collect_fnref_targets(&def.code);
-            let params = def.variables.arguments();
+            let targets = collect_fnref_targets(&def_body.code);
+            let params = def_body.variables.arguments();
             let slot_of = |v: u16| {
                 params
                     .iter()
@@ -905,7 +908,7 @@ impl Parser {
             let mut own = Vec::new();
             let mut opaque = false;
             let mut calls = Vec::new();
-            def.code.walk(&mut |n| match n {
+            def_body.code.walk(&mut |n| match n {
                 Value::Call(d, args) => calls.push((
                     *d,
                     args.iter().map(|a| fn_arg(a, &targets, &slot_of)).collect(),
@@ -919,8 +922,8 @@ impl Parser {
                         let places = args
                             .iter()
                             .map(|a| {
-                                self.replace_place_in(&def.variables, a)
-                                    .filter(|p| def.variables.is_argument(p.root))
+                                self.replace_place_in(&def_body.variables, a)
+                                    .filter(|p| def_body.variables.is_argument(p.root))
                             })
                             .collect();
                         out.param_calls
@@ -975,7 +978,7 @@ impl Parser {
     fn placed_fn_value_calls(&self, out: &mut FnValueCalls) {
         for d_nr in 0..self.data.definitions() {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function)
-                || !matches!(self.data.def(d_nr).code.unspan(), Value::Null)
+                || !matches!(self.data.body(d_nr).code.unspan(), Value::Null)
             {
                 continue;
             }
@@ -984,7 +987,7 @@ impl Parser {
             else {
                 continue;
             };
-            let params = self.data.def(d_nr).variables.arguments();
+            let params = self.data.body(d_nr).variables.arguments();
             for tok in text.split(' ') {
                 let (head, rest) = tok.split_once('=').unwrap_or((tok, ""));
                 let slot = head.get(1..).and_then(|n| n.parse::<u16>().ok());
@@ -1076,7 +1079,7 @@ impl Parser {
             }
         }
         for ((d, k), calls) in &fn_values.param_calls {
-            let params = self.data.def(*d).variables.arguments();
+            let params = self.data.body(*d).variables.arguments();
             for call in calls {
                 let args: Vec<String> = call
                     .iter()
@@ -1214,14 +1217,15 @@ impl Parser {
                 continue;
             }
             let def = self.data.def(d_nr);
-            if matches!(def.code.unspan(), Value::Null) {
+            let def_body = self.data.body(d_nr);
+            if matches!(def_body.code.unspan(), Value::Null) {
                 continue;
             }
-            let links = collect_local_links(&def.code, &def.variables, self);
-            let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
-            if !def.variables.done && !is_stdlib_sort_fn(&self.data, d_nr) {
+            let links = collect_local_links(&def_body.code, &def_body.variables, self);
+            let aliases = collect_local_source_aliases(&def_body.code, &def_body.variables, self);
+            if !def_body.variables.done && !is_stdlib_sort_fn(&self.data, d_nr) {
                 let mut named: Option<HashMap<u16, ReplacePlace>> = None;
-                def.code.walk(&mut |n| {
+                def_body.code.walk(&mut |n| {
                     if let Value::Loop(_) = n {
                         let mut has_walk = false;
                         n.any_node(&mut |inner| {
@@ -1230,10 +1234,10 @@ impl Parser {
                                 && let Some(v) = cargs.first()
                             {
                                 has_walk = true;
-                                if let Some(raw) = self.replace_place_in(&def.variables, v) {
+                                if let Some(raw) = self.replace_place_in(&def_body.variables, v) {
                                     let d1 = resolve_place_links(&raw, &links).steps.len();
                                     let named = named.get_or_insert_with(|| {
-                                        collect_definition_places(&def.code, &def.variables, self)
+                                        collect_definition_places(&def_body.code, &def_body.variables, self)
                                     });
                                     let d2 = resolve_full_place(&raw, &links, named).steps.len();
                                     let d = d1.max(d2);
@@ -1274,7 +1278,7 @@ impl Parser {
         // A callee placed from its header answers from the header what its body would have.
         for d_nr in 0..self.data.definitions() {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function)
-                || !matches!(self.data.def(d_nr).code.unspan(), Value::Null)
+                || !matches!(self.data.body(d_nr).code.unspan(), Value::Null)
             {
                 continue;
             }
@@ -1304,14 +1308,15 @@ impl Parser {
                 continue;
             }
             let def = self.data.def(d_nr);
-            if matches!(def.code.unspan(), Value::Null) {
+            let def_body = self.data.body(d_nr);
+            if matches!(def_body.code.unspan(), Value::Null) {
                 continue;
             }
             crate::data::checkpoint_def("parse/walk-effects", &self.data, d_nr);
             let links = fn_links.get(&d_nr).unwrap_or(&empty_map);
             let aliases = fn_aliases.get(&d_nr).unwrap_or(&empty_map);
             if is_stdlib_reorder_fn(&self.data, d_nr)
-                && let Some(&self_var) = def.variables.arguments().first()
+                && let Some(&self_var) = def_body.variables.arguments().first()
             {
                 let pl = ReplacePlace {
                     root: self_var,
@@ -1321,29 +1326,29 @@ impl Parser {
                 record_param_or_capture_effect(
                     d_nr,
                     &pl,
-                    &def.variables,
+                    &def_body.variables,
                     max_steps,
                     &mut reorder_map,
                 );
-                record_param_or_capture_effect(d_nr, &pl, &def.variables, max_steps, &mut move_map);
+                record_param_or_capture_effect(d_nr, &pl, &def_body.variables, max_steps, &mut move_map);
             }
             let (reorders, moves, grows) =
-                self.collect_direct_node_effects(&def.variables, &def.code, links, aliases);
+                self.collect_direct_node_effects(&def_body.variables, &def_body.code, links, aliases);
             for p in reorders {
                 record_param_or_capture_effect(
                     d_nr,
                     &p,
-                    &def.variables,
+                    &def_body.variables,
                     max_steps,
                     &mut reorder_map,
                 );
-                record_param_or_capture_effect(d_nr, &p, &def.variables, max_steps, &mut move_map);
+                record_param_or_capture_effect(d_nr, &p, &def_body.variables, max_steps, &mut move_map);
             }
             for p in moves {
-                record_param_or_capture_effect(d_nr, &p, &def.variables, max_steps, &mut move_map);
+                record_param_or_capture_effect(d_nr, &p, &def_body.variables, max_steps, &mut move_map);
             }
             for p in grows {
-                record_param_or_capture_effect(d_nr, &p, &def.variables, max_steps, &mut grow_map);
+                record_param_or_capture_effect(d_nr, &p, &def_body.variables, max_steps, &mut grow_map);
             }
         }
 
@@ -1357,16 +1362,17 @@ impl Parser {
                     continue;
                 }
                 let def = self.data.def(d_nr);
-                if matches!(def.code.unspan(), Value::Null) {
+                let def_body = self.data.body(d_nr);
+                if matches!(def_body.code.unspan(), Value::Null) {
                     continue;
                 }
                 crate::data::checkpoint_def("parse/walk-effects", &self.data, d_nr);
                 let links = fn_links.get(&d_nr);
                 let aliases = fn_aliases.get(&d_nr);
                 let (cr, cm, cg) = self.collect_call_effects(
-                    &def.variables,
+                    &def_body.variables,
                     d_nr,
-                    &def.code,
+                    &def_body.code,
                     &reorder_map,
                     &move_map,
                     &grow_map,
@@ -1379,7 +1385,7 @@ impl Parser {
                     if record_param_or_capture_effect(
                         d_nr,
                         &p,
-                        &def.variables,
+                        &def_body.variables,
                         max_steps,
                         &mut reorder_map,
                     ) {
@@ -1388,7 +1394,7 @@ impl Parser {
                     if record_param_or_capture_effect(
                         d_nr,
                         &p,
-                        &def.variables,
+                        &def_body.variables,
                         max_steps,
                         &mut move_map,
                     ) {
@@ -1399,7 +1405,7 @@ impl Parser {
                     if record_param_or_capture_effect(
                         d_nr,
                         &p,
-                        &def.variables,
+                        &def_body.variables,
                         max_steps,
                         &mut move_map,
                     ) {
@@ -1410,7 +1416,7 @@ impl Parser {
                     if record_param_or_capture_effect(
                         d_nr,
                         &p,
-                        &def.variables,
+                        &def_body.variables,
                         max_steps,
                         &mut grow_map,
                     ) {
@@ -1512,6 +1518,7 @@ impl Parser {
         fn_values: &FnValueCalls,
     ) -> (Vec<ReplacePlace>, Vec<ReplacePlace>, Vec<ReplacePlace>) {
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         // A walk's own function is rewritten with its body taken out of the definition, so
         // the binds of its function values and the closure records it builds come from the
         // walk's snapshot (`FnWalkEnv`); read off the empty body, `g = flip; g(v)` reordered
@@ -1520,8 +1527,8 @@ impl Parser {
         let (fnref_targets, clos_builds) = if let Some(env) = snapshot {
             (&env.fnref_targets, &env.clos_builds)
         } else {
-            own_refs = collect_fnref_targets(&def.code);
-            own_builds = collect_closure_builds(&def.code, &def.variables, &self.data, self);
+            own_refs = collect_fnref_targets(&def_body.code);
+            own_builds = collect_closure_builds(&def_body.code, &def_body.variables, &self.data, self);
             (&own_refs, &own_builds)
         };
         let empty = HashMap::default();
@@ -3063,7 +3070,7 @@ impl Parser {
         fn_values: &FnValueCalls,
     ) -> Vec<ReplacePlace> {
         let mut out = Vec::new();
-        let params = self.data.def(callee).variables.arguments();
+        let params = self.data.body(callee).variables.arguments();
         let every_other = |out: &mut Vec<ReplacePlace>| {
             for (i, other) in args.iter().enumerate() {
                 if i != usize::from(k)

@@ -106,10 +106,11 @@ fn return_hands_on(n: ir::Node, known: vector<integer>) -> boolean {
 // Has `d` a local whose release may write what `d` answers?
 fn release_may_write_the_answer(b: ir::Bundle, d: integer, unseen: unseen_code::Answers, writers: vector<Writer>, kids: scope_fn::Kids) -> boolean {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   answer = def.returned[0] ?? ir::TyVoid;
-  for v in 0..scope_fn::count(def.variables) {
-    tp = scope_fn::tp(def.variables, v);
-    if scope_fn::is_argument(def.variables, v) || !type_hooks::owns_droppable(b, tp) {
+  for v in 0..scope_fn::count(def_body.variables) {
+    tp = scope_fn::tp(def_body.variables, v);
+    if scope_fn::is_argument(def_body.variables, v) || !type_hooks::owns_droppable(b, tp) {
       continue;
     }
     // (With nothing to look for, `type_may_hold_in` finds a function value or a generator.)

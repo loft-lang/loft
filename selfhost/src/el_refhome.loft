@@ -222,10 +222,11 @@ pub fn check_stored_reference_homes(e: el::El) {
   w = param_pairs(e.b);
   for d_nr in 0..len(e.b.data.definitions) {
     def = &e.b.data.definitions[d_nr]!;
+    def_body = &e.b.data.bodies[d_nr]!;
     if !el::is_active_source(e, def.source) || def.def_type != el::DT_FUNCTION {
       continue;
     }
-    code = def.code[0] ?? ir::NdNull;
+    code = def_body.code[0] ?? ir::NdNull;
     reshape_function_homes(e, w, d_nr, code);
   }
 }
@@ -291,7 +292,8 @@ fn new_walk(b: ir::Bundle) -> RefWalk {
 // Walks `code`, the body of function `d_nr`, from a state that holds only the program's part.
 fn walk_function(b: ir::Bundle, w: RefWalk, d_nr: integer, code: ir::Node) {
   def = &b.data.definitions[d_nr]!;
-  vc = len(def.variables.variables);
+  def_body = &b.data.bodies[d_nr]!;
+  vc = len(def_body.variables.variables);
   w.d_nr = d_nr;
   w.path = [];
   w.stmt_at = [];
@@ -306,9 +308,9 @@ fn walk_function(b: ir::Bundle, w: RefWalk, d_nr: integer, code: ir::Node) {
   w.replaced = -1;
   w.replaced_homes = [];
   w.made_in = [for _ in 0..vc { -1 }];
-  w.work_buffer = work_buffers(def);
+  w.work_buffer = work_buffers(def, def_body);
   w.own_buffer = [for _ in 0..vc { false }];
-  note_own_buffers(b, w, def.variables, code);
+  note_own_buffers(b, w, def_body.variables, code);
   w.assigned_var = [];
   w.assigned_at = [];
   w.views_only = [for _ in 0..vc { true }];
@@ -365,13 +367,14 @@ fn param_pairs(b: ir::Bundle) -> RefWalk {
   functions: vector<integer> = [];
   for d in 0..nd {
     def = &b.data.definitions[d]!;
+    def_body = &b.data.bodies[d]!;
     if def.def_type != el::DT_FUNCTION {
       continue;
     }
     fact = own::placed_fact(b, d, "stored_pairs");
     if fact != null {
       w.pairs[d] = decode_pairs(fact!);
-    } else if len(def.attributes) >= 1 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
+    } else if len(def.attributes) >= 1 && len(def_body.code) > 0 && !(def_body.code[0]! is NdNull) {
       functions += [d];
     }
   }
@@ -389,7 +392,7 @@ fn param_pairs(b: ir::Bundle) -> RefWalk {
       }
       tick += 1;
       walked[d] = tick;
-      walk_function(b, w, d, b.data.definitions[d]!.code[0]!);
+      walk_function(b, w, d, b.data.bodies[d]!.code[0]!);
       calls[d] = w.callees;
       for p in w.found {
         if !holds_pair(w.pairs[d]!, p) {
@@ -580,13 +583,13 @@ fn reshape_function_homes(e: el::El, w: RefWalk, d_nr: integer, code: ir::Node) 
     site_places: vector<RefPlaceOwn> = [];
     site_fresh: vector<integer> = [];
     for p in kept_places {
-      vt = e.b.data.definitions[d_nr]!.variables.variables[p.home]!.type_def[0] ?? ir::TyVoid;
+      vt = e.b.data.bodies[d_nr]!.variables.variables[p.home]!.type_def[0] ?? ir::TyVoid;
       bt = borrowing_type(vt, p.host);
       if p.own {
-        e.b.data.definitions[d_nr].variables.variables[p.home].type_def = [bt];
+        e.b.data.bodies[d_nr].variables.variables[p.home].type_def = [bt];
       } else {
-        fresh = len(el::def(e, d_nr).variables.variables);
-        nv = e.b.data.definitions[d_nr]!.variables.variables[p.home]!;
+        fresh = len(el::body(e, d_nr).variables.variables);
+        nv = e.b.data.bodies[d_nr]!.variables.variables[p.home]!;
         nv.name = "__place_{fresh}";
         nv.type_def = [bt];
         nv.scope = 65535;
@@ -600,7 +603,7 @@ fn reshape_function_homes(e: el::El, w: RefWalk, d_nr: integer, code: ir::Node) 
         nv.view_elided = false;
         nv.lazy_buffer = false;
         nv.deferred_first_bind = false;
-        e.b.data.definitions[d_nr].variables.variables += [nv];
+        e.b.data.bodies[d_nr].variables.variables += [nv];
         site_places += [p];
         site_fresh += [fresh];
       }
@@ -619,7 +622,7 @@ fn reshape_function_homes(e: el::El, w: RefWalk, d_nr: integer, code: ir::Node) 
   }
   for ev in kept_evacs {
     for ow in ev.owners {
-      e.b.data.definitions[d_nr].variables.variables[ow].ref_home = true;
+      e.b.data.bodies[d_nr].variables.variables[ow].ref_home = true;
       cur_ev = el::def(e, d_nr).ref_evacuations;
       dup = false;
       ei = 0;
@@ -649,7 +652,7 @@ fn reshape_function_homes(e: el::El, w: RefWalk, d_nr: integer, code: ir::Node) 
     }
     inserts: vector<RefHoist> = [];
     for h in ordered {
-      e.b.data.definitions[d_nr].variables.variables[h.owner].ref_home = true;
+      e.b.data.bodies[d_nr].variables.variables[h.owner].ref_home = true;
       if h.insert && len([for ins in inserts if ins.owner == h.owner { 1 }]) == 0 {
         inserts += [h];
       }
@@ -663,7 +666,7 @@ fn reshape_function_homes(e: el::El, w: RefWalk, d_nr: integer, code: ir::Node) 
     seen_rem = [0];
     nc = insert_home_removals(nc, seen_rem, w.removals, el::def_nr(e, "OpSetDbRef"), el::def_nr(e, "OpNullRefSentinel"));
   }
-  e.b.data.definitions[d_nr].code = [nc];
+  e.b.data.bodies[d_nr].code = [nc];
 }
 
 fn with_kids(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
@@ -1150,7 +1153,7 @@ fn walk_ref_node(b: ir::Bundle, w: RefWalk, code: ir::Node) {
       return;
     },
     NdSet { var: sv, inner } => {
-      f = b.data.definitions[w.d_nr]!.variables;
+      f = b.data.bodies[w.d_nr]!.variables;
       source = staged_source(b, f, code);
       if source != null {
         w.staged_var += [sv];
@@ -1203,7 +1206,7 @@ fn walk_ref_node(b: ir::Bundle, w: RefWalk, code: ir::Node) {
         w.replaced = -1;
         match el_ir::unspan(args[0]!) {
           NdVar { n: hv } => {
-            homes = refilled_with(b, w, b.data.definitions[w.d_nr]!.variables, hv, args[2]!);
+            homes = refilled_with(b, w, b.data.bodies[w.d_nr]!.variables, hv, args[2]!);
             w.replaced = if len(homes) == 0 { -1 } else { hv };
             w.replaced_homes = homes;
           },
@@ -1222,7 +1225,7 @@ fn walk_ref_node(b: ir::Bundle, w: RefWalk, code: ir::Node) {
         copy_over(b, w, ord, args[0]!, args[1]!);
       } else if !starts_with(nm, "Op") {
         // The return buffer's value begins at the call, before what the call writes into it.
-        f = b.data.definitions[w.d_nr]!.variables;
+        f = b.data.bodies[w.d_nr]!.variables;
         for a in args {
           match el_ir::unspan(a) {
             NdVar { n: bv } => {
@@ -1249,7 +1252,7 @@ fn walk_ref_node(b: ir::Bundle, w: RefWalk, code: ir::Node) {
 
 // What `v = rhs` brings into `v` for one value `rhs` may be (`Walk::bring_arm`).
 fn bring_arm(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   vt = f.variables[v]!.type_def[0] ?? ir::TyVoid;
   match el_ir::unspan(rhs) {
     NdVar { n: rw } => {
@@ -1292,7 +1295,7 @@ fn refilled_with(b: ir::Bundle, w: RefWalk, f: ir::Function, v: integer, value: 
   if !own::type_holds_stored_ref(b, f.variables[v]!.type_def[0] ?? ir::TyVoid) || leaves_early(value) {
     return homes;
   }
-  code = b.data.definitions[w.d_nr]!.code[0]!;
+  code = b.data.bodies[w.d_nr]!.code[0]!;
   if value_keeps(b, value, v) || !reads_values(b, code, v, true, value) {
     return homes;
   }
@@ -1340,7 +1343,7 @@ fn copies_in(b: ir::Bundle, n: ir::Node) -> integer {
 // are gone (`Walk::copy_over`).
 fn copy_over(b: ir::Bundle, w: RefWalk, ord: integer, src: ir::Node, dst: ir::Node) {
   around = w.copying;
-  w.copying = if len(fixed_place(b, b.data.definitions[w.d_nr]!.variables, dst)) == 2 { ord } else { -1 };
+  w.copying = if len(fixed_place(b, b.data.bodies[w.d_nr]!.variables, dst)) == 2 { ord } else { -1 };
   walk_copy(b, w, src, dst);
   w.copying = around;
 }
@@ -1353,7 +1356,7 @@ fn renewed_with(b: ir::Bundle, w: RefWalk, f: ir::Function, h: integer, c: integ
   if w.copying < 0 || ref_hidden(f, h) || !owned_record_var(f, h) || ref_hidden(f, c) || f.variables[h]!.argument || f.variables[c]!.argument {
     return false;
   }
-  code = b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[w.d_nr]!.code[0] ?? ir::NdNull;
   // Every assignment of `c`: one in the list, or one walked before that no loop repeats.
   walked = 0;
   again = 0;
@@ -1543,7 +1546,7 @@ fn value_keeps(b: ir::Bundle, value: ir::Node, v: integer) -> boolean {
         for a in args {
           if el_ir::unspan(a) == (ir::NdVar { n: v }) {
             p = param_var(b, def_nr, a#index);
-            if p < 0 || !reads_values(b, b.data.definitions[def_nr]!.code[0] ?? ir::NdNull, p, false, ir::NdNull) {
+            if p < 0 || !reads_values(b, b.data.bodies[def_nr]!.code[0] ?? ir::NdNull, p, false, ir::NdNull) {
               return true;
             }
           } else if !reads_values(b, a, v, false, ir::NdNull) {
@@ -1704,7 +1707,7 @@ fn ref_answers(f: ir::Function, staged_var: vector<integer>, staged_of: vector<i
 // record a call built in its return buffer: `k` carries what that holder does, for as long as `k`
 // lasts.  A buffer's value ends with the loop pass, while a `k` declared outside is read after it.
 fn view_bind(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   fresh = match el_ir::unspan(rhs) { NdCall { def_nr } => !starts_with(b.data.definitions[def_nr]!.name, "Op"), _ => false };
   vt = f.variables[v]!.type_def[0] ?? ir::TyVoid;
   // A value with no reference in it (`q = b.point`) carries none.
@@ -2269,7 +2272,7 @@ fn taken_over(b: ir::Bundle, w: RefWalk, f: ir::Function, v: integer, hold: RefH
   own_hold.root = hold.root;
   own_hold.own = true;
   counts = [0, 0];
-  count_assignments(b, f, b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, v, counts);
+  count_assignments(b, f, b.data.bodies[w.d_nr]!.code[0] ?? ir::NdNull, v, counts);
   if counts[1]! > 0 {
     // Kept where it is: moved out of a loop, the next pass would end it.
     own_hold.root = true;
@@ -2315,7 +2318,7 @@ fn delivers(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node, depth: 
         return -1;
       }
       from: vector<integer> = [];
-      delivered_to(b, w, f, b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, named, depth + 1, from);
+      delivered_to(b, w, f, b.data.bodies[w.d_nr]!.code[0] ?? ir::NdNull, named, depth + 1, from);
       if len(from) == 1 { return from[0]!; }
     },
     _ => {}
@@ -2393,7 +2396,7 @@ fn assigned_later(b: ir::Bundle, w: RefWalk, f: ir::Function, v: integer, cx: Ca
       }
     }
   }
-  again || walked != count_assigned(b, b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, v)
+  again || walked != count_assigned(b, b.data.bodies[w.d_nr]!.code[0] ?? ir::NdNull, v)
 }
 
 // The parameter `p` holds a reference to a record that lies in `p` itself, or, with `root`, to `p`
@@ -2673,7 +2676,7 @@ fn outlive_message(w: RefWalk, f: ir::Function, cx: CarryCtx, hold: RefHold) -> 
 }
 
 fn walk_write(b: ir::Bundle, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: ir::Node, site: integer) {
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   pos = match el_ir::unspan(pos_node) { NdInt { n: pn } => pn, _ => -1 };
   wrote = wrote_values(b, w, f, val);
   fp = fixed_place(b, f, holder);
@@ -2710,7 +2713,7 @@ fn walk_write(b: ir::Bundle, w: RefWalk, holder: ir::Node, pos_node: ir::Node, v
 
 // One value a stored reference may take, written to the holder of `cx` at the place `fp` + `pos`.
 fn write_answer(b: ir::Bundle, w: RefWalk, cx: CarryCtx, fp: vector<integer>, pos: integer, hkt: integer, fname: text, val: ir::Node, site: integer) {
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   tkt = ref_field_target_kt(b, hkt, pos, place_record_kt(b, f, val));
   // `h.r = g.r` (`reference_read`)
   match el_ir::unspan(val) {
@@ -2785,7 +2788,7 @@ fn walk_copy(b: ir::Bundle, w: RefWalk, src: ir::Node, dst: ir::Node) {
     }
     return;
   }
-  fv = b.data.definitions[w.d_nr]!.variables;
+  fv = b.data.bodies[w.d_nr]!.variables;
   answers_own = fn_value_own(b, w, fv, src);
   through = fn_value_holds(b, w, fv, src);
   if len(answers_own) + len(through) > 0 {
@@ -2808,7 +2811,7 @@ fn walk_copy(b: ir::Bundle, w: RefWalk, src: ir::Node, dst: ir::Node) {
     }
     return;
   }
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   d = walk_root(b, dst);
   if d < 0 {
     return;
@@ -2874,7 +2877,7 @@ fn copy_from(b: ir::Bundle, w: RefWalk, f: ir::Function, s: integer, d: integer,
 }
 
 fn walk_call_writes(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir::Node>) {
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   cdef = &b.data.definitions[callee]!;
   if cdef.def_type != el::DT_FUNCTION {
     return;
@@ -2926,7 +2929,7 @@ fn walk_call(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir::Node>)
   if !w.callees.contains(callee) {
     w.callees += [callee];
   }
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   for link in w.pairs[callee]! {
     if link.holder >= len(args) || link.home >= len(args) {
       continue;
@@ -2987,10 +2990,10 @@ fn walk_call(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir::Node>)
 // name every record it was handed that such a reference can name.
 
 // Per variable, whether it is a hidden parameter that is a work buffer.
-fn work_buffers(def: ir::Definition) -> vector<boolean> {
+fn work_buffers(def: ir::Definition, def_body: ir::Body) -> vector<boolean> {
   at = 0;
   out: vector<boolean> = [];
-  for x in def.variables.variables {
+  for x in def_body.variables.variables {
     work = false;
     if x.argument {
       if at < len(def.attributes) {
@@ -3089,11 +3092,12 @@ fn value_arms(value: ir::Node) -> vector<ir::Node> {
 // `value` leaves the function as (an arm of) its answer (`Walk::answer`).
 fn walk_answer(b: ir::Bundle, w: RefWalk, value: ir::Node) {
   def = &b.data.definitions[w.d_nr]!;
+  def_body = &b.data.bodies[w.d_nr]!;
   slot = binds::hidden_return_buffer_attr(def) ?? -1;
   if slot < 0 || !own::type_holds_stored_ref(b, def.returned[0] ?? ir::TyVoid) {
     return;
   }
-  f = def.variables;
+  f = def_body.variables;
   buffer = -1;
   pos = 0;
   for x in f.variables {
@@ -3180,7 +3184,7 @@ fn read_fn_values(b: ir::Bundle, w: RefWalk, f: ir::Function) {
   w.fn_target = [for _ in f.variables { -1 }];
   w.fn_captures = [for _ in f.variables { [] }];
   seen: vector<boolean> = [for _ in f.variables { false }];
-  note_fn_values(b, w, f, b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, seen);
+  note_fn_values(b, w, f, b.data.bodies[w.d_nr]!.code[0] ?? ir::NdNull, seen);
 }
 
 fn note_fn_values(b: ir::Bundle, w: RefWalk, f: ir::Function, n: ir::Node, seen: vector<boolean>) {
@@ -3455,7 +3459,7 @@ fn handed(b: ir::Bundle, w: RefWalk, f: ir::Function, a: ir::Node, named: vector
 
 // `f(h, d)` through a function value: what it may store in one argument of another.
 fn fn_value_stores(b: ir::Bundle, w: RefWalk, fv: integer, args: vector<ir::Node>) {
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   read_fn_values(b, w, f);
   if w.fn_target[fv]! >= 0 {
     walk_call(b, w, w.fn_target[fv]!, args);
@@ -3519,7 +3523,7 @@ fn arg_at(f: ir::Function, v: integer) -> integer {
 }
 
 fn walk_carry(b: ir::Bundle, w: RefWalk, cx: CarryCtx, holds: vector<RefHold>) {
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   kept: vector<RefHold> = [];
   for hold in holds {
     if hold.param >= 0 {
@@ -3589,7 +3593,7 @@ fn resolve_hold(b: ir::Bundle, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: tex
   if len(hold.home_path) > 0 && hold.home_path[len(hold.home_path) - 1]! == NO_BLOCK {
     return 0;
   }
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   site = w.cur_site;
   refilled = len([for hb in hold.home_path if w.loops.contains(hb) && !cx.p.contains(hb) { 1 }]) > 0;
   // 1. `hoist`
@@ -3616,7 +3620,7 @@ fn resolve_hold(b: ir::Bundle, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: tex
   // 2b. `place_own` (`Place { own: true }`)
   if site >= 0 && !cx.caller && hold.root && refilled && !reassigned && !ref_hidden(f, hold.home) && !f.variables[hold.home]!.argument && owned_record_var(f, hold.home) {
     counts = [0, 0];
-    only_literal_mints_in(b, b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, hold.home, counts);
+    only_literal_mints_in(b, b.data.bodies[w.d_nr]!.code[0] ?? ir::NdNull, hold.home, counts);
     if counts[0]! > 0 && counts[1]! == 0 {
       w.places += [RefPlaceOwn { site: site, home: hold.home, host: cx.h, own: true, call_idx: -1, call_kt: -1, lasts: cx.p, refusal_line: w.cur_line, refusal_msg: msg }];
       return 2;
@@ -3696,11 +3700,12 @@ fn arg_homes(b: ir::Bundle, w: RefWalk, f: ir::Function, a: ir::Node) -> vector<
 
 fn param_var(b: ir::Bundle, f: integer, pos: integer) -> integer {
   d = &b.data.definitions[f]!;
+  d_body = &b.data.bodies[f]!;
   if pos < 0 || pos >= len(d.attributes) {
     return -1;
   }
   nm = d.attributes[pos]!.name;
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     if v.argument && v.name == nm {
       return v#index;
     }
@@ -3839,7 +3844,7 @@ fn resolve_nulls(b: ir::Bundle, w: RefWalk, code: ir::Node) {
   if len(w.home_nulls) == 0 {
     return;
   }
-  f = b.data.definitions[w.d_nr]!.variables;
+  f = b.data.bodies[w.d_nr]!.variables;
   for hn in w.home_nulls {
     p = hn.home;
     name = written_var_name(f, p);

@@ -660,7 +660,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
   if !(el_types::base(ret) is TyText) {
     return;
   }
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   bl = match code {
     NdBlock { block } => block[0],
     _ => {
@@ -672,7 +672,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
   if n == 0 {
     return;
   }
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = el_vars::load(el::body(e, d).variables);
   ctx = e.context;
   e.context = d;
   tail = l[n - 1]!;
@@ -709,8 +709,8 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
     return;
   }
   e.context = ctx;
-  e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [ir::NdBlock { block: [bl] }];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
   if !e.tret_instances.contains(d) {
     e.tret_instances += [d];
   }
@@ -723,14 +723,14 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
 // verdict (`return_ownership`), the rebind of a `T`-typed local (`rewrite_generic_vector_binds`)
 // and the copy of a returned view (`owned_return_views`) are not carried.
 pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   bl = match code {
     NdBlock { block } => block[0],
     _ => {
       return;
     }
   };
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = el_vars::load(el::body(e, d).variables);
   ctx0 = e.context;
   e.context = d;
   views = el_ex_generic::owned_return_views(e, vars, d, g, code);
@@ -765,8 +765,8 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
   bl = fill_return_copy(e, vars, bl, owned, yielded, views);
   e.context = ctx;
   e.b.data.definitions[d].returned = [if ret_whole is TyOptional && !(owned is TyOptional) { ir::TyOptional { inner: owned } } else { owned }];
-  e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [ir::NdBlock { block: [bl] }];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
 }
 
 // The body `bl` with each local of `yielded` it answers, every other vector local answered there,

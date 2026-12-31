@@ -594,11 +594,11 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0;
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        if !def
-            .code()
+        if !def_body.code()
             .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "ncc"))
         {
             continue;
@@ -607,14 +607,14 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let own = crate::parser::length_locals::own_length_locals(
             data,
             d,
-            &data.definitions[d as usize].variables,
+            &data.bodies[d as usize].variables,
         );
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let vars = data.definitions[d as usize].variables.clone();
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let vars = data.bodies[d as usize].variables.clone();
         let n = rewrite_in(data, &ops, &vars, &own, &mut code, &fname);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if n > 0 {
-            data.definitions[d as usize].variables.reset_intervals();
+            data.bodies[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);
             total += n;

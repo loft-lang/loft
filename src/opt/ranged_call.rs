@@ -40,6 +40,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8, enough: usize) -> usize {
         return 0;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     if !def.is_loft_defined()
         || matches!(def.returned().base(), Type::Iterator(..))
         || range::out_of_sight(data, def)
@@ -47,7 +48,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8, enough: usize) -> usize {
         return 0;
     }
     let mut n = 0;
-    def.code().any_node(&mut |c| {
+    def_body.code().any_node(&mut |c| {
         let Value::Call(c, _) = c else { return false };
         if (*c as usize) >= data.definitions.len() {
             return false;
@@ -112,7 +113,8 @@ pub fn args_ranged(
 #[must_use]
 pub fn param_seeds(data: &Data, d: u32) -> Ranges {
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     let mut seeds = Ranges::default();
     for at in def.attributes() {
         let v = vars.var(at.var_name());
@@ -128,11 +130,12 @@ pub fn param_seeds(data: &Data, d: u32) -> Ranges {
 #[must_use]
 pub fn ranges_under(data: &Data, d: u32, seeds: &Ranges) -> Ranges {
     let def = data.def(d);
-    let nn = crate::opt::non_sentinel::non_sentinel_vars(data, def.variables(), def.code());
+    let def_body = data.body(d);
+    let nn = crate::opt::non_sentinel::non_sentinel_vars(data, def_body.variables(), def_body.code());
     range::range_vars(
         data,
-        def.variables(),
-        def.code(),
+        def_body.variables(),
+        def_body.code(),
         &nn,
         &std::collections::BTreeMap::new(),
         seeds,
@@ -169,12 +172,13 @@ fn gained_ops(data: &Data, d: u32, depth: u8, memo: &mut HashMap<u32, usize>) ->
     }
     memo.insert(d, 0);
     let def = data.def(d);
-    let code = def.code();
+    let def_body = data.body(d);
+    let code = def_body.code();
     let seeded = ranges_under(data, d, &param_seeds(data, d));
-    let nn = crate::opt::non_sentinel::non_sentinel_vars(data, def.variables(), code);
+    let nn = crate::opt::non_sentinel::non_sentinel_vars(data, def_body.variables(), code);
     let plain = range::range_vars(
         data,
-        def.variables(),
+        def_body.variables(),
         code,
         &nn,
         &std::collections::BTreeMap::new(),
@@ -293,7 +297,7 @@ pub fn guard_plan(
             break;
         }
     }
-    let vars = data.def(facts.f).variables();
+    let vars = data.body(facts.f).variables();
     let Some((leaves, merged)) = chosen else {
         if trace {
             eprintln!(
@@ -382,9 +386,9 @@ fn guarded_facts(
     seeds: &Ranges,
     leaves: &[u16],
 ) -> Ranges {
-    let vars = data.def(facts.f).variables();
+    let vars = data.body(facts.f).variables();
     let copy = range::range_vars(data, vars, block_code, facts.nn, facts.walks, seeds);
-    let code = data.def(facts.f).code();
+    let code = data.body(facts.f).code();
     let mut outside: HashSet<u16> = HashSet::new();
     sets_outside(code, std::ptr::from_ref(bl), &mut outside);
     let mut escaped: HashSet<u16> = HashSet::new();
@@ -432,7 +436,8 @@ fn variable_leaves(data: &Data, facts: &GuardFacts, block: &Value) -> Vec<u16> {
         return Vec::new();
     }
     let def = data.def(facts.f);
-    let vars = def.variables();
+    let def_body = data.body(facts.f);
+    let vars = def_body.variables();
     let mut written: HashSet<u16> = HashSet::new();
     block.walk(&mut |n| {
         if let Value::Set(v, _) | Value::TuplePut(v, _, _) = n {
@@ -440,7 +445,7 @@ fn variable_leaves(data: &Data, facts: &GuardFacts, block: &Value) -> Vec<u16> {
         }
     });
     let mut escaped: HashSet<u16> = HashSet::new();
-    crate::opt::non_sentinel::collect_escapes(data, def.code(), &mut escaped);
+    crate::opt::non_sentinel::collect_escapes(data, def_body.code(), &mut escaped);
     let mut bounds: Vec<&Value> = Vec::new();
     block.walk(&mut |n| {
         if let Value::Set(t, e) = n

@@ -742,7 +742,7 @@ impl ReverseState {
             if d_nr >= data.definitions() {
                 continue;
             }
-            let vars = &data.def(d_nr).variables;
+            let vars = &data.body(d_nr).variables;
             for v in 0..vars.count() {
                 if !vars.holds_str(v) || vars.stack(v) == u16::MAX {
                     continue;
@@ -1171,7 +1171,7 @@ impl State {
                     } else {
                         self.call_stack[fi + 1].call_pos
                     };
-                    let vars = &data.def(frame.d_nr).variables;
+                    let vars = &data.body(frame.d_nr).variables;
                     for entry in self.frame_view(frame.d_nr, pc, data) {
                         if entry.state == LocalState::Held && vars.holds_str(entry.var_nr) {
                             let ctx = if entry.is_argument {

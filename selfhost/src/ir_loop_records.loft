@@ -606,10 +606,11 @@ pub fn buffer_complete(b: ir::Bundle, f: integer, depth: integer) -> boolean {
     return fact! != own::ABSENT;
   }
   def = b.data.definitions[f]!;
+  def_body = b.data.bodies[f]!;
   ai = binds::hidden_return_buffer_attr(def) ?? return false;
   nm = def.attributes[ai]!.name;
   rb = NONE;
-  for x in def.variables.names {
+  for x in def_body.variables.names {
     if x.name == nm {
       rb = x.nr;
     }
@@ -620,10 +621,10 @@ pub fn buffer_complete(b: ir::Bundle, f: integer, depth: integer) -> boolean {
   if !has(complete_writes(b, f, depth + 1).db_vars, rb) {
     return false;
   }
-  if !ir_pass_tree::has_body(def) {
+  if !ir_pass_tree::has_body(def, def_body) {
     return true;
   }
-  !returns_unminted(b, def.code[0]!, rb)
+  !returns_unminted(b, def_body.code[0]!, rb)
 }
 
 fn returns_unminted(b: ir::Bundle, n: ir::Node, rb: integer) -> boolean {
@@ -730,11 +731,12 @@ struct CwScan {
 // The literal groups whose write set is COMPLETE.
 pub fn complete_writes(b: ir::Bundle, d: integer, depth: integer) -> CompleteWrites {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   s = CwScan { out: CompleteWrites { db_vars: [], mint_tps: [], fresh: [] }, db_declined: [], mint_declined: [], db_covered: Counts { keys: [], n: [] }, mint_covered: Counts { keys: [], n: [] }, depth: depth };
-  if !ir_pass_tree::has_body(def) {
+  if !ir_pass_tree::has_body(def, def_body) {
     return s.out;
   }
-  body = def.code[0]!;
+  body = def_body.code[0]!;
   db_sites = Counts { keys: [], n: [] };
   m_sites = Counts { keys: [], n: [] };
   mint_sites(b, body, db_sites, m_sites);
@@ -1346,14 +1348,15 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
 pub fn loop_records(b: ir::Bundle, d: integer) -> vector<LoopRecord> {
   out: vector<LoopRecord> = [];
   def = b.data.definitions[d]!;
-  if !ir_pass_tree::has_body(def) {
+  def_body = b.data.bodies[d]!;
+  if !ir_pass_tree::has_body(def, def_body) {
     return out;
   }
-  body = def.code[0]!;
+  body = def_body.code[0]!;
   if yields_or_parallel(body) {
     return out;
   }
-  f = def.variables;
+  f = def_body.variables;
   refill_on = (env_variable("LOFT_NO_LOOP_RECORD_REFILL") ?? "0") == "0";
   nest = (env_variable("LOFT_NO_LOOP_RECORD_NEST") ?? "0") == "0";
   decls = Decls { recs: [] };

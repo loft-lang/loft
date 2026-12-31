@@ -174,7 +174,7 @@ pub fn captured_call_bind(b: ir::Bundle, defs: own::Defs, f: ir::Function, v: in
     return false;
   }
   callee = callee_of(b, defs, value);
-  callee != null && is_loft_defined(b.data.definitions[callee!]!) && own::heap_def_nr_bare(first_bind_shape(tp(f, v))) != null
+  callee != null && is_loft_defined(b.data.definitions[callee!]!, b.data.bodies[callee!]!) && own::heap_def_nr_bare(first_bind_shape(tp(f, v))) != null
 }
 
 pub fn copies_captured_projection(f: ir::Function, v: integer) -> boolean {
@@ -577,7 +577,7 @@ fn buffer_witness_of_call(b: ir::Bundle, f: ir::Function, v: integer, call: ir::
   match call {
     NdSpan { pos: _, inner } => buffer_witness_of_call(b, f, v, inner),
     NdCall { def_nr, args } => {
-      if def_nr < 0 || def_nr >= len(b.data.definitions) || !has_code(def(b, def_nr)) {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) || !has_code(body(b, def_nr)) {
         return null;
       }
       buf = hidden_return_buffer_attr(def(b, def_nr));
@@ -601,7 +601,7 @@ fn def(b: ir::Bundle, d: integer) -> &ir::Definition {
 }
 
 // `*def.code() != Value::Null` — a definition with a loft body (a native has none).
-pub fn has_code(d: ir::Definition) -> boolean {
+pub fn has_code(d: ir::Body) -> boolean {
   if len(d.code) == 0 {
     return false;
   }
@@ -716,10 +716,10 @@ pub fn split_key_rest(nm: text) -> text {
 }
 
 // `n_`/`t_`, an instance or a free overload, with a body.
-pub fn is_loft_defined(d: ir::Definition) -> boolean {
+pub fn is_loft_defined(d: ir::Definition, d_body: ir::Body) -> boolean {
   k = split_key_kind(d.name);
   (d.name.starts_with("n_") || d.name.starts_with("t_") || k == KEY_INSTANCE || k == KEY_FREE_OVERLOAD)
-    && has_code(d)
+    && has_code(d_body)
 }
 
 // `is_loft_defined` asked by a CALLER (`Data::loft_defined`): a function placed from its file's
@@ -729,14 +729,14 @@ pub fn loft_defined(b: ir::Bundle, d: integer) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {
     return false;
   }
-  (b.data.answers_elsewhere[d] ?? 0) > 0 || is_loft_defined(b.data.definitions[d]!)
+  (b.data.answers_elsewhere[d] ?? 0) > 0 || is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!)
 }
 
 // Is callee `d` native to a CALLER that asks what it does (`Data::is_native_callee`): no code
 // here, and no loft body placed from a header?  A write analysis reads a native as one that may
 // write every argument; a placed function says what it writes in its header.
 pub fn native_callee(b: ir::Bundle, d: integer) -> boolean {
-  !has_code(b.data.definitions[d]!) && (b.data.answers_elsewhere[d] ?? 0) <= 0
+  !has_code(b.data.bodies[d]!) && (b.data.answers_elsewhere[d] ?? 0) <= 0
 }
 
 // The file a question about function `d` is asked from (`facts::home_of`): in a per-file build its
@@ -1471,7 +1471,7 @@ pub fn value_call_signature(b: ir::Bundle, d: integer, call: ir::Node) -> CallSi
 // switches say, since they judge what the lowering did.
 pub fn keyed_value_call(b: ir::Bundle, d: integer, call: ir::Node) -> CallSignature? {
   v = match unspan_node(call) { NdCallRef { var, args: _ } => var, _ => return null };
-  match base(tp(def(b, d).variables, v)) {
+  match base(tp(body(b, d).variables, v)) {
     TyFunction { args, result, dep: _, consts: _ } => if is_keyed(result) { CallSignature { params: args, ret: result } } else { null },
     _ => null,
   }
@@ -1963,7 +1963,7 @@ pub fn callref_captures(b: ir::Bundle, d: integer, call: ir::Node) -> boolean {
   if v == null {
     return false;
   }
-  vars = def(b, d).variables;
+  vars = body(b, d).variables;
   deps: vector<integer> = [];
   match base(tp(vars, v)) {
     TyFunction { args: _, result: _, dep, consts: _ } => { deps = dep; }
@@ -2053,7 +2053,7 @@ fn writes_slot_in_tree(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
   false
 }
 
-fn untouched_visible_arg(b: ir::Bundle, d: ir::Definition, v: integer) -> boolean {
+fn untouched_visible_arg(b: ir::Bundle, d: ir::Body, v: integer) -> boolean {
   f = d.variables;
   if v < 0 || v >= len(f.variables) || !own::is_argument(f, v) || is_compiler_generated(f, v) {
     return false;
@@ -2064,13 +2064,13 @@ fn untouched_visible_arg(b: ir::Bundle, d: ir::Definition, v: integer) -> boolea
   true
 }
 
-fn all_binds_answer_param(b: ir::Bundle, d: ir::Definition, n: ir::Node, target: integer, depth: integer, any_hit: &boolean) -> boolean {
+fn all_binds_answer_param(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, n: ir::Node, target: integer, depth: integer, any_hit: &boolean) -> boolean {
   u = unspan_node(n);
   match u {
     NdSet { var, inner } => {
       if var == target {
         any_hit = true;
-        if !answers_a_parameter(b, d, inner, depth + 1) {
+        if !answers_a_parameter(b, d, d_body, inner, depth + 1) {
           return false;
         }
       }
@@ -2078,18 +2078,18 @@ fn all_binds_answer_param(b: ir::Bundle, d: ir::Definition, n: ir::Node, target:
     _ => {}
   }
   for ch in children(u) {
-    if !all_binds_answer_param(b, d, ch, target, depth, any_hit) {
+    if !all_binds_answer_param(b, d, d_body, ch, target, depth, any_hit) {
       return false;
     }
   }
   true
 }
 
-fn answers_a_parameter(b: ir::Bundle, d: ir::Definition, x: ir::Node, depth: integer) -> boolean {
+fn answers_a_parameter(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, x: ir::Node, depth: integer) -> boolean {
   if depth > 8 {
     return false;
   }
-  f = d.variables;
+  f = d_body.variables;
   u = unspan_node(x);
   match u {
     NdNull => true,
@@ -2101,50 +2101,50 @@ fn answers_a_parameter(b: ir::Bundle, d: ir::Definition, x: ir::Node, depth: int
         return true;
       }
       roots: vector<integer> = [];
-      own::view_root_slots(b, u, roots) && len(roots) == 1 && untouched_visible_arg(b, d, roots[0]!)
+      own::view_root_slots(b, u, roots) && len(roots) == 1 && untouched_visible_arg(b, d_body, roots[0]!)
     },
     NdVar { n: v } => {
       if own::is_argument(f, v) {
-        return untouched_visible_arg(b, d, v);
+        return untouched_visible_arg(b, d_body, v);
       }
       deps = own::tp_depend(f, v);
-      if len(deps) == 0 || len(d.code) == 0 {
+      if len(deps) == 0 || len(d_body.code) == 0 {
         return false;
       }
       for dv in deps {
-        if dv == own::MAX || !untouched_visible_arg(b, d, dv) {
+        if dv == own::MAX || !untouched_visible_arg(b, d_body, dv) {
           return false;
         }
       }
       any_hit = false;
-      all_ok = all_binds_answer_param(b, d, d.code[0]!, v, depth, any_hit);
+      all_ok = all_binds_answer_param(b, d, d_body, d_body.code[0]!, v, depth, any_hit);
       any_hit && all_ok
     },
-    NdIf { cond: _, t, f: e } => answers_a_parameter(b, d, t, depth + 1) && answers_a_parameter(b, d, e, depth + 1),
+    NdIf { cond: _, t, f: e } => answers_a_parameter(b, d, d_body, t, depth + 1) && answers_a_parameter(b, d, d_body, e, depth + 1),
     NdBlock { block } => {
       ops = block[0]!.operators;
-      len(ops) == 0 || answers_a_parameter(b, d, ops[len(ops) - 1]!, depth + 1)
+      len(ops) == 0 || answers_a_parameter(b, d, d_body, ops[len(ops) - 1]!, depth + 1)
     },
-    NdInsert { items } => len(items) == 0 || answers_a_parameter(b, d, items[len(items) - 1]!, depth + 1),
+    NdInsert { items } => len(items) == 0 || answers_a_parameter(b, d, d_body, items[len(items) - 1]!, depth + 1),
     _ => {
       roots: vector<integer> = [];
-      own::view_root_slots(b, u, roots) && len(roots) == 1 && untouched_visible_arg(b, d, roots[0]!)
+      own::view_root_slots(b, u, roots) && len(roots) == 1 && untouched_visible_arg(b, d_body, roots[0]!)
     }
   }
 }
 
-fn all_returns_answer_param(b: ir::Bundle, d: ir::Definition, n: ir::Node) -> boolean {
+fn all_returns_answer_param(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, n: ir::Node) -> boolean {
   u = unspan_node(n);
   match u {
     NdReturn { inner } => {
-      if !answers_a_parameter(b, d, inner, 0) {
+      if !answers_a_parameter(b, d, d_body, inner, 0) {
         return false;
       }
     },
     _ => {}
   }
   for ch in children(u) {
-    if !all_returns_answer_param(b, d, ch) {
+    if !all_returns_answer_param(b, d, d_body, ch) {
       return false;
     }
   }
@@ -2166,11 +2166,12 @@ pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
     return false;
   }
   d = def(b, fn_nr);
+  d_body = body(b, fn_nr);
   attrs = d.attributes;
   if base! != own::MAX && (base! < 0 || base! >= len(attrs) || attrs[base!]!.hidden) {
     return false;
   }
-  if !is_loft_defined(d) || len(d.code) == 0 || (unspan_node(d.code[0]!) is NdNull) {
+  if !is_loft_defined(d, d_body) || len(d_body.code) == 0 || (unspan_node(d_body.code[0]!) is NdNull) {
     return true;
   }
   // `@FR-O-Move` — a walking tail local answers a view of the parameter it walks on every path,
@@ -2178,7 +2179,7 @@ pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
   if walk_view::walks_into_return(b, fn_nr) >= 0 {
     return true;
   }
-  all_returns_answer_param(b, d, d.code[0]!) && answers_a_parameter(b, d, d.code[0]!, 0)
+  all_returns_answer_param(b, d, d_body, d_body.code[0]!) && answers_a_parameter(b, d, d_body, d_body.code[0]!, 0)
 }
 
 // `variants::answers_a_copy`: does `def` answer a copy of a parameter its type says it borrows?
@@ -2286,12 +2287,12 @@ fn is_var_node(arg: ir::Node, slot: integer) -> boolean {
 
 // The hidden return buffer's variable, through the attribute's name (a result local renamed onto
 // it included); -1 for none.
-fn hidden_retbuf_var(d: ir::Definition) -> integer {
+fn hidden_retbuf_var(d: ir::Definition, d_body: ir::Body) -> integer {
   at = hidden_return_buffer_attr(d);
   if at == null || at! < 0 || at! >= len(d.attributes) {
     return -1;
   }
-  v = var_named(d.variables, d.attributes[at!]!.name);
+  v = var_named(d_body.variables, d.attributes[at!]!.name);
   if v == own::MAX { -1 } else { v }
 }
 
@@ -2633,21 +2634,22 @@ pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>, n
     return false;
   }
   def = b.data.definitions[d]!;
-  if def.def_type != 1 || len(def.code) == 0 || (unspan_node(def.code[0]!) is NdNull) {
+  def_body = b.data.bodies[d]!;
+  if def.def_type != 1 || len(def_body.code) == 0 || (unspan_node(def_body.code[0]!) is NdNull) {
     return false;
   }
-  buf = hidden_retbuf_var(def);
+  buf = hidden_retbuf_var(def, def_body);
   if buf < 0 {
     return false;
   }
-  code = def.code[0]!;
+  code = def_body.code[0]!;
   mint = own::def_nr(b, "OpDatabase");
   st = LiveScan { guarded_mints: 0, mints: 0, frees: 0, written: false, assigns: [], exits: [], rebinds: [] };
   walk_live_scan(b, code, buf, mint, st);
   if st.written || st.frees != witnessed_frees(b, code, buf, st.assigns) {
     return false;
   }
-  if st.mints != st.guarded_mints && !remint_keeps_store(b, code, buf, def.variables) {
+  if st.mints != st.guarded_mints && !remint_keeps_store(b, code, buf, def_body.variables) {
     return false;
   }
   match unspan_node(code) {
@@ -2829,7 +2831,7 @@ pub fn rhs_reads_a_view_of(b: ir::Bundle, d: integer, f: ir::Function, value: ir
   ws: vector<integer> = [];
   roots: vector<integer> = [];
   if d >= 0 && d < len(b.data.definitions) {
-    for c in b.data.definitions[d]!.code {
+    for c in b.data.bodies[d]!.code {
       view_binds(b, c, ws, roots);
     }
   }
@@ -2967,7 +2969,7 @@ pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
 // Is every value function `d` binds to `v` a
 // null or a borrow of another binding (`Own::Borrowed`)?  Then `v` never holds a store of its own.
 fn only_null_or_borrowed(b: ir::Bundle, ops: own::Ops, d: integer, v: integer) -> boolean {
-  def_d = &b.data.definitions[d]!;
+  def_d = &b.data.bodies[d]!;
   if len(def_d.code) == 0 {
     return true;
   }
@@ -3555,7 +3557,7 @@ pub fn bound_once(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boo
   if !in_range(f, v) || f.variables[v]!.argument || is_captured(f, v) {
     return false;
   }
-  stores_to(b, f, v, b.data.definitions[d]!.code[0] ?? ir::NdNull, false) == 1
+  stores_to(b, f, v, b.data.bodies[d]!.code[0] ?? ir::NdNull, false) == 1
 }
 
 // A reference's null bind writes the sentinel (`first_arm`'s `RefNull`).
@@ -3672,7 +3674,7 @@ pub fn sole_witness(b: ir::Bundle, d: integer, f: ir::Function, v: integer, valu
   if !in_range(f, w) || !is_compiler_generated(f, w) || f.variables[w]!.argument || is_captured(f, w) {
     return false;
   }
-  witness_uses(b, b.data.definitions[d]!.code[0] ?? ir::NdNull, w, v, -1, ir::NdNull, value, false, false) == 1
+  witness_uses(b, b.data.bodies[d]!.code[0] ?? ir::NdNull, w, v, -1, ir::NdNull, value, false, false) == 1
 }
 
 // An operator that takes the slot it works on as its first argument without handing the store on.
@@ -3811,7 +3813,7 @@ pub fn released_at(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value
     return false;
   }
   facts = RelFacts { known: false, found: 0, bad: 0 };
-  rel_walk(b, f, b.data.definitions[d]!.code[0] ?? ir::NdNull, v, value, facts);
+  rel_walk(b, f, b.data.bodies[d]!.code[0] ?? ir::NdNull, v, value, facts);
   facts.found > 0 && facts.bad == 0
 }
 
@@ -4024,7 +4026,7 @@ fn recompute_fresh(rb: ReBind) -> boolean {
 }
 
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
-  def_d = &b.data.definitions[d]!;
+  def_d = &b.data.bodies[d]!;
   f = &def_d.variables;
   var = &f.variables[v]!;
   rb = re_bind_arm_of(b, own_ops, defs, d, v, value);
@@ -4093,7 +4095,7 @@ fn s1_buffer_call(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
 // witness and is not captured, and a buffer witness, if any, cannot hold the stash (the bind runs
 // once per frame).  The stashed free after the bind is then plain (@PLN239 P3 S5).
 pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, value: ir::Node, rb: ReBind) -> boolean {
-  def_d = &b.data.definitions[d]!;
+  def_d = &b.data.bodies[d]!;
   f = &def_d.variables;
   reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(b, d, f, value, v);
   mints_its_store = !rb.s1 && env_variable("LOFT_NO_STASH_DISTINCT_MINT") == null
@@ -4137,7 +4139,7 @@ fn stash_carriers(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node, b
 
 #long "inherited"
 fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
-  def_d = &b.data.definitions[d]!;
+  def_d = &b.data.bodies[d]!;
   f = &def_d.variables;
   var = &f.variables[v]!;
   tp = var.type_def[0] ?? ir::TyVoid;

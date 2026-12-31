@@ -105,21 +105,23 @@ fn quiet_functions(data: &Data) -> HashSet<u32> {
     let cands: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
-            def.def_type == DefType::Function && !matches!(def.code(), Value::Null)
+            let def_body = data.body(d);
+            def.def_type == DefType::Function && !matches!(def_body.code(), Value::Null)
         })
         .collect();
     crate::fixpoint::solve(&cands, crate::fixpoint::Fixpoint::Least, |f, quiet| {
         let def = data.def(f);
+        let def_body = data.body(f);
         // The parameters a caller hands in; the hidden ones are buffers the call itself owns.
         let params: Vec<u16> = def
             .attributes()
             .iter()
             .filter(|a| !a.hidden)
-            .map(|a| def.variables().var(a.var_name()))
+            .map(|a| def_body.variables().var(a.var_name()))
             .collect();
         let own =
             |v: &Value| crate::pure_reuse::root(v, data).is_some_and(|r| !params.contains(&r));
-        !def.code().any_node(&mut |n| match n {
+        !def_body.code().any_node(&mut |n| match n {
             Value::Loop(_) | Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
             Value::Set(x, _) => params.contains(x),
             Value::Call(d, args) => {
@@ -260,26 +262,26 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut callees = Callees { quiet: None };
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let calls = def
-            .code()
+        let calls = def_body.code()
             .any_node(&mut |n| matches!(n, Value::Call(c, _) if logs.iter().any(|(l, _)| l == c)));
         if !calls {
             continue;
         }
         let fname = def.name().to_string();
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let site = Site {
             logs: &logs,
             log_on,
             fname: &fname,
         };
         let n = rewrite(data, &site, &mut callees, &mut code);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if n > 0 {
-            data.definitions[d as usize].variables.reset_intervals();
+            data.bodies[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);
             total += n;

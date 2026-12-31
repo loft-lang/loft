@@ -67,7 +67,7 @@ pub fn set_home(b: ir::Bundle, w: Writes, d: integer) {
 // A function placed from a header has its body in another unit; in a per-file build, so does one
 // of another file.
 pub fn out_of_sight(b: ir::Bundle, w: Writes, d: integer) -> boolean {
-  (!binds::has_code(b.data.definitions[d]!) && !binds::native_callee(b, d)) || binds::out_of_home(b, w.home, d)
+  (!binds::has_code(b.data.bodies[d]!) && !binds::native_callee(b, d)) || binds::out_of_home(b, w.home, d)
 }
 
 // Is the `LOFT_NO_*` switch `name` set?  Each rewrite tier is switched off on its own
@@ -175,12 +175,12 @@ fn plain_record(b: ir::Bundle, t: ir::TypeT) -> boolean {
 // `frees_a_record`: a release of a record variable, which moves no other store (@PLN157 § V-c).
 // A vector operand — a per-iteration vector, or a vector work-ref paired by loft#1201 — stays
 // a writer.
-fn frees_a_record(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
+fn frees_a_record(d: ir::Body, name: text, args: vector<ir::Node>) -> boolean {
   ir_free_order::releases_record(d, name, args)
 }
 
 // The hidden null-discharge buffer `args[0]` names (`__ref_p2_N`, a plain record), -1 for none.
-fn discharge_buffer(b: ir::Bundle, d: ir::Definition, args: vector<ir::Node>) -> integer {
+fn discharge_buffer(b: ir::Bundle, d: ir::Body, args: vector<ir::Node>) -> integer {
   if env_on("LOFT_NO_NULL_BUFFER_HOIST") {
     return -1;
   }
@@ -196,24 +196,24 @@ fn discharge_buffer(b: ir::Bundle, d: ir::Definition, args: vector<ir::Node>) ->
 // record's release — what an admitted callee may run beside its own sets (`@FR-R-Callee`).
 // A lazy buffer's mint takes a fresh store from the null sentinel, so no live store's memory
 // moves (`@FR-R-Base`).
-pub fn allowed(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
+pub fn allowed(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, name: text, args: vector<ir::Node>) -> boolean {
   mint = name == "OpDatabase" || name == "OpDatabaseNP";
-  if (mint || name.starts_with("OpSet")) && discharge_buffer(b, d, args) >= 0 {
+  if (mint || name.starts_with("OpSet")) && discharge_buffer(b, d_body, args) >= 0 {
     return true;
   }
   if mint {
     v = first_var(args);
-    if v >= 0 && v < len(d.variables.variables) && d.variables.variables[v]!.lazy_buffer {
+    if v >= 0 && v < len(d_body.variables.variables) && d_body.variables.variables[v]!.lazy_buffer {
       return true;
     }
   }
-  !env_on("LOFT_NO_RETBUF_HOIST") && frees_a_record(d, name, args)
+  !env_on("LOFT_NO_RETBUF_HOIST") && frees_a_record(d_body, name, args)
 }
 
 // `exit_tail_frees`: the releases a `return` runs on its way out — the trailing `OpFree…`
 // statements before a block's closing `return` of a variable or a literal that release a
 // local of this frame — as the positions of those statements in `ops`.
-fn exit_tail_frees(b: ir::Bundle, d: ir::Definition, ops: vector<ir::Node>) -> vector<integer> {
+fn exit_tail_frees(b: ir::Bundle, d: ir::Body, ops: vector<ir::Node>) -> vector<integer> {
   out: vector<integer> = [];
   count = len(ops);
   if env_on("LOFT_NO_EXIT_RELEASE") || count == 0 {
@@ -273,16 +273,17 @@ fn call_blocks(b: ir::Bundle, w: Writes, vd: integer, callee: integer, args: vec
   }
   if vd >= 0 {
     d = b.data.definitions[vd]!;
+    d_body = b.data.bodies[vd]!;
     name = b.data.definitions[callee]!.name;
     // The mint of the frame's OWN hidden return buffer claims a fresh store.
     if name == "OpDatabase" || name == "OpDatabaseNP" {
       v = first_var(args);
-      if v >= 0 && v < len(d.variables.variables) && d.variables.variables[v]!.argument && (own::label_of(d.variables.variables[v]!) == "__retbuf" || own::label_of(d.variables.variables[v]!).starts_with("__ref_")) {
+      if v >= 0 && v < len(d_body.variables.variables) && d_body.variables.variables[v]!.argument && (own::label_of(d_body.variables.variables[v]!) == "__retbuf" || own::label_of(d_body.variables.variables[v]!).starts_with("__ref_")) {
         return false;
       }
     }
     // (A reference put into a local's frame slot writes the frame, not a store.)
-    if allowed(b, d, name, args) || frame_put(d, name, args) {
+    if allowed(b, d, d_body, name, args) || frame_put(d_body, name, args) {
       return false;
     }
   }
@@ -307,7 +308,7 @@ fn writes_store(b: ir::Bundle, w: Writes, node: ir::Node, vd: integer) -> boolea
       ops = block[0].operators;
       frees: vector<integer> = [];
       if vd >= 0 {
-        frees = exit_tail_frees(b, b.data.definitions[vd]!, ops);
+        frees = exit_tail_frees(b, b.data.bodies[vd]!, ops);
       }
       for op in ops {
         released = false;
@@ -343,7 +344,7 @@ fn writes_store(b: ir::Bundle, w: Writes, node: ir::Node, vd: integer) -> boolea
       if w.skip_sets[var] ?? false {
         return false;
       }
-      if vd >= 0 && through_ref_param(b.data.definitions[vd]!, var) {
+      if vd >= 0 && through_ref_param(b.data.bodies[vd]!, var) {
         return true;
       }
       writes_store(b, w, inner, vd)
@@ -358,12 +359,12 @@ fn writes_store(b: ir::Bundle, w: Writes, node: ir::Node, vd: integer) -> boolea
 }
 
 // Is `v` a `&` PARAMETER of `d` (`@FR-F-ParamRef`)?
-pub fn through_ref_param(d: ir::Definition, v: integer) -> boolean {
+pub fn through_ref_param(d: ir::Body, v: integer) -> boolean {
   v >= 0 && v < len(d.variables.variables) && d.variables.variables[v]!.argument && (cgen_types::base(d.variables.variables[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar) && env_variable("LOFT_NO_REF_PARAM_WRITES") == null
 }
 
 // …of a fixed-width scalar, whose write moves nothing a header describes.
-pub fn scalar_ref_param(d: ir::Definition, v: integer) -> boolean {
+pub fn scalar_ref_param(d: ir::Body, v: integer) -> boolean {
   if v < 0 || v >= len(d.variables.variables) {
     return false;
   }
@@ -373,7 +374,7 @@ pub fn scalar_ref_param(d: ir::Definition, v: integer) -> boolean {
   }
 }
 
-fn frame_put(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
+fn frame_put(d: ir::Body, name: text, args: vector<ir::Node>) -> boolean {
   if name != "OpPutRef" || len(args) == 0 {
     return false;
   }
@@ -420,7 +421,7 @@ fn writes_beyond_buffer(b: ir::Bundle, w: Writes, d: integer, node: ir::Node, bu
       if binds::native_callee(b, def_nr) {
         if !native_op_is_store_free(callee) {
           into_buffer = first_var(args) == buf;
-          beyond = !(into_buffer && (callee.name == "OpDatabase" || in_place_set(callee.name))) && !allowed(b, b.data.definitions[d]!, callee.name, args);
+          beyond = !(into_buffer && (callee.name == "OpDatabase" || in_place_set(callee.name))) && !allowed(b, b.data.definitions[d]!, b.data.bodies[d]!, callee.name, args);
         }
       } else {
         beyond = call_writes_store(b, w, def_nr);
@@ -434,7 +435,7 @@ fn writes_beyond_buffer(b: ir::Bundle, w: Writes, d: integer, node: ir::Node, bu
     NdLoop { block } => any_beyond_buffer(b, w, d, block[0].operators, buf),
     NdInsert { items } => any_beyond_buffer(b, w, d, items, buf),
     NdTuple { items } => any_beyond_buffer(b, w, d, items, buf),
-    NdSet { var, inner } => through_ref_param(b.data.definitions[d]!, var) || writes_beyond_buffer(b, w, d, inner, buf),
+    NdSet { var, inner } => through_ref_param(b.data.bodies[d]!, var) || writes_beyond_buffer(b, w, d, inner, buf),
     NdReturn { inner } => writes_beyond_buffer(b, w, d, inner, buf),
     NdDrop { inner } => writes_beyond_buffer(b, w, d, inner, buf),
     NdTuplePut { var: _, idx: _, inner } => writes_beyond_buffer(b, w, d, inner, buf),
@@ -448,6 +449,7 @@ fn writes_beyond_buffer(b: ir::Bundle, w: Writes, d: integer, node: ir::Node, bu
 // (@PLN157 § V-c), `@FR-R-Callee`'s return-buffer half.
 pub fn retbuf_only_writer(b: ir::Bundle, w: Writes, d: integer) -> boolean {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   for a in def.attributes {
     heap = match a.typedef[0]! {
       TyReference { n: _, dep: _ } => true,
@@ -467,11 +469,11 @@ pub fn retbuf_only_writer(b: ir::Bundle, w: Writes, d: integer) -> boolean {
     if record < 0 || !all_scalar_record(b, record) {
       return false;
     }
-    buf = binds::var_named(def.variables, a.name);
-    if buf < 0 || buf >= len(def.variables.variables) {
+    buf = binds::var_named(def_body.variables, a.name);
+    if buf < 0 || buf >= len(def_body.variables.variables) {
       return false;
     }
-    return !writes_beyond_buffer(b, w, d, def.code[0]!, buf);
+    return !writes_beyond_buffer(b, w, d, def_body.code[0]!, buf);
   }
   false
 }
@@ -487,12 +489,13 @@ pub fn call_writes_store(b: ir::Bundle, w: Writes, d: integer) -> boolean {
     return false;
   }
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   writes = true;
-  if !binds::has_code(def) {
+  if !binds::has_code(def_body) {
     writes = !native_op_is_store_free(def);
   } else if !w.active[d]! {
     w.active[d] = true;
-    writes = writes_store(b, w, def.code[0]!, d);
+    writes = writes_store(b, w, def_body.code[0]!, d);
     if writes && !env_on("LOFT_NO_RETBUF_HOIST") && retbuf_only_writer(b, w, d) {
       writes = false;
     }
@@ -527,7 +530,7 @@ pub fn may_write_store_without(b: ir::Bundle, w: Writes, node: ir::Node, sets: v
 }
 
 // `scalar_stack_ref`: `OpCreateStack` of a scalar local of function `d`.
-fn scalar_stack_ref(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
+fn scalar_stack_ref(d: ir::Body, name: text, args: vector<ir::Node>) -> boolean {
   if name != "OpCreateStack" {
     return false;
   }
@@ -554,18 +557,19 @@ fn not_in_place(b: ir::Bundle, w: Writes, d: integer, node: ir::Node) -> boolean
       }
       callee = b.data.definitions[def_nr]!;
       def = b.data.definitions[d]!;
+      def_body = b.data.bodies[d]!;
       moves = false;
       if binds::native_callee(b, def_nr) {
         file_read = false;
         if callee.name == "OpReadFile" && len(args) > 1 {
           match loop_shape::unspan(args[1]) {
             NdCall { def_nr: c, args: inner } => {
-              file_read = c >= 0 && c < len(b.data.definitions) && scalar_stack_ref(def, b.data.definitions[c]!.name, inner);
+              file_read = c >= 0 && c < len(b.data.definitions) && scalar_stack_ref(def_body, b.data.definitions[c]!.name, inner);
             },
             _ => {},
           }
         }
-        moves = !(native_op_is_store_free(callee) || in_place_set_at(b, def, callee.name, args, true) || file_read || scalar_stack_ref(def, callee.name, args) || allowed(b, def, callee.name, args));
+        moves = !(native_op_is_store_free(callee) || in_place_set_at(b, def_body, callee.name, args, true) || file_read || scalar_stack_ref(def_body, callee.name, args) || allowed(b, def, def_body, callee.name, args));
       } else {
         moves = call_writes_store(b, w, def_nr) && !in_place_only_writer(b, w, def_nr);
       }
@@ -598,7 +602,7 @@ pub fn in_place_only_writer(b: ir::Bundle, w: Writes, d: integer) -> boolean {
   if w.in_place[d]! {
     return true;
   }
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   if !binds::has_code(def) || w.active[d]! {
     return false;
   }
@@ -626,13 +630,13 @@ fn flat_struct(b: ir::Bundle, tp: integer) -> boolean {
 // `allowed`: an in-place setter, a scalar read from a file, a reference to a scalar, text or
 // flat-record local, the mint of the frame's own return buffer, a flag-free copy of a flat
 // record.
-fn in_place_native(b: ir::Bundle, def: ir::Definition, name: text, args: vector<ir::Node>, tier: integer) -> boolean {
+fn in_place_native(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, name: text, args: vector<ir::Node>, tier: integer) -> boolean {
   // The mint of the frame's own return buffer moves nothing a header describes, under any
   // tier.
   if name == "OpDatabase" || name == "OpDatabaseNP" {
     own = first_var(args);
-    if own >= 0 && own < len(def.variables.variables) {
-      buffer = def.variables.variables[own]!;
+    if own >= 0 && own < len(def_body.variables.variables) {
+      buffer = def_body.variables.variables[own]!;
       if buffer.argument && buffer.made && (buffer.name == "__retbuf" || buffer.name.starts_with("__ref_")) {
         return true;
       }
@@ -643,13 +647,13 @@ fn in_place_native(b: ir::Bundle, def: ir::Definition, name: text, args: vector<
   }
   // `@FR-R-RecPtr`'s holder clause (+32): a reader that holds a record's address only, no vector
   // header, takes a fixed-width set into any slot as in place.
-  if (tier & 32 != 0 && in_place_set(name)) || in_place_set_at(b, def, name, args, tier & 1 != 0) || scalar_stack_ref(def, name, args) {
+  if (tier & 32 != 0 && in_place_set(name)) || in_place_set_at(b, def_body, name, args, tier & 1 != 0) || scalar_stack_ref(def_body, name, args) {
     return true;
   }
   if name == "OpReadFile" && len(args) > 1 {
     match loop_shape::unspan(args[1]) {
       NdCall { def_nr: c, args: inner } => {
-        if c >= 0 && c < len(b.data.definitions) && scalar_stack_ref(def, b.data.definitions[c]!.name, inner) {
+        if c >= 0 && c < len(b.data.definitions) && scalar_stack_ref(def_body, b.data.definitions[c]!.name, inner) {
           return true;
         }
       },
@@ -657,9 +661,9 @@ fn in_place_native(b: ir::Bundle, def: ir::Definition, name: text, args: vector<
     }
   }
   v = first_var(args);
-  in_frame = v >= 0 && v < len(def.variables.variables);
+  in_frame = v >= 0 && v < len(def_body.variables.variables);
   if name == "OpCreateStack" && in_frame {
-    tp = def.variables.variables[v]!.type_def[0]!;
+    tp = def_body.variables.variables[v]!.type_def[0]!;
     is_text_local = match opt_names::peel_link(tp) {
       TyText { dep: _ } => true,
       _ => false,
@@ -742,8 +746,8 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
   match n {
     NdBlock { block } => {
       ops = block[0].operators;
-      frees = exit_tail_frees(b, b.data.definitions[vd]!, ops);
-      ys = if in_place & 3 != 0 { young_sets(b, len(b.data.definitions[vd]!.variables.variables), ops) } else { [] };
+      frees = exit_tail_frees(b, b.data.bodies[vd]!, ops);
+      ys = if in_place & 3 != 0 { young_sets(b, len(b.data.bodies[vd]!.variables.variables), ops) } else { [] };
       for op in ops {
         released = false;
         for f in frees {
@@ -760,6 +764,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
         def = b.data.definitions[vd]!;
+        def_body = b.data.bodies[vd]!;
         name = b.data.definitions[def_nr]!.name;
         // `@FR-R-Header`'s text clause (+16): a text set claims and frees in its record's store
         // and changes no vector's record or length.
@@ -768,7 +773,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
           mpath = "";
           mroot = -1;
           mtp = 0;
-          _ = opt_push::mint_target(b, def, name, args, mpath, mroot, mtp);
+          _ = opt_push::mint_target(b, def_body, name, args, mpath, mroot, mtp);
           // A record mint; its finish closes the element's fresh window.
           if mpath != "" {
             admitted = true;
@@ -792,7 +797,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
         if in_place & 3 != 0 && in_place_set(name) && len(args) > 0 && fresh_rooted(b, args[0]!, fresh) {
           admitted = true;
         }
-        if !(admitted || frame_put(def, name, args) || in_place_native(b, def, name, args, in_place) || allowed(b, def, name, args) || (in_place & 4 != 0 && opt_push::mover(b, name, args))) && call_writes_store(b, w, def_nr) && !(in_place & 3 != 0 && !env_on("LOFT_NO_INPLACE_CALLEE_HOIST") && in_place_only_writer(b, w, def_nr)) {
+        if !(admitted || frame_put(def_body, name, args) || in_place_native(b, def, def_body, name, args, in_place) || allowed(b, def, def_body, name, args) || (in_place & 4 != 0 && opt_push::mover(b, name, args))) && call_writes_store(b, w, def_nr) && !(in_place & 3 != 0 && !env_on("LOFT_NO_INPLACE_CALLEE_HOIST") && in_place_only_writer(b, w, def_nr)) {
           return true;
         }
       }
@@ -805,7 +810,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
     NdTuple { items } => any_blocks(b, w, vd, items, in_place, fresh),
     NdLoop { block } => list_blocks(b, w, vd, block[0].operators, in_place, fresh),
     NdSet { var, inner } => {
-      if vd >= 0 && through_ref_param(b.data.definitions[vd]!, var) && !((in_place & 3 != 0) && scalar_ref_param(b.data.definitions[vd]!, var)) {
+      if vd >= 0 && through_ref_param(b.data.bodies[vd]!, var) && !((in_place & 3 != 0) && scalar_ref_param(b.data.bodies[vd]!, var)) {
         return true;
       }
       // The element variables the body has minted so far, in the walk's order.
@@ -817,7 +822,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
               mpath = "";
               mroot = -1;
               mtp = 0;
-              _ = opt_push::mint_target(b, b.data.definitions[vd]!, "OpNewRecord", margs, mpath, mroot, mtp);
+              _ = opt_push::mint_target(b, b.data.bodies[vd]!, "OpNewRecord", margs, mpath, mroot, mtp);
               minted = mpath != "";
             }
           },
@@ -842,7 +847,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
 // `OpSetInt4(<record>, <pos>, 0)`), which changes that vector's length, so a header a loop
 // holds goes stale (loft#2569).  The slot is read from the receiver's record type when the
 // schema is asked (`typed`); one this cannot type stays a writer, the allow-list's direction.
-pub fn in_place_set_at(b: ir::Bundle, def: ir::Definition, name: text, args: vector<ir::Node>, typed: boolean) -> boolean {
+pub fn in_place_set_at(b: ir::Bundle, def: ir::Body, name: text, args: vector<ir::Node>, typed: boolean) -> boolean {
   if !in_place_set(name) {
     return false;
   }
@@ -851,7 +856,7 @@ pub fn in_place_set_at(b: ir::Bundle, def: ir::Definition, name: text, args: vec
 
 // Is the set's receiver a record-buffer pool's own record (`@FR-O-LazyBuffer`)?  The pool's mint
 // takes a fresh store and primes its collection field right after: no header was derived from it.
-fn buffer_pool_record(def: ir::Definition, args: vector<ir::Node>) -> boolean {
+fn buffer_pool_record(def: ir::Body, args: vector<ir::Node>) -> boolean {
   v = first_var(args);
   v >= 0 && v < len(def.variables.variables) && def.variables.variables[v]!.lazy_buffer
 }
@@ -915,7 +920,7 @@ fn element_part(b: ir::Bundle, tp: integer, arrays: boolean) -> integer {
 }
 
 // `scalar_element`: is `rec` an element of a vector whose elements are numbers?
-fn scalar_element(b: ir::Bundle, def: ir::Definition, rec: ir::Node) -> boolean {
+fn scalar_element(b: ir::Bundle, def: ir::Body, rec: ir::Node) -> boolean {
   match loop_shape::unspan(rec) {
     NdCall { def_nr, args } => {
       if def_nr < 0 || def_nr >= len(b.data.definitions) || len(args) == 0 {
@@ -940,7 +945,7 @@ fn scalar_element(b: ir::Bundle, def: ir::Definition, rec: ir::Node) -> boolean 
 
 // `record_known_type`: the schema type of the record `rec` addresses — a field read names it,
 // an element read takes its vector's element, a variable its declared type; -1 unknown.
-fn record_known_type(b: ir::Bundle, def: ir::Definition, rec: ir::Node) -> integer {
+fn record_known_type(b: ir::Bundle, def: ir::Body, rec: ir::Node) -> integer {
   r = loop_shape::unspan(rec);
   v = loop_shape::var_of(r);
   if v >= 0 {
@@ -1023,7 +1028,7 @@ fn young_sets(b: ir::Bundle, nvars: integer, ops: vector<ir::Node>) -> vector<bo
 }
 
 // Does `OpSetInt4(rec, pos, _)` write a 4-byte NUMBER field (`Parts::Int` / `IntRaw`)?
-fn int4_slot_is_number(b: ir::Bundle, def: ir::Definition, args: vector<ir::Node>) -> boolean {
+fn int4_slot_is_number(b: ir::Bundle, def: ir::Body, args: vector<ir::Node>) -> boolean {
   if len(args) < 2 {
     return false;
   }
@@ -1054,7 +1059,7 @@ fn int4_slot_is_number(b: ir::Bundle, def: ir::Definition, args: vector<ir::Node
 
 // A statement list's blocking, its young-record sets admitted (`sets_into_new_records`).
 fn list_blocks(b: ir::Bundle, w: Writes, vd: integer, ops: vector<ir::Node>, in_place: integer, fresh: vector<boolean>) -> boolean {
-  ys = if in_place & 3 != 0 { young_sets(b, len(b.data.definitions[vd]!.variables.variables), ops) } else { [] };
+  ys = if in_place & 3 != 0 { young_sets(b, len(b.data.bodies[vd]!.variables.variables), ops) } else { [] };
   for op in ops {
     if if ys[op#index] ?? false { young_set_blocks(b, w, vd, op, in_place, fresh) } else { blocks_tier(b, w, vd, op, in_place, fresh) } {
       return true;
@@ -1072,7 +1077,7 @@ fn young_set_blocks(b: ir::Bundle, w: Writes, vd: integer, op: ir::Node, in_plac
 }
 
 // `frees_a_record`, for the walks of other modules.
-pub fn releases_record(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
+pub fn releases_record(d: ir::Body, name: text, args: vector<ir::Node>) -> boolean {
   frees_a_record(d, name, args)
 }
 

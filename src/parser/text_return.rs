@@ -638,11 +638,11 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && !bl.operators.is_empty()
         {
@@ -687,10 +687,10 @@ impl Parser {
                 bl.result = self.av_renumber_retbuf(&mut bl.operators, tv);
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -712,7 +712,7 @@ impl Parser {
         //     signature, so every fn-pointer to it stops type-checking (on native).
         let mut addr_taken: std::collections::HashSet<u32> = std::collections::HashSet::new();
         for c in 0..self.data.definitions.len() as u32 {
-            self.data.def(c).code.walk(&mut |v| {
+            self.data.body(c).code.walk(&mut |v| {
                 if let Value::FnRef(d, _, _) = v
                     && *d >= 0
                 {
@@ -728,7 +728,7 @@ impl Parser {
                 crate::use_analysis::text_return_orphan_risk(&self.data, d).is_some()
                     && !addr_taken.contains(&d)
                     // Only a body that is a block of statements can take the buffer.
-                    && matches!(&self.data.def(d).code, Value::Block(b) if !b.operators.is_empty())
+                    && matches!(&self.data.body(d).code, Value::Block(b) if !b.operators.is_empty())
             })
             .collect();
         let deferred = self.force_tret.len() - promote.len();
@@ -776,7 +776,7 @@ impl Parser {
         for c in 0..self.data.definitions.len() as u32 {
             let calls_promoted = {
                 let mut hit = false;
-                self.data.def(c).code.walk(&mut |v| {
+                self.data.body(c).code.walk(&mut |v| {
                     if let Value::Call(d, _) = v
                         && force.contains(d)
                     {
@@ -791,7 +791,8 @@ impl Parser {
             callers.push(c);
             if self.data.is_generic_template(c) {
                 let def = self.data.def(c);
-                let before = (def.code().clone(), def.variables().clone());
+                let def_body = self.data.body(c);
+                let before = (def_body.code().clone(), def_body.variables().clone());
                 self.data
                     .templates_before_late_text
                     .entry(c)
@@ -800,7 +801,7 @@ impl Parser {
             let saved_ctx = self.context;
             std::mem::swap(
                 &mut self.vars,
-                &mut self.data.definitions[c as usize].variables,
+                &mut self.data.bodies[c as usize].variables,
             );
             self.context = c;
             let before: std::collections::HashSet<u16> =
@@ -813,7 +814,7 @@ impl Parser {
             // the callee the very buffer holding its own argument (loft#671).
             self.vars.sync_work_counters();
             let mut code =
-                std::mem::replace(&mut self.data.definitions[c as usize].code, Value::Null);
+                std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
             self.patch_tret_call(&mut code, &force);
             // `add_defaults` minted the caller-side retbuf as a fresh work-text but did
             // NOT declare it at the caller's top level; without a top-level first-def
@@ -829,10 +830,10 @@ impl Parser {
                     }
                 }
             }
-            self.data.definitions[c as usize].code = code;
+            self.data.bodies[c as usize].code = code;
             std::mem::swap(
                 &mut self.vars,
-                &mut self.data.definitions[c as usize].variables,
+                &mut self.data.bodies[c as usize].variables,
             );
             self.context = saved_ctx;
         }

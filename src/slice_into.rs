@@ -49,10 +49,10 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         return;
     }
     let ops = BlockOps::new(data);
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let mut tmps: Vec<u16> = Vec::new();
     {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         code.walk(&mut |n| {
             let Some((place, block, tp)) = host(n, append) else {
                 return;
@@ -71,7 +71,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     }
     let mut fired = 0usize;
     if !tmps.is_empty() {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         code.map_nodes(&mut |n| {
             // The bare statement, not a span around it: `map_nodes` reaches the node inside a
             // span too, and rewriting that one keeps the statement's source line.
@@ -103,7 +103,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
             }
         });
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     crate::rewrite_census::fired(RULE, fired);
 }
 

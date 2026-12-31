@@ -166,6 +166,7 @@ impl Parser {
     /// in it.
     pub(super) fn note_answer_flow(&mut self, d: u32) {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if !crate::keys::late_borrows()
             || !matches!(def.def_type(), DefType::Function)
             || !may_view(def.returned())
@@ -183,8 +184,8 @@ impl Parser {
             return;
         }
         let mut set: HashMap<u16, Vec<&Value>> = HashMap::new();
-        let mut exits: Vec<&Value> = vec![def.code()];
-        def.code().walk(&mut |v| match v {
+        let mut exits: Vec<&Value> = vec![def_body.code()];
+        def_body.code().walk(&mut |v| match v {
             Value::Set(n, to) => set.entry(*n).or_default().push(to),
             Value::Return(inner) => exits.push(inner),
             _ => {}

@@ -1958,7 +1958,7 @@ impl Scopes<'_> {
         // A leaf names its store where the lift ends only if nothing rebinds it in between:
         // it is assigned once in the function, or every write of it is inside this value but
         // the null slot reservation the function's prologue makes before any statement runs.
-        let body = &data.def(self.d_nr).code;
+        let body = &data.body(self.d_nr).code;
         let leaves = lift_store_leaves(unspanned, data, &HashMap::default()).filter(|ls| {
             ls.iter().all(|&x| {
                 !self.multi_assigned.contains(&x)

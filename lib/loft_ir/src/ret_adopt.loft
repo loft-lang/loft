@@ -74,7 +74,8 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
 pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt {
   none = RetAdopt {};
   def = b.data.definitions[d]!;
-  if !binds::is_loft_defined(def) || len(def.returned) == 0 || !(peel_link(def.returned[0]!) is TyVector) {
+  def_body = b.data.bodies[d]!;
+  if !binds::is_loft_defined(def, def_body) || len(def.returned) == 0 || !(peel_link(def.returned[0]!) is TyVector) {
     return none;
   }
   if own::returns_borrowed_view(def) {
@@ -84,14 +85,14 @@ pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt {
   if attr == null {
     return none;
   }
-  f = def.variables;
+  f = def_body.variables;
   buf = binds::var_named(f, def.attributes[attr!]!.name);
-  if buf == own::MAX || len(def.code) == 0 {
+  if buf == own::MAX || len(def_body.code) == 0 {
     return none;
   }
   s = Scan { buf: buf, copy_block_appends: 0, appends: 0, src: -1, bad: false, init_v: -1, init_vdb: -1,
              v_sets: 0, db_tp: 0, db_seen: false, bound: false };
-  first_walk(b, f, def.code[0]!, s);
+  first_walk(b, f, def_body.code[0]!, s);
   if s.bad || s.appends != s.copy_block_appends || s.src < 0 || s.init_v < 0 {
     return none;
   }
@@ -99,7 +100,7 @@ pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt {
   if s.init_v != v || v >= len(f.variables) || f.variables[v]!.argument || binds::is_captured(f, v) {
     return none;
   }
-  second_walk(b, s, v, s.init_vdb, def.code[0]!);
+  second_walk(b, s, v, s.init_vdb, def_body.code[0]!);
   if s.bad || s.v_sets != 1 || !s.db_seen || !s.bound {
     return none;
   }

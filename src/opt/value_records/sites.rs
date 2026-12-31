@@ -142,7 +142,7 @@ pub fn forward_site(
         return None;
     }
     let want = plain_record_type(data, callee.returned())?;
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     (plain_record_type(data, vars.tp(target)) == Some(want)).then_some(*g)
 }
 
@@ -332,7 +332,7 @@ pub(crate) fn namings_avoid_place(
     disturbed: Option<&crate::scopes::DisturbedParams>,
 ) -> bool {
     let (root, watch_off) = watch;
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let parent = data.type_def_nr(vars.tp(root).base());
     // The watched place is a SLOT of the root's record, summed down a run of embedded fields
     // (`o.inner.a`); a naming below reads one TOP-LEVEL field of the root, so it is compared
@@ -542,8 +542,9 @@ impl<'a> ShapeCtx<'a> {
 /// was.
 pub(crate) fn own_retbuf(data: &Data, own: Option<u32>) -> Option<u16> {
     let def = data.def(own?);
+    let def_body = data.body(own?);
     let a = ret_buffer_attr(def)?;
-    let v = def.variables().var(def.attributes()[a].var_name());
+    let v = def_body.variables().var(def.attributes()[a].var_name());
     (v != u16::MAX).then_some(v)
 }
 
@@ -627,11 +628,12 @@ pub(crate) fn local_surely_present(v: u16, c: &ShapeCtx, seen: &mut HashSet<u16>
         return true;
     }
     let def = c.data.def(c.def_nr);
-    if def.variables().is_argument(v) && own_retbuf(c.data, c.own) != Some(v) {
+    let def_body = c.data.body(c.def_nr);
+    if def_body.variables().is_argument(v) && own_retbuf(c.data, c.own) != Some(v) {
         return false;
     }
     let (mut binds, mut present) = (0u32, true);
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         if let Value::Set(w, rhs) = n
             && *w == v
             && !matches!(rhs.unspan(), Value::Null)
@@ -704,7 +706,8 @@ pub(crate) fn view_sites_declined(
 ) -> HashSet<u32> {
     let mut out = HashSet::new();
     let def = data.def(caller);
-    let body = def.code();
+    let def_body = data.body(caller);
+    let body = def_body.code();
     let mut lists: Vec<&Vec<Value>> = Vec::new();
     collect_lists(body, &mut lists);
     for list in lists {
@@ -747,7 +750,7 @@ pub(crate) fn view_sites_declined(
                         eprintln!(
                             "[viewleaf] {}: a read of `{}` stands before its bind",
                             data.def(caller).name(),
-                            def.variables().name(*v)
+                            def_body.variables().name(*v)
                         );
                     }
                     out.insert(*d);
@@ -761,7 +764,7 @@ pub(crate) fn view_sites_declined(
                         data.def(caller).name(),
                         reads.len() - placed.len(),
                         reads.len(),
-                        def.variables().name(*v)
+                        def_body.variables().name(*v)
                     );
                 }
                 out.insert(*d);
@@ -792,7 +795,7 @@ pub(crate) fn view_sites_declined(
                 eprintln!(
                     "[viewleaf] {}: site of `{}` at {i}, last read {last}, {} read(s), watch {watch:?}",
                     data.def(caller).name(),
-                    def.variables().name(*v),
+                    def_body.variables().name(*v),
                     reads.len()
                 );
             }
@@ -814,7 +817,7 @@ pub(crate) fn view_sites_declined(
                         eprintln!(
                             "[viewleaf] {}: the place `{}` views can be disturbed before its last read",
                             data.def(caller).name(),
-                            def.variables().name(*v)
+                            def_body.variables().name(*v)
                         );
                     }
                     out.insert(*d);

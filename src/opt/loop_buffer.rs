@@ -76,8 +76,9 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
         // A native NAME is no reason to skip: a library export or a compiled stdlib
@@ -85,7 +86,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         {
             continue;
         }
-        if calls_a_generator(data, def.code()) {
+        if calls_a_generator(data, def_body.code()) {
             if trace() && !hoist::loop_buffers(data, stores, d).is_empty() {
                 eprintln!(
                     "[ir-loop-buffer] fn={} declined: it calls a generator",
@@ -103,18 +104,18 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             continue;
         }
         let _census = crate::rewrite_census::InBody::enter("ir", def.name());
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let mut done: HashSet<u16> = HashSet::new();
         rewrite(&mut code, &buffers, &ops, &mut done);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if done.is_empty() {
             continue;
         }
-        data.definitions[d as usize].variables.reset_intervals();
+        data.bodies[d as usize].variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, d);
         crate::scopes::assign_function_slots(data, d);
         if trace() {
-            let vars = data.def(d).variables();
+            let vars = data.body(d).variables();
             for v in &done {
                 eprintln!(
                     "[ir-loop-buffer] fn={} {} kept across the passes",
@@ -150,14 +151,14 @@ fn leave_owned(
         crate::rewrite_census::declined_in(
             "R-LoopBuffer",
             data.def(d).name(),
-            data.def(d).variables().name(*v),
+            data.body(d).variables().name(*v),
             owner.why(),
         );
         if trace() {
             eprintln!(
                 "[ir-loop-buffer] fn={} {} left: {}",
                 data.def(d).name(),
-                data.def(d).variables().name(*v),
+                data.body(d).variables().name(*v),
                 owner.why()
             );
         }

@@ -210,7 +210,7 @@ pub fn mark(data: &mut Data, stores: &Stores) -> (usize, Option<std::path::PathB
         .names
         .iter()
         .map(|n| data.def_nr(n))
-        .filter(|&d| d != u32::MAX && data.def(d).code != crate::data::Value::Null)
+        .filter(|&d| d != u32::MAX && data.body(d).code != crate::data::Value::Null)
         .collect();
     if export.len() != unit.names.len() {
         // The program's standard library is not the one the unit was built from.

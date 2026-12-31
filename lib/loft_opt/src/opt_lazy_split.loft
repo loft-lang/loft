@@ -51,7 +51,7 @@ pub fn is_call(b: ir::Bundle, v: ir::Node, name: text) -> boolean {
 // `split_call`: the buffer and the separator of a call that is the standard library's `split`
 // with a constant, non-null separator and a hidden return buffer; the buffer, -1 for any other
 // call, with the separator's code point in `separator`.
-pub fn split_call(b: ir::Bundle, d: ir::Definition, call: ir::Node, separator: &integer) -> integer {
+pub fn split_call(b: ir::Bundle, d: ir::Body, call: ir::Node, separator: &integer) -> integer {
   separator = 0;
   hit = false;
   args = call_named(b, call, "t_4text_split", hit);
@@ -87,7 +87,7 @@ pub fn split_call(b: ir::Bundle, d: ir::Definition, call: ir::Node, separator: &
 
 // `lazy_split_block`: the vector, the buffer and the separator of ONE `For` block that walks
 // a `split`; null for any other block.
-fn lazy_split_block(b: ir::Bundle, d: ir::Definition, bl: ir::Block) -> LazySplit? {
+fn lazy_split_block(b: ir::Bundle, d: ir::Body, bl: ir::Block) -> LazySplit? {
   // ops = [.., Set(_vector, t_4text_split(src, sep, buf)), Set(idx, -1), Loop(..)]: the
   // bind, the index seed and the loop are consecutive and close the block.
   at = -1;
@@ -215,10 +215,11 @@ pub fn buffer_serves_one_call(b: ir::Bundle, body: ir::Node, buf: integer) -> bo
 pub fn lazy_splits(b: ir::Bundle, d: integer) -> vector<LazySplit> {
   out: vector<LazySplit> = [];
   def = b.data.definitions[d]!;
-  if len(def.code) == 0 {
+  def_body = b.data.bodies[d]!;
+  if len(def_body.code) == 0 {
     return out;
   }
-  body = def.code[0]!;
+  body = def_body.code[0]!;
   yields = [false];
   found: vector<LazySplit> = [];
   opt_non_sentinel::walk(body, fn(n: ir::Node) {
@@ -226,7 +227,7 @@ pub fn lazy_splits(b: ir::Bundle, d: integer) -> vector<LazySplit> {
       NdYield { inner: _ } => { yields[0] = true; },
       NdBlock { block } => {
         if block[0].name == "For block" {
-          ls = lazy_split_block(b, def, block[0]);
+          ls = lazy_split_block(b, def_body, block[0]);
           if ls != null {
             found += [ls!];
           }
@@ -238,7 +239,7 @@ pub fn lazy_splits(b: ir::Bundle, d: integer) -> vector<LazySplit> {
   if yields[0]! {
     return out;
   }
-  count = len(def.variables.variables);
+  count = len(def_body.variables.variables);
   // The vector is the writer's to replace only when its two readers are its ONLY mentions
   // and the call its only value.
   mentions: vector<integer> = [for _ in 0..count { 0 }];

@@ -177,10 +177,11 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   // where it is met.
   #ends "the walk stops at the end of the definitions; keyed_type adds only vector rows, which this walk skips"
   for d in e.b.data.definitions {
+    d_body = &e.b.data.bodies[d#index]!;
     if d.def_type != el::DT_FUNCTION || !(d#index >= start_def || d.source == e.source) {
       continue;
     }
-    for v in d.variables.variables {
+    for v in d_body.variables.variables {
       t = el_types::base(v.type_def[0] ?? ir::TyVoid);
       if !(t is TySorted) && keyed_content_known(e, t) {
         _ = keyed_type(e, t);
@@ -2534,7 +2535,7 @@ pub fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
     // A default lowered into a function of its own, because the enum is declared further down or
     // the field narrows it (`u8? = 3`), is as constant as its body.
     NdCall { def_nr, args: _ } if el::is_default_fn(e, def_nr) => {
-      body = el::def(e, def_nr).code;
+      body = el::body(e, def_nr).code;
       if len(body) == 0 { null } else { fold_declared_default(e, body[0]!) }
     },
     // A struct enum's unit variant, built as a record: the tag it is given.  A function's body:

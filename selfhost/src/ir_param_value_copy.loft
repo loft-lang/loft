@@ -245,11 +245,12 @@ pub fn rewrite_program(b: ir::Bundle) {
   undone_params: vector<integer> = [];
   undone_of: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || len(d.code) == 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || len(d_body.code) == 0 {
       continue;
     }
-    f = d.variables;
-    code = d.code[0]!;
+    f = d_body.variables;
+    code = d_body.code[0]!;
     any = false;
     verdicts = "";
     for own in 0..scope_fn::count(f) {
@@ -285,8 +286,8 @@ pub fn rewrite_program(b: ir::Bundle) {
     }
     if any {
       undone_defs += [d#index];
-      undone_codes += [d.code[0]!];
-      b.data.definitions[d#index].code = [code];
+      undone_codes += [d_body.code[0]!];
+      b.data.bodies[d#index].code = [code];
     }
   }
   w = opt_writes::new_writes(b);
@@ -298,10 +299,10 @@ pub fn rewrite_program(b: ir::Bundle) {
       eprintln("param_value_copy: {b.data.definitions[u]!.name} — {if writes { "copied: the call can write a store" } else { "views" }}");
     }
     if writes {
-      b.data.definitions[u].code = [original];
+      b.data.bodies[u].code = [original];
       continue;
     }
-    f = &b.data.definitions[u].variables;
+    f = &b.data.bodies[u].variables;
     for i in 0..len(undone_of) {
       if undone_of[i]! == u {
         own = undone_owns[i]!;

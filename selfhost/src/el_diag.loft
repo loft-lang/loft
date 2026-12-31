@@ -120,13 +120,13 @@ fn set_slot_link(st: &SynDiagState, nm: text, sd: integer, depth: integer) {
   }
 }
 
-fn var_struct_in_def(b: ir::Bundle, def: ir::Definition?, st: SynDiagState, nm: text) -> integer {
+fn var_struct_in_def(b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, st: SynDiagState, nm: text) -> integer {
   si = slot_index(st, nm);
   if si >= 0 {
     return st.slot_structs[si]!;
   }
   if def == null { return -1; }
-  for v in def!.variables.variables {
+  for v in def_body!.variables.variables {
     if v.name == nm && len(v.type_def) > 0 {
       bt = el_types::base(el_types::peel_link(v.type_def[0]!));
       match bt {
@@ -178,7 +178,7 @@ fn field_out_of_line_target(b: ir::Bundle, sd: integer, fname: text) -> integer 
   -1
 }
 
-fn record_amp_slot_bind(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, st: &SynDiagState, lhs_nm: text, inner_u: integer?) {
+fn record_amp_slot_bind(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, st: &SynDiagState, lhs_nm: text, inner_u: integer?) {
   if lhs_nm == "" || inner_u == null { return; }
   cur = inner_u!;
   #ends "peels paren or postfix `!` down the finite syntax tree"
@@ -209,7 +209,7 @@ fn record_amp_slot_bind(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, 
       if base_nm == lhs_nm {
         return;
       }
-      bsd = var_struct_in_def(b, def, st, base_nm);
+      bsd = var_struct_in_def(b, def, def_body, st, base_nm);
       tsd = field_out_of_line_target(b, bsd, fnm);
       if tsd >= 0 {
         set_slot_link(st, lhs_nm, tsd, st.loop_depth);
@@ -664,7 +664,7 @@ fn hole_spec_text(p: syntax::Syntax, spec: integer, spec_end: integer) -> text {
   out
 }
 
-fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, idx: integer?) -> text {
+fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, idx: integer?) -> text {
   if idx == null {
     return "";
   }
@@ -678,7 +678,7 @@ fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, idx: i
       // A name may stand for several variables, one after another (two loops over `p`, one of
       // them of tuples): it has a kind where they all have the same one.
       kind = "";
-      for v in def!.variables.variables {
+      for v in def_body!.variables.variables {
         if stands_for(v.name, name) && len(v.type_def) > 0 {
           vk = simple_kind_of(b, v.type_def[0]!);
           if vk == "" || (kind != "" && vk != kind) {
@@ -914,11 +914,11 @@ fn expr_reads_var_at(cx: el::El, idx: integer, target_nm: text) -> integer {
 }
 
 // Is local `var` of `def` a File (or a `&File`)?
-fn syn_var_is_file(b: ir::Bundle, def: ir::Definition?, var: text) -> boolean {
+fn syn_var_is_file(b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, var: text) -> boolean {
   if def == null {
     return false;
   }
-  for v in def!.variables.variables {
+  for v in def_body!.variables.variables {
     if v.name == var && len(v.type_def) > 0 {
       bt = el_types::base(el_types::peel_link(v.type_def[0]!));
       if bt is TyReference { n } {
@@ -934,7 +934,7 @@ fn syn_var_is_file(b: ir::Bundle, def: ir::Definition?, var: text) -> boolean {
 // `@FR-I-LoopWord` — the loop word node `idx` reads, as written (`x#index`), or `""`: `#index`,
 // `#count`, `#first` and `#last` of a loop variable, and a text loop's `#after` (a File's
 // `#after` is its seek position, a place).
-fn loop_word_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: integer, st: SynDiagState) -> text {
+fn loop_word_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, idx: integer, st: SynDiagState) -> text {
   if idx < 0 || idx >= len(p.nodes) {
     return "";
   }
@@ -943,12 +943,12 @@ fn loop_word_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: int
       if arg != null || tp != null || !st.loop_vars.contains(var) {
         return "";
       }
-      if attr == "index" || attr == "count" || attr == "first" || attr == "last" || (attr == "after" && !syn_var_is_file(b, def, var)) {
+      if attr == "index" || attr == "count" || attr == "first" || attr == "last" || (attr == "after" && !syn_var_is_file(b, def, def_body, var)) {
         return "{var}#{attr}";
       }
       ""
     }
-    SArg { e: ae } => if ae == null { "" } else { loop_word_of(p, b, def, ae!, st) },
+    SArg { e: ae } => if ae == null { "" } else { loop_word_of(p, b, def, def_body, ae!, st) },
     _ => ""
   }
 }
@@ -960,9 +960,9 @@ fn emit_loop_word_err(cx: el::El, peek: integer, word: text) {
 
 // `@FR-I-LoopWord` — the `f` of `f#offset` where `f` is a File, or `""`: the word answers where the
 // last read started and is no place (`Parser::refuse_file_offset_write`).
-fn file_offset_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: integer) -> text {
+fn file_offset_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, idx: integer) -> text {
   match p.nodes[idx]! {
-    SVarAttr { var, attr, arg, tp } => if attr == "offset" && arg == null && tp == null && syn_var_is_file(b, def, var) { var } else { "" },
+    SVarAttr { var, attr, arg, tp } => if attr == "offset" && arg == null && tp == null && syn_var_is_file(b, def, def_body, var) { var } else { "" },
     _ => ""
   }
 }
@@ -972,7 +972,7 @@ fn emit_file_offset_err(cx: el::El, peek: integer, var: text) {
 }
 
 // A loop word handed to a `&` parameter of a function the program calls by name.
-fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, call_idx: integer, cf: integer, args: vector<integer>, st: SynDiagState) {
+fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, call_idx: integer, cf: integer, args: vector<integer>, st: SynDiagState) {
   fnm = match cx.p.nodes[cf]! { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
   if fnm == "" {
     return;
@@ -984,7 +984,7 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, call_id
   }
   d = el::def(cx, nr);
   for k in 0..len(args) {
-    w = loop_word_of(cx.p, b, def, args[k], st);
+    w = loop_word_of(cx.p, b, def, def_body, args[k], st);
     if w != "" && k < len(d.attributes) && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
       el::error_past(cx, el::after_node(cx, call_idx), "Cannot pass `{w}` (the loop's own state) to the `&` parameter {k + 1} of `{fnm}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{fnm}` only reads it");
     }
@@ -1124,7 +1124,7 @@ fn expr_roots_in_const_place_call(cx: el::El, b: ir::Bundle, idx: integer?) -> t
   ""
 }
 
-fn target_is_inline_record_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, target: integer) -> boolean {
+fn target_is_inline_record_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, target: integer) -> boolean {
   if def == null || target < 0 || target >= len(p.nodes) {
     return false;
   }
@@ -1138,7 +1138,7 @@ fn target_is_inline_record_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Defi
           if rm != "" {
             return false;
           }
-          for v in def!.variables.variables {
+          for v in def_body!.variables.variables {
             if v.name == rnm && len(v.type_def) > 0 {
               bt = el_types::base(el_types::peel_link(v.type_def[0]!));
               if bt is TyReference { n } {
@@ -1162,7 +1162,7 @@ fn target_is_inline_record_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Defi
   }
 }
 
-fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, target: integer) -> boolean {
+fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, target: integer) -> boolean {
   if def == null || target < 0 || target >= len(p.nodes) {
     return false;
   }
@@ -1176,7 +1176,7 @@ fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Defini
           if rm != "" {
             return false;
           }
-          for v in def!.variables.variables {
+          for v in def_body!.variables.variables {
             if v.name == rnm && len(v.type_def) > 0 {
               bt = el_types::base(el_types::peel_link(v.type_def[0]!));
               if bt is TyReference { n } {
@@ -1233,7 +1233,7 @@ fn emit_read_in_own_binding(cx: el::El, self_at: integer, name: text) {
 fn walk_fn_syn_diags(
   cx: el::El,
   b: ir::Bundle,
-  def: ir::Definition?,
+  def: ir::Definition?, def_body: ir::Body?,
   idx: integer,
   is_gen: boolean,
   in_stmt_top: boolean,
@@ -1431,11 +1431,11 @@ fn walk_fn_syn_diags(
             }
             // A link to a loop word is a write past it (`@FR-I-LoopWord`).
             if inner_u != null {
-              lwa = loop_word_of(cx.p, b, def, inner_u!, st);
+              lwa = loop_word_of(cx.p, b, def, def_body, inner_u!, st);
               if lwa != "" {
                 emit_loop_word_err(cx, el::after_node(cx, inner_u!), lwa);
               }
-              foa = file_offset_of(cx.p, b, def, inner_u!);
+              foa = file_offset_of(cx.p, b, def, def_body, inner_u!);
               if foa != "" {
                 emit_file_offset_err(cx, el::after_node(cx, inner_u!), foa);
               }
@@ -1444,7 +1444,7 @@ fn walk_fn_syn_diags(
             if !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) { st.skip_scope_name = lname; }
             if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
             st.skip_scope_name = prev_skip;
-            record_amp_slot_bind(cx.p, b, def, st, lname, inner_u);
+            record_amp_slot_bind(cx.p, b, def, def_body, st, lname, inner_u);
           }
           _ => {}
         }
@@ -1513,7 +1513,7 @@ fn walk_fn_syn_diags(
         el::diag_error(cx, at, "the left side of this assignment is a `??` coalesce");
       }
       // `@FR-I-LoopWord` (C23-R5): a loop word is read, never written.
-      lw = loop_word_of(cx.p, b, def, target, st);
+      lw = loop_word_of(cx.p, b, def, def_body, target, st);
       if lw != "" {
         lw_peek = if lw.ends_with("#first") || lw.ends_with("#last") {
           el::after_node(cx, target)
@@ -1523,12 +1523,12 @@ fn walk_fn_syn_diags(
         };
         emit_loop_word_err(cx, lw_peek, lw);
       }
-      fo = file_offset_of(cx.p, b, def, target);
+      fo = file_offset_of(cx.p, b, def, def_body, target);
       if fo != "" {
         emit_file_offset_err(cx, if rhs != null { el::after_node(cx, rhs!) } else { el::after_node(cx, target) }, fo);
       }
       match tnd {
-        SVarAttr { var: iv, attr: ia } => if ia == "index" && syn_var_is_file(b, def, iv) { st.written_index = target; },
+        SVarAttr { var: iv, attr: ia } => if ia == "index" && syn_var_is_file(b, def, def_body, iv) { st.written_index = target; },
         _ => {}
       }
       // Check const modification on `x = ...`, `x += ...`, `x.f = ...`, `x[i] = ...`:
@@ -1564,8 +1564,8 @@ fn walk_fn_syn_diags(
           emit_read_in_own_binding(cx, self_at, plain_lhs);
         }
       }
-      allow_amp_rhs = op == "=" && (plain_lhs != "" || !target_is_non_pointer_field(cx.p, b, def, target));
-      inline_rec_amp = op == "=" && is_amp_rhs && plain_lhs == "" && target_is_inline_record_field(cx.p, b, def, target);
+      allow_amp_rhs = op == "=" && (plain_lhs != "" || !target_is_non_pointer_field(cx.p, b, def, def_body, target));
+      inline_rec_amp = op == "=" && is_amp_rhs && plain_lhs == "" && target_is_inline_record_field(cx.p, b, def, def_body, target);
       // Check rebinding a plain non-`&` variable to `&place` (`x = &p`): a local keeps the
       // spelling of its first bind, so a copy never also links a place (`@FR-B-Ref-Alias`):
       if is_amp_rhs && allow_amp_rhs {
@@ -1606,11 +1606,11 @@ fn walk_fn_syn_diags(
               el::diag_error(cx, uat, "Cannot bind mutable link '{plain_lhs}' to a `const &` return place — declare `const {plain_lhs} = &…` or copy without `&`");
             }
             if inner_u != null {
-              lwa = loop_word_of(cx.p, b, def, inner_u!, st);
+              lwa = loop_word_of(cx.p, b, def, def_body, inner_u!, st);
               if lwa != "" {
                 emit_loop_word_err(cx, el::after_node(cx, inner_u!), lwa);
               }
-              foa = file_offset_of(cx.p, b, def, inner_u!);
+              foa = file_offset_of(cx.p, b, def, def_body, inner_u!);
               if foa != "" {
                 emit_file_offset_err(cx, el::after_node(cx, inner_u!), foa);
               }
@@ -1619,7 +1619,7 @@ fn walk_fn_syn_diags(
             if plain_lhs != "" && !st.live_vars.contains(plain_lhs) && !st.ended_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
             if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
             st.skip_scope_name = prev_skip;
-            record_amp_slot_bind(cx.p, b, def, st, plain_lhs, inner_u);
+            record_amp_slot_bind(cx.p, b, def, def_body, st, plain_lhs, inner_u);
           }
           _ => {}
         }
@@ -1650,7 +1650,7 @@ fn walk_fn_syn_diags(
       // is out of scope as any read of it is (loft#1679).
       if cf != null {
         walk_fn_syn_diags(cx, b, def, cf!, is_gen, false, st);
-        check_loop_word_args(cx, b, def, idx, cf!, args, st);
+        check_loop_word_args(cx, b, def, def_body, idx, cf!, args, st);
       }
       for a in args {
         walk_call_arg_diag(cx, b, def, a, is_gen, st);
@@ -1707,7 +1707,7 @@ fn walk_fn_syn_diags(
       is_file_or_cur = st.index_ok_vars.contains(var);
       is_cursor = false;
       if def != null {
-        for v in def!.variables.variables {
+        for v in def_body!.variables.variables {
           if v.name == var && len(v.type_def) > 0 {
             bt = el_types::base(el_types::peel_link(v.type_def[0]!));
             if bt is TyIterator {
@@ -1732,7 +1732,7 @@ fn walk_fn_syn_diags(
           }
         }
       }
-      is_file = syn_var_is_file(b, def, var);
+      is_file = syn_var_is_file(b, def, def_body, var);
       if is_file {
         is_file_or_cur = true;
       }
@@ -1757,14 +1757,14 @@ fn walk_fn_syn_diags(
       }
     }
     SIndex { at, e: recv, keys } => {
-      if infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
+      if infer_simple_syn_kind(cx, b, def, def_body, recv) == "tuple" {
         el::diag_error(cx, at, "Tuple element access requires a numeric index (e.g. `t.0`)");
       }
       if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, st); }
       for k in keys { walk_fn_syn_diags(cx, b, def, k, is_gen, false, st); }
     }
     SMember { at, e: recv, name: mname, args, call } => {
-      if !call && infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
+      if !call && infer_simple_syn_kind(cx, b, def, def_body, recv) == "tuple" {
         el::diag_error(cx, at, "Tuple element access requires a numeric index, got `.{mname}`");
       }
       if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, st); }
@@ -1779,7 +1779,7 @@ fn walk_fn_syn_diags(
         }
         if spec < spec_end {
           sp = hole_spec_text(cx.p, spec, if width == null { spec_end } else { syntax::width_start(cx.p, spec, spec_end) });
-          k = infer_simple_syn_kind(cx, b, def, he);
+          k = infer_simple_syn_kind(cx, b, def, def_body, he);
           if k == "integer" && sp.find(".") != null {
             el::diag_error(cx, at, "a precision has no effect on integer");
           }
@@ -2188,7 +2188,7 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer) {
             }
           }
           if def_opt != null {
-            for va in def_opt!.variables.variables {
+            for va in def_opt_body!.variables.variables {
               if va.argument && len(va.type_def) > 0 {
                 asd = binds::slot_link_def(b, va.type_def[0]!);
                 if asd != null {
@@ -2412,8 +2412,9 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
   }
   cands: vector<text> = [];
   for d in e.b.data.definitions {
+    d_body = &e.b.data.bodies[d#index]!;
     private = e.source != el::STD_SOURCE && d.source == el::STD_SOURCE && !d.pub_visible;
-    if d.def_type == el::DT_FUNCTION && !private && !((d.code[0] ?? ir::NdNull) is NdNull) && d.name.starts_with("n_") && !ir::def_label(d).starts_with("n___lambda_") {
+    if d.def_type == el::DT_FUNCTION && !private && !((d_body.code[0] ?? ir::NdNull) is NdNull) && d.name.starts_with("n_") && !ir::def_label(d).starts_with("n___lambda_") {
       cands += [d.name[2..]];
     }
   }
@@ -2890,7 +2891,7 @@ pub fn binder_peek(e: el::El, body: integer, name: text, nth: integer) -> intege
 // body still holds at `(null, integer)` has no layout, so it is refused here, once; asked of what the
 // body holds rather than of the literal, which may still meet its context after it is parsed.
 pub fn refuse_untyped_members(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer) {
-  body_node = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  body_node = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   for v in vars.vars {
     nr = v#index;
     if v.argument || !holds_untyped_member(e, v.type_def[0] ?? ir::TyVoid, false) || !el_ir::reads_var(body_node, nr) {
@@ -2924,7 +2925,7 @@ fn holds_untyped_member(e: el::El, tp: ir::TypeT, member: boolean) -> boolean {
 
 // Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.
 pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>, body_clean: boolean = true) {
-  body_node = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  body_node = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   body_at = e.p.nodes[body_syn].at;
   for v in vars.vars {
     nr = v#index;
@@ -3366,10 +3367,11 @@ pub fn warn_fn_tail_not_jumped(e: el::El, f: ir::Function, d: integer) {
     return;
   }
   def = el::def(e, d);
+  def_body = el::body(e, d);
   if def.operator_form || def.synthetic != "" {
     return;
   }
-  body = def.code[0] ?? ir::NdNull;
+  body = def_body.code[0] ?? ir::NdNull;
   if body is NdNull {
     return;
   }
@@ -3392,19 +3394,20 @@ pub fn warn_monomorph_tail_not_jumped(e: el::El, inst: integer, g: integer, bind
     return;
   }
   def = el::def(e, inst);
+  def_body = el::body(e, inst);
   if def.operator_form {
     return;
   }
-  body = def.code[0] ?? ir::NdNull;
+  body = def_body.code[0] ?? ir::NdNull;
   if body is NdNull {
     return;
   }
-  rej = ir_tail_frame::admit_frame_detail(e.b, def.variables, def.returned[0] ?? ir::TyVoid, body, ir_tail_frame::declared_params(def), inst, def.position);
+  rej = ir_tail_frame::admit_frame_detail(e.b, def_body.variables, def.returned[0] ?? ir::TyVoid, body, ir_tail_frame::declared_params(def), inst, def.position);
   note_tail_admitted(e, inst, rej.kind == 0);
   if rej.kind <= 0 {
     return;
   }
-  why = format_tail_reject_why(e, def.variables, inst, rej);
+  why = format_tail_reject_why(e, def_body.variables, inst, rej);
   g_name = diag_fn_short_name(el::def(e, g).name);
   targs = [for bt in bindings { diag_type_name(e, bt) }].join(", ");
   pos = if rej.pos.file != "" && rej.pos.line > 0 { rej.pos } else { el::def(e, g).position };

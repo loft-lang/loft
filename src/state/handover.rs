@@ -81,7 +81,7 @@ impl State {
                 Some((name.to_string(), e))
             })
             .collect();
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         let view = self.frame_view(d_nr, pc, data);
         let mut writes = Vec::new();
         let mut held_spans: Vec<(u32, u32)> = Vec::new();
