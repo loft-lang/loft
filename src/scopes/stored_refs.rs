@@ -1122,6 +1122,19 @@ impl Walk<'_> {
         }
     }
 
+    /// The callee fills the return buffer it is handed: the buffer's value begins at the call,
+    /// once per pass in a loop — before what the call writes into it, which a later assignment
+    /// would otherwise forget.
+    fn buffers_begin(&mut self, args: &[Value]) {
+        for a in args {
+            if let Value::Var(w) = a.unspan()
+                && self.function.label(*w).starts_with("__ref")
+            {
+                self.assigned(*w);
+            }
+        }
+    }
+
     fn node(&mut self, code: &Value, line: u32) {
         if let Some(v) = self.assigns(code.unspan()) {
             self.assigned_at
@@ -1215,16 +1228,7 @@ impl Walk<'_> {
                         self.copy_over(&args[0], &args[1], line);
                     }
                     _ if !name.starts_with("Op") => {
-                        // The callee fills the return buffer it is handed: the buffer's value
-                        // begins at the call, once per pass in a loop — before what the call
-                        // writes into it, which a later assignment would otherwise forget.
-                        for a in args {
-                            if let Value::Var(w) = a.unspan()
-                                && self.function.label(*w).starts_with("__ref")
-                            {
-                                self.assigned(*w);
-                            }
-                        }
+                        self.buffers_begin(args);
                         self.call_writes(*d, args);
                         self.call(*d, args, line);
                     }
@@ -2561,6 +2565,15 @@ impl Walk<'_> {
         }
     }
 
+    /// The refusal a placement or a copy-out replaces, kept for a conflict between two of them.
+    fn refusal_at(&self, line: u32, message: String) -> ReshapeRefusal {
+        ReshapeRefusal {
+            file: self.file.clone(),
+            line,
+            message,
+        }
+    }
+
     /// `holds` reach the holder rooted at `h`: keep one whose home ends first where
     /// [`Self::resolve`] can, refuse it otherwise, hand a link between two parameters to the
     /// caller, and remember the rest for the copies made of it.
@@ -2642,21 +2655,13 @@ impl Walk<'_> {
                             Resolution::Hoist => {}
                             Resolution::Place(mut place) => {
                                 let message = self.message(h, &hold, lasts, via, direct);
-                                place.refusal = Some(ReshapeRefusal {
-                                    file: self.file.clone(),
-                                    line,
-                                    message,
-                                });
+                                place.refusal = Some(self.refusal_at(line, message));
                                 self.out.places.push(place);
                                 kept_in = Some(h);
                             }
                             Resolution::Evacuate(mut ev) => {
                                 let message = self.message(h, &hold, lasts, via, direct);
-                                ev.refusal = Some(ReshapeRefusal {
-                                    file: self.file.clone(),
-                                    line,
-                                    message,
-                                });
+                                ev.refusal = Some(self.refusal_at(line, message));
                                 self.out.evacuations.push(ev);
                                 evacuated = true;
                                 kept_in = Some(h);
@@ -2677,8 +2682,8 @@ impl Walk<'_> {
                         }
                         let evacuated_from = evacuated.then(|| hold.home_path.clone());
                         kept.push(Hold {
-                            root,
                             home_path,
+                            root,
                             evacuated_from,
                             kept_in,
                             ..hold
