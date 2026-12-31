@@ -16,9 +16,16 @@
 //!   build for your platform" send a user to different places;
 //! * yanked and prerelease versions are excluded by reusing
 //!   [`registry_index::find_newest_release`], not by a second rule that could drift;
-//! * an update is only ever offered UPWARDS.  Everything else here is a report, but a
-//!   downgrade is the one outcome that could hand a user a known-vulnerable release,
-//!   so the direction is enforced in the planner rather than at the call site.
+//! * without a version an update is only ever offered UPWARDS.  Everything else here is a
+//!   report, but a downgrade is the one outcome that could hand a user a known-vulnerable
+//!   release, so the direction is enforced in the planner rather than at the call site.  A
+//!   version the user names is their own choice, also when it is older.
+//!
+//! ## Daily builds (@C222)
+//!
+//! A daily build ([`is_daily`]) follows the daily builds, and a release that is newer than
+//! all of them ([`newest_of`]).  They are not in the index: the page `daily` says which one is
+//! the newest, and the page of that version holds its files, which are never replaced.
 
 use crate::file_access;
 use crate::registry_index::{Package, RegistryIndex, compare_semver, find_newest_release};
@@ -32,7 +39,8 @@ pub const TOOLCHAIN_PKG: &str = "loft";
 /// Returns the staged bundle root — the directory holding `bin/` and `default/` — ready
 /// for [`apply_bundle`].  Nothing on the installation is touched.
 ///
-/// The hash comes from the plan, which came from the SIGNED index, so this is the step
+/// `named_by` says where `sha256` stands: in the signed index, or on the page of a daily build.
+/// From a plan it came out of the SIGNED index, so this is the step
 /// where the signature stops being a claim about a JSON file and becomes a claim about
 /// the bytes that are about to replace the running loft.  It is checked before the zip
 /// is opened: a mismatched archive is not something to unpack and inspect, it is
@@ -42,15 +50,17 @@ pub const TOOLCHAIN_PKG: &str = "loft";
 /// Download failure, hash mismatch, a malformed archive, or an archive whose layout is
 /// not a release bundle.
 #[cfg(feature = "registry")]
-pub fn fetch_bundle(url: &str, sha256: &str, tmp: &Path) -> Result<PathBuf, String> {
+pub fn fetch_bundle(
+    url: &str,
+    sha256: &str,
+    named_by: &str,
+    tmp: &Path,
+) -> Result<PathBuf, String> {
     // The archive never touches the disk: the bytes that were hashed are the bytes that
     // are unpacked, and nothing that failed its hash is left anywhere.
     let bytes = crate::registry_index::fetch_bytes(url)?;
     crate::integrity::verify_sha256(&bytes, sha256).map_err(|e| {
-        format!(
-            "the downloaded bundle does not match the hash the signed index publishes \
-             ({e}).  Nothing was installed."
-        )
+        format!("the downloaded bundle does not match {named_by} ({e}).  Nothing was installed.")
     })?;
     // The staging directory is made HERE and must not exist: one that was already there
     // (the temp directory is shared, and the name is guessable) belongs to whoever made
@@ -97,6 +107,215 @@ fn staged_root(extract: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Where the pages of loft's releases are.  `LOFT_INSTALL_BASE` names a mirror, as it does for
+/// `scripts/install.sh`.
+#[cfg(feature = "registry")]
+const PAGES: &str = "https://github.com/loft-lang/loft/releases/download";
+/// GitHub's list of releases; a mirror has it as `releases.json`.
+#[cfg(feature = "registry")]
+const LIST: &str = "https://api.github.com/repos/loft-lang/loft/releases?per_page=100";
+
+#[cfg(feature = "registry")]
+fn mirror() -> Option<String> {
+    let own = std::env::var("LOFT_INSTALL_BASE").ok()?;
+    let own = own.strip_suffix('/').unwrap_or(&own);
+    (!own.is_empty()).then(|| own.to_string())
+}
+
+/// `X.Y.Z`, in digits.
+#[must_use]
+pub fn is_full_version(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Is `v` the version of a daily build, whose last part is its day (`2026.12.20261231`)?
+/// `scripts/install.sh` reads it the same way.
+#[must_use]
+pub fn is_daily(v: &str) -> bool {
+    is_full_version(v) && v.rsplit('.').next().is_some_and(|day| day.len() == 8)
+}
+
+/// A daily build for this host, as its page describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Daily {
+    pub version: String,
+    pub url: String,
+    pub sha256: String,
+}
+
+/// Read a `loft-<triple>.txt`: `version: <v>`, and `sha256: <sum>  <file>` for each file.
+///
+/// # Errors
+/// A text that names no daily build, or no checksum of the bundle.  The version becomes a part
+/// of an address and of a directory's name, so nothing else is taken for one.
+pub fn read_daily(told: &str, base: &str, triple: &str) -> Result<Daily, String> {
+    let zip = format!("loft-{triple}.zip");
+    let (mut version, mut sha256) = ("", "");
+    for line in told.lines().map(str::trim) {
+        if let Some(v) = line.strip_prefix("version: ") {
+            version = v.trim();
+        }
+        if let Some(sum) = line.strip_prefix("sha256: ")
+            && let Some((sum, file)) = sum.trim().split_once(' ')
+            && file.trim() == zip
+        {
+            sha256 = sum;
+        }
+    }
+    if !is_daily(version) {
+        return Err(format!("loft-{triple}.txt names no daily build"));
+    }
+    if sha256.len() != 64 {
+        return Err(format!("loft-{triple}.txt names no checksum of {zip}"));
+    }
+    Ok(Daily {
+        version: version.to_string(),
+        // The page of the version itself: its files never change, where those of `daily` may be
+        // replaced meanwhile.
+        url: format!("{base}/daily-{version}/{zip}"),
+        sha256: sha256.to_string(),
+    })
+}
+
+/// The build the page `page` has for `triple`: `daily` for the newest, `daily-<version>` for
+/// one day.  `Ok(None)` when there is none for this system.
+///
+/// # Errors
+/// The page could not be asked for, or its text is not that of a daily build.
+#[cfg(feature = "registry")]
+pub fn daily_on(page: &str, triple: &str) -> Result<Option<Daily>, String> {
+    use crate::net::{CONNECT_BOUND, DOWNLOAD_BOUND, Miss, http_get_within};
+    let base = mirror().unwrap_or_else(|| PAGES.to_string());
+    let url = format!("{base}/{page}/loft-{triple}.txt");
+    match http_get_within(&url, CONNECT_BOUND, DOWNLOAD_BOUND) {
+        Ok(told) => read_daily(&String::from_utf8_lossy(&told), &base, triple).map(Some),
+        Err(Miss::Absent(_)) => Ok(None),
+        Err(Miss::Failed(why)) => Err(format!("fetching {url}: {why}")),
+    }
+}
+
+/// The daily builds for `triple` in GitHub's list of releases, the newest first.
+#[cfg(feature = "registry")]
+#[must_use]
+pub fn days_in(list: &crate::json::Parsed, triple: &str) -> Vec<String> {
+    use crate::json::Parsed;
+    fn field<'a>(of: &'a Parsed, name: &str) -> Option<&'a Parsed> {
+        match of {
+            Parsed::Object(fields) => fields.iter().find(|(n, ..)| n == name).map(|(.., v)| v),
+            _ => None,
+        }
+    }
+    fn items(of: Option<&Parsed>) -> &[Parsed] {
+        match of {
+            Some(Parsed::Array(all)) => all,
+            _ => &[],
+        }
+    }
+    fn text<'a>(of: &'a Parsed, name: &str) -> Option<&'a str> {
+        match field(of, name) {
+            Some(Parsed::Str(t)) => Some(t),
+            _ => None,
+        }
+    }
+    let file = format!("loft-{triple}.txt");
+    let mut days: Vec<String> = items(Some(list))
+        .iter()
+        .filter(|r| {
+            items(field(r, "assets"))
+                .iter()
+                .any(|f| text(f, "name") == Some(file.as_str()))
+        })
+        .filter_map(|r| text(r, "tag_name")?.strip_prefix("daily-"))
+        .filter(|v| is_daily(v))
+        .map(str::to_string)
+        .collect();
+    days.sort();
+    days.reverse();
+    days
+}
+
+/// The daily builds there are for `triple`, asked of GitHub or of the mirror.
+///
+/// # Errors
+/// The list could not be fetched or read.
+#[cfg(feature = "registry")]
+pub fn published_days(triple: &str) -> Result<Vec<String>, String> {
+    let url = mirror().map_or_else(|| LIST.to_string(), |m| format!("{m}/releases.json"));
+    let bytes = crate::registry_index::fetch_bytes(&url)?;
+    let told = String::from_utf8_lossy(&bytes);
+    let list = crate::json::parse(&told)
+        .map_err(|e| format!("{url}: {}", crate::json::format_error(&told, &e, 0, 0)))?;
+    Ok(days_in(&list, triple))
+}
+
+/// Which of the newest daily build and the newest release a daily build `running` moves to: the
+/// newest of the three, `None` where it stays.
+#[must_use]
+pub fn newest_of<'a>(
+    running: &'a str,
+    daily: Option<&'a str>,
+    release: Option<&'a str>,
+) -> Option<&'a str> {
+    let mut best = running;
+    for v in [daily, release].into_iter().flatten() {
+        if compare_semver(v, best) == std::cmp::Ordering::Greater {
+            best = v;
+        }
+    }
+    (best != running).then_some(best)
+}
+
+/// The newest release `index` has, for a report.
+#[must_use]
+pub fn newest_release(index: &RegistryIndex) -> Option<&str> {
+    let pkg = index.packages.get(TOOLCHAIN_PKG)?;
+    find_newest_release(pkg, "*", false).map(|v| v.semver.as_str())
+}
+
+/// The releases built for `triple` that are not withdrawn, the newest first.
+#[must_use]
+pub fn releases_for(index: &RegistryIndex, triple: &str) -> Vec<String> {
+    let Some(pkg) = index.packages.get(TOOLCHAIN_PKG) else {
+        return Vec::new();
+    };
+    let mut there: Vec<String> = pkg
+        .versions
+        .values()
+        .filter(|v| v.binaries.contains_key(triple) && !pkg.yanked.contains(&v.semver))
+        .map(|v| v.semver.clone())
+        .collect();
+    there.sort_by(|a, b| compare_semver(b, a));
+    there
+}
+
+/// The release `version` as its user names it: its address and checksum for `triple`, and
+/// whether it was withdrawn.
+///
+/// # Errors
+/// There is no such release, or it is not built for `triple`.
+pub fn release_named(
+    index: &RegistryIndex,
+    version: &str,
+    triple: &str,
+) -> Result<(String, String, bool), String> {
+    let found = index
+        .packages
+        .get(TOOLCHAIN_PKG)
+        .and_then(|pkg| Some((pkg, pkg.versions.get(version)?)));
+    let Some((pkg, release)) = found else {
+        return Err(format!("there is no release {version}"));
+    };
+    let Some(bin) = release.binaries.get(triple) else {
+        return Err(format!("the release {version} is not built for {triple}"));
+    };
+    let yanked = pkg.yanked.iter().any(|y| y == version);
+    Ok((bin.url.clone(), bin.sha256.clone(), yanked))
 }
 
 /// What a self-update would do, decided but not done.
@@ -373,7 +592,13 @@ pub fn apply_bundle(
     let mut restore: Vec<(PathBuf, PathBuf)> = Vec::new(); // (target, backup)
     let mut placed: Vec<PathBuf> = Vec::new();
     let mut result = Ok(());
+    if described {
+        result = retire_old_files(root, &files, &backup_dir, &mut restore);
+    }
     for rel in &files {
+        if result.is_err() {
+            break;
+        }
         let target = root.join(rel);
         let source = staged.join(rel);
         if !file_access::is_file(&source) {
@@ -451,6 +676,36 @@ pub fn apply_bundle(
     Ok(files)
 }
 
+/// Move aside the library files the installed release has and `files` has not.
+///
+/// One that stayed would be loaded beside the new ones, which an update to an older release
+/// would always meet.  Only `default/`: what else a release leaves behind does no harm.
+fn retire_old_files(
+    root: &Path,
+    files: &[String],
+    backup_dir: &Path,
+    restore: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), String> {
+    let Ok(old) = file_access::read_to_string(root.join(crate::verify_self::MANIFEST)) else {
+        return Ok(());
+    };
+    for (rel, _) in crate::verify_self::parse_manifest(&old).0 {
+        let target = root.join(&rel);
+        if !rel.starts_with("default/")
+            || crate::verify_self::manifest_path_escapes(&rel)
+            || files.contains(&rel)
+            || !file_access::is_file(&target)
+        {
+            continue;
+        }
+        let backup = backup_dir.join(rel.replace(['/', '\\'], "__"));
+        file_access::rename(&target, &backup)
+            .map_err(|e| format!("cannot move {rel} aside: {e}"))?;
+        restore.push((target, backup));
+    }
+    Ok(())
+}
+
 /// Copy preserving the executable bit, which a plain byte copy loses — and a loft that
 /// is not executable is not an installation.
 fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
@@ -467,6 +722,9 @@ fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "registry")]
+    const INDEX: &str = "the hash the signed index publishes";
     use crate::registry_index::{BinaryEntry, Package, RegistryIndex, Version};
     use std::collections::BTreeMap;
 
@@ -803,6 +1061,129 @@ mod tests {
         );
     }
 
+    /// @C222 — the last part of a daily build's version is its day.
+    #[test]
+    fn the_version_tells_the_kind() {
+        for v in ["2026.12.20261231", "2027.1.20270101"] {
+            assert!(is_daily(v), "{v}");
+        }
+        for v in [
+            "2026.12.0",
+            "2026.12",
+            "2026.12.2026123",
+            "2026.12.2026123x",
+            "a.b.20261231",
+            "",
+        ] {
+            assert!(!is_daily(v), "{v}");
+        }
+    }
+
+    /// @C222 — a daily build moves upwards, to the newest of the two kinds.
+    #[test]
+    fn a_daily_build_moves_to_the_newest_of_both_kinds() {
+        let own = "2026.12.20261224";
+        for (daily, release, want) in [
+            (
+                Some("2026.12.20261231"),
+                Some("2026.12.0"),
+                Some("2026.12.20261231"),
+            ),
+            (Some("2026.12.20261231"), Some("2027.1.0"), Some("2027.1.0")),
+            (
+                Some("2027.1.20270102"),
+                Some("2027.1.0"),
+                Some("2027.1.20270102"),
+            ),
+            (Some("2026.12.20261224"), Some("2026.12.0"), None),
+            (Some("2026.12.20261220"), None, None),
+            (None, Some("2027.1.0"), Some("2027.1.0")),
+            (None, None, None),
+        ] {
+            assert_eq!(
+                newest_of(own, daily, release),
+                want,
+                "{daily:?} {release:?}"
+            );
+        }
+    }
+
+    /// The text beside a daily build names its version and the checksum of the bundle; the
+    /// address is that of the version's own page.
+    #[test]
+    fn the_text_of_a_daily_build_is_read_whole_or_not() {
+        let sum = "0123456789abcdef".repeat(4);
+        let told = format!(
+            "commit: 12ab\nversion: 2026.12.20261231\nsha256: {sum}  loft-t.zip\nsha256: 11  loft-runtime-t.tar.gz\n"
+        );
+        let d = read_daily(&told, "https://e/x", "t").expect("a whole text");
+        assert_eq!(d.url, "https://e/x/daily-2026.12.20261231/loft-t.zip");
+        assert_eq!(
+            (d.version.as_str(), d.sha256),
+            ("2026.12.20261231", sum.clone())
+        );
+        for (part, other) in [
+            ("version: 2026.12.20261231", "version: ../../x"),
+            ("version: 2026.12.20261231", "version: 2026.12.0"),
+            ("version: 2026.12.20261231", ""),
+            (sum.as_str(), "12"),
+            ("  loft-t.zip", "  loft-other.zip"),
+        ] {
+            let bad = told.replace(part, other);
+            assert!(
+                read_daily(&bad, "https://e/x", "t").is_err(),
+                "{part} as {other}"
+            );
+        }
+    }
+
+    /// GitHub's list of releases names the days there is a build of for one system.
+    #[test]
+    #[cfg(feature = "registry")]
+    fn the_days_of_one_system_are_listed() {
+        let at = |tag: &str, file: &str| {
+            format!("{{\"tag_name\": \"{tag}\", \"assets\": [{{\"name\": \"{file}\"}}]}}")
+        };
+        let list = [
+            at("daily", "loft-t.txt"),
+            at("daily-2026.12.20261230", "loft-t.txt"),
+            at("daily-2027.1.20270101", "loft-t.txt"),
+            at("v2026.12.0", "loft-t.txt"),
+            at("daily-2026.12.20261229", "loft-u.txt"),
+        ];
+        let list = crate::json::parse(&format!("[{}]", list.join(", "))).unwrap();
+        assert_eq!(days_in(&list, "t"), ["2027.1.20270101", "2026.12.20261230"]);
+    }
+
+    /// An older release has fewer files: a library file it does not know goes, and comes back
+    /// when the update fails.
+    #[test]
+    fn a_file_only_the_old_release_had_goes() {
+        let (root, staged) = dirs("fewer");
+        let old = [
+            ("bin/loft", "OLD"),
+            ("default/a.loft", "old\n"),
+            ("default/b.loft", "b\n"),
+        ];
+        bundle(&root, &old);
+        bundle(&staged, &[("bin/loft", "NEW"), ("default/a.loft", "new\n")]);
+        file_access::write(root.join("default/mine.txt"), "mine").unwrap();
+        apply_bundle(&root, &staged, None, false).expect("an older release installs");
+        assert!(!file_access::is_file(root.join("default/b.loft")));
+        assert!(file_access::is_file(root.join("default/mine.txt")));
+
+        bundle(&root, &old);
+        file_access::write(root.join("default/stray.loft"), "stray").unwrap();
+        apply_bundle(&root, &staged, None, false).expect_err("a stray library file");
+        for (rel, body) in old {
+            assert_eq!(
+                file_access::read_to_string(root.join(rel)).unwrap(),
+                body,
+                "{rel}"
+            );
+        }
+    }
+
     /// Rollback: a bundle whose manifest claims a file it does not ship gets as far as
     /// replacing others, then restores every one of them.
     #[test]
@@ -997,7 +1378,7 @@ mod tests {
 
         // Pass: the hash matches, and the staged root is where `bin/loft` actually is.
         let ok_dir = base.join("ok");
-        let staged = fetch_bundle(&url, &good, &ok_dir).expect("a matching bundle unpacks");
+        let staged = fetch_bundle(&url, &good, INDEX, &ok_dir).expect("a matching bundle unpacks");
         assert!(
             file_access::is_file(staged.join("bin").join("loft")),
             "{}",
@@ -1008,7 +1389,7 @@ mod tests {
         // bundle, same hash as the pass above; only the directory differs.
         let squatted = base.join("squatted");
         file_access::create_dir_all(&squatted).unwrap();
-        let err = fetch_bundle(&url, &good, &squatted)
+        let err = fetch_bundle(&url, &good, INDEX, &squatted)
             .expect_err("a staging directory that already exists must be refused");
         assert!(err.contains("not ours"), "{err}");
         assert!(
@@ -1018,7 +1399,7 @@ mod tests {
 
         // Refusal: one wrong hash, nothing unpacked.
         let bad_dir = base.join("bad");
-        let err = fetch_bundle(&url, &"0".repeat(64), &bad_dir)
+        let err = fetch_bundle(&url, &"0".repeat(64), INDEX, &bad_dir)
             .expect_err("a bundle the index does not vouch for must be refused");
         assert!(err.contains("signed index"), "{err}");
         assert!(
@@ -1071,7 +1452,7 @@ mod tests {
         let url = format!("file://{}", zip_path.display());
         // Refusing the archive and extracting it sanitised are BOTH acceptable
         // verdicts; writing outside `staging` is the only wrong one.
-        let _ = fetch_bundle(&url, &hash, &staging);
+        let _ = fetch_bundle(&url, &hash, INDEX, &staging);
         assert!(
             !file_access::exists(&escaped),
             "a `../` zip entry escaped the staging directory: {}",
@@ -1145,7 +1526,7 @@ mod tests {
         let bytes = file_access::read(&zip_path).unwrap();
         let hash = crate::integrity::sha256_hex(&bytes);
         let url = format!("file://{}", zip_path.display());
-        let _ = fetch_bundle(&url, &hash, &staging);
+        let _ = fetch_bundle(&url, &hash, INDEX, &staging);
         assert_eq!(
             file_access::read_to_string(&canary).unwrap(),
             "untouched",

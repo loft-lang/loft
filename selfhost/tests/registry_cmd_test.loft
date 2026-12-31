@@ -7,10 +7,13 @@
 // is not signed: it names archives made during the test; `registry_cache_test` has the signatures.)
 //
 // CHANNEL: the assertions, and the files a command leaves.
-// @ARGS: --lib selfhost/crt/src --lib lib/loft_syntax/src
+// @ARGS: --lib selfhost/crt/src --lib lib/loft_syntax/src --lib lib/process/src --lib lib/loft_testkit/src --lib lib/ansi/src
+use crt_os;
 use lil_registry_cmd;
 use lil_registry_cache;
 use lil_install;
+use process;
+use said;
 use lil_integrity;
 use lil_lock;
 use lil_manifest;
@@ -170,6 +173,11 @@ fn test_a_critical_advisory_stops_an_install_and_a_lesser_one_does_not() {
   clear("{d}/home");
   assert(lil_registry_cmd::run_install(["tree"], options(d)) == 0, "a high one warns");
   assert(lil_registry_cmd::run_audit(options(d)) == 2, "and is found afterwards");
+  advise(d, "security_critical");
+  clear("{d}/home");
+  clear("{d}/project");
+  _ = mkdir_all("{d}/project");
+  assert(lil_registry_cmd::run_install(["leaf@0.2.0"], options(d)) == 0 && has(d, "leaf-0.2.0"), "the release that mends it installs");
   clear(d);
 }
 
@@ -267,10 +275,27 @@ fn test_a_bundle_is_checked_before_any_of_it_is_taken() {
   assert(!exists("{there.home}/.loft/registry/index.json"), "nothing is written");
   there.allow_unsigned = true;
   assert(lil_registry_cmd::run_bundle(["import", out], there) == 0 && exists("{there.home}/.loft/registry/leaf-0.2.0/loft.toml"), "imported");
+  // An index older than the one that is there brings nothing.
+  newer = "{{\"schema_version\": 1, \"updated\": \"2026-11-25T00:00:00Z\", \"packages\": {{}}}}";
+  carried = read("{out}/index.json");
+  _ = file("{out}/index.json").write(carried.replace("\"schema_version\": 1,", "\"schema_version\": 1, \"updated\": \"2026-11-21T00:00:00Z\","));
+  there.home = "{d}/ahead";
+  _ = mkdir_all("{there.home}/.loft/registry");
+  _ = file("{there.home}/.loft/registry/index.json").write(newer);
+  assert(lil_registry_cmd::run_bundle(["import", out], there) == 1 && read("{there.home}/.loft/registry/index.json") == newer && !exists("{there.home}/.loft/registry/leaf-0.2.0"), "never back");
+  _ = file("{out}/index.json").write(carried);
+  sealed = lil_integrity::sha256_hex(read_bytes("{out}/packages/leaf-0.2.0.tar.gz") ?? []);
   _ = file("{d}/made/leaf-0.2.0/src/leaf.loft").write("pub fn here() -> text {{ \"another\" }}\n");
   _ = write_bytes("{out}/packages/leaf-0.2.0.tar.gz", read_bytes(pack(d, "leaf-0.2.0")) ?? []);
   there.home = "{d}/third";
   assert(lil_registry_cmd::run_bundle(["import", out], there) == 1 && !exists("{there.home}/.loft/registry/leaf-0.2.0"), "nor other bytes than the index names");
+  // The bytes the index names, packed as another package: placed nowhere.
+  other = read_bytes(pack(d, "leaf-0.1.0")) ?? [];
+  _ = write_bytes("{out}/packages/leaf-0.2.0.tar.gz", other);
+  _ = file("{out}/index.json").write(carried.replace(sealed, lil_integrity::sha256_hex(other)));
+  there.home = "{d}/fourth";
+  assert(lil_registry_cmd::run_bundle(["import", out], there) == 1, "not packed as it is named");
+  assert(!exists("{there.home}/.loft/registry/leaf-0.2.0") && !exists("{there.home}/.loft/registry/loft.toml"), "and nothing of it is left");
   clear(d);
 }
 
@@ -395,8 +420,182 @@ fn test_an_install_surfaces_a_missing_c_compiler_and_a_refused_native_library() 
 
   rn = lil_install::install_one(src, "oldnat", "", o);
   tn = lil_install::report_text(rn);
+  serve(d, "\"leaf\": {{\"versions\": {{{release(d, "leaf", "0.1.0", "")}}}}}");
+  rl = lil_install::install_one(lil_install::source(o), "leaf", "", o);
+  assert(rl.problem == "" && !lil_install::report_text(rl).contains("Native:"), "a package of loft alone has nothing to build: {rl}");
   assert(rn.problem == "" && has(d, "oldnat-0.2.0"), "refused-native package installs: {rn.problem}");
   assert(tn.contains("Native:") && tn.contains("oldnat 0.2.0: not usable — a package's own native library (`[library] native`, `[native] crate`) is no longer loaded"), "refused native library surfaced: {tn}");
+  clear(d);
+}
+
+fn test_a_name_that_is_not_there_and_a_range_that_holds_its_line() {
+  d = grown("range");
+  r = lil_install::install_one(lil_install::source(options(d)), "nowhere", "", options(d));
+  assert(r.problem.contains("not found in registry"), r.problem);
+  // `leaf` 0.2.0 says it breaks 0.1: a library's `>=0.1.0` does not reach it, the project's own ask does.
+  leaf = [release(d, "leaf", "0.1.0", ""), release(d, "leaf", "0.1.5", ", \"api_compatible_with\": \"0.1.0\""), release(d, "leaf", "0.2.0", ", \"api_compatible_with\": \"0.2.0\"")].join(", ");
+  serve(d, "\"tree\": {{\"versions\": {{{release(d, "tree", "0.1.0", ", \"deps\": {{\"leaf\": \">=0.1.0\"}}")}}}}}, \"leaf\": {{\"versions\": {{{leaf}}}}}");
+  assert(lil_registry_cmd::run_install(["tree"], options(d)) == 0 && has(d, "leaf-0.1.5") && !has(d, "leaf-0.2.0"), "the newest that is still a drop-in");
+  clear("{d}/project");
+  _ = mkdir_all("{d}/project");
+  assert(lil_registry_cmd::run_install(["leaf@>=0.1.0"], options(d)) == 0 && has(d, "leaf-0.2.0"), "the project's own range");
+  // `ta` wants `tb` and `tc`; `tc` 0.1.5 needs a `tb` past the one `ta` holds, so the older `tc` is taken.
+  tb = [release(d, "tb", "0.1.0", ""), release(d, "tb", "0.2.0", ", \"api_compatible_with\": \"0.2.0\"")].join(", ");
+  tc = [release(d, "tc", "0.1.0", ", \"deps\": {{\"tb\": \">=0.1.0\"}}"), release(d, "tc", "0.1.5", ", \"api_compatible_with\": \"0.1.0\", \"deps\": {{\"tb\": \">=0.2.0\"}}")].join(", ");
+  ta = release(d, "ta", "0.1.0", ", \"deps\": {{\"tb\": \">=0.1.0\", \"tc\": \">=0.1.0\"}}");
+  serve(d, "\"ta\": {{\"versions\": {{{ta}}}}}, \"tb\": {{\"versions\": {{{tb}}}}}, \"tc\": {{\"versions\": {{{tc}}}}}");
+  clear("{d}/project");
+  _ = mkdir_all("{d}/project");
+  assert(lil_registry_cmd::run_install(["ta"], options(d)) == 0 && has(d, "tb-0.1.0") && has(d, "tc-0.1.0") && !has(d, "tb-0.2.0") && !has(d, "tc-0.1.5"), "one set that suits them all");
+  clear(d);
+}
+
+// Six programs install one package at the same moment: each succeeds, and what is in its place is whole.
+fn test_installs_of_one_package_at_the_same_moment_all_succeed() {
+  d = room("race");
+  serve(d, "\"race\": {{\"versions\": {{{release(d, "race", "0.1.0", "")}}}}}");
+  for round in 0..3 {
+    home = "{d}/home-{round}";
+    crt_os::set_env("LOFT_HOME", home);
+    crt_os::set_env("LOFT_REGISTRY_URL", "file://{d}/served/index.json");
+    began: vector<process::Process> = [];
+    for n in 0..6 {
+      _ = mkdir_all("{d}/p-{round}-{n}");
+      c: process::Command = "x";
+      c.argv = ["bash", "-c", "cd \"$1\" && exec \"$2\" install --allow-unsigned race > said 2>&1", "sh", "{d}/p-{round}-{n}", said::beside()];
+      c.refused = "";
+      began += [c.start()];
+    }
+    for n in 0..6 {
+      p = began[n]!;
+      assert(p.wait(60000) && p.code == 0, "round {round}, program {n}: {p.error}{read("{d}/p-{round}-{n}/said")}");
+    }
+    kept = "{home}/.loft/registry";
+    assert(read("{kept}/race-0.1.0/src/race.loft") == read("{d}/made/race-0.1.0/src/race.loft") && exists("{kept}/race-0.1.0/loft.toml"), "whole");
+    left = [for n in list_dir(kept) ?? [] if n.contains("race") && n != "race-0.1.0" { n }];
+    assert(len(left) == 0, "nothing half done is left: {left}");
+  }
+  crt_os::set_env("LOFT_HOME", "");
+  crt_os::set_env("LOFT_REGISTRY_URL", "");
+  clear(d);
+}
+
+fn test_a_pin_asks_for_a_signature() {
+  d = grown("pin-unsigned");
+  script = "{d}/project/one.loft";
+  _ = file(script).write("use leaf;\nfn main() {{}}\n");
+  o = options(d);
+  o.allow_unsigned = false;
+  assert(lil_registry_cmd::run_pin([script], o) == 1 && !exists("{script}.lock"), "nobody signed the index");
+  assert(lil_registry_cmd::run_pin(["--allow-unsigned", script], o) == 0 && exists("{script}.lock"), "with the word");
+  clear(d);
+}
+
+// ---- The advisories an install is held against ---------------------------------------------------
+
+fn feed_of(updated: text, affected: text) -> text {
+  one = if affected == "" { "" } else { "{{\"id\": \"A-35\", \"severity\": \"security_critical\", \"summary\": \"it leaks\", \"published\": \"{updated}\", \"packages\": [{{\"name\": \"leaf\", \"affected\": \"{affected}\", \"fixed_in\": \"0.1.1\"}}]}}" };
+  "{{\"schema_version\": 1, \"updated\": \"{updated}\", \"advisories\": [{one}]}}"
+}
+
+const DAY = 86400;
+
+// The copy of the feed in the home, read so many days ago.
+fn kept_feed(o: const lil_install::Options, feed: text, days: integer) -> text {
+  at = "{lil_registry_cache::cache_in(o.home)}/advisories.json";
+  _ = mkdir_all(lil_registry_cache::cache_in(o.home));
+  _ = file(at).write(feed);
+  lil_registry_cache::stamp(at, lil_registry_cache::now_seconds() - days * DAY);
+  at
+}
+
+// What a bundle of loft carries for the registry of `o`, read so many days ago.
+fn seeded(d: text, o: const lil_install::Options, feed: text, days: integer) {
+  _ = mkdir_all("{d}/seed");
+  _ = file("{d}/seed/source").write(o.url);
+  _ = file("{d}/seed/advisories.json").write(feed);
+  _ = file("{d}/seed/verified_at").write("{lil_registry_cache::now_seconds() - days * DAY}");
+  crt_os::set_env("LOFT_REGISTRY_SEED", "{d}/seed");
+}
+
+fn asks(o: lil_install::Options, version: text) -> text { lil_install::install_one(lil_install::source(o), "leaf", version, o).problem }
+
+fn test_an_older_feed_does_not_hide_what_a_newer_one_said() {
+  d = grown("replayed");
+  o = options(d);
+  newer = feed_of("2026-11-16T00:00:00Z", "<0.1.1");
+  _ = file("{d}/served/advisories.json").write(feed_of("2026-11-01T00:00:00Z", ""));
+  at = kept_feed(o, newer, 2);
+  why = asks(o, "0.1.0");
+  assert(why.contains("A-35"), "by the advisory that is here: {why}");
+  assert(read(at) == newer, "and the newer feed stays");
+  clear(d);
+}
+
+fn test_a_machine_without_a_feed_reads_the_one_its_loft_carries() {
+  d = grown("seed");
+  o = options(d);
+  seeded(d, o, feed_of("2026-11-20T00:00:00Z", "<0.1.1"), 0);
+  why = asks(o, "0.1.0");
+  assert(why.contains("A-35"), "the registry has none, the bundle has: {why}");
+  // A copy that is newer than what the bundle carries stays.
+  seeded(d, o, feed_of("2026-11-01T00:00:00Z", ""), 0);
+  newer = feed_of("2026-11-16T00:00:00Z", "<0.1.1");
+  at = kept_feed(o, newer, 2);
+  o.offline = true;
+  got = lil_install::load_feed(o);
+  assert(got.there && read(at) == newer && len(lil_advisory::hits(got.feed, "leaf", "0.1.0")) == 1, "never back: {got}");
+  // As old as when it was read from the registry, not as when it was copied here.
+  for days in [31, 8] {
+    p = options(d);
+    p.home = "{d}/home-{days}";
+    seeded(d, p, feed_of("2026-10-20T00:00:00Z", ""), days);
+    why = asks(p, "0.1.1");
+    if days == 31 {
+      assert(why.contains("31 days ago") && why.contains("--allow-stale"), "a month: {why}");
+      p.allow_stale = true;
+      why = asks(p, "0.1.1");
+    }
+    assert(why == "", "{days}: {why}");
+  }
+  crt_os::set_env("LOFT_REGISTRY_SEED", "");
+  p = options(d);
+  p.home = "{d}/bare";
+  assert(asks(p, "0.1.0") == "", "one's own registry without a feed, and no bundle: nothing to hold it against");
+  clear(d);
+}
+
+fn test_a_feed_that_does_not_arrive_stops_an_install() {
+  d = grown("unread");
+  o = options(d);
+  _ = lil_install::load_index(o, false);
+  // The index is here; nobody answers where the feed is.
+  o.refresh = false;
+  o.url = "http://127.0.0.1:1/index.json";
+  why = asks(o, "0.1.1");
+  assert(why.contains("advisory feed could not be read") && why.contains("nothing is installed without the advisories"), why);
+  assert(!has(d, "leaf-0.1.1"), "nothing is unpacked");
+  clear(d);
+}
+
+// A feed the registry's key signed on 2026-11-20, served again: as old as its signature, however lately it was read.
+fn test_a_signed_feed_served_again_is_as_old_as_its_signature() {
+  d = grown("signed-again");
+  o = options(d);
+  o.allow_stale = true;
+  from = if exists("tests/fixtures/registry_replayed_feed") { "tests/fixtures/registry_replayed_feed" } else { "../../tests/fixtures/registry_replayed_feed" };
+  for n in ["advisories.json", "advisories.json.sig"] { assert(write_bytes("{d}/served/{n}", read_bytes("{from}/{n}") ?? []), n); }
+  got = lil_install::load_feed(o);
+  days = (lil_registry_cache::now_seconds() - lil_registry_cache::seconds_of("2026-11-20T21:30:00Z")) / DAY;
+  assert(got.there && got.notes.join("\n").contains("advisory feed in use was signed by the registry"), "{got}");
+  assert(got.notes.join("\n").contains("{days} days ago") || got.notes.join("\n").contains("{days + 1} days ago"), "{days}: {got.notes}");
+  // Without its signature the date is anyone's to write: it counts from when it was read.
+  p = options(d);
+  p.home = "{d}/bare";
+  _ = kept_feed(p, read("{from}/advisories.json"), 0);
+  p.offline = true;
+  got = lil_install::load_feed(p);
+  assert(got.there && len(got.notes) == 0 && got.too_old == "", "read just now: {got}");
   clear(d);
 }
 
@@ -415,6 +614,7 @@ fn test_a_use_writes_into_the_lock_of_its_package_alone() {
   pins = "schema_version = 1\n\n[[package]]\nname = \"leaf\"\nversion = \"0.1.0\"\n";
   _ = file("{prog}.lock").write(pins);
   _ = lil_auto_install::installed(wanted("tree", prog, "{prog}.lock"), el_ask_registry::nothing_kept(), options(d));
+  assert(has(d, "leaf-0.1.0") && !has(d, "leaf-0.1.1"), "what it pins decides, not the newest in range");
   assert(has(d, "tree-0.1.0") && read("{prog}.lock") == pins && !exists("{d}/project/loft.lock"), "a pinned one: {read("{prog}.lock")}");
   _ = lil_auto_install::installed(wanted("tree", prog, "{d}/project/loft.lock"), el_ask_registry::nothing_kept(), options(d));
   assert(read("{d}/project/loft.lock").contains("name = \"tree\""), "a package");
@@ -432,5 +632,27 @@ fn test_a_use_asks_for_a_signature_and_takes_no_prerelease() {
   early = [release(d, "leaf", "0.1.0", ""), release(d, "leaf", "0.3.0", ", \"prerelease\": true")].join(", ");
   serve(d, "\"leaf\": {{\"versions\": {{{early}}}}}");
   assert(lil_auto_install::installed(wanted("leaf", "", ""), el_ask_registry::nothing_kept(), options(d)).version == "0.1.0", "a release");
+  clear(d);
+}
+
+// The index here lives an hour: a `use` it cannot satisfy asks whether that was published since.
+fn test_a_use_reaches_a_release_published_since_the_index_was_read() {
+  d = room("since");
+  o = options(d);
+  o.refresh = false;
+  first = release(d, "leaf", "0.1.0", "");
+  serve(d, "\"leaf\": {{\"versions\": {{{first}}}}}");
+  assert(lil_auto_install::installed(wanted("leaf", "", ""), el_ask_registry::nothing_kept(), o).version == "0.1.0", "the index is here now");
+  serve(d, "\"leaf\": {{\"versions\": {{{first}, {release(d, "leaf", "0.2.0", "")}}}}}, \"later\": {{\"versions\": {{{release(d, "later", "0.1.0", "")}}}}}");
+  ask = wanted("leaf", "", "");
+  ask.range = ">=0.2";
+  assert(lil_auto_install::installed(ask, el_ask_registry::nothing_kept(), o).version == "0.2.0", "a newer release");
+  assert(lil_auto_install::installed(wanted("later", "", ""), el_ask_registry::nothing_kept(), o).version == "0.1.0", "a new package");
+  ask.range = ">=0.3";
+  a = lil_auto_install::installed(ask, el_ask_registry::nothing_kept(), o);
+  assert(a.version == "" && a.refused, "the registry was asked, and has none: {a}");
+  o.offline = true;
+  a = lil_auto_install::installed(ask, el_ask_registry::nothing_kept(), o);
+  assert(a.version == "", "offline as well: {a}");
   clear(d);
 }

@@ -386,6 +386,15 @@ fn test_an_editor_is_told_what_can_be_done_and_a_program_runs() {
   assert(events(all, "exited", "") == "exited" && events(all, "terminated", "") == "terminated", "{all}");
 }
 
+fn test_an_editor_is_told_that_a_program_failed() {
+  if !shell() { return; }
+  all = editor("fn main() {{\n  assert(1 > 2, \"too few\");\n}}\n", [OPEN], []);
+  assert(events(all, "output", "category") == "stderr", "{all}");
+  assert(events(all, "output", "output").starts_with("assertion failed: too few at "), "{all}");
+  holds(all.join("\n"), "\"exitCode\":1");
+  assert(events(all, "exited", "") == "exited" && events(all, "terminated", "") == "terminated", "{all}");
+}
+
 fn test_an_editor_stops_at_the_entry_and_at_breaks() {
   if !shell() { return; }
   all = editor("fn main() {{\n  a = 1;\n  print(\"a={{a}}\")\n}}\n", ["launch {{\"program\":\"FILE\",\"stopOnEntry\":true}}"], ["pause {{\"threadId\":1}}", ON]);

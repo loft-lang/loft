@@ -19,7 +19,8 @@ fn maintenance_script() -> text {
   ""
 }
 
-// `loft maintain-registry`: it signs, unasked, on the machine that holds the key, and anywhere else only
+// `loft maintain-registry`, for the user whose folder is `home` — `HOME`, as the script reads it, never `LOFT_HOME`:
+// it signs, unasked, on the machine that holds the key, and anywhere else only
 // says what a holder of the key has to take in.  It may ask for a password, so it is given the terminal.
 pub fn run(args: const vector<text>, home: text) -> integer {
   script = maintenance_script();
@@ -29,7 +30,7 @@ pub fn run(args: const vector<text>, home: text) -> integer {
   }
   words = [lil_bash::program(), script];
   told = args.contains("--yes") || args.contains("--dry-run");
-  if is_file("{home}/trust-root/registry-signing-key.bin") {
+  if is_file("{home}/.loft/trust-root/registry-signing-key.bin") {
     if (env_variable("LOFT_REGISTRY_SIGNER") ?? "") == "" { crt::set_env("LOFT_REGISTRY_SIGNER", "file"); }
     if !told { words += ["--yes"]; }
   } else {

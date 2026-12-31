@@ -20,4 +20,4 @@ fn test_what_a_policy_refuses() { called::holds("calls_sandbox", 26); }
 fn test_what_is_typed() { called::holds("calls_typed", 7); }
 
 // Sessions of the prompt: what is whole and what waits for more, and what each kind of value reads as in a later input.
-fn test_what_a_session_keeps() { called::holds("calls_sessions", 12); }
+fn test_what_a_session_keeps() { called::holds("calls_sessions", 41); }

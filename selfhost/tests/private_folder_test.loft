@@ -5,7 +5,7 @@
 // under that name.
 //
 // CHANNEL: the folder `loft` names, and the owner's rights on it, by a shell.
-// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --no-warnings
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib selfhost/src --no-warnings
 use kept_files::(told, on_windows);
 
 // In a folder for temporary files that everyone writes, `loft-<user>` may be there already: open to all, or a link.

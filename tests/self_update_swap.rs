@@ -544,3 +544,87 @@ fn forcing_past_a_shadow_installs_and_names_the_state_it_leaves() {
         "and the shadowing tree is still the one that loads"
     );
 }
+
+/// @C222 — a daily build by name is fetched from its own page and installed, checked against
+/// the checksum there; one that is not published, and one whose archive is another, change
+/// nothing (loft#3663).
+#[test]
+fn a_daily_build_by_name_replaces_the_running_binary() {
+    use std::io::Write as _;
+    const DAY: &str = "2026.12.20261230";
+    const NEW_BINARY: &[u8] = b"THE-BUILD-OF-THAT-DAY\n";
+    let base = scratch("daily");
+    let install = base.join("install");
+    let running = install.join("bin").join(exe_name());
+    fa::create_dir_all(running.parent().unwrap()).unwrap();
+    fa::copy(env!("CARGO_BIN_EXE_loft"), &running).unwrap();
+    write(&install.join("default").join("a.loft"), b"old\n");
+    write(&install.join("default").join("newer.loft"), b"old\n");
+    write_manifest(&install);
+    let before = fa::read(&running).unwrap();
+
+    let staged = base.join("staged");
+    write(&staged.join("bin").join(exe_name()), NEW_BINARY);
+    write(&staged.join("default").join("a.loft"), b"new\n");
+    write_manifest(&staged);
+    let triple = loft::self_update::host_triple();
+    let page = base.join("mirror").join(format!("daily-{DAY}"));
+    fa::create_dir_all(&page).unwrap();
+    let zip_path = page.join(format!("loft-{triple}.zip"));
+    let mut w = zip::ZipWriter::new(fa::create(&zip_path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    let binary = format!("bin/{}", exe_name());
+    for rel in [binary.as_str(), "default/a.loft", "SHA256SUMS"] {
+        w.start_file(format!("loft-{DAY}/{rel}"), opts).unwrap();
+        w.write_all(&fa::read(staged.join(rel)).unwrap()).unwrap();
+    }
+    w.finish().unwrap();
+    let text = page.join(format!("loft-{triple}.txt"));
+    let told = |sum: &str| format!("version: {DAY}\nsha256: {sum}  loft-{triple}.zip\n");
+    write(&text, told(&"0".repeat(64)).as_bytes());
+
+    let url = |p: &Path| format!("file://{}", p.display().to_string().replace('\\', "/"));
+    let index = base.join("registry").join("index.json");
+    write(
+        &index,
+        b"{\"schema_version\": 1, \"updated\": \"2026-12-01T00:00:00Z\", \"packages\": {}}",
+    );
+    let update = |version: &str| {
+        let out = loft::platform::process::harness_command(&running)
+            .args(["self-update", version, "--allow-unsigned"])
+            .env("LOFT_INSTALL_BASE", url(&base.join("mirror")))
+            .env("LOFT_REGISTRY_URL", url(&index))
+            .env("LOFT_HOME", base.join("home"))
+            .env_remove("LOFT_OFFLINE")
+            .output()
+            .expect("run the installed loft");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.code(), said)
+    };
+    for (version, why) in [
+        (
+            "2026.12.20261229",
+            "there is no daily build 2026.12.20261229",
+        ),
+        ("2026.11.0", "there is no release 2026.11.0"),
+        (DAY, "does not match the checksum on its page"),
+    ] {
+        let (code, said) = update(version);
+        assert_eq!(code, Some(1), "{version}: {said}");
+        assert!(said.contains(why), "{version}: {said}");
+        assert_eq!(fa::read(&running).unwrap(), before, "{version} changed it");
+    }
+    write(
+        &text,
+        told(&sha256_hex(&fa::read(&zip_path).unwrap())).as_bytes(),
+    );
+    let (code, said) = update(DAY);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("not against the signed index"), "{said}");
+    assert_eq!(fa::read(&running).unwrap(), NEW_BINARY, "{said}");
+    assert!(!fa::is_file(install.join("default").join("newer.loft")));
+}

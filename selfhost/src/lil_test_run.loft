@@ -132,6 +132,8 @@ pub struct FileReport {
   pub complexity: text = "",
   // The program runs open to changes (`lil_reload`), and the text of files that are not read from disk.
   pub open_calls: boolean = false,
+  // What is read is a library for a program that uses it: its manifest is its author's to mend.
+  pub for_a_user: boolean = false,
   pub overlays: vector<el::Overlay> = [],
   // What its passed tests left behind (`lil_test_leaks`).
   pub left: vector<lil_test_leaks::Left> = [],
@@ -676,6 +678,7 @@ pub fn compile_bundle_with_placed(
     if sb_cfg.unread > 0 { diagnostics::add_at(e.diags, diagnostics::DG_ERROR, sandbox_policy::UNREAD, "loft.toml", sb_cfg.unread, 1); }
     e.registry = lil_auto_install::registry(looks_only);
     e.open_dispatch = rep.open_calls;
+    e.for_a_user = rep.for_a_user;
     e.overlays = rep.overlays;
     for ln in active_src.split('\n') {
       e.lines += [ln];
@@ -734,9 +737,10 @@ pub fn compile_bundle_with_placed(
           return null;
         }
         most = frame::most();
+        nats = native_table::of(b);
         for d in b.data.definitions {
           d_body = &b.data.bodies[d#index]!;
-          if d#index >= upto && ir_pass_tree::has_body(d, d_body) && frame::needed(d_body.variables) > most {
+          if d#index >= upto && ir_pass_tree::has_body(d, d_body) && (frame::needed(d_body.variables) > most || bgen_image::holds_too_much(b, d#index, nats)) {
             frame_refused(e.diags, b, d#index);
             break;
           }
@@ -1393,6 +1397,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::set_store_limit(slim);
   crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(canonical_path(prog_path)));
   lil_fault::watch_crashes();
+  measured = lil_profile::totals();
   crt::enter_source_dir(anchor_dir, !b.cwd);
   if env_variable("LOFT_MEMORY_LIMIT") != null {
     natives::tell_types(b.types);
@@ -1438,7 +1443,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
     debug_log::run_def_logged(b, img, dbg_st, s, img.main, "main", log_cfg, false)
   } else if lil_profile::armed() {
-    lil_profile::run(b, img, s, img.main, lil_profile::totals(), false)
+    lil_profile::run(b, img, s, img.main, measured, false)
   } else if live {
     host = lil_reload::watch(b, lil_reload::Made { std: std, path: at, libs: libs, project: project }, src, compiled_again);
     ran = lil_reload::run(host, b, img, s);

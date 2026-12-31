@@ -27,6 +27,7 @@ use el_ex_assign;
 use el_ex_absent;
 use el_group;
 use el_link_records;
+use el_captured_slot;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -990,7 +991,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         if !e.first_pass && !(in_t is TyOptional) {
           ew_it = "element {it#index} of this vector literal";
           ecure_it = el_convert::null_cure(e, vars, x.code, ew_it, el_convert::source_type_name(e, el_types::base(x.tp)), false);
-          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew_it, e.at, cure_for: ecure_it, never_error: true);
+          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew_it, el_ex_null::value_start(e, it), cure_for: ecure_it, never_error: true);
         }
         x = ex(x.code, in_t);
       } else if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, in_t, x.tp) {
@@ -2082,7 +2083,11 @@ fn in_captured_record(e: el::El, n: ir::Node) -> boolean {
     return true;
   }
   match el_ir::unspan(n) {
-    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) == 3 && (el_ex_closure::capture_record_at(e, args[0]!) >= 0 || in_captured_record(e, args[0]!)),
+    // (So is an element of a captured list, `rs[i]`, and what stands in it.)
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      len(args) == 3 && (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable") && (el_ex_closure::capture_record_at(e, args[0]!) >= 0 || el_captured_slot::slot_capture(e, args[0]!) != null || in_captured_record(e, args[0]!))
+    },
     _ => false
   }
 }

@@ -313,7 +313,7 @@ fn constant_arg_needs_copy(e: el::El, vars: el_vars::Vars, callee: integer, nr: 
     return false;
   }
   cd = el::def(e, callee);
-  loft_defined = (starts_with(cd.name, "n_") || starts_with(cd.name, "t_") || cd.instance_of >= 0) && el::bodied(e, callee);
+  loft_defined = (binds::loft_named(cd.name) || cd.instance_of >= 0) && el::bodied(e, callee);
   if !loft_defined || nr >= len(cd.attributes) || cd.attributes[nr]!.value_const {
     return false;
   }

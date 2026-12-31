@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — programs of the project that serve, met over the connection: the viewer (`tools/viewer`) makes HTML of
+// Markdown and serves nothing outside the project, and the game server of `tests/integration/multiplayer` answers
+// pages and plays a game over a web socket on one port.
+//
+// CHANNEL: what a `GET` answers, its first line, headers and body; what the server and its loft client print.
+// WITNESS: `/raw/tests/../Cargo.toml` answers 200, so a 403 is a refusal and not a viewer that is silent; the paths
+// outside name files that are there, so a viewer that opened them would say 200 and one that missed them 404.
+// HOLDS: a machine without bash (its `/dev/tcp` is the peer), or without the `net` component, which
+// `loft-components` beside `loft` builds first; a machine that cannot reach the registry of libraries.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+const VIEWER = `HERE=$(basename "$(pwd -P)"); serve --lib lib tools/viewer/src/main.loft`;
+const GAME = `cd tests/integration/multiplayer; HERE=; serve tictactoe_server_v3.loft`;
+
+// `serve <words of loft…>` starts the program in the project (`$1`) on port `$P`; each path after the tool is
+// asked, its answer behind `@@@@ <path>`; `@HERE` in one is the name of the project's directory, and one that
+// starts with `!` is a client in loft.  What the server said is behind the last.
+const ASK = `cd "$1"; export LC_ALL=C LOFT_VIEW_PORT=$P LOFT_TICTACTOE_PORT=$P; loft=$2; shift 2
+[ -x "$loft-components" ] && "$loft-components" net >"$OUT" 2>&1
+serve() {{
+  "$loft" --no-warnings --interpret "$@" >"$OUT" 2>&1 & G=$!
+  trap 'kill $G 2>/dev/null; wait $G 2>/dev/null' EXIT
+  for k in $(seq 1200); do (exec 9<>/dev/tcp/127.0.0.1/$P) 2>/dev/null && break; kill -0 $G 2>/dev/null || break; sleep 0.1; done
+}}
+get() {{ (exec 9<>/dev/tcp/127.0.0.1/$P && printf 'GET %s HTTP/1.0\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' "$1" >&9 && cat <&9) 2>/dev/null; }}
+@START
+for p in "$@"; do
+  p=$(printf %s "$p" | sed "s|@HERE|$HERE|")
+  echo "@@@@ $p"
+  case "$p" in
+    !*) "$loft" --no-warnings --interpret "${{p#!}}" 2>&1; echo "code $?" ;;
+    *) for k in 1 2 3 4 5; do got=$(get "$p"); [ -n "$got" ] && break; sleep 1; done; printf '%s\\n' "$got" ;;
+  esac
+done
+sleep 1
+`;
+
+fn no_bash() -> boolean {
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "exec 3<>/dev/null"];
+  c.refused = "";
+  !c.run(timeout: 20000).ok
+}
+
+// What the program that `start` serves answers to each of `paths`, in their order, and what it said itself; none
+// where it cannot run here.
+fn answers(start: text, paths: vector<text>) -> vector<text> {
+  if no_bash() { return []; }
+  root = "{source_dir()}/../..";
+  told = "{temp_dir() ?? "."}/loft_served_{ticks()}.txt";
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "P={20000 + (ticks() % 20000)}; OUT='{told}'\n{ASK.replace("@START", start)}", "sh", root, said::beside()] + paths;
+  c.refused = "";
+  r = c.run(timeout: 280000);
+  server = file(told).content() ?? "";
+  _ = delete(told);
+  if server.contains("component `net`") && server.contains("is not installed") {
+    println(server);
+    return [];
+  }
+  parts = r.stdout.split_text("@@@@ ");
+  assert(len(parts) == len(paths) + 1, "{r.stdout}{r.stderr}\n{server}");
+  [for p in parts if p#index > 0 { p }] + [server]
+}
+
+#test
+fn test_a_page_of_markdown_is_html() {
+  got = answers(VIEWER, ["/file/tests/fixtures/md_features_test.md"]);
+  if len(got) == 0 { return; }
+  body = got[0]!;
+  for want in [
+    "<h1 id=\"markdown-features-test\">",
+    "<strong>bold</strong>",
+    "<em>italic</em>",
+    "<code>inline code</code>",
+    "<del>strikethrough</del>",
+    "literal asterisk: *",
+    "literal pipe: |",
+    "<img src=\"/raw/tests/fixtures/images/logo.png\" alt=\"image\">",
+    "<a href=\"/file/tests/fixtures/other.md\">link</a>",
+    "<a href=\"https://example.com\">https://example.com</a>",
+    "<a href=\"mailto:user@example.com\">user@example.com</a>",
+    "A block quote line one. Block quote line two."
+  ] {
+    assert(body.contains(want), "no {want} in\n{body}\n{got[1]}");
+  }
+  quotes = len(body.split_text("<blockquote>")) - 1;
+  assert(quotes == 2, "{quotes} block quotes");
+  assert(!body.contains("———"), "a dash of three bytes is one dash");
+}
+
+#test
+fn test_only_what_stands_in_the_project_is_served() {
+  outside = ["/raw/../@HERE/Cargo.toml", "/file/tests/../../@HERE/README.md", "/raw//etc/hosts", "/file//etc/hosts", "/tree/..", "/tree/../.."];
+  got = answers(VIEWER, ["/raw/tests/../Cargo.toml"] + outside);
+  if len(got) == 0 { return; }
+  assert(got[0]!.contains("HTTP/1.1 200") && got[0]!.contains("[package]"), "a `..` that stays inside: {got[0]}\n{got[len(got) - 1]}");
+  for p in outside {
+    a = got[p#index + 1]!;
+    assert(a.contains("HTTP/1.1 403") && !a.contains("[package]"), "{p}: {a}");
+  }
+}
+
+#test
+fn test_the_game_server_answers_pages() {
+  got = answers(GAME, ["/", "/client.loft", "/favicon.ico", "/unknown.html"]);
+  if len(got) == 0 { return; }
+  page = got[0]!;
+  assert(page.contains(" 200 ") && page.contains("Content-Type: text/html") && page.contains("tic-tac-toe (loft v3)"), "{page}\n{got[4]}");
+  // (The page speaks the words the server hears.)
+  for word in ["click:", "place:", "gameover:"] { assert(page.contains(word), "no {word} in\n{page}"); }
+  source = got[1]!;
+  assert(source.contains(" 200 ") && source.contains("Content-Type: text/plain") && source.contains("fn main()"), "{source}");
+  assert(got[2]!.contains(" 404 ") && got[3]!.contains(" 404 "), "{got[2]}{got[3]}");
+  assert(got[4]!.contains("v3-srv: unrouted GET /unknown.html"), "{got[4]}");
+}
+
+#test
+fn test_a_game_is_played_over_the_port_that_serves_the_page() {
+  got = answers(GAME, ["/", "!tictactoe_client_v3_probe.loft"]);
+  if len(got) == 0 { return; }
+  assert(got[0]!.contains(" 200 "), "{got[0]}");
+  played = got[1]!;
+  server = got[2]!;
+  assert(played.contains("code 0"), "{played}\n{server}");
+  from = 0;
+  for step in ["place X 0,0", "place O 0,1", "place X 1,0", "place O 0,2", "place X 2,0", "gameover X", "ok"] {
+    at = played.find("v3-probe: {step}");
+    assert(at != null && at >= from, "{step} after {from}:\n{played}");
+    from = at ?? 0;
+  }
+  for step in ["X at 0,0", "O at 0,1", "X at 1,0", "O at 0,2", "X at 2,0", "gameover X"] {
+    assert(server.contains("v3-game: {step}"), "{step}:\n{server}");
+  }
+}

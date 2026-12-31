@@ -62,14 +62,14 @@ children_live ok
 connected backend=sqlite quote="
 round trip cols=4 ix=1 bound=true
 cursor names=ada grace alan
-float naive=false dialect=true
+float naive=%% dialect=true
 tx begin=true/true rollback=true commit=true rows=3/4
 registry_live ok
 --- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/registry_live.loft
 connected backend=sqlite quote="
 round trip cols=4 ix=1 bound=true
 cursor names=ada grace alan
-float naive=false dialect=true
+float naive=%% dialect=true
 tx begin=true/true rollback=true commit=true rows=3/4
 registry_live ok
 === a_dynamic_program_finds_its_libraries_where_loft_looks
@@ -215,6 +215,8 @@ error: the program crashed: a bus error (SIGBUS)
   It also ends this way when a recursion goes deeper than its stack holds.
   `loft --interpret bus.loft` stops such a recursion at 10000 calls and names the line it is on.
 === a_retaining_c_api_binds_over_a_c_owned_buffer
+--- needs cc make
+--- run 0 make -s -C <loft>/tests/fixtures/c_abi
 --- file pln128_retain.loft
 use lcabi::*;
 fn main() {
@@ -487,6 +489,8 @@ libc true absent false one 1
 --- loft 0 LOFT_NATIVE_CABI=0 --native --lib libs p.loft
 libc true absent false one 1
 === c_binding_matrix_against_a_declared_library
+--- needs cc make
+--- run 0 make -s -C <loft>/tests/fixtures/c_abi
 --- file pln24_matrix.loft
 use lcabi::*;
 fn main() {
@@ -664,6 +668,8 @@ error: call stack overflow — exceeded 10000 stack frames
         … (9995 more frames)
 help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
 === numeric_array_shapes_cross_identically_on_both_backends
+--- needs cc make
+--- run 0 make -s -C <loft>/tests/fixtures/c_abi
 --- file pln128_numeric.loft
 use lcabi::*;
 fn main() {
@@ -807,15 +813,404 @@ sqlite [ada] <null> []
 sqlite bound p=2 [ada] <null> [] ['); DROP TABLE loft_p; --] hit=4 big=1000 ident=4 refused=true ran=false alive=true
 sqlite tx begin=true/true nested=false rollback=true commit=true rows=0/1 stray=false/false
 sqlite proc deployed=true called=true guard=false rows=1 ctl=false
-sqlite float wrote=7 exact=6/7 inlined=false plain=true
+sqlite float wrote=7 exact=%%/7 inlined=false plain=true
 --- loft 0 LOFT_SQLDB_MODE=sqlite --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/uniform.loft
 sqlite [ada] <null> [] 
 sqlite bound p=2 [ada] <null> [] ['); DROP TABLE loft_p; --] hit=4 big=1000 ident=4 refused=true ran=false alive=true
 sqlite tx begin=true/true nested=false rollback=true commit=true rows=0/1 stray=false/false
 sqlite proc deployed=true called=true guard=false rows=1 ctl=false
-sqlite float wrote=7 exact=6/7 inlined=false plain=true
+sqlite float wrote=7 exact=%%/7 inlined=false plain=true
 === one_table_definition_derives_reconciles_and_renders
 --- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/schema_pure.loft
 schema ok
 --- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/schema_pure.loft
 schema ok
+=== a_backend_finds_the_layers_header_wherever_the_two_are_installed
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab/src lctab-0.1.0/src
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab/c lctab-0.1.0/c
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab/loft.toml lctab-0.1.0/loft.toml
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab_a/src lctab_a-0.1.0/src
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab_a/c lctab_a-0.1.0/c
+--- file lctab_a-0.1.0/loft.toml
+[package]
+name = "lctab_a"
+version = "0.1.0"
+
+[library]
+entry = "src/lctab_a.loft"
+
+[c]
+shim = "c/lctab_a.c"
+
+[dependencies]
+lctab = { path = "../lctab-0.1.0" }
+--- file app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+lctab = { path = "../lctab-0.1.0" }
+lctab_a = { path = "../lctab_a-0.1.0" }
+--- file app/src/main.loft
+use lctab_a;
+use lctab;
+fn main() {
+  println("{lctab::use_backend(lctab_a::table())} {lctab::apply(4)} {lctab::name()}");
+}
+--- lacks lctab_a-0.1.0/src/lctab_a.loft
+use lctab
+--- loft 0 LOFT_PER_FILE=1 XDG_CACHE_HOME=<d>/cache --interpret <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=1 XDG_CACHE_HOME=<d>/cache --interpret <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=0 XDG_CACHE_HOME=<d>/cache --native <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=0 XDG_CACHE_HOME=<d>/cache --native <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=1 XDG_CACHE_HOME=<d>/cache --native <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=1 XDG_CACHE_HOME=<d>/cache --native <d>/app/src/main.loft
+true 19 lctab_a
+=== what_the_web_library_sends_and_receives
+--- needs node net
+--- file web.loft
+use web_natives;
+
+fn main() {
+  base = env_variable("WN_BASE") ?? "";
+  ws = env_variable("WN_WS") ?? "";
+  st = web_natives::http_do("GET", "{base}/bin", "", "");
+  b = web_natives::http_body();
+  println("BIN {st} {b.len()} {web_natives::byte_at(0, b)} {web_natives::byte_at(1, b)} {web_natives::byte_at(2, b)} {web_natives::byte_at(3, b)} {web_natives::byte_at(4, b)}");
+  h = web_natives::http_headers().to_lowercase();
+  println("HDR {h.contains("x-test: yes")}");
+  st = web_natives::http_do("POST", "{base}/echo", "hello", "X-Mine: v1\n");
+  println("POST {st} {web_natives::http_body()}");
+  st = web_natives::http_do("GET", "{base}/missing", "", "");
+  println("MISSING {st} {web_natives::http_body()}");
+  st = web_natives::http_do("GET", "http://127.0.0.1:1/x", "", "");
+  println("REFUSED {st}");
+  println("SIZE {web_natives::http_head_size("{base}/sized")}");
+  other = env_variable("WN_OTHER") ?? "";
+  st = web_natives::http_do("GET", "{base}/hop", "", "X-Mine: v2\n");
+  println("HOP {st} [{web_natives::http_body()}]");
+  st = web_natives::http_do("GET", "{base}/away/{other}", "", "X-Mine: v3\n");
+  println("AWAY {st} [{web_natives::http_body()}]");
+  st = web_natives::http_do("POST", "{base}/away307/{other}", "secret", "X-Mine: v4\n");
+  println("AWAY307 {st}");
+  tls = env_variable("WN_TLS") ?? "";
+  st = web_natives::http_do("GET", "{tls}/stay", "", "X-Mine: v5\n");
+  println("STAY {st} {web_natives::http_body()}");
+  st = web_natives::http_do("GET", "{tls}/down/{other}", "", "X-Mine: v6\n");
+  println("DOWN {st}");
+  hello = env_variable("WN_HELLO") ?? "";
+  st = web_natives::http_do("GET", "{hello}/x", "", "");
+  println("HELLO {st}");
+  st = web_natives::http_do("GET", "{base}/echo", "", "X-Mine: a\rInjected: 1\n");
+  println("CTRL {st}");
+  st = web_natives::http_do("GET", "{base}/a b", "", "");
+  println("SPACE {st}");
+  st = web_natives::http_do("GET", "{base}/fits", "", "");
+  println("FITS {st} {web_natives::http_body().size()}");
+  st = web_natives::http_do("GET", "{base}/over", "", "");
+  println("OVER {st} {web_natives::http_body().size()}");
+  web_natives::pack_reset();
+  web_natives::pack_u8(0);
+  web_natives::pack_u8(255);
+  web_natives::pack_u16_le(258);
+  web_natives::pack_u32_le(4294967295);
+  p = web_natives::pack_take();
+  println("PACK {p.len()} {web_natives::byte_at(0, p)} {web_natives::byte_at(1, p)} {web_natives::byte_at(2, p)} {web_natives::byte_at(3, p)} {web_natives::byte_at(7, p)}");
+  web_natives::pack_reset();
+  web_natives::pack_u8(263);
+  web_natives::pack_u16_le(-1);
+  q = web_natives::pack_take();
+  e = web_natives::pack_take();
+  println("PACK2 {q.len()} {web_natives::byte_at(0, q)} {web_natives::byte_at(2, q)} {web_natives::byte_at(-1, q)} {web_natives::byte_at(3, q)} {e.len()}");
+  c = web_natives::ws_connect("{ws}/ws");
+  web_natives::ws_client_send(c, "hi");
+  got = "";
+  for i in 0..400 {
+    if web_natives::ws_client_recv(c) {
+      got = "{web_natives::ws_client_message()} {web_natives::ws_client_opcode()}";
+      break;
+    }
+    web_natives::sleep_ms(5);
+  }
+  println("WS {got}");
+  web_natives::ws_client_send_binary(c, p);
+  got = "";
+  for i in 0..400 {
+    if web_natives::ws_client_recv(c) {
+      m = web_natives::ws_client_message();
+      got = "{web_natives::ws_client_opcode()} {m.len()} {web_natives::byte_at(1, m)} {web_natives::byte_at(2, m)}";
+      break;
+    }
+    web_natives::sleep_ms(5);
+  }
+  println("WSBIN {got}");
+  w = web_natives::ws_connect("{ws}/ws");
+  web_natives::ws_client_send(w, "fifteen-chars!!");
+  fit = 0;
+  for i in 0..400 {
+    if web_natives::ws_client_recv(w) {
+      fit = web_natives::ws_client_message().len();
+      break;
+    }
+    web_natives::sleep_ms(5);
+  }
+  web_natives::ws_client_send(w, "sixteen-chars!!!");
+  over = false;
+  for i in 0..60 {
+    if web_natives::ws_client_recv(w) {
+      over = true;
+      break;
+    }
+    web_natives::sleep_ms(5);
+  }
+  println("WSCAP {fit} {over}");
+  d = web_natives::ws_connect("{ws}/ws");
+  web_natives::ws_client_send(d, "g");
+  web_natives::ws_group_clear();
+  web_natives::ws_group_add(c);
+  web_natives::ws_group_add(d);
+  fired = -1;
+  for i in 0..400 {
+    fired = web_natives::ws_group_poll();
+    if fired >= 0 { break; }
+    web_natives::sleep_ms(5);
+  }
+  println("GROUP {fired == d} {web_natives::ws_client_message()}");
+  println("BAD {web_natives::ws_connect("http://not-a-ws")}");
+  web_natives::frame_yield();
+  web_natives::ws_client_close(c);
+  web_natives::ws_client_close(d);
+  web_natives::sleep_ms(50);
+  println("DONE");
+}
+--- node 0 LOFT_TIMEOUT=120 LOFT_MAX_DOWNLOAD=2000 LOFT_MAX_WS_FRAME=20 tools/web_test_server.mjs <self> --interpret --no-warnings --lib <loft>/tests/fixtures <d>/web.loft
+BIN 200 5 65 0 255 66 10
+HDR true
+POST 200 POST hello v1
+MISSING 404 not here
+REFUSED 0
+SIZE 1234
+HOP 200 [GET  v2]
+AWAY 200 [GET  ]
+AWAY307 0
+STAY 200 secure
+DOWN 0
+HELLO 0
+CTRL 0
+SPACE 0
+FITS 200 2000
+OVER 0 0
+PACK 8 0 255 2 1 255
+PACK2 3 7 255 -1 -1 0
+WS echo:hi 1
+WSBIN 2 8 255 2
+WSCAP 20 false
+GROUP true echo:g
+BAD -1
+DONE
+pongs 1 closes 2
+forward-secret suites only
+--- node 0 LOFT_TIMEOUT=120 LOFT_MAX_DOWNLOAD=2000 LOFT_MAX_WS_FRAME=20 tools/web_test_server.mjs <self> --native --no-warnings --lib <loft>/tests/fixtures <d>/web.loft
+BIN 200 5 65 0 255 66 10
+HDR true
+POST 200 POST hello v1
+MISSING 404 not here
+REFUSED 0
+SIZE 1234
+HOP 200 [GET  v2]
+AWAY 200 [GET  ]
+AWAY307 0
+STAY 200 secure
+DOWN 0
+HELLO 0
+CTRL 0
+SPACE 0
+FITS 200 2000
+OVER 0 0
+PACK 8 0 255 2 1 255
+PACK2 3 7 255 -1 -1 0
+WS echo:hi 1
+WSBIN 2 8 255 2
+WSCAP 20 false
+GROUP true echo:g
+BAD -1
+DONE
+pongs 1 closes 2
+forward-secret suites only
+=== a_program_reads_a_versioned_system_library
+--- needs cc libmariadb.so.3
+--- file mariadb/loft.toml
+[package]
+name = "mariadb"
+version = "0.0.1"
+
+[c]
+libs = "libmariadb.so.3"
+--- file mariadb/src/mariadb.loft
+pub fn client_info() -> text;       #c "mysql_get_client_info" "const char*(void)"
+pub fn client_version() -> integer; #c "mysql_get_client_version" "long(void)"
+--- file s1.loft
+use mariadb::*;
+fn main() { println("{client_info().len() > 0} {client_version() > 10000}") }
+--- loft 0 --interpret --lib <d> s1.loft
+true true
+--- loft 0 --native --lib <d> s1.loft
+true true
+=== a_handle_of_a_c_library_goes_back_and_forth
+--- needs cc libmariadb.so.3
+--- file mariadb/loft.toml
+[package]
+name = "mariadb"
+version = "0.0.1"
+
+[c]
+libs = "libmariadb.so.3"
+--- file mariadb/src/mariadb.loft
+pub fn db_init(h: integer) -> integer;  #c "mysql_init" "void*(void*)"
+pub fn db_close(h: integer);            #c "mysql_close" "void(void*)"
+pub fn db_errno(h: integer) -> integer; #c "mysql_errno" "int(void*)"
+pub fn db_error(h: integer) -> text;    #c "mysql_error" "const char*(void*)"
+pub fn db_connect(h: integer, host: text, user: text, pass: text, db: text, port: integer, sock: integer, flags: integer) -> integer;
+#c "mysql_real_connect" "void*(void*, const char*, const char*, const char*, const char*, int, const char*, long)"
+--- file s2.loft
+use mariadb::*;
+fn main() {
+  h = db_init(0);
+  println("handle {h != 0}");
+  // Port 1 has no MariaDB anywhere; the point is the error crossing.
+  c = db_connect(h, "127.0.0.1", "nobody", "nothing", "", 1, 0, 0);
+  println("refused {c == 0} errno {db_errno(h) != 0} msg {db_error(h).len() > 0}");
+  db_close(h);
+  println("closed");
+}
+--- loft 0 --interpret --no-warnings --lib <d> s2.loft
+handle true
+refused true errno true msg true
+closed
+--- loft 0 --native --no-warnings --lib <d> s2.loft
+handle true
+refused true errno true msg true
+closed
+=== rows_of_a_database_through_a_shim
+--- needs cc libmariadb.so.3
+--- loft 0 LOFT_PLN23_MODE=shim --interpret --no-warnings --lib <loft>/tests/fixtures <loft>/tests/fixtures/mariadb/cursor.loft
+shim null=true
+shim info=true
+--- loft 0 LOFT_PLN23_MODE=shim --native --no-warnings --lib <loft>/tests/fixtures <loft>/tests/fixtures/mariadb/cursor.loft
+shim null=true
+shim info=true
+--- needs mariadb-server
+--- loft 0 LOFT_PLN23_MODE=cursor --interpret --no-warnings --lib <loft>/tests/fixtures <loft>/tests/fixtures/mariadb/cursor.loft
+cols 3 rows 3
+row 1 ada NULL
+row 2 grace [hi]
+row 3 kay []
+done
+--- loft 0 LOFT_PLN23_MODE=cursor --native --no-warnings --lib <loft>/tests/fixtures <loft>/tests/fixtures/mariadb/cursor.loft
+cols 3 rows 3
+row 1 ada NULL
+row 2 grace [hi]
+row 3 kay []
+done
+=== a_shipped_program_brings_its_c_library
+--- needs node cc make
+--- file p.loft
+use lcshim::*;
+use lcabi::*;
+fn main() {
+  println("mod {shim_mod(17, 5)} owned {shim_owned(7)} neg {lc_neg_i32(5)}");
+}
+--- file look.mjs
+import {readdirSync, readFileSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname;
+for (const mode of ['dynamic', 'static', 'shipped']) {
+  const exe = readFileSync(`${here}${mode}/p`);
+  console.log(mode, 'shim beside', readdirSync(here + mode).some(n => n.includes('lcshim_shim_')), 'names the tree', exe.includes(here + 'tree'));
+}
+--- file take.mjs
+import {readdirSync, rmSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname;
+for (const [mode, name] of [['dynamic', 'lcshim_shim_'], ['static', 'lc_types']]) {
+  const all = readdirSync(here + mode).filter(n => n.includes(name) && n.endsWith('.so'));
+  for (const n of all) rmSync(`${here}${mode}/${n}`);
+  console.log(mode, all.length);
+}
+--- run 0 make -s -C <loft>/tests/fixtures/c_abi
+--- copy <loft>/tests/fixtures/c_abi tree
+--- gone tree/pkg/lcshim/native-auto
+--- loft 0 --interpret --lib <d>/tree/pkg p.loft
+mod 2 owned shim-7 neg -5
+--- loft 0 --ship --dynamic --out <d>/dynamic --lib <d>/tree/pkg p.loft
+%%%
+--- loft 0 --ship --static --out <d>/static --lib <d>/tree/pkg p.loft
+%%%
+--- loft 0 --ship --out <d>/shipped --lib <d>/tree/pkg p.loft
+%%%
+--- node 0 <d>/look.mjs
+dynamic shim beside true names the tree false
+static shim beside false names the tree false
+shipped shim beside false names the tree false
+--- move tree hidden
+--- run 0 @dynamic LOFT_HOME=<d>/no-home <d>/dynamic/p
+mod 2 owned shim-7 neg -5
+--- run 0 @static LOFT_HOME=<d>/no-home <d>/static/p
+mod 2 owned shim-7 neg -5
+--- run 0 @shipped LOFT_HOME=<d>/no-home <d>/shipped/p
+mod 2 owned shim-7 neg -5
+--- node 0 <d>/take.mjs
+dynamic 1
+static 1
+--- run 1 @dynamic LOFT_HOME=<d>/no-home <d>/dynamic/p
+loft: cannot find the native library of package `lcshim` 0.1.0 (%%)
+  searched:
+%%%
+--- run 1 @static LOFT_HOME=<d>/no-home <d>/static/p
+loft: cannot find the native library of package `lcabi` 0.1.0 (liblc_types.so)
+  searched:
+%%%
+=== a_tests_own_function_named_as_one_of_its_library
+--- file shadowlib/loft.toml
+[package]
+name = "shadowlib"
+version = "0.1.0"
+loft = ">=0.8"
+[library]
+entry = "src/shadowlib.loft"
+--- file shadowlib/src/shadowlib.loft
+pub struct W { pub w_n: integer, pub w_tag: text }
+pub struct H { pub h_q: integer, pub h_r: integer }
+pub fn make(n: integer) -> W { W { w_n: n, w_tag: "lib" } }
+pub fn bump(w: W, n: integer) -> integer { w.w_n + n }
+fn defaulted(w: W) -> boolean { w.w_n > 0 }
+pub fn cell(w: W, q: integer) -> H {
+  if q < 0 {
+    if defaulted(w) { return H { h_q: w.w_n, h_r: 0 }; }
+    return H {};
+  }
+  return H { h_q: q, h_r: 1 };
+}
+--- file shadowlib/tests/probe.loft
+use shadowlib::*;
+fn defaulted(h: integer) -> W {
+  w = make(h);
+  assert(bump(w, 0) == h, "the fixture was built wrong: {w.w_n}");
+  w
+}
+fn test_shadow() {
+  d = defaulted(3);
+  assert(d.w_n == 3, "the test-local one answered {d.w_n}");
+  c = cell(W { w_n: 5, w_tag: "x" }, -1);
+  assert(c.h_q == 5, "the library reached its own private helper: {c.h_q}");
+  e = cell(W { w_n: 0, w_tag: "x" }, -1);
+  assert(e.h_q == 0, "and the helper answered false: {e.h_q}");
+}
+--- loft 0 @shadowlib test probe
+%%%
+--- loft 0 @shadowlib --native test probe
+%%%

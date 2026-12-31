@@ -221,6 +221,17 @@ fn test_the_c_reaches_a_stores_type_through_its_translation() {
   assert(bad.len() == 0, "LOFT_KNOWN / LOFT_SET_KNOWN, or say LOFT_RAW_KNOWN: {bad}");
 }
 
+// The first text pushed onto an empty one takes the slow way, so the C compiler is not told that it is a rare one:
+// a function so marked is built for size, and a text built anew for each call then costs four times as much.
+fn test_the_first_push_onto_a_text_is_no_rare_way() {
+  heads: vector<text> = [];
+  for line in read("src/c/loft_text.h").split('\n') {
+    if line.contains("void loft_push_slow(") && trimmed(line).ends_with("{{") { heads += [line]; }
+  }
+  assert(heads.len() == 1, "one loft_push_slow: {heads}");
+  assert(!heads[0]!.contains("LOFT_COLD"), heads[0]!);
+}
+
 // `(R-TableHandle)` — a handle keeps what a table's header says, so the header has one writer: it gives the store
 // a new generation, and the handles read again.
 fn test_the_header_of_a_table_has_one_writer() {

@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F56 — the SSH client of the `net` component on both backends: a session signed in with a password, its shell, and the
+// host key it holds on to; against a server of the same sources (`tests/fixtures/ssh_natives/test_sshd.c`).
+//
+// CHANNEL: what the two programs of `tests/fixtures/ssh_natives` print.
+// WITNESS: the fingerprint of the host key, worked out here from the point the server prints; a wrong password, another
+// key for a known host and a key that is too short, which are all refused.
+// HOLDS: a machine without bash or a compiler that takes gcc's words, where both tests stop at their first line.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+const BOTH = ["--interpret", "--native"];
+
+// `serve <words…>` starts the server and reads its first two lines (`KEYLINE`, `P`); `ask <program>` runs it.
+const START = `set -u; loft=$1; top=$2; road=$3; W=$4; mkdir -p "$W"; cd "$W"
+src=$top/src/c/tls; fix=$top/tests/fixtures
+cc -std=c11 -O1 -w -I"$src" -I"$src/bearssl" "$fix/ssh_natives/test_sshd.c" "$src/loft_tls.c" "$src"/bearssl/*.c -o sshd || {{ echo "no server"; exit 1; }}
+serve() {{ mkfifo said; ./sshd "$@" >said & G=$!; exec 3<said; read -r KEYLINE <&3; P=
+  case $KEYLINE in PORT*) L=$KEYLINE ;; *) while read -r L <&3; do case $L in PORT*) break ;; esac; done ;; esac; P=${{L#PORT }}; }}
+ask() {{ env -u LOFT_COMPONENTS LOFT_TIMEOUT=240 LOFT_SSH_TRACE=1 SSH_PORT="$P" "$loft" $road --no-warnings --lib "$fix" "$fix/ssh_natives/$1" 2>err || cat err; }}
+`;
+
+fn told(road: text, steps: text) -> text {
+  top = "{source_dir()}/../..";
+  at = "{temp_dir() ?? "."}/loft-ssh-{ticks()}";
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "{START}\n{steps}\nkill $G 2>/dev/null; cd /; rm -rf \"$W\"", "sh", said::beside(), top, road, at];
+  c.refused = "";
+  r = c.run(timeout: 280000);
+  assert(!r.timed_out, "{road}: no end\n{r.stdout}{r.stderr}");
+  "{r.stdout}{r.stderr}"
+}
+
+// (`cl` takes other words than the ones this server is built with.)
+fn held_here() -> boolean {
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "case $OSTYPE in msys*|cygwin*) exit 1 ;; esac; command -v cc >/dev/null && command -v mkfifo >/dev/null"];
+  c.refused = "";
+  c.run(timeout: 20000).ok
+}
+
+// A key is told as OpenSSH does: SHA-256 of its name, its curve and its point, each after its length, in base64.
+#test
+fn test_a_session_and_its_shell() {
+  if !held_here() { return; }
+  for b in BOTH {
+    got = told(b, `serve 2; H=${{KEYLINE#HOSTKEY }}
+hex() {{ printf "$(printf %s "$1" | sed 's/../\\\\x&/g')"; }}
+{{ hex 00000013; printf ecdsa-sha2-nistp256; hex 00000008; printf nistp256; hex "$(printf %08x $((${{#H}} / 2)))"; hex "$H"; }} >blob
+D=$({{ sha256sum blob 2>/dev/null || shasum -a 256 blob; }} | cut -c1-64); echo "KEY SHA256:$(hex "$D" | base64 | tr -d '=')"
+ask interact.loft`);
+    key = got[0..got.find("\n") ?? 0];
+    want = "{key}\nBADPW true false false\nCONNECT true true\n{key}\nLOGIN true\nSHELL true true\nSTART READY vt100 80x24\nRESIZE SIZE 132x43\nECHO hello there\nBYTES 257 32640 true -1\nBIG 3000000 true\nCOUNT 200000 16860460\nIDLE [] true\nEXIT false\nCLOSED [] false false false\nUNKNOWN [] false false []\nREFUSED -1\n";
+    assert(len(key) == 54 && got == want, "{b}:\n{got}");
+  }
+}
+
+// A host that comes back with the key it had is let in, one with another key is not, and an RSA key counts from 2048 bits.
+#test
+fn test_the_key_of_a_host_is_held() {
+  if !held_here() { return; }
+  for b in BOTH {
+    got = told(b, "serve 3 ecdsa,rsa1024,rsa2048; ask host_keys.loft");
+    want = "SESSION true true\nSTART READY vt100 80x24\nSAME REKEYED true true\nECHO still here\nOTHER false []\nRSA1024 -1\nRSA2048 true true 50 true\n";
+    assert(got == want, "{b}:\n{got}");
+  }
+}

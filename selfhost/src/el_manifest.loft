@@ -31,7 +31,7 @@ fn answered(e: el::El, root: text, name: text) -> boolean {
 // is held against the registry's index as it lies on this machine; without an index nothing is
 // said, and nothing is fetched.
 pub fn judge_own(e: el::El) {
-  if e.default || e.entry == "" {
+  if e.default || e.entry == "" || e.for_a_user {
     return;
   }
   root = el_def_package::package_root(el::absolute(e.entry));

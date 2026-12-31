@@ -614,3 +614,64 @@ compat check `dep` --full: verifying all 1 release(s), budget 600s
 
 compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
   Either restore compatibility, or raise `data_compatible_with` past them to declare the break.
+=== compat_full_window_budget_overrun_fails_the_release
+--- file .loft/registry/s7pkg-0.1.0/loft.toml
+[package]
+name = "s7pkg"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+[library]
+entry = "src/s7pkg.loft"
+--- file .loft/registry/s7pkg-0.1.0/src/s7pkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- file .loft/registry/s7pkg-0.2.0/loft.toml
+[package]
+name = "s7pkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+[library]
+entry = "src/s7pkg.loft"
+--- file .loft/registry/s7pkg-0.2.0/src/s7pkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- file .loft/registry/s7pkg-0.3.0/loft.toml
+[package]
+name = "s7pkg"
+version = "0.3.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+[library]
+entry = "src/s7pkg.loft"
+--- file .loft/registry/s7pkg-0.3.0/src/s7pkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- file- index.json
+{"schema_version":1,"packages":{}}
+--- file pkg/loft.toml
+[package]
+name = "s7pkg"
+version = "0.4.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+[library]
+entry = "src/s7pkg.loft"
+--- file pkg/src/s7pkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- loft 0 @pkg LOFT_COMPAT_BUDGET=600 LOFT_HOME=<d> LOFT_REGISTRY_URL=file://<d>/index.json compat check --full --allow-unsigned
+compat check `s7pkg` --full: verifying all 3 release(s), budget 600s
+  0.1.0: drop-in
+  0.2.0: drop-in
+  0.3.0: drop-in
+compat check `s7pkg` --full: whole claim verified in %%s (3 release(s))
+--- holds .loft/registry/index.json
+{"schema_version":1,"packages":{}}
+--- loft 1 @pkg LOFT_COMPAT_BUDGET=0 LOFT_HOME=<d> LOFT_REGISTRY_URL=file://<d>/index.json compat check --full --allow-unsigned
+compat check `s7pkg` --full: verifying all 3 release(s), budget 0s
+
+compat check `s7pkg` --full: BUDGET EXCEEDED after 0 of 3 release(s) — 3 never checked.
+  This release claims more than it proved, so the claim is NOT verified and this is a failure rather than a partial pass.
+  Narrow the claim (raise `api_compatible_with`, which shrinks the window) or split the suite. Raise the ceiling with LOFT_COMPAT_BUDGET=<seconds> only when the window is genuinely that large.

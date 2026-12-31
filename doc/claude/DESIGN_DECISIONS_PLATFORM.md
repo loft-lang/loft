@@ -736,3 +736,19 @@ state the trust.  tests/native.rs `a_read_past_a_shortened_mapped_file_names_its
 the crash report on both backends.  A robust `file_map` that survives other writers is a
 separate change, tested platform by platform.
 Records: C179 (a mapped file is one of the read-only sources).
+
+## C222 — `self-update` follows the kind of loft that runs; a version by name is the user's choice
+
+**Decision.** A version whose last part is a day of eight digits is a daily build.  Without a version, `loft self-update`
+moves a release to the newest release only, and a daily build to the newest of the newest daily build and the newest
+release, upwards only.  With a version it installs exactly that one, also an older one and also of the other kind; an
+advisory against it is told first.  A release comes from the signed index.  A daily build comes from the page of its own
+version, checked against the checksum on that page, and the command says that no signature vouches for it.
+**Why.** Whoever installed a daily build asked for the code of `main`, and whoever installed a release did not.  The
+index chooses upwards only, so that a registry rolled back cannot walk a user onto a flagged release; a user who names a
+version has chosen it.  The files on the page of a version never change, where those of `daily` may be replaced while they
+are fetched.
+**Risk.** The checksum of a daily build stands beside the build itself: it finds a broken download and not a page that
+somebody took over.
+**Revisit when** daily builds get a signature.
+Decided 2026-12-31 (loft#3663).

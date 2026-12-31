@@ -82,7 +82,8 @@ pub fn base_of(o: Own) -> integer? {
 // `let Own::Join { base } = own && base != u16::MAX`.
 pub fn named_join_base(o: Own) -> integer? {
   match o {
-    Join { base } => if base == MAX { null } else { base },
+    // (`LOFT_NO_JOIN_OWN`: no bind asks which arm answered, the raw path that the control of the made-up programs needs.)
+    Join { base } => if base == MAX || env_variable("LOFT_NO_JOIN_OWN") != null { null } else { base },
     _ => null,
   }
 }

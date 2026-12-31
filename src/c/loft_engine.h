@@ -916,10 +916,16 @@ static int64_t loft_rebuild_status(loft_cx *cx);
 static loft_text loft_kernel_rebuild_artifact(loft_cx *cx);
 static const char *loft_rebuild_failure(loft_cx *cx);
 static uint8_t loft_swap_start(loft_cx *cx, loft_str artifact);
+static int loft_rb_is_ship(loft_cx *cx);
 /* `D!:swap dev` asked for the program interpreted again, not a binary: the swap step spawns the
  * driver with `--interpret`, the libraries and the source (`LOFT_LIVE_*`).  Read and cleared by
  * the swap. */
 LOFT_STATE int loft_sw_dev_next LOFT_INIT(0);
+/* `D!:swap fast` asked for the shipped binary: the next build rebuilds at that tier too. */
+LOFT_STATE int loft_sw_fast_next LOFT_INIT(0);
+/* The program here is run by an interpreter built on this runtime, which says so.  Its next self is
+ * the program interpreted again, unless `swap fast` asks for the binary: a rebuild keeps the debugger. */
+LOFT_STATE int loft_sw_interpreted LOFT_INIT(0);
 /* `D!:rebuild fast` asked for the shipped tier (`--ship`), the speed the game ships at; a build
  * swapped in at full speed (`LOFT_LIVE_SHIP=1`) rebuilds at it too. */
 LOFT_STATE int loft_rb_ship_next LOFT_INIT(0);
@@ -952,12 +958,15 @@ static int loft_eh_debug_dispatch(loft_cx *cx, const char *cmd, size_t n, loft_t
         else snprintf(b, sizeof b, "D:rebuild %lld", (long long) st);
         loft_push_cstr(cx, r, b);
     } else if (LOFT_VERB("swap")) {
-        /* `auto` and `fast`: the rebuilt binary, the tier this build already is.  `dev`: the
+        /* `auto`: the tier this program runs at.  `fast`: the rebuilt binary, which must be the
+         * shipped one, for a speed that is measured must be the speed the game has.  `dev`: the
          * program interpreted again, for its debugger — the driver is the target, and the swap
          * step hands it `--interpret`, the libraries and the source. */
         loft_text target = { 0, 0, 0 };
-        int dev = an == 3 && memcmp(arg, "dev", 3) == 0;
-        if (dev) {
+        int dev = an == 3 && memcmp(arg, "dev", 3) == 0, fast = an == 4 && memcmp(arg, "fast", 4) == 0;
+        if (fast && !loft_rb_is_ship(cx)) {
+            fputs("loft-swap: full speed takes the shipped build \xe2\x80\x94 `rebuild fast` first, then `swap fast`\n", stderr);
+        } else if (dev) {
             const char *driver = getenv("LOFT_LIVE_DRIVER"), *src = getenv("LOFT_LIVE_SRC");
             if (driver && *driver && src && *src) loft_push_cstr(cx, &target, driver);
             else fputs("loft-swap: back to the interpreter needs the loft driver that started this build\n", stderr);
@@ -967,7 +976,7 @@ static int loft_eh_debug_dispatch(loft_cx *cx, const char *cmd, size_t n, loft_t
             loft_push(cx, &target, arg, an);
         }
         uint8_t ok = target.len > 0 && loft_swap_start(cx, loft_view(cx, &target));
-        if (ok) loft_sw_dev_next = dev;
+        if (ok) loft_sw_dev_next = dev, loft_sw_fast_next = fast;
         loft_text_free(cx, &target);
         loft_push_cstr(cx, r, ok ? "D:swap true" : "D:swap false");
     } else if (LOFT_VERB("quit")) {
@@ -2322,7 +2331,7 @@ static void loft_sw_reset(loft_cx *cx) {
     loft_sw.ready = loft_sw.snap = 0;
     loft_sw.pid = -1;
     loft_sw.phase = LOFT_SW_IDLE;
-    loft_sw_dev_next = 0;
+    loft_sw_dev_next = loft_sw_fast_next = 0;
 }
 
 /* The listener kernel dropped at a handover: its listener, UDP socket and every connection
@@ -2366,23 +2375,25 @@ static int64_t loft_kernel_swap_step(loft_cx *cx) {
             loft_sw_reset(cx);
             return 0;
         }
-        /* `{ artifact }`, or for `swap dev` the program interpreted again:
+        /* `{ artifact }`, or for `swap dev` and the next self of an interpreted program:
          * `{ driver, --interpret, --lib <dir> …, source }`. */
-        const char *live_libs = loft_sw_dev_next ? getenv("LOFT_LIVE_LIBS") : 0;
+        const char *again = getenv("LOFT_LIVE_DRIVER"), *live_src = getenv("LOFT_LIVE_SRC");
+        int dev = (loft_sw_dev_next || (loft_sw_interpreted && !loft_sw_fast_next)) && again && *again && live_src && *live_src;
+        const char *live_libs = dev ? getenv("LOFT_LIVE_LIBS") : 0;
         char *libs = live_libs ? loft_sw_dup(cx, live_libs, strlen(live_libs)) : 0;
         size_t nl = 0;
         for (const char *c = libs; c && *c; c++) nl += *c == ':';
         char **argv = (char **) calloc(5 + 2 * (nl + 1), sizeof *argv);
         if (!argv) { fputs("loft: out of memory\n", stderr); abort(); }
         size_t k = 0;
-        argv[k++] = loft_sw.artifact;
-        if (loft_sw_dev_next) {
+        argv[k++] = dev ? (char *) again : loft_sw.artifact;
+        if (dev) {
             argv[k++] = (char *) "--interpret";
             for (char *d = libs ? strtok(libs, ":") : 0; d; d = strtok(0, ":")) {
                 argv[k++] = (char *) "--lib";
                 argv[k++] = d;
             }
-            argv[k++] = (char *) getenv("LOFT_LIVE_SRC");
+            argv[k++] = (char *) live_src;
         }
         argv[k] = 0;
         /* `@C172` — the next build answers the token this one's agents hold. */
@@ -2391,10 +2402,13 @@ static int64_t loft_kernel_swap_step(loft_cx *cx) {
 #else
         const char *tok = 0;
 #endif
-        const char *set[] = { "LOFT_RESUME", loft_sw.snap, "LOFT_SWAP_READY", loft_sw.ready, tok ? "LOFT_DEBUG_TOKEN" : 0, tok, 0 };
+        const char *set[] = { "LOFT_RESUME", loft_sw.snap, "LOFT_SWAP_READY", loft_sw.ready, 0, 0, 0, 0, 0 };
+        size_t ns = 4;
+        if (tok) set[ns++] = "LOFT_DEBUG_TOKEN", set[ns++] = tok;
+        if (loft_sw_fast_next) set[ns++] = "LOFT_LIVE_SHIP", set[ns++] = "1";
         /* Dispatch reset: the new process runs the edited program; one interpreted again is
          * back on the development tier. */
-        const char *unset[] = { "LOFT_FLIP_FNS", loft_sw_dev_next ? "LOFT_LIVE_SHIP" : 0, 0 };
+        const char *unset[] = { "LOFT_FLIP_FNS", dev ? "LOFT_LIVE_SHIP" : 0, 0 };
         long pid = loft_sw_spawn(cx, argv, set, unset, 0, 0, 1);
         free(argv);
         free(libs);
@@ -2404,7 +2418,7 @@ static int64_t loft_kernel_swap_step(loft_cx *cx) {
             loft_sw_reset(cx);
             return 0;
         }
-        fprintf(stderr, "loft-swap: booting %s (meaning frozen)\n", loft_sw.artifact);
+        fprintf(stderr, "loft-swap: booting %s%s (meaning frozen)\n", dev ? live_src : loft_sw.artifact, dev ? " on the interpreter" : "");
         loft_sw.pid = pid;
         loft_sw.deadline = loft_now_us(cx) + 15000000;
         loft_sw.phase = LOFT_SW_WAITING;
@@ -2451,13 +2465,14 @@ static uint8_t loft_swap_retired(loft_cx *cx) { return loft_sw.phase == LOFT_SW_
 /* ── The background rebuild (src/live_rebuild.rs): 0 idle, 1 building, 2 ready, 3 failed ── */
 LOFT_STATE struct {
     int state;
+    int ship; /* the build in flight or ready is the shipped tier */
     long pid;
     char *snapshot;
     size_t snap_len;
     char *out, *err, *artifact;
     char failure[512];
     unsigned seq;
-} loft_rb LOFT_INIT({ 0, -1, 0, 0, 0, 0, 0, { 0 }, 0 });
+} loft_rb LOFT_INIT({ 0, 0, -1, 0, 0, 0, 0, 0, { 0 }, 0 });
 
 #ifdef LOFT_SW_CAN
 /* `spawn_build`: one background `--check --native-c` build of `src` through the driver, its output
@@ -2492,7 +2507,8 @@ static int loft_rb_spawn(loft_cx *cx, const char *driver, const char *src, char 
     /* The running build is a C build: its successor is built the same way. */
     argv[a++] = (char *) "--native-c";
     const char *live_ship = getenv("LOFT_LIVE_SHIP");
-    if (loft_rb_ship_next || (live_ship && strcmp(live_ship, "1") == 0)) argv[a++] = (char *) "--ship";
+    int ship = loft_rb_ship_next || (live_ship && strcmp(live_ship, "1") == 0);
+    if (ship) argv[a++] = (char *) "--ship";
     for (char *tok = libcopy ? strtok(libcopy, ":") : 0; tok; tok = strtok(0, ":")) {
         if (!*tok) continue;
         argv[a++] = (char *) "--lib";
@@ -2530,6 +2546,7 @@ static int loft_rb_spawn(loft_cx *cx, const char *driver, const char *src, char 
     loft_rb.snapshot = snapshot;
     loft_rb.snap_len = n;
     loft_rb.pid = pid;
+    loft_rb.ship = ship;
     loft_rb.state = 1;
     return 1;
 }
@@ -2653,6 +2670,9 @@ static int64_t loft_rebuild_status(loft_cx *cx) {
 
 /* Why the last rebuild failed, in one line; "" when none has. */
 static const char *loft_rebuild_failure(loft_cx *cx) { return loft_rb.failure; }
+
+/* Is the build that is ready the shipped one? */
+static int loft_rb_is_ship(loft_cx *cx) { return loft_rb.ship && loft_rebuild_status(cx) == 2; }
 
 /* The READY build's artifact; "" unless `rebuild_status() == 2`. */
 static loft_text loft_kernel_rebuild_artifact(loft_cx *cx) {

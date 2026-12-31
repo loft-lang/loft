@@ -6,6 +6,7 @@
 // and the tail predicates a delivery asks (`tail_kind`, `if_tail_params`, the returns in a body).
 // A part of `el_expressions`.
 use el_ex_base::*;
+use binds;
 use ir;
 use syntax::*;
 use lex;
@@ -453,7 +454,7 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
     },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if !starts_with(nm, "n_") && !starts_with(nm, "t_") {
+      if !binds::loft_named(nm) {
         return if len(args) == 0 && nm == "OpNullRefSentinel" { 0 } else { -1 };
       }
       // (A call that hands back the capture it was given, `Set { inner } => un(inner)`, answers a view
@@ -1097,7 +1098,7 @@ pub fn call_arm_params(e: el::El, vars: el_vars::Vars, arm: ir::Node) -> vector<
       match el_ir::unspan(block[0].operators[0]) {
         NdCall { def_nr } => {
           nm = el::def(e, def_nr).name;
-          if !(starts_with(nm, "n_") || starts_with(nm, "t_")) {
+          if !binds::loft_named(nm) {
             return null;
           }
           r: vector<integer> = [];

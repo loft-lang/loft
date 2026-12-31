@@ -1346,6 +1346,8 @@ pub struct El {
   pub registry: el_ask_registry::Registry,
   // The program runs open (`@FR-Disp-World`): its functions may be replaced and overloads added.
   pub open_dispatch: boolean = false,
+  // It is read for a program that uses it, so what only its author can mend is not told.
+  pub for_a_user: boolean = false,
   // The text of files that are read from here and not from where they are.
   pub overlays: vector<Overlay> = [],
   // The file `source_line` was asked about last, and its lines.

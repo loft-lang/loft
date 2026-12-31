@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 @FR-B-Ref-Reshape — a number of the program that equals the number the compiler gave a function is a number and
+// no function: what is called with it as an argument takes nothing the call it stands in could reshape.
+//
+// CHANNEL: the answer of the program for each number, and that it compiles.
+// WITNESS: a number read as a function refuses the call or answers another sum.
+// HOLDS: numbers below 500 and of 1500 and up; the library alone has some 900 definitions.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+const HEAD = `struct El {{ v: integer, t: text }}
+struct Hold {{ els: vector<El> }}
+fn count(h: Hold, k: integer) -> integer {{ len(h.els) + k }}
+fn first(h: Hold, k: integer) -> integer {{ h.els[0].v * 10 + k }}
+fn walk(h: Hold, k: integer, visit: fn(Hold, integer) -> integer) -> integer {{ if k > 0 {{ walk(h, k - 1, visit) }} else {{ visit(h, 1) }} }}
+fn named(e: El, h: Hold) -> integer {{ r = walk(h, 2, count) + walk(h, 0, first); e.v += 100; r }}
+fn hold() -> Hold {{ Hold {{ els: [El {{ v: 1, t: "one" }}, El {{ v: 2, t: "two" }}] }} }}
+`;
+
+fn test_a_constant_equal_to_a_definitions_number_takes_nothing() {
+  dir = "{temp_dir() ?? "."}/loft-numbers-{ticks()}";
+  _ = mkdir_all(dir);
+  for from in [500, 1000] {
+    each = [for k in from..from + 500 { "fn t{k}() -> integer {{ a = hold(); k = if len(a.els) > 1 {{ {k} }} else {{ 2 }}; named(a.els[0], a) * 1000 + a.els[0].v + k - {k} }}\n" }].join("");
+    calls = [for k in from..from + 500 { "  if t{k}() != 14101 {{ println(\"{k}: {{t{k}()}}\"); }}\n" }].join("");
+    _ = file("{dir}/p{from}.loft").write("{HEAD}{each}fn main() {{\n{calls}  println(\"told\");\n}}\n");
+    c: process::Command = "env LOFT_TIMEOUT=100 {process::path(said::beside())} --interpret {process::path("{dir}/p{from}.loft")}";
+    c.refused = "";
+    r = c.run(timeout: 110000);
+    assert(r.code == 0 && r.stdout == "told\n", "from {from}: {r.code}\n{r.stdout}{r.stderr}");
+  }
+  said::clear_dir(dir);
+}

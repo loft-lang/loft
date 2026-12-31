@@ -5919,6 +5919,8 @@ int64_t loft_crt_git_query(int64_t kind, int64_t stk, int64_t a, int64_t b, int6
 /* The debug channel of a program this interpreter runs (`loft_eh_live`): armed, whether a command waits,
  * the oldest one into `out` (as `loft_crt_kernel_text`; taken once it fits), an answer, and the sockets
  * served while the program stands still. */
+/* The program run from here on is interpreted: its next self is too (`loft_sw_interpreted`). */
+void loft_crt_live_interpreted(void) { loft_sw_interpreted = 1; }
 void loft_crt_live_arm(int64_t on) {
     loft_eh_live = on != 0;
     loft_eh_live_asked.len = 0;
