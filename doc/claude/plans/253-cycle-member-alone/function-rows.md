@@ -488,6 +488,66 @@ in [circle-files.md](circle-files.md).  Of the 15727 times a commit of December 
 
 No file is built sooner before R6.  R2 is the first point where the design can fail on a real fact.
 
+## The instrument: a flag that closes a body to other functions
+
+> "can we introduce a flag that will just remove the IR of functions after a file is finished to more easily find the
+> spots that still use them, in my opinion that should even work within a file because we should be able to work
+> without that data" — "it is fine to allow a set of functions on that flag"
+
+(Owner.)  **Status: designed, not built.**  It comes before R1 and goes when R7 is in.  It finds the reads a run makes; the
+490 sites of claim 9 stay the full list, and R7 is the proof.
+
+**The rule it checks:** a body is open to the function being worked on, and closed to every other one, in the same file
+too, at every moment.  "After a file is finished" cannot be the moment: every stage goes over all functions of the
+program before the next one starts, so no file is finished before the end.  "After the function's own walk" is too late as well:
+a caller that is walked first reads a body whose own walk is still to come.
+
+| Mode | A read of another function's body |
+|---|---|
+| `report` | is counted: the reading site, the function worked on, the function read |
+| `closed` | stops the run, unless the reading compiler function is on the list |
+| `remove` | cannot happen: the body is released after its last own walk; only bodies a listed reader needs are kept |
+
+`closed` can run from the first day, with every reader `report` finds on the list.  `remove` with that list
+would keep nearly every body, so it starts to mean something when the list is short.
+
+**What a run knows.**  `code` and `variables` get a type of their own that holds the number of its function; reading through it
+gives the site (`#[track_caller]`; tried in a small program).  Which function is worked on is said by the loop of the
+stage that goes over the functions, and by nothing else.  A routine that answers a fact about a callee never says it: its read would
+then count as the callee's own.
+
+**A closed body never reads as an empty one.**  "Does nothing" is a right answer for nearly every fact.  So the check sits in
+the read itself.  A special node in place of the body is not enough: every `match` with a `_` arm would take it
+in silence, in Rust and in loft.  Whether a function HAS a body stays askable: 29 sites ask only that.
+
+**The list** has one line for each compiler function that may read another body: file, name, reason.
+
+- By reader, not by the body that is read: one line is one place to repair.
+- It frees only reads of ANOTHER function's body, since one site often reads both kinds.
+- A small helper many facts go through must pass its caller's site on, or one line would stand for all of them.
+- A reader not on the list stops any run.  A line that is no longer needed shows only over the whole corpus, so that half is a
+  check of the nightly run.
+- The permanent lines: the copy of a function into its caller inside one file; a generic's template; the version made for a
+  caller; a lambda of a generic's instance; a default that may be a constant.
+- Tools that show or keep bodies are on it until R8 decides: `introspect`, the debugger, the prompt, the image,
+  the test dumps (claim 11).
+
+**What its numbers do not say.**  Many facts are kept after the first question, so a count is how often a body was walked for
+others, not how often the answer was used.  The variables are counted apart from the code: they outlive it (claim 11).
+
+**The memory gain does not show here.**  A function's body is needed by its own walks up to the last writer, and all bodies reach
+that point together.  The peak falls when a file is finished before the next one starts, which is R8.
+
+**Size of `report`, in Rust.**  Tried in a throwaway copy: with the two fields wrapped, the library stops at 308 places, nearly
+all an assignment or a construction that has to name the wrapper, and more may follow when these are cured.  The reads themselves compile unchanged.
+Besides that: the loops over all functions, 247 in the source, of which those that walk bodies must say which function is worked on;
+the counting; and a script that turns a site into file and function for the list.
+
+**In loft in loft it is larger.**  A field read cannot be caught there, so every read has to become a call of a reader:
+about 800 places that name `code` in 223 files and 760 that name `variables` in 188, counted by their text, so with some that
+are something else.  R7 needs the same change.  Whether the reader can learn its caller's place from `stack_trace()`, only for a read
+that is not the function's own, is not tried.
+
 ## The order of building, if it holds
 
 Each step runs the old and the new answer side by side and compares them exactly over the suite's
@@ -496,6 +556,7 @@ in loft and in Rust in the same work.
 
 | Step | What | Red when wrong |
 |---|---|---|
+| R0 | the flag above, `report` and then `closed` with its list | a unit differs with the flag on; a planted read of another body is not seen |
 | R1 | the reader, over today's data; it records its questions | a unit differs from before |
 | R2 | `disturbs` as a term, and the solver for it | an answer differs from `nulled_params_map`'s; finding 5's edit |
 | R3 | the other facts closed over calls (`swaps`, `whole_ref`, `dead_at`, `stored_pairs`, `removes`, `par_write`, `c_refuses`, `tuple_reads`), one at a time | the same, per fact |
