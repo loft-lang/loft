@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+pub struct Sub { pub count: integer }
+pub struct Node { pub tag: integer, pub kids: vector<Node> }
+pub struct Def { pub sub: Sub, pub code: vector<Node> }
+pub struct Holder { pub defs: vector<Def> }
+
+pub fn walk_node(n: Node, cb: fn(Node)) { cb(n); }
+
+pub fn emit_node(x: Holder, n: Node) -> integer {
+  walk_node(n, fn(_i: Node) {});
+  len(x.defs)
+}
+
+pub fn ref_set(x: Holder, idx: integer, value: Node) -> integer {
+  def = &x.defs[idx]!;
+  f = &def.sub;
+  k = emit_node(x, value);
+  f.count + k
+}

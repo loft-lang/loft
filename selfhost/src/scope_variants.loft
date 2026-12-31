@@ -2174,7 +2174,7 @@ fn flow_stmt(fl: Flow, node: ir::Node, st: St) -> St {
         lp = fl.loops[len(fl.loops) - 1]!;
         brk = copy_st(lp.breaks);
         cnt = copy_st(lp.continues);
-        fl.loops = fl.loops[0..len(fl.loops) - 1];
+        fl.loops = [for l in fl.loops[0..len(fl.loops) - 1] { l }];
         next = union(head, union(end, cnt));
         if same_st(next, head) {
           return brk;

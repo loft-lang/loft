@@ -936,8 +936,8 @@ fn walk(fw: FW, v: ir::Node, num: integer, st: Fresh) -> Fresh {
         end = seq(fw, block[0]!.operators, num + 1, copy(head));
         brk = copy(fw.brk[len(fw.brk) - 1]!);
         cont = copy(fw.cont[len(fw.cont) - 1]!);
-        fw.brk = fw.brk[0..len(fw.brk) - 1];
-        fw.cont = fw.cont[0..len(fw.cont) - 1];
+        fw.brk = [for x in fw.brk[0..len(fw.brk) - 1] { copy(x) }];
+        fw.cont = [for x in fw.cont[0..len(fw.cont) - 1] { copy(x) }];
         next = join(join(st, end), cont);
         if fresh_eq(next, head) {
           return brk;

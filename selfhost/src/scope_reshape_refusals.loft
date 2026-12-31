@@ -397,13 +397,12 @@ fn arg_references_element_in_at(b: ir::Bundle, arg: ir::Node, pv: integer, pf: i
   }
   all = sets_of(body);
   tr = Trace { queue: [t], seen: [t], names: false, resolved: !place_link_temp, depth: depth };
-  qi = 0;
   for _ in 0..100000 {
-    if qi >= len(tr.queue) {
+    if len(tr.queue) == 0 {
       break;
     }
-    cur = tr.queue[qi]!;
-    qi += 1;
+    cur = tr.queue[len(tr.queue) - 1]!;
+    tr.queue = [for q in tr.queue[0..len(tr.queue) - 1] { q }];
     for s in all.vars {
       rhs = all.rhs[s#index]!;
       if s != cur || (scope_fn::is_null(rhs)) {

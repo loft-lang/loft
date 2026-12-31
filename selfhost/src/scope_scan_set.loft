@@ -1824,11 +1824,11 @@ fn writes_a_handed_record(f: ir::Function, written: vector<integer>) -> boolean 
   for w in written {
     seen: vector<integer> = [];
     todo: vector<integer> = [w];
-    ti = 0;
-    #ends "each round advances `ti` over `todo`, and each variable is pushed at most once when added to `seen`"
-    while ti < len(todo) {
-      x = todo[ti]!;
-      ti += 1;
+    #ends "each round takes one variable off `todo`, and a variable is expanded once"
+    while len(todo) > 0 {
+      x = todo[len(todo) - 1]!;
+      // loft#3665: slice assignment while Rust builds stage 0.
+      todo = todo[0..len(todo) - 1];
       if x < 0 || x >= n || scope_fn::has(seen, x) {
         continue;
       }

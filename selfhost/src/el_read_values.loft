@@ -71,18 +71,7 @@ fn rv_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, result: ir::Ty
   n = len(ops);
   b = el_types::base(result);
   yields = !(b is TyVoid) && !(b is TyNever);
-  void_tp = ir::TyVoid;
-  out: vector<ir::Node> = [];
-  for op in ops {
-    if op#index + 1 == n && yields {
-      t = rv_value_tail(e, vars, op);
-      out += [t];
-    } else {
-      m = rv_node(e, vars, op, void_tp);
-      out += [m];
-    }
-  }
-  out
+  [for op in ops { if op#index + 1 == n && yields { rv_value_tail(e, vars, op) } else { rv_node(e, vars, op, ir::TyVoid) } }]
 }
 
 // The value a block yields: a nested statement list or an `if` is walked for the statements
