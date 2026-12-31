@@ -12,6 +12,7 @@
 // verdict turns on (`@FR-R-InPlace`, `@FR-R-Push`, `@FR-R-Mint`) are not asked here yet.
 
 use ir;
+use ir_free_order;
 use own;
 use binds;
 use loop_shape;
@@ -175,18 +176,7 @@ fn plain_record(b: ir::Bundle, t: ir::TypeT) -> boolean {
 // A vector operand — a per-iteration vector, or a vector work-ref paired by loft#1201 — stays
 // a writer.
 fn frees_a_record(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
-  if name != "OpFreeRef" && name != "OpFreeRefIfDistinct" {
-    return false;
-  }
-  v = first_var(args);
-  if v < 0 || v >= len(d.variables.variables) {
-    return false;
-  }
-  match cgen_types::base(d.variables.variables[v]!.type_def[0]!) {
-    TyReference { n: _, dep: _ } => true,
-    TyEnum { n: _, is_ref, dep: _ } => is_ref,
-    _ => false,
-  }
+  ir_free_order::releases_record(d, name, args)
 }
 
 // The hidden null-discharge buffer `args[0]` names (`__ref_p2_N`, a plain record), -1 for none.

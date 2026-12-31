@@ -3,6 +3,7 @@ port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/ir_keys.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/narrow.loft
 port	lib/loft_ir/src/own.loft

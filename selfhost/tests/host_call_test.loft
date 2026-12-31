@@ -6,8 +6,8 @@
 // arguments, typed answers, narrow-integer cell hygiene, shared definition tables, and caught
 // runtime faults (`selfhost/crt/tests/host_call_live.c`).
 //
-// @ARGS: --lib selfhost/src --lib selfhost/crt --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_cgen/src --lib lib/process/src
-use crt;
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/process/src
+use crt_os;
 use load;
 use lil_host_c;
 use process;
@@ -22,7 +22,7 @@ fn find_repo_file(rel: text) -> text {
     "{pdir}/../../../../{rel}",
   ] {
     if exists(cand) {
-      return crt::real_path(cand).replace("\\", "/");
+      return crt_os::real_path(cand).replace("\\", "/");
     }
   }
   ""
@@ -108,7 +108,7 @@ fn test_c_host_program_loads_and_calls_compiled_loft_units() {
     return;
   }
 
-  is_win = crt::windows();
+  is_win = crt_os::windows();
   ext = if is_win { ".exe" } else { "" };
   d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-host-c-{now()}-{ticks()}";
   assert(mkdir_all(d).ok(), d);
@@ -124,17 +124,17 @@ fn test_c_host_program_loads_and_calls_compiled_loft_units() {
 
   prev_cmd = env_variable("LOFT_HOST_EMIT_CMD") ?? "";
   prev_fast = env_variable("LOFT_HOST_FAST_LOFT") ?? "";
-  crt::set_env("LOFT_HOST_EMIT_CMD", "{py} \"{lil_py}\"");
+  crt_os::set_env("LOFT_HOST_EMIT_CMD", "{py} \"{lil_py}\"");
   bl = beside_loft();
   if bl != "" {
-    crt::set_env("LOFT_HOST_FAST_LOFT", bl);
+    crt_os::set_env("LOFT_HOST_FAST_LOFT", bl);
   }
 
   run_c: process::Command = "{process::path(out_bin)} {process::path(fmt_loft)}";
   rr = run_c.run(timeout: 180000);
 
-  crt::set_env("LOFT_HOST_EMIT_CMD", prev_cmd);
-  crt::set_env("LOFT_HOST_FAST_LOFT", prev_fast);
+  crt_os::set_env("LOFT_HOST_EMIT_CMD", prev_cmd);
+  crt_os::set_env("LOFT_HOST_FAST_LOFT", prev_fast);
   _ = delete(out_bin);
   _ = rmdir(d);
 

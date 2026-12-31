@@ -5,7 +5,7 @@
 
 use ir;
 use lib_ids;
-use binds;
+use ir_keys;
 
 // Prefix of the diagnostic a lone-member build emits when a cross-file call cycle requires
 // building its `use` cycle group together (@PLN249 B18).
@@ -621,7 +621,7 @@ pub fn body_carried(b: ir::Bundle, d: integer) -> boolean {
 // `Definition::is_instance`: a generic function's instance, asked of the key's shape (`D-Key`).
 // `instance_of` is the template of a generic TYPE's instance, and no function has one.
 pub fn is_instance(def: ir::Definition) -> boolean {
-  binds::split_key_kind(def.name) == binds::KEY_INSTANCE
+  ir_keys::split_key_kind(def.name) == ir_keys::KEY_INSTANCE
 }
 
 // `Attribute::takes_member`: a `&` collection parameter the function may write its caller's
@@ -830,7 +830,7 @@ pub fn callable_elsewhere(b: ir::Bundle, st: PlacedState, d: integer) -> boolean
 
 // `binds::callable_elsewhere`'s case of a dispatcher, asked of the placed state.
 fn dispatches_callable(b: ir::Bundle, st: PlacedState, d: integer) -> boolean {
-  for m in binds::dispatched_methods(b, d) {
+  for m in ir_keys::dispatched_methods(b, d) {
     if callable_elsewhere(b, st, m) {
       return true;
     }

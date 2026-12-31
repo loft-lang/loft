@@ -10,8 +10,7 @@
 
 use ir;
 use load;
-use binds;
-use cgen_names;
+use ir_c_names;
 
 pub fn split_unit() -> text {
   open = "/";
@@ -402,7 +401,7 @@ fn emit_entry_body(d: ir::Definition, c_fn: text, idx: integer, user_kinds: vect
 fn emit_one_entry(b: ir::Bundle, dups: vector<boolean>, idx: integer, d_nr: integer, emit_proto: boolean, trampolines: &text, rows: &vector<text>) {
   d = b.data.definitions[d_nr]!;
   orig = d.name[2..size(d.name)];
-  c_fn = cgen_names::c_name_mode(b, dups, d_nr, false);
+  c_fn = ir_c_names::c_name_mode(b, dups, d_nr, false);
 
   user_kinds: vector<integer> = [];
   n_retbuf = 0;
@@ -519,7 +518,7 @@ fn inject_unit_defines(c_src: text, defs: text) -> text {
 // Transform a C unit (`raw_c`, split or monolithic, emitted with `--open-world`) and its
 // `ir::Bundle` into host-callable C units.
 pub fn make_host_units(b: ir::Bundle, raw_c: text, split: boolean = true, require_pub: boolean = false) -> text {
-  dups = cgen_names::duplicate_fn_names(b);
+  dups = ir_c_names::duplicate_fn_names(b);
   entries = host_entries(b, require_pub);
 
   su = split_unit();

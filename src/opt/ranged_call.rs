@@ -33,12 +33,17 @@ fn is_integer(tp: &Type) -> bool {
 /// The checked integer operators a call of `d` runs — its own and its callees', three deep —
 /// which a ranged variant may turn plain.
 /// The count stops at `enough`: in a compiler every function reaches thousands three deep.
+/// A body in a unit compiled apart runs none here ([`range::out_of_sight`]), so a file built alone
+/// chooses the variants its cut of the whole build has.
 fn checked_ops(data: &Data, d: u32, depth: u8, enough: usize) -> usize {
     if depth > 3 || (d as usize) >= data.definitions.len() {
         return 0;
     }
     let def = data.def(d);
-    if !def.is_loft_defined() || matches!(def.returned().base(), Type::Iterator(..)) {
+    if !def.is_loft_defined()
+        || matches!(def.returned().base(), Type::Iterator(..))
+        || range::out_of_sight(data, def)
+    {
         return 0;
     }
     let mut n = 0;

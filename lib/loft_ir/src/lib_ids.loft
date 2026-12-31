@@ -5,7 +5,7 @@
 // @PLN249 — per-file compile type keys and C type identifiers
 
 use ir;
-use binds;
+use ir_keys;
 
 pub const BASE_TYPES = 7;
 
@@ -127,7 +127,7 @@ pub fn header_type_names(b: ir::Bundle, labels: vector<SourceKeyLabel>, has_labe
   tn = type_names_with_labels(b, labels, has_labels);
   for d in b.data.definitions {
     tp = d.known_type;
-    if tp >= 0 && tp != 65535 && tn.type_vars[tp] == null && binds::is_type_var_placeholder(b, d#index) {
+    if tp >= 0 && tp != 65535 && tn.type_vars[tp] == null && ir_keys::is_type_var_placeholder(b, d#index) {
       tn.type_vars += [DeclaredType { tp: tp, def_nr: d#index }];
     }
   }

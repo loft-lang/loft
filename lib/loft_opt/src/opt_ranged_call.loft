@@ -48,13 +48,14 @@ fn generator(d: ir::Definition) -> boolean {
 
 // `checked_ops`: the checked integer operators a call of `d` runs — its own and its callees',
 // three deep — which a ranged variant may turn plain.  Counted up to `enough`: the callees are
-// not read once it is reached.
-fn checked_ops(b: ir::Bundle, d: integer, depth: integer, enough: integer) -> integer {
+// not read once it is reached.  A body in a unit compiled apart from file `home` runs none here
+// (`binds::out_of_home`), so a file built alone chooses the variants its cut of the whole build has.
+fn checked_ops(b: ir::Bundle, home: text, d: integer, depth: integer, enough: integer) -> integer {
   if depth > 3 || d < 0 || d >= len(b.data.definitions) {
     return 0;
   }
   def = b.data.definitions[d]!;
-  if !binds::is_loft_defined(def) || generator(def) {
+  if !binds::is_loft_defined(def) || generator(def) || binds::out_of_home(b, home, d) {
     return 0;
   }
   own = [0];
@@ -80,15 +81,15 @@ fn checked_ops(b: ir::Bundle, d: integer, depth: integer, enough: integer) -> in
     if count >= enough {
       break;
     }
-    count += checked_ops(b, c, depth + 1, enough - count);
+    count += checked_ops(b, home, c, depth + 1, enough - count);
   }
   count
 }
 
 // `benefits`: does a call of `d` repay a ranged variant?  A callee with one or two checked
 // operators saves too little to repay the guard and the copy (`@FR-R-GuardedChain`'s trade).
-pub fn benefits(b: ir::Bundle, d: integer) -> boolean {
-  checked_ops(b, d, 0, MIN_CHECKED_OPS) >= MIN_CHECKED_OPS
+pub fn benefits(b: ir::Bundle, home: text, d: integer) -> boolean {
+  checked_ops(b, home, d, 0, MIN_CHECKED_OPS) >= MIN_CHECKED_OPS
 }
 
 // `args_ranged`: are `d`'s integer arguments `args` all proven within `[-L, L]` under `rv` —
@@ -160,7 +161,7 @@ fn gained_ops(b: ir::Bundle, p: opt_non_sentinel::Proof, c: opt_range::Calls, d:
     return known;
   }
   memo[d] = 0;
-  if !benefits(b, d) {
+  if !benefits(b, c.home, d) {
     return 0;
   }
   def = b.data.definitions[d]!;
@@ -386,7 +387,7 @@ fn copy_gains(b: ir::Bundle, p: opt_non_sentinel::Proof, c: opt_range::Calls, g:
   opt_non_sentinel::walk(block, fn(n: ir::Node) {
     match n {
       NdCall { def_nr, args } => {
-        if benefits(b, def_nr) {
+        if benefits(b, c.home, def_nr) {
           if !args_ranged(b, p, c, nn, copy, def_nr, args) {
             left_checked[0] = true;
           } else if !args_ranged(b, p, c, nn, known, def_nr, args) {

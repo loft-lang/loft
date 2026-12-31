@@ -1085,56 +1085,86 @@ fn placement(b: ir::Bundle, s: ir::Node, tp: &integer) -> integer {
   }
 }
 
-// Every node of the loop's body, in walk order.
-fn body_nodes(lp: ir::Block) -> vector<ir::Node> {
-  out: vector<ir::Node> = [];
-  opt_non_sentinel::walk(ir::NdInsert { items: lp.operators }, fn(n: ir::Node) { out += [n]; });
-  out
+fn apart_fresh_node(b: ir::Bundle, d: ir::Definition, node: ir::Node, path: text, fresh: vector<boolean>) -> boolean {
+  match node {
+    NdSpan { pos: _, inner } => return apart_fresh_node(b, d, inner, path, fresh),
+    _ => {},
+  }
+  grew = false;
+  v = -1;
+  match node {
+    NdSet { var, inner } => {
+      match loop_shape::unspan(inner) {
+        NdCall { def_nr, args } => {
+          if def_nr >= 0 && def_nr < len(b.data.definitions) {
+            name = def_name(b, def_nr);
+            at = ""; r = -1; vtp = -1;
+            if name == "OpNewRecord" {
+              _ = opt_push::mint_target(b, d, name, args, at, r, vtp);
+            }
+            first = if len(args) > 0 { loop_shape::var_of(loop_shape::unspan(args[0])) } else { -1 };
+            ret = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!);
+            handed = if ret != null && ret! < len(args) { loop_shape::var_of(loop_shape::unspan(args[ret!]!)) } else { -1 };
+            tp = -1;
+            if (name == "OpNewRecord" && at != "" && at == path) || placement(b, node, tp) >= 0 || (name == "OpGetField" && first >= 0 && (fresh[first] ?? false)) || (handed >= 0 && (fresh[handed] ?? false)) {
+              v = var;
+            }
+          }
+        },
+        _ => {},
+      }
+    },
+    NdIf { cond: _, t: _, f: _ } => {
+      v = pool_buffer(b, node, false);
+      if v < 0 {
+        v = pool_buffer(b, node, true);
+      }
+    },
+    _ => {},
+  }
+  if v >= 0 && v < len(fresh) && !fresh[v]! {
+    fresh[v] = true;
+    grew = true;
+  }
+  match node {
+    NdCall { def_nr: _, args } => for a in args { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
+    NdCallRef { var: _, args } => for a in args { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
+    NdInsert { items } => for a in items { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
+    NdTuple { items } => for a in items { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
+    NdParallel { arms } => for a in arms { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
+    NdBlock { block } => for a in block[0].operators { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
+    NdLoop { block } => for a in block[0].operators { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
+    NdSet { var: _, inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
+    NdReturn { inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
+    NdDrop { inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
+    NdYield { inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
+    NdTuplePut { var: _, idx: _, inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
+    NdIf { cond, t, f } => {
+      if apart_fresh_node(b, d, cond, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, t, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, f, path, fresh) { grew = true; }
+    },
+    NdIter { var: _, create, next, init } => {
+      if apart_fresh_node(b, d, create, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, next, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, init, path, fresh) { grew = true; }
+    },
+    _ => {},
+  }
+  grew
 }
 
 // `apart_fresh`: the variables FRESH each pass, to a fixed point — the elements minted on
 // `path`, a placed record, a pooled call buffer, the result of a call handed a fresh buffer as
 // its return buffer, and a field view into a fresh record.
-fn apart_fresh(b: ir::Bundle, d: ir::Definition, nodes: vector<ir::Node>, path: text) -> vector<boolean> {
+fn apart_fresh(b: ir::Bundle, d: ir::Definition, ops: vector<ir::Node>, path: text) -> vector<boolean> {
   fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   grew = true;
   #ends "a fixpoint: fresh[v] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
-    for n in nodes {
-      v = -1;
-      match n {
-        NdSet { var, inner } => {
-          match loop_shape::unspan(inner) {
-            NdCall { def_nr, args } => {
-              if def_nr >= 0 && def_nr < len(b.data.definitions) {
-                name = def_name(b, def_nr);
-                at = ""; r = -1; vtp = -1;
-                if name == "OpNewRecord" {
-                  _ = opt_push::mint_target(b, d, name, args, at, r, vtp);
-                }
-                first = if len(args) > 0 { loop_shape::var_of(loop_shape::unspan(args[0])) } else { -1 };
-                ret = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!);
-                handed = if ret != null && ret! < len(args) { loop_shape::var_of(loop_shape::unspan(args[ret!]!)) } else { -1 };
-                tp = -1;
-                if (name == "OpNewRecord" && at != "" && at == path) || placement(b, n, tp) >= 0 || (name == "OpGetField" && first >= 0 && (fresh[first] ?? false)) || (handed >= 0 && (fresh[handed] ?? false)) {
-                  v = var;
-                }
-              }
-            },
-            _ => {},
-          }
-        },
-        NdIf { cond: _, t: _, f: _ } => {
-          v = pool_buffer(b, n, false);
-          if v < 0 {
-            v = pool_buffer(b, n, true);
-          }
-        },
-        _ => {},
-      }
-      if v >= 0 && v < len(fresh) && !fresh[v]! {
-        fresh[v] = true;
+    for op in ops {
+      if apart_fresh_node(b, d, op, path, fresh) {
         grew = true;
       }
     }
@@ -1151,7 +1181,8 @@ fn host_op(name: text) -> boolean {
 // the first operand of its own mint group or a placement — and no `CallRef`, `Parallel` or
 // `Yield` runs.
 fn mentions_ok(b: ir::Bundle, n: ir::Node, p: integer, allowed: vector<boolean>) -> boolean {
-  match loop_shape::unspan(n) {
+  u = loop_shape::unspan(n);
+  match u {
     NdVar { n: v } => return allowed[v] ?? false,
     NdSet { var, inner: _ } => { if !(allowed[var] ?? false) { return false; } },
     NdCallRef { var: _, args: _ } => return false,
@@ -1169,10 +1200,69 @@ fn mentions_ok(b: ir::Bundle, n: ir::Node, p: integer, allowed: vector<boolean>)
     },
     _ => {},
   }
-  for c in el_ir::children(n) {
-    if !mentions_ok(b, c, p, allowed) {
-      return false;
-    }
+  match u {
+    NdCall { def_nr: _, args } => for c in args { if !mentions_ok(b, c, p, allowed) { return false; } },
+    NdBlock { block } => for c in block[0].operators { if !mentions_ok(b, c, p, allowed) { return false; } },
+    NdLoop { block } => for c in block[0].operators { if !mentions_ok(b, c, p, allowed) { return false; } },
+    NdInsert { items } => for c in items { if !mentions_ok(b, c, p, allowed) { return false; } },
+    NdTuple { items } => for c in items { if !mentions_ok(b, c, p, allowed) { return false; } },
+    NdSet { var: _, inner } => { if !mentions_ok(b, inner, p, allowed) { return false; } },
+    NdReturn { inner } => { if !mentions_ok(b, inner, p, allowed) { return false; } },
+    NdDrop { inner } => { if !mentions_ok(b, inner, p, allowed) { return false; } },
+    NdTuplePut { var: _, idx: _, inner } => { if !mentions_ok(b, inner, p, allowed) { return false; } },
+    NdIf { cond, t, f } => { if !mentions_ok(b, cond, p, allowed) || !mentions_ok(b, t, p, allowed) || !mentions_ok(b, f, p, allowed) { return false; } },
+    NdIter { var: _, create, next, init } => { if !mentions_ok(b, create, p, allowed) || !mentions_ok(b, next, p, allowed) || !mentions_ok(b, init, p, allowed) { return false; } },
+    _ => {},
+  }
+  true
+}
+
+fn apart_mint_node(b: ir::Bundle, d: ir::Definition, node: ir::Node, heap_push: boolean, target: &text, root: &integer, vectors: vector<ir::Node>) -> boolean {
+  match node {
+    NdSpan { pos: _, inner } => return apart_mint_node(b, d, inner, heap_push, target, root, vectors),
+    _ => {},
+  }
+  match node {
+    NdCall { def_nr, args } => {
+      if def_name(b, def_nr) == "OpNewRecord" {
+        at = ""; r = -1; vtp = -1;
+        found = opt_push::mint_target(b, d, "OpNewRecord", args, at, r, vtp);
+        if at == "" || !opt_push::mint_push_qualifies(b, vtp, heap_push) || (target != "" && target != at) {
+          return false;
+        }
+        if target == "" {
+          target = at;
+          root = r;
+          vectors += [found];
+        }
+      }
+    },
+    _ => {},
+  }
+  match node {
+    NdCall { def_nr: _, args } => for a in args { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
+    NdCallRef { var: _, args } => for a in args { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
+    NdInsert { items } => for a in items { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
+    NdTuple { items } => for a in items { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
+    NdParallel { arms } => for a in arms { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
+    NdBlock { block } => for a in block[0].operators { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
+    NdLoop { block } => for a in block[0].operators { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
+    NdSet { var: _, inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
+    NdReturn { inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
+    NdDrop { inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
+    NdYield { inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
+    NdTuplePut { var: _, idx: _, inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
+    NdIf { cond, t, f } => {
+      if !apart_mint_node(b, d, cond, heap_push, target, root, vectors) || !apart_mint_node(b, d, t, heap_push, target, root, vectors) || !apart_mint_node(b, d, f, heap_push, target, root, vectors) {
+        return false;
+      }
+    },
+    NdIter { var: _, create, next, init } => {
+      if !apart_mint_node(b, d, create, heap_push, target, root, vectors) || !apart_mint_node(b, d, next, heap_push, target, root, vectors) || !apart_mint_node(b, d, init, heap_push, target, root, vectors) {
+        return false;
+      }
+    },
+    _ => {},
   }
   true
 }
@@ -1188,33 +1278,18 @@ fn apart_mint(b: ir::Bundle, vd: integer, lp: ir::Block) -> LoopHoist {
   }
   heap_push = (env_variable("LOFT_NO_HEAP_RECORD_PUSH") ?? "0") == "0";
   d = b.data.definitions[vd]!;
-  nodes = body_nodes(lp);
   target = "";
   root = -1;
-  vector = ir::NdNull;
-  for n in nodes {
-    match n {
-      NdCall { def_nr, args } => {
-        if def_name(b, def_nr) == "OpNewRecord" {
-          at = ""; r = -1; vtp = -1;
-          found = opt_push::mint_target(b, d, "OpNewRecord", args, at, r, vtp);
-          if at == "" || !opt_push::mint_push_qualifies(b, vtp, heap_push) || (target != "" && target != at) {
-            return nothing();
-          }
-          if target == "" {
-            target = at;
-            root = r;
-            vector = found;
-          }
-        }
-      },
-      _ => {},
+  vectors: vector<ir::Node> = [];
+  for op in lp.operators {
+    if !apart_mint_node(b, d, op, heap_push, target, root, vectors) {
+      return nothing();
     }
   }
-  // A bare vector variable only.
   if target == "" || !target.ends_with(":") {
     return nothing();
   }
+  vector = vectors[0]!;
   elem = match cgen_types::base(d.variables.variables[root]!.type_def[0] ?? ir::TyVoid) {
     TyVector { inner, dep: _ } => match cgen_types::base(inner) {
       TyReference { n, dep: _ } => n,
@@ -1226,7 +1301,7 @@ fn apart_mint(b: ir::Bundle, vd: integer, lp: ir::Block) -> LoopHoist {
   if elem < 0 {
     return nothing();
   }
-  fresh = apart_fresh(b, d, nodes, target);
+  fresh = apart_fresh(b, d, lp.operators, target);
   variants = own::variant_index(b);
   allowed: vector<boolean> = [];
   for v in d.variables.variables {

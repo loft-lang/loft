@@ -211,10 +211,10 @@ a result: send the case.
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
-## Answers: claims 1, 2, 4, 5, 9, 10, 11 and 13
+## Answers: claims 1, 2, 4, 5, 7, 9, 10, 11 and 13
 
 **1 holds for 29 of the 32 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
-9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
+7 holds on 73 small edits, 9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
 was built.
 
 ### Claim 1: the facts as terms
@@ -377,6 +377,33 @@ So the variables outlive the code, and the body does not have to.  They cannot t
 Live reload has a question the rows would answer: a new body may do what its callers were compiled not to
 expect.  With a row for each version, "does the new one promise what the old one did" is one comparison.
 
+### Claim 7: how many files an edit builds again
+
+**Few.**  Of 73 edits of December on the 54 files that build all 137 today, 54 move no answer another file asks.
+
+| Edits | Other files that ask an answer it moves |
+|---|---|
+| the middle one | 0 |
+| the 90% one | 2 |
+| the worst | 14 |
+
+All: 54 edits 0 files, 10 edits 1, 4 edits 2, 1 edit 3, 3 edits 4, 1 edit 14.  **The worst** (04a72c26b8, one line of code)
+changes how `el_ex_object::tuple_field_set` binds a local; with it `disturbs` and `walk_effects` of that function
+move, and 14 files call it.  Of the 19 edits that reach another file, 14 move what a function
+writes, disturbs or leaves dead (`@writes`, `disturbs`, `dead_at`); the other five move `vector_writes` or `walk_effects`.
+
+How: [edit_reach](probes/edit_reach/alone.sh).  The commit's change is undone in today's tree, the file's front end runs
+alone over the headers of the whole build, and its header is compared with the one it gives unedited.  Nine edits were
+also measured with two whole builds: the same files and the same number of functions in all nine, and no
+answer of a function in another file moved.
+
+What it does not say:
+- the sample is the 80 commits that change ONE file on a circle and can still be undone cleanly, out of 295; 7 of
+  them no longer compile by themselves.  Most commits change more files, and the edits here are small;
+- a file that calls a function counts as asking all its answers: too many.  An answer asked without a call is missed: too few;
+- one round: a file built again may move answers of its own.  In the nine whole builds none did, and eight of those reach no file;
+- an answer two files hold up between them does not move when its own reason goes (finding 5).  The rows would move it.
+
 ### Claim 9: the sites
 
 With `code` and `variables` private, and their two public readers with them, the library crate has **2672
@@ -439,6 +466,27 @@ A body's names mean what they mean in its own file.  Read as the user's own text
 user's `helper` where both files have one, and says nothing; a private function or constant, or a name
 the file took with `use`, is not found at all.  So the text needs its file's scope beside it: its `use` lines and the
 declarations of the private names it mentions.  Not probed.
+
+## What it replaces of steps 6a, 6b, 7 and 8b
+
+Step 4a makes the names and the return classes of a lone unit those of its cut.  It takes away none of
+these four steps.
+
+**How much hangs on 6b.**  Counted with [cycle_files.py](probes/cycle_files.py) over the headers of the elaborator's
+whole build, by the driver's own two questions (`ordered_groups`, `in_call_cycles`): of the 137 files that use each
+other, 83 are built alone after an edit of a body, and 54 build all 137, as they hold a function on a circle of
+calls that crosses a file.  Those 54 have 112061 of the group's 187298 lines; each is listed with its circle
+in [circle-files.md](circle-files.md).  Of the 15727 times a commit of December changed one of the program's files,
+7048 (45%) fell on a file on such a circle, in this group or another.
+
+| Step | With the rows | What stays |
+|---|---|---|
+| 6a, how many files have facts that hang on their circle | not needed: a header holds no conclusion, so nothing can support itself | nothing |
+| 6b, such a file built alone after an edit of a body | R2 to R6 | the proof that one front end runs |
+| 7, an edit that moves a header | the restart of P1 goes: the solver has that fixpoint (R2, R3) | the files that asked a changed answer are parsed again, callees first where the answer belongs to the stage before P (claim 2) |
+| 8b, every read of a callee's body | the audit: with R7 a site that is missed does not compile | the work: about 490 sites in 239 functions (claim 9) |
+
+No file is built sooner before R6.  R2 is the first point where the design can fail on a real fact.
 
 ## The order of building, if it holds
 
