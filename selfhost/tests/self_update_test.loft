@@ -367,7 +367,7 @@ fn test_a_word_it_does_not_know_changes_nothing() {
   root = "{base}/root";
   own = "{root}/default";
   o = options(base);
-  for w in ["--dryrun", "--dry-run=yes", "-n", "2027.1.0", ""] {
+  for w in ["--dryrun", "--dry-run=yes", "-n", "2027.1", "v2027.1.0", "2027.1.0", ""] {
     assert(run(["--from", "{base}/new", w], "2026.12.0", root, own, HERE, o) == 1 && held(root) == "OLD OLD", "after: `{w}`");
     assert(run([w, "--from", "{base}/new", "--force"], "2026.12.0", root, own, HERE, o) == 1 && held(root) == "OLD OLD", "before: `{w}`");
   }
@@ -393,6 +393,170 @@ fn test_the_command_with_a_registry() {
     assert(run(["--allow-unsigned"], "2026.12.0", root, own, "sparc-sun-solaris", o) == 0 && held(root) == "OLD OLD", "not for this machine");
     assert(run(["--allow-unsigned"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "installed");
   }
+  scratch::remove_tree(base);
+}
+
+// ---- Daily builds and a version by name ---------------------------------------------------------
+
+#test
+fn test_the_version_tells_the_kind() {
+  for v in ["2026.12.20261231", "2027.1.20270101"] { assert(is_daily(v), v); }
+  for v in ["2026.12.0", "2026.7.2", "2026.12", "2026.12.2026123", "2026.12.2026123x", "2026.12.202612311", "a.b.20261231", "2026.12.99999999", ""] {
+    assert(!is_daily(v), v);
+  }
+}
+
+#test
+fn test_the_newest_of_the_three() {
+  own = "2026.12.20261224";
+  for (daily, release, want) in [
+    ("2026.12.20261231", "2026.12.0", "2026.12.20261231"),
+    ("2026.12.20261231", "2027.1.0", "2027.1.0"),
+    ("2027.1.20270102", "2027.1.0", "2027.1.20270102"),
+    ("2026.12.20261224", "2026.12.0", ""),
+    ("2026.12.20261220", "", ""),
+    ("", "2027.1.0", "2027.1.0"),
+    ("", "", "")
+  ] {
+    assert(newest_of(own, daily, release) == want, "{daily} {release}: {newest_of(own, daily, release)}");
+  }
+}
+
+#test
+fn test_what_the_text_of_a_build_says() {
+  sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  whole = "commit: 12ab\nversion: 2026.12.20261231\nbuilt: 2026-12-31T01:02:03Z\nsources: 77\nsha256: {sum}  loft-{HERE}.zip\nsha256: 11  loft-runtime-{HERE}.tar.gz\n";
+  d = read_daily(whole, "https://e/x", HERE);
+  assert(d.problem == "" && d.version == "2026.12.20261231" && d.sha256 == sum && d.url == "https://e/x/daily-2026.12.20261231/loft-{HERE}.zip", "{d}");
+  for (part, other) in [("version: 2026.12.20261231", "version: ../../x"), ("version: 2026.12.20261231", ""), ("version: 2026.12.20261231", "version: 2026.12.0"), (sum, "12"), ("  loft-{HERE}.zip", "  loft-other.zip")] {
+    assert(read_daily(whole.replace(part, other), "https://e/x", HERE).problem != "", "`{part}` as `{other}`");
+  }
+}
+
+#test
+fn test_the_days_in_a_list_of_releases() {
+  at = fn(tag: text, file: text) -> text { "{{\"tag_name\": \"{tag}\", \"assets\": [{{\"name\": \"a\"}}, {{\"name\": \"{file}\"}}]}}" };
+  own = "loft-{HERE}.txt";
+  all = [at("daily", own), at("daily-2026.12.20261230", own), at("daily-2027.1.20270101", own), at("v2026.12.0", own), at("daily-2026.12.20261229", "loft-aarch64-apple-darwin.txt")];
+  assert(days_in(json_parse("[{all.join(", ")}]"), HERE).join(" ") == "2027.1.20270101 2026.12.20261230", "{all}");
+}
+
+// The page of a build on a mirror in `base`: the bundle of what `new` says, and its text.
+fn served_day(base: text, page: text, version: text) -> boolean {
+  bundle("{base}/{page}-pack", version);
+  zip = zipped("{base}/{page}-pack", ["."]);
+  if zip == "" { return false; }
+  _ = mkdir_all("{base}/mirror/{page}");
+  _ = write_bytes("{base}/mirror/{page}/loft-{HERE}.zip", read_bytes(zip) ?? []);
+  put_file("{base}/mirror/{page}/loft-{HERE}.txt", "commit: 1\nversion: {version}\nsha256: {hash_of(zip)}  loft-{HERE}.zip\n");
+  true
+}
+
+// An installation, a registry with the releases 2026.11.0 and `newest`, and a mirror with the daily builds of two days.
+fn world(name: text, newest: text) -> text {
+  base = pair(name);
+  entries: vector<text> = [];
+  for v in ["2026.11.0", newest] {
+    bundle("{base}/r{v}", v);
+    zip = zipped("{base}/r{v}", ["."]);
+    if zip == "" {
+      scratch::remove_tree(base);
+      return "";
+    }
+    entries += [release(v, [HERE], "").replace("https://example/loft-{v}-{HERE}.zip", "file://{zip}").replace("hash-{v}-{HERE}", hash_of(zip))];
+  }
+  put_file("{base}/served/index.json", "{{\"schema_version\": 1, \"updated\": \"2026-12-01T00:00:00Z\", \"packages\": {{\"loft\": {{\"versions\": {{{entries.join(", ")}}}}}}}}}");
+  put_file("{base}/served/advisories.json", "{{\"schema_version\": 1, \"updated\": \"2026-12-01T00:00:00Z\", \"advisories\": [{advisory("OLD", "security", "<2026.12.0")}]}}");
+  _ = served_day(base, "daily", "2026.12.20261231");
+  _ = served_day(base, "daily-2026.12.20261231", "2026.12.20261231");
+  _ = served_day(base, "daily-2026.12.20261230", "2026.12.20261230");
+  base
+}
+
+fn go(base: text, args: vector<text>, version: text, triple: text = HERE) -> integer {
+  o = options(base);
+  o.running = version;
+  o.mirror = "file://{base}/mirror/";
+  o.allow_stale = true;
+  run(["--allow-unsigned"] + args, version, "{base}/root", "{base}/root/default", triple, o)
+}
+
+#test
+fn test_a_daily_build_follows_the_daily_builds() {
+  base = world("daily", "2026.12.0");
+  if base != "" {
+    root = "{base}/root";
+    assert(go(base, ["--dry-run"], "2026.12.20261224") == 0 && held(root) == "OLD OLD", "looking changes nothing");
+    assert(go(base, [], "2026.12.20261231") == 0 && held(root) == "OLD OLD", "the newest");
+    assert(go(base, [], "2027.1.20270101") == 0 && held(root) == "OLD OLD", "newer than the newest");
+    assert(go(base, [], "2026.12.0") == 0 && held(root) == "OLD OLD", "a release does not move to a daily build");
+    assert(go(base, [], "2026.12.20261224", "sparc-sun-solaris") == 1 && held(root) == "OLD OLD", "no build for this system");
+    // The page `daily` says which day, and the files are those of the day's own page.
+    put_file("{base}/mirror/daily/loft-{HERE}.zip", "in the middle of its replacement");
+    assert(go(base, [], "2026.12.20261224") == 0 && held(root) == "2026.12.20261231 2026.12.20261231", held(root));
+  }
+  scratch::remove_tree(base);
+}
+
+#test
+fn test_a_release_that_is_newer_than_every_daily_build() {
+  base = world("wins", "2027.1.0");
+  if base != "" {
+    assert(go(base, [], "2026.12.20261224") == 0 && held("{base}/root") == "2027.1.0 2027.1.0", held("{base}/root"));
+  }
+  scratch::remove_tree(base);
+}
+
+#test
+fn test_a_daily_build_that_is_not_what_its_page_says() {
+  base = world("wrong", "2026.12.0");
+  if base != "" {
+    root = "{base}/root";
+    put_file("{base}/mirror/daily-2026.12.20261231/loft-{HERE}.zip", "cut short");
+    assert(go(base, [], "2026.12.20261224") == 1 && held(root) == "OLD OLD", "another checksum");
+    put_file("{base}/mirror/daily/loft-{HERE}.txt", "version: 2026.12.0\n");
+    assert(go(base, [], "2026.12.20261224") == 1 && held(root) == "OLD OLD", "a text that names no daily build");
+    put_file("{base}/mirror/daily-2026.12.20261230/loft-{HERE}.txt", body("{base}/mirror/daily-2026.12.20261231/loft-{HERE}.txt"));
+    assert(go(base, ["2026.12.20261230"], "2026.12.20261224") == 1 && held(root) == "OLD OLD", "the page of another day");
+  }
+  scratch::remove_tree(base);
+}
+
+#test
+fn test_a_version_by_name() {
+  base = world("named", "2026.12.0");
+  if base != "" {
+    root = "{base}/root";
+    assert(go(base, ["2026.11.0", "--dry-run"], "2026.12.0") == 0 && held(root) == "OLD OLD", "looking changes nothing");
+    for (to, from) in [("2026.11.0", "2026.12.0"), ("2026.12.20261230", "2026.11.0"), ("2026.12.20261231", "2026.12.20261230"), ("2026.12.0", "2026.12.20261231")] {
+      assert(go(base, [to], from) == 0 && held(root) == "{to} {to}", "{from} to {to}: {held(root)}");
+    }
+    now_there = held(root);
+    for v in ["2026.10.0", "2026.12.20261201", "2025.1.1"] { assert(go(base, [v], "2026.12.0") == 1 && held(root) == now_there, "{v} is not there"); }
+    assert(go(base, ["2026.11.0"], "2026.12.0", "sparc-sun-solaris") == 1 && held(root) == now_there, "not for this system");
+    assert(go(base, ["2026.12.0"], "2026.12.0") == 0 && held(root) == now_there, "the one that runs");
+    assert(go(base, ["2026.11.0", "2026.12.20261230"], "2026.12.0") == 1 && held(root) == now_there, "one version, not two");
+    assert(go(base, ["2026.11.0", "--from", "{base}/new"], "2026.12.0") == 1 && held(root) == now_there, "beside a bundle");
+  }
+  scratch::remove_tree(base);
+}
+
+// An older release has fewer files: what it does not know goes, or the older loft would read it.
+#test
+fn test_what_the_old_release_had_alone_goes() {
+  base = pair("fewer");
+  put_file("{base}/root/default/b.loft", "newer");
+  list("{base}/root", ["bin/loft", "default/a.loft", "default/b.loft"], "");
+  put_file("{base}/root/default/mine.txt", "NOT OURS");
+  done = apply(base, false);
+  assert(done.problem == "" && held("{base}/root") == "NEW NEW", "{done}");
+  assert(!exists("{base}/root/default/b.loft") && body("{base}/root/default/mine.txt") == "NOT OURS", "its own file, and no other");
+  // And it comes back with the rest.
+  bundle("{base}/root", "OLD");
+  put_file("{base}/root/default/b.loft", "newer");
+  list("{base}/root", ["bin/loft", "default/a.loft", "default/b.loft"], "");
+  put_file("{base}/root/default/zz.loft", "stray");
+  assert(apply(base, false).problem.ends_with("— the installation was restored") && body("{base}/root/default/b.loft") == "newer" && held("{base}/root") == "OLD OLD", held("{base}/root"));
   scratch::remove_tree(base);
 }
 

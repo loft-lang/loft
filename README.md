@@ -93,6 +93,17 @@ commit and the build time: [all files of the daily build](https://github.com/lof
 Each daily build also stays available under its own version, with files that never change: as
 `daily-VERSION` on the [releases page](https://github.com/loft-lang/loft/releases), and through
 `install.sh --version VERSION`, where `VERSION` is what `loft --version` says.
+
+An installed loft replaces itself.  A release moves to the newest release, and a daily build to the newest daily
+build, or to a release that is newer than all of them.  With a version it takes exactly that one, also an older one,
+and from a release to a daily build or back; `--dry-run` shows what it would do:
+
+```sh
+loft self-update                     # the latest of the kind that runs
+loft self-update 2026.11.0           # exactly this release
+loft self-update 2026.12.20261230    # exactly this daily build
+```
+
 For anything you depend on, use a release.
 
 A pull request is built too. Its builds are files of its run, so they need the

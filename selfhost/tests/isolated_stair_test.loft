@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I84 @P171 — a program over three libraries that writes a model of 6186 triangles, compiled: records are copied from
+// @I84 — a program over three libraries that writes a model of 6186 triangles, compiled: records are copied from
 // one store to another whose type numbers are above 127.
 //
 // CHANNEL: what it says of each mesh, and the first word of the file it writes.

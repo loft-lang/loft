@@ -173,3 +173,50 @@ fn test_the_installer_puts_down_the_whole_bundle() {
   assert(r.stdout.contains("files: {len(names)} file(s) match"), "not held to the whole list: {r.stdout}{r.stderr}");
   scratch::remove_tree(base);
 }
+
+// A daily build is taken from the page of its own day, by its name and as the newest (@C221): one that is not there, and
+// one whose archive has another checksum than its page says, replace nothing.
+fn test_a_daily_build_replaces_the_loft_that_runs() {
+  base = pair("daily", false);
+  day = "2099.1.20990101";
+  was = hash_of("{base}/install/bin/{exe()}");
+  zip: process::Command = "python3 -c {"import os,sys,zipfile\nb,o=sys.argv[1:]\nz=zipfile.ZipFile(o,'w')\nfor d,_,fs in os.walk(b):\n  for f in fs:\n    p=os.path.join(d,f); z.write(p,'loft-day/'+os.path.relpath(p,b))\nz.close()"} {process::path("{base}/staged")} {process::path("{base}/day.zip")}";
+  r = zip.run();
+  assert(r.ok, r.stderr);
+  sum = hash_of("{base}/day.zip");
+  put("{base}/served/index.json", "{{\"schema_version\": 1, \"updated\": \"2026-12-01T00:00:00Z\", \"packages\": {{}}}}");
+  go = fn(more: vector<text>) -> process::Run {
+    c: process::Command = "env -u LOFT_OFFLINE {"LOFT_INSTALL_BASE=file://{base}/mirror"} {"LOFT_REGISTRY_URL=file://{base}/served/index.json"} {"LOFT_HOME={base}/home"} {process::path("{base}/install/bin/{exe()}")} self-update --allow-unsigned";
+    c.argv += more;
+    c.run(timeout: 120000)
+  };
+  r = go([day]);
+  assert(r.code == 1 && r.stderr.contains("there is no daily build {day} for "), "{r}");
+  // The name of this system, as the loft under test calls it.
+  tail = r.stderr[(r.stderr.find("{day} for ") ?? 0) + size("{day} for ")..];
+  triple = tail[0..tail.find(";") ?? 0];
+  page = "{base}/mirror/daily-{day}";
+  told = fn(at: text, what: text) { put("{at}/loft-{triple}.txt", "version: {day}\nsha256: {what}  loft-{triple}.zip\n"); };
+  copied("{base}/day.zip", "{page}/loft-{triple}.zip");
+  told(page, "0000000000000000000000000000000000000000000000000000000000000000");
+  r = go([day]);
+  assert(r.code == 1 && r.stderr.contains("does not match the checksum on its page"), "{r}");
+  is_old(base, was, r);
+  told(page, sum);
+  told("{base}/mirror/daily", sum);
+  r = go([day, "--dry-run"]);
+  assert(r.code == 0 && r.stdout.contains(sum) && r.stdout.contains("daily-{day}/loft-{triple}.zip"), "{r}");
+  is_old(base, was, r);
+  // Plain, it follows the kind that runs, and only a daily build goes to a daily build.
+  version = ((go(["--dry-run"]).stdout.split('\n')[0] ?? "").split(' ')[4] ?? "").trim();
+  r = go(["--dry-run"]);
+  if size(version.split('.')[2] ?? "") == 8 {
+    assert(r.code == 0 && r.stdout.contains("{version} is a daily build; the newest is {day}"), "{r}");
+  } else {
+    assert(!r.stdout.contains(day), "{r}");
+  }
+  r = go([day]);
+  is_new(base, r);
+  assert(r.stdout.contains("not against the signed index"), "{r}");
+  scratch::remove_tree(base);
+}
