@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — the programs of `tests/oracle`, each interpreted, compiled and only checked: one meaning, however a program is
+// run (@C170).  What it prints, what it tells and how it ends are the same, and no way leaves a store behind.
+//
+// CHANNEL: the output, the messages and the exit code of each way.
+// WITNESS: a program that says nothing is refused, for two ways agree about a program that never ran; so is one that
+// has no `assert`, for two ways can be wrong alike.
+// HOLDS: `@ORACLE_STATIC_REJECT` for a program that must not compile, `@ORACLE_HALTS` for one that must stop, and
+// `@ORACLE_TWIN` for two programs of one output; each mark is refused where it is not true any more.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+const PARTS = 4;
+
+fn corpus() -> vector<text> {
+  names = [for f in file("{source_dir()}/../../tests/oracle").files() if f.path.ends_with(".loft") && !f.path.replace("\\", "/").ends_with("/.loft") { f.path.replace("\\", "/") }];
+  names.sort();
+  names
+}
+
+fn ran(how: text, path: text) -> process::Run {
+  c: process::Command = "env LOFT_NO_CACHE=1 LOFT_TIMEOUT=180 LOFT_NATIVE_LEAK_CHECK=1 {process::path(said::beside())} {process::flag(how)} {process::path(path)}";
+  c.run(timeout: 200000)
+}
+
+// What is written, without the ends of its lines and the empty lines at its end.
+fn lines_of(t: text) -> text { [for l in t.replace("\r\n", "\n").split('\n') { l.trim_end() }].join("\n").trim_end() }
+
+fn told(r: process::Run) -> text { lines_of([for l in r.stderr.split('\n') if !l.contains("stores not freed") { l }].join("\n")) }
+
+// Refused before it ran: an error is told and nothing was printed.
+fn refused(r: process::Run) -> boolean {
+  r.code != 0 && lines_of(r.stdout) == "" && any(r.stderr.split('\n'), |l| { l.trim_start().starts_with("error:") })
+}
+
+fn marked(source: text, mark: text) -> text {
+  for l in source.split('\n') {
+    if l.starts_with("// {mark}:") { return l[mark.size() + 4..l.size()].trim(); }
+  }
+  ""
+}
+
+fn differs(path: text) -> vector<text> {
+  out: vector<text> = [];
+  source = file(path).content() ?? "";
+  i = ran("--interpret", path);
+  n = ran("--native", path);
+  d = ran("--dump", path);
+  if lines_of(i.stdout) != lines_of(n.stdout) { out += ["prints `{i.stdout}` and compiled `{n.stdout}`"]; }
+  if told(i) != told(n) { out += ["tells `{told(i)}` and compiled `{told(n)}`"]; }
+  if i.code != n.code { out += ["ends with {i.code} and compiled with {n.code}"]; }
+  if i.stderr.contains("stores not freed") { out += ["leaves a store: {i.stderr}"]; }
+  if n.stderr.contains("stores not freed") { out += ["compiled leaves a store: {n.stderr}"]; }
+  if refused(d) != refused(i) || refused(i) != refused(n) { out += ["is refused by one: checked {refused(d)}, interpreted {refused(i)}, compiled {refused(n)}"]; }
+  no = marked(source, "@ORACLE_STATIC_REJECT") != "";
+  if no {
+    if lines_of(i.stdout) != "" { out += ["says that it does not compile, and prints"]; }
+    return out;
+  }
+  if lines_of(i.stdout) == "" { out += ["prints nothing: {told(i)}"]; }
+  if !source.contains("assert(") { out += ["has no `assert`"]; }
+  halts = marked(source, "@ORACLE_HALTS") != "";
+  if halts && i.code == 0 { out += ["says that it stops, and ends with 0"]; }
+  if !halts && i.code != 0 { out += ["ends with {i.code}: {told(i)}"]; }
+  twin = marked(source, "@ORACLE_TWIN");
+  if twin != "" {
+    t = ran("--interpret", "{source_dir()}/../../tests/oracle/{twin}");
+    if lines_of(t.stdout) != lines_of(i.stdout) || t.code != i.code { out += ["prints `{i.stdout}` ({i.code}) and its twin {twin} `{t.stdout}` ({t.code})"]; }
+  }
+  out
+}
+
+fn agree(part: integer) {
+  all = corpus();
+  assert(len(all) >= 40, "{len(all)} programs are read");
+  bad: vector<text> = [];
+  for p in all {
+    if p#index % PARTS != part { continue; }
+    for w in differs(p) { bad += ["{p[(p.rfind("/") ?? -1) + 1..p.size()]} {w}"]; }
+  }
+  assert(len(bad) == 0, bad.join("\n"));
+}
+
+fn test_every_program_answers_the_same_however_it_runs() { agree(0); }
+
+fn test_every_program_answers_the_same_however_it_runs_second() { agree(1); }
+
+fn test_every_program_answers_the_same_however_it_runs_third() { agree(2); }
+
+fn test_every_program_answers_the_same_however_it_runs_fourth() { agree(3); }

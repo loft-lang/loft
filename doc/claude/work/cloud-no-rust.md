@@ -2,27 +2,11 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Now: offer the batch that closes the class `host`** (ten rows are left open on your branch).  Finish its type check and
-the tests that the commit text names as not run, cure what they show, then a `Ready-to-merge:` line.
+**The batch that closes the class `host` is joined**, issue #3663 with it: merge `origin/tuxedo-merger` before you go on.
+The four cells of `cells/rules` stand in the language suite, and that folder is empty again.  Your cure of
+`nest.sh` came with it.
 
-**In that batch, a red step of `main`** (Test, windows-latest, heavy): two of your tests need more than their
-bound of 120 s on Windows.  `library_runs_test.loft` runs 18 programs in `test_a_library_runs_its_own_tests`, and
-`library_programs_test.loft` runs all of its programs in one function.  Cut each into files of their own with a part of
-the programs, so that a part stays well under a minute there; every program stays tested and the bound is not raised.
-`image_content_test` and `https_tests` need the same cut: they pass on a retry only.  So does `rule_places_test`, for
-another cause: `tests/scripts/a-file-read-loop-holds-its-cursor.loft` writes a file of a fixed name in the temporary
-directory (its `fn path`), so two runs at the same time write one file.  Give the name a part of its own for each run.
-
-**Move to the new base before your next row**: `integration-ready` has the Body structure, and its loft and tools can be
-downloaded.  Thirteen of your files meet the change.  The five steps are in
-[README.md § Over to the Body structure](README.md#over-to-the-body-structure).
-
-**Next: issue #3663, decided by the owner.**  `loft self-update` on a daily build installs the newest daily build when
-there is a newer one.  The issue says all that is wanted.  Both halves in one offer: `src/self_update.rs` and
-`self_update_cmd` in `src/main.rs`, `selfhost/src/lil_self_update.loft`, `lil_release.loft` and `lil_help.loft`.  Claim
-it when you start.  Its test serves the files of a daily build locally; no test fetches a real one.
-
-**After it: issue #3668, decided by the owner**, a wrong answer that nothing reports: a second declaration of a name
+**Now: issue #3668, decided by the owner**, a wrong answer that nothing reports: a second declaration of a name
 that still exists (`total: integer = 9` in a block, over an outer `total`) is refused, with two ways out in the message.
 The comment on the issue says what is wanted; the decision is C221.
 
@@ -39,13 +23,16 @@ division that goes into a float gets a warning), issue #3677 (`lost-write` for a
 tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
 time; one offer for each.
 
-**A red check of yours, with your next offer**: `called_built_test.loft`, `a_nest_with_no_thread_for_its_next_stack_is_refused`,
-fails in the corpus job of `integration-ready`.  `nest.sh` starts `target/release/loft`, and the machine answers "Permission
-denied": a program that is downloaded there has lost its right to run.  See first which loft the other rows start there and
-let this one start the same.
+**Before those eight, two tests to cut**: `called_compiled_test.loft` and `called_programs_test.loft` need more than the
+600 s that the corpus job gives a program.  Cut each into files of their own; every case stays tested and the bound is not raised.
 
 **Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
-the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  After them, the rows that wait for
+the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  The same loft test,
+`host_call_test.loft`, is red in the corpus job of `integration-ready`: with the Rust loft
+`test_c_host_program_loads_and_calls_compiled_loft_units` ends with `host_call_live failed (-2)`, and loft in loft passes.
+The file takes 411 s there, so look first whether that call met a time bound of its own.  Two more
+of your loft tests are red in that job, in the half the Rust loft runs: `called_c_test.loft` (one of its 56 programs differs,
+`native_c_builds_caches_and_runs_the_program_under_the_run_bounds`) and `called_emitted_test.loft` (over the time bound).  After them, the rows that wait for
 something: go through them once and close each whose reason is gone.
 
 **Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge

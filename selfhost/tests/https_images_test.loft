@@ -1,0 +1,110 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — a store read over `http` and `https` (@F40): the certificates loft trusts are those of the machine, with
+// `SSL_CERT_FILE` in their place as for curl; a certificate that is not trusted, or names another address, lets no
+// request across; and a paged load reads the pages it needs by range.
+//
+// CHANNEL: the program's lines, its error output, and what the server saw: a request it saw crossed the handshake,
+// and the bytes it sent say whether the image crossed whole.
+// Each case is a program of its own, for the certificates are read once; the programs of one server run at one time.
+// The server is Python with its `ssl`; the tests stop at their first line where there is no bash or no such Python.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib selfhost/src --no-warnings
+use served;
+use process;
+use said;
+
+// An image in `d` that `tests/scripts/<script>` writes, for others to read: `<d>/i.store`.
+fn image_of(script: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-https-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  _ = file("{d}/server.py").write(served::SERVER);
+  own = own_copy(d, script);
+  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/i.store", "LOFT_PERSIST_TEST_MODE=write"])} {process::path(said::beside())} --no-warnings --native {process::path("{d}/{own}")}";
+  r = c.run(timeout: 60000);
+  assert(r.stdout.contains("write ") && exists("{d}/i.store.dschema"), "{r.stdout}{r.stderr}");
+  d
+}
+
+fn own_copy(d: text, script: text) -> text {
+  if !exists("{d}/{script}") { _ = file("{d}/{script}").write(file("{served::top()}/tests/scripts/{script}").content() ?? ""); }
+  script
+}
+
+// `tests/scripts/<script>` in `mode` over that image, which `at` names after the server or as a file: each of
+// `wants` is in what it prints.
+struct Reading { script: text, mode: text, at: text, sum: text, wants: vector<text> }
+
+// Each on each road.
+fn reads(d: text, all: const vector<Reading>) {
+  runs: vector<served::Run> = [];
+  for a in all {
+    own = own_copy(d, a.script);
+    for b in served::BACKENDS {
+      runs += [served::Run { backend: b, program: own, names: "export LOFT_PERSIST_TEST_PATH=\"{a.at}\" LOFT_PERSIST_TEST_URL=\"{a.at}\" LOFT_PERSIST_TEST_MODE={a.mode} LOFT_PERSIST_TEST_SHA={a.sum}" }];
+    }
+  }
+  for r in served::asked(d, served::Server {}, runs) {
+    a = all[r#index / 2]!;
+    what = "{served::BACKENDS[r#index % 2]} {a.script} {a.mode} {a.at} {a.sum}";
+    for want in a.wants { assert(r.out.contains(want), "{what}: `{want}` in {r}"); }
+    assert(!a.at.starts_with("$BASE") || len(r.seen) > 0, "{what}: the server was served::asked");
+  }
+}
+
+fn sha_of(path: text) -> text {
+  c: process::Command = "python3 {process::flag("-c")} {process::args(["import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())", path])}";
+  sum = c.run().stdout.trim();
+  assert(size(sum) == 64, sum);
+  sum
+}
+
+// One key of an image, and the whole of it without a sum of it given.
+fn test_an_image_of_another_run_is_read_over_http() {
+  if !served::ready() { return; }
+  smoke = "store_load_smoke.loft";
+  d = image_of(smoke);
+  reads(d, [
+    Reading { script: smoke, mode: "loadkey", at: "$BASE/i.store", sum: "trusted", wants: ["loadkey keys=13\n", "loadkey lookup h[13]=1300", "loadkey len=1", "loadkey verify=true"] },
+    Reading { script: smoke, mode: "loadurltrusted", at: "$BASE/i.store", sum: "trusted", wants: ["urltrusted keys=7,13,42", "urltrusted lookup h[13]=1300", "urltrusted verify=true"] },
+  ]);
+  served::dropped(d);
+}
+
+// Nothing of an image is taken when its sum is not the one served::asked for.
+fn test_an_image_with_another_sum_is_refused() {
+  if !served::ready() { return; }
+  smoke = "store_load_smoke.loft";
+  d = image_of(smoke);
+  sum = sha_of("{d}/i.store");
+  all: vector<Reading> = [];
+  for at in ["file://{d}/i.store", "$BASE/i.store"] {
+    all += [Reading { script: smoke, mode: "loadurl", at: at, sum: sum, wants: ["loadurl ok=true", "loadurl keys=7,13,42", "loadurl lookup h[13]=1300", "loadurl verify=true"] }];
+    all += [Reading { script: smoke, mode: "loadurl", at: at, sum: "0000{sum[4..]}", wants: ["loadurl ok=false", "loadurl lookup h[13]=null"] }];
+  }
+  reads(d, all);
+  served::dropped(d);
+}
+
+// A program whose record has changed reads the image where every field can be served::made of it, and refuses it where one
+// cannot, or where it asks for one key: that one is read as it lies.
+fn test_a_changed_record_is_converted_or_refused_over_http() {
+  if !served::ready() { return; }
+  gate = "store_load_layout_gate.loft";
+  changed = "store_load_layout_gate_changed.loft";
+  refused = "store_load_layout_gate_refused.loft";
+  d = image_of(gate);
+  all = [
+    Reading { script: gate, mode: "load", at: "$BASE/i.store", sum: "trusted", wants: ["gate ok=true"] },
+    Reading { script: changed, mode: "load", at: "$BASE/i.store", sum: "trusted", wants: ["changed ok=false", "changed len=0"] },
+  ];
+  for given in ["trusted", sha_of("{d}/i.store")] {
+    for at in ["file://{d}/i.store", "$BASE/i.store"] {
+      all += [Reading { script: refused, mode: "url", at: at, sum: given, wants: ["refused url ok=false", "refused url len=0"] }];
+      all += [Reading { script: gate, mode: "url", at: at, sum: given, wants: ["gate url ok=true", "gate url len=2", "gate url name=forty-two"] }];
+      all += [Reading { script: changed, mode: "url", at: at, sum: given, wants: ["changed url ok=true", "changed url len=2", "changed url tile=42/forty-two/7"] }];
+    }
+  }
+  reads(d, all);
+  served::dropped(d);
+}

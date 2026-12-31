@@ -266,7 +266,7 @@ struct Root {
 // The callee half of `@FR-B-Disturb` for the whole program, built once before `check`'s loop
 // (`disturbed_params_map`): every loft function's parameter places it disturbs.
 pub fn disturbed_params(b: ir::Bundle, from: integer = 0) -> vector<opt_vr_disturb::DPlace> {
-  opt_vr_disturb::params_map(b, from)
+  if opt_vr_disturb::enabled() { opt_vr_disturb::params_map(b, from) } else { [] }
 }
 
 // Per variable, the disturbed container
@@ -4914,7 +4914,7 @@ pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
   if len(todo) == 0 {
     return;
   }
-  cache = new_walker(b, opt_vr_disturb::params_map(b, std_end, nulls: true));
+  cache = new_walker(b, opt_vr_disturb::callee_places(b, std_end, nulls: true));
   for d_nr in todo {
     code = b.data.bodies[d_nr]!.code[0]!;
     f = b.data.bodies[d_nr]!.variables;
@@ -4944,7 +4944,7 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
   if !scope_link_reaim::enabled() {
     return;
   }
-  dmap = opt_vr_disturb::params_map(b, std_end);
+  dmap = opt_vr_disturb::callee_places(b, std_end);
   ops = own::ops_of(b);
   nd_all = len(b.data.definitions);
   cache = new_walker(b, dmap);

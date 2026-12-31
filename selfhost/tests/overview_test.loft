@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — what the prompt answers to `:features`, `:doc`, `:libs` and `:api`, and the pages an editor opens: every
+// entry of the catalogue is reached, in the words of its page, and a library is shown as the index and the
+// installed copies have it.
+//
+// CHANNEL: the text and the pages compared, and the entry named in each message.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src --lib lib/loft_syntax/src --no-warnings
+use catalogue;
+use lang_overview;
+use lil_lock;
+use crt_os;
+use scratch;
+
+fn top() -> text { "{source_dir()}/../.." }
+
+// Every entry is a line of `:features`, the maintainers' ones only where they are asked for.
+fn test_every_entry_is_reached_from_the_features() {
+  all = catalogue::entries(top());
+  open_to_all = lang_overview::features(all, "");
+  inside = lang_overview::features(all, catalogue::MAINTAINERS);
+  lost = [for e in all if !open_to_all.contains("@{e.tag} ") && !inside.contains("@{e.tag} ") { e.tag }];
+  assert(len(lost) == 0, "no line of `:features`: {lost}");
+  for g in catalogue::GROUPS { assert(open_to_all.contains(g.title) || inside.contains(g.title), "the group `{g.title}`"); }
+  assert(!open_to_all.contains("@I57 "), "an entry of the maintainers");
+}
+
+// `:doc` shows of an entry the words of its page, and the page is written from the same text.
+fn test_an_entry_is_shown_with_the_words_of_its_page() {
+  bad: vector<text> = [];
+  compared = 0;
+  for e in catalogue::entries(top()) {
+    page = file("{top()}/doc/features/{e.tag}.md").content() ?? "";
+    title = page.find("\n# ");
+    if title == null { bad += ["{e.tag}: no page"]; continue; }
+    rest = page[title! + 1..page.size()];
+    body = [for l in rest[(rest.find("\n") ?? 0) + 1..rest.size()].split('\n') if !l.trim().starts_with("<!--") { l }].join("\n");
+    seen = lang_overview::entry_text(e);
+    from = seen.find("\n\n") ?? 0;
+    to = seen.rfind("\nFull text:") ?? seen.size();
+    if marks_out(seen[from..to]) != marks_out(body) { bad += [e.tag]; }
+    compared += 1;
+  }
+  assert(len(bad) == 0, "other words than the page: {bad}");
+  assert(compared > 100, "{compared} entries");
+}
+
+// The words of `s` without what each place marks them with.
+fn marks_out(s: text) -> text {
+  out = "";
+  for w in s.replace("\n", " ").split(' ') {
+    if w.starts_with("```") { continue; }
+    kept = "";
+    for c in w { if c != '`' && c != '*' && c != '#' { kept += c; } }
+    if kept.replace("-", "") != "" { out += "{kept} "; }
+  }
+  out
+}
+
+fn tags(all: const vector<catalogue::Entry>, query: text) -> vector<text> { [for e in lang_overview::found(all, query) { e.tag }] }
+
+// What a reader points at names the entry that owns it, and that one alone.
+fn test_a_construct_names_the_entry_that_owns_it() {
+  all = catalogue::entries(top());
+  bad: vector<text> = [];
+  for e in all {
+    for k in e.keys { if tags(all, k) != [e.tag] { bad += ["{k}: {tags(all, k)}"]; } }
+  }
+  assert(len(bad) == 0, "{bad}");
+  for q in [["??", "F2"], ["match", "F29"], ["@F124", "F124"], ["F125", "F125"]] {
+    assert(tags(all, q[0]!).contains(q[1]!), "{q[0]}: {tags(all, q[0]!)}");
+  }
+  slices = lang_overview::features(all, "slice");
+  assert(slices.contains("@F6 ") && slices.contains("@F125 "), slices);
+}
+
+const INDEX = "{{\"schema_version\":1,\"updated\":\"2026-10-02\",\"packages\":{{\"geom\":{{\"description\":\"Points and shapes.\",\"categories\":[\"graphics\"],\"versions\":{{\"0.1.0\":{{\"url\":\"u\",\"sha256\":\"0\",\"size\":1,\"loft\":\">=2026.1.0\",\"published\":\"2026-08-01\",\"api\":[{{\"sig\":\"pub fn area(self: Rect) -> float\",\"doc\":\"The old area.\"}}]}},\"0.2.0\":{{\"url\":\"u\",\"sha256\":\"0\",\"size\":1,\"loft\":\">=2026.1.0\",\"published\":\"2026-09-01\",\"api\":[{{\"sig\":\"pub fn area(self: Rect) -> float\",\"doc\":\"The area of `r`.\"}},{{\"sig\":\"pub fn width(self: Rect) -> float\",\"doc\":\"How wide `r` is.\"}},{{\"sig\":\"pub struct Rect {{ w: float, h: float }}\",\"doc\":\"A rectangle.\"}}]}}}}}},\"old\":{{\"description\":\"Before the api field.\",\"categories\":[],\"versions\":{{\"0.1.0\":{{\"url\":\"u\",\"sha256\":\"0\",\"size\":1,\"loft\":\">=2026.1.0\",\"published\":\"2026-01-01\"}}}}}}}}}}";
+
+fn page_named(all: const vector<lang_overview::Page>, name: text) -> text {
+  for p in all { if p.name == name { return p.words; } }
+  ""
+}
+
+// The libraries as the prompt lists them and as an editor's pages show them, from the index and what is installed.
+fn test_the_libraries_of_this_machine() {
+  home = scratch::place("shelf");
+  before = env_variable("LOFT_HOME") ?? "";
+  crt_os::set_env("LOFT_HOME", home);
+  _ = mkdir_all("{home}/.loft/registry");
+  s = lang_overview::shelf_of(json_parse(INDEX), home, "2026.12.0");
+  // Nothing is installed, and no project holds one.
+  pages = lang_overview::library_pages(s, []);
+  list = page_named(pages, "libraries.md");
+  assert(list.contains("[geom](lib-geom.md)") && list.contains("[old](lib-old.md)"), list);
+  geom = page_named(pages, "lib-geom.md");
+  for part in ["pub fn area(self: Rect) -> float", "pub fn width(self: Rect) -> float", "pub struct Rect {{ w: float, h: float }}", "## Rect", "## Types and functions", "not installed here: `loft install geom`"] {
+    assert(geom.contains(part), "`{part}` is not in\n{geom}");
+  }
+  assert(page_named(pages, "lib-old.md").contains("does not record the public surface"), "a release without its items");
+  // A project that holds an older release is shown that one.
+  older = page_named(lang_overview::library_pages(s, [lil_lock::Locked { name: "geom", version: "0.1.0" }]), "lib-geom.md");
+  assert(older.contains("# geom 0.1.0") && older.contains("The old area.") && !older.contains("How wide"), older);
+  // The prompt, with an older release installed.
+  _ = mkdir_all("{home}/.loft/registry/geom-0.1.0/src");
+  _ = file("{home}/.loft/registry/geom-0.1.0/loft.toml").write("[package]\nname = \"geom\"\nversion = \"0.1.0\"\n");
+  libs = lang_overview::libs(s);
+  assert(libs.contains("graphics\n  geom") && libs.contains("installed 0.1.0") && libs.contains("other\n  old"), libs);
+  api = lang_overview::api(s, "geom", "area", "");
+  assert(api.starts_with("geom 0.2.0 — 3 public item(s), 1 with `area`"), api);
+  assert(api.contains("pub fn area(self: Rect) -> float\n  The area of `r`.") && !api.contains("width"), api);
+  assert(lang_overview::api(s, "old", "", "").contains("does not record"), "an older entry");
+  assert(lang_overview::api(s, "nope", "", "").contains("no library `nope`"), "no such library");
+  // Without an index each says so.
+  none = lang_overview::shelf();
+  assert(lang_overview::libs(none).starts_with("no registry index on this machine yet"), lang_overview::libs(none));
+  assert(page_named(lang_overview::library_pages(none, []), "libraries.md").contains("no registry index"), "the page");
+  crt_os::set_env("LOFT_HOME", before);
+  scratch::remove_tree(home);
+}

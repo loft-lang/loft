@@ -94,7 +94,7 @@ fn kept_c() -> boolean { (env_variable("LOFT_KEEP_NATIVE_C") ?? "") != "" }
 // `--html [out.html]`: one file a browser opens, with the program and all it needs in it.
 pub fn build_html_page(std: ir::Bundle, q: Ask, has_debug: boolean) -> integer {
   if has_debug {
-    eprintln("loft: --html: a page has no debug channel; drop --debug, and debug the program natively");
+    eprintln("loft: --html: a page has no debug channel; drop --debug, and debug the program with `loft debug <file>`");
     return 2;
   }
   out = if q.out != "" { q.out } else { default_target_out(q.file_name, "html") };

@@ -64,17 +64,26 @@ fn clear(d: text) {
   _ = c.run();
 }
 
+// The library in `own`, and where it is placed.
+fn put_library(own: text) {
+  _ = mkdir_all("{own}/git/src");
+  put("{own}/git/src/git.loft", file("{root()}/lib/git/src/git.loft").content() ?? "");
+}
+
+fn place_library(own: text, placed: text) {
+  manifest = file("{root()}/lib/git/loft.toml").content() ?? "";
+  put("{own}/git/loft.toml", [for l in manifest.split('\n') { if l.starts_with("placement") { "placement = \"{placed}\"" } else { l } }].join("\n"));
+}
+
 // What `program` prints in `dir`, each way it can be run.  The library is the one that is shipped, but for where it
 // is placed.
 fn answers(dir: text, program: text) -> vector<text> {
   own = "{dir}-libs";
-  _ = mkdir_all("{own}/git/src");
-  put("{own}/git/src/git.loft", file("{root()}/lib/git/src/git.loft").content() ?? "");
+  put_library(own);
   put("{own}/ask.loft", "#cwd\nuse git::*;\n{program}");
-  manifest = file("{root()}/lib/git/loft.toml").content() ?? "";
   out: vector<text> = [];
   for placed in ["inproc", "process"] {
-    put("{own}/git/loft.toml", [for l in manifest.split('\n') { if l.starts_with("placement") { "placement = \"{placed}\"" } else { l } }].join("\n"));
+    place_library(own, placed);
     for road in ["--interpret", "--native"] {
       r = loft_in(dir, ["--no-warnings", road, "--lib", own, "{own}/ask.loft"]);
       assert(r.ok, "{placed} {road}: {r.code}\n{r.stdout}\n{r.stderr}");
@@ -159,11 +168,17 @@ fn test_outside_a_repository_is_a_fault() {
   _ = mkdir_all(d);
   p = "{d}-ask.loft";
   put(p, "#cwd\nuse git::*;\n{ASKED}");
-  for road in ["--interpret", "--native"] {
-    r = loft_in(d, ["--no-warnings", road, "--lib", "{root()}/lib", p]);
-    assert(!r.ok && r.stderr.contains("not a git repository") && r.stderr.contains(name), "{road}: {r.code} {r.stderr}");
-    assert(!r.stdout.contains("["), "{road}: {r.stdout}");
+  own = "{d}-libs";
+  put_library(own);
+  for placed in ["inproc", "process"] {
+    place_library(own, placed);
+    for road in ["--interpret", "--native"] {
+      r = loft_in(d, ["--no-warnings", road, "--lib", own, p]);
+      assert(!r.ok && r.stderr.contains("not a git repository") && r.stderr.contains(name), "{placed} {road}: {r.code} {r.stderr}");
+      assert(!r.stdout.contains("["), "{placed} {road}: {r.stdout}");
+    }
   }
+  clear(own);
   _ = delete(p);
   clear(d);
 }

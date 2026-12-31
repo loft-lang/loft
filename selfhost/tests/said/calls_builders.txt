@@ -470,3 +470,312 @@ warning[never-read]: Parameter words is never read
   |                                         ^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_lib_flag_copy_fires_its_own_method_triggers
+--- file libflag/bare/loft.toml
+[package]
+name = "bare"
+version = "0.1.0"
+--- file libflag/bare/p.loft
+fn main() { println("hi".shout()); }
+--- file libflag/declaring/loft.lock
+schema_version = 1
+
+[[package]]
+name = "builder_pkg"
+version = "0.1.0"
+url = ""
+sha256 = ""
+source = "registry"
+--- file libflag/declaring/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = ">=0.1"
+--- file libflag/declaring/p.loft
+fn main() { println("hi".shout()); }
+--- file libflag/home/.loft/registry/builder_pkg-0.1.0/loft.toml
+[package]
+name = "builder_pkg"
+version = "0.1.0"
+description = "Fixture for the builder half of the auto-use trigger surface (tests/builder_trigger.rs)"
+
+# Declared as a published package declares it: an extracted registry copy lives in a
+# `<name>-<version>` directory, whose name would otherwise be taken for the entry's.
+[library]
+entry = "src/builder_pkg.loft"
+
+[triggers]
+enabled = true
+# `bag` is a free pub fn: a builder.  `has` is a method and `missing` is not in the
+# source: both are dropped by the derivation, so neither fires.
+builders = ["bag", "has", "missing"]
+--- file libflag/home/.loft/registry/builder_pkg-0.1.0/src/builder_pkg.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The fixture behind tests/builder_trigger.rs: one declared builder (`bag`), one free
+// function that is NOT declared (`tally`), and two methods on the built value.
+
+pub struct Bag {
+  pub key: text
+}
+
+pub fn bag(words: vector<text>) -> sorted<Bag[key]> {
+  out: sorted<Bag[key]> = [];
+  for w in words {
+    out += [Bag { key: w }];
+  }
+  out
+}
+
+pub fn tally(words: vector<text>) -> integer {
+  words.len()
+}
+
+pub fn has(self: sorted<Bag[key]>, w: text) -> boolean {
+  self[w] != null
+}
+
+pub fn size(self: sorted<Bag[key]>) -> integer {
+  self.len()
+}
+--- file libflag/override/builder_pkg/loft.toml
+[package]
+name = "builder_pkg"
+version = "0.2.0"
+description = "Fixture for the builder half of the auto-use trigger surface (tests/builder_trigger.rs)"
+
+# Declared as a published package declares it: an extracted registry copy lives in a
+# `<name>-<version>` directory, whose name would otherwise be taken for the entry's.
+[library]
+entry = "src/builder_pkg.loft"
+
+[triggers]
+enabled = true
+# `bag` is a free pub fn: a builder.  `has` is a method and `missing` is not in the
+# source: both are dropped by the derivation, so neither fires.
+builders = ["bag", "has", "missing"]
+--- file libflag/override/builder_pkg/src/builder_pkg.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The fixture behind tests/builder_trigger.rs: one declared builder (`bag`), one free
+// function that is NOT declared (`tally`), and two methods on the built value.
+
+pub struct Bag {
+  pub key: text
+}
+
+pub fn bag(words: vector<text>) -> sorted<Bag[key]> {
+  out: sorted<Bag[key]> = [];
+  for w in words {
+    out += [Bag { key: w }];
+  }
+  out
+}
+
+pub fn tally(words: vector<text>) -> integer {
+  words.len()
+}
+
+pub fn has(self: sorted<Bag[key]>, w: text) -> boolean {
+  self[w] != null
+}
+
+pub fn size(self: sorted<Bag[key]>) -> integer {
+  self.len()
+}
+
+pub fn shout(self: text) -> text { "{self}!" }
+--- loft 0 @cwd LOFT_HOME=<d>/libflag/home LOFT_NO_CACHE=1 --interpret --lib <d>/libflag/override <d>/libflag/declaring/p.loft
+hi!
+advice[lib-flag-override]: `use builder_pkg` runs `libflag/override/builder_pkg/src/builder_pkg.loft` from `--lib`, not the pinned builder_pkg 0.1.0
+  --> libflag/declaring/p.loft:1:3
+  |
+1 | fn main() { println("hi".shout()); }
+  |   ^
+--- loft 0 @cwd LOFT_HOME=<d>/libflag/home LOFT_NO_CACHE=1 --interpret --lib <d>/libflag/override <d>/libflag/bare/p.loft
+hi!
+--- loft 3 @cwd LOFT_HOME=<d>/libflag/home LOFT_NO_CACHE=1 --interpret <d>/libflag/declaring/p.loft
+error: Unknown field text.shout
+  --> libflag/declaring/p.loft:1:32|26
+  |
+1 | fn main() { println("hi".shout()); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 0 @cwd LOFT_HOME=<d>/libflag/home LOFT_NO_CACHE=1 --native --lib <d>/libflag/override <d>/libflag/declaring/p.loft
+hi!
+advice[lib-flag-override]: `use builder_pkg` runs `libflag/override/builder_pkg/src/builder_pkg.loft` from `--lib`, not the pinned builder_pkg 0.1.0
+  --> libflag/declaring/p.loft:1:3
+  |
+1 | fn main() { println("hi".shout()); }
+  |   ^
+--- loft 0 @cwd LOFT_HOME=<d>/libflag/home LOFT_NO_CACHE=1 --native --lib <d>/libflag/override <d>/libflag/bare/p.loft
+hi!
+--- loft 3 @cwd LOFT_HOME=<d>/libflag/home LOFT_NO_CACHE=1 --native <d>/libflag/declaring/p.loft
+error: Unknown field text.shout
+  --> libflag/declaring/p.loft:1:32|26
+  |
+1 | fn main() { println("hi".shout()); }
+%%^
+
+error: aborting due to 1 previous error
+=== a_loft_lib_package_fires_its_method_triggers
+--- file trigger_loftlib/bare/p.loft
+fn main() { println("x".only_twc()); }
+--- file trigger_loftlib/declaring/loft.toml
+[package]
+name = "usestwc"
+version = "0.1.0"
+
+[dependencies]
+twc = ">=0.1"
+--- file trigger_loftlib/declaring/p.loft
+fn main() { println("x".only_twc()); }
+--- dir trigger_loftlib/home
+--- file trigger_loftlib/solo/twc/loft.toml
+[package]
+name = "twc"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file trigger_loftlib/solo/twc/src/twc.loft
+pub fn only_twc(self: text) -> text { "twc {self}" }
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_loftlib/home LOFT_LIB=<d>/trigger_loftlib/solo LOFT_NO_CACHE=1 --interpret <d>/trigger_loftlib/bare/p.loft
+twc x
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_loftlib/home LOFT_LIB=<d>/trigger_loftlib/solo LOFT_NO_CACHE=1 --interpret <d>/trigger_loftlib/declaring/p.loft
+twc x
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_loftlib/home LOFT_NO_CACHE=1 --interpret <d>/trigger_loftlib/bare/p.loft
+error: Unknown field text.only_twc
+  --> trigger_loftlib/bare/p.loft:1:34|25
+  |
+1 | fn main() { println("x".only_twc()); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_loftlib/home LOFT_LIB=<d>/trigger_loftlib/solo LOFT_NO_CACHE=1 --native <d>/trigger_loftlib/bare/p.loft
+twc x
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_loftlib/home LOFT_LIB=<d>/trigger_loftlib/solo LOFT_NO_CACHE=1 --native <d>/trigger_loftlib/declaring/p.loft
+twc x
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_loftlib/home LOFT_NO_CACHE=1 --native <d>/trigger_loftlib/bare/p.loft
+error: Unknown field text.only_twc
+  --> trigger_loftlib/bare/p.loft:1:34|25
+  |
+1 | fn main() { println("x".only_twc()); }
+%%^
+
+error: aborting due to 1 previous error
+=== a_rust_only_native_part_is_refused_by_its_librarys_name
+--- needs node
+--- file stubs.mjs
+import {writeFileSync, mkdirSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname;
+mkdirSync(here + 'bin');
+for (const tool of ['cargo', 'rustc']) {
+  writeFileSync(here + 'bin/' + tool, `#!/bin/sh\necho "${tool} $*" >> '${here}calls.log'\nexit 1\n`, {mode: 0o755});
+}
+--- file units.mjs
+import {readdirSync, existsSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname;
+for (const name of process.argv.slice(2)) {
+  const at = here + 'lib/' + name + '/native-auto';
+  const all = existsSync(at) ? readdirSync(at, {recursive: true}).map(String) : [];
+  console.log(name, 'C:', all.some(f => f.endsWith('.c')), 'library:', all.some(f => /\.(so|dylib|dll)$/.test(f)));
+}
+console.log('rustc or cargo:', existsSync(here + 'calls.log') ? 'called' : 'not called');
+--- file lib/rusty/loft.toml
+[package]
+name = "rusty"
+version = "0.1.0"
+
+[library]
+entry = "src/rusty.loft"
+native = "rusty_native"
+--- file lib/rusty/src/rusty.loft
+pub fn add_one(x: integer) -> integer;
+#native "rusty_add_one"
+
+pub fn plus_two(x: integer) -> integer {
+  add_one(add_one(x))
+}
+--- file prog.loft
+use rusty;
+fn main() {
+  println("{rusty::plus_two(40)}");
+}
+--- node 0 <d>/stubs.mjs
+--- loft 3 PATH=<d>/bin:/usr/bin:/bin CARGO=<d>/bin/cargo RUSTC=<d>/bin/rustc --interpret --lib lib prog.loft
+error: a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = "c/<file>.c"` and bind each function with a `#c` declaration in the package's loft source
+  --> lib/rusty/loft.toml:7:1
+  |
+7 | native = "rusty_native"
+  | ^
+
+error: aborting due to 1 previous error
+--- node 0 <d>/units.mjs rusty
+rusty C: false library: false
+rustc or cargo: not called
+--- loft 3 PATH=<d>/bin:/usr/bin:/bin CARGO=<d>/bin/cargo RUSTC=<d>/bin/rustc --native --lib lib prog.loft
+error: a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = "c/<file>.c"` and bind each function with a `#c` declaration in the package's loft source
+  --> lib/rusty/loft.toml:7:1
+  |
+7 | native = "rusty_native"
+  | ^
+
+error: aborting due to 1 previous error
+--- node 0 <d>/units.mjs rusty
+rusty C: false library: false
+rustc or cargo: not called
+=== a_library_that_names_a_crate_is_refused
+--- needs node
+--- file stubs.mjs
+import {writeFileSync, mkdirSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname;
+mkdirSync(here + 'bin');
+for (const tool of ['cargo', 'rustc']) {
+  writeFileSync(here + 'bin/' + tool, `#!/bin/sh\necho "${tool} $*" >> '${here}calls.log'\nexit 1\n`, {mode: 0o755});
+}
+--- file units.mjs
+import {readdirSync, existsSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname;
+for (const name of process.argv.slice(2)) {
+  const at = here + 'lib/' + name + '/native-auto';
+  const all = existsSync(at) ? readdirSync(at, {recursive: true}).map(String) : [];
+  console.log(name, 'C:', all.some(f => f.endsWith('.c')), 'library:', all.some(f => /\.(so|dylib|dll)$/.test(f)));
+}
+console.log('rustc or cargo:', existsSync(here + 'calls.log') ? 'called' : 'not called');
+--- file lib/crated/loft.toml
+[package]
+name = "crated"
+version = "0.1.0"
+
+[library]
+entry = "src/crated.loft"
+
+[native]
+crate = "crated-native"
+--- file lib/crated/src/crated.loft
+pub fn tally(n: integer) -> integer {
+  t = 0;
+  for i in 0..n { t += i % 5; }
+  t
+}
+--- file prog.loft
+use crated;
+fn main() {
+  println("{crated::tally(1000)}");
+}
+--- node 0 <d>/stubs.mjs
+--- loft 3 PATH=<d>/bin:/usr/bin:/bin CARGO=<d>/bin/cargo RUSTC=<d>/bin/rustc --interpret --lib lib prog.loft
+error: a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = "c/<file>.c"` and bind each function with a `#c` declaration in the package's loft source
+  --> lib/crated/loft.toml:9:1
+  |
+9 | crate = "crated-native"
+  | ^
+
+error: aborting due to 1 previous error
+--- node 0 <d>/units.mjs crated
+crated C: false library: false
+rustc or cargo: not called

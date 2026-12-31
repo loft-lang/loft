@@ -11,28 +11,28 @@
 use called;
 
 // A bare call of a function a library declares as a builder loads that library.
-fn test_builders_load_their_library() { called::holds("calls_builders", 11); }
+fn test_builders_load_their_library() { called::holds("calls_builders", 15); }
 
 // `loft test --deps`: which copy of a dependency is tested, what a lock and `--skip` do, and whose warnings count.
-fn test_the_tests_of_a_dependency() { called::holds("calls_deps", 8); }
+fn test_the_tests_of_a_dependency() { called::holds("calls_deps", 34); }
 
 // A library a program names without a manifest: which installed version answers, what a lock pins, what is told.
-fn test_a_library_without_a_manifest() { called::holds("calls_resolution", 17); }
+fn test_a_library_without_a_manifest() { called::holds("calls_resolution", 29); }
 
 // Modules of one name in two packages: whose is meant, and what is told where a name could be either.
 fn test_two_modules_of_one_name() { called::holds("calls_module_names", 7); }
 
 // Two files of one package that use each other, and a package file beside a dependency of its name.
-fn test_the_files_of_a_package() { called::holds("calls_package_layout", 2); }
+fn test_the_files_of_a_package() { called::holds("calls_package_layout", 17); }
 
 // What `use` finds of a package's own modules, of `use self::` and of another package's of the same name.
-fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 25); }
+fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 31); }
 
 // Imports across several libraries, and the process library.
 fn test_what_programs_over_libraries_answer() { called::holds("calls_libraries", 20); }
 
 // What a package asks of the loft that reads it, where its dependencies are, and what its files see of each other.
-fn test_what_a_package_asks_for() { called::holds("calls_packages", 16); }
+fn test_what_a_package_asks_for() { called::holds("calls_packages", 20); }
 
 // Which name a refusal gives, and what a library's function tells in a log and in the reports of its stores.
 fn test_what_a_library_is_told_by() { called::holds("calls_libraries_told", 7); }
@@ -43,8 +43,12 @@ fn test_what_a_library_shows() { called::holds("calls_visibility", 23); }
 
 // What a program loads: a library and its modules, two libraries with a type of one name, a file without `main`, a
 // stored standard library, and what a consumer is told of a library's code.
-fn test_what_a_program_loads() { called::holds("calls_loads", 23); }
+fn test_what_a_program_loads() { called::holds("calls_loads", 25); }
 
 // A package against the releases a registry of files lists: fetched when they are not here, each kind of break held
 // against the floor that declares it, and the records of a dependency only where the package shows them.
-fn test_what_a_release_promises_the_ones_after_it() { called::holds("calls_compat", 10); }
+fn test_what_a_release_promises_the_ones_after_it() { called::holds("calls_compat", 11); }
+
+// What `loft install`, `loft api`, `loft doc` and `loft cache` answer about the packages of a project and of this
+// machine, and what each leaves on disk.
+fn test_what_is_on_the_shelf() { called::holds("calls_shelf", 17); }

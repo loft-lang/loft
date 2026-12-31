@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+//
+// @F16 — a whole library, run by the loft this test runs on: the editor of a map, and shapes (`tests/fixtures/libs`).  Each is run by its
+// directory, as its author runs it, interpreted and built, and built a second time from what the first build kept.
+// @falsified-by: a count below one higher; loft in loft lost a library's kept unit in the second build.
+use library_programs;
+
+fn test_a_library_runs_its_own_tests() {
+  library_programs::passes_its_own_tests("moros_editor", 44, ["--interpret", "--native", "--native"]);
+  library_programs::passes_its_own_tests("shapes", 7, ["--interpret", "--native", "--native"]);
+}

@@ -1869,3 +1869,1484 @@ test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not e
   --deps: skipping pinned (no path-dep and no lockfile pin — `loft install` writes one)
   --deps: skipping chain (no path-dep and no lockfile pin — `loft install` writes one)
   --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+=== a_pinned_library_is_developed_in_a_copy_and_returned_to_its_pin
+--- file h/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file h/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file p/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "0.1.0"
+--- file p/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file p/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- copy p/loft.toml p/before.toml
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop probepkg
+%%%
+--- holds p/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { path = "lib/probepkg", version = "0.1.0" }  # loft develop: was "0.1.0"
+--- holds p/lib/probepkg/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file p/lib/probepkg/src/probepkg.loft
+pub fn probe_id() -> text { "edited copy" }
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret s.loft
+edited copy
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop
+probepkg  lib/probepkg  (was "0.1.0")
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop --done probepkg
+%%%
+--- same p/loft.toml p/before.toml
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret s.loft
+probepkg-0.1.0
+--- holds p/lib/probepkg/src/probepkg.loft
+pub fn probe_id() -> text { "edited copy" }
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop
+=== a_checkout_of_the_library_is_developed_and_another_package_refused
+--- file h/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file h/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file p/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "0.1.0"
+--- file p/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file p/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- file checkout/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+--- file checkout/src/probepkg.loft
+pub fn probe_id() -> text { "my checkout" }
+--- file other/loft.toml
+[package]
+name = "something"
+version = "1.0.0"
+--- copy p/loft.toml p/before.toml
+--- loft 1 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop probepkg --path <d>/other
+%%is the package `something`%%
+--- same p/loft.toml p/before.toml
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop probepkg --path <d>/checkout
+%%%
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret s.loft
+my checkout
+--- loft 1 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop probepkg
+%%already being developed%%
+=== a_dependency_nobody_knows_is_refused
+--- file dep/app/app.loft
+fn main() { println("ran"); }
+--- file dep/app/loft.toml
+[package]
+name = "app"
+[dependencies]
+probepgk = ">=0.1"
+--- loft 0 @dep/app HOME=<d>/dep LOFT_ERRORS=compact LOFT_HOME=<d>/dep LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+ran
+--- file- dep/.loft/registry/index.json
+{"schema_version":1,"packages":{"probepkg":{"versions":{}}}}
+--- file dep/app/app.loft
+// edited
+fn main() { println("ran"); }
+--- loft 3 @dep/app HOME=<d>/dep LOFT_ERRORS=compact LOFT_HOME=<d>/dep LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+Error[unknown-dependency]: the registry has no package `probepgk` — did you mean `probepkg`?  A package of your own is named with its folder: `probepgk = { path = "../probepgk" }` at dep/app/loft.toml:4:1
+--- loft 3 @dep/app HOME=<d>/dep LOFT_ERRORS=compact LOFT_HOME=<d>/dep LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+Error[unknown-dependency]: the registry has no package `probepgk` — did you mean `probepkg`?  A package of your own is named with its folder: `probepgk = { path = "../probepgk" }` at dep/app/loft.toml:4:1
+--- file dep/probepgk/src/probepgk.loft
+pub fn a() -> integer { 1 }
+--- loft 0 @dep/app HOME=<d>/dep LOFT_ERRORS=compact LOFT_HOME=<d>/dep LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+ran
+=== a_dependency_of_the_index_is_known
+--- file- .loft/registry/index.json
+{"schema_version":1,"packages":{"probepkg":{"versions":{}}}}
+--- file app/app.loft
+fn main() { println("ran"); }
+--- file app/loft.toml
+[package]
+name = "app"
+[dependencies]
+probepkg = ">=0.1"
+--- loft 0 @app HOME=<d> LOFT_ERRORS=compact LOFT_HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+ran
+=== a_floor_below_a_name_that_matters_is_refused
+--- file app/app.loft
+fn main() { println("ran"); }
+--- file app/loft.toml
+[package]
+name = "app"
+loft = ">=2026.10.0"
+[triggers]
+builders = ["set"]
+--- loft 3 @app HOME=<d> LOFT_ERRORS=compact LOFT_HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+Error[manifest-name-above-floor]: `[triggers] builders` came with loft 2026.10.20261015, and `loft = ">=2026.10.0"` admits an older one, which would pass over it; write `loft = ">=2026.10.20261015"` at app/loft.toml:5:1
+=== a_library_with_an_unknown_name_still_works
+--- file app/app.loft
+use helper;
+fn main() { println(helper::said()); }
+--- file app/loft.toml
+[package]
+name = "app"
+[dependencies]
+helper = { path = "../helper" }
+--- file helper/loft.toml
+[package]
+name = "helper"
+version = "0.1.0"
+colour = "red"
+[extras]
+a = 1
+--- file helper/src/helper.loft
+pub fn said() -> text { "ran" }
+--- loft 0 @app HOME=<d> LOFT_ERRORS=compact LOFT_HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+ran
+=== a_manifest_that_changes_is_judged_again
+--- file edit/app/app.loft
+fn main() { println("ran"); }
+--- file edit/app/loft.toml
+[package]
+name = "app"
+--- loft 0 @edit/app HOME=<d>/edit LOFT_ERRORS=compact LOFT_HOME=<d>/edit LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+ran
+--- loft 0 @edit/app HOME=<d>/edit LOFT_ERRORS=compact LOFT_HOME=<d>/edit LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+ran
+--- file edit/app/loft.toml
+[package]
+naem = "app"
+--- loft 3 @edit/app HOME=<d>/edit LOFT_ERRORS=compact LOFT_HOME=<d>/edit LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+Error[unknown-manifest-name]: `[package]` has no name `naem` — did you mean `name`? at edit/app/loft.toml:2:1
+=== a_mistyped_name_stops_a_run_and_a_test_run
+--- file typo/app/app.loft
+#test
+fn test_a() { assert(true, "a"); }
+fn main() { println("ran"); }
+--- file typo/app/loft.toml
+[package]
+name = "app"
+[c]
+shims = "c/a.c"
+--- loft 3 @typo/app HOME=<d>/typo LOFT_ERRORS=compact LOFT_HOME=<d>/typo LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret app.loft
+Error[unknown-manifest-name]: `[c]` has no name `shims` — did you mean `shim`? at typo/app/loft.toml:4:1
+--- loft 3 @typo/app HOME=<d>/typo LOFT_ERRORS=compact LOFT_HOME=<d>/typo LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --tests app.loft
+  Error[unknown-manifest-name]: `[c]` has no name `shims` — did you mean `shim`? at typo/app/loft.toml:4:1
+  FAIL  app.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_declared_path_dep_resolves_with_no_flag_at_all
+--- file lib/mylib/loft.toml
+[package]
+name    = "mylib"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/mylib.loft"
+--- file lib/mylib/src/mylib.loft
+pub fn answer() -> integer { 42 }
+--- file loft.toml
+[package]
+name    = "consumer"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/consumer.loft"
+
+[dependencies]
+mylib = { path = "lib/mylib" }
+--- file src/consumer.loft
+pub use mylib::*;
+
+pub fn doubled() -> integer { answer() * 2 }
+--- file tests/t2.loft
+use consumer::*;
+
+fn test_via_the_project_library() {
+    assert(doubled() == 84, "doubled {doubled()}");
+}
+--- loft 0 test <d>/tests/t2.loft
+  ok    tests/t2.loft  (1 fn: test_via_the_project_library)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_declared_path_dep_resolves_with_the_lib_flag
+--- file lib/mylib/loft.toml
+[package]
+name    = "mylib"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/mylib.loft"
+--- file lib/mylib/src/mylib.loft
+pub fn answer() -> integer { 42 }
+--- file loft.toml
+[package]
+name    = "consumer"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/consumer.loft"
+
+[dependencies]
+mylib = { path = "lib/mylib" }
+--- file src/consumer.loft
+pub use mylib::*;
+
+pub fn doubled() -> integer { answer() * 2 }
+--- file tests/t2.loft
+use consumer::*;
+
+fn test_via_the_project_library() {
+    assert(doubled() == 84, "doubled {doubled()}");
+}
+--- loft 0 test --lib <d>/lib <d>/tests/t2.loft
+  Advice[lib-flag-override]: `use mylib` runs `lib/mylib/src/mylib.loft` from `--lib`, not the declared `lib/mylib` at src/consumer.loft:1:18|1
+  ok    tests/t2.loft  (1 fn: test_via_the_project_library)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== an_undoubled_backslash_in_a_path_dep_is_reported_at_the_manifest
+--- file lib/mylib/loft.toml
+[package]
+name    = "mylib"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/mylib.loft"
+--- file lib/mylib/src/mylib.loft
+pub fn answer() -> integer { 42 }
+--- file loft.toml
+[package]
+name    = "consumer"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/consumer.loft"
+
+[dependencies]
+mylib = { path = "lib\mylib" }
+--- file run.loft
+use consumer::*;
+fn main() { print("{doubled()}\n"); }
+--- file src/consumer.loft
+pub use mylib::*;
+
+pub fn doubled() -> integer { answer() * 2 }
+--- file tests/t2.loft
+use consumer::*;
+
+fn test_via_the_project_library() {
+    assert(doubled() == 84, "doubled {doubled()}");
+}
+--- loft 3 LOFT_ERRORS=compact --interpret <d>/run.loft
+Error: a backslash in a loft.toml string starts an escape, and this one is not an escape; write a path with `/` (Windows accepts it), or double the backslash at loft.toml:10:23
+Error: Library 'mylib' not found — searched lib/, lib_dirs, and sibling packages at src/consumer.loft:1:18|1
+=== neither_a_declaration_nor_a_flag_still_fails
+--- file lib/mylib/loft.toml
+[package]
+name    = "mylib"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/mylib.loft"
+--- file lib/mylib/src/mylib.loft
+pub fn answer() -> integer { 42 }
+--- file loft.toml
+[package]
+name    = "consumer"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/consumer.loft"
+--- file src/consumer.loft
+pub use mylib::*;
+
+pub fn doubled() -> integer { answer() * 2 }
+--- file tests/t2.loft
+use consumer::*;
+
+fn test_via_the_project_library() {
+    assert(doubled() == 84, "doubled {doubled()}");
+}
+--- loft 3 test <d>/tests/t2.loft
+  Error: Library 'mylib' not found — searched lib/, lib_dirs, and sibling packages at src/consumer.loft:1:18|1
+  FAIL  tests/t2.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== the_lib_flag_alone_keeps_working
+--- file lib/mylib/loft.toml
+[package]
+name    = "mylib"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/mylib.loft"
+--- file lib/mylib/src/mylib.loft
+pub fn answer() -> integer { 42 }
+--- file loft.toml
+[package]
+name    = "consumer"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/consumer.loft"
+--- file src/consumer.loft
+pub use mylib::*;
+
+pub fn doubled() -> integer { answer() * 2 }
+--- file tests/t2.loft
+use consumer::*;
+
+fn test_via_the_project_library() {
+    assert(doubled() == 84, "doubled {doubled()}");
+}
+--- loft 0 test --lib <d>/lib <d>/tests/t2.loft
+  ok    tests/t2.loft  (1 fn: test_via_the_project_library)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_root_copy_the_dependency_excludes_is_refused_in_either_order
+--- file dep_first/home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file dep_first/home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file dep_first/home/.loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file dep_first/home/.loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.2.0" }
+--- file dep_first/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { path = "probe_local" }
+mid = { path = "mid" }
+--- file dep_first/root/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[library]
+entry = "src/mid.loft"
+
+[dependencies]
+probepkg = ">=9.0.0"
+
+--- file dep_first/root/mid/src/mid.loft
+use probepkg::*;
+pub fn mid_id() -> text { probe_id() }
+--- file dep_first/root/probe_local/loft.toml
+[package]
+name = "probepkg"
+version = "0.3.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file dep_first/root/probe_local/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-path-0.3.0" }
+--- file dep_first/root/src/main.loft
+use mid::*;
+use probepkg::*;
+fn main() { println("{mid_id()}"); }
+--- loft 3 @dep_first/root HOME=<d>/dep_first/home LOFT_HOME=<d>/dep_first/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
+error: `mid` needs `probepkg >=9.0.0`, and the copy of `probepkg` this program loads (dep_first/root/probe_local) is 0.3.0 — the two declarations disagree, so neither copy can stand in for the other
+  --> dep_first/root/mid/src/mid.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+
+error: `mid` needs `probepkg >=9.0.0`, and the copy of `probepkg` this program loads (dep_first/root/probe_local) is 0.3.0 — the two declarations disagree, so neither copy can stand in for the other
+  --> dep_first/root/mid/src/mid.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+
+error: aborting due to 2 previous errors
+--- or
+error: `mid` needs `probepkg >=9.0.0`, and the copy of `probepkg` this program loads (dep_first/root/probe_local) is 0.3.0 — the two declarations disagree, so neither copy can stand in for the other
+  --> dep_first/root/mid/src/mid.loft:1:1
+  |
+1 | use probepkg::*;
+  | ^
+
+error: aborting due to 1 previous error
+--- file root_first/home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file root_first/home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file root_first/home/.loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file root_first/home/.loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.2.0" }
+--- file root_first/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { path = "probe_local" }
+mid = { path = "mid" }
+--- file root_first/root/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[library]
+entry = "src/mid.loft"
+
+[dependencies]
+probepkg = ">=9.0.0"
+
+--- file root_first/root/mid/src/mid.loft
+use probepkg::*;
+pub fn mid_id() -> text { probe_id() }
+--- file root_first/root/probe_local/loft.toml
+[package]
+name = "probepkg"
+version = "0.3.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file root_first/root/probe_local/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-path-0.3.0" }
+--- file root_first/root/src/main.loft
+use probepkg::*;
+use mid::*;
+fn main() { println("{mid_id()}"); }
+--- loft 3 @root_first/root HOME=<d>/root_first/home LOFT_HOME=<d>/root_first/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
+error: `mid` needs `probepkg >=9.0.0`, and the copy of `probepkg` this program loads (root_first/root/probe_local) is 0.3.0 — the two declarations disagree, so neither copy can stand in for the other
+  --> root_first/root/mid/src/mid.loft:1:17|1
+  |
+1 | use probepkg::*;
+%%^
+
+error: aborting due to 1 previous error
+=== the_roots_copy_answers_every_depth_and_every_sharer
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file home/.loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file home/.loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.2.0" }
+--- file root/inner/loft.toml
+[package]
+name = "inner"
+version = "0.1.0"
+
+[library]
+entry = "src/inner.loft"
+
+[dependencies]
+probepkg = ">=0.1.0"
+
+--- file root/inner/src/inner.loft
+use probepkg::*;
+pub fn inner_id() -> text { probe_id() }
+--- file root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { path = "probe_local" }
+mid = { path = "mid" }
+mid2 = { path = "mid2" }
+--- file root/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[library]
+entry = "src/mid.loft"
+
+[dependencies]
+inner = { path = "../inner" }
+--- file root/mid/src/mid.loft
+use inner::*;
+pub fn mid_id() -> text { inner_id() }
+--- file root/mid2/loft.toml
+[package]
+name = "mid2"
+version = "0.1.0"
+
+[library]
+entry = "src/mid2.loft"
+
+[dependencies]
+probepkg = ">=0.1.0"
+
+--- file root/mid2/src/mid2.loft
+use probepkg::*;
+pub fn mid2_id() -> text { probe_id() }
+--- file root/probe_local/loft.toml
+[package]
+name = "probepkg"
+version = "0.3.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file root/probe_local/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-path-0.3.0" }
+--- file root/src/main.loft
+use mid::*;
+use mid2::*;
+fn main() { println("{mid_id()} {mid2_id()}"); }
+--- loft 0 @root HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
+probepkg-path-0.3.0 probepkg-path-0.3.0
+=== the_roots_path_copy_answers_a_use_inside_a_dependency
+--- file dep_first/home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file dep_first/home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file dep_first/home/.loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file dep_first/home/.loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.2.0" }
+--- file dep_first/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { path = "probe_local" }
+mid = { path = "mid" }
+--- file dep_first/root/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[library]
+entry = "src/mid.loft"
+
+[dependencies]
+probepkg = ">=0.1.0"
+
+--- file dep_first/root/mid/src/mid.loft
+use probepkg::*;
+pub fn mid_id() -> text { probe_id() }
+--- file dep_first/root/probe_local/loft.toml
+[package]
+name = "probepkg"
+version = "0.3.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file dep_first/root/probe_local/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-path-0.3.0" }
+--- file dep_first/root/src/main.loft
+use mid::*;
+use probepkg::*;
+fn main() { println("{mid_id()} {probe_id()}"); }
+--- loft 0 @dep_first/root HOME=<d>/dep_first/home LOFT_HOME=<d>/dep_first/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
+probepkg-path-0.3.0 probepkg-path-0.3.0
+--- loft 0 @dep_first/root HOME=<d>/dep_first/home LOFT_HOME=<d>/dep_first/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native src/main.loft
+probepkg-path-0.3.0 probepkg-path-0.3.0
+--- file root_first/home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file root_first/home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file root_first/home/.loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file root_first/home/.loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.2.0" }
+--- file root_first/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { path = "probe_local" }
+mid = { path = "mid" }
+--- file root_first/root/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[library]
+entry = "src/mid.loft"
+
+[dependencies]
+probepkg = ">=0.1.0"
+
+--- file root_first/root/mid/src/mid.loft
+use probepkg::*;
+pub fn mid_id() -> text { probe_id() }
+--- file root_first/root/probe_local/loft.toml
+[package]
+name = "probepkg"
+version = "0.3.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file root_first/root/probe_local/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-path-0.3.0" }
+--- file root_first/root/src/main.loft
+use probepkg::*;
+use mid::*;
+fn main() { println("{mid_id()} {probe_id()}"); }
+--- loft 0 @root_first/root HOME=<d>/root_first/home LOFT_HOME=<d>/root_first/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
+probepkg-path-0.3.0 probepkg-path-0.3.0
+--- loft 0 @root_first/root HOME=<d>/root_first/home LOFT_HOME=<d>/root_first/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native src/main.loft
+probepkg-path-0.3.0 probepkg-path-0.3.0
+=== without_a_root_declaration_the_dependencys_range_decides
+--- file met/home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file met/home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file met/home/.loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file met/home/.loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.2.0" }
+--- file met/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+
+[dependencies]
+mid = { path = "mid" }
+--- file met/root/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[library]
+entry = "src/mid.loft"
+
+[dependencies]
+probepkg = ">=0.2.0"
+
+--- file met/root/mid/src/mid.loft
+use probepkg::*;
+pub fn mid_id() -> text { probe_id() }
+--- file met/root/src/main.loft
+use mid::*;
+fn main() { println(mid_id()); }
+--- loft 0 @met/root HOME=<d>/met/home LOFT_HOME=<d>/met/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
+probepkg-0.2.0
+[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
+[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
+[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
+--- or
+probepkg-0.2.0
+[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: curl: %%
+--- file unmet/home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file unmet/home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file unmet/home/.loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+
+--- file unmet/home/.loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.2.0" }
+--- file unmet/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+
+[dependencies]
+mid = { path = "mid" }
+--- file unmet/root/mid/loft.toml
+[package]
+name = "mid"
+version = "0.1.0"
+
+[library]
+entry = "src/mid.loft"
+
+[dependencies]
+probepkg = ">=9.0.0"
+
+--- file unmet/root/mid/src/mid.loft
+use probepkg::*;
+pub fn mid_id() -> text { probe_id() }
+--- file unmet/root/src/main.loft
+use mid::*;
+fn main() { println(mid_id()); }
+--- loft 3 @unmet/root HOME=<d>/unmet/home LOFT_HOME=<d>/unmet/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret src/main.loft
+[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
+[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: HTTP error: http://127.0.0.1:1/index.json: Connection Failed: Connect error: Connection refused (os error 111)
+error: Library 'probepkg' not found — the registry could not be asked, and no cached copy satisfies `>=9.0.0` (cached: 0.1.0, 0.2.0)
+  --> unmet/root/mid/src/mid.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+
+error: aborting due to 1 previous error
+--- or
+[registry] auto-install failed for probepkg: fetching http://127.0.0.1:1/index.json: curl: %%
+error: Library 'probepkg' not found — the registry could not be asked, and no cached copy satisfies `>=9.0.0` (cached: 0.1.0, 0.2.0)
+  --> unmet/root/mid/src/mid.loft:1:1
+  |
+1 | use probepkg::*;
+  | ^
+
+error: aborting due to 1 previous error
+=== a_declared_dependency_is_silent
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_answer() -> integer { 41 }
+--- file proj/consumer.loft
+use probepkg::*;
+
+fn main() {
+  println("answer={probe_answer()}");
+}
+--- file proj/loft.lock
+# Auto-generated by loft — do not edit by hand.
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://localhost/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file proj/loft.toml
+[package]
+name = "declared_consumer"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "^0.1"
+--- loft 0 @proj HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 --interpret consumer.loft
+answer=41
+=== a_script_with_no_manifest_hears_nothing
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_answer() -> integer { 41 }
+--- file scriptdir/loft.lock
+# Auto-generated by loft — do not edit by hand.
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://localhost/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file scriptdir/script.loft
+use probepkg::*;
+
+fn main() {
+  println("answer={probe_answer()}");
+}
+--- loft 0 @scriptdir HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 --interpret script.loft
+answer=41
+=== an_undeclared_registry_package_resolves_and_says_so
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_answer() -> integer { 41 }
+--- file proj/consumer.loft
+use probepkg::*;
+
+fn main() {
+  println("answer={probe_answer()}");
+}
+--- file proj/loft.lock
+# Auto-generated by loft — do not edit by hand.
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://localhost/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file proj/loft.toml
+[package]
+name = "undeclared_consumer"
+version = "0.1.0"
+--- loft 0 @proj HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 --interpret consumer.loft
+answer=41
+advice[undeclared-dependency]: `probepkg` resolved from the registry, but `proj/loft.toml` does not declare it — so nothing here says whether the project depends on `probepkg` or merely runs on a box that has it installed
+  --> proj/consumer.loft:1:17|1
+  |
+1 | use probepkg::*;
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== the_off_switch_silences_it
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_answer() -> integer { 41 }
+--- file proj/consumer.loft
+use probepkg::*;
+
+fn main() {
+  println("answer={probe_answer()}");
+}
+--- file proj/loft.lock
+# Auto-generated by loft — do not edit by hand.
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://localhost/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file proj/loft.toml
+[package]
+name = "c"
+version = "0.1.0"
+--- loft 0 @proj HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 --interpret consumer.loft
+answer=41
+advice[undeclared-dependency]: `probepkg` resolved from the registry, but `proj/loft.toml` does not declare it — so nothing here says whether the project depends on `probepkg` or merely runs on a box that has it installed
+  --> proj/consumer.loft:1:17|1
+  |
+1 | use probepkg::*;
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 @proj HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_UNDECLARED_DEP=1 LOFT_OFFLINE=1 --interpret consumer.loft
+answer=41
+=== a_dependency_resolves_its_use_through_the_consumer_lock
+--- file .loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.1.0"; }
+--- file .loft/registry/probepkg-0.1.2/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.2"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.2/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.1.2"; }
+--- file .loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.2.0"; }
+--- file .loft/registry/chainpkg-0.1.0/loft.toml
+[package]
+name = "chainpkg"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chainpkg.loft"
+
+[dependencies]
+probepkg = "^0.1"
+--- file .loft/registry/chainpkg-0.1.0/src/chainpkg.loft
+use probepkg;
+pub fn chain_id() -> text { return "chainpkg-0.1.0 -> {probepkg::probe_id()}"; }
+--- file locked/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+chainpkg = "=0.1.0"
+--- file locked/loft.lock
+schema_version = 1
+
+[[package]]
+name = "chainpkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/chainpkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file locked/src/s.loft
+use chainpkg;
+fn main() { println(chainpkg::chain_id()); }
+--- file unlocked/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+chainpkg = "=0.1.0"
+--- file unlocked/loft.lock
+schema_version = 1
+
+[[package]]
+name = "chainpkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/chainpkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file unlocked/src/s.loft
+use chainpkg;
+fn main() { println(chainpkg::chain_id()); }
+--- file out_of_range/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+chainpkg = "=0.1.0"
+--- file out_of_range/loft.lock
+schema_version = 1
+
+[[package]]
+name = "chainpkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/chainpkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+
+[[package]]
+name = "probepkg"
+version = "0.2.0"
+url = "http://127.0.0.1:1/probepkg-0.2.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file out_of_range/src/s.loft
+use chainpkg;
+fn main() { println(chainpkg::chain_id()); }
+--- @locked 0 @locked LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+chainpkg-0.1.0 -> probepkg-0.1.0
+--- @unlocked 0 @unlocked LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+chainpkg-0.1.0 -> probepkg-0.1.2
+--- @out_of_range 0 @out_of_range LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+chainpkg-0.1.0 -> probepkg-0.1.2
+=== a_lock_pin_the_manifest_has_moved_away_from_does_not_load
+--- file .loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.1.0"; }
+--- file .loft/registry/probepkg-0.1.2/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.2"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.2/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.1.2"; }
+--- file .loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.2.0"; }
+--- file exact/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "=0.1.0"
+--- file exact/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.2.0"
+url = "http://127.0.0.1:1/probepkg-0.2.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file exact/src/s.loft
+use probepkg;
+fn main() { println(probepkg::probe_id()); }
+--- file bare/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "0.1.2"
+--- file bare/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file bare/src/s.loft
+use probepkg;
+fn main() { println(probepkg::probe_id()); }
+--- file table/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { version = "=0.1.0" }
+--- file table/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.2.0"
+url = "http://127.0.0.1:1/probepkg-0.2.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file table/src/s.loft
+use probepkg;
+fn main() { println(probepkg::probe_id()); }
+--- file floor/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+probepkg = ">=0.1.2"
+--- file floor/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file floor/src/s.loft
+use probepkg;
+fn main() { println(probepkg::probe_id()); }
+--- file control/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "^0.1"
+--- file control/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file control/src/s.loft
+use probepkg;
+fn main() { println(probepkg::probe_id()); }
+--- @exact 0 @exact LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+probepkg-0.1.0
+--- @bare 0 @bare LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+probepkg-0.1.2
+--- @table 0 @table LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+probepkg-0.1.0
+--- @floor 0 @floor LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+probepkg-0.2.0
+--- @control 0 @control LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+probepkg-0.1.0
+=== install_binds_a_transitive_package_to_the_project_declaration
+--- file .loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.1.0"; }
+--- file .loft/registry/probepkg-0.1.2/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.2"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.2/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.1.2"; }
+--- file .loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.2.0"; }
+--- file .loft/registry/chainpkg-0.1.0/loft.toml
+[package]
+name = "chainpkg"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chainpkg.loft"
+
+[dependencies]
+probepkg = "^0.1"
+--- file .loft/registry/chainpkg-0.1.0/src/chainpkg.loft
+use probepkg;
+pub fn chain_id() -> text { return "chainpkg-0.1.0 -> {probepkg::probe_id()}"; }
+--- file .loft/registry/index.json
+{"schema_version":1,"packages":{"probepkg":{"versions":{"0.1.0":{"url":"http://127.0.0.1:1/probepkg-0.1.0.tar.gz","sha256":"00","size":1,"loft":">=0.8","published":"2026-09-29T00:00:00Z"},"0.1.2":{"url":"http://127.0.0.1:1/probepkg-0.1.2.tar.gz","sha256":"00","size":1,"loft":">=0.8","published":"2026-09-29T00:00:00Z"},"0.2.0":{"url":"http://127.0.0.1:1/probepkg-0.2.0.tar.gz","sha256":"00","size":1,"loft":">=0.8","published":"2026-09-29T00:00:00Z"}}},"chainpkg":{"versions":{"0.1.0":{"url":"http://127.0.0.1:1/chainpkg-0.1.0.tar.gz","sha256":"00","size":1,"loft":">=0.8","deps":{"probepkg":"^0.1"},"published":"2026-09-29T00:00:00Z"}}}}}
+--- file .loft/registry/advisories.json
+{"schema_version":1,"updated":"2026-09-29T00:00:00Z","retention_days":90,"advisories":[]}
+--- file first/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "=0.1.0"
+chainpkg = "=0.1.0"
+--- file first/src/s.loft
+use chainpkg;
+fn main() { println(chainpkg::chain_id()); }
+--- file last/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+chainpkg = "=0.1.0"
+probepkg = "=0.1.0"
+--- file last/src/s.loft
+use chainpkg;
+fn main() { println(chainpkg::chain_id()); }
+--- file conflict/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+chainpkg = "=0.1.0"
+probepkg = "=0.2.0"
+--- file conflict/src/s.loft
+use chainpkg;
+fn main() { println(chainpkg::chain_id()); }
+---  0 @first LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 install --allow-unsigned
+Already cached (skipped):
+  probepkg 0.1.0
+  chainpkg 0.1.0
+  probepkg 0.1.0
+3 package(s) total
+wrote 2 API stub(s) to first/.loft/api (agent-readable; commit them)
+---  0 @first LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+chainpkg-0.1.0 -> probepkg-0.1.0
+---  0 @last LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 install --allow-unsigned
+Already cached (skipped):
+  chainpkg 0.1.0
+  probepkg 0.1.0
+  probepkg 0.1.0
+3 package(s) total
+wrote 2 API stub(s) to last/.loft/api (agent-readable; commit them)
+---  0 @last LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret src/s.loft
+chainpkg-0.1.0 -> probepkg-0.1.0
+---  1 @conflict LOFT_HOME=<d> HOME=<d> LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 install --allow-unsigned
+Already cached (skipped):
+  probepkg 0.2.0
+1 package(s) total
+loft install: could not resolve:
+  chainpkg  no version of `probepkg` satisfies constraint `^0.1, =0.2.0` (the newest is 0.2.0; older releases are held — ask for one by exact version) — `chainpkg` requires `probepkg ^0.1` and this project declares `probepkg = "=0.2.0"`; change the declaration to a version `chainpkg` accepts
+=== a_registry_dep_still_outranks_a_same_named_local_file
+--- file home/.loft/registry/arguments-0.1.0/loft.toml
+[package]
+name = "arguments"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/arguments.loft"
+--- file home/.loft/registry/arguments-0.1.0/src/arguments.loft
+pub fn arg_ident() -> text { return "arguments-0.1.0"; }
+--- file p/loft.toml
+[package]
+name    = "shadowp"
+version = "0.1.0"
+
+[library]
+entry = "src/shadowp.loft"
+
+[dependencies]
+arguments = ">=0.1"
+--- file p/src/arguments.loft
+pub fn arg_count() -> integer { -999 }
+--- file p/src/shadowp.loft
+pub use arguments::*;
+
+pub fn probe() -> integer { arg_count() }
+--- file p/run.loft
+use shadowp::*;
+fn main() { print("{probe()}\n"); }
+---  3 @p HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 --interpret run.loft
+error: Unknown function arg_count
+  --> p/src/shadowp.loft:3:29
+  |
+3 | pub fn probe() -> integer { arg_count() }
+  |                             ^
+
+error: aborting due to 1 previous error
+=== install_outside_a_package_declares_one_and_the_pin_holds
+--- needs node
+--- file src_pkg/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file src_pkg/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.1.0"; }
+--- file index.mjs
+import {createHash} from 'node:crypto';
+import {readFileSync, writeFileSync} from 'node:fs';
+const at = new URL('src_pkg/probepkg-0.1.0.tar.gz', import.meta.url), b = readFileSync(at);
+const v = {url: String(at), sha256: createHash('sha256').update(b).digest('hex'), size: b.length, loft: '>=0.8', published: '2026-08-18T00:00:00Z'};
+writeFileSync(new URL('index.json', import.meta.url), JSON.stringify({schema_version: 1, packages: {probepkg: {description: 'probe', versions: {'0.1.0': v}}}}) + '\n');
+--- file scratch/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- loft 0 @src_pkg HOME=<d>/home LOFT_HOME=<d>/home package >packed.txt 2>warned.txt
+--- node 0 <d>/index.mjs
+--- loft 0 @scratch HOME=<d>/home LOFT_HOME=<d>/home LOFT_REGISTRY_URL=file://<d>/index.json install --allow-unsigned probepkg@0.1.0
+Installed:
+  probepkg 0.1.0
+1 package(s) total
+  created loft.toml (package `scratch`)
+  declared in loft.toml: probepkg = "0.1.0"
+wrote 1 API stub(s) to scratch/.loft/api (agent-readable; commit them)
+[registry] downloading probepkg 0.1.0
+--- has scratch/loft.toml
+[package]
+probepkg = "0.1.0"
+--- has scratch/loft.lock
+version = "0.1.0"
+--- file home/.loft/registry/probepkg-0.2.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.2.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.2.0/src/probepkg.loft
+pub fn probe_id() -> text { return "probepkg-0.2.0"; }
+--- loft 0 @scratch HOME=<d>/home LOFT_HOME=<d>/home LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 --interpret s.loft
+probepkg-0.1.0

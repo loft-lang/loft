@@ -1,0 +1,167 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F56 — a program that is the client of one that serves (`engine_host::run_client`), and a served program that asks
+// something over the web: neither writes a line about datagrams, and neither stands still for an answer.
+//
+// CHANNEL: the lines the client prints, and the ticks the server counted while its request was out.
+// WITNESS: `udp=true` is printed by the client from the kernel's own word; a value that comes while every datagram is
+// dropped can only have come over the connection.
+// HOLDS: a machine without bash, where each test stops at its first line; each wait has only an upper bound.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use kernel;
+
+const BOTH = ["--interpret", "--native"];
+
+// Starts `v1.loft` with `environment` before it; `hold <text>` waits for a line of it.
+fn client(road: text, environment: text) -> text {
+  "hold() {{ for k in $(seq 400); do grep -q \"$1\" c && return; sleep 0.1; done; echo \"never: $1\"; }}; {environment} \"$2\" {road} --no-warnings --lib \"$3\" v1.loft >c 2>&1 & C=$!; "
+}
+
+fn told_by_client() -> text {
+  `use engine_host::*;
+fn main() {{
+  engine_host::sync_class(2);
+  engine_host::run_client("127.0.0.1", PORT, 100000, fn(ev: engine_host::Event) {{
+    if ev.kind == 0 {{ println("connected"); _ = engine_host::client_send("hi"); }}
+    if ev.kind == 1 {{ println("{{ev.payload}} udp={{engine_host::client_udp_bound()}}"); }}
+    if ev.kind == 2 {{ println("disconnected"); }}
+  }}, fn() {{ }});
+  println("loop ended");
+}}
+`
+}
+
+fn beacons(more: text) -> text {
+  `use engine_host::*;
+struct W {{ tick: integer }}
+fn main() {{
+  engine_host::sync_class(2);
+  w = W {{ tick: 0 }};
+  engine_host::run(PORT, 100000, fn(ev: engine_host::Event) {{
+    if ev.kind == 1 {{ engine_host::send(ev.cid, "7:{{ev.payload}}"); }}
+  }}, fn() {{
+    w.tick += 1;
+    engine_host::broadcast("2:{{w.tick}}");
+    `+more+`
+  }});
+}}
+`
+}
+
+// The client is told of its connection, hears its answer, gets the newest value as a datagram, and its loop ends when
+// the server is gone.
+fn test_a_client_takes_the_datagram_path_by_itself() {
+  if !kernel::shell() { return; }
+  for b in BOTH {
+    got = kernel::heard(beacons(""), b, "", "{client(b, "")}hold '^7:hi'; hold '^2:.* udp=true'; kill $G; hold 'loop ended'; kill $C 2>/dev/null; cat c", [told_by_client()]);
+    at = got.find("\n2:") ?? 0;
+    assert(got.contains("connected\n") && got.contains("7:hi udp=") && at > 0, "{b}:\n{got}");
+    assert(got[at..].contains(" udp=true\n") && got.contains("\ndisconnected\nloop ended\n"), "{b}:\n{got}");
+  }
+}
+
+// Every datagram that comes in is dropped: the values sent each tick never arrive again, the one that must does.
+fn test_what_must_arrive_does_without_datagrams() {
+  if !kernel::shell() { return; }
+  for b in BOTH {
+    got = kernel::heard(beacons(`if w.tick % 10 == 0 {{ engine_host::keyframe(0, "2:777,{{w.tick}}"); }}`), b, "", "{client(b, "LOFT_UDP_DROP_NTH=1")}for n in 1 2 3; do for k in $(seq 400); do [ $(grep -c '^2:777,.* udp=true' c) -ge $n ] && break; sleep 0.1; done; done; kill $C; cat c", [told_by_client()]);
+    lines = [for l in got.split('\n') if l.starts_with("2:") && l.ends_with("udp=true") { l }];
+    first = [for l in lines if l.starts_with("2:777,") { l#index }][0];
+    assert(first != null && len(lines) >= 3, "{b}:\n{got}");
+    for l in lines[(first ?? 0)..] { assert(l.starts_with("2:777,"), "{b}: {l} came as a datagram\n{got}"); }
+  }
+}
+
+// The served program asks `url` in its first tick and says what it was answered and how many ticks went by.
+fn asking(url: text) -> text {
+  `use engine_host;
+struct W {{ ticks: integer, issued: integer, at: integer }}
+fn main() {{
+  w = W {{ ticks: 0, issued: 0, at: 0 }};
+  engine_host::run(PORT, 2000, fn(ev: engine_host::Event) {{
+    if ev.kind == 3 {{ println("answered {{ev.status}} [{{ev.payload}}] after {{if w.ticks - w.at >= 20 {{ "many" }} else {{ "few" }}}}"); engine_host::stop(); }}
+  }}, fn() {{
+    w.ticks += 1;
+    if w.issued == 0 && exists("go") {{ w.issued = engine_host::http_fetch("GET", "`+url+`", "", "x-probe: 1"); w.at = w.ticks; }}
+  }});
+}}
+`
+}
+
+const SLOW = `use server;
+use web;
+fn main() {{
+  s = server::listen_on("127.0.0.1", PORT + 1);
+  println("open");
+  r = s#next;
+  if r != null {{ web::sleep_ms(400); r.respond(200, "hello-engine {{r.path}}"); }}
+  s.close();
+}}
+`;
+
+fn test_ticks_go_on_while_a_request_is_out() {
+  if !kernel::shell() { return; }
+  for b in BOTH {
+    got = kernel::heard(asking("http://127.0.0.1:{{PORT + 1}}/probe"), b, "", "{client("--interpret", "")}hold open; echo >go; wait $G; wait $C; cat c", [SLOW]);
+    if got.contains("component `net`") && got.contains("is not installed") { println(got); return; }
+    assert(got.contains("answered 200 [hello-engine /probe] after many\n"), "{b}:\n{got}");
+  }
+}
+
+// Nobody listens: the answer is an event too, with a number below zero.
+fn test_a_request_nobody_answers_is_an_event() {
+  if !kernel::shell() { return; }
+  for b in BOTH {
+    got = kernel::heard(asking("http://127.0.0.1:1/nope"), b, "", "echo >go; wait $G");
+    assert(got.contains("\nanswered -1 [") || got.starts_with("answered -1 ["), "{b}:\n{got}");
+  }
+}
+
+// A program that keeps the loop itself (`listen`, `turn`), with the kernel beside it and in a process of its own: the
+// player hears the same, and the program prints the same.
+fn test_a_kernel_in_a_process_of_its_own_serves_the_same() {
+  if !kernel::shell() || (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  src = `use engine_host::*;
+fn main() {{
+  if !listen(PORT, 5000) {{ println("not heard"); return; }}
+  ticks = 0; heard = 0; bye = false; turns = 0;
+  while alive() {{
+    t = turn(64);
+    if !t.running {{ break; }}
+    for ev in t.events {{
+      if ev.kind == 0 {{ println("joined {{clients()}}"); }}
+      if ev.kind == 1 {{ heard += 1; println("got {{ev.payload}}"); broadcast("echo:{{ev.payload}}#{{heard}}"); if ev.payload == "bye" {{ bye = true; }} }}
+    }}
+    if t.tick {{ ticks += 1; }}
+    turns += 1;
+    if bye && (ticks > 0 || turns > 2000000) {{ stop(); }}
+  }}
+  println("closed {{ticks > 0}} {{heard}}");
+}}
+`;
+  for b in BOTH {
+    for way in ["inproc", "process"] {
+      place = "mkdir -p libs/engine_host/src; cp \"$3/engine_host/src/engine_host.loft\" libs/engine_host/src/; sed 's/^\\[native\\]/placement = \"{way}\"\\n\\n[native]/' \"$3/engine_host/loft.toml\" >libs/engine_host/loft.toml; grep -c '^placement' libs/engine_host/loft.toml; set -- \"$1\" \"$2\" \"$PWD/libs\"; LOFT_NO_NATIVE_LIBS=1";
+      got = kernel::heard(src, b, place, "open 3 /ws; ask 3 hello; ask 3 again; ask 3 bye; wait $G; echo \"ended $?\"");
+      assert(got == "1\necho:hello#1\necho:again#2\necho:bye#3\nended 0\njoined 1\ngot hello\ngot again\ngot bye\nclosed true 3\n", "{b} {way}:\n{got}");
+    }
+  }
+}
+
+// The board of the demo, served by the kernel's loop and by the `server` library's: both players hear the same from
+// either, the one who comes later and asks again included.
+fn test_the_two_servers_of_the_board_say_the_same() {
+  if !kernel::shell() { return; }
+  script = `open 3 /ws; sleep 0.2; echo "a $(ask 3 1:2,3,5)"; open 4 /ws; echo "b $(hear 4)"; say 3 1:2,3,7; sleep 0.2
+both() {{ say 3 "$1"; echo "a $(hear 3)"; echo "b $(hear 4)"; }}
+both 1:2,3,5; both 1:4,4,2; both 2:4,4; both 1:7,7,3; both 3:6; echo "b $(ask 4 6:)"`;
+  want = "a 4:2,3,5\nb 4:2,3,5\na 4:2,3,0\nb 4:2,3,0\na 4:4,4,2\nb 4:4,4,2\na 4:4,4,0\nb 4:4,4,0\na 4:7,7,3\nb 4:7,7,3\na 5:7,7\nb 5:7,7\nb 4:7,7,3\n";
+  for name in ["server_kernel", "server"] {
+    src = file("{source_dir()}/../../tools/audience-demo/{name}.loft").content() ?? "";
+    assert(src.contains("port = 18083;"), name);
+    got = kernel::heard(src.replace("18083", "PORT"), "--interpret", "\"$2-components\" net >made 2>&1;", script);
+    if name == "server" && got.contains("component `net`") && got.contains("is not installed") { println(got); return; }
+    assert(got.starts_with(want), "{name}:\n{got}");
+  }
+}

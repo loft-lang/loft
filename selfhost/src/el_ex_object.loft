@@ -1245,7 +1245,7 @@ pub fn unnamed_function(e: el::El, name: text, t: ir::TypeT) -> boolean {
     return false;
   }
   tn = display_type_name(e, t);
-  el::diag_error(e, -1, "field `{name}: {tn}` is a function with no default — specify it in the constructor, or give it `= <function>`");
+  el::error_past(e, el::past_statement(e), "field `{name}: {tn}` is a function with no default — specify it in the constructor, or give it `= <function>`");
   true
 }
 

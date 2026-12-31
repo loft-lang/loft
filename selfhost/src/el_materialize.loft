@@ -6,6 +6,7 @@
 // `__retbuf`, and the null sentinel stays.  `el_expressions`' return delivery asks it.  Part of
 // the parser (`@I58`).
 use el_ex_base::*;
+use binds;
 use ir;
 use syntax::*;
 use el;
@@ -177,7 +178,7 @@ pub fn arm_hands_back(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     // `@FR-I-Peek`.)
     NdCall { def_nr, args: _ } => {
       nm = el::def(e, def_nr).name;
-      if starts_with(nm, "n_") || starts_with(nm, "t_") {
+      if binds::loft_named(nm) {
         return el_ex_base::returns_argument_view(el::def(e, def_nr));
       }
       pr = place_root(e, n);

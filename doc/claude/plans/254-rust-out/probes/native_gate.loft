@@ -192,7 +192,7 @@ fn fn_decline(b: ir::Bundle, d: integer, seen: vector<boolean>) -> Decline {
     TyIterator { step } => if !yield_carried(step) { return Yields; },
     _ => {}
   }
-  walk(b, d, def.code[0] ?? ir::NdNull, seen)
+  walk(b, d, b.data.bodies[d]!.code[0] ?? ir::NdNull, seen)
 }
 
 fn walk_all(b: ir::Bundle, owner: integer, items: vector<ir::Node>, seen: vector<boolean>) -> Decline {
@@ -207,7 +207,7 @@ fn walk_all(b: ir::Bundle, owner: integer, items: vector<ir::Node>, seen: vector
 pub fn walk(b: ir::Bundle, owner: integer, n: ir::Node, seen: vector<boolean>) -> Decline {
   match n {
     NdCallRef { var, args } => {
-      tp = if owner >= 0 && owner < len(b.data.definitions) { b.data.definitions[owner]!.variables.variables[var]?.type_def[0] ?? ir::TyVoid } else { ir::TyVoid };
+      tp = if owner >= 0 && owner < len(b.data.definitions) { b.data.bodies[owner]!.variables.variables[var]?.type_def[0] ?? ir::TyVoid } else { ir::TyVoid };
       if upcall_carries(tp) { walk_all(b, owner, args, seen) } else { CallsValue }
     },
     NdCall { def_nr, args } => {

@@ -313,3 +313,131 @@ SECOND RAN
   ok    subject.loft  (2 fns: first_entry, second_entry)
 
 test result: ok. 2 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+=== a_fully_covered_package_says_so
+--- file full/loft.toml
+[package]
+name = "full"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/full.loft"
+--- file full/src/full.loft
+pub fn a(x: integer) -> integer { x + 1 }
+pub fn b(x: integer) -> integer { x + 2 }
+--- file full/tests/t.loft
+use full::*;
+fn test_all() { assert(a(1) == 2 && b(1) == 3, "both"); }
+--- loft 0 @full LOFT_NO_CACHE=1 --interpret --tests tests
+  ok    tests/t.loft  (1 fn: test_all)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_function_the_tests_never_call_is_named
+--- file pos/loft.toml
+[package]
+name = "pos"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pos.loft"
+--- file pos/src/pos.loft
+pub fn used(a: integer) -> integer { a + 1 }
+pub fn never_called(a: integer) -> integer { a + 2 }
+--- file pos/tests/t.loft
+use pos::*;
+fn test_one() { assert(used(1) == 2, "used"); }
+--- loft 0 @pos LOFT_NO_CACHE=1 --interpret --tests tests
+  ok    tests/t.loft  (1 fn: test_one)
+
+coverage: 1 of 2 functions were never entered by these tests
+  src/pos.loft:2  never_called
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_generator_that_is_never_iterated_stays_uncovered
+--- file genq/loft.toml
+[package]
+name = "genq"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/genq.loft"
+--- file genq/src/genq.loft
+pub fn made(n: integer) -> iterator<integer> { for i in 0..n { yield i; } }
+pub fn other(x: integer) -> integer { x }
+--- file genq/tests/t.loft
+use genq::*;
+fn test_q() { assert(other(1) == 1, "other"); }
+--- loft 0 @genq LOFT_NO_CACHE=1 --interpret --tests tests
+  ok    tests/t.loft  (1 fn: test_q)
+
+coverage: 1 of 2 functions were never entered by these tests
+  src/genq.loft:1  made
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== an_iterated_generator_counts_as_entered
+--- file gen/loft.toml
+[package]
+name = "gen"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/gen.loft"
+--- file gen/src/gen.loft
+pub fn counter(n: integer) -> iterator<integer> { for i in 0..n { yield i; } }
+--- file gen/tests/t.loft
+use gen::*;
+fn test_g() { t = 0; for v in counter(3) { t = t + v; } assert(t == 3, "sum"); }
+--- loft 0 @gen LOFT_NO_CACHE=1 --interpret --tests tests
+  ok    tests/t.loft  (1 fn: test_g)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_wrapper_the_shared_call_clause_would_vary_counts_as_entered
+--- file shc/loft.toml
+[package]
+name = "shc"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/shc.loft"
+--- file shc/src/shc.loft
+fn names(j: JsonValue) -> vector<text> { j.keys() }
+pub fn check(j: JsonValue) -> boolean { len(names(j)) == 2 }
+pub fn dispatch(j: JsonValue) -> integer {
+  if !check(j) { return -1; }
+  len(names(j))
+}
+--- file shc/tests/t.loft
+use shc::*;
+fn test_dispatch() { j = json_parse("{{\"b\": 1, \"a\": 2}}"); assert(dispatch(j) == 2, "dispatch"); }
+--- loft 0 @shc LOFT_NO_CACHE=1 --interpret --tests tests
+  Advice[api-redoes-per-field]: `check` builds a `vector<text>` from `j` with `names` and answers one value of it — a caller that needs three values builds it three times at shc/src/shc.loft:2:30
+  Advice[api-redoes-per-field]: `dispatch` builds a `vector<text>` from `j` with `names` and answers one value of it — a caller that needs three values builds it three times at shc/src/shc.loft:3:33
+  ok    tests/t.loft  (1 fn: test_dispatch)
+
+coverage: all 3 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== methods_are_counted_and_named_readably
+--- file meth/loft.toml
+[package]
+name = "meth"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/meth.loft"
+--- file meth/src/meth.loft
+pub fn touched(self: integer) -> integer { self + 1 }
+pub fn untouched(self: integer) -> integer { self + 2 }
+--- file meth/tests/t.loft
+use meth::*;
+fn test_m() { x = 1; assert(x.touched() == 2, "touched"); }
+--- loft 0 @meth LOFT_NO_CACHE=1 --interpret --tests tests
+  ok    tests/t.loft  (1 fn: test_m)
+
+coverage: 1 of 2 functions were never entered by these tests
+  src/meth.loft:2  integer.untouched
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]

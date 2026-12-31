@@ -10,6 +10,7 @@ use ir;
 use syntax::*;
 use lex;
 use el;
+use diagnostics;
 use el_ir;
 use fold;
 use el_vars;
@@ -1547,6 +1548,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       in_t = widen_tuple_variant_members(e, in_t);
     }
   }
+  // `@FR-N-List` — the items are all `null` and nothing gives the element a type.
+  if !e.first_pass && in_t is TyNull {
+    if !diagnostics::has_errors(e.diags) {
+      el::error_past(e, el::past_node(e, n) - 1, "a list of only `null` has no element type — write the type where it goes, as in `x: vector<integer?> = [null]`");
+    }
+    return refused_build();
+  }
   if el_types::is_unknown(in_t) {
     // `Data::vector_def` of an element the first pass cannot type yet — a literal of a struct
     // declared BELOW it (any other unknown first item is this port's own, which Rust types):
@@ -1709,7 +1717,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         if !e.first_pass && !(in_t is TyOptional) {
           ew = "element {raw_x#index} of this vector literal";
           ecure = el_convert::null_cure(e, vars, x.code, ew, el_convert::source_type_name(e, el_types::base(x.tp)), false);
-          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, e.at, cure_for: ecure, never_error: true);
+          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, if len(items) == len(xs) { el_ex_null::value_start(e, items[raw_x#index]!) } else { e.at }, cure_for: ecure, never_error: true);
         }
         conv += [ex(x.code, in_t)];
         continue;
@@ -1790,11 +1798,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     prev_what = e.nstore_what;
+    prev_from = e.nstore_at;
+    if len(items) == len(xs) { e.nstore_at = el_ex_null::value_start(e, items[raw_x#index]!); }
     e.nstore_what = "element {raw_x#index} of this vector literal";
     // (The first pass converts nothing: an element with a member declared below is unresolved
     // there on both sides, and the second pass decides — loft#944.)
     cx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
     e.nstore_what = prev_what;
+    e.nstore_at = prev_from;
     if !e.first_pass && el_ir::is_null(cx) && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::peel_link(x.tp)) && el_types::base(in_t) is TyInteger {
       // `@FR-Op-EnumNum`: a plain enum element in a vector of numbers asks for its `as`.
       el_tok = match e.p.nodes[n] { SVecLit { at: lt } => closing_bracket(e, lt) + 1, _ => -1 };
@@ -1838,7 +1849,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if keyed_kind(in_t) {
         // @C114, loft#923: refuse a keyed collection as a vector element.
         el_ex_base::refuse_keyed_element(e, in_t, el::past_node(e, n));
-      } else if !(x.tp is TyNever) {
+      } else if !(x.tp is TyNever) && !(in_t is TyNull) {
         el::error_past(e, el::past_node(e, n), "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>");
       }
       return refused_build();

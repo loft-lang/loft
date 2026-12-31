@@ -12,7 +12,7 @@ use called;
 
 // The code a run ends with, and what is said where a part it needs is not there: a C compiler, a library's native
 // code, a construct the C writer refuses.
-fn test_how_a_run_ends() { called::holds("calls_exits", 30); }
+fn test_how_a_run_ends() { called::holds("calls_exits", 34); }
 
 // What a tuple, a rebound answer and a projection of an answer release, over memory that is overwritten when it is freed
 // (loft#1506, loft#1511, loft#1512, loft#1513).

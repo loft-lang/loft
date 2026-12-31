@@ -298,7 +298,7 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     compound: st.compound,
     stored_pairs: el_refhome::pair_facts(b),
     unseen: unseen_code::of_program(b, scope_fn::kids_of(b)).runs,
-    walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b)),
+    walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b)),
   }
 }
 

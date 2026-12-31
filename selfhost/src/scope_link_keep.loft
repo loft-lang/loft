@@ -84,7 +84,7 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) {
     return;
   }
   ops = own::ops_of(b);
-  facts = Facts { walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b, std_end)), defs: own::new_defs(), memo: [], loose: loosely_moved(b) };
+  facts = Facts { walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b, std_end)), defs: own::new_defs(), memo: [], loose: loosely_moved(b) };
   for d in todo {
     f = scope_fn::copy_function(b.data.bodies[d]!.variables);
     facts.defs = own::function_defs(b, d, ops);

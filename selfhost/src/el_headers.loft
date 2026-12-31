@@ -21,6 +21,7 @@ use type_json;
 use type_rows;
 use el_def_package;
 use el_dispatch;
+use el_ex_substitute;
 use el_ex_instance;
 use header_write;
 use scope_fn;
@@ -1101,6 +1102,7 @@ pub fn try_place_library(
     e.placed_keyed += [map_placed_type_t(kt, hdr.own, placed_own, stub_map)];
   }
   make_vector_wrappers(e, placed_own, [for vt in hdr.vectors { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }]);
+  adopt_methods(e, placed_own);
   for kl in hdr.closure_params {
     if kl.idx >= 0 && kl.idx < len(placed_own) {
       add_fact_line(e, placed_own[kl.idx]!, "{scope_closure_keep::CLOSURE_PARAMS} {kl.bits}");
@@ -1297,6 +1299,43 @@ fn report_unknown_rows(e: el::El, pr: el::PlacedRows, n: ir::Node, rows: hash<ty
   }
 }
 
+// A method is a member of its receiver's type: a struct of the file's own has its members in the header, but
+// a method on a type of another file, a built-in one (`fn has(self: sorted<Bag[key]>)`) or a struct of another, adds a
+// member to a definition that the header names by key only.  Each placed method whose receiver lacks it adds it here, a
+// generic one too; where both nullabilities are declared the dense receiver's method has the slot
+// (`@FR-F-Recv`), as the parse gives it.  One whose receiver is not read yet waits for `bind_late`.
+fn adopt_methods(e: el::El, placed: vector<integer>) {
+  for d in placed {
+    def = el::def(e, d);
+    if (def.def_type != el::DT_FUNCTION && def.def_type != el::DT_GENERIC) || len(def.attributes) == 0 || def.attributes[0]!.name != "self" {
+      continue;
+    }
+    // (`@FR-G-Gen-Scope`: what a bound asks of a type variable is a stub, and no member of it.)
+    name = el_ex_substitute::key_rest(def.name);
+    if name == "" || def.name.contains("#g") {
+      continue;
+    }
+    receiver = el_types::unlink(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
+    tn = el_ex_substitute::type_def_nr(e, receiver);
+    if tn < 0 || tn >= len(e.b.data.definitions) || el::def(e, tn).source == def.source {
+      continue;
+    }
+    at = -1;
+    for a in el::def(e, tn).attributes { if a.name == name { at = a#index; } }
+    if at < 0 {
+      m = el::attribute(name, ir::TyRoutine { n: d });
+      m.mutable = false;
+      m.constant = true;
+      e.b.data.definitions[tn].attributes += [m];
+    } else if !(receiver is TyOptional) {
+      held = match el::def(e, tn).attributes[at]!.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
+      if held >= 0 && len(el::def(e, held).attributes) > 0 && el_types::unlink(el::def(e, held).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional {
+        e.b.data.definitions[tn].attributes[at].typedef = [ir::TyRoutine { n: d }];
+      }
+    }
+  }
+}
+
 // Resolve `LATE_MARK` definition references and deferred `@calls` edges once the lone member's
 // header sweep has declared its own types and functions (@PLN249 B18 step 2, `headers::bind_late`).
 pub fn bind_late(e: el::El) {
@@ -1358,6 +1397,7 @@ pub fn bind_late(e: el::El) {
     for vt in waiting {
       make_wrapper(e, vt);
     }
+    adopt_methods(e, [for d in e.b.data.definitions if e.placed.placed_sources.contains(d.source) { d#index }]);
   }
 
   for edge in e.late_call_edges {
