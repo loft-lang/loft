@@ -2758,14 +2758,17 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
 /// in it, so it says nothing about where the closures of its type live.
 /// `LOFT_NO_BUILT_RECORDS_ONLY=1` counts it.
 fn built_records(data: &Data, function: &Function, code: &Value) -> Vec<u16> {
+    // Most frames hold no closure record, and nothing of theirs is worth a walk of the body.
+    let record = |w: &u16| super::capture_builds::is_record_local(function, *w);
+    if !(0..function.next_var()).any(|w| record(&w)) {
+        return Vec::new();
+    }
     let mut lives = Lifetimes::default();
     let ops = (data.def_nr("OpDatabase"), data.def_nr("OpSetDbRef"));
     lives.read(code, data, ops);
     (0..function.next_var())
-        .filter(|&w| {
-            super::capture_builds::is_record_local(function, w)
-                && (lives.fills.contains_key(&w) || crate::keys::built_records_only_off())
-        })
+        .filter(record)
+        .filter(|w| lives.fills.contains_key(w) || crate::keys::built_records_only_off())
         .collect()
 }
 
