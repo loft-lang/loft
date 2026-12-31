@@ -73,7 +73,7 @@ fn sig_params(key: text) -> vector<SigParam> {
   parts += [head[start..head.size()]];
   for p in parts {
     colon = p.rfind(":") ?? p.size();
-    out += [SigParam { shape: p[0..colon], mode: if p[colon + 1..p.size()] == "1" { 1 } else if p[colon + 1..p.size()] == "2" { 2 } else { 0 } }];
+    out += [SigParam { shape: p[0..colon], mode: p[colon + 1..p.size()] as integer? ?? 0 }];
   }
   out
 }
