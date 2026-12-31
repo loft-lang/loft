@@ -1069,6 +1069,43 @@ impl Scopes<'_> {
                 .is_some_and(|refilled| refilled.contains(&src))
     }
 
+    /// `@FR-O-Owner`, `@FR-H-Free` — a tuple releases nothing of a member it views, so a record that
+    /// an arm of such a member's choice makes (`p = (if k { mk() } else { nd(x) }, 1)`, the return
+    /// of `nd` naming `x`) takes a temp of its own, declared at `home`, where the tuple lives.
+    /// `tp` is the type of the name bound to the tuple, `None` for one handed to a call straight,
+    /// which owns no member.  A member that is one call has its owner from the parser.  Answers
+    /// whether an arm took a temp.
+    pub(super) fn lift_viewed_member_arms(
+        &mut self,
+        node: &mut Value,
+        tp: Option<&Type>,
+        home: u16,
+        function: &mut Function,
+        data: &Data,
+    ) -> bool {
+        let Value::Tuple(items) = node.unspan_mut() else {
+            return false;
+        };
+        let mut lifted = false;
+        for (at, item) in items.iter_mut().enumerate() {
+            let elem = tp.and_then(|t| match t.base() {
+                Type::Tuple(elems) => elems.get(at),
+                _ => None,
+            });
+            if matches!(item.unspan(), Value::Tuple(_)) {
+                lifted |= self.lift_viewed_member_arms(item, elem, home, function, data);
+            // @FR-O-Proxy asks oracle — the class of each arm's own call is asked beside it.
+            } else if elem.is_none_or(|e| !e.depend().is_empty())
+                && super::witness::has_an_arm_that_names_its_argument(item, data)
+            {
+                let mut temps = Vec::new();
+                self.lift_owned_call_tails(item, home, function, data, &mut temps);
+                lifted |= !temps.is_empty();
+            }
+        }
+        lifted
+    }
+
     /// Give every arm tail that is a bare call MINTING a record a `__lift_N` temp of its own —
     /// `{ __lift_N = <call>; __lift_N }`, declared at `home` — and collect the temps in `out`.
     ///
@@ -1102,29 +1139,13 @@ impl Scopes<'_> {
                 }
             }
             Value::Call(d, _) => {
-                let d = *d;
-                // `@FR-G-Own` — a generator step mints for its consumer as such a call does.
-                let step =
-                    crate::coroutine_layout::step_hands_over(data, function, self.database, node);
-                let def = data.def(d);
-                if step.is_none() && !data.loft_defined(d) {
+                let Some(tp) = self
+                    .arm_call_owner(*d, node, u16::MAX, data, function)
+                    .filter(|tp| tp.base().heap_def_nr().is_some())
+                else {
                     return;
-                }
-                let (returned, opt) = step.as_ref().unwrap_or(def.returned()).peel_optional();
-                let tp = match returned {
-                    Type::Reference(r, _) => Type::Reference(*r, Deps::none()),
-                    Type::Enum(r, true, _) => Type::Enum(*r, true, Deps::none()),
-                    _ => return,
                 };
-                if step.is_none()
-                    && !matches!(
-                        crate::use_analysis::ownership_of(data, self.d_nr, node),
-                        crate::use_analysis::Own::Owned
-                    )
-                {
-                    return;
-                }
-                let tmp = self.new_lift_var(function, &Self::reopt(opt, tp));
+                let tmp = self.new_lift_var(function, &tp);
                 self.var_scope.insert(tmp, home);
                 self.lift_decl_depth.insert(tmp, self.loop_depth_at(home));
                 let tail = std::mem::replace(node, Value::Null);
@@ -1410,15 +1431,30 @@ impl Scopes<'_> {
         }
     }
 
-    /// [`Self::arm_bind`] for a CALL tail: the temp its record answer takes, if it needs one.
-    fn call_arm_bind(
+    /// `@FR-O-Owner`, `@FR-H-Free` — is `bound` a view of what the arm it takes answers, though the
+    /// arm's call makes it a record of its own?  A return that names an argument the call copies
+    /// (`witness::copies_what_it_names`) types the name as a view, which releases nothing, and a
+    /// witness of it counts every such choice as a view.  Between a name typed as a view and a
+    /// class that says "owned" the record had no owner, or two where a later assignment made the
+    /// name one (loft#3643).
+    fn views_its_arms(&self, bound: u16, function: &Function) -> bool {
+        // @FR-O-Proxy asks oracle — the class of the arm's own call is asked beside it.
+        self.owner_witness.contains_key(&bound)
+            || !function.tp(bound).depend().is_empty() && !function.proxy_says_owned(bound)
+    }
+
+    /// Who owns the record an arm's CALL answers: `None` where the binding that takes the arm
+    /// does, or where the call makes none; else the type of the temp that has to.  The one
+    /// question for every arm, asked before the lift, and again of a binding the lift made a view
+    /// ([`Self::lift_owned_call_tails`]); `u16::MAX` where no binding owns what it is handed.
+    fn arm_call_owner(
         &self,
         d: u32,
         tail: &Value,
         bound: u16,
         data: &Data,
         function: &Function,
-    ) -> Option<ArmBind> {
+    ) -> Option<Type> {
         // `@FR-G-Own` — a generator step's answer is the arm's own store: a binding that owns
         // adopts it, one that borrows had it held before the scan
         // ([`Self::hold_borrowed_steps`]), and an argument's branch binds nothing.
@@ -1426,8 +1462,7 @@ impl Scopes<'_> {
             crate::coroutine_layout::step_hands_over(data, function, self.database, tail)
         {
             let (elem, opt) = item.peel_optional();
-            return (bound == u16::MAX)
-                .then(|| ArmBind::Bind(Self::reopt(opt, elem.with_deps(&Deps::none()))));
+            return (bound == u16::MAX).then(|| Self::reopt(opt, elem.with_deps(&Deps::none())));
         }
         let def = data.def(d);
         if !data.loft_defined(d) {
@@ -1450,21 +1485,17 @@ impl Scopes<'_> {
             Type::Enum(r, true, _) => Type::Enum(*r, true, Deps::none()),
             _ => return None,
         };
-        match crate::use_analysis::ownership_of(data, self.d_nr, tail) {
-            // An OWNED tail of a call ARGUMENT's branch (`bound == u16::MAX`): no binding adopts
-            // it there, so it takes a temp, as the call alone would (loft#2386).
-            crate::use_analysis::Own::Owned if bound == u16::MAX => {
-                Some(ArmBind::Bind(Self::reopt(opt, tp)))
-            }
-            // `None` means "no bind needed", the answer for a tail that owns.
-            // Declining on `Unknown` would BIND a temp on a shape the oracle cannot read, which
-            // adds a store rather than withholding a free; the safe direction here is not
-            // obviously the conservative one.
-            crate::use_analysis::Own::Owned | crate::use_analysis::Own::Unknown => None,
-            crate::use_analysis::Own::Borrowed { .. } | crate::use_analysis::Own::Join { .. } => {
-                Some(ArmBind::Bind(Self::reopt(opt, tp)))
-            }
-        }
+        // `None` means "no temp needed", the answer for a tail whose binding owns it.
+        // Declining on `Unknown` would BIND a temp on a shape the oracle cannot read, which
+        // adds a store rather than withholding a free; the safe direction here is not
+        // obviously the conservative one.
+        let own = crate::use_analysis::ownership_of(data, self.d_nr, tail);
+        let binding_owns = bound != u16::MAX
+            && !(super::witness::copies_what_it_names(data, d, own)
+                && self.views_its_arms(bound, function));
+        let held = own == crate::use_analysis::Own::Unknown
+            || binding_owns && own == crate::use_analysis::Own::Owned;
+        (!held).then(|| Self::reopt(opt, tp))
     }
 
     /// `@FR-L-CapOwn` — the closure a function value answers in an arm is the binding's, as the one a
@@ -1565,7 +1596,9 @@ impl Scopes<'_> {
             Value::CallRef(_, _) => self
                 .arm_callref_lift_type(tail, data, function)
                 .map(ArmBind::Bind),
-            Value::Call(d, _) => self.call_arm_bind(*d, tail, bound, data, function),
+            Value::Call(d, _) => self
+                .arm_call_owner(*d, tail, bound, data, function)
+                .map(ArmBind::Bind),
             Value::Var(x) => {
                 // A branch consumed as a call ARGUMENT binds nothing: the argument ALIASES
                 // the caller's variable (calls.md F-ParamHeap), and a callee that hands its
@@ -1720,7 +1753,7 @@ impl Scopes<'_> {
             return None;
         };
         // `@FR-B-RefType-Return` — a function value that answers a place gives the arm a record
-        // copied from it, as [`Self::call_arm_bind`] gives the same call by name; a collection
+        // copied from it, as [`Self::arm_call_owner`] gives the same call by name; a collection
         // is copied where the walk names the binding ([`Self::arm_bind`]).
         if crate::use_analysis::callref_answers_a_place(function, val) {
             let Type::Function(_, ret, ..) = function.tp(*v_nr).peel_link() else {
