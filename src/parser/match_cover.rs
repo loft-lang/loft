@@ -47,6 +47,49 @@ impl Cover {
         }
     }
 
+    /// What this takes, near enough to how the source spells it for a reader to know the pattern.
+    fn shown(&self) -> String {
+        let to = |lo: String, hi: String, last: bool| {
+            if lo == hi {
+                lo
+            } else {
+                format!("{lo}..{}{hi}", if last { "=" } else { "" })
+            }
+        };
+        let letter = |c: i64| {
+            let c = u32::try_from(c).ok().and_then(char::from_u32);
+            format!("'{}'", c.unwrap_or('?'))
+        };
+        let list = |of: &[Cover], sep: &str| {
+            let of: Vec<String> = of.iter().map(Cover::shown).collect();
+            of.join(sep)
+        };
+        match self {
+            Cover::Every => "_".to_string(),
+            Cover::Part => "…".to_string(),
+            Cover::Span(true, lo, hi) => to(letter(*lo), letter(*hi), true),
+            Cover::Span(false, lo, hi) => to(lo.to_string(), hi.to_string(), true),
+            Cover::Decimals(lo, hi, last) => to(lo.to_string(), hi.to_string(), *last),
+            Cover::Text(s) => format!("\"{s}\""),
+            Cover::Any(of) => list(of, " | "),
+            Cover::Tuple(cells) => format!("({})", list(cells, ", ")),
+            Cover::Named(name, fields) => {
+                let of: Vec<String> = fields
+                    .iter()
+                    .map(|(field, cover)| match cover {
+                        Cover::Every => field.clone(),
+                        test => format!("{field}: {}", test.shown()),
+                    })
+                    .collect();
+                match (name.as_str(), of.is_empty()) {
+                    ("_", _) => format!("{{ {} }}", of.join(", ")),
+                    (_, true) => name.clone(),
+                    _ => format!("{name} {{ {} }}", of.join(", ")),
+                }
+            }
+        }
+    }
+
     /// Does this take every value `other` takes?  Answered pattern against pattern: what this and a
     /// third take only together is no.
     fn takes(&self, other: &Cover) -> bool {
@@ -341,7 +384,10 @@ impl Parser {
             {
                 format!("{name} already matched")
             }
-            _ => "an earlier arm already takes every value it names".to_string(),
+            of => {
+                let of: Vec<String> = of.iter().map(Cover::shown).collect();
+                format!("an earlier arm already takes `{}`", of.join(" | "))
+            }
         };
         diagnostic_at!(
             self.lexer,

@@ -248,6 +248,32 @@ fn range_cover(low: Cover, high: Cover, inclusive: boolean) -> Cover {
   CvPart
 }
 
+// What a pattern takes, near enough to how the source spells it for a reader to know it.
+fn shown(c: Cover) -> text {
+  match c {
+    CvEvery => "_",
+    CvPart => "…",
+    CvSpan { chars, lo, hi } => if chars { shown_range("'{lo as character}'", "'{hi as character}'", true) } else { shown_range("{lo}", "{hi}", true) },
+    CvDecimals { from, to, closed } => shown_range("{from}", "{to}", closed),
+    CvText { s } => "\"{s}\"",
+    CvAny { covers } => shown_all(covers, " | "),
+    CvTuple { cells } => "({shown_all(cells, \", \")})",
+    CvNamed { name, fields } => {
+      of = [for f in fields { if f.takes is CvEvery { f.field } else { "{f.field}: {shown(f.takes)}" } }];
+      if name == "_" { "{{ {of.join(\", \")} }}" } else if len(of) == 0 { name } else { "{name} {{ {of.join(\", \")} }}" }
+    }
+  }
+}
+
+fn shown_all(covers: vector<Cover>, sep: text) -> text {
+  of = [for c in covers { shown(c) }];
+  of.join(sep)
+}
+
+fn shown_range(lo: text, hi: text, closed: boolean) -> text {
+  if lo == hi { lo } else { "{lo}..{if closed { \"=\" } else { \"\" }}{hi}" }
+}
+
 // Does `a` take every value `b` takes?  Answered pattern against pattern: what `a` and a third take
 // only together is no.
 fn takes_all(a: Cover, b: Cover) -> boolean {
@@ -345,7 +371,7 @@ pub fn warn_unreachable(e: el::El, earlier: vector<Cover>, arm: vector<Cover>, a
       _ => {}
     }
   }
-  what = if whole != "" { "{whole} already matched" } else { "an earlier arm already takes every value it names" };
+  what = if whole != "" { "{whole} already matched" } else { "an earlier arm already takes `{shown_all(ones, \" | \")}`" };
   el::diag_warn(e, "unreachable-match-arm", at, "unreachable arm: {what}");
 }
 
