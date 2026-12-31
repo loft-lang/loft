@@ -612,13 +612,20 @@ again until it settles.
 (Owner, passed on by the merger.)  So no header lists what its function calls.  Which functions form a circle is in a file of the
 build's own, which decides the order of compiling and which callee answers by its declaration.  A lone file is handed the same list.
 
-**Inside a circle the declaration answers** (owner: "go by const inside circles").  A callee off the circle is compiled first, so its
-header says what it does.  A callee on the caller's own circle has no finished header: a parameter that is not `const` counts as
-changed in every way, more than once, and a `const` one as not changed.
+> "the problem with keeping calls and variable use around, is that is quickly devolves into just keeping the full IR around too
+> (because it gets close to it) and i want a clean design here and that is just too messy"
+
+(Owner.)  Once a function's texts are written, two things of it stay: its signature, and the result about itself.  Nothing stays
+of whom it calls, which argument it hands to whom, or how it uses a variable: not in its header, and not in a file of the build.
+
+**Inside a circle the sum of the changes answers** (owner: "yes, add up the changes per circle").  A function's result says which
+fields it changes itself.  The build adds these up into one sum for each circle, with no relation between its members.  A
+callee off the circle is compiled first, so its header says what it does.  A callee on the caller's own circle has no finished
+header: it counts as changing every field of the circle's sum, unless its signature says `const`.
 
 - **The safe side**: a fact that says something MAY happen is assumed, a promise is not.
-- **An assumption may cost a refusal or a copy, never an answer.**  Where it would change what the program prints, the program
-  is refused and the message names the circle.
+- **An assumption costs a copy, never an answer.**  A program is refused only where a value really would change and no copy
+  gives the right one; the message names the circle.  Right code is not rewritten to get past this.
 - `const` is no cure for a circle that only writes a field: `const` promises that nothing is written.  There the cure is to take the
   link again after the call.
 - Whether two functions are on one circle may not hang on the order the functions are written in.
