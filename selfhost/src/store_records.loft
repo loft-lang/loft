@@ -1127,6 +1127,7 @@ fn run_fn(
     standdown_drops: [for _ in 0..total_nodes { false }],
     released_records: [],
     fn_record: [],
+    fn_borrowed: [],
     leaving: [],
     protected: [],
     has_call_bracket: false,

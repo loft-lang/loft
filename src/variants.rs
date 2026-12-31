@@ -33,6 +33,9 @@
 //! `LOFT_NO_MOVED_VARIANT=1` keeps the shared body; `LOFT_MOVED_VARIANT=report` names each
 //! site and why it was or was not moved.
 
+pub(crate) mod by_value;
+mod exit_owner;
+
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::fxhash::FxHashSet as HashSet;
@@ -58,7 +61,22 @@ pub fn rewrite_program(
     let mut built: HashMap<(u32, u64, bool), u32> = HashMap::default();
     let mut queue: Vec<u32> = fresh.to_vec();
     let mut at = 0;
-    while at < queue.len() {
+    let mut handed: Vec<u64> = Vec::new();
+    let mut owning: HashSet<u64> = HashSet::default();
+    loop {
+        // The first call that hands a closure over through a value asks for the owning versions,
+        // and each of those is a caller of its own.
+        if at == queue.len() {
+            handed.retain(|&m| owning.insert(m));
+            if handed.is_empty() {
+                break;
+            }
+            let made_now = by_value::owning_versions(data, database, &handed, &mut built);
+            handed.clear();
+            queue.extend(&made_now);
+            made.extend(made_now);
+            continue;
+        }
         let caller = queue[at];
         at += 1;
         settle_exits(data, caller);
@@ -70,6 +88,10 @@ pub fn rewrite_program(
             made.push(c);
         }
         for c in lend_copies(data, caller) {
+            queue.push(c);
+            made.push(c);
+        }
+        for c in by_value::hand_over(data, caller, &mut handed) {
             queue.push(c);
             made.push(c);
         }
@@ -2125,6 +2147,19 @@ pub(crate) fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
     copied_callee(data, caller, f, &[])
 }
 
+/// [`movable_callee`] of a function called through a value: a closure's own body too.
+fn owned_callee(data: &Data, f: u32) -> bool {
+    let def = data.def(f);
+    let def_body = data.body(f);
+    movable_callee(data, f, f)
+        || def.name.starts_with("n___lambda")
+            && def.closure_record != u32::MAX
+            && !def_body.variables.done
+            && !matches!(def_body.code, Value::Null)
+            && def.type_params.is_empty()
+            && !def.returned_ref
+}
+
 /// [`movable_callee`], or a twin of one whose every suffix is one of `twins` and a number.
 /// A version for a member of a linked group (`@of…`) is read from the text, and is no twin.
 pub(crate) fn copied_callee(data: &Data, caller: u32, f: u32, twins: &[&str]) -> bool {
@@ -2159,7 +2194,7 @@ pub(crate) fn copied_callee(data: &Data, caller: u32, f: u32, twins: &[&str]) ->
 /// file or of the standard library: a variant is written beside its callee's body, and a
 /// callee of another file has its body in a unit compiled apart, which a call from here must
 /// not change (@PLN249 B16).
-fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
+pub(crate) fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
     let def = data.def(f);
     !data.per_file || def.is_stdlib() || def.position.file == data.def(caller).position.file
 }
@@ -2580,6 +2615,20 @@ fn answers_param_whole_in(
     fn_ref: bool,
     open: &[(u32, u64)],
 ) -> Result<(), &'static str> {
+    param_leaves_whole(data, f, i, mask, fn_ref, open, false)
+}
+
+/// [`answers_param_whole_in`]; `through_value`: for the owning version a function value's call
+/// reaches (`by_value`).
+fn param_leaves_whole(
+    data: &Data,
+    f: u32,
+    i: usize,
+    mask: u64,
+    fn_ref: bool,
+    open: &[(u32, u64)],
+    through_value: bool,
+) -> Result<(), &'static str> {
     let def = data.def(f);
     let def_body = data.body(f);
     let attrs = def.attributes();
@@ -2606,13 +2655,20 @@ fn answers_param_whole_in(
     let uncaptured = fn_ref && !def_body.variables.is_captured(p);
     if def_body.code.any_node(&mut |n| {
         // Reading which function a parameter names writes nothing: a closure's build does.
-        let writes_nothing = (uncaptured && matches!(n, Value::CallRef(..)))
+        // A closure the callee was given was made before the callee ran: it captured none of its
+        // parameters.
+        // And one it made over a closure parameter cannot give that parameter another.
+        let given = |v: u16| through_value && (fn_ref || def_body.variables.is_argument(v));
+        let writes_nothing = matches!(n, Value::CallRef(v, _) if uncaptured || given(*v))
             || (fn_ref && matches!(n, Value::FnRefDnr(_)));
         !writes_nothing && crate::use_analysis::writes_slot_here(n, p, data, false)
     }) {
         return Err("the callee writes the parameter's slot");
     }
-    if fn_ref && !captured_once(data, def_body, p) {
+    if fn_ref
+        && !captured_once(data, def_body, p)
+        && !(through_value && exit_owner::told(data, def_body, p))
+    {
         return Err("a closure of the callee holds the parameter, and not as its one owner");
     }
     // The moved body owns these: an exit may hand one on (`given_at_exits`).
@@ -2812,6 +2868,13 @@ fn leaf_answers(
         {
             true
         }
+        // A call through a value is handed the parameter in its turn (`by_value`).
+        Value::CallRef(..)
+            if is_fn_ref(vars.tp(p))
+                && by_value::hands_on(data, f, val, &read_once(val, given)) =>
+        {
+            true
+        }
         _ => match crate::use_analysis::ownership_of(data, f, val) {
             Own::Owned => true,
             Own::Borrowed { base } | Own::Join { base } => {
@@ -2860,6 +2923,14 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
         let p = def_body.variables.var(def.attributes[i].var_name());
         let tp = def_body.variables.tp(p).clone();
         let own = def_body.variables.add_unique("mv", &tp, scope);
+        let at_exits = (is_fn_ref(&tp)
+            && (!captured_once(data, data.body(f), p)
+                || exit_owner::beside_itself(data, data.body(f), p)))
+        .then(|| {
+            // One exit per arm: each says which closure it leaves with.
+            exit_by_arm(&mut code);
+            exit_owner::plan(data, data.body(f), p)
+        });
         // The local is read wherever the parameter was, so it carries the parameter's count:
         // a fresh local's single use reads as a last use, and the bytecode writer's last-use
         // move (`gen_set_first_ref_var_copy`) would take its store at a bind that copies.
@@ -2870,19 +2941,30 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
         // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
         // closure the local now owns.
         let bind = if is_fn_ref(&tp) {
-            let mut own_slot = |record: u32| {
+            let own_slot = |record: u32| {
                 let slot = format!("{}__own", def_body.variables.name(p));
                 let at = database.position(data.def(record).known_type(), &slot);
                 (at != u16::MAX).then_some(at)
             };
-            adopt_captured(
-                &mut code,
-                own,
-                &def_body.variables,
-                set_slot,
-                closure_of,
-                &mut own_slot,
-            );
+            if let Some(exits) = &at_exits {
+                exit_owner::take(&mut code, exits, (set_slot, closure_of), &|record| {
+                    let Type::Reference(r, _) = def_body.variables.tp(record).base() else {
+                        return None;
+                    };
+                    let closure = Value::Call(closure_of, vec![Value::Var(own)]);
+                    let at = Value::Int(i32::from(own_slot(*r)?));
+                    Some(Value::Call(set_slot, vec![Value::Var(record), at, closure]))
+                });
+            } else {
+                adopt_captured(
+                    &mut code,
+                    own,
+                    &def_body.variables,
+                    set_slot,
+                    closure_of,
+                    &mut |r| own_slot(r),
+                );
+            }
             Value::Var(p)
         } else {
             Value::Call(alias, vec![Value::Var(p)])

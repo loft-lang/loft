@@ -3816,7 +3816,8 @@ fn def_reaches(b: ir::Bundle, idx: vector<integer>, d: integer, target: integer,
   }
   seen += [d];
   for a in b.data.definitions[d]!.attributes {
-    if len(a.typedef) > 0 && type_reaches_indexed(b, idx, a.typedef[0]!, target, seen) {
+    // A type's methods stand among its attributes; a value of it holds none of them.
+    if len(a.typedef) > 0 && !(a.typedef[0]! is TyRoutine) && type_reaches_indexed(b, idx, a.typedef[0]!, target, seen) {
       return true;
     }
   }

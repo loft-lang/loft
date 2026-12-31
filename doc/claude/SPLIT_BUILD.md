@@ -178,6 +178,7 @@ names agree with every other unit's.
   | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; an edit of the type's own file builds every file again where the hook is the program's |
   | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
   | a closure record beside a fn field | the file that assigns the lambda | refused: the program is built whole (`c::layout_from_another_file`) |
+  | the body a call through a value hands a closure to | the file of the function the value names | refused: the program is built whole (`by_value::beyond_reach`) |
   | type numbers, function values, dispatchers | the program | constants the link unit defines (`src/c/link.rs`) |
   | a function no one file owns | the files that reach it | copies compared (`check_copies`) |
 

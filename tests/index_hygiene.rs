@@ -23,21 +23,10 @@
 use loft::file_access as fa;
 use std::process::Command;
 
-/// Run the loft-native `idx.loft` query binary instead of bash
-/// `scripts/idx`.  The bash script is the bootstrap path
-/// (documented in CLAUDE.md, used from machines without a built
-/// loft), but it has accumulated half a dozen cross-platform
-/// gotchas — BSD awk's UTF-8 panic on em-dashes, MSYS argv
-/// limits, Windows PE-format rejection of bash scripts,
-/// MSYS-vs-native-jq path translation, GNU-only `xargs -a` /
-/// `find -regex` / `stat -c %Y`, etc.  The loft port runs as a
-/// single native binary on every platform with consistent
-/// behaviour and short-circuits the entire portability surface.
-///
-/// `idx.loft`'s MVP covers the two queries the CI gate uses
-/// (`broken` and `broken-links`); the other queries (`tag:`,
-/// `prefix:`, `file:`, `incoming:`, `all`, `help`, excerpt
-/// flags) stay in the bash script until a consumer asks.
+/// Run the loft-native `idx.loft` query binary.  It covers the two queries the CI gate
+/// uses (`broken` and `broken-links`) with nothing beside the loft this build made; the
+/// other queries (`tag:`, `prefix:`, `file:`, `incoming:`, `all`, excerpts) are
+/// `scripts/idx`'s, which needs only Python.
 fn idx_command(args: &[&str]) -> Command {
     // `env!("CARGO_BIN_EXE_loft")`: the loft binary cargo already built for
     // this test run.  Do NOT shell out to `cargo run` here: a nested cargo

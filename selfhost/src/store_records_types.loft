@@ -955,6 +955,11 @@ pub struct FnRecEntry {
   pub rec_var: integer,
 }
 
+pub struct FnBorrowed {
+  pub fn_var: integer,
+  pub stores: vector<integer>
+}
+
 pub struct PlacePair {
   pub p: Place,
   pub q: Place,
@@ -1105,6 +1110,8 @@ pub struct Run {
   pub standdown_drops: vector<boolean>,
   pub released_records: vector<integer>,
   pub fn_record: vector<FnRecEntry>,
+  // `@FR-L-CapOwn` — per fn local, the stores the closure in it may hold for another name.
+  pub fn_borrowed: vector<FnBorrowed>,
   // The closure records that leave the frame; such a record adopts what it captures
   // (`@FR-L-CapOwn`).
   pub leaving: vector<integer>,

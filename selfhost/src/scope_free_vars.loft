@@ -33,6 +33,7 @@ use scope_store_flow;
 use scope_return_field;
 use scope_buffers;
 use ir_tail_frame;
+use scope_by_value;
 
 // The return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -1554,6 +1555,12 @@ pub fn collect_return_sources(b: ir::Bundle, s: scope_scan::Scopes, n: ir::Node,
     // with this value or was released there, and the frame releases neither.
     NdCall { def_nr, args } => for a in args {
       if scope_displaced_closure::takes_closure(b, def_nr, a#index) {
+        collect_return_sources(b, s, a, out);
+      }
+    },
+    // The same through a function value (`scope_by_value`).
+    NdCallRef { args: given } => for a in given {
+      if scope_by_value::is_handed(a) {
         collect_return_sources(b, s, a, out);
       }
     },

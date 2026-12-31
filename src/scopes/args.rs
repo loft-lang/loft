@@ -1242,7 +1242,8 @@ impl Scopes<'_> {
             };
             // `@FR-L-CapOwn` — a closure handed to a parameter that owns it stays inline: a
             // temporary would be a second name, released beside the callee's.
-            let handed_over = super::displaced_closure::takes_closure(data, outer_call, arg_idx);
+            let handed_over = super::displaced_closure::takes_closure(data, outer_call, arg_idx)
+                || crate::variants::by_value::is_handed(a);
             self.place_operand = place_operand(outer_call, arg_idx, is_place, a, data);
             let opened = opened_value_call(a);
             let scanned = self.scan(opened.as_ref().unwrap_or(a), function, data);
