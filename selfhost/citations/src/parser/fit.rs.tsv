@@ -1,0 +1,7 @@
+uncarried	0
+port	selfhost/src/el_ex_store.loft
+port	lib/loft_syntax/src/diagnostics_fixes.loft
+port	lib/loft_ir/src/narrow.loft
+port	selfhost/src/el_ex_assign.loft
+registered	@F38	a catalogue tag, not a rule: each port file carries its own subsystem tag
+registered	@FR-E-Truthy	The port keeps the rule in this file.	selfhost/src/el_ex_base.loft

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — a script written in loft over `process` leaves the same world as the script it replaces: what it says,
+// its exit code and its files, interpreted and compiled, for every case of `tests/comparisons/scripts/` that is
+// not slow.  Those with a recording are answered from it, and loft's own call of the C compiler is not.
+//
+// CHANNEL: the summary of `scripts/script_twins.sh --only <script>`.
+// WITNESS: a case that differs, or a script none of whose cases ran.
+// HOLDS: the longer half in `script_twins_more_test.loft`; no case on Windows, whose shell has no `python3`.
+// @ARGS: --lib selfhost/src --lib lib/process/src --lib lib/loft_testkit/src
+use script_twins;
+
+fn test_the_recorded_and_the_small() {
+  script_twins::hold(["check_bundle_fresh", "check_contract_goldens", "gen_probes", "opl_points"]);
+}

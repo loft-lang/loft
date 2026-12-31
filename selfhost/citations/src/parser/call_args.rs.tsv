@@ -1,0 +1,36 @@
+uncarried	0
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_head_cells.loft
+port	selfhost/src/el_held_args.loft
+port	selfhost/src/el_ex_link.loft
+port	selfhost/src/el_ex_member.loft
+port	lib/loft_ir/src/binds.loft
+registered	@FR-B-Ref-Reshape	The port keeps the rule in this file.	selfhost/src/scope_reshape_refusals.loft
+registered	@FR-O-Deps	The port keeps the rule in this file.	selfhost/src/el_ex_assign.loft
+registered	@P301	The port answers as the Rust does, on both backends: `attic/scripts/301-native-block-scope-hoist.loft`.
+registered	@P376	The port answers as the Rust does, on both backends: `attic/scripts/repro_p376_u8_wrapper.loft`.
+registered	@PLAN51	A plan tag, which the port does not write.
+registered	@PLAN59	A plan tag; the port names the plan in this file.	lib/loft_vm/src/run.loft
+registered	@PLN102	A plan tag; the port names the plan in this file.	selfhost/src/post_scope_lints.loft
+registered	@PLN150	A plan tag, which the port does not write.
+registered	@PLN204	A plan tag, which the port does not write.
+registered	@PLN253	A plan tag, which the port does not write.
+registered	@PLN85	A plan tag; the port names the plan in this file.	lib/loft_bgen/src/bgen.loft
+registered	E0308	An error of rustc in a comment, on a shape `--native` once wrote for it.
+registered	loft#1008	The port refuses a method given as a value with the same words (`ap(twice, p)`, `twice` a method).
+registered	loft#1176	The port names the case in this file.	selfhost/src/scope_inline_returns.loft
+registered	loft#1180	The port answers as the Rust does, on both backends: `attic/scripts/1180-a-captured-collection-is-not-the-callers-to-take.loft`.
+registered	loft#1181	The port answers as the Rust does, on both backends: `attic/scripts/1181-a-captured-struct-is-not-the-callers-to-take.loft`.
+registered	loft#1182	The port names the case in this file.	selfhost/src/el_retpromo.loft
+registered	loft#1186	The port answers as the Rust does, on both backends: `attic/scripts/1186-a-join-tail-hands-its-mint-an-owner.loft`.
+registered	loft#1335	The port answers as the Rust does, on both backends: `rules/ownership/O-Deps/1335-a-fn-ref-return-of-any-shape-maps-its-deps-into-the-caller.loft`.
+registered	loft#1602	The port answers as the Rust does, on both backends: `rules/binding/B-Ref-Lvalue/1602-a-ref-text-parameter-links-a-text-field-or-element.loft`.
+registered	loft#1697	The port names the case in this file.	lib/loft_bgen/src/bgen.loft
+registered	loft#1758	The port answers as the Rust does, on both backends: `rules/calls/F-Default/1758-a-text-tuple-default-answers-what-its-argument-would.loft`.
+registered	loft#662	The port names the case in this file.	selfhost/src/el_ex_instance.loft
+registered	loft#663	The port names the case in this file.	selfhost/src/el_types.loft
+registered	loft#703	The port names the case in this file.	selfhost/src/el_ex_vector.loft
+registered	loft#806	The port answers as the Rust does, on both backends: `attic/scripts/issue-806-retbuf-double-reference.loft`.
+registered	loft#879	The port names the case in this file.	selfhost/src/scope_inline_returns.loft
+registered	loft#934	The port answers as the Rust does, on both backends: `attic/scripts/934-unresolved-name-reports-itself.loft`.
+registered	loft#938	The port names the case in this file.	selfhost/src/el_ex_deliver.loft

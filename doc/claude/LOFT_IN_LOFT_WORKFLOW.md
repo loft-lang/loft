@@ -362,6 +362,8 @@ files is refused.  `check --all` runs here what the queue runs on GitHub: the ch
 `lil_check.py`, and besides them the changed suite rules and the walk census.
 
 - **A worktree without a branch** offers with `offer --as NAME`; the commit is kept as `refs/keep/NAME`.
+- **The suite commit of an offer** stands on a branch of loft-suite, such as `agents-work`: the queue
+  fetches branches, so a commit that only a `refs/keep` ref holds is refused.
 - **A cloud session** may push its own branch alone.  `offer` then makes the offer the tip of that branch,
   and `offers` lists it like any other.  A later commit on the branch takes the offer back: offer again.
 - **Suite cells of a cloud session** lie under `suite-cells/`.  The queue names them and does not test

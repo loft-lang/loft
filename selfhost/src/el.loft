@@ -78,7 +78,9 @@ pub struct LinkBind {
   pub read: ir::Node = ir::NdNull,
   pub def: integer = -1,
   pub held: integer = -1,
-  pub target: integer = -1
+  pub target: integer = -1,
+  // The list is `read`, or another list of the same record.
+  pub several: boolean = false
 }
 
 // A version of a function for a member of a linked group (`el_group_versions`): the function, its caller's
@@ -109,6 +111,25 @@ pub struct CapturedRecord {
   pub ctx: integer,
   pub off: integer,
   pub tp: ir::TypeT
+}
+
+// A link that may name one of several lists of one record where a call is handed it (`el_group_several`):
+// what reads the record where the call stands, its struct and one of the lists.  `link` is the variable in
+// function `ctx`, or -1 for a captured one, whose slot is at `off`.
+pub struct SeveralHanded {
+  pub ctx: integer,
+  pub link: integer,
+  pub off: integer,
+  pub def: integer,
+  pub field: text,
+  pub record: ir::Node
+}
+
+// Parameter `link` of a version is a list of the record in parameter `record`: `field`, or another one.
+pub struct LinkParameter {
+  pub link: text,
+  pub record: text,
+  pub field: text
 }
 
 // The binds of link `link` that reach a point of the body.
@@ -152,7 +173,9 @@ pub struct CapturedLink {
   pub target: integer = -1,
   pub ctx: integer = -1,
   pub nr: integer = -1,
-  pub binds: vector<LinkBind> = []
+  pub binds: vector<LinkBind> = [],
+  // The list may be another of the record: the link itself is in the slot beside (`LINK_SLOT`).
+  pub several: boolean = false
 }
 
 // A write at token `at` through link `link` of function `ctx`, kept until the body ends: a bind further
@@ -238,7 +261,7 @@ pub struct StepOver {
 
 // The work refs the work-buffer promotions added to a function and the order they stand in
 // (`Function::work_refs`, `Function::work_claims`), kept from one round to the next
-// (`LOFT_RENUMBER_VARS`): by definition number, empty for one with none.  Those the body claimed
+// (off: `LOFT_NO_RENUMBER_VARS`): by definition number, empty for one with none.  Those the body claimed
 // are not here: a stored body has none, and the added ones are ordered among themselves.
 pub struct WorkClaims {
   pub refs: vector<integer>,
@@ -431,6 +454,27 @@ pub struct OpenAssign {
   pub written: boolean
 }
 
+// `Parser::answer_flows`: how a body's answer comes about.  Step 0 is the return, and each edge
+// leads to a value it may be or look into; `params` are the steps that are a parameter.
+pub struct AnswerFlow {
+  pub caller: integer,
+  pub edges: vector<AnswerEdge>,
+  pub params: vector<AnswerParam>
+}
+
+// `callee` (-1: none) has to answer its argument `slot`.
+pub struct AnswerEdge {
+  pub from: integer,
+  pub to: integer,
+  pub callee: integer,
+  pub slot: integer
+}
+
+pub struct AnswerParam {
+  pub step: integer,
+  pub param: integer
+}
+
 // A call handed what holds an assignment's place: the parameter, and the steps from it.
 pub struct HandedPlace {
   pub callee: integer,
@@ -543,7 +587,10 @@ pub struct PendingImport {
   pub lib_source: integer,
   pub star: boolean,
   pub names: vector<ImportName>,
-  pub public: boolean
+  pub public: boolean,
+  // Where a name is written whose library was still being read, for the error if it is not there after all.
+  pub line: integer = 0,
+  pub pos: integer = 0
 }
 
 pub struct BodyBind {
@@ -1203,6 +1250,8 @@ pub struct El {
   pub pass1_ended: vector<integer>,
   pub unsettled_calls: integer,
   pub ret_site_unsettled: boolean,
+  // The parameters pass 1 saw a body hand on (`el_late_borrows::close_late_borrows`).
+  pub answer_flows: vector<AnswerFlow> = [],
   pub reported_binding_clash: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
@@ -1229,10 +1278,14 @@ pub struct El {
   // of another struct, in a loop they were not bound in first.
   pub link_structs: vector<LinkStruct> = [],
   pub links_moved: vector<LinkStruct> = [],
+  // The links the first pass saw a second bind of.
+  pub links_bound_again: vector<LinkStruct> = [],
   // A `&` argument that was a link on the first pass is the member it names here (`el_link_records`).
   pub link_handed_over: boolean = false,
   pub captured_records: vector<CapturedRecord> = [],
   pub group_versions: vector<GroupVersion> = [],
+  pub several_handed: vector<SeveralHanded> = [],
+  pub link_parameters: vector<LinkParameter> = [],
   pub instance_origins: vector<InstanceOrigin> = [],
   pub bound_vars: vector<BoundVar> = [],
   // The token at which the links ahead of a version's body stand: the function did not write them.
@@ -1693,6 +1746,23 @@ pub fn past_node(el: El, n: integer) -> integer {
   el.p.ends[n] ?? el.p.nodes[n].at + 1
 }
 
+// The token after the statement being read: its `;`, or the bracket that closes the block it ends.
+pub fn past_statement(el: El) -> integer {
+  i = if el.at < 0 { 0 } else { el.at };
+  open = 0;
+  #decreases len(el.p.src) - i
+  while i < len(el.p.src) {
+    match el.p.src[i]! {
+      LBrace | LParen | LBracket => { open += 1; },
+      RBrace | RParen | RBracket => { if open == 0 { return i; } open -= 1; },
+      Semi => { if open == 0 { return i; } },
+      _ => {}
+    }
+    i += 1;
+  }
+  i
+}
+
 // Where a complaint raised once node `n` is read stands, for `diag_past`: after the next token when
 // that is on the line the node ends on, else after the node.
 pub fn after_node(el: El, n: integer) -> integer {
@@ -1760,6 +1830,9 @@ pub fn diag_error(el: El, at: integer, msg: text) {
 
 // A mistake in the program, said once: the first pass reads the same line, and may not know its types yet.
 pub fn mistake(el: El, at: integer, msg: text) { if !el.first_pass { diag_error(el, at, msg); } }
+
+// The same, told where the token `peek` ends.
+pub fn mistake_past(el: El, peek: integer, msg: text) { if !el.first_pass { error_past(el, peek, msg); } }
 
 pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);
@@ -2921,6 +2994,48 @@ pub fn op_family_member(name: text, op: text) -> boolean {
 // Is stub `d` one a definition met now may give its body: the standard library's own only while that
 // library is read.
 pub fn may_adopt(e: El, d: integer) -> boolean { e.default || def(e, d).source != STD_SOURCE }
+
+// `Parser::release_unseen_stub` (@C98): `d`, which a declaration of `name` met, or -1 where it is a stub of a file
+// that `use`s this one bare.  That file does not import `name`, and may not be given it only because this file was
+// read after it: the stub loses the name here, and is told where it was written.  A file with no `use` of this one
+// keeps it (loft#797, loft#801).
+pub fn adoptable(e: El, d: integer, name: text) -> integer {
+  if d < 0 || !e.first_pass || def(e, d).def_type != DT_UNKNOWN { return d; }
+  there = def(e, d).source;
+  if there == e.source || !uses_bare(e, there, e.source) || source_sees(e, there, e.source, name) { return d; }
+  e.names[key(e.source, name)] = null;
+  note_source_key_removed(e, e.source);
+  -1
+}
+
+fn uses_bare(e: El, into: integer, lib: integer) -> boolean {
+  for pi in e.applied_imports {
+    if pi.for_source == into && pi.lib_source == lib && !pi.star && len(pi.names) == 0 { return true; }
+  }
+  false
+}
+
+// Does this import bring in `name`?
+fn brings(pi: const PendingImport, name: text) -> boolean {
+  pi.star || len([for n in pi.names if n.name == name { 1 }]) > 0
+}
+
+// `Data::source_sees` (@C98): can `into` write what `lib` declares as `name` without a qualifier, through its own
+// import or a chain of `pub use`s?
+fn source_sees(e: El, into: integer, lib: integer, name: text) -> boolean {
+  reach = [for pi in e.applied_imports if pi.for_source == into && brings(pi, name) { pi.lib_source }];
+  i = 0;
+  #decreases len(e.applied_imports) - i
+  while i < len(reach) {
+    at = reach[i]!;
+    if at == lib { return true; }
+    for pi in e.applied_imports {
+      if pi.for_source == at && pi.public && brings(pi, name) && !reach.contains(pi.lib_source) { reach += [pi.lib_source]; }
+    }
+    i += 1;
+  }
+  false
+}
 
 pub fn possible(el: El, prefix: text) -> vector<integer> {
   ir_base_names::possible_in(el.b, el.ops, el.ops_upto, prefix)

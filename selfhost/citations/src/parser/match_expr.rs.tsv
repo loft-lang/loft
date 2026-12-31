@@ -1,0 +1,37 @@
+uncarried	0
+port	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_name.loft
+port	lib/loft_syntax/src/lex_syntax_diag.loft
+port	selfhost/src/el_ex_subpattern.loft
+port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_cover.loft
+registered	@FR-N-Decl	The port keeps the rule in this file.	selfhost/src/el_ex_assign.loft
+registered	@FR-N-Opt	The port keeps the rule in this file.	selfhost/src/el_convert.loft
+registered	@FR-O-Deps	The port keeps the rule in this file.	selfhost/src/el_ex_assign.loft
+registered	@FR-O-Proxy	The port keeps the rule in this file.	selfhost/src/scope_capture_adoption.loft
+registered	@FR-R-CopyView	The port keeps the rule in this file.	selfhost/src/ir_gen_inline.loft
+registered	@FR-Slice-Value	The port keeps the rule in this file.	lib/loft_cgen/src/cgen_ref.loft
+registered	@PLN187	A plan tag, which the port does not write.
+registered	@PLN85	A plan tag; the port names the plan in this file.	lib/loft_bgen/src/bgen.loft
+registered	LOFT_DECLARATIONS.md	A page the comment points at.
+registered	loft#1103	The port answers as the Rust does, on both backends: `attic/scripts/1103b-a-nullable-branch-arm-refused.loft`.
+registered	loft#1380	The port answers as the Rust does, on both backends: `rules/types/N-Decl/1380b-an-else-if-chain-arm-of-another-type-is-refused.loft`.
+registered	loft#1414	The port answers as the Rust does, on both backends: `rules/ownership/O-Deps/1414-a-nullable-element-binding-borrows-its-subject.loft`.
+registered	loft#1417	The port answers as the Rust does, on both backends: `rules/types/N-Match/a-null-arm-matches-a-null-subject-of-any-kind.loft`.
+registered	loft#1530	The port answers as the Rust does, on both backends: `attic/scripts/a-tuple-pattern-matches-a-reference-tuple.loft`.
+registered	loft#1665	The port names the case in this file.	selfhost/src/el_ex_place.loft
+registered	loft#1711	The port answers as the Rust does, on both backends: `attic/scripts/a-block-bodied-null-match-arm-delivers-the-sentinel.loft`.
+registered	loft#1793	The port answers as the Rust does, on both backends: `rules/types/N-Decl/1380b-an-else-if-chain-arm-of-another-type-is-refused.loft`.
+registered	loft#1870	The port names the case in this file.	selfhost/src/el_ex_into.loft
+registered	loft#1885	The port answers as the Rust does, on both backends: `rules/matching/P-Multi/a-struct-or-pattern-arm-links-its-bindings.loft`.
+registered	loft#1941	The port answers as the Rust does, on both backends: `attic/scripts/1941-a-vector-slice-is-an-arm-value.loft`.
+registered	loft#2170	The port answers as the Rust does, on both backends: `rules/matching/M-Wild/2170-a-wildcard-arm-answering-null-joins-the-match-as-nullable.loft`.
+registered	loft#2188	The port names the case in this file.	selfhost/src/el_ex_assign.loft
+registered	loft#2230	The port answers as the Rust does, on both backends: `rules/types/N-Match/a-null-arm-matches-a-null-subject-of-any-kind.loft`.
+registered	loft#2260	The port names the case in this file.	selfhost/src/el_ex_assign.loft
+registered	loft#2353	The port names the case in this file.	selfhost/src/scope_free_vars.loft
+registered	loft#2401	The port answers as the Rust does, on both backends: `rules/binding/B-Scope/2401-a-capture-reassigned-in-a-nested-block-is-read-after-it.loft`.
+registered	loft#2444	The port answers as the Rust does, on both backends: `rules/types/C-Never/2444-a-diverging-arm-does-not-type-the-match.loft`.
+registered	loft#664	The port names the case in this file.	selfhost/src/el_ex_object.loft
+registered	loft#915	The port names the case in this file.	selfhost/src/el_ex_loop.loft

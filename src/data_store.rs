@@ -611,7 +611,7 @@ pub(crate) const BUNDLE_COPIED_CALLEES: u32 = DATA_STRIDE + 68;
 pub(crate) const BUNDLE_PACKAGE_SOURCES: u32 = DATA_STRIDE + 72;
 /// `Data::settled_classes` and `Data::pinned_classes`, by definition number, 0 for none, else 1 +
 /// the kind + 4 times the base (`use_analysis::own_code`): what `own::return_ownership` of the
-/// loft-written passes answers under `LOFT_PIN_RETURN_CLASS`.
+/// loft-written passes answers.
 pub(crate) const BUNDLE_RETURN_CLASSES: u32 = DATA_STRIDE + 76;
 pub(crate) const BUNDLE_PARSED_CLASSES: u32 = DATA_STRIDE + 80;
 /// `Data::scoped`: which answer the loft-written passes read of a placed function's fact.

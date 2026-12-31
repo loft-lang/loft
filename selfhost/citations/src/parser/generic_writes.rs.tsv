@@ -1,0 +1,8 @@
+uncarried	0
+port	selfhost/src/el_ex_instance_rewrite.loft
+registered	@FR-G-Mono	The port keeps the rule in this file.	selfhost/src/el_ex_generic.loft
+registered	@FR-L-Narrow-Enc	The port keeps the rule in this file.	selfhost/src/el_schema.loft
+registered	@FR-N-Shape	The port keeps the rule in this file.	selfhost/src/el_ex_name.loft
+registered	@PLN17	A plan tag; the port names the plan in this file.	lib/loft_bgen/src/bgen.loft
+registered	@PLN25	A plan tag; the port names the plan in this file.	selfhost/src/el_ex_place.loft
+registered	loft#1378	The port answers as the Rust does, on both backends: `attic/scripts/1378-a-generic-at-a-self-referential-struct-parses.loft`.

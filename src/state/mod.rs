@@ -1689,8 +1689,10 @@ impl State {
         if call == self.stack_trace_lib_nr && !self.call_stack.is_empty() {
             let handle = &self.data_ptr;
             let data_opt: Option<&Data> = handle.get();
-            // A file is named from the program's own directory, as a compiled program names it.
-            let roots = crate::source_name::program_roots();
+            // A file is named from the program's own directory, as a compiled program names it.  The
+            // test runner names no roots for an interpreted file, so there the program says them.
+            let roots = crate::source_name::program_roots()
+                .or_else(|| data_opt.map(|data| data.source_roots(None)));
             self.database.call_stack_snapshot = self
                 .call_stack
                 .iter()

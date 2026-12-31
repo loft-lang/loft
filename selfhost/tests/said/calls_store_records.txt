@@ -1,0 +1,280 @@
+=== records_clean_on_correct_corpus
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/00-a1b-silent-blindspot.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/01-cfg-corpus.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/02-loops-rd.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/03-ownership.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/04-precision.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/05-interproc.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/06-capture.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/505-collection-capture.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/85-struct-copy-return-owned.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/1017b-a-conditional-borrow-into-its-own-binding.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/1326-a-captured-keyed-collection-rebind-replaces.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/1331-a-repointed-literal-accumulator-is-detached.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/1200-a-nullable-record-local-frees-what-it-displaces.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/85-temp-subject-borrow-return-uaf.loft
+# no problems
+=== records_flag_an_injected_leak
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/07-leak-positive-control.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_DROP_FREE=__vdb_1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/07-leak-positive-control.loft
+default/02_files.loft	n_path_inside%%
+default/02_files.loft	n_path_inside%%
+default/02_files.loft	t_4File_lines%%
+default/02_files.loft	t_4text_split%%
+default/02_files.loft	t_4text_split_text%%
+default/02_files.loft	t_4text_split_text%%
+default/02_files.loft	t_4text_split_text%%
+doc/claude/plans/94-cfg-ownership-dataflow/probes/07-leak-positive-control.loft	n_make_local	@FR-O-Complete	leak	line 7	[the store made at line 6] a path reaches the end of the function with the store live, held by `buf`
+# 8 problem(s) in 5 function(s) (leak=8)
+=== records_flag_an_injected_adopted_leak
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/09-adopt-leak-positive-control.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_DROP_FREE=__ref_1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/09-adopt-leak-positive-control.loft
+default/02_files.loft	t_12Release#text_#compare%%
+default/02_files.loft	t_12Release#text_#compare_in%%
+doc/claude/plans/94-cfg-ownership-dataflow/probes/09-adopt-leak-positive-control.loft	n_use_adopted	@FR-O-Complete	leak	line 16	[the store made at line 15] a path reaches the end of the function with the store live, held by `adopted`
+# 3 problem(s) in 3 function(s) (leak=3)
+=== records_flag_an_injected_free_of_a_view
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/08-overfree-positive-control.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_FREE_BORROWED=bview --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/08-overfree-positive-control.loft
+doc/claude/plans/94-cfg-ownership-dataflow/probes/08-overfree-positive-control.loft	n_peek	@FR-O-Borrow	double-end	line 19	(heap graphs) freeing `bview` frees a store already freed
+doc/claude/plans/94-cfg-ownership-dataflow/probes/08-overfree-positive-control.loft	n_peek	@FR-H-FreeTwice	re-free	line 19	[the store made at line 18] `bview` is freed after its store was already freed (ended at line 19 by freeing `bview`)
+# 2 problem(s) in 1 function(s) (double-end=1, re-free=1)
+=== records_flag_an_injected_free_of_a_nullable_view
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/08b-overfree-positive-control-nullable.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_FREE_BORROWED=bview --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/08b-overfree-positive-control-nullable.loft
+doc/claude/plans/94-cfg-ownership-dataflow/probes/08b-overfree-positive-control-nullable.loft	n_peek	@FR-O-Borrow	double-end	line 20	(heap graphs) freeing `bview` frees a store already freed
+doc/claude/plans/94-cfg-ownership-dataflow/probes/08b-overfree-positive-control-nullable.loft	n_peek	@FR-H-FreeTwice	re-free	line 20	[the store made at line 19] `bview` is freed after its store was already freed (ended at line 20 by freeing `bview`)
+# 2 problem(s) in 1 function(s) (double-end=1, re-free=1)
+=== records_flag_an_injected_free_of_a_never_free_binding
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/a-nullable-view-local-does-not-free-what-it-displaces.loft
+# no problems
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_FREE_SKIPFREE=d --no-warnings --emit-image <d>/i.store <loft>/tests/scripts/a-nullable-view-local-does-not-free-what-it-displaces.loft
+tests/scripts/a-nullable-view-local-does-not-free-what-it-displaces.loft	n_view_arg_field_reassigned_in_a_loop	@FR-O-Complete	leak	line 101	[the store made at line 99] a path reaches a return with the store live, held by `d`, the `In {…}` literal at line 99
+tests/scripts/a-nullable-view-local-does-not-free-what-it-displaces.loft	n_view_arg_field_then_mint	@FR-O-Complete	leak	line 49	[the store made at line 45] a path reaches a return with the store live, held by `d`, the `In {…}` literal at line 45
+# 2 problem(s) in 2 function(s) (leak=2)
+=== store_facts_tell_each_store_in_the_sources_terms
+--- file facts.loft
+struct In { v: vector<integer> }
+fn mk(n: integer) -> In { In { v: [1, 2, n] } }
+fn every() -> integer {
+  w = mk(3);
+  first = fn() -> integer { 0 };
+  for _ in 0..2 {
+    f = fn() -> integer { len(w.v) };
+    first = f;
+  }
+  first()
+}
+fn main() {
+  println("{every()}");
+}
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_every --no-warnings --interpret facts.loft
+3
+STATE n_every: store=mk@4 owners=w in=record@7 ends=10:end(w),10:with(record@7)
+STATE n_every: store=record@7 owners=f,first holds=mk@4 ends=8:rebind(first),10:end(first)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- or
+3
+STATE n_every: store=mk@4 owners=w in=record@7 ends=10:end(w),10:with(record@7)
+STATE n_every: store=record@7 owners=f,first holds=mk@4 ends=8:rebind(first),10:end(first)
+VETO n_every: store-double-end [the store `mk(…)` answers at line 4] the record `first` releases a capture by its cascade after its store was already freed (line 8)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 1 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_mk --no-warnings --interpret facts.loft
+3
+STATE n_mk: store=new@2 returned
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- or
+3
+STATE n_mk: store=new@2 returned
+VETO n_every: store-double-end [the store `mk(…)` answers at line 4] the record `first` releases a capture by its cascade after its store was already freed (line 8)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 1 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records --no-warnings --interpret facts.loft
+3
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- or
+3
+VETO n_every: store-double-end [the store `mk(…)` answers at line 4] the record `first` releases a capture by its cascade after its store was already freed (line 8)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 1 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+=== a_scoped_image_tells_what_each_store_does_in_the_sources_terms
+--- file stores.loft
+struct In { v: vector<integer> }
+struct Box { inner: In }
+fn mk(n: integer) -> In { In { v: [1, 2, n] } }
+fn every() -> integer {
+  w = mk(3);
+  first = fn() -> integer { 0 };
+  for _ in 0..2 {
+    f = fn() -> integer { len(w.v) };
+    first = f;
+  }
+  first()
+}
+fn main() {
+  println("{every()} {viewed()} {walked()}");
+}
+fn viewed() -> integer {
+  b = Box { inner: mk(5) };
+  v = b.inner;
+  c = b.inner.v;
+  len(v.v) + len(c)
+}
+fn walked() -> integer {
+  ps = [In { v: [1] }, In { v: [2, 3] }];
+  n = 0;
+  for e in ps { n += len(e.v); }
+  n
+}
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_every --no-warnings --interpret stores.loft
+3 6 3
+STATE n_every: store=mk@5 owners=w in=record@8 ends=11:end(w),11:with(record@8)
+STATE n_every: store=record@8 owners=f,first holds=mk@5 ends=9:rebind(first),11:end(first)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- or
+3 6 3
+STATE n_every: store=mk@5 owners=w in=record@8 ends=11:end(w),11:with(record@8)
+STATE n_every: store=record@8 owners=f,first holds=mk@5 ends=9:rebind(first),11:end(first)
+VETO n_every: store-double-end [the store `mk(…)` answers at line 5] the record `first` releases a capture by its cascade after its store was already freed (line 9)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 1 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_mk --no-warnings --interpret stores.loft
+3 6 3
+STATE n_mk: store=new@3 returned
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- or
+3 6 3
+STATE n_mk: store=new@3 returned
+VETO n_every: store-double-end [the store `mk(…)` answers at line 5] the record `first` releases a capture by its cascade after its store was already freed (line 9)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 1 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_viewed --no-warnings --interpret stores.loft
+3 6 3
+STATE n_viewed: store=mk@17 ends=20:temp
+STATE n_viewed: store=new@17 owners=b views=v elided=c ends=20:end(b)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- or
+3 6 3
+VETO n_every: store-double-end [the store `mk(…)` answers at line 5] the record `first` releases a capture by its cascade after its store was already freed (line 9)
+STATE n_viewed: store=mk@17 ends=20:temp
+STATE n_viewed: store=new@17 owners=b views=v elided=c ends=20:end(b)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 1 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_walked --no-warnings --interpret stores.loft
+3 6 3
+STATE n_walked: store=new@23 owners=ps views=e walks=25 ends=26:end(ps)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- or
+3 6 3
+VETO n_every: store-double-end [the store `mk(…)` answers at line 5] the record `first` releases a capture by its cascade after its store was already freed (line 9)
+STATE n_walked: store=new@23 owners=ps views=e walks=25 ends=26:end(ps)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 1 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+=== a_walk_holds_the_collection_it_walks
+--- file walks.loft
+struct P { k: integer, v: text }
+fn hashed() -> integer {
+  h: hash<P[k]> = [P { k: 2, v: "a" }, P { k: 4, v: "b" }];
+  t = 0;
+  for p in h { t += p.k; }
+  t
+}
+fn ordered() -> integer {
+  s: sorted<P[k]> = [P { k: 2, v: "a" }, P { k: 4, v: "b" }];
+  t = 0;
+  for p in s { t += p.k; }
+  t
+}
+fn built() -> integer {
+  v = [1, 2, 3];
+  w = [for x in v { x * 2 }];
+  len(w)
+}
+fn main() { println("{hashed()} {ordered()} {built()}"); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_hashed --no-warnings --interpret walks.loft
+6 6 3
+STATE n_hashed: store=copy@3 owners=h walks=5 ends=6:end(h)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 8 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_ordered --no-warnings --interpret walks.loft
+6 6 3
+STATE n_ordered: store=copy@9 owners=s walks=11 ends=12:end(s)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 8 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_STORE_FACTS=n_built --no-warnings --interpret walks.loft
+6 6 3
+STATE n_built: store=param:v walks=16
+STATE n_built: store=new@15 owners=v walks=16 ends=17:end(v)
+STATE n_built: store=new@16 owners=w ends=17:end(w)
+STORE-RECORDS: 0 RED finding(s)
+STORE-SHAPES: 0 finding(s); gave up in 0 function(s); at most 8 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+=== findings_name_the_programs_terms
+--- file terms.loft
+struct P { k: text, v: integer }
+fn gen() -> iterator<P> { yield P { k: "b", v: 2 }; }
+fn main() {
+  it = gen();
+  a = "{(it#next ?? P { k: "-", v: 0 }).k}";
+  s = "{(it#next ?? P { k: "-", v: 0 }).k}";
+  println("{a}{s}");
+}
+--- loft 1 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_NO_NCC_LITERAL_WITNESS=1 LOFT_NO_NCC_ADVANCE_SUBJECT=1 LOFT_NO_NCC_ARM_OWNER_BASE=1 LOFT_NO_NCC_REF_ARM_WITNESS=1 --no-warnings --interpret terms.loft
+b-
+RED n_main: store-re-free [the store made at line 5] the `P {…}` literal at line 5 is freed after its store was already freed (ended at line 5 by freeing the next item of `it` or its fallback) (line 7)
+RED n_main: store-re-free [the store made at line 6] the `P {…}` literal at line 6 is freed after its store was already freed (ended at line 6 by freeing the next item of `it` or its fallback) (line 7)
+SHAPE n_main: store-double-end freeing the `P {…}` literal at line 5 frees a store already freed (line 7)
+STORE-RECORDS: 2 RED finding(s)
+STORE-SHAPES: 1 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+error: a store was freed twice: store #2%%
+--- loft 1 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_OWN_ORACLE=check-records LOFT_NO_NCC_LITERAL_WITNESS=1 LOFT_NO_NCC_ADVANCE_SUBJECT=1 LOFT_NO_NCC_ARM_OWNER_BASE=1 LOFT_NO_NCC_REF_ARM_WITNESS=1 LOFT_STORE_EXPLAIN_ALL=1 --no-warnings --interpret terms.loft
+b-
+RED n_main: store-re-free [store #2, minted] `__ref_p2_1` is freed by OpFreeRef after its store was already freed (ended at line 5 by OpFreeRef(__lift_1)) (line 7)
+RED n_main: store-re-free [store #4, minted] `__ref_p2_2` is freed by OpFreeRef after its store was already freed (ended at line 6 by OpFreeRef(__lift_2)) (line 7)
+SHAPE n_main: store-double-end `OpFreeRef(__ref_p2_1)` frees a store already freed (line 7)
+STORE-RECORDS: 2 RED finding(s)
+STORE-SHAPES: 1 finding(s); gave up in 0 function(s); at most 4 graph(s); 0 arm(s) the records rule out and a graph runs; 0 records finding(s) vetoed
+SCOPE-CHECK: 0 RED finding(s)
+error: a store was freed twice: store #2%%

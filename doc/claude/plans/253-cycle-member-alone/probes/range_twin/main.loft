@@ -1,0 +1,3 @@
+use p;
+use q;
+fn main() { println("{p::use_it(4)} {q::many(3)}"); }

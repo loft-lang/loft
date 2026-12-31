@@ -39,8 +39,9 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
 | 1, now | **The tests of loft in loft that do not end in time.**  In the check of every program the ordinary programs are all reached now, and nearly all are right; what is left are the tests of `selfhost/tests/` ([the list](#the-corpus-of-the-base)).  Find for each what takes the time.  A slow step of loft in loft is a fault and is cured; a test that asks too much at once is split by subject | each ends within 120 s on GitHub, interpreted and compiled, with the time before and after in the commit text |
-| 2, next: line L3 of the list | **Does loft in loft compile itself?**  Give the front end and the C writer of loft in loft their own sources: `cgen`, `lil_vm`, `lil_middle`, then `lil_elab`, under a memory cap, one at a time.  Cure nothing yet | a table: per tool what is refused (the message and the first place), the time and the peak memory, and whether the C equals the one the Rust writes.  It is step P0 of [toolchain-seed.md](../91-self-host/toolchain-seed.md), and the size of the rest hangs on it |
+| 2, next: line L3 of the list | **Does loft in loft compile itself?**  Give the front end and the C writer of loft in loft their own sources: `cgen`, `lil_vm`, `lil_middle`, then `lil_elab`, under a memory cap of 8 GB, one at a time.  Cure nothing yet.  Use the built tools of the newest base, not a build of your own.  Push the table after each tool: L4, L5 and L6 wait for it.  A tool that reaches the cap or an hour is a result, with the stage it was in.  Known already: the port copies a whole definition in many places where it reads one field; the speed work has that, so note the time and go on | a table: per tool what is refused (the message and the first place), the time and the peak memory, and whether the C equals the one the Rust writes.  It is step P0 of [toolchain-seed.md](../91-self-host/toolchain-seed.md), and the size of the rest hangs on it |
 | 3 | Two suite cells the port has wrong in the compiled half: `L-Sound/2943-a-store-named-by-an-untyped-reference-is-held-to-its-own-layout` ("cgen: not carried: n_fetch: a store whose type only the whole program knows") and `E-Eq/c91-a-struct-compares-by-content-through-its-references` (the C does not compile: `loft_tp_main_3a_3aN` undeclared) | both right through both halves of `lil_check.py` |
+| 3b | The port refuses about one in five generated programs of functions that call each other and answer their argument: "a `return` of a record that is not a literal: block ncr".  Smallest: `enum N { Leaf { v: integer }, Pair { w: integer } }  fn f1(p: N, k: integer) -> N { return f2(p, k)!; }  fn f2(p: N, k: integer) -> N? { if k == 3 { return null; } p }`.  Beside it one program where the port releases a store twice, and one where it leaves a store: the programs come with the cut of issues #3582 and #3586, in the probes of plan 253 | first the double release; then the returns are carried, with a cell for each form, right in both halves |
 | 4 | S6, the time of loft in loft against the Rust, is in another hand (the speed work), and issue #3142 with it: leave both, and tell what you see on the way in a commit text.  The slow tests of row 1 stay yours | |
 | 5 | The emitted C once more, on a wider sample: 60 cells of the language suite picked by `emit_compare.py` over the chapters, sorted by cause as in the last row, each cause cured once.  The type numbers and `loft_tnames` belong to @PLN253.  Two small ones to begin with: `fn first(x: integer, y: integer) -> integer { v: vector<(integer, integer)> = [(x, y)]; v[0]!.0 }` writes `loft_vec_get_at` where the Rust writes `loft_vec_get`; and with `fn pair<T>(x: T, y: T) -> (T, T) { (x, y) }`, a generic that ends in `pair(x, w ?? y).0` makes two temporaries in another order | the sample answers `same`, or a difference has its line in `C_DIFFERENCES.md` |
 | 6 | `v += [R { n: f() }]` on a `&vector` parameter: the port builds the element in a list of its own and appends that, the Rust builds it in place | the emitted C of both is the same |
@@ -78,8 +79,7 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   (201 s), `self_update_test` (176 s), `images_test` (164 s), `placed_forms_test` (148 s) and `rule_places_test` (143 s);
   and of the round before, `host_call_test`, `run_test`, `free_order_test` and `store_records_test`: measure those first.
   `called_test` is in the hands of `cloud-no-rust`: leave it.
-- `selfhost/src/el_ex_place.loft` stands at 4991 lines, just under the ceiling of 5000: put nothing new into it.  Its
-  split is yours too, once the cure of issue #3591 is joined: it still changes that file.
+- `selfhost/src/el_ex_place.loft` is split into parts by another agent: merge the newest base before you touch it.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 
@@ -568,8 +568,9 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 39 | `--report-copies` was taken and said nothing | **written** (`post_scope_avoidable_copy.loft`), `calls_copies`; to run on the next port |
 | 40 | Values that wait in nested calls past 64 KiB (@C149) are refused where a program is interpreted, not where it is compiled: there it runs, and answers right.  The Rust refuses both | open: the writer of the bytecode counts what waits, and a compiled program has none; `said/owed.txt` has the program |
 | 41 | `loft` copied to a folder of its own runs nothing: it looks for `libcrt_shim_*.so` beside it.  The Rust's runs a program, its tests and `symbols` from a bare copy (`exit_codes.rs::a_copied_binary_runs_on_its_embedded_stdlib`) | open: the build that is released links the shim into the binary; the test then has a loft form in `started_program_test.loft` |
-| 40 | A file without `main` was refused under `--native`, an empty test file too, and every interpreted program with `engine_host` (its natives that answer a text were not known) | **written** (`lil_cli.loft`, `lil_components.loft`), `calls_own_modules`, `kernel_serves_test.loft`; to run on the next port |
-| 41 | A syntax error in a library was not told, or as a wrong `use` | **written** (`syntax.loft`, `el_def_package.loft`), `calls_own_modules`; to run on the next port |
+| 42 | A file without `main` was refused under `--native`, an empty test file too, and every interpreted program with `engine_host` (its natives that answer a text were not known) | **written** (`lil_cli.loft`, `lil_components.loft`), `calls_own_modules`, `kernel_serves_test.loft`; to run on the next port |
+| 43 | A syntax error in a library was not told, or as a wrong `use` | **written** (`syntax.loft`, `el_def_package.loft`), `calls_own_modules`; to run on the next port |
+| 44 | The run ledger (`LOFT_LEDGER`): what a test run asked of each fault site. Its C part is there (`src/c/loft_ledger.h`); the sites on the IR (`src/opt/ledger_sites.rs`) and the file it writes (`src/ledger.rs`) have no loft half | open: `LOFT_LEDGER=l.tsv loft --tests t.loft` writes no file; four tests of `tests/ledger.rs` wait for it |
 
 **Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
 Rust first.
@@ -751,6 +752,9 @@ Windows has no `SIGUSR1`; `LOFT_PROFILE_EVERY=<secs>` gives a report during a ru
 | `why`: tells why the compiler decided so | 152 | Ported where a test or a page of `doc/claude/` names it and the pass is in the port; `LOFT_VAR_TABLE` first |
 | `before`: puts a cure or an improvement off, or a fault in | 285 | QUESTIONS.md 33 |
 | `rust`: the Rust's own build, cache, tests or bridge to the C | 36 | Leave with it |
+
+`selfhost/citations/NONE.tsv` names, file by file, what has no loft half: `LOFT_VERIFY_STACK`, the time of each
+pass (`LOFT_TIMING`), the run ledger's sites, the library inside the binary, and two checks a debug build runs on itself.
 
 `LOFT_NO_SLOT_REUSE`, `LOFT_TRACE_DB`, `LOFT_STORES`, `LOFT_REFREE_FAILS` and `LOFT_TRACE_ASSERTS` are there for an
 interpreted program and a compiled one (`store_trace_test.loft`, `src/c/tests/told.c`), and so are

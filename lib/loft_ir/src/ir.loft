@@ -605,7 +605,7 @@ pub struct Bundle {
   pub per_file: boolean,
   pub copied_callees: vector<integer>,
   pub package_sources: vector<integer>,
-  // Under `LOFT_PIN_RETURN_CLASS`, by definition number and packed as `own::pack_class` does, 0 for
+  // By definition number and packed as `own::pack_class` does, 0 for
   // none: the class every ask about a function's answer is given (`Data::pinned_classes` while the
   // scope pass runs, `Data::settled_classes` after it), and the class its body had as parsed, which
   // its header carries (`@fact return_class`).

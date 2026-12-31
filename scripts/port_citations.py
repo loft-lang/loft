@@ -22,7 +22,8 @@ uncarried: the work plan 246's catch-up judges, one Rust file at a time
 
 `NONE.tsv` lines are `<path>\t<reason>`.  A `.rs` path is a Rust file with no register, its
 reason one of `runtime` (the port runs it on the shared C runtime), `host` (tooling the
-port does not replace) or `not ported` (the port owes it; it gets a register when ported).
+port does not replace), `names only` (it re-exports what other files hold) or
+`not ported: <what is missing, and a call that shows it>` (it gets a register when ported).
 A `.loft` path is a port file no Rust file stands behind, its reason free text.
 
     scripts/port_citations.py check           # every failure below; exit 1 on any
@@ -38,7 +39,8 @@ A `.loft` path is a port file no Rust file stands behind, its reason free text.
 one whose citation the Rust file no longer carries or a port file now carries; a link to a
 port file that is not in the tree; a port file nothing links to and `NONE.tsv` does not list;
 a Rust file with neither a register nor a line, or with both; a register or a line for a Rust
-file that is gone; a `.rs` reason that is not one of the three; a `@PLN<n>` in the port with no
+file that is gone; a `.rs` reason that is not one of the four, or a `not ported` that does not say
+what is missing; a `@PLN<n>` in the port with no
 plan file in the repo (R2); an old spelling in the port — `(Rule)`, a bare `#<n>`, a bare
 `P<n>` (P2); more port comment lines naming a `.rs` file than `rs_names.pin` holds (P4).
 """
@@ -59,7 +61,8 @@ NONE = REG_DIR + "/NONE.tsv"
 RS_PIN = REG_DIR + "/rs_names.pin"      # P4: the port comment lines still naming a `.rs` file
 OWED_PIN = REG_DIR + "/owed.pin"        # the register lines whose reason is a gap the port owes
 OWED = "the port owes it:"
-RS_REASONS = ("runtime", "host", "not ported")
+RS_REASONS = ("runtime", "host", "names only")
+NOT_PORTED = "not ported: "
 
 COMMENT = re.compile(r"//.*")
 PLAN_TAG = re.compile(r"@PLN(\d+)\b")
@@ -329,9 +332,11 @@ def measure(tree, rules):
                 problems.append(f"{NONE}:{n}: {path} is gone: delete its line")
             elif path in tree.regs:
                 problems.append(f"{NONE}:{n}: {path} has a register too: keep one")
-            elif reason not in RS_REASONS:
+            elif reason not in RS_REASONS and not (reason.startswith(NOT_PORTED)
+                                                   and "`" in reason):
                 problems.append(f"{NONE}:{n}: {path}: the reason is one of "
-                                f"{', '.join(RS_REASONS)}, not {reason!r}")
+                                f"{', '.join(RS_REASONS)}, or `{NOT_PORTED}<what is missing, "
+                                f"and the call that shows it, in backticks>`, not {reason!r}")
         elif path.endswith(".loft"):
             if path not in tree.port:
                 problems.append(f"{NONE}:{n}: {path} is not a port file in the tree")
@@ -470,6 +475,9 @@ def selftest(tree, rules):
         ("a gap registered as owed",
          lambda t: t.regs.__setitem__(owed_rs, t.regs[owed_rs].replace(
              owed_line, owed_planted, 1))),
+        ("a Rust file marked `not ported` without what is missing",
+         lambda t: (t.rust.__setitem__("src/selftest_planted.rs", "// planted\n"),
+                    setattr(t, "none", t.none + "\nsrc/selftest_planted.rs\tnot ported\n"))),
         ("a port file nothing links to",
          lambda t: t.port.__setitem__("selfhost/src/selftest_planted.loft", "// planted\n")),
     ]

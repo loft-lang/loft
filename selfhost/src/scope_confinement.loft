@@ -600,7 +600,7 @@ pub fn store_confinement(code: ir::Node, f: ir::Function, free_ref: integer, get
 }
 
 // `confined` in the order their inits are moved.  Each init is put at the front of its block, so the
-// last one moved stands first: under `LOFT_RENUMBER_VARS` the one the body uses last is moved first,
+// last one moved stands first: the one the body uses last is moved first,
 // and they stand as the body first uses each, where the numbers follow what was parsed.
 pub fn in_use_order(confined: vector<Confined>, code: ir::Node, count: integer) -> vector<Confined> {
   if !el_ir::renumbers_vars() {

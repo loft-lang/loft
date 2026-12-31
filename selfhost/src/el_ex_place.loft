@@ -30,6 +30,7 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_group;
+use el_group_several;
 use el_ex_compound;
 use el_ex_member;
 use el_keyed_assign;
@@ -188,6 +189,7 @@ pub fn place_assignment(e: el::El, vars: el_vars::Vars, op: text, target: intege
   vars.read_target = kept_read.tp;
   vars.enum_hint = kept_place_hint;
   // `parse_assign_op`: a write to a constrained field is followed by its check.
+  r.code = el_group_several::by_record(e, vars, r.code);
   if len(fc) > 0 && !e.first_pass && !el_ir::is_null(r.code) {
     return ex(ir::NdInsert { items: [r.code] + fc }, r.tp);
   }
@@ -622,7 +624,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       vx = el_ex_tuple::as_other_tuple(e, vars, vx, el_ex_tuple::tuple_hint_type(e, ir::TyTuple { elems: velems })) ?? vx;
       vw = el_place_write::tuple_place_write(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_set");
-      if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", e.at) {
+      if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", el::past_statement(e)) {
         return ex(ir::NdNull, ir::TyVoid);
       }
       if vw == null {
@@ -1588,7 +1590,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     if op == "=" && field_place && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::is_equal(e, el_types::unlink(x.tp), el_types::base(pt))) {
       if !e.first_pass {
-        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+        el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -1793,7 +1795,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return ex(el::cl(e, "OpReplaceKeyed", [x.code, kplace, ir::NdInt { n: knr + kbit }]), ir::TyVoid);
     }
     if !(x.tp is TyNever) && !el_types::is_unknown(x.tp) {
-      el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+      el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       return ex(ir::NdNull, ir::TyVoid);
     }
     refuse_known(e, x.tp, "a place assignment its type converts: {type_kind(x.tp)} to {type_kind(pt)}");
@@ -1817,7 +1819,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       is_fld_set = match el_ir::unspan(p.code) { NdCall { def_nr: fgd } => starts_with(el::def(e, fgd).name, "OpGet") && el::def(e, fgd).name != "OpGetVector" && el::def(e, fgd).name != "OpGetVectorNullable" && el::def(e, fgd).name != "OpGetRecord", _ => false };
       if op == "=" && is_fld_set && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::is_equal(e, el_types::unlink(x.tp), el_types::base(pt))) {
         if !e.first_pass {
-          el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+          el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
         }
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -2238,11 +2240,11 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   if src < 0 || !el_ex_bind::copies_as(e, rd, src) {
     if calls(e, place, "OpGetField") && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && struct_ref(e, el_types::peel_link(x.tp)) == rd) {
       if !e.first_pass {
-        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+        el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if !el_convert::refuse_field_apart(e, x.tp, pt, "", e.at) {
+    if !el_convert::refuse_field_apart(e, x.tp, pt, "", el::past_statement(e)) {
       el::refuse(e, "a record place given a value of another type: {type_kind(x.tp)}");
     }
     return ex(ir::NdNull, ir::TyVoid);
@@ -2303,7 +2305,7 @@ fn grouped_vector_elem(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boole
 // index evaluated once, and unlinked from every keyed sibling (`group_sibling_unlinks`,
 // `@FR-Col-Group`: a record leaving through any member leaves every member).  Null when `place`
 // is no group member's element, so the caller keeps its own form.
-struct GroupWrite { ops: vector<ir::Node>, found: integer, coll: ir::Node }
+struct GroupWrite { ops: vector<ir::Node>, found: integer, coll: ir::Node, index: ir::Node }
 
 fn group_elem_begin(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node = ir::NdNull) -> GroupWrite? {
   d_nr = -1;
@@ -2345,14 +2347,20 @@ fn group_elem_begin(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::Typ
   el_vars::mark_inline(vars, found, "group_elem_write");
   el_vars::set_skip_free(vars, found, "group_elem_write");
   ops += [el_ir::v_set(found, to)];
-  ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
-  GroupWrite { ops: ops, found: found, coll: coll }
+  if el_group_several::link_of(e, vars, coll) is NdNull {
+    ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
+  }
+  GroupWrite { ops: ops, found: found, coll: coll, index: match to { NdCall { args: ta } => ta[-1]!, _ => idx } }
 }
 
 // `group_elem_write`'s close: `write` (built on the bound element) after the unlinks, and —
 // when `relink` — the element handed back to the siblings through `OpLinkRecord`, indexed
 // under the key it now carries.
 fn group_elem_end(e: el::El, vars: el_vars::Vars, g: GroupWrite, write: vector<ir::Node>, relink: boolean) -> ir::Node {
+  hs = el_group::holders(e, vars, g.coll);
+  if len(hs) > 0 && !(hs[0]!.link is NdNull) {
+    return ir::NdInsert { items: g.ops + [if relink { el_group_several::replaced(e, vars, hs[0]!, g.index, g.found, write) } else { el_group_several::removal(e, hs[0]!, g.found) }] };
+  }
   ops = g.ops + write;
   if relink {
     ops += el_group::relink(e, vars, g.coll, ir::NdVar { n: g.found });
@@ -2959,7 +2967,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
   if holder is NdNull || (pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || ((x.tp is TyOptional) && !nfield) || !(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] }) {
     if !(holder is NdNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && (!(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] })) {
       if !e.first_pass {
-        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+        el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3335,7 +3343,8 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
     NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_type(e, vars, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_type(e, vars, f) } else { ir::TyVoid },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if (nm == "OpGetVector" && len(args) == 3) || (nm == "OpVectorRef" && len(args) == 2) {
+      // (A read whose absence the program asks about reports nothing and reads the same element.)
+      if ((nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3) || ((nm == "OpVectorRef" || nm == "OpVectorRefNullable") && len(args) == 2) {
         return match el_types::base(el_ex_vector::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => inner, _ => ir::TyVoid };
       }
       // (A keyed lookup's record, `h[k]`: the collection's element.)
@@ -3604,6 +3613,10 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     croot = if e.first_pass { compound_root(e, vars, target) } else { -1 };
     if croot >= 0 && el_types::type_has_unresolved(el_vars::tp(vars, croot)) {
       return ex(ir::NdNull, ir::TyVoid);
+    }
+    // (`l += [zz]` with an `l` nobody declared: Rust reads the value, so a name in it is reported.)
+    if !e.first_pass && e.closure_var < 0 && match e.p.nodes[target] { SName { member: lm } => lm == "", _ => false } {
+      _ = el_ex_assign::expression(e, vars, rhs);
     }
     el::refuse(e, "a compound assignment to a place that is not a known local");
     return ex(ir::NdNull, ir::TyVoid);

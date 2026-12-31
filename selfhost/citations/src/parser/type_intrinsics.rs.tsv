@@ -1,0 +1,12 @@
+uncarried	0
+port	selfhost/src/el_ex_name.loft
+port	selfhost/src/el_diag.loft
+registered	@FR-G-Mono	The port keeps the rule in this file.	selfhost/src/el_ex_generic.loft
+registered	@FR-L-Tuple	The port keeps the rule in this file.	lib/loft_bgen/src/bgen_image.loft
+registered	LOFT_DATA.md	A page the comment points at; the port points at it in this file.	selfhost/src/el_ex_cast.loft
+registered	loft#1779	The port answers as the Rust does, on both backends: `attic/scripts/1779-sizeof-of-an-expression-is-sizeof-of-its-type.loft`.
+registered	loft#1781	The port answers as the Rust does, on both backends: `attic/scripts/1781-sizeof-and-type-name-read-a-tuple-type.loft`.
+registered	loft#1822	The port answers as the Rust does, on both backends: `attic/scripts/1822-sizeof-of-a-struct-enum-value-is-its-variants.loft`.
+registered	loft#2054	The port answers as the Rust does, on both backends: `rules/interfaces/G-Mono/sizeof-inside-a-generic-is-its-instances-size.loft`.
+registered	loft#2082	The port answers as the Rust does, on both backends: `rules/types/T-Syn/a-struct-literal-inside-sizeof-or-type-name-synthesises-its-type.loft`.
+registered	loft#933	The port answers as the Rust does, on both backends: `tests/scripts/36-parse-errors.loft`.

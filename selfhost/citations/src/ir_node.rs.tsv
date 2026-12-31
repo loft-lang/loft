@@ -1,0 +1,4 @@
+uncarried	0
+port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/binds.loft
+registered	loft#815	A walk over the children of an IR node, which the port's compiler writes as one `match`.
