@@ -1100,7 +1100,7 @@ pub fn held_receiver(e: el::El, re: integer, x: Ex) -> boolean {
   }
   code = el_ir::unspan(x.code);
   match e.p.nodes[re] {
-    SMember { call } => call && match code { NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "t_") || starts_with(el::def(e, def_nr).name, "n_"), _ => false },
+    SMember { call } => call && match code { NdCall { def_nr } => binds::loft_named(el::def(e, def_nr).name), _ => false },
     STupleGet { index: _ } => code is NdCall || code is NdBlock || code is NdIf,
     _ => false
   }
@@ -2082,7 +2082,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   if special == "insert" && len(list) == 3 && (el_types::base(el_types::peel_link(first)) is TyVector || el_types::is_unknown(first)) {
     el_diag::note_list_write(e, vars, "insert", list[0]!, types[0]!, at);
-    return el_ex_store::insert_call(e, vars, list, types);
+    return el_ex_store::insert_call(e, vars, list, types, args[-1] ?? -1);
   }
   if special == "sort" && sorts_itself(types) {
     el_diag::note_list_write(e, vars, "sort", list[0]!, types[0]!, at);
@@ -2948,7 +2948,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if mspecial == "insert" && len(list) == 3 && (el_types::base(el_types::peel_link(x.tp)) is TyVector || el_types::is_unknown(x.tp)) {
     el_diag::note_list_write(e, vars, "insert", list[0]!, types[0]!, at);
-    ic = el_ex_store::insert_call(e, vars, list, types);
+    ic = el_ex_store::insert_call(e, vars, list, types, args[-1] ?? -1);
     if !e.first_pass && !(ic.code is NdNull) {
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ic.code }, ic.tp);
     }

@@ -284,7 +284,7 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
     return false;
   }
   def = el::def(e, d);
-  if !starts_with(def.name, "n_") && !starts_with(def.name, "t_") {
+  if !binds::loft_named(def.name) {
     return false;
   }
   // A callee placed from its header (@PLN249 B10) answers what its body answered.

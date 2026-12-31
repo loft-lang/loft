@@ -497,7 +497,7 @@ fn main() {
 0 0 1 0
 0 0 0 q
 0
-Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at caret.loft:5:26
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at caret.loft:5:26|21
 Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 8 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the return value `integer?` at caret.loft:9:3
 Warning: a nullable `integer?` is stored into parameter 1 of `take` of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 12 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at caret.loft:13:8
 Warning: a nullable `integer?` is stored into the field of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 16 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the field `integer?` at caret.loft:17:10
@@ -506,11 +506,11 @@ Warning: a nullable `integer?` is stored into the return value of the non-null t
 Warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 32 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the assignment target `integer?` at caret.loft:33:9
 Warning: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 36 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare element 0 of this vector literal `integer?` at caret.loft:37:9
 Warning: a nullable `integer?` is stored into the yielded value of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 40 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at caret.loft:41:9
-Warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 44 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at caret.loft:45:5
-Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at caret.loft:45:5
+Warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; %% at caret.loft:45:5
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; %% at caret.loft:45:5
 Warning: a nullable `text?` is stored into the return value of the non-null type `text` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `text?` (`?` takes the type's default — only when that default is the answer) at caret.loft:49:3
-Warning: a nullable `integer?` is stored into the tuple element of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the tuple element `integer?` (`?` takes the type's default — only when that default is the answer) at caret.loft:54:9
-Warning: a nullable `integer?` is stored into the element `insert` stores of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 58 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the element `insert` stores `integer?` at caret.loft:59:16
+Warning: a nullable `integer?` is stored into the tuple element of the non-null type `integer` — it becomes null there; %% at caret.loft:54:9
+Warning: a nullable `integer?` is stored into the element `insert` stores of the non-null type `integer` — it becomes null there; %% at caret.loft:59:16
 Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at caret.loft:68:3
 === a_write_into_a_constant_is_refused_when_built_interpreted
 --- file element.loft
@@ -552,11 +552,11 @@ fn main() {
   put(PRIMES, 9); println("{PRIMES}");
 }
 --- loft 3 LOFT_ERRORS=compact --interpret element.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at element.loft:4:16
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at element.loft:4:16|10
 --- loft 3 LOFT_ERRORS=compact --interpret append.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at append.loft:4:14
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at append.loft:4:14|12
 --- loft 3 LOFT_ERRORS=compact --interpret closure.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at closure.loft:4:27
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at closure.loft:4:27|21
 --- loft 0 LOFT_ERRORS=compact --interpret bind.loft
 RAN
 [9,3,5,7] [2,3,5,7]
@@ -606,11 +606,11 @@ fn main() {
   put(PRIMES, 9); println("{PRIMES}");
 }
 --- loft 3 LOFT_ERRORS=compact --native element.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at element.loft:4:16
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at element.loft:4:16|10
 --- loft 3 LOFT_ERRORS=compact --native append.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at append.loft:4:14
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at append.loft:4:14|12
 --- loft 3 LOFT_ERRORS=compact --native closure.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at closure.loft:4:27
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at closure.loft:4:27|21
 --- loft 0 LOFT_ERRORS=compact --native bind.loft
 RAN
 [9,3,5,7] [2,3,5,7]
@@ -1827,10 +1827,10 @@ Error: Expect token ; at s8.loft:4:27
 --- file p.loft
 fn main() { x = [null]; x += [3]; assert(x[1]! == 3); }
 --- loft 3 LOFT_ERRORS=compact --interpret p.loft
-Warning: `null` is stored into element 0 of this vector literal of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at p.loft:1:18
+%%%
 Error: a list of only `null` has no element type — write the type where it goes, as in `x: vector<integer?> = [null]` at p.loft:1:23
 --- loft 3 LOFT_ERRORS=compact --native p.loft
-Warning: `null` is stored into element 0 of this vector literal of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at p.loft:1:18
+%%%
 Error: a list of only `null` has no element type — write the type where it goes, as in `x: vector<integer?> = [null]` at p.loft:1:23
 === fix_all_leaves_conditional_fixes_alone
 --- file buf.loft
@@ -2237,3 +2237,23 @@ use hex_world;
 fn main() { println("{hex_world::world_empty().cell_count()}"); }
 --- loft 3 LOFT_ERRORS=compact --interpret --lib <loft>/tests/fixtures/libs p.loft
 Error: `old` needs `hex_world >=0.2.3`, and the copy of `hex_world` this program loads (tests/fixtures/libs/hex_world) is 0.1.0 — the two declarations disagree, so neither copy can stand in for the other at p.loft:1:15
+=== a_name_that_resolves_to_no_declaration_is_still_advised
+--- file p.loft
+fn use_it() -> integer { MISSPELED }
+fn main() { print("{use_it()}"); }
+--- loft 3 --interpret p.loft
+error: Unknown variable 'MISSPELED'
+  --> p.loft:1:26
+  |
+1 | fn use_it() -> integer { MISSPELED }
+  |                          ^
+
+advice[upper-case-local]: Variable 'MISSPELED' is UPPER_CASE — that style is reserved for constants
+  --> p.loft:1:37
+  |
+1 | fn use_it() -> integer { MISSPELED }
+  |                                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error

@@ -4786,3 +4786,85 @@ c_emit.rs	the_engine_host_kernel_serves_the_same_on_the_c_and_the_interpreter	cl
 engine_host_kernel.rs	a_live_rebuild_builds_per_file_and_checks_the_world_in_the_program	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (the case of its name in `said/calls_own_modules.txt`)
 html_embed.rs	a_declared_pack_is_readable_in_the_page_by_the_programs_own_path	closed: selfhost/tests/page_kernel_test.loft::test_a_page_reads_the_pack_it_carries
 selfhost.rs	every_selfhost_test_file_has_its_test	leaves: it holds the lists of tests/selfhost.rs, the Rust runner of selfhost/tests, against that folder; the lists go with the runner, and `loft test selfhost/tests` takes the folder itself
+differential_oracle.rs	positive_control_divergences_are_detected	leaves: a control of the Rust harness's own comparer, on answers written by hand; `selfhost/bench/lil_check.py` and `suite.py` compare the halves after it
+differential_oracle.rs	positive_control_twin_disagreement_is_detected	leaves: a control of the Rust harness's own comparer, on answers written by hand; `selfhost/bench/lil_check.py` and `suite.py` compare the halves after it
+differential_oracle.rs	positive_control_driver_disagreement_is_detected	leaves: a control of the Rust harness's own comparer, on answers written by hand; `selfhost/bench/lil_check.py` and `suite.py` compare the halves after it
+differential_oracle.rs	normalisation_absorbs_noise_not_signal	leaves: a control of the Rust harness's own comparer, on answers written by hand; `selfhost/bench/lil_check.py` and `suite.py` compare the halves after it
+doc_hygiene.rs	every_guard_says_how_to_score_it_again	host: waits for a loft half of scripts/falsify-review.py; no loft runs in the test
+doc_hygiene.rs	build_deps_are_package_names	host: waits for a loft half of scripts/build_deps.py; no loft runs in the test
+doc_hygiene.rs	every_test_program_names_its_rule	host: waits for a loft half of scripts/suite_curate.py; no loft runs in the test
+escaping_closure_capture.rs	the_harness_can_fail	leaves: a control of the Rust harness's count of violations
+hosted_coverage.rs	the_coverage_check_holds_its_baseline_both_ways	host: waits for a loft half of scripts/hosted_coverage.py
+native.rs	native_script_chunks_cover_the_corpus	leaves: how the Rust test program cuts the corpus in parts; the suite runs it whole
+nullflow_phase2.rs	oracle_counts_loft_warnings_not_the_toolchains	leaves: tells the warnings of rustc from loft's, and no rustc runs any more
+parse_errors.rs	harness_rejects_an_unasserted_warning	leaves: a control of `testing_code`, which goes with the Rust; a held text holds every warning
+registry_publish_categories.rs	a_new_package_without_categories_is_refused	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	a_new_package_with_categories_is_accepted	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	an_existing_packages_curated_categories_survive_a_silent_manifest	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	a_declaring_manifest_refreshes_an_existing_list	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	an_empty_deps_carries_the_previous_versions_forward	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	a_source_dependency_in_neither_place_is_refused	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	malformed_categories_are_refused	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	the_schema_gate_refuses_what_the_validator_rejects	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	the_schema_gate_passes_what_the_validator_accepts	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	a_missing_validator_refuses_rather_than_skips	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_categories.rs	a_refreshed_description_or_list_is_marked_for_the_signer	host: waits for a loft half of scripts/registry_maintain.sh and scripts/registry_schema_gate.sh; the test drives the python in them and no loft
+registry_publish_installable.rs	a_version_whose_dependency_cannot_be_installed_is_taken_back_with_its_dependents	host: waits for a loft half of scripts/registry_maintain.sh; the test drives the python in it and no loft
+registry_sign_scope.rs	correcting_a_published_versions_deps_is_signable_and_says_what_moved	host: waits for a loft half of the review in scripts/registry-sign.sh; the test drives the python in it and no loft
+registry_sign_scope.rs	repointing_a_published_versions_bytes_is_refused	host: waits for a loft half of the review in scripts/registry-sign.sh; the test drives the python in it and no loft
+registry_sign_scope.rs	an_ordinary_new_version_publish_is_untouched	host: waits for a loft half of the review in scripts/registry-sign.sh; the test drives the python in it and no loft
+registry_sign_scope.rs	expect_meta_on_a_version_field_names_the_form_that_works	host: waits for a loft half of the review in scripts/registry-sign.sh; the test drives the python in it and no loft
+selfhost.rs	the_loft_c_generators_native_table_follows_the_rust_one	leaves: holds the port's table against that of the Rust, which goes
+variant_field.rs	harness_can_see_the_code	leaves: a control of the Rust harness; a held text of `said/` fails on a report too many and on one too few
+vet_lib_isolation.rs	an_outside_library_is_not_vetted_beside_a_signing_key	host: waits for scripts/vet-lib.sh, a shell script that asks for no Rust; the test needs a runner for scripts and no loft
+width32.rs	a_fixed_width_is_found_as_a_whole_word	leaves: a control of the Rust test's own search for a word
+windows_probe.rs	winprobe_role_helper	leaves: no test, the program that another test of the file starts
+windows_rules.rs	beat_role	leaves: no test, the program that another test of the file starts
+wrap.rs	loft_suite_chunks_cover_the_corpus	leaves: how the Rust test program cuts the corpus in parts; the suite runs it whole
+registry_e2e.rs	end_to_end_install_against_fixture_server	closed: selfhost/tests/registry_cmd_test.loft::test_an_install_brings_what_a_package_needs_and_says_so
+registry_e2e.rs	end_to_end_install_with_transitive_dep	closed: selfhost/tests/registry_cmd_test.loft::test_an_install_brings_what_a_package_needs_and_says_so
+registry_e2e.rs	skip_lockfile_installs_without_writing_a_lockfile	closed: selfhost/tests/registry_cmd_test.loft::test_a_use_writes_into_the_lock_of_its_package_alone
+registry_e2e.rs	a_sidecar_pin_decides_the_install_and_is_not_rewritten	closed: selfhost/tests/registry_cmd_test.loft::test_a_use_writes_into_the_lock_of_its_package_alone
+registry_e2e.rs	install_rejects_tarball_with_wrong_sha256	closed: selfhost/tests/registry_cmd_test.loft::test_other_bytes_than_the_index_names_are_not_installed
+registry_e2e.rs	a_download_that_fails_its_hash_never_reaches_its_destination	closed: selfhost/tests/registry_cmd_test.loft::test_other_bytes_than_the_index_names_are_not_installed
+registry_e2e.rs	install_rejects_missing_package_in_index	closed: selfhost/tests/registry_cmd_test.loft::test_a_name_that_is_not_there_and_a_range_that_holds_its_line
+registry_e2e.rs	a_librarys_range_stays_in_the_api_line_of_its_floor	closed: selfhost/tests/registry_cmd_test.loft::test_a_name_that_is_not_there_and_a_range_that_holds_its_line
+registry_e2e.rs	a_librarys_uses_land_on_the_set_its_ranges_resolve_to	closed: selfhost/tests/registry_cmd_test.loft::test_a_name_that_is_not_there_and_a_range_that_holds_its_line
+registry_e2e.rs	concurrent_installs_of_one_package_all_succeed	closed: selfhost/tests/registry_cmd_test.loft::test_installs_of_one_package_at_the_same_moment_all_succeed
+registry_e2e.rs	extract_tarball_roundtrip_matches_original	closed: selfhost/tests/package_test.loft::test_an_archive_is_what_any_tar_reads
+registry_e2e.rs	a_security_critical_advisory_refuses_the_install	closed: selfhost/tests/registry_cmd_test.loft::test_a_critical_advisory_stops_an_install_and_a_lesser_one_does_not
+registry_e2e.rs	a_security_critical_advisory_refuses_the_load	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (calls_resolution, a_release_the_signed_feed_forbids_is_refused_where_it_is_loaded)
+registry_e2e.rs	a_shipped_build_asks_for_the_advisory_feed	closed: selfhost/tests/auto_install_test.loft::test_a_shipped_build_asks_for_the_advisories
+registry_e2e.rs	a_wrong_length_signature_is_not_an_unsigned_index	closed: selfhost/tests/registry_cache_test.loft::test_what_nobody_signed_is_refused_and_not_kept
+registry_e2e.rs	load_index_reporting_falls_back_to_cache_when_registry_unreachable	closed: selfhost/tests/registry_cache_test.loft::test_a_registry_that_does_not_answer
+registry_e2e.rs	a_release_published_since_the_index_was_cached_is_installed	closed: selfhost/tests/registry_cmd_test.loft::test_a_use_reaches_a_release_published_since_the_index_was_read
+registry_e2e.rs	install_reports_a_refused_native_library_only_for_a_package_with_one	closed: selfhost/tests/registry_cmd_test.loft::test_an_install_surfaces_a_missing_c_compiler_and_a_refused_native_library
+registry_e2e.rs	offline_does_not_trust_the_cached_advisory_feed_unchecked	closed: selfhost/tests/registry_cache_test.loft::test_a_changed_copy_here_is_refused (one `load` reads the index and the feed)
+registry_e2e.rs	offline_still_serves_the_cached_feed_when_unsigned_is_allowed	closed: selfhost/tests/registry_cache_test.loft::test_a_document_without_a_signature_needs_the_word (one `load` reads the index and the feed)
+registry_e2e.rs	a_refused_advisory_feed_is_not_left_in_the_cache	closed: selfhost/tests/registry_cache_test.loft::test_what_nobody_signed_is_refused_and_not_kept (one `load` reads the index and the feed)
+registry_e2e.rs	bundle_import_refuses_an_unsigned_index	closed: selfhost/tests/registry_cmd_test.loft::test_a_bundle_is_checked_before_any_of_it_is_taken
+registry_e2e.rs	bundle_import_refuses_a_tarball_without_its_directory	closed: selfhost/tests/registry_cmd_test.loft::test_a_bundle_is_checked_before_any_of_it_is_taken
+registry_e2e.rs	pin_refuses_an_unsigned_index_without_the_flag	closed: selfhost/tests/registry_cmd_test.loft::test_a_pin_asks_for_a_signature
+registry_e2e.rs	an_index_older_than_the_cached_one_is_refused	closed: selfhost/tests/registry_cache_test.loft::test_the_cache_does_not_go_back
+registry_e2e.rs	a_replayed_older_feed_does_not_hide_the_advisory_already_here	closed: selfhost/tests/registry_cmd_test.loft::test_an_older_feed_does_not_hide_what_a_newer_one_said
+registry_e2e.rs	a_blocked_feed_on_a_fresh_machine_reads_the_seed	closed: selfhost/tests/registry_cmd_test.loft::test_a_machine_without_a_feed_reads_the_one_its_loft_carries
+registry_e2e.rs	a_seed_read_a_month_ago_is_too_old_to_install_with	closed: selfhost/tests/registry_cmd_test.loft::test_a_machine_without_a_feed_reads_the_one_its_loft_carries
+registry_e2e.rs	a_seed_or_a_bundle_never_moves_the_cache_back	closed: selfhost/tests/registry_cmd_test.loft::test_a_machine_without_a_feed_reads_the_one_its_loft_carries, test_a_bundle_is_checked_before_any_of_it_is_taken
+registry_e2e.rs	a_feed_that_cannot_be_read_stops_the_install	closed: selfhost/tests/registry_cmd_test.loft::test_a_feed_that_does_not_arrive_stops_an_install
+registry_e2e.rs	a_replayed_signed_feed_is_as_old_as_its_signature	closed: selfhost/tests/registry_cmd_test.loft::test_a_signed_feed_served_again_is_as_old_as_its_signature
+registry_e2e.rs	install_never_fetches_a_package_only_the_unsigned_list_names	closed: selfhost/tests/registry_cmd_test.loft::test_an_address_that_names_a_text_list_is_not_read
+registry_e2e.rs	a_registry_url_that_names_a_text_list_is_refused	closed: selfhost/tests/registry_cmd_test.loft::test_an_address_that_names_a_text_list_is_not_read
+registry_e2e.rs	list_and_check_read_the_index_that_sync_fetched	closed: selfhost/tests/registry_cmd_test.loft::test_the_list_and_the_check_read_what_a_sync_brought_and_only_a_yanked_copy_fails
+registry_e2e.rs	unresolved_uses_read_and_ask_the_registry_index_once_per_run	closed: selfhost/tests/auto_install_test.loft::test_unresolved_libraries_read_and_ask_the_index_once_in_a_run
+registry_e2e.rs	cli_check_with_unresolved_uses_asks_the_registry_once	closed: selfhost/tests/auto_install_test.loft::test_unresolved_libraries_read_and_ask_the_index_once_in_a_run
+registry_e2e.rs	a_released_library_artifact_runs_compiled_without_rustc	host: waits for a loft half of scripts/release-lib-artifacts.sh
+doc_hygiene.rs	the_generated_pages_match_their_sources	closed: selfhost/tests/site_test.loft::test_the_committed_pages_are_what_the_generator_makes
+limits.rs	variables_up_to_64_kib_run_and_past_it_are_refused	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, variables_up_to_64_kib_run_and_past_it_are_refused)
+limits.rs	lowered_limits_refuse_one_integer_more	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, lowered_limits_refuse_one_integer_more)
+parse_errors.rs	default_arg_type_mismatch	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, default_arg_type_mismatch)
+parse_errors.rs	a_list_of_only_null_asks_for_its_type	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, a_list_of_only_null_asks_for_its_type)
+rpc.rs	rpc_a_failed_run_says_what_ended_it	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, rpc_a_failed_run_says_what_ended_it)
+upper_case_local_lint.rs	a_name_that_resolves_to_no_declaration_is_still_advised	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, a_name_that_resolves_to_no_declaration_is_still_advised)
+issues/fields_and_lambdas.rs	p4d_fn_ref_field_bare_default	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, p4d_fn_ref_field_bare_default)
+runtime_logging.rs	every_fault_kind_reports_once_at_its_line_on_every_backend	closed: selfhost/tests/called_ends_test.loft::test_what_a_fault_writes_to_the_log (calls_fault_log)
+ownership_fuzz_gate.rs	fuzz_gate_positive_control_pairs	closed: selfhost/tests/scripts_test.loft::test_the_made_up_programs_find_what_is_planted

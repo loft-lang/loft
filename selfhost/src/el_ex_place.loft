@@ -7,6 +7,7 @@
 // `el_ex_place_record` holds the write of a whole record, `el_ex_place_literal` a literal written into a
 // place, `el_ex_place_type` what a place is, `el_ex_place_compound` a compound assignment,
 // `el_ex_declare` a declaration.
+use binds;
 use el_place_write;
 use el_ex_base::*;
 use ir;
@@ -1678,7 +1679,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   senum_place_ok = calls(e, el_ir::unspan(p.code), "OpGetField") || calls(e, el_ir::unspan(p.code), "OpGetVector") || calls(e, el_ir::unspan(p.code), "OpVectorRef") || el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code));
   if op == "=" && sed >= 0 && !(pt is TyOptional) && !(x.tp is TyOptional) && (el_types::struct_enum_def(el_types::base(x.tp)) == sed || match el_types::base(x.tp) { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == sed, _ => false }) && senum_place_ok {
     xc = el_ir::unspan(x.code);
-    plain_src = xc is NdVar || calls(e, xc, "OpGetField") || calls(e, xc, "OpGetVector") || calls(e, xc, "OpVectorRef") || el_ex_link::is_place_return_call(e, vars, xc) || match xc { NdBlock { block: ub } => ub[0].name == "EnumUnitLit" || ub[0].name == "Object", NdCall { def_nr: nd } => (starts_with(el::def(e, nd).name, "n_") || starts_with(el::def(e, nd).name, "t_")) && el_ir::is_null(el::def(e, nd).code[0] ?? ir::NdNull), _ => false };
+    plain_src = xc is NdVar || calls(e, xc, "OpGetField") || calls(e, xc, "OpGetVector") || calls(e, xc, "OpVectorRef") || el_ex_link::is_place_return_call(e, vars, xc) || match xc { NdBlock { block: ub } => ub[0].name == "EnumUnitLit" || ub[0].name == "Object", NdCall { def_nr: nd } => binds::loft_named(el::def(e, nd).name) && el_ir::is_null(el::def(e, nd).code[0] ?? ir::NdNull), _ => false };
     fresh = match xc { NdCall { def_nr: xd } => starts_with(el::def(e, xd).name, "n_") && !el_ir::is_null(el::def(e, xd).code[0] ?? ir::NdNull) && !el::def(e, xd).returned_ref && !returns_argument_view(el::def(e, xd)), _ => false };
     if plain_src || fresh {
       if e.first_pass {

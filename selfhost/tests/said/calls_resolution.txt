@@ -835,3 +835,73 @@ error: Library 'probedep' not found — the registry could not be asked, and no 
 %%^
 
 error: aborting due to 1 previous error
+=== a_release_the_signed_feed_forbids_is_refused_where_it_is_loaded
+--- copy <loft>/tests/fixtures/registry_replayed_feed/advisories.json home/.loft/registry/advisories.json
+--- copy <loft>/tests/fixtures/registry_replayed_feed/advisories.json.sig home/.loft/registry/advisories.json.sig
+--- file home/.loft/registry/audio-0.2.0/loft.toml
+[package]
+name = "audio"
+version = "0.2.0"
+
+[library]
+entry = "src/audio.loft"
+--- file home/.loft/registry/audio-0.2.0/src/audio.loft
+pub fn id() -> text { "0.2.0" }
+--- file at-0.2.0/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+audio = "=0.2.0"
+--- file at-0.2.0/loft.lock
+schema_version = 1
+
+[[package]]
+name = "audio"
+version = "0.2.0"
+url = "file:///audio-0.2.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file at-0.2.0/s.loft
+use audio;
+fn main() { println(audio::id()); }
+--- file home/.loft/registry/audio-0.2.1/loft.toml
+[package]
+name = "audio"
+version = "0.2.1"
+
+[library]
+entry = "src/audio.loft"
+--- file home/.loft/registry/audio-0.2.1/src/audio.loft
+pub fn id() -> text { "0.2.1" }
+--- file at-0.2.1/loft.toml
+[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+audio = "=0.2.1"
+--- file at-0.2.1/loft.lock
+schema_version = 1
+
+[[package]]
+name = "audio"
+version = "0.2.1"
+url = "file:///audio-0.2.1.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file at-0.2.1/s.loft
+use audio;
+fn main() { println(audio::id()); }
+--- loft 3 HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret <d>/at-0.2.0/s.loft
+warning: audio 0.2.0 is affected by LOFT-2026-0004 (security_high): on a 32-bit target, an OGG file's stated length is not checked before it sizes a buffer; fixed in audio 0.2.5 — loft install audio@0.2.5
+error: audio 0.2.0 is affected by LOFT-2026-0003 (security_critical): audio 0.2.0 ships stb_vorbis 1.22 without the fixes for CVE-2023-45675 to CVE-2023-45682 and CVE-2026-5316/5317; fixed in audio 0.2.1 — loft install audio@0.2.1.  To use it anyway while porting off it: LOFT_SECURITY_OVERRIDE=LOFT-2026-0003
+%%%
+--- loft 0 HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 LOFT_NO_CACHE=1 LOFT_SECURITY_OVERRIDE=LOFT-2026-0003 --interpret <d>/at-0.2.0/s.loft
+0.2.0
+warning: audio 0.2.0 is affected by LOFT-2026-0004 (security_high): on a 32-bit target, an OGG file's stated length is not checked before it sizes a buffer; fixed in audio 0.2.5 — loft install audio@0.2.5
+warning: audio 0.2.0 is affected by LOFT-2026-0003 (security_critical): audio 0.2.0 ships stb_vorbis 1.22 without the fixes for CVE-2023-45675 to CVE-2023-45682 and CVE-2026-5316/5317; fixed in audio 0.2.1 — loft install audio@0.2.1 (LOFT_SECURITY_OVERRIDE applied)
+--- loft 0 HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret <d>/at-0.2.1/s.loft
+0.2.1
+warning: audio 0.2.1 is affected by LOFT-2026-0004 (security_high): on a 32-bit target, an OGG file's stated length is not checked before it sizes a buffer; fixed in audio 0.2.5 — loft install audio@0.2.5

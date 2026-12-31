@@ -3941,7 +3941,7 @@ fn self_feeding_call(e: el::El, vars: el_vars::Vars, stmt: ir::Node, held: vecto
   match value {
     NdCall { def_nr, args } => {
       fname = el::def(e, def_nr).name;
-      if !(starts_with(fname, "n_") || starts_with(fname, "t_") || starts_with(fname, "f_") || starts_with(fname, "i_")) || el::def(e, def_nr).native != "" {
+      if !binds::loft_named(fname) || el::def(e, def_nr).native != "" {
         return [];
       }
       buf = -1;

@@ -562,7 +562,7 @@ fn named_var(d: ir::Definition, name: text) -> integer {
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.
 pub fn is_loft_defined(d: ir::Definition) -> boolean {
-  (d.name.starts_with("n_") || d.name.starts_with("t_") || d.instance_of >= 0) && opt_non_sentinel::has_body(d)
+  (binds::loft_named(d.name) || d.instance_of >= 0) && opt_non_sentinel::has_body(d)
 }
 
 // What exit `e` of a callee answers: its range, or that of its element `elem` when the call

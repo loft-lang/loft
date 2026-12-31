@@ -14,7 +14,7 @@ use called;
 fn test_a_library_compiled_or_not() { called::holds("calls_native_parity", 10); }
 
 // What a program and a compiled library hand each other.
-fn test_a_compiled_library() { called::holds("calls_native_libraries", 18); }
+fn test_a_compiled_library() { called::holds("calls_native_libraries", 19); }
 
 // A program that is kept compiled answers as it did cold, until something it was made from changes.
 fn test_a_kept_program() { called::holds("calls_kept_programs", 22); }

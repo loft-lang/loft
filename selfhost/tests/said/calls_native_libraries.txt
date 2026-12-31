@@ -1026,3 +1026,27 @@ fn main() {
 42
 7
 120
+=== a_shim_of_a_library_named_from_here_is_built_with_its_headers
+--- file pk/loft.toml
+[package]
+name = "pk"
+version = "0.1.0"
+[library]
+entry = "src/pk.loft"
+[c]
+shim = "shim/a.c"
+--- file pk/shim/a.c
+#include "loft_width.h"
+#include <stdint.h>
+int64_t pk_two(void) { return 2; }
+--- file pk/src/pk.loft
+fn c_two() -> integer;
+#c "pk_two" "int64_t()"
+pub fn two() -> integer { c_two() }
+--- file tests/a_test.loft
+// @ARGS: --lib pk/src
+use pk;
+fn test_two() { assert(pk::two() == 2, "two"); }
+--- loft 0 @. LOFT_NO_CACHE=1 test --native tests/a_test.loft
+%%%
+test result: ok. 1 passed%%
