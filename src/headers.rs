@@ -542,7 +542,7 @@ fn per_program(data: &Data, d: u32) -> bool {
         || def.is_instance()
         || def.is_group_version()
         || data.is_cascade_of_spelled_type(d)
-        || data.twins.origin_of(d) != d
+        || (data.twins.origin_of(d) != d && !def.is_list_form())
         // A variant of such an enum (`Null` of `__nullable<LoopVar>`) is made with it.
         || (def.parent < data.definitions() && def.parent != d && per_program(data, def.parent))
 }
