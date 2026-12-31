@@ -1241,6 +1241,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+Two generic functions that call each other and answer their own value compile for a text again:
+`fn a<T>(v: T, d: integer) -> T { if d > 0 { return b(v, d - 1); } v }` with a `b` that calls `a` stopped the compiler
+when `T` was `text` (#3658).
+
 **A closure made through a function value keeps the closure it was given.**  With `w` a parameter that holds a function,
 `for i in 0..3 { f = made(i); a = w(f) }` released `f` at the end of each pass although `a` still called it, and `a()`
 answered from another value's memory with no message.  The same held for a `w` that a call answers.  `a = h.w(5)`, `w` a

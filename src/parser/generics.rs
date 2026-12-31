@@ -3303,6 +3303,7 @@ impl Parser {
                 self.warn_instance_tail(d_nr, g_nr, &bindings);
             }
         }
+        self.complete_unbuffered_calls();
     }
 
     /// `@FR-F-ParamRef` / `@FR-G-Mono` — settle every `&` link whose referent type named a

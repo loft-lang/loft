@@ -10,6 +10,13 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### An instance made inside another gets its caller's text buffer (loft#3658)
+
+`(G-Mono)`, `(O-Buffer)`: `right<text>` is made while the body of `left<text>` is, before `left` has its hidden `&text`
+parameter, so the call of `left` in it stayed one argument short.  Such a call is noted as it is made
+(`Parser::unbuffered_calls`) and completed when the instances are settled, by the code that already does so for a caller
+parsed ahead of its callee (`patch_tret_caller`).  Loft in loft completed them already (`el_tret::tret_instances`).
+
 ### A closure is handed over through a function value (loft#3441)
 
 `a = w(f)` with `a` outliving `f` (`@FR-L-CapOwn`), both halves.  A function that takes and answers closures and is made a
