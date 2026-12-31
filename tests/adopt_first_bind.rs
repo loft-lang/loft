@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: counts the Rust writer's adoptions — its `--native` runs as `--native-rust`.
 //! @PLN164 B1 (`@FR-O-Move`) — ADOPT AT FIRST BIND: a plain local first-bound from a callee
 //! that returns the local it promoted onto its hidden buffer (`fn mk() -> P { o = P { … }; …;
 //! o }`, deps `["o"]`) adopts the store the callee minted instead of minting a second one
