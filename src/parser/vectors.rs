@@ -5927,6 +5927,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
+    /// `@FR-H-Drop` — does `init`, the steps before a comprehension's loop, bind the walked value
+    /// to a local of the compiler's own ([`Self::name_loop_source`], [`Self::name_slice_source`])?
+    /// Nothing reads that value once the walk is done, so the walk is a block of its own and the
+    /// hooks run at its end, as a `for` statement's do.  `LOFT_NO_COMP_SOURCE_SCOPE=1` leaves the
+    /// steps in the block around them.
+    fn binds_walk_source(&self, init: &Value) -> bool {
+        !crate::keys::comp_source_scope_off()
+            && init.any_node(
+                &mut |n| matches!(n, Value::Set(v, _) if self.vars.name(*v).contains("#source")),
+            )
+    }
+
     /// Build the second-pass bytecode for a `[for ... { body }]` vector comprehension.
     // parser helper threading IR-construction params alongside &mut self; no sensible grouping reduces the count
     #[allow(clippy::too_many_arguments)]
@@ -6390,6 +6402,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }),
             _ => None,
         };
+        let own_source = self.binds_walk_source(&fill) || self.binds_walk_source(&create_iter);
         let mut for_steps: Vec<Value> = Vec::new();
         if fill != Value::Null {
             for_steps.push(fill);
@@ -6401,6 +6414,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for_steps.push(v_loop(lp, "For comprehension"));
         if let Some(s) = snapshot {
             for_steps.extend(self.release_scratch(s));
+        }
+        if own_source {
+            for_steps = vec![v_block(for_steps, Type::Void, "block")];
         }
         let mut ls: Vec<Value> = Vec::new();
         if block {
