@@ -1225,6 +1225,15 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
+every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
+held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop
+that keeps an element of a call's answer is now refused where the answer has an `operator drop`, as it was
+for a loop over the whole collection: put the answer in a variable first (#3281).
+
+**A loop over a `sorted` or an `index` in what a `!` holds no longer ends the program.**
+`for c in maybe(1)!.a { … }` stopped with "a store was freed twice" (#3283).
+
 **A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
 `h` a function value, no longer leaves a closure of each pass in memory.
 

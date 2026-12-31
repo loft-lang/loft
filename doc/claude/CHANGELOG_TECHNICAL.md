@@ -10,6 +10,13 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A loop over a key range holds its source in a local (loft#3281, loft#3283)
+
+`parser/collections.rs::hold_range_source` (in loft `el_ex_key_range::range_source`) binds the source of a key range or a
+partial key ahead of the walk, as `hold_loop_value` does for a whole collection, so `OpIterate` and every `OpStep` read
+one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_its_holder` names the record a `!` or a
+`??` holds as what such a local borrows, so it frees nothing of its own (`@FR-H-FreeTwice`).
+
 ### A closure an arm's call answers has one owner
 
 `a = if c { h(i) } else { … }`, `h` a function value (`@FR-L-CapOwn`, `@FR-H-FreeTwice`), both halves.
