@@ -8,6 +8,7 @@
 use super::Scopes;
 use super::backings::bind_backing_of;
 use super::disturbance::ViewCause;
+use super::phase::var_mentions_in;
 use crate::data::{Data, Type, Value, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::fxhash::FxHashSet as HashSet;
@@ -16,18 +17,49 @@ use crate::variables::Function;
 /// Does the VALUE `val` yields name `v` — the tail of a value block, of either arm of a value
 /// `if`, or of an insert?  A statement block yields nothing, so a mention in its last
 /// statement is not a hand-out.
-fn leaves_as_value(val: &Value, v: u16) -> bool {
+fn leaves_as_value(val: &Value, v: u16, function: &Function) -> bool {
+    match val.unspan() {
+        Value::Block(bl) => {
+            !matches!(bl.result.base(), Type::Void)
+                && bl.operators.last().is_some_and(|last| match last.unspan() {
+                    // The value of a comprehension or a nested block is its own last
+                    // value: what it reads on the way there stays (loft#3301).
+                    Value::Block(_) if !crate::keys::comp_source_scope_off() => {
+                        hands_out(last, v, function)
+                    }
+                    _ => mentions_of(last, v) > 0,
+                })
+        }
+        Value::Insert(ops) => ops
+            .last()
+            .is_some_and(|last| leaves_as_value(last, v, function)),
+        Value::If(_, t, f) => leaves_as_value(t, v, function) || leaves_as_value(f, v, function),
+        _ => false,
+    }
+}
+
+/// Does the value of the nested block `val` name `v`, or a local whose type borrows from it?
+fn hands_out(val: &Value, v: u16, function: &Function) -> bool {
     match val.unspan() {
         Value::Block(bl) => {
             !matches!(bl.result.base(), Type::Void)
                 && bl
                     .operators
                     .last()
-                    .is_some_and(|last| mentions_of(last, v) > 0)
+                    .is_some_and(|last| hands_out(last, v, function))
         }
-        Value::Insert(ops) => ops.last().is_some_and(|last| leaves_as_value(last, v)),
-        Value::If(_, t, f) => leaves_as_value(t, v) || leaves_as_value(f, v),
-        _ => false,
+        Value::Insert(ops) => ops.last().is_some_and(|last| hands_out(last, v, function)),
+        Value::If(_, t, f) => hands_out(t, v, function) || hands_out(f, v, function),
+        leaf => {
+            let mut seen: HashSet<u16> = HashSet::default();
+            let mut todo: Vec<u16> = var_mentions_in(leaf).into_keys().collect();
+            while let Some(x) = todo.pop() {
+                if x < function.count() && seen.insert(x) {
+                    todo.extend(function.tp(x).depend());
+                }
+            }
+            seen.contains(&v)
+        }
     }
 }
 
@@ -529,8 +561,8 @@ impl Scopes<'_> {
         // A local the arm hands OUT as its value (`w = if c { a = …; a } else { … }`) leaves the
         // arm, so the arm's end is not its owner's death.  One a `return` hands out leaves on
         // that path alone, whose own exit moves it; the paths that go on end it with the arm.
-        if leaves_as_value(t_val, v)
-            || leaves_as_value(f_val, v)
+        if leaves_as_value(t_val, v, function)
+            || leaves_as_value(f_val, v, function)
             || (!crate::keys::returned_arm_local()
                 && (t_facts.returned.contains(&v) || f_facts.returned.contains(&v)))
         {
