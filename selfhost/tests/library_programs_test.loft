@@ -67,7 +67,6 @@ fn told(program: text, how: text) -> text {
 }
 
 fn test_every_program_says_what_is_held_of_it() {
-  if !exists("/bin/sh") { return; }
   assert(programs() != "", "tests/lib is found");
   list = file("said/library_programs.txt").content() ?? file("selfhost/tests/said/library_programs.txt").content() ?? "";
   wrong = "";

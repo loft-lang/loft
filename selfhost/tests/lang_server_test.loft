@@ -8,6 +8,7 @@
 //
 // The test stops at its first line where there is no shell.
 // @ARGS: --lib lib/process/src
+use lil_bash;
 use process;
 
 // ── A session ──
@@ -16,13 +17,13 @@ use process;
 fn server() -> text {
   for at in [program_directory(), "{program_directory()}/../../release"] {
     if exists("{at}/loft-lsp") { return "\"{at}/loft-lsp\""; }
-    if exists("{at}/loft") { return "\"{at}/loft\" lsp"; }
+    for own in ["{at}/loft", "{at}/loft.exe"] { if exists(own) { return "\"{own}\" lsp"; } }
   }
   "loft lsp"
 }
 
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
   c.run().ok
 }
 
@@ -101,7 +102,7 @@ fn heard(t: Talk) -> Heard {
     }
   }
   script += "}} | HOME=\"$1\" LOFT_HOME=\"$1\" LOFT_OFFLINE=1 {server()} > out";
-  c: process::Command = "bash {process::flag("-c")} {process::args([script, "sh", t.dir])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args([script, "sh", t.dir])}";
   r = c.run(timeout: 280000);
   whole = file("{t.dir}/out").content() ?? "";
   kept = file("{t.dir}/kept").content() ?? "";

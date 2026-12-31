@@ -7,6 +7,7 @@
 // loft beside this program run in a project made here: its exit code, its words and the files it left.
 // @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/process/src
 use lil_build_plan;
+use lil_bash;
 use process;
 
 const GAME = "[package]\nname = \"game\"\n\n[build]\ndefault-targets = [\"native\", \"html\"]\n\n[build.target.html.requires]\nrust-targets = [\"wasm32-unknown-unknown\"]\ntools = [\"wasm-opt\", \"wasm-strip\"]\n\n[build.target.html]\nfeatures = [\"random\", \"png\"]\n\n[build.target.mobile]\nshape = \"html\"\n\n[build.target.weird]\nshape = \"banana\"\n\n# made from files that lie here\n[[build.asset]]\nname    = \"atlas\"\nrun     = \"scripts/pack_atlas.loft\"\ninputs  = [\"art/**/*.png\"]      # only when one changes\noutputs = [\"assets/atlas.bin\"]\ntargets = [\"html\"]\n\n[[build.asset]]\nname     = \"dataset\"\nrun      = \"scripts/fetch.loft\"\noutputs  = [\"assets/dataset.pak\"]\nlifetime = \"30d\"\n\n[[test]]\nname    = \"smoke\"\nrun     = \"tests/smoke.loft\"\ntargets = [\"interpret\", \"native\"]\nneeds   = [\"atlas\"]\n\n[[test]]\nname   = \"whole\"\nrun    = \"tests/whole.loft\"\ninputs = [\"assets/atlas.bin\"]\n";
@@ -136,7 +137,7 @@ fn beside() -> text {
 struct Said { out: text, code: integer }
 
 fn loft_in(d: text, words: vector<text>, option: text = "") -> Said {
-  c: process::Command = "/bin/sh -c {process::args(["cd \"$1\" && shift && exec \"$@\" {option}", "sh", d, beside()] + words)}";
+  c: process::Command = "{process::path(lil_bash::program())} -c {process::args(["cd \"$1\" && shift && exec \"$@\" {option}", "sh", d, beside()] + words)}";
   r = c.run(timeout: 240000);
   Said { out: "{r.stdout}{r.stderr}", code: r.code }
 }
@@ -149,7 +150,6 @@ fn project(rest: text) -> text {
 }
 
 fn test_a_target_nobody_declared_is_refused() {
-  if !exists("/bin/sh") { return; }
   d = project("");
   s = loft_in(d, ["build", "nope"]);
   assert(s.code == 1 && s.out.contains("unknown build target `nope`") && !exists("{d}/dist/demo"), "{s.code}: {s.out}");
@@ -159,7 +159,6 @@ fn test_a_target_nobody_declared_is_refused() {
 }
 
 fn test_a_tool_that_is_not_there_is_told_and_no_more() {
-  if !exists("/bin/sh") { return; }
   d = project("[build.target.native.requires]\ntools = [\"sh\", \"no-such-tool-of-loft\"]\n");
   s = loft_in(d, ["build"]);
   assert(s.code == 0 && s.out.contains("not on PATH: no-such-tool-of-loft (") && exists("{d}/dist/demo"), "{s.code}: {s.out}");
@@ -168,7 +167,6 @@ fn test_a_tool_that_is_not_there_is_told_and_no_more() {
 
 // A step runs when it must, a step without its output has failed, and a build with a failed step has too.
 fn test_the_asset_steps_of_a_build() {
-  if !exists("/bin/sh") { return; }
   d = project("[[build.asset]]\nname = \"pack\"\nrun = \"cat art/*.txt > pack.bin; echo step >> log.txt\"\ninputs = [\"art/*.txt\"]\noutputs = [\"pack.bin\"]\n[[build.asset]]\nname = \"page\"\nrun = \"false\"\ntargets = [\"html\"]\n");
   put("{d}/art/a.txt", "one");
   ran = 0;
@@ -193,7 +191,6 @@ fn test_the_asset_steps_of_a_build() {
 
 // The gate: the declared tests after the build, each on its backends, a green one remembered.
 fn test_the_declared_tests_of_a_project() {
-  if !exists("/bin/sh") { return; }
   d = project("[[build.asset]]\nname = \"pack\"\nrun = \"echo x > pack.bin\"\noutputs = [\"pack.bin\"]\n[[test]]\nname = \"smoke\"\nrun = \"tests/smoke.loft\"\ntargets = [\"interpret\", \"native\", \"html\"]\nneeds = [\"pack\"]\n");
   put("{d}/tests/smoke.loft", "fn main() {{ println(\"SMOKE\"); }}\n");
   s = loft_in(d, ["check"]);

@@ -37,7 +37,6 @@ fn made(d: text) -> boolean {
 }
 
 fn test_a_program_written_out_carries_the_libraries_of_its_packages() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-out-{now()}-{ticks()}";
   if !made(d) { return; }
   prog = "{d}/prog.loft";
@@ -64,7 +63,6 @@ fn test_a_program_written_out_carries_the_libraries_of_its_packages() {
 
 // A package with two optional libraries, of which one is installed, and a shim.
 fn test_an_installed_optional_library_is_available_beside_a_missing_one() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-optional-{now()}-{ticks()}";
   if !made(d) { return; }
   _ = file("{d}/lib/cell/loft.toml").write("[package]\nname = \"cell\"\nversion = \"1.2.0\"\n\n[c]\noptional-libs = [\"libcell_c.so\", \"libcell_none.so\"]\nshim = [\"c/twice.c\"]\n");

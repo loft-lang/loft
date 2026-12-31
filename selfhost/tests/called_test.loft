@@ -219,3 +219,7 @@ fn test_what_a_session_keeps() { called::holds("calls_sessions", 12); }
 // A package against the releases a registry of files lists: fetched when they are not here, each kind of break held
 // against the floor that declares it, and the records of a dependency only where the package shows them.
 fn test_what_a_release_promises_the_ones_after_it() { called::holds("calls_compat", 10); }
+
+// Images that are cut short, damaged or from another program, a library edited between two builds, and a standard
+// library that does not fit the loft that reads it.
+fn test_what_does_not_fit_is_said() { called::holds("calls_later", 12); }

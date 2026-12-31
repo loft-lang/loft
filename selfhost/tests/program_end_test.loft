@@ -10,6 +10,7 @@
 // @falsified-at: a9391e63d — the interpreter answered `exit(3)` with "error: exit(3)" twice and code 1, told
 // a panic twice, and dropped what follows a panic in a production run; a program named `sub/prog.loft` ended
 // with "loft: cannot start sub/.loft/cache/native-c-…", and interpreted did not find its `log.conf`.
+use lil_bash;
 use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
@@ -28,7 +29,7 @@ fn ran(mode: text, conf: text, body: text) -> text {
   if conf != "" { _ = file("{d}/sub/log.conf").write(conf); }
   // (Compiled, this test was itself handed the directory of its source, which would win over the program's.)
   line = "cd \"$1\" && PWD=/usr && export PWD && for i in 1 2; do env -u LOFT_SOURCE_DIR \"$2\" --$3 sub/prog.loft; echo \" $?\"; done 2>&1";
-  c: process::Command = "/bin/sh -c {process::args([line, "sh", d, beside(), mode.replace("--", "")])}";
+  c: process::Command = "{process::path(lil_bash::program())} -c {process::args([line, "sh", d, beside(), mode.replace("--", "")])}";
   r = c.run(timeout: 120000);
   all: process::Command = "rm -rf {process::path(d)}";
   _ = all.run();
@@ -38,7 +39,6 @@ fn ran(mode: text, conf: text, body: text) -> text {
 fn times(got: text, part: text) -> integer { len(got.split_text(part)) - 1 }
 
 fn test_exit_says_nothing_and_its_low_byte_is_the_code() {
-  if !exists("/bin/sh") { return; }
   for mode in ["--interpret", "--native-c"] {
     got = ran(mode, "", "exit(3);");
     assert(got == "a  3\na  3\n", "{mode}: {got}");
@@ -48,7 +48,6 @@ fn test_exit_says_nothing_and_its_low_byte_is_the_code() {
 }
 
 fn test_a_fault_is_told_once_with_its_place() {
-  if !exists("/bin/sh") { return; }
   for mode in ["--interpret", "--native-c"] {
     for body in ["panic(\"now\");", "assert(false, \"now\");"] {
       got = ran(mode, "", body);
@@ -59,7 +58,6 @@ fn test_a_fault_is_told_once_with_its_place() {
 }
 
 fn test_the_log_settings_beside_the_program_are_its_own() {
-  if !exists("/bin/sh") { return; }
   for mode in ["--interpret", "--native-c"] {
     got = ran(mode, "[log]\nfile = \"log.txt\"\nlevel = info\nproduction = true\n", "panic(\"now\"); print(\"after\");");
     assert(got == "a after 1\na after 1\n", "{mode}: {got}");
@@ -68,7 +66,6 @@ fn test_the_log_settings_beside_the_program_are_its_own() {
 
 // @falsified-at: a9391e63d — a compiled program told of the fault alone.
 fn test_a_fault_names_the_calls_it_happened_under() {
-  if !exists("/bin/sh") { return; }
   for mode in ["--interpret", "--native-c"] {
     got = ran(mode, "", "deep(2);\n}}\nfn deep(n: integer) {{\n  if n == 0 {{ panic(\"now\"); }}\n  deep(n - 1);\n  print(\"{{n}}\");");
     assert(times(got, "in fn deep() ← called from") == 2 && times(got, "fn deep()") == 6 && times(got, "fn main()") == 2, "{mode}: {got}");
