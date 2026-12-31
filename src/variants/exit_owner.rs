@@ -152,7 +152,9 @@ fn exits(data: &Data, def: &Definition, code: &Value, p: u16) -> Option<Exits> {
     if let Value::Block(b) = code.unspan()
         && let Some((last, before)) = b.operators.split_last()
     {
-        before.iter().for_each(|o| w.walk(o, None, false, false));
+        for o in before {
+            w.walk(o, None, false, false);
+        }
         if has_left(last) || b.result == Type::Void {
             w.walk(last, None, false, false);
         } else {
@@ -164,10 +166,10 @@ fn exits(data: &Data, def: &Definition, code: &Value, p: u16) -> Option<Exits> {
     let once = |a: &u16| w.binds.get(a) == Some(&1) && !w.read.contains(a) && !vars.is_captured(*a);
     // An exit leaves with one of them: beside another, or beside the parameter, which of the two
     // is to release it is not told.
-    let one = |(named, itself): &(Vec<u16>, bool)| {
+    let alone = |(named, itself): &(Vec<u16>, bool)| {
         named.iter().filter(|a| w.out.named.contains_key(a)).count() + usize::from(*itself) <= 1
     };
-    (w.ok && w.out.named.keys().all(once) && w.left.iter().all(one)).then_some(w.out)
+    (w.ok && w.out.named.keys().all(once) && w.left.iter().all(alone)).then_some(w.out)
 }
 
 /// Written one exit per arm, a block around branches answers nothing itself.
