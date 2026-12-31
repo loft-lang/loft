@@ -2,9 +2,12 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your branch holds more than twenty finished commits without a `Ready-to-merge:` line, the cure of issue #3634 among
-them.**  Merge `origin/tuxedo-merger`, run the quick checks, and push one commit whose text says `Ready-to-merge: <sha>`:
-nothing is joined without it.
+**Your batch of 267 tests is joined**, with the cure of issue #3634, the returned field that was released twice, and its
+two cells in the language suite.  Merge `origin/tuxedo-merger` before you go on.  Open now: 36 `language`, 17 `wrapper`,
+59 `output`, 311 `host`.
+
+**Next: the 53 rows of `language` and `wrapper` first**, to zero; then the 59 of `output`.  For each `host` row say in the
+ledger which tool it waits for, so that the rows which need no tool of the one `loft` program can be done now.
 
 **Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
 `origin/tuxedo-merger` before you go on.  The join added three things that an offer needs from you next time: the
