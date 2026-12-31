@@ -3375,8 +3375,16 @@ use a separate collection or add after the loop"
             Value::Null => None,
             // A call through a function value has no buffer of the caller's to deliver into, so
             // the store it answers belongs to nobody the joined value could name: the bind is
-            // written out in the arm, which gives the answer the owner `x = f()` gives it.
-            Value::CallRef(..) if crate::keys::opaque_call_tail_lift() => Some(true),
+            // written out in the arm, which gives the answer the owner `x = f()` gives it.  Not one
+            // that answers a PLACE (`@FR-B-RefType-Return`): its store is the argument's, so the arm
+            // is judged as the same call by name is.
+            Value::CallRef(..)
+                if crate::keys::opaque_call_tail_lift()
+                    && (crate::keys::place_arm_value_off()
+                        || !crate::use_analysis::callref_answers_a_place(&self.vars, node)) =>
+            {
+                Some(true)
+            }
             // `@FR-O-Detach` — so is one that reads the local it replaces: from the second
             // evaluation the local views the buffer the call is handed, and only a bind of its
             // own swaps that buffer for another before the call clears it.

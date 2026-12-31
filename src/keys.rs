@@ -4666,6 +4666,15 @@ pub fn opaque_call_tail_lift() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_FN_VALUE_TAIL_LIFT"))
 }
 
+/// `@FR-B-RefType-Return` (loft#3624) — `LOFT_NO_PLACE_ARM_VALUE=1` writes the bind of a branch out
+/// per arm for a call through a function value that answers a PLACE too, as for one that answers a
+/// store: a literal in another arm is then released twice.
+#[must_use]
+pub fn place_arm_value_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_PLACE_ARM_VALUE"))
+}
+
 /// `@FR-L-CapOne` — `LOFT_NO_ONE_CAPTURE_SLOT=1` lets every slot of one closure record release
 /// the store it names, so a struct captured beside a view into it is freed twice.
 #[must_use]

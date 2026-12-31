@@ -1241,6 +1241,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list literal beside a call of a function value that answers its `&` list no longer ends the program.**  With
+`f = same;` for a `fn same(v: &vector<E>) -> &vector<E>`, `a = if c { [E { k: 5 }] } else { f(n.ms) }` stopped with
+*"a store was freed twice"*; 2026.12.0 ran it.  It runs again, and `a` is a copy: a later change of `n.ms` does not
+show in it (loft#3624).
+
 **A link that may name either of two lists of one struct writes both of them and their index.**  After
 `w = &s.es; if c { w = &s.more; }`, with a hash of the same records beside the lists, `w.remove(i)`,
 `w.insert(i, r)`, `w[i] = r`, `w[i] = null`, a `#remove` in a walk, `w += other` and `w = []` changed one list

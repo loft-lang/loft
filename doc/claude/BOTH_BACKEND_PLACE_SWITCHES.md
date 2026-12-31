@@ -129,3 +129,9 @@ local (`f@pf_…`).  The first bisect step for a write that lands in a neighbour
 It also keeps a call that answers a link where it is written, so a write behind one is refused where its key moves
 the list (`parser::place_links`).
 `LOFT_PLACE_FOLLOW=report` names each write that is not followed, with the reason.
+
+**`LOFT_NO_PLACE_ARM_VALUE=1`** (`@FR-B-RefType-Return`, parse time, BOTH backends) writes the bind of a branch out per
+arm for a call through a function value that answers a place (`a = if c { [E { k: 5 }] } else { f(n.ms) }`), as for one
+that answers a store.  The literal's store is then released by `a` and by its own holder, and `a` shares the list the
+place names.  With it off the branch is bound as one value, as with the same call by name (`Parser::vec_arm_copies`).
+The first bisect step for a store freed twice, or a copy that changes with its source, beside such a call.
