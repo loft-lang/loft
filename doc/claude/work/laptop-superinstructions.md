@@ -5,10 +5,6 @@ How to work, offer and claim: [README.md](README.md).
 **Your cut of #3604, #3606 and #3612 is joined**, and its nine cells stand in the language suite, with the corrected
 text of `I-Break/a-break-ends-the-loop-walking-the-cursor`.  Merge `origin/tuxedo-merger` before you go on.
 
-**Next: offer #3639 with #3640**, whose cures you have ready, with a `Ready-to-merge: <sha>` line.  Beside them the
-following changed: a plain bind is copied where code that no body names may write its place, so run your programs of
-both issues on the merged tree first; one of them may be right already.
-
 **Your five cures (#3517, #3518, #3519, #3575, #3601) are joined**, and their cells stand in the language suite.  Merge
 `origin/tuxedo-merger` before you go on.  Two things changed on the way: the comparison of two reads of a place is
 `crate::data::same_read_place` now, since `src/data` may not name the parser, and the port cites the rules it carries.
@@ -19,14 +15,9 @@ Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
-The order: #3171, whose design is read and may be built, after the lists of reads below.
-
 | Order | Work | Done when |
 |---|---|---|
-| after the programs of row 1 | **Hand-written lists of reads that miss the silent ones.** One such list (`arm_holders` in `el_ex_slot.loft`) released a list twice; the cure asks `own::is_projection_op`, as the Rust half does. These places in `selfhost/src` name `OpGetField` and `OpGetVector` without the twins that report nothing (line numbers may have moved). Asked about a value that is read: `el_ex_tail_view` 66 79, `el_ex_return` 1092, `el_ex_base` 387 1593 1736, `el_held_args` 123 212, `el_materialize` 601, `el_refhome` 3672, `el_expressions` 2642 2738 3148 3184, `el_ex_deliver` 1070, `el_ex_closure` 2351 2396, `el_ex_into` 219, `el_ex_member` 548 613 1236, `el_ex_cast` 561 584, `el_ex_assign` 4679, `scope_args` 1521 2866, `scope_free_vars` 1275, `scope_join_rewrite` 245, `store_records_eval` 1105; for a message only: `el_amp_advice` 182, `el_diag` 3515. Probably about a place that is written, and then right: `el_ex_place`, `el_ex_link`, `el_ex_append` 191, `el_ex_assign` 3769, `el_ex_assign_link` 477. Look per place at what the Rust half asks, and ask the same; a program for each place that changes an answer. First see whether one of your three programs comes from such a place | each place asks what its Rust twin asks, or has a word why the written list is right |
 | third, one of the oldest | **#3171**: build step 1 of the design on the issue, an answer that is a place in one argument is handed up as a view when the caller only reads it. The rule is right: it is (B-Copy) and (F-Ret) left out where no program can see it, decided at compile time. Four conditions. The body `f@ln<mask>` is asked for only where `variants::in_reach` allows a body today, so a file built alone never needs the inside of another file. A fact the caller needs about a function of another file comes from that file's header, and where the header does not say it the call keeps its copy. A body is made only for a call that uses it. `param_writes` answers for a plain parameter in `copy_view::disturbs` too, as you propose. Step 2 (A or B) waits for numbers | P1 to P5 are cells, right in both halves and on both backends; the table of the issue measured again; on the issue, for `lil_middle`: its build time, the size of its C and the number of extra bodies, before and after |
-| fourth | **What is left of #3516**, two places that still read a program in the scope of the standard library. `src/live_reload.rs`, where it parses its shadow of the program: a program that takes a name of the standard library may lose live reload; found by reading, so try it first. And the loft half of `loft debug --native`: the Rust half built its unit in that scope, found no routine and ran everything interpreted; that is cured, the loft half was not looked at | each is tried with a program that defines a name of the standard library; what is wrong is cured in both halves with a test |
-| last | **#3609**: `x is Variant { field }` reads a field that its library did not declare `pub`, where `match` refuses it | both spellings refuse with the same words, in both halves |
 
 ## Where new cells go
 

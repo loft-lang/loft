@@ -1241,6 +1241,15 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A copy keeps its value when the original is written through an enum or a function.**  After `t = p`, a
+call that wrote the record `p` names could change `t` too, when it reached the record inside an enum's
+variant, through a function that had captured it, or through an argument written as an `if` or a `match`.
+The item of a `for` over `list.filter(…)` or over a generator of your own changed the same way
+(loft#3639).
+
+**In a compiled program, a copy that steps into its own child stays a copy.**  After
+`t = r; t = t.kids[0];` a later write to `r` was read through `t` (loft#3640).
+
 **A struct with a closure, named and then written over another one, releases each closure once.**  With
 `z = made(8); h.k = z`, where `h.k` held a closure already, the new closure was released by `z` and again by `h`, and the
 hook of what it captured ran twice (loft#3565).  Where the function built `z` itself, the interpreter did not release what
@@ -1296,6 +1305,10 @@ for a loop over the whole collection: put the answer in a variable first (#3281)
 **A list chosen beside a call through a function value is freed once.**  `a = if c { [E { k: 5 }] } else { f(p) }`, with
 `f` a function value that answers its `&` argument, released `p`'s list with `a`, and a later write to `p` could show in
 `a`.  `a` has a list of its own now, as where the function is called by its name (loft#3624).
+
+**`x is Variant { field }` reads the fields a library shows, as `match` does.**  A field that is not `pub` in its
+library is refused there too (loft#3609).  A program that read one asks the library's functions for the value
+(`v.as_number()`), or the library declares the field `pub`.
 
 **A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
 `h` a function value, no longer leaves a closure of each pass in memory.
@@ -1539,6 +1552,10 @@ crashed (loft#3557).
 **The prompt takes the names a file takes.**  `struct Other { z: integer }` was refused at the prompt because
 the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
 as in a file (loft#3516).
+
+**A program with a type named as one of the library's can be changed while it runs.**  With
+`LOFT_LIVE_RELOAD=1` and a `struct File` of your own, the program said that the name was taken and then
+watched nothing.  An edit is taken over now, as in any other program (loft#3516).
 
 **A mistake at the prompt changes nothing.**  A declaration that was refused still left its marks: a method
 with a typo could not be written again, and a second `struct` of the same name gave the first one its fields.
