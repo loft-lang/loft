@@ -20,6 +20,7 @@
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
 //                       `101/1` for the code: either is good, where the two halves end a run their own way.
+//   `--- run <code> [@<path>] [NAME=value…] <program> <word…>`  the same with a program that a call left, by its path (`<d>/…`).
 //   `--- typed`         the lines below it are what the next call reads (`--- typed-`: the last does not end); without it
 //                       a call reads nothing.
 //   `--- needs <tool…>`  the case ends here, and holds, on a machine where one of these programs is not found; `wasi`
@@ -45,10 +46,10 @@ struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
   if line == "--- typed" || line == "--- typed-" { return Step { what: line[4..], path: "", code: 0, other: 0, words: [], body: "", also: null }; }
-  for what in ["file", "file-", "dir", "gone", "move", "copy", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node"] {
+  for what in ["file", "file-", "dir", "gone", "move", "copy", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node", "run"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
-      if !["loft", "root", "node"].contains(what) { return Step { what: what, path: rest, code: 0, other: 0, words: [], body: "", also: null }; }
+      if !["loft", "root", "node", "run"].contains(what) { return Step { what: what, path: rest, code: 0, other: 0, words: [], body: "", also: null }; }
       words = rest.split(' ');
       codes = words[0]!.split('/');
       return Step { what: what, path: "", code: codes[0]! as integer? ?? -1, other: codes[len(codes) - 1]! as integer? ?? -1, words: [for w in words if w#index > 0 && w != "" { w }], body: "", also: null };
@@ -222,7 +223,7 @@ fn command(s: Step, d: text) -> process::Command {
   units = "{env_variable("HOME") ?? ""}/.cache/loft/stdlib-units";
   if env_variable("LOFT_STDLIB_UNIT_DIR") == null && is_dir(units) { c.argv += ["LOFT_STDLIB_UNIT_DIR={units}"]; }
   c.argv += given;
-  c.argv += [said::beside()];
+  if s.what != "run" { c.argv += [said::beside()]; }
   for w in words {
     if w#index < len(given) { continue; }
     c.argv += [if w == "%00" { "" } else { filled(w, d) }];
@@ -336,7 +337,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
         while k < len(c.steps) {
           s = c.steps[k]!;
           k += 1;
-          if ["loft", "root", "node"].contains(s.what) {
+          if ["loft", "root", "node", "run"].contains(s.what) {
             c_now = if s.what == "node" { node_command(s, d) } else { command(s, d) };
             open += [c_now.lines(typed)];
             whose += [sl];

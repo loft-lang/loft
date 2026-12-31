@@ -332,3 +332,14 @@ fn main() {
 Error: `main` needs more than 64 KiB of stack for its parameters, its variables and the values its expressions hold — move part of the work into a function of its own, or keep large tuples in a struct or a vector at calls27.loft:2:12
 --- loft 3 LOFT_ERRORS=compact --native calls40.loft
 Error: `main` needs more than 64 KiB of stack for its parameters, its variables and the values its expressions hold — move part of the work into a function of its own, or keep large tuples in a struct or a vector at calls40.loft:2:12
+=== a_dynamic_link_leaves_the_library_beside_the_program
+--- file y/p.loft
+#link dynamic
+use c_scalar_pkg;
+fn main() { println("{c_scalar_pkg::native_answer()} {c_scalar_pkg::native_sentinel()}"); }
+--- loft 0 --native --lib <loft>/tests/lib --out <d>/y/dist y/p.loft
+ok
+--- copy y/dist/p y1/p
+--- run 1 @y1 LOFT_HOME=<d>/y1 <d>/y1/p
+loft: cannot find the native library of package `c_scalar_pkg` 0.1.0 (%%)
+%%%

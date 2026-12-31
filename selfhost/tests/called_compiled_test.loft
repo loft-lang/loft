@@ -31,3 +31,6 @@ fn test_a_library_in_another_process_answers_the_same() { called::holds("calls_p
 
 // A compiled library in the interpreter's own process, on the interpreter's stores.
 fn test_a_compiled_library_on_the_interpreters_stores() { called::holds("calls_hosted_units", 4); }
+
+// A package with C of its own: its tests on both backends, and a program that carries that C in its one file.
+fn test_a_package_brings_its_own_c() { called::holds("calls_of_c", 2); }

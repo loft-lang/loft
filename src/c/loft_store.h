@@ -418,7 +418,7 @@ static LOFT_COLD void loft_heap_breakdown(loft_cx *cx, loft_text *out) {
                 if (cx->stores[k].live && LOFT_KNOWN(cx->stores[k]) == kt) { bytes += (uint64_t) cx->stores[k].size * 8; n++; }
             if (bytes > below || (bytes == below && kt <= last)) continue;
             left++;
-            if (!one.n || bytes > one.bytes) { one.bytes = bytes; one.n = n; one.kt = kt; }
+            if (!one.n || bytes > one.bytes || (bytes == one.bytes && kt < one.kt)) { one.bytes = bytes; one.n = n; one.kt = kt; }
         }
         if (!one.n) break;
         if (r == 8) { types = left; break; }
