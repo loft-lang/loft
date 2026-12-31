@@ -811,13 +811,16 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
         return;
       }
       def = hd!;
-      if !any_drop_hook_of(r.b)
+      // One whose field holds a closure that adopted a store releases that store, hook or none.
+      closure = type_hooks::holds_closure_field(r.b, tp);
+      if !any_drop_hook_of(r.b) && !closure
           || !type_hooks::owns_droppable(r.b, tp)
           || type_hooks::drop_cascade_nr(r.b, def) < 0 {
         return;
       }
-      own_lease = type_hooks::copy_cascade_nr(r.b, def) >= 0
-        || type_hooks::copy_hook_nr(r.b, def) >= 0;
+      // No hook copies a closure (loft#3628), so such a copy shares it with its source.
+      own_lease = !closure && (type_hooks::copy_cascade_nr(r.b, def) >= 0
+        || type_hooks::copy_hook_nr(r.b, def) >= 0);
       u_val = binds::unspan_node(val);
       match u_val {
         NdVar { n: src } => {
@@ -849,7 +852,11 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
         r,
         "copied-lease",
         UMAX,
-        "`{var_name(r, x)}` is a copy the code generator makes of a `{r.b.data.definitions[def]!.name}`, which owns a droppable and declares no OpCopy: the copy and its source each run the drop hook"
+        if closure {
+          "`{var_name(r, x)}` is a copy of a `{r.b.data.definitions[def]!.name}`, whose field holds a closure no copy is made of: the copy and its source each release it"
+        } else {
+          "`{var_name(r, x)}` is a copy the code generator makes of a `{r.b.data.definitions[def]!.name}`, which owns a droppable and declares no OpCopy: the copy and its source each run the drop hook"
+        }
       );
     }
     _ => {}

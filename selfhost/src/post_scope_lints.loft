@@ -365,7 +365,7 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
 // A refusal that reaches only a compiler temp describes the value by its type, never by the
 // temp's name (loft#1453).
 pub fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
-  el::diag_error_coded(e, "copy-of-droppable", at, copy_refusal_text(kind, who, tp_name));
+  el::diag_error_coded(e, "copy-of-droppable", at, copy_refusal_text(kind, who, tp_name) + type_hooks::uncopied_closure(e.b, tp_name));
 }
 
 fn copy_refusal_text(kind: text, who: text, tp_name: text) -> text {
@@ -2783,7 +2783,7 @@ fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   walk_file_lints(e, b, file_items(e, tree));
   // What the walk over the text does not see as a copy: a list bound, appended or placed whole.
   for ra in scope_lease_calls::refused_appends(b, std_end) {
-    msg = copy_refusal_text(ra.kind, ra.who, ra.tp_name);
+    msg = copy_refusal_text(ra.kind, ra.who, ra.tp_name) + type_hooks::uncopied_closure(b, ra.tp_name);
     told = [for de in e.diags.entries if de.line == ra.line && de.message == msg && de.file == ra.file { 1 }];
     if len(told) == 0 {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "copy-of-droppable", msg, ra.file, ra.line, 0);

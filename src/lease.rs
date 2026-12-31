@@ -1159,8 +1159,8 @@ pub fn copy_hook_nr(data: &Data, type_def: u32) -> u32 {
 /// What a copy of a value of type `t` meets inside it, at any depth.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CopyReach {
-    /// A droppable with no `OpCopy` — a type that declares `OpDrop` alone, or a generator
-    /// handle: `(H-Copy-Refuse)` refuses the copy.
+    /// A droppable with no `OpCopy` — a type that declares `OpDrop` alone, a generator handle, or
+    /// a field's closure that adopted a store: `(H-Copy-Refuse)` refuses the copy.
     pub refused: bool,
     /// A type that declares `OpCopy`: `(H-Copy-Lease)` runs it on the new structure.
     pub leases: bool,
@@ -1199,6 +1199,12 @@ fn reach_type(data: &Data, t: &Type, path: &mut HashSet<u32>, out: &mut CopyReac
     }
 }
 
+/// `LOFT_NO_CLOSURE_FIELD_REFUSE=1` (BOTH_BACKEND_CLOSURE_SWITCHES.md): `operator copy` lets a struct
+/// be copied whatever closure a field of it holds.
+fn closure_refuses() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_FIELD_REFUSE").is_some())
+}
+
 fn reach_def(data: &Data, d_nr: u32, path: &mut HashSet<u32>, out: &mut CopyReach) {
     if d_nr == u32::MAX || d_nr as usize >= data.definitions() as usize || !path.insert(d_nr) {
         return;
@@ -1213,6 +1219,11 @@ fn reach_def(data: &Data, d_nr: u32, path: &mut HashSet<u32>, out: &mut CopyReac
     }
     for a in data.def(d_nr).attributes() {
         reach_type(data, &a.typedef, path, out);
+        // `@FR-H-Copy-Refuse` — a closure that adopted a store has no copy: the hook of the struct
+        // that holds it copies the pointer, and both structs release the closure (loft#3628).
+        if d_nr < data.fn_fields_settled && closure_refuses() && data.fn_field_record(a).is_some() {
+            out.refused = true;
+        }
     }
     // An enum's variants are its children, each with its own payload fields.
     for c in data.children_of(d_nr) {
@@ -1220,6 +1231,25 @@ fn reach_def(data: &Data, d_nr: u32, path: &mut HashSet<u32>, out: &mut CopyReac
             reach_def(data, c, path, out);
         }
     }
+}
+
+/// What a refused copy of the type named `tp` says beside the refusal, where the type declares
+/// `operator copy`: which of its fields holds the closure the hook cannot copy.
+#[must_use]
+pub fn uncopied_closure(data: &Data, tp: &str) -> String {
+    for d in 0..data.definitions() {
+        if data.def(d).name == tp && copy_hook_nr(data, d) != u32::MAX && closure_refuses() {
+            for a in data.def(d).attributes() {
+                if data.fn_field_record(a).is_some() {
+                    return format!(
+                        ". `operator copy` does not copy the closure that `{tp}.{}` holds",
+                        a.name
+                    );
+                }
+            }
+        }
+    }
+    String::new()
 }
 
 /// The function a copy site calls on the new structure: the type's synthesized copy cascade

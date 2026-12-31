@@ -343,3 +343,6 @@ loop into the branch's temporary without releasing what an earlier pass left the
 **`LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1`** (`@C220`, a refusal, BOTH backends) compiles a call that puts a closure in a
 struct or a `&` closure which outlives the one it calls (`src/scopes/outlived_closures.rs`).  The program then reads a
 released store.  Guard: `L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft`.
+
+**`LOFT_NO_CLOSURE_FIELD_REFUSE=1`** (`@FR-H-Copy-Refuse`, BOTH backends) lets a struct with `operator copy` be copied
+though a function field of it holds a closure that adopted a store: both structs then release that closure.
