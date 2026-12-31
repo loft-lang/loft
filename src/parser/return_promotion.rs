@@ -1046,6 +1046,18 @@ impl Parser {
                 Self::delivered_leaf_reads(t, var, remint)
                     || Self::delivered_leaf_reads(f, var, remint)
             }
+            // A `return_source` block reads its source into a handle first and copies from the
+            // handle (`bind_return_source`): what the bind reads is the copy's source.
+            Value::Block(bl)
+                if bl.name == "return_source"
+                    && !bound_source_read_off()
+                    && bl.operators.iter().any(|o| {
+                        matches!(o.unspan(), Value::Set(_, source)
+                            if Self::delivered_leaf_reads(source, var, remint))
+                    }) =>
+            {
+                true
+            }
             Value::Block(bl)
                 if bl.name != "Object"
                     && !bl
@@ -2654,6 +2666,13 @@ fn binds_from_coalesce(code: &Value, v: u16) -> bool {
         }
     });
     hit
+}
+
+/// `LOFT_NO_BOUND_SOURCE_READ=1` — a return copy whose source is read into a handle first is
+/// asked for the handle only, so the copy's work ref may take the buffer the source is in: the
+/// buffer is cleared and then copied from itself (loft#3614).
+fn bound_source_read_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_BOUND_SOURCE_READ").is_some())
 }
 
 /// Does `op` assign `v` anywhere inside it (loft#2673)?
