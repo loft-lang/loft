@@ -17,7 +17,9 @@ fn beside() -> text {
   "{dir}/../../release/loft"
 }
 
+// (The tools these tests stand in for are shell scripts here, and Windows starts none.)
 fn shell() -> boolean {
+  if (env_variable("OS") ?? "") == "Windows_NT" { return false; }
   c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
   c.run().ok
 }

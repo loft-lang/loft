@@ -57,7 +57,7 @@ fn project(name: text) -> text {
   put("{dir}/app/game.loft", PROGRAM);
   put("{dir}/app/level.txt", "ab\"");
   put("{dir}/app/other.txt", "nobody opens it");
-  put("{dir}/idf/export.sh", "echo a banner\nPATH=\"$IDF_PATH/bin:$PATH\"\n");
+  put("{dir}/idf/export.sh", "echo a banner\nPATH=\"$(cd \"$IDF_PATH/bin\" && pwd):$PATH\"\n");
   put("{dir}/idf/map", MAP);
   put("{dir}/idf/disasm", DISASM);
   script("{dir}/idf/bin/idf.py", "[ \"$1\" = -C ] && [ \"$3\" = -B ] && [ \"$5\" = build ] || exit 9\nif [ -f \"$IDF_PATH/broken\" ]; then echo 'main/loft_app.c: no such luck' >&2; exit 2; fi\nmkdir -p \"$4\"\ncp \"$IDF_PATH/map\" \"$4/application.map\"\necho app > \"$4/application.bin\"\necho elf > \"$4/application.elf\"\n");

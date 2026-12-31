@@ -16,7 +16,8 @@ printf 'fn main() {{ println("ran"); }}\n' > p.loft`;
 
 fn told(script: text, words: vector<text>) -> vector<text> {
   dir = program_directory();
-  own = if exists("{dir}/loft") { "{dir}/loft" } else if exists("{dir}/../../release/loft.exe") { "{dir}/../../release/loft.exe" } else { "{dir}/../../release/loft" };
+  own = "{dir}/../../release/loft";
+  for at in ["{dir}/loft", "{dir}/loft.exe", "{own}.exe"] { if exists(at) { own = at; break; } }
   line = "{HEAD}\n{script}";
   c: process::Command = "{process::path(lil_bash::program())} -c {line} sh {process::path(own)}";
   c.argv += words;
