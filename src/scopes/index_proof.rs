@@ -28,6 +28,8 @@ pub(super) struct ProvenRemovals {
     walked: HashMap<u16, Value>,
     /// A walk index `ix` → the loop variables that hold the element read at it.
     loop_views: HashMap<u16, Vec<u16>>,
+    /// The calls of `walk follow call` blocks, each with the walk indices moved beside it.
+    calls: HashMap<*const Value, Vec<u16>>,
 }
 
 /// The vector variable `tail` reads the element at index `ix` of (`OpGetVectorNullable(v, _,
@@ -123,6 +125,7 @@ impl ProvenRemovals {
         }
         let ixs: HashSet<u16> = out.walked.keys().copied().collect();
         followed_moves(code, data, &ixs, &mut out.at);
+        followed_calls(code, &ixs, &mut out.calls);
         let mut live = Vec::new();
         Prover {
             data,
@@ -131,6 +134,29 @@ impl ProvenRemovals {
         }
         .walk(code, &mut live);
         out
+    }
+
+    /// `@FR-I-Item` — the loop variables the calls in `stmt` leave naming their element: every
+    /// call that `moves` admits is one the parser followed for them (`walk_call_follow`), and
+    /// the loop variable is read again behind it.
+    pub(super) fn spared_by_calls(&self, stmt: &Value, moves: &dyn Fn(&Value) -> bool) -> Vec<u16> {
+        if self.calls.is_empty() {
+            return Vec::new();
+        }
+        let mut kept: Option<Vec<u16>> = None;
+        stmt.walk(&mut |n| {
+            if moves(n) {
+                let of = self.calls.get(&std::ptr::from_ref(n));
+                let of = of.map_or(&[][..], Vec::as_slice);
+                match kept.as_mut() {
+                    Some(k) => k.retain(|i| of.contains(i)),
+                    None => kept = Some(of.to_vec()),
+                }
+            }
+        });
+        let kept = kept.unwrap_or_default();
+        let views = kept.iter().filter_map(|i| self.loop_views.get(i));
+        views.flatten().copied().collect()
     }
 
     /// The loop variables `stmt`'s removals do not move: every removal in it is proved against
@@ -392,6 +418,41 @@ fn followed_moves(
                 at.insert(std::ptr::from_ref(rhs.unspan()), ix);
             }
         }
+    }
+}
+
+/// The calls whose walk reads its loop variable again behind them (`walk_call_follow`): each
+/// stands in a `walk follow call` block whose first statement copies the walk's index, one block
+/// in the other where several walks follow it.  Where the block has no `walk follow reaim` the
+/// loop variable is left to the copy.
+fn followed_calls(code: &Value, ixs: &HashSet<u16>, calls: &mut HashMap<*const Value, Vec<u16>>) {
+    code.walk(&mut |n| {
+        if let Value::Block(b) = n
+            && b.name == MARK
+            && b.operators.iter().any(reads_again)
+            && let Some(Value::Set(_, index)) = b.operators.first().map(Value::unspan)
+            && let Value::Var(i) = index.unspan()
+            && ixs.contains(i)
+        {
+            n.walk(&mut |c| {
+                if matches!(c, Value::Call(..) | Value::CallRef(..)) {
+                    calls.entry(std::ptr::from_ref(c)).or_default().push(*i);
+                }
+            });
+        }
+    });
+}
+
+/// The block a followed call stands in.
+const MARK: &str = "walk follow call";
+
+/// Does `n` read the loop variable of its own walk again, a walk inside it left out?
+fn reads_again(n: &Value) -> bool {
+    match n.unspan() {
+        Value::Block(b) if b.name == MARK => false,
+        Value::Block(b) => b.name == "walk follow reaim" || b.operators.iter().any(reads_again),
+        Value::If(_, a, b) => reads_again(a) || reads_again(b),
+        _ => false,
     }
 }
 

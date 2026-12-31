@@ -351,7 +351,13 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
     return member_arm_bind(s, b, bound, f);
   }
   match scope_fn::unspan(tail) {
-    NdCallRef => return arm_callref_lift_type(s, b, tail, f),
+    // `@FR-L-CapOwn` — the closure a function value answers is the binding's, as the one a call by
+    // name answers is: a temp that held it too would release it a second time.
+    NdCallRef => return if bound != scope_fn::NONE && bound >= 0 && scope_fn::base(scope_fn::tp(f, bound)) is TyFunction && env_variable("LOFT_NO_ARM_CLOSURE_BINDING") == null {
+      no_bind()
+    } else {
+      arm_callref_lift_type(s, b, tail, f)
+    },
     // A tuple's member is a place too: the tuple releases it (loft#3074).
     NdTupleGet => return member_arm_bind(s, b, bound, f),
     NdCall { def_nr } => {
@@ -1925,10 +1931,17 @@ fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::
   defs = scope_scan::defs(s, b);
   none = scope_held_places::PlaceLists { valid: false, items: [] };
   last = -1;
+  // The index of a followed place holds only behind every operand.
+  followed = false;
+  for o in ls {
+    followed = followed || scope_held_places::moves_with_a_list(b, o, f) && scope_held_places::is_followed(o, f);
+  }
+  low = if followed { 0 } else { first };
   k_rev = len(ls) - 1;
   #decreases k_rev
-  while k_rev > first {
-    if scope_held_places::may_move_a_list(b, ls[k_rev]!, s.ops.disturbs) || scope_held_places::list_move(b, ls[k_rev]!, -1, none, f, dist, defs, s.appending).does == scope_held_places::LM_ADDS {
+  while k_rev > low {
+    behind = followed && scope_held_places::runs_a_call(b, ls[k_rev]!) && !scope_held_places::moves_with_a_list(b, ls[k_rev]!, f);
+    if behind || scope_held_places::may_move_a_list(b, ls[k_rev]!, s.ops.disturbs) || scope_held_places::list_move(b, ls[k_rev]!, -1, none, f, dist, defs, s.appending).does == scope_held_places::LM_ADDS {
       last = k_rev;
       break;
     }
@@ -1954,7 +1967,7 @@ fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::
       break;
     }
   }
-  if !scope_held_places::place_goes_last(operands, any_may_move) && !any_linked {
+  if !followed && !scope_held_places::place_goes_last(operands, any_may_move) && !any_linked {
     return;
   }
   for k in 0..last + 1 {

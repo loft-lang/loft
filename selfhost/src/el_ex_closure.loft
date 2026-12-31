@@ -359,7 +359,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         return el_ex_name::name_expression(e, vars, names[0]!, "", false);
       }
-      if !short && !e.first_pass && !e.default { el_name_style::check_params(e, params); }
+      if !short && !e.default { el_name_style::check_params(e, params); }
       if e.discovering > 0 {
         if short {
           e.discovery_skipped_lambda = true;

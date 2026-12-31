@@ -28,7 +28,7 @@
 use super::{Data, Parser, Type, Value, v_block, v_if, v_set};
 
 #[derive(Clone, Copy)]
-struct FollowIds {
+pub(super) struct FollowIds {
     remove: u32,
     insert: u32,
     len: u32,
@@ -86,19 +86,19 @@ impl FollowIds {
 }
 
 /// One walk: its index variable and the expressions that name the vector it walks.
-struct Walked<'a> {
-    index: u16,
-    vectors: &'a [Value],
-    scope: u16,
+pub(super) struct Walked<'a> {
+    pub(super) index: u16,
+    pub(super) vectors: &'a [Value],
+    pub(super) scope: u16,
     ids: FollowIds,
-    views: Option<&'a LoopViews>,
+    pub(super) views: Option<&'a LoopViews>,
     kept: std::cell::Cell<bool>,
     /// What a removal of the walk's own place moves besides the index (@PLN241 P1b step b).
-    own: Own,
+    pub(super) own: Own,
     /// A slice walk's bound its step reads: the end `hi` forward, the start `lo` reverse.  A
     /// move before it shifts it as it shifts the index, so the slice keeps the elements it
     /// had (`@FR-I-Position`, the table's `lo` and `hi`).
-    bound: Option<u16>,
+    pub(super) bound: Option<u16>,
     /// The walk's own view of its vector (`_vector_N`), where the loop still reads it: a
     /// fix-up reads the vector through it rather than through a mover's expression that
     /// unwraps a lookup, which it would otherwise repeat at each use.
@@ -129,7 +129,7 @@ fn live_view(vec_expr: &Value, code: &[Value]) -> Option<Value> {
 
 /// What a move does to a plain walk beyond the index `x#index` (`@FR-I-Index`).
 #[derive(Clone, Copy)]
-enum Own {
+pub(super) enum Own {
     /// A registered walk steps from the table.
     Index,
     /// A plain reverse walk steps down from the index to the element before the place, which
@@ -152,7 +152,7 @@ enum Own {
 
 /// The loop variables a followed move re-aims, the element's size, and the keep record a
 /// removal of the element itself copies it into.
-struct LoopViews {
+pub(super) struct LoopViews {
     views: Vec<u16>,
     /// The element size the cursor's read names; `None` for a LINKED record type, which a
     /// vector stores by pointer and the cursor reads with `OpVectorRefNullable`.
@@ -449,7 +449,7 @@ impl Parser {
         // C13 step 4 — a call a walk-followed form follows is a removal here.
         let marked: Vec<Value> = ops[1..]
             .iter()
-            .map(|s| self.calls_as_removals(s, vectors, ids))
+            .map(|s| self.calls_as_moves(s, vectors, ids))
             .collect();
         let mut rest = marked.clone();
         for s in &mut rest {
@@ -631,8 +631,8 @@ impl Parser {
     }
 
     fn follow_in(&mut self, node: &mut Value, w: &Walked<'_>) {
-        // C13 step 4 — a callee's removal, followed in its walk-followed form.
-        if self.followed_call(node, w) {
+        // C13 step 4 — a callee's move, followed in a form of the callee.
+        if self.followed_call(node, w) || self.follow_walk_call(node, w) {
             return;
         }
         if let Value::Set(x, rhs) = node.unspan()
@@ -906,6 +906,15 @@ impl Parser {
         lv: &LoopViews,
         w: &Walked<'_>,
     ) -> Value {
+        v_if(
+            Value::Var(own),
+            self.keep_element(vector, lv, w),
+            Value::Null,
+        )
+    }
+
+    /// The element copied into the keep record.
+    pub(super) fn keep_element(&mut self, vector: &Value, lv: &LoopViews, w: &Walked<'_>) -> Value {
         let read = self.element_at(vector, lv, w);
         let keep = Value::Var(lv.keep);
         let copy = vec![
@@ -914,11 +923,23 @@ impl Parser {
             self.cl("OpCopyRecord", &[read, keep, lv.kt.clone()]),
         ];
         w.kept.set(true);
-        v_if(
-            Value::Var(own),
-            v_block(copy, Type::Void, "walk follow"),
-            Value::Null,
-        )
+        v_block(copy, Type::Void, "walk follow")
+    }
+
+    /// The loop variables bound to the keep record.
+    pub(super) fn aim_at_keep(&self, lv: &LoopViews) -> Vec<Value> {
+        lv.views
+            .iter()
+            .map(|e| {
+                v_set(
+                    *e,
+                    self.op_call(
+                        "OpGetField",
+                        &[Value::Var(lv.keep), Value::Int(0), lv.kt.clone()],
+                    ),
+                )
+            })
+            .collect()
     }
 
     /// After a removal that answered `r`, at `k`: the fix-up where it removed, the loop
@@ -942,19 +963,7 @@ impl Parser {
             Value::Null,
         ));
         if let (Some(lv), Some(own)) = (w.views, own) {
-            let kept = lv
-                .views
-                .iter()
-                .map(|e| {
-                    v_set(
-                        *e,
-                        self.cl(
-                            "OpGetField",
-                            &[Value::Var(lv.keep), Value::Int(0), lv.kt.clone()],
-                        ),
-                    )
-                })
-                .collect();
+            let kept = self.aim_at_keep(lv);
             let reaim = self.reaim(vector, lv, w);
             // Named for the scope pass: a move whose fix-up holds this block leaves the loop
             // variable naming its element, and so does not end it (`index_proof::followed_moves`).
@@ -1047,7 +1056,7 @@ impl Parser {
     }
 
     /// Each loop variable read again at `x#index`, after the fix-up.
-    fn reaim(&self, vector: &Value, lv: &LoopViews, w: &Walked<'_>) -> Vec<Value> {
+    pub(super) fn reaim(&self, vector: &Value, lv: &LoopViews, w: &Walked<'_>) -> Vec<Value> {
         lv.views
             .iter()
             .map(|e| v_set(*e, self.element_at(vector, lv, w)))
@@ -1510,7 +1519,7 @@ const MOVES: [&str; 13] = [
 ];
 
 /// `LOFT_NO_WALK_CALL_FOLLOW=1` leaves a callee's removal to the walk table, as before.
-fn call_follow_enabled() -> bool {
+pub(super) fn call_follow_enabled() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_WALK_CALL_FOLLOW").is_some())
 }
 
@@ -1609,9 +1618,10 @@ impl Parser {
     }
 
     /// `stmt` with each call [`Self::followable_call`] admits written as the removal it makes,
-    /// `OpRemoveVector(<the walked vector>, 0, null)`: what the move order and the
-    /// disturbance check read in place of the call.
-    fn calls_as_removals(&self, stmt: &Value, vectors: &[Value], ids: FollowIds) -> Value {
+    /// `OpRemoveVector(<the walked vector>, 0, null)`, and each one the walk noted as the move it
+    /// makes ([`Self::walk_call_as_move`]): what the move order and the disturbance check read in
+    /// place of the call.
+    fn calls_as_moves(&self, stmt: &Value, vectors: &[Value], ids: FollowIds) -> Value {
         fn apply(n: &mut Value, f: &dyn Fn(&Value) -> Option<Value>) {
             if let Some(m) = f(n) {
                 *n.unspan_mut() = m;
@@ -1621,6 +1631,9 @@ impl Parser {
         }
         let mut out = stmt.clone();
         apply(&mut out, &|n| {
+            if let Some(m) = vectors.first().and_then(|v| self.walk_call_as_move(n, v)) {
+                return Some(m);
+            }
             let Value::Call(d, args) = n.unspan() else {
                 return None;
             };
@@ -1649,7 +1662,10 @@ impl Parser {
     ) -> u32 {
         let base = self.data.def(callee).name().to_string();
         let name = format!("{base}@wf{}{param}", if keep.is_some() { "k" } else { "" });
-        let known = self.data.def_nr(&name);
+        // A callee of a library keeps its forms beside it, in its own source.
+        let of = self.data.def(callee);
+        let key = crate::data::made_key(&name, of.made);
+        let known = self.data.source_nr(of.source, &key);
         if known != u32::MAX {
             return known;
         }
@@ -1775,19 +1791,7 @@ impl Parser {
             Some(a)
         };
         if let (Some(lv), Some(own)) = (w.views, own) {
-            let kept = lv
-                .views
-                .iter()
-                .map(|e| {
-                    v_set(
-                        *e,
-                        self.cl(
-                            "OpGetField",
-                            &[Value::Var(lv.keep), Value::Int(0), lv.kt.clone()],
-                        ),
-                    )
-                })
-                .collect();
+            let kept = self.aim_at_keep(lv);
             let reaim = self.reaim(&vector, lv, w);
             ops.push(v_block(
                 vec![v_if(

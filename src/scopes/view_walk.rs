@@ -819,6 +819,9 @@ pub(super) struct ViewWalk<'a> {
     kept: HashSet<u16>,
 }
 
+/// A view and what ended it so far: where it is still open, and where it is not.
+type ViewState = (u16, Option<Disturbance>, Option<Disturbance>);
+
 /// A place a call disturbs in this frame: the place, where it sits, the callee, and what it does.
 type CallHit = (ParamPlace, ContainerAt, Option<u32>, ParamDisturbance);
 
@@ -2321,22 +2324,32 @@ impl ViewWalk<'_> {
                         && self.copy_rule.as_ref().is_some_and(|c| c.contains(&v)))
     }
 
+    /// What the walk knows of each of `views` now, for [`Self::restore_states`].
+    fn states_of(&self, views: &[u16]) -> Vec<ViewState> {
+        let state = |v: &u16| (*v, self.shaken.get(v).copied(), self.out.get(v).copied());
+        views.iter().map(state).collect()
+    }
+
+    fn restore_states(&mut self, states: impl Iterator<Item = ViewState>) {
+        for (view, shaken, out) in states {
+            match shaken {
+                Some(d) => self.shaken.insert(view, d),
+                None => self.shaken.remove(&view),
+            };
+            match out {
+                Some(d) => self.out.insert(view, d),
+                None => self.out.remove(&view),
+            };
+        }
+    }
+
     /// Shake for removals and out-of-line child releases inside `stmt`.
     fn disturb_reshaped(&mut self, stmt: &Value) {
         // @C190 — a removal proved to lie after a walk's current element moves nothing of it:
         // its loop variable keeps the state it had (`(I-Item)`, `(B-Disturb)`).
-        let spared: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = self
-            .proven
-            .spared_by(stmt, self.data)
-            .map(|views| {
-                views
-                    .iter()
-                    .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let spared = self.states_of(self.proven.spared_by(stmt, self.data).unwrap_or_default());
         let followed = self.followable_removal_links(stmt);
-        let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
+        let before: Vec<ViewState> = followed
             .iter()
             .map(|(e, _)| e)
             .chain(&kept_by_own_removal(stmt, self.data))
@@ -2348,16 +2361,7 @@ impl ViewWalk<'_> {
                 r.follow_removal(std::ptr::from_ref(stmt), *e, false, *keep);
             }
         }
-        for (view, shaken, out) in spared.into_iter().chain(before) {
-            match shaken {
-                Some(d) => self.shaken.insert(view, d),
-                None => self.shaken.remove(&view),
-            };
-            match out {
-                Some(d) => self.out.insert(view, d),
-                None => self.out.remove(&view),
-            };
-        }
+        self.restore_states(spared.into_iter().chain(before));
     }
 
     /// [`Self::disturb_reshaped`] for every view, the proved ones included.
@@ -2638,6 +2642,12 @@ impl ViewWalk<'_> {
         let Some(disturbed) = self.disturbed else {
             return;
         };
+        // `(I-Item)` — a call its walk follows leaves the loop variable naming its element.
+        let views = self.proven.spared_by_calls(stmt, &|n| match n {
+            Value::Call(d, _) => disturbed.contains_key(d),
+            n => matches!(n, Value::CallRef(..)),
+        });
+        let spared = self.states_of(&views);
         let (hits, nulled) = self.call_disturbances(disturbed, stmt);
         // @C193, @PLN236 C13 step 2 — a callee that only appends keeps every position: the links
         // an append written here would leave open are followed across the call too.
@@ -2682,6 +2692,7 @@ impl ViewWalk<'_> {
         for (place, at, callee, span) in nulled {
             self.end_covered_captures(place, span, at, None, Some(callee));
         }
+        self.restore_states(spared.into_iter());
         self.release_followed(kept);
     }
 
@@ -2945,19 +2956,10 @@ impl ViewWalk<'_> {
     fn disturb_grown(&mut self, stmt: &Value) {
         // @C190 — an insert whose walk's loop variable is re-aimed beside it (`(I-Item)`):
         // the loop variable keeps the state it had, as for a proved removal.
-        let spared: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = self
-            .proven
-            .spared_by(stmt, self.data)
-            .map(|views| {
-                views
-                    .iter()
-                    .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let spared = self.states_of(self.proven.spared_by(stmt, self.data).unwrap_or_default());
         // @PLN236 C13 step 1 — a link an insert in its block is followed past keeps its state.
         let followed = self.followable_insert_links(stmt);
-        let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
+        let before: Vec<ViewState> = followed
             .iter()
             .map(|(v, _)| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
             .collect();
@@ -2969,16 +2971,7 @@ impl ViewWalk<'_> {
                 r.follow_removal(at, *e, true, *keep);
             }
         }
-        for (view, shaken, out) in spared.into_iter().chain(before) {
-            match shaken {
-                Some(d) => self.shaken.insert(view, d),
-                None => self.shaken.remove(&view),
-            };
-            match out {
-                Some(d) => self.out.insert(view, d),
-                None => self.out.remove(&view),
-            };
-        }
+        self.restore_states(spared.into_iter().chain(before));
     }
 
     /// [`Self::disturb_grown`] for every view, the spared ones included.

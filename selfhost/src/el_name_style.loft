@@ -41,8 +41,8 @@ pub fn check_params(e: el::El, params: const vector<integer>) {
   }
 }
 
-// The names a declaration makes are asked when it is made, so that one refused for its name as well tells both; a type
-// variable's and an interface's when the whole program is known.
+// The names a declaration makes are asked when it is made, so that one refused for its name as well tells both, also in a
+// program that the first pass refuses; a type variable's and an interface's when the whole program is known.
 pub fn check(e: el::El, item: integer) {
   if e.default { return; }
   made = el::declares(e);
@@ -87,6 +87,7 @@ pub fn check(e: el::El, item: integer) {
 }
 
 fn check_type_vars(e: el::El, tvars: const vector<integer>) {
+  if e.first_pass { return; }
   for t in tvars {
     match e.p.nodes[t]! {
       STVar { at, name } => if !is_camel(name) { refuse(e, at, name, "Type variable '{name}' must be CamelCase"); },

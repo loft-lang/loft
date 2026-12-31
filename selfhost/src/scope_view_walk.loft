@@ -2991,7 +2991,21 @@ fn callees_id(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node, stmt_id: intege
   }
   follow = w.reaim.on && callees_only_append(w, cache, b, n);
   kept = if follow { hold_followed(w, b, n, stmt_id) } else { [] };
+  // `@FR-I-Item` — a call its walk follows leaves the loop variable naming its element.
+  states: vector<integer> = [];
+  for v in scope_index_proof::spared_by_calls(w.proven, n, cache.dhas) {
+    if in_range(w, v) {
+      states += [v, w.shaken[v]!, w.shaken_by[v]!, w.out[v]!, w.out_c[v]!];
+    }
+  }
   via_calls_walk(w, cache, b, n);
+  for i in 0..len(states) / 5 {
+    v = states[i * 5]!;
+    w.shaken[v] = states[i * 5 + 1]!;
+    w.shaken_by[v] = states[i * 5 + 2]!;
+    w.out[v] = states[i * 5 + 3]!;
+    w.out_c[v] = states[i * 5 + 4]!;
+  }
   release_followed(w, kept);
   for i in 0..len(dead) / 3 {
     v = dead[i * 3]!;
