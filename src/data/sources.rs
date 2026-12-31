@@ -150,8 +150,9 @@ impl Data {
         let mut by_name: HashMap<String, Vec<(u32, u16)>> = HashMap::new();
         for d in 0..self.definitions() {
             let def = self.def(d);
+            let def_body = self.body(d);
             // user loft function: has a body and the `n_` user-fn prefix.
-            if def.code != Value::Null && def.name.starts_with("n_") {
+            if def_body.code != Value::Null && def.name.starts_with("n_") {
                 by_name
                     .entry(def.name.clone())
                     .or_default()
@@ -196,7 +197,8 @@ impl Data {
         let mut by_sym: HashMap<String, Vec<u16>> = HashMap::new();
         for d in 0..self.definitions() {
             let def = self.def(d);
-            if def.code == Value::Null
+            let def_body = self.body(d);
+            if def_body.code == Value::Null
                 && !def.native().is_empty()
                 && !self.binds_without_exporting(def)
             {
