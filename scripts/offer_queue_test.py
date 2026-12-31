@@ -248,14 +248,14 @@ class Parts(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
-    def gate(self, runs, jobs=()):
+    def gate(self, runs, jobs=(), pulls=False):
         def gh(args, **_):
             path = args[-1]
             status = path.split("status=")[1].split("&")[0] if "status=" in path else ""
             mine = [r for r in runs if r["status"] == status and ("event=pull_request" in path) == (r["event"] == "pull_request")]
             return mock.Mock(returncode=0, stderr="", stdout=json.dumps({"jobs": list(jobs)} if "/jobs" in path else {"workflow_runs": mine}))
         with mock.patch.object(q.subprocess, "run", gh), mock.patch("builtins.print"):
-            return q.gate(None)
+            return q.gate(mock.Mock(pulls=pulls))
 
     def run_(self, event, status="in_progress", path=".github/workflows/ci.yml"):
         return {"id": 1, "name": "x", "event": event, "status": status, "path": path, "head_branch": "b", "html_url": "u"}
@@ -265,6 +265,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.gate([self.run_("pull_request", "queued")]), 1)
         self.assertEqual(self.gate([self.run_("pull_request", path=".github/workflows/close-plans.yml")]), 0)
         self.assertEqual(self.gate([self.run_("push")]), 1)
+        self.assertEqual(self.gate([self.run_("push")], pulls=True), 0)
+        self.assertEqual(self.gate([self.run_("pull_request")], pulls=True), 1)
 
     def test_the_job_that_wakes_the_queue_is_not_waited_for(self):
         jobs = [{"name": "loft", "status": "completed"}, {"name": q.WAKES, "status": "in_progress"}]
