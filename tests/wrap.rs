@@ -1838,8 +1838,7 @@ fn run_test_inner(
     // A program whose `main` answers a value is started like any other, and the answer released.
     let main = p_data.def_nr("n_main");
     if all_fns.is_empty() && main != u32::MAX {
-        let hidden = |label: &str| label.starts_with("__work_") || label.starts_with("__ref_");
-        if (p_data.def(main).attributes().iter()).all(|a| hidden(a.label())) {
+        if p_data.def(main).attributes().iter().all(|a| a.hidden) {
             all_fns.push("main".to_string());
         }
     }
