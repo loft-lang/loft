@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/el_ex_tuple.loft
+port	lib/loft_bgen/src/bgen_tuple.loft
+registered	@C139	The port keeps the decision in this file.	selfhost/src/el_definitions.loft
+registered	@F11	a catalogue tag, not a rule: each port file carries its own subsystem tag

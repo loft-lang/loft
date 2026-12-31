@@ -73,7 +73,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
         hd += 1;
       }
       tpos = el::pos_at(e, hd + 1);
-      td = if el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
+      td = if el::prelude_shadowed(e, name) { -1 } else { el::adoptable(e, el::def_nr(e, name), name) };
       if td >= 0 && el::def(e, td).def_type == el::DT_UNKNOWN && el::may_adopt(e, td) {
         e.b.data.definitions[td].def_type = el::DT_STRUCT;
         e.b.data.definitions[td].position = tpos;
@@ -142,7 +142,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
   nt = el::name_tok(e, at, name);
   // A struct of the program's own shadows a standard-library or imported one of the same name
   // (@PLN22 Phase 2): it is a new definition, not a clash.
-  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
+  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::adoptable(e, el::def_nr(e, name), name) };
   if e.first_pass {
     // A stub this file claimed for the name (`claim_declared_type_names`) is adopted — and so is
     // one a module this file imports left by constructing the type above it (loft#797,
@@ -371,10 +371,9 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           },
           _ => {}
         }
-        for a in el::def(e, d).attributes {
-          if a.name == fname {
-            el::refuse(e, "a duplicate struct field");
-          }
+        if len([for a in el::def(e, d).attributes if a.name == fname { 1 }]) > 0 {
+          el::error_past(e, el::name_tok(e, e.p.nodes[f].at, fname) + 1, "field `{fname}` is already declared");
+          continue;
         }
         a = el::attribute(fname, tp);
         if dv != null {

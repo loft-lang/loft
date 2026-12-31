@@ -104,6 +104,12 @@ fn checked_value(p: syntax::Syntax, idx: integer) -> integer {
   cur
 }
 
+// The function that the file being read calls by the bare `name`; -1 for none.  (Another file may have one of the name.)
+fn called_fn(cx: el::El, name: text) -> integer {
+  d = el::def_nr(cx, "n_{name}");
+  if d >= 0 && el::def(cx, d).def_type == el::DT_FUNCTION { d } else { -1 }
+}
+
 fn proj_recv_idx(p: syntax::Syntax, idx0: integer) -> integer {
   idx = checked_value(p, idx0);
   if idx < 0 || idx >= len(p.nodes) {
@@ -120,26 +126,26 @@ fn proj_recv_idx(p: syntax::Syntax, idx0: integer) -> integer {
 // Does a bind of `idx`, typed `tp`, copy a record member straight out of what a call answers
 // (`x = mk().r`)?  An element, a member that is a collection and a deeper read hold the whole
 // answer for as long as the name lives (`@FR-H-Drop`), so they copy nothing.
-fn copies_call_member(b: ir::Bundle, p: syntax::Syntax, idx: integer, tp: ir::TypeT) -> boolean {
-  if p.nodes[checked_value(p, idx)]! is SIndex || !(el_types::base(tp) is TyReference) || !type_refuses_copy(b, tp) {
+fn copies_call_member(b: ir::Bundle, cx: el::El, idx: integer, tp: ir::TypeT) -> boolean {
+  if cx.p.nodes[checked_value(cx.p, idx)]! is SIndex || !(el_types::base(tp) is TyReference) || !type_refuses_copy(b, tp) {
     return false;
   }
-  recv = proj_recv_idx(p, idx);
+  recv = proj_recv_idx(cx.p, idx);
   #ends "each round unwraps one SParen of the finite syntax tree"
-  while recv >= 0 && p.nodes[recv]! is SParen {
-    recv = match p.nodes[recv]! { SParen { e } => e ?? -1, _ => -1 };
+  while recv >= 0 && cx.p.nodes[recv]! is SParen {
+    recv = match cx.p.nodes[recv]! { SParen { e } => e ?? -1, _ => -1 };
   }
-  recv >= 0 && proj_recv_idx(p, recv) < 0 && is_temp_call_proj(b, p, idx)
+  recv >= 0 && proj_recv_idx(cx.p, recv) < 0 && is_temp_call_proj(b, cx, idx)
 }
 
-fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean {
-  cur = proj_recv_idx(p, idx);
+fn is_temp_call_proj(b: ir::Bundle, cx: el::El, idx: integer) -> boolean {
+  cur = proj_recv_idx(cx.p, idx);
   if cur < 0 {
     return false;
   }
   #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
-  while cur >= 0 && cur < len(p.nodes) {
-    nd = p.nodes[cur]!;
+  while cur >= 0 && cur < len(cx.p.nodes) {
+    nd = cx.p.nodes[cur]!;
     match nd {
       SMember { e, name: mname, call } => {
         if !call && e != null {
@@ -185,7 +191,7 @@ fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean 
         return false;
       }
       SBlock { stmts } => {
-        te = block_tail_expr(p, stmts);
+        te = block_tail_expr(cx.p, stmts);
         if te >= 0 {
           cur = te;
           continue;
@@ -197,13 +203,10 @@ fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean 
       SVecLit => { return true; }
       SCall { f } => {
         if f != null {
-          match p.nodes[f!]! {
+          match cx.p.nodes[f!]! {
             SName { name: cfn } => {
-              for cd in b.data.definitions {
-                if cd.def_type == 1 && cd.name == "n_{cfn}" && cd.returned_ref {
-                  return false;
-                }
-              }
+              d = called_fn(cx, cfn);
+              if d >= 0 && el::def(cx, d).returned_ref { return false; }
             }
             _ => {}
           }
@@ -276,37 +279,32 @@ fn type_spends_on_move(b: ir::Bundle, tp: ir::TypeT) -> boolean {
   def_exists_named(b, "t_{len(tnm)}{tnm}_OpDropAll")
 }
 
-fn syn_is_owned_generator_source(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {
+fn syn_is_owned_generator_source(b: ir::Bundle, cx: el::El, def: ir::Definition, idx0: integer) -> boolean {
   idx = idx0;
   #ends "unwraps at most finitely many SParen nodes"
-  while idx >= 0 && idx < len(p.nodes) && (p.nodes[idx]! is SParen) {
-    idx = match p.nodes[idx]! { SParen { e } => e ?? -1, _ => -1 };
+  while idx >= 0 && idx < len(cx.p.nodes) && (cx.p.nodes[idx]! is SParen) {
+    idx = match cx.p.nodes[idx]! { SParen { e } => e ?? -1, _ => -1 };
   }
-  if idx < 0 || idx >= len(p.nodes) {
+  if idx < 0 || idx >= len(cx.p.nodes) {
     return false;
   }
-  match p.nodes[idx]! {
+  match cx.p.nodes[idx]! {
     SName { name, member } => if member == "" {
       st = el_types::base(find_var_type(def.variables, name));
       (st is TyIterator) && len(el_types::deps(st)) == 0
     } else { false },
     SCall { f } => if f != null {
-      match p.nodes[f!]! {
+      match cx.p.nodes[f!]! {
         SName { name: cname, member: cmem } => if cmem == "" {
           vtp = el_types::base(find_var_type(def.variables, cname));
           match vtp {
             TyFunction { result } => { return el_types::base(result) is TyIterator; },
             _ => {}
           }
-          for cd in b.data.definitions {
-            if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
-              rt = el_types::base(cd.returned[0] ?? ir::TyVoid);
-              if (rt is TyIterator) && len(el_types::deps(rt)) == 0 {
-                return true;
-              }
-            }
-          }
-          false
+          d = called_fn(cx, cname);
+          if d < 0 { return false; }
+          rt = el_types::base(el::def(cx, d).returned[0] ?? ir::TyVoid);
+          (rt is TyIterator) && len(el_types::deps(rt)) == 0
         } else { false },
         _ => false
       }
@@ -406,7 +404,7 @@ struct SourceClass {
 #long "inherited"
 fn classify_syn_copy_source(
   b: ir::Bundle,
-  p: syntax::Syntax,
+  cx: el::El,
   def: ir::Definition,
   view_owners: vector<VarMove>,
   loop_vars: vector<VarMove>,
@@ -414,52 +412,52 @@ fn classify_syn_copy_source(
   idx0: integer,
   is_return: boolean
 ) -> SourceClass {
-  idx = checked_value(p, idx0);
+  idx = checked_value(cx.p, idx0);
   none = SourceClass { kind: "fresh", who: "", tp_name: "" };
-  if idx < 0 || idx >= len(p.nodes) {
+  if idx < 0 || idx >= len(cx.p.nodes) {
     return none;
   }
-  nd = p.nodes[idx]!;
+  nd = cx.p.nodes[idx]!;
   if nd is SParen { e } {
     if e == null {
       return none;
     }
-    res_p = classify_syn_copy_source(b, p, def, view_owners, loop_vars, caller_records, e!, is_return);
+    res_p = classify_syn_copy_source(b, cx, def, view_owners, loop_vars, caller_records, e!, is_return);
     return res_p;
   }
   if nd is SBlock { stmts } {
-    te = block_tail_expr(p, stmts);
+    te = block_tail_expr(cx.p, stmts);
     if te < 0 {
       return none;
     }
-    res_blk = classify_syn_copy_source(b, p, def, view_owners, loop_vars, caller_records, te, is_return);
+    res_blk = classify_syn_copy_source(b, cx, def, view_owners, loop_vars, caller_records, te, is_return);
     return res_blk;
   }
   if nd is SIf { then, other } {
-    c1 = classify_syn_copy_source(b, p, def, view_owners, loop_vars, caller_records, then, is_return);
+    c1 = classify_syn_copy_source(b, cx, def, view_owners, loop_vars, caller_records, then, is_return);
     if c1.kind != "fresh" {
       return c1;
     }
     if other == null {
       return none;
     }
-    res_if = classify_syn_copy_source(b, p, def, view_owners, loop_vars, caller_records, other!, is_return);
+    res_if = classify_syn_copy_source(b, cx, def, view_owners, loop_vars, caller_records, other!, is_return);
     return res_if;
   }
   if nd is SBin { op, l, r } {
     if op == "??" {
-      c1 = classify_syn_copy_source(b, p, def, view_owners, loop_vars, caller_records, l, is_return);
+      c1 = classify_syn_copy_source(b, cx, def, view_owners, loop_vars, caller_records, l, is_return);
       if c1.kind != "fresh" {
         return c1;
       }
-      res_b = classify_syn_copy_source(b, p, def, view_owners, loop_vars, caller_records, r, is_return);
+      res_b = classify_syn_copy_source(b, cx, def, view_owners, loop_vars, caller_records, r, is_return);
       return res_b;
     }
     return none;
   }
-  lends = lending_callee(b, p, idx);
+  lends = lending_callee(b, cx, idx);
   if lends >= 0 {
-    rname = lent_from(p, def, idx);
+    rname = lent_from(cx.p, def, idx);
     if rname == "" {
       return none;
     }
@@ -475,7 +473,7 @@ fn classify_syn_copy_source(
         if recv == null {
           return none;
         }
-        rname = syn_root_var(p, recv!);
+        rname = syn_root_var(cx.p, recv!);
         if rname == "" {
           // Member of a temporary literal or call result (`mk().inner` placed into a structure):
           // the temporary owns it and releases it, cascade included, so a copy of it is a second
@@ -494,7 +492,7 @@ fn classify_syn_copy_source(
       if recv == null {
         return none;
       }
-      rname = syn_root_var(p, recv!);
+      rname = syn_root_var(cx.p, recv!);
       owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
       if owner != "" && is_param_var(def, owner) {
         return SourceClass { kind: "caller", who: owner, tp_name: "" };
@@ -506,7 +504,7 @@ fn classify_syn_copy_source(
         if recv == null {
           return none;
         }
-        rname = syn_root_var(p, recv!);
+        rname = syn_root_var(cx.p, recv!);
         owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
         if owner != "" && is_param_var(def, owner) {
           return SourceClass { kind: "caller", who: owner, tp_name: "" };
@@ -555,11 +553,11 @@ fn classify_syn_copy_source(
 // The definition a call at `idx` reaches where that call LENDS (`-> const &R`), else -1: what it
 // answers is a member of what an argument holds (`@FR-B-RefType-Return`, `@FR-H-Copy-Refuse`, loft#3185).
 // `LOFT_NO_LENT_ANSWER_COPY=1` reads it as a value the call made.
-fn lending_callee(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> integer {
+fn lending_callee(b: ir::Bundle, cx: el::El, idx: integer) -> integer {
   if env_variable("LOFT_NO_LENT_ANSWER_COPY") != null {
     return -1;
   }
-  d = find_callee_def(p, b, idx);
+  d = find_callee_def(cx, b, idx);
   if d >= 0 && b.data.definitions[d]!.returned_ref { d } else { -1 }
 }
 
@@ -645,19 +643,19 @@ fn syn_tuple_place_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, i
 }
 
 // The element type of a collection expression `recv` when statically resolvable, or null.
-fn expr_collection_elem_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, recv0: integer) -> ir::TypeT? {
-  idx = checked_value(p, recv0);
-  if idx < 0 || idx >= len(p.nodes) {
+fn expr_collection_elem_type(b: ir::Bundle, cx: el::El, def: ir::Definition, recv0: integer) -> ir::TypeT? {
+  idx = checked_value(cx.p, recv0);
+  if idx < 0 || idx >= len(cx.p.nodes) {
     return null;
   }
-  match p.nodes[idx]! {
-    SParen { e } => if e != null { expr_collection_elem_type(b, p, def, e!) } else { null },
+  match cx.p.nodes[idx]! {
+    SParen { e } => if e != null { expr_collection_elem_type(b, cx, def, e!) } else { null },
     SName { name } => match el_types::base(find_var_type(def.variables, name)) {
       TyVector { inner } => inner,
       _ => null
     },
     SMember { e: mrecv, name: fname, call: mcall } => if !mcall && mrecv != null {
-      rname = syn_root_var(p, mrecv!);
+      rname = syn_root_var(cx.p, mrecv!);
       if rname != "" {
         rtp = el_types::base(find_var_type(def.variables, rname));
         if rtp is TyReference { n } {
@@ -688,23 +686,17 @@ fn expr_collection_elem_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definiti
       null
     } else { null },
     SCall { f } => if f != null {
-      match p.nodes[f!]! {
+      match cx.p.nodes[f!]! {
         SName { name: cname, member: cmem } => if cmem == "" {
-          for cd in b.data.definitions {
-            if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
-              match el_types::base(cd.returned[0] ?? ir::TyVoid) {
-                TyVector { inner: rfi } => { return rfi; },
-                _ => { return null; }
-              }
-            }
-          }
-          null
+          d = called_fn(cx, cname);
+          if d < 0 { return null; }
+          match el_types::base(el::def(cx, d).returned[0] ?? ir::TyVoid) { TyVector { inner: rfi } => rfi, _ => null }
         } else { null },
         _ => null
       }
     } else { null },
     SIndex { e: irecv, range: irng } => if !irng && irecv != null {
-      up = expr_collection_elem_type(b, p, def, irecv!);
+      up = expr_collection_elem_type(b, cx, def, irecv!);
       if up == null {
         null
       } else {
@@ -719,16 +711,16 @@ fn expr_collection_elem_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definiti
 }
 
 #long "inherited"
-fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {
-  idx = checked_value(p, idx0);
-  if idx < 0 || idx >= len(p.nodes) {
+fn expr_type_refuses(b: ir::Bundle, cx: el::El, def: ir::Definition, idx0: integer) -> boolean {
+  idx = checked_value(cx.p, idx0);
+  if idx < 0 || idx >= len(cx.p.nodes) {
     return false;
   }
-  lends = lending_callee(b, p, idx);
+  lends = lending_callee(b, cx, idx);
   if lends >= 0 {
     return type_refuses_copy(b, b.data.definitions[lends]!.returned[0] ?? ir::TyVoid);
   }
-  nd = p.nodes[idx]!;
+  nd = cx.p.nodes[idx]!;
   match nd {
     SName { name } => {
       return type_refuses_copy(b, find_var_type(def.variables, name));
@@ -736,7 +728,7 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
     SMember { e: recv, name: fname, call: mcall } => {
       if !mcall {
         if recv == null { return false; }
-        rname = syn_root_var(p, recv!);
+        rname = syn_root_var(cx.p, recv!);
         if rname != "" {
           rtp = el_types::base(find_var_type(def.variables, rname));
           if rtp is TyReference { n } {
@@ -763,11 +755,11 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
     }
     STupleGet { e: recv, index } => {
       if recv == null { return false; }
-      rname = syn_root_var(p, recv!);
+      rname = syn_root_var(cx.p, recv!);
       if rname != "" {
         // The receiver's own type, a nested projection followed down (`t.0.1` reads member 1
         // of `t.0`, not of `t`).
-        rtp = el_types::base(syn_tuple_place_type(b, p, def, recv!) ?? find_var_type(def.variables, rname));
+        rtp = el_types::base(syn_tuple_place_type(b, cx.p, def, recv!) ?? find_var_type(def.variables, rname));
         if rtp is TyTuple { elems } {
           if index >= 0 && index < len(elems) {
             return type_refuses_copy(b, elems[index]!);
@@ -784,13 +776,13 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
     SIndex { e: recv, range: is_rng } => {
       if !is_rng {
         if recv == null { return false; }
-        etp = expr_collection_elem_type(b, p, def, recv!);
+        etp = expr_collection_elem_type(b, cx, def, recv!);
         if etp != null {
           return type_refuses_copy(b, etp!);
         }
         // An element releases what its collection does (loft#3008), whether a name, a member, a call or a
         // literal answers that collection.
-        return slice_copies(b, p, def, recv!);
+        return slice_copies(b, cx, def, recv!);
       }
     }
     SStructLit { name: sname, base } => {
@@ -803,18 +795,18 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
       }
     }
     SBlock { stmts } => {
-      te = block_tail_expr(p, stmts);
+      te = block_tail_expr(cx.p, stmts);
       if te >= 0 {
-        rb = expr_type_refuses(b, p, def, te);
+        rb = expr_type_refuses(b, cx, def, te);
         return rb;
       }
       return false;
     }
     SMatch { arms } => {
       for a in arms {
-        match p.nodes[a]! {
+        match cx.p.nodes[a]! {
           SArm { body: ab } => {
-            if ab != null && expr_type_refuses(b, p, def, ab!) {
+            if ab != null && expr_type_refuses(b, cx, def, ab!) {
               return true;
             }
           }
@@ -824,25 +816,25 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
       return false;
     }
     SIf { then, other } => {
-      r1 = expr_type_refuses(b, p, def, then);
+      r1 = expr_type_refuses(b, cx, def, then);
       if r1 { return true; }
       if other != null {
-        r2 = expr_type_refuses(b, p, def, other!);
+        r2 = expr_type_refuses(b, cx, def, other!);
         return r2;
       }
       return false;
     }
     SBin { op, l, r } => {
       if op == "??" {
-        r1 = expr_type_refuses(b, p, def, l);
+        r1 = expr_type_refuses(b, cx, def, l);
         if r1 { return true; }
-        r2 = expr_type_refuses(b, p, def, r);
+        r2 = expr_type_refuses(b, cx, def, r);
         return r2;
       }
     }
     SParen { e } => {
       if e != null {
-        rp = expr_type_refuses(b, p, def, e!);
+        rp = expr_type_refuses(b, cx, def, e!);
         return rp;
       }
       return false;
@@ -971,12 +963,12 @@ fn check_placed_expr(
     },
     _ => {}
   }
-  if !expr_type_refuses(b, p, def, expr_idx) {
+  if !expr_type_refuses(b, e, def, expr_idx) {
     return;
   }
   leaf_at = syn_node_at(p, expr_idx);
   use_at = if leaf_at > 0 { leaf_at } else { at };
-  sc = classify_syn_copy_source(b, p, def, view_owners, loop_vars, caller_records, expr_idx, is_return);
+  sc = classify_syn_copy_source(b, e, def, view_owners, loop_vars, caller_records, expr_idx, is_return);
   if sc.kind != "fresh" {
     emit_copy_refusal(e, use_at, sc.kind, sc.who, sc.tp_name);
   }
@@ -1160,7 +1152,7 @@ fn check_bind_slot(
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
   }
-  root = if lending_callee(b, p, expr_idx) >= 0 { lent_from(p, def, expr_idx) } else { bound_member_root(p, expr_idx) };
+  root = if lending_callee(b, e, expr_idx) >= 0 { lent_from(p, def, expr_idx) } else { bound_member_root(p, expr_idx) };
   if root != "" {
     if !lifted {
       upsert_view_owner(view_owners, lname, resolve_view_owner(view_owners, root));
@@ -1334,7 +1326,7 @@ fn check_structure_slot(
     }
     return;
   }
-  if !expr_type_refuses(b, p, def, expr_idx) {
+  if !expr_type_refuses(b, e, def, expr_idx) {
     if allow_local_move {
       match nd {
         SName { name: vnm, member: vmemb } => {
@@ -1362,7 +1354,7 @@ fn check_structure_slot(
   }
   leaf_at = syn_node_at(p, expr_idx);
   use_at = if leaf_at > 0 { leaf_at } else { at };
-  sc = classify_syn_copy_source(b, p, def, view_owners, loop_vars, caller_records, expr_idx, false);
+  sc = classify_syn_copy_source(b, e, def, view_owners, loop_vars, caller_records, expr_idx, false);
   if sc.kind == "var" && allow_local_move {
     for mv in moved_vars {
       if mv.name == sc.who {
@@ -1562,7 +1554,7 @@ fn walk_fn_lints(
       saved_def_len = len(loop_defined);
       raw_src = syn_root_var(cx.p, source);
       src_owner = if raw_src == "" { "" } else { resolve_view_owner(view_owners, raw_src) };
-      if !syn_is_owned_generator_source(b, cx.p, def, source) {
+      if !syn_is_owned_generator_source(b, cx, def, source) {
         for bn in fbinds {
           loop_vars += [VarMove { name: bn, moved_line: 0, owner: src_owner }];
         }
@@ -1671,7 +1663,7 @@ fn walk_fn_lints(
           if is_proj_view {
             pr = proj_recv_idx(cx.p, rhs!);
             rname = if pr >= 0 { syn_root_var(cx.p, pr) } else { "" };
-            if rname == "" && copies_call_member(b, cx.p, rhs!, find_var_type(def.variables, lname)) {
+            if rname == "" && copies_call_member(b, cx, rhs!, find_var_type(def.variables, lname)) {
               emit_copy_refusal(cx, at, "container", "", "");
             } else {
               owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
@@ -1699,7 +1691,7 @@ fn walk_fn_lints(
       match tnd {
         SMember { e: recv, call: tcall } => {
           if !tcall && recv != null {
-            rc_fn = temp_copy_return_callee(cx.p, b, recv!);
+            rc_fn = temp_copy_return_callee(cx, b, recv!);
             if rc_fn != "" && !diagnostics::switched_off("LOFT_NO_LOST_TEMP_WRITE") {
               el::diag_warn(
                 cx,
@@ -1708,7 +1700,7 @@ fn walk_fn_lints(
                 "this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back."
               );
               diagnostics::fix_last(cx.diags, "write the element itself instead of a call that returns it", "the write is meant to reach what the call read it from", "reference · @F21");
-              place_return_fix(cx, b, find_callee_def(cx.p, b, recv!));
+              place_return_fix(cx, b, find_callee_def(cx, b, recv!));
             }
           }
         }
@@ -1739,7 +1731,7 @@ fn walk_fn_lints(
             if is_proj_view {
               pr = proj_recv_idx(cx.p, rhs!);
               rname = if pr >= 0 { syn_root_var(cx.p, pr) } else { "" };
-              if rname == "" && copies_call_member(b, cx.p, rhs!, find_var_type(def.variables, rebind_var)) {
+              if rname == "" && copies_call_member(b, cx, rhs!, find_var_type(def.variables, rebind_var)) {
                 emit_copy_refusal(cx, at, "container", "", "");
               } else {
                 owner = if rname == "" { "" } else { resolve_view_owner(view_owners, rname) };
@@ -1850,20 +1842,16 @@ fn body_writes_param_field(b: ir::Bundle, n: ir::Node, pvar: integer) -> boolean
   false
 }
 
-fn find_callee_def(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> integer {
-  if idx < 0 || idx >= len(p.nodes) {
+fn find_callee_def(cx: el::El, b: ir::Bundle, idx: integer) -> integer {
+  if idx < 0 || idx >= len(cx.p.nodes) {
     return -1;
   }
-  match p.nodes[idx]! {
+  match cx.p.nodes[idx]! {
     SCall { f: cf } => {
       if cf != null {
-        match p.nodes[cf!]! {
+        match cx.p.nodes[cf!]! {
           SName { name: cfn, member: cm } => if cm == "" {
-            for cd in b.data.definitions {
-              if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cfn}" {
-                return cd#index;
-              }
-            }
+            return called_fn(cx, cfn);
           },
           _ => {}
         }
@@ -1898,8 +1886,8 @@ fn place_return_fix(e: el::El, b: ir::Bundle, d: integer) {
   }
 }
 
-fn temp_copy_return_callee(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> text {
-  d = find_callee_def(p, b, idx);
+fn temp_copy_return_callee(cx: el::El, b: ir::Bundle, idx: integer) -> text {
+  d = find_callee_def(cx, b, idx);
   if d < 0 {
     return "";
   }
@@ -1927,32 +1915,32 @@ fn temp_copy_return_callee(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> te
 }
 
 // Does a slice of the vector at `recv` copy elements that release something (`@FR-H-Copy-Refuse`)?
-fn slice_copies(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, recv: integer) -> boolean {
-  if expr_type_refuses(b, p, def, recv) {
+fn slice_copies(b: ir::Bundle, cx: el::El, def: ir::Definition, recv: integer) -> boolean {
+  if expr_type_refuses(b, cx, def, recv) {
     return true;
   }
-  cur = checked_value(p, recv);
-  if cur < 0 || cur >= len(p.nodes) {
+  cur = checked_value(cx.p, recv);
+  if cur < 0 || cur >= len(cx.p.nodes) {
     return false;
   }
-  match p.nodes[cur]! {
+  match cx.p.nodes[cur]! {
     SCall { f } => if f != null {
-      match p.nodes[f!]! {
-        SName { name, member } => member == "" && len([for cd in b.data.definitions if cd.def_type == el::DT_FUNCTION && cd.name == "n_{name}" && type_refuses_copy(b, cd.returned[0] ?? ir::TyVoid) { 1 }]) > 0,
+      match cx.p.nodes[f!]! {
+        SName { name, member } => member == "" && called_fn(cx, name) >= 0 && type_refuses_copy(b, el::def(cx, called_fn(cx, name)).returned[0] ?? ir::TyVoid),
         _ => false
       }
     } else { false },
-    SVecLit { items } => len([for it in items if literal_item_refuses(b, p, def, it) { 1 }]) > 0,
-    SParen { e } => if e != null { slice_copies(b, p, def, e!) } else { false },
+    SVecLit { items } => len([for it in items if literal_item_refuses(b, cx, def, it) { 1 }]) > 0,
+    SParen { e } => if e != null { slice_copies(b, cx, def, e!) } else { false },
     _ => false
   }
 }
 
 // Does an item of a vector literal make a value that releases something?
-fn literal_item_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, item: integer) -> boolean {
-  match p.nodes[checked_value(p, item)]! {
+fn literal_item_refuses(b: ir::Bundle, cx: el::El, def: ir::Definition, item: integer) -> boolean {
+  match cx.p.nodes[checked_value(cx.p, item)]! {
     SStructLit { name } => len([for sd in b.data.definitions if (sd.def_type == el::DT_STRUCT || sd.def_type == el::DT_ENUM) && sd.name == name && type_refuses_copy(b, ir::TyReference { n: sd#index, dep: [] }) { 1 }]) > 0,
-    _ => slice_copies(b, p, def, item)
+    _ => slice_copies(b, cx, def, item)
   }
 }
 
@@ -2079,11 +2067,7 @@ fn walk_expr_structures(
           SName { name: cname, member: cmem } => {
             if cmem == "" {
               callee_nm = cname;
-              for cd in b.data.definitions {
-                if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
-                  callee_d = cd#index;
-                }
-              }
+              callee_d = called_fn(cx, cname);
             }
           }
           _ => {}
@@ -2092,7 +2076,7 @@ fn walk_expr_structures(
       for a in args {
         ai = a#index;
         ae_idx = match cx.p.nodes[a]! { SArg { e: ae } => ae ?? a, _ => a };
-        if callee_d >= 0 && temp_copy_return_callee(cx.p, b, ae_idx) != "" {
+        if callee_d >= 0 && temp_copy_return_callee(cx, b, ae_idx) != "" {
           cdef = b.data.definitions[callee_d]!;
           if ai < len(cdef.attributes) && !cdef.attributes[ai]!.hidden && !((cdef.attributes[ai]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
             pname = cdef.attributes[ai]!.name;
@@ -2112,7 +2096,7 @@ fn walk_expr_structures(
               );
               diagnostics::fix_last(cx.diags, "pass the element itself instead of a call that returns it", "the write is meant to reach what the call read it from", "reference · @F21");
               diagnostics::fix_last(cx.diags, "declare the parameter `&{pname}` so the write is delivered", "the accessor is meant to be written through", "reference · @F21");
-              place_return_fix(cx, b, find_callee_def(cx.p, b, ae_idx));
+              place_return_fix(cx, b, find_callee_def(cx, b, ae_idx));
             }
           }
         }
@@ -2139,7 +2123,7 @@ fn walk_expr_structures(
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
     }
     SIndex { at: slice_at, e: se, keys, hi, range } => {
-      if range && se != null && slice_copies(b, cx.p, def, se!) {
+      if range && se != null && slice_copies(b, cx, def, se!) {
         // A slice is a vector of its own, copied out of the one it is taken from, wherever it stands
         // (a loop's own source walks the elements in place, `walk_loop_source`).
         s_root = syn_root_var(cx.p, se!);
@@ -2182,7 +2166,7 @@ fn walk_expr_structures(
       raw_src = syn_root_var(cx.p, source);
       src_owner = if raw_src == "" { "" } else { resolve_view_owner(view_owners, raw_src) };
       inner_lv: vector<VarMove> = [for lv in loop_vars { lv }];
-      if !syn_is_owned_generator_source(b, cx.p, def, source) {
+      if !syn_is_owned_generator_source(b, cx, def, source) {
         for bn in fbinds {
           inner_lv += [VarMove { name: bn, moved_line: 0, owner: src_owner }];
         }

@@ -649,6 +649,19 @@ pub fn hidden_return_buffer_attr(d: ir::Definition) -> integer? {
   null
 }
 
+// Is the answer of `d` bound by a copy: may it be a record the caller handed over?  (With
+// `LOFT_NO_REASSIGN_COPY` only a call that takes a record copies, the raw path that the fuzz gate's
+// control needs.)
+fn copies_the_answer_of(d: ir::Definition) -> boolean {
+  if env_variable("LOFT_NO_REASSIGN_COPY") == null {
+    return !return_adopts_fresh_store(d);
+  }
+  for a in d.attributes {
+    if !a.hidden && match base(a.typedef[0] ?? ir::TyVoid) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false } { return true; }
+  }
+  false
+}
+
 // An empty return dep, or the lone `["??"]`
 // one-buffer marker (`u16::MAX`).
 pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
@@ -4385,7 +4398,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     // callee's minted store (@PLN164 B1).  A method takes the caller's buffer as a global does,
     // so the fact is read for both (`is_loft_defined`, loft#810).
     cd = &b.data.definitions[callee!]!;
-    if !return_adopts_fresh_store(cd)
+    if copies_the_answer_of(cd)
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == own::MAX && stashed) && alias_v)
         && !var.view_elided

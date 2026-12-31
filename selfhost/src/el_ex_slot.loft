@@ -107,7 +107,7 @@ fn nullable_slot_write_of(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref
 }
 
 // Is `x` another slot of the tagged type `syn`, copied as it lies, tag and payload?  A literal with such
-// a field that reads the record it replaces is built apart (`el_ex_place::variant_field_reads`,
+// a field that reads the record it replaces is built apart (`el_ex_place_type::variant_field_reads`,
 // `@FR-E-Asgn`), so the slot copied is never one the literal has cleared.
 pub fn copies_slot(e: el::El, x: Ex, syn: integer) -> boolean {
   is_nullable_wrapper(e, x.tp) && el_types::struct_enum_def(x.tp) == syn

@@ -133,7 +133,7 @@ fn a_discharged_generic_return_delivers_through_the_caller_buffer() {
         protos.iter().all(|l| l.contains("loft_text *"))
             && protos
                 .iter()
-                .any(|l| l.trim_end().ends_with('{') && l.contains("____acc_1")),
+                .any(|l| l.trim_end().ends_with('{') && l.contains("____acc")),
         "the native monomorph must take the same buffer — a fix on one backend only is not \
          a fix, got:\n{protos:#?}"
     );

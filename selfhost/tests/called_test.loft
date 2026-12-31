@@ -33,7 +33,7 @@ fn test_a_test_run_warns_as_a_plain_one() { called::holds("calls_lints_in_tests"
 fn test_what_an_author_is_told() { called::holds("calls_authors", 13); }
 
 // A name another file declares: declared again here, imports away, or behind a bare `use`.
-fn test_what_is_said_of_a_name_of_another_file() { called::holds("calls_names", 9); }
+fn test_what_is_said_of_a_name_of_another_file() { called::holds("calls_names", 10); }
 
 // A write into a copy that nothing reads: where it is told, and where it is not.
 fn test_a_write_that_is_lost_is_told() { called::holds("calls_lost_writes", 32); }
@@ -60,5 +60,8 @@ fn test_what_is_warned_or_refused_in_two_wordings() { called::holds("calls_warne
 // What the two halves say in words of their own: a null put into a tuple, `&` where it does not belong, a type of a
 // library that is not imported, a copy that could not be a move, and what the stores hold.
 fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 16); }
+// A message about a value stands where the value ends, on its own line, as an editor shows it.
+fn test_where_a_message_stands() { called::holds("calls_places", 9); }
+
 
 fn test_a_warning_that_is_switched_off() { called::holds("calls_opt_outs", 3); }

@@ -30,7 +30,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
-use el_ex_place;
+use el_ex_place_compound;
 use el_ex_object;
 use el_ex_member;
 use el_ex_call;
@@ -841,7 +841,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
   }
   v0 = stored(e, vars, x, et);
   if v0 == null {
-    if !el_types::is_unknown(x.tp) { el::mistake(e, rhs, "Cannot assign {el_convert::source_type_name(e, x.tp)} to a field of type {el_convert::source_type_name(e, et)}"); }
+    if !el_types::is_unknown(x.tp) { el::mistake_past(e, el::past_node(e, rhs), "Cannot assign {el_convert::source_type_name(e, x.tp)} to a field of type {el_convert::source_type_name(e, et)}"); }
     return ex(ir::NdNull, ir::TyVoid);
   }
   v = v0!;
@@ -1560,7 +1560,7 @@ pub fn compound_discharge(e: el::El, vars: el_vars::Vars, qat: integer, op: text
     return null;
   }
   if sv is TyText {
-    cw = el_ex_place::compound(e, vars, op, inner, rhs);
+    cw = el_ex_place_compound::compound(e, vars, op, inner, rhs);
     if e.first_pass || op != "+=" {
       return cw;
     }
@@ -1568,7 +1568,7 @@ pub fn compound_discharge(e: el::El, vars: el_vars::Vars, qat: integer, op: text
     return ex(ir::NdInsert { items: [tseed, cw.code] }, ir::TyVoid);
   }
   if e.first_pass {
-    el_ex_place::note_compound_param(e, vars, v, op);
+    el_ex_place_compound::note_compound_param(e, vars, v, op);
   }
   lx = postfix(e, vars, qat, "?", inner);
   rx = el_ex_assign::expression(e, vars, rhs);

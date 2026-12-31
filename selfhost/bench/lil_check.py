@@ -372,6 +372,7 @@ class Said:
     one thread, so what was said there since `begin` is that program's."""
 
     LINES = 4
+    HELD = 40
     TELLS = re.compile(r"FAIL|error|panick|assert|refused|unscoped|unpassed|not carried|stopped|not freed|got ", re.I)
 
     def __init__(self):
@@ -398,6 +399,9 @@ class Said:
         """The first lines of `text` that name the failure, or its last ones."""
         lines = [re.sub(r"\s+", " ", x).strip()[:300] for x in text.replace(ROOT + os.sep, "").splitlines()
                  if x.strip() and not x.startswith("test result:")]
+        at = next((k for k, x in enumerate(lines) if x.startswith("== ")), None)
+        if at is not None:  # a held call that differs: the case, what was said and what was not
+            return lines[max(at - 1, 0):at + self.HELD]
         return (list(dict.fromkeys(x for x in lines if self.TELLS.search(x))) or lines[-self.LINES:])[:self.LINES]
 
     def lines(self):
