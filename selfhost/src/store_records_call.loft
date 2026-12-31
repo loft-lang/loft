@@ -611,6 +611,35 @@ pub fn keyed_remint_container(r: Run, x: integer, rv: integer) -> boolean {
   keyed_remint(r, x) && iset_has(r.field_views, pair_u16(x, rv))
 }
 
+// The source of a return copy (`__ret_src_N`) that `x`, about to be re-minted, holds: one that
+// names all `x` may hold, with no `OpDistinctStore` around the re-mint to tell the two apart.  The
+// copy then reads what the re-mint cleared (`@FR-H-CopySelf`, loft#3614).
+fn copy_source_in(r: Run, st: State, x: integer) -> integer? {
+  held = [for p in state_pts(st, x) if p.kind != PT_NULL { p }];
+  if len(held) == 0 {
+    return null;
+  }
+  for ve in st.vars {
+    if run_label(r, ve.v).starts_with("__ret_src_") {
+      names_all = true;
+      for p in held {
+        if !pts_has(ve.pts, p) {
+          names_all = false;
+        }
+      }
+      for gp in r.distinct_guards {
+        if gp == pair_u16(ve.v, x) || gp == pair_u16(x, ve.v) {
+          names_all = false;
+        }
+      }
+      if names_all {
+        return ve.v;
+      }
+    }
+  }
+  null
+}
+
 // A re-mint of `x`'s store ends the records placed in it (`@FR-H-RefHome`) and every name left
 // naming `x`'s record (`@FR-O-Detach`); a `&` link on either side is the same place under two
 // names (`@FR-B-Ref-Alias`) and stays.  A bound join (`___ret_join_N`) is the value a return
@@ -945,6 +974,10 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
         if p.kind == PT_PARAM && keyed_remint_container(r, x, p.param) {
           add_finding(r, "wrong-end", UMAX, "the re-mint of {var_name(r, x)} clears the caller's store `{var_name(r, p.param)}`");
         }
+      }
+      source = copy_source_in(r, st, x);
+      if source != null {
+        add_finding(r, "wrong-end", UMAX, "the re-mint of {var_name(r, x)} clears `{var_name(r, source!)}`, which the copy after it reads");
       }
       kept: vector<Pt> = [];
       for p in cur {

@@ -10,6 +10,20 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### An arm that hands on a generic's list releases its own list alone
+
+`materialize_vector_arms_collect` released the backing an arm's block type names, meant for a literal that lost its borrow
+list.  The arm of a generic call carries the type of the whole branch, so that was the other arm's backing, which this
+path never wrote (`@FR-H-Free`).  An arm whose own local was released releases nothing more.  No release carried it.
+
+### A `??` answer is not copied out of a buffer already cleared (loft#3614)
+
+In a circle of calls, `f(h!.n) ?? Leaf { … }` at a tail or a `return` leaves the `??` temp in the return buffer.  The copy
+read it through a handle (`__ret_src_N`), so `Parser::delivered_leaf_reads` did not see that the source was the buffer,
+and the buffer was cleared before the copy (`@FR-F-Ret`, `@FR-H-CopySelf`).  It reads what the handle is bound from now
+(`LOFT_NO_BOUND_SOURCE_READ=1` does not), and the store records report such a clear (`copy_source_in`).  No release
+carried the fault.
+
 ### A statement whose answer is dropped counts as the write it is (loft#3602)
 
 `use_analysis::Uses::visit` (in loft `scope_use_analysis::visit`), which finds the copies a view can stand in for

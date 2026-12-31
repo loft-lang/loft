@@ -678,6 +678,32 @@ impl Run<'_> {
         }
     }
 
+    /// The source of a return copy (`__ret_src_N`) that `x`, about to be re-minted, holds: one
+    /// that names all `x` may hold, with no `OpDistinctStore` around the re-mint to tell the two
+    /// apart, is what `x` holds on the path that runs.  The copy then reads what the re-mint
+    /// cleared (`@FR-H-CopySelf`, loft#3614).  Not a store of this frame's alone: the buffer names
+    /// the caller's store or a place in one, whose content ends while the store stays.
+    fn copy_source_in(&self, st: &State, x: u16) -> Option<u16> {
+        let held: Vec<Pt> = Self::pts(st, x)
+            .into_iter()
+            .filter(|p| *p != Pt::Null)
+            .collect();
+        if held.is_empty() {
+            return None;
+        }
+        st.vars
+            .iter()
+            .find(|(r, p)| {
+                self.var_label(**r).starts_with("__ret_src_")
+                    && held.iter().all(|h| p.contains(h))
+                    && !self
+                        .distinct_guards
+                        .iter()
+                        .any(|g| *g == (**r, x) || *g == (x, **r))
+            })
+            .map(|(r, _)| *r)
+    }
+
     /// The names the `OpDistinctStore(v, w)` tests around the step being read spare, sorted: a
     /// hook on `v` there does not run where its store is any of theirs.
     fn spared_by_guards(&self, v: u16) -> Vec<u16> {
@@ -1389,6 +1415,14 @@ impl Run<'_> {
                         format!("the re-mint of {xn} clears the caller's store `{rn}`"),
                     );
                 }
+            }
+            if let Some(source) = self.copy_source_in(&st, x) {
+                let (xn, sn) = (self.var_name(x), self.var_name(source));
+                self.find(
+                    "wrong-end",
+                    u32::MAX,
+                    format!("the re-mint of {xn} clears `{sn}`, which the copy after it reads"),
+                );
             }
             let kept: Pts = cur
                 .iter()
