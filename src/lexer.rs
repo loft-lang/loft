@@ -111,45 +111,71 @@ pub fn file_stamp(path: &str) -> Option<(u64, u64)> {
 /// first, so two positions in one file compare in one instruction — the property `Arc<str>`'s
 /// identity check gave the comparisons that read it, which a plain `&str` loses (every compare
 /// scanned two long paths).  Reads as a `str` everywhere one is expected.
-#[derive(Clone, Copy, Default)]
-pub struct FileName(&'static str);
+#[derive(Clone, Copy)]
+pub struct FileName(&'static SourceFile);
+
+/// One distinct file name, and what is asked of it for every definition the file holds.
+struct SourceFile {
+    name: &'static str,
+    /// [`crate::file_access::is_stdlib_source`] of the name.
+    stdlib: bool,
+}
+
+/// The name of no file.
+static NO_FILE: SourceFile = SourceFile {
+    name: "",
+    stdlib: false,
+};
+
+impl Default for FileName {
+    fn default() -> Self {
+        no_file()
+    }
+}
 
 impl FileName {
     /// The name, for as long as the process runs.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        self.0
+        self.0.name
+    }
+
+    /// Is this a file of the shipped standard library
+    /// ([`crate::file_access::is_stdlib_source`])?
+    #[must_use]
+    pub fn is_stdlib(self) -> bool {
+        self.0.stdlib
     }
 }
 
 impl std::ops::Deref for FileName {
     type Target = str;
     fn deref(&self) -> &str {
-        self.0
+        self.0.name
     }
 }
 
 impl AsRef<str> for FileName {
     fn as_ref(&self) -> &str {
-        self.0
+        self.0.name
     }
 }
 
 impl AsRef<std::ffi::OsStr> for FileName {
     fn as_ref(&self) -> &std::ffi::OsStr {
-        std::ffi::OsStr::new(self.0)
+        std::ffi::OsStr::new(self.0.name)
     }
 }
 
 impl AsRef<std::path::Path> for FileName {
     fn as_ref(&self) -> &std::path::Path {
-        std::path::Path::new(self.0)
+        std::path::Path::new(self.0.name)
     }
 }
 
 impl PartialEq for FileName {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self.0, other.0) || self.0 == other.0
+        std::ptr::eq(self.0, other.0) || self.0.name == other.0.name
     }
 }
 
@@ -157,31 +183,31 @@ impl Eq for FileName {}
 
 impl PartialEq<str> for FileName {
     fn eq(&self, other: &str) -> bool {
-        self.0 == other
+        self.0.name == other
     }
 }
 
 impl PartialEq<&str> for FileName {
     fn eq(&self, other: &&str) -> bool {
-        self.0 == *other
+        self.0.name == *other
     }
 }
 
 impl std::hash::Hash for FileName {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
+        self.0.name.hash(state);
     }
 }
 
 impl std::fmt::Display for FileName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
+        f.write_str(self.0.name)
     }
 }
 
 impl std::fmt::Debug for FileName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(self.0, f)
+        std::fmt::Debug::fmt(self.0.name, f)
     }
 }
 
@@ -207,7 +233,7 @@ impl From<String> for FileName {
 /// runtime error raised outside any source.
 #[must_use]
 pub fn no_file() -> FileName {
-    FileName("")
+    FileName(&NO_FILE)
 }
 
 /// The process-wide copy of a file name, made once per distinct name and never freed: the
@@ -219,20 +245,25 @@ pub fn intern_file(name: &str) -> FileName {
     if name.is_empty() {
         return no_file();
     }
-    static NAMES: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
+    static NAMES: OnceLock<Mutex<std::collections::HashMap<&'static str, FileName>>> =
+        OnceLock::new();
     // Room for every name a process meets, so a compile never pays the set's growth: a
     // growth lands on whichever compile crosses a capacity step, and made two identical
     // compiles allocate differently (the front-end pins, loft#1772).
-    let names = NAMES.get_or_init(|| Mutex::new(std::collections::HashSet::with_capacity(256)));
+    let names = NAMES.get_or_init(|| Mutex::new(std::collections::HashMap::with_capacity(256)));
     let mut names = names
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(&known) = names.get(name) {
-        return FileName(known);
+        return known;
     }
     let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
-    names.insert(leaked);
-    FileName(leaked)
+    let file = FileName(Box::leak(Box::new(SourceFile {
+        name: leaked,
+        stdlib: crate::file_access::is_stdlib_source(leaked),
+    })));
+    names.insert(leaked, file);
+    file
 }
 
 impl Position {

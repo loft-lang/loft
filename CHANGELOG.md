@@ -1248,6 +1248,9 @@ function that moves the list.  `c` is a copy from the move on now, as it was wit
 statement that both moves the list and writes to the place the pattern found, `c += [grow(e)]` or `r.l = grow(e)`: write
 `x = grow(e);` before the pattern (loft#3533).
 
+**A page built a second time keeps the fonts and files of its libraries.**  `--html` on an unchanged program left out
+what a library declares with `[[font]]` and `[[embed]]`, and said nothing; the first build had them (loft#3662).
+
 A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
 with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).
 

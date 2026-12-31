@@ -66,6 +66,8 @@ cargo build --release --bin loft && cp target/release/loft $S/sites-loft
 git apply -R $S/move_bodies_sites.patch
 #    for selfhost/front/loft.loft, with the --lib folders its own header names:
 $S/sites-loft --path . --check --lib <...> selfhost/front/loft.loft 2>&1 | grep --line-buffered -aE '^@(FLD|CALL)' > $S/SITES
+#    and append (>>) the same for selfhost/front/host_cgen.loft, tools/analyze/listing.loft and each
+#    selfhost/tests program that your branch changed: the front end does not reach those
 
 git cherry-pick 7b4ed33b21               # 3. the structure, then what the scripts make of your tree
 python3 $S/move_bodies.py && python3 $S/move_bodies_loft.py $S/SITES --write
@@ -75,6 +77,7 @@ git merge -s ours c6a85e73d4             # 4. the same scripts ran on both sides
 git merge 9c6b74a154                     #    what conflicts here is a place you changed
 
 python3 $S/move_bodies_loft.py --calls --write   # 5. the calls that lack an argument
+#    `--calls` does not see those programs either: a --check of each has to end without an error
 
 #    the scripts leave some files a little different that you never touched: take the base's version of those,
 git checkout 9c6b74a154 -- <file>        #    on a clean tree, until the difference shows your work only
