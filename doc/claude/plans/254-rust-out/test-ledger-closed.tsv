@@ -4227,3 +4227,43 @@ repeat_run.rs	a_run_of_one_constant_is_one_fill_and_anything_else_keeps_its_push
 repeat_run.rs	the_switch_keeps_every_push	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case `a_run_of_one_constant_is_one_fill_and_anything_else_keeps_its_pushes`)
 retbuf_adopt.rs	the_switch_restores_the_delivery_copies	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_third (the case of that name)
 view_header.rs	the_switch_restores_the_runtime_reads	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
+codegen_emitter.rs	pln118_arce_owned_reassign_emits_sentinel	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to_second (the case `a_record_set_again_in_a_loop_leaves_its_slot_empty`)
+codegen_emitter.rs	nested_tuple_copy_does_not_free_its_source	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to (the case of that name)
+diagnostic_reach.rs	same_lint_reaches_the_library_author_who_can_fix_it	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to_second (the case of that name)
+diagnostic_reach.rs	a_length_warning_reaches_a_library_only_once_its_floor_reads_the_marker	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to (the case of that name)
+diagnostic_reach.rs	a_dependency_nested_below_its_consumer_does_not_reach_it	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to_second (the case of that name)
+diagnostic_reach.rs	a_dropped_lint_takes_its_fix_lines_with_it	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to (the case of that name)
+join_arm_order.rs	every_arm_order_and_spelling_lowers_its_caller_alike	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to (the case of that name)
+native_yield_channel.rs	a_tuple_with_a_text_element_is_carried_not_refused	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to_second (the case of that name)
+returned_text_lifetime.rs	the_returned_text_is_read_before_the_free	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to (the case of that name)
+state_trace.rs	a_capture_borrows_no_local_of_the_lambda	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to_second (the case of that name)
+view_elision.rs	a_read_only_local_keeps_the_view_and_is_freed_by_identity	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to (the case of that name)
+view_elision.rs	a_written_local_keeps_the_copy	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to_second (the case of that name)
+view_elision.rs	the_switch_restores_the_copy	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to (the case `without_the_view_the_local_owns_its_copy_again`)
+codegen_emitter.rs	baseline_emission_unchanged	leaves: it compares with Rust text kept in `/tmp/p09-baseline` by a script, and answers at once where that folder is not there; the C has none of that text
+codegen_emitter.rs	let_bind_on_repeat_appears_in_emission	leaves: it compares with Rust text kept in `/tmp/p09-baseline` by a script, and answers at once where that folder is not there; the C has none of that text
+codegen_emitter.rs	p205_no_str_new_of_local_in_corpus	leaves: it compares with Rust text kept in `/tmp/p09-baseline` by a script, and answers at once where that folder is not there; the C has none of that text
+parallel_rebase.rs	add_multiple_entries	leaves: The copying of a worker's stores in the Rust interpreter, by maps of its own; the rows a worker answers are held by loft-suite/rules/concurrency (C-Adopt, C-Det) on both backends
+native_no_silent_stub.rs	no_generated_function_is_both_called_and_empty	leaves: it looks for `fn` lines in the text the program is made into, which is C and has none, so it can no longer fail; a native without a body is refused by name (calls_own_modules)
+paged_read_alloc.rs	the_allocation_count_does_not_grow_with_the_number_of_reads	output: waits for a test of the C runtime that counts the allocations of its paged reader; this one counts those of the Rust's reader
+paged_read_alloc.rs	a_seam_crossing_small_read_does_not_allocate	output: waits for a test of the C runtime that counts the allocations of its paged reader; this one counts those of the Rust's reader
+paged_read_alloc.rs	a_span_read_may_still_allocate_once	output: waits for a test of the C runtime that counts the allocations of its paged reader; this one counts those of the Rust's reader
+paged_read_alloc.rs	a_resident_read_hashes_the_page_key_once	output: waits for a test of the C runtime that counts the allocations of its paged reader; this one counts those of the Rust's reader
+thirdparty_batch_deps.rs	a_shim_reads_its_dependencys_header_from_the_signing_batch	host: scripts/thirdparty.py builds a shim against the header in the signing batch; no loft runs in it, and it goes with the script
+typst_compiles.rs	every_generated_typst_source_still_compiles	host: `typst compile` takes doc/loft-reference.typ and doc/web-stack.typ; no loft runs in it, and typst is not on a build machine
+ffi_c_library.rs	a_missing_component_is_refused_by_name	output: waits for PORT_WORK Part 12 row 47: the cases are at the end of said/owed.txt
+ffi_c_library.rs	heap_answers_leave_no_store_behind	output: waits for PORT_WORK Part 12 row 47: the cases are at the end of said/owed.txt
+ffi_c_library.rs	an_answer_built_in_its_arguments_store_is_its_own	output: waits for PORT_WORK Part 12 row 47: the cases are at the end of said/owed.txt
+ffi_c_library.rs	a_native_called_on_a_parents_data_in_a_par_worker_answers	output: waits for PORT_WORK Part 12 row 47: the cases are at the end of said/owed.txt
+ffi_c_library.rs	a_shipped_program_finds_its_library_beside_it	output: waits for PORT_WORK Part 12 row 47: the cases are at the end of said/owed.txt
+ffi_c_library.rs	a_component_built_against_another_loft_ffi_is_refused_without_build_advice	output: waits for PORT_WORK Part 12 row 47: the cases are at the end of said/owed.txt
+ffi_c_library.rs	a_unit_is_keyed_on_the_switches_that_change_its_code	output: waits for PORT_WORK Part 12 row 47: the cases are at the end of said/owed.txt
+ffi_c_library.rs	a_unit_is_keyed_on_the_components_it_binds	output: waits for PORT_WORK Part 12 row 47: the cases are at the end of said/owed.txt
+ffi_c_library.rs	a_component_answers_on_every_backend	host: waits for PORT_WORK Part 12 row 47: the case of that name in said/owed.txt
+n3_use_native.rs	a_librarys_lambda_names_do_not_depend_on_what_was_parsed_before_it	output: waits for PORT_WORK Part 12 row 47: no unit of a library is built for the interpreter
+n3_use_native.rs	the_native_gate_trace_names_what_stays_interpreted_and_why	output: waits for PORT_WORK Part 12 row 47: no unit of a library is built for the interpreter
+n3_use_native.rs	an_unwirable_cdylib_interprets_instead_of_panicking	output: waits for PORT_WORK Part 12 row 47: no unit of a library is built for the interpreter
+n3_use_native.rs	a_partially_exporting_cdylib_marks_only_what_resolves	output: waits for PORT_WORK Part 12 row 47: no unit of a library is built for the interpreter
+n3_use_native.rs	an_artifact_built_by_another_loft_executable_is_not_adopted	host: waits for PORT_WORK Part 12 row 47: no unit of a library is built for the interpreter
+state_trace.rs	the_trace_prints_each_point_of_a_function_and_nothing_when_off	output: waits for PORT_WORK Part 12 row 48: the case of that name in said/owed.txt
+look_only.rs	a_command_that_only_looks_changes_nothing_in_the_project	output: waits for a registry a test can serve by itself: `check`, `layout`, `introspect` and eight more commands leave no `loft.lock` in a project whose run writes one

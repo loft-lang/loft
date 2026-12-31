@@ -2808,8 +2808,8 @@ pub fn bind_late(
 /// body a caller copies (`Data::bodies_elsewhere`).  A file is
 /// placed in the first pass, before the program has a type for any file's declarations, so
 /// a default that builds a record or an enum value (`node: Node = Nil`) was placed with its
-/// type row unset; every other number in a declaration is a definition's, or one the layout
-/// sets itself (`known_type`).
+/// type row unset, and so was the type a native's answer is copied out with; every other
+/// number in a declaration is a definition's, or one the layout sets itself (`known_type`).
 ///
 /// # Errors
 /// A key the header names that the program still has no definition or type of.
@@ -2830,6 +2830,8 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
         .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
     for (mut decl, &d) in decls.into_iter().zip(&p.defs) {
         let def = &mut data.definitions[d as usize];
+        // The type a native's heap answer is copied out of its argument's store with.
+        def.native_answer_tp = decl.native_answer_tp;
         // A body names tuples, wrappers, instances and type rows that were not made yet when
         // the file was placed.  A template's instances are made in the second pass, which
         // starts here; a body the program may copy is copied after it.
