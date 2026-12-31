@@ -25,7 +25,6 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
-use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;

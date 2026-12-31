@@ -37,7 +37,7 @@ use scope_capture_adoption;
 use el_retpromo;
 use el_expressions;
 use el_ex_object;
-use el_ex_place;
+use el_ex_place_literal;
 use el_ex_member;
 use el_late_borrows;
 use el_ex_generic;
@@ -301,7 +301,7 @@ pub fn elab_file(e: el::El, file: integer) {
       }
       claim_declared_type_names(e, items);
       el_def_package::use_region(e, items);
-      el_ex_place::name_aliased_literals(e);
+      el_ex_place_literal::name_aliased_literals(e);
       for it in items {
         // @PLN251 O2 — under `LOFT_WALK_ORDER=mention` the body sweep reads the bodies the
         // walk puts first before this one, and steps over one it read ahead.

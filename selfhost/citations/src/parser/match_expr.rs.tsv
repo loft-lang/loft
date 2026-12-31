@@ -20,7 +20,7 @@ registered	loft#1380	The port answers as the Rust does, on both backends: `rules
 registered	loft#1414	The port answers as the Rust does, on both backends: `rules/ownership/O-Deps/1414-a-nullable-element-binding-borrows-its-subject.loft`.
 registered	loft#1417	The port answers as the Rust does, on both backends: `rules/types/N-Match/a-null-arm-matches-a-null-subject-of-any-kind.loft`.
 registered	loft#1530	The port answers as the Rust does, on both backends: `attic/scripts/a-tuple-pattern-matches-a-reference-tuple.loft`.
-registered	loft#1665	The port names the case in this file.	selfhost/src/el_ex_place.loft
+registered	loft#1665	The port names the case in this file.	selfhost/src/el_ex_place_compound.loft
 registered	loft#1711	The port answers as the Rust does, on both backends: `attic/scripts/a-block-bodied-null-match-arm-delivers-the-sentinel.loft`.
 registered	loft#1793	The port answers as the Rust does, on both backends: `rules/types/N-Decl/1380b-an-else-if-chain-arm-of-another-type-is-refused.loft`.
 registered	loft#1870	The port names the case in this file.	selfhost/src/el_ex_into.loft
