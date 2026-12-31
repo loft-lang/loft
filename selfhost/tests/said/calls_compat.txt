@@ -666,7 +666,7 @@ compat check `s7pkg` --full: verifying all 3 release(s), budget 600s
   0.1.0: drop-in
   0.2.0: drop-in
   0.3.0: drop-in
-compat check `s7pkg` --full: whole claim verified in 0s (3 release(s))
+compat check `s7pkg` --full: whole claim verified in %%s (3 release(s))
 --- holds .loft/registry/index.json
 {"schema_version":1,"packages":{}}
 --- loft 1 @pkg LOFT_COMPAT_BUDGET=0 LOFT_HOME=<d> LOFT_REGISTRY_URL=file://<d>/index.json compat check --full --allow-unsigned

@@ -227,13 +227,14 @@ fn add_image(l: Listing, image: text) -> boolean {
       l.files += [d.position.file];
     }
     l.made = [];
-    for v in d.variables.variables {
+    own = b.data.bodies[d#index]!;
+    for v in own.variables.variables {
       l.made += [v.name.contains("#") || (v.name.starts_with("_") && !v.user_named)];
     }
     l.bare = 0;
     // Line 0: what stands before the first line marker is the compiler's own (the prelude that
     // hands `main` its arguments), which is no place in the source.
-    each(l, d.code, d.position.file, 0, -1);
+    each(l, own.code, d.position.file, 0, -1);
   }
   true
 }
