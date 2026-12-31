@@ -644,7 +644,7 @@ def cmd_apply(args):
             print(f"  {res:5} {r['sha'][:9]} {r['subject'][:92]}")
         if not args.no_check and not s.get("checked"):
             print(f"  cargo check --all-targets after {s['name']} …")
-            ok, _ = sh("cargo check --all-targets -q")
+            ok, _ = sh("scripts/cargo_turn.py run -- cargo check --all-targets -q")
             if not ok:
                 print(f"\nSTOP  the tree does not compile after {s['name']} — a defect only the "
                       "union has, or a resolution that dropped a half.  Fix it in a commit of its "
@@ -941,7 +941,7 @@ def cmd_guards(args):
         print("the join brought in no tests/scripts guard")
         return 0
     loft = ROOT / "target" / "release" / "loft"
-    ok, _ = sh("cargo build --release -q --bin loft")
+    ok, _ = sh("scripts/cargo_turn.py run -- cargo build --release -q --bin loft")
     if not ok:
         return 1
     modes = [""] if args.interp_only else ["", "--native"]
