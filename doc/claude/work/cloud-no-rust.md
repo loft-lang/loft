@@ -22,7 +22,11 @@ there is a newer one.  The issue says all that is wanted.  Both halves in one of
 `self_update_cmd` in `src/main.rs`, `selfhost/src/lil_self_update.loft`, `lil_release.loft` and `lil_help.loft`.  Claim
 it when you start.  Its test serves the files of a daily build locally; no test fetches a real one.
 
-**After it: issue #3637, decided by the owner.**  A file's own definition wins over a name that `use lib::*` brings in,
+**After it: issue #3668, decided by the owner**, a wrong answer that nothing reports: a second declaration of a name
+that still exists (`total: integer = 9` in a block, over an outer `total`) is refused, with two ways out in the message.
+The comment on the issue says what is wanted; the decision is C221.
+
+**Then: issue #3637, decided by the owner.**  A file's own definition wins over a name that `use lib::*` brings in,
 with one advice; a name imported by itself (`use lib::(a, b)`) stays refused.  Decision C98 and the last comment on the
 issue say what is wanted, the cells and the text included.  Rust and loft in loft together.
 
