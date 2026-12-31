@@ -1471,10 +1471,25 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `@FR-H-TextReplace` — an assignment to a text field releases the text it replaces only
     // where no borrow of that text can be live; every other site writes without releasing.
     text_replace::admit(data, &fresh);
+    lay_out_closure_frames(data, &fresh);
     // `LOFT_VAR_TABLE=<fn substring>` — the variable table beside the IR dump, with
     // each type dep resolved to `name(index)`.  Observer only; a no-op when unset.
     crate::variables::dump_var_tables(data, 0);
     crate::use_analysis::unpin_return_classes(data, &fresh);
+}
+
+/// Lay out again the frame of each function that holds a closure record in a local: the passes above
+/// read those locals where they place a release, later than the body the first layout saw.  A
+/// record local dead by that layout lent its slot to the record a write displaces, so the two
+/// compared equal and the displaced one was never released (loft#3470).
+fn lay_out_closure_frames(data: &mut Data, fresh: &[u32]) {
+    for &d_nr in fresh {
+        let vars = &data.definitions[d_nr as usize].variables;
+        if (0..vars.count()).any(|v| capture_builds::is_record_local(vars, v)) {
+            compute_function_intervals(data, d_nr);
+            assign_function_slots(data, d_nr);
+        }
+    }
 }
 
 /// The live intervals of `d_nr`'s variables, computed off its FINAL body — the input
