@@ -284,7 +284,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-KeyList)` | not counted — executor: key descriptors derived once per type |
 | `(R-KeyedEntry)` | `R-KeyedEntry` ir · `/subscript` ir |
 | `(R-LazySplit)` | `R-LazySplit` c |
-| `(R-LentAnswer)` | `R-LentAnswer` ir |
+| `(R-LentAnswer)` | counted; admitted on no bench program |
 | `(R-LiftReuse)` | `R-LiftReuse` ir |
 | `(R-LitHoist)` | not counted — condition: the invariant-literal analysis R-LoopBuffer's buffer owner reads; counted under it |
 | `(R-LiteralAppend)` | `R-LiteralAppend` ir |
