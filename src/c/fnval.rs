@@ -208,13 +208,22 @@ impl Cx<'_> {
             }
             out.push_str("    switch (loft_ud) {\n#else\n    switch (f.d) {\n#endif\n");
             // A place is a link the arm hands to the place twin.
-            let linked: Vec<(CType, bool)> = params.iter().map(|(c, m)| (*c, *m > 0)).collect();
+            let linked: Vec<(CType, bool)> = params
+                .iter()
+                .map(|(c, m)| (*c, matches!(m, 1 | 2)))
+                .collect();
             let places: Vec<bool> = params.iter().map(|(_, m)| *m == 2).collect();
             let vis_places: u64 = places
                 .iter()
                 .enumerate()
                 .filter(|&(i, &p)| i < 64 && p)
                 .fold(0u64, |m, (i, _)| m | (1 << i));
+            let handed: u64 = params
+                .iter()
+                .take(64)
+                .enumerate()
+                .filter(|(_, (_, m))| *m == 3)
+                .fold(0, |m, (i, _)| m | (1 << i));
             for &d in &values {
                 if self.value_signature(d, vis_places).as_ref() != Some(&(linked.clone(), *ret)) {
                     continue;
@@ -244,7 +253,12 @@ impl Cx<'_> {
                         self.data.def(d).original_name()
                     ));
                 }
-                self.dispatch_arm(&mut out, d, *ret, &places, buf)?;
+                let to = if handed == 0 {
+                    d
+                } else {
+                    self.data.owning_instance(d, handed)
+                };
+                self.dispatch_arm(&mut out, d, to, *ret, &places, buf)?;
             }
             out.push_str("    default:\n        break;\n    }\n");
             // An absent value, or one naming no function of this signature: the result's null.
@@ -443,6 +457,7 @@ impl Cx<'_> {
     fn dispatch_arm(
         &self,
         out: &mut String,
+        value: u32,
         d: u32,
         ret: CType,
         places: &[bool],
@@ -525,7 +540,7 @@ impl Cx<'_> {
             super::spell_twin(self.data, &key),
             super::cx_args(&args)
         );
-        let _ = write!(out, "    case INT64_C({d}): {{");
+        let _ = write!(out, "    case INT64_C({value}): {{");
         for w in &buffers {
             let _ = write!(out, " loft_text {w} = {{ 0, 0, 0 }};");
         }

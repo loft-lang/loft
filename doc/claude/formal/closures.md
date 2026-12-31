@@ -205,6 +205,11 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  neither a closure it captured nor one it was given.  The cure is the same for all
                  three, a closure that calls it (`fn() -> integer { f() }`).  A call that always hands
                  back one of its arguments answers that argument's closure under the name it has there.
+                 A call through a function value HANDS OVER a closure its caller names where the
+                 answer may outlive that name and nothing reads the name after the call: the function
+                 the value names lets its answer hold it, or releases it, and the caller does neither.
+                 At every other call it is lent, as by name.  Which of the two a call does is read
+                 from the text around it, and a function made a value has a body for each.
                  A function whose returned closure captures a heap parameter therefore
                  BORROWS that parameter: its return names it (@FR-O-Borrow), and at the call
                  the result borrows the ARGUMENT.  Where that result reaches a holder that

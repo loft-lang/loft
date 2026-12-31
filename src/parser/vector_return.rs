@@ -801,20 +801,19 @@ impl Parser {
         }
     }
 
-    /// Is `v` a projection chain — fields and vector elements, at any depth — whose root is an
-    /// argument of this function?  A discharge on the way (`o?.items`, `o!.items`,
-    /// `(o ?? d).items`) reads from whichever arm it takes, so one arm rooted there is enough:
-    /// the other is a record this frame builds and frees.
+    /// Is `v` a projection chain — any read of a place inside another
+    /// (`use_analysis::names_a_place`), at any depth — whose root is an argument of this
+    /// function?  A discharge on the way (`o?.items`, `o!.items`, `(o ?? d).items`) reads from
+    /// whichever arm it takes, so one arm rooted there is enough: the other is a record this
+    /// frame builds and frees.
     fn projection_rooted_at_argument(&self, v: &Value) -> bool {
         self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(bv) => self.vars.is_argument(*bv),
             Value::Call(d, args) => {
-                matches!(
-                    self.data.def(*d).name(),
-                    "OpGetVector" | "OpGetVectorNullable" | "OpGetField"
-                ) && args
-                    .first()
-                    .is_some_and(|a| self.projection_rooted_at_argument(a))
+                crate::use_analysis::names_a_place(&self.data, *d)
+                    && args
+                        .first()
+                        .is_some_and(|a| self.projection_rooted_at_argument(a))
             }
             _ => false,
         })

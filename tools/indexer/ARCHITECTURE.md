@@ -7,11 +7,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 Phase 00 of [`plans/37-tracker-index/`](../../doc/claude/plans/42-tracker-index/README.md).
 
-## Why bash + grep + jq
+## Why a plain text scan
 
-Smallest possible dependency footprint: bash + grep are POSIX,
-jq is pre-installed in most VMs.  No build step, no runtime,
-no custom parser.  Trade-off accepted: can't distinguish a
+Smallest possible dependency footprint: the scan is loft's own
+program, and `scripts/idx` needs only Python.  No custom
+parser.  Trade-off accepted: can't distinguish a
 tag in a code literal from a tag in prose — every reference
 counts equally.
 

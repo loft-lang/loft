@@ -288,6 +288,11 @@ Guard: `L-CapOwn/3401-a-chain-of-closures-a-loop-makes-is-kept-whole.loft`.
 only ever names one function, or closures of one lambda (`w = wrap; a = w(f)`, `w = mk(10)`), as a call through a function value (`wrapper_chains.rs`): what it
 makes is then unknown, and the pass releases `f`.
 
+**`LOFT_NO_VALUE_HAND_OVER=1`** (`@FR-L-CapOwn`, in the scope pass, BOTH backends) lends a closure at every call through a
+function value (`a = w(f)`, `w` a parameter, a field or a choice of two; `src/variants/by_value.rs`): the pass that made
+`f` then releases it under the `a` that calls it.
+Guard: `L-CapOwn/3441-a-closure-made-through-a-function-value-owns-the-one-it-was-given.loft`.
+
 **`LOFT_NO_DISPLACING_WRITE_HANDS_OFF=1`** (`@FR-L-CapOwn`, in the scope pass, BOTH backends) leaves the closure of `z` with
 `z` too after `h.k = z`, where the write first releases the closures `h.k` held (`src/scopes/handoff.rs`).
 Guard: `L-CapOwn/3565-a-named-struct-written-over-a-closure-hands-its-own-on.loft`.

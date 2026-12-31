@@ -23,6 +23,8 @@ use own;
 use scope_fn;
 use ir_pass_tree;
 use scope_call_writes;
+use scope_drops;
+use ir_value_record;
 
 pub fn off() -> boolean {
   env_variable("LOFT_NO_LENT_CLOSURE_COPY") != null
@@ -841,4 +843,75 @@ pub fn copied_call(b: ir::Bundle, from: integer, caller: integer, f: ir::Functio
     copier(b, w.g, like);
   }
   call_with_copies(b, from, caller, f, body, g, args)
+}
+
+// ---- For a call through a value (`scope_by_value`) --------------------------------------------
+
+fn record_runs(b: ir::Bundle, record: integer) -> boolean {
+  record >= 0 && record < scope_fn::NONE && scope_drops::closure_runs_hooks(b, record)
+}
+
+fn holds_another(b: ir::Bundle, record: integer) -> boolean {
+  for a in b.data.definitions[record]!.attributes {
+    if is_fn(a.typedef[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
+// May releasing the closure local `v` of `caller` holds run a `drop`?  Read off the closures its
+// maker answers, or off every closure of the program where one is not known or holds another.
+pub fn release_runs_a_drop(b: ir::Bundle, from: integer, caller: integer, f: ir::Function, body: ir::Node, v: integer) -> boolean {
+  if !ir_value_record::any_drop_hook(b) {
+    return false;
+  }
+  g = factory_of(b, from, caller, f, body, v);
+  records: vector<integer> = if g < 0 { [] } else { answered_records(b, g) };
+  if len(records) > 0 && len([for r in records if holds_another(b, r) { r }]) == 0 {
+    return len([for r in records if record_runs(b, r) { r }]) > 0;
+  }
+  for d in b.data.definitions {
+    if record_runs(b, d.closure_record) {
+      return true;
+    }
+  }
+  false
+}
+
+// Could a copy be made of the closure local `v` of `caller` holds?
+pub fn can_copy_local(b: ir::Bundle, from: integer, caller: integer, f: ir::Function, body: ir::Node, v: integer) -> boolean {
+  !off() && factory_of(b, from, caller, f, body, v) >= 0
+}
+
+// The function that copies the closure local `v` of `caller` holds, -1 for none; one made for it goes
+// to `queue`.
+pub fn copier_of(b: ir::Bundle, from: integer, caller: integer, f: ir::Function, body: ir::Node, v: integer, queue: vector<integer>) -> integer {
+  if off() {
+    return -1;
+  }
+  g = factory_of(b, from, caller, f, body, v);
+  if g < 0 {
+    return -1;
+  }
+  // The function the copy goes to takes a closure: a parameter like that one.
+  found: vector<ir::Attribute> = [];
+  for d in b.data.definitions {
+    for a in d.attributes {
+      if len(found) == 0 && !a.hidden && is_fn(a.typedef[0] ?? ir::TyVoid) {
+        found += [a];
+      }
+    }
+  }
+  if len(found) == 0 {
+    return -1;
+  }
+  like = found[0]!;
+  like.typedef = [ir_pass_tree::without_deps(scope_fn::tp(f, v))];
+  k = len(b.data.definitions);
+  t = copier(b, g, like);
+  if t >= k {
+    queue += [t];
+  }
+  t
 }

@@ -1012,6 +1012,9 @@ impl Scopes<'_> {
     /// callee then owns the closure `v` held: it frees it on the exits that do not answer it and
     /// hands it up on the exits that do, so the rebind displaces nothing.
     fn rhs_moves(rhs: &Value, v: u16, data: &Data) -> bool {
+        if crate::variants::by_value::hands(rhs, v) {
+            return true;
+        }
         let Value::Call(f, args) = rhs.unspan() else {
             return false;
         };

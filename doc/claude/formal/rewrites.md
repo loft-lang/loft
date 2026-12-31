@@ -184,6 +184,7 @@ below is one of those events ruled out over the binding's live range.
 |---|---|---|---|
 | `(B-View)` (binding.md) | a plain PROJECTION bind (`c = o.inner`, `e = v[i]`, a place return, a value branch's arm) | nothing writes through the binding, nothing writes its place, and its container is not disturbed while it is in use (the view walk, `scopes::view_walk`) | `LOFT_NO_WRITE_ROOT_INDEX` (an index's locals count as written: `stack[base + op.a] = x` writes `op`), `LOFT_NO_WRITE_CALL_ORDER` (a binding read into a scalar argument counts as read after the call's write); `LOFT_NO_COPY_RULE=1` drops the two write events and is the falsifier of the rule's guards |
 | `(R-CopyView)` | the copy of a record VIEW bound once into a local (`t = a`, a join of such views) | `t` is only read, every source closes over parameters, and nothing in `t`'s live range can change, move or free the record | `LOFT_NO_COPY_VIEW_WALK` |
+| `(R-LentAnswer)` | the copy a function answers of a list inside its argument (`(F-Ret)`) | the caller only reads the answer, and nothing it runs up to the last of those reads can write, move or free a record the answer holds | `LOFT_NO_LENT_ANSWER` |
 | `(R-DeferredCopy)` | a whole-value bind from a variable that is itself a view, read only | until a statement that may write the source's store: a guard takes the copy before it | `LOFT_NO_DEFERRED_COPY` |
 | `(R-WriteBack)` | a plain bind written through and then written back whole into its own place (`e = v[i]?; …; v[i] = e`) | no exit skips the write-back, no variable of the place changes, no other route reads a field the binding wrote or writes the place | `LOFT_NO_WRITE_BACK_VIEW` |
 | `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST`; `LOFT_NO_LITERAL_HOST_BINDS` and `LOFT_NO_MOVE_ONE_BUILD` admit a local bound more than once (`@FR-H-DropOnce`) |
@@ -283,6 +284,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-KeyList)` | not counted — executor: key descriptors derived once per type |
 | `(R-KeyedEntry)` | `R-KeyedEntry` ir · `/subscript` ir |
 | `(R-LazySplit)` | `R-LazySplit` c |
+| `(R-LentAnswer)` | `R-LentAnswer` ir |
 | `(R-LiftReuse)` | `R-LiftReuse` ir |
 | `(R-LitHoist)` | not counted — condition: the invariant-literal analysis R-LoopBuffer's buffer owner reads; counted under it |
 | `(R-LiteralAppend)` | `R-LiteralAppend` ir |
@@ -6101,6 +6103,39 @@ answered here rather than decided in the code.
                  `LOFT_NO_COPY_VIEW_WALK=1`; guards
                  `loft-suite/rules/rewrites/R-CopyView/a-cursor-that-only-walks-is-a-view.loft`,
                  `…/a-walk-over-a-list-is-a-view-of-the-list-it-was-bound-to.loft`.
+  (R-LentAnswer) a call `f(…, buffer)` whose answer is a list of records names another body
+                 of `f`, `f@ln<mask>`, in which an exit that copied a PLACE inside a parameter
+                 of the mask into the return buffer answers that place, and every other exit
+                 builds its answer in the buffer as before.  The caller frees its buffer and
+                 never the answer, so nothing at run time asks which exit was taken; the
+                 answer's deps name the locals its arguments are places in (O-Borrow).
+                 `for c in children(n) { count(c) }` with `match n { Node { kids } => kids,
+                 _ => [] }` then copies no tree below the nodes it visits.
+                 THE CALLEE: some exit empties the buffer, copies a place rooted in a
+                 parameter into it, releases locals and answers it; no parameter that can
+                 hold a record of the answer's is written, by the body or by what it calls;
+                 it neither suspends, forks nor calls a function value; and no type of the
+                 program with a drop hook can hold such a record, since a hook runs where no
+                 statement shows it.
+                 THE CALLER: the buffer is its own and handed to this call alone; each lent
+                 argument is a place in a local, not a value made for the call or a `&`
+                 parameter's; the answer is bound to a local, or its length read in place;
+                 that local and every local that borrows it are only READ (a getter, a
+                 projection, `len`, a parameter the called function neither writes nor
+                 answers), none of them captured or answered; and from the call to the last
+                 of those reads nothing can write, move or free a record of the answer's
+                 type, asked as (R-CopyView)'s clause (3) asks it, with a loft function's
+                 parameter judged by what it writes rather than by `const`, and no local the
+                 lent places lie in gets a new value.  A local that holds nothing those
+                 borrow is apart: a call may fill it as its buffer, and it may be released.
+                 In a per-file build a body is asked for only of the caller's own file or of
+                 the standard library, and a function of another file reads none of its
+                 parameters.  A place whose holder is absent reads as the empty list its copy
+                 was.  Decided after every body is settled, on the final IR
+                 (`lent_answer::rewrite_program`).  `LOFT_NO_LENT_ANSWER=1`,
+                 `LOFT_TRACE_LENT_ANSWER=1`; guards
+                 `loft-suite/rules/rewrites/R-LentAnswer/3171-an-answer-inside-an-argument-is-read-where-it-lies.loft`,
+                 `…/3171-an-answer-the-caller-could-see-change-stays-a-copy.loft`.
   (R-ValueLocal) a plain local bound from a call R-ValueRecord admits — the result a
                  no-heap record of at most eight scalars, nested or flat — carries the
                  record's fields as its TUPLE in the binding frame too, where every use

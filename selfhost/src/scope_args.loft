@@ -35,6 +35,7 @@ use held;
 use scope_displaced_closure;
 use ir_pass_tree;
 use scope_pure_reuse;
+use scope_by_value;
 use scope_witness;
 
 
@@ -2440,7 +2441,7 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
       }
     }
   }
-  handed_over = scope_displaced_closure::takes_closure(b, outer_call, arg_idx);
+  handed_over = scope_displaced_closure::takes_closure(b, outer_call, arg_idx) || scope_by_value::is_handed(final_val);
   tp = if handed_over { null } else { scope_inline_returns::inline_struct_return(s, b, final_val, outer_call, f) };
   if tp != null {
     tmp = scope_scan::new_lift_var(s, f, tp!);
@@ -2517,7 +2518,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     }
     // `@FR-L-CapOwn` — a closure handed to a parameter that owns it stays inline: a temporary would be
     // a second name, released beside the callee's.
-    handed_over = scope_displaced_closure::takes_closure(b, outer_call, arg_idx);
+    handed_over = scope_displaced_closure::takes_closure(b, outer_call, arg_idx) || scope_by_value::is_handed(a);
     s.place_operand = place_operand(b, outer_call, arg_idx, is_place, av);
     scanned = scope_scan::scan(s, b, opened_value_call(av), f);
     s.place_operand = false;
