@@ -471,7 +471,11 @@ fn for_jump(op: Value, x: u16, cx: &Cx) -> Value {
             let (p, inner) = *bx;
             Value::Span(Box::new((p, for_jump(inner, x, cx))))
         }
-        Value::If(c, a, _) if tells_from_result(&c, x, cx) => for_jump(*a, x, cx),
+        Value::If(c, a, _)
+            if super::viewer_let_go::stores_compared(&c, cx.data).is_some_and(|(_, b)| b == x) =>
+        {
+            for_jump(*a, x, cx)
+        }
         Value::If(c, a, b) => Value::If(
             c,
             Box::new(for_jump(*a, x, cx)),
@@ -494,13 +498,6 @@ fn for_jump(op: Value, x: u16, cx: &Cx) -> Value {
         }
         other => other,
     }
-}
-
-/// Is `c` the test that some local holds another store than the result `x`
-/// (`OpDistinctStore(a, x)`)?
-fn tells_from_result(c: &Value, x: u16, cx: &Cx) -> bool {
-    matches!(c.unspan(), Value::Call(d, items) if cx.data.def(*d).name() == "OpDistinctStore"
-        && matches!(items.get(1).map(Value::unspan), Some(Value::Var(y)) if *y == x))
 }
 
 /// A block's operators.  `pos` is `Some` when the block's last value is in value position;

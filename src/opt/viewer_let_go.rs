@@ -24,6 +24,23 @@ use crate::bind_lowering::{DisplacedFree, ReArm};
 use crate::data::{Data, DefType, Value};
 use crate::variables::Function;
 
+/// `OpDistinctStore(a, b)` of two locals: does `a` hold another store than `b`?
+pub(super) fn stores_compared(cond: &Value, data: &Data) -> Option<(u16, u16)> {
+    let Value::Call(d, args) = cond.unspan() else {
+        return None;
+    };
+    if data.def(*d).name() != "OpDistinctStore" {
+        return None;
+    }
+    match args.as_slice() {
+        [a, b] => match (a.unspan(), b.unspan()) {
+            (Value::Var(a), Value::Var(b)) => Some((*a, *b)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `if OpDistinctStore(v, l) null else v = null` — the let-go of one lift `l` by `v`.
 fn let_go_of(op: &Value, data: &Data) -> Option<u16> {
     let Value::If(cond, then, other) = op.unspan() else {
@@ -32,17 +49,9 @@ fn let_go_of(op: &Value, data: &Data) -> Option<u16> {
     if !matches!(then.unspan(), Value::Null) {
         return None;
     }
-    let Value::Call(d, args) = cond.unspan() else {
-        return None;
-    };
-    if data.def(*d).name() != "OpDistinctStore" || args.len() != 2 {
-        return None;
-    }
-    let (Value::Var(v), Value::Var(_)) = (args[0].unspan(), args[1].unspan()) else {
-        return None;
-    };
+    let (v, _) = stores_compared(cond, data)?;
     match other.unspan() {
-        Value::Set(x, null) if x == v && matches!(null.unspan(), Value::Null) => Some(*v),
+        Value::Set(x, null) if *x == v && matches!(null.unspan(), Value::Null) => Some(v),
         _ => None,
     }
 }
