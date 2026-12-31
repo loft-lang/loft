@@ -404,8 +404,10 @@ fn moves(b: ir::Bundle, facts: Facts, d: integer, args: vector<ir::Node>, but: i
   }
   if !named {
     for slot in facts.loose[d]!.at {
-      // A slot past the arguments is what the function holds itself: its captures.
-      if slot >= len(args) {
+      // A slot past the arguments is what the function holds itself: its captures.  In a function
+      // that has none it is the buffer its answer goes to, which holds nothing of `holds`
+      // (`@FR-O-Buffer`).
+      if slot >= len(args) && has_captures(b.data.definitions[d]!) {
         return true;
       }
       slots += [slot];
@@ -413,6 +415,16 @@ fn moves(b: ir::Bundle, facts: Facts, d: integer, args: vector<ir::Node>, but: i
   }
   for slot in slots {
     if slot >= opt_vr_fnvalue::CAPTURE || slot != but && slot < len(args) && reaches(args[slot]!, holds, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `def` a closure, which reads what it captured out of a parameter of its own?
+fn has_captures(def: ir::Definition) -> boolean {
+  for a in def.attributes {
+    if own::attr_label(a) == "__closure" {
       return true;
     }
   }

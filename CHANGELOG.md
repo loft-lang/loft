@@ -1241,6 +1241,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
+`x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
+an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And
+such a value is copied less often: a call that only keeps a function value, or hands it on, costs no copy.
+
 **A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
 every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
 held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop
@@ -1297,6 +1302,11 @@ part once, on both backends.  Through a function that answers a link this holds 
 **A list written into an element below a call releases the call's answer once.**  `people().names[1] = ["Ann"]` and
 `people().names[1]! += ["Ann"]` released the answer twice, and in a loop the next write could land in released room.
 An append to a list in a tuple below a call, `pairs()[1]!.1 += [9]`, runs the call once (loft#3600).
+
+**A function that answers a list sees the element it is given, not a copy.**  With `def` answering a link, `def(e,
+0).list[1]!` handed to a function that answers a list was copied first, and so was a `&` link to it: a write to the
+element by another name was not seen in the function.  A function that answers a number was right (loft#3626).  The
+copy was of the whole record, so such a call is faster as well.
 
 **A length reads what was appended to a captured list.**  In `match s.nodes[0] { N { xs } => { add(s); xs += [7]; len(xs) } }`,
 where `add` moves the list `xs` lies in, the warning `lost-write` said that nothing reads `xs` after the append, so a
