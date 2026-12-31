@@ -96,7 +96,7 @@ fn eq_fields(x: Cx, fields: vector<ir::DbField>, ind: text) -> text {
     test = if f.name == "enum" {
       "loft_eq_byte(cx, {pa}, {pb})"
     } else if f.target != 65535 {
-      "loft_eq_reference(cx, {pa}, {pb}, {cgen::type_number(x, f.target)}, {eq_fn(x, f.target)})"
+      "loft_eq_reference(cx, {pa}, {pb}, {f.target}, {eq_fn(x, f.target)})"
     } else {
       "{eq_fn(x, f.content)}(cx, {pa}, {pb})"
     };

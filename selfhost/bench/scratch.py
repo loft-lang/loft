@@ -1153,7 +1153,7 @@ def compile_emitted_c(root, c_path, runtime_dir, env, timeout, *,
                         continue
                     head, _, body = part.partition("*/\n")
                     role = head.strip()
-                    define = "-DLOFT_SPLIT_OWN" if role in ("shared", "runtime") else "-DLOFT_SPLIT_USE"
+                    define = "-DLOFT_SPLIT_OWN" if role == "shared" else "-DLOFT_SPLIT_USE"
                     uc = os.path.join(split_dir, f"u_{idx_u}.c")
                     uo = os.path.join(split_dir, f"u_{idx_u}.o")
                     with open(uc, "w", encoding="utf-8") as ufh:
