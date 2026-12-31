@@ -115,6 +115,8 @@ static LOFT_COLD int loft_crt_poison_claim_ask(void) {
 static int loft_crt_asserts_told = -1; /* `LOFT_TRACE_ASSERTS`: not asked yet */
 #define LOFT_TOLD_AT(cx) fprintf(stderr, " pc=%u", (unsigned) loft_crt_cur_pc)
 #define LOFT_STORE_MADE(nr) (loft_crt_note_pc((nr), loft_crt_cur_pc), loft_crt_note_subject((nr), loft_crt_subject_on))
+/* A test that crosses the ceiling of the heap ends there; the tests after it run. */
+#define LOFT_HEAP_CONTAIN(cx) do { if ((cx)->in_test) LOFT_LONGJMP((cx)->test_jmp); } while (0)
 #include "loft_store.h"
 static int loft_crt_strict_on = -1;
 static int loft_crt_poison_on = -1;

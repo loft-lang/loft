@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — the index of the repository's references and the registers of the port, each held against every file there is.
+//
+// CHANNEL: how the script ends and what it says.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --no-warnings
+// Needs Python and `make`; the tests end at their first line on Windows.
+use crt;
+use process;
+use said;
+use by_script::*;
+
+// The files the index names that git does not carry, here and in the suite's checkout where one stands; then how many
+// it names and how many git has.
+const STRAYS = `cd "$1"; d=$(mktemp -d) || exit 9; trap 'rm -rf "$d"' EXIT; s=${{LOFT_SUITE_DIR:-../loft-suite}}
+have() {{ git ls-files --cached --others --exclude-standard; [ -d "$s/rules" ] && git -C "$s" ls-files --cached --others --exclude-standard | sed "s|^|$s/|"; }}
+named() {{ grep -o '"file":"[^"]*"' index/tags.json | cut -d'"' -f4 | sort -u; }}
+have | sort -u > "$d/have"; named > "$d/named"
+if [ -d "$s/rules" ]; then cat "$d/named"; else grep -v "^$s/" "$d/named"; fi | comm -23 - "$d/have"
+grep -qx loft-ffi/src/lib.rs "$d/have" && ! grep -qx loft-ffi/src/lib.rs "$d/named" && echo "loft-ffi/src/lib.rs is not in the index"
+wc -l < "$d/named"; wc -l < "$d/have"`;
+
+fn test_the_index_is_whole_and_nothing_in_it_is_broken() {
+  if crt::windows() { return; }
+  c: process::Command = "sh -c {`cd "$1" && make index INDEX_LOFT="$2" 2>&1`} sh {process::path(top())} {process::path(said::beside())}";
+  r = c.run(timeout: 280000);
+  assert(r.code == 0, "`make index` ends with {r.code}:\n{r.stdout}");
+  s: process::Command = "bash -c {STRAYS} bash {process::path(top())}";
+  told = [for l in s.run(timeout: 60000).stdout.split('\n') if l.trim() != "" { l.trim() }];
+  assert(told.len() == 2, "the index names what git does not carry: {told}");
+  assert((told[0]! as integer? ?? 0) > 500 && (told[1]! as integer? ?? 0) > 500, "too few files to say anything: {told}");
+  index = (file("{top()}/index/tags.json").content() ?? "").split('\n');
+  plans = 0;
+  stray = 0;
+  open = false;
+  for l in index {
+    at = l.trim();
+    if at.starts_with("\"@PLN") { plans += 1; }
+    if at.replace("\\\\", "").replace("\\\"", "").contains("\\") { stray += 1; }
+    if at.starts_with("\"problems_open\"") { open = true; } else if at.starts_with("]") { open = false; }
+    if open && at.contains("\"severity\":\"") {
+      grade = at[at.find("\"severity\":\"")! + 12..at.size()];
+      grade = grade[0..grade.find("\"") ?? 0].to_lowercase();
+      known = false;
+      for w in "low medium high critical open closed partial".split(' ') { if grade == "" || grade.contains(w) { known = true; } }
+      assert(known, "a problem of severity `{grade}`");
+    }
+  }
+  assert(plans > 20, "the index has {plans} plans");
+  assert(stray == 0, "{stray} lines of the index hold a path with a backslash");
+  for q in ["broken", "broken-links"] {
+    b = told_by("scripts/idx", q);
+    assert(b.code == 0 && b.stdout.trim() == "[]", "`idx {q}` ({b.code}): {b.stdout}{b.stderr}");
+  }
+  b = told_by("scripts/idx", "next-decision");
+  assert(b.code == 0, "a decision is defined twice: {b.stdout}{b.stderr}");
+  // Who guards a decision stands in the suite, too.
+  if exists("{env_variable("LOFT_SUITE_DIR") ?? "{top()}/../loft-suite"}/rules") { holds("python3", "scripts/decisions.py", "check"); }
+}
+
+fn test_every_file_of_the_port_is_accounted_for() {
+  if crt::windows() { return; }
+  holds("python3", "scripts/port_citations.py", "check");
+  holds("python3", "scripts/port_citations.py", "selftest");
+}

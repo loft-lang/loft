@@ -10,12 +10,13 @@
 // Each case is a program of its own, for the certificates are read once; the programs of one server run at one time.
 // The server is Python with its `ssl`; the tests stop at their first line where there is no bash or no such Python.
 // @ARGS: --lib lib/process/src --no-warnings
+use lil_bash;
 use process;
 
 fn top() -> text { "{source_dir()}/../.." }
 
 fn ready() -> boolean {
-  c: process::Command = "bash {process::flag("-c")} {process::args(["python3 -c 'import ssl'"])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["python3 -c 'import ssl'"])}";
   c.run().ok
 }
 
@@ -143,7 +144,7 @@ fn made(program: text, wrote: text) -> text {
   assert(mkdir_all(d).ok(), d);
   _ = file("{d}/p.loft").write(program);
   _ = file("{d}/server.py").write(SERVER);
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && unset BASE && \"$2\" --no-warnings --lib \"$3\" p.loft", "sh", d, beside(), "{top()}/lib"])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cd \"$1\" && unset BASE && \"$2\" --no-warnings --lib \"$3\" p.loft", "sh", d, beside(), "{top()}/lib"])}";
   r = c.run(timeout: 250000);
   assert(r.stdout.contains(wrote), "{r.stdout}{r.stderr}");
   d
@@ -185,7 +186,7 @@ P=$(head -1 seen); L=$2; CERTS=$6; LIB=$7; export P L CERTS LIB
 ls j[0-9]* | xargs -n 1 -P 4 bash
 kill $s; rm j[0-9]*; echo ran`;
   words = [script, "sh", d, beside(), s.bind, if s.tls { "tls" } else { "plain" }, if s.ranges { "ranges" } else { "whole" }, certs, "{top()}/lib"];
-  c: process::Command = "bash {process::flag("-c")} {process::args(words)}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(words)}";
   ran = c.run(timeout: 250000);
   assert(ran.stdout.contains("ran"), "{ran.stdout}{ran.stderr}");
   lines = (file("{d}/seen").content() ?? "").split('\n');

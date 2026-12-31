@@ -1,0 +1,48 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — where `loft` builds and keeps what it has no home for is a folder of this user alone, whatever another left
+// under that name.
+//
+// CHANNEL: the folder `loft` names, and the owner's rights on it, by a shell.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --no-warnings
+use kept_files::(told, on_windows);
+
+// In a folder for temporary files that everyone writes, `loft-<user>` may be there already: open to all, or a link.
+// The third word is what is done with it, the second the way to run.
+const PLANT = `mkdir tmp elsewhere home; chmod 700 elsewhere; u="tmp/loft-$(id -u)"
+case "$3" in open) mkdir "$u"; chmod 777 "$u";; link) ln -s ../elsewhere "$u";; esac
+export TMPDIR="$d/tmp"; unset LOFT_TMPDIR`;
+const PLACED = `at=$(printf '%s\n' "$said" | sed -n "s|^.*at .*$d/tmp/|/|p" | head -1)
+# (Beside the program is a folder of the user's own.)
+[ -n "$at" ] || {{ printf '%s\n' "$said" | grep -Eq "at ($d/)?[.]loft/" && {{ echo looked; exit 0; }}; }}
+[ -n "$at" ] || {{ echo "nothing of it is below the temporary folder: $said"; exit 0; }}
+first=$(printf '%s' "$at" | cut -d/ -f2); [ "/$first" = "$at" ] && echo "it lies directly in the temporary folder: $at"
+if [ "$3" = none ]; then [ "tmp/$first" = "$u" ] || echo "not in the folder of the user: $at"
+else [ "tmp/$first" = "$u" ] && echo "the planted folder is used: $at"; fi
+for e in tmp/* tmp/.[!.]*; do [ -e "$e" ] || continue; [ "$e" = "$u" ] && [ "$3" != none ] && continue
+  [ "$(mode "$e")" = drwx------ ] || echo "$e is open: $(mode "$e")"; done
+[ "$3" = open ] && [ -n "$(ls -A "$u")" ] && echo "something is written in the planted folder"
+[ -n "$(ls -A elsewhere)" ] && echo "something is written through the planted link"
+echo looked`;
+
+fn test_a_build_works_in_a_folder_of_the_user_alone() {
+  if on_windows() { return; }
+  for plant in ["none", "open", "link"] {
+    l = told("{PLANT}\n" + `export HOME="$d/home" XDG_CACHE_HOME="$d/cache" LOFT_KEEP_NATIVE_C=1 LOFT_NATIVE_NO_CACHE=1
+said=$("$loft" "$2" p.loft 2>&1); printf '%s\n' "$said" | grep -x ran` + "\n{PLACED}", ["--native", plant]);
+    assert(l == ["ran", "looked"], "{plant}: {l}");
+  }
+}
+
+fn test_a_cache_without_a_home_is_in_a_folder_of_the_user_alone() {
+  if on_windows() { return; }
+  for way in ["--interpret", "--native"] {
+    for plant in ["none", "open", "link"] {
+      l = told("{PLANT}\n" + `unset HOME XDG_CACHE_HOME; export LOFT_HOME="$d/lh"
+printf 'fn main() {{ println("at {{cache_dir()}}"); }}\n' > p.loft
+said=$("$loft" "$2" p.loft 2>&1); printf '%s\n' "$said" | grep -q '^at .*/loft$' || echo "not a cache of loft: $said"` + "\n{PLACED}", [way, plant]);
+      assert(l == ["looked"], "{way} {plant}: {l}");
+    }
+  }
+}

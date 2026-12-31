@@ -1356,6 +1356,10 @@ pub struct Parser {
     pub(crate) version_read: u32,
     /// The `{` whose place the links ahead of a version's body bear.
     pub(crate) version_links_at: Option<crate::lexer::Position>,
+    /// The calls in the walk being decided that move its list (`walk_call_follow`).
+    pub(crate) walk_calls: Option<walk_call_follow::WalkCalls>,
+    /// The calls of walks that were decided, to be pointed at their followed forms.
+    pub(crate) walk_marked: Vec<walk_call_follow::MarkedCall>,
     /// The versions made, by function and the fields its parameters are handed.
     pub(crate) group_versions: crate::fxhash::FxHashMap<group_versions::VersionKey, u32>,
     pub(crate) group_version_names: crate::fxhash::FxHashSet<String>,
@@ -2808,6 +2812,8 @@ mod packages;
 mod par_input;
 mod parallel;
 mod passes;
+pub(crate) mod place_follow;
+mod place_links;
 mod place_return;
 mod place_values;
 mod places;
@@ -2837,6 +2843,7 @@ mod vector_return;
 pub(super) mod vectors;
 mod visibility;
 mod vp_census;
+mod walk_call_follow;
 mod walk_follow;
 mod walk_holder;
 mod walk_order;
@@ -3124,6 +3131,8 @@ impl Parser {
             instance_origins: crate::fxhash::FxHashMap::default(),
             version_read: u32::MAX,
             version_links_at: None,
+            walk_calls: None,
+            walk_marked: Vec::new(),
             group_versions: crate::fxhash::FxHashMap::default(),
             group_version_names: crate::fxhash::FxHashSet::default(),
             fitted: crate::fxhash::FxHashMap::default(),

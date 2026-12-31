@@ -75,6 +75,15 @@ loft> ..... > Fatal: String not correctly terminated at <repl>:1:18
 loft> Error: Unknown variable 'x' at <repl>:1:1
 loft> loft> ..... > Fatal: String not correctly terminated at <repl>:1:6
 loft> 
+--- or
+a"b
+loft REPL — :help for commands, :quit to exit
+loft> ..... > Fatal: String not correctly terminated at <repl>:1:18
+Fatal: String not correctly terminated at <repl>:2:11
+loft> Error: Unknown variable 'x' at <repl>:1:1
+loft> loft> ..... > Fatal: String not correctly terminated at <repl>:1:6
+Fatal: String not correctly terminated at <repl>:2:4
+loft> 
 === line_comment_does_not_confuse_brackets
 --- typed
 fn f() -> integer { // }
@@ -148,6 +157,16 @@ Error: Syntax error: unexpected '??' at <repl>:1:16
 loft> loft> loft> Error: Expect token ; at <repl>:1:4
 loft> loft> ..... > Error: Unknown variable 'y' at <repl>:2:1
 Error: Cannot assign to attribute on type 'OpAddInt' at <repl>:2:6
+loft> loft> loft> 
+--- or
+6
+5
+x = 5
+loft REPL — :help for commands, :quit to exit
+loft> Error: Expected a value after `??` at <repl>:1:16
+loft> loft> loft> Error: Expect token ; at <repl>:1:4
+loft> loft> ..... > Error: refused: an assignment to a place that is not a plain local
+  --> <repl>:4
 loft> loft> loft> 
 === every_value_is_kept_for_the_next_input_and_reads_as_it_was_written
 --- typed

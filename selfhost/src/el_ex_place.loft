@@ -1548,8 +1548,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     // the index proves: the place is the element read (`OpGetVector`), a record there or a fault.
     // A literal is written field by field into the element instead: refused below.
     // (…and so is a record into a record FIELD read through a nullable holder, `b.p.inner =
-    // mi(5)` with `p: P?`: `copy_ref`, whose copy lands nowhere when the holder is absent.)
-    if op == "=" && field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && calls(e, rd_place, "OpGetField") && !(e.p.nodes[rhs] is SStructLit) && match rd_place { NdCall { args: nha } => el_ir::unspan(nha[0] ?? ir::NdNull) is NdIf, _ => false } {
+    // mi(5)` with `p: P?`: `copy_ref`, whose copy lands nowhere when the holder is absent; into a field declared `P`,
+    // the holder may be a name as well, `o.p = p` with `o: Q?`.)
+    if op == "=" && field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && calls(e, rd_place, "OpGetField") && (!el_ex_object::field_declared_nullable(e, vars, rd_place) || !(e.p.nodes[rhs] is SStructLit) && match rd_place { NdCall { args: nha } => el_ir::unspan(nha[0] ?? ir::NdNull) is NdIf, _ => false }) {
       return record_place_write(e, vars, el_ex_deliver::respan(p.code, rd_place), pb, x);
     }
     // (…or into a record field of an element, `v[i].k = mk(50)`.)

@@ -2627,7 +2627,8 @@ Sites: `generation::range::{range, op_range, range_vars, plain_form}`, the range
                  temps.  A product by a literal keeps `loft_mul` (its bounds fold against the
                  constant) and tests its null answer.  An operator (R-GuardedChain) admitted
                  is that rule's; a memoised subchain ((R-Invariant)) is a leaf.  Only inside a
-                 loop, and one operator only where the local carries itself (`acc = acc + e`).
+                 loop, and one operator only where the local carries itself (`acc = acc + e`);
+                 the same for a chain over one value and literals: `l = 2 * i + 1` stays checked.
                  C only; not under the release-pass probe ((R-Counter)'s probe clause).
 
   (R-StickySum)  a loop's integer SUM — a local every mention of which inside the loop is its

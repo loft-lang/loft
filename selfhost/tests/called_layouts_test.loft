@@ -1,0 +1,30 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a store or an image of another layout, another program or another day is read as.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// A store of an older layout: what an upgrade tells, what it refuses, and what the program reads after.  (In parts: each compiles.)
+fn test_an_older_store_is_upgraded() { called::part_holds("calls_upgrades", 74, 0, 3); }
+fn test_an_older_store_is_upgraded_too() { called::part_holds("calls_upgrades", 74, 1, 3); }
+fn test_an_older_store_is_upgraded_as_well() { called::part_holds("calls_upgrades", 74, 2, 3); }
+
+// What a changed type means for a store of the last release: what converts, what is refused and why.
+fn test_what_an_upgrade_goes_through() { called::holds("calls_upgrade_map", 24); }
+
+fn test_each_change_of_a_layout_is_told() { called::part_holds("calls_upgrade_maps", 22, 0, 2); }
+fn test_each_change_of_a_layout_is_told_next() { called::part_holds("calls_upgrade_maps", 22, 1, 2); }
+
+// Images that are cut short, damaged or from another program, a library edited between two builds, and a standard
+// library that does not fit the loft that reads it.
+fn test_what_does_not_fit_is_said() { called::holds("calls_later", 12); }
+
+// Images whose numbers point where they should not: every loader stays inside its file.
+fn test_what_a_damaged_image_answers() { called::part_holds("calls_damaged_images", 6, 0, 2); }
+fn test_what_a_guarded_image_answers() { called::part_holds("calls_damaged_images", 6, 1, 2); }

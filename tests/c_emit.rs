@@ -6461,7 +6461,7 @@ fn native_c_builds_caches_and_runs_the_program_under_the_run_bounds() {
         .expect("run loft --native-c");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "1048576\n");
 
-    // A loop no compiler can fold (the generator never reaches -1) stopped after one second.
+    // A loop no compiler can fold (the generator never reaches -1) stopped at its deadline.
     let spin = dir.join("spin.loft");
     fa::write(
         &spin,
@@ -6469,8 +6469,9 @@ fn native_c_builds_caches_and_runs_the_program_under_the_run_bounds() {
          n += 1; }\n  println(\"{n}\");\n}\n",
     )
     .expect("write program");
-    // Built first, so the timed run spends its second in the program and not in `cc`; the
-    // driver's own deadline names a phase, the C's does not.
+    // Built first, so the timed run spends its time in the program and not in `cc`; the driver's
+    // own deadline names a phase, the C's does not.  Reading the program again took more than
+    // a second on a loaded Windows runner.
     let check = loft::platform::process::harness_command(loft)
         .args(["--check", "--native-c"])
         .arg(&spin)
@@ -6481,7 +6482,7 @@ fn native_c_builds_caches_and_runs_the_program_under_the_run_bounds() {
     let out = loft::platform::process::harness_command(loft)
         .arg("--native-c")
         .arg(&spin)
-        .env("LOFT_TIMEOUT", "1")
+        .env("LOFT_TIMEOUT", "8")
         .output()
         .expect("run loft --native-c");
     assert_eq!(
@@ -6492,7 +6493,7 @@ fn native_c_builds_caches_and_runs_the_program_under_the_run_bounds() {
     );
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("[timeout] deadline reached after 1s (graceful)\n"),
+            .contains("[timeout] deadline reached after 8s (graceful)\n"),
         "the deadline says so: {}",
         String::from_utf8_lossy(&out.stderr)
     );

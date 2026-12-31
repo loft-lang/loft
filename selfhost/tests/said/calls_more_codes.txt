@@ -1,0 +1,222 @@
+=== unknown_manifest_name
+--- file g/loft.toml
+[package]
+name = "app"
+colour = "red"
+--- file g/a.loft
+fn main() { println("ran"); }
+--- loft 3 --interpret --check --explain g/a.loft
+error[unknown-manifest-name]: `[package]` has no name `colour`
+  --> g/loft.toml:3:1
+  |
+3 | colour = "red"
+  | ^
+
+error: aborting due to 1 previous error
+=== manifest_name_above_floor
+--- file f/loft.toml
+[package]
+name = "app"
+loft = ">=2026.10.0"
+[triggers]
+builders = ["set"]
+--- file f/a.loft
+fn main() { println("ran"); }
+--- loft 3 --interpret --check --explain f/a.loft
+error[manifest-name-above-floor]: `[triggers] builders` came with loft 2026.10.20261015, and `loft = ">=2026.10.0"` admits an older one, which would pass over it; write `loft = ">=2026.10.20261015"`
+  --> f/loft.toml:5:1
+  |
+5 | builders = ["set"]
+  | ^
+
+error: aborting due to 1 previous error
+=== unknown_dependency
+--- file k/loft.toml
+[package]
+name = "app"
+[dependencies]
+probepgk = ">=0.1"
+--- file k/a.loft
+fn main() { println("ran"); }
+--- file kh/.loft/registry/index.json
+{"schema_version":1,"packages":{"probepkg":{"versions":{}}}}
+--- loft 3 LOFT_HOME=<d>/kh LOFT_OFFLINE=1 --interpret --check --explain k/a.loft
+error[unknown-dependency]: the registry has no package `probepgk` — did you mean `probepkg`?  A package of your own is named with its folder: `probepgk = { path = "../probepgk" }`
+  --> k/loft.toml:4:1
+  |
+4 | probepgk = ">=0.1"
+  | ^
+
+error: aborting due to 1 previous error
+=== undeclared_dependency
+--- file u/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+--- file u/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://localhost/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file u/a.loft
+use probepkg::*;
+fn main() { println("{probe_answer()}"); }
+--- file uh/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file uh/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_answer() -> integer { 41 }
+--- loft 0 LOFT_HOME=<d>/uh LOFT_OFFLINE=1 --interpret --check --explain u/a.loft
+ok
+advice[undeclared-dependency]: `probepkg` resolved from the registry, but `u/loft.toml` does not declare it — so nothing here says whether the project depends on `probepkg` or merely runs on a box that has it installed
+  --> u/a.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+  fix  run `loft install probepkg` to record it under `[dependencies]`   [packages · @F55]
+--- or
+ok
+advice[undeclared-dependency]: `probepkg` resolved from the registry, but `u/loft.toml` does not declare it — so nothing here says whether the project depends on `probepkg` or merely runs on a box that has it installed
+  --> u/a.loft:1:1
+  |
+1 | use probepkg::*;
+  | ^
+  fix  run `loft install probepkg` to record it under `[dependencies]`   [packages · @F55]
+=== lib_flag_override
+--- file o/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+[dependencies]
+probepkg = "^0.1.0"
+--- file o/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://localhost/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file o/a.loft
+use probepkg;
+fn main() { println("{probepkg::greet()}"); }
+--- file ol/probepkg.loft
+pub fn greet() -> integer { 42 }
+--- loft 0 --interpret --check --explain --lib ol o/a.loft
+ok
+advice[lib-flag-override]: `use probepkg` runs `ol/probepkg.loft` from `--lib`, not the pinned probepkg 0.1.0
+  --> o/a.loft:1:14
+  |
+1 | use probepkg;
+  |              ^
+=== shadowed_by_method
+--- file s/a.loft
+use clamps;
+fn main() { println("{clamps::clamp(5.0, 1.0)}"); }
+--- file s/clamps.loft
+pub fn clamp(v: float, top: float) -> float { if v > top { top } else { v } }
+--- loft 0 --interpret --check --explain s/a.loft
+ok
+warning[shadowed-by-method]: `clamp` is also a method on `float` (defined at default/01_code.loft:1003:45), and a call `clamp(<float>, …)` resolves the method — so this function is unreachable by its bare name, here and in anything that imports it
+  --> s/clamps.loft:1:38
+  |
+1 | pub fn clamp(v: float, top: float) -> float { if v > top { top } else { v } }
+  |                                      ^
+  fix  rename it — the bare name `clamp` is taken   needs: the two are different functions, so callers want to say which   [module-scoped names · @F16]
+  fix  call it qualified — `clamps::clamp(…)`   needs: the name is deliberate and every call site can spell the package   [qualified calls · @F16]
+=== module_name_shadowed
+--- file m/a.loft
+use catalogue;
+fn main() { println("{catalogue::b_only()}"); }
+--- file m/catalogue.loft
+pub fn b_only() -> integer { 2 }
+--- file ml/catalogue.loft
+pub fn b_only() -> integer { 1 }
+--- loft 0 --interpret --check --explain --lib ml m/a.loft
+ok
+advice[module-name-shadowed]: module 'catalogue' is declared by two files — 'm/catalogue.loft' and 'ml/catalogue.loft' — and a module's file name is shared across the whole dependency graph, so this `use` binds the second one. Rename one file and its `use` if you meant the other
+  --> m/a.loft:1:15
+  |
+1 | use catalogue;
+  |               ^
+--- or
+ok
+advice[module-name-shadowed]: module 'catalogue' is declared by two files — 'm/catalogue.loft' and 'ml/catalogue.loft' — and a module's file name is shared across the whole dependency graph, so this `use` binds the second one. Rename one file and its `use` if you meant the other
+  --> m/a.loft:1:1
+  |
+1 | use catalogue;
+  | ^
+=== missing_return_path
+--- file r/a.loft
+fn classify(n: integer) -> text not null {
+  if n > 0 { return "pos" };
+}
+fn main() { print("{classify(1)}"); }
+--- loft 0 --interpret --check --explain r/a.loft
+ok
+advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now
+  --> r/a.loft:1:43
+  |
+1 | fn classify(n: integer) -> text not null {
+  |                                           ^
+  fix  delete `not null`   write ``   [struct records · @F12]
+  fix  write `T?` instead   needs: the type SHOULD allow null — `not null` was hiding that it already did not   [nullable values · @F1]
+
+warning[missing-return-path]: Not all code paths return a value — function 'classify' may return null
+  --> r/a.loft:3:2
+  |
+3 | }
+  |  ^
+  fix  return a value on every path   needs: if returning null there is intended, declare the return type `T?` instead   [functions · @F16]
+--- or
+ok
+warning[missing-return-path]: Not all code paths return a value — function 'classify' may return null
+  --> r/a.loft:3:2
+  |
+3 | }
+  |  ^
+  fix  return a value on every path   needs: if returning null there is intended, declare the return type `T?` instead   [functions · @F16]
+
+advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now
+  --> r/a.loft:1:28
+  |
+1 | fn classify(n: integer) -> text not null {
+  |                            ^
+  fix  delete `not null`   write ``   [struct records · @F12]
+  fix  write `T?` instead   needs: the type SHOULD allow null — `not null` was hiding that it already did not   [nullable values · @F1]
+=== layout_upgrade_refused
+--- file l/loft.toml
+[package]
+name = "cell"
+version = "2.0"
+--- file l/a.loft
+struct Inner { label: text, size: integer }
+pub struct Item { id: integer, note: text, inner: Inner, count: integer = len($.inner.label), tag: integer = len($.note) }
+fn main() {}
+--- loft 0 layout accept l/a.loft
+loft layout: recorded baseline (2 user types)
+--- file l/loft.toml
+[package]
+name = "cell"
+version = "3.0"
+--- file l/a.loft
+struct Inner { size: integer }
+pub struct Item { id: integer, note: text, inner: Inner, count: integer, tag: integer }
+fn main() {}
+--- loft 0 --interpret --check --explain l/a.loft
+ok
+warning[layout-upgrade-refused]: a store written by the last release cannot be upgraded to this build: Inner.label is dropped, and 2.0 computes Item.count from it: a store older than that holds no Item.count and would lose the value — write `fn upgrade(from: Release, old: <the old fields>, item: Item)`, or raise `data_compatible_with` to "2.0"
+  --> l/a.loft:2:18
+  |
+2 | pub struct Item { id: integer, note: text, inner: Inner, count: integer, tag: integer }
+  |                  ^
+  fix  write `fn upgrade(from: Release, old: <the old fields>, item: Item)`, or raise `data_compatible_with` in loft.toml past the releases it cannot read   needs: stores the earlier releases wrote must still open   [packages · @F55]

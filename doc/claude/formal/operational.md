@@ -119,14 +119,26 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
                     call) are reduced to values where `p` is written, in order, each ONCE;
                  2. the other operands of the form are reduced, by (E-Left);
                  3. the ADDRESS of `p` is taken over the values of step 1 and read or written.
+             A position of step 1 names the ELEMENT that stood there.  Where step 2 moves that element
+             in its list (an insert, a removal, a reverse), a write to `p`, or to an element of the
+             list as a whole, goes to the element at its new position:
+                 `v[1] = f(v)`, `v[1].n = f(v)`, f puts one in front   ⟹   v[2] is written
+             Where step 2 removes it, or puts another record in its place that `p` goes deeper into,
+             the write goes nowhere, and the author is told where the program names that element.
+             A list that is given new contents as a whole keeps the position.
              Where step 2 inserts into, removes from or reorders a list, and changes only lists that
              lie outside the one the element of `p` stands in, the address is taken in the store as
-             step 1 left it.  In every other case it is taken in the store as step 2 left it, and so
-             it always is behind a `-> &τ` call.
+             step 1 left it.  In every other case it is taken in the store as step 2 left it.
+             A `-> &τ` call answers ONE PATH where each exit of its body names the same path from the
+             same parameter, its positions and keys being numbers.  Behind such a call `p` is that
+             path, below the argument, with the positions and keys the call found in step 1; and a
+             position names the element there too.  Behind another call the address is taken in the
+             store as step 2 left it.
              A `-> &τ` call whose body has an effect of its own is reduced whole in step 1.
              Where an index or key behind it may move the list its answer lies in:
                  the form only reads there   ⟹   it reads the record as it was after the call
-                 the form writes there       ⟹   refused
+                 the form writes there       ⟹   it writes to `p` as the call's one path;
+                                                 refused where the call answers no one path
              The value of `c[k] = v` with `c` keyed, and of a write to a list whose records another
              collection shares, counts there as an index does.
   (E-Place-Held)  an element of a list in what a `-> &τ` call answers (`def(e, n).l[i]`), handed
@@ -146,10 +158,11 @@ with `fn def(e: E, n: integer) -> &D { e.defs[n]! }`, is that path under a name
 A `grow` that puts a record in FRONT is the other case. In `e.ds[0]!.c[0]!.l = front(e)`, index 0 named
 a record before `front` ran, and names the new one afterwards. The element lies in the list `c`, which
 `front` leaves alone, so its address is found first and the write reaches the record the index named.
-A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes. No address of it
-stands, and the index names the new record: D-op-29. The value of a whole element,
-`e.ds[0]!.c[0] = R { a: 1, l: f(e) }`, is made before its place is looked for, and the index is read in the
-list that stands then.
+A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes, so no address of it
+stands. There the position moves with the element, as a walk's `x#index` does ((I-Index), iteration.md): the
+compiler keeps it in a local and writes its change beside the insert or the removal. A function that makes the
+move runs in a form that is handed the position and moves it (`parser::place_follow`). A write whose operands
+move nothing has no such local. What is not followed yet is D-op-29.
 
 A path differs here from a VARIABLE, whose contents are its value: `v[set(v)]` reads the list `v`
 held before `set` ran ((E-Left)), and `e.v[set(e)]` reads the one `e.v` holds after it.
@@ -157,14 +170,17 @@ held before `set` ran ((E-Left)), and `e.v[set(e)]` reads the one `e.v` holds af
 A function that counts, or adds the element it answers, has an effect that may neither run twice
 nor move behind a later operand. Its call runs in its turn, and an index that may move the list
 reads the elements the call reached before it: `pick(e, 0).h[grow(e, 1)]` looks in the record as `pick`
-answered it. A write there, `pick(e, 0).h[grow(e, 1)] = null`, would go to that copy and be lost, so it is
-refused; the key is taken first, `k = grow(e, 1);`. A key that only reads, or moves another list, leaves
+answered it. A write there, `pick(e, 0).l[grow(e, 1)] = 9`, would go to that copy and be lost. So the compiler
+writes a second form of `pick`, which does all `pick` does and hands out the position it found (`0`), and the
+write goes to `e.ds[i].l[…]` by its path (`parser::place_links`). A `pick` that answers one of several places has
+no such path; there the write is refused, and the key is taken first, `k = grow(e, 1);`. A key that only reads, or moves another list, leaves
 the record where it is, and the write lands. One that sorts or reverses the list moves no room: the write
 lands in the position it names, as it does through a link.
 
 A record filed under a key is searched for in its collection after the value is made, and an element of a
 list that shares its records with a hash is filed there too, so for these the value counts as well:
-`pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` is refused, and `v = grow(e, 9);` goes first.
+`pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` with a `pick` that answers no one path is refused, and
+`v = grow(e, 9);` goes first.
 
 A name that a pattern captured, `c` in `if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }`, is no path
 that can be written again: it names the list where the pattern found it. `c[0]` is addressed before `grow`
@@ -731,10 +747,12 @@ drift apart; verified both backends —
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
 
-- **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves elements, where no address <!-- doc-lint: ok -->
-  found before it stands: to a field that lies in an element of that very list (`e.ds[0]!.n = front(e)`),
-  or behind a `-> &τ` call.  It lands in the element that stands in the place afterwards.  A write that goes
-  deeper loses its value when the operand removes its element.
+- **D-op-29** *(loft#3532, loft#3533)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
+  the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
+  `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
+  called; and where the operand moves the list a member of a linked group is itself written in.  Behind a `-> &τ`
+  call with an effect of its own these are refused instead of followed, where the key or the value moves the list:
+  a removal by key (`pick(e, 0).h[grow(e, 1)] = null`), a link to the place, and a write into a list of a linked group.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).
