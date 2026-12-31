@@ -476,36 +476,35 @@ fn tuple_place(e: el::El, vars: el_vars::Vars, x: Ex, subject: integer) -> Ex? {
   }
 }
 
-// A match over a value that got no type because a name in it is unknown: refused as Rust refuses
-// it, and the arms are read on, so what else they name is reported beside it.  Only where every
-// arm is a variant's or `_`: any other pattern ends Rust's reading of the match.
-fn match_of_unknown(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>) {
-  if !diagnostics::has_errors(e.diags) {
-    return;
-  }
+// A match over a value that is none to match — it got no type because a name in it is unknown, or
+// it never comes (`match panic("x") { … }`) — is refused as Rust refuses it, and the arms are read
+// on, so what else they name is reported beside it.  `false` where an arm is neither a variant's
+// nor `_`: any other pattern ends Rust's reading of the match.
+fn match_of_no_value(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>) -> boolean {
   bodies: vector<integer> = [];
   for an in arms {
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
         for p in pats {
           if !(e.p.nodes[p] is PName || e.p.nodes[p] is PWild) {
-            return;
+            return false;
           }
         }
         if guard != null {
-          return;
+          return false;
         }
         if body != null {
           bodies += [body!];
         }
       },
-      _ => return
+      _ => return false
     }
   }
   el::diag_error(e, e.p.nodes[subject].at, "match requires an enum, struct, or scalar type");
   for one in bodies {
     _ = el_ex_assign::expression(e, vars, one);
   }
+  true
 }
 
 #long "inherited"
@@ -684,12 +683,17 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     return stream_match(e, vars, x, arms, node);
   }
   if !scalar_subject && !enum_subject && sd < 0 {
-    if !el_types::is_unknown(st) {
+    // (A name nobody declared answers `never`; without a report the type is this pass's own gap.)
+    untyped = el_types::is_unknown(st) || st is TyNever;
+    valueless = (untyped && diagnostics::has_errors(e.diags)) || st is TyVoid;
+    if !e.first_pass && valueless && match_of_no_value(e, vars, subject, arms) {
+      return ex(ir::NdNull, ir::TyNever);
+    }
+    if !el_types::is_unknown(st) && !(e.first_pass && valueless) {
       el::refuse(e, "a match on this type: {type_kind(st)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    if !e.first_pass {
-      match_of_unknown(e, vars, subject, arms);
+    if !e.first_pass || !el_types::is_unknown(st) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
