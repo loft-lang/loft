@@ -691,11 +691,9 @@ file too large for one week, can be accepted for a time: `weekly.py accept ROW -
 generated cells on the interpreter and a sample of about 900 on the C backend: 15 s of
 wall time on a developer machine, the families side by side.  The C backend compiles each
 cell, a tenth of a second apiece and 96% of a full run, so the full matrix on both
-(`slot_matrix.py gate --full`, about 100 s here) is not what the tests run.  On a CI
-runner the seven tests take between 16 s and 68 s each.  On a CI runner it is several times slower:
-the full matrix as ONE test of 3,661 cells took 421 s and tripped
-`scripts/test_duration_gate.py`, and as seven tests beside one another four of them ran
-into the 600 s limit — which is why the tests sample the C backend.  It is in the per-PR test legs as any test binary.
+(`slot_matrix.py gate --full`, about 100 s here) is not what the tests run: on a CI runner it is several
+times slower and passes the per-test time limit.  The seven tests take between 16 s and 68 s each there,
+and are in the per-PR test legs as any test binary.
 The rest of the C backend is the night's: `miri.yml`'s `slot-matrix-c` runs `gate --full`, every
 cell on both backends against the same baseline, and reports in the daily digest.  The wider
 runs below have no baseline of their own and are run by hand:
@@ -750,11 +748,10 @@ exit with nothing written) is run once more before it counts.
 ### The MSVC sweep's compile limit is kept by the C it is given
 
 The nightly `C backend sweep, msvc` shards give `cl /O1` 120 s per program, four compiles at
-a time, and that limit is not raised.  `cl`'s time grows about with the square of a
-function's size, so the C backend caps the function instead: a semantics build writes a body
-over 300 runtime-call sites as parts ([C_BACKEND.md](C_BACKEND.md) § Large functions are
-split into parts).  A test needs no hand-split `main` for the compiler's sake.  What remains
-per program is the runtime every unit carries, about a second of `cl` time (`@C169`).
+a time, and that limit is not raised.  `cl`'s time grows about with the square of a function's size, so the C backend caps the function
+instead: a semantics build writes a body over 300 runtime-call sites as parts
+([C_BACKEND.md](C_BACKEND.md) § Large functions are split into parts).  What remains per program is
+the runtime every unit carries, about a second of `cl` time (`@C169`).
 
 ### A test that spawns a pool declares its share
 
@@ -796,7 +793,7 @@ pull request, a push or by hand.  The parts of a line follow each other; the lin
 | line | part | what it asks |
 |---|---|---|
 | loft's own | `ci.yml`, five test legs at once | the full suite on ubuntu, macOS and Windows, and the native suites under a STATIC link (`static-link`: `LOFT_NATIVE_CABI=0`, every suite that links a package, ubuntu and macOS, @PLN197).  The compiled backend is the C (`@C170`) |
-| | `miri.yml` in three turns: `sanitizers`, `sweeps`, `rest` | Miri ×2, ASan UAF/OOB ×2, ASan interpreter leak ×2, POISON arena-UAF, POISON-CLAIM claimed-slot gate (both backends), STACK-SHADOW frame-slot gate, TSan, native-backend ASan, the C backend's poison and ASan sweeps (`c-sweep-unsound`, four poison shards and eight ASan ones), debug-assertions, valgrind memcheck sweep (release binary, both backends), the slot matrix with every cell on the C backend (`slot-matrix-c`, @PLN221), release-gate sweeps (the ignored tests whose reason names the job: ownership fuzz replay, SI-2 check, whole corpus in one process, cross-mode and native leak gates, keyed-collection poison sweep and differential, seed-corpus replay), toolchain matrix (beta, nightly and the MSRV building loft), doc index hygiene, library health, stale-plan audit |
+| | `miri.yml` in three turns: `sanitizers`, `sweeps`, `rest` | Miri, ASan UAF/OOB, ASan interpreter leak, POISON arena-UAF, POISON-CLAIM claimed-slot gate (both backends), STACK-SHADOW frame-slot gate, TSan, native-backend ASan, the C backend's ASan sweep (`c-sweep-unsound`, eight shards), debug-assertions, valgrind memcheck sweep (release binary, both backends), the slot matrix with every cell on the C backend (`slot-matrix-c`, @PLN221), release-gate sweeps (the ignored tests whose reason names the job: ownership fuzz replay, SI-2 check, whole corpus in one process, cross-mode and native leak gates, keyed-collection poison sweep and differential, seed-corpus replay), toolchain matrix (beta, nightly and the MSRV building loft), library health, stale-plan audit |
 | beside it, after `ci.yml` | `windows-scripts.yml` | each script's cheapest invocation on Windows (`scripts/windows_smoke.tsv`) |
 | | `browser-threads.yml` | the threaded-wasm browser leg |
 | | `registry-validation.yml` (scope `tip`), three at once | each published package's NEWEST stable installed + tested on both backends, 42 legs |
@@ -804,6 +801,7 @@ pull request, a push or by hand.  The parts of a line follow each other; the lin
 | | `consumer-main-health.yml`, two at once | each consumer's tip (moros, dryopea, Moros-Economy-Development, crawler) against loft main, every package on both backends; a stability meter (STABILITY_ROADMAP.md § The owner's directive) |
 | | `lib-main-health.yml`, two at once | published libs against their own `main` |
 | | `lib-branch-report.yml`, `weekly-work.yml` | unmerged branches across the library repos; the weekly work that is overdue |
+| Saturday's night, in `miri.yml`'s turns | what `ordinary` leaves out on the other nights | Miri, ASan UAF/OOB and the ASan leak gate on macOS, and the C backend's poison sweep (four shards): many minutes, and nothing found for weeks.  A pull request still runs Miri and ASan on macOS |
 | Saturday's night, after `ci.yml` | `repro-build.yml` | reproducible-build check |
 | | `switch-ab.yml` (`changed`), one machine | the optimisations both backends run that were added or changed, on against off |
 | | `ship-compare.yml`, two at once | the loft-written tools at `-O3`, whole and file by file, beside the Rust loft |
@@ -814,6 +812,24 @@ run's page and does not (`report_only`; `scripts/nightly_report.py`).  A red `@n
 opens the `nightly-failure` issue.  Whoever reads how one workflow did at night reads that part of the run
 (`scripts/night.py`): the red-steps issue, `weekly.py`, `pr_watch.py`, the stability read.
 
+**Nothing is asked twice of one commit** (`scripts/nightly_plan.py`).  A job that asks about the commit alone
+is left out where the commit has its answer: `ci.yml` from the push run that ended green or red, but for the
+native static link; that link, the sanitizers, the sweeps, the censuses, valgrind, the release-gate sweeps
+and the attic from an earlier night.  A test leg or a sweep shard without an answer (cancelled, no machine)
+runs by itself; any other job without one brings its whole group.  What the world changes runs every night:
+advisories, toolchains, the registry, libraries, consumer projects.  The report shows each answer taken over
+as "not repeated, same commit as <day>", and a red among them keeps the result red.  Saturday's checks stand
+there with what they last said, and keep the `nightly-failure` issue open until they are asked again.
+`gh workflow run nightly.yml -f repeat=true` asks everything again.
+
+**A check that stays green must be able to go red.**  Miri, the ASan jobs and the C backend's ASan and poison
+sweeps end with a fault made on purpose, which they have to report (`scripts/checker_control.py`).
+
+**The same subject in `ci.yml` and `miri.yml`, and why both stay.**  ASan on ubuntu: a pinned compiler there,
+the newest nightly compiler here.  The C sweeps: plain C on Linux there; under ASan, under poison and by
+other compilers here.  The language suite: its rule cells there; here once more with the attic, as the suite
+has no way to run the attic alone.
+
 **The bound.**  About twelve jobs at once, and fifteen in the weekly night, so that a pull request opened in
 the evening finds machines; in the first ten minutes the short jobs of `ci.yml` pass it.  A new part goes to
 the end of a line, never beside one.  Saturday's parts with those of every night are what the release gate
@@ -821,27 +837,22 @@ runs, but for the optimisations nobody touched.
 
 ## The schedule is not a clock — the release gate
 
-The schedule gives no evidence about a merge (a scheduled run starts when GitHub gets to it, on whatever `main` is then; the legs that run only in the nightly are where a merge is found red).  The measurements are in the history companion.
+The schedule gives no evidence about a merge: a scheduled run starts when GitHub gets to it, on whatever `main` is then.
 
 - **A green `make ci` is not evidence about POISON, the debug-assertions gate, or any macOS leg**, nor
   about the shipped libraries ([REVALIDATE_LIBS.md](REVALIDATE_LIBS.md)).  Ask before a merge with
   `gh workflow run miri.yml --ref <branch>`: a dispatch runs its whole set.
-- ⚠ **Two of those gates need no dispatch at all — they are a MINUTE each on this box**, and
-  not knowing that is what makes the round-trip look like the only option.  Both are plain
-  `nextest` runs of the ordinary corpus with one env var, and the nightly's own recipe is the
-  whole of it:
+- ⚠ **Two of those gates need no dispatch: they are a MINUTE each on a developer machine**, plain
+  `nextest` runs of the ordinary corpus with one env var, as the nightly runs them:
 
   ```bash
   LOFT_POISON=1       cargo nextest run --release --lib --test issues --test wrap                         --test strings --test frame_vars -E 'not test(library_suite)'
   LOFT_VERIFY_STACK=1 cargo nextest run --release --lib --test issues --test wrap                         --test strings --test frame_vars -E 'not test(library_suite)'
   ```
 
-  Run BOTH before pushing a change to shared store-lifetime or codegen machinery: `make ci` and
-  `find_problems --changed` arm neither, and what they cover — a freed store that is READ, a frame
-  slot nobody wrote — no ordinary run reports.
-
-  The two that genuinely need CI are the macOS legs and the debug-assertions gate, for the
-  reasons above — a config this box cannot run, and one it does not build by default.
+  Run BOTH before pushing a change to shared store-lifetime or codegen machinery: a freed store that
+  is READ, or a frame slot nobody wrote, no ordinary run reports.  The macOS legs and the
+  debug-assertions gate need CI.
 
 The **release gate** (`release-gate.yml`) is the deliberate counterpart: the
 checks of `main` called as reusable workflows (`workflow_call`, the pattern
@@ -853,7 +864,7 @@ Three properties are load-bearing:
   calls it. A gate added to `miri.yml` is in the release gate the same commit.
 - **A called workflow sees its CALLER's event**, so each nightly takes the path its own
   `workflow_dispatch` takes (full matrix, non-PR extras) with no `mode` plumbing through
-  its conditions. The one input that exists, `miri.yml`'s `from_gate`, keeps `notify`
+  its conditions. It sets one input, `miri.yml`'s `from_gate`, which keeps `notify`
   and `daily-status` out: a candidate run must neither open nor
   auto-CLOSE the nightly's tracking issue. The concurrency groups of `ci.yml`,
   `revalidate-libs.yml` and `browser-threads.yml` carry `github.workflow` (the caller's
@@ -911,14 +922,12 @@ What `ci.yml` does:
   total against the 20-minute budget, and each leg writes its own `Leg timing` table to
   its job summary — the table a long leg is read from, before anything is split.
 
-Three rest legs and not more: a leg that builds its own 140 binaries starts its tests in a
-fraction of the old build, so the budget is met by making each leg quick, not by adding
-runners — a fourth leg would have cost a runner for every run to shave a minute.  Re-pack
+Three rest legs and not more: the budget is met by making each leg quick, not by adding runners — a
+fourth leg would cost a runner for every run to shave a minute.  Re-pack
 when a leg pulls away from the others: `scripts/ci_shards.py measure <junit>…` from the
 run's `nextest-junit-*` artifacts rewrites the table, `pack` shows the result.
 
 ## What to optimise and split
-A–E (the sharding attempts, macOS leaving the PR matrix, the cheap nightly gates on the PR, the build floor) are implemented, dropped or superseded; their record is in the history companion.
 
 ### F. The cache budget — a cache that is never restored is a cost, not a cache (2026-09-28)
 
@@ -928,13 +937,7 @@ GitHub evicts least-recently-used entries, so an over-budget run evicts its own 
 before the next run restores them. A branch can restore only its own caches and
 main's, so a branch save helps that branch alone and evicts main's, which every run uses.
 
-Measured on run 36421513313 and main's 36420537678: a PR run saved **24.8 GB**, a main
-run **39 GB** (`Linux-cargo` 13.8, `macOS-cargo` 9.8, the corpus binaries 9.1, three
-advisory jobs' own `target` caches ~3.5 each). No run restored a cargo cache — every
-leg's `Build` compiled all 474 crates cold (331 s), and the release, wasm-rlib and
-warm-up steps rebuilt on top of that, **~14 of the ~24 min per leg before a test ran**.
-
-What `ci.yml` does since:
+What `ci.yml` does (what a run saved before is in the history companion):
 
 - **Saves on `main` only** (`github.ref == 'refs/heads/main'`); every other run restores.
 - **`target/loft-native-cache` is out of the Linux/macOS cargo cache.** The compiled
@@ -953,10 +956,7 @@ What `ci.yml` does since:
 **The other workflows follow the same rule.** Every cache step is a `restore` plus a
 `save` that runs on `main` only and not after an exact hit, so a nightly refreshes its
 cache and a PR, a tag or a probe branch reads it without writing. `api-compat` (PR only)
-and the nightly `index-hygiene` in `miri.yml` restore ci.yml's `test` cache read-only
-instead. The measured offenders were the
-nightly hygiene cache (3.3 GB), `macOS-v2-cargo` (6.1 GB from a branch push) and one
-357 MB `branchgate` entry per pushed branch. Two exceptions: `ci-probe.yml` measures
+restores ci.yml's `test` cache read-only instead. Two exceptions: `ci-probe.yml` measures
 a cold→warm pair on its own `probe-*` namespace and still saves from its branch, and
 `library-ci-reusable.yml` runs in the calling library's repository, against its budget.
 

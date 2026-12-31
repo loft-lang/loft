@@ -12,10 +12,16 @@
 # loft's own go in one line and the libraries' and games' beside it.  About twelve jobs run at once,
 # fifteen in the weekly night (CI_BUDGET.md § The nightly run).
 #
+# What asks about the commit alone is not asked twice: where the push run of `ci.yml` or an earlier night
+# answered for this commit, the night leaves it out, and the report shows that answer with its day
+# (scripts/nightly_plan.py; `repeat` starts everything).  Advisories, toolchains, the registry, the
+# libraries and the games run every night.
+#
 # The weekly night is Saturday's.  It adds what follows the world slowly: the rebuild of the last
 # release, the optimisations of the week on against off, the tools as shipped, and the newest
-# release of each API line of the libraries.  With the parts of every night that is all the release
-# gate runs, which itself is started by hand on a release's commit (release-gate.yml).
+# release of each API line of the libraries; and the checks of many minutes that found nothing for
+# weeks (`ordinary` in miri.yml).  With the parts of every night that is all the release gate runs,
+# which itself is started by hand on a release's commit (release-gate.yml).
 #
 # A red library or game is told in the report and does not make this run red: `report_only`.
 name: Nightly
@@ -27,6 +33,10 @@ on:
     inputs:
       weekly:
         description: 'With the parts of the weekly night'
+        type: boolean
+        default: false
+      repeat:
+        description: 'Also what this commit already has an answer of'
         type: boolean
         default: false
 
@@ -44,13 +54,19 @@ env:
 
 jobs:
   which:
-    # @windows-exempt: reads the calendar
+    # @windows-exempt: reads the calendar, and what GitHub knows of this commit
     name: which night it is
+    permissions: { contents: read, actions: read }
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       weekly: ${{ steps.day.outputs.weekly }}
+      kept: ${{ steps.plan.outputs.kept }}
+      legs: ${{ steps.plan.outputs.legs }}
+      shards: ${{ steps.plan.outputs.shards }}
+      said: ${{ steps.plan.outputs.said }}
     steps:
+      - uses: actions/checkout@v5
       # GitHub starts a scheduled run up to half a day late: it still belongs to the evening before.
       - id: day
         env:
@@ -61,46 +77,61 @@ jobs:
           if [ "$BY_HAND" = true ]; then weekly=true; fi
           if [ "$EVENT" = schedule ] && [ "$(date -u -d '12 hours ago' +%u)" = 6 ]; then weekly=true; fi
           echo "weekly=$weekly" | tee -a "$GITHUB_OUTPUT"
+      - name: What this commit already has an answer of
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >
+          python3 scripts/nightly_plan.py "$GITHUB_SHA"
+          ${{ steps.day.outputs.weekly == 'true' && '--weekly' || '' }} ${{ inputs.repeat && '--repeat' || '' }}
 
   # ── loft's own, one after the other ──
   ci:
     name: ci.yml
     permissions: { contents: read, actions: read, pull-requests: write }
     needs: which
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/ci.yml
     with:
       os: all
       parallel: 5
+      kept: ${{ needs.which.outputs.kept }}
+      legs: ${{ needs.which.outputs.legs }}
+      shards: ${{ needs.which.outputs.shards }}
 
   sanitizers:
     name: miri.yml
     permissions: { contents: read, actions: write, issues: write, pull-requests: write, statuses: write }
-    needs: ci
-    if: ${{ !cancelled() }}
+    needs: [which, ci]
+    if: ${{ !cancelled() && !contains(needs.which.outputs.kept, 'sanitizers') }}
     uses: ./.github/workflows/miri.yml
     with:
       from_gate: true
       part: sanitizers
+      ordinary: ${{ needs.which.outputs.weekly != 'true' }}
 
   sweeps:
     name: miri.yml
     permissions: { contents: read, actions: write, issues: write, pull-requests: write, statuses: write }
-    needs: sanitizers
-    if: ${{ !cancelled() }}
+    needs: [which, sanitizers]
+    if: ${{ !cancelled() && !contains(needs.which.outputs.kept, 'sweeps') }}
     uses: ./.github/workflows/miri.yml
     with:
       from_gate: true
       part: sweeps
+      ordinary: ${{ needs.which.outputs.weekly != 'true' }}
 
   rest:
     name: miri.yml
     permissions: { contents: read, actions: write, issues: write, pull-requests: write, statuses: write }
-    needs: sweeps
+    needs: [which, sweeps]
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/miri.yml
     with:
       from_gate: true
       part: rest
+      kept: ${{ needs.which.outputs.kept }}
     secrets: inherit
 
   # ── beside them, a few jobs at a time ──
@@ -216,7 +247,8 @@ jobs:
   # ── what the night said ──
   report:
     # @windows-exempt: asks GitHub what the run did
-    name: report
+    # The name says what was left out and which runs hold the answers: scripts/night.py reads it there.
+    name: "report${{ needs.which.outputs.said && format(' (not repeated: {0})', needs.which.outputs.said) }}"
     permissions: { contents: read, actions: read, issues: write }
     needs: [which, ci, sanitizers, sweeps, rest, windows-scripts, browser-threads, registry-validation, revalidate-libs,
             consumers, lib-main-health, lib-branch-report, weekly-work, repro-build, switch-ab, ship-compare, registry-lines]

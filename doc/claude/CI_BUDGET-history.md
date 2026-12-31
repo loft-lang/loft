@@ -974,3 +974,30 @@ which no ordinary run reports, and a frame slot nobody wrote.  A same-session re
 caught exactly here on the sibling branch: a per-arm capture release destroyed a record
 handed to the caller through a `&fn(…)` LINK, which no arm can witness, and `1443` read
 `0xBEEF` under poison while every other gate was green.
+
+## The cache budget before the saves moved to `main`
+
+Measured on run 36421513313 and main's 36420537678: a PR run saved **24.8 GB**, a main
+run **39 GB** (`Linux-cargo` 13.8, `macOS-cargo` 9.8, the corpus binaries 9.1, three
+advisory jobs' own `target` caches ~3.5 each). No run restored a cargo cache — every
+leg's `Build` compiled all 474 crates cold (331 s), and the release, wasm-rlib and
+warm-up steps rebuilt on top of that, **~14 of the ~24 min per leg before a test ran**.
+
+Of the other workflows the measured offenders were the nightly hygiene cache (3.3 GB), `macOS-v2-cargo`
+(6.1 GB from a branch push) and one 357 MB `branchgate` entry per pushed branch.
+
+## What fourteen nights cost, and what left the ordinary night
+
+Measured over the scheduled runs of 2026-12-18 to 2026-12-31, in machine minutes a night: `ci.yml` 678 and
+`miri.yml` 2,089.  636 of the 678 repeated the push run of the same commit.  Fourteen nights held ten commits;
+4f8ea80fb8 was tested five nights in a row.  Of the last 24 push runs of `ci.yml` on `main`, 14 held a macOS
+test leg that got no machine or was cancelled, which is why such a leg is asked again by itself.
+
+Four checks were never red in those nights: the C backend's poison sweep (199 minutes a night), and on macOS
+the ASan leak gate (55), the ASan sweep (38) and Miri (38).  They moved to Saturday.  Each had been red for
+a fault it found: the poison sweep last on 2026-11-19, the leak gate on macOS on the same day, Miri on macOS
+on 2026-10-23.  The ASan sweep on macOS was red often on pull requests, for a failed test each time and never
+for a report of ASan itself.
+
+`doc index hygiene (nightly)` in `miri.yml` ran the test that `ci.yml`'s job of that name runs, over the same
+programs, and went.

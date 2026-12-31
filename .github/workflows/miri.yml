@@ -85,6 +85,18 @@ on:
         required: false
         default: ''
         type: string
+      # What an ordinary night leaves to Saturday's: checks of many minutes that found nothing for weeks
+      # and that no pull request waits for (scripts/night.py, SATURDAY).
+      ordinary:
+        description: 'Set by nightly.yml on every night but the weekly one: without the checks of Saturday'
+        required: false
+        default: false
+        type: boolean
+      kept:
+        description: 'Set by nightly.yml: `rest` where this commit has the answer of those jobs that ask about the commit alone'
+        required: false
+        default: ''
+        type: string
   # @CI_BUDGET — the memory-safety gates run PER PR as well as nightly.  The rule
   # is placement by CAUSE: the PR gate tests what THIS DIFF can break, the nightly
   # tests what THE WORLD can break.  UB, a store UAF, a data race, a violated
@@ -308,7 +320,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(inputs.ordinary && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
     # The store-unit set runs in seconds; the whole job is dominated by the Miri
     # sysroot build + the lib compile under Miri (~10-15 min).  30 min is generous
     # headroom AND a fail-fast tripwire: a future test that runs a WHOLE loft
@@ -383,6 +395,13 @@ jobs:
             database::worker_output_slot_tests::adopt_store_pushes_to_parent_allocations \
             database::worker_output_slot_tests::take_slot_returns_owned_store_and_leaves_sentinel \
             database::store_rebase_tests::translate_rewrites_mapped
+      - name: The gate can still report
+        if: github.event_name != 'pull_request'
+        env:
+          MIRIFLAGS: '-Zmiri-disable-isolation -Zmiri-disable-stacked-borrows'
+        run: >
+          python3 scripts/checker_control.py "Undefined Behavior" cargo +nightly miri test --lib --
+          --ignored --exact store::tests::a_read_past_a_block_is_for_the_checker_to_report
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -427,6 +446,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(github.event_name == 'pull_request'
           && '[{"os":"macos-latest","target":"aarch64-apple-darwin","extra_filter":" | test(deep_nesting_in_sandboxed_def_is_a_clean_error_not_a_crash)"}]'
+          || inputs.ordinary && '[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","extra_filter":""}]'
           || '[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","extra_filter":""},{"os":"macos-latest","target":"aarch64-apple-darwin","extra_filter":" | test(deep_nesting_in_sandboxed_def_is_a_clean_error_not_a_crash)"}]') }}
     timeout-minutes: 60
     steps:
@@ -499,6 +519,15 @@ jobs:
           #   loft's proc-macro deps under `-Zsanitizer` + `--target` — the same E0463
           #   that keeps doctests out of this sweep. They carry no ASan coverage either
           #   way, and the normal Test jobs validate what they assert.
+      - name: The sweep can still report
+        if: github.event_name != 'pull_request'
+        env:
+          RUSTFLAGS: '-Zsanitizer=address'
+          ASAN_OPTIONS: 'detect_leaks=0'
+        run: >
+          python3 scripts/checker_control.py "ERROR: AddressSanitizer: heap-buffer-overflow"
+          cargo +nightly nextest run --profile sanitizer --release --target ${{ matrix.target }} --lib
+          --run-ignored all -E 'test(=store::tests::a_read_past_a_block_is_for_the_checker_to_report)'
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -534,13 +563,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            extra_filter: ''
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            extra_filter: ' | test(deep_nesting_guard)'
+        include: ${{ fromJSON(inputs.ordinary
+          && '[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","extra_filter":""}]'
+          || '[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","extra_filter":""},{"os":"macos-latest","target":"aarch64-apple-darwin","extra_filter":" | test(deep_nesting_guard)"}]') }}
     steps:
       - uses: actions/checkout@v5
 
@@ -694,6 +719,15 @@ jobs:
             files="$(scripts/corpus_files.sh)"
           fi
           ABIN=target/${{ matrix.target }}/release/loft bash scripts/asan_leak_scan.sh $files
+      - name: The gate can still report
+        env:
+          RUSTFLAGS: '-Zsanitizer=address -Cforce-frame-pointers=yes'
+          ASAN_OPTIONS: 'detect_leaks=1'
+          LSAN_OPTIONS: 'suppressions=${{ github.workspace }}/.github/lsan_suppressions.txt'
+        run: >
+          python3 scripts/checker_control.py "ERROR: LeakSanitizer"
+          cargo +nightly nextest run --profile sanitizer --release --target ${{ matrix.target }} --lib
+          --run-ignored all -E 'test(=store::tests::a_block_nobody_frees_is_for_the_checker_to_report)'
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -858,18 +892,9 @@ jobs:
       # and one was cancelled at the limit (loft#2232), while a poison shard takes ~15.
       max-parallel: ${{ inputs.part && 4 || 256 }}
       matrix:
-        sweep: [poison]
-        of: [4]
-        shard: [0, 1, 2, 3]
-        include:
-          - {sweep: asan, of: 8, shard: 0}
-          - {sweep: asan, of: 8, shard: 1}
-          - {sweep: asan, of: 8, shard: 2}
-          - {sweep: asan, of: 8, shard: 3}
-          - {sweep: asan, of: 8, shard: 4}
-          - {sweep: asan, of: 8, shard: 5}
-          - {sweep: asan, of: 8, shard: 6}
-          - {sweep: asan, of: 8, shard: 7}
+        include: ${{ fromJSON(inputs.ordinary
+          && '[{"sweep":"asan","of":8,"shard":0},{"sweep":"asan","of":8,"shard":1},{"sweep":"asan","of":8,"shard":2},{"sweep":"asan","of":8,"shard":3},{"sweep":"asan","of":8,"shard":4},{"sweep":"asan","of":8,"shard":5},{"sweep":"asan","of":8,"shard":6},{"sweep":"asan","of":8,"shard":7}]'
+          || '[{"sweep":"poison","of":4,"shard":0},{"sweep":"poison","of":4,"shard":1},{"sweep":"poison","of":4,"shard":2},{"sweep":"poison","of":4,"shard":3},{"sweep":"asan","of":8,"shard":0},{"sweep":"asan","of":8,"shard":1},{"sweep":"asan","of":8,"shard":2},{"sweep":"asan","of":8,"shard":3},{"sweep":"asan","of":8,"shard":4},{"sweep":"asan","of":8,"shard":5},{"sweep":"asan","of":8,"shard":6},{"sweep":"asan","of":8,"shard":7}]') }}
     steps:
       - uses: actions/checkout@v5
 
@@ -891,12 +916,21 @@ jobs:
       # report is a defect), the two the PR leg does not run.
       - name: Sweep this shard
         run: python3 scripts/c_sweep.py --${{ matrix.sweep }} --shard ${{ matrix.shard }}/${{ matrix.of }}
+      # With its cure switched off this cell reads an element's list after the store let it go.
+      - name: The sweep can still report
+        if: matrix.shard == 0
+        env:
+          LOFT_NO_PLACE_HOLDER: '1'
+        run: >
+          python3 scripts/checker_control.py "${{ matrix.sweep == 'asan' && '1 sanitizer' || '1 differ' }}"
+          python3 scripts/c_sweep.py --${{ matrix.sweep }}
+          "$LOFT_SUITE_DIR/rules/heap/H-FreeTwice/3600-a-list-written-into-an-element-below-a-call-releases-the-answer-once.loft"
 
   bind-census:
     # @windows-exempt: platform-free — compares which lowering two code generators name for the same assignment
     # @nightly-class: report — the C writer deciding an assignment's store effect otherwise than the interpreter (STORE_RECORDS.md § The lowering census is a gate)
     name: Lowering census
-    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' && !contains(inputs.kept, 'rest') }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -921,7 +955,7 @@ jobs:
     # @windows-exempt: the matrix generates platform-free loft; the Windows C compiler is c-sweep-platforms' question
     # @nightly-class: report — a statement whose answer the FORM of an operand changes, on the C backend past the per-PR sample
     name: Slot matrix, every cell on the C backend
-    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' && !contains(inputs.kept, 'rest') }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -1335,7 +1369,7 @@ jobs:
     # @nightly-class: unsound — an invalid or uninitialised read in the SHIPPED release binary
     name: Valgrind memcheck sweep (release binary, both backends) (${{ matrix.part }}/3)
     # Nightly-only: ~1200 memcheck runs exceed the 20-min PR ceiling on their own — @CI_BUDGET.
-    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' && !contains(inputs.kept, 'rest') }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -1423,7 +1457,7 @@ jobs:
     # @nightly-class: report — coverage replayed for release evidence, not an instrument
     name: Release-gate sweeps (the ignored tests whose reason names this job)
     # Nightly-only: rustc per cell / per run puts both over the PR ceiling — @CI_BUDGET.
-    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' && !contains(inputs.kept, 'rest') }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -1657,7 +1691,7 @@ jobs:
     # The attic (loft-suite/attic/: programs read and found to describe no rule) is still tested,
     # nightly, and gates nothing; the per-PR suite runs only the rule cells.  A program leaves it
     # only when a rule claims it (TESTING.md § Curating the suite).
-    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' && !contains(inputs.kept, 'rest') }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -1766,76 +1800,6 @@ jobs:
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
-  # Doc-index hygiene (plan-37) — the authoritative DAILY catch.  The per-PR
-  # `index-hygiene` job in ci.yml is advisory (non-blocking), so a broken
-  # `@`-tag / markdown link can land on `main`; this nightly run surfaces it
-  # within a day.  Same single-binary check, on stable.
-  index-hygiene:
-    # @windows-exempt: platform-free — checks the tracker index text
-    # @nightly-class: report — documentation drift
-    name: doc index hygiene (nightly)
-    # Nightly-only: measures the WORLD (or exceeds the 20-min PR ceiling), not this diff — @CI_BUDGET.
-    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
-    needs: pr-ci-started
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      # The C backend's compiler on Windows: MSYS2 gcc 16, not the runner's MinGW-Builds 15.2.
-      # A no-op on a Linux or macOS leg; the `if` keeps an older checkout's missing action unread.
-      - if: runner.os == 'Windows'
-        uses: ./.github/actions/windows-gcc
-
-      # The suite's programs guard decisions too (@PLN193): without it every decision whose
-      # only guard moved there with the corpus reads as unguarded.
-      - uses: ./.github/actions/checkout-suite
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: Install mold
-        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold
-      # Read-only, from ci.yml's `test` job cache (saved on main — CI_BUDGET.md § F).
-      # The path list must stay IDENTICAL to that job's, or the restore never matches.
-      - name: Restore cargo registry and build (ci.yml's test job's, read-only)
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.loft/build-cache
-            target
-            !target/loft-native-cache
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
-            ${{ runner.os }}-cargo-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@nextest
-      # `make index` runs `target/release/loft --ship` (it exits 1
-      # with "host loft binary missing" otherwise), so build the binary.
-      # This job previously relied on a CACHED binary and so
-      # failed `make index` whenever the cache missed cold (a latent bug the
-      # run_id cache-key change exposed, NOT the rpc-ghost); building it
-      # explicitly makes the leg cache-independent.
-      - name: Build host loft binary (required by `make index`)
-        run: cargo build --release --bin loft
-      - name: Index hygiene (broken @-tags + markdown links)
-        run: cargo nextest run --profile ci --test index_hygiene
-
-      # This leg failed intermittently (June 2026) with `crate::rpc`
-      # unrewritten in a generated `/tmp/loft_native_<pid>.rs` — a shape that
-      # does not reproduce locally and whose failing artefact was lost with
-      # the runner every time.  Preserve it so the next occurrence is
-      # diagnosable instead of folklore.
-      - name: Upload generated sources on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: index-hygiene-generated-src
-          path: /tmp/loft_native_*.rs
-          if-no-files-found: ignore
-          retention-days: 14
-
   library-health:
     # @windows-exempt: a library's platforms are its own CI's choice
     # @nightly-class: report — informational, by its own name
@@ -1934,7 +1898,7 @@ jobs:
     name: PR-head nightly report
     if: always() && inputs.pr_head
     needs: [stale-plans-audit, stale-claims, asan-leak-gate, c-sweep-unsound, c-sweep-platforms, c-sweep-macos,
-            valgrind, release-gate-sweeps, audit, toolchain-matrix, index-hygiene, library-health]
+            valgrind, release-gate-sweeps, audit, toolchain-matrix, library-health]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -2089,7 +2053,7 @@ jobs:
     name: → tracked issue (red-steps digest)
     needs: [pr-ci-started, loft-for-sweeps, stale-plans-audit, stale-claims, miri, asan, asan-leak-gate, poison, native-poison, poison-claim, stack-shadow, tsan,
             valgrind, c-sweep-unsound, c-sweep-platforms, c-sweep-macos, c-sweep-android, bind-census, release-gate-sweeps, debug-asserts, audit,
-            toolchain-matrix, index-hygiene, library-health, slot-matrix-c, attic]
+            toolchain-matrix, library-health, slot-matrix-c, attic]
     if: always() && github.event_name != 'pull_request' && !inputs.from_gate && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
@@ -2106,7 +2070,7 @@ jobs:
     name: Daily status (the one place to look)
     needs: [pr-ci-started, loft-for-sweeps, stale-plans-audit, stale-claims, miri, asan, asan-leak-gate, poison, native-poison, poison-claim, stack-shadow, tsan,
             valgrind, c-sweep-unsound, c-sweep-platforms, c-sweep-macos, c-sweep-android, bind-census, release-gate-sweeps, debug-asserts, audit,
-            toolchain-matrix, index-hygiene, library-health, slot-matrix-c, attic]
+            toolchain-matrix, library-health, slot-matrix-c, attic]
     # The digest describes the default branch's nightlies, so it follows `notify`: not a
     # PR, not the release gate, and not a dispatch on another branch.
     if: always() && github.event_name != 'pull_request' && !inputs.from_gate && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)

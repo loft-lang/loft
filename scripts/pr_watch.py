@@ -132,7 +132,7 @@ def nightly_reds(rp):
 def report_nightly(rp):
     reds = []
     for run in sorted(nightly_reds(rp), key=lambda r: r["name"]):
-        jobs = night.all_jobs(gh_json, rp, run)
+        jobs = (night.standing if run["name"] == night.NAME else night.all_jobs)(gh_json, rp, run)
         bad = [j["name"] for j in jobs if j.get("conclusion") in FAILED]
         if bad or run["conclusion"] in FAILED:
             reds.append(f"  {run['name']} ({run['created_at'][:16]}Z, run {run['id']}): {', '.join(bad) or '?'}")

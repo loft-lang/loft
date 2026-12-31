@@ -275,8 +275,13 @@ def jobs_of(r: str, run: dict) -> list[dict]:
         chunk = api(f"repos/{r}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100&page={page}")
         out += chunk["jobs"]
         if len(chunk["jobs"]) < 100:
-            return out
+            break
         page += 1
+    if run["name"] != night.NAME:
+        return out
+    # A night that did not ask again still speaks for its commit, and for Saturday's checks until the next.
+    out = night.whole(api, r, run, out)
+    return out + night.saturday(api, r, run, out)
 
 
 def own_jobs(run: dict, jobs: list[dict]) -> dict[str, list[dict]]:
@@ -325,7 +330,7 @@ def main_conclusions(r: str, run: dict, default: str) -> tuple[dict, dict | None
             break
     if run["event"] == "pull_request":
         try:
-            nights = night.runs_of(api, r, os.path.basename(run["path"]), count=5)
+            nights = night.runs_of(api, r, os.path.basename(run["path"]), count=5, jobs_of=night.standing)
             last = next((n for n in nights if n["created_at"] < run["created_at"]), None)
         except RuntimeError:
             last = None     # the default branch has had no nightly run
