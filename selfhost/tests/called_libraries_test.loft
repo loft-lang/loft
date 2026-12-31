@@ -23,7 +23,7 @@ fn test_a_library_without_a_manifest() { called::holds("calls_resolution", 18); 
 fn test_two_modules_of_one_name() { called::holds("calls_module_names", 7); }
 
 // Two files of one package that use each other, and a package file beside a dependency of its name.
-fn test_the_files_of_a_package() { called::holds("calls_package_layout", 2); }
+fn test_the_files_of_a_package() { called::holds("calls_package_layout", 17); }
 
 // What `use` finds of a package's own modules, of `use self::` and of another package's of the same name.
 fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 30); }

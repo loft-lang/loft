@@ -461,3 +461,535 @@ v[39]
 40
 loft REPL — :help for commands, :quit to exit
 loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_run_after_a_breakpoint_that_fails_assert
+--- file p.loft
+fn main() {
+  n = 4;
+  assert(n > 5, "too few");
+}
+--- typed
+:continue
+:quit
+--- loft 0 debug p.loft:2
+loft debugger — break at p.loft:2.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | n = <unset>
+(dbg) runtime error in the paused run: assertion failed: too few at p.loft:3:1
+  the debug session ended (the REPL session is preserved) — step/continue no longer apply; re-run `loft debug <file>:<line>` to start a new one
+loft> 
+--- or
+loft debugger — break at p.loft:2.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | n = <unset>
+(dbg) runtime error in the paused run: assertion failed: too few at p.loft:3:1
+  the debug session ended — step/continue no longer apply; run `loft debug <file>:<line>` again to start a new one
+=== a_run_after_a_breakpoint_that_fails_panic
+--- file p.loft
+fn main() {
+  n = 4;
+  panic("boom {n}");
+}
+--- typed
+:continue
+:quit
+--- loft 0 debug p.loft:2
+loft debugger — break at p.loft:2.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) runtime error in the paused run: panic: boom 4 at p.loft:3:1
+  the debug session ended (the REPL session is preserved) — step/continue no longer apply; re-run `loft debug <file>:<line>` to start a new one
+loft> 
+--- or
+loft debugger — break at p.loft:2.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) runtime error in the paused run: panic: boom 4 at p.loft:3:1
+  the debug session ended — step/continue no longer apply; run `loft debug <file>:<line>` again to start a new one
+=== a_run_after_a_breakpoint_that_leaves
+--- file p.loft
+fn main() {
+  n = 4;
+  exit(3);
+}
+--- typed
+:continue
+:quit
+--- loft 0 debug p.loft:2
+loft debugger — break at p.loft:2.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | n = <unset>
+(dbg) ▶ resumed — run finished
+loft> 
+--- or
+loft debugger — break at p.loft:2.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | n = <unset>
+(dbg) ▶ resumed — run finished
+=== a_null_binding_reads_as_null_whatever_its_type
+--- typed
+enum Col { Red, Blue }
+i: integer? = null
+i
+i == null
+f: float? = null
+f
+f == null
+g: single? = null
+g
+g == null
+b: boolean? = null
+b
+b == null
+c: character? = null
+c
+c == null
+e: Col? = null
+e
+e == null
+k = 5
+o: boolean? = false
+p: boolean? = true
+h: float? = 2.5
+:vars
+--- loft 0 repl
+null
+true
+null
+true
+null
+true
+null
+true
+
+true
+null
+true
+i = null
+f = null
+g = null
+b = null
+c = 
+e = null
+k = 5
+o = false
+p = true
+h = 2.5
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_binding_that_becomes_null_keeps_its_type
+--- typed
+a = [1]
+x = a[4]
+t = "hi"
+z = 0.0 / 0.0
+y = null
+x ?? 3
+:vars
+x = 7
+x
+x = null
+x
+x ?? 2
+y
+:vars
+--- loft 0 repl
+3
+a = [1]
+x = null
+t = hi
+z = null
+y = null
+7
+null
+2
+null
+a = [1]
+x = null
+t = hi
+z = null
+y = null
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_name_at_a_stop_is_the_stopped_functions
+--- typed
+n = 77
+w = 5
+m = "sess"
+fn say(n: integer, m: text) -> integer {
+  n + len(m)
+}
+:break say
+say(3, "in")
+n
+n + 100
+m
+w
+:continue
+n
+m
+--- loft 0 repl
+3
+103
+"in"
+5
+5
+77
+sess
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> ..... > ..... > loft> breakpoint set: say
+loft> ⏸ paused in say | n = 3, m = "in"
+(dbg) (dbg) (dbg) (dbg) (dbg) ▶ resumed — run finished
+loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_1
+--- typed
+struct Other { z: integer }
+o = Other { z: 3 }
+o.z
+--- loft 0 repl
+3
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_2
+--- typed
+struct NotFound { z: integer }
+o = NotFound { z: 4 }
+o.z
+--- loft 0 repl
+4
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_3
+--- typed
+struct File { z: integer }
+o = File { z: 5 }
+o.z
+--- loft 0 repl
+5
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_4
+--- typed
+enum Format { Aa, Bb }
+o = Format.Bb
+o
+--- loft 0 repl
+Bb
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_5
+--- typed
+enum Other { Aa, Bb }
+o = Other.Bb
+o
+--- loft 0 repl
+Bb
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_6
+--- typed
+enum Format { Aa, Bb }
+o = [Format.Bb, Format.Aa]
+o
+--- loft 0 repl
+[Bb,Aa]
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_7
+--- typed
+struct File { z: integer }
+o = [File { z: 5 }]
+o[0]
+--- loft 0 repl
+{z:5}
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_8
+--- typed
+type Format = integer;
+o: Format = 6
+o
+--- loft 0 repl
+6
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_session_declares_the_names_a_program_may_declare_9
+--- typed
+struct Other<T> { z: T }
+o = Other { z: 7 }
+o.z
+--- loft 0 repl
+7
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== a_stop_reads_a_local_whose_type_has_a_library_name
+--- typed
+struct File { z: integer, w: text }
+enum Format { Aa, Bb }
+struct Holder { f: File, e: Format }
+fn probe(k: integer) -> integer {
+  f = File { z: k + 4, w: "ww" };
+  fs = [File { z: 8, w: "q" }, f];
+  e = Format.Bb;
+  es = [Format.Bb, Format.Aa];
+  h = Holder { f: f, e: e };
+  k + f.z + len(fs) + len(es) + h.f.z + (if e == Format.Bb { 1 } else { 0 })
+}
+:break probe:7
+probe(1)
+f
+f.z
+fs
+fs[0]
+e
+es
+es[1]
+h
+h.e
+:continue
+--- loft 0 repl
+File{z:5,w:"ww"}
+5
+[File{z:8,w:"q"},File{z:5,w:"ww"}]
+File{z:8,w:"q"}
+Format.Bb
+[Format.Bb,Format.Aa]
+Format.Aa
+Holder{f:File{z:5,w:"ww"},e:Format.Bb}
+Format.Bb
+16
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> ..... > ..... > ..... > ..... > ..... > ..... > ..... > loft> breakpoint set: probe:7
+loft> ⏸ paused in probe | k = 1, f = File{z:5,w:"ww"}, fs = [File{z:8,w:"q"},File{z:5,w:"ww"}], _elm_1 = File{z:5,w:"ww"}, e = Format.Bb, es = [Format.Bb,Format.Aa], h = Holder{f:File{z:5,w:"ww"},e:Format.Bb}   (+4 compiler temp(s) — `:vars all`)
+(dbg) (dbg) (dbg) (dbg) (dbg) (dbg) (dbg) (dbg) (dbg) (dbg) ▶ resumed — run finished
+loft> 
+=== a_sessions_type_and_the_standard_librarys_of_that_name_are_two
+--- typed
+struct File { z: integer }
+f = file("nothing.txt")
+g = File { z: 1 }
+v = [f]
+f.path
+g.z
+v[0].path
+len(v)
+--- loft 0 repl
+nothing.txt
+1
+nothing.txt
+1
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_declaration_that_takes_a_held_values_type_is_refused
+--- typed
+f = file("nothing.txt")
+enum Format { Aa, Bb }
+f.path
+struct Other { z: integer }
+Other { z: 2 }.z
+--- loft 0 repl
+nothing.txt
+2
+loft REPL — :help for commands, :quit to exit
+loft> loft> Error: `Format` cannot be declared now: this session holds a value of the standard library's `Format`. Declare it before that value, or clear the session with `:reset` at <repl>:1:14
+loft> loft> loft> loft> 
+--- or
+nothing.txt
+2
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> 
+=== a_line_of_several_statements_runs_once
+--- typed
+struct R { n: integer }
+fn mk() -> R { f = file("log.txt"); _ = f.write("{f.content() ?? ""}m"); R { n: 2 } }
+x = 4; mk(); y = x + 1
+println("a;b"); z: float = 1
+v = [mk()]; w = v; v[0]!.n = 5
+u = [mk()]
+file("log.txt").content()
+x + y
+z
+v[0]!.n
+w[0]!.n
+u[0]!.n
+file("log.txt").content()
+--- loft 0 repl
+a;b
+mmm
+9
+1
+5
+2
+2
+mmm
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_refused_line_leaves_no_trace_of_what_it_bound
+--- typed
+x = 4; nope()
+x
+--- loft 0 repl
+loft REPL — :help for commands, :quit to exit
+loft> Error[unknown-function]: Unknown function nope — did you mean 'move'? at <repl>:1:8
+Warning[never-read]: Variable x is never read at <repl>:1:4
+loft> Error: Unknown variable 'x' at <repl>:1:1
+loft> 
+--- or
+loft REPL — :help for commands, :quit to exit
+loft> Error[unknown-function]: Unknown function nope — did you mean 'move'? at <repl>:1:8
+loft> Error: Unknown variable 'x' at <repl>:1:1
+loft> 
+=== a_refused_declaration_leaves_nothing_behind_1
+--- typed
+struct Ot { z: integer }
+fn go(self: Ot) -> integer { self.z + nope }
+fn go(self: Ot) -> integer { self.z }
+o = Ot { z: 3 }
+o.go()
+--- loft 0 repl
+3
+loft REPL — :help for commands, :quit to exit
+loft> loft> Error: Unknown variable 'nope' at <repl>:1:39
+loft> loft> loft> loft> 
+=== a_refused_declaration_leaves_nothing_behind_2
+--- typed
+fn f(a: integer) -> integer { a }
+fn f(a: text) -> integer { nope }
+fn f(a: text) -> integer { a.len() }
+f(1) + f("abc")
+--- loft 0 repl
+4
+loft REPL — :help for commands, :quit to exit
+loft> loft> Error: Unknown variable 'nope' at <repl>:1:28
+Warning[never-read]: Parameter a is never read at <repl>:1:27
+loft> loft> loft> 
+--- or
+4
+loft REPL — :help for commands, :quit to exit
+loft> loft> Error: Unknown variable 'nope' at <repl>:1:28
+loft> loft> loft> 
+=== a_refused_declaration_leaves_nothing_behind_3
+--- typed
+struct Ot { z: integer }
+o = Ot { z: 3 }
+struct Ot { y: integer }
+struct Row<T> { a: T }
+r = Row { a: o }
+r.a.z
+--- loft 0 repl
+3
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> Error: struct 'Ot' conflicts with a struct of the same name already defined at <repl>:1:12 — pick a different name at <repl>:1:12
+loft> loft> loft> loft> 
+=== a_refused_declaration_leaves_nothing_behind_4
+--- typed
+struct Ot { z: integer }
+struct Ot { const z: integer }
+o = Ot { z: 3 }
+o.z = 5
+o.z
+--- loft 0 repl
+5
+loft REPL — :help for commands, :quit to exit
+loft> loft> Error: struct 'Ot' conflicts with a struct of the same name already defined at <repl>:1:12 — pick a different name at <repl>:1:12
+loft> loft> loft> loft> 
+=== a_refused_declaration_leaves_nothing_behind_5
+--- typed
+enum En { Aa { a: integer }, Bb }
+e: En = Aa { a: 8 }
+enum En { Aa { b: text }, Dd { a: integer } }
+match e { Aa { a } => a, Bb => 2 }
+--- loft 0 repl
+8
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> Error: enum 'En' conflicts with an enum of the same name already defined at <repl>:1:10 — pick a different name at <repl>:1:10
+loft> loft> 
+=== a_librarys_private_field_is_refused_and_its_record_still_answers
+--- file hidden/loft.toml
+[package]
+name = "hidden"
+version = "0.1.0"
+--- file hidden/src/hidden.loft
+pub struct Box { pub n: integer, hid: integer }
+pub fn mk(n: integer) -> Box { Box { n: n, hid: n * 2 } }
+pub fn big(self: Box) -> boolean { self.hid > 5 }
+--- typed
+use hidden::*;
+b = mk(4)
+b.big()
+x = b.hid
+c = Box { n: 1, hid: 2 }
+b.n
+--- loft 0 repl --lib <d>
+true
+4
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> Error: field `hid` of `Box` is not `pub` in `hidden`.
+  fix: declare it `pub hid` in `hidden` at <repl>:1:10
+Warning[never-read]: Variable x is never read at <repl>:1:4
+loft> Error: `Box` cannot be built outside `hidden`: its field `hid` is not `pub`.
+  fix: declare every field of `Box` `pub` in `hidden`, or build it with `hidden`'s functions at <repl>:1:10
+Warning[never-read]: Variable c is never read at <repl>:1:4
+loft> loft> 
+=== a_definition_is_called_from_a_later_input
+--- typed
+fn dbl(x: integer) -> integer { x + x }
+assert(dbl(21) == 42, "dbl works in repl")
+1 + 2
+assert(max(3, 7) == 7, "max works")
+max(3, 7)
+--- loft 0 repl
+3
+7
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> 
+=== an_example_runs_in_a_scratch_session
+--- typed
+x = 7;
+:doc @F124 run
+x + 1
+--- loft 0 repl
+15.50 9.50 9.00 -3.00
+3.12 0.04
+true false false
+15.50
+true
+8
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== ops_and_doc_answer_from_the_session
+--- typed
+:ops integer
+struct Money { cents: integer }
+operator plus(self: Money, other: Money) -> Money { Money { cents: self.cents + other.cents } }
+:ops Money
+:doc split
+:doc Money
+--- loft 0 repl
+integer
+  operators
+    <=>  <  <=  >  >= operator compare(self: integer, other: integer) -> Ordering
+    +  +=          operator plus(self: integer, other: integer) -> integer
+    -  -=          operator minus(self: integer, other: integer) -> integer
+    *  *=          operator times(self: integer, other: integer) -> integer
+    -x             operator negate(self: integer) -> integer
+    /  /=          operator divided_by(self: integer, other: integer) -> integer?
+    %  %=          operator remainder(self: integer, other: integer) -> integer?
+    "{x}"          operator to_text(self: integer) -> text
+    ==  !=         compare by value — a record field by field; no type redefines them
+  [ ]
+    none
+  meets
+    Addable, Equatable, Numeric, Ordered, Printable, Subtractable
+Money
+  operators
+    +  +=          operator plus(self: Money, other: Money) -> Money
+    ==  !=         compare by value — a record field by field; no type redefines them
+  [ ]
+    none — a type of its own reads an element through a named method (@F114)
+  meets
+    Addable, Equatable, Printable
+fn text.split(self: text, separator: character) -> vector<text>
+  Splits self on every occurrence of separator and returns the parts as a vector. Use to parse
+  CSV lines or space-separated tokens. Every separator ends a part, so a trailing separator
+  leaves an empty last part ("a,".split(',') is ["a", ""]); an empty text has no parts at all.
+  — %%default/02_files.loft:%%
+
+struct Money { cents: integer }
+  — %%:1
+
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> 

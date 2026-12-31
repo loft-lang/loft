@@ -47,7 +47,7 @@ fn next_line(r: lil_line::Reader, p: lil_session::Prompt?, prompt: text, line: &
 const DROPPED_LINE = "\0";
 
 // What is typed while a program stands still, until it runs on to its end; whether to leave altogether.
-fn stand(ses: lil_debug::Session, r: lil_line::Reader) -> boolean {
+fn stand(ses: lil_debug::Session, r: lil_line::Reader, p: lil_session::Prompt?) -> boolean {
   typed = "";
   #ends "each round takes a line typed; the end of the input, :quit and the end of the run end it"
   while ses.running && !lil_debug::at_the_end(ses) {
@@ -59,6 +59,14 @@ fn stand(ses: lil_debug::Session, r: lil_line::Reader) -> boolean {
       continue;
     }
     told = lil_debug::say(ses, typed);
+    // A name the stopped function does not have may be the session's.
+    if p != null && told.unknown {
+      value = lil_session::value_of(p!, typed.trim());
+      if value != "" {
+        println(value);
+        continue;
+      }
+    }
     eprint(told.told);
     if told.value != "" {
       println(told.value);
@@ -153,7 +161,7 @@ fn evaluate(p: lil_session::Prompt, r: lil_line::Reader, typed: text, more: &boo
   eprint(t.told);
   leave = false;
   if t.how == lil_session::PAUSED {
-    leave = stand(ses, r);
+    leave = stand(ses, r, p);
     if !leave && lil_debug::at_the_end(ses) { lil_session::finished(p, ses, t); }
   }
   lil_debug::close(ses);
@@ -256,9 +264,9 @@ fn debug_file(std: ir::Bundle, path: text, nr: integer, lib_dirs: vector<text>, 
   eprintln("loft debugger — break at {path}:{nr}.  :help for commands, :continue to run, :quit to exit");
   first = lil_debug::say(ses, ":continue");
   eprint(first.told);
-  if !ses.running && ses.s.fault == "" {
+  if !ses.running && !lil_debug::failed(ses) {
     eprintln("program finished without stopping at {path}:{nr} (was the line reached?)");
   }
-  _ = stand(ses, lil_line::reader());
+  _ = stand(ses, lil_line::reader(), null);
   lil_debug::close(ses);
 }

@@ -279,6 +279,15 @@ fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" }
 // A program that is edited while it runs asks its next instance of the source, the libraries and the driver named here
 // (`engine_host::rebuild_start`); what the caller already named stands.  The libraries are told in full: the program runs
 // in the folder of its source, not in the caller's.
+// `had` and every `--lib <dir>` from `at` on.
+fn libraries_from(args: const vector<text>, at: integer, had: const vector<text>) -> vector<text> {
+  out: vector<text> = [for d in had { d }];
+  for k in at..len(args) - 1 {
+    if args[k]! == "--lib" && !out.contains(args[k + 1]!) { out += [args[k + 1]!]; }
+  }
+  out
+}
+
 fn tell_its_source(file_name: text, lib_dirs: vector<text>) {
   libs = [for d in lib_dirs { lil_test_run::canonical_path(d) }];
   for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={libs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
@@ -917,7 +926,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), fresh_repl, lib_dirs, project_dir);
+      // What stands behind the word counts too: `loft repl --lib <dir>`, `loft repl --fresh`.
+      return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), fresh_repl || raw_args.contains("--fresh"), libraries_from(raw_args, i, lib_dirs), project_dir);
     } else if a == "lsp" {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
@@ -933,7 +943,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir, resolve_runtime_dir(discover_loft_root(path_dir, path_given)));
+      return lil_interactive::run_debugger(std!, rest, libraries_from(raw_args, i, lib_dirs), project_dir, resolve_runtime_dir(discover_loft_root(path_dir, path_given)));
     } else if a == "package" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std: ir::Bundle? = null;
