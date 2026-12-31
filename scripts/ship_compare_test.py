@@ -17,8 +17,8 @@ import ship_compare as s  # noqa: E402
 RUN = ("run", "bench/x/bench.loft")
 
 
-def row(step, count, ms, kib, key=RUN):
-    return dict(zip(s.COLS, (*key, step, count, ms, kib)))
+def row(step, count, ms, kib, key=RUN, way="whole"):
+    return dict(zip(s.COLS, (*key, "rust" if step == "rust" else way, step, count, ms, kib)))
 
 
 class Answers(unittest.TestCase):
@@ -42,9 +42,12 @@ class Answers(unittest.TestCase):
 class Table(unittest.TestCase):
     ROWS = [row("rust", 100, 50, 10), row("lil_elab", 50, 40, 30), row("lil_middle", 50, 40, 20), row("lil_vm", 100, 20, 5)]
 
-    def line(self, rows, wrong=None, missing=None, base=()):
-        text = s.report(rows, wrong or {}, missing or {}, {}, base)
-        return next(x for x in text.splitlines() if x.startswith("| run |"))
+    def text(self, rows, wrong=None, missing=None, builds=None, base=(), ways=("whole",)):
+        each = lambda given: {w: (given or {}).get(w, {}) for w in ways}
+        return s.report(rows, wrong or {}, each(missing), each(builds), base)
+
+    def line(self, rows, wrong=None, **more):
+        return next(x for x in self.text(rows, wrong, **more).splitlines() if x.startswith("| run |"))
 
     def test_the_ratio_is_of_the_chain_by_instructions(self):
         self.assertIn("| 2.00 |", self.line(self.ROWS))
@@ -55,20 +58,27 @@ class Table(unittest.TestCase):
         self.assertTrue(text.endswith("| 2.00 |"), text)
 
     def test_the_peak_is_the_highest_step_and_not_their_sum(self):
-        self.assertEqual(s.cost(self.ROWS, lambda x: x != "rust")[2], 30)
+        self.assertEqual(s.cost(self.ROWS, "whole")[2], 30)
+
+    def test_each_way_has_its_own_ratio(self):
+        both = self.ROWS + [row("lil_elab", 100, 9, 9, way="files"), row("lil_vm", 200, 9, 9, way="files")]
+        line = self.line(both, ways=("files", "whole"))
+        self.assertIn("| 3.00 |", line)
+        self.assertTrue(line.endswith("| 2.00 |"), line)
+        self.assertIn("1 of 1 file by file, 1 of 1 whole", self.text(both, ways=("files", "whole")))
 
     def test_a_table_that_compares_nothing_says_so_first(self):
-        first = lambda rows, wrong=None: s.report(rows, wrong or {}, {}, {}, []).splitlines()[0]
-        self.assertEqual(first(self.ROWS), "**1 of 1 programs were compared.**")
-        self.assertIn("**0 of 1 programs were compared.**  The others", first(self.ROWS[:1]))
-        self.assertIn("**0 of 1 ", first(self.ROWS, {RUN: "another answer"}))
-        self.assertEqual([s.compared(x, {})[1] for x in (self.ROWS, self.ROWS[:1], [])], [False, True, True])
+        first = lambda *a: self.text(*a).splitlines()[0]
+        self.assertEqual(first(self.ROWS), "**Programs compared: 1 of 1 whole (`--ship`).**")
+        self.assertIn(" 0 of 1 whole (`--ship`).**  The others", first(self.ROWS[:1]))
+        self.assertIn(" 0 of 1 ", first(self.ROWS, {(*RUN, "whole"): "another answer"}))
+        self.assertEqual([s.compared(x, {}, ["whole"])[1] for x in (self.ROWS, self.ROWS[:1], [])], [False, True, True])
 
     def test_a_chain_that_stopped_has_no_ratio(self):
-        self.assertIn("not finished", self.line(self.ROWS[:3], {RUN: "lil_middle failed: x"}))
+        self.assertIn("not finished", self.line(self.ROWS[:3], {(*RUN, "whole"): "lil_middle failed: x"}))
 
     def test_a_program_that_answers_otherwise_has_no_ratio(self):
-        line = self.line(self.ROWS, {RUN: "another answer than the Rust loft"})
+        line = self.line(self.ROWS, {(*RUN, "whole"): "another answer than the Rust loft"})
         self.assertTrue(line.endswith("| another answer |"), line)
 
     def test_the_first_error_says_why_it_answers_otherwise(self):
@@ -78,16 +88,16 @@ class Table(unittest.TestCase):
         self.assertEqual(s.first_error("  ok  a.loft\n", "Advice: x\n"), "")
 
     def test_a_tool_that_was_not_built_is_told(self):
-        text = s.report(self.ROWS[:1], {}, {"lil_elab": "out of memory"}, {}, [])
+        text = self.text(self.ROWS[:1], missing={"whole": {"lil_elab": "out of memory"}})
         self.assertIn("not compared", text)
-        self.assertIn("`lil_elab`, out of memory", text)
+        self.assertIn("| `lil_elab` | whole (`--ship`) | **not built**, so not compared: out of memory |", text)
 
     def test_the_change_against_an_earlier_table(self):
         before = [self.ROWS[0], row("lil_vm", 400, 1, 1)]
         self.assertTrue(self.line(self.ROWS, base=before).endswith("| 2.00 | 4.00 |"))
 
     def test_a_program_the_earlier_table_lacks_has_no_change(self):
-        other = [row("rust", 1, 1, 1, ("c", "y"))]
+        other = [row("rust", 1, 1, 1, ("c", "y")), row("cgen", 1, 1, 1, ("c", "y"))]
         self.assertTrue(self.line(self.ROWS, base=other).endswith("| 2.00 | – |"))
 
 
