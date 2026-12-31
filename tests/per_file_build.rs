@@ -1207,6 +1207,69 @@ fn main() {
     );
 }
 
+/// `@FR-R-LentAnswer` (loft#3171) — the body that answers a list where it lies is written from its
+/// function's own, so a unit asks for one of its own file's functions alone: `q::sum` walks
+/// `p::parts` and keeps the copy, while `p::count` walks `p::below` and reads it in place.  By
+/// hand: `b` holds 1 and 2 and one below it that holds 3, so `count` is 3 and `sum` 3; `grown`
+/// reads the 1 and 2 it started with while the list gets two more, 304.
+#[test]
+fn a_lent_answer_is_asked_for_in_its_functions_own_unit_alone() {
+    each_member_alone_is_its_cut(
+        "lent_answer",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct P { pub x: integer }
+pub struct Bx { pub ps: vector<P>, pub more: vector<Bx> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn parts(b: r::Bx) -> vector<r::P> { b.ps }
+fn below(b: r::Bx) -> vector<r::Bx> { b.more }
+pub fn count(b: r::Bx) -> integer {
+  n = len(parts(b));
+  for m in below(b) { n += count(m); }
+  n
+}
+pub fn first(b: r::Bx) -> integer { if q::sum(b) > 0 { 1 } else { 0 } }
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn sum(b: r::Bx) -> integer {
+  n = 0;
+  for x in p::parts(b) { n += x.x; }
+  n
+}
+pub fn grown(b: r::Bx) -> integer {
+  n = 0;
+  for x in p::parts(b) { b.ps += [r::P { x: 9 }]; n += x.x; }
+  n * 100 + len(b.ps)
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+use q;
+fn main() {
+  b = r::Bx { ps: [r::P { x: 1 }, r::P { x: 2 }], more: [r::Bx { ps: [r::P { x: 3 }], more: [] }] };
+  println("{p::count(b)} {q::sum(b)} {p::first(b)} {q::grown(b)}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "3 3 1 304",
+    );
+}
+
 /// `@FR-O-Borrow-Final`, `@FR-F-Ret` (@PLN253, loft#3582) — a list handed on through a circle of
 /// calls over two files: `q::pick` answers `p::hand`, which answers `t.kids` or `q::pick` again.
 /// The late borrow of `t` is added to both between the passes and dropped again, since a list is
