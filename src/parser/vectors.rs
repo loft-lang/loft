@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 use super::expressions::{build_nested_tuple_assign, extract_nested_tuple_lhs};
-use super::left_values::{IN_ITEMS, IN_RECORD};
+use super::left_values::{IN_CHOICE, IN_ITEMS, IN_RECORD};
 use super::{
     Argument, DefType, Function, Level, Parser, ToString, Type, Value, diagnostic_format, v_block,
     v_if, v_loop, v_set,
@@ -1336,7 +1336,10 @@ impl Parser {
                 t
             }
         } else if self.lexer.peek_token("{") {
-            self.parse_block("block", val, &Type::Unknown(0))
+            let around = self.stands_in(IN_CHOICE);
+            let t = self.parse_block("block", val, &Type::Unknown(0));
+            self.stands_again(around);
+            t
         } else if self.lexer.has_token("[") {
             // The literal's own position: the key `literal_chain_lhs` records it under.
             let lit_at = {
@@ -1592,9 +1595,15 @@ impl Parser {
                 t
             }
         } else if self.lexer.has_token("if") {
-            self.parse_if(val)
+            let around = self.stands_in(IN_CHOICE);
+            let t = self.parse_if(val);
+            self.stands_again(around);
+            t
         } else if self.lexer.has_token("match") {
-            self.parse_match(val)
+            let around = self.stands_in(IN_CHOICE);
+            let t = self.parse_match(val);
+            self.stands_again(around);
+            t
         } else if self.lexer.has_token("fn") {
             if self.lexer.peek_token("(") {
                 let t = self.parse_lambda(val);
