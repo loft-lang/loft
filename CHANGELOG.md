@@ -1241,6 +1241,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A struct with a closure, named and then written over another one, releases each closure once.**  With
+`z = made(8); h.k = z`, where `h.k` held a closure already, the new closure was released by `z` and again by `h`, and the
+hook of what it captured ran twice (loft#3565).  Where the function built `z` itself, the interpreter did not release what
+the replaced closure had captured (loft#3470).  Both also under an `if` and in a loop.
+
 **A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And

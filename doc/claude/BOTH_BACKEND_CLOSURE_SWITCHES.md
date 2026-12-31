@@ -290,7 +290,7 @@ makes is then unknown, and the pass releases `f`.
 
 **`LOFT_NO_DISPLACING_WRITE_HANDS_OFF=1`** (`@FR-L-CapOwn`, in the scope pass, BOTH backends) leaves the closure of `z` with
 `z` too after `h.k = z`, where the write first releases the closures `h.k` held (`src/scopes/handoff.rs`).
-Guard: `L-CapOwn/3565-a-named-struct-with-a-closure-written-over-another-hands-it-on.loft`.
+Guard: `L-CapOwn/3565-a-named-struct-written-over-a-closure-hands-its-own-on.loft`.
 
 **`LOFT_NO_RECORD_FRAME_LAYOUT=1`** (`@FR-H-Free`, after the scope pass, BOTH backends) keeps the frame as first laid out where
 a closure record's local shares its slot with a local that a later pass made live beside it (`lay_out_closure_frames`).
