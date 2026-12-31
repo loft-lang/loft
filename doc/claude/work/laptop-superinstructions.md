@@ -17,6 +17,7 @@ cures.
 
 | Order | Work | Done when |
 |---|---|---|
+| once the loft of `integration-ready` that can be downloaded has the cure of #3665 | put the comprehension back on the four lines of `selfhost/` and `lib/` whose comment names #3665, and in `small_programs_test.loft`. The check tools are built by that downloaded loft: with the lines put back sooner it builds tools that lose entries and say nothing | the four lines read as comprehensions, and `lil_check` agrees with tools built from them |
 | waits for a decision | **#3171**, step 2: A or B of the design on the issue. Step 1 is offered, and the numbers the choice waits for are on the issue | the owner or the merger has chosen, and the row says which |
 
 ## Where new cells go
