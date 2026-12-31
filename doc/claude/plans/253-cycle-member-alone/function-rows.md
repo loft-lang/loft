@@ -440,6 +440,27 @@ user's `helper` where both files have one, and says nothing; a private function 
 the file took with `use`, is not found at all.  So the text needs its file's scope beside it: its `use` lines and the
 declarations of the private names it mentions.  Not probed.
 
+## What it replaces of steps 6a, 6b, 7 and 8b
+
+Step 4a makes the names and the return classes of a lone unit those of its cut.  It takes away none of
+these four steps.
+
+**How much hangs on 6b.**  Counted with [cycle_files.py](probes/cycle_files.py) over the headers of the elaborator's
+whole build, by the driver's own two questions (`ordered_groups`, `in_call_cycles`): of the 137 files that use each
+other, 83 are built alone after an edit of a body, and 54 build all 137, as they hold a function on a circle of
+calls that crosses a file.  Those 54 have 112061 of the group's 187298 lines.  Of the 12565 times a commit of
+December changed one of the program's files, 5699 (45%) fell on such a file, in this group or another; 1429 of
+2149 commits touch at least one.
+
+| Step | With the rows | What stays |
+|---|---|---|
+| 6a, how many files have facts that hang on their circle | not needed: a header holds no conclusion, so nothing can support itself | nothing |
+| 6b, such a file built alone after an edit of a body | R2 to R6 | the proof that one front end runs |
+| 7, an edit that moves a header | the restart of P1 goes: the solver has that fixpoint (R2, R3) | the files that asked a changed answer are parsed again, callees first where the answer belongs to the stage before P (claim 2) |
+| 8b, every read of a callee's body | the audit: with R7 a site that is missed does not compile | the work: about 490 sites in 239 functions (claim 9) |
+
+No file is built sooner before R6.  R2 is the first point where the design can fail on a real fact.
+
 ## The order of building, if it holds
 
 Each step runs the old and the new answer side by side and compares them exactly over the suite's
