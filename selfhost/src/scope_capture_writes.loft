@@ -1,0 +1,202 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+//
+// `@FR-P-Cap-View` — the statements that write through a pattern's capture.
+//
+//   if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }
+//
+// `grow` moves the list `c` was found in, inside the write that goes through `c`.  A copy of `c` in front of that
+// statement would take the write, and the subject would not get it, so a call inside such a statement ends no
+// capture the statement writes through.
+
+use ir;
+use own;
+use scope_capture_keep;
+use scope_fn;
+use scope_held_places;
+
+pub fn has_captures(f: ir::Function) -> boolean {
+  for v in 0..scope_fn::count(f) {
+    if scope_capture_keep::ends_with_its_place(f, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// The walk comes to `ops[at]`: `through` holds the captures the statements it is inside of write through, those of
+// the block of `ops` from `own` on.
+pub fn enter(through: &vector<integer>, own: integer, b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, at: integer) {
+  leave(through, own);
+  for i in at..len(ops) {
+    if i > at && scope_fn::unspan(ops[i]!) is NdLine {
+      break;
+    }
+    v = written(b, f, ops, i);
+    if v >= 0 && !through.contains(v) && is_part(b, f, ops, at, i) {
+      through += [v];
+    }
+  }
+}
+
+// The walk leaves the block whose captures start at `own`.
+pub fn leave(through: &vector<integer>, own: integer) {
+  for i in rev(own..len(through)) {
+    through.remove(i);
+  }
+}
+
+// The capture the operator `ops[at]` writes through; -1 for none.  A captured text is a copy of the characters that
+// is written back to the subject, so there it is the subject.
+fn written(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, at: integer) -> integer {
+  root = root_of(b, written_place(b, scope_fn::unspan(ops[at]!)));
+  if root >= 0 && scope_fn::is_place_temp(f, root) {
+    // The place of a write that names it more than once.
+    held = root;
+    root = -1;
+    for i in rev(0..at) {
+      if scope_fn::unspan(ops[i]!) is NdLine {
+        break;
+      }
+      place = match scope_fn::unspan(ops[i]!) { NdSet { var, inner } => if var == held { inner } else { ir::NdNull }, _ => ir::NdNull };
+      root = root_of(b, place);
+      if root >= 0 {
+        break;
+      }
+    }
+  }
+  if root >= 0 && (scope_capture_keep::ends_with_its_place(f, root) || (is_write_back(ops[at]!) && scope_fn::is_subject_temp(f, root))) {
+    root
+  } else {
+    -1
+  }
+}
+
+// Does `op` give the subject what a captured text holds now?
+fn is_write_back(op: ir::Node) -> boolean {
+  match scope_fn::unspan(op) { NdBlock { block } => block[0]!.name == "text_mirror", _ => false }
+}
+
+// Is `ops[at]` the write `ops[last]`, or does it make what that write reads from a temporary: the value, the element
+// that is added, the place?  A name of the author's is given its value by a statement of its own.
+fn is_part(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, at: integer, last: integer) -> boolean {
+  if at == last {
+    return true;
+  }
+  made: vector<integer> = [];
+  for i in rev(at..last + 1) {
+    bare = scope_fn::unspan(ops[i]!);
+    makes = match bare {
+      NdSet { var } => var,
+      _ => root_of(b, written_place(b, bare))
+    };
+    if i < last && !made.contains(makes) {
+      if i == at {
+        return false;
+      }
+      continue;
+    }
+    if i == at {
+      return true;
+    }
+    if bare is NdSet {
+      made = [for m in made if m != makes { m }];
+    }
+    temps_in(f, bare, made, i == last && is_write_back(bare));
+  }
+  false
+}
+
+fn temps_in(f: ir::Function, n: ir::Node, made: &vector<integer>, captures: boolean) {
+  v = match n { NdVar { n: v } => v, NdTupleGet { var } => var, _ => -1 };
+  if v >= 0 && !made.contains(v) && scope_fn::is_compiler_generated(f, v) && (captures || !scope_capture_keep::ends_with_its_place(f, v)) {
+    made += [v];
+  }
+  for c in scope_fn::children(n) {
+    temps_in(f, c, made, captures);
+  }
+}
+
+const WRITES: vector<text> = ["OpSet", "OpAppend", "OpPush", "OpClear", "OpFill", "OpFormat", "OpFinishRecord", "OpPreAllocVector", "OpRemoveVector",
+  "OpReverseVector", "OpReplaceVector"];
+
+fn writes(nm: text) -> boolean {
+  for w in WRITES {
+    if nm.starts_with(w) {
+      return true;
+    }
+  }
+  false
+}
+
+// The place the operator `op` writes, adds to or makes room in; null for none.
+fn written_place(b: ir::Bundle, op: ir::Node) -> ir::Node {
+  call = match op { NdDrop { inner } => scope_fn::unspan(inner), NdSet { inner } => scope_fn::unspan(inner), _ => op };
+  match call {
+    // A record a function answered is copied unless it built it in the place.
+    NdIf { cond, t } => {
+      builds = match scope_fn::unspan(cond) { NdCall { def_nr } => own::def_name(b, def_nr) == "OpDistinctStore", _ => false };
+      if builds { written_place(b, scope_fn::unspan(t)) } else { ir::NdNull }
+    },
+    NdBlock { block } => {
+      if block[0]!.name == "text_mirror" {
+        return written_place(b, scope_fn::unspan(block[0]!.operators[0] ?? ir::NdNull));
+      }
+      if block[0]!.name == "insert" {
+        for o in block[0]!.operators {
+          bare = scope_fn::unspan(o);
+          place = if bare is NdSet { written_place(b, bare) } else { ir::NdNull };
+          if !scope_fn::is_null(place) {
+            return place;
+          }
+        }
+      }
+      ir::NdNull
+    },
+    NdCall { def_nr, args } => {
+      nm = own::def_name(b, def_nr);
+      if nm == "OpCopyRecord" {
+        return args[1] ?? ir::NdNull;
+      }
+      if nm.starts_with("OpNewRecord") || nm.starts_with("OpInsertVector") {
+        return args[0] ?? ir::NdNull;
+      }
+      if op is NdSet {
+        return ir::NdNull;
+      }
+      if nm.starts_with("Op") {
+        return if writes(nm) { args[0] ?? ir::NdNull } else { ir::NdNull };
+      }
+      // A function that is handed the place may write it.
+      for a in b.data.definitions[def_nr]!.attributes {
+        if a#index >= len(args) {
+          break;
+        }
+        tp = a.typedef[0] ?? ir::TyVoid;
+        takes = !a.hidden && !a.constant && !a.value_const && (scope_fn::holds_dbref(tp) || (scope_fn::base(tp) is TyRefVar));
+        if takes && root_of(b, args[a#index]!) >= 0 {
+          return args[a#index]!;
+        }
+      }
+      ir::NdNull
+    },
+    _ => ir::NdNull
+  }
+}
+
+// The variable the path `place` starts at, an element step's `!` included; -1 for none.
+fn root_of(b: ir::Bundle, place: ir::Node) -> integer {
+  match scope_fn::unspan(place) {
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => if len(args) > 0 && scope_held_places::names_a_place(b, def_nr) { root_of(b, args[0]!) } else { -1 },
+    NdBlock { block } => {
+      if block[0]!.name != "ncr" {
+        return -1;
+      }
+      match scope_fn::unspan(block[0]!.operators[0] ?? ir::NdNull) { NdSet { inner } => root_of(b, inner), _ => -1 }
+    },
+    _ => -1
+  }
+}

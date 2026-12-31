@@ -50,6 +50,7 @@ use ir_same_read;
 use scope_index_proof;
 use scope_link_reaim;
 use scope_capture_keep;
+use scope_capture_writes;
 use scope_write_back;
 use opt_vr_leaves;
 use vp_census;
@@ -193,6 +194,9 @@ struct VW {
   // reaches the bind of.
   keeps: scope_capture_keep::Keeps,
   kept: vector<boolean>,
+  // The captures the statements the walk is inside of write through, where the body has captures at all.
+  captures: boolean,
+  through: vector<integer>,
   wb: scope_write_back::WBState,
   rem_keys: vector<RemKey>,
   // `view-written-back`: per variable, the line of the first write into the place it views since
@@ -514,6 +518,8 @@ fn reset_walk_vars(w: VW, n: integer) {
   w.plain_binds = [for _ in 0..n { false }];
   w.reaim = scope_link_reaim::empty_reaim();
   w.keeps = scope_capture_keep::no_keeps();
+  w.captures = scope_capture_writes::has_captures(w.f);
+  w.through = [];
   w.wb = scope_write_back::empty_wb();
   w.rem_keys = [];
   w.written = [for _ in 0..n { -1 }];
@@ -536,7 +542,7 @@ fn blank_vw(f: ir::Function) -> VW {
     steps: [], defs: own::new_defs(), fn_defs_on: false,
     proven: scope_index_proof::empty_proven(),
     alias_p: [], alias_q: [], alias_moved: [],
-    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], wb: scope_write_back::empty_wb(),
+    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], captures: false, through: [], wb: scope_write_back::empty_wb(),
     rem_keys: [], written: [], temp_names: [], write_backs: [],
     judge_dead: true, deferred: []
   }
@@ -899,7 +905,11 @@ fn walk_root_id(w: VW, cache: VWCache, b: ir::Bundle, s: ir::Node, kid: scope_li
 
 fn walk_block_ids(w: VW, cache: VWCache, b: ir::Bundle, stmts: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
   outer_tail = w.wb.in_set_tail;
+  own = len(w.through);
   for s in stmts {
+    if w.captures {
+      scope_capture_writes::enter(w.through, own, b, w.f, stmts, s#index);
+    }
     match scope_fn::unspan(s) {
       NdLine { n } => {
         w.line = n;
@@ -916,6 +926,7 @@ fn walk_block_ids(w: VW, cache: VWCache, b: ir::Bundle, stmts: vector<ir::Node>,
     w.keeps.at = outer;
   }
   w.wb.in_set_tail = outer_tail;
+  scope_capture_writes::leave(w.through, own);
 }
 
 // A nested block in its own frame.
@@ -2705,7 +2716,10 @@ fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
 
 // `disturb_via_calls`, one call: the places callee `d` disturbs through its parameters, at the
 // arguments the call hands it; a place a closure captured (`CAPTURE` slot) at the variable the
-// function value `fv` captured.  A whole-container binding keeps the state it had.
+// function value `fv` captured.  A whole-container binding no deeper than what is disturbed keeps
+// the state it had; one below an element that moves (`c` in `match e.ds[0]!.s { B { c } => … }`
+// beside `grow(e)`) names a slot that moves with it.  A capture the call's statement writes through
+// keeps it too (`w.through`): a copy of it in front of that statement would take the write.
 fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<ir::Node>, fv: integer) {
   if d < 0 || d >= len(cache.dhas) || !cache.dhas[d]! {
     return;
@@ -2740,8 +2754,8 @@ fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<i
     saved_by: vector<integer> = [];
     saved_v: vector<integer> = [];
     for wc in w.wc_c {
-      if wc >= 0 {
-        vw = wc#index;
+      vw = wc#index;
+      if (wc >= 0 && w.view_depth[vw]! <= cd) || w.through.contains(vw) {
         saved_v += [vw];
         saved_sh += [w.shaken[vw]!];
         saved_by += [w.shaken_by[vw]!];
@@ -2928,9 +2942,9 @@ fn via_calls_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
         via_calls_walk(w, cache, b, c);
       }
     },
-    NdBlock { block } => { for c in block[0]!.operators { via_calls_walk(w, cache, b, c); } },
-    NdLoop { block } => { for c in block[0]!.operators { via_calls_walk(w, cache, b, c); } },
-    NdInsert { items } => { for c in items { via_calls_walk(w, cache, b, c); } },
+    NdBlock { block } => via_calls_in_turn(w, cache, b, block[0]!.operators),
+    NdLoop { block } => via_calls_in_turn(w, cache, b, block[0]!.operators),
+    NdInsert { items } => via_calls_in_turn(w, cache, b, items),
     NdTuple { items } => { for c in items { via_calls_walk(w, cache, b, c); } },
     NdParallel { arms } => { for c in arms { via_calls_walk(w, cache, b, c); } },
     NdSet { inner } => via_calls_walk(w, cache, b, inner),
@@ -2942,6 +2956,17 @@ fn via_calls_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
     NdIter { create, next, init } => { via_calls_walk(w, cache, b, create); via_calls_walk(w, cache, b, next); via_calls_walk(w, cache, b, init); },
     _ => {}
   }
+}
+
+fn via_calls_in_turn(w: VW, cache: VWCache, b: ir::Bundle, ops: vector<ir::Node>) {
+  own = len(w.through);
+  for c in ops {
+    if w.captures {
+      scope_capture_writes::enter(w.through, own, b, w.f, ops, c#index);
+    }
+    via_calls_walk(w, cache, b, c);
+  }
+  scope_capture_writes::leave(w.through, own);
 }
 
 fn callees_established_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
