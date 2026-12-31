@@ -1241,6 +1241,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A closure made through a function value keeps the closure it was given.**  With `w` a parameter that holds a function,
+`for i in 0..3 { f = made(i); a = w(f) }` released `f` at the end of each pass although `a` still called it, and `a()`
+answered from another value's memory with no message.  The same held for a `w` that a call answers.  `a = h.w(5)`, `w` a
+function in a struct's field, never released its closure (#3441).
+
 **A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
 every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
 held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop
