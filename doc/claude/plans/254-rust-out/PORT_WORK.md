@@ -460,8 +460,9 @@ The 15 rows of `use_analysis.rs` have their tests in `selfhost/tests/lifetime_re
 
 ## Part 10 — Messages the port does not give
 
-A program answers the same, and the user is told less.  The words, the place, the code and the fix are the
-Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's own file are where they go.
+A program answers the same, and the user is told less.  The words, the line, the code and the fix are the
+Rust's; the column is the port's own, at the start of the wrong part, and is never moved to match the Rust
+([R23](README.md)); `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's own file are where they go.
 `probes/diag_compare.py` compares both compilers over a set of programs, `--fixes` with their edits.
 
 | Order | What is missing | Seen |
