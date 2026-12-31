@@ -45,7 +45,8 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
 /// the worker's name is put in front of it.
 fn worker_chain(data: &Data, d: u32, walk: &mut DeepWalk) -> Option<String> {
     let def = &data.definitions[d as usize];
-    if matches!(def.code, Value::Null) {
+    let def_body = &data.bodies[d as usize];
+    if matches!(def_body.code, Value::Null) {
         return None;
     }
     let write_taint = visible_param_bits(def, 0);
@@ -53,10 +54,10 @@ fn worker_chain(data: &Data, d: u32, walk: &mut DeepWalk) -> Option<String> {
     // prohibits capturing closures and structs carrying them; standalone
     // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
     let closure_taint = visible_param_bits(def, 1);
-    let links = collect_refvar_links(def, data);
+    let links = collect_refvar_links(def_body, data);
     walk.root();
     walk_deep_parent_write(
-        &def.code,
+        &def_body.code,
         data,
         d,
         (write_taint, closure_taint),
@@ -114,9 +115,9 @@ impl DeepWalk {
 /// Map each local `Type::RefVar(_)` binding (`p = &bag.n`, `_plink_1 = slot_n(bag)`, …) in `def`
 /// to the variables its link-install / repoint statements (`@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint`)
 /// point at, so scalar/text place links carry provenance even when the pointee type has no `Deps`.
-fn collect_refvar_links(def: &Definition, data: &Data) -> RefVarLinks {
+fn collect_refvar_links(def_body: &crate::data::Body, data: &Data) -> RefVarLinks {
     let mut links: RefVarLinks = HashMap::default();
-    def.code.walk(&mut |node| {
+    def_body.code.walk(&mut |node| {
         // A slot cell (`cell = OpSlotTag(a.next)`, @PLN219) is handed to a `&` parameter as
         // `OpCreateStack(cell)`: it names the field of `a` the way a `&` link does.
         // A link to an out-of-line child (`cur = &a.next` with `next: L?`, the link word of
@@ -131,9 +132,9 @@ fn collect_refvar_links(def: &Definition, data: &Data) -> RefVarLinks {
                 ))
         };
         if let Value::Set(v, rhs) = node.unspan()
-            && *v < def.variables.count()
-            && ((matches!(def.variables.tp(*v).base(), Type::RefVar(_))
-                && crate::scopes::link_set_repoints(data, &def.variables, *v, rhs))
+            && *v < def_body.variables.count()
+            && ((matches!(def_body.variables.tp(*v).base(), Type::RefVar(_))
+                && crate::scopes::link_set_repoints(data, &def_body.variables, *v, rhs))
                 || slot_cell(rhs))
         {
             let entry = links.entry(*v).or_default();
@@ -301,10 +302,12 @@ fn walk_deep_parent_write(
                 && (current_fn as usize) < data.definitions.len()
             {
                 let def = &data.definitions[current_fn as usize];
-                if *v < def.variables.count()
-                    && matches!(def.variables.tp(*v).base(), Type::RefVar(_))
-                    && !crate::scopes::link_set_repoints(data, &def.variables, *v, rhs)
-                    && let Some(var) = captured_param_viewed_by(def, links, *v, write_taint)
+                let def_body = &data.bodies[current_fn as usize];
+                if *v < def_body.variables.count()
+                    && matches!(def_body.variables.tp(*v).base(), Type::RefVar(_))
+                    && !crate::scopes::link_set_repoints(data, &def_body.variables, *v, rhs)
+                    && let Some(var) =
+                        captured_param_viewed_by(def, def_body, links, *v, write_taint)
                 {
                     return Some(format!(" writes captured `{var}`"));
                 }
@@ -321,11 +324,14 @@ fn walk_deep_parent_write(
                 return None;
             }
             let def = &data.definitions[current_fn as usize];
+            let def_body = &data.bodies[current_fn as usize];
             for name in u32::try_from(*d)
                 .map_or_else(|_| Vec::new(), |d| closure_written_at(data, d, visited))
             {
-                if let Some(v) = (0..def.variables.count()).find(|&v| def.variables.name(v) == name)
-                    && let Some(var) = captured_param_viewed_by(def, links, v, write_taint)
+                if let Some(v) =
+                    (0..def_body.variables.count()).find(|&v| def_body.variables.name(v) == name)
+                    && let Some(var) =
+                        captured_param_viewed_by(def, def_body, links, v, write_taint)
                 {
                     return Some(format!(" builds a closure that writes captured `{var}`"));
                 }
@@ -361,6 +367,7 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
         return Vec::new();
     }
     let def = &data.definitions[lambda as usize];
+    let def_body = &data.bodies[lambda as usize];
     let rec = def.closure_record;
     let clos_attr = def.attributes.iter().position(|a| a.name == "__closure");
     let (Some(clos_attr), true) = (clos_attr, (rec as usize) < data.definitions.len()) else {
@@ -373,7 +380,7 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
         .map(|a| a.name.clone())
         .collect();
     let clos_taint = 1u64 << clos_attr.min(63);
-    let links = collect_refvar_links(def, data);
+    let links = collect_refvar_links(def_body, data);
     // The body writes a capture by its spelling; the slot bears the variable's own name.
     let written = |slot: &String| {
         let spelled = crate::variables::author_spelling(slot);
@@ -383,7 +390,7 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
     let mut out: Vec<String> = captures.iter().filter(|c| written(c)).cloned().collect();
     let mut every = false;
     let mut nested = Vec::new();
-    def.code.walk(&mut |node| match node {
+    def_body.code.walk(&mut |node| match node {
         Value::FnRef(d, c, _) if *c != u16::MAX => {
             if let Ok(d) = u32::try_from(*d) {
                 nested.push(d);
@@ -391,6 +398,7 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
         }
         Value::Call(f, args) if !every && (*f as usize) < data.definitions.len() => {
             let callee = &data.definitions[*f as usize];
+            let callee_body = &data.bodies[*f as usize];
             if !data.loft_defined(*f) {
                 return;
             }
@@ -401,14 +409,21 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
                     .attributes
                     .get(k)
                     .is_some_and(|at| !at.hidden && param_can_alias_store(&at.typedef))
-                    && arg_may_alias_tainted(a, def, &links, data, clos_taint)
+                    && arg_may_alias_tainted(a, def, def_body, &links, data, clos_taint)
                 {
                     let mask = (1u64 << k.min(63), 0);
                     let writes = if let Some(fact) = placed {
                         fact.and_then(|t| placed_chain(t, mask))
                     } else {
-                        let callee_links = collect_refvar_links(callee, data);
-                        walk_deep_parent_write(&callee.code, data, *f, mask, &callee_links, visited)
+                        let callee_links = collect_refvar_links(callee_body, data);
+                        walk_deep_parent_write(
+                            &callee_body.code,
+                            data,
+                            *f,
+                            mask,
+                            &callee_links,
+                            visited,
+                        )
                     };
                     if writes.is_some() {
                         every = true;
@@ -419,7 +434,7 @@ fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<S
         Value::CallRef(_, args)
             if args
                 .iter()
-                .any(|a| arg_may_alias_tainted(a, def, &links, data, clos_taint)) =>
+                .any(|a| arg_may_alias_tainted(a, def, def_body, &links, data, clos_taint)) =>
         {
             every = true;
         }
@@ -452,8 +467,9 @@ fn callref_parent_write(
         return None;
     }
     let def = &data.definitions[current_fn as usize];
-    let param_tps = if target < def.variables.count()
-        && let Type::Function(ps, ..) = def.variables.tp(target).base()
+    let def_body = &data.bodies[current_fn as usize];
+    let param_tps = if target < def_body.variables.count()
+        && let Type::Function(ps, ..) = def_body.variables.tp(target).base()
     {
         Some(ps.as_slice())
     } else {
@@ -463,11 +479,11 @@ fn callref_parent_write(
         let can_alias = param_tps
             .and_then(|ps| ps.get(i))
             .is_none_or(param_can_alias_store);
-        if can_alias && arg_may_alias_tainted(a, def, links, data, write_taint) {
+        if can_alias && arg_may_alias_tainted(a, def, def_body, links, data, write_taint) {
             return Some(" calls a function value with captured state".to_string());
         }
     }
-    if captured_param_viewed_by(def, links, target, closure_taint).is_some() {
+    if captured_param_viewed_by(def, def_body, links, target, closure_taint).is_some() {
         return Some(" calls a captured function value".to_string());
     }
     None
@@ -486,20 +502,22 @@ fn callref_arm_write(
     walk: &mut DeepWalk,
 ) -> Option<String> {
     let def = data.definitions.get(current_fn as usize)?;
+    let def_body = data.body(current_fn);
     let mask = args.iter().enumerate().fold(0u64, |m, (i, a)| {
-        if arg_may_alias_tainted(a, def, links, data, write_taint) {
+        if arg_may_alias_tainted(a, def, def_body, links, data, write_taint) {
             m | 1u64 << i.min(63)
         } else {
             m
         }
     });
-    let shape = match def.variables.tp(target).base() {
+    let shape = match def_body.variables.tp(target).base() {
         Type::Function(ps, ..) if mask != 0 => ps.clone(),
         _ => return None,
     };
     let values = walk.values.clone().unwrap_or_default();
     values.into_iter().find_map(|f| {
         let callee = &data.definitions[f as usize];
+        let callee_body = &data.bodies[f as usize];
         let shown: Vec<&crate::data::Attribute> =
             callee.attributes.iter().filter(|a| !a.hidden).collect();
         let fits = shown.len() == shape.len()
@@ -518,9 +536,16 @@ fn callref_arm_write(
                 m & !(1u64 << i.min(63))
             }
         });
-        let callee_links = collect_refvar_links(callee, data);
-        walk_deep_parent_write(&callee.code, data, f, (tainted, 0), &callee_links, walk)
-            .map(|_| " calls a function value that writes captured state".to_string())
+        let callee_links = collect_refvar_links(callee_body, data);
+        walk_deep_parent_write(
+            &callee_body.code,
+            data,
+            f,
+            (tainted, 0),
+            &callee_links,
+            walk,
+        )
+        .map(|_| " calls a function value that writes captured state".to_string())
     })
 }
 
@@ -534,12 +559,12 @@ fn callref_arm_write(
 pub fn arm_write_refusals(data: &mut Data) -> Vec<super::ReshapeRefusal> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
-        let def = data.def(d);
-        if def.variables.done {
+        let def_body = data.body(d);
+        if def_body.variables.done {
             continue;
         }
         let mut arms: Vec<Value> = Vec::new();
-        def.code.walk(&mut |n| {
+        def_body.code.walk(&mut |n| {
             if let Value::Parallel(ls) = n {
                 arms.extend(ls.iter().cloned());
             }
@@ -547,19 +572,21 @@ pub fn arm_write_refusals(data: &mut Data) -> Vec<super::ReshapeRefusal> {
         if arms.is_empty() {
             continue;
         }
-        let links = collect_refvar_links(def, data);
+        let links = collect_refvar_links(def_body, data);
         let mut walk = DeepWalk {
             values: Some(functions_taken_as_values(data)),
             ..DeepWalk::default()
         };
         let own = data.def(d).clone();
+        let own_body = data.body(d).clone();
         for arm in arms {
-            let mut asked = own.clone();
+            let mut asked = own_body.clone();
             for v in enclosing_locals(&arm) {
                 asked.variables.become_argument(v);
             }
             let as_worker = data.definitions();
-            data.definitions.push(asked);
+            data.definitions.push(own.clone());
+            data.bodies.push(asked);
             let statements = match arm.unspan() {
                 Value::Block(b) => b.operators.as_slice(),
                 _ => std::slice::from_ref(&arm),
@@ -589,6 +616,7 @@ pub fn arm_write_refusals(data: &mut Data) -> Vec<super::ReshapeRefusal> {
                 }
             }
             data.definitions.pop();
+            data.bodies.pop();
         }
     }
     out
@@ -613,7 +641,7 @@ fn enclosing_locals(arm: &Value) -> Vec<u16> {
 fn functions_taken_as_values(data: &Data) -> Vec<u32> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
-        data.def(d).code.walk(&mut |n| {
+        data.body(d).code.walk(&mut |n| {
             if let Value::FnRef(f, ..) = n
                 && let Ok(f) = u32::try_from(*f)
                 && f < data.definitions()
@@ -645,7 +673,8 @@ fn first_arg_is_untainted(
         return false;
     }
     let def = &data.definitions[current_fn as usize];
-    captured_param_viewed_by(def, links, v, tainted_attrs).is_none()
+    let def_body = &data.bodies[current_fn as usize];
+    captured_param_viewed_by(def, def_body, links, v, tainted_attrs).is_none()
 }
 
 /// @PLN102 @C93 — walk an accessor chain (`OpGet*(base, …)` / `OpSlotTag` / `OpRefFromChildRec` /
@@ -690,6 +719,7 @@ pub(super) fn accessor_root_var(v: &Value, data: &Data) -> Option<u16> {
 fn expr_tainted_param(
     expr: &Value,
     def: &Definition,
+    def_body: &crate::data::Body,
     links: &RefVarLinks,
     data: &Data,
     tainted_attrs: u64,
@@ -698,26 +728,26 @@ fn expr_tainted_param(
         return None;
     }
     if let Some(root) = accessor_root_var(expr, data) {
-        return captured_param_viewed_by(def, links, root, tainted_attrs);
+        return captured_param_viewed_by(def, def_body, links, root, tainted_attrs);
     }
     match expr {
-        Value::Span(b) => expr_tainted_param(&b.1, def, links, data, tainted_attrs),
+        Value::Span(b) => expr_tainted_param(&b.1, def, def_body, links, data, tainted_attrs),
         Value::Block(bl) => bl
             .operators
             .last()
-            .and_then(|tail| expr_tainted_param(tail, def, links, data, tainted_attrs)),
+            .and_then(|tail| expr_tainted_param(tail, def, def_body, links, data, tainted_attrs)),
         Value::Insert(ops) => ops
             .last()
-            .and_then(|tail| expr_tainted_param(tail, def, links, data, tainted_attrs)),
-        Value::If(_, t, f) => expr_tainted_param(t, def, links, data, tainted_attrs)
-            .or_else(|| expr_tainted_param(f, def, links, data, tainted_attrs)),
+            .and_then(|tail| expr_tainted_param(tail, def, def_body, links, data, tainted_attrs)),
+        Value::If(_, t, f) => expr_tainted_param(t, def, def_body, links, data, tainted_attrs)
+            .or_else(|| expr_tainted_param(f, def, def_body, links, data, tainted_attrs)),
         other => {
             let mut found = None;
             other.walk(&mut |n| {
                 if found.is_none()
                     && let Value::Var(v) | Value::TupleGet(v, _) = n
                 {
-                    found = captured_param_viewed_by(def, links, *v, tainted_attrs);
+                    found = captured_param_viewed_by(def, def_body, links, *v, tainted_attrs);
                 }
             });
             found
@@ -728,11 +758,12 @@ fn expr_tainted_param(
 fn arg_may_alias_tainted(
     arg: &Value,
     def: &Definition,
+    def_body: &crate::data::Body,
     links: &RefVarLinks,
     data: &Data,
     tainted_attrs: u64,
 ) -> bool {
-    expr_tainted_param(arg, def, links, data, tainted_attrs).is_some()
+    expr_tainted_param(arg, def, def_body, links, data, tainted_attrs).is_some()
 }
 
 /// @PLN102 @C93 — is this call a RAW field/element/collection/text write (`op_writes_first_arg`
@@ -761,7 +792,8 @@ fn raw_write_to_captured(
         return None;
     };
     let def = &data.definitions[current_fn as usize];
-    expr_tainted_param(target, def, links, data, tainted_attrs)
+    let def_body = &data.bodies[current_fn as usize];
+    expr_tainted_param(target, def, def_body, links, data, tainted_attrs)
 }
 
 /// The tainted parameter `root` is, or VIEWS through its dep / `&`-link chain, naming it — `None`
@@ -769,6 +801,7 @@ fn raw_write_to_captured(
 /// buffer.
 fn captured_param_viewed_by(
     def: &Definition,
+    def_body: &crate::data::Body,
     links: &RefVarLinks,
     root: u16,
     tainted_attrs: u64,
@@ -779,11 +812,11 @@ fn captured_param_viewed_by(
     let mut stack = vec![root];
     let mut seen = HashSet::default();
     while let Some(v) = stack.pop() {
-        if !seen.insert(v) || v >= def.variables.count() {
+        if !seen.insert(v) || v >= def_body.variables.count() {
             continue;
         }
-        if def.variables.is_argument(v) {
-            let name = def.variables.name(v);
+        if def_body.variables.is_argument(v) {
+            let name = def_body.variables.name(v);
             if let Some((idx, a)) = def
                 .attributes
                 .iter()
@@ -797,14 +830,14 @@ fn captured_param_viewed_by(
                 {
                     return Some(name.to_string());
                 }
-            } else if !def.variables.label(v).starts_with("__") && tainted_attrs != 0 {
+            } else if !def_body.variables.label(v).starts_with("__") && tainted_attrs != 0 {
                 return Some(name.to_string());
             }
             continue;
         }
         // A text local holds its own bytes, whatever its text was read from.
-        if !matches!(def.variables.tp(v).base(), Type::Text(_)) {
-            stack.extend(def.variables.tp(v).depend());
+        if !matches!(def_body.variables.tp(v).base(), Type::Text(_)) {
+            stack.extend(def_body.variables.tp(v).depend());
         }
         if let Some(linked) = links.get(&v) {
             stack.extend(linked.iter().copied());
@@ -830,6 +863,7 @@ fn callee_taint(
         && !callee_def.attributes.is_empty()
     {
         let from_def = &data.definitions[current_fn as usize];
+        let from_def_body = &data.bodies[current_fn as usize];
         let mut w_mask = 0u64;
         let mut c_mask = 0u64;
         for (i, attr) in callee_def.attributes.iter().enumerate() {
@@ -837,16 +871,21 @@ fn callee_taint(
                 && !attr.label().starts_with("__")
                 && param_can_alias_store(&attr.typedef)
             {
-                if args
-                    .get(i)
-                    .is_some_and(|a| arg_may_alias_tainted(a, from_def, links, data, write_taint))
-                {
+                if args.get(i).is_some_and(|a| {
+                    arg_may_alias_tainted(a, from_def, from_def_body, links, data, write_taint)
+                }) {
                     w_mask |= 1u64 << i.min(63);
                 }
-                if args
-                    .get(i)
-                    .is_some_and(|a| arg_may_alias_tainted(a, from_def, links, data, closure_taint))
-                {
+                if args.get(i).is_some_and(|a| {
+                    arg_may_alias_tainted(
+                        a,
+                        from_def,
+                        data.body(current_fn),
+                        links,
+                        data,
+                        closure_taint,
+                    )
+                }) {
                     c_mask |= 1u64 << i.min(63);
                 }
             }
@@ -874,6 +913,7 @@ fn call_deep_parent_write(
         return None;
     }
     let callee_def = &data.definitions[callee as usize];
+    let callee_def_body = &data.bodies[callee as usize];
     match callee_def.purity {
         Purity::Pure
         | Purity::Impure(
@@ -895,8 +935,9 @@ fn call_deep_parent_write(
                 && let Some(root) = args.first().and_then(|a| accessor_root_var(a, data))
             {
                 let def = &data.definitions[current_fn as usize];
-                let name = captured_param_viewed_by(def, links, root, write_taint)
-                    .unwrap_or_else(|| def.variables.name(root).to_string());
+                let def_body = &data.bodies[current_fn as usize];
+                let name = captured_param_viewed_by(def, def_body, links, root, write_taint)
+                    .unwrap_or_else(|| def_body.variables.name(root).to_string());
                 Some(format!(" writes captured `{name}`"))
             } else {
                 Some(format!(
@@ -912,7 +953,7 @@ fn call_deep_parent_write(
             // @PLN249 B10 — a callee placed from its header answers from the chains its body
             // gave, one per tainted parameter.
             let placed = super::placed_fact(data, callee, super::FACT_PAR_WRITE);
-            if placed.is_none() && matches!(callee_def.code, Value::Null) {
+            if placed.is_none() && matches!(callee_def_body.code, Value::Null) {
                 None
             } else {
                 let next_taint = callee_taint(callee_def, args, data, current_fn, taint, links);
@@ -926,9 +967,9 @@ fn call_deep_parent_write(
                     let found = if let Some(fact) = placed {
                         fact.and_then(|t| placed_chain(t, next_taint))
                     } else {
-                        let callee_links = collect_refvar_links(callee_def, data);
+                        let callee_links = collect_refvar_links(callee_def_body, data);
                         walk_deep_parent_write(
-                            &callee_def.code,
+                            &callee_def_body.code,
                             data,
                             callee,
                             next_taint,
@@ -984,17 +1025,18 @@ pub(super) fn par_write_facts(data: &Data) -> std::collections::HashMap<u32, Str
 
 fn par_write_fact(data: &Data, d: u32, deep: &mut DeepWalk) -> Option<String> {
     let def = &data.definitions[d as usize];
-    if matches!(def.code, Value::Null) {
+    let def_body = &data.bodies[d as usize];
+    if matches!(def_body.code, Value::Null) {
         return None;
     }
     let mut entries: Vec<String> = Vec::new();
     if let Some(chain) = worker_chain(data, d, deep) {
         entries.push(format!("W\u{1f}{chain}"));
     }
-    let links = collect_refvar_links(def, data);
+    let links = collect_refvar_links(def_body, data);
     let mut walk = |taint: (u64, u64)| {
         deep.root();
-        walk_deep_parent_write(&def.code, data, d, taint, &links, deep)
+        walk_deep_parent_write(&def_body.code, data, d, taint, &links, deep)
     };
     if let Some(chain) = walk((0, 0)) {
         entries.push(format!("n\u{1f}{chain}"));
@@ -1058,7 +1100,7 @@ mod par_deep_tests {
         let bad = d.add_def("vector_add", &pos(), DefType::Function);
         d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
         let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Return(Box::new(Value::Call(bad, vec![])));
+        d.bodies[worker as usize].code = Value::Return(Box::new(Value::Call(bad, vec![])));
         assert!(
             worker_calls_parent_write_deep(&d, worker).is_some(),
             "a parent write behind a `return` must still be reported"
@@ -1071,9 +1113,9 @@ mod par_deep_tests {
         let bad = d.add_def("vector_add", &pos(), DefType::Function);
         d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
         let helper = d.add_def("helper", &pos(), DefType::Function);
-        d.definitions[helper as usize].code = Value::Call(bad, vec![]);
+        d.bodies[helper as usize].code = Value::Call(bad, vec![]);
         let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(helper, vec![]);
+        d.bodies[worker as usize].code = Value::Call(helper, vec![]);
         let result = worker_calls_parent_write_deep(&d, worker);
         assert!(result.is_some());
         let chain = result.unwrap();
@@ -1087,7 +1129,7 @@ mod par_deep_tests {
         let mut d = Data::new();
         let op = d.add_def("OpAddInt", &pos(), DefType::Function);
         let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(op, vec![]);
+        d.bodies[worker as usize].code = Value::Call(op, vec![]);
         assert!(worker_calls_parent_write_deep(&d, worker).is_none());
     }
 
@@ -1095,7 +1137,7 @@ mod par_deep_tests {
     fn deep_handles_recursive_user_fn() {
         let mut d = Data::new();
         let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(worker, vec![]);
+        d.bodies[worker as usize].code = Value::Call(worker, vec![]);
         assert!(worker_calls_parent_write_deep(&d, worker).is_none());
     }
 
@@ -1105,7 +1147,7 @@ mod par_deep_tests {
         let pf = d.add_def("parallel_queue", &pos(), DefType::Function);
         d.definitions[pf as usize].purity = Purity::Impure(ImpureCategory::ParCall);
         let worker = d.add_def("worker", &pos(), DefType::Function);
-        d.definitions[worker as usize].code = Value::Call(pf, vec![]);
+        d.bodies[worker as usize].code = Value::Call(pf, vec![]);
         assert!(worker_calls_parent_write_deep(&d, worker).is_none());
     }
 
@@ -1116,12 +1158,12 @@ mod par_deep_tests {
         let bad = d.add_def("OpAppendVector", &pos(), DefType::Function);
         d.definitions[bad as usize].purity = Purity::Impure(ImpureCategory::ParentWrite);
         let worker = d.add_def("worker", &pos(), DefType::Function);
-        let v = d.definitions[worker as usize].variables.add_variable(
+        let v = d.bodies[worker as usize].variables.add_variable(
             crate::variables::VarName::written("local_v"),
             &Type::Boolean,
             &mut lex,
         );
-        d.definitions[worker as usize].code = Value::Call(bad, vec![Value::Var(v)]);
+        d.bodies[worker as usize].code = Value::Call(bad, vec![Value::Var(v)]);
         assert!(worker_calls_parent_write_deep(&d, worker).is_none());
     }
 
@@ -1135,15 +1177,13 @@ mod par_deep_tests {
 
         let helper = d.add_def("set_n", &pos(), DefType::Function);
         d.add_attribute(&mut lex, helper, "self", ref_tp.clone());
-        let h_self = d.definitions[helper as usize].variables.add_variable(
+        let h_self = d.bodies[helper as usize].variables.add_variable(
             crate::variables::VarName::written("self"),
             &ref_tp,
             &mut lex,
         );
-        d.definitions[helper as usize]
-            .variables
-            .become_argument(h_self);
-        d.definitions[helper as usize].code = Value::Call(
+        d.bodies[helper as usize].variables.become_argument(h_self);
+        d.bodies[helper as usize].code = Value::Call(
             set_op,
             vec![Value::Var(h_self), Value::Int(0), Value::Int(9)],
         );
@@ -1151,34 +1191,30 @@ mod par_deep_tests {
         // Worker 1 calls helper(local_box): untainted -> None.
         let w_ok = d.add_def("w_local", &pos(), DefType::Function);
         d.add_attribute(&mut lex, w_ok, "e", ref_tp.clone());
-        let w_ok_e = d.definitions[w_ok as usize].variables.add_variable(
+        let w_ok_e = d.bodies[w_ok as usize].variables.add_variable(
             crate::variables::VarName::written("e"),
             &ref_tp,
             &mut lex,
         );
-        d.definitions[w_ok as usize]
-            .variables
-            .become_argument(w_ok_e);
-        let w_ok_local = d.definitions[w_ok as usize].variables.add_variable(
+        d.bodies[w_ok as usize].variables.become_argument(w_ok_e);
+        let w_ok_local = d.bodies[w_ok as usize].variables.add_variable(
             crate::variables::VarName::written("b"),
             &ref_tp,
             &mut lex,
         );
-        d.definitions[w_ok as usize].code = Value::Call(helper, vec![Value::Var(w_ok_local)]);
+        d.bodies[w_ok as usize].code = Value::Call(helper, vec![Value::Var(w_ok_local)]);
         assert!(worker_calls_parent_write_deep(&d, w_ok).is_none());
 
         // Worker 2 calls helper(e): tainted -> Some("w_param → set_n writes captured `self`").
         let w_bad = d.add_def("w_param", &pos(), DefType::Function);
         d.add_attribute(&mut lex, w_bad, "e", ref_tp.clone());
-        let w_bad_e = d.definitions[w_bad as usize].variables.add_variable(
+        let w_bad_e = d.bodies[w_bad as usize].variables.add_variable(
             crate::variables::VarName::written("e"),
             &ref_tp,
             &mut lex,
         );
-        d.definitions[w_bad as usize]
-            .variables
-            .become_argument(w_bad_e);
-        d.definitions[w_bad as usize].code = Value::Call(helper, vec![Value::Var(w_bad_e)]);
+        d.bodies[w_bad as usize].variables.become_argument(w_bad_e);
+        d.bodies[w_bad as usize].code = Value::Call(helper, vec![Value::Var(w_bad_e)]);
         let got = worker_calls_parent_write_deep(&d, w_bad);
         assert_eq!(
             got.as_deref(),

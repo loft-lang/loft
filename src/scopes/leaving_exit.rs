@@ -146,12 +146,14 @@ pub(super) fn keep_captures_at_loop_returns(data: &mut Data, fresh: &[u32]) {
     }
     for &d_nr in fresh {
         let def = data.def(d_nr);
-        if !matches!(def.def_type, DefType::Function) || !returns_in_a_loop(def.code(), false) {
+        let def_body = data.body(d_nr);
+        if !matches!(def.def_type, DefType::Function) || !returns_in_a_loop(def_body.code(), false)
+        {
             continue;
         }
         let mut exits = Exits {
             data,
-            vars: def.variables(),
+            vars: def_body.variables(),
             database: data.def_nr("OpDatabase"),
             set_dbref: data.def_nr("OpSetDbRef"),
             get_field: data.def_nr("OpGetField"),
@@ -159,11 +161,11 @@ pub(super) fn keep_captures_at_loop_returns(data: &mut Data, fresh: &[u32]) {
             learning: false,
             continues: Vec::new(),
         };
-        let mut code = def.code.clone();
+        let mut code = def_body.code.clone();
         exits.walk(&mut code, &mut Held::default(), false);
         let changed = exits.changed;
         if changed {
-            data.definitions[d_nr as usize].code = code;
+            data.bodies[d_nr as usize].code = code;
         }
     }
 }

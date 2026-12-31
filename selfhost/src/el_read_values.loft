@@ -315,12 +315,13 @@ fn rv_fresh_type(e: el::El, vars: el_vars::Vars, v: ir::Node) -> ir::TypeT? {
     },
     NdCall { def_nr } => {
       def = el::def(e, def_nr);
+      def_body = el::body(e, def_nr);
       ret = def.returned[0] ?? ir::TyVoid;
       if def.def_type != el::DT_FUNCTION || starts_with(def.name, "Op") || own::is_projection_op(e.b, def_nr) || !el_types::type_owns(e, ret, []) {
         return null;
       }
       // A generic's instance answers its list in a store of its own (loft#3554).
-      if own::answers_unnamed_list(def) {
+      if own::answers_unnamed_list(def, def_body) {
         return ret;
       }
       bufs = hidden_buffers(e, v);

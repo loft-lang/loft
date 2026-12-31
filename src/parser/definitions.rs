@@ -745,7 +745,7 @@ impl Parser {
             self.null_value(&returned)
         };
         ls.push(Value::Return(Box::new(null)));
-        self.data.definitions[fn_nr as usize].code = v_block(ls, returned, "dynamic_fn");
+        self.data.bodies[fn_nr as usize].code = v_block(ls, returned, "dynamic_fn");
         self.data.set_body(self.context, self.vars.clone());
     }
 
@@ -1636,7 +1636,7 @@ impl Parser {
             && let Type::Vector(elem, _) = base
             && self.const_elem_unsupported(elem).is_none()
         {
-            Self::sole_vector_literal(self.data.def(d_nr).code(), &self.data).filter(|lit| {
+            Self::sole_vector_literal(self.data.body(d_nr).code(), &self.data).filter(|lit| {
                 blocked = crate::const_literal::const_vector_blocker(lit, &self.data);
                 blocked.is_none()
             })
@@ -1650,6 +1650,7 @@ impl Parser {
             }
             if crate::keys::trace_const() && !self.first_pass && admitted {
                 let def = self.data.def(d_nr);
+                let def_body = self.data.body(d_nr);
                 if let Some(why) = &blocked {
                     eprintln!(
                         "[const] fn={} is NOT a constant: its literal is built from {why}",
@@ -1660,7 +1661,7 @@ impl Parser {
                         let s = format!("{:?}", v.unspan());
                         s.chars().take(120).collect()
                     };
-                    let shape: Vec<String> = match def.code().unspan() {
+                    let shape: Vec<String> = match def_body.code().unspan() {
                         Value::Block(bl) => bl
                             .operators
                             .iter()
@@ -1691,14 +1692,14 @@ impl Parser {
             let pos = *self.data.def(d_nr).position();
             let c_nr = self.data.add_made_def(&name, &pos, DefType::Constant);
             self.data.set_returned(c_nr, tp);
-            self.data.definitions[c_nr as usize].code = literal;
+            self.data.bodies[c_nr as usize].code = literal;
             self.data.definitions[c_nr as usize].synthetic = Some("literal_const");
             self.data.definitions[d_nr as usize].literal_const = c_nr;
         } else if linked != u32::MAX {
             // Written straight into the slot: `set_returned` is set-once and pass 1's
             // answer is still there — this is the replacement pass 2 owes.
             self.data.definitions[linked as usize].returned = tp;
-            self.data.definitions[linked as usize].code = literal;
+            self.data.bodies[linked as usize].code = literal;
             crate::rewrite_census::fired("R-Const/fn", 1);
             if crate::keys::trace_const() {
                 eprintln!(
@@ -1764,7 +1765,7 @@ impl Parser {
             return;
         }
         let returned = self.data.def(d_nr).returned().clone();
-        let code = self.data.def(d_nr).code().clone();
+        let code = self.data.body(d_nr).code().clone();
         let pos = *self.data.def(d_nr).position();
         // The name as a reader writes it: `Doc.buffer` for the method, `pieces` for the global.
         let shown = crate::api_surface::classify(&self.data, d_nr)
@@ -2562,7 +2563,7 @@ impl Parser {
                 if existing == u32::MAX {
                     let c_nr = self.data.add_def(&id, self.lexer.pos(), DefType::Constant);
                     self.data.set_returned(c_nr, tp);
-                    self.data.definitions[c_nr as usize].code = val;
+                    self.data.bodies[c_nr as usize].code = val;
                 } else if self.data.def_type(existing) == DefType::Unknown
                     && matches!(
                         self.data.definitions[existing as usize].returned,
@@ -2577,7 +2578,7 @@ impl Parser {
                     self.data.definitions[c].def_type = DefType::Constant;
                     self.data.note_stub_adopted(existing);
                     self.data.definitions[c].returned = tp;
-                    self.data.definitions[c].code = val;
+                    self.data.bodies[c].code = val;
                 } else {
                     let prev_pos = *self.data.def(existing).position();
                     let prev_kind = self.data.def(existing).def_type().described();
@@ -2624,7 +2625,7 @@ impl Parser {
                     // which is set-once: `data.reset()` between passes keeps definitions,
                     // so pass 1's answer is still sitting there and this is a REPLACEMENT.
                     self.data.definitions[c_nr as usize].returned = tp;
-                    self.data.definitions[c_nr as usize].code = val;
+                    self.data.bodies[c_nr as usize].code = val;
                 }
             }
             self.vars = outer_vars;
@@ -4165,7 +4166,7 @@ impl Parser {
             self.begin_final_body(self.context);
         }
         self.vars
-            .append(&mut self.data.definitions[self.context as usize].variables);
+            .append(&mut self.data.bodies[self.context as usize].variables);
         // `@FR-O-Borrow-Final`: a variable's dependencies are the ones its FINAL pass computed — pass 2
         // starts from clean lists, and keeps pass 1's apart as a lookahead record.
         if !self.first_pass {
@@ -4409,7 +4410,9 @@ impl Parser {
             // Don't warn about unused parameters in that case.
             let is_stub = {
                 let def = &self.data.definitions[self.context as usize];
-                let body_empty = matches!(def.code(), Value::Block(bl) if bl.operators.is_empty());
+                let def_body = &self.data.bodies[self.context as usize];
+                let body_empty =
+                    matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty());
                 // @F19 — method dispatch via self / both
                 let first_is_self = def.attributes().first().is_some_and(|a| a.name == "self");
                 body_empty && first_is_self
@@ -4428,7 +4431,7 @@ impl Parser {
             // split can be inspected against the corpus.
             {
                 let ctx = self.context as usize;
-                let body = self.data.definitions[ctx].code();
+                let body = self.data.bodies[ctx].code();
                 let fn_name = self.data.definitions[ctx].name();
                 crate::use_analysis::debug_dead_store_dump(&self.vars, fn_name, body, &self.data);
             }
@@ -4441,13 +4444,13 @@ impl Parser {
                     self.vars.refuse_untyped_members(
                         &mut self.lexer,
                         &self.data,
-                        &self.data.definitions[ctx].code,
+                        &self.data.bodies[ctx].code,
                     );
                 }
                 self.vars.test_used(
                     &mut self.lexer,
                     &self.data,
-                    &self.data.definitions[ctx].code,
+                    &self.data.bodies[ctx].code,
                     self.context,
                 );
             }
@@ -4464,18 +4467,23 @@ impl Parser {
                 && crate::keys::tail_warn_enabled()
             {
                 let def = &self.data.definitions[ctx];
+                let def_body = &self.data.bodies[ctx];
                 // At the call the refusal names, or — for a reason the whole frame carries —
                 // the first tail call.
-                let first =
-                    crate::tail_frame::tail_calls(&def.code, self.context, &self.vars, &self.data)
-                        .into_iter()
-                        .next();
+                let first = crate::tail_frame::tail_calls(
+                    &def_body.code,
+                    self.context,
+                    &self.vars,
+                    &self.data,
+                )
+                .into_iter()
+                .next();
                 let seen = first.is_some();
                 let refused = first.and_then(|call| {
                     crate::tail_frame::admit_frame_at(
                         &self.vars,
                         def.returned(),
-                        &def.code,
+                        &def_body.code,
                         &self.data,
                         &crate::tail_frame::declared_params(def),
                         self.context,
@@ -4530,7 +4538,7 @@ impl Parser {
             // same reason `test_used` does: a name the code never mentions is
             // a pass-1 placeholder, not a local of this function.
             self.vars
-                .warn_upper_case_locals(&mut self.lexer, &self.data.definitions[ctx].code);
+                .warn_upper_case_locals(&mut self.lexer, &self.data.bodies[ctx].code);
             // Plan-07 phase 4e.2 — undefended fault-site warning.
             // Walks this function's body looking for fault-prone op
             // calls (OpDivInt / OpRemInt / OpGetVector / OpVectorRef /
@@ -4560,7 +4568,7 @@ impl Parser {
         self.check_drop_signature();
         self.data.op_code(self.context);
         self.body_end(self.context);
-        self.data.definitions[self.context as usize]
+        self.data.bodies[self.context as usize]
             .variables
             .append(&mut self.vars);
         self.context = u32::MAX;
@@ -8774,7 +8782,10 @@ impl Parser {
             return;
         }
         let def = &self.data.definitions[def_nr as usize];
-        if def.returned_ref || !matches!(def.code(), Value::Block(bl) if bl.operators.is_empty()) {
+        let def_body = &self.data.bodies[def_nr as usize];
+        if def.returned_ref
+            || !matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty())
+        {
             return;
         }
         let ret = def.returned().clone();
@@ -9057,7 +9068,7 @@ impl Parser {
         }
         let returned_fact = std::mem::take(&mut self.type_fact);
         self.vars
-            .append(&mut self.data.definitions[tmpl_nr as usize].variables);
+            .append(&mut self.data.bodies[tmpl_nr as usize].variables);
         if !self.first_pass {
             self.vars.strip_carried_deps();
         }
@@ -9148,7 +9159,9 @@ impl Parser {
             self.warn_empty_body_return(tmpl_nr, body_had_errors);
             let is_stub = {
                 let def = &self.data.definitions[tmpl_nr as usize];
-                let body_empty = matches!(def.code(), Value::Block(bl) if bl.operators.is_empty());
+                let def_body = &self.data.bodies[tmpl_nr as usize];
+                let body_empty =
+                    matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty());
                 let first_is_self = def.attributes().first().is_some_and(|a| a.name == "self");
                 body_empty && first_is_self
             };
@@ -9159,25 +9172,25 @@ impl Parser {
                     self.vars.refuse_untyped_members(
                         &mut self.lexer,
                         &self.data,
-                        &self.data.definitions[ctx].code,
+                        &self.data.bodies[ctx].code,
                     );
                 }
                 self.vars.test_used(
                     &mut self.lexer,
                     &self.data,
-                    &self.data.definitions[ctx].code,
+                    &self.data.bodies[ctx].code,
                     tmpl_nr,
                 );
             }
             self.vars
-                .warn_upper_case_locals(&mut self.lexer, &self.data.definitions[ctx].code);
+                .warn_upper_case_locals(&mut self.lexer, &self.data.bodies[ctx].code);
             self.warn_undefended_fault_sites();
             self.warn_redundant_amp();
             self.infer_function_null_safe();
             self.lexer.to(warn_pos);
         }
         self.data.op_code(tmpl_nr);
-        self.data.definitions[tmpl_nr as usize]
+        self.data.bodies[tmpl_nr as usize]
             .variables
             .append(&mut self.vars);
         self.vars = saved_vars;
@@ -10542,7 +10555,7 @@ impl Parser {
         for k in next - taken..next {
             let d_nr = self.data.made_nr(&Self::lambda_key(&root, k));
             if d_nr != u32::MAX {
-                self.data.definitions[d_nr as usize].code = Value::Null;
+                self.data.bodies[d_nr as usize].code = Value::Null;
             }
         }
         taken
@@ -10735,7 +10748,7 @@ impl Parser {
             self.data.set_returned(d_nr, returned);
         }
         self.vars
-            .append(&mut self.data.definitions[d_nr as usize].variables);
+            .append(&mut self.data.bodies[d_nr as usize].variables);
         // The referenced earlier parameters, as this function's own arguments — in the
         // order `call_args` passes them, so index `k` here is `call_args[k]` there.
         for (a_nr, a) in params.iter().enumerate() {
@@ -10787,7 +10800,7 @@ impl Parser {
         let tail = self.block_result("return from block", &result, &tp, &mut ops, &pos);
         self.finish_body(v_block(ops, tail, "block"), Type::Void);
         self.body_end(d_nr);
-        self.data.definitions[d_nr as usize]
+        self.data.bodies[d_nr as usize]
             .variables
             .append(&mut self.vars);
         self.context = outer_context;
@@ -11113,10 +11126,10 @@ impl Parser {
                 }
                 let self_var = self
                     .data
-                    .def(target)
+                    .body(target)
                     .variables
                     .var(VarName::written("self"));
-                let code = &mut self.data.definitions[target as usize].code;
+                let code = &mut self.data.bodies[target as usize].code;
                 let armed = matches!(code, Value::Block(bl)
                     if matches!(bl.operators.first(), Some(Value::Call(d, _)) if *d == enter));
                 if armed || self_var == u16::MAX {
@@ -11606,7 +11619,7 @@ impl Parser {
         let mut drain = self.data.made_nr("n___upgrade_drain");
         let find = |data: &crate::data::Data, drain: u32| -> Vec<u32> {
             (0..data.definitions())
-                .filter(|&d| d != drain && Self::calls_unwrapped(&data.def(d).code, &loads, drain))
+                .filter(|&d| d != drain && Self::calls_unwrapped(&data.body(d).code, &loads, drain))
                 .collect()
         };
         let mut callers = find(&self.data, drain);
@@ -11628,10 +11641,9 @@ impl Parser {
             register = self.synth_upgrade_register();
         }
         for d in callers {
-            let mut code =
-                std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
             Self::wrap_loads(&mut code, &loads, drain, register);
-            self.data.definitions[d as usize].code = code;
+            self.data.bodies[d as usize].code = code;
         }
     }
 
@@ -11672,12 +11684,12 @@ impl Parser {
             _ => false,
         };
         for d in 0..self.data.definitions() as usize {
-            if !self.data.definitions[d].code.any_node(&mut |v| owes(v)) {
+            if !self.data.bodies[d].code.any_node(&mut |v| owes(v)) {
                 continue;
             }
-            let mut code = std::mem::replace(&mut self.data.definitions[d].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[d].code, Value::Null);
             Self::cast_after_read(&mut code, &owes, cast, ahead);
-            self.data.definitions[d].code = code;
+            self.data.bodies[d].code = code;
         }
     }
 
@@ -12012,7 +12024,7 @@ impl Parser {
         );
         let built = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
-        self.data.definitions[c_nr as usize].code = body;
+        self.data.bodies[c_nr as usize].code = body;
         self.data.set_body(c_nr, built);
         self.data.def_used(c_nr);
     }
@@ -12419,12 +12431,13 @@ impl Parser {
         };
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
+            let def_body = self.data.body(d_nr);
             for a in def.attributes() {
                 take(&self.data, &a.typedef, &mut out);
             }
             if matches!(def.def_type, DefType::Function) {
-                for v in 0..def.variables.count() {
-                    take(&self.data, def.variables.tp(v), &mut out);
+                for v in 0..def_body.variables.count() {
+                    take(&self.data, def_body.variables.tp(v), &mut out);
                 }
             }
         }
@@ -12852,7 +12865,7 @@ impl Parser {
         let body = v_block(ops, Type::Void, "drop_cascade");
         let built = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
-        self.data.definitions[c_nr as usize].code = body;
+        self.data.bodies[c_nr as usize].code = body;
         self.data.set_body(c_nr, built);
         self.data.def_used(c_nr);
     }

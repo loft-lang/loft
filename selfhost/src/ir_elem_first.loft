@@ -129,20 +129,21 @@ pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> vector<te
     return refused;
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     // A native NAME is no reason to skip: a library export or a compiled stdlib function keeps
     // the loft body a native build emits.
-    if !ir_pass_tree::has_body(d) || ir_pass_tree::is_operator(d) || d.rust != "" {
+    if !ir_pass_tree::has_body(d, d_body) || ir_pass_tree::is_operator(d) || d.rust != "" {
       continue;
     }
     // Every pair's element is a mint the append files.
-    if !has_call(d.code[0]!, ops.new_record) {
+    if !has_call(d_body.code[0]!, ops.new_record) {
       continue;
     }
     map = ir_elem_pairs::element_first(b, d#index, filled);
     if len(map.pairs) == 0 {
       continue;
     }
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     plan = plan_of(code, map.pairs, ops) ?? continue;
     plan.copy_comp = map.copy_comp;
     plan.copy_elm = map.copy_elm;
@@ -159,11 +160,11 @@ pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> vector<te
       refused += ["{d.name}: (R-ElemFirst) paired an append whose temp's declaration the IR form did not find"];
       continue;
     }
-    b.data.definitions[d#index].code = [code];
+    b.data.bodies[d#index].code = [code];
     // Each paired temp now IS its element's field: it depends on the element, the store it
     // lives in, so no store-distinctness verdict reads a push into it as another store's growth
     // and holds an `@FR-R-RecPtr` address across it.
-    f = &b.data.definitions[d#index].variables;
+    f = &b.data.bodies[d#index].variables;
     if f == null {
       continue;
     }

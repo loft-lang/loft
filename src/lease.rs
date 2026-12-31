@@ -192,8 +192,8 @@ pub struct Frame<'a> {
 
 impl<'a> Frame<'a> {
     #[must_use]
-    pub fn new(data: &'a Data, def: &'a Definition) -> Self {
-        let func = &def.variables;
+    pub fn new(data: &'a Data, def: &'a Definition, def_body: &'a crate::data::Body) -> Self {
+        let func = &def_body.variables;
         let ops = Ops::new(data);
         let buffers = (0..func.count())
             .filter(|&v| {
@@ -207,7 +207,7 @@ impl<'a> Frame<'a> {
         let mut assignments = Vec::new();
         let mut snapshots = HashMap::new();
         let append = data.def_nr("OpAppendVector");
-        def.code.walk(&mut |n| match n {
+        def_body.code.walk(&mut |n| match n {
             Value::Set(v, rhs) => assignments.push((*v, leaves(data, func, &ops, rhs))),
             Value::Call(d, args) if *d == append && crate::keys::snapshot_release() => {
                 if let (Some(Value::Var(src)), Some(Value::Var(from))) = (
@@ -223,7 +223,7 @@ impl<'a> Frame<'a> {
         Self {
             data,
             func,
-            body: &def.code,
+            body: &def_body.code,
             ops,
             buffers,
             assignments,

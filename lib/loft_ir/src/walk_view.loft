@@ -969,18 +969,19 @@ pub fn walks_into_return(b: ir::Bundle, d_nr: integer) -> integer {
     return -1;
   }
   def = &b.data.definitions[d_nr]!;
-  if len(def.code) == 0 || len(def.returned) == 0 {
+  def_body = &b.data.bodies[d_nr]!;
+  if len(def_body.code) == 0 || len(def.returned) == 0 {
     return -1;
   }
   // Asked first: `body_statements` answers a copy of the body.
-  tail = tail_var(def.code[0]!);
-  if tail < 0 || own::is_argument(def.variables, tail) || len(own::depend_of(def.returned[0]!)) == 0 {
+  tail = tail_var(def_body.code[0]!);
+  if tail < 0 || own::is_argument(def_body.variables, tail) || len(own::depend_of(def.returned[0]!)) == 0 {
     return -1;
   }
-  if walk_record(tp(def.variables, tail)) < 0 || !binds_argument(b, def.variables, def.code[0]!, tail) {
+  if walk_record(tp(def_body.variables, tail)) < 0 || !binds_argument(b, def_body.variables, def_body.code[0]!, tail) {
     return -1;
   }
-  ops = body_statements(def.code[0]!);
+  ops = body_statements(def_body.code[0]!);
   if ops == null || len(ops!) == 0 {
     return -1;
   }
@@ -990,7 +991,7 @@ pub fn walks_into_return(b: ir::Bundle, d_nr: integer) -> integer {
     NdReturn { inner } => match unspan(inner) { NdVar { n } => n, _ => -1 },
     _ => -1
   };
-  f = &def.variables;
+  f = &def_body.variables;
   rdeps = own::depend_of(def.returned[0]!);
   if t < 0 || own::is_argument(f, t) || len(rdeps) == 0 {
     return -1;

@@ -2,12 +2,31 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your batch of 267 tests is joined**, with the cure of issue #3634, the returned field that was released twice, and its
-two cells in the language suite.  Merge `origin/tuxedo-merger` before you go on.  Open now: 36 `language`, 17 `wrapper`,
-59 `output`, 311 `host`.
+**Now: offer the batch that closes the class `host`** (ten rows are left open on your branch).  Finish its type check and
+the tests that the commit text names as not run, cure what they show, then a `Ready-to-merge:` line.
 
-**Next: the 53 rows of `language` and `wrapper` first**, to zero; then the 59 of `output`.  For each `host` row say in the
-ledger which tool it waits for, so that the rows which need no tool of the one `loft` program can be done now.
+**In that batch, a red step of `main`** (Test, windows-latest, heavy): two of your tests need more than their
+bound of 120 s on Windows.  `library_runs_test.loft` runs 18 programs in `test_a_library_runs_its_own_tests`, and
+`library_programs_test.loft` runs all of its programs in one function.  Cut each into files of their own with a part of
+the programs, so that a part stays well under a minute there; every program stays tested and the bound is not raised.
+`image_content_test` and `https_tests` need the same cut: they pass on a retry only.  So does `rule_places_test`, for
+another cause: `tests/scripts/a-file-read-loop-holds-its-cursor.loft` writes a file of a fixed name in the temporary
+directory (its `fn path`), so two runs at the same time write one file.  Give the name a part of its own for each run.
+
+**Keep your present base until this file names a new one.**  A large change is on its way to `integration-ready`: a
+definition does not hold the code and the variables of its function there (@PLN253, the Body structure).  Thirteen of your
+files meet it.  Five short steps bring a branch over; they are in the head of `move_bodies_loft.py`, in the folder
+`doc/claude/plans/253-cycle-member-alone/probes`.  Do them when this file says that the tools of that base can be
+downloaded, not before.
+
+**Next: issue #3663, decided by the owner.**  `loft self-update` on a daily build installs the newest daily build when
+there is a newer one.  The issue says all that is wanted.  Both halves in one offer: `src/self_update.rs` and
+`self_update_cmd` in `src/main.rs`, `selfhost/src/lil_self_update.loft`, `lil_release.loft` and `lil_help.loft`.  Claim
+it when you start.  Its test serves the files of a daily build locally; no test fetches a real one.
+
+**Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
+the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  After them, the rows that wait for
+something: go through them once and close each whose reason is gone.
 
 **Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
 `origin/tuxedo-merger` before you go on.  The join added three things that an offer needs from you next time: the

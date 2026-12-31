@@ -355,7 +355,7 @@ fn key_of_lookup(e: el::El, host: ir::Node, offset: integer, frames: vector<KeyF
             return "";
           }
         }
-        body = el::def(e, def_nr).code[0] ?? ir::NdNull;
+        body = el::body(e, def_nr).code[0] ?? ir::NdNull;
         inside = frames + [KeyFrame { def: def_nr, args: args }];
         key = key_of_answer(e, body, offset, inside);
         if key != "" {
@@ -388,7 +388,7 @@ fn key_of_lookup(e: el::El, host: ir::Node, offset: integer, frames: vector<KeyF
         return "";
       }
       frames[-1]!.followed += [v];
-      key_of_binds(e, el::def(e, frames[-1]!.def).code[0] ?? ir::NdNull, v, offset, frames)
+      key_of_binds(e, el::body(e, frames[-1]!.def).code[0] ?? ir::NdNull, v, offset, frames)
     },
     _ => ""
   }

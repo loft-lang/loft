@@ -46,7 +46,7 @@ pub(super) fn one_local_per_scope(data: &mut Data, fresh: &[u32]) {
         crate::keys::block_hook_names(),
     );
     for &d in fresh {
-        let vars = &data.def(d).variables;
+        let vars = &data.body(d).variables;
         let split: Vec<Option<Split>> = (0..vars.count())
             .map(|v| {
                 let tp = vars.tp(v);
@@ -65,12 +65,12 @@ pub(super) fn one_local_per_scope(data: &mut Data, fresh: &[u32]) {
         if split.iter().all(Option::is_none) {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let mut vars = data.definitions[d as usize].variables.clone();
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let mut vars = data.bodies[d as usize].variables.clone();
         if split_names(&mut code, &mut vars, split, data) {
-            data.definitions[d as usize].variables = vars;
+            data.bodies[d as usize].variables = vars;
         }
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
 }
 

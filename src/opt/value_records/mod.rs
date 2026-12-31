@@ -80,8 +80,9 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
     let mut cand: HashMap<u32, u16> = HashMap::new();
     for d_nr in 0..data.definitions.len() as u32 {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, crate::data::DefType::Function)
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
         {
             continue;
         }
@@ -200,17 +201,18 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
     let every: HashSet<u32> = HashSet::new();
     for d_nr in 0..data.definitions.len() as u32 {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         // A generic TEMPLATE is never emitted — only its instances are (`@FR-G-Mono`) — so a
         // call through a fn-ref inside one dispatches nowhere.  Asked of it anyway, its
         // `fn(T) -> U` reads `fn(DbRef) -> DbRef` (the placeholder is a record) and declined
         // every record-to-record function in the program: the stdlib's `map`/`filter`/
         // `reduce` declarations turned the value-record return off for a method as plain as
         // `rdouble(self: RColor) -> RColor`.
-        if matches!(def.code(), Value::Null) || def.def_type() == DefType::Generic {
+        if matches!(def_body.code(), Value::Null) || def.def_type() == DefType::Generic {
             continue;
         }
-        let vars = def.variables();
-        def.code().any_node(&mut |n| {
+        let vars = def_body.variables();
+        def_body.code().any_node(&mut |n| {
             match n {
                 Value::FnRef(target, _, _) => {
                     if let Ok(t) = u32::try_from(*target)
@@ -341,7 +343,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
     let callees: Vec<HashSet<u32>> = (0..data.definitions.len() as u32)
         .map(|d| {
             let mut called = HashSet::new();
-            data.def(d).code().any_node(&mut |n| {
+            data.body(d).code().any_node(&mut |n| {
                 if let Value::Call(c, _) = n {
                     called.insert(*c);
                 }
@@ -442,7 +444,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
                 } else {
                     let locals =
                         value_locals_in(data, *d_nr, &admitted, &params, &view_offs, &sites, &sp);
-                    let leaves = collect_leaves(data.def(*d_nr).code(), &locals, true, data);
+                    let leaves = collect_leaves(data.body(*d_nr).code(), &locals, true, data);
                     match view_leaf_plan(
                         data,
                         stores,
@@ -476,7 +478,8 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
         let mut declined_params: Vec<(u32, usize)> = Vec::new();
         for caller in 0..data.definitions.len() as u32 {
             let cdef = data.def(caller);
-            if matches!(cdef.code(), Value::Null) {
+            let cdef_body = data.body(caller);
+            if matches!(cdef_body.code(), Value::Null) {
                 continue;
             }
             if skip
@@ -523,7 +526,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
             // A twinned plan's operand sites keep the record form (`value_records_twinned`).
             let mut kept_sites = HashSet::new();
             site_walk(
-                cdef.code(),
+                cdef_body.code(),
                 top,
                 &c,
                 if twin_sites {
@@ -533,8 +536,8 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
                 },
             );
             if let Some(ps) = params.get(&caller) {
-                let served = served_reads(cdef.code(), &locals, own.is_some(), data);
-                let cvars = cdef.variables();
+                let served = served_reads(cdef_body.code(), &locals, own.is_some(), data);
+                let cvars = cdef_body.variables();
                 for (idx, tp) in ps {
                     let v = cdef
                         .attributes()
@@ -543,7 +546,15 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
                     let empty = HashSet::new();
                     let offs = view_offs.get(tp).unwrap_or(&empty);
                     if v == u16::MAX
-                        || !local_uses_ok(cdef.code(), v, &c, &served, offs, None, &HashSet::new())
+                        || !local_uses_ok(
+                            cdef_body.code(),
+                            v,
+                            &c,
+                            &served,
+                            offs,
+                            None,
+                            &HashSet::new(),
+                        )
                     {
                         declined_params.push((caller, *idx));
                     }
@@ -659,7 +670,7 @@ pub(crate) fn promote_presence(
     let mut want_params: HashSet<(u32, usize)> = HashSet::new();
     let mut want_fns: HashSet<u32> = HashSet::new();
     for d in 0..data.definitions.len() as u32 {
-        if matches!(data.def(d).code(), Value::Null) {
+        if matches!(data.body(d).code(), Value::Null) {
             continue;
         }
         let w = PresenceWalk {
@@ -742,9 +753,9 @@ impl PresenceWalk<'_> {
         want_fns: &mut HashSet<u32>,
     ) {
         let (data, d) = (self.data, self.d);
-        let def = data.def(d);
-        let body = def.code();
-        let vars = def.variables();
+        let def_body = data.body(d);
+        let body = def_body.code();
+        let vars = def_body.variables();
         let own = self.cand.get(&d).copied();
         let own_nullable = own.is_some_and(is_nullable_layout);
         if own_nullable {
@@ -801,7 +812,8 @@ impl PresenceWalk<'_> {
     /// The dense tuple-parameter key of variable `v` of this function, when it is one.
     pub(crate) fn param_of(&self, v: u16) -> Option<(usize, u16)> {
         let def = self.data.def(self.d);
-        let vars = def.variables();
+        let def_body = self.data.body(self.d);
+        let vars = def_body.variables();
         if !vars.is_argument(v) {
             return None;
         }
@@ -817,7 +829,7 @@ impl PresenceWalk<'_> {
 
     /// Every bind of local `v` (the declaration's `null` aside), handed to `each`.
     pub(crate) fn binds(&self, v: u16, each: &mut dyn FnMut(&Value)) {
-        self.data.def(self.d).code().any_node(&mut |n| {
+        self.data.body(self.d).code().any_node(&mut |n| {
             if let Value::Set(w, rhs) = n
                 && *w == v
                 && !matches!(rhs.unspan(), Value::Null)
@@ -1013,7 +1025,7 @@ pub(crate) fn value_shape(node: &Value, ctx: &ShapeCtx) -> Option<u16> {
             }
             ctx.own?;
             let rec = own_record(ctx)?;
-            let vars = ctx.data.def(ctx.def_nr).variables();
+            let vars = ctx.data.body(ctx.def_nr).variables();
             // A compiler `__lift_` temp OWNS what it is bound to (`scopes::new_lift_var`):
             // its whole-record bind from a view MINTS a store and copies into it, and the
             // record form hands that store UP as the result (the join local it feeds is a
@@ -1148,7 +1160,7 @@ pub(crate) fn surely_present_fns(
                     fnref,
                     sp: &sp,
                 };
-                let body = data.def(*d).code();
+                let body = data.body(*d).code();
                 let mut present =
                     frame_loop_tail(body) || surely_present(body, &c, &mut HashSet::new());
                 // A block that returns the buffer it filled is judged as the block; its own
@@ -1206,7 +1218,7 @@ pub(crate) fn value_body(
     fnref: &FnRefSites,
     sp: &HashSet<u32>,
 ) -> Option<&'static str> {
-    let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let locals = value_locals_in(data, d_nr, admitted, params, view_offs, fnref, sp);
     let c = ShapeCtx {
         data,
@@ -1218,7 +1230,7 @@ pub(crate) fn value_body(
         fnref,
         sp,
     };
-    let body = def.code();
+    let body = def_body.code();
     // Every result position carries THIS function's layout, or WIDENS to it ([`fits`]): a
     // dense leaf of a `-> S?` body is the shorter tuple until the emitter appends the presence
     // word ([`widen_marks`]).
@@ -1415,8 +1427,9 @@ pub fn value_locals_in(
     sp: &HashSet<u32>,
 ) -> HashMap<u16, u16> {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let own = admitted.contains_key(&def_nr).then_some(def_nr);
     // `@FR-R-ValueLocal` — a tuple PARAMETER is a value local the caller bound: the body
     // reads it exactly as one, and a leaf may name it.
@@ -1668,7 +1681,7 @@ pub(crate) fn local_uses_ok(
                 // (`@FR-H-Drop`), and the guard is what times it — the drop gate's
                 // `q_default_param_var_ret` ran the hook before a read when it was moot.
                 let droppable = |w: u16| {
-                    data.type_owns_droppable_anywhere(data.def(c.def_nr).variables().tp(w))
+                    data.type_owns_droppable_anywhere(data.body(c.def_nr).variables().tp(w))
                 };
                 let moot = |w: u16| {
                     !droppable(w)
@@ -1720,9 +1733,10 @@ pub(crate) fn local_uses_ok(
     }
     if mentions != accounted {
         let def = data.def(c.def_nr);
+        let def_body = data.body(c.def_nr);
         let site = format!(
             "{} ({})",
-            def.variables().name(v),
+            def_body.variables().name(v),
             short.first().map_or("a use outside a call", String::as_str)
         );
         crate::rewrite_census::declined_in(
@@ -1839,7 +1853,7 @@ pub fn forward_sites(
     if !forward_tuple_on() {
         return out;
     }
-    data.def(def_nr).code().any_node(&mut |n| {
+    data.body(def_nr).code().any_node(&mut |n| {
         if let Value::Set(target, rhs) = n
             && forward_site(data, def_nr, *target, rhs, admitted, locals).is_some()
             && let Value::Call(_, args) = rhs.unspan()
@@ -1876,13 +1890,13 @@ pub fn dead_buffers(data: &Data, def_nr: u32, vr: &ValueRecords) -> HashSet<u16>
     );
     // A forward's buffer is WRITTEN by the site (`forward_site`), so its argument is a use.
     let forwards = forward_sites(data, def_nr, &vr.fns, &locals);
-    let def = data.def(def_nr);
-    let vars = def.variables();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
     let mut minted: HashSet<u16> = HashSet::new();
     let mut mentions: HashMap<u16, u32> = HashMap::new();
     let mut dropped: HashMap<u16, u32> = HashMap::new();
     let mut assigned: HashSet<u16> = HashSet::new();
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         match n {
             Value::Var(w) => *mentions.entry(*w).or_insert(0) += 1,
             // A buffer BOUND to a value holds whatever that value is — a call result is a

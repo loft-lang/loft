@@ -474,13 +474,14 @@ impl Parser {
             self.body_order.push(d_nr);
         }
         let def = &mut self.data.definitions[d_nr as usize];
+        let def_body = &mut self.data.bodies[d_nr as usize];
         if self.pass2_repeating {
             if let Some(start) = self.pass2_start.get(&d_nr) {
                 def.returned.clone_from(&start.returned);
                 def.attributes.clone_from(&start.attributes);
                 def.attr_names.clone_from(&start.attr_names);
-                def.variables.clone_from(&start.variables);
-                def.code.clone_from(&start.code);
+                def_body.variables.clone_from(&start.variables);
+                def_body.code.clone_from(&start.code);
             }
             // `@FR-B-Scope`: the blocks the last run bound this body's locals in have ended, and
             // pass 2 began the body knowing none of them.  A read before its binding is recorded
@@ -493,8 +494,8 @@ impl Parser {
                 returned: def.returned.clone(),
                 attributes: def.attributes.clone(),
                 attr_names: def.attr_names.clone(),
-                variables: def.variables.clone(),
-                code: def.code.clone(),
+                variables: def_body.variables.clone(),
+                code: def_body.code.clone(),
             });
         }
     }
@@ -650,7 +651,7 @@ impl Parser {
         }
         let rank = |d: u32| self.body_order.iter().position(|&b| b == d);
         for (at, &c) in self.body_order.iter().enumerate() {
-            self.data.def(c).code.any_node(&mut |n| {
+            self.data.body(c).code.any_node(&mut |n| {
                 if let Value::Call(d, _) = n
                     && *d != c
                     && changed.contains(d)
@@ -883,7 +884,7 @@ impl Parser {
     }
 
     fn local_record_tuple_elems(&self, context: u32, local: &str) -> Option<Vec<Type>> {
-        let vars = &self.data.def(context).variables;
+        let vars = &self.data.body(context).variables;
         let v = vars.var(crate::variables::VarName::written(local));
         if v == u16::MAX {
             return None;
@@ -994,7 +995,7 @@ impl Parser {
                 };
                 crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
                 self.data.definitions[d as usize].attributes[a].typedef = linked.clone();
-                let vars = &mut self.data.definitions[d as usize].variables;
+                let vars = &mut self.data.bodies[d as usize].variables;
                 let v = vars.var(crate::variables::VarName::new(&name, kind));
                 if v != u16::MAX {
                     vars.set_type(v, linked);
@@ -1025,7 +1026,8 @@ impl Parser {
             // Only the parameters that want a shadow are collected, by number: this runs over
             // every definition, the stdlib's included, and nearly none qualifies.
             let def = &self.data.definitions[d];
-            let vars = &def.variables;
+            let def_body = &self.data.bodies[d];
+            let vars = &def_body.variables;
             let count = vars.count();
             let wanting: Vec<u16> = def
                 .attributes
@@ -1046,11 +1048,11 @@ impl Parser {
                 })
                 .collect();
             for v in wanting {
-                let vars = &self.data.definitions[d].variables;
+                let vars = &self.data.bodies[d].variables;
                 let (name, tp) = (vars.name(v).to_string(), vars.tp(v).clone());
                 let (value_const, const_binding) =
                     (vars.is_value_const(v), vars.is_const_binding(v));
-                let vars = &mut self.data.definitions[d].variables;
+                let vars = &mut self.data.bodies[d].variables;
                 let shadow = vars.add_temp_var(&format!("__tp_{name}"), &tp);
                 vars.set_promoted_from(shadow, v);
                 if value_const {
@@ -1344,7 +1346,7 @@ impl Parser {
             let Type::Optional(inner) = self.data.def(callee).returned().clone() else {
                 continue;
             };
-            let vars = &mut self.data.definitions[f as usize].variables;
+            let vars = &mut self.data.bodies[f as usize].variables;
             if !vars.exists(v) || vars.is_declared(v) {
                 continue;
             }
@@ -1594,8 +1596,9 @@ impl Parser {
         let buf_tp = Type::RefVar(Box::new(Type::Text(crate::data::Deps::none())));
         for (d, v) in std::mem::take(&mut self.late_text_tails) {
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             if !matches!(self.data.def_type(d), DefType::Function)
-                || *def.code() == Value::Null
+                || *def_body.code() == Value::Null
                 || def.returned_ref
                 || def.is_operator()
                 || !def.rust().is_empty()
@@ -1610,7 +1613,7 @@ impl Parser {
             if !matches!(def.returned().base(), Type::Text(_)) {
                 continue;
             }
-            let vars = def.variables();
+            let vars = def_body.variables();
             if !vars.exists(v) || vars.is_argument(v) {
                 continue;
             }
@@ -1624,7 +1627,7 @@ impl Parser {
                 .add_attribute(&mut self.lexer, d, &name, buf_tp.clone());
             self.data.definitions[d as usize].attributes[a].hidden = true;
             self.data.definitions[d as usize].attributes[a].name_made = name_made;
-            let f = &mut self.data.definitions[d as usize].variables;
+            let f = &mut self.data.bodies[d as usize].variables;
             f.mark_nullable_text_buffer(v);
             f.set_type(v, buf_tp.clone());
             f.become_argument(v);
@@ -1698,7 +1701,7 @@ impl Parser {
                         .add_attribute(&mut self.lexer, *caller, &flag_name, flag_tp.clone());
                 self.data.definitions[*caller as usize].attributes[a].hidden = true;
                 self.data.definitions[*caller as usize].attributes[a].name_made = true;
-                let f = &mut self.data.definitions[*caller as usize].variables;
+                let f = &mut self.data.bodies[*caller as usize].variables;
                 let v = f.add_temp_var(&flag_name, &flag_tp);
                 if v != u16::MAX {
                     f.become_argument(v);
@@ -1724,10 +1727,11 @@ impl Parser {
     pub(super) fn reserve_late_return_buffers(&mut self) {
         for d in 0..self.data.definitions.len() as u32 {
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             let is_promotable_generic = self.data.def_type(d) == DefType::Generic
                 && !self.return_shape_depends_on_type_var_of(d, def.returned());
             if (!matches!(self.data.def_type(d), DefType::Function) && !is_promotable_generic)
-                || *def.code() == Value::Null
+                || *def_body.code() == Value::Null
                 || def.returned_ref
                 || def.is_operator()
                 || !def.rust().is_empty()
@@ -1845,7 +1849,7 @@ impl Parser {
                 .add_attribute(&mut self.lexer, d, "__retbuf", ret.clone());
             self.data.definitions[d as usize].attributes[a].hidden = true;
             self.data.definitions[d as usize].attributes[a].name_made = true;
-            let f = &mut self.data.definitions[d as usize].variables;
+            let f = &mut self.data.bodies[d as usize].variables;
             let v = f.add_temp_var("__retbuf", &ret);
             if v != u16::MAX {
                 f.become_argument(v);
@@ -2065,7 +2069,7 @@ impl Parser {
             });
             found
         }
-        (0..=d).any(|e| calls(&self.data.def(e).code, d))
+        (0..=d).any(|e| calls(&self.data.body(e).code, d))
     }
 
     /// H5 helper: does `name` carry the instantiation mangling
@@ -2732,13 +2736,13 @@ impl Parser {
                 writeln!(w, "Type {tp}:{}", self.database.show_type(tp as u16, true))?;
             }
             for d_nr in from..self.data.definitions() {
-                if *self.data.def(d_nr).code() == Value::Null {
+                if *self.data.body(d_nr).code() == Value::Null {
                     continue;
                 }
                 write!(w, "{} ", self.data.def(d_nr).header(&self.data, d_nr))?;
-                let mut vars = Function::copy(self.data.def(d_nr).variables());
+                let mut vars = Function::copy(self.data.body(d_nr).variables());
                 self.data
-                    .show_code(&mut w, &mut vars, self.data.def(d_nr).code(), 0, false)?;
+                    .show_code(&mut w, &mut vars, self.data.body(d_nr).code(), 0, false)?;
                 writeln!(w, "\n")?;
             }
         } else {
@@ -3504,6 +3508,7 @@ impl MemberWalk<'_> {
         let hit = match code.unspan() {
             Value::Call(fn_nr, args) => {
                 let def = self.data.def(*fn_nr);
+                let def_body = self.data.body(*fn_nr);
                 if def.label().starts_with("n___lambda_") {
                     return true;
                 }
@@ -3513,7 +3518,7 @@ impl MemberWalk<'_> {
                 // @PLN249 — a function placed from its header is a user function whose writes
                 // are known (its header's), as a finished one's are.
                 let placed = self.data.bodied_elsewhere.contains(fn_nr);
-                let user = *def.code() != Value::Null || placed;
+                let user = *def_body.code() != Value::Null || placed;
                 let finished =
                     self.done.contains(fn_nr) || placed || (self.stdlib_done && def.is_stdlib());
                 let callee_writes = if user && finished {

@@ -70,9 +70,10 @@ pub(crate) fn rewrite(data: &Data, d_nr: u32, code: &mut Value) {
         return;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let retbuf = def
         .hidden_return_buffer_attr()
-        .map(|i| def.variables().var(def.attributes()[i].var_name()));
+        .map(|i| def_body.variables().var(def.attributes()[i].var_name()));
     let names = |ns: &[&str]| ns.iter().map(|n| data.def_nr(n)).collect::<Vec<_>>();
     let cx = Cx {
         data,
@@ -141,7 +142,7 @@ fn rewrite_list(ops: &mut [Value], cx: &Cx, whole: &Value) {
         }
         crate::rewrite_census::fired("R-TextRun", 1);
         if crate::keys::trace_byte_copy() {
-            let vars = cx.data.def(cx.d_nr).variables();
+            let vars = cx.data.body(cx.d_nr).variables();
             eprintln!(
                 "[text-run] fn={} ADMITTED: `{}` is read as text off `{}` in place",
                 cx.data.def(cx.d_nr).name(),
@@ -455,14 +456,15 @@ fn read_is_assigned(whole: &Value, t: u16, cx: &Cx) -> bool {
 fn decline(cx: &Cx, t: u16, why: &'static str) {
     if crate::rewrite_census::declines_wanted() {
         let def = cx.data.def(cx.d_nr);
-        let site = format!("{}:{}", def.name(), def.variables().name(t));
+        let def_body = cx.data.body(cx.d_nr);
+        let site = format!("{}:{}", def.name(), def_body.variables().name(t));
         crate::rewrite_census::declined("R-TextRun", &site, why);
     }
     if crate::keys::trace_byte_copy() {
         eprintln!(
             "[text-run] fn={} t={} keeps its vector: {why}",
             cx.data.def(cx.d_nr).name(),
-            cx.data.def(cx.d_nr).variables().name(t)
+            cx.data.body(cx.d_nr).variables().name(t)
         );
     }
 }

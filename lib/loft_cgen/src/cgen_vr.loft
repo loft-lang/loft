@@ -70,12 +70,12 @@ fn layout(x: Cx, key: integer) -> opt_vr_layout::VTuple {
 // `d`'s code marked with the plan's node-keyed facts, once, before any body of it is written.
 pub fn mark(x: Cx, d: integer) {
   vr = plan(x);
-  if !opt_vr_facts::has_any(vr) || x.vr_marked[d]! || len(x.b.data.definitions[d]!.code) == 0 {
+  if !opt_vr_facts::has_any(vr) || x.vr_marked[d]! || len(x.b.data.bodies[d]!.code) == 0 {
     return;
   }
   x.vr_marked[d] = true;
   f = opt_vr_facts::facts(x.b, x.ops, vr, d);
-  x.b.data.definitions[d].code = [opt_vr_facts::marked_code(x.b, x.ops, vr, d, f)];
+  x.b.data.bodies[d].code = [opt_vr_facts::marked_code(x.b, x.ops, vr, d, f)];
 }
 
 // `FnWriter::new`'s `VrFn::of`: the facts of `d` for its writer.

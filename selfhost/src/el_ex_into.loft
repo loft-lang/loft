@@ -4428,7 +4428,7 @@ fn staged_self_update(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fi
     // `find_written_vars`: a stage that writes the base itself (`{ u.y = 9; … }`), not only
     // one that hands it to a user call.
     written: vector<boolean> = [for _ in 0..len(vars.vars) + 1 { false }];
-    opt_length::written_vars(e.b, el::def(e, e.context), op, written, wcache);
+    opt_length::written_vars(e.b, el::body(e, e.context), op, written, wcache);
     for wv in watched {
       if written[wv] ?? false {
         needs = true;

@@ -534,7 +534,8 @@ fn dump_const_attr(code: vector<u8>, code_held: integer, cur: &vector<integer>, 
 #long "inherited"
 pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, op_defs: vector<integer>, code_held: integer, d_nr: integer, annotate_slots: boolean) -> text {
   def = b.data.definitions[d_nr]!;
-  f = def.variables;
+  def_body = b.data.bodies[d_nr]!;
+  f = def_body.variables;
   r = "{def.name}(";
   sig_sp = 0;
   for a in def.attributes {
@@ -683,7 +684,7 @@ fn lookup_live_sidecar(sidecar: text, d_nr: integer, nvars: integer, fds: &vecto
   found
 }
 
-pub fn dump_variables_with_live(b: ir::Bundle, d: ir::Definition, sops: scope::Ops, d_nr: integer = -1, live_sidecar: text = "") -> text {
+pub fn dump_variables_with_live(b: ir::Bundle, d: ir::Body, sops: scope::Ops, d_nr: integer = -1, live_sidecar: text = "") -> text {
   dashes = "";
   for _ in 0..70 {
     dashes += "-";
@@ -715,6 +716,7 @@ pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, c
   r = "";
   for d_nr in 0..len(b.data.definitions) {
     d = b.data.definitions[d_nr]!;
+    d_body = b.data.bodies[d_nr]!;
     if d.def_type != 1 && d.def_type != 2 {
       continue;
     }
@@ -728,7 +730,7 @@ pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, c
       continue;
     }
     if cfg.ir {
-      r += report::fn_ir_block(b, d);
+      r += report::fn_ir_block(b, d, d_body);
     }
     if cfg.bytecode {
       r += "byte-code for {d.position.file}:";
@@ -736,7 +738,7 @@ pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, c
     }
     if cfg.show_variables {
       r += "variables for {d.position.file}:{report::header(b, d)}\n";
-      r += dump_variables_with_live(b, d, sops, d_nr, live_sidecar);
+      r += dump_variables_with_live(b, d_body, sops, d_nr, live_sidecar);
     }
   }
   if code_held != 0 {
@@ -748,6 +750,7 @@ pub fn show_code_str(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, c
 fn show_ir_only_str(b: ir::Bundle, cfg: LogConfig) -> text {
   r = "";
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 && d.def_type != 2 {
       continue;
     }
@@ -760,7 +763,7 @@ fn show_ir_only_str(b: ir::Bundle, cfg: LogConfig) -> text {
     if !show_function(cfg, d.name) {
       continue;
     }
-    r += report::fn_ir_block(b, d);
+    r += report::fn_ir_block(b, d, d_body);
   }
   r
 }
@@ -1205,8 +1208,8 @@ fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: 
         ann = "";
         if cfg.annotate_slots && cur_d_nr >= 0 {
           vnr = pair_at(st.vars, key);
-          if vnr >= 0 && vnr < len(b.data.definitions[cur_d_nr]!.variables.variables) {
-            ann = "={b.data.definitions[cur_d_nr]!.variables.variables[vnr]!.name}";
+          if vnr >= 0 && vnr < len(b.data.bodies[cur_d_nr]!.variables.variables) {
+            ann = "={b.data.bodies[cur_d_nr]!.variables.variables[vnr]!.name}";
           }
         }
         parts[a_nr] = "{a.name}=var[{abs_slot}]{ann}";
@@ -1217,8 +1220,8 @@ fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: 
         ann = "";
         if cfg.annotate_slots && cur_d_nr >= 0 {
           vnr = pair_at(st.vars, code);
-          if vnr >= 0 && vnr < len(b.data.definitions[cur_d_nr]!.variables.variables) {
-            ann = "={b.data.definitions[cur_d_nr]!.variables.variables[vnr]!.name}";
+          if vnr >= 0 && vnr < len(b.data.bodies[cur_d_nr]!.variables.variables) {
+            ann = "={b.data.bodies[cur_d_nr]!.variables.variables[vnr]!.name}";
           }
         }
         parts[a_nr] = "var[{abs_slot}]{ann}";
@@ -1409,17 +1412,18 @@ fn emit_introspect_slots(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   sops = scope::ops_of(b);
   r = "";
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if !all_fns && report::is_stdlib(d.position.file) {
       continue;
     }
-    if !fn_matches_filter(d.name, fn_filter) || len(d.variables.variables) == 0 {
+    if !fn_matches_filter(d.name, fn_filter) || len(d_body.variables.variables) == 0 {
       continue;
     }
     r += "fn {d.name}:\n";
-    r += dump_variables_with_live(b, d, sops, d#index, live_sidecar);
+    r += dump_variables_with_live(b, d_body, sops, d#index, live_sidecar);
     r += "\n";
   }
   r
@@ -1435,16 +1439,17 @@ fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   }
   r = "";
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if !all_fns && report::is_stdlib(d.position.file) {
       continue;
     }
-    if !fn_matches_filter(d.name, fn_filter) || len(d.variables.variables) == 0 {
+    if !fn_matches_filter(d.name, fn_filter) || len(d_body.variables.variables) == 0 {
       continue;
     }
-    f = d.variables;
+    f = d_body.variables;
     r += "fn {d.name} -> {report::type_show_in(b, f, d.returned[0] ?? ir::TyVoid)}:\n";
     r += "  {"#":<4} {"arg":<4} {"name":<24} type [deps]\n";
     r += "  {dashes}\n";
@@ -1492,7 +1497,8 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
   ret_shows: vector<text> = [];
   if want_own {
     for d in b.data.definitions {
-      ret_shows += [if d.def_type == 1 { report::type_show_in(b, d.variables, d.returned[0] ?? ir::TyVoid) } else { "" }];
+      d_body = &b.data.bodies[d#index]!;
+      ret_shows += [if d.def_type == 1 { report::type_show_in(b, d_body.variables, d.returned[0] ?? ir::TyVoid) } else { "" }];
     }
   }
   own_txt = if want_own { own::ownership_report_ext(b, scope_closure_keep::all_closure_build_lines(b), ret_shows, fn_filter, all_fns, lifetime_lines: store_records::lifetime_lines_by_def(b)) } else { "" };

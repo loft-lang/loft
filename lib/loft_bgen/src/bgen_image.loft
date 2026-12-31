@@ -389,7 +389,8 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     return component_call(b, name);
   }
   def = b.data.definitions[def_nr]!;
-  if def.c_sig == "" || !bgen::body_null(def) {
+  def_body = b.data.bodies[def_nr]!;
+  if def.c_sig == "" || !bgen::body_null(def_body) {
     return "";
   }
   why = "";
@@ -557,7 +558,8 @@ fn tuple_refs_at(elems: vector<ir::TypeT>, start: integer, out: vector<integer>)
 // One generator's frame facts (`RunGenShape`).
 fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
   def = b.data.definitions[d]!;
-  f = def.variables;
+  def_body = b.data.bodies[d]!;
+  f = def_body.variables;
   g = ir::RunGen { def: d, zone2: 0, text_args: [], ref_args: [], text_locals: [], owned_locals: [], tuple_refs: [] };
   // `@FR-G-Arg-Share`: the arguments' byte offsets, each after the stepped sizes of those before it (`def_code` /
   // `frame::position`).
@@ -634,7 +636,8 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
 pub fn gens(b: ir::Bundle) -> vector<ir::RunGen> {
   out: vector<ir::RunGen> = [];
   for d in b.data.definitions {
-    body = match d.code[0] {
+    d_body = &b.data.bodies[d#index]!;
+    body = match d_body.code[0] {
       null => false,
       NdNull => false,
       _ => true,
@@ -732,6 +735,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
   }
   out: vector<ir::RunFnRef> = [];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 {
       continue;
     }
@@ -775,7 +779,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
         _ => {}
       }
     }
-    body = match d.code[0] {
+    body = match d_body.code[0] {
       null => false,
       NdNull => false,
       _ => true,
@@ -1025,7 +1029,7 @@ fn worker_input_code(def: ir::Definition) -> integer {
 
 pub fn workers(b: ir::Bundle) -> vector<ir::RunWorker> {
   defs: vector<integer> = [];
-  for d in b.data.definitions {
+  for d in b.data.bodies {
     if len(d.code) > 0 {
       walk_workers(b, d.code[0]!, defs);
     }

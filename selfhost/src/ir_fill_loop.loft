@@ -49,15 +49,16 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   }
   total = 0;
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     // A native NAME is no reason to skip: a library export or a compiled stdlib function keeps
     // the loft body a native build emits.
-    if !ir_pass_tree::has_body(d) || ir_pass_tree::is_operator(d) || d.rust != "" {
+    if !ir_pass_tree::has_body(d, d_body) || ir_pass_tree::is_operator(d) || d.rust != "" {
       continue;
     }
     c = Count { n: 0 };
-    code = rewrite(b, d.code[0]!, d#index, ops, c);
+    code = rewrite(b, d_body.code[0]!, d#index, ops, c);
     if c.n > 0 {
-      b.data.definitions[d#index].code = [code];
+      b.data.bodies[d#index].code = [code];
       total += c.n;
     }
   }
@@ -105,7 +106,7 @@ fn fill_of(b: ir::Bundle, lp: ir::Block, d: integer, ops: Ops) -> ir::Node {
     NdVar { n } => n,
     _ => return ir::NdNull,
   };
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   // `@FR-N-Shape`: a `vector<T>?` local is declined on purpose, not missed — the fill would
   // read a vector the loop's push may first have to create.
   elem = match f.variables[v]!.type_def[0] ?? ir::TyVoid {
@@ -155,7 +156,7 @@ fn several_fill(b: ir::Bundle, lp: ir::Block, d: integer, ops: Ops) -> ir::Node 
     return ir::NdNull;
   }
   rc = loop_shape::range_counters(lp, b.data.definitions) ?? return ir::NdNull;
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   pushed: vector<integer> = [];
   vals: vector<ir::Node> = [];
   reserved: vector<integer> = [];

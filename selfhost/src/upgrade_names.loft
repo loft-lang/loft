@@ -71,8 +71,8 @@ pub fn judged_with(b: ir::Bundle, nr: integer) -> vector<integer> {
 #recursive "a function enters `out` before its body is read, so each is read once"
 fn collect_judged(b: ir::Bundle, nr: integer, out: &vector<integer>) {
   found: vector<integer> = [];
-  if len(b.data.definitions[nr]!.code) > 0 {
-    collect_calls(b, nr, b.data.definitions[nr]!.code[0]!, found);
+  if len(b.data.bodies[nr]!.code) > 0 {
+    collect_calls(b, nr, b.data.bodies[nr]!.code[0]!, found);
   }
   for f in found {
     if f != nr && !out.contains(f) {
@@ -127,7 +127,7 @@ fn store_owner(b: ir::Bundle, nr: integer, n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   match n {
     NdSpan { inner } => out = store_owner(b, nr, inner),
-    NdVar { n: v } => named_defs(b.data.definitions[nr]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid, out),
+    NdVar { n: v } => named_defs(b.data.bodies[nr]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid, out),
     NdCall { args } => if len(args) > 0 { out = store_owner(b, nr, args[0]!); },
     _ => {}
   }
@@ -151,8 +151,8 @@ fn held_by_call(b: ir::Bundle, nr: integer, loader: integer, args: vector<ir::No
 // makes may be given, by its name or as the default of the field.
 pub fn named_by_loads(b: ir::Bundle, nr: integer) -> vector<integer> {
   out: vector<integer> = [];
-  if len(b.data.definitions[nr]!.code) > 0 {
-    collect_named(b, nr, b.data.definitions[nr]!.code[0]!, out);
+  if len(b.data.bodies[nr]!.code) > 0 {
+    collect_named(b, nr, b.data.bodies[nr]!.code[0]!, out);
   }
   out
 }

@@ -207,7 +207,7 @@ pub fn function(e: el::El, lines: const vector<text>, name: text, first: integer
   // A block's last statement without a `;` is its answer, which a call in its place would have to be too.
   if owner < 0 || is_answer(e, block, picked[len(picked) - 1]!) { return null; }
   f = flow(e, picked);
-  vars = el::def(e, owner).variables.variables;
+  vars = el::body(e, owner).variables.variables;
   before = Flow { sure: [], writes: [], needs: [], reads: [] };
   written_before(e, before, body, e.p.nodes[picked[0]!].at);
   behind = read_behind(e, body, block, picked);

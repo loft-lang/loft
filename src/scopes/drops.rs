@@ -1355,7 +1355,7 @@ fn closure_cascade_has_hooks(data: &Data, d: u32) -> bool {
         data.def_nr("OpStoreLive"),
     ];
     let mut hooks = false;
-    data.def(cascade).code().walk(&mut |n| {
+    data.body(cascade).code().walk(&mut |n| {
         if let Value::Call(op, _) = n.unspan()
             && !release_only.contains(op)
         {

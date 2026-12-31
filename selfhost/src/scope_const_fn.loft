@@ -220,7 +220,8 @@ fn reads_param(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
     return false;
   }
   d = &b.data.definitions[op]!;
-  if d.name.starts_with("Op") || len(d.code) == 0 || (d.code[0]! is NdNull) || i >= len(d.attributes) {
+  d_body = &b.data.bodies[op]!;
+  if d.name.starts_with("Op") || len(d_body.code) == 0 || (d_body.code[0]! is NdNull) || i >= len(d.attributes) {
     return false;
   }
   if scope_fn::base(d.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar {

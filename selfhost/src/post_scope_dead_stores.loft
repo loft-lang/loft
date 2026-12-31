@@ -557,7 +557,7 @@ fn holds_a_reachable_copy(b: ir::Bundle, f: ir::Function, mat: vector<integer>, 
 
 fn local_owns_copy(b: ir::Bundle, d_nr: integer, f: ir::Function, mat: vector<integer>, v: integer) -> boolean {
   tp = scope_fn::tp(f, v);
-  if holds_a_reachable_copy(b, f, mat, b.data.definitions[d_nr]!.code[0] ?? ir::NdNull, v) {
+  if holds_a_reachable_copy(b, f, mat, b.data.bodies[d_nr]!.code[0] ?? ir::NdNull, v) {
     return true;
   }
   ow = own::ownership_of(b, own::ops_of(b), d_nr, ir::NdVar { n: v });
@@ -631,7 +631,7 @@ fn collect_local_closure_defs(node: ir::Node, x: integer, made: &vector<integer>
 }
 
 // local_closure_confined
-fn local_closure_confined(b: ir::Bundle, def: ir::Definition, x: integer, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
+fn local_closure_confined(b: ir::Bundle, def: ir::Body, x: integer, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
   if x < 0 || x >= scope_fn::count(def.variables) || scope_fn::is_argument(def.variables, x) {
     return false;
   }
@@ -650,7 +650,7 @@ fn local_closure_confined(b: ir::Bundle, def: ir::Definition, x: integer, memo: 
   true
 }
 
-fn effect_confined_walk(b: ir::Bundle, def: ir::Definition, node: ir::Node, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
+fn effect_confined_walk(b: ir::Bundle, def: ir::Body, node: ir::Node, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
   u = el_ir::unspan(node);
   match u {
     NdCall { def_nr: d, args } => {
@@ -663,7 +663,7 @@ fn effect_confined_walk(b: ir::Bundle, def: ir::Definition, node: ir::Node, memo
         if r0 < 0 || scope_fn::is_argument(def.variables, r0) {
           return false;
         }
-      } else if starts_with(nm, "Op") || (el_ir::unspan(b.data.definitions[d]!.code[0] ?? ir::NdNull) is NdNull) {
+      } else if starts_with(nm, "Op") || (el_ir::unspan(b.data.bodies[d]!.code[0] ?? ir::NdNull) is NdNull) {
         if !(scope_pure::reads_only(nm) || scope_pure_reuse::pure_native(b, d)) {
           ow = pure_own_writes(nm);
           if len(ow) == 0 {
@@ -709,11 +709,12 @@ pub fn effect_confined(b: ir::Bundle, fn_nr: integer, memo: &vector<MemoBool>, v
     return false;
   }
   def = b.data.definitions[fn_nr]!;
-  body = def.code[0] ?? ir::NdNull;
+  def_body = b.data.bodies[fn_nr]!;
+  body = def_body.code[0] ?? ir::NdNull;
   if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
     return false;
   }
-  ok = effect_confined_walk(b, def, body, memo, visiting + [fn_nr]);
+  ok = effect_confined_walk(b, def_body, body, memo, visiting + [fn_nr]);
   memo += [MemoBool { key: fn_nr, val: ok }];
   ok
 }
@@ -726,7 +727,8 @@ fn copies_a_reachable_place(b: ir::Bundle, f: ir::Function, arg: ir::Node) -> bo
         return false;
       }
       def = b.data.definitions[def_nr]!;
-      if def.returned_ref || !(starts_with(def.name, "n_") || starts_with(def.name, "t_")) || (el_ir::unspan(def.code[0] ?? ir::NdNull) is NdNull) {
+      def_body = b.data.bodies[def_nr]!;
+      if def.returned_ref || !(starts_with(def.name, "n_") || starts_with(def.name, "t_")) || (el_ir::unspan(def_body.code[0] ?? ir::NdNull) is NdNull) {
         return false;
       }
       for j in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
@@ -1041,7 +1043,8 @@ fn answers_apart(b: ir::Bundle, rhs: ir::Node, group: vector<integer>) -> boolea
         return false;
       }
       def = b.data.definitions[def_nr]!;
-      if def.returned_ref || starts_with(def.name, "Op") || (el_ir::unspan(def.code[0] ?? ir::NdNull) is NdNull) || def.def_type != el::DT_FUNCTION {
+      def_body = b.data.bodies[def_nr]!;
+      if def.returned_ref || starts_with(def.name, "Op") || (el_ir::unspan(def_body.code[0] ?? ir::NdNull) is NdNull) || def.def_type != el::DT_FUNCTION {
         return false;
       }
       for j in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
@@ -1081,7 +1084,7 @@ fn spread_taint_step(b: ir::Bundle, node: ir::Node, taint: vector<integer>, reac
             }
           }
         } else if starts_with(nm, "Op") && scope_pure::reads_only(nm) {
-        } else if starts_with(nm, "Op") || (el_ir::unspan(b.data.definitions[c]!.code[0] ?? ir::NdNull) is NdNull) {
+        } else if starts_with(nm, "Op") || (el_ir::unspan(b.data.bodies[c]!.code[0] ?? ir::NdNull) is NdNull) {
           for a in args {
             for r in arg_roots(b, a) {
               if !taint.contains(r) && !reached.contains(r) {
@@ -1159,11 +1162,12 @@ fn answer_apart_from(b: ir::Bundle, callee: integer, p: integer, wm: &vector<Wri
     return false;
   }
   def = b.data.definitions[callee]!;
+  def_body = b.data.bodies[callee]!;
   ret = def.returned[0] ?? ir::TyVoid;
   if ret is TyVoid {
     return true;
   }
-  body = def.code[0] ?? ir::NdNull;
+  body = def_body.code[0] ?? ir::NdNull;
   if def.returned_ref || starts_with(def.name, "Op") || (el_ir::unspan(body) is NdNull) || def.def_type != el::DT_FUNCTION || scope_fn::depend(ret).contains(p) {
     return false;
   }
@@ -1330,7 +1334,7 @@ fn writes_only_copy_walk(b: ir::Bundle, node: ir::Node, is_top_outward: boolean,
         return false;
       }
       nm = def_name(b, d);
-      if starts_with(nm, "Op") || (el_ir::unspan(b.data.definitions[d]!.code[0] ?? ir::NdNull) is NdNull) {
+      if starts_with(nm, "Op") || (el_ir::unspan(b.data.bodies[d]!.code[0] ?? ir::NdNull) is NdNull) {
         wt = pure_write_target(nm);
         if wt >= 0 {
           if wt >= len(args) || !arg_in_copy(b, args[wt]!, st.v) {
@@ -1731,12 +1735,12 @@ fn lookup_var_pos(vpos: vector<VarDeclPos>, name: text, def_pos: ir::Position) -
 }
 
 // report_writes_dead_after (`@FR-B-Copy`)
-fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
-  f = def.variables;
+fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+  f = def_body.variables;
   if holds_a_number(scope_fn::tp(f, v)) {
     return false;
   }
-  body = def.code[0] ?? ir::NdNull;
+  body = def_body.code[0] ?? ir::NdNull;
   copies = false;
   other = false;
   gen = false;
@@ -1744,7 +1748,7 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
   if !copies || other || gen {
     return false;
   }
-  lost = writes_dead_after(b, def, mat, vs_copies, v, -1, -1, confined, apart, wm);
+  lost = writes_dead_after(b, def, def_body, mat, vs_copies, v, -1, -1, confined, apart, wm);
   if len(lost) == 0 {
     return false;
   }
@@ -1764,9 +1768,9 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
 // A length observes how many elements there are and none of their values, so it is no reader of a
 // store into one (`e[0] = 7; len(e)`).  It does read what an append, a removal or a clear did, so
 // for a capture the two kinds of write are judged apart.
-fn writes_dead_after(b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, capture: integer, keep: integer, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> vector<LostSite> {
-  f = def.variables;
-  body = def.code[0] ?? ir::NdNull;
+fn writes_dead_after(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, capture: integer, keep: integer, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> vector<LostSite> {
+  f = def_body.variables;
+  body = def_body.code[0] ?? ir::NdNull;
   group: vector<integer> = [v];
   for _ in 0..32 {
     before = len(group);
@@ -1831,19 +1835,19 @@ fn report_lost_sites(e: el::El, lost: vector<LostSite>, msg: text, fix: text, me
 // in the value it kept.  (After the function's other variables: a kept value's variable is among
 // its last.)
 fn report_lost_capture_writes(e: el::El, b: ir::Bundle, d: integer, mat: vector<integer>, vs_copies: vector<integer>, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
-  for kept in 0..len(b.data.definitions[d]!.variables.variables) {
-    if !scope_capture_keep::is_keep(b.data.definitions[d]!.variables, kept) {
+  for kept in 0..len(b.data.bodies[d]!.variables.variables) {
+    if !scope_capture_keep::is_keep(b.data.bodies[d]!.variables, kept) {
       continue;
     }
-    capture = scope_capture_keep::kept_capture(b, b.data.definitions[d]!.code[0]!, b.data.definitions[d]!.variables, kept);
+    capture = scope_capture_keep::kept_capture(b, b.data.bodies[d]!.code[0]!, b.data.bodies[d]!.variables, kept);
     if capture < 0 {
       continue;
     }
-    lost = writes_dead_after(b, b.data.definitions[d]!, mat, vs_copies, kept, capture, kept, confined, apart, wm);
+    lost = writes_dead_after(b, b.data.definitions[d]!, b.data.bodies[d]!, mat, vs_copies, kept, capture, kept, confined, apart, wm);
     if len(lost) == 0 {
       continue;
     }
-    name = vp_census::author_spelling(scope_fn::name(b.data.definitions[d]!.variables, capture));
+    name = vp_census::author_spelling(scope_fn::name(b.data.bodies[d]!.variables, capture));
     msg = "'{name}' keeps the value it matched, and nothing reads it after this write — the write is LOST. The place it was matched in has got a new value, so the write lands in the old one.";
     fix = "write through the subject of the match instead of `{name}`";
     report_lost_sites(e, lost, msg, fix, "the write is meant to change the new value", def_file, PairU16 { a: b.data.definitions[d]!.position.line, b: b.data.definitions[d]!.position.pos });
@@ -1883,12 +1887,12 @@ fn read_beside_its_binds(node: ir::Node, v: integer) -> boolean {
 // (`@FR-P-Cap-View`): a write to it that no path reads afterwards.  Where the write to a `text`
 // reaches the subject, the statement that writes it back is such a read.  A number nothing reads at
 // all is `never-read`'s, which every name gets but the `_mv_` ones an enum's arm makes.
-fn report_lost_value_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
-  f = def.variables;
-  if holds_a_number(scope_fn::tp(f, v)) && !starts_with(scope_fn::fn_label(f, v), "_mv_") && !read_beside_its_binds(def.code[0] ?? ir::NdNull, v) {
+fn report_lost_value_writes(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+  f = def_body.variables;
+  if holds_a_number(scope_fn::tp(f, v)) && !starts_with(scope_fn::fn_label(f, v), "_mv_") && !read_beside_its_binds(def_body.code[0] ?? ir::NdNull, v) {
     return;
   }
-  lost = writes_dead_after(b, def, mat, vs_copies, v, v, -1, confined, apart, wm);
+  lost = writes_dead_after(b, def, def_body, mat, vs_copies, v, v, -1, confined, apart, wm);
   if len(lost) == 0 {
     return;
   }
@@ -1899,16 +1903,16 @@ fn report_lost_value_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
 }
 
 // report_lost_field_writes (`@FR-B-Copy`, `@FR-F-Ret`)
-fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
-  if report_writes_dead_after(e, b, def, mat, vs_copies, v, def_file, vpos, confined, apart, wm) {
+fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+  if report_writes_dead_after(e, b, def, def_body, mat, vs_copies, v, def_file, vpos, confined, apart, wm) {
     return;
   }
-  f = def.variables;
+  f = def_body.variables;
   d = match scope_fn::base(scope_fn::tp(f, v)) { TyReference { n } => n, _ => -1 };
   if d < 0 || d >= len(b.data.definitions) || b.data.definitions[d]!.def_type != el::DT_STRUCT || holds_a_group(b, d) {
     return;
   }
-  body = def.code[0] ?? ir::NdNull;
+  body = def_body.code[0] ?? ir::NdNull;
   if !holds_a_reachable_copy(b, f, mat, body, v) {
     return;
   }
@@ -1949,6 +1953,7 @@ fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
 // uses `item` whole, as a call it makes may write any field.
 pub fn warn_upgrade_nulls(e: el::El, b: ir::Bundle) {
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     if def.def_type != el::DT_FUNCTION || (def.name != "n_upgrade" && !starts_with(def.name, "t_7Release_upgrade")) || len(def.attributes) != 3 {
       continue;
     }
@@ -1959,7 +1964,7 @@ pub fn warn_upgrade_nulls(e: el::El, b: ir::Bundle) {
       continue;
     }
     st = FieldUsesState { v: 2, copied: true, has_cur: false, cur: def.position, line: 0, written: [], read: [], whole: false };
-    field_uses_visit(b, def.variables, [], st, def.code[0] ?? ir::NdNull);
+    field_uses_visit(b, def_body.variables, [], st, def_body.code[0] ?? ir::NdNull);
     if st.whole {
       continue;
     }
@@ -2023,12 +2028,13 @@ fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integ
   nd = len(b.data.definitions);
   for d_nr in std_end..nd {
     def = &b.data.definitions[d_nr]!;
-    body = def.code[0] ?? ir::NdNull;
+    def_body = &b.data.bodies[d_nr]!;
+    body = def_body.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || def.source != e.source || (el_ir::unspan(body) is NdNull) || starts_with(ir::def_label(def), "n___drop_") {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
-    f = &def.variables;
+    f = &def_body.variables;
     n = scope_fn::count(f);
     mat = scope_view_walk::collect_views_on(walker, b, d_nr, body, f);
     vs_copies = compute_vs_copies(b, f);
@@ -2049,7 +2055,7 @@ fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integ
         continue;
       }
       if captures_a_value(f, v) {
-        report_lost_value_writes(e, b, def, mat, vs_copies, v, def_file, confined, apart, wm);
+        report_lost_value_writes(e, b, def, def_body, mat, vs_copies, v, def_file, confined, apart, wm);
         continue;
       }
       raw_name = f.variables[v]!.name;
@@ -2064,7 +2070,7 @@ fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integ
       reads = acc[v]!.reads;
       write_targets = acc[v]!.writes;
       if reads > 0 {
-        report_lost_field_writes(e, b, def, mat, vs_copies, v, def_file, vpos, confined, apart, wm);
+        report_lost_field_writes(e, b, def, def_body, mat, vs_copies, v, def_file, vpos, confined, apart, wm);
         continue;
       }
       if !(reads == 0 && write_targets > 0) {

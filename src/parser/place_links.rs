@@ -277,7 +277,8 @@ impl Parser {
             return Err("a link through too many calls");
         }
         let def = self.data.def(d);
-        if matches!(def.code.unspan(), Value::Null) {
+        let def_body = self.data.body(d);
+        if matches!(def_body.code.unspan(), Value::Null) {
             return Err(OTHER_FILE);
         }
         if def
@@ -287,7 +288,7 @@ impl Parser {
         {
             return Err(SHAPE);
         }
-        let (mut vars, mut code) = (def.variables.clone(), def.code.clone());
+        let (mut vars, mut code) = (def_body.variables.clone(), def_body.code.clone());
         let was = code.clone();
         let mut found = None;
         let mut exits = Exits {
@@ -328,8 +329,8 @@ impl Parser {
                 crate::shared_call::insert_param(&mut self.data, form, at, &by_ref)
             })
             .collect();
-        let mut vars = self.data.def(form).variables.clone();
-        let mut code = self.data.def(form).code.clone();
+        let mut vars = self.data.body(form).variables.clone();
+        let mut code = self.data.body(form).code.clone();
         let mut found = None;
         self.answer_paths(
             &mut vars,
@@ -342,8 +343,9 @@ impl Parser {
             },
         )?;
         let def = &mut self.data.definitions[form as usize];
-        def.variables = vars;
-        def.code = code;
+        let def_body = &mut self.data.bodies[form as usize];
+        def_body.variables = vars;
+        def_body.code = code;
         def.returned = Type::Void;
         def.returned_ref = false;
         Ok(form)

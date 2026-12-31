@@ -274,7 +274,7 @@ fn unspan_node(n: ir::Node) -> ir::Node {
   }
 }
 
-fn has_code(d: ir::Definition) -> boolean {
+fn has_code(d: ir::Body) -> boolean {
   len(d.code) > 0 && !(unspan_node(d.code[0]!) is NdNull)
 }
 
@@ -294,7 +294,8 @@ fn has_unmade_def(b: ir::Bundle, name: text) -> boolean {
 // (name, defining file) is unique only while one file is read into one source (loft#1080).
 pub fn c_name_mode(b: ir::Bundle, dups: vector<boolean>, d: integer, per_f: boolean) -> text {
   def = b.data.definitions[d]!;
-  runtime_provided = !has_code(def) && is_stdlib(def);
+  def_body = b.data.bodies[d]!;
+  runtime_provided = !has_code(def_body) && is_stdlib(def);
   by_file = (per_f || per_file::per_file_env()) && !is_stdlib(def);
   if (!(dups[d] ?? false) && !by_file) || runtime_provided {
     return rust_fn_ident(def.name);

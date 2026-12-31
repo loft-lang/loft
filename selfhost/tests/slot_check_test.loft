@@ -110,11 +110,12 @@ fn test_the_placement_of_every_kernel() {
     assert(b != null, "the image of {name} opens");
     ops = scope::ops_of(b!);
     for d in b!.data.definitions {
-      if d.def_type != 1 || len(d.code) == 0 || d.code[0]! is NdNull { continue; }
-      iv = scope::intervals(d.code[0]!, d.variables, ops);
-      shared = scope::range_aliases(d.code[0]!, d.variables, ops);
-      scope::assign_slots(d.variables, iv, shared, scope::local_start(d.variables), false);
-      why = slot_check::fault(d.variables, iv, shared);
+      body = b!.data.bodies[d#index]!;
+      if d.def_type != 1 || len(body.code) == 0 || body.code[0]! is NdNull { continue; }
+      iv = scope::intervals(body.code[0]!, body.variables, ops);
+      shared = scope::range_aliases(body.code[0]!, body.variables, ops);
+      scope::assign_slots(body.variables, iv, shared, scope::local_start(body.variables), false);
+      why = slot_check::fault(body.variables, iv, shared);
       assert(why == "", "{name}, {d.name}: {why}");
       n += 1;
     }

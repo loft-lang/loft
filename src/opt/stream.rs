@@ -861,10 +861,11 @@ fn rewrite(
 /// yields nothing and returns only as its last statement.
 fn walker_param(data: &Data, f: u32) -> Result<u16, &'static str> {
     let def = data.def(f);
+    let def_body = data.body(f);
     if def.def_type != DefType::Function {
         return Err("the callee is not a function");
     }
-    let Value::Block(body) = def.code().unspan() else {
+    let Value::Block(body) = def_body.code().unspan() else {
         return Err("the callee has no body block");
     };
     let Some(&last) = statements(&body.operators).last() else {
@@ -884,7 +885,7 @@ fn walker_param(data: &Data, f: u32) -> Result<u16, &'static str> {
     if bad {
         return Err("the callee calls itself, yields, or returns before its end");
     }
-    let counts = name_counts(def.code());
+    let counts = name_counts(def_body.code());
     let attrs = def.attributes();
     let mut why = "no parameter is a vector of scalars";
     for p in 0..attrs.len() as u16 {
@@ -902,7 +903,7 @@ fn walker_param(data: &Data, f: u32) -> Result<u16, &'static str> {
             continue;
         }
         let mut sources = 0;
-        def.code().walk(&mut |n| {
+        def_body.code().walk(&mut |n| {
             if let Value::Set(_, e) = n
                 && var(e) == Some(p)
             {
@@ -1008,6 +1009,7 @@ fn renamed(v: &mut Value, map: &HashMap<u16, u16>, scope: u16) {
 /// with the caller's variable it reads in place.
 struct WalkerSite<'p> {
     def: &'p crate::data::Definition,
+    def_body: &'p crate::data::Body,
     param: u16,
     in_place: HashMap<u16, u16>,
 }
@@ -1022,10 +1024,11 @@ fn walker_site<'p>(pass: &Pass<'p>, v: &Value) -> Option<Result<WalkerSite<'p>, 
         .iter()
         .position(|a| matches!(a.unspan(), Value::Block(b) if b.name == COMPREHENSION))?;
     let def = pass.data.def(*f);
-    if def.name().starts_with("Op") || matches!(def.code(), Value::Null) {
+    let def_body = pass.data.body(*f);
+    if def.name().starts_with("Op") || matches!(def_body.code(), Value::Null) {
         return None;
     }
-    Some(walker_admits(pass, def, *f, args, at))
+    Some(walker_admits(pass, def, def_body, *f, args, at))
 }
 
 /// [`walker_site`]'s tests, in order: the callee is a walker of the comprehension's parameter;
@@ -1036,6 +1039,7 @@ fn walker_site<'p>(pass: &Pass<'p>, v: &Value) -> Option<Result<WalkerSite<'p>, 
 fn walker_admits<'p>(
     pass: &Pass<'p>,
     def: &'p crate::data::Definition,
+    def_body: &'p crate::data::Body,
     f: u32,
     args: &[Value],
     at: usize,
@@ -1044,7 +1048,7 @@ fn walker_admits<'p>(
     if usize::from(param) != at || args.len() != def.attributes().len() {
         return Err("the comprehension is not the walked argument");
     }
-    let Value::Block(body) = def.code().unspan() else {
+    let Value::Block(body) = def_body.code().unspan() else {
         return Err("the callee has no body block");
     };
     let producer = &args[at];
@@ -1071,14 +1075,14 @@ fn walker_admits<'p>(
     // argument must be a plain variable, read in place — bound to a fresh local it would be a
     // copy, made after the scope pass and so never freed.  In place it must still be the value
     // the call was handed: the producer does not name it, and the walker never assigns it.
-    let callee = &def.variables;
+    let callee = &def_body.variables;
     let mut in_place = HashMap::new();
     for (x, a) in args.iter().enumerate() {
         let x = x as u16;
         if x == param || crate::data::is_scalar(callee.tp(x)) {
             continue;
         }
-        let assigned = def
+        let assigned = def_body
             .code()
             .any_node(&mut |n| matches!(n, Value::Set(y, _) if *y == x));
         match var(a) {
@@ -1094,6 +1098,7 @@ fn walker_admits<'p>(
     }
     Ok(WalkerSite {
         def,
+        def_body,
         param,
         in_place,
     })
@@ -1111,7 +1116,7 @@ fn walker_copy(
     args: &[Value],
     scope: u16,
 ) -> Result<(Value, HashMap<u16, u16>), &'static str> {
-    let callee = &site.def.variables;
+    let callee = &site.def_body.variables;
     let mut map = site.in_place.clone();
     for x in 0..callee.count() {
         if x == site.param || map.contains_key(&x) {
@@ -1141,7 +1146,7 @@ fn walker_copy(
         };
         operators.push(Value::Set(map[&x], Box::new(a)));
     }
-    let Value::Block(body) = site.def.code().unspan() else {
+    let Value::Block(body) = site.def_body.code().unspan() else {
         unreachable!("walker_admits read the walker's body block")
     };
     let mut stmts: Vec<Value> = body
@@ -1290,18 +1295,19 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0;
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let has = def
+        let has = def_body
             .code()
             .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == COMPREHENSION));
         if !has {
             continue;
         }
         let fname = def.name().to_string();
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let mut vars = data.definitions[d as usize].variables.clone();
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let mut vars = data.bodies[d as usize].variables.clone();
         let counts = name_counts(&code);
         let pass = Pass {
             data,
@@ -1310,10 +1316,10 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             counts: &counts,
         };
         let n = rewrite(&pass, &mut vars, &mut code, &mut Vec::new(), 0);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if n > 0 {
             data.set_body(d, vars);
-            data.definitions[d as usize].variables.reset_intervals();
+            data.bodies[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);
             total += n;

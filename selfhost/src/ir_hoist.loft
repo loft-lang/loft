@@ -263,7 +263,7 @@ fn bound_to_a_releasing_local(b: ir::Bundle, body: ir::Node, v: integer) -> bool
 // bound to a local that releases the store.  A body that yields or holds a `par` block binds none.
 pub fn loop_buffers(b: ir::Bundle, d: integer) -> vector<integer> {
   out: vector<integer> = [];
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   body = def.code[0] ?? ir::NdNull;
   if body is NdNull || yields_or_par(body) {
     return out;
@@ -393,6 +393,7 @@ fn lit_part_invariant(b: ir::Bundle, val: ir::Node, f: ir::Function, set_counts:
         return false;
       }
       def = b.data.definitions[def_nr]!;
+      def_body = b.data.bodies[def_nr]!;
       if lit_hoist_getter(def.name) && len(args) > 0 {
         p = ir_pass_tree::var_of(args[0]!) ?? -1;
         if p >= 0 && scope_fn::is_var(args[0]!) && is_argument(f, p) && f.variables[p]!.value_const && opt_names::peel_link(var_type(f, p)) is TyReference {
@@ -410,7 +411,7 @@ fn lit_part_invariant(b: ir::Bundle, val: ir::Node, f: ir::Function, set_counts:
           }
         }
       }
-      code = def.code[0] ?? ir::NdNull;
+      code = def_body.code[0] ?? ir::NdNull;
       primitive = code is NdNull && def.rust != "";
       if !primitive && def.purity != 1 {
         return false;
@@ -748,7 +749,7 @@ fn lit_uses(b: ir::Bundle, n: ir::Node, s: LitScan, u: LitUses) {
 // necessary because `const` is per name.  Two admitted locals sharing a sanitized name decline
 // both.
 pub fn invariant_literals(b: ir::Bundle, d: integer) -> LitHoist {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   f = def.variables;
   body = def.code[0] ?? ir::NdNull;
   if yields_or_par(body) {

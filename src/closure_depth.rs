@@ -28,7 +28,7 @@ pub(crate) fn kept_by_each_exit(data: &Data, f: u32, param: usize, asked: &mut V
         return false;
     }
     asked.push(f);
-    let def = data.def(f);
+    let def_body = data.body(f);
     // A name counts where each value it is given holds the parameter.  One that does not may be
     // read ahead of the bind that says so, in a loop: the walk starts again without it.
     let mut lost: HashSet<u16> = HashSet::default();
@@ -37,7 +37,7 @@ pub(crate) fn kept_by_each_exit(data: &Data, f: u32, param: usize, asked: &mut V
         held = HashSet::default();
         held.insert(v);
         let before = lost.len();
-        def.code.walk(&mut |n| {
+        def_body.code.walk(&mut |n| {
             if let Value::Set(x, value) = n
                 && !matches!(value.unspan(), Value::Null)
                 && !lost.contains(x)
@@ -58,8 +58,8 @@ pub(crate) fn kept_by_each_exit(data: &Data, f: u32, param: usize, asked: &mut V
             break;
         }
     }
-    let mut each = !lost.contains(&v) && holds(data, &def.code, &held, asked);
-    def.code.walk(&mut |n| {
+    let mut each = !lost.contains(&v) && holds(data, &def_body.code, &held, asked);
+    def_body.code.walk(&mut |n| {
         if let Value::Return(e) = n {
             each = each && holds(data, e, &held, asked);
         }
@@ -116,6 +116,7 @@ fn holds(data: &Data, n: &Value, held: &HashSet<u16>, asked: &mut Vec<u32>) -> b
 /// (`asked`) adds nothing its other calls do not.
 fn depth_of(data: &Data, f: u32, param: usize, asked: &mut Vec<u32>) -> u8 {
     let def = data.def(f);
+    let def_body = data.body(f);
     let is_closure = |t: &Type| matches!(t.base(), Type::Function(..));
     if asked.contains(&f) || !is_closure(def.returned()) {
         return 0;
@@ -130,7 +131,7 @@ fn depth_of(data: &Data, f: u32, param: usize, asked: &mut Vec<u32>) -> u8 {
     let mut answer = 0;
     loop {
         let before = held.clone();
-        def.code.walk(&mut |n| {
+        def_body.code.walk(&mut |n| {
             if let Some((record, x)) = captured_by(data, n)
                 && let Some(d) = held.get(&x).copied()
             {
@@ -156,7 +157,7 @@ fn depth_of(data: &Data, f: u32, param: usize, asked: &mut Vec<u32>) -> u8 {
             break;
         }
     }
-    answer = depth(data, &def.code, &held, asked).map_or(answer, |d| d.max(answer));
+    answer = depth(data, &def_body.code, &held, asked).map_or(answer, |d| d.max(answer));
     asked.pop();
     answer
 }
@@ -164,9 +165,10 @@ fn depth_of(data: &Data, f: u32, param: usize, asked: &mut Vec<u32>) -> u8 {
 /// The local that is parameter `param` in the body of `f`.
 fn local_of(data: &Data, f: u32, param: usize) -> Option<u16> {
     let def = data.def(f);
+    let def_body = data.body(f);
     let name = &def.attributes().get(param)?.name;
-    (0..def.variables.count())
-        .find(|&v| def.variables.is_argument(v) && def.variables.name(v) == name)
+    (0..def_body.variables.count())
+        .find(|&v| def_body.variables.is_argument(v) && def_body.variables.name(v) == name)
 }
 
 /// May `f` answer its parameter `param` itself?

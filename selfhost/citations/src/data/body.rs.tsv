@@ -1,0 +1,4 @@
+uncarried	0
+port	lib/loft_ir/src/ir.loft
+registered	@I60	the tag of the scope tracker; the port keeps the body with the other structures of its tables, under @I58
+registered	@PLN253	the plan that takes the body out of the definition; the port states the structure itself, beside `Definition`

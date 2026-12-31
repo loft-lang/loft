@@ -228,7 +228,7 @@ fn callee_writes_vector(data: &Data, d: u32, k: u16, depth: u8) -> bool {
             })
         });
     }
-    let code = data.def(d).code();
+    let code = data.body(d).code();
     matches!(code, Value::Null) || writes_vector_at(code, k, data, depth)
 }
 
@@ -246,7 +246,7 @@ fn scalar_param(data: &Data, d: u32, k: u16) -> bool {
 /// writes the vector of at some depth, as `k:<depths>`, each depth from 1 to [`WRITES_DEPTH`]
 /// at which [`callee_writes_vector`] answers yes.
 pub(crate) fn vector_writes_fact(data: &Data, d: u32) -> Option<String> {
-    let code = data.def(d).code();
+    let code = data.body(d).code();
     if matches!(code, Value::Null) {
         return None;
     }
@@ -327,12 +327,12 @@ pub(crate) fn place_call_repeats(data: &Data, d: u32) -> bool {
 }
 
 fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
-    let code = data.def(d).code();
+    let code = data.body(d).code();
     if depth > 6 || matches!(code, Value::Null) {
         return false;
     }
     let params = crate::pure_reuse::params(data, d);
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     // A write stays in the call when it goes to a value the call made: not to a parameter, nor to a
     // local that views another record (`p = &e.t; p.n += 1`).
     let given = |r: u16| params.contains(&r) || !vars.tp(r).depend().is_empty();
@@ -2303,6 +2303,7 @@ impl Scopes<'_> {
             }
             Value::Call(d, args) => {
                 let def = data.def(*d);
+                let def_body = data.body(*d);
                 let name = def.name();
                 if name == "OpCreateStack" {
                     return matches!(args.first().map(Value::unspan), Some(Value::Var(_)));
@@ -2310,7 +2311,7 @@ impl Scopes<'_> {
                 let value =
                     |tp: &Type| crate::data::is_scalar(tp) || matches!(tp.base(), Type::Text(_));
                 let value_operator = name.starts_with("Op")
-                    && matches!(def.code(), Value::Null)
+                    && matches!(def_body.code(), Value::Null)
                     && value(def.returned())
                     && def
                         .attributes()
@@ -2728,22 +2729,20 @@ impl Scopes<'_> {
         if arg_idx >= attrs.len() {
             return None;
         }
-        let callee_vars = &data.definitions[outer_call as usize].variables;
+        let callee_vars = &data.bodies[outer_call as usize].variables;
         let param_var = callee_vars.var(attrs[arg_idx].var_name());
         if param_var == u16::MAX || !matches!(callee_vars.tp(param_var), Type::RefVar(_)) {
             return None;
         }
         let mut writes_back = false;
-        data.definitions[outer_call as usize]
-            .code
-            .walk(&mut |node| {
-                if let Value::Set(v, rhs) = node
-                    && *v == param_var
-                    && !matches!(rhs.unspan(), Value::Null)
-                {
-                    writes_back = true;
-                }
-            });
+        data.bodies[outer_call as usize].code.walk(&mut |node| {
+            if let Value::Set(v, rhs) = node
+                && *v == param_var
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                writes_back = true;
+            }
+        });
         if !writes_back {
             return None;
         }

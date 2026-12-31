@@ -39,7 +39,8 @@ pub fn admit(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<i
   }
   fresh: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && len(d.code) > 0 && d#index >= from {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == 1 && len(d_body.code) > 0 && d#index >= from {
       fresh += [d#index];
     }
   }
@@ -53,7 +54,7 @@ pub fn admit(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<i
   escaped: vector<boolean> = [for d in b.data.definitions { false }];
   calls: vector<CallRec> = [];
   for g in fresh {
-    code = b.data.definitions[g]!.code[0]!;
+    code = b.data.bodies[g]!.code[0]!;
     mark_fn_refs(code, escaped);
     collect_calls(b, code, false, g, in_fresh, !(settled[g] ?? false), calls);
   }
@@ -84,17 +85,18 @@ pub fn admit(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<i
       continue;
     }
     d = b.data.definitions[g]!;
-    if !any_call(d.code[0]!, replace) {
+    d_body = b.data.bodies[g]!;
+    if !any_call(d_body.code[0]!, replace) {
       continue;
     }
     tails: vector<integer> = if append < 0 || read < 0 { [] } else { scope_text_append::accepted(b, g, read, replace, set, quiet) };
     at = Site { fn_nr: g, lo: lo, hi: hi, replace: replace, set: set, append: append, tails: tails, undecided: false };
-    code = visit(b, d.code[0]!, false, at, d.variables);
+    code = visit(b, d_body.code[0]!, false, at, d_body.variables);
     if at.undecided {
       unsettled += [g];
       continue;
     }
-    b.data.definitions[g].code = [code];
+    b.data.bodies[g].code = [code];
   }
   unsettled
 }
@@ -304,7 +306,7 @@ fn safe_params(b: ir::Bundle, fresh: vector<integer>, settled: vector<boolean>, 
     if !(settled[f] ?? false) || (escaped[f] ?? false) || !has_calls(calls, f) {
       continue;
     }
-    def = b.data.definitions[f]!;
+    def = b.data.bodies[f]!;
     // @PLN249 — a function another file's unit calls has callers this build does not see.
     if binds::callable_elsewhere(b, f) || !value_only_text_params(def, replace) {
       continue;
@@ -348,7 +350,8 @@ fn has_calls(calls: vector<CallRec>, f: integer) -> boolean {
 // Does every call of `f` keep parameter `v` free of a borrow above `f`?
 fn holds(b: ir::Bundle, f: integer, v: integer, calls: vector<CallRec>, safe: vector<integer>, unknown_holds: boolean) -> boolean {
   def = b.data.definitions[f]!;
-  nm = scope_fn::name(def.variables, v);
+  def_body = b.data.bodies[f]!;
+  nm = scope_fn::name(def_body.variables, v);
   idx = -1;
   for a in def.attributes {
     if idx < 0 && a.name == nm {
@@ -371,7 +374,7 @@ fn holds(b: ir::Bundle, f: integer, v: integer, calls: vector<CallRec>, safe: ve
     if !c.clean || len(c.args) != len(def.attributes) {
       return false;
     }
-    cf = b.data.definitions[c.caller]!.variables;
+    cf = b.data.bodies[c.caller]!.variables;
     r = scope_scan_set::place_root_var(b, c.args[idx]!);
     o = if r < 0 { -1 } else { owner_of(cf, r) };
     if o < 0 {
@@ -396,7 +399,7 @@ fn collect_calls(b: ir::Bundle, n: ir::Node, under_call: boolean, caller: intege
       if def_nr >= 0 && (fresh[def_nr] ?? false) {
         out += [CallRec { callee: def_nr, caller: caller, args: args, clean: !under_call, unknown: unknown }];
       }
-      f = b.data.definitions[caller]!.variables;
+      f = b.data.bodies[caller]!.variables;
       held = under_call;
       for a in args {
         collect_calls(b, a, held, caller, fresh, unknown, out);
@@ -413,7 +416,7 @@ fn collect_calls(b: ir::Bundle, n: ir::Node, under_call: boolean, caller: intege
 // Is no `text` parameter of `def` read after a
 // text-field assignment could have released a block it borrows?  The reads are counted per path
 // and in order (loft#2310), an `if` taking the worse arm and a loop body walked twice.
-fn value_only_text_params(def: ir::Definition, replace: integer) -> boolean {
+fn value_only_text_params(def: ir::Body, replace: integer) -> boolean {
   f = def.variables;
   for x in f.variables {
     if !x.argument || !scope_fn::is_text(x.type_def[0] ?? ir::TyVoid) {

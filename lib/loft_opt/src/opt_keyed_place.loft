@@ -208,7 +208,7 @@ pub fn site(b: ir::Bundle, args: vector<ir::Node>, d: integer) -> Site {
   for a in args {
     inside += mentions(a, buf);
   }
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   if len(def.code) == 0 {
     return no_site();
   }

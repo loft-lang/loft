@@ -869,7 +869,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
         if !matches!(data.def_type(d_nr), DefType::Function) {
             continue;
         }
-        let var_count = data.def(d_nr).variables.count();
+        let var_count = data.body(d_nr).variables.count();
         for v in 0..var_count {
             // @FR-L-Null: layout(τ) = layout(τ?).  A nullable keyed local holds the same
             // handle its dense twin does, so it has to reach this pre-registration the same
@@ -880,7 +880,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             // forbids.  Invisible whenever the same index type also
             // has a DENSE local somewhere in the program: that one registers it in time and
             // the nullable one inherits a correct layout.
-            let tp = data.def(d_nr).variables.tp(v).base().clone();
+            let tp = data.body(d_nr).variables.tp(v).base().clone();
             if !matches!(tp, Type::Sorted(..)) {
                 register_keyed(data, database, &tp);
             }

@@ -131,7 +131,7 @@ fn call_of(v: ir::Node) -> ir::Node {
 // One rewrite in `ops`, if one is admitted; `snap` is
 // the function's body before the pass (`whole`).
 fn rewrite_block(b: ir::Bundle, ops: vector<ir::Node>, d_nr: integer, snap: ir::Node) -> boolean {
-  f = &b.data.definitions[d_nr].variables;
+  f = &b.data.bodies[d_nr].variables;
   if f == null {
     return false;
   }
@@ -292,14 +292,15 @@ fn appends_a_local(b: ir::Bundle, append: integer, n: ir::Node) -> boolean {
 pub fn rewrite_program(b: ir::Bundle, from: integer) {
   append = scope_fn::def_nr(b, "OpAppendVector");
   for d in b.data.definitions {
-    if d.def_type != 1 || d#index < from || len(d.code) == 0 || d.code[0]! is NdNull || !d.name.starts_with("n_") {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || d#index < from || len(d_body.code) == 0 || d_body.code[0]! is NdNull || !d.name.starts_with("n_") {
       continue;
     }
-    snap = d.code[0]!;
+    snap = d_body.code[0]!;
     if !appends_a_local(b, append, snap) {
       continue;
     }
     nc = rewrite_in(b, snap, d#index, snap);
-    b.data.definitions[d#index].code = [nc];
+    b.data.bodies[d#index].code = [nc];
   }
 }

@@ -650,7 +650,8 @@ pub(crate) fn kept_growth_param(data: &Data, d: u32) -> Option<usize> {
     }
     use crate::data::Type;
     let def = data.def(d);
-    let Value::Block(body) = def.code() else {
+    let def_body = data.body(d);
+    let Value::Block(body) = def_body.code() else {
         return None;
     };
     if crate::data::is_dbref(def.returned()) || matches!(def.returned().base(), Type::Iterator(..))
@@ -671,7 +672,7 @@ pub(crate) fn kept_growth_param(data: &Data, d: u32) -> Option<usize> {
     }) {
         return None;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut vector = None;
     for (i, a) in def.attributes().iter().enumerate() {
         let tp = &a.typedef;

@@ -118,13 +118,14 @@ pub(crate) fn live_buffer_verdict(
         return Err("cycle");
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     if def.def_type != DefType::Function {
         return Err("no body");
     }
-    if matches!(def.code(), Value::Null) {
+    if matches!(def_body.code(), Value::Null) {
         return placed_verdict(data, d, nullable);
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let Some(buf) = def
         .hidden_return_buffer_attr()
         .and_then(|i| def.attributes().get(i))
@@ -133,7 +134,7 @@ pub(crate) fn live_buffer_verdict(
     else {
         return Err("no buffer");
     };
-    let code = def.code();
+    let code = def_body.code();
     let mint = data.def_nr("OpDatabase");
     let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == buf);
     // Every write of the slot: none but the null-guarded mint.
@@ -181,7 +182,7 @@ pub(crate) fn live_buffer_verdict(
     if frees != witnessed_frees {
         return Err("freed");
     }
-    if mints != guarded_mints && !remint_keeps_store(code, buf, data, def.variables()) {
+    if mints != guarded_mints && !remint_keeps_store(code, buf, data, def_body.variables()) {
         return Err("unguarded mint");
     }
     let Value::Block(body) = code.unspan() else {

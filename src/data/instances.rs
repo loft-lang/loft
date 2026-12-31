@@ -132,7 +132,7 @@ impl Data {
                 // type sits there as `Unknown(stub)`, and pass 2 — which resolves the name
                 // — is refused by `change_var_type` for disagreeing with its own pass-1
                 // slot.  Same rewrite, third place the type is stored.
-                self.definitions[d_nr]
+                self.bodies[d_nr]
                     .variables
                     .resolve_unknown_stub(stub_nr, &target);
             }
@@ -1337,12 +1337,13 @@ impl Data {
         let Some(def) = self.definitions.get(g as usize) else {
             return Vec::new();
         };
-        let vars = &def.variables;
+        let def_body = &self.bodies[g as usize];
+        let vars = &def_body.variables;
         let mut types: Vec<Type> = def.attributes.iter().map(|a| a.typedef.clone()).collect();
         types.push(def.returned.clone());
         types.extend((0..vars.count()).map(|v| vars.tp(v).clone()));
         // A member read of a call's answer (`mix(7, y).1`) names its tuple in the body alone.
-        def.code.walk(&mut |v| {
+        def_body.code.walk(&mut |v| {
             if let Value::Block(b) = v
                 && b.name == TV_FIELD
                 && let Some(Value::Int(open)) = b.operators.first()

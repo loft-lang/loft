@@ -668,14 +668,14 @@ pub fn unrename_block_locals(e: el::El) {
     return;
   }
   for r in renames {
-    vars = el_vars::load(el::def(e, r.fn_nr).variables);
+    vars = el_vars::load(el::body(e, r.fn_nr).variables);
     held = match el_types::base(el_vars::tp(vars, r.local)) {
       TyReference { n } => n,
       TyEnum { n, is_ref } => if is_ref { n } else { -1 },
       _ => -1
     };
     if held >= 0 && el_types::owns_droppable(e, held, []) && take_back_rename(e, vars, r) {
-      e.b.data.definitions[r.fn_nr].variables = el_vars::stored(vars);
+      e.b.data.bodies[r.fn_nr].variables = el_vars::stored(vars);
     }
   }
 }
@@ -853,11 +853,12 @@ pub fn alloc_temps(e: el::El, n: ir::Node, v: integer, temps: vector<integer>) {
 // vector — a store of its own, never the buffer it is handed.  The null sentinel is a null exit.
 pub fn answers_own_store(e: el::El, d: integer, nargs: integer) -> boolean {
   def = el::def(e, d);
+  def_body = el::body(e, d);
   if def.name == "OpNullRefSentinel" || (starts_with(def.name, "OpConv") && ends_with(def.name, "FromNull")) {
     return false;
   }
   dret = el_types::base(def.returned[0] ?? ir::TyVoid);
-  el_ir::is_null(def.code[0] ?? ir::NdNull) && def.rust != "" && dret is TyVector && len(el_types::deps(dret)) == 0
+  el_ir::is_null(def_body.code[0] ?? ir::NdNull) && def.rust != "" && dret is TyVector && len(el_types::deps(dret)) == 0
 }
 
 // port: written_tail
@@ -880,8 +881,9 @@ pub fn is_written_block(bl: ir::Block) -> boolean {
 // Such a tail hands back a store of its own, never the buffer, and is copied in (`ForwardCopy`).
 pub fn tail_answers_own_store(e: el::El, d: integer) -> boolean {
   def = el::def(e, d);
+  def_body = el::body(e, d);
   dret = def.returned[0] ?? ir::TyVoid;
-  own::answers_unnamed_list(def) || el_ir::is_null(def.code[0] ?? ir::NdNull) && (def.rust != "" || def.native != "") && match dret {
+  own::answers_unnamed_list(def, def_body) || el_ir::is_null(def_body.code[0] ?? ir::NdNull) && (def.rust != "" || def.native != "") && match dret {
     TyReference { } => true,
     TyVector { } => true,
     TyEnum { is_ref: er } => er,
@@ -901,7 +903,8 @@ fn own_list_arm(e: el::El, n: ir::Node) -> boolean {
     NdReturn => true,
     NdCall { def_nr } => {
       callee = el::def(e, def_nr);
-      callee.name == "OpNullRefSentinel" || (starts_with(callee.name, "OpConv") && ends_with(callee.name, "FromNull")) || own::answers_unnamed_list(callee)
+      callee_body = el::body(e, def_nr);
+      callee.name == "OpNullRefSentinel" || (starts_with(callee.name, "OpConv") && ends_with(callee.name, "FromNull")) || own::answers_unnamed_list(callee, callee_body)
     },
     NdIf { t, f } => own_list_arm(e, t) && own_list_arm(e, f),
     NdBlock { block } => if block[0].name == "ncr" { calls_own_list(e, n) } else { (block[0].result[0] ?? ir::TyVoid) is TyNever || (len(block[0].operators) > 0 && own_list_arm(e, block[0].operators[-1]!)) },
@@ -911,7 +914,7 @@ fn own_list_arm(e: el::El, n: ir::Node) -> boolean {
 
 fn calls_own_list(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { def_nr } => own::answers_unnamed_list(el::def(e, def_nr)),
+    NdCall { def_nr } => own::answers_unnamed_list(el::def(e, def_nr), el::body(e, def_nr)),
     NdIf { t, f } => calls_own_list(e, t) || calls_own_list(e, f),
     NdBlock { block } => if block[0].name == "ncr" { len(el_types::deps(block[0].result[0] ?? ir::TyVoid)) == 0 && calls_own_list(e, null_tested(n)) } else { !((block[0].result[0] ?? ir::TyVoid) is TyNever) && len(block[0].operators) > 0 && calls_own_list(e, block[0].operators[-1]!) },
     _ => false
@@ -1024,7 +1027,8 @@ pub fn calls_without_a_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> bo
         return false;
       }
       d = el::def(e, def_nr);
-      if !(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || (el_ir::is_null(d.code[0] ?? ir::NdNull) && !starts_with(d.name, "i_")) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVector) || returns_argument_view(d) || (binds::hidden_return_buffer_attr(d) ?? -1) >= 0 {
+      d_body = el::body(e, def_nr);
+      if !(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || (el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !starts_with(d.name, "i_")) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVector) || returns_argument_view(d) || (binds::hidden_return_buffer_attr(d) ?? -1) >= 0 {
         return false;
       }
       !takes_hidden_buffer(vars, args)
@@ -2641,7 +2645,7 @@ pub fn returns_argument_view(def: ir::Definition) -> boolean {
 pub fn native_view_of_local(e: el::El, vars: el_vars::Vars, x: ir::Node, t: ir::TypeT) -> boolean {
   match x {
     NdCall { def_nr, args } => {
-      if !native_view(el::def(e, def_nr)) {
+      if !native_view(el::def(e, def_nr), el::body(e, def_nr)) {
         return false;
       }
       for dv in el_types::deps(t) {
@@ -2655,8 +2659,8 @@ pub fn native_view_of_local(e: el::El, vars: el_vars::Vars, x: ir::Node, t: ir::
   }
 }
 
-fn native_view(cd: ir::Definition) -> boolean {
-  (starts_with(cd.name, "n_") || starts_with(cd.name, "t_")) && (cd.code[0] ?? ir::NdNull) is NdNull && returns_argument_view(cd)
+fn native_view(cd: ir::Definition, cd_body: ir::Body) -> boolean {
+  (starts_with(cd.name, "n_") || starts_with(cd.name, "t_")) && (cd_body.code[0] ?? ir::NdNull) is NdNull && returns_argument_view(cd)
 }
 
 // Is what the native `def_nr` views in `args` made by a call here, with no name to outlive it?
@@ -2666,7 +2670,8 @@ fn views_a_temporary(e: el::El, def_nr: integer, args: vector<ir::Node>) -> bool
       match el_ir::unspan(args[a]!) {
         NdCall { def_nr: inner, args: iargs } => {
           cd = el::def(e, inner);
-          if native_view(cd) {
+          cd_body = el::body(e, inner);
+          if native_view(cd, cd_body) {
             if views_a_temporary(e, inner, iargs) { return true; }
           } else if !starts_with(cd.name, "Op") && !returns_argument_view(cd) {
             return true;

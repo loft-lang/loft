@@ -516,7 +516,7 @@ pub(super) fn cascade_frees_slot(data: &Data, vars: &Function, s: Slot) -> bool 
     }
     let (free, get) = (data.def_nr("OpFreeRef"), data.def_nr("OpGetDbRef"));
     let mut frees = false;
-    data.def(drop).code().walk(&mut |n| {
+    data.body(drop).code().walk(&mut |n| {
         if let Value::Call(op, a) = n.unspan()
             && *op == free
             && let [inner] = a.as_slice()
@@ -543,20 +543,20 @@ pub(super) fn detach_staying_record_backings(data: &mut Data, fresh: &[u32]) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let Some(facts) = rebound_facts(data.def(d_nr).code(), data.def(d_nr).variables(), data)
+        let Some(facts) = rebound_facts(data.body(d_nr).code(), data.body(d_nr).variables(), data)
         else {
             continue;
         };
-        let mut code = data.def(d_nr).code.clone();
-        let leaving = leaving_records(&code, data.def(d_nr).variables(), data);
+        let mut code = data.body(d_nr).code.clone();
+        let leaving = leaving_records(&code, data.body(d_nr).variables(), data);
         detach_backings_at_loop_exit(
             &mut code,
             &facts,
             &leaving,
-            data.def(d_nr).variables(),
+            data.body(d_nr).variables(),
             data,
         );
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }
 
@@ -1166,34 +1166,34 @@ pub(super) fn release_rebound_captures(data: &mut Data, fresh: &[u32]) {
         }
         let ended = super::closure_keep::records_ended_by_call(
             data,
-            data.def(d_nr).variables(),
-            data.def(d_nr).code(),
+            data.body(d_nr).variables(),
+            data.body(d_nr).code(),
         );
         if !ended.is_empty() {
-            let mut code = data.def(d_nr).code.clone();
-            rebind_in_place_after_call(&mut code, &ended, data.def(d_nr).variables(), data);
-            data.definitions[d_nr as usize].code = code;
+            let mut code = data.body(d_nr).code.clone();
+            rebind_in_place_after_call(&mut code, &ended, data.body(d_nr).variables(), data);
+            data.bodies[d_nr as usize].code = code;
         }
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         if (0..vars.count()).any(|v| vars.label(v).starts_with("___clos_"))
             && !crate::env_once!(crate::keys::env_set("LOFT_NO_READ_REBUILD_LET_GO"))
         {
-            let mut code = data.def(d_nr).code.clone();
-            hand_over_rebuilt(&mut code, data.def(d_nr).variables(), data);
-            data.definitions[d_nr as usize].code = code;
+            let mut code = data.body(d_nr).code.clone();
+            hand_over_rebuilt(&mut code, data.body(d_nr).variables(), data);
+            data.bodies[d_nr as usize].code = code;
         }
-        let Some(facts) = rebound_facts(data.def(d_nr).code(), data.def(d_nr).variables(), data)
+        let Some(facts) = rebound_facts(data.body(d_nr).code(), data.body(d_nr).variables(), data)
         else {
             continue;
         };
-        let mut code = data.def(d_nr).code.clone();
+        let mut code = data.body(d_nr).code.clone();
         detach_held_backing(&mut code, &facts, data);
-        release_on_rebuild(&mut code, &facts, data.def(d_nr).variables(), data);
-        release_confined_at_end(&mut code, &facts, data.def(d_nr).variables(), data);
-        let leaving = leaving_records(&code, data.def(d_nr).variables(), data);
+        release_on_rebuild(&mut code, &facts, data.body(d_nr).variables(), data);
+        release_confined_at_end(&mut code, &facts, data.body(d_nr).variables(), data);
+        let leaving = leaving_records(&code, data.body(d_nr).variables(), data);
         if !leaving.is_empty() {
             keep_leaving_captures(&mut code, &facts, &leaving, data);
         }
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }

@@ -112,7 +112,7 @@ impl<'a> CScan<'a> {
     }
 
     fn name(&self, v: u16) -> String {
-        self.data.def(self.d).variables().name(v).to_string()
+        self.data.body(self.d).variables().name(v).to_string()
     }
 
     fn rep(&self, v: u16) -> Option<Rep> {
@@ -454,8 +454,9 @@ impl<'a> CScan<'a> {
     /// A position handed to, or answered by, another consumer.
     fn consumer_call(&mut self, callee: u32, args: &'a [Value], answers: bool) {
         let def = self.data.def(callee);
+        let def_body = self.data.body(callee);
         if !matches!(def.def_type(), crate::data::DefType::Function)
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
         {
             let n = def.name().to_string();
             self.fail(|| format!("a position reaches `{n}`, which is no loft function"));
@@ -501,8 +502,9 @@ impl<'a> CScan<'a> {
 
     fn producer_call(&mut self, args: &'a [Value]) {
         let def = self.data.def(self.pd);
+        let def_body = self.data.body(self.pd);
         for (i, expr) in args.iter().enumerate() {
-            let pv = def.variables().var(def.attributes()[i].var_name());
+            let pv = def_body.variables().var(def.attributes()[i].var_name());
             if pv == self.p.frame {
                 let ok = matches!(expr.unspan(), Value::Var(y) if self.c.frame == Some(*y));
                 if !ok {
@@ -1177,7 +1179,7 @@ impl<'a> CScan<'a> {
             Value::Var(local) => {
                 // The local's one assignment from a field read.
                 let mut found = None;
-                self.data.def(self.d).code().any_node(&mut |n| {
+                self.data.body(self.d).code().any_node(&mut |n| {
                     if let Value::Set(set, rhs) = n
                         && set == local
                         && let Value::Call(op, args) = rhs.unspan()
@@ -1419,7 +1421,8 @@ fn consumer(
 ) -> Result<(Consumer, Vec<u32>), String> {
     let p = &plan.producers[&pd];
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     let mut c = Consumer {
         producer: pd,
         ..Consumer::default()
@@ -1457,7 +1460,7 @@ fn consumer(
     if std::env::var("LOFT_TRACE_DECODE_STRUCTURE").is_ok_and(|v| v == "2") {
         let mut w = Vec::new();
         let mut vs = vars.clone();
-        let _ = data.show_code(&mut w, &mut vs, def.code(), 0, true);
+        let _ = data.show_code(&mut w, &mut vs, def_body.code(), 0, true);
         eprintln!(
             "[decode-structure] IR of {}:\n{}",
             def.name(),
@@ -1485,7 +1488,7 @@ fn consumer(
     for args in vars.arguments() {
         s.depth_of.insert(args, 0);
     }
-    if let Value::Block(bl) = def.code() {
+    if let Value::Block(bl) = def_body.code() {
         for o in &bl.operators {
             s.stmt(o);
         }

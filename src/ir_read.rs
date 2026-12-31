@@ -27,8 +27,8 @@
 //! carry it.
 
 use crate::data::{
-    Attribute, Block, Data, DefType, Definition, ImpureCategory, IntegerSpec, LinkedFieldGroup,
-    LinkedFieldKind, Purity, Type, Value,
+    Attribute, Block, Body, Data, DefType, Definition, ImpureCategory, IntegerSpec,
+    LinkedFieldGroup, LinkedFieldKind, Purity, Type, Value,
 };
 use crate::data_store::{
     self as ds, Record, TypeKind, Value as Node, ValueType, ValuesVector, type_kind,
@@ -447,6 +447,7 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
     let mut data = Data::new();
     data.source = r.field_int(stores, ds::DATA_SOURCE) as u16;
     let defs = r.field_recvec(ds::DATA_DEFINITIONS, ds::DEFINITION_STRIDE);
+    let irs = r.field_recvec(ds::DATA_BODIES, ds::BODY_STRIDE);
     let mut width32 = Vec::new();
     for i in 0..defs.len(stores) {
         let dr = defs.get(i, stores);
@@ -454,7 +455,9 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
         if dr.field_bool(stores, ds::DEF_VALUE_STRUCT) {
             data.value_structs.insert(i);
         }
-        data.definitions.push(read_definition(stores, dr, bodies));
+        let (def, body) = read_definition(stores, dr, irs.get(i, stores), bodies);
+        data.definitions.push(def);
+        data.bodies.push(body);
     }
     data.restore_body_width32(&width32);
     // @PLN91 — a linked constant twin is the function's `__const_<name>` of its own source.
@@ -552,9 +555,9 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
 /// proof's harness) — the foundation for dropping the native graph (M6).
 #[must_use]
 pub fn def_body_node(stores: &Stores, root: DbRef, d_nr: u32) -> Node {
-    let defs = Record::new(root).field_recvec(ds::DATA_DEFINITIONS, ds::DEFINITION_STRIDE);
-    let def_rec = defs.get(d_nr, stores);
-    def_rec.field_vec(ds::DEF_CODE).get(0, stores)
+    let bodies = Record::new(root).field_recvec(ds::DATA_BODIES, ds::BODY_STRIDE);
+    let body = bodies.get(d_nr, stores);
+    body.field_vec(ds::BODY_CODE).get(0, stores)
 }
 
 /// @PLN11 G2 / M0 — the read-site migration's equivalence harness.
@@ -791,7 +794,7 @@ pub fn image_round_trip(_data: &Data, _stores: &Stores) -> std::io::Result<(Data
     clippy::too_many_lines,
     reason = "one read per stored Definition field"
 )]
-pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
+pub fn read_definition(stores: &Stores, r: Record, br: Record, bodies: bool) -> (Definition, Body) {
     let name = r.field_str(stores, ds::DEF_NAME).to_string();
     let position = Position {
         file: crate::lexer::intern_file(r.field_str(stores, ds::DEF_POSITION + ds::POS_FILE)),
@@ -806,10 +809,17 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         .collect();
     let forced = r.field_int(stores, ds::DEF_FORCED_SIZE);
     let synthetic_s = r.field_str(stores, ds::DEF_SYNTHETIC);
-    Definition {
-        bound_holder: false,
+    let body = Body {
+        // @PLN11 G2/M6 — `bodies=false` leaves the body in the store
+        // (`Value::Null` marker); warm-cache store-backed codegen reads it via
+        // `def_body_node` instead of reconstructing it here.
+        code: if bodies {
+            read_node_child(stores, br.field_vec(ds::BODY_CODE))
+        } else {
+            Value::Null
+        },
         variables: {
-            let mut f = read_function(stores, r, ds::DEF_VARIABLES);
+            let mut f = read_function(stores, br, ds::BODY_VARIABLES);
             // @PLN91 `Function::ref_evacuations`, four integers each.
             let evs = read_dep_list(stores, r, ds::DEF_REF_EVACUATIONS);
             for &[a, b, c, d] in evs.as_chunks::<4>().0 {
@@ -818,6 +828,9 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
             f.made_def = r.field_bool(stores, ds::DEF_MADE);
             f
         },
+    };
+    let def = Definition {
+        bound_holder: false,
         attributes,
         attr_names,
         // codegen-derived: recomputed by the compile pass on load.
@@ -830,14 +843,6 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         parent: r.field_int(stores, ds::DEF_PARENT) as u32,
         first_child: u32::MAX,
         next_sibling: u32::MAX,
-        // @PLN11 G2/M6 — `bodies=false` leaves the body in the store
-        // (`Value::Null` marker); warm-cache store-backed codegen reads it via
-        // `def_body_node` instead of reconstructing it here.
-        code: if bodies {
-            read_node_child(stores, r.field_vec(ds::DEF_CODE))
-        } else {
-            Value::Null
-        },
         returned: read_type_child(stores, r.field_recvec(ds::DEF_RETURNED, ds::TYPET_STRIDE)),
         returned_not_null: r.field_bool(stores, ds::DEF_RETURNED_NOT_NULL),
         rust: r.field_str(stores, ds::DEF_RUST).to_string(),
@@ -901,7 +906,8 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         },
         name,
         position,
-    }
+    };
+    (def, body)
 }
 
 /// Read a `Definition`'s `vector<Attribute>`.
@@ -1676,14 +1682,15 @@ mod tests {
         let mut checked = 0u32;
         for d_nr in 0..fresh.definitions() {
             let rf = fresh.def(d_nr);
-            if rf.variables.snapshot_len() == 0 {
+            let rf_body = fresh.body(d_nr);
+            if rf_body.variables.snapshot_len() == 0 {
                 continue;
             }
             // definition_to_json embeds the full variable block (vars + names +
             // inline_refs); equality here proves the populated table round-trips.
             assert_eq!(
-                definition_to_json(rf),
-                definition_to_json(loaded.def(d_nr)),
+                definition_to_json(rf, rf_body),
+                definition_to_json(loaded.def(d_nr), loaded.body(d_nr)),
                 "function def {d_nr} ({}) variable table differs",
                 rf.name
             );
@@ -2340,10 +2347,10 @@ mod tests {
             let fresh = p.data;
             let nd = fresh.definitions();
             let nv: usize = (0..nd)
-                .map(|d| fresh.def(d).variables().count() as usize)
+                .map(|d| fresh.body(d).variables().count() as usize)
                 .sum();
             let nn: usize = (0..nd)
-                .map(|d| fresh.def(d).variables().snapshot_names().len())
+                .map(|d| fresh.body(d).variables().snapshot_names().len())
                 .sum();
             let fstore = Store::open(path_str);
             let mut stores = Stores::new();
@@ -2396,10 +2403,10 @@ mod tests {
                 rec,
                 pos,
             };
-            let defs = Record::new(root2).field_recvec(ds::DATA_DEFINITIONS, ds::DEFINITION_STRIDE);
+            let defs = Record::new(root2).field_recvec(ds::DATA_BODIES, ds::BODY_STRIDE);
             let t = Instant::now();
             for i in 0..defs.len(&s2) {
-                let f = read_function(&s2, defs.get(i, &s2), ds::DEF_VARIABLES);
+                let f = read_function(&s2, defs.get(i, &s2), ds::BODY_VARIABLES);
                 std::hint::black_box(&f);
             }
             vt.push(t.elapsed().as_micros());

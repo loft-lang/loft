@@ -198,12 +198,12 @@ pub(super) fn hand_over_owned_captures(data: &mut Data, fresh: &[u32]) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let holds = owner_holds(data.def(d_nr).code(), data.def(d_nr).variables(), data);
+        let holds = owner_holds(data.body(d_nr).code(), data.body(d_nr).variables(), data);
         if holds.is_empty() {
             continue;
         }
-        let mut code = data.def(d_nr).code.clone();
+        let mut code = data.body(d_nr).code.clone();
         insert_handovers(&mut code, &holds, data);
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }

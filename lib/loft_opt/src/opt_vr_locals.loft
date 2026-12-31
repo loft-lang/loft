@@ -75,7 +75,7 @@ pub fn view_offs(vr: opt_vr_layout::ValueRecords, key: integer) -> vector<intege
 // releases nothing on either path, so it is moot (loft#2014) — never for a record owning a drop
 // hook, whose release is observable (`@FR-H-Drop`).
 pub fn local_uses_ok(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, value_objects: vector<boolean>) -> boolean {
-  def = &b.data.definitions[c.d]!;
+  def = &b.data.bodies[c.d]!;
   nv = len(def.variables.variables);
   built = opt_vr_leaves::converted_build_refs(body, sz, value_objects, nv);
   moot: vector<boolean> = [];
@@ -92,7 +92,7 @@ pub fn local_uses_ok(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::Val
 fn local_uses_ok_in(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, no_inside: vector<boolean>, moot: vector<boolean>, edges: &vector<integer>, edges_done: &boolean) -> boolean {
   key = opt_vr_shape::at(c.locals, v);
   nullable = opt_vr_layout::is_nullable_layout(key);
-  def = &b.data.definitions[c.d]!;
+  def = &b.data.bodies[c.d]!;
   temp_unserved = !nullable && binds::is_compiler_generated(def.variables, v) && opt_vr_shape::own_retbuf(b, c.own) != v;
   present_state = 0;
   view_reads: vector<boolean> = if len(offs) == 0 { [] } else { opt_vr_leaves::view_field_reads(b, body, sz, v, offs) };
@@ -243,7 +243,7 @@ fn ctx(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords
 // `value_locals_in`: which locals of `d` hold a value-returned record, per variable its layout
 // key (-1 none); a tuple parameter is a value local its caller bound (`@FR-R-ValueLocal`).  A fixpoint: grow optimistically, prune to a consistent set, repeat.
 pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>) -> vector<integer> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   nv = len(def.variables.variables);
   own_d = if opt_vr_shape::at(admitted, d) >= 0 { d } else { -1 };
   locals = opt_vr_layout::param_vars(b, vr, d);
@@ -341,7 +341,7 @@ fn joined(locals: vector<integer>, cands: vector<integer>) -> vector<integer> {
 // `value_body`: does every result position of `d`'s body carry a value leaf, and is its return
 // buffer mentioned only where the value form can drop the mention?  "" admits; else why not.
 pub fn value_body(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>) -> text {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   locals = value_locals_in(b, ops, d, vr, admitted, sp);
   c = ctx(b, ops, d, vr, admitted, sp, locals, d);
   body = def.code[0]!;
@@ -568,11 +568,12 @@ struct Want {
 fn param_of(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, v: integer, key: &integer) -> integer {
   key = -1;
   def = &b.data.definitions[d]!;
-  if !def.variables.variables[v]!.argument {
+  def_body = &b.data.bodies[d]!;
+  if !def_body.variables.variables[v]!.argument {
     return -1;
   }
   for p in vr.params {
-    if p.d == d && p.idx < len(def.attributes) && var_named(def.variables, def.attributes[p.idx]!.name) == v {
+    if p.d == d && p.idx < len(def.attributes) && var_named(def_body.variables, def.attributes[p.idx]!.name) == v {
       key = p.key;
       return p.idx;
     }
@@ -692,7 +693,7 @@ fn carries(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>
 }
 
 fn scan(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, sp: vector<boolean>, d: integer, want: Want) {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   body = def.code[0]!;
   own_k = opt_vr_shape::at(cand, d);
   own_nullable = opt_vr_layout::is_nullable_layout(own_k);
@@ -713,7 +714,7 @@ fn scan_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<intege
     },
     _ => {},
   }
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   match n {
     NdReturn { inner } => {
       if own_nullable {
@@ -782,7 +783,7 @@ fn scan_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<intege
 // arm of a fn-ref dispatch, which keeps its ABI.
 pub fn promote_presence(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, frozen: vector<boolean>, sp: vector<boolean>) -> boolean {
   want = Want { params: [], fns: [for _ in cand { false }] };
-  for def in b.data.definitions {
+  for def in b.data.bodies {
     if len(def.code) == 0 || (def.code[0]! is NdNull) {
       continue;
     }

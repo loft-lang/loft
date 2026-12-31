@@ -504,7 +504,7 @@ pub fn linked_tuple_record_member(e: el::El, vars: el_vars::Vars, target: intege
 // return handed a caller buffer: no keyed result has one.)
 pub fn struct_returning_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "n_") && !el_ir::is_null(el::def(e, def_nr).code[0] ?? ir::NdNull),
+    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "n_") && !el_ir::is_null(el::body(e, def_nr).code[0] ?? ir::NdNull),
     NdBlock { block } => block[0].name == "Object",
     _ => false
   }
@@ -1185,7 +1185,7 @@ pub fn rebuild_call_deps(e: el::El, vars: el_vars::Vars, v: integer, op: text, x
     return;
   }
   has_body = match el_ir::unspan(x.code) {
-    NdCall { def_nr } => !el_ir::is_null(el::def(e, def_nr).code[0] ?? ir::NdNull),
+    NdCall { def_nr } => !el_ir::is_null(el::body(e, def_nr).code[0] ?? ir::NdNull),
     _ => false
   };
   cur = el_vars::tp(vars, v);

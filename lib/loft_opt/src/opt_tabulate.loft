@@ -171,19 +171,20 @@ pub fn table(b: ir::Bundle, d: integer) -> vector<integer> {
     return [];
   }
   def = b.data.definitions[d]!;
-  if !opt_non_sentinel::has_body(def) || def.rust != "" || len(def.attributes) != 1 || len(def.returned) == 0 {
+  def_body = b.data.bodies[d]!;
+  if !opt_non_sentinel::has_body(def_body) || def.rust != "" || len(def.attributes) != 1 || len(def.returned) == 0 {
     return [];
   }
   param = def.attributes[0];
   if param.hidden || !plain_integer(param.typedef[0]!) || !plain_integer(def.returned[0]!) {
     return [];
   }
-  count = len(def.variables.variables);
-  p = binds::var_named(def.variables, param.name);
+  count = len(def_body.variables.variables);
+  p = binds::var_named(def_body.variables, param.name);
   if p < 0 || p >= count {
     return [];
   }
-  code = def.code[0]!;
+  code = def_body.code[0]!;
   branches = [0];
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {

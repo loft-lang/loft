@@ -44,8 +44,9 @@ pub struct LazySplit {
 #[must_use]
 pub fn lazy_splits(data: &Data, def_nr: u32) -> BTreeMap<u16, LazySplit> {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let trace = std::env::var("LOFT_TRACE_LAZY_SPLIT").is_ok();
     let mut out: BTreeMap<u16, LazySplit> = BTreeMap::new();
     let mut bufs: BTreeMap<u16, u16> = BTreeMap::new();

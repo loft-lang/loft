@@ -189,11 +189,12 @@ pub(super) fn reassigned_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
         return got;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut out: HashSet<u16> = HashSet::default();
-    def.code.walk(&mut |v| {
+    def_body.code.walk(&mut |v| {
         let Value::Set(slot, rhs) = v else { return };
         if matches!(rhs.unspan(), Value::Null)
-            || link_set_repoints(data, &def.variables, *slot, rhs)
+            || link_set_repoints(data, &def_body.variables, *slot, rhs)
         {
             return;
         }

@@ -30,9 +30,10 @@ impl FnWriter<'_> {
         };
         if let Some(roles) = roles.filter(|r| !r.is_empty() || twin) {
             let def = self.cx.data.def(self.d);
+            let def_body = self.cx.data.body(self.d);
             self.av_rb = def
                 .hidden_return_buffer_attr()
-                .map(|i| def.variables().var(def.attributes()[i].var_name()));
+                .map(|i| def_body.variables().var(def.attributes()[i].var_name()));
             if std::env::var("LOFT_TRACE_APART").is_ok_and(|v| v != "0") {
                 eprintln!(
                     "[apart] C {}{}: {} apart, {} dead",

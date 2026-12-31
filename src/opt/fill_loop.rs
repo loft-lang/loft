@@ -61,8 +61,9 @@ pub fn rewrite_program(data: &mut Data, database: &mut Stores) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
         // A native NAME is no reason to skip: a library export or a compiled stdlib
@@ -71,9 +72,9 @@ pub fn rewrite_program(data: &mut Data, database: &mut Stores) -> usize {
             continue;
         }
         let _census = crate::rewrite_census::InBody::enter("ir", def.name());
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let fired = rewrite(&mut code, data, d, database, &ops);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         crate::rewrite_census::fired("R-PushFill/fill", fired);
         total += fired;
     }
@@ -134,7 +135,7 @@ fn fill_of(
     let Value::Var(v) = p.vector.unspan() else {
         return None;
     };
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     let elem = match vars.tp(*v) {
         Type::Vector(elem, _) => elem,
         // `@FR-N-Shape`: a `vector<T>?` local is declined on purpose, not missed — the fill
@@ -196,7 +197,7 @@ fn several_fill(
 ) -> Option<Value> {
     let body = push_loop_body(lp)?;
     let rc = crate::loop_shape::range_counters(lp, data).ok()?;
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     let mut pushed: Vec<(u16, &Value)> = Vec::new();
     let mut reserved: Vec<u16> = Vec::new();
     for s in body

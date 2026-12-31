@@ -234,6 +234,7 @@ pub fn report(data: &Data) {
         }
         files.insert(data.def(d).position.file.to_string());
         let def = data.def(d);
+        let def_body = data.body(d);
         let line = def.position.line;
         let site = |kind: &'static str, detail: String| Site {
             kind,
@@ -244,7 +245,7 @@ pub fn report(data: &Data) {
         };
         match def.def_type {
             DefType::Function => {
-                let (callees, by_value) = calls_of(data, def.code());
+                let (callees, by_value) = calls_of(data, def_body.code());
                 if by_value {
                     sites.push(site("calls-fn-value", String::new()));
                 }

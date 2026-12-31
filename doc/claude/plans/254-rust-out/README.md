@@ -546,6 +546,15 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   asks for the newest stable today, and points the README at loft; the build and the suite pass
   there once (G6); then GitHub's archive setting goes on.  The crates are not stored with it:
   `Cargo.lock` holds the 189 to their versions, and a copy of them is 310 MB.
+- **R23 — a message of loft in loft points at the start of the wrong part (owner).**  Where only
+  the column differs from the Rust version, which often points at the place its reader had
+  reached, loft in loft keeps its own and is never made worse to match; the Rust stays as it is.
+  A place where loft in loft points further to the right than the Rust is looked at one by one,
+  and changed where it is the less clear one: the `column` rows of
+  [refusal_places.tsv](probes/refusal_places.tsv).
+- **R24 — the standard library does not say where a symbolic link leads (owner).**  Links are the
+  platform's own; a program that wants to be specific to a platform calls that platform's tool.
+  The tools of loft in loft keep the function they use themselves (`crt_os::real_path`).
 
 ## Open design questions
 

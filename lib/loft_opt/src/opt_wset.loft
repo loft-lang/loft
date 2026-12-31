@@ -99,7 +99,7 @@ pub fn plain_tp(b: ir::Bundle, t: ir::TypeT) -> integer {
   }
 }
 
-fn var_tp(d: ir::Definition, v: integer) -> ir::TypeT {
+fn var_tp(d: ir::Body, v: integer) -> ir::TypeT {
   if v >= 0 && v < len(d.variables.variables) { d.variables.variables[v]!.type_def[0] ?? ir::TyVoid } else { ir::TyVoid }
 }
 
@@ -154,7 +154,7 @@ UNKNOWN = 0;
 NO_RECORD = 1;
 RECORD = 2;
 
-fn element_target(b: ir::Bundle, d: ir::Definition, vector: ir::Node, chain: vector<integer>) -> integer {
+fn element_target(b: ir::Bundle, d: ir::Body, vector: ir::Node, chain: vector<integer>) -> integer {
   match loop_shape::unspan(vector) {
     NdVar { n: v } => {
       match opt_names::peel_link(var_tp(d, v)) {
@@ -207,7 +207,7 @@ fn element_target(b: ir::Bundle, d: ir::Definition, vector: ir::Node, chain: vec
   }
 }
 
-fn setter_target(b: ir::Bundle, d: ir::Definition, target: ir::Node, chain: vector<integer>) -> integer {
+fn setter_target(b: ir::Bundle, d: ir::Body, target: ir::Node, chain: vector<integer>) -> integer {
   match loop_shape::unspan(target) {
     NdVar { n: u } => {
       tp = plain_tp(b, var_tp(d, u));
@@ -257,7 +257,7 @@ fn fresh_rooted(b: ir::Bundle, place: ir::Node, fresh: vector<boolean>) -> boole
   }
 }
 
-fn is_mint(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
+fn is_mint(b: ir::Bundle, d: ir::Body, name: text, args: vector<ir::Node>) -> boolean {
   path = "";
   root = -1;
   vtp = 0;
@@ -272,6 +272,7 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
     return false;
   }
   d = b.data.definitions[vd]!;
+  d_body = b.data.bodies[vd]!;
   def = b.data.definitions[def_nr]!;
   name = def.name;
   first = opt_writes::first_var(args);
@@ -281,7 +282,7 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
       return true;
     }
     chain: vector<integer> = [];
-    kind = setter_target(b, d, args[0], chain);
+    kind = setter_target(b, d_body, args[0], chain);
     if kind == UNKNOWN {
       return false;
     }
@@ -296,7 +297,7 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
   if opt_push::is_fusable(name) || name == "OpPreAllocVector" {
     return true;
   }
-  if is_mint(b, d, name, args) {
+  if is_mint(b, d_body, name, args) {
     if name == "OpFinishRecord" && len(args) > 1 {
       e = loop_shape::var_of(loop_shape::unspan(args[1]));
       if e >= 0 && e < len(fresh) {
@@ -324,10 +325,10 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
     }
   }
   mint = name == "OpDatabase" || name == "OpDatabaseNP";
-  in_frame = first >= 0 && first < len(d.variables.variables);
+  in_frame = first >= 0 && first < len(d_body.variables.variables);
   // `null_buffer_alloc` / `discharge_buffer_set`: the discharge buffer is the body's own.
-  if (mint || name.starts_with("OpSet")) && (env_variable("LOFT_NO_NULL_BUFFER_HOIST") ?? "0") == "0" && in_frame && own::label_of(d.variables.variables[first]!).starts_with("__ref_p2_") {
-    tp = plain_tp(b, var_tp(d, first));
+  if (mint || name.starts_with("OpSet")) && (env_variable("LOFT_NO_NULL_BUFFER_HOIST") ?? "0") == "0" && in_frame && own::label_of(d_body.variables.variables[first]!).starts_with("__ref_p2_") {
+    tp = plain_tp(b, var_tp(d_body, first));
     if tp >= 0 {
       set.own += [tp];
       return true;
@@ -338,31 +339,31 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
   }
   // `lazy_buffer_mint`: a fresh store from the buffer's sentinel (`@FR-O-LazyBuffer`); only a
   // scalar of the buffer's own record type could observe it.
-  if mint && in_frame && d.variables.variables[first]!.lazy_buffer {
-    tp = plain_tp(b, var_tp(d, first));
+  if mint && in_frame && d_body.variables.variables[first]!.lazy_buffer {
+    tp = plain_tp(b, var_tp(d_body, first));
     if tp < 0 {
       return false;
     }
     set.own += [tp];
     return true;
   }
-  if opt_writes::scalar_stack_ref(d, name, args) {
+  if opt_writes::scalar_stack_ref(d_body, name, args) {
     return true;
   }
   // `scalar_file_read`: the read moves the file record's own cursor fields.
   if name == "OpReadFile" && len(args) > 1 && in_frame {
     scalar = match loop_shape::unspan(args[1]) {
-      NdCall { def_nr: c, args: inner } => c >= 0 && c < len(b.data.definitions) && opt_writes::scalar_stack_ref(d, b.data.definitions[c]!.name, inner),
+      NdCall { def_nr: c, args: inner } => c >= 0 && c < len(b.data.definitions) && opt_writes::scalar_stack_ref(d_body, b.data.definitions[c]!.name, inner),
       _ => false,
     };
-    tp = plain_tp(b, var_tp(d, first));
+    tp = plain_tp(b, var_tp(d_body, first));
     if scalar && tp >= 0 {
       set.whole += [tp];
       return true;
     }
   }
   if name == "OpFreeRef" || name == "OpFreeRefIfDistinct" {
-    tp = if in_frame { plain_tp(b, var_tp(d, first)) } else { -1 };
+    tp = if in_frame { plain_tp(b, var_tp(d_body, first)) } else { -1 };
     if tp < 0 {
       return false;
     }
@@ -374,7 +375,7 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
   }
   if opt_writes::call_writes_store(b, w, def_nr) {
     inner = callee_writes(b, w, def_nr) ?? return false;
-    if !map_through(b, d, inner, def_nr, args, set) {
+    if !map_through(b, d_body, inner, def_nr, args, set) {
       return false;
     }
     extend_from_callee(set, inner);
@@ -384,13 +385,14 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
 
 // The caller's places a callee's whole writes through its `&` parameters land in
 // (`@FR-F-ParamRef`).
-fn map_through(b: ir::Bundle, d: ir::Definition, cw: WSet, callee: integer, args: vector<ir::Node>, set: WSet) -> boolean {
+fn map_through(b: ir::Bundle, d: ir::Body, cw: WSet, callee: integer, args: vector<ir::Node>, set: WSet) -> boolean {
   cdef = b.data.definitions[callee]!;
+  cdef_body = b.data.bodies[callee]!;
   for t in cw.through {
-    if t < 0 || t >= len(cdef.variables.variables) {
+    if t < 0 || t >= len(cdef_body.variables.variables) {
       return false;
     }
-    nm = cdef.variables.variables[t]!.name;
+    nm = cdef_body.variables.variables[t]!.name;
     pos = -1;
     for a in cdef.attributes {
       if a.name == nm && pos < 0 {
@@ -456,7 +458,7 @@ fn map_through(b: ir::Bundle, d: ir::Definition, cw: WSet, callee: integer, args
 // `body_writes`: adds what `node` may write to `set`; false where a statement cannot be
 // typed.  `fresh` — the elements minted so far — is shared by a body's statements.
 pub fn body_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, node: ir::Node, fresh: vector<boolean>, set: WSet) -> boolean {
-  d = b.data.definitions[vd]!;
+  d = b.data.bodies[vd]!;
   ok = [true];
   opt_non_sentinel::walk(node, fn(n: ir::Node) {
     match n {
@@ -512,10 +514,11 @@ fn callee_writes(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> WSet? {
   }
   w.wstate[d] = 1;
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   out = empty();
   ok = false;
   if opt_writes::in_place_only_writer(b, w, d) {
-    ok = body_writes(b, w, d, def.code[0]!, [for _ in 0..len(def.variables.variables) { false }], out);
+    ok = body_writes(b, w, d, def_body.code[0]!, [for _ in 0..len(def_body.variables.variables) { false }], out);
   } else if opt_writes::retbuf_only_writer(b, w, d) {
     attr = binds::hidden_return_buffer_attr(def);
     if attr != null {

@@ -62,7 +62,7 @@ pub fn guarded(idx: ir::Node) -> boolean {
 
 // The code of function `vd` with each guarded index slot marked, and how many in `count`.
 pub fn mark(b: ir::Bundle, vd: integer, count: &integer) -> ir::Node {
-  code = b.data.definitions[vd]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[vd]!.code[0] ?? ir::NdNull;
   cx = Ctx { vd: vd, own_len: opt_length::own_length_locals(b, vd), marked: 0 };
   live = Live { facts: [] };
   out = visit(b, cx, code, live);
@@ -136,7 +136,7 @@ fn length_of(b: ir::Bundle, cx: Ctx, l: ir::Node) -> vector<integer> {
       name = def_name(b, def_nr);
       if len(args) == 1 && (name == "OpLengthVector" || name == "t_6vector_len") {
         v = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
-        if v >= 0 && opt_length::own_vector(b.data.definitions[cx.vd]!, v) {
+        if v >= 0 && opt_length::own_vector(b.data.definitions[cx.vd]!, b.data.bodies[cx.vd]!, v) {
           out += [v];
         }
       }
@@ -183,7 +183,7 @@ fn facts(b: ir::Bundle, cx: Ctx, test: ir::Node, into: Live) {
 // `forward_walk::check_body` for a walk over vector `v` with index variable `idx` (-1 for
 // none): may `node` resize `v` or assign `v` or `idx`?  True where it cannot.
 fn check_body(b: ir::Bundle, cx: Ctx, v: integer, idx: integer, node: ir::Node) -> boolean {
-  def = &b.data.definitions[cx.vd]!;
+  def = &b.data.bodies[cx.vd]!;
   src_param = v >= 0 && v < len(def.variables.variables) && def.variables.variables[v]!.argument;
   match node {
     NdSpan { pos: _, inner } => check_body(b, cx, v, idx, inner),

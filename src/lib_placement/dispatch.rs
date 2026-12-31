@@ -229,6 +229,7 @@ fn resolve_ids(
     kinds: &mut [Kind],
     ret: &mut Kind,
     def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     stores: &mut Stores,
     data: &Data,
 ) {
@@ -239,7 +240,7 @@ fn resolve_ids(
                 // `const` on a parameter is a compile-time promise, not a hint:
                 // every mutation THROUGH the name is rejected, so there is
                 // nothing for the copy-back to bring home.
-                *written = !def.variables.is_value_const(i as u16);
+                *written = !def_body.variables.is_value_const(i as u16);
             }
             Kind::RetBuf(id) => *id = type_id(stores, data, &a.typedef),
             _ => {}
@@ -352,7 +353,7 @@ pub fn mark_exports(data: &mut Data, pkg_dir: &str) -> Vec<(u32, String, String)
         }
         let sym = format!(
             "loft_placed_{}",
-            crate::opt::names::disambiguated_fn_ident(&dups, data, data.def(d))
+            crate::opt::names::disambiguated_fn_ident(&dups, data, data.def(d), data.body(d))
         );
         data.def_mut(d).native.clone_from(&sym);
         marked.push((d, sym, name));
@@ -402,6 +403,7 @@ pub fn install(
 
         for d in 0..data.definitions() {
             let def = data.def(d);
+            let def_body = data.body(d);
             if !matches!(def.def_type(), DefType::Function)
                 || !crate::file_access::is_under(def.position().file.as_str(), pkg_dir.as_str())
                 || !def.native().starts_with("loft_placed_")
@@ -410,7 +412,7 @@ pub fn install(
             }
             let sym = format!(
                 "loft_placed_{}",
-                crate::opt::names::disambiguated_fn_ident(&dups, data, def)
+                crate::opt::names::disambiguated_fn_ident(&dups, data, def, def_body)
             );
             let Some(&lib_idx) = state.library_names.get(&sym) else {
                 continue;
@@ -420,7 +422,14 @@ pub fn install(
             else {
                 continue;
             };
-            resolve_ids(&mut params, &mut ret, def, &mut state.database, data);
+            resolve_ids(
+                &mut params,
+                &mut ret,
+                def,
+                def_body,
+                &mut state.database,
+                data,
+            );
             let func = def.original_name().clone();
             // The layout gate. Only a signature with something compound in it
             // has anything to disagree about, so the round trip is skipped

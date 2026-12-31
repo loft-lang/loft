@@ -216,10 +216,11 @@ pub(crate) fn runs(data: &Data) -> bool {
 
 pub(crate) fn admit(data: &Data, d: u32, pre_inline: bool) -> Result<Ctor, &'static str> {
     let def = data.def(d);
+    let def_body = data.body(d);
     if def.def_type != DefType::Function {
         return Err("not a function");
     }
-    let Value::Block(body) = def.code() else {
+    let Value::Block(body) = def_body.code() else {
         return Err("no loft body");
     };
     let Some(bi) = crate::ir_shape::ret_buffer_attr(def) else {
@@ -228,7 +229,7 @@ pub(crate) fn admit(data: &Data, d: u32, pre_inline: bool) -> Result<Ctor, &'sta
     if bi + 1 != def.attributes.len() {
         return Err("the return buffer is not the last parameter");
     }
-    let fv = &def.variables;
+    let fv = &def_body.variables;
     let mut params = Vec::new();
     for a in &def.attributes {
         let v = fv.var(a.var_name());

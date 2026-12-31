@@ -23,8 +23,8 @@ struct Ops {
 
 // Every admitted append of a slice value of `d`.
 // Both backends run the rewritten IR (`@FR-R-Phase`).
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
-  if (env_variable("LOFT_NO_SLICE_INTO") ?? "0") != "0" || !binds::is_loft_defined(d) {
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Node, f: ir::Function) -> ir::Node {
+  if (env_variable("LOFT_NO_SLICE_INTO") ?? "0") != "0" || !binds::is_loft_defined(d, d_body) {
     return code;
   }
   o = Ops {

@@ -109,7 +109,7 @@ fn is_seed(b: ir::Bundle, op: ir::Node, param: integer, copy: integer) -> boolea
 }
 
 fn vtype(b: ir::Bundle, cx: Cx, v: integer) -> ir::TypeT {
-  x = b.data.definitions[cx.dv]!.variables.variables[v];
+  x = b.data.bodies[cx.dv]!.variables.variables[v];
   if x == null { ir::TyVoid } else { x.type_def[0] ?? ir::TyVoid }
 }
 
@@ -331,7 +331,7 @@ fn releases(b: ir::Bundle, ops: vector<ir::Node>, from: integer, to: integer, ep
   if frees_buffer() {
     return f;
   }
-  vars = b.data.definitions[cx.dv]!.variables;
+  vars = b.data.bodies[cx.dv]!.variables;
   f = [for op in f if !releases_return_buffer(b, vars, op) { op }];
   f
 }
@@ -366,7 +366,7 @@ fn respan(span: vector<ir::Position>, v: ir::Node) -> ir::Node {
 
 // `block`: a block's operators.
 fn block(b: ir::Bundle, ops: vector<ir::Node>, pos: integer, epi: vector<ir::Node>, depth: integer, cx: Cx) -> vector<ir::Node> {
-  f = b.data.definitions[cx.dv]!.variables;
+  f = b.data.bodies[cx.dv]!.variables;
   last = ir_tail_frame::last_value(ops);
   deliver = ir_tail_frame::delivery(b, ops, f, pos >= 0);
   pat: vector<integer> = if pos >= 0 && len(deliver) == 0 { ir_tail_frame::ret_pattern(b, ops, f) } else { [] };
@@ -453,7 +453,7 @@ fn deliver_in(b: ir::Bundle, v: ir::Node, x: integer, epi: vector<ir::Node>, dep
     NdBlock { block } => {
       bl = block[0]!;
       ops = bl.operators;
-      fv = b.data.definitions[cx.dv]!.variables;
+      fv = b.data.bodies[cx.dv]!.variables;
       steps: vector<boolean> = [for k in 0..len(ops) { ir_tail_frame::two_step(b, ops, k, x, fv) >= 0 }];
       out: vector<ir::Node> = [];
       for op in ops {
@@ -510,7 +510,7 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
       bl = block[0]!;
       // In `Return` position a block that ends in releases keeps its value in place and is
       // returned whole, so the path that does not jump runs them too (`value_block`).
-      if pos == P_RETURN && value_before_releases(b, bl.operators, b.data.definitions[cx.dv]!.variables) >= 0 {
+      if pos == P_RETURN && value_before_releases(b, bl.operators, b.data.bodies[cx.dv]!.variables) >= 0 {
         kept = block(b, bl.operators, P_KEEP, epi, depth, cx);
         jumps_out = len(kept) > 0 && is_jump(kept[len(kept) - 1]!);
         kres = if jumps_out { [ir::TyNever] } else { bl.result };
@@ -522,7 +522,7 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
     },
     // The `Insert` the scope pass splices around an arm reads as a block (loft#2208).
     NdInsert { items } => {
-      if pos == P_RETURN && value_before_releases(b, items, b.data.definitions[cx.dv]!.variables) >= 0 {
+      if pos == P_RETURN && value_before_releases(b, items, b.data.bodies[cx.dv]!.variables) >= 0 {
         kept_items = block(b, items, P_KEEP, epi, depth, cx);
         ins = ir::NdInsert { items: kept_items };
         return if len(kept_items) > 0 && is_jump(kept_items[len(kept_items) - 1]!) { ins } else { ir::NdReturn { inner: ins } };
@@ -611,7 +611,7 @@ fn rewrite_body(b: ir::Bundle, code: ir::Node, voids: boolean, cx: Cx) -> ir::No
     NdInsert { items } => items,
     _ => return code
   };
-  f = b.data.definitions[cx.dv]!.variables;
+  f = b.data.bodies[cx.dv]!.variables;
   entry: vector<ir::Node> = [];
   if !frees_buffer() {
     entry = [for op in ops if is_entry(b, f, op) { op }];
@@ -662,7 +662,7 @@ fn splice_to_find(b: ir::Bundle, code: ir::Node, d: integer, f: ir::Function) ->
   if len(ir_tail_frame::tail_calls(b, spliced, d, f)) == 0 {
     return code;
   }
-  b.data.definitions[d].code = [spliced];
+  b.data.bodies[d].code = [spliced];
   spliced
 }
 
@@ -699,12 +699,13 @@ pub fn rewrite_program(b: ir::Bundle) {
   fid = lower::find(b, "OpFreeRefIfDistinct") ?? -1;
   null_ref = lower::find(b, "OpNullRefSentinel") ?? -1;
   for def in b.data.definitions {
-    if !ir_pass_tree::has_body(def) || ir_pass_tree::is_operator(def) || def.rust != "" || def.native != "" {
+    def_body = &b.data.bodies[def#index]!;
+    if !ir_pass_tree::has_body(def, def_body) || ir_pass_tree::is_operator(def) || def.rust != "" || def.native != "" {
       continue;
     }
     d = def#index;
-    code = splice_to_find(b, def.code[0]!, d, def.variables);
-    calls = ir_tail_frame::tail_calls(b, code, d, def.variables);
+    code = splice_to_find(b, def_body.code[0]!, d, def_body.variables);
+    calls = ir_tail_frame::tail_calls(b, code, d, def_body.variables);
     if len(calls) == 0 {
       if scope_fn::has(b.tail_self_admitted, d) {
         warn_kept(def);
@@ -713,14 +714,14 @@ pub fn rewrite_program(b: ir::Bundle) {
     }
     params = ir_tail_frame::declared_params(def);
     result = def.returned[0] ?? ir::TyVoid;
-    if ir_tail_frame::admit_frame_clause(b, def.variables, result, code, params, d) != "" {
+    if ir_tail_frame::admit_frame_clause(b, def_body.variables, result, code, params, d) != "" {
       continue;
     }
     voids = cgen_types::base(result) is TyVoid || cgen_types::base(result) is TyNull;
     scope = match code { NdBlock { block } => block[0]!.scope, _ => 0 };
     temp_types: vector<ir::TypeT> = [];
     for p in params {
-      tp = def.variables.variables[p]!.type_def[0] ?? ir::TyVoid;
+      tp = def_body.variables.variables[p]!.type_def[0] ?? ir::TyVoid;
       if ir_tail_frame::is_dbref_slot(cgen_types::base(tp)) {
         tn = type_def_nr(b, cgen_types::base(tp));
         temp_types += [if tn < 0 { without_deps(tp) } else { ir::TyReference { n: tn, dep: [] } }];
@@ -730,16 +731,16 @@ pub fn rewrite_program(b: ir::Bundle) {
     }
     temps: vector<integer> = [];
     for t in temp_types {
-      temps += [ir_pass_tree::add_unique(b.data.definitions[d]!.variables, "tail", t, scope)];
+      temps += [ir_pass_tree::add_unique(b.data.bodies[d]!.variables, "tail", t, scope)];
     }
-    held = ir_tail_frame::held_copies(def.variables, params, calls);
+    held = ir_tail_frame::held_copies(def_body.variables, params, calls);
     cx = Cx { d: d, dv: d, params: params, temps: temps, put_ref: put_ref, free_ref_if_distinct: fid, null_ref: null_ref, jumps: 0, held: held };
     code = rewrite_body(b, code, voids, cx);
     if cx.jumps <= 0 {
       warn_kept(def);
       continue;
     }
-    b.data.definitions[d].code = [code];
+    b.data.bodies[d].code = [code];
     ir_pass_tree::relayout(b, d);
   }
 }

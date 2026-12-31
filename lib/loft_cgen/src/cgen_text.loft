@@ -92,7 +92,7 @@ fn reads_any(node: ir::Node, v: integer, others: vector<integer>) -> boolean {
 // Can the text `dest` names be absent: a `text?`, a link to one, the return buffer a `text?` local
 // became, or such a member of a tuple (`Function::may_be_absent`)?
 fn dest_may_be_absent(x: Cx, w: W, dest: ir::Node) -> boolean {
-  vars = x.b.data.definitions[w.index]!.variables.variables;
+  vars = x.b.data.bodies[w.index]!.variables.variables;
   match loop_shape::unspan(dest) {
     NdVar { n } => {
       match vars[n]!.type_def[0] ?? ir::TyVoid {
@@ -656,7 +656,7 @@ fn tested_roots(w: W, v: integer) -> vector<integer>? {
 fn borrowed_assign(x: Cx, w: W, var: integer, value: ir::Node, view: text, ind: integer) {
   name = w.names[var]!;
   roots = tested_roots(w, var);
-  rb = opt_hoist::retbuf_var(x.b.data.definitions[w.index]!);
+  rb = opt_hoist::retbuf_var(x.b.data.definitions[w.index]!, x.b.data.bodies[w.index]!);
   plain = match loop_shape::unspan(value) {
     NdText { s: _ } => true,
     NdNull => true,
@@ -849,7 +849,7 @@ pub fn rank_tokens(ranks: vector<integer>, body: text) -> text {
 
 // `park_work_texts` (`@FR-R-WorkPark`): a frame's work texts keep their room between its
 // calls — each taken from a slot of its own at entry and parked there at each release.
-pub fn park_work_texts(w: W, d: ir::Definition, c_name: text, body: text) -> text {
+pub fn park_work_texts(w: W, d: ir::Body, c_name: text, body: text) -> text {
   if (env_variable("LOFT_NO_WORK_PARK") ?? "0") != "0" {
     return body;
   }
@@ -909,7 +909,7 @@ pub fn park_work_texts(w: W, d: ir::Definition, c_name: text, body: text) -> tex
 
 // Does a statement `if` of `code` hold a then-arm that builds a text in a work text — the
 // only arms `@FR-R-Cold`'s loft clause may outline?
-pub fn may_outline(d: ir::Definition, code: ir::Node) -> boolean {
+pub fn may_outline(d: ir::Body, code: ir::Node) -> boolean {
   hit = [false];
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
@@ -931,7 +931,7 @@ pub fn may_outline(d: ir::Definition, code: ir::Node) -> boolean {
   hit[0]!
 }
 
-fn builds_text(d: ir::Definition, arm: ir::Node) -> boolean {
+fn builds_text(d: ir::Body, arm: ir::Node) -> boolean {
   hit = [false];
   opt_non_sentinel::walk(arm, fn(n: ir::Node) {
     match n {
