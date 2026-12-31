@@ -1045,6 +1045,7 @@ pub fn materialize_bundle(
 }
 
 /// The facts a C unit of one file needs about functions it does not hold: which callees it copies,
+/// what the functions placed from headers call,
 /// the sources of its package, and the return class of each function.
 fn materialize_call_facts(stores: &mut Stores, root: DbRef, data: &Data) {
     if data.per_file {
@@ -1056,7 +1057,17 @@ fn materialize_call_facts(stores: &mut Stores, root: DbRef, data: &Data) {
             .filter(|def| data.file_shares_package(def.position.file.as_str()))
             .map(|def| def.source)
             .collect();
-        let lists: [(u32, Vec<i64>); 2] = [
+        let mut placed: Vec<_> = crate::headers::placed_calls(data).into_iter().collect();
+        placed.sort_by_key(|&(d, _)| d);
+        let calls: Vec<i64> = placed
+            .into_iter()
+            .flat_map(|(d, to)| {
+                to.into_iter()
+                    .map(move |c| (i64::from(d) << 32) + i64::from(c))
+            })
+            .collect();
+        let lists: [(u32, Vec<i64>); 3] = [
+            (ds::BUNDLE_CALLS_ELSEWHERE, calls),
             (
                 ds::BUNDLE_COPIED_CALLEES,
                 callees.into_iter().map(i64::from).collect(),

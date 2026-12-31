@@ -759,7 +759,27 @@ impl ViewWalk<'_> {
         if stmt.any_node(&mut |n| self.runs_foreign_code_here(n)) {
             unseen.extend(self.names().foreign.iter().copied());
         }
+        if self.releases_unseen(stmt) {
+            unseen.extend(self.closure_written.iter().copied());
+            unseen.extend(self.names().foreign.iter().copied());
+        }
         self.shake_reached(&roots, &unseen);
+    }
+
+    /// `@FR-B-View`, `@FR-H-Drop` — does `stmt` bind a name whose value a drop hook releases, a
+    /// hook that may run a function value (loft#3627)?  A new value releases the one before it,
+    /// and the end of the block the last.  That end is no event of its own: it follows the bind,
+    /// and a place bound between the two ends with the block too.
+    fn releases_unseen(&self, stmt: &Value) -> bool {
+        (!self.closure_written.is_empty() || !self.names().foreign.is_empty())
+            && self.data.any_drop_hook()
+            && stmt.any_node(&mut |n| {
+                matches!(n, Value::Set(v, _)
+                if crate::use_analysis::release_runs_unseen_code(
+                    self.data,
+                    self.function.tp(*v),
+                ))
+            })
     }
 
     /// `@FR-G-Arg-Share` — a generator's arguments are its consumer's too, which may write them
@@ -916,7 +936,8 @@ pub(super) fn param_aliases(function: &Function, data: &Data) -> HashMap<u16, Ve
         .collect()
 }
 
-/// May the call `n` run a function value or step a generator another frame made?
+/// May the call `n` run a function value or step a generator another frame made?  One that hands
+/// such a value to a function no body of which runs it does not.
 fn runs_foreign_code(n: &Value, data: &Data) -> bool {
     match n.unspan() {
         Value::CallRef(..) => true,
@@ -925,10 +946,11 @@ fn runs_foreign_code(n: &Value, data: &Data) -> bool {
             if name.starts_with("Op") {
                 return name == "OpCoroutineNext";
             }
-            takes_code(data, *d)
+            (takes_code(data, *d)
                 || args
                     .iter()
-                    .any(|a| a.any_node(&mut |x| matches!(x, Value::FnRef(..))))
+                    .any(|a| a.any_node(&mut |x| matches!(x, Value::FnRef(..)))))
+                && crate::use_analysis::runs_unseen_code(data, *d)
         }
         _ => false,
     }

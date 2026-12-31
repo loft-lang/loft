@@ -2,6 +2,11 @@
 
 How to work, offer and claim: [README.md](README.md).
 
+**Offer what is ready**: #3604 with #3606 and #3612 as one cut, then #3639 with #3640 as the next, each with a
+`Ready-to-merge: <sha>` line of its own.  Merge `origin/tuxedo-merger` first: since your last merge a plain bind is copied
+where code that no body names may write its place, and #3278 changed how a record literal is built in place, which lies
+beside your rows.
+
 **Your five cures (#3517, #3518, #3519, #3575, #3601) are joined**, and their cells stand in the language suite.  Merge
 `origin/tuxedo-merger` before you go on.  Two things changed on the way: the comparison of two reads of a place is
 `crate::data::same_read_place` now, since `src/data` may not name the parser, and the port cites the rules it carries.

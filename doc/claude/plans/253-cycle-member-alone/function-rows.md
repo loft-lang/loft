@@ -213,7 +213,7 @@ Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be b
 
 ## Answers: claims 1, 2, 4, 5, 7, 9, 10, 11 and 13
 
-**1 holds for 29 of the 32 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
+**1 holds for 30 of the 33 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
 7 holds on 73 small edits, 9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
 was built.
 
@@ -222,7 +222,7 @@ was built.
 | Form | Facts | What to know |
 |---|---|---|
 | own body only (8) | `compound`, `reassigns_ref`, `frame_records`, `handed_on`, `fills_buffer`, `host_answers`, `late_text`, `tuple_reads` | `handed_on` is a relation per callee already.  `tuple_reads` leaves out the functions a plan over the whole program twins (`apart_value::plan`): that exception hangs on callers.  `late_text` is what a parser pass did, not a reading of the body |
-| `or` (11) | `swaps`, `whole_ref`, `removes`, `disturbs`, `keeps_closure`, `hands_on`, `held_by`, `walk_effects`, `vector_writes`, `return_places`, `c_refuses` | see the bounds and the texts below |
+| `or` (12) | `swaps`, `whole_ref`, `removes`, `disturbs`, `keeps_closure`, `hands_on`, `runs_unseen`, `held_by`, `walk_effects`, `vector_writes`, `return_places`, `c_refuses` | see the bounds and the texts below |
 | `and` (9) | `sub_rule_pure`, `appends_only`, `forwards_foreign`, `writes_buffer`, `keeps_offered`, `buffer_complete`, `buffer_exits`, `returns_non_sentinel`, `rebind_safe` | on a circle the first two answer yes today and the others no |
 | join (1) | `return_class` | a term over exits, a callee's borrow replaced by the caller's argument; whether its join gives one answer in every order is not checked |
 | text of a chain (1) | `par_write` | the first chain found is the refusal's words: a rule must choose one |

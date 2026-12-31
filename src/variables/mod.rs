@@ -6403,7 +6403,7 @@ impl Function {
             && data.definitions[d_nr as usize]
                 .attributes()
                 .iter()
-                .any(|a| !a.hidden && a.name == name)
+                .any(|a| !a.hidden && !a.name_made && a.name == name)
     }
 
     pub fn test_used(&self, lexer: &mut Lexer, data: &Data, body: &Value, d_nr: u32) {

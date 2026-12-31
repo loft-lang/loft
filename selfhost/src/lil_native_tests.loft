@@ -253,6 +253,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     };
     unit_c = unit.code;
     unspliced = "";
+    was_apart = apart != null;
     if apart != null {
       if unit.refused == "" {
         lil_c_driver::tell_left_out(b, placed, unit);
@@ -276,6 +277,11 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       // (A file of comments has nothing to run, as the interpreter finds.)
       if lil_c_driver::has_no_entry(unit.refused) {
         println("  ok    {path_part}  (0 fns)");
+        continue;
+      }
+      if was_apart {
+        whole_next = true;
+        at = idx;
         continue;
       }
       eprintln("cgen: not carried: {unit.refused}");
