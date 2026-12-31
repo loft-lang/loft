@@ -6,7 +6,7 @@ How to work, offer and claim: [README.md](README.md).
 the tests that the commit text names as not run, cure what they show, then a `Ready-to-merge:` line.
 
 **Keep your present base until this file names a new one.**  A large change is on its way to `integration-ready`: a
-definition no longer holds the code and the variables of its function (@PLN253, the Body structure).  Thirteen of your
+definition does not hold the code and the variables of its function there (@PLN253, the Body structure).  Thirteen of your
 files meet it.  Five short steps bring a branch over; they are in the head of `move_bodies_loft.py`, in the folder
 `doc/claude/plans/253-cycle-member-alone/probes`.  Do them when this file says that the tools of that base can be
 downloaded, not before.
