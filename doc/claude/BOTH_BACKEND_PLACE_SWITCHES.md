@@ -83,6 +83,11 @@ in every step, the clear, the tag and the payload: `slot(h) = null` calls `slot`
 value three times.  With it off, a place whose address runs code is bound to a view first
 (`Parser::held_slot`).
 
+**`LOFT_NO_CONSTANT_PLACE=1`** (`@FR-H-WriteLocked-Static`, parse time) knows a constant only by its name
+and an element read off it: `ROWS[0]!.n = 9`, `PRIMES.remove(0)`, `for e in ROWS { e.n = 9 }` and `f(ROWS[0]!)`
+with a function value that writes change the constant.  With it off one question answers for every
+spelling (`Parser::constant_place`): a write is refused, a writing parameter gets a copy.
+
 **`LOFT_NO_GROUP_VERSIONS=1`** (`@FR-Col-Group`, after parsing) calls the function as it was written where
 it is handed a member of a linked group by `&`: `add(s.es, 2)` appends to the list and the hash beside
 it misses the record, and `f(s.es, 2)` through a function value compiles.  With it off the

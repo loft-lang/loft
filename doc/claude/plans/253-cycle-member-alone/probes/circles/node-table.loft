@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Disturb`.  Loft in loft's shape, form 2: all nodes in one list, children named by number.  The list grows inside the circle.
+// EXPECT: 10 20 9
+
+enum Nd { Num { v: integer }, Add { a: integer, b: integer } }
+struct Tree { nodes: vector<Nd> }
+fn put(t: Tree, n: Nd) -> integer { t.nodes += [n]; len(t.nodes) - 1 }
+fn twice(t: Tree, i: integer) -> integer {
+  match t.nodes[i]! {
+    Num { v } => put(t, Num { v: v * 2 }),
+    Add { a, b } => { x = again(t, a); y = again(t, b); put(t, Add { a: x, b: y }) }
+  }
+}
+fn again(t: Tree, i: integer) -> integer { twice(t, i) }
+fn total(t: const Tree, i: integer) -> integer {
+  match t.nodes[i]! { Num { v } => v, Add { a, b } => total(t, a) + total(t, b) }
+}
+fn main() {
+  t = Tree {};
+  a = put(t, Num { v: 3 });
+  b = put(t, Num { v: 4 });
+  r = put(t, Add { a: a, b: b });
+  s = put(t, Add { a: r, b: a });
+  d = twice(t, s);
+  println("{total(t, s)} {total(t, d)} {len(t.nodes)}");
+}

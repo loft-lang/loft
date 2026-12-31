@@ -45,6 +45,7 @@ plan file in the repo (R2); an old spelling in the port — `(Rule)`, a bare `#<
 `P<n>` (P2); more port comment lines naming a `.rs` file than `rs_names.pin` holds (P4).
 """
 import collections
+import functools
 import os
 import re
 import subprocess
@@ -100,13 +101,20 @@ KINDS = [
 def _defined_rules():
     try:
         import rule_tags
-        return set(rule_tags.defined_rules())
+        return frozenset(rule_tags.defined_rules())
     except Exception:                           # the check still runs; bare names then count
         return None                              #   only when they look like a rule
 
 
 def comments(text):
     return "\n".join(COMMENT.findall(text))
+
+
+@functools.lru_cache(maxsize=None)
+def comment_lines(text):
+    """(line number, its comments) of each line that has one.  Kept per text: `selftest` measures
+    the tree once for every plant, and each plant changes one file."""
+    return tuple((n, comments(line)) for n, line in enumerate(text.split("\n"), 1) if COMMENT.search(line))
 
 
 def doc_key(name):
@@ -116,6 +124,7 @@ def doc_key(name):
     return os.path.basename(name)
 
 
+@functools.lru_cache(maxsize=None)
 def citations(text, rules):
     """The citations a source's comments carry, each in its one key form."""
     c = comments(text)
@@ -126,7 +135,7 @@ def citations(text, rules):
     for kind, pat, form in KINDS:
         for m in pat.findall(c):
             out.add(doc_key(m) if kind == "doc" else form.format(m))
-    return out
+    return frozenset(out)
 
 
 def slashed(path):
@@ -186,9 +195,10 @@ def owed_lines(regs):
                and line.split("\t")[2].startswith(OWED))
 
 
+@functools.lru_cache(maxsize=None)
 def rs_name_lines(text):
     """How many of a port file's lines name a `.rs` file in their comment (plan 246 P4)."""
-    return sum(1 for line in text.split("\n") if names_rs(comments(line)))
+    return sum(1 for _, c in comment_lines(text) if names_rs(c))
 
 
 def rs_names_removed_early(tree, result, ref):
@@ -292,8 +302,7 @@ def measure(tree, rules):
                 problems.append(f"{reg}: {len(left)} citations left to judge, pinned at {pin}: "
                                 f"lower the pin (`scripts/port_citations.py pin {rs}`)")
     for p, text in sorted(tree.port.items()):    # one spelling per kind (P2)
-        for n, line in enumerate(text.split("\n"), 1):
-            c = comments(line)
+        for n, c in comment_lines(text):
             old = [f"({r})" for r in RULE_BARE.findall(c) if rules is None or r in rules]
             old += [f"#{i}" for i in OLD_ISSUE.findall(c)]
             old += [f"P{i}" for i in OLD_PISSUE.findall(c) if i in tree.pids]
@@ -317,8 +326,8 @@ def measure(tree, rules):
         problems.append(f"{OWED_PIN}: {owed} register lines say `{OWED}`, pinned at "
                         f"{tree.owed_pin}: lower the pin (`scripts/port_citations.py pin`)")
     for p, text in sorted(tree.port.items()):    # R2: a plan tag cites the plan's file
-        for n, line in enumerate(text.split("\n"), 1):
-            for num in PLAN_TAG.findall(comments(line)):
+        for n, c in comment_lines(text):
+            for num in PLAN_TAG.findall(c):
                 if plan_file(num) is None:
                     problems.append(f"{p}:{n}: @PLN{num} has no plan file in the repo: point at "
                                     "what explains the code, or delete the stamp (plan 246 R2)")

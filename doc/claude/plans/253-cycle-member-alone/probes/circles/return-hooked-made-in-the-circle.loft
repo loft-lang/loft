@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-Drop`.  A record with a drop hook made inside a circle is handed over, never copied: one release.
+// EXPECT: 8 d8
+
+struct H { n: integer }
+operator drop(self: H) { println("d{self.n}"); }
+fn ca(k: integer) -> H { if k <= 0 { return H { n: 7 }; } cb(k - 1) }
+fn cb(k: integer) -> H { if k <= 0 { return H { n: 8 }; } ca(k - 1) }
+fn main() { x = ca(3); print("{x.n} "); }

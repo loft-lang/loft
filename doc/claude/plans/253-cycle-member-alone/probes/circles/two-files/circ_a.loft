@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Half of a circle over two files; see circle-over-two-files.loft.
+use circ_b;
+pub struct D { pub n: integer }
+pub struct E { pub ds: vector<D> }
+pub fn go(e: E, n: integer) -> integer { if n <= 0 { return 0; } circ_b::back(e, n - 1) + 1 }

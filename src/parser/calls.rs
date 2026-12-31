@@ -5,6 +5,8 @@
 //! select, the named-argument and receiver-slice spellings, the operator calls, and the
 //! domain checks a partial math function's argument must pass.
 
+use crate::data::{v_block, v_set};
+
 use super::{
     DefType, Deps, Level, Parser, Position, Sign, Type, Value, callee_param_writes,
     diagnostic_format, is_op, registry_fn_hint,
@@ -910,6 +912,89 @@ impl Parser {
         }
     }
 
+    /// Does `arg` hand a parameter of type `param` a list or a record that lies in a top-level
+    /// constant (`@FR-H-WriteLocked-Static`)?
+    fn constant_reaches(&self, arg: &Value, param: &Type) -> bool {
+        let heap = match param.base() {
+            Type::Vector(_, _) => true,
+            Type::RefVar(_) => false,
+            other => other.heap_def_nr().is_some(),
+        };
+        heap && self.context != u32::MAX && self.constant_place(arg).is_some()
+    }
+
+    /// Is parameter `nr` of `callee` the list a standard-library method changes
+    /// ([`Self::list_writer`])?
+    pub(super) fn changes_its_list(&self, callee: u32, nr: usize) -> bool {
+        nr == 0
+            && !crate::env_once!(std::env::var_os("LOFT_NO_CONSTANT_PLACE").is_some())
+            && self.list_writer(callee).is_some()
+    }
+
+    /// Argument `arg` of a call to a FUNCTION VALUE: the body is not known, so a constant's list
+    /// or record handed to a parameter that is not `const` travels as a copy, as to a declared
+    /// function that writes it.
+    pub(super) fn copy_constant_fn_value_arg(
+        &mut self,
+        arg: &mut Value,
+        is_type: &Type,
+        param: &Type,
+        is_const: bool,
+    ) {
+        if !is_const
+            && !crate::env_once!(std::env::var_os("LOFT_NO_CONSTANT_PLACE").is_some())
+            && self.constant_reaches(arg, param)
+        {
+            self.copy_constant_arg(arg, is_type, param);
+        }
+    }
+
+    /// Bind the constant's list or record `arg` to a local of the caller's that owns a copy
+    /// (`@FR-B-Copy`), and hand that on.
+    pub(super) fn copy_constant_arg(&mut self, arg: &mut Value, is_type: &Type, param: &Type) {
+        let param = param.base().without_deps();
+        if matches!(param, Type::Vector(_, _)) {
+            let tmp = self.materialize_collection_value(arg, &param);
+            // A VALUE, typed by the temp's own deps — the buffer the copy lives in — the
+            // way a vector literal argument is a `Vector` block naming its buffer.  A bare
+            // `Insert` gave the scope pass no owner for that buffer inside an `assert`'s
+            // lazily built message, and it placed the buffer's free before its allocation.
+            if tmp != u16::MAX
+                && let Value::Insert(ops) = arg
+            {
+                let ops = std::mem::take(ops);
+                *arg = v_block(ops, self.vars.tp(tmp).clone(), "Vector");
+            }
+            return;
+        }
+        // A record (`bump(PTS[0])`): bound to a temp of the caller's that owns its store, which
+        // the element copy fills (`bind_lowering`'s F4: no deps, a projection of the constant),
+        // and handed to the callee.
+        // A discharged element or a choice is bound by a view of it first: the copy is then a plain
+        // bind of a variable, which copies whatever the callee behind it does.
+        let held = match arg.unspan() {
+            Value::Block(bl) => Some(bl.result.base().clone()),
+            Value::If(..) => Some(is_type.base().clone()),
+            // A captured variable read whole is the closure's borrow of it.
+            Value::Call(..) if self.reads_a_capture_whole(arg) => Some(is_type.base().clone()),
+            _ => None,
+        };
+        let mut ops = Vec::new();
+        if let Some(held) = held {
+            let view = self.create_unique("__blk_view", &held);
+            self.vars.defined(view);
+            let read = std::mem::replace(arg, Value::Var(view));
+            ops.push(v_set(view, read));
+        }
+        let tmp = self.create_unique("__blk_val", &param);
+        if tmp != u16::MAX {
+            self.vars.defined(tmp);
+            ops.push(v_set(tmp, std::mem::replace(arg, Value::Null)));
+            ops.push(Value::Var(tmp));
+            *arg = v_block(ops, param, "Record copy");
+        }
+    }
+
     /// Does argument `nr` of a call to `callee` hand a top-level constant's view to a
     /// parameter the callee may WRITE, so that it must travel as a copy (loft#1729)?
     ///
@@ -928,15 +1013,7 @@ impl Parser {
     ) -> bool {
         // A PART of the constant (`bump(PTS[0])`) is the constant's as the whole is
         // (heap.md `(H-WriteLocked-Static)`): a record element copies as a vector does.
-        let whole = self.is_const_view(arg);
-        if !whole && !crate::use_analysis::projection_of_constant(&self.data, arg) {
-            return false;
-        }
-        let copies = match param.base() {
-            Type::Vector(_, _) => whole,
-            other => other.heap_def_nr().is_some(),
-        };
-        if !copies || self.context == u32::MAX {
+        if !self.constant_reaches(arg, param) {
             return false;
         }
         let def = self.data.def(callee);

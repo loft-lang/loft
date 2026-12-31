@@ -192,6 +192,7 @@ impl Parser {
                     // its pattern (`@FR-P-Cap`).
                     let bind_nr = self.pattern_binding(&id, subject_type);
                     self.vars.defined(bind_nr);
+                    self.mark_capture_view(bind_nr);
                     // A KEYED subject's capture is a view of its store, bound once ahead of the
                     // arm chain: first bound inside an arm, it was pre-inited to null there, and
                     // a keyed null-init mints a store the view then overwrote — one orphaned

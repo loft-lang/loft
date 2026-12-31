@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-RefType-Return`.  Loft in loft's shape, form 1: a part of a tree answered as a link through a circle.
+// EXPECT: 9 9
+
+struct Nd { v: integer, kids: vector<Nd> }
+fn deep(n: Nd, k: integer) -> &Nd { if k <= 0 { return n.kids[0]!; } next(n.kids[0]!, k - 1) }
+fn next(n: Nd, k: integer) -> &Nd { deep(n, k) }
+fn main() {
+  t = Nd { v: 1, kids: [Nd { v: 2, kids: [Nd { v: 3, kids: [] }] }] };
+  deep(t, 1).v = 9;
+  println("{deep(t, 1).v} {t.kids[0]!.kids[0]!.v}");
+}
