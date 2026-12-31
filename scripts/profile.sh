@@ -159,7 +159,7 @@ fi
 # ── the loft-level instruments: no perf, no build-vs-run problem ──────────────
 if [ "$PICK" = program ]; then
   echo "── building (release) ──" >&2
-  cargo build --release --bin loft >&2 || exit 1
+  scripts/cargo_turn.py run -- cargo build --release --bin loft >&2 || exit 1
   RBIN=target/release/loft
   envs=()
   if [ "$MEM" = 1 ]; then envs+=(LOFT_ALLOC_SITES=1); fi
@@ -195,7 +195,7 @@ fi
 
 echo "── building (profiling profile: release + line tables, frame pointers) ──" >&2
 RUSTFLAGS="${RUSTFLAGS:-} -Cforce-frame-pointers=yes" \
-  cargo build --profile profiling --bin loft >&2 || exit 1
+  scripts/cargo_turn.py run -- cargo build --profile profiling --bin loft >&2 || exit 1
 BIN=target/profiling/loft
 
 if [ "$NATIVE" = 1 ]; then
