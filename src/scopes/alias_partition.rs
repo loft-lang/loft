@@ -146,11 +146,21 @@ fn value_names(e: &Value, vars: &Function, data: &Data, out: &mut Vec<u16>) {
 
 /// The classes over `codes` (a body, or a body and the expression a pass is rewriting): two
 /// locals in different classes can never name one store.
+pub(crate) fn partition(codes: &[&Value], vars: &Function, data: &Data) -> Partition {
+    partition_but(codes, vars, data, None)
+}
+
+/// [`partition`], where a call of `copies` hands no name on: it copies what it is given.
 #[expect(
     clippy::many_single_char_names,
     reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
 )]
-pub(crate) fn partition(codes: &[&Value], vars: &Function, data: &Data) -> Partition {
+pub(super) fn partition_but(
+    codes: &[&Value],
+    vars: &Function,
+    data: &Data,
+    copies: Option<u32>,
+) -> Partition {
     let n = vars.count() as usize;
     let mut p = Partition {
         parent: (0..n as u16).collect(),
@@ -180,7 +190,9 @@ pub(crate) fn partition(codes: &[&Value], vars: &Function, data: &Data) -> Parti
                         p.join(*x, y);
                     }
                 }
-                Value::Call(d, args) if !moves_no_identity(data.def(*d).name()) => {
+                Value::Call(d, args)
+                    if copies != Some(*d) && !moves_no_identity(data.def(*d).name()) =>
+                {
                     names.clear();
                     for a in args {
                         value_names(a, vars, data, &mut names);

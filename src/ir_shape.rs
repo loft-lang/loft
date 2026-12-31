@@ -278,6 +278,25 @@ pub fn ret_buffer_attr(def: &crate::data::Definition) -> Option<usize> {
     })
 }
 
+/// `@FR-E-Asgn` — can the value `v` leave the statement it stands in, by a `return` or by a
+/// `break` or `continue` of a loop around it?  A jump that ends a loop inside `v` does not.
+pub(crate) fn can_leave(v: &Value) -> bool {
+    fn within(v: &Value, loops: u16) -> bool {
+        match v.unspan() {
+            Value::Return(_) => true,
+            Value::Break(level) | Value::Continue(level) => *level >= loops,
+            _ => {
+                let inner = loops + u16::from(matches!(v.unspan(), Value::Loop(_)));
+                let mut found = false;
+                v.unspan()
+                    .for_each_child(&mut |c| found |= within(c, inner));
+                found
+            }
+        }
+    }
+    within(v, 0)
+}
+
 /// The first mention of text variable `p` under `node` that is NOT a text-value read, as
 /// `opt::text_borrow::borrowed_text_walks` defines one — or `None` when every mention is.  Walks the tree
 /// by hand rather than through `any_node` because the question is about a mention's

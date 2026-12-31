@@ -17,6 +17,7 @@ use el_ex_tuple;
 use scope_fn;
 use scope_pure;
 use binds;
+use own;
 
 // What the omitted parameters of one call read: `seen` names each argument again (itself, or the
 // variable that holds it) and `held` the arguments that are in a variable already.
@@ -209,7 +210,7 @@ fn answer_homes(e: el::El, vars: el_vars::Vars, n: ir::Node, homes: vector<integ
       }
     },
     NdCall { def_nr, args } => {
-      projects = match el::def(e, def_nr).name { "OpGetField" => true, "OpGetVector" => true, "OpVectorRef" => true, "OpGetRecord" => true, "OpRefFromChildRec" => true, _ => false };
+      projects = own::is_projection_op(e.b, def_nr);
       if projects {
         if len(args) > 0 {
           answer_homes(e, vars, args[0]!, homes);

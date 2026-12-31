@@ -4,6 +4,7 @@
 //! The forms a call takes in the source: `assert` and `panic`, a call by name, a call through a
 //! function value, `reduce`, and a generator's step.
 
+use super::left_values::IN_CALL;
 use super::{
     Level, Parser, Position, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };
@@ -350,7 +351,9 @@ impl Parser {
         // loft#2409 — the arguments are read with expectations of their own; the caller's
         // (an `if` arm's, a return's) is what it was once the call is read.
         let ambient = self.expected.clone();
+        let around = self.stands_in(IN_CALL);
         let t = self.parse_call_inner(val, source, name, name_pos);
+        self.stands_again(around);
         self.expected = ambient;
         t
     }
@@ -2506,6 +2509,13 @@ impl Parser {
     }
 
     pub(crate) fn parse_parameters(&mut self) -> (Vec<Type>, Vec<Value>) {
+        let around = self.stands_in(IN_CALL);
+        let read = self.parse_parameters_inner();
+        self.stands_again(around);
+        read
+    }
+
+    fn parse_parameters_inner(&mut self) -> (Vec<Type>, Vec<Value>) {
         let mut list = vec![];
         let mut types = vec![];
         if self.lexer.has_token(")") {

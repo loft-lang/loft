@@ -978,7 +978,7 @@ warning[dead-assignment]: Dead assignment — 'f' is overwritten before being re
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 --- lacks loop.c
-__kept_
+___kept
 --- loft 0 --native-c p.loft
 88 107
 warning[dead-assignment]: Dead assignment — 'f' is overwritten before being read
@@ -997,7 +997,7 @@ warning[dead-assignment]: Dead assignment — 'f' is overwritten before being re
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 --- has all.c
-__kept_
+___kept
 --- loft 0 LOFT_NO_LOOP_ONLY_HANDOVER=1 --native-c p.loft
 88 107
 warning[dead-assignment]: Dead assignment — 'f' is overwritten before being read
@@ -1026,24 +1026,13 @@ fn main() { f = chosen(4, true); println("{f(3)}"); }
 --- loft 0 --interpret p.loft
 75
 --- loft 0 LOFT_NO_CACHE=1 --emit-c held.c p.loft
---- has held.c
-__kept_2
-__kept_3
---- lacks held.c
-__kept_4
-__kept_5
-__kept_6
-__kept_7
+--- counts held.c
+2     loft_ref v%%___kept = {
 --- loft 0 --native-c p.loft
 75
 --- loft 0 LOFT_NO_HELD_RECORDS=1 LOFT_NO_CACHE=1 --emit-c all.c p.loft
---- has all.c
-__kept_2
-__kept_3
-__kept_4
-__kept_5
-__kept_6
-__kept_7
+--- counts all.c
+6     loft_ref v%%___kept = {
 --- loft 0 LOFT_NO_HELD_RECORDS=1 --native-c p.loft
 75
 === a_shipped_build_is_one_unit_whatever_the_split_switch_says
@@ -1111,8 +1100,8 @@ fn main() { println("{mix(mk(1), mk(2), mk(3), mk(4))}"); }
 --- loft 0 LOFT_NO_CACHE=1 --emit-c p0.c p.loft
 --- has p0.c
 = n_mix(cx, t1, t2, t3, t4);
-t1 = v5___lift_1;
-t4 = v8___lift_4;
+t1 = v0___lift;
+t4 = v6___lift;
 --- loft 0 LOFT_NO_CACHE=1 --emit-c p1.c p.loft
 --- same p0.c p1.c
 --- loft 0 LOFT_NO_CACHE=1 --emit-c p2.c p.loft
