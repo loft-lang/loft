@@ -33,7 +33,8 @@ The audit then checks each declaration against the tree and asks the registers:
   * UPSTREAM — every vendored file must be byte-identical to a file of that name at `commit`
     (`renames` maps ours → theirs, `modified` lists the files allowed to differ), and upstream
     commits since the pin that touch one of our files are reported, until `upstream-reviewed`
-    names the upstream commit they were read up to.
+    names the upstream commit they were read up to.  For a published library that line, and
+    the pin, are also read from its repository's `main`: a change read there needs no release.
   * REGISTERS — `nvd:<keyword>` (NVD's CVE search), `osv:commit` (OSV.dev, by the pinned
     commit), `github:<owner>/<repo>` (the repository's security advisories).  Every advisory
     they return needs a `reviewed` line whose verdict is `fixed`, `not-reached` or `applies`;
@@ -52,6 +53,7 @@ Usage:
     scripts/thirdparty.py --check         # silent unless something needs action (exit 1)
     scripts/thirdparty.py --no-libs       # loft only
     scripts/thirdparty.py --repo DIR      # one local tree instead (a library checkout)
+    scripts/thirdparty.py --repo DIR --main FILE   # … with the loft.toml of its repository's main
     scripts/thirdparty.py --offline       # the TREE checks only: no upstream, no registers
     scripts/thirdparty.py --gate [--repo DIR] [--binary PATH]
                                           # the CI / publish gate: undeclared anything fails it
@@ -252,10 +254,11 @@ def is_loft_tree(root):
 
 
 class Tree:
-    """A directory and the files in it that count (git-tracked when it is a checkout)."""
+    """A directory and the files in it that count (git-tracked when it is a checkout).  `main` is
+    the `thirdparty` table of the same package on its repository's `main`, for a published one."""
 
-    def __init__(self, label, root, is_loft=False):
-        self.label, self.root, self.is_loft = label, root, is_loft
+    def __init__(self, label, root, is_loft=False, main=None):
+        self.label, self.root, self.is_loft, self.main = label, root, is_loft, main or {}
         r = run(["git", "-C", root, "ls-files", "-z"])
         if r.returncode == 0 and os.path.isdir(os.path.join(root, ".git")):
             self.files = [f for f in r.stdout.split("\0") if f and os.path.isfile(os.path.join(root, f))]
@@ -293,6 +296,20 @@ def registry_index():
     return json.loads(http(REGISTRY_INDEX))
 
 
+def main_table(repo, name):
+    """The `thirdparty` table of package `name` on `repo`'s `main`."""
+    sha = run(["git", "ls-remote", f"https://github.com/{repo}", "refs/heads/main"]).stdout.split()
+    if not sha:
+        raise RuntimeError(f"the main of {repo} could not be read")
+    root = fetch_tarball(f"https://codeload.github.com/{repo}/tar.gz/{sha[0]}",
+                         os.path.join(CACHE, "repos", repo.replace("/", "__") + "@" + sha[0][:12]))
+    for path in glob.glob(os.path.join(glob.escape(root), "**", "loft.toml"), recursive=True):
+        m = read_manifest(path)
+        if (m.get("package") or {}).get("name") == name:
+            return m.get("thirdparty") or {}
+    return {}
+
+
 def registry_trees(source):
     index = registry_index()
     trees, repos = [], {}
@@ -311,13 +328,14 @@ def registry_trees(source):
         ver = max(vers, key=lambda v: [int(x) if x.isdigit() else 0 for x in re.split(r"[.+-]", v)])
         e = p["versions"][ver]
         dest = os.path.join(CACHE, "pkgs", f"{name}-{ver}")
-        trees.append((f"{name} {ver}", lambda e=e, dest=dest: fetch_tarball(e["url"], dest, e.get("sha256"))))
+        trees.append((f"{name} {ver}", lambda e=e, dest=dest: fetch_tarball(e["url"], dest, e.get("sha256")),
+                      (lambda r=repo.group(1), n=name: main_table(r, n)) if repo else None))
     for repo, names in sorted(repos.items()):
         sha = run(["git", "ls-remote", f"https://github.com/{repo}", "refs/heads/main"]).stdout.split()
         sha = sha[0] if sha else "main"
         dest = os.path.join(CACHE, "repos", repo.replace("/", "__") + "@" + sha[:12])
         url = f"https://codeload.github.com/{repo}/tar.gz/{sha}"
-        trees.append((f"{repo.rpartition('/')[2]} @ main {sha[:9]}", lambda url=url, dest=dest: fetch_tarball(url, dest)))
+        trees.append((f"{repo.rpartition('/')[2]} @ main {sha[:9]}", lambda url=url, dest=dest: fetch_tarball(url, dest), None))
     return trees
 
 
@@ -882,7 +900,7 @@ def audit_tree(tree, a, offline):
         a.say(f"{where}")
         for n, x in sorted(decls[d].items()):
             if x.get("kind") == "vendored":
-                check_vendored(tree, d, n, x, where, a, offline)
+                check_vendored(tree, d, n, x, where, a, offline, tree.main.get(n) or {})
             elif x.get("kind") == "system":
                 check_system(n, x, where, a, offline)
             elif x.get("kind") == "sdk":
@@ -966,7 +984,20 @@ def triage(n, x, where, found, a):
     return s
 
 
-def check_vendored(tree, d, n, x, where, a, offline):
+def read_up_to(clone, *shas):
+    """The newest of `shas`, each a commit up to which upstream was read: a pin, or a `reviewed`
+    line.  One this clone does not hold says nothing."""
+    best = None
+    for sha in shas:
+        if not sha or run(["git", "-C", clone, "cat-file", "-e", f"{sha}^{{commit}}"]).returncode != 0:
+            continue
+        if best is None or run(["git", "-C", clone, "merge-base", "--is-ancestor", best, sha]).returncode == 0:
+            best = sha
+    return best
+
+
+def check_vendored(tree, d, n, x, where, a, offline, main):
+    """`main` is the same entry on the library's `main`: what was read there counts as read."""
     rel = posix(os.path.join(d, x.get("path", "")))
     path = os.path.join(tree.root, rel)
     files = sorted(posix(os.path.relpath(os.path.join(dd, f), path))
@@ -1003,7 +1034,8 @@ def check_vendored(tree, d, n, x, where, a, offline):
             newest = next((t for t in run(["git", "-C", clone, "tag", "--sort=-v:refname"]).stdout.split()
                            if re.search(r"\d", t) and not re.search(r"(?i)rc|beta|alpha|dev|pre", t)), "")
             pin = run(["git", "-C", clone, "describe", "--tags", commit]).stdout.strip()
-            since = x.get("upstream-reviewed") or commit
+            since = read_up_to(clone, x.get("upstream-reviewed"), commit,
+                               main.get("upstream-reviewed"), main.get("commit"))
             changed = sorted({os.path.basename(p) for p in run(
                 ["git", "-C", clone, "diff", "--name-only", since, head]).stdout.split()} & theirs_names)
             fresh = "upstream current" if behind == 0 else f"{behind} upstream commits since" + (
@@ -1014,13 +1046,13 @@ def check_vendored(tree, d, n, x, where, a, offline):
             subjects = run(["git", "-C", clone, "log", "--format=%s", f"{since}..{head}", "--", *ours_paths]
                            ).stdout.splitlines() if ours_paths else []
             kinds = classify(subjects)
-            fork_note = check_fork(clone, head, ours_paths, n, x, where, a)
+            fork_note = check_fork(clone, head, ours_paths, n, x, where, a, main)
             counts = ", ".join(f"{len(v)} {k}" for k, v in kinds.items() if v)
             if changed:
                 a.need(where, f"{n}: upstream changed {len(changed)} of our files since "
                        f"{since[:9]} ({', '.join(changed[:6])}{' …' if len(changed) > 6 else ''}; "
                        f"{counts or 'no commit subjects'}) — read the commits, then update or set "
-                       f"`upstream-reviewed = \"{head}\"`")
+                       f"`upstream-reviewed = \"{head}\"`" + (" on its main" if main else ""))
             if kinds["security"]:
                 tier = (1,
                         f"{len(kinds['security'])} security-class fix(es) to our files: " + "; ".join(kinds["security"][:3]))
@@ -1048,7 +1080,7 @@ def check_vendored(tree, d, n, x, where, a, offline):
     a.say(f"  {n:<16} vendored  {' '.join(status):<22} {fresh:<40} {adv}")
 
 
-def check_fork(clone, head, ours_paths, n, x, where, a):
+def check_fork(clone, head, ours_paths, n, x, where, a, main):
     """A fork we follow instead of its original (`fork-of`) is watched both ways: why we follow
     it is on record (`fork-reason`), and work the ORIGINAL does to our files that the fork does
     not carry needs action — the original may have woken up, or fixed something the fork lacks.
@@ -1067,7 +1099,7 @@ def check_fork(clone, head, ours_paths, n, x, where, a):
     if r.returncode != 0:
         a.need(where, f"{n}: the original {orig} could not be read ({r.stderr.strip()[-120:]})")
         return ""
-    since = x.get("fork-of-reviewed")
+    since = read_up_to(clone, x.get("fork-of-reviewed"), main.get("fork-of-reviewed"))
     rng = f"{since}..refs/fork-of/head" if since else f"{head}..refs/fork-of/head"
     missing = run(["git", "-C", clone, "log", "--format=%h %s", rng, "--", *ours_paths]).stdout.splitlines()
     if since:   # what was read up to `since` and is still not in the fork
@@ -1369,6 +1401,8 @@ def main():
     ap.add_argument("--check", action="store_true", help="print only what needs action")
     ap.add_argument("--no-libs", action="store_true", help="audit loft only")
     ap.add_argument("--repo", action="append", default=[], help="audit this local tree instead")
+    ap.add_argument("--main", metavar="FILE", help="the loft.toml of the --repo package on its repository's "
+                    "main: upstream changes read there count as read")
     ap.add_argument("--source", choices=("release", "main"), default="release",
                     help="libraries as released (default) or each repository's main")
     ap.add_argument("--offline", action="store_true", help="tree checks only")
@@ -1388,23 +1422,25 @@ def main():
     GATE, BINARY = args.gate, (os.path.abspath(args.binary) if args.binary else None)
     a = Audit()
     if args.repo:
-        trees = [(os.path.basename(os.path.abspath(r)), lambda r=r: os.path.abspath(r)) for r in args.repo]
+        main_of = (lambda: read_manifest(args.main).get("thirdparty") or {}) if args.main else None
+        trees = [(os.path.basename(os.path.abspath(r)), lambda r=r: os.path.abspath(r), main_of) for r in args.repo]
     else:
         sha = run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"]).stdout.strip()
         dirty = " + uncommitted" if run(["git", "-C", ROOT, "status", "--porcelain"]).stdout.strip() else ""
-        trees = [(f"loft (this checkout, {sha}{dirty})", lambda: ROOT)]
+        trees = [(f"loft (this checkout, {sha}{dirty})", lambda: ROOT, None)]
         if not args.no_libs:
             try:
                 trees += registry_trees(args.source)
             except (urllib.error.URLError, RuntimeError, OSError, ValueError) as e:
                 a.need("libraries", f"the registry index could not be read ({e}) — no library was audited")
-    for label, root in trees:
+    for label, root, main_of in trees:
         try:
             r = root()
-        except (urllib.error.URLError, RuntimeError, OSError, tarfile.TarError) as e:
+            main = main_of() if main_of and not OFFLINE else {}
+        except (urllib.error.URLError, RuntimeError, OSError, tarfile.TarError, tomllib.TOMLDecodeError) as e:
             a.need(label, f"could not be fetched ({e})")
             continue
-        t = Tree(label, r, is_loft=is_loft_tree(r))
+        t = Tree(label, r, is_loft=is_loft_tree(r), main=main)
         audit_tree(t, a, args.offline)
     if args.release:
         for k, (t, why) in sorted(TIERS.items()):
