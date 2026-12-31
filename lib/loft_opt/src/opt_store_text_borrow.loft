@@ -1223,15 +1223,15 @@ pub fn versioned_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, 
   }
   body = def.code[0]!;
   yields = [false];
-  loops: vector<ir::Block> = [];
+  has_loops = [false];
   opt_non_sentinel::walk(body, fn(n: ir::Node) {
     match n {
       NdYield { inner: _ } => { yields[0] = true; },
-      NdLoop { block } => { if block[0].name == "For loop" && len(block[0].operators) > 0 { loops += [block[0]]; } },
+      NdLoop { block } => { if block[0].name == "For loop" && len(block[0].operators) > 0 { has_loops[0] = true; } },
       _ => {},
     }
   });
-  if yields[0]! {
+  if yields[0]! || !has_loops[0]! {
     return out;
   }
   vars = def.variables.variables;
@@ -1251,54 +1251,61 @@ pub fn versioned_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, 
   }
   w = opt_writes::new_writes(b);
   opt_writes::set_home(b, w, d);
-  for lp in loops {
-    head = opt_text_borrow::text_walk_head(b, lp.operators[0]!) ?? continue;
-    p = head.loop_var;
-    if p < 0 || p >= count || (sliced[head.vec] ?? false) || !is_text(vars[p]!.type_def[0]!) {
-      continue;
-    }
-    writes = false;
-    for s in lp.operators {
-      if s#index > 0 && !writes && opt_writes::may_write_store_without(b, w, s, sets, bufs) {
-        writes = true;
-      }
-    }
-    if !writes {
-      continue;
-    }
-    r = single_dep_param_root(vars, head.vec);
-    if r < 0 || r == rb || !names_a_store(vars[r]!.type_def[0]!) {
-      continue;
-    }
-    ok = true;
-    for s in lp.operators {
-      if s#index > 0 && ok && opt_text_borrow::text_escapes(b, s, p) {
-        ok = false;
-      }
-    }
-    if ok {
-      w.skip_sets = sets;
-      w.skip_bufs = bufs;
-      for s in lp.operators {
-        if s#index > 0 && ok && foreign_store_writer(b, w, s, minted, d) {
-          ok = false;
+  opt_non_sentinel::walk(body, fn(n: ir::Node) {
+    match n {
+      NdLoop { block } => {
+        lp = block[0];
+        if lp.name == "For loop" && len(lp.operators) > 0 {
+          head = opt_text_borrow::text_walk_head(b, lp.operators[0]!);
+          if head != null {
+            p = head!.loop_var;
+            if p >= 0 && p < count && !(sliced[head!.vec] ?? false) && is_text(vars[p]!.type_def[0]!) {
+              writes = false;
+              for s in lp.operators {
+                if s#index > 0 && !writes && opt_writes::may_write_store_without(b, w, s, sets, bufs) {
+                  writes = true;
+                }
+              }
+              if writes {
+                r = single_dep_param_root(vars, head!.vec);
+                if r >= 0 && r != rb && names_a_store(vars[r]!.type_def[0]!) {
+                  ok = true;
+                  for s in lp.operators {
+                    if s#index > 0 && ok && opt_text_borrow::text_escapes(b, s, p) {
+                      ok = false;
+                    }
+                  }
+                  if ok {
+                    w.skip_sets = sets;
+                    w.skip_bufs = bufs;
+                    for s in lp.operators {
+                      if s#index > 0 && ok && foreign_store_writer(b, w, s, minted, d) {
+                        ok = false;
+                      }
+                    }
+                    w.skip_sets = [];
+                    w.skip_bufs = [];
+                  }
+                  if ok {
+                    replaced = false;
+                    for vw in out {
+                      if vw.var == p {
+                        vw.root = r;
+                        replaced = true;
+                      }
+                    }
+                    if !replaced {
+                      out += [VersionedWalk { var: p, root: r }];
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
-      }
-      w.skip_sets = [];
-      w.skip_bufs = [];
+      },
+      _ => {},
     }
-    if ok {
-      replaced = false;
-      for vw in out {
-        if vw.var == p {
-          vw.root = r;
-          replaced = true;
-        }
-      }
-      if !replaced {
-        out += [VersionedWalk { var: p, root: r }];
-      }
-    }
-  }
+  });
   out
 }

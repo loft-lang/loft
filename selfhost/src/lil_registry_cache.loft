@@ -7,7 +7,7 @@
 // trusted key signed them, how old they are, and never going back to an older one
 // (PKG_REGISTRY_TRUST.md).  Also where a package is unpacked, in one step.
 
-use crt;
+use crt_os;
 use scratch;
 use process;
 use lil_integrity;
@@ -112,7 +112,7 @@ pub fn read_or_empty(path: text) -> vector<u8> {
 
 // A name beside `path` no other run uses at this moment (loft#1045).
 fn scratch_name(path: text) -> text {
-  "{path}.tmp{crt::scratch_tag()}"
+  "{path}.tmp{crt_os::scratch_tag()}"
 }
 
 // Put `bytes` at `path` in one step: a reader meets the whole old file or the whole new one.
@@ -123,7 +123,7 @@ pub fn replace_file(path: text, bytes: const vector<u8>) -> boolean {
   if !write_bytes(tmp, bytes) {
     return false;
   }
-  if crt::windows() {
+  if crt_os::windows() {
     // (`move` takes no name that is there, and a Windows without a shell has no `mv`.)
     _ = delete(path);
     return move(tmp, path).ok();
@@ -176,10 +176,10 @@ pub fn ask(url: text, scratch_dir: text, seconds: integer) -> Answer {
   why = "";
   absent = false;
   got: vector<u8> = [];
-  most = crt::max_download();
+  most = crt_os::max_download();
   too_long = "response is larger than the {human(most)} download ceiling — refusing it rather than handing back a truncated file; raise the ceiling with LOFT_MAX_DOWNLOAD=<size> (e.g. 1G, or 0 for no ceiling)";
   for asked in 0..3 {
-    if asked > 0 { crt::nap(if asked == 1 { 1000 } else { 4000 }); }
+    if asked > 0 { crt_os::nap(if asked == 1 { 1000 } else { 4000 }); }
     connect = min(15, seconds);
     c: process::Command = "curl -sSL --proto =http,https --connect-timeout {connect} --max-time {seconds} --max-filesize {if most > 0 { most } else { 9223372036854775807 }} -w %{{http_code}} -o {process::path(tmp)} --url {url}";
     r = c.run(timeout: (seconds + 5) * 1000);
@@ -559,7 +559,7 @@ pub fn read_copy(dir: text, doc: const Document, trust: const Trust) -> Copy {
     if out.problem == "" || i == 4 {
       break;
     }
-    crt::nap(10);
+    crt_os::nap(10);
   }
   out
 }
