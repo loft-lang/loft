@@ -304,12 +304,16 @@ pub fn arg_reaches(b: ir::Bundle, f: ir::Function, variants: vector<integer>, a:
   }
 }
 
+// Is `nm` an operator that only reads the records it is handed?
+pub fn reads_store(nm: text) -> boolean {
+  nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpSize") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpEqRef" || nm == "OpNeRef"
+}
+
 // The `Call` arm of `disturbs`, for one call node.
 pub fn disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args: vector<ir::Node>, rd: integer) -> text {
   def = b.data.definitions[op]!;
   nm = def.name;
-  reader = nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpSize") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpEqRef" || nm == "OpNeRef";
-  if reader {
+  if reads_store(nm) {
     return "";
   }
   loft_fn = binds::loft_defined(b, op) && !nm.starts_with("Op");

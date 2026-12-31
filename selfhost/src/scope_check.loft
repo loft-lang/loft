@@ -58,6 +58,7 @@ use scope_move_elide;
 use scope_compact;
 use scope_host_store;
 use scope_host_result;
+use scope_lent_answer;
 use scope_rebind_place;
 use scope_null_exit;
 use scope_stored_refs;
@@ -509,6 +510,17 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       relayout_host_result(b, hs, ivs_out);
     }
     relayout_host_result(b, hd, ivs_out);
+  }
+  // `@FR-R-LentAnswer` — an answer inside an argument is handed up as a view where the caller only
+  // reads it: decided on every body's settled IR, with every release in place.
+  for lt in scope_lent_answer::rewrite_program(b, from, settled) {
+    for _ in len(settled)..len(b.data.definitions) {
+      settled += [true];
+    }
+    for _ in len(ivs_out)..len(b.data.definitions) {
+      ivs_out += [empty_iv];
+    }
+    relayout_host_result(b, lt, ivs_out);
   }
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
   // last of its names to let go, decided by store identity at each let-go point.

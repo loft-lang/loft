@@ -1,0 +1,130 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-LentAnswer` — the answer of a function is a copy (`@FR-F-Ret`, `@FR-B-Copy`), and the
+// copy is left out only where no program can see it.  Each routine here can: it writes the answer,
+// or writes, moves or releases the list it was copied from while the answer is still read.
+//
+// HOLDS: the answer keeps the two elements it had, and the list has what was written to it, on
+// both backends.
+// CHANNEL: the asserts, and the leak check of the run.
+
+struct P { x: integer }
+struct Bx { ps: vector<P>, more: vector<Bx> }
+struct Hold { b: Bx }
+struct Outer { b: Bx, k: integer }
+
+// The hook stands on types of its own: it holds back every answer whose records it can reach.
+struct Dp { x: integer }
+struct Db { ps: vector<Dp> }
+struct Guard { b: reference<Db>, n: integer }
+operator drop(self: Guard) { self.b.ps += [Dp { x: self.n }]; }
+
+fn mk() -> Bx { Bx { ps: [P { x: 1 }, P { x: 2 }], more: [] } }
+fn parts(b: Bx) -> vector<P> { b.ps }
+fn grow(b: Bx) { b.ps += [P { x: 9 }]; }
+fn pick(a: Bx, b: Bx) -> vector<P> { b.ps += [P { x: 5 }]; a.ps }
+
+fn test_the_answer_is_written() {
+  b = mk();
+  for p in parts(b) { p.x += 10; }
+  assert(b.ps[0]!.x == 1, "through the loop variable: {b.ps}");
+  k = parts(b);
+  k[0]!.x = 7;
+  k += [P { x: 3 }];
+  assert(len(k) == 3 && len(b.ps) == 2 && b.ps[0]!.x == 1, "through a local: {b.ps}");
+  h = Bx { ps: parts(b), more: [] };
+  h.ps[1]!.x = 50;
+  assert(b.ps[1]!.x == 2, "in a field: {b.ps}");
+}
+
+fn test_the_list_grows_in_the_loop() {
+  b = mk();
+  n = 0;
+  for p in parts(b) { grow(b); n += p.x; }
+  assert(n == 3 && len(b.ps) == 4, "by a call: {n} {len(b.ps)}");
+  b = mk();
+  a = &b;
+  n = 0;
+  for p in parts(b) { a.ps += [P { x: 9 }]; n += p.x; }
+  assert(n == 3 && len(b.ps) == 4, "through a link: {n} {len(b.ps)}");
+  b = mk();
+  add = fn() { b.ps += [P { x: 9 }]; };
+  n = 0;
+  for p in parts(b) { add(); n += p.x; }
+  assert(n == 3 && len(b.ps) == 4, "through a closure: {n} {len(b.ps)}");
+  c = mk();
+  assert(both(c, c) == 34, "through a second name of the argument: {len(c.ps)}");
+}
+
+fn both(b: Bx, a: Bx) -> integer { n = 0; for p in parts(b) { grow(a); n += p.x; } n * 10 + len(b.ps) }
+
+fn swaps(a: Outer, b: Bx?, n: integer) {
+  if n > 0 { swaps(a, a.b, n - 1); } else if b != null { b!.ps += [P { x: 9 }]; }
+}
+
+fn test_a_recursion_writes_it() {
+  o = Outer { b: mk(), k: 0 };
+  n = 0;
+  for p in parts(o.b) { swaps(o, null, 1); n += p.x; }
+  assert(n == 3 && len(o.b.ps) == 4, "one call further in: {n} {len(o.b.ps)}");
+}
+
+fn hooked(b: Db) -> vector<Dp> { b.ps }
+fn held(b: Db) -> integer { g = Guard { b: &b, n: 7 }; g.n }
+
+fn test_a_drop_hook_writes_it() {
+  b = Db { ps: [Dp { x: 1 }, Dp { x: 2 }] };
+  n = 0;
+  for p in hooked(b) { n += held(b) + p.x; }
+  assert(n == 17 && len(b.ps) == 4, "7 + 1 and 7 + 2: {n} {len(b.ps)}");
+}
+
+fn test_the_function_writes_it() {
+  b = mk();
+  assert(len(pick(b, b)) == 3, "written before it is answered: {len(b.ps)}");
+}
+
+fn test_the_holder_gets_a_new_value() {
+  b = mk();
+  k = parts(b);
+  b = Bx { ps: [], more: [] };
+  assert(len(k) == 2 && k[1]!.x == 2 && len(b.ps) == 0, "the whole record: {len(k)}");
+  c = mk();
+  m = parts(c);
+  c.ps = [];
+  assert(len(m) == 2, "its list: {len(m)}");
+  h = Hold { b: mk() };
+  q = parts(h.b);
+  h.b = Bx { ps: [], more: [] };
+  assert(len(q) == 2, "a member: {len(q)}");
+}
+
+fn turns(b: Bx) -> iterator<integer> { for p in parts(b) { yield p.x; } }
+
+fn test_a_turn_writes_it() {
+  b = mk();
+  n = 0;
+  #ends "with the list"
+  for x in turns(b) { b.ps += [P { x: 100 }]; n += x; }
+  assert(n == 3, "the generator reads what it was handed: {n}");
+}
+
+fn given() -> vector<P> { b = mk(); parts(b) }
+
+fn test_the_answer_outlives_the_holder() {
+  v = given();
+  v += [P { x: 3 }];
+  assert(len(v) == 3 && v[0]!.x == 1, "handed on: {v}");
+}
+
+fn main() {
+  test_the_answer_is_written();
+  test_the_list_grows_in_the_loop();
+  test_a_recursion_writes_it();
+  test_a_drop_hook_writes_it();
+  test_the_function_writes_it();
+  test_the_holder_gets_a_new_value();
+  test_a_turn_writes_it();
+  test_the_answer_outlives_the_holder();
+}

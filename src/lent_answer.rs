@@ -577,7 +577,7 @@ fn lendable(data: &Data, f: u32) -> Result<Vec<usize>, &'static str> {
 fn hook_reaches(data: &Data, reach: &Reach) -> bool {
     (0..data.definitions()).any(|d| {
         let own = match data.def_type(d) {
-            DefType::Struct => Type::Reference(d, Deps::none()),
+            DefType::Struct | DefType::EnumValue => Type::Reference(d, Deps::none()),
             DefType::Enum => Type::Enum(d, true, Deps::none()),
             _ => return false,
         };

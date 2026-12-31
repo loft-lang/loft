@@ -1889,7 +1889,11 @@ fn def_reaches(
     data.def(d)
         .attributes()
         .iter()
-        .any(|a| type_reaches(data, &a.typedef, target, seen))
+        // A type's methods stand among its attributes; a value of it holds none of them.
+        .any(|a| {
+            !matches!(a.typedef.base(), Type::Routine(_))
+                && type_reaches(data, &a.typedef, target, seen)
+        })
         || data
             .children_of(d)
             .into_iter()

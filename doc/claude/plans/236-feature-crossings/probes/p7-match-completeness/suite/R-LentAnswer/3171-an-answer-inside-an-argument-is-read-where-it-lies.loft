@@ -1,0 +1,108 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-LentAnswer` — a function that answers a list inside its argument answers a copy
+// (`@FR-F-Ret`), and a caller that only reads the answer is handed a view of the list instead.  No
+// program can tell, so every routine here reads such an answer in one way (a walk, an index, `len`,
+// `==`, another function) and checks the value: with an answer that lies in the argument, with one
+// the function makes itself, and with one whose holder is absent, which reads as an empty list.
+//
+// HOLDS: the values computed by hand beside each assert, on both backends, with nothing leaked and
+// nothing released twice; `LOFT_NO_LENT_ANSWER=1` answers the same.
+// CHANNEL: the asserts, and the leak check of the run.
+
+struct P { x: integer }
+struct In { ps: vector<P>, opt: Bx? }
+struct Bx { ps: vector<P>, more: vector<Bx>, inn: In }
+struct Row { k: integer, ps: vector<P> }
+struct Table { h: hash<Row[k]> }
+enum Tree { Leaf, Node { kids: vector<Tree>, v: integer } }
+
+fn parts(b: Bx) -> vector<P> { b.ps }
+fn below(b: Bx) -> vector<Bx> { b.more }
+fn either(a: Bx, b: Bx, c: boolean) -> vector<P> { if c { a.ps } else { b.ps } }
+fn first(v: vector<Bx>) -> vector<P> { v[0].ps }
+fn deep(v: vector<Bx>) -> vector<P> { v[0].inn.ps }
+fn last(v: vector<Bx>) -> vector<Bx> { v[-1].more }
+fn row(t: Table, k: integer) -> vector<P> { t.h[k]!.ps }
+fn chosen(b: Bx) -> vector<P> { if b.inn.opt == null { return b.ps; } b.inn.opt!.ps }
+fn kids(t: Tree) -> vector<Tree> { match t { Node { kids } => kids, Leaf => [] } }
+
+fn empty() -> In { In { ps: [], opt: null } }
+fn mk() -> Bx { Bx { ps: [P { x: 1 }, P { x: 2 }], more: [], inn: empty() } }
+fn two() -> vector<Bx> {
+  b = Bx { ps: [P { x: 4 }], more: [mk()], inn: In { ps: [P { x: 5 }, P { x: 6 }], opt: null } };
+  [b, Bx { ps: [], more: [b, mk()], inn: In { ps: [], opt: b } }]
+}
+
+// 1, 2 and the length 2: 122.
+fn digits(v: vector<P>) -> integer { n = 0; for p in v { n = n * 10 + p.x; } n * 10 + len(v) }
+fn same(a: vector<P>, b: vector<P>) -> boolean { a == b }
+
+fn count(t: Tree) -> integer { n = 1; for k in kids(t) { n += count(k); } n }
+fn count_all(b: Bx) -> integer { n = len(parts(b)); for m in below(b) { n += count_all(m); } n }
+fn text_of(b: Bx) -> text { s = ""; for p in parts(b) { s += "{p.x},"; } s }
+
+fn test_a_walk() {
+  t = Node { kids: [Node { kids: [], v: 1 }, Leaf, Node { kids: [Leaf, Leaf], v: 2 }], v: 3 };
+  assert(count(t) == 6, "a tree of 6: {count(t)}");
+  v = two();
+  assert(count_all(v[0]!) == 3, "1 and 2 below: {count_all(v[0]!)}");
+  assert(count_all(v[1]!) == 5, "0, then 1 with 2, then 2: {count_all(v[1]!)}");
+  assert(text_of(mk()) == "1,2,", "in order: {text_of(mk())}");
+  n = 0;
+  for p in parts(mk()) { n += p.x; }
+  assert(n == 3, "of a value made for the call: {n}");
+}
+
+fn test_a_choice() {
+  a = mk();
+  b = mk();
+  b.ps += [P { x: 3 }];
+  n = 0;
+  for p in either(a, b, true) { n += p.x; }
+  for p in either(a, b, false) { n += p.x * 10; }
+  assert(n == 63, "3 of the first and 6 of the second: {n}");
+}
+
+fn read_first(e: vector<Bx>) -> text { a = first(e); m = 0; for p in a { m += p.x; } "{digits(a)} {a[0] == null} {m} {len(a)}" }
+fn read_deep(e: vector<Bx>) -> text { a = deep(e); k = 0; for i in 0..len(a) { k += a[i].x * (i + 1); } "{digits(a)} {k} {a[-1] == null}" }
+fn read_last(e: vector<Bx>) -> text { a = last(e); k = 0; for q in a { k += digits(q.ps); } "{len(a)} {k}" }
+fn read_one(e: vector<Bx>) -> text { a = first(e); if len(a) == 0 { return "none"; } q = a[len(a) - 1]; "{q.x}" }
+
+fn test_an_absent_holder() {
+  e: vector<Bx> = [];
+  assert(read_first(e) == "0 true 0 0", "nothing there: {read_first(e)}");
+  assert(read_first(two()) == "41 false 4 1", "one: {read_first(two())}");
+  assert(read_deep(e) == "0 0 true", "nothing there: {read_deep(e)}");
+  assert(read_deep(two()) == "562 17 false", "5 + 2 * 6: {read_deep(two())}");
+  assert(read_last(e) == "0 0", "nothing there: {read_last(e)}");
+  assert(read_last(two()) == "2 163", "41 + 122: {read_last(two())}");
+  assert(read_one(e) == "none" && read_one(two()) == "4", "an element of it");
+}
+
+fn read_chosen(b: Bx) -> integer { a = chosen(b); digits(a) }
+fn read_same(b: Bx, c: Bx) -> boolean { x = chosen(b); y = chosen(c); same(x, y) }
+fn read_row(t: Table, k: integer) -> integer { a = row(t, k); digits(a) * 10 + len(row(t, k)) }
+
+fn test_a_place_further_in() {
+  v = two();
+  assert(read_chosen(v[0]!) == 41 && read_chosen(v[1]!) == 41, "its own list, and the one of its member");
+  assert(read_same(v[0]!, v[1]!) && !read_same(v[0]!, mk()), "two answers beside each other");
+  t = Table { h: [Row { k: 3, ps: [P { x: 8 }] }] };
+  assert(read_row(t, 3) == 811, "in a row of a hash: {read_row(t, 3)}");
+}
+
+fn test_a_new_holder_each_round() {
+  n = 0;
+  for _ in 0..3 { b = mk(); k = parts(b); n += len(k) + k[0]!.x; }
+  assert(n == 9, "3 rounds of 2 + 1: {n}");
+}
+
+fn main() {
+  test_a_walk();
+  test_a_choice();
+  test_an_absent_holder();
+  test_a_place_further_in();
+  test_a_new_holder_each_round();
+}
