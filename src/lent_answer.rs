@@ -44,7 +44,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
         if sites.is_empty() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
         for site in &sites {
             let twin = *callees
                 .twins
@@ -52,12 +52,12 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
                 .or_insert_with(|| lent_body(data, site.callee, &callees.masks[&site.callee]));
             retarget(&mut code, site, twin);
             if let Some(v) = site.answer {
-                let vars = &mut data.definitions[d_nr as usize].variables;
+                let vars = &mut data.bodies[d_nr as usize].variables;
                 let tp = with_roots(vars.tp(v), &site.roots);
                 vars.set_type(v, tp);
             }
         }
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
         let _census = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
         crate::rewrite_census::fired("R-LentAnswer", sites.len());
     }
@@ -117,7 +117,7 @@ fn var_of(v: &Value) -> Option<u16> {
 
 /// The attribute position of `f`'s hidden return buffer.
 fn buffer_at(data: &Data, f: u32) -> Option<usize> {
-    let vars = data.def(f).variables();
+    let vars = data.body(f).variables();
     let buf = crate::scopes::hidden_return_buffer_var(f, vars, data)?;
     data.def(f)
         .attributes()
@@ -129,13 +129,15 @@ fn buffer_at(data: &Data, f: u32) -> Option<usize> {
 fn lent_calls(data: &Data, d_nr: u32, callees: &mut Callees, out: &mut Vec<Site>) {
     let def = data.def(d_nr);
     let mut found: Vec<(Option<u16>, &Value)> = Vec::new();
-    find_calls(def.code(), data, &mut found);
+    find_calls(data.body(d_nr).code(), data, &mut found);
     for (answer, call) in found {
         let Value::Call(f, args) = call.unspan() else {
             continue;
         };
         let verdict = admit(data, d_nr, answer, *f, args, callees);
-        let shown = answer.map_or("the answer read in place", |v| def.variables().name(v));
+        let shown = answer.map_or("the answer read in place", |v| {
+            data.body(d_nr).variables().name(v)
+        });
         match verdict {
             Ok(site) => {
                 if crate::keys::trace_lent_answer() {
@@ -192,9 +194,8 @@ fn admit(
     args: &[Value],
     callees: &mut Callees,
 ) -> Result<Site, &'static str> {
-    let def = data.def(d_nr);
-    let vars = def.variables();
-    let code = def.code();
+    let vars = data.body(d_nr).variables();
+    let code = data.body(d_nr).code();
     if !crate::variants::in_reach(data, d_nr, f) {
         return Err("the function lies in a file compiled apart");
     }
@@ -535,28 +536,28 @@ fn disturbs(
 fn lendable(data: &Data, f: u32) -> Result<Vec<usize>, &'static str> {
     let def = data.def(f);
     if def.def_type != DefType::Function
-        || matches!(def.code(), Value::Null)
+        || data.bodied_elsewhere.contains(&f)
+        || matches!(data.body(f).code(), Value::Null)
         || !def.rust.is_empty()
         || !def.native.is_empty()
         || !def.type_params.is_empty()
         || def.closure_record != u32::MAX
         || def.returned_ref
-        || data.bodied_elsewhere.contains(&f)
         || def.name().contains('@')
     {
         return Err("the function has no plain body of its own");
     }
     let rd = element_of(def.returned()).ok_or("the answer is no list of records")?;
     let buf_at = buffer_at(data, f).ok_or("the function builds its answer in no buffer")?;
-    let vars = def.variables();
+    let vars = data.body(f).variables();
     let buf = vars.var(def.attributes()[buf_at].var_name());
     let mut masked: Vec<usize> = Vec::new();
-    let mut code = def.code().clone();
+    let mut code = data.body(f).code().clone();
     lend_exits(&mut code, &Exits::new(data, f, buf), &mut masked);
     if masked.is_empty() {
         return Err("no exit answers a place in a parameter");
     }
-    if def.code().any_node(&mut |n| {
+    if data.body(f).code().any_node(&mut |n| {
         matches!(
             n,
             Value::Yield(_) | Value::Parallel(_) | Value::CallRef(..) | Value::FnRef(..)
@@ -605,7 +606,7 @@ struct Exits<'a> {
 impl<'a> Exits<'a> {
     fn new(data: &'a Data, f: u32, buf: u16) -> Self {
         let def = data.def(f);
-        let vars = def.variables();
+        let vars = data.body(f).variables();
         let mut homes: HashMap<u16, Vec<usize>> = def
             .attributes()
             .iter()
@@ -614,7 +615,7 @@ impl<'a> Exits<'a> {
             .map(|(i, a)| (vars.var(a.var_name()), vec![i]))
             .collect();
         let mut binds: HashMap<u16, Vec<&Value>> = HashMap::new();
-        def.code().walk(&mut |n| {
+        data.body(f).code().walk(&mut |n| {
             if let Value::Set(x, rhs) = n
                 && !matches!(rhs.unspan(), Value::Null)
             {
@@ -769,17 +770,17 @@ fn lent_body(data: &mut Data, f: u32, mask: &Result<Vec<usize>, &'static str>) -
         "an answer lent from a parameter (@FR-R-LentAnswer)",
     );
     let buf_at = buffer_at(data, f).expect("a lending body has a buffer");
-    let vars = data.def(t).variables();
+    let vars = data.body(t).variables();
     let buf = vars.var(data.def(t).attributes()[buf_at].var_name());
     let params: Vec<u16> = mask
         .iter()
         .map(|&p| vars.var(data.def(t).attributes()[p].var_name()))
         .collect();
-    let mut code = std::mem::replace(&mut data.definitions[t as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[t as usize].code, Value::Null);
     lend_exits(&mut code, &Exits::new(data, f, buf), &mut Vec::new());
     name_parameters(&mut code, buf, &params);
+    data.bodies[t as usize].code = code;
     let def = &mut data.definitions[t as usize];
-    def.code = code;
     let mut deps: Vec<u16> = vec![buf_at as u16];
     deps.extend(mask.iter().map(|&p| p as u16));
     def.returned = def.returned.with_deps(&Deps::attrs(deps));

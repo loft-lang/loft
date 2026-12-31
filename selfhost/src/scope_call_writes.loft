@@ -310,14 +310,14 @@ pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boole
   mask
 }
 
-// The parameters the body of `def` writes through itself, whatever it calls (`write_through_params`).
-fn own_writes(b: ir::Bundle, def: ir::Definition) -> integer {
+// The parameters `body` writes through itself, whatever it calls (`write_through_params`).
+fn own_writes(b: ir::Bundle, body: ir::Body) -> integer {
   written: vector<integer> = [];
-  scope_value_struct::find_field_written_vars(b, def.code[0]!, written);
-  names_reach_their_places(b, def.variables, def.code[0]!, written);
+  scope_value_struct::find_field_written_vars(b, body.code[0]!, written);
+  names_reach_their_places(b, body.variables, body.code[0]!, written);
   mask = 0;
   for v in written {
-    if v >= 0 && v < 60 && scope_fn::is_argument(def.variables, v) && !(scope_fn::tp(def.variables, v) is TyRefVar) && !scope_fn::fn_label(def.variables, v).starts_with("__") {
+    if v >= 0 && v < 60 && scope_fn::is_argument(body.variables, v) && !(scope_fn::tp(body.variables, v) is TyRefVar) && !scope_fn::fn_label(body.variables, v).starts_with("__") {
       mask = mask | (1 << v);
     }
   }
@@ -342,18 +342,19 @@ pub fn written_masks(b: ir::Bundle) -> vector<integer> {
       }
       continue;
     }
-    if len(def.code) == 0 || (def.code[0]! is NdNull) {
+    body = &b.data.bodies[d]!;
+    if len(body.code) == 0 || (body.code[0]! is NdNull) {
       continue;
     }
-    masks[d] = own_writes(b, def);
-    collect_onward_calls(b, def.variables, def.code[0]!, onward);
+    masks[d] = own_writes(b, body);
+    collect_onward_calls(b, body.variables, body.code[0]!, onward);
     for _ in len(callers)..len(onward) / 3 {
       callers += [d];
     }
   }
   for k in 0..len(callers) {
     v = onward[3 * k + 2]!;
-    from = &b.data.definitions[callers[k]!]!;
+    from = &b.data.bodies[callers[k]!]!;
     func = &from.variables;
     if v < 60 && scope_fn::native_writes(b, onward[3 * k]!, onward[3 * k + 1]!) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::fn_label(func, v).starts_with("__") {
       masks[callers[k]!] = masks[callers[k]!]! | (1 << v);

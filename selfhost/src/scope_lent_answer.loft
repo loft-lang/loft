@@ -86,11 +86,11 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -
   }
   k = Known { masks: [], variants: [], read_key: [], read_ans: [], hooks: [], hooks_known: false, lends: [], twin_of: [], twin: [] };
   for d_nr in from..len(b.data.definitions) {
-    if !(settled[d_nr] ?? false) || b.data.definitions[d_nr]!.def_type != 1 || len(b.data.definitions[d_nr]!.code) == 0 {
+    if !(settled[d_nr] ?? false) || b.data.definitions[d_nr]!.def_type != 1 || len(b.data.bodies[d_nr]!.code) == 0 {
       continue;
     }
     found: vector<Found> = [];
-    find_calls(b, b.data.definitions[d_nr]!.code[0]!, found);
+    find_calls(b, b.data.bodies[d_nr]!.code[0]!, found);
     if len(found) == 0 {
       continue;
     }
@@ -98,10 +98,10 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -
     lent_calls(b, d_nr, found, k, sites);
     for site in sites {
       t = twin_for(b, k, site.callee);
-      b.data.definitions[d_nr].code = [retarget(b.data.definitions[d_nr]!.code[0]!, site, t)];
+      b.data.bodies[d_nr].code = [retarget(b.data.bodies[d_nr]!.code[0]!, site, t)];
       if site.answer >= 0 {
-        old = scope_fn::tp(b.data.definitions[d_nr]!.variables, site.answer);
-        b.data.definitions[d_nr].variables.variables[site.answer].type_def = [with_roots(old, site.roots)];
+        old = scope_fn::tp(b.data.bodies[d_nr]!.variables, site.answer);
+        b.data.bodies[d_nr].variables.variables[site.answer].type_def = [with_roots(old, site.roots)];
       }
     }
   }
@@ -231,7 +231,7 @@ fn lent_calls(b: ir::Bundle, d_nr: integer, found: vector<Found>, k: Known, out:
       out += [v.site];
     }
     if told {
-      shown = if c.answer < 0 { "the answer read in place" } else { b.data.definitions[d_nr]!.variables.variables[c.answer]!.name };
+      shown = if c.answer < 0 { "the answer read in place" } else { b.data.bodies[d_nr]!.variables.variables[c.answer]!.name };
       if v.why == "" {
         eprintln("[lent-answer] fn={b.data.definitions[d_nr]!.name} {shown} views what {b.data.definitions[c.callee]!.name} answers");
       } else {
@@ -254,8 +254,8 @@ fn admit(b: ir::Bundle, d_nr: integer, c: Found, k: Known) -> Verdict {
   if l.why != "" {
     return refuse(l.why);
   }
-  f = b.data.definitions[d_nr]!.variables;
-  code = b.data.definitions[d_nr]!.code[0]!;
+  f = b.data.bodies[d_nr]!.variables;
+  code = b.data.bodies[d_nr]!.code[0]!;
   at = buffer_at(b, c.callee);
   buffer = if at >= 0 && at < len(c.args) { var_of(c.args[at]!) } else { -1 };
   if buffer < 0 {
@@ -710,7 +710,7 @@ fn lends_of(b: ir::Bundle, f: integer, k: Known) -> Lends {
 // `f` lends none, "" where it does.
 fn lendable(b: ir::Bundle, k: Known, f: integer, masked: vector<integer>) -> text {
   def = &b.data.definitions[f]!;
-  if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) || def.rust != "" || def.native != "" || len(def.type_params) > 0 || (def.closure_record != 4294967295 && def.closure_record >= 0) || def.returned_ref || (b.data.answers_elsewhere[f] ?? 0) > 0 || def.name.contains("@") {
+  if def.def_type != 1 || len(b.data.bodies[f]!.code) == 0 || (b.data.bodies[f]!.code[0]! is NdNull) || def.rust != "" || def.native != "" || len(def.type_params) > 0 || (def.closure_record != 4294967295 && def.closure_record >= 0) || def.returned_ref || (b.data.answers_elsewhere[f] ?? 0) > 0 || def.name.contains("@") {
     return "the function has no plain body of its own";
   }
   rd = answered(b, f);
@@ -721,12 +721,12 @@ fn lendable(b: ir::Bundle, k: Known, f: integer, masked: vector<integer>) -> tex
   if at < 0 {
     return "the function builds its answer in no buffer";
   }
-  e = exits_of(b, f, binds::var_named(def.variables, def.attributes[at]!.name));
-  _ = lend_exits(b, def.code[0]!, e, masked);
+  e = exits_of(b, f, binds::var_named(b.data.bodies[f]!.variables, def.attributes[at]!.name));
+  _ = lend_exits(b, b.data.bodies[f]!.code[0]!, e, masked);
   if len(masked) == 0 {
     return "no exit answers a place in a parameter";
   }
-  if any_node(def.code[0]!, fn(n: ir::Node) -> boolean { n is NdYield | NdParallel | NdCallRef | NdFnRef }) {
+  if any_node(b.data.bodies[f]!.code[0]!, fn(n: ir::Node) -> boolean { n is NdYield | NdParallel | NdCallRef | NdFnRef }) {
     return "the function suspends, forks or calls a function value";
   }
   for a in def.attributes {
@@ -791,10 +791,11 @@ struct Bound {
 
 fn exits_of(b: ir::Bundle, f: integer, buf: integer) -> Exits {
   def = &b.data.definitions[f]!;
-  vars = &def.variables;
+  body = &b.data.bodies[f]!;
+  vars = &body.variables;
   e = Exits { clear: scope_fn::def_nr(b, "OpClearVector"), append: scope_fn::def_nr(b, "OpAppendVector"), replace: scope_fn::def_nr(b, "OpReplaceVector"), buf: buf, local: [], home: [] };
   bound: vector<Bound> = [];
-  _ = any_node(def.code[0]!, fn(n: ir::Node) -> boolean {
+  _ = any_node(body.code[0]!, fn(n: ir::Node) -> boolean {
     match n {
       NdSet { var, inner } => if !is_null(inner) { bound += [Bound { var: var, value: inner }]; },
       _ => {}
@@ -1007,11 +1008,11 @@ fn twin_for(b: ir::Bundle, k: Known, f: integer) -> integer {
   t = scope_variants::add_twin(b, f, "{b.data.definitions[f]!.name}@ln{bits}", "an answer lent from a parameter (@FR-R-LentAnswer)");
   at = buffer_at(b, f);
   def = &b.data.definitions[t]!;
-  buf = binds::var_named(def.variables, def.attributes[at]!.name);
-  params = [for p in mask { binds::var_named(def.variables, def.attributes[p]!.name) }];
+  buf = binds::var_named(b.data.bodies[t]!.variables, def.attributes[at]!.name);
+  params = [for p in mask { binds::var_named(b.data.bodies[t]!.variables, def.attributes[p]!.name) }];
   moved: vector<integer> = [];
-  code = name_parameters(lend_exits(b, def.code[0]!, exits_of(b, f, buf), moved), buf, params);
-  b.data.definitions[t].code = [code];
+  code = name_parameters(lend_exits(b, b.data.bodies[t]!.code[0]!, exits_of(b, f, buf), moved), buf, params);
+  b.data.bodies[t].code = [code];
   returned = b.data.definitions[t]!.returned[0] ?? ir::TyVoid;
   b.data.definitions[t].returned = [ir_pass_tree::with_deps(returned, [at] + mask)];
   k.twin_of += [f];
