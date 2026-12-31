@@ -12,6 +12,7 @@
 /// Optimised IR to bytecode.
 pub mod compile {
     pub use crate::compile::{byte_code, byte_code_with_store, close_program, show_code};
+    pub(crate) use crate::compile::{escape_text, unescape_text};
 }
 
 /// Breakpoints, stepping and watches.
