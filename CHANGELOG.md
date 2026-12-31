@@ -229,12 +229,15 @@ for a removal, a reverse and an insert, in the line itself or in the functions i
 removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
 an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
+Not covered yet: a function that is handed a function value and calls it, `v[1].n = g(v, one)`.  There the write still
+lands in the record that stands at position 1 afterwards.  Take the value first there too.
 
 **A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
 with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
 `d#index` now follow their element, as they do beside an insert in the body itself, whatever the function was
 handed: the list, the record that holds it, or a function value.  A function that removes one element through
-the record is followed too; one that sorts, reverses, or both inserts and removes is not.  A program that
+the record is followed too; one that sorts, reverses, or both inserts and removes is not, nor is one that calls a
+function value it was handed: `d` is a copy after it.  A program that
 relied on `d` being a copy says so with a name: `c = d; f(e); c.n = 9;`.
 
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with

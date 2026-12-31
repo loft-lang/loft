@@ -2301,7 +2301,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
   if all_plain_names {
     for pl in places {
       pnm = match e.p.nodes[pl] { SName { name: pn } => pn, _ => "" };
-      pre_vars += [binding_var(e, vars, pnm)];
+      pre_vars += [destructured_var(e, vars, pnm)];
       // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
       if pnm != "_" {
         el_binder_refusal::refuse_binder_assign(e, vars, e.at, pl);
@@ -2451,7 +2451,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      bv = if all_plain_names { pre_vars[pl#index]! } else { binding_var(e, vars, bnm) };
+      bv = if all_plain_names { pre_vars[pl#index]! } else { destructured_var(e, vars, bnm) };
       if bv < 0 {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -2617,7 +2617,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     // (On the first pass a member naming a type declared below is still its stub: the name is
     // bound, and the second pass reads the member as the type it resolved to.)
     if e.first_pass && nm != "" && el_types::is_unknown(etb) {
-      uv = if all_plain_names { pre_vars[i]! } else { binding_var(e, vars, nm) };
+      uv = if all_plain_names { pre_vars[i]! } else { destructured_var(e, vars, nm) };
       if uv >= 0 {
         el_vars::set_defined(vars, uv);
         steps += [el_ir::v_set(uv, ir::NdTupleGet { var: tmp, idx: i })];
@@ -2675,7 +2675,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    v = if all_plain_names { pre_vars[i]! } else { binding_var(e, vars, nm) };
+    v = if all_plain_names { pre_vars[i]! } else { destructured_var(e, vars, nm) };
     if v < 0 {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -2750,6 +2750,18 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     steps += [el_ir::v_set(v, read)];
   }
   ex(ir::NdInsert { items: steps }, ir::TyVoid)
+}
+
+// The variable of a name a destructure binds.  `check_block_scope` at a binding name: a new binding, or one
+// whose block ended, is bound here, so a later block may bind the name at another type (`@FR-B-Scope`).
+fn destructured_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
+  known = el_vars::var(vars, name);
+  was_ended = known >= 0 && el_vars::binding_ended(vars, known);
+  v = binding_var(e, vars, name);
+  if v >= 0 && name != "_" && ((was_ended && v == known) || !el_vars::binding_recorded(vars, v)) {
+    el_vars::record_binding(vars, v);
+  }
+  v
 }
 
 // `Parser::parse_var` for the name a binding writes: on the first pass a name that is not a

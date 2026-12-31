@@ -1387,8 +1387,38 @@ pub fn nodes_equal_unspanned(a: ir::Node, b: ir::Node) -> boolean {
       },
       _ => false
     },
+    NdCallRef { var: va } => match ub { NdCallRef { var: vb } => va == vb && kids_equal_unspanned(ua, ub), _ => false },
+    NdLoop { block: ba } => match ub { NdLoop { block: bb } => ba[0]!.name == bb[0]!.name && kids_equal_unspanned(ua, ub), _ => false },
+    NdTuple => ub is NdTuple && kids_equal_unspanned(ua, ub),
+    NdDrop => ub is NdDrop && kids_equal_unspanned(ua, ub),
+    NdReturn => ub is NdReturn && kids_equal_unspanned(ua, ub),
+    NdYield => ub is NdYield && kids_equal_unspanned(ua, ub),
+    NdParallel => ub is NdParallel && kids_equal_unspanned(ua, ub),
+    NdTuplePut { var: va, idx: ia } => match ub { NdTuplePut { var: vb, idx: ib } => va == vb && ia == ib && kids_equal_unspanned(ua, ub), _ => false },
+    NdEnum { ord: oa, tp: ta } => match ub { NdEnum { ord: ob, tp: tb } => oa == ob && ta == tb, _ => false },
+    NdFnRef { def_nr: da, var: va } => match ub { NdFnRef { def_nr: db, var: vb } => da == db && va == vb, _ => false },
+    NdFnRefDnr { n: na } => match ub { NdFnRefDnr { n: nb } => na == nb, _ => false },
+    NdLine { n: na } => match ub { NdLine { n: nb } => na == nb, _ => false },
+    NdBreak { n: na } => match ub { NdBreak { n: nb } => na == nb, _ => false },
+    NdContinue { n: na } => match ub { NdContinue { n: nb } => na == nb, _ => false },
+    NdRawExpr { s: sa } => match ub { NdRawExpr { s: sb } => sa == sb, _ => false },
+    // (A keyed iterator is compared nowhere, and a position is taken off both.)
     _ => false
   }
+}
+
+fn kids_equal_unspanned(a: ir::Node, b: ir::Node) -> boolean {
+  ka = el_ir::children(a);
+  kb = el_ir::children(b);
+  if len(ka) != len(kb) {
+    return false;
+  }
+  for x in ka {
+    if !nodes_equal_unspanned(x, kb[x#index]!) {
+      return false;
+    }
+  }
+  true
 }
 
 pub fn contains_node_unspanned(list: vector<ir::Node>, target: ir::Node) -> boolean {
