@@ -12,7 +12,6 @@ registered	@C97	Cited on a `LOFT_*` switch's function, which the port does not h
 registered	@FR-B-Scope	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-Col-Group	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-Col-Order-Sign	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
-registered	@FR-E-Asgn	the port reads LOFT_NO_REBOUND_PLACE_LIFT where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
 registered	@FR-E-Eq-Key	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-E-NullArg	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-E-Once	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
