@@ -11,6 +11,7 @@ use crt;
 use lil_cli;
 
 fn main() {
+  crt::own_runs();
   rc = lil_cli::run_cli(arguments());
   // The leak check is asked of the program, which has ended: what the compiler itself still holds is no
   // answer to it.  `LOFT_NATIVE_LEAK_CHECK=tool` tells that too.

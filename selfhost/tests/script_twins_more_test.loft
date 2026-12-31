@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — the scripts of `script_twins_test.loft` that take the longest, and that the two files name them all.
+//
+// CHANNEL: the summary of `scripts/script_twins.sh --only <script>`, and the folders of the cases.
+// WITNESS: a case that differs, a script none of whose cases ran, or a script no test names.
+// HOLDS: the cases marked `slow`, which the script runs with `--slow`.
+// @ARGS: --lib selfhost/src --lib lib/process/src --lib lib/loft_testkit/src
+use script_twins;
+
+fn test_those_that_take_longest() {
+  script_twins::hold(["dump_ignored_tests", "rule_predicate_audit", "wasm_bundle_stamp"]);
+}
+
+fn test_each_script_is_named() { script_twins::hold_all_named(); }

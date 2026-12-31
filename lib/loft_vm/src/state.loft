@@ -1928,6 +1928,10 @@ pub fn copy_record(self: State) {
   flags = self.copy_flags(raw);
   d = self.get_stack_dbref();
   src = self.get_stack_dbref();
+  // A place that names no record takes nothing, and the log hears of it, as of a scalar's write.
+  if d.store_nr == NULL_STORE && src.store_nr != NULL_STORE && d.pos < 2147483648 {
+    self.raise_recoverable("a write to an absent record was dropped");
+  }
   self.load_table();
   crt::copy_record(src.store_nr, src.rec, src.pos, d.store_nr, d.rec, d.pos, tp, flags);
   if src.store_nr == NULL_STORE && d.store_nr != NULL_STORE && flags & 4 != 0 && types::is_struct(self.types, tp) {

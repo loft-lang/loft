@@ -1645,6 +1645,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if !made && !is_op && !e.default {
       one_body_per_receiver(e, name, arguments, after);
     }
+    if !made && !is_op && !e.default {
+      method = len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both");
+      taken = el_diag::holds_name(e, name, method);
+      if taken >= 0 && el::def(e, taken).def_type != el::DT_DYNAMIC && !(method && el::is_operator(el::def(e, taken))) {
+        el_diag::redefined_fn(e, after, name, taken);
+        return "";
+      }
+    }
     // (`Data::add_def`'s dual-definition guard is per source: a library's or the program's
     // own `chr` beside the standard library's is a definition of its own.  A library's names
     // are module-scoped, so the standard library can grow without breaking one (@C97).)
@@ -3299,7 +3307,7 @@ fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, aft
     return;
   }
   op = el::def(e, other).position;
-  el::diag_error(e, after, "Cannot redefine '{name}' (already defined at {op.file}:{op.line}:{op.pos}) — a name has one body per receiver type, and `x.{name}(…)` and `{name}(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one");
+  el::error_past(e, after, "Cannot redefine '{name}' (already defined at {op.file}:{op.line}:{op.pos}) — a name has one body per receiver type, and `x.{name}(…)` and `{name}(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one");
 }
 
 // `Data::add_fn` for a key no definition holds yet.

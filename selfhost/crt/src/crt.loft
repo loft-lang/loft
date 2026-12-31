@@ -3342,6 +3342,9 @@ pub fn process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, 
 fn c_set_env(name: text, nlen: integer, val: text, vlen: integer);
 #c "loft_crt_set_env" "void(const char*, int64_t, const char*, int64_t)"
 
+fn c_own_runs();
+#c "loft_crt_own_runs" "void()"
+
 fn c_unset_env(name: text, nlen: integer);
 #c "loft_crt_unset_env" "void(const char*, int64_t)"
 
@@ -3561,6 +3564,10 @@ fn c_settle_pwd();
 // Make `PWD` name the directory this process is in: started by another program it may still say where that
 // one was, and a relative path is made whole with it.
 pub fn settle_pwd() { c_settle_pwd(); }
+
+// What this process starts for itself is no part of the program it runs: no recording of the program's calls
+// (`LOFT_RUN_RECORD`, `LOFT_RUN_REPLAY`) holds it or answers it.
+pub fn own_runs() { c_own_runs(); }
 
 pub fn unset_env(name: text) {
   c_unset_env(name, name.size());

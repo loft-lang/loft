@@ -797,7 +797,15 @@ static void loft_run_live(loft_cx *cx, loft_words *w, const char *in, size_t inl
  * the first unused entry whose `argv` and `stdin` match (the same call twice walks its entries
  * and stays on the last), and a run with none answers -1 and says so. ── */
 
+/* loft written in loft runs a program in its own process, and starts programs itself (the C
+ * compiler) with the same library.  The switches are the program's: `LOFT_RUN_OWN` holds the number
+ * of the process whose own calls are neither recorded nor replayed.  The interpreted program's calls
+ * come through the unit that defines LOFT_REC_PROGRAM. */
 static const char *loft_rec_dir(loft_cx *cx, const char *var) {
+#ifndef LOFT_REC_PROGRAM
+    const char *own = getenv("LOFT_RUN_OWN");
+    if (own && atol(own) == (long) getpid()) return 0;
+#endif
     const char *d = getenv(var);
     return d && *d ? d : 0;
 }

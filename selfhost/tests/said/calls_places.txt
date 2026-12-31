@@ -116,3 +116,94 @@ error: Tuple literals require at least 2 elements
   |            ^
 
 error: aborting due to 1 previous error
+=== a_field_left_out_is_told_at_its_literal
+--- file left.loft
+struct Inner { y: integer }
+struct Outer { count: integer, inner: Inner }
+fn plain() -> Outer { Outer { count: 1 } }
+fn maybe(n: integer) -> Outer? { if n > 0 { Outer { count: n } } else { null } }
+fn main() {
+  o = Outer { count: 3 };
+  println("{o.count} {plain().count} {maybe(2)!.count}");
+}
+--- loft 0 LOFT_ERRORS=compact --interpret left.loft
+3 1 2
+Advice[omitted-field-zero]: `Outer` literal omits the field `inner`, which takes the type's zero — nothing in the declaration chose that value at left.loft:3:36
+Advice[omitted-field-zero]: `Outer` literal omits the field `inner`, which takes the type's zero — nothing in the declaration chose that value at left.loft:4:58
+Advice[omitted-field-zero]: `Outer` literal omits the field `inner`, which takes the type's zero — nothing in the declaration chose that value at left.loft:6:20
+=== a_function_may_not_have_a_name_that_is_taken
+--- file narrow.loft
+fn i8() -> integer { 3 }
+fn main() { println("x"); }
+--- file word.loft
+fn text() -> integer { 3 }
+fn main() { println("x"); }
+--- file kind.loft
+fn vector() -> integer { 3 }
+fn main() { println("x"); }
+--- file method.loft
+fn u8(self: integer) -> integer { 3 }
+fn main() { println("x"); }
+--- file record.loft
+struct P { n: integer }
+fn P() -> integer { 3 }
+fn main() { println("x"); }
+--- file choice.loft
+enum E { A, B }
+fn E() { }
+fn main() { println("x"); }
+--- file alias.loft
+type Q = integer;
+fn Q() { }
+fn main() { println("x"); }
+--- file fixed.loft
+N = 3;
+fn N() { }
+fn main() { println("x"); }
+--- file promise.loft
+interface J { fn a(self: Self); }
+fn J() { }
+fn main() { println("x"); }
+--- file twice.loft
+fn f() { }
+fn f() { }
+fn main() { println("x"); }
+--- file library.loft
+fn println() { }
+fn sum(v: vector<integer>) -> integer { 3 }
+fn main() { println("x"); }
+--- file receiver.loft
+struct P { n: integer }
+fn doit(self: P) -> integer { 1 }
+fn doit(p: P) -> integer { 2 }
+fn main() { println("x"); }
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret narrow.loft
+Error: Cannot redefine 'i8' (already defined at default/01_code.loft:28:14) at narrow.loft:1:11
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret word.loft
+Error: Cannot redefine 'text' (already defined at default/01_code.loft:21:19) at word.loft:1:13
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret kind.loft
+Error: Cannot redefine 'vector' (already defined at default/01_code.loft:1539:21) at kind.loft:1:15
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret method.loft
+Error: Cannot redefine 'u8' (already defined at default/01_code.loft:26:14) at method.loft:1:24
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret record.loft
+Error: Expect function names to be in lower case style at record.loft:2:6
+Error: Cannot redefine 'P' (already defined at record.loft:1:11) at record.loft:2:10
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret choice.loft
+Error: Expect function names to be in lower case style at choice.loft:2:6
+Error: Cannot redefine 'E' (already defined at choice.loft:1:9) at choice.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret alias.loft
+Error: Expect function names to be in lower case style at alias.loft:2:6
+Error: Cannot redefine 'Q' (already defined at alias.loft:1:9) at alias.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret fixed.loft
+Error: Expect function names to be in lower case style at fixed.loft:2:6
+Error: Cannot redefine 'N' (already defined at fixed.loft:1:7) at fixed.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret promise.loft
+Error: Expect function names to be in lower case style at promise.loft:2:6
+Error: Cannot redefine 'J' (already defined at promise.loft:1:14) at promise.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret twice.loft
+Error: Cannot redefine 'f' (already defined at twice.loft:1:9) at twice.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret library.loft
+Error: `println` is a standard-library function, and its name is reserved for it: a program cannot define its own `println` (the standard library's is at default/01_code.loft:2047:28); choose another name at library.loft:1:15
+Error: `sum` is a standard-library function, and its name is reserved for it: a program cannot define its own `sum` (the standard library's is at default/01_code.loft:2627:67); choose another name at library.loft:2:30
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret receiver.loft
+Error: Cannot redefine 'doit' (already defined at receiver.loft:2:20) — a name has one body per receiver type, and `x.doit(…)` and `doit(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one at receiver.loft:3:17

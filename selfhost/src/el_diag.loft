@@ -2182,20 +2182,6 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
             el::diag_error(e, at, "the return type is a keyed collection over the type variable {rktv}, and its key names a field that {rktv} does not have until it is instantiated — declare the collection over a concrete record type (`hash<Entry[key]>`)" );
           }
         }
-        // Reserved free stdlib function check (only for non-method free functions with 0 self param):
-        has_self = len(params) > 0 && (match e.p.nodes[params[0]!]! { SParam { name: pn } => pn == "self" || pn == "both", _ => false });
-        is_reserved_kw = fnm == "assert" || fnm == "panic" || fnm == "sizeof" || fnm == "debug_assert" || starts_with(fnm, "#kw#");
-        // (A library names its own functions: each is found by the library's name.)
-        if !has_self && !is_op && !is_reserved_kw && e.source == el::MAIN_SOURCE {
-          for sd in b.data.definitions {
-            // (`@FR-F-Std`: only a `pub` name is the standard library's in a program.)
-            if sd#index < std_upto && (sd.def_type == el::DT_FUNCTION || sd.def_type == el::DT_GENERIC) && sd.pub_visible && sd.name == "n_{fnm}" {
-              spos = sd.position;
-              el::diag_error(e, at, "`{fnm}` is a standard-library function, and its name is reserved for it: a program cannot define its own `{fnm}` (the standard library's is at {spos.file}:{spos.line}:{spos.pos}); choose another name");
-              break;
-            }
-          }
-        }
         st = SynDiagState {
           loop_vars: [],
           index_ok_vars: [],
@@ -3728,11 +3714,29 @@ fn declared_at(e: el::El, name: text) -> text {
   " already defined at {pos.file}:{pos.line}:{pos.pos}"
 }
 
-// An operator's key reads as its form (`@FR-Op-Name`): `plus`, never `#plus`.
-pub fn redefined_fn(e: el::El, at: integer, name: text, prev_nr: integer) {
-  pos = el::def(e, prev_nr).position;
+// The definition that has the name of the function `name` already: a type, a constant or an interface by its bare
+// name, a function of the standard library by its key; -1 for none.  A library's names are its own (@C97).
+pub fn holds_name(e: el::El, name: text, method: boolean) -> integer {
+  if e.source != el::MAIN_SOURCE { return el::source_nr(e, e.source, name); }
+  // (`assert` and its like are words of the language, refused as such.)
+  if !method && !["assert", "panic", "sizeof", "debug_assert"].contains(name) {
+    f = el::source_nr(e, el::STD_SOURCE, "n_{name}");
+    if f >= 0 && el::def(e, f).pub_visible { return f; }
+  }
+  el::written_nr(e, name)
+}
+
+// A function of a name that `prev_nr` has, told where its `)` is passed.
+pub fn redefined_fn(e: el::El, after: integer, name: text, prev_nr: integer) {
+  d = el::def(e, prev_nr);
+  pos = d.position;
+  // An operator's key reads as its form (`@FR-Op-Name`): `plus`, never `#plus`.
   shown = if name.starts_with("#") { name[1..] } else { name };
-  el::diag_error(e, at, "Cannot redefine '{shown}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
+  if e.source == el::MAIN_SOURCE && el::source_nr(e, el::STD_SOURCE, d.name) == prev_nr && (d.name.starts_with("n_") || el::is_operator(d)) {
+    el::error_past(e, after, "`{shown}` is a standard-library function, and its name is reserved for it: a program cannot define its own `{shown}` (the standard library's is at {pos.file}:{pos.line}:{pos.pos}); choose another name");
+  } else {
+    el::error_past(e, after, "Cannot redefine '{shown}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
+  }
 }
 
 // A field `name` of `rec` whose type is a function, or holds one, and that names none.

@@ -161,6 +161,7 @@ static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
 #include "loft_paged_load.h"
 #include "loft_sock.h"
 #include "loft_https.h"
+#define LOFT_REC_PROGRAM 1
 #include "loft_process.h"
 
 /* The text parser (`loft_parse.h`, `loft_json.h`) reads its unit's type table and asks which
@@ -6210,6 +6211,17 @@ void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t v
     loft_crt_keyed_verify_on = -1;
     loft_crt_no_one_probe_on = -1;
     loft_crt_no_typed_keyed_on = -1;
+}
+
+/* What this process starts for itself is no part of the program it runs: see `loft_rec_dir`. */
+void loft_crt_own_runs(void) {
+    char nr[32];
+    snprintf(nr, sizeof nr, "%ld", (long) getpid());
+#if defined(_WIN32)
+    _putenv_s("LOFT_RUN_OWN", nr);
+#else
+    setenv("LOFT_RUN_OWN", nr, 1);
+#endif
 }
 
 void loft_crt_unset_env(const char *name, int64_t nlen) {
