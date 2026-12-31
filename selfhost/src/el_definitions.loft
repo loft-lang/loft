@@ -2034,6 +2034,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       }
     }
     vars.start_attr_names = [for sa in el::def(e, e.context).attributes { sa.name }];
+    el_link_records::link_parameters(e, vars);
     reading = el_rows::open(e);
     body_diag0 = len(e.diags.entries);
     body_ref0 = len(e.refused);
@@ -2177,6 +2178,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       widen_captured_fn_halves(e, vars);
       el_ex_closure::share_record_cells(e, vars, e.context);
       add_capture_owner_slots(e, vars, e.context);
+      el_link_records::add_link_slots(e);
       el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!, code);
       reject_shared_mutable_scalar_captures(e, vars, e.context);
     }

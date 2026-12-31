@@ -2392,6 +2392,13 @@ pub struct Parser {
     pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
     /// The `&` argument being converted was a link on the first pass (`hand_over_link`).
     pub(crate) link_handed_over: bool,
+    /// The same for a captured link, by function and slot.
+    pub(crate) captured_handed: HashMap<(u32, i32), (Value, u32, String)>,
+    /// The links that have a second bind, by function and name.
+    pub(crate) links_bound_again: HashSet<(u32, String)>,
+    /// A link that may name one of several lists of one record where a call is handed it: what holds
+    /// the record, its struct and one of the lists.
+    pub(crate) several_handed: HashMap<(u32, u16), (u16, u32, String)>,
     /// The records lambdas hand a list of over, by lambda and closure slot.
     pub(crate) captured_records: HashMap<(u32, i32), Type>,
     pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
@@ -2775,6 +2782,7 @@ mod generics;
 mod given_answers;
 mod given_closure;
 mod group_holders;
+mod group_several;
 mod group_versions;
 mod head_cells;
 mod header_sweep;
@@ -3430,6 +3438,9 @@ impl Parser {
             link_structs: HashMap::new(),
             capture_links: HashMap::new(),
             link_handed_over: false,
+            captured_handed: HashMap::new(),
+            links_bound_again: HashSet::new(),
+            several_handed: HashMap::new(),
             captured_records: HashMap::new(),
             capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,
