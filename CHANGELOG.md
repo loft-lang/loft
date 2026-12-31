@@ -1317,6 +1317,11 @@ the function.**  In `{ gd = Guard { g: fn() { … s.n … }, … }; }` the end o
 function read a released record after it, and released it again at its own end (loft#3629).  Such a struct
 handed to a function that copies it was released twice in the same way (loft#3628).
 
+**A function may name a record with an `operator drop` and a closure in a field before it answers it.**  In
+`fn make() -> Guard { s = Shelf { … }; gd = Guard { g: fn() { … s.n … }, … }; gd }` the function released `s` although the
+closure took it along, and the caller released it again.  It showed only for some numbers of locals in the function
+(loft#3642).
+
 **A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
 `e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
 
