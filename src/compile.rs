@@ -39,13 +39,23 @@ pub fn byte_code_with_store(
 /// program closed, its natives known, the types its bodies mint registered and its constant
 /// vectors built.  [`generate_bodies`] adds the bytecode where the run is interpreted after
 /// all (a program the writer refuses, a machine without a C compiler).
+///
+/// A frame past the most one holds is refused on every backend, and the generator is
+/// what measures the values that wait in an expression.  So a program with a function that could
+/// pass it has its bytecode generated here; answers whether it was.
 pub fn prepare_compiled(
     state: &mut State,
     data: &mut Data,
     program_store: Option<&(crate::database::Stores, crate::keys::DbRef)>,
-) {
+) -> bool {
     prepare(state, data, 0, program_store.is_some());
     build_const_vectors(state, data, program_store);
+    let judged = (0..data.definitions())
+        .any(|d| generates_code(data, d) && crate::stack::may_pass_frame(data, d));
+    if judged {
+        generate_bodies(state, data, program_store);
+    }
+    judged
 }
 
 /// Does this run listen to the bytecode generator itself: a trace, a dump or a census of what

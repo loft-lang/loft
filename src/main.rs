@@ -10722,14 +10722,14 @@ fn main() {
     // A compiled run reads no bytecode: it is generated only where the run falls back to the
     // interpreter below.  What listens to the generator itself, or takes its code or the slots it
     // places (a program image), has it now.
-    let bytecode_later = (native_mode || native_emit.is_some())
+    let mut bytecode_later = (native_mode || native_emit.is_some())
         && !check_ends_before_native
         && emit_run_image.is_none()
         && emit_image.is_none()
         && placed_libs.is_empty()
         && !compile::generation_is_observed();
     if bytecode_later {
-        compile::prepare_compiled(&mut state, &mut p.data, warm_store.as_ref());
+        bytecode_later = !compile::prepare_compiled(&mut state, &mut p.data, warm_store.as_ref());
         build_times::since_mark("program closed", "this process");
     } else {
         compile::byte_code_with_store(&mut state, &mut p.data, warm_store.as_ref());
