@@ -36,6 +36,23 @@ pub(crate) fn as_int(v: Option<&Value>) -> Option<i32> {
     }
 }
 
+/// `OpDistinctStore(a, b)` of two locals: does `a` hold another store than `b`?
+pub(crate) fn stores_compared(cond: &Value, data: &Data) -> Option<(u16, u16)> {
+    let Value::Call(d, args) = cond.unspan() else {
+        return None;
+    };
+    if data.def(*d).name() != "OpDistinctStore" {
+        return None;
+    }
+    match args.as_slice() {
+        [a, b] => match (a.unspan(), b.unspan()) {
+            (Value::Var(a), Value::Var(b)) => Some((*a, *b)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Is `d_nr` a stdlib ONE-OP wrapper: a loft function whose whole body is
 /// one native op over its own parameters (`pub fn len(both: vector) -> integer {
 /// OpLengthVector(both) }`, `sqrt` = `OpMathFuncFloat(9, both)`)?
