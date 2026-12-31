@@ -4766,3 +4766,23 @@ per_file_build.rs	a_placed_callee_answers_whether_it_runs_a_function_value	outpu
 c_emit.rs	builds_at_the_same_time_compile_a_shared_unit_once	output: waits for row 60 of PORT_WORK (builds at the same time share one compile of a unit)
 engine_host_kernel.rs	s5_local_swap_hands_over	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (the case of its name in `said/calls_own_modules.txt`)
 engine_host_kernel.rs	s5_c_local_swap_hands_over	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (the case of its name in `said/calls_own_modules.txt`)
+engine_host_kernel.rs	s3_live_edit_under_native_baseline	closed: selfhost/tests/kernel_swap_test.loft::test_an_edited_function_counts_on
+engine_host_kernel.rs	s4_background_rebuild_under_serving_kernel	closed: selfhost/tests/kernel_swap_test.loft::test_a_build_beside_the_game_follows_its_text (interpreted and compiled)
+engine_host_kernel.rs	s5_c_swap_under_running_world	closed: selfhost/tests/kernel_swap_test.loft::test_the_next_build_goes_on_in_the_same_world
+engine_host_kernel.rs	s5_client_swap_under_running_world	closed: selfhost/tests/kernel_swap_test.loft::test_a_seat_hands_over_to_its_next_self (interpreted and compiled)
+engine_host_kernel.rs	s5_c_client_swap_under_running_world	closed: selfhost/tests/kernel_swap_test.loft::test_a_seat_hands_over_to_its_next_self (interpreted and compiled)
+engine_host_kernel.rs	s7_client_debug_over_its_own_endpoint	closed: selfhost/tests/kernel_swap_test.loft::test_a_seat_is_debugged_at_a_door_of_its_own
+engine_host_kernel.rs	s7_debugger_loop_end_to_end	closed: selfhost/tests/kernel_swap_test.loft::test_the_debugger_stays_through_a_swap
+engine_host_kernel.rs	s8_standing_four_state_differential	closed: selfhost/tests/kernel_swap_test.loft::test_a_game_answers_the_same_in_every_state
+engine_host_kernel.rs	debugger_drives_a_running_game_server_over_websocket	closed: selfhost/tests/kernel_swap_test.loft::test_a_player_holds_the_game_it_plays
+engine_host_kernel.rs	a_dev_game_switches_to_full_speed_and_back	closed: selfhost/tests/kernel_serves_test.loft::test_a_served_program_changes_to_its_shipped_build_and_back
+c_emit.rs	an_engine_host_seat_talks_to_its_listener_on_the_c_and_the_interpreter	closed: selfhost/tests/kernel_swap_test.loft::test_a_seat_talks_with_its_server (interpreted and compiled)
+c_emit.rs	a_seat_and_a_listener_on_different_backends_share_the_sealed_datagram	closed: selfhost/tests/kernel_swap_test.loft::test_a_datagram_of_one_backend_opens_on_the_other
+ssh_natives.rs	the_ssh_natives_keep_their_promises_on_the_interpreter	closed: selfhost/tests/ssh_client_test.loft::test_a_session_and_its_shell (interpreted and compiled)
+ssh_natives.rs	the_ssh_client_holds_the_host_key_it_accepted_on_the_interpreter	closed: selfhost/tests/ssh_client_test.loft::test_the_key_of_a_host_is_held (interpreted and compiled)
+ssh_natives.rs	the_ssh_natives_keep_their_promises_on_the_c	closed: selfhost/tests/ssh_client_test.loft::test_a_session_and_its_shell (interpreted and compiled)
+ssh_natives.rs	the_ssh_client_holds_the_host_key_it_accepted_on_the_c	closed: selfhost/tests/ssh_client_test.loft::test_the_key_of_a_host_is_held (interpreted and compiled)
+c_emit.rs	the_engine_host_kernel_serves_the_same_on_the_c_and_the_interpreter	closed: selfhost/tests/kernel_swap_test.loft::test_a_datagram_counts_when_its_seal_holds (interpreted and compiled)
+engine_host_kernel.rs	a_live_rebuild_builds_per_file_and_checks_the_world_in_the_program	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (the case of its name in `said/calls_own_modules.txt`)
+html_embed.rs	a_declared_pack_is_readable_in_the_page_by_the_programs_own_path	closed: selfhost/tests/page_kernel_test.loft::test_a_page_reads_the_pack_it_carries
+selfhost.rs	every_selfhost_test_file_has_its_test	leaves: it holds the lists of tests/selfhost.rs, the Rust runner of selfhost/tests, against that folder; the lists go with the runner, and `loft test selfhost/tests` takes the folder itself

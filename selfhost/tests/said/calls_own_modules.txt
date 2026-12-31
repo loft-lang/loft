@@ -716,3 +716,46 @@ RESUMED ticks=
 exited gen=1 retired=true
 --- has said
 exited gen=2 retired=false
+=== a_live_rebuild_builds_per_file_and_checks_the_world_in_the_program
+--- file p/main.loft
+use engine_host;
+
+struct World { ticks: integer, gen: integer }
+
+fn main() {
+    w = World { ticks: 0, gen: 1 };
+    resumed = engine_host::swap_world(w);
+    if resumed {
+        println("RESUMED ticks={w.ticks}");
+        w.gen += 1;
+    }
+    started = false;
+    swapped = false;
+    engine_host::run_local(20000,
+        fn(ev: engine_host::Event) {},
+        fn() {
+            w.ticks += 1;
+            if w.ticks == 5 && !started && w.gen == 1 {
+                started = engine_host::rebuild_start();
+            }
+            if started && !swapped && engine_host::rebuild_status() == 2 {
+                swapped = engine_host::swap_start(engine_host::rebuild_artifact());
+            }
+            if w.ticks >= 4000 || w.gen > 1 {
+                engine_host::client_stop();
+            }
+        });
+    println("exited gen={w.gen} retired={engine_host::swap_retired()}");
+}
+--- file do.sh
+test -d p/.loft/per-file/main && echo "a check builds per file"
+--- copy <loft>/lib/engine_host libs/engine_host
+--- loft 0 LOFT_OFFLINE=1 --no-warnings --check --native --lib libs p/main.loft
+ok
+--- run 0 sh do.sh
+a check builds per file
+--- loft 0 LOFT_OFFLINE=1 --no-warnings --native --lib libs p/main.loft 2>told >said
+--- has said
+RESUMED ticks=
+--- has said
+exited gen=1 retired=true

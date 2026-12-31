@@ -3081,6 +3081,10 @@ pub fn kernel_text(buf: vector<u8>, which: integer) -> text? {
 // Commands only the interpreter can answer wait from now on, or no more.
 pub fn live_arm(on: boolean);
 #c "loft_crt_live_arm" "void(int64_t)"
+// The program run from here on is interpreted, so its next self is too (`engine_host::swap_start`), unless the binary is
+// asked for by name of its speed.
+pub fn live_interpreted();
+#c "loft_crt_live_interpreted" "void(void)"
 fn c_live_waits() -> integer;
 #c "loft_crt_live_waits" "int64_t(void)"
 fn c_live_next(out: vector<u8>, cap: integer) -> integer;

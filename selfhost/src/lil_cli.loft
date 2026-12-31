@@ -1247,6 +1247,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
 
   if !use_native {
     tell_its_source(file_name, lib_dirs);
+    crt::live_interpreted();
     return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
   }
 
@@ -1323,6 +1324,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       }
       // (This build told the program's warnings.)
       tell_its_source(file_name, lib_dirs);
+      crt::live_interpreted();
       return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, true, false);
     }
     if rc_emit != 0 {
