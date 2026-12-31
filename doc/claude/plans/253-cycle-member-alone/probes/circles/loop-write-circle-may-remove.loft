@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Disturb`.  The circle may remove an element: the write still reaches the list.
+// Without the circle it does; on a circle the write is lost (issue #3649).
+// EXPECT: 4 11 12
+// TODAY: 4 1 2
+
+struct D { n: integer }
+struct E { ds: vector<D> }
+fn go(e: E, n: integer) -> integer { if n <= 0 { return 0; } if n > 90 { e.ds.remove(0); } back(e, n - 1) + 1 }
+fn back(e: E, n: integer) -> integer { go(e, n) }
+fn main() {
+  e = E { ds: [D { n: 1 }, D { n: 2 }] };
+  t = 0;
+  for x in e.ds { t += go(e, 2); x.n += 10; }
+  println("{t} {e.ds[0]!.n} {e.ds[1]!.n}");
+}

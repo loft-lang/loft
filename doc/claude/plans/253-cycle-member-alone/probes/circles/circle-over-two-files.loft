@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Disturb`.  The circle runs over two files: a file built alone and the whole build have to take
+// the same assumption, and an edit of one file can change what holds for the other.
+// @ARGS: --lib two-files
+// EXPECT: 4 11 12
+
+use circ_a;
+fn main() {
+  e = circ_a::E { ds: [circ_a::D { n: 1 }, circ_a::D { n: 2 }] };
+  t = 0;
+  for x in e.ds { t += circ_a::go(e, 2); x.n += 10; }
+  println("{t} {e.ds[0]!.n} {e.ds[1]!.n}");
+}
