@@ -567,6 +567,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
+  lay_out_closure_frames(b, from, settled, ivs_out);
   own::unpin_return_classes(b, from, call_groups::self_callers(b, from));
   if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
     store_records::populate_store_facts(b, from, settled);
@@ -669,6 +670,22 @@ fn settled_rewrites(b: ir::Bundle, code: ir::Node, f: ir::Function) -> text {
   w = Trigger { why: "" };
   note(w, scope_repeat_run::refusal(b, code, f));
   w.why
+}
+
+// Lay out again the frame of each function that holds a closure record in a local: the passes above
+// read those locals where they place a release, later than the body the first layout saw.  A record
+// local dead by that layout lent its slot to the record a write displaces, so the two compared
+// equal and the displaced one was never released (loft#3470).
+fn lay_out_closure_frames(b: ir::Bundle, from: integer, settled: vector<boolean>, ivs_out: &vector<scope::Intervals>) {
+  for d_nr in from..len(b.data.definitions) {
+    d = b.data.definitions[d_nr]!;
+    if !(settled[d_nr] ?? false) || len(d.code) == 0 {
+      continue;
+    }
+    if len([for x in d.variables.variables if scope_capture_builds::is_record_local(d.variables, x#index) { 1 }]) > 0 {
+      relayout_host_result(b, d_nr, ivs_out);
+    }
+  }
 }
 
 fn relayout_host_result(b: ir::Bundle, d_nr: integer, ivs_out: &vector<scope::Intervals>) {
