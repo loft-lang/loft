@@ -29,7 +29,6 @@ pub(crate) fn effect_confined(
     }
     let def = data.def(f);
     let def_body = data.body(f);
-    let def_body = data.body(f);
     if !matches!(def.def_type, DefType::Function)
         || matches!(def_body.code(), Value::Null)
         || visiting.contains(&f)
@@ -52,7 +51,8 @@ pub(crate) fn effect_confined(
                             .first()
                             .and_then(|a| root(a, data))
                             .is_some_and(|x| !def_body.variables.is_argument(x));
-                    } else if name.starts_with("Op") || matches!(data.body(*d).code(), Value::Null) {
+                    } else if name.starts_with("Op") || matches!(data.body(*d).code(), Value::Null)
+                    {
                         if !(reads_only(name) || crate::shared_call::pure_native(data, *d)) {
                             // A write lands in a store a variable of `f` holds: its own, or one
                             // it was handed.  Any other operator may reach the outside.

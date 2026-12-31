@@ -551,7 +551,7 @@ fn int_of(x: ir::Node) -> integer {
 
 // `native_writes_existing`: one native call's verdict — may it write an existing record of
 // type `tp`?
-fn native_writes_existing(b: ir::Bundle, d: ir::Body, def: ir::Definition, args: vector<ir::Node>, tp: integer, fresh: vector<boolean>) -> boolean {
+fn native_writes_existing(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, def: ir::Definition, args: vector<ir::Node>, tp: integer, fresh: vector<boolean>) -> boolean {
   name = def.name;
   if IN_PLACE_SET_OPS.contains(name) {
     if len(args) > 0 && fresh_rooted(b, args[0]!, fresh) {
@@ -561,7 +561,7 @@ fn native_writes_existing(b: ir::Bundle, d: ir::Body, def: ir::Definition, args:
       return true;
     }
     chain: vector<integer> = [];
-    target = opt_wset::setter_target(b, d, args[0]!, chain);
+    target = opt_wset::setter_target(b, d_body, args[0]!, chain);
     // `opt_wset`'s codes: 2 a record chain, 1 no record, 0 unknown.
     if target == 2 {
       for c in chain {
@@ -601,7 +601,7 @@ fn native_writes_existing(b: ir::Bundle, d: ir::Body, def: ir::Definition, args:
     if a.value_const || value {
       continue;
     }
-    if a#index < len(args) && typed_apart(b, d, args[a#index]!, tp) {
+    if a#index < len(args) && typed_apart(b, d_body, args[a#index]!, tp) {
       continue;
     }
     return true;
@@ -694,7 +694,7 @@ pub fn may_write_existing(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, no
       if (name == "OpDatabase" || name == "OpDatabaseNP") && len(args) > 0 && (loop_shape::unspan(args[0]!) is NdVar) && owning_local(d_body.variables, var_of(args[0]!)) {
         fresh[var_of(args[0]!)] = true;
       }
-      if native_writes_existing(b, d_body, def, args, tp, fresh) {
+      if native_writes_existing(b, d, d_body, def, args, tp, fresh) {
         return true;
       }
       }

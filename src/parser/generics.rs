@@ -433,8 +433,7 @@ impl Parser {
     /// `@FR-B-RefType-Return` — run `finalize_place_return_body` on a freshly instantiated
     /// generic monomorph `d_nr`.
     fn finalize_monomorph_place_return(&mut self, d_nr: u32) {
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         std::mem::swap(
             &mut self.vars,
             &mut self.data.bodies[d_nr as usize].variables,
@@ -1748,8 +1747,7 @@ impl Parser {
                 .map(|kt| CollectionCopy::Keyed(self.data.def_nr("OpReplaceKeyed"), i32::from(kt))),
             _ => None,
         };
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[inst as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[inst as usize].code, Value::Null);
         let vars = &mut self.data.bodies[inst as usize].variables;
         Self::bind_returns_into_owned(&mut code, vars, &owned_tp, vec_copy);
         // The body's own answer is its block's TAIL: the `return` around it comes later.
@@ -1789,7 +1787,8 @@ impl Parser {
         let elm = (**elm).clone();
         let buf = self
             .data
-            .body(inst).variables()
+            .body(inst)
+            .variables()
             .var(crate::variables::VarName::made("__retbuf"));
         if buf == u16::MAX || !self.data.body(inst).variables().is_argument(buf) {
             return;
@@ -1803,8 +1802,7 @@ impl Parser {
             elm_tp: self.append_elem_tp(&elm),
             tp: Type::Vector(Box::new(elm), crate::data::Deps::frame1(buf)),
         };
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[inst as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[inst as usize].code, Value::Null);
         cx.returns(&self.data, &mut code);
         if let Value::Block(bl) = &mut code
             && let Some(last) = bl.operators.last_mut()
@@ -1948,8 +1946,7 @@ impl Parser {
                 self.data.definitions[d as usize].returned =
                     ret.with_deps(&crate::data::Deps::attrs(deps));
             }
-            let mut code =
-                std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
             let vars = &mut self.data.bodies[d as usize].variables;
             let tmp = vars.count();
             Self::renumber_frame_var(&mut code, a, tmp);
@@ -2819,8 +2816,7 @@ impl Parser {
             }
             v.for_each_child_mut(&mut |c| settle(p, c));
         }
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         settle(self, &mut code);
         self.data.bodies[d_nr as usize].code = code;
     }
@@ -3129,8 +3125,7 @@ impl Parser {
             &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         code.map_nodes(&mut |v| {
             if let Value::Call(d, args) = v
                 && *d == marker
@@ -3180,11 +3175,21 @@ impl Parser {
         let def = &self.data.definitions[d_nr as usize];
         let def_body = &self.data.bodies[d_nr as usize];
         let (d_self, calls) = {
-            let own = crate::tail_frame::tail_calls(&def_body.code, d_nr, &def_body.variables, &self.data);
+            let own = crate::tail_frame::tail_calls(
+                &def_body.code,
+                d_nr,
+                &def_body.variables,
+                &self.data,
+            );
             if own.is_empty() {
                 (
                     g_nr,
-                    crate::tail_frame::tail_calls(&def_body.code, g_nr, &def_body.variables, &self.data),
+                    crate::tail_frame::tail_calls(
+                        &def_body.code,
+                        g_nr,
+                        &def_body.variables,
+                        &self.data,
+                    ),
                 )
             } else {
                 (d_nr, own)

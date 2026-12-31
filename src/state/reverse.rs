@@ -102,7 +102,7 @@ impl OwnedCoroSnapshot {
                 continue;
             };
             let slots: Vec<u16> = data
-                .and_then(|d| d.definitions.get(frame.d_nr as usize))
+                .and_then(|d| d.bodies.get(frame.d_nr as usize))
                 .map(crate::gen_facts::text_local_slots)
                 .unwrap_or_default();
             let mut cloned = frame.clone();

@@ -753,7 +753,8 @@ impl Parser {
             let Some(slots) = body.captures.get(&record) else {
                 return Event::Unknown("a closure made elsewhere");
             };
-            let Some(param) = def_body.variables
+            let Some(param) = def_body
+                .variables
                 .arguments()
                 .into_iter()
                 .find(|&a| def_body.variables.label(a) == "__closure")
@@ -1206,7 +1207,6 @@ impl Parser {
             }
             self.fix_up(&mut vars, &mut code, &below, &body, ops);
         }
-        let def = &mut self.data.definitions[form as usize];
         let def_body = &mut self.data.bodies[form as usize];
         def_body.variables = vars;
         def_body.code = code;
@@ -1254,7 +1254,6 @@ impl Parser {
                             def_file(self, d)
                         );
                     }
-                    let def = &mut self.data.definitions[d as usize];
                     let def_body = &mut self.data.bodies[d as usize];
                     def_body.code = code;
                     def_body.variables = vars;

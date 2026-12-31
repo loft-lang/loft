@@ -28,7 +28,8 @@ pub(super) fn arms_apart(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     let mut todo: Vec<u32> = fresh.to_vec();
     while let Some(d) = todo.pop() {
         if !data
-            .body(d).code()
+            .body(d)
+            .code()
             .any_node(&mut |n| matches!(n, Value::Parallel(_)))
         {
             continue;

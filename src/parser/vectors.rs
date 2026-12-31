@@ -2570,7 +2570,8 @@ that variable, field or element by its own name"
             );
         }
         self.body_end(d_nr);
-        self.data.bodies[d_nr as usize].variables
+        self.data.bodies[d_nr as usize]
+            .variables
             .append(&mut self.vars);
 
         // Plan-22 phase 02c (2026-05-12): collect mutations BEFORE
@@ -3150,7 +3151,8 @@ that variable, field or element by its own name"
             );
         }
         self.body_end(d_nr);
-        self.data.bodies[d_nr as usize].variables
+        self.data.bodies[d_nr as usize]
+            .variables
             .append(&mut self.vars);
 
         // synthesize closure record if any captures were detected.
@@ -7927,7 +7929,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 else {
                     return true;
                 };
-                let primitive = matches!(def.code(), Value::Null) && !def.rust().is_empty();
+                let primitive =
+                    matches!(self.data.body(*d).code, Value::Null) && !def.rust().is_empty();
                 !(primitive || def.purity == crate::data::Purity::Pure)
             }
             _ => false,
@@ -13547,7 +13550,6 @@ fn accumulate_scalars_to_box(
 /// handed (`find_written_vars`, the parser's one write finder)?  Asked in pass 1, where the
 /// body reads a capture through a placeholder local of the capture's name.
 fn capture_written(data: &crate::data::Data, lambda_d_nr: u32, name: &str) -> bool {
-    let def = data.def(lambda_d_nr);
     let def_body = data.body(lambda_d_nr);
     let vars = def_body.variables();
     let mut written = crate::fxhash::FxHashSet::default();
@@ -14550,7 +14552,7 @@ mod plan22_phase02d_iii_a_type_flip_tests {
         // line-547 `Function::new` + line-853 `vars.append`).
         p.vars = crate::variables::Function::new("phase02d_iii_a_test", "test.loft");
         p.vars
-            .append(&mut p.data.definitions[test_d_nr as usize].variables);
+            .append(&mut p.data.bodies[test_d_nr as usize].variables);
         // Invoke the flip helper under test.
         p.flip_scalars_to_box_types();
         let v_nr = p.vars.var(crate::variables::VarName::written(var_name));
@@ -14683,7 +14685,7 @@ mod plan22_phase02d_iii_a_type_flip_tests {
         // line-547 `Function::new` + line-853 `vars.append`).
         p.vars = crate::variables::Function::new("phase02d_iii_a_test", "test.loft");
         p.vars
-            .append(&mut p.data.definitions[test_d_nr as usize].variables);
+            .append(&mut p.data.bodies[test_d_nr as usize].variables);
         p.flip_scalars_to_box_types();
         let n_nr = p.vars.var(crate::variables::VarName::written("n"));
         let s_nr = p.vars.var(crate::variables::VarName::written("s"));
@@ -14899,7 +14901,7 @@ mod plan22_phase02d_iii_b_read_auto_deref_tests {
             false,
         );
         let test_d_nr = p.data.def_nr("n_test");
-        let vars = p.data.def(test_d_nr).variables();
+        let vars = p.data.body(test_d_nr).variables();
         let mut found_n = false;
         for v_nr in 0..vars.next_var() {
             if vars.name(v_nr) == "n" {

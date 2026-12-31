@@ -63,7 +63,8 @@ pub(super) fn bind_members(data: &mut Data, fresh: &[u32]) {
     }
     for &d in fresh {
         let mut tuples = false;
-        data.body(d).code
+        data.body(d)
+            .code
             .walk(&mut |n| tuples |= matches!(n, Value::Tuple(_)));
         if !tuples || !matches!(data.def(d).def_type, DefType::Function) {
             continue;

@@ -3106,6 +3106,7 @@ fn unbind_buffer(n: ir::Node, w: integer) -> ir::Node {
 pub fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[g]!];
+  b.data.bodies += [b.data.bodies[g]!];
   b.data.definitions[t].name = name;
   b.data.bodies[t].variables.name = name;
   b.data.definitions[t].parent = 4294967295;
@@ -3398,6 +3399,7 @@ fn refill_twin(b: ir::Bundle, g: integer, t: integer, why: text) {
   at = b.data.definitions[t]!.position;
   position = ir::Position { file: at.file, line: at.line, pos: at.pos };
   b.data.definitions[t] = b.data.definitions[g]!;
+  b.data.bodies[t] = b.data.bodies[g]!;
   b.data.definitions[t].name = name;
   b.data.bodies[t].variables.name = name;
   b.data.definitions[t].source = source;

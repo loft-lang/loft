@@ -71,10 +71,11 @@ fn require_native_libs_refusal_vm(b: ir::Bundle, prog_path: text) -> text {
   first_lib = "";
   count = 0;
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.source <= MAIN_SOURCE || d.def_type != 1 || d.c_sig != "" || d.native != "" || d.synthetic != "" {
       continue;
     }
-    has_body = len(d.code) > 0 && match d.code[0]! { NdNull => false, NdSpan { inner } => !(inner is NdNull), _ => true };
+    has_body = len(d_body.code) > 0 && match d_body.code[0]! { NdNull => false, NdSpan { inner } => !(inner is NdNull), _ => true };
     if !has_body {
       continue;
     }

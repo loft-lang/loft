@@ -1280,7 +1280,8 @@ impl<'a> Cx<'a> {
                     || matches!(p_inner.base(), Type::Text(_) | Type::Tuple(_)))
             {
                 let store_param = (p < 64 && places & (1 << p) != 0)
-                    || def_body.variables()
+                    || def_body
+                        .variables()
                         .arguments()
                         .get(p)
                         .is_some_and(|&v| def_body.variables().is_store_text_link(v));
@@ -2063,8 +2064,6 @@ impl Cx<'_> {
         if let Some(r) = self.c_ranks.borrow().get(&d) {
             return r.get(v as usize).copied().unwrap_or(Some(v));
         }
-        let def = self.data.def(d);
-        let def_body = self.data.body(d);
         let def_body = self.data.body(d);
         let mut skip = body::fnref_only_texts(def_body, self.data);
         let count = def_body.variables().count();
@@ -2083,8 +2082,11 @@ impl Cx<'_> {
             }
             // Ranked by real uses first; a release list stands in an order of its own (the
             // claim order), so a variable only a release names comes after.
-            def_body.code
-                .frame_vars_by_use(&mut seen, &mut order, &crate::scopes::free_ops(self.data));
+            def_body.code.frame_vars_by_use(
+                &mut seen,
+                &mut order,
+                &crate::scopes::free_ops(self.data),
+            );
             def_body.code.frame_vars_by_use(&mut seen, &mut order, &[]);
             order.retain(|&u| u < count);
             let by_use = order.len();
@@ -2190,7 +2192,6 @@ impl Cx<'_> {
             && !apv
             && let Some(params) = vr.params.get(&d)
         {
-            let def = self.data.def(d);
             let def_body = self.data.body(d);
             let vars = def_body.variables();
             let args = vars.arguments();
@@ -3340,7 +3341,7 @@ pub(crate) fn in_its_unit(cx: &Cx, d: u32, text: &str) -> String {
 fn from_declaration(data: &Data, d: u32) -> bool {
     let def = data.def(d);
     let def_body = data.body(d);
-    def.is_c_binding() || (def_body.code() == &Value::Null && !def.native().is_empty())
+    def.is_c_binding(def_body) || (def_body.code() == &Value::Null && !def.native().is_empty())
 }
 
 fn split_file(data: &Data, d: u32) -> Option<&str> {
@@ -3478,7 +3479,8 @@ fn c_libraries(
         let mut own: Vec<String> = (0..data.definitions())
             .filter(|&d| {
                 let def = data.def(d);
-                (def.is_c_binding() || def.is_c_twin())
+                let def_body = data.body(d);
+                (def.is_c_binding(def_body) || def.is_c_twin(def_body))
                     && data.c_owner_pkg(def.position().file.as_str()) == Some(pkg)
             })
             .filter_map(|d| {
@@ -5107,7 +5109,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     }
     // A `#c` binding (@PLN24): the C function itself, called by its declared signature — a
     // `#c_twin` too, whose body the C backend's definitions do not hold.
-    if def.is_c_binding() {
+    if def.is_c_binding(def_body) {
         return c_binding(cx, d);
     }
     // A `#native` function of a library the program does not load: the interpreter's stub

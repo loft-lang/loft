@@ -34,13 +34,14 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     }
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    if !def.is_loft_defined() || !matches!(def.returned().peel_link(), Type::Vector(_, _)) {
+    if !def.is_loft_defined(def_body) || !matches!(def.returned().peel_link(), Type::Vector(_, _)) {
         return;
     }
     let Some(rb) = own_return_buffer(data, d_nr) else {
         return;
     };
-    if def_body.code()
+    if def_body
+        .code()
         .any_node(&mut |n| matches!(n, Value::Parallel(_) | Value::Yield(_)))
     {
         return;

@@ -116,7 +116,6 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
         };
         walk.visit(&mut code, None);
     }
-    let def = &mut data.definitions[d_nr as usize];
     let def_body = &mut data.bodies[d_nr as usize];
     def_body.code = code;
     if temps > 0 {
@@ -192,7 +191,6 @@ pub(crate) fn released_here(call: &Value, vars: &Function, data: &Data) -> bool 
 /// the caller's, the block releases it.
 pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
     for &d_nr in fresh {
-        let def = data.def(d_nr);
         let def_body = data.body(d_nr);
         let vars = def_body.variables();
         let mut found = Vec::new();

@@ -418,7 +418,8 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
             matches!(def.def_type, DefType::Function)
                 && !def_body.variables.done
                 && !matches!(def_body.code, Value::Null)
-                && (0..def_body.variables.count()).any(|v| ends_with_its_place(&def_body.variables, v))
+                && (0..def_body.variables.count())
+                    .any(|v| ends_with_its_place(&def_body.variables, v))
         })
         .collect();
     if candidates.is_empty() {
@@ -584,7 +585,8 @@ fn write_keeps(
             k
         };
         let stmts = plan.entry(at).or_default();
-        let row = data.bodies[d as usize].variables
+        let row = data.bodies[d as usize]
+            .variables
             .tp(v)
             .base()
             .heap_def_nr()

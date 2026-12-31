@@ -38,7 +38,7 @@ fn append_ops(data: &Data, fn_name: &str) -> usize {
     assert!(d_nr != u32::MAX, "`{fn_name}` is not defined");
     let append = data.def_nr("OpAppendVector");
     let mut n = 0;
-    data.def(d_nr).code.walk(&mut |v: &Value| {
+    data.body(d_nr).code.walk(&mut |v: &Value| {
         if let Value::Call(d, _) = v.unspan()
             && *d == append
         {
@@ -176,7 +176,7 @@ fn tuple_comprehension_and_literal_blocks_strip_member_frame_deps() {
         let d_nr = data.def_nr(fn_name);
         assert_ne!(d_nr, u32::MAX, "missing {fn_name}");
         let mut saw_vec_block = false;
-        data.def(d_nr).code.walk(&mut |v: &Value| {
+        data.body(d_nr).code.walk(&mut |v: &Value| {
             if let Value::Block(bl) = v.unspan()
                 && (bl.name == "Vector comprehension" || bl.name == "Vector")
                 && let Type::Vector(elem, _) = bl.result.base()
@@ -191,7 +191,7 @@ fn tuple_comprehension_and_literal_blocks_strip_member_frame_deps() {
             }
         });
         assert!(saw_vec_block, "expected vector block in `{fn_name}`");
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         for v in 0..vars.count() {
             if let Type::Vector(elem, _) = vars.tp(v).base()
                 && matches!(elem.base(), Type::Tuple(_))

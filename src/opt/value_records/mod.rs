@@ -546,7 +546,15 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
                     let empty = HashSet::new();
                     let offs = view_offs.get(tp).unwrap_or(&empty);
                     if v == u16::MAX
-                        || !local_uses_ok(cdef_body.code(), v, &c, &served, offs, None, &HashSet::new())
+                        || !local_uses_ok(
+                            cdef_body.code(),
+                            v,
+                            &c,
+                            &served,
+                            offs,
+                            None,
+                            &HashSet::new(),
+                        )
                     {
                         declined_params.push((caller, *idx));
                     }
@@ -745,7 +753,6 @@ impl PresenceWalk<'_> {
         want_fns: &mut HashSet<u32>,
     ) {
         let (data, d) = (self.data, self.d);
-        let def = data.def(d);
         let def_body = data.body(d);
         let body = def_body.code();
         let vars = def_body.variables();
@@ -1211,7 +1218,6 @@ pub(crate) fn value_body(
     fnref: &FnRefSites,
     sp: &HashSet<u32>,
 ) -> Option<&'static str> {
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     let locals = value_locals_in(data, d_nr, admitted, params, view_offs, fnref, sp);
     let c = ShapeCtx {
@@ -1884,7 +1890,6 @@ pub fn dead_buffers(data: &Data, def_nr: u32, vr: &ValueRecords) -> HashSet<u16>
     );
     // A forward's buffer is WRITTEN by the site (`forward_site`), so its argument is a use.
     let forwards = forward_sites(data, def_nr, &vr.fns, &locals);
-    let def = data.def(def_nr);
     let def_body = data.body(def_nr);
     let vars = def_body.variables();
     let mut minted: HashSet<u16> = HashSet::new();

@@ -147,7 +147,8 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         // `re_bind` walks the body it is asked about, so the original stays in place while a
         // copy is patched; only a body that holds a let-go is copied.
         let mut found = false;
-        def_body.code()
+        def_body
+            .code()
             .walk(&mut |n| found |= let_go_of(n, data).is_some());
         if !found {
             continue;

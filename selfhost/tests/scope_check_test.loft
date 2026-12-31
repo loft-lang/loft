@@ -38,8 +38,11 @@ fn either(t: ir::Node, f: ir::Node) -> ir::Node {
   ir::NdIf { cond: ir::NdBoolean { b: true }, t: t, f: f }
 }
 
-fn definition(name: text, locals: vector<ir::Variable>, code: vector<ir::Node>) -> ir::Definition {
-  ir::Definition {
+// A function: what it declares, and its code beside it.
+struct Made { def: ir::Definition, body: ir::Body }
+
+fn definition(name: text, locals: vector<ir::Variable>, code: vector<ir::Node>) -> Made {
+  Made { def: ir::Definition {
     name: name,
     def_type: 1,
     parent: -1,
@@ -47,10 +50,11 @@ fn definition(name: text, locals: vector<ir::Variable>, code: vector<ir::Node>) 
     returned: [ir::TyVoid],
     closure_record: -1,
     instance_of: -1,
-    native_answer_tp: NOWHERE,
+    native_answer_tp: NOWHERE
+  }, body: ir::Body {
     variables: ir::Function { name: name, file: "t.loft", variables: locals, names: [], inline_refs: [] },
     code: code
-  }
+  } }
 }
 
 // What the two rules say of `code`: `scope: …` and `unwritten: …` for each finding.
@@ -58,10 +62,10 @@ fn told(locals: vector<ir::Variable>, code: ir::Node) -> text {
   marks(report([definition("OpFreeRef", [], []), definition("n_t", locals, [code])]))
 }
 
-// The report on the last of `definitions`.
-fn report(definitions: vector<ir::Definition>) -> text {
-  b = ir::Bundle { data: ir::Data { definitions: definitions, source: 1 } };
-  store_scope_check::scope_lifetime_lines_by_def(b)[len(definitions) - 1] ?? ""
+// The report on the last of `made`.
+fn report(made: vector<Made>) -> text {
+  b = ir::Bundle { data: ir::Data { definitions: [for m in made { m.def }], bodies: [for m in made { m.body }], source: 1 } };
+  store_scope_check::scope_lifetime_lines_by_def(b)[len(made) - 1] ?? ""
 }
 
 fn marks(lines: text) -> text {
@@ -151,7 +155,7 @@ fn test_a_release_that_every_path_reaches_written() {
 fn answered(ops: vector<ir::Node>) -> text {
   a_text = ir::TyText { dep: [] };
   d = definition("n_t", [local("ta", a_text, 0), local("tb", a_text, 0)], [block(1, ops)]);
-  d.returned = [a_text];
+  d.def.returned = [a_text];
   marks(report([definition("OpFreeText", [], []), d]))
 }
 

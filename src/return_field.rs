@@ -79,7 +79,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
     };
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    if !def.is_loft_defined() {
+    if !def.is_loft_defined(def_body) {
         return;
     }
     let Some(rb) = own_return_buffer(data, d_nr) else {
@@ -87,7 +87,8 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
     };
     // Only a materialised exit is rewritten, bare or under its presence test; a body with none
     // pays for no walk and no bind table.
-    if !def_body.code
+    if !def_body
+        .code
         .any_node(&mut |n| matches!(n, Value::Block(bl) if bl.name == "materialized_view_return"))
     {
         return;
@@ -231,7 +232,7 @@ pub(crate) fn may_take(data: &Data, function: &Function, d_nr: u32, bl: &Block) 
     };
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    if !def.is_loft_defined() {
+    if !def.is_loft_defined(def_body) {
         return false;
     }
     let Some(rb) = own_return_buffer(data, d_nr) else {

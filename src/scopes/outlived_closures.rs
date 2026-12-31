@@ -432,7 +432,7 @@ fn held_through(data: &Data, g: u32, asked: &HashSet<u32>) -> Vec<Held> {
     }
     let def = data.def(g);
     let def_body = data.body(g);
-    if !def.is_loft_defined()
+    if !def.is_loft_defined(def_body)
         || matches!(def_body.code.unspan(), Value::Null)
         || asked.contains(&g)
         || !def.attributes().iter().any(|a| is_closure(&a.typedef))
@@ -476,7 +476,6 @@ fn held_through(data: &Data, g: u32, asked: &HashSet<u32>) -> Vec<Held> {
 pub(super) fn refusals(data: &Data, d: u32) -> Vec<ReshapeRefusal> {
     let def = data.def(d);
     let def_body = data.body(d);
-    let def_body = data.body(d);
     if crate::env_once!(crate::keys::env_set("LOFT_NO_OUTLIVED_CLOSURE_REFUSAL"))
         || !matches!(def.def_type, DefType::Function)
         || matches!(def_body.code, Value::Null)
@@ -511,7 +510,14 @@ pub(super) fn refusals(data: &Data, d: u32) -> Vec<ReshapeRefusal> {
     out
 }
 
-fn message(data: &Data, def: &crate::data::Definition, def_body: &crate::data::Body, p: &Put, holder: u16, by: u32) -> String {
+fn message(
+    data: &Data,
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
+    p: &Put,
+    holder: u16,
+    by: u32,
+) -> String {
     let vars = &def_body.variables;
     let spelled = |v: u16| {
         let name = vars.name(v);

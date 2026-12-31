@@ -3665,7 +3665,6 @@ impl ReplSession {
             if d == u32::MAX {
                 None
             } else {
-                let def = self.parser.data.def(d);
                 let def_body = self.parser.data.body(d);
                 let vars = &def_body.variables;
                 (0..vars.count())
@@ -5843,7 +5842,6 @@ impl ReplSession {
         if !failed {
             let d = self.parser.data.def_nr(&format!("n_{name}"));
             if d != u32::MAX {
-                let def = self.parser.data.def(d);
                 let def_body = self.parser.data.body(d);
                 let v = &def_body.variables;
                 for i in 0..v.count() {
@@ -5958,7 +5956,6 @@ impl ReplSession {
             if d == u32::MAX {
                 None
             } else {
-                let def = self.parser.data.def(d);
                 let def_body = self.parser.data.body(d);
                 let vars = &def_body.variables;
                 let mut found = None;

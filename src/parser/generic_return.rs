@@ -56,8 +56,7 @@ impl Parser {
             &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && bl
                 .operators
@@ -402,8 +401,7 @@ impl Parser {
             &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && let Some(last) = bl.operators.len().checked_sub(1)
         {
@@ -526,8 +524,7 @@ impl Parser {
             &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code {
             if list {
                 let rebound = self.rebound_names(&bl.operators);
@@ -996,8 +993,7 @@ impl Parser {
             &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         // Which locals did the template type as the type variable?  Those are the binds the
         // record lowering was written for; a local the template already typed as a collection
         // got that lowering at the parse and is left alone.  Vector OR keyed: `acc = init` in
@@ -1096,8 +1092,7 @@ impl Parser {
             &mut self.vars,
             &mut self.data.bodies[d_nr as usize].variables,
         );
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         let mut backings = Vec::new();
         let again = self.rewritten_names(&code, true);
         code.map_nodes(&mut |v| match v {
@@ -2492,8 +2487,7 @@ impl Parser {
             &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && !bl.operators.is_empty()
         {
@@ -2536,8 +2530,7 @@ impl Parser {
             &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code {
             let l = &mut bl.operators;
             // Same gate as parse_block's `do_tret_bind`: a promotable text tail.

@@ -283,6 +283,7 @@ fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
   cloned = ir::Definition { ..el::def(e, d) };
   cloned.name = name;
   e.b.data.definitions[nd] = cloned;
+  e.b.data.bodies[nd] = ir::Body { ..el::body(e, d) };
   vars = el_vars::load(el::body(e, nd).variables);
   links: vector<integer> = [];
   for a in el::def(e, nd).attributes {

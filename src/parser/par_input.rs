@@ -117,9 +117,9 @@ impl Parser {
             if (c.def_nr as usize) >= self.data.definitions.len() {
                 continue;
             }
-            let def = self.data.def(c.def_nr);
             let def_body = self.data.body(c.def_nr);
-            let written = written_by_closures(&c.body, def_body.code(), def_body.variables(), &self.data);
+            let written =
+                written_by_closures(&c.body, def_body.code(), def_body.variables(), &self.data);
             if let Some((_, message)) = c.read.iter().find(|(n, _)| written.contains(n)) {
                 diagnostic_at!(self.lexer, &c.at, Level::Error, "{message}");
             }

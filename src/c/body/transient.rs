@@ -1119,8 +1119,13 @@ impl Cx<'_> {
         {
             return Err("a signature the twin does not take".into());
         }
-        let mut shapes =
-            crate::c::variable_shapes(self, vars, def_body.code(), &args, self.data.body_width32(d))?;
+        let mut shapes = crate::c::variable_shapes(
+            self,
+            vars,
+            def_body.code(),
+            &args,
+            self.data.body_width32(d),
+        )?;
         crate::c::value_local_shapes(self, d, &mut shapes);
         let mut params = Vec::new();
         for &a in &args {

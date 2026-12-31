@@ -55,10 +55,7 @@ impl Parser {
             return 0;
         }
         let saved_ctx = self.context;
-        std::mem::swap(
-            &mut self.vars,
-            &mut self.data.bodies[d as usize].variables,
-        );
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[d as usize].variables);
         self.context = d;
         self.vars.sync_work_counters();
         let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
@@ -96,10 +93,7 @@ impl Parser {
             }
         }
         self.data.bodies[d as usize].code = code;
-        std::mem::swap(
-            &mut self.vars,
-            &mut self.data.bodies[d as usize].variables,
-        );
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[d as usize].variables);
         self.context = saved_ctx;
         promoted
     }

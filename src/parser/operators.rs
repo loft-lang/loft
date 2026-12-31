@@ -1044,7 +1044,8 @@ impl Parser {
                 // here, and `Data::has_loft_body` is the spelling that knows.
                 def.name().starts_with("n_")
                     && !def.returned_ref
-                    && (*def_body.code() != Value::Null || self.data.bodied_elsewhere.contains(fn_nr))
+                    && (*def_body.code() != Value::Null
+                        || self.data.bodied_elsewhere.contains(fn_nr))
                     && !self.answers_caller_buffer(*fn_nr, args)
             }
             // Struct constructor blocks allocate a store too — when assigned

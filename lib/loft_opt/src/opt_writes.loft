@@ -1077,8 +1077,8 @@ fn young_set_blocks(b: ir::Bundle, w: Writes, vd: integer, op: ir::Node, in_plac
 }
 
 // `frees_a_record`, for the walks of other modules.
-pub fn releases_record(d: ir::Body, name: text, args: vector<ir::Node>) -> boolean {
-  frees_a_record(d, name, args)
+pub fn releases_record(d: ir::Definition, d_body: ir::Body, name: text, args: vector<ir::Node>) -> boolean {
+  frees_a_record(d_body, name, args)
 }
 
 // `plain_record_type`, for the walks of other modules.

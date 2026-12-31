@@ -57,7 +57,7 @@ pub struct RetAdopt {
 pub fn ret_adopt(data: &Data, def_nr: u32) -> Option<RetAdopt> {
     let def = data.def(def_nr);
     let def_body = data.body(def_nr);
-    if !def.is_loft_defined() {
+    if !def.is_loft_defined(def_body) {
         return None;
     }
     // The RETURN-TYPE gate comes FIRST, and the order is load-bearing.

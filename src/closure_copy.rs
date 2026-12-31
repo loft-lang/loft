@@ -118,7 +118,15 @@ pub(crate) fn gives(data: &Data, g: u32, asked: &mut HashSet<u32>) -> Gives {
     }
     let mut seen = HashSet::default();
     for a in answers(data, g) {
-        value_gives(data, &d_body.variables, d_body.code(), a, asked, &mut seen, &mut out);
+        value_gives(
+            data,
+            &d_body.variables,
+            d_body.code(),
+            a,
+            asked,
+            &mut seen,
+            &mut out,
+        );
     }
     // The places of the arguments: a twin that dropped a parameter keeps the variables' numbers.
     for p in &mut out.params {
@@ -132,7 +140,6 @@ pub(crate) fn gives(data: &Data, g: u32, asked: &mut HashSet<u32>) -> Gives {
 
 /// The closure record of each lambda an exit of function `g` answers, itself or by a local's name.
 pub(crate) fn answered_records(data: &Data, g: u32) -> Vec<u32> {
-    let d = data.def(g);
     let d_body = data.body(g);
     let record_of = |l: i32| u32::try_from(l).ok().map(|l| data.def(l).closure_record());
     let mut names = HashSet::default();
@@ -163,7 +170,6 @@ pub(crate) fn answered_records(data: &Data, g: u32) -> Vec<u32> {
 
 /// The calls whose answer an exit of function `g` answers, itself or by a local's name.
 pub(crate) fn answering_calls(data: &Data, g: u32) -> Vec<(u32, &[Value])> {
-    let d = data.def(g);
     let d_body = data.body(g);
     let mut names = HashSet::default();
     let mut todo = answers(data, g);
@@ -191,7 +197,6 @@ pub(crate) fn is_given(data: &Data, g: u32, v: u16) -> bool {
 /// The one lambda that the values given to the local `v` in `d` are closures of: built there, or
 /// answered by a function whose every exit answers a closure of that lambda.
 pub(crate) fn known_lambda(data: &Data, d: u32, v: u16) -> Option<u32> {
-    let def = data.def(d);
     let def_body = data.body(d);
     if def_body.variables.is_argument(v) {
         return None;
@@ -246,7 +251,6 @@ pub(crate) fn known_lambda(data: &Data, d: u32, v: u16) -> Option<u32> {
 
 /// The function a call of the local `v` reaches, where every value given to `v` in `d` is that one.
 pub(crate) fn known_target(data: &Data, d: u32, v: u16) -> Option<u32> {
-    let def = data.def(d);
     let def_body = data.body(d);
     if def_body.variables.is_argument(v) {
         return None;

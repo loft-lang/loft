@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Copy`.  The circle stores one parameter in the other: a copy, so a later write to the first is not seen in the second.
+// EXPECT: 4 9
+
+struct Box { n: integer }
+struct Hold { b: Box }
+fn into(h: Hold, b: Box, d: integer) { if d > 0 { onto(h, b, d - 1); } else { h.b = b; } }
+fn onto(h: Hold, b: Box, d: integer) { if d > 0 { into(h, b, d - 1); } else { h.b = b; } }
+fn main() { h = Hold { b: Box { n: 1 } }; b = Box { n: 4 }; into(h, b, 3); b.n = 9; println("{h.b.n} {b.n}"); }

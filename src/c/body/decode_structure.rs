@@ -1448,7 +1448,8 @@ fn ps_function(cx: &Cx, d: u32, mode: PsMode) -> Result<(String, String), String
     let def_body = data.body(d);
     let vars = def_body.variables();
     let args = vars.arguments();
-    let mut shapes = crate::c::variable_shapes(cx, vars, def_body.code(), &args, data.body_width32(d))?;
+    let mut shapes =
+        crate::c::variable_shapes(cx, vars, def_body.code(), &args, data.body_width32(d))?;
     let (suffix, ret, dropped, lead, trail) = match mode {
         PsMode::Shape(pd) => {
             let prod = &plan.producers[&pd];

@@ -258,8 +258,7 @@ impl Parser {
         if !self.data.body(d_nr).code.any_node(&mut |v| is_step(v)) {
             return;
         }
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         code.map_nodes(&mut |v| {
             if is_step(v)
                 && let Value::Call(_, args) = v
@@ -543,8 +542,7 @@ impl Parser {
     pub(super) fn collapse_parametric_tuple_member_copies(&mut self, d_nr: u32) {
         let mut code = self.data.bodies[d_nr as usize].code.clone();
         let this = &*self;
-        let origins = &this.data.bodies[d_nr as usize].variables
-            .tuphold_origin;
+        let origins = &this.data.bodies[d_nr as usize].variables.tuphold_origin;
         // (backing the element depended on, the local the member now IS a view of — if any)
         let mut dropped: Vec<(u16, Option<u16>)> = Vec::new();
         code.map_nodes(&mut |v| {
@@ -995,8 +993,7 @@ impl Parser {
         self.context = d_nr;
         let before: std::collections::HashSet<u16> = self.vars.work_texts().into_iter().collect();
         self.vars.sync_work_counters();
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         Self::retarget_calls(&mut code, &remap);
         self.unbox_record_answers(&mut code, &remap, d_nr);
         // …and the par-worker d_nr INTEGERS, which `retarget_calls` does not reach
@@ -3037,8 +3034,7 @@ impl Parser {
     /// recurses with `in_place_slot = false` — none of those shapes can hold an addressable
     /// `&` place slot directly.
     pub(super) fn lower_monomorph_place_calls(&mut self, d_nr: u32) {
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         let mono_vars = self.data.body(d_nr).variables.clone();
         let ret_ref = self.data.def(d_nr).returned_ref;
         let saved_ctx = std::mem::replace(&mut self.context, d_nr);

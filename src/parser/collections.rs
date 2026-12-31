@@ -9237,7 +9237,8 @@ use #count instead"
                 || matches!(item.typedef.peel_link().base(), Type::Vector(..))
                 || crate::data::is_keyed(item.typedef.peel_link());
             // A `const` parameter's write is refused where it is written.
-            let declared_const = def_body.variables
+            let declared_const = def_body
+                .variables
                 .arguments()
                 .get(slot)
                 .is_some_and(|p| def_body.variables.is_const_any(*p));

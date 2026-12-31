@@ -104,7 +104,7 @@ pub fn text_local_slots(def_body: &crate::data::Body) -> Vec<u16> {
 /// step into a `_ncr_N` and hands it to `x`), and what its slot still names is another's or
 /// gone.  `LOFT_NO_STOP_ENDED_LOCALS=1` releases such a local too.
 #[must_use]
-pub fn owned_store_locals(data: &crate::data::Data, def: &Definition, def_body: &crate::data::Body) -> Vec<u16> {
+pub fn owned_store_locals(data: &crate::data::Data, def_body: &crate::data::Body) -> Vec<u16> {
     use crate::data::Value;
     let vars = &def_body.variables();
     let by_body = !crate::env_once!(std::env::var_os("LOFT_NO_STOPPED_FRAME_CASCADE").is_some());
@@ -164,7 +164,11 @@ pub fn owned_store_locals(data: &crate::data::Data, def: &Definition, def_body: 
 /// the body runs none on it — the skip-capable `OpDropAllExcept` included, whose skip only
 /// its own site knows.  `LOFT_NO_STOPPED_FRAME_CASCADE=1` answers `None` throughout.
 #[must_use]
-pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, def_body: &crate::data::Body, v: u16) -> Option<u32> {
+pub fn stopped_cascade(
+    data: &crate::data::Data,
+    def_body: &crate::data::Body,
+    v: u16,
+) -> Option<u32> {
     use crate::data::Value;
     if crate::env_once!(std::env::var_os("LOFT_NO_STOPPED_FRAME_CASCADE").is_some()) {
         return None;
@@ -285,8 +289,8 @@ fn every_yield_inside(code: &crate::data::Value, scope: u16, inside: bool) -> bo
 
 /// The slots of [`owned_store_locals`]: what the interpreter reads out of a suspended frame.
 #[must_use]
-pub fn owned_store_local_slots(data: &crate::data::Data, def: &Definition, def_body: &crate::data::Body) -> Vec<u16> {
-    owned_store_local_vars(data, def, def_body)
+pub fn owned_store_local_slots(data: &crate::data::Data, def_body: &crate::data::Body) -> Vec<u16> {
+    owned_store_local_vars(data, def_body)
         .into_iter()
         .map(|(_, slot)| slot)
         .collect()
@@ -295,9 +299,12 @@ pub fn owned_store_local_slots(data: &crate::data::Data, def: &Definition, def_b
 /// [`owned_store_locals`] with each one's slot, for a reader that also asks a local's
 /// [`stopped_cascade`].
 #[must_use]
-pub fn owned_store_local_vars(data: &crate::data::Data, def: &Definition, def_body: &crate::data::Body) -> Vec<(u16, u16)> {
+pub fn owned_store_local_vars(
+    data: &crate::data::Data,
+    def_body: &crate::data::Body,
+) -> Vec<(u16, u16)> {
     let vars = &def_body.variables();
-    owned_store_locals(data, def, def_body)
+    owned_store_locals(data, def_body)
         .into_iter()
         .map(|v| (v, vars.stack(v)))
         .filter(|&(_, slot)| slot != u16::MAX)
@@ -321,10 +328,8 @@ pub fn owned_store_local_vars(data: &crate::data::Data, def: &Definition, def_bo
 #[must_use]
 pub fn stopped_frame_release(data: &crate::data::Data, d: u32) -> Vec<(u16, Option<u16>)> {
     use crate::data::Value;
-    let def = data.def(d);
     let def_body = data.body(d);
-    let def_body = data.body(d);
-    let owned = owned_store_locals(data, def, def_body);
+    let owned = owned_store_locals(data, def_body);
     let mut pairs: Vec<(u16, u16)> = Vec::new();
     if !crate::env_once!(std::env::var_os("LOFT_C_PLAIN_ABANDON_FREE").is_some()) {
         let if_distinct = data.def_nr("OpFreeRefIfDistinct");

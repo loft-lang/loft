@@ -140,7 +140,6 @@ fn quiet_functions(data: &Data) -> HashSet<u32> {
         })
         .collect();
     crate::fixpoint::solve(&cands, crate::fixpoint::Fixpoint::Greatest, |d, quiet| {
-        let def = data.def(d);
         let def_body = data.body(d);
         let walk = Walk {
             data,
@@ -212,7 +211,6 @@ pub(super) fn accepted(
     facts: &Facts<'_>,
     quiet: &mut Option<HashSet<u32>>,
 ) -> HashSet<u16> {
-    let def = data.def(d);
     let def_body = data.body(d);
     let mut out = HashSet::default();
     def_body.code().walk(&mut |n| {
@@ -264,7 +262,6 @@ fn holds(
     facts: &Facts<'_>,
     quiet: &mut Option<HashSet<u32>>,
 ) -> bool {
-    let def = data.def(d);
     let def_body = data.body(d);
     let mut place = Vec::new();
     if !plain_place(data, at, &mut place) {

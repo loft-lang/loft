@@ -4091,7 +4091,6 @@ impl Scopes<'_> {
         self.witness_reach
             .entry(v)
             .or_insert_with(|| {
-                let def = data.def(d_nr);
                 let def_body = data.body(d_nr);
                 derived_locals(&def_body.code, def_body.variables(), &[v, ov])
             })

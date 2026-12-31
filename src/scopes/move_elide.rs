@@ -57,9 +57,11 @@ pub(super) fn elide_borrows(data: &mut Data, fresh: &[u32]) {
                 crate::copy_manifest::note_elided_copy(data, d_nr, p.var, *src);
             }
             for &e in &p.borrowers {
-                data.bodies[d_nr as usize].variables
+                data.bodies[d_nr as usize]
+                    .variables
                     .make_independent(e, p.var);
-                data.bodies[d_nr as usize].variables
+                data.bodies[d_nr as usize]
+                    .variables
                     .depend(e, p.source_base);
             }
             let vars = &mut data.bodies[d_nr as usize].variables;

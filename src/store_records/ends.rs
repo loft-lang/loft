@@ -588,7 +588,8 @@ impl Run<'_> {
                 // takes its store over; a borrowed or view capture does not.
                 let owner_src = src.is_some_and(|x| {
                     self.data
-                        .body(self.d_nr).variables
+                        .body(self.d_nr)
+                        .variables
                         .label(x)
                         .starts_with("__own_")
                 });
@@ -1210,7 +1211,9 @@ impl Run<'_> {
         };
         let v = def_body.variables.var(def.attributes[a].var_name());
         if v == u16::MAX
-            || !self.data.another_record(def_body.variables.tp(v), &def.returned)
+            || !self
+                .data
+                .another_record(def_body.variables.tp(v), &def.returned)
             || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_BUFFER_TYPE").is_some())
         {
             return;
@@ -1734,7 +1737,6 @@ fn slot_store_kept() -> bool {
 /// a closure behind is a fact of the run.  `asked` are the functions being answered
 /// already.
 fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u32>) -> bool {
-    let def = data.def(d);
     let def_body = data.body(d);
     let Ok(link) = u16::try_from(i) else {
         return false;
@@ -1770,7 +1772,6 @@ fn is_link(vars: &crate::variables::Function, w: u16) -> bool {
 
 /// May `d` write a closure through its `&` parameter `i`, on some run?
 fn may_write_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u32>) -> bool {
-    let def = data.def(d);
     let def_body = data.body(d);
     let Ok(link) = u16::try_from(i) else {
         return false;

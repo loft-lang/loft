@@ -2096,8 +2096,6 @@ impl State {
         let Some(data) = data_ptr.get() else {
             return out;
         };
-        let def = data.def(d_nr);
-        let def_body = data.body(d_nr);
         let def_body = data.body(d_nr);
         for v in crate::gen_facts::stopped_fn_locals(data, def_body) {
             let off = def_body.variables().stack(v) as usize;
@@ -2205,13 +2203,13 @@ impl State {
         let Some(data) = data_ptr.get() else {
             return owned;
         };
-        let Some(def) = data.definitions.get(d_nr as usize) else {
+        let Some(def_body) = data.bodies.get(d_nr as usize) else {
             return owned;
         };
         // Which locals: `crate::gen_facts::owned_store_local_slots` — a heap local or an iterator
         // that owns its store, not the caller's arguments (a generator handle excepted,
         // `@FR-G-Hold`) nor a local a closure record adopted (`@FR-L-CapOwn`).
-        for (v, slot) in crate::gen_facts::owned_store_local_vars(data, def) {
+        for (v, slot) in crate::gen_facts::owned_store_local_vars(data, def_body) {
             let off = slot as usize;
             if off + std::mem::size_of::<DbRef>() > bytes.len() {
                 continue; // local beyond the yield snapshot — never assigned
@@ -2229,7 +2227,7 @@ impl State {
             if db.rec == 0 {
                 continue;
             }
-            owned.push((db, crate::gen_facts::stopped_cascade(data, def, v)));
+            owned.push((db, crate::gen_facts::stopped_cascade(data, def_body, v)));
         }
         owned
     }
@@ -2246,7 +2244,7 @@ impl State {
         let Some(data) = data_ptr.get() else {
             return 0;
         };
-        data.definitions
+        data.bodies
             .get(d_nr as usize)
             .map_or(0, crate::gen_facts::zone2_size)
     }
@@ -2270,10 +2268,10 @@ impl State {
         let Some(data) = data_ptr.get() else {
             return;
         };
-        let Some(def) = data.definitions.get(d_nr as usize) else {
+        let Some(def_body) = data.bodies.get(d_nr as usize) else {
             return;
         };
-        for slot in crate::gen_facts::text_local_slots(def) {
+        for slot in crate::gen_facts::text_local_slots(def_body) {
             let off = slot as usize;
             if off + std::mem::size_of::<String>() > bytes.len() {
                 continue; // text local beyond yield snapshot — never assigned

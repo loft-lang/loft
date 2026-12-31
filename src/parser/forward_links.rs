@@ -176,7 +176,8 @@ impl Parser {
             {
                 continue;
             }
-            self.data.bodies[f as usize].variables
+            self.data.bodies[f as usize]
+                .variables
                 .set_type(link, Type::RefVar(Box::new(tp.depending(src))));
         }
     }

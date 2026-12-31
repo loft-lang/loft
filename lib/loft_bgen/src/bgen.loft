@@ -424,6 +424,10 @@ fn def_of(g: Gen, d: integer) -> &ir::Definition {
   g.b.data.definitions[d]!
 }
 
+fn body_of(g: Gen, d: integer) -> &ir::Body {
+  g.b.data.bodies[d]!
+}
+
 // Variable `v` of the function being written.
 fn var_of(g: Gen, v: integer) -> &ir::Variable {
   body_of(g, g.d).variables.variables[v]!

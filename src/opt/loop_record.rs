@@ -681,7 +681,6 @@ fn literal_temporaries(
     apr: &crate::opt::apart_records::RecPlan,
     ops: &Ops,
 ) -> std::collections::HashSet<u16> {
-    let def = data.def(d);
     let def_body = data.body(d);
     let vars = def_body.variables();
     let code = def_body.code();

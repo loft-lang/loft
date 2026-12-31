@@ -4411,7 +4411,8 @@ impl Parser {
             let is_stub = {
                 let def = &self.data.definitions[self.context as usize];
                 let def_body = &self.data.bodies[self.context as usize];
-                let body_empty = matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty());
+                let body_empty =
+                    matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty());
                 // @F19 — method dispatch via self / both
                 let first_is_self = def.attributes().first().is_some_and(|a| a.name == "self");
                 body_empty && first_is_self
@@ -4469,10 +4470,14 @@ impl Parser {
                 let def_body = &self.data.bodies[ctx];
                 // At the call the refusal names, or — for a reason the whole frame carries —
                 // the first tail call.
-                let first =
-                    crate::tail_frame::tail_calls(&def_body.code, self.context, &self.vars, &self.data)
-                        .into_iter()
-                        .next();
+                let first = crate::tail_frame::tail_calls(
+                    &def_body.code,
+                    self.context,
+                    &self.vars,
+                    &self.data,
+                )
+                .into_iter()
+                .next();
                 let seen = first.is_some();
                 let refused = first.and_then(|call| {
                     crate::tail_frame::admit_frame_at(
@@ -4563,7 +4568,8 @@ impl Parser {
         self.check_drop_signature();
         self.data.op_code(self.context);
         self.body_end(self.context);
-        self.data.bodies[self.context as usize].variables
+        self.data.bodies[self.context as usize]
+            .variables
             .append(&mut self.vars);
         self.context = u32::MAX;
         // @PLN86 step 0.1 — leave restricted parsing; trusted top-level code that
@@ -8777,7 +8783,9 @@ impl Parser {
         }
         let def = &self.data.definitions[def_nr as usize];
         let def_body = &self.data.bodies[def_nr as usize];
-        if def.returned_ref || !matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty()) {
+        if def.returned_ref
+            || !matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty())
+        {
             return;
         }
         let ret = def.returned().clone();
@@ -9152,7 +9160,8 @@ impl Parser {
             let is_stub = {
                 let def = &self.data.definitions[tmpl_nr as usize];
                 let def_body = &self.data.bodies[tmpl_nr as usize];
-                let body_empty = matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty());
+                let body_empty =
+                    matches!(def_body.code(), Value::Block(bl) if bl.operators.is_empty());
                 let first_is_self = def.attributes().first().is_some_and(|a| a.name == "self");
                 body_empty && first_is_self
             };
@@ -9181,7 +9190,8 @@ impl Parser {
             self.lexer.to(warn_pos);
         }
         self.data.op_code(tmpl_nr);
-        self.data.bodies[tmpl_nr as usize].variables
+        self.data.bodies[tmpl_nr as usize]
+            .variables
             .append(&mut self.vars);
         self.vars = saved_vars;
         self.cur_type_vars = saved_type_vars;
@@ -10790,7 +10800,8 @@ impl Parser {
         let tail = self.block_result("return from block", &result, &tp, &mut ops, &pos);
         self.finish_body(v_block(ops, tail, "block"), Type::Void);
         self.body_end(d_nr);
-        self.data.bodies[d_nr as usize].variables
+        self.data.bodies[d_nr as usize]
+            .variables
             .append(&mut self.vars);
         self.context = outer_context;
         self.vars = outer_vars;
@@ -11115,7 +11126,8 @@ impl Parser {
                 }
                 let self_var = self
                     .data
-                    .body(target).variables
+                    .body(target)
+                    .variables
                     .var(VarName::written("self"));
                 let code = &mut self.data.bodies[target as usize].code;
                 let armed = matches!(code, Value::Block(bl)
@@ -11629,8 +11641,7 @@ impl Parser {
             register = self.synth_upgrade_register();
         }
         for d in callers {
-            let mut code =
-                std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
             Self::wrap_loads(&mut code, &loads, drain, register);
             self.data.bodies[d as usize].code = code;
         }

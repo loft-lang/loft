@@ -50,7 +50,7 @@ fn integer_variable_layout() {
 }",
     );
     let fn_d_nr = data.def_nr("n_test");
-    let vars = &data.def(fn_d_nr).variables;
+    let vars = &data.body(fn_d_nr).variables;
     // x, y, z all exist as variables.
     let names: Vec<String> = (0..vars.count())
         .map(|i| vars.name(i).to_string())
@@ -260,7 +260,7 @@ fn iter_var_nr_matches_codegen() {
     // up its name and slot via the framework — they must match.
     let fn_start = data.def(fn_d_nr).code_position;
     let fn_end = fn_start + data.def(fn_d_nr).code_length;
-    let func_vars = &data.def(fn_d_nr).variables;
+    let func_vars = &data.body(fn_d_nr).variables;
     for (&bc, &v_nr) in &state.vars {
         if bc < fn_start || bc >= fn_end {
             continue;
@@ -311,7 +311,7 @@ fn iter_var_nr_matches_codegen_file_content() {
     let frame_vars = state.iter_frame_variables(&data);
     let fn_start = data.def(fn_d_nr).code_position;
     let fn_end = fn_start + data.def(fn_d_nr).code_length;
-    let func_vars = &data.def(fn_d_nr).variables;
+    let func_vars = &data.body(fn_d_nr).variables;
     let mut errors = Vec::new();
     for (&bc, &v_nr) in &state.vars {
         if bc < fn_start || bc >= fn_end {
@@ -427,7 +427,7 @@ fn test() {
 }",
     );
     let fn_d_nr = data.def_nr("n_test");
-    let vars = &data.def(fn_d_nr).variables;
+    let vars = &data.body(fn_d_nr).variables;
     let by_name = |want: &str| (0..vars.count()).find(|&v| vars.name(v) == want);
     let s = by_name("s").expect("no var `s` in n_test");
     assert_eq!(

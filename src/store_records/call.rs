@@ -973,7 +973,8 @@ impl Run<'_> {
         !self.params.contains(&x)
             && self
                 .data
-                .body(self.d_nr).variables
+                .body(self.d_nr)
+                .variables
                 .tp(x)
                 .heap_def_nr()
                 .is_some_and(|n| self.data.def(n).name().starts_with("main_vector<"))
@@ -2596,7 +2597,8 @@ impl Run<'_> {
                 },
             ));
         }
-        let bodied = !matches!(def_body.code.unspan(), Value::Null) && !def.name().starts_with("Op");
+        let bodied =
+            !matches!(def_body.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         // @C180 — a factory's closure shares the arguments it captured (`(L-CapHeap)`): the
         // answer names their stores, so the owner's release before a read through the closure
         // is a read after the end.  `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` reads it as holding none.
@@ -3462,11 +3464,13 @@ fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
     if !fresh_write_target(data, d, p) {
         return WriteBack::None;
     }
-    if def_body.code
+    if def_body
+        .code
         .any_node(&mut |n| fresh_write_or_forward(data, d, p, n, depth, false))
     {
         WriteBack::Maybe
-    } else if def_body.code
+    } else if def_body
+        .code
         .any_node(&mut |n| fresh_write_or_forward(data, d, p, n, depth, true))
     {
         WriteBack::NullMaybe

@@ -383,7 +383,7 @@ fn fn_decline(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> Option<Decl
     // a bridge name, and every call then warned "could not be wired ... calling
     // it will panic". The binding is the implementation; nothing here may
     // replace it.
-    if def.is_c_binding() {
+    if def.is_c_binding(def_body) {
         return Some(Decline::CBinding);
     }
     // A library unit answers `type_named` from the reflection table emitted for the unit
@@ -467,7 +467,8 @@ fn walk_decline(v: &Value, owner: u32, data: &Data, visited: &mut HashSet<u32>) 
         // a whole-program build does.  Only the `#c` DEFINITION stays out of the export set
         // (`fn_decline`'s `CBinding`): the binding is its implementation.
         Value::Call(callee, args) => {
-            let c_binding = *callee < data.definitions() && data.def(*callee).is_c_binding();
+            let c_binding =
+                *callee < data.definitions() && data.def(*callee).is_c_binding(data.body(*callee));
             (if c_binding {
                 None
             } else {

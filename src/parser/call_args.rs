@@ -873,13 +873,12 @@ impl Parser {
         };
         let def = self.data.def(d_nr);
         let def_body = self.data.body(d_nr);
-        let def_body = self.data.body(d_nr);
         // A JOIN counts as well as a plain place.  Read as OWNED, the arm that yields the
         // CAPTURE is a use-after-free the moment the caller rebinds (loft#1186's present arm,
         // and loft#1181's mechanism one shape over).  Read as a borrow, the arm that MINTS
         // still has an owner: a caller through a function value owns the answer whichever arm
         // made it (@FR-O-Opaque).  See `formal/closures-history.md` D-clo-13, @PLN150.
-        let place_tail = self.tail_is_a_place(def, def_body) || self.tail_joins_with_a_place(def_body);
+        let place_tail = self.tail_is_a_place(def_body) || self.tail_joins_with_a_place(def_body);
         let copies = self.answers_its_buffer(d_nr);
         let kept: Vec<u16> = dep
             .as_attr_indices()
@@ -927,7 +926,7 @@ impl Parser {
     ///
     /// Reads through the projection ops and `OpGetDbRef`, which is how a capture is read out
     /// of the closure record.
-    pub(super) fn tail_is_a_place(&self, def: &crate::data::Definition, def_body: &crate::data::Body) -> bool {
+    pub(super) fn tail_is_a_place(&self, def_body: &crate::data::Body) -> bool {
         self.tail_place_root(def_body).is_some()
     }
 

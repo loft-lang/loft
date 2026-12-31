@@ -80,7 +80,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
     };
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    if !def.is_loft_defined() {
+    if !def.is_loft_defined(def_body) {
         return;
     }
     let Some(rb) = crate::exit_vector::own_return_buffer(data, d_nr) else {

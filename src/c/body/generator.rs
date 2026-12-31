@@ -597,7 +597,7 @@ impl FnWriter<'_> {
             .map(|(v, w)| {
                 // `(H-Drop)`: the drop routine the local's scope end runs
                 // (`gen_facts::stopped_cascade`), ahead of the free.
-                let cascade = crate::gen_facts::stopped_cascade(data, data.def(self.d), data.body(self.d), v)
+                let cascade = crate::gen_facts::stopped_cascade(data, data.body(self.d), v)
                     .map(|d| format!("{}(cx, fr->{}); ", crate::c::c_name(data, d), name(v)))
                     .unwrap_or_default();
                 (name(v), w.map(name), cascade)

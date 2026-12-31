@@ -31,7 +31,6 @@ pub fn linked_narrow_members(data: &Data, def_nr: u32) -> HashMap<u16, u64> {
     if def_nr == u32::MAX || def_nr as usize >= data.definitions.len() {
         return out;
     }
-    let def = data.def(def_nr);
     let def_body = data.body(def_nr);
     let vars = def_body.variables();
     let narrow_bits = |t: u16| -> u64 {

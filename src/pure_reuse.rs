@@ -1120,8 +1120,7 @@ pub fn rewrite_program(data: &mut Data, db: &mut crate::database::Stores) {
                     continue;
                 }
                 let _in = crate::rewrite_census::InBody::enter("ir", &data.def(f).name.clone());
-                let mut code =
-                    std::mem::replace(&mut data.bodies[f as usize].code, Value::Null);
+                let mut code = std::mem::replace(&mut data.bodies[f as usize].code, Value::Null);
                 if let Value::Block(bl) = &mut code {
                     let mut ops = std::mem::take(&mut bl.operators);
                     let mut done = Vec::new();

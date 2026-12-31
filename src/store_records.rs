@@ -267,7 +267,7 @@ struct State {
 impl State {
     /// A function's state at its start: nothing named yet, and the graph set's one empty
     /// graph where it is on (`shapes.rs`).
-    fn start(def: &crate::data::Definition, def_body: &crate::data::Body) -> State {
+    fn start(def_body: &crate::data::Body) -> State {
         State {
             shapes: shapes::Shapes::start(def_body),
             ..State::default()
@@ -2088,9 +2088,8 @@ fn run_fn<'a>(
 ) -> Run<'a> {
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    let def_body = data.body(d_nr);
     let params = def_body.variables.arguments();
-    let mut st = State::start(def, def_body);
+    let mut st = State::start(def_body);
     for &p in &params {
         st.vars.insert(p, [Pt::Param(p)].into());
         st.carried.insert(p, [p].into());
@@ -2207,7 +2206,10 @@ fn run_fn<'a>(
         if let Value::Call(f, args) = n {
             for i in crate::capture_takeover::captured_params(data, *f) {
                 if let Some(Value::Var(v)) = args.get(i).map(Value::unspan)
-                    && matches!(def_body.variables.tp(*v).base(), crate::data::Type::Function(..))
+                    && matches!(
+                        def_body.variables.tp(*v).base(),
+                        crate::data::Type::Function(..)
+                    )
                 {
                     handed.insert(*v);
                 }
@@ -2223,7 +2225,8 @@ fn run_fn<'a>(
         let own = match n {
             Value::Set(x, val) if handed.contains(x) => val.unspan(),
             Value::Call(..)
-                if follow_own && crate::scopes::answer_is_the_callers(n, &def_body.variables, data) =>
+                if follow_own
+                    && crate::scopes::answer_is_the_callers(n, &def_body.variables, data) =>
             {
                 n
             }
@@ -3057,7 +3060,7 @@ mod tests {
         let d = p.data.def_nr(fn_name);
         assert_ne!(d, u32::MAX, "no function {fn_name}");
         let code = body(&p.data, d);
-        p.data.definitions[d as usize].code = code;
+        p.data.bodies[d as usize].code = code;
         let ops = Ops::new(&p.data);
         let mut sum = BTreeMap::new();
         analyse_all(
@@ -3090,7 +3093,7 @@ mod tests {
                    fn t(p: S2, c: boolean) { x = S2 { a: 1 }; }\n\
                    fn main() { t(S2 { a: 2 }, true); }\n";
         let found = findings(src, "n_t", |data, d| {
-            let vars = &data.def(d).variables;
+            let vars = &data.body(d).variables;
             let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let tp = Value::Int(i32::from(data.def(data.def_nr("S2")).known_type()));
             v_block(
@@ -3129,7 +3132,7 @@ mod tests {
                    fn remint_q() { q = Bag { n: 1 }; h: hash<Itm[k]> = q.m; }\n\
                    fn main() { remint_q(); look(Bag { n: 2 }); }\n";
         let found = findings(src, "n_remint_q", |data, d| {
-            let vars = &data.def(d).variables;
+            let vars = &data.body(d).variables;
             let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
             v_block(
@@ -3170,7 +3173,7 @@ mod tests {
                    fn remint_b(b: &Bag) { h: hash<Itm[k]> = b.m; b.n = 2; }\n\
                    fn main() { b = Bag { m: [], n: 1 }; remint_b(b); }\n";
         let found = findings(src, "n_remint_b", |data, d| {
-            let vars = &data.def(d).variables;
+            let vars = &data.body(d).variables;
             let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
             v_block(
@@ -3212,7 +3215,7 @@ mod tests {
                    fn t(c: boolean) { h = S1 { a: 1 }; w = S1 { a: 2 }; k = S1 { a: 3 }; }\n\
                    fn main() { t(true); }\n";
         let found = findings(src, "n_t", |data, d| {
-            let vars = &data.def(d).variables;
+            let vars = &data.body(d).variables;
             let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let tp = Value::Int(i32::from(data.def(data.def_nr("S1")).known_type()));
             v_block(

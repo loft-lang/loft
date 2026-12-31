@@ -15,7 +15,7 @@ use std::ops::{Index, IndexMut};
 #[derive(Clone)]
 pub struct Body {
     /// The code; the parameters are the definition's attributes.  `Value::Null` for a
-    /// definition without any, and a constant's value.
+    /// definition without any.  A constant's value is `Definition::value`.
     pub code: Value,
     /// The variables of the code.
     pub variables: Function,

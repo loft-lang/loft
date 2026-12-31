@@ -512,7 +512,13 @@ pub(super) fn callee_param_writes(
     // Walked in place: every borrow here is shared, and a clone of each callee's whole body
     // per question was most of `loft check`'s time on a large program.
     let mut written = crate::fxhash::FxHashSet::default();
-    find_written_vars(def_body.code(), data, def_body.variables(), &mut written, cache);
+    find_written_vars(
+        def_body.code(),
+        data,
+        def_body.variables(),
+        &mut written,
+        cache,
+    );
     let result: Vec<bool> = (0..n).map(|i| written.contains(&(i as u16))).collect();
     // Monotone merge with any prior placeholder entry.
     let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
@@ -677,7 +683,9 @@ impl ParamWalk {
         let n = def.attributes().len();
         let mut out = vec![false; n];
         match kind {
-            ParamKind::Reassigns => collect_param_reassigns(def_body.code(), data, n, &mut out, self),
+            ParamKind::Reassigns => {
+                collect_param_reassigns(def_body.code(), data, n, &mut out, self)
+            }
             ParamKind::RebindsOwned => {
                 collect_param_rebinds_owned(def_body.code(), fn_nr, data, n, &mut out, self);
             }
@@ -1652,10 +1660,15 @@ fn param_writes_of(data: &Data) -> ParamWrites {
     let mut queued: crate::fxhash::FxHashSet<u32> = fns.iter().copied().collect();
     while let Some(d) = queue.pop_front() {
         queued.remove(&d);
-        let def = data.def(d);
         let def_body = data.body(d);
         let mut written = crate::fxhash::FxHashSet::default();
-        find_written_vars(def_body.code(), data, def_body.variables(), &mut written, &mut cur);
+        find_written_vars(
+            def_body.code(),
+            data,
+            def_body.variables(),
+            &mut written,
+            &mut cur,
+        );
         let entry = cur.get_mut(&d).expect("every definition has an entry");
         let mut grew = false;
         for (i, w) in entry.iter_mut().enumerate() {

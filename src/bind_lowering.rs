@@ -1568,7 +1568,10 @@ fn released_binds(data: &Data, d_nr: u32, function: &Function) -> HashMap<u16, V
         function,
         binds: HashMap::new(),
     };
-    cx.walk(data.body(d_nr).code(), &mut std::collections::HashSet::new());
+    cx.walk(
+        data.body(d_nr).code(),
+        &mut std::collections::HashSet::new(),
+    );
     cx.binds
 }
 
