@@ -589,10 +589,10 @@ src/ir_schema.rs	attribute_default_shape_round_trips	rust	rust-only	leaves	—	A
 src/ir_schema.rs	alias_fact_codec_roundtrips_every_shape	rust	port	covered	silent	The compact text recording where a declared type names a `type` alias - `a<n>` an alias, `v<f>` a vector of one, `t(<f>,...)` a tuple with `_` for plain members, nested freely - reads back as the same fact; plain is the empty text, a tuple of only plain members is plain, and unreadable text reads as plain.
 src/ir_schema.rs	attribute_golden_format	program	rust-only	leaves	—	An attribute encodes to a fixed JSON shape (field order and names).
 src/ir_schema.rs	attribute_emit_is_valid_json	rust	rust-only	leaves	—	An encoded attribute parses under loft's own JSON parser.
-src/ir_schema.rs	definition_round_trip_via_reencode	rust	rust-only	leaves	—	A fully populated definition re-encodes identically after a JSON decode; the attribute name index is rebuilt, code position/length reset, the synthetic reason kept.
+src/ir_schema.rs	definition_round_trip_via_reencode	program	rust-only	leaves	—	A fully populated definition re-encodes identically after a JSON decode; the attribute name index is rebuilt, code position/length reset, the synthetic reason kept.
 src/ir_schema.rs	definition_default_shape_round_trips	rust	rust-only	leaves	—	An all-defaults definition (no synthetic reason, no forced size) re-encodes identically after a JSON decode.
-src/ir_schema.rs	definition_emit_is_valid_json	rust	rust-only	leaves	—	An encoded definition parses under loft's own JSON parser.
-src/ir_schema.rs	definition_unknown_def_type_errors	rust	rust-only	leaves	—	Decoding a definition whose kind names no definition kind is an error naming it, not a silent misparse.
+src/ir_schema.rs	definition_emit_is_valid_json	program	rust-only	leaves	—	An encoded definition parses under loft's own JSON parser.
+src/ir_schema.rs	definition_unknown_def_type_errors	program	rust-only	leaves	—	Decoding a definition whose kind names no definition kind is an error naming it, not a silent misparse.
 src/ir_store.rs	the_run_image_format_is_the_loft_schemas	program	rust-only	leaves	—	The format number the Rust run-image writer stamps equals the `RUN_IMAGE_FORMAT` the loft runner is built with (lib/loft_ir/src/ir.loft).
 src/ir_store.rs	materialize_call_tree_round_trips	rust	rust-only	leaves	—	A call node written to the store reads through the record accessors as a call with its target and its arguments in order.
 src/ir_store.rs	materialize_block_round_trips	rust	rust-only	leaves	—	A block written to the store exposes name, operators, scope, variable size and result type through the record accessors.

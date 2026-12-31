@@ -737,7 +737,7 @@ the crash report on both backends.  A robust `file_map` that survives other writ
 separate change, tested platform by platform.
 Records: C179 (a mapped file is one of the read-only sources).
 
-## C221 — `self-update` follows the kind of loft that runs; a version by name is the user's choice
+## C222 — `self-update` follows the kind of loft that runs; a version by name is the user's choice
 
 **Decision.** A version whose last part is a day of eight digits is a daily build.  Without a version, `loft self-update`
 moves a release to the newest release only, and a daily build to the newest of the newest daily build and the newest

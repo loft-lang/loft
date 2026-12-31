@@ -21,7 +21,7 @@
 //!   release, so the direction is enforced in the planner rather than at the call site.  A
 //!   version the user names is their own choice, also when it is older.
 //!
-//! ## Daily builds (@C221)
+//! ## Daily builds (@C222)
 //!
 //! A daily build ([`is_daily`]) follows the daily builds, and a release that is newer than
 //! all of them ([`newest_of`]).  They are not in the index: the page `daily` says which one is
@@ -1061,7 +1061,7 @@ mod tests {
         );
     }
 
-    /// @C221 — the last part of a daily build's version is its day.
+    /// @C222 — the last part of a daily build's version is its day.
     #[test]
     fn the_version_tells_the_kind() {
         for v in ["2026.12.20261231", "2027.1.20270101"] {
@@ -1079,7 +1079,7 @@ mod tests {
         }
     }
 
-    /// @C221 — a daily build moves upwards, to the newest of the two kinds.
+    /// @C222 — a daily build moves upwards, to the newest of the two kinds.
     #[test]
     fn a_daily_build_moves_to_the_newest_of_both_kinds() {
         let own = "2026.12.20261224";

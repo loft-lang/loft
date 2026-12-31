@@ -174,7 +174,7 @@ fn test_the_installer_puts_down_the_whole_bundle() {
   scratch::remove_tree(base);
 }
 
-// A daily build is taken from the page of its own day, by its name and as the newest (@C221): one that is not there, and
+// A daily build is taken from the page of its own day, by its name and as the newest (@C222): one that is not there, and
 // one whose archive has another checksum than its page says, replace nothing.
 fn test_a_daily_build_replaces_the_loft_that_runs() {
   base = pair("daily", false);

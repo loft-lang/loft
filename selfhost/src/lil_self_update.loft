@@ -106,7 +106,7 @@ fn newest_release(index: const JsonValue) -> text {
   if best < 0 { "" } else { pkg!.releases[best]!.version }
 }
 
-// ---- A daily build (@C221) --------------------------------------------------------------------
+// ---- A daily build (@C222) --------------------------------------------------------------------
 
 // Where the pages of the releases are.  `LOFT_INSTALL_BASE` names a mirror, as it does for
 // `scripts/install.sh`; one that has a `releases.json` (GitHub's list of releases) can say which days it has.

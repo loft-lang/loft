@@ -545,7 +545,7 @@ fn forcing_past_a_shadow_installs_and_names_the_state_it_leaves() {
     );
 }
 
-/// @C221 — a daily build by name is fetched from its own page and installed, checked against
+/// @C222 — a daily build by name is fetched from its own page and installed, checked against
 /// the checksum there; one that is not published, and one whose archive is another, change
 /// nothing (loft#3663).
 #[test]
