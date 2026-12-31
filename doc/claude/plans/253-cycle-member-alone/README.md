@@ -324,7 +324,15 @@ What the 57 units and the 2 refusals hold, by blocker:
   and until the pass ends every ask answers that class; a header carries it as the fact
   `return_class`, which a placed callee answers.  The pass walks callees first, so every
   other callee is done when it is asked, and its settled body gives the better class.
-  After the pass the body answers again.  Measured: the census reads 68 identical with the
+  Such a function keeps that class after the pass; every other body answers again.
+  Open: the settled class makes a few more stores than the parsed one in six cells, so a class
+  better than both exists: `a-binding-from-a-value-branch-copies-the-arm-it-takes`,
+  `a-function-answers-the-value-its-return-or-its-tail-names`,
+  `a-returned-branch-binds-each-arm-when-one-arm-is-a-literal-or-a-chain`,
+  `3614b-a-fresh-answer-passes-up-a-circle-that-may-lend`,
+  `a-returned-arm-borrowing-a-lifted-argument-beside-an-arm-borrowing-a-parameter-is-copied` and
+  `a-call-handed-the-callers-own-return-buffer-is-not-adopted`.
+  Measured: the census reads 68 identical with the
   pin in both builds (`el_ex_into`, `el_ex_assign`), no row worse, every job exit 0; the
   whole suite in both modes fails the same cells with the pin on and off, and the pin does
   change answers in suite-sized programs (1 of 15 `R-Reuse`/`R-Rebind` cells by
