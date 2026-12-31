@@ -849,6 +849,33 @@ pub fn note_written_elsewhere(st: &PlacedState, d: integer, p: integer) {
   }
 }
 
+// One call of a placed function, as `ir::Bundle.calls_elsewhere` holds it.
+pub fn packed_call(caller: integer, callee: integer) -> integer {
+  caller * 4294967296 + callee
+}
+
+pub fn caller_of(call: integer) -> integer {
+  call / 4294967296
+}
+
+pub fn callee_of(call: integer) -> integer {
+  call % 4294967296
+}
+
+// Every call of a placed function, packed: the callers in definition order, the calls of each in
+// the order its header lists them, which is the order a walk of its body meets them.
+pub fn packed_calls(st: PlacedState) -> vector<integer> {
+  rows: vector<integer> = [for c in st.calls_elsewhere if c.d >= 0 { packed_call(c.d, c#index) }];
+  rows.sort();
+  out: vector<integer> = [];
+  for r in rows {
+    for to in st.calls_elsewhere[callee_of(r)]!.callees {
+      if to >= 0 { out += [packed_call(caller_of(r), to)]; }
+    }
+  }
+  out
+}
+
 pub fn callees_elsewhere(st: PlacedState, d: integer) -> vector<integer> {
   for c in st.calls_elsewhere {
     if c.d == d {
