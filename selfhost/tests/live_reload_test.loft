@@ -144,6 +144,19 @@ fn test_a_module_is_watched_too() {
   holds(s.err, "(+1 module/library files)");
 }
 
+// A program may take a name of the standard library for its own, a type's too (@FR-F-Std): it is read again in the
+// scope it was started in, and a changed body finds the program's own.
+fn test_a_name_of_the_standard_library_is_the_programs_own() {
+  if !shell() { return; }
+  own = "struct File {{\n  n: integer\n}}\n\nfn round(x: integer) -> integer {{\n  x * 10\n}}\n\n";
+  s = versions([
+    "{own}fn said(n: integer) -> text {{\n  f = File {{ n: round(n) }};\n  \"A{{f.n}}\"\n}}\n",
+    "{own.replace("x * 10", "x * 100")}fn said(n: integer) -> text {{\n  f = File {{ n: round(n) + 1 }};\n  \"B{{f.n}}\"\n}}\n"
+  ]);
+  assert(s.out == "0 A10\n1 B101\nby value B201\n", "{s.out}{s.err}");
+  lacks(s.err, "reload disabled");
+}
+
 // A changed function sees what its module sees: what it takes from another one, by its bare name too.
 fn test_a_module_goes_on_using_another() {
   if !shell() { return; }

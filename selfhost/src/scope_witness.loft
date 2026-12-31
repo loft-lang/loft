@@ -400,6 +400,8 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
         if len(scope_fn::deps(f, t)) > 0 || is_view_of_storage(s, b, inner, f) {
           scope_scan::set_add(viewed, t);
         }
+      } else if shows_an_arm_it_owns(s, b, inner, t, f) {
+        scope_scan::set_add(viewed, t);
       } else if is_view_of_storage(s, b, inner, f) {
         scope_scan::set_add(viewed, t);
         if scope_fn::is_call(inner) && binds::projection_container_var(b, scope_fn::unspan(inner)) == null {
@@ -798,6 +800,77 @@ fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean 
 // local is the store's one owner.  `LOFT_NO_BUFFERLESS_MINT=1` answers false.
 fn answers_without_a_buffer(d: ir::Definition) -> boolean {
   binds::hidden_return_buffer_attr(d) == null && env_variable("LOFT_NO_BUFFERLESS_MINT") == null
+}
+
+// `@FR-O-Owner` — does the return of `d_nr` name an argument, so that what the call answers is typed
+// as a view of it?  An arm that is such a call has its record held by a temp, and the local the
+// choice is bound to does not own it.
+fn names_its_argument(b: ir::Bundle, d_nr: integer) -> boolean {
+  d = b.data.definitions[d_nr];
+  d != null && binds::loft_defined(b, d_nr) && own::heap_def_nr(d!.returned[0] ?? ir::TyVoid) != null && own::returns_borrowed_view(d!)
+}
+
+// Does the call `n` of `d_nr` COPY the argument its return names, on every run
+// (`fn nd(x) { if c { return x; } mk() }`, whose answer is always a record of its own)?  A name
+// typed by that return is a view, and the class says it owns.  The arm lift
+// (`scope_args::arm_call_owner`) and the witness both ask here.
+pub fn copies_what_it_names(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, n: ir::Node) -> boolean {
+  names_its_argument(b, d_nr) && scope_scan::ownership(s, b, n) is Owned
+}
+
+// Is `value` a choice with an arm whose record a temp of its own holds (`names_its_argument`)?
+pub fn has_an_arm_that_names_its_argument(b: ir::Bundle, value: ir::Node) -> boolean {
+  if !is_choice(value) {
+    return false;
+  }
+  tails: vector<ir::Node> = [];
+  scope_fn::value_tails(value, tails);
+  for tail in tails {
+    match scope_fn::unspan(tail) {
+      NdCall { def_nr } => if names_its_argument(b, def_nr) {
+        return true;
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+// Is `t` a view of the choice `value` though an arm of it is such a call?  `t` is one where it is
+// typed so, and where another arm's store is held by a compiler temp: that arm got its owner for
+// the view the parser took the choice for.
+fn shows_an_arm_it_owns(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, t: integer, f: ir::Function) -> boolean {
+  if !is_choice(value) {
+    return false;
+  }
+  tails: vector<ir::Node> = [];
+  scope_fn::value_tails(value, tails);
+  copied = false;
+  held = len(scope_fn::deps(f, t)) > 0;
+  for tail in tails {
+    match scope_fn::unspan(tail) {
+      NdCall { def_nr } => if !copied && copies_what_it_names(s, b, def_nr, tail) {
+        copied = true;
+      },
+      NdVar => if held_by_compiler_temp(b, tail, f) {
+        held = true;
+      },
+      _ => {}
+    }
+  }
+  copied && held
+}
+
+// An `if`, or a block whose value is one.
+fn is_choice(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdIf => true,
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && is_choice(block[0].operators[k - 1]!)
+    },
+    _ => false
+  }
 }
 
 // Does this bind hand the local a view of storage

@@ -1870,7 +1870,9 @@ pub(super) fn capture_store_adopters(
         // released where it is taken, never an adopter: named one, it became the witness the
         // frame's conditional release reads, and the frame freed the capture under the live
         // record.
-        if !super::capture_builds::is_record_local(function, v) {
+        // …and a record local nothing fills took no store over: in a group of its own it would
+        // answer for the record that did (loft#3642).
+        if !super::capture_builds::is_record_local(function, v) || builds.never_built.contains(&v) {
             continue;
         }
         let Type::Reference(record, _) = function.tp(v) else {
@@ -2764,6 +2766,14 @@ fn built_records(data: &Data, function: &Function, code: &Value) -> Vec<u16> {
             super::capture_builds::is_record_local(function, w)
                 && (lives.fills.contains_key(&w) || crate::keys::built_records_only_off())
         })
+        .collect()
+}
+
+/// The closure-record locals [`built_records`] leaves out (`CaptureBuilds::never_built`).
+pub(super) fn never_built_records(data: &Data, function: &Function, code: &Value) -> HashSet<u16> {
+    let made = built_records(data, function, code);
+    (0..function.next_var())
+        .filter(|w| super::capture_builds::is_record_local(function, *w) && !made.contains(w))
         .collect()
 }
 

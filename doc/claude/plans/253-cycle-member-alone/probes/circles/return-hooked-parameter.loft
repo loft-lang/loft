@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-Drop`.  A parameter with a drop hook answered through a circle: refused, as it is without a circle.
+// REFUSED: cannot copy `r` here
+
+struct H { n: integer }
+operator drop(self: H) { println("d{self.n}"); }
+fn ca(r: H, k: integer) -> H { if k <= 0 { return r; } cb(r, k - 1) }
+fn cb(r: H, k: integer) -> H { if k <= 0 { return r; } ca(r, k - 1) }
+fn main() { a = H { n: 1 }; x = ca(a, 3); println("{a.n} {x.n}"); }

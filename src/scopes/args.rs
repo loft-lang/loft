@@ -1232,6 +1232,11 @@ impl Scopes<'_> {
                 let _ = self.lift_join_arm_tails(&mut rw, home, u16::MAX, function, data);
                 rewritten_branch_arg = rw;
                 &rewritten_branch_arg
+            } else if matches!(a.unspan(), Value::Tuple(_)) {
+                let mut rw = a.clone();
+                self.lift_viewed_member_arms(&mut rw, None, self.scope, function, data);
+                rewritten_branch_arg = rw;
+                &rewritten_branch_arg
             } else {
                 a
             };

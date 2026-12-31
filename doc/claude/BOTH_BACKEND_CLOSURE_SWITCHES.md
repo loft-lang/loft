@@ -293,6 +293,14 @@ function value (`a = w(f)`, `w` a parameter, a field or a choice of two; `src/va
 `f` then releases it under the `a` that calls it.
 Guard: `L-CapOwn/3441-a-closure-made-through-a-function-value-owns-the-one-it-was-given.loft`.
 
+**`LOFT_NO_DISPLACING_WRITE_HANDS_OFF=1`** (`@FR-L-CapOwn`, in the scope pass, BOTH backends) leaves the closure of `z` with
+`z` too after `h.k = z`, where the write first releases the closures `h.k` held (`src/scopes/handoff.rs`).
+Guard: `L-CapOwn/3565-a-named-struct-written-over-a-closure-hands-its-own-on.loft`.
+
+**`LOFT_NO_RECORD_FRAME_LAYOUT=1`** (`@FR-H-Free`, after the scope pass, BOTH backends) keeps the frame as first laid out where
+a closure record's local shares its slot with a local that a later pass made live beside it (`lay_out_closure_frames`).
+Guard: the same cell, `made_here`, on the interpreter.
+
 **`LOFT_NO_READ_BESIDE_WRAPPER=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) reads a value the pass captured
 by its own name after a call wrapped the closure (`src/scopes/read_beside_wrapper.rs`): the frame then keeps the store, and
 the next pass releases it under the kept closure.

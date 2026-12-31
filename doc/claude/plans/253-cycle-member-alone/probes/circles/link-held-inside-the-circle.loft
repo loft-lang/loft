@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Ref-Reshape`.  The function that holds the link is on the circle itself.  `const` on `back` is no way out: `walk` writes.
+// EXPECT: 7
+
+struct D { n: integer }
+struct E { ds: vector<D> }
+fn walk(e: E, n: integer) -> integer {
+  if n <= 0 { return 0; }
+  d = &e.ds[0]!;
+  k = back(e, n - 1);
+  d.n += 1;
+  k + d.n
+}
+fn back(e: E, n: integer) -> integer { walk(e, n) + len(e.ds) }
+fn main() { e = E { ds: [D { n: 1 }] }; println("{walk(e, 2)}"); }
