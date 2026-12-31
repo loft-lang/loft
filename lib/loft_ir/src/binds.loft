@@ -26,6 +26,7 @@
 use ir;
 use own;
 use walk_view;
+pub use ir_keys::*;
 
 // ── `Type` questions ──
 
@@ -662,99 +663,11 @@ pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
   len(deps) == 1 && deps[0] == own::MAX
 }
 
-// As `split_key` answers it: 0 for `None`.
-pub const KEY_NONE = 0;
-pub const KEY_METHOD = 1;
-pub const KEY_FREE_OVERLOAD = 2;
-pub const KEY_INSTANCE = 3;
-
 // Whether `d` is only ever called by its name, never through a function value: what an overload is chosen in
 // while a program can be changed, and a changed body behind a function with the rooms its callers know.  Its
 // text rooms are not among those a call through a value provides.
 pub fn called_by_name(d: ir::Definition) -> boolean {
   (d.synthetic == "dynamic_dispatcher" && d.name.contains("__sel_")) || (d.name.starts_with("n___reload_v") && d.name.ends_with("__body"))
-}
-
-// Its `kind` only: `t_`/`i_`/`f_`, a length in ASCII digits, that
-// many bytes of spelling, then `_`.
-pub fn split_key_kind(nm: text) -> integer {
-  kind = KEY_NONE;
-  if nm.starts_with("t_") {
-    kind = KEY_METHOD;
-  } else if nm.starts_with("i_") {
-    kind = KEY_INSTANCE;
-  } else if nm.starts_with("f_") {
-    kind = KEY_FREE_OVERLOAD;
-  } else {
-    return KEY_NONE;
-  }
-  body = nm[2..];
-  digits = 0;
-  for c in body {
-    if c < '0' || c > '9' {
-      break;
-    }
-    digits += 1;
-  }
-  if digits == 0 {
-    return KEY_NONE;
-  }
-  n = body[0..digits] as integer?;
-  if n == null {
-    return KEY_NONE;
-  }
-  after = body[digits..];
-  if n > after.size() {
-    return KEY_NONE;
-  }
-  if !after[n..].starts_with("_") {
-    return KEY_NONE;
-  }
-  kind
-}
-
-// A definition's name as its author wrote it: for a function or a generic (def types 1 and 9)
-// the spelling inside its key, an instance's read through to its template's; any other
-// definition's name as it is (`Definition::original_name`).
-pub fn original_name(d: ir::Definition) -> text {
-  if d.def_type != 1 && d.def_type != 9 {
-    return d.name;
-  }
-  source_name_of_key(d.name)
-}
-
-fn source_name_of_key(name: text) -> text {
-  key = name;
-  // An instance's key holds its template's key, decoded in turn.
-  for _ in 0..name.size() {
-    if key.starts_with("n_") {
-      rest = key[2..key.size()];
-      at = rest.find("@");
-      if at != null {
-        return rest[0..at];
-      }
-    }
-    kind = split_key_kind(key);
-    if kind == KEY_NONE {
-      return if key.size() >= 2 { key[2..key.size()] } else { key };
-    }
-    // `<k>_<LEN><spelling>_<rest>`: the name after the spelling.
-    body = key[2..key.size()];
-    digits = 0;
-    for ch in body {
-      if ch < '0' || ch > '9' {
-        break;
-      }
-      digits += 1;
-    }
-    n = body[0..digits] as integer ?? 0;
-    rest = body[digits + n + 1..body.size()];
-    if kind != KEY_INSTANCE {
-      return rest;
-    }
-    key = rest;
-  }
-  key
 }
 
 // The spelling between the length and `rest`: of an instance the types it binds, and `@<library>`
@@ -847,34 +760,6 @@ fn dispatches_callable(b: ir::Bundle, d: integer) -> boolean {
 }
 
 // The variants' own methods dispatcher `d` chooses from; none where `d` is no dispatcher.
-pub fn dispatched_methods(b: ir::Bundle, d: integer) -> vector<integer> {
-  out: vector<integer> = [];
-  def = b.data.definitions[d]!;
-  if def.synthetic != "enum_dispatcher" || len(def.attributes) == 0 {
-    return out;
-  }
-  self_t = base(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
-  recv = match self_t { TyRefVar { inner } => base(inner), _ => self_t };
-  en = match recv { TyEnum { n } => n, _ => -1 };
-  if en < 0 {
-    return out;
-  }
-  name = original_name(def);
-  for v in b.data.definitions {
-    if v.parent == en && v.def_type == 4 {
-      for a in v.attributes {
-        if a.name == name {
-          match base(a.typedef[0] ?? ir::TyVoid) {
-            TyRoutine { n: m } => { out += [m]; },
-            _ => {},
-          }
-        }
-      }
-    }
-  }
-  out
-}
-
 // Does a call of `d` answer a generator's handle: a loft function answering an iterator?
 pub fn answers_generator(b: ir::Bundle, d: integer) -> boolean {
   loft_defined(b, d) && base(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator
@@ -1526,16 +1411,6 @@ fn insert_sorted_unique(out: vector<integer>, x: integer) {
     }
   }
   out.insert(at, x);
-}
-
-// A generic's type variable: a struct of no fields
-// that answers itself.
-pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
-  x = b.data.definitions[d]!;
-  x.def_type == 5 && len(x.attributes) == 0 && match x.returned[0] ?? ir::TyVoid {
-    TyReference { n, dep: _ } => n == d,
-    _ => false,
-  }
 }
 
 // Which ref-typed arguments of this call the

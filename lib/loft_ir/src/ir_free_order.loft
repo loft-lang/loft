@@ -1,0 +1,182 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I60 — `@FR-H-ShortRef` / `@FR-R-RecPtr`: statement-order check whether a record release
+// precedes a later use of a held record view (`free_before_use` and `releases_record`), shared
+// between `loft_opt` and standalone `loft_ir` tests without pulling optimizer modules.
+
+use ir;
+use loop_shape;
+
+fn base_type(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => inner,
+    _ => t,
+  }
+}
+
+fn def_name(b: ir::Bundle, d: integer) -> text {
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
+}
+
+pub fn first_var(args: vector<ir::Node>) -> integer {
+  if len(args) == 0 { -1 } else { loop_shape::var_of(loop_shape::unspan(args[0])) }
+}
+
+// `frees_a_record`: a release of a record variable, which moves no other store (@PLN157 § V-c).
+// A vector operand — a per-iteration vector, or a vector work-ref paired by loft#1201 — stays
+// a writer.
+pub fn releases_record(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
+  if name != "OpFreeRef" && name != "OpFreeRefIfDistinct" {
+    return false;
+  }
+  v = first_var(args);
+  if v < 0 || v >= len(d.variables.variables) {
+    return false;
+  }
+  match base_type(d.variables.variables[v]!.type_def[0]!) {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  }
+}
+
+fn scan_leaf(b: ir::Bundle, d: ir::Definition, node: ir::Node, r: integer, state: vector<boolean>) {
+  match node {
+    NdSpan { pos: _, inner } => { scan_leaf(b, d, inner, r, state); return; },
+    NdVar { n: x } => { if x == r { state[0] = true; } },
+    NdCall { def_nr, args } => {
+      if releases_record(d, def_name(b, def_nr), args) {
+        state[1] = true;
+      }
+      for a in args { scan_leaf(b, d, a, r, state); }
+    },
+    NdCallRef { var: _, args } => for a in args { scan_leaf(b, d, a, r, state); },
+    NdInsert { items } => for a in items { scan_leaf(b, d, a, r, state); },
+    NdTuple { items } => for a in items { scan_leaf(b, d, a, r, state); },
+    NdParallel { arms } => for a in arms { scan_leaf(b, d, a, r, state); },
+    NdBlock { block } => for a in block[0].operators { scan_leaf(b, d, a, r, state); },
+    NdLoop { block } => for a in block[0].operators { scan_leaf(b, d, a, r, state); },
+    NdSet { var: _, inner } => scan_leaf(b, d, inner, r, state),
+    NdReturn { inner } => scan_leaf(b, d, inner, r, state),
+    NdDrop { inner } => scan_leaf(b, d, inner, r, state),
+    NdYield { inner } => scan_leaf(b, d, inner, r, state),
+    NdTuplePut { var: _, idx: _, inner } => scan_leaf(b, d, inner, r, state),
+    NdIf { cond, t, f } => { scan_leaf(b, d, cond, r, state); scan_leaf(b, d, t, r, state); scan_leaf(b, d, f, r, state); },
+    NdIter { var: _, create, next, init } => { scan_leaf(b, d, create, r, state); scan_leaf(b, d, next, r, state); scan_leaf(b, d, init, r, state); },
+    _ => {},
+  }
+}
+
+fn jumps(v: ir::Node) -> boolean {
+  match v {
+    NdSpan { pos: _, inner } => jumps(inner),
+    NdBreak { n: _ } => true,
+    NdContinue { n: _ } => true,
+    NdCall { def_nr: _, args } => { for a in args { if jumps(a) { return true; } } false },
+    NdCallRef { var: _, args } => { for a in args { if jumps(a) { return true; } } false },
+    NdInsert { items } => { for a in items { if jumps(a) { return true; } } false },
+    NdTuple { items } => { for a in items { if jumps(a) { return true; } } false },
+    NdParallel { arms } => { for a in arms { if jumps(a) { return true; } } false },
+    NdBlock { block } => { for a in block[0].operators { if jumps(a) { return true; } } false },
+    NdLoop { block } => { for a in block[0].operators { if jumps(a) { return true; } } false },
+    NdSet { var: _, inner } => jumps(inner),
+    NdReturn { inner } => jumps(inner),
+    NdDrop { inner } => jumps(inner),
+    NdYield { inner } => jumps(inner),
+    NdTuplePut { var: _, idx: _, inner } => jumps(inner),
+    NdIf { cond, t, f } => jumps(cond) || jumps(t) || jumps(f),
+    NdIter { var: _, create, next, init } => jumps(create) || jumps(next) || jumps(init),
+    _ => false,
+  }
+}
+
+// `scan` of `free_before_use_by`: is a record released when `v` ends, given whether one was
+// released before it?  0 no, 1 yes, 2: a use of the view after a release.
+fn scan(b: ir::Bundle, d: ir::Definition, v: ir::Node, released: boolean, r: integer) -> integer {
+  match loop_shape::unspan(v) {
+    NdBlock { block } => {
+      ops = block[0].operators;
+      now = released;
+      for op in ops {
+        s = scan(b, d, op, now, r);
+        if s == 2 {
+          return 2;
+        }
+        now = s == 1;
+      }
+      returns = false;
+      for i in rev(0..len(ops)) {
+        if !(ops[i]! is NdLine) {
+          returns = loop_shape::unspan(ops[i]!) is NdReturn;
+          break;
+        }
+      }
+      // A block that returns carries no release past itself.
+      if returns && !jumps(v) { if released { 1 } else { 0 } } else if now { 1 } else { 0 }
+    },
+    NdIf { cond, t, f } => {
+      c = scan(b, d, cond, released, r);
+      if c == 2 {
+        return 2;
+      }
+      a = scan(b, d, t, c == 1, r);
+      if a == 2 {
+        return 2;
+      }
+      o = scan(b, d, f, c == 1, r);
+      if o == 2 {
+        return 2;
+      }
+      if a == 1 || o == 1 { 1 } else { 0 }
+    },
+    NdLoop { block } => {
+      ops = block[0].operators;
+      now = released;
+      for op in ops {
+        s = scan(b, d, op, now, r);
+        if s == 2 {
+          return 2;
+        }
+        now = s == 1;
+      }
+      if now && !released {
+        // A release in one pass precedes every use in the next.
+        again = true;
+        for op in ops {
+          s = scan(b, d, op, again, r);
+          if s == 2 {
+            return 2;
+          }
+          again = s == 1;
+        }
+      }
+      if now { 1 } else { 0 }
+    },
+    _ => {
+      state = [false, false];
+      scan_leaf(b, d, loop_shape::unspan(v), r, state);
+      if state[0]! && (released || state[1]!) {
+        return 2;
+      }
+      if released || state[1]! { 1 } else { 0 }
+    },
+  }
+}
+
+// `free_before_use`: in statement order, is a record released before a use of view `r`?
+pub fn free_before_use(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, from: integer, r: integer) -> boolean {
+  released = false;
+  for op in stmts {
+    if op#index < from {
+      continue;
+    }
+    s = scan(b, d, op, released, r);
+    if s == 2 {
+      return true;
+    }
+    released = s == 1;
+  }
+  false
+}

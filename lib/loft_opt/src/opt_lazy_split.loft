@@ -220,11 +220,18 @@ pub fn lazy_splits(b: ir::Bundle, d: integer) -> vector<LazySplit> {
   }
   body = def.code[0]!;
   yields = [false];
-  blocks: vector<ir::Block> = [];
+  found: vector<LazySplit> = [];
   opt_non_sentinel::walk(body, fn(n: ir::Node) {
     match n {
       NdYield { inner: _ } => { yields[0] = true; },
-      NdBlock { block } => { if block[0].name == "For block" { blocks += [block[0]]; } },
+      NdBlock { block } => {
+        if block[0].name == "For block" {
+          ls = lazy_split_block(b, def, block[0]);
+          if ls != null {
+            found += [ls!];
+          }
+        }
+      },
       _ => {},
     }
   });
@@ -232,11 +239,6 @@ pub fn lazy_splits(b: ir::Bundle, d: integer) -> vector<LazySplit> {
     return out;
   }
   count = len(def.variables.variables);
-  found: vector<LazySplit> = [];
-  for bl in blocks {
-    ls = lazy_split_block(b, def, bl) ?? continue;
-    found += [ls];
-  }
   // The vector is the writer's to replace only when its two readers are its ONLY mentions
   // and the call its only value.
   mentions: vector<integer> = [for _ in 0..count { 0 }];

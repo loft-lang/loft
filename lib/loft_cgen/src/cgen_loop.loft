@@ -1987,14 +1987,18 @@ fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: 
     return false;
   }
   opaque = [false];
-  opt_non_sentinel::walk(ir::NdInsert { items: lp.operators }, fn(n: ir::Node) {
-    match n {
-      NdYield { inner: _ } => { opaque[0] = true; },
-      NdParallel { arms: _ } => { opaque[0] = true; },
-      NdCallRef { var: _, args: _ } => { opaque[0] = true; },
-      _ => {},
+  for op in lp.operators {
+    if !opaque[0]! {
+      opt_non_sentinel::walk(op, fn(n: ir::Node) {
+        match n {
+          NdYield { inner: _ } => { opaque[0] = true; },
+          NdParallel { arms: _ } => { opaque[0] = true; },
+          NdCallRef { var: _, args: _ } => { opaque[0] = true; },
+          _ => {},
+        }
+      });
     }
-  });
+  }
   if opaque[0]! {
     return false;
   }
