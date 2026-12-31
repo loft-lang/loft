@@ -1314,7 +1314,7 @@ fn stash_carriers(
     if crate::keys::env_set("LOFT_NO_STASH_DISTINCT_TAIL") {
         return Vec::new();
     }
-    match delivered_tail(value) {
+    match delivered_tail(value).unspan() {
         Value::Var(w) if *w != v && function.is_compiler_generated(*w) => vec![*w],
         Value::If(_, yes, no) => [yes, no]
             .into_iter()
