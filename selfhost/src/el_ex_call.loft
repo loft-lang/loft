@@ -308,7 +308,8 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
 // A PART of the constant (`bump(PTS[0])`, `bump(PTS[0]!)`) is the constant's as the whole is (heap.md
 // `@FR-H-WriteLocked-Static`): a record element copies as a vector does (`record_arg_copy`).
 fn constant_arg_needs_copy(e: el::El, vars: el_vars::Vars, callee: integer, nr: integer, arg: ir::Node, pt: ir::TypeT) -> boolean {
-  if !el_constant_place::reaches(e, vars, arg, pt) {
+  pname = el::def(e, callee).attributes[nr]?.name;
+  if !el_constant_place::reaches(e, vars, arg, pt, argument_syntax(e, vars, nr, pname)) {
     return false;
   }
   cd = el::def(e, callee);
@@ -350,7 +351,8 @@ fn record_arg_copy(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT,
   };
   ops: vector<ir::Node> = [];
   read = arg;
-  if !(held is TyVoid) {
+  // (The view is named in the second pass alone, which has the code that asks for one.)
+  if !(held is TyVoid) && !e.first_pass {
     view = el_vars::create_unique(vars, "__blk_view", held);
     el_vars::set_defined(vars, view);
     ops += [el_ir::v_set(view, arg)];
@@ -371,8 +373,8 @@ fn copy_constant_arg(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
 // `Parser::copy_constant_fn_value_arg`: an argument of a call to a FUNCTION VALUE.  The body is not known,
 // so a constant's list or record handed to a parameter that is not `const` travels as a copy, as to a
 // declared function that writes it.
-pub fn copy_constant_fn_value_arg(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT, is_const: boolean) -> ir::Node {
-  if is_const || env_variable("LOFT_NO_CONSTANT_PLACE") != null || !el_constant_place::reaches(e, vars, arg, pt) {
+pub fn copy_constant_fn_value_arg(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT, is_const: boolean, written: integer) -> ir::Node {
+  if is_const || env_variable("LOFT_NO_CONSTANT_PLACE") != null || !el_constant_place::reaches(e, vars, arg, pt, written) {
     return arg;
   }
   copy_constant_arg(e, vars, arg, at, pt)
@@ -1009,13 +1011,6 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       // loft#1729, `@FR-R-Const`: a constant's view handed to a parameter the callee may write
       // travels as a copy (`constant_arg_needs_copy`, `materialize_collection_value`).
       if constant_arg_needs_copy(e, vars, d, a#index, c!, pt) {
-        // A library method that changes the list it is called on is a write of the program's own, as
-        // `remove` and `sort` are: a copy would lose it without a word.
-        if a#index == 0 && el_diag::changes_its_list(e, d) && env_variable("LOFT_NO_CONSTANT_PLACE") == null {
-          el_constant_place::refuse(e, el_constant_place::of_code(e, vars, c!), el::past_call(e, call_site_tok));
-          conv += [c!];
-          continue;
-        }
         conv += [copy_constant_arg(e, vars, c!, at, pt)];
         continue;
       }
@@ -1123,6 +1118,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         } else if call_site_tok >= 0 { call_site_tok } else { e.at };
         if gk == 0 && len(types) > 0 {
           el_diag::note_list_call(e, vars, d, given[0]!, types[0]!);
+          el_diag::refuse_constant_list(e, vars, d, given[0]!, call_site_tok);
         }
         // (An operator of the standard library's own is asked by the one that wraps it.)
         if !el::is_operator(def) { el_diag::report_const_argument(e, vars, d, gk, def.attributes[gk]!, given[gk]!, arg_tok); }

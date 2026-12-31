@@ -12,7 +12,6 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_captured_slot;
-use el_dispatch;
 use el_ex_tuple;
 
 // `LOFT_NO_CONSTANT_PLACE=1` knows only the constant itself and an element read off it.
@@ -38,7 +37,7 @@ pub fn of_code(e: el::El, vars: el_vars::Vars, code: ir::Node) -> text {
   match el_ir::unspan(code) {
     NdCall { def_nr, args } => {
       if el::def(e, def_nr).name == "OpConstRef" {
-        return match el_ir::unspan(args[0] ?? ir::NdNull) { NdInt { n: c } => el_dispatch::original_name(el::def(e, c).name), _ => "" };
+        return match el_ir::unspan(args[0] ?? ir::NdNull) { NdInt { n: c } => el::def(e, c).name, _ => "" };
       }
       if wide() && reads_a_capture_whole(e, code) {
         c = el_captured_slot::slot_capture(e, code);
@@ -55,7 +54,7 @@ pub fn of_code(e: el::El, vars: el_vars::Vars, code: ir::Node) -> text {
       if one != "" { one } else { of_code(e, vars, f) }
     },
     // (A slice walk's source.)
-    NdIter { create } => if wide() { of_code(e, vars, create) } else { "" },
+    NdIter { create, init } => if wide() { of_code(e, vars, slice_source(create, init)) } else { "" },
     // A discharge (`!`, `?`, `??`) binds its subject to a temporary the tail names; any other block's
     // own locals are the author's, whose binds copied.
     NdBlock { block } => {
@@ -74,6 +73,25 @@ pub fn of_code(e: el::El, vars: el_vars::Vars, code: ir::Node) -> text {
     },
     NdInsert { items } => if wide() && len(items) > 0 { of_code(e, vars, items[-1]!) } else { "" },
     _ => ""
+  }
+}
+
+// What a slice's walk steps through: `create`, or what `init` binds the local it names to.
+fn slice_source(create: ir::Node, init: ir::Node) -> ir::Node {
+  match create {
+    NdVar { n: held } => match init {
+      NdInsert { items } => {
+        for it in items {
+          source = match it { NdSet { var, inner } => if var == held { inner } else { ir::NdNull }, _ => ir::NdNull };
+          if !(source is NdNull) {
+            return source;
+          }
+        }
+        create
+      },
+      _ => create
+    },
+    _ => create
   }
 }
 
@@ -107,7 +125,15 @@ pub fn of_place(e: el::El, vars: el_vars::Vars, n: integer) -> text {
       one = of_place(e, vars, then);
       if one != "" || other == null { one } else { of_place(e, vars, other!) }
     },
+    SBin { op, l, r } => {
+      if !wide() || op != "??" {
+        return "";
+      }
+      one = of_place(e, vars, l);
+      if one != "" { one } else { of_place(e, vars, r) }
+    },
     SBlock { stmts } => if wide() && len(stmts) > 0 { of_place(e, vars, stmts[-1]!) } else { "" },
+    SStmt { e: se, semi } => if se == null || semi { "" } else { of_place(e, vars, se!) },
     _ => ""
   }
 }
@@ -195,8 +221,9 @@ pub fn refuse_write(e: el::El, vars: el_vars::Vars, target: integer, peek: integ
 }
 
 // `Parser::constant_reaches`: does `arg` hand a parameter of type `pt` a list or a record that lies in
-// a constant?
-pub fn reaches(e: el::El, vars: el_vars::Vars, arg: ir::Node, pt: ir::TypeT) -> boolean {
+// a constant?  The first pass has no code for a discharged element yet, so there the argument as it is
+// `written` (a syntax node, or -1) answers too: the copy is named on both passes.
+pub fn reaches(e: el::El, vars: el_vars::Vars, arg: ir::Node, pt: ir::TypeT, written: integer) -> boolean {
   b = el_types::base(pt);
-  e.context >= 0 && (b is TyVector || b is TyReference || el_types::struct_enum_def(pt) >= 0) && of_code(e, vars, arg) != ""
+  e.context >= 0 && (b is TyVector || b is TyReference || el_types::struct_enum_def(pt) >= 0) && (of_code(e, vars, arg) != "" || e.first_pass && written >= 0 && of_place(e, vars, written) != "")
 }

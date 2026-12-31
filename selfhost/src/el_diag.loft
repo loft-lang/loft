@@ -3549,6 +3549,19 @@ pub fn note_list_call(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node
   }
 }
 
+// A library method that changes the list it is called on (`sort_by`, `clear`) is a write of the program's own, as
+// `remove` and `sort` are: a constant's list is refused (`@FR-H-WriteLocked-Static`), where a copy would lose
+// the write without a word.
+pub fn refuse_constant_list(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node, at: integer) {
+  if !changes_its_list(e, d) || env_variable("LOFT_NO_CONSTANT_PLACE") != null {
+    return;
+  }
+  constant = el_constant_place::of_code(e, vars, list);
+  if constant != "" {
+    el_constant_place::refuse(e, constant, el::past_call(e, at));
+  }
+}
+
 // `Parser::list_writer`: is `d` a function of the standard library that changes the list it is called on?
 pub fn changes_its_list(e: el::El, d: integer) -> boolean {
   (el::def(e, d).source == 0 || el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) && writes_its_list(el_dispatch::original_name(el::def(e, d).name))
