@@ -586,8 +586,17 @@ How it is held:
 
 - A place that asks for removed IR stops loudly and names itself and the function.  It never gets an empty body, since "does nothing" is a
   right answer for nearly every fact.  Direct including asks first whether the IR is there, and goes without.
-- Removing after writing catches only reads of functions written EARLIER.  So the functions of a file are also written in the reverse
-  order: a read of a function still to come is then caught as well, and both orders give the same.
+- Removing after writing catches only reads of functions written EARLIER.  A second compile that writes the functions in the reverse
+  order catches a read of a function still to come, and both have to mean the same.
+
+> "So for a full test we should add the flag and do a double compilation: one normal, one reversed. But that should not be
+> part of our full tests, just a tool for you to validate situations. The flag itself can be run on the full set as a daily test."
+
+| What | When |
+|---|---|
+| the flag, functions in their normal order | daily, over the full set |
+| the double compile: normal and reversed, compared | a tool, run by hand on the program in question; no gate runs it |
+
 - The set that is allowed is a list by reader, and only shrinks.
 - A wrapper around `code` and `variables` that reports each read was tried and dropped: about 310 places read worse for it, and nothing
   is gained at run time.
