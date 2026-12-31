@@ -39,6 +39,7 @@ it-filter-test	iteration	I-Filter	step	3	bool	for p in xs if <S> { s += p.k; }
 it-comp-source	iteration	I-Comp	once	1	coll	q = [for p in <S> { p.k }]; s = len(q);
 it-comp-test	iteration	I-Comp	step	3	bool	q = [for p in xs if <S> { p.k }]; s = len(q);
 it-comp-body	iteration	I-Comp	step	3	int	q = [for p in xs { <S> }]; s = len(q);
+it-comp-self-slice	iteration	I-Comp	step	2	int	vk = [4, 5, 6, 7]; for _ in 0..2 { vk = [for n in vk[0..<S>] { n }]; s += len(vk); }
 it-range-low	iteration	I-Range	once	1	int	for n in <S>..j { s += n; }
 it-range-high	iteration	I-Range	once	1	int	for n in 0..(<S>) { s += 5; }
 it-range-incl-high	iteration	I-RangeIncl	once	1	int	for n in 0..=(<S>) { s += n; }

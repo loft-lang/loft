@@ -1247,6 +1247,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list built from a slice of itself in a loop keeps its items.**  `v = [for t in v[0..len(v) - 1] { t }]` inside a
+loop gave an empty list from the second round on, with any form of slice, and said nothing (loft#3665).
+
 **A function that answers a list inside a member of its argument answers a copy.**  Where two structs
 contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, up: Bx? }`),
 `fn f(b: Bx) -> vector<integer> { b.inn.ps }` handed up the list of `b` itself, and an append to the answer

@@ -5961,7 +5961,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // each iteration.  Distinct from `pre_var` too, which is text's character index —
         // a text loop's `iter_var` is a byte POSITION and cannot answer "how many
         // elements so far".
-        vector_end: Option<(Value, u16)>,
+        // Where the build reads its own destination it goes to the snapshot with the other parts:
+        // left on the destination, the end was the length of the store just emptied (loft#3665).
+        mut vector_end: Option<(Value, u16)>,
         mut fill: Value,
         mut create_iter: Value,
         mut if_step: Value,
@@ -6096,13 +6098,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     // trailing self-reference `v = a + v` in `create_vector`; one home with
                     // the literal's snapshot (`snapshot_read_destination`).
                     let mut snap = Vec::new();
-                    let mut parts = [
+                    let mut parts = vec![
                         &mut fill,
                         &mut create_iter,
                         &mut for_next,
                         &mut if_step,
                         &mut body,
                     ];
+                    parts.extend(vector_end.as_mut().map(|(src, _)| src));
                     if let Some(snapshot) = self.snapshot_read_destination(
                         vec,
                         &Value::Var(vec),
@@ -6137,13 +6140,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 &[&fill, &create_iter, &for_next, &if_step, &body],
             )
         {
-            let mut parts = [
+            let mut parts = vec![
                 &mut fill,
                 &mut create_iter,
                 &mut for_next,
                 &mut if_step,
                 &mut body,
             ];
+            parts.extend(vector_end.as_mut().map(|(src, _)| src));
             if let Some(snapshot) = self.snapshot_read_destination(
                 vec,
                 &Value::Var(vec),
@@ -6171,13 +6175,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && let Type::Vector(target_elem, _) = self.vars.tp(self.assign_target).base().clone()
         {
             let target = self.assign_target;
-            let mut parts = [
+            let mut parts = vec![
                 &mut fill,
                 &mut create_iter,
                 &mut for_next,
                 &mut if_step,
                 &mut body,
             ];
+            parts.extend(vector_end.as_mut().map(|(src, _)| src));
             if let Some(snapshot) = self.snapshot_read_destination(
                 target,
                 &Value::Var(target),

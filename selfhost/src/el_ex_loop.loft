@@ -2732,7 +2732,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     // own knows its source by the vector alone, `vector_end`, and ends by the slice's step.)
     if !own_buffer {
       brk_s = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
-      steps += [el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [ss!.subj]), ir::NdVar { n: idx }]), brk_s, ir::NdNull)];
+      // `@FR-O-Detach` — of the snapshot where there is one, as the steps read it.
+      walked = if ren_bsrc >= 0 { el_ex_base::rename_var(ss!.subj, v, ren_bsrc) } else { ss!.subj };
+      steps += [el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [walked]), ir::NdVar { n: idx }]), brk_s, ir::NdNull)];
     }
   } else if !ranged {
     steps += [vector_past_end(e, vec, idx)];

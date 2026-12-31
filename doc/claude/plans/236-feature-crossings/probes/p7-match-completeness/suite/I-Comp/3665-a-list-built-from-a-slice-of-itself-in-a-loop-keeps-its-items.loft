@@ -1,0 +1,129 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3665, `@FR-I-Comp` / `@FR-O-Detach` — `v = [for t in v[a..b] { … }]` reads `v` as it was
+// before the assignment, in every round of a loop around it.  The build has one store per site, so
+// from the second round on that store is the one `v` names; the items were read from a copy taken
+// before it is emptied, and the length that ends the walk was read from the emptied store.
+//
+// The spellings: every form of slice, one reaching past the end, a filter, a walk of the list inside
+// the walk, items that are texts, records, lists and nullable, an arm of an `if`, a list that is
+// returned.  Beside them the places that were right: a field, an element, a link, a parameter.
+//
+// HOLDS: each list has the items its slice names, on both backends, with nothing leaked.
+// CHANNEL: the asserts, and the leak check of the run.
+// @falsified-at: 2026-12-31 on main f460269ed — all five routines fail on the interpreter and with
+//   `--native`: the lists come out empty.  With the cure all five pass on both.
+
+struct P { a: integer, n: text }
+struct H { v: vector<integer>, w: vector<integer> }
+
+fn walk() -> vector<integer> {
+  seen: vector<integer> = [];
+  todo: vector<integer> = [0];
+  #ends "each of 0, 1, 2 is pushed at most once"
+  while len(todo) > 0 {
+    s = todo[len(todo) - 1]!;
+    todo = [for t in todo[0..len(todo) - 1] { t }];
+    if seen.contains(s) {
+      continue;
+    }
+    seen += [s];
+    if s == 0 {
+      todo += [1, 2];
+    }
+  }
+  seen
+}
+
+fn returned() -> vector<integer> {
+  r = [1, 2, 3, 4];
+  for _ in 0..2 {
+    r = [for t in r[0..len(r) - 1] { t }];
+  }
+  r
+}
+
+fn shorten(v: &vector<integer>) {
+  for _ in 0..2 {
+    v = [for t in v[0..len(v) - 1] { t }];
+  }
+}
+
+fn test_a_list_of_work_that_drops_its_last_item() {
+  got = walk();
+  assert(got == [0, 2, 1], "the walk visits {got}");
+}
+
+fn test_every_form_of_slice() {
+  to = [1, 2, 3, 4, 5];
+  from = [1, 2, 3, 4, 5];
+  neg = [1, 2, 3, 4, 5];
+  open = [1, 2, 3, 4, 5];
+  over = [1, 2, 3];
+  incl = [1, 2, 3, 4, 5];
+  for _ in 0..3 {
+    to = [for t in to[0..len(to) - 1] { t }];
+    from = [for t in from[1..] { t }];
+    neg = [for t in neg[0..-1] { t }];
+    open = [for t in open[..4] { t + 1 }];
+    over = [for t in over[0..9] { t + 1 }];
+    incl = [for t in incl[1..=2] { t }] + [9];
+  }
+  assert(to == [1, 2], "0..n: {to}");
+  assert(from == [4, 5], "1..: {from}");
+  assert(neg == [1, 2], "0..-1: {neg}");
+  assert(open == [4, 5, 6, 7], "..4: {open}");
+  assert(over == [4, 5, 6], "past the end: {over}");
+  assert(incl == [9, 9, 9], "1..=2: {incl}");
+}
+
+fn test_a_filter_and_a_walk_inside_the_walk() {
+  f = [1, 2, 3, 4, 5, 6, 7];
+  n = [1, 2, 3, 4];
+  g = [[1, 2], [3], [4]];
+  for _ in 0..2 {
+    f = [for t in f[0..len(f) - 1] if t != 2 { t }];
+    n = [for t in n[0..len(n) - 1] { s = 0; for u in n[0..2] { s += u; } s + t }];
+    g = [for t in g[0..len(g) - 1] { [for u in t { u + 1 }] }];
+  }
+  assert(f == [1, 3, 4, 5], "a filter: {f}");
+  assert(n == [13, 14], "a walk of the list itself inside: {n}");
+  assert(g == [[3, 4]], "a list of lists: {g}");
+}
+
+fn test_every_kind_of_item() {
+  x = ["a", "b", "c", "d"];
+  r = [P { a: 1, n: "a" }, P { a: 2, n: "b" }, P { a: 3, n: "c" }];
+  q: vector<integer?> = [1, null, 3, 4];
+  for _ in 0..2 {
+    x = [for t in x[0..len(x) - 1] { "{t}x" }];
+    r = [for t in r[0..len(r) - 1] { P { a: t.a + 1, n: "{t.n}y" } }];
+    q = [for t in q[0..len(q) - 1] { t }];
+  }
+  assert(x == ["axx", "bxx"], "texts: {x}");
+  assert(len(r) == 1 and r[0] == P { a: 3, n: "ayy" }, "records: {r}");
+  assert(len(q) == 2 and q[0] == 1 and q[1] == null, "items that may be null: {q}");
+}
+
+fn test_the_other_places_that_can_be_written() {
+  h = H { v: [1, 2, 3, 4], w: [7] };
+  e = [[1, 2, 3, 4], [7]];
+  p = [1, 2, 3, 4];
+  l = [1, 2, 3, 4];
+  k = &l;
+  c = [1, 2, 3];
+  for i in 0..2 {
+    h.v = [for t in h.v[0..len(h.v) - 1] { t }];
+    e[0] = [for t in e[0]![0..len(e[0]!) - 1] { t }];
+    k = [for t in l[0..len(l) - 1] { t }];
+    c = if i > 5 { [8] } else { [for t in c[0..len(c) - 1] { t }] };
+  }
+  shorten(p);
+  assert(h.v == [1, 2] and h.w == [7], "a field: {h}");
+  assert(e == [[1, 2], [7]], "an element: {e}");
+  assert(l == [1, 2], "through a link: {l}");
+  assert(c == [1], "in an arm of an if: {c}");
+  assert(p == [1, 2], "through a parameter: {p}");
+  assert(returned() == [1, 2], "a list that is returned: {returned()}");
+}
