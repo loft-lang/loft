@@ -14013,7 +14013,11 @@ use a separate collection or add after the loop"
                     self.end_proofs_of(h);
                 }
                 if var_nr != u16::MAX {
-                    self.end_proofs_of(var_nr);
+                    if self.assign_rhs_link && !self.vars.is_argument(var_nr) {
+                        self.end_proofs_of_pointed(var_nr);
+                    } else {
+                        self.end_proofs_of(var_nr);
+                    }
                 }
                 if var_nr != u16::MAX && matches!(self.vars.tp(var_nr).base(), Type::Function(..)) {
                     // The lambda the local holds is the one the ASSIGNED VALUE answers, never

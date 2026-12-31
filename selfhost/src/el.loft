@@ -401,11 +401,18 @@ pub struct QualNote {
   pub pos: integer
 }
 
+// What ended a proof about `v` (`@FR-N-Guard`): a write to its place, or `v = &E`, which only points
+// it elsewhere (`@FR-B-Ref-Lvalue`).
+pub struct ProofWrite {
+  pub v: integer,
+  pub place: boolean
+}
+
 // The names a construct's code writes, which run before code written ahead of them
 // (`El::writes_ahead`).
 pub struct WritesAhead {
   pub key: text,
-  pub vars: vector<integer>
+  pub vars: vector<ProofWrite>
 }
 
 // A loop open on the first pass (`El::loop_writes_open`): its function, its key and the names its
@@ -413,7 +420,7 @@ pub struct WritesAhead {
 pub struct LoopWrites {
   pub ctx: integer,
   pub key: text,
-  pub vars: vector<integer>
+  pub vars: vector<ProofWrite>
 }
 
 // P17-D6 — one value pass 2 handed on that may carry a closure record in a field or a variant's
