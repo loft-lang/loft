@@ -18,7 +18,7 @@ up() {{ if command -v timeout >/dev/null; then timeout 40 "$@"; else "$@"; fi; }
 dial() {{ eval "exec $1<>/dev/tcp/127.0.0.1/$P"; }}
 ask_up() {{ printf 'GET %s HTTP/1.1\\r\\nHost: localhost:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n' "$2" $P >&$1; up=1; while IFS= read -t 20 -r -u $1 l; do case $l in *" 101 "*) up=0 ;; X-Loft-UDP:*) UDP=${{l#*: }}; UDP=${{UDP%$'\\r'}} ;; Sec-WebSocket-Accept:*) ACCEPT=${{l#*: }}; ACCEPT=${{ACCEPT%$'\\r'}} ;; $'\\r') break ;; esac; done; return $up; }}
 open() {{ dial $1; ask_up $1 "$2"; }}
-say() {{ printf "\\\\x81\\\\x$(printf %02x $((128 + ${{#2}})))\\\\0\\\\0\\\\0\\\\0$2" >&$1; }}
+say() {{ printf "\\\\x81\\\\x$(printf %02x $((128 + ${{#2}})))\\\\x00\\\\x00\\\\x00\\\\x00$2" >&$1; }}
 hear() {{ n=$(up dd bs=1 count=2 <&$1 2>/dev/null | od -An -tu1 | awk '{{print $2}}'); [ "$n" = 126 ] && n=$(up dd bs=1 count=2 <&$1 2>/dev/null | od -An -tu1 | awk '{{print $1 * 256 + $2}}'); [ -n "$n" ] && up dd bs=1 count=$n <&$1 2>/dev/null; echo; }}
 ask() {{ say $1 "$2"; hear $1; }}
 ready() {{ for k in $(seq 900); do r=$(ask $1 "$2"); [ "$r" = "$4" ] && {{ echo ready; return; }}; [ "$r" = "$3" ] || break; sleep 0.2; done; echo "not ready: $r"; }}

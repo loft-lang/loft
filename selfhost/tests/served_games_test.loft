@@ -1,0 +1,106 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — servers of `tests/integration/multiplayer` with more than one player: two games at once, of which each player
+// sees the other's, a player who comes after a game has ended, binary frames, frames that belong to a session, a word
+// said to five players at once, and a player who comes back and is told what it missed.  Servers and players are loft.
+//
+// @falsified-at: 50f7738433 — red with loft in loft of that tree as the loft under test: its interpreter did not find
+// `n_ws_upgrade`, so three of the servers ended at the first player.
+// CHANNEL: what each program prints, and how each player ends.
+// WITNESS: a player that is told less than all of it ends with another code or without its last line.
+// HOLDS: a machine without bash, or without the `net` component, which `loft-components` beside `loft` builds first.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src --no-warnings
+use process;
+use said;
+
+// `serve <program>` starts one and waits until it says that it listens; `play <name> <program> <words…>` starts a player;
+// `ended` waits for the players and shows what each said behind `@@@@ <name>`, with how it ended.
+const DRIVER = `cd "$1/tests/integration/multiplayer" || exit 9; export LC_ALL=C LOFT_TICTACTOE_PORT=$P; loft=$2
+"$loft-components" net >"$D/server" 2>&1
+says() {{ for k in $(seq 600); do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; }}
+serve() {{ "$loft" --no-warnings --interpret "$1" >"$D/server" 2>&1 & G=$!; trap 'kill $G 2>/dev/null; wait $G 2>/dev/null' EXIT; says "$D/server" listening; }}
+N=; play() {{ n=$1; shift; N="$N $n"; {{ "$loft" --no-warnings --interpret "$@" >"$D/$n" 2>&1; echo "code $?" >>"$D/$n"; }} & }}
+ended() {{ for n in $N; do says "$D/$n" '^code '; echo "@@@@ $n"; cat "$D/$n"; done; N=; }}
+`;
+
+fn no_bash() -> boolean {
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "exec 3<>/dev/null"];
+  c.refused = "";
+  !c.run(timeout: 20000).ok
+}
+
+// What the players of `script` said, in the order they are shown, and behind them the server; none where it cannot run.
+fn played(script: text) -> vector<text> {
+  if no_bash() { return []; }
+  dir = "{temp_dir() ?? "."}/loft_games_{now()}_{ticks()}";
+  _ = mkdir_all(dir);
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "P={20000 + (ticks() % 20000)}; D='{dir}'\n{DRIVER}\n{script}\nsleep 0.5; echo '@@@@ server'; cat \"$D/server\"", "sh", "{source_dir()}/../..", said::beside()];
+  c.refused = "";
+  r = c.run(timeout: 280000);
+  clear: process::Command = "rm -rf {process::path(dir)}";
+  _ = clear.run();
+  if r.stdout.contains("component `net`") && r.stdout.contains("is not installed") {
+    println(r.stdout);
+    return [];
+  }
+  parts = r.stdout.split_text("@@@@ ");
+  assert(len(parts) > 2, "{r}");
+  [for p in parts if p#index > 0 { p }]
+}
+
+fn ends_well(p: text, all: vector<text>, lines: vector<text>) {
+  assert(p.trim_end().ends_with("\ncode 0"), "{all}");
+  for l in lines { assert(p.contains(l), "`{l}` is not in {p}\n{all}"); }
+}
+
+fn count(t: text, what: text) -> integer { len(t.split_text(what)) - 1 }
+
+// One player after another: each wins a game of its own, though the first one's place is still taken.
+fn test_a_player_who_comes_later_plays_its_own_game() {
+  got = played("serve tictactoe_server_v2.loft; play A tictactoe_client_v2.loft A; ended; play B tictactoe_client_v2.loft B; ended");
+  if len(got) == 0 { return; }
+  ends_well(got[0]!, got, ["[A] Placement: X,0,0", "[A] Placement: X,2,0", "[A] GameOver: X"]);
+  ends_well(got[1]!, got, ["[B] GameOver: X"]);
+}
+
+// Two at once: the file they wait for is made when both have joined, so each must see the other's game.
+fn test_two_players_see_each_others_game() {
+  got = played("rm -f go_$$.rendezvous; export LOFT_TICTACTOE_GO_FILE=go_$$.rendezvous; serve tictactoe_server_v2.loft; play A tictactoe_client_v2.loft A; play B tictactoe_client_v2.loft B; says \"$D/A\" 'handlers learned'; says \"$D/B\" 'handlers learned'; echo go >go_$$.rendezvous; ended; rm -f go_$$.rendezvous");
+  if len(got) == 0 { return; }
+  for i in 0..2 {
+    who = if i == 0 { "A" } else { "B" };
+    ends_well(got[i]!, got, ["[{who}] Placement: X,0,0", "[{who}] Placement: X,1,0", "[{who}] Placement: X,2,0", "[{who}] GameOver: X"]);
+    assert(got[i]!.contains("[{who}] SpectatorPlacement") || got[i]!.contains("[{who}] SpectatorGameOver"), "{who} saw nothing of the other: {got}");
+  }
+}
+
+fn test_a_frame_of_bytes_goes_there_and_back() {
+  got = played("serve v5_t1_binary_server.loft; play A v5_t1_binary_client.loft; ended");
+  if len(got) == 0 { return; }
+  ends_well(got[0]!, got, ["v5-t1c: recv opcode=2", "v5-t1c: ok"]);
+}
+
+fn test_frames_are_kept_together_by_their_session() {
+  got = played("serve v5_t2_session_blobs_server.loft; play A v5_t2_session_blobs_client.loft; ended");
+  if len(got) == 0 { return; }
+  ends_well(got[0]!, got, ["v5-t2c: applied session=7 blobs=5", "v5-t2c: applied session=8 blobs=1", "v5-t2c: ok"]);
+}
+
+fn test_every_player_hears_every_other() {
+  names = ["A", "B", "C", "D", "E"];
+  got = played("export LOFT_T3_CLIENTS=5; serve v5_t3_n_clients_server.loft; for n in {names.join(" ")}; do play $n v5_t3_n_clients_client.loft $n; done; ended");
+  if len(got) == 0 { return; }
+  for n in names { ends_well(got[n#index]!, got, ["v5-t3c[{n}]: ok received=5"]); }
+  server = got[5]!;
+  assert(count(server, "v5-t3: connected seat=") == 5 && count(server, "v5-t3: broadcast hello from") == 5, server);
+}
+
+fn test_a_player_who_comes_back_is_told_what_it_missed() {
+  got = played("export LOFT_T4_SESSIONS=5; serve v5_t4_catch_up_server.loft; play A v5_t4_catch_up_client.loft; ended");
+  if len(got) == 0 { return; }
+  ends_well(got[0]!, got, ["v5-t4c: ok last_session=5"]);
+  assert(got[1]!.contains("v5-t4: subscribe cid=") && got[1]!.contains("v5-t4: catch_up cid="), got[1]!);
+}

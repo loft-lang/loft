@@ -1,0 +1,175 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — a loft that replaces itself while it runs, and the installer that puts one down: `self-update --from` is
+// started from the `bin/loft` it writes over, as a user's is, and `scripts/install.sh` leaves an installation its own
+// `verify-self` holds to the whole manifest.
+//
+// The new `bin/loft` is no program: what is asked is that its bytes landed, and a second loft there would not tell an
+// update that did nothing from one that did.
+//
+// CHANNEL: the exit code, what is told, and the files afterwards.
+// WITNESS: a file that was not replaced, or one that was where the update is refused.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src --no-warnings
+use crt;
+use lil_bash;
+use process;
+use said;
+use scratch;
+
+const NEW: text = "WOULD-REPLACE\n";
+
+fn top() -> text { "{source_dir()}/../.." }
+
+fn exe() -> text { if crt::windows() { "loft.exe" } else { "loft" } }
+
+fn put(path: text, what: text) {
+  _ = mkdir_all(path.dir());
+  _ = file(path).write(what);
+}
+
+fn body(path: text) -> text { file(path).content() ?? "none" }
+
+// (By another program: an executable is too long for a hash made on the interpreter.)
+fn hash_of(path: text) -> text {
+  c: process::Command = "python3 -c {"import hashlib,sys\nprint(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())"} {process::path(path)}";
+  r = c.run();
+  assert(r.ok, r.stderr);
+  r.stdout.trim()
+}
+
+fn list(dir: text, names: vector<text>) {
+  put("{dir}/SHA256SUMS", [for n in names { "{hash_of("{dir}/{n}")}  {n}\n" }].join(""));
+}
+
+fn copied(from: text, to: text) {
+  _ = mkdir_all(to.dir());
+  c: process::Command = "{process::path(lil_bash::program())} -c {"cp \"$1\" \"$2\" && chmod +x \"$2\""} sh {process::path(from)} {process::path(to)}";
+  r = c.run();
+  assert(r.ok, r.stderr);
+}
+
+// The loft under test into `dir`/bin, with the libraries that stand beside it, where it needs any; the names of all.
+fn own_loft(dir: text) -> vector<text> {
+  from = said::beside();
+  copied(from, "{dir}/bin/{exe()}");
+  names = ["bin/{exe()}"];
+  for n in list_dir(from.dir()) ?? [] {
+    if !n.starts_with("libcrt_shim_") { continue; }
+    copied("{from.dir()}/{n}", "{dir}/bin/{n}");
+    names += ["bin/{n}"];
+  }
+  names
+}
+
+// An installation with the loft under test in it, and a bundle to put over it.
+fn pair(name: text, shadowed: boolean) -> text {
+  base = scratch::place(name);
+  names = own_loft("{base}/install");
+  put("{base}/install/default/01_code.loft", "old\n");
+  if shadowed { put("{base}/install/share/loft/default/01_code.loft", "shadow\n"); }
+  list("{base}/install", names + ["default/01_code.loft"]);
+  put("{base}/staged/bin/{exe()}", NEW);
+  put("{base}/staged/default/01_code.loft", "new\n");
+  list("{base}/staged", ["bin/{exe()}", "default/01_code.loft"]);
+  base
+}
+
+fn updated(base: text, more: vector<text>) -> process::Run {
+  c: process::Command = "{process::path("{base}/install/bin/{exe()}")} self-update";
+  c.argv += more;
+  c.argv += ["--from", "{base}/staged"];
+  c.run(timeout: 120000)
+}
+
+fn is_old(base: text, was: text, r: process::Run) {
+  assert(hash_of("{base}/install/bin/{exe()}") == was, "the loft that ran was replaced: {r}");
+  assert(body("{base}/install/default/01_code.loft") == "old\n", "the library was replaced: {r}");
+}
+
+fn is_new(base: text, r: process::Run) {
+  assert(r.code == 0, "{r}");
+  assert(body("{base}/install/bin/{exe()}") == NEW, "the loft that ran is still there: {r}");
+  assert(body("{base}/install/default/01_code.loft") == "new\n", "a new loft beside an old library: {r}");
+}
+
+fn test_the_loft_that_runs_is_replaced() {
+  base = pair("swap", false);
+  is_new(base, updated(base, []));
+  scratch::remove_tree(base);
+}
+
+// Looking, a word it does not know (loft#3353) and a bundle that is not what its own list says replace nothing.
+fn test_what_replaces_nothing() {
+  base = pair("still", false);
+  was = hash_of("{base}/install/bin/{exe()}");
+  r = updated(base, ["--dry-run"]);
+  assert(r.code == 0, "{r}");
+  is_old(base, was, r);
+  r = updated(base, ["--dryrun"]);
+  assert(r.code == 1 && "{r.stdout}{r.stderr}".contains("unknown option `--dryrun`, nothing was changed"), "{r}");
+  is_old(base, was, r);
+  r = updated(base, ["--help"]);
+  assert(r.code == 0 && "{r.stdout}{r.stderr}".contains("usage: loft self-update"), "{r}");
+  is_old(base, was, r);
+  put("{base}/staged/default/01_code.loft", "tampered\n");
+  r = updated(base, []);
+  assert(r.code != 0, "a bundle that contradicts itself: {r}");
+  is_old(base, was, r);
+  scratch::remove_tree(base);
+}
+
+// `share/loft` is the library that loads where there is one, so an update beside it would not be what runs (loft#1497).
+fn test_an_update_that_would_not_run_is_refused_or_forced() {
+  base = pair("shadow", true);
+  was = hash_of("{base}/install/bin/{exe()}");
+  shadow = "{base}/install/share/loft/default/01_code.loft";
+  r = updated(base, []);
+  assert(r.code != 0 && r.stderr.contains("would not run what this installs") && r.stderr.contains("share") && r.stderr.replace("\n", " ").contains("old standard library"), "{r}");
+  is_old(base, was, r);
+  assert(body(shadow) == "shadow\n", "the other library");
+  r = updated(base, ["--force"]);
+  assert(r.stdout.contains("SHADOWED"), "what it leaves is not told: {r}");
+  is_new(base, r);
+  assert(body(shadow) == "shadow\n", "the other library, forced");
+  scratch::remove_tree(base);
+}
+
+// A release as `make-release.sh` lays it out and the releases page serves it.
+fn test_the_installer_puts_down_the_whole_bundle() {
+  if crt::windows() { return; }
+  base = scratch::place("installer");
+  told: process::Command = "{process::path(said::beside())} --version";
+  version = ((told.run().stdout.split('\n')[0] ?? "").trim().split(' ')[1] ?? "").replace("v", "");
+  numbers = version.split('.');
+  assert(len(numbers) >= 3, "the version: {version}");
+  // (With the day in it, it would be a daily build, which is served elsewhere.)
+  version = "{numbers[0]!}.{numbers[1]!}.0";
+  name = "loft-{version}-x86_64-unknown-linux-gnu";
+  names = own_loft("{base}/{name}");
+  for f in file("{top()}/default").files() {
+    if !f.path.ends_with(".loft") { continue; }
+    n = "default/{f.path[(f.path.rfind("/") ?? -1) + 1..f.path.size()]}";
+    put("{base}/{name}/{n}", f.content() ?? "");
+    names += [n];
+  }
+  assert(len(names) > 3, "the standard library: {names}");
+  put("{base}/{name}/README.md", "# loft\n");
+  put("{base}/{name}/examples/hello.loft", "fn main() {{ println(\"hello\"); }}\n");
+  names += ["README.md", "examples/hello.loft"];
+  list("{base}/{name}", names);
+  served = "{base}/srv/v{version}";
+  _ = mkdir_all(served);
+  zip: process::Command = "python3 -c {"import os,sys,zipfile\nb,o=sys.argv[1:]\nz=zipfile.ZipFile(o,'w',zipfile.ZIP_DEFLATED)\nfor d,_,fs in os.walk(b):\n  for f in fs:\n    p=os.path.join(d,f); z.write(p,os.path.relpath(p,os.path.dirname(b)))\nz.close()"} {process::path("{base}/{name}")} {process::path("{served}/{name}.zip")}";
+  r = zip.run();
+  assert(r.ok, r.stderr);
+  put("{served}/{name}.zip.sha256", "{hash_of("{served}/{name}.zip")}  {name}.zip\n");
+  // No registry can be asked, so what `verify-self` says rests on the list in the bundle.
+  c: process::Command = "env {"LOFT_INSTALL_BASE=file://{base}/srv"} {"LOFT_HOME={base}/home"} LOFT_REGISTRY_URL=http://127.0.0.1:9/ sh {process::path("{top()}/scripts/install.sh")} --prefix {process::path("{base}/prefix")} --version {version}";
+  r = c.run(timeout: 120000);
+  assert(r.code == 0, "{r.stdout}\n{r.stderr}");
+  for n in names { assert(exists("{base}/prefix/{n}"), "{n} is not installed: {r.stdout}{r.stderr}"); }
+  assert(exists("{base}/prefix/SHA256SUMS"), "its list");
+  assert(r.stdout.contains("files: {len(names)} file(s) match"), "not held to the whole list: {r.stdout}{r.stderr}");
+  scratch::remove_tree(base);
+}

@@ -320,3 +320,67 @@ send "$(sealed "$K" 63 53 50 7:pose)"; hear 3; say 3 quit; wait $G; echo "ended 
     assert(got.starts_with(want) && got.contains("/ (tick every 5000 us)"), "{b}:\n{got}");
   }
 }
+
+// Datagrams on descriptor 7 are the seat's own; 8 and 6 are other addresses.  `seal <kind> <text>` makes one of the
+// seat's own in `D`, `hears <fd> <start of text>` waits for a datagram with that text whose seal holds, `quiet <fd> <seconds>`
+// tells whether none comes at all.
+const SEATED = `Q=0; seal() {{ Q=$((Q + 1)); D=$(sealed "$K" 63 "$1" $Q "$2"); }}
+to() {{ hex "$2" >m; cat m >&$1; }}
+got() {{ timeout "$2" dd bs=2048 count=1 <&$1 2>/dev/null | od -An -tx1 -v | tr -d ' \\n'; }}
+text() {{ N=$((${{#1}} - 32)); [ $N -gt 26 ] || return 0; M=$(mac "$K" "73${{1:0:$N}}"); [ "${{M:0:32}}" = "${{1:$N}}" ] && hex "${{1:26:$((N - 26))}}"; }}
+hears() {{ for k in $(seq 50); do T=$(text "$(got $1 1)"); case $T in "$2"*) echo "$1 hears $2"; return ;; esac; done; echo "$1 never hears $2"; }}
+quiet() {{ T=$(got $1 $2); [ -z "$T" ] && echo "$1 is quiet" || echo "$1 hears $(text "$T")"; }}
+`;
+
+// A datagram's path belongs to who holds the key: before it stands the connection carries the state, a hello seen and
+// sent again from elsewhere takes nothing, the owner's next datagram from a new address takes the path there, and once
+// the owner is quiet nobody else's keepalive holds it.
+fn test_a_path_follows_only_the_one_with_the_key() {
+  if !kernel::shell() { return; }
+  src = `use engine_host;
+struct W {{ tick: integer }}
+fn main() {{
+  engine_host::sync_class(8);
+  engine_host::sync_class(9);
+  w = W {{ tick: 0 }};
+  engine_host::run(PORT, 100000, fn(ev: engine_host::Event) {{
+    if ev.kind == 0 {{ engine_host::send(ev.cid, "hi:{{ev.cid}}"); }}
+    if ev.kind == 1 {{ engine_host::send(ev.cid, "9:{{ev.payload}}"); }}
+  }}, fn() {{ w.tick += 1; engine_host::send(0, "8:{{w.tick}}"); }});
+}}
+`;
+  script = `{SEALS}
+{SEATED}
+open 3 /ws; hear 3; T=$(hear 3); echo "first ${{T%%:*}}"; CID=${{UDP%%:*}}; K=${{UDP#*:}}
+for f in 7 8 6; do eval "exec $f<>/dev/udp/127.0.0.1/$P"; done
+seal 48 ''; SEEN=$D; to 7 "$D"; hears 7 8:; seal 53 9:mine; to 7 "$D"; hears 7 9:9:mine
+to 8 "$SEEN"; to 8 "$(sealed "$(printf '55%.0s' $(seq 32))" 63 48 1000 '')"; to 8 "$(sealed "$K" 73 48 1000 '')"; quiet 8 1; seal 4b ''; to 7 "$D"; hears 7 8:
+seal 4b ''; to 6 "$D"; hears 6 8:; L=${{T#*:}}; while [ -n "$(got 7 0.3)" ]; do :; done; seal 4b ''; to 6 "$D"; quiet 7 0.8
+seal 4b ''; KEPT=$D; to 6 "$D"; W=$SECONDS
+(R=1000; while :; do R=$((R + 1)); to 6 "$KEPT"; to 6 "$(sealed "$(printf '55%.0s' $(seq 32))" 63 4b $R '')"; to 6 "$(sealed "$K" 73 4b $R '')"; sleep 0.1; done) & F=$!
+while T=$(hear 3); [ -n "$T" ]; do T=${{T#8:}}; case $T in *:*) ;; *) [ "$T" -gt $((L + 20)) ] && break ;; esac; done
+kill $F; wait $F 2>/dev/null; [ -n "$T" ] && [ $((SECONDS - W)) -lt 20 ] && echo "the connection carries it again"`;
+  for b in BOTH {
+    got = kernel::heard(src, b, "", script);
+    want = "hi:0\nfirst 8\n7 hears 8:\n7 hears 9:9:mine\n8 is quiet\n7 hears 8:\n6 hears 8:\n7 is quiet\nthe connection carries it again\n";
+    assert(got.starts_with(want), "{b}:\n{got}");
+  }
+}
+
+// One server, one call that sends: the player that never says hello hears the other's place over its connection, the
+// one that did hears it as a datagram.
+fn test_each_player_is_reached_the_fastest_way_it_has() {
+  if !kernel::shell() { return; }
+  src = file("{source_dir()}/../../tools/audience-demo-50/probe_server_kernel.loft").content() ?? "";
+  assert(src.contains("const PORT: integer = 18084;"), "the demo server");
+  src = src.replace("const PORT: integer = 18084;", "").replace("env_variable(\"LOFT_PROBE_PORT\")", "\"\"");
+  script = `{SEALS}
+{SEATED}
+open 3 /ws; open 4 /ws; CID=${{UDP%%:*}}; K=${{UDP#*:}}; echo "second $CID"; say 3 1:0,0,0,0; say 4 1:1,10,0,0
+exec 7<>"/dev/udp/127.0.0.1/$P"; seal 48 ''; to 7 "$D"; hears 7 2:0,
+for k in $(seq 200); do T=$(hear 3); case $T in 2:1,*) echo "3 hears 2:1,"; break ;; "") break ;; esac; done`;
+  for b in BOTH {
+    got = kernel::heard(src, b, "", script);
+    assert(got.starts_with("second 1\n7 hears 2:0,\n3 hears 2:1,\n"), "{b}:\n{got}");
+  }
+}

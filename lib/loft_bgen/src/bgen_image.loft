@@ -435,11 +435,9 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     return component_call(b, name);
   }
   def = b.data.definitions[def_nr]!;
-  if !bgen::body_null(def) {
-    return "";
-  }
-  // (A `#native` without a symbol of its own has the name of its definition.)
-  if def.c_sig == "" {
+  // (A `#native` without a symbol of its own has the name of its definition; one with a symbol may share it with
+  // the function of the library that calls it.)
+  if !bgen::body_null(def) || def.c_sig == "" {
     return component_call(b, name);
   }
   why = "";
