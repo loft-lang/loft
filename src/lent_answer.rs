@@ -95,9 +95,13 @@ struct Site {
 
 /// The record a list holds, for a list that can be lent.
 fn element_of(tp: &Type) -> Option<u32> {
-    match tp {
-        Type::Vector(e, _) => match **e {
-            Type::Reference(d, _) | Type::Enum(d, true, _) => Some(d),
+    // A list that may be absent, or whose elements may be, has a copy that says more than `[]`.
+    if tp.is_optional() {
+        return None;
+    }
+    match tp.base() {
+        Type::Vector(e, _) if !e.is_optional() => match e.base() {
+            Type::Reference(d, _) | Type::Enum(d, true, _) => Some(*d),
             _ => None,
         },
         _ => None,
@@ -415,7 +419,6 @@ fn live_range<'a>(
     fn innermost<'a>(
         n: &'a Value,
         views: &HashSet<u16>,
-        v: u16,
         uses: &Uses,
         total: usize,
     ) -> Option<&'a [Value]> {
@@ -427,7 +430,7 @@ fn live_range<'a>(
         let mut hit = None;
         n.for_each_child(&mut |c| {
             if hit.is_none() && mentions(c, views) == total {
-                hit = innermost(c, views, v, uses, total);
+                hit = innermost(c, views, uses, total);
             }
         });
         // A list whose last value is one of them hands it to what stands around it.
@@ -436,7 +439,7 @@ fn live_range<'a>(
         })
     }
     let total = mentions(code, views);
-    let ops = innermost(code, views, v, uses, total)?;
+    let ops = innermost(code, views, uses, total)?;
     let i = ops.iter().position(|o| binds(o, v))?;
     let j = ops.iter().rposition(|o| mentions(o, views) > 0)?;
     if ops[..i].iter().any(|o| mentions(o, views) > 0) {
@@ -696,7 +699,8 @@ fn lend_list(ops: &mut Vec<Value>, e: &Exits, masked: &mut Vec<usize>) {
         return;
     };
     let clears = !e.on_buffer(&ops[k], e.append);
-    if !clears && !(k > 0 && e.on_buffer(&ops[k - 1], e.clear)) {
+    let emptied = clears || k > 0 && e.on_buffer(&ops[k - 1], e.clear);
+    if !emptied {
         return;
     }
     let Value::Call(_, args) = ops[k].unspan() else {
@@ -781,7 +785,7 @@ fn lent_body(data: &mut Data, f: u32, mask: &Result<Vec<usize>, &'static str>) -
 /// Every block that answers the buffer may answer a place in one of `params`.
 fn name_parameters(n: &mut Value, buf: u16, params: &[u16]) {
     if let Value::Block(b) | Value::Loop(b) = n.unspan_mut()
-        && matches!(b.result, Type::Vector(..))
+        && matches!(b.result.base(), Type::Vector(..))
         && !b.result.depend().is_empty()
     {
         let mut deps = b.result.depend();

@@ -83,6 +83,7 @@ REPORTED = {
     "R-CopyView/walk": ("a walk of a copied record read through its source", "partial"),
     "R-ExitVector": ("a local vector moved into the return buffer's literal", "partial"),
     "R-ExitVector/record": ("a record local built in the return buffer", "partial"),
+    "R-LentAnswer": ("a list answered out of an argument, read where it lies", "partial"),
     "R-HostStore": ("a result built in its host's store", "partial"),
     "R-ReturnField": ("a returned field answered as its local's own store", "partial"),
     "R-Rebind": ("`x = f(x, …)` handing the callee x's own record", "partial"),

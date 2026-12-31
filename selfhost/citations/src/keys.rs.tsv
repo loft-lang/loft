@@ -208,3 +208,4 @@ registered	tests/scripts/06-structs.loft	Cited on a `LOFT_*` switch's function, 
 registered	tests/use_analysis.rs	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#3341	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#3379	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-R-LentAnswer	The port keeps the rule in this file.	selfhost/src/scope_lent_answer.loft
