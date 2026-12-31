@@ -242,6 +242,8 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
       if bl.name == "Vector" && literal_backing_store(bl) >= 0 {
         // `@FR-H-DropOnce` — an accumulator that lost its deps names no backing to free; the
         // block that built it does, and the elements are the buffer's from here on.
+        // Only that block: an arm of another shape carries the branch's type, whose backing is
+        // another arm's (`@FR-H-Free`).
         backing = literal_backing_store(bl);
         bare = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: acc } => acc != rb && len(el_types::deps(el_vars::tp(vars, acc))) == 0, _ => false };
         bl.operators[-1] = vector_arms_into(e, vars, bl.operators[-1]!, rb, rec, consumed);
