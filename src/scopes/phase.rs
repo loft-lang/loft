@@ -19,7 +19,7 @@ use super::handles::{mixed_handle_views, owned_handle_members};
 use super::handoff::{
     arm_container_handoffs, assigns_a_self_stopping_copy, caller_record_locals,
     collection_handoffs, local_copy_pairs, loop_self_stopping_copies, per_path_handoffs,
-    per_path_stops,
+    per_path_stops, refilled_deeper,
 };
 #[cfg(debug_assertions)]
 use super::leak_check::{check_arg_ref_allocs, check_ref_leaks};
@@ -581,7 +581,8 @@ pub(super) fn run_scan_phase(
     // loop).  A copy that moves its source's release keeps the loop's early seed.
     crate::data::checkpoint_def("scopes/scan/loop-copies", data, d_nr);
     let loop_copies = loop_self_stopping_copies(orig_code, &function, data);
-    scopes.per_path_pairs = per_path_handoffs(orig_code)
+    let refilled = refilled_deeper(orig_code, &function);
+    scopes.per_path_pairs = per_path_handoffs(orig_code, &refilled)
         .into_iter()
         .chain(loop_copies)
         .filter(|&(dst, src)| per_path_stops(&function, data, dst, src).is_some())
@@ -604,7 +605,7 @@ pub(super) fn run_scan_phase(
     // `(u16::MAX, source)` beside the `Set` pairs above, so the collector keeps the source out of
     // the static set, and the scan sets the source's flag where the copy runs.
     crate::data::checkpoint_def("scopes/scan/handoffs", data, d_nr);
-    for src in arm_container_handoffs(orig_code, &function, data) {
+    for src in arm_container_handoffs(orig_code, &function, data, &refilled) {
         scopes.per_path_pairs.insert((u16::MAX, src));
         scopes.mint_handoff_flag(&mut function, src);
     }

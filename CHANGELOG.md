@@ -1274,6 +1274,11 @@ parameter by way of one declared below it, which calls back, was taken to answer
 record, and the list it came from then showed another value, or the program stopped with "a store was freed twice"
 (loft#3582).
 
+**A value given to a local after its first one moved away runs its `operator drop`.**  After `h = Holder { lock: a };` a new
+value for `a` inside an `if`, a `match`, a block or a loop was never dropped, so a lock or a file stayed taken without a
+word.  The hook runs now when the function ends, or when the next value replaces it, on exactly the paths that made the
+value; it is the same for a value that moved into a list, a tuple, a variant or another local (loft#3605).
+
 **A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
 `e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
 

@@ -4688,6 +4688,15 @@ pub fn opaque_call_tail_lift() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_FN_VALUE_TAIL_LIFT"))
 }
 
+/// `@FR-H-Spent` — `LOFT_NO_REFILL_PER_PATH=1` lets a move stop a local's release on
+/// every path although the local gets a new value deeper than where it is bound: that value is
+/// then never dropped.
+#[must_use]
+pub fn refill_per_path_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_REFILL_PER_PATH"))
+}
+
 /// `@FR-L-CapOne` — `LOFT_NO_ONE_CAPTURE_SLOT=1` lets every slot of one closure record release
 /// the store it names, so a struct captured beside a view into it is freed twice.
 #[must_use]
