@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/ir_ctor_literal.loft
+port	selfhost/src/ir_vr_plan.loft
+port	selfhost/src/ir_leaf_inline.loft
+registered	@C153	The layers of the Rust's source tree; the port's are its packages (`lib/loft_ir`, `lib/loft_opt`, `lib/loft_cgen`).

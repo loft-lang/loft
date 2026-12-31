@@ -1219,6 +1219,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
       }
     }
+    // `@FR-M-Exhaust` — each variant has its own arm, or there is a `_`.
     if len(missing) > 0 {
       mat_ex = if node >= 0 { e.p.nodes[node].at } else { e.at };
       el::diag_error(e, mat_ex, "match on {el::def(e, en_chk).name} is not exhaustive — missing: {missing.join(\", \")}; add the missing variants or a '_ =>' wildcard");

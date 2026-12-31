@@ -752,6 +752,9 @@ Windows has no `SIGUSR1`; `LOFT_PROFILE_EVERY=<secs>` gives a report during a ru
 | `before`: puts a cure or an improvement off, or a fault in | 285 | QUESTIONS.md 33 |
 | `rust`: the Rust's own build, cache, tests or bridge to the C | 36 | Leave with it |
 
+`selfhost/citations/NONE.tsv` names, file by file, what has no loft half: `LOFT_VERIFY_STACK`, the time of each
+pass (`LOFT_TIMING`), the run ledger's sites, the library inside the binary, and two checks a debug build runs on itself.
+
 `LOFT_NO_SLOT_REUSE`, `LOFT_TRACE_DB`, `LOFT_STORES`, `LOFT_REFREE_FAILS` and `LOFT_TRACE_ASSERTS` are there for an
 interpreted program and a compiled one (`store_trace_test.loft`, `src/c/tests/told.c`), and so are
 `LOFT_DEV_SOFT_HALT` (`soft_halt_test.loft`) and `LOFT_POISON_CLAIM`.  The class `fault`, by what is lost without it:

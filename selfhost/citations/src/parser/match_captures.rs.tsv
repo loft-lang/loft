@@ -10,4 +10,3 @@ registered	@FR-H-Alloc	the port refuses a projected repetition field of a heap t
 registered	loft#2544	the port reads an `is` capture list in the syntax library (`is_cap_next`)	lib/loft_syntax/src/syntax.loft
 registered	loft#1870	A `reference<E>` field to a struct enum is matched as the enum it points at by the port's `struct_enum_of`; the suite cell P-Point/a-field-sub-pattern-asks-the-record-a-reference-field-points-at passes loft-in-loft.	selfhost/src/el_ex_match.loft
 registered	loft#1579	The recursive `reference<E>` shape the cycle refusal asks for is matched as the enum it points at by the port's `struct_enum_of`; the suite cell P-Point/a-field-sub-pattern-asks-the-record-a-reference-field-points-at passes loft-in-loft.	selfhost/src/el_ex_match.loft
-registered	@FR-P-Range	The look-ahead past a literal of a slice element; the port parses the whole pattern first and meets a range as a node of its own (`PRange`).	selfhost/src/el_ex_pattern.loft

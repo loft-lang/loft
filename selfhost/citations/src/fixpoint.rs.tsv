@@ -1,0 +1,3 @@
+uncarried	0
+port	lib/loft_opt/src/opt_non_sentinel.loft
+registered	@I68	a catalogue tag, not a rule: each port file carries its own subsystem tag
