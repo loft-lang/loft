@@ -17,6 +17,14 @@ partial key ahead of the walk, as `hold_loop_value` does for a whole collection,
 one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_its_holder` names the record a `!` or a
 `??` holds as what such a local borrows, so it frees nothing of its own (`@FR-H-FreeTwice`).
 
+### A place a function value answers keeps its owner in an arm (loft#3624)
+
+`a = if c { [E { k: 5 }] } else { f(p) }`, `f` a function value that answers its `&` argument (`@FR-B-RefType-Return`,
+`@FR-H-FreeTwice`), both halves.  `Parser::vec_arm_copies` asked for the bind to be written out per arm for every call
+through a function value, because what such a call answers has no owner of the caller's.  A place has one, the argument's:
+the arm is judged as the same call by name is, unless it reads the local it replaces (`@FR-O-Detach`).  The store records
+report the fault with `LOFT_NO_PLACE_ANSWER_ARM=1`.
+
 ### A closure an arm's call answers has one owner
 
 `a = if c { h(i) } else { … }`, `h` a function value (`@FR-L-CapOwn`, `@FR-H-FreeTwice`), both halves.
