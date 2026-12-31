@@ -131,7 +131,7 @@ fn trace_call_facts(
         format!(
             "adopt={}",
             u8::from(crate::use_analysis::adopts_minted_at_bind(
-                data, function, v, value
+                data, d_nr, function, v, value
             ))
         ),
     ]
@@ -336,7 +336,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
         }
         if data.def(fn_nr).return_adopts_fresh_store()
             || function.is_view_elided(v)
-            || crate::use_analysis::adopts_minted_at_bind(data, function, v, value)
+            || crate::use_analysis::adopts_minted_at_bind(data, d_nr, function, v, value)
         {
             return FirstArm::CallAdopt;
         }
@@ -1876,7 +1876,7 @@ fn re_arm(
         // pairs the local with it.  `LOFT_NO_REBIND_ADOPTS_MINTED=1` adopts at a deferred first
         // bind only and copies at a rebind.
         && !((function.is_deferred_first_bind(v) || !crate::keys::rebind_adopts_minted_off())
-            && crate::use_analysis::adopts_minted_at_bind(data, function, v, value))
+            && crate::use_analysis::adopts_minted_at_bind(data, d_nr, function, v, value))
     {
         return ReArm::CallCopy { d_nr: rec, fn_nr };
     }

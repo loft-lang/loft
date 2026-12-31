@@ -742,7 +742,7 @@ impl Scopes<'_> {
                         matches!(op.unspan(), Value::Set(w, value)
                         if w == orig_ret
                             && crate::use_analysis::binds_the_callees_minted_store(
-                                data, function, ret_v, value,
+                                data, self.d_nr, function, ret_v, value,
                             ))
                     });
                     if !self.var_scope.contains_key(&ret_v)
@@ -792,7 +792,7 @@ impl Scopes<'_> {
                     for (orig, value) in found {
                         let t = *self.var_mapping.get(&orig).unwrap_or(&orig);
                         let adopts = crate::use_analysis::binds_the_callees_minted_store(
-                            data, function, t, value,
+                            data, self.d_nr, function, t, value,
                         );
                         // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it:
                         // a temp that owns the store its call answers is released where it is homed.
@@ -1987,7 +1987,7 @@ impl Scopes<'_> {
             && (*fn_nr as usize) < data.definitions.len()
             && data.loft_defined(*fn_nr)
             && !data.def(*fn_nr).return_adopts_fresh_store()
-            && crate::use_analysis::adopts_minted_at_bind(data, function, tmp, unspanned)
+            && crate::use_analysis::adopts_minted_at_bind(data, self.d_nr, function, tmp, unspanned)
         {
             function.mark_deferred_first_bind(tmp);
             // A temp a copy CONSUMES (`keep += [mk(i)]`: the element copy's source-free bit

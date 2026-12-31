@@ -772,6 +772,7 @@ fn run(
         last_order: HashMap::default(),
         staged: HashMap::default(),
         replaced: None,
+        copying: None,
         made_in: HashMap::default(),
         binds: std::cell::OnceCell::new(),
         fn_values: std::cell::OnceCell::new(),
@@ -822,6 +823,33 @@ struct Hold {
     carried: bool,
     /// The variable whose store the record was built in or copied into: it lasts as long as that.
     kept_in: Option<u16>,
+    /// `home` took over an answer that holds this reference to a record of its own.
+    own: bool,
+}
+
+/// Is `stmt` the copy of the value `copied`, or a block that runs it each time?
+fn always_runs(stmt: &Value, copied: *const Value) -> bool {
+    match stmt.unspan() {
+        Value::Set(_, rhs) => std::ptr::eq(rhs.as_ref(), copied),
+        Value::Call(_, args) => args.iter().any(|a| std::ptr::eq(a, copied)),
+        Value::Block(b) => b.operators.iter().any(|s| always_runs(s, copied)),
+        Value::Insert(ops) => ops.iter().any(|s| always_runs(s, copied)),
+        _ => false,
+    }
+}
+
+/// Does `node` hold a `break` or a `continue` of a loop around it?  `inside` counts the loops
+/// entered from `node`.
+fn leaves(node: &Value, inside: u16) -> bool {
+    match node.unspan() {
+        Value::Break(n) | Value::Continue(n) => *n >= inside,
+        Value::Loop(b) => b.operators.iter().any(|s| leaves(s, inside + 1)),
+        other => {
+            let mut out = false;
+            other.for_each_child(&mut |c| out |= leaves(c, inside));
+            out
+        }
+    }
 }
 
 /// How long a place lasts: past this frame (a parameter's), or for a block path.
@@ -899,6 +927,9 @@ struct Walk<'a> {
     /// The local whose reference the statement being walked writes anew, with the temporaries
     /// that are refilled nowhere but in that statement ([`Self::refilled_with`]).
     replaced: Option<(u16, Vec<u16>)>,
+    /// The value being copied over a whole variable or a fixed place of one, for
+    /// [`Walk::renewed_with`].
+    copying: Option<*const Value>,
     /// The variable a list literal's element was made in (`_elm_1 = OpNewRecord(k, …)`).  A
     /// literal a function answers is built in its return buffer, while the element's type still
     /// names the temporary the literal was written for.
@@ -949,7 +980,9 @@ impl Walk<'_> {
         let homes = self.refilled_with(v, rhs);
         self.node(rhs, line);
         self.replaced = (!homes.is_empty()).then_some((v, homes));
+        let around_copy = self.copying.replace(std::ptr::from_ref(rhs));
         self.bring(v, rhs, line);
+        self.copying = around_copy;
         self.replaced = around;
     }
 
@@ -1024,7 +1057,7 @@ impl Walk<'_> {
         if !(own.is_empty() && through.is_empty())
             && let Some(lasts) = self.holder_life(v)
         {
-            if self.keep_own(v, &lasts, rhs, own, line) && !through.is_empty() {
+            if self.keep_own(v, &lasts, rhs, true, own, line) && !through.is_empty() {
                 self.carry(v, &lasts, through, "", false, None, line);
             }
             return;
@@ -1170,14 +1203,19 @@ impl Walk<'_> {
                     "OpSetDbRef" if args.len() == 3 => {
                         self.reference_write(args, line);
                     }
-                    "OpCopyRecord" if args.len() == 3 => self.copy(&args[0], &args[1], line),
+                    "OpCopyRecord" if args.len() == 3 => {
+                        self.copy_over(&args[0], &args[1], line);
+                    }
                     // A whole collection copied into another — `out.items = v`, `out.items +=
                     // v`, a keyed `out.m = m` — carries the references its elements hold, as a
                     // record copy does: the elements are copied, the records they name are not.
-                    "OpAppendVector" | "OpReplaceVector" if args.len() == 3 => {
-                        self.copy(&args[1], &args[0], line);
+                    "OpAppendVector" if args.len() == 3 => self.copy(&args[1], &args[0], line),
+                    "OpReplaceVector" if args.len() == 3 => {
+                        self.copy_over(&args[1], &args[0], line);
                     }
-                    "OpReplaceKeyed" if args.len() == 3 => self.copy(&args[0], &args[1], line),
+                    "OpReplaceKeyed" if args.len() == 3 => {
+                        self.copy_over(&args[0], &args[1], line);
+                    }
                     _ if !name.starts_with("Op") => {
                         // The callee fills the return buffer it is handed: the buffer's value
                         // begins at the call, once per pass in a loop — before what the call
@@ -1300,6 +1338,124 @@ impl Walk<'_> {
         });
         homes.retain(|&w| self.only_literal_mints(w) && fills(code, w) == fills(value, w));
         homes
+    }
+
+    /// [`Self::copy`] of `src` over the whole of `dst`: where `dst` is a fixed place, the
+    /// references it held are gone.
+    fn copy_over(&mut self, src: &Value, dst: &Value, line: u32) {
+        let around = self.copying.take();
+        self.copying = self.fixed_place(dst).map(|_| std::ptr::from_ref(src));
+        self.copy(src, dst, line);
+        self.copying = around;
+    }
+
+    /// `@FR-H-RefHome` — is the copy into `h` being walked made anew after each new value `c`
+    /// still gets (`for … { c = f(i); h = c; }`)?  Then `h` never shows a reference into a
+    /// record of `c` that ended: every later assignment of `c` stands before the copy in its
+    /// statement list, and nothing from there to the copy looks through `h` or leaves the list.
+    fn renewed_with(&self, h: u16, c: u16) -> bool {
+        let Some(copied) = self.copying else {
+            return false;
+        };
+        if self.hidden(h)
+            || !self.owned_record(h)
+            || self.hidden(c)
+            || self.function.is_argument(h)
+            || self.function.is_argument(c)
+        {
+            return false;
+        }
+        let gives = |s: &Value| {
+            let mut n = 0usize;
+            s.walk(&mut |x| n += usize::from(self.assigns(x) == Some(c)));
+            n
+        };
+        // Every assignment of `c`: one in the list, or one walked before that no loop repeats.
+        let code = &self.data.def(self.d_nr).code;
+        let walked = self.assigned_at.get(&c).map_or(&[][..], Vec::as_slice);
+        let again = walked
+            .iter()
+            .filter(|p| {
+                p.iter()
+                    .any(|b| self.loops.contains(b) && self.path.contains(b))
+            })
+            .count();
+        if walked.len() != gives(code) {
+            return false;
+        }
+        let mut renewed = false;
+        code.walk(&mut |n| {
+            let ops = match n.unspan() {
+                Value::Block(b) | Value::Loop(b) => &b.operators,
+                Value::Insert(ops) => ops,
+                _ => return,
+            };
+            let Some(at) = ops.iter().position(|s| always_runs(s, copied)) else {
+                return;
+            };
+            if let Some(first) = ops[..at].iter().position(|s| gives(s) > 0) {
+                renewed |= ops[first..at].iter().map(gives).sum::<usize>() == again
+                    && ops[first..at]
+                        .iter()
+                        .all(|s| self.keeps_closed(s, h) && !leaves(s, 0))
+                    && self.keeps_closed_until(&ops[at], h, copied);
+            }
+        });
+        renewed
+    }
+
+    /// [`Self::keeps_closed`] for the part of `stmt` that runs up to the copy of `copied`.
+    fn keeps_closed_until(&self, stmt: &Value, h: u16, copied: *const Value) -> bool {
+        match stmt.unspan() {
+            Value::Set(_, rhs) => self.keeps_closed(rhs, h),
+            Value::Call(_, args) => args
+                .iter()
+                .all(|a| self.own_place(a, h) || self.keeps_closed(a, h)),
+            Value::Block(b) => self.list_closed_until(&b.operators, h, copied),
+            Value::Insert(ops) => self.list_closed_until(ops, h, copied),
+            _ => false,
+        }
+    }
+
+    fn list_closed_until(&self, ops: &[Value], h: u16, copied: *const Value) -> bool {
+        ops.iter()
+            .position(|s| always_runs(s, copied))
+            .is_some_and(|at| {
+                ops[..at]
+                    .iter()
+                    .all(|s| self.keeps_closed(s, h) && !leaves(s, 0))
+                    && self.keeps_closed_until(&ops[at], h, copied)
+            })
+    }
+
+    /// Does `node` use `h` only for plain values of its own (`h.k`, `h.r.label`), so that no
+    /// record a stored reference in `h` names is read or handed on?
+    fn keeps_closed(&self, node: &Value, h: u16) -> bool {
+        match node.unspan() {
+            Value::Var(w) => *w != h,
+            Value::Call(d, args) => {
+                let def = self.data.def(*d);
+                let plain = def.name().starts_with("Op")
+                    && !matches!(
+                        def.returned().base(),
+                        Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _)
+                    )
+                    && known_op(def.name(), 0);
+                args.iter().enumerate().all(|(i, a)| {
+                    (i == 0 && plain && self.own_place(a, h)) || self.keeps_closed(a, h)
+                })
+            }
+            other => {
+                let mut ok = true;
+                other.for_each_child(&mut |c| ok &= self.keeps_closed(c, h));
+                ok
+            }
+        }
+    }
+
+    /// Is `place` the record `h` itself or a field that lies in it?
+    fn own_place(&self, place: &Value, h: u16) -> bool {
+        self.fixed_place(place).is_some_and(|(v, _)| v == h)
     }
 
     /// Does `node` read `v` for plain values only, so that no other name gets a reference of
@@ -1794,6 +1950,7 @@ impl Walk<'_> {
         }
         let mut own = self.hold_for(v, hold.field.clone())?;
         own.root = hold.root;
+        own.own = true;
         let (refills, others) = self.assignments(v);
         if others > 0 {
             // Kept where it is: moved out of a loop, the next pass would end it.
@@ -1894,9 +2051,14 @@ impl Walk<'_> {
         let Some(buffer) = self.delivered_in(value) else {
             return false;
         };
+        let Value::Call(callee, _) = value.unspan() else {
+            return false;
+        };
         let mut reads = false;
         value.walk(&mut |n| reads |= matches!(n, Value::Var(w) if *w == v));
         !reads
+            && (crate::live_buffer::live_buffer_reason(self.data, *callee).is_ok()
+                || !crate::keys::answer_home())
             && self
                 .answered_args(value)
                 .iter()
@@ -2318,6 +2480,7 @@ impl Walk<'_> {
                 target: u16::MAX,
                 evacuated_from: None,
                 kept_in: None,
+                own: false,
                 carried: false,
             });
         }
@@ -2331,6 +2494,7 @@ impl Walk<'_> {
             target: u16::MAX,
             evacuated_from: None,
             kept_in: None,
+            own: false,
             carried: false,
         })
     }
@@ -2361,6 +2525,7 @@ impl Walk<'_> {
                 target: u16::MAX,
                 evacuated_from: None,
                 kept_in: None,
+                own: false,
                 carried: true,
             }],
             Ok(_) => self.holds.get(&v).cloned().unwrap_or_default(),
@@ -2437,13 +2602,25 @@ impl Walk<'_> {
                 (None, Life::Block(_)) if hold.home == h => kept.push(hold),
                 (None, _) => {
                     let ends = hold.home_path.last() == Some(&u32::MAX);
-                    if ends && !self.assigned_later(hold.home, lasts) {
+                    let later =
+                        (ends || (hold.own && hold.root)) && self.assigned_later(hold.home, lasts);
+                    let renewed = later && hold.own && self.renewed_with(h, hold.home);
+                    if ends && (renewed || !later) {
                         // Judged as what it is now; the mark stays for a copy made elsewhere.
                         let now = &hold.home_path[..hold.home_path.len() - 1];
                         if !Self::outlives(lasts, now) {
                             kept.push(hold);
                             continue;
                         }
+                    }
+                    // A copy made anew each pass: the pass that ends the record renews `h` too.
+                    let mut hold = hold;
+                    let root = hold.root;
+                    if renewed {
+                        if ends {
+                            hold.home_path.pop();
+                        }
+                        hold.root = false;
                     }
                     if Self::outlives(lasts, &hold.home_path) {
                         if let Some((v, homes)) = &self.replaced
@@ -2452,7 +2629,6 @@ impl Walk<'_> {
                         {
                             // Only `v` itself may name the record: the path of no block refuses
                             // every other name it is copied to.
-                            let mut hold = hold;
                             hold.home_path.push(u32::MAX);
                             kept.push(hold);
                             continue;
@@ -2494,12 +2670,16 @@ impl Walk<'_> {
                             self.holds_itself(*p, &hold.field, false);
                         }
                         // The record now lasts as long as the holder.
-                        let home_path = match lasts {
+                        let mut home_path = match lasts {
                             Life::Block(p) => p.clone(),
                             Life::Caller(_) => Vec::new(),
                         };
+                        if renewed {
+                            home_path.push(u32::MAX);
+                        }
                         let evacuated_from = evacuated.then(|| hold.home_path.clone());
                         kept.push(Hold {
+                            root,
                             home_path,
                             evacuated_from,
                             kept_in,
@@ -2566,7 +2746,7 @@ impl Walk<'_> {
         if !(own.is_empty() && through.is_empty()) {
             if let Some(d) = self.root(dst)
                 && let Some(lasts) = self.holder_life(d)
-                && self.keep_own(d, &lasts, src, own, line)
+                && self.keep_own(d, &lasts, src, false, own, line)
                 && !through.is_empty()
             {
                 self.carry(d, &lasts, through, "", false, None, line);

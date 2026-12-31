@@ -1747,6 +1747,24 @@ pub fn adopt_first_bind_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ADOPT_FIRST_BIND"))
 }
 
+/// `@FR-O-Move` — a local bound from a call through a function value takes over the record the
+/// callee minted, as it does from the direct call ([`adopt_first_bind_enabled`]).  Opt OUT with
+/// `LOFT_NO_FN_VALUE_ADOPTS=1`: the bind copies the answer and releases it, and a reference the
+/// answer holds into itself then names a released record.
+pub fn fn_value_adopts() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_FN_VALUE_ADOPTS"))
+}
+
+/// `@FR-H-RefHome` — an assignment keeps the record a variable had only where the callee builds
+/// its answer in the buffer it is offered, and an answer copied into a field or an element ends
+/// at its own statement.  `LOFT_NO_ANSWER_HOME=1` takes every call for the first and the holder
+/// for the second: no refusal, and the reference names a released record.
+pub fn answer_home() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ANSWER_HOME"))
+}
+
 /// `@FR-O-Detach` on a moved call (`variants`): a rebind whose call moves the local in
 /// (`t = f@mv(t)`) and copies the answer (the copy arm, `LOFT_NO_ADOPT_FIRST_BIND=1` or a
 /// callee that does not mint) resets the local after the call and copies into a fresh store,
