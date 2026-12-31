@@ -352,8 +352,7 @@ impl Scopes<'_> {
             // @FR-O-Override binding releases nothing, and the lift would leak.
             && function.tp(v).depend().is_empty()
             && !function.is_skip_free(v)
-            && matches!(function.tp(v).base(), Type::Reference(_, _))
-            && !data.type_owns_droppable_anywhere(function.tp(v))
+            && is_movable_record(function.tp(v), data)
     }
 
     /// `@FR-H-FreeTwice` — `v` names the store of a `__lift_N` its value handed it on some
@@ -3347,9 +3346,18 @@ fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
 
 /// The lift's half of [`Scopes::lift_moves_into`]: a record with no hook anywhere.
 fn is_movable_lift(t: u16, function: &Function, data: &Data) -> bool {
-    function.is_lift_temp(t)
-        && matches!(function.tp(t).base(), Type::Reference(_, _))
-        && !data.type_owns_droppable_anywhere(function.tp(t))
+    function.is_lift_temp(t) && is_movable_record(function.tp(t), data)
+}
+
+/// A record or a payload enum's record, with no hook anywhere: one store, which a move resets one
+/// name of.  `LOFT_NO_ENUM_LIFT_MOVE=1` leaves the enum's with the lift.
+fn is_movable_record(tp: &Type, data: &Data) -> bool {
+    let record = match tp.base() {
+        Type::Reference(_, _) => true,
+        Type::Enum(_, true, _) => !crate::keys::env_set("LOFT_NO_ENUM_LIFT_MOVE"),
+        _ => false,
+    };
+    record && !data.type_owns_droppable_anywhere(tp)
 }
 
 /// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned

@@ -2505,14 +2505,24 @@ fn owns_what_moves_in(s: scope_scan::Scopes, b: ir::Bundle, v: integer, f: ir::F
     && !scope_fn::is_captured(f, v)
     && len(scope_fn::depend(t)) == 0
     && !scope_fn::is_skip_free(f, v)
-    && scope_fn::base(t) is TyReference
-    && !type_hooks::owns_droppable(b, t)
+    && is_movable_record(b, t)
 }
 
 // The lift's half: a record with no hook anywhere.
 fn is_movable_lift(b: ir::Bundle, t: integer, f: ir::Function) -> boolean {
   tt = scope_fn::tp(f, t);
-  scope_fn::fn_label(f, t).starts_with("__lift_") && scope_fn::base(tt) is TyReference && !type_hooks::owns_droppable(b, tt)
+  scope_fn::fn_label(f, t).starts_with("__lift_") && is_movable_record(b, tt)
+}
+
+// A record or a payload enum's record, with no hook anywhere: one store, which a move resets one
+// name of.  `LOFT_NO_ENUM_LIFT_MOVE=1` leaves the enum's with the lift.
+fn is_movable_record(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  record = match scope_fn::base(t) {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref && env_variable("LOFT_NO_ENUM_LIFT_MOVE") == null,
+    _ => false
+  };
+  record && !type_hooks::owns_droppable(b, t)
 }
 
 // `v` names the store of a lift its value handed it on some path (`@FR-H-FreeTwice`): record the

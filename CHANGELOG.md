@@ -1250,6 +1250,10 @@ that gets a new record later, to a member of a tuple or to an argument in a tupl
 a loop stopped the program with "a store was freed twice" where `f` stands on a circle of calls; with a literal as the
 new value in one arm of an `if`, a record stayed behind (loft#3647).
 
+**A payload enum that a function value answers in a choice is released once.**  `q = if k { f(x) } else { f(x) }`, where
+`f` is a local holding a function, and then a second value for `q`, stopped the program with "a store was freed twice"
+(loft#3646).
+
 **A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And
