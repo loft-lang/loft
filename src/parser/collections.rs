@@ -6000,6 +6000,10 @@ use #count instead"
             } else {
                 self.hold_group_record(&mut expr, &in_type, u16::MAX)
             };
+            // The walk's locals view the record held here, which is released by its own name.
+            if !self.first_pass && held_record.is_some() {
+                in_type = self.viewing_its_holder(&expr, in_type);
+            }
             let walked_read = match &checked_place {
                 Some((read, _)) => read.clone(),
                 None => expr.clone(),

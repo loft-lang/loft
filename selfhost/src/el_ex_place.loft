@@ -2771,7 +2771,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     }
     // (…and a nullable scalar or text, `opt: integer?`, `ot: text?`, is written as its dense twin.)
     nscal = at is TyOptional && (el_ex_call::scalar(el_types::base(at)) || el_types::base(at) is TyText);
-    if !nscal && !el_ex_call::scalar(at) && !(at is TyText) && !(el_types::base(at) is TyFunction) && !(el_types::base(at) is TyIterator) && !(el_types::base(at) is TyVector) && !keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyReference && struct_ref(e, at) >= 0) && el_types::struct_enum_def(el_types::base(at)) < 0 && !el_schema::out_of_line(e, rd, a#index) {
+    if !nscal && !el_ex_call::scalar(at) && !(at is TyText) && !(el_types::base(at) is TyFunction) && !(el_types::base(at) is TyIterator) && !(el_types::base(at) is TyVector) && !keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyReference && struct_ref(e, el_types::base(at)) >= 0) && el_types::struct_enum_def(el_types::base(at)) < 0 && !el_schema::out_of_line(e, rd, a#index) {
       el::refuse(e, "a record literal written into a field or an element: a field that is no plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }

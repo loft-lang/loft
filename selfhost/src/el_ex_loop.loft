@@ -364,6 +364,10 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   } else if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && (el_group::reads_a_link_answer(e, x.code) || len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0) {
     x = held_walk(e, vars, x);
   }
+  // (The walk's locals view the record held here, which is released by its own name.)
+  if !e.first_pass && len(vars.links.walk_hold) > 0 {
+    x = ex(x.code, el_ex_vector::viewing_its_holder(e, x.code, x.tp));
+  }
   if keyed_kind(x.tp) && !(x.tp is TyOptional) {
     return keyed_for(e, vars, h, x, rev: rev);
   }
@@ -2064,8 +2068,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     // (`parse_vector_for`: a `&vector` is walked as the vector, `link_as_vector`.)
     x = ex(x.code, link_as_vector(x.tp));
     // (Any other place or call that answers a sorted or an index — `rev(t.a)`, `ts[1]!.a`, `u.t.a` —
-    // is walked as a `for` walks it.)
-    if !(x.tp is TyOptional) && !unordered && (el_types::base(x.tp) is TySorted || el_types::base(x.tp) is TyIndex) {
+    // is walked as a `for` walks it.  A key range over one has its walk already.)
+    if !keyed && !(x.tp is TyOptional) && !unordered && (el_types::base(x.tp) is TySorted || el_types::base(x.tp) is TyIndex) {
       kr = whole_walk(e, vars, x, rev);
       keyed = true;
     }
@@ -3116,6 +3120,9 @@ fn whole_walk(e: el::El, vars: el_vars::Vars, x: Ex, rev: boolean) -> el_vars::K
   coll = x.code;
   pre: vector<ir::Node> = [];
   if el_ex_into::any_user_call(e, [x.code]) {
+    if !e.first_pass {
+      ct = el_ex_vector::viewing_its_holder(e, x.code, ct);
+    }
     held = el_vars::create_unique(vars, "vector", ct);
     el_vars::set_iteration_source(vars, held);
     el_vars::set_defined(vars, held);
@@ -3169,6 +3176,10 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   held_src = -1;
   held_fill = ir::NdNull;
   if (ct is TySorted || ct is TyIndex) && el_ex_into::any_user_call(e, [x.code]) {
+    // (`may()!.a` is held in the record the `!` took: the local views it, `@FR-B-View`.)
+    if !e.first_pass {
+      ct = el_ex_vector::viewing_its_holder(e, x.code, ct);
+    }
     held_src = el_vars::create_unique(vars, "vector", ct);
     el_vars::set_iteration_source(vars, held_src);
     // (Typed as this pass's source: a `??` viewing a local borrows it, `["h"]`.)
