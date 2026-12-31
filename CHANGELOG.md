@@ -1241,11 +1241,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
-**In a loop, a closure made through a function value keeps the closure it was given.**  With `w` a parameter that holds a function,
+**A closure made through a function value keeps the closure it was given.**  With `w` a parameter that holds a function,
 `for i in 0..3 { f = made(i); a = w(f) }` released `f` at the end of each pass although `a` still called it, and `a()`
 answered from another value's memory with no message.  The same held for a `w` that a call answers.  `a = h.w(5)`, `w` a
 function in a struct's field, never released its closure (#3441).
-Where `f` ends with an `if`, a `match` arm or a plain block instead of a pass, bind it first beside `a`.
+The same goes for an `f` that ends with an `if`, a `match` arm or a plain block, and for `a = if c { f = made(4); w(f) } else { … }`.
+Two forms still answer wrong: an `f` that a function value made and that is read again after `w(f)`, and a named `f`
+whose captured value has a `drop` hook.  Bind `f` first, beside `a`, ahead of the loop or the block.
 
 A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
 with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).

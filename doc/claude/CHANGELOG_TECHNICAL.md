@@ -12,7 +12,7 @@ All notable changes to the loft language and interpreter.
 
 ### A closure is handed over through a function value (loft#3441)
 
-`a = w(f)` in a loop, with `a` outliving `f`'s pass (`@FR-L-CapOwn`), both halves.  A function that takes and answers closures and is made a
+`a = w(f)` with `a` outliving `f` (`@FR-L-CapOwn`), both halves.  A function that takes and answers closures and is made a
 value gets a second body, its owning version (`<key>@mv<mask>`, `variants::by_value`), which lets its answer hold the
 closure or releases it.  The call site picks the body from the text around it: it hands `f` over where the answer may
 outlive `f` and nothing reads `f` afterwards.  The interpreter carries the pick as the call's mask, the C backend as
@@ -20,7 +20,7 @@ another arm of the dispatch; no question is asked at run time.  Of several closu
 the one an exit answers takes it at that exit (`variants::exit_owner`).  A build that writes each file's unit apart does
 not know which functions a value may name, so such a program is built whole.  The store records follow a closure handed
 over; `LOFT_NO_VALUE_HAND_OVER=1` lends at every call, and they report the use after the release.
-Only the end of a pass is asked about: a closure that ends with a block outside a loop is still lent.
+A name ends with the innermost block or pass that holds all its uses (`ends_before`).
 
 ### A struct written over one with a closure hands its closure on (loft#3565, loft#3470)
 
