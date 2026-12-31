@@ -281,3 +281,82 @@ pub struct Holder { route: Errand }
 pub fn spawn_n() -> integer { 1 }
 --- loft 0 --check pkg/src/pkg.loft
 ok
+=== a_field_whose_type_comes_from_another_module_keeps_its_place
+--- file okp/loft.toml
+[package]
+name = "okp"
+version = "0.1.0"
+[library]
+entry = "src/okp.loft"
+--- file okp/src/roofs.loft
+pub struct Roofs { pub items: vector<integer> }
+--- file okp/src/okp.loft
+pub use roofs::*;
+pub use inner::*;
+--- file okp/src/inner.loft
+pub use roofs::*;
+pub struct Sess { pub s_a: integer, s_roofs: Roofs, pub s_b: integer }
+pub fn mk() -> Sess { return Sess { s_a: 1, s_roofs: Roofs { items: [] }, s_b: 2 }; }
+--- file use_it.loft
+use okp::*;
+fn main() { s = mk(); println("{s.s_a}{s.s_b}"); }
+--- loft 0 @okp --interpret --lib <d> <d>/use_it.loft
+12
+=== a_package_whose_native_part_is_rust_is_refused
+--- file rustlib/loft.toml
+[package]
+name = "rustlib"
+version = "0.1.0"
+
+[library]
+entry = "src/rustlib.loft"
+native = "loft_rustlib"
+
+[native]
+crate = "loft-rustlib"
+--- file rustlib/src/rustlib.loft
+pub fn answer() -> integer;
+#native "n_rustlib_answer"
+--- file rustlib/native/src/lib.rs
+#[unsafe(no_mangle)]
+pub extern "C" fn n_rustlib_answer() -> i64 { 42 }
+--- file prog.loft
+use rustlib;
+fn main() { println("{rustlib::answer()}"); }
+--- loft 3 --interpret --lib <d> prog.loft
+error: a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = "c/<file>.c"` and bind each function with a `#c` declaration in the package's loft source
+  --> rustlib/loft.toml:7:1
+  |
+7 | native = "loft_rustlib"
+  | ^
+
+error: aborting due to 1 previous error
+--- loft 3 --native --lib <d> prog.loft
+error: a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = "c/<file>.c"` and bind each function with a `#c` declaration in the package's loft source
+  --> rustlib/loft.toml:7:1
+  |
+7 | native = "loft_rustlib"
+  | ^
+
+error: aborting due to 1 previous error
+--- lacks rustlib/native/target?
+x
+=== a_key_present_machine_ships_with_the_file_signer
+--- file ship.sh
+echo "ARGS=$*"
+echo "SIGNER=${LOFT_REGISTRY_SIGNER:-unset}"
+--- file home/.loft/trust-root/registry-signing-key.bin
+k
+--- loft 0 HOME=<d>/home LOFT_MAINTAIN_REGISTRY_SCRIPT=<d>/ship.sh maintain-registry
+ARGS=--yes
+SIGNER=file
+=== a_key_absent_machine_says_so_and_runs_in_review_mode
+--- file ship.sh
+echo "ARGS=$*"
+echo "SIGNER=${LOFT_REGISTRY_SIGNER:-unset}"
+--- dir home/.loft/trust-root
+--- loft 0 HOME=<d>/home LOFT_MAINTAIN_REGISTRY_SCRIPT=<d>/ship.sh maintain-registry
+ARGS=--dry-run
+SIGNER=unset
+loft maintain-registry: no trust-root key here (~/.loft/trust-root/registry-signing-key.bin) — this machine cannot sign.
+           Prepare a submission for a key holder to fold in (see REGISTRY_SUBMIT.md); running in review mode below.

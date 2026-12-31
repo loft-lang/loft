@@ -2257,3 +2257,69 @@ advice[upper-case-local]: Variable 'MISSPELED' is UPPER_CASE — that style is r
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 
 error: aborting due to 1 previous error
+=== a_stack_frame_tells_every_field_of_its_values
+--- file frame.loft
+struct P { k: integer }
+
+fn told(v: ArgValue) -> text {
+  match v {
+    NullVal => "null",
+    BoolVal { b } => "boolean {b}",
+    IntVal { n } => "integer {n}",
+    LongVal { n } => "i64 {n}",
+    FloatVal { f } => "float {f}",
+    SingleVal { f } => "single {f}",
+    CharVal { c } => "character {c}",
+    TextVal { t } => "text {t}",
+    RefVal { store, rec, pos } => "record {store > 0} {rec > 0} {pos >= 0}",
+    FnVal { d_nr } => "function {d_nr > 0}",
+    OtherVal { description } => "other {description}"
+  }
+}
+
+fn at(b: boolean, i: integer, f: float, s: single, c: character, t: text, p: P) {
+  for fr in stack_trace() {
+    if fr.function == "at" {
+      println("{fr.function} {fr.file} {fr.line} {i}");
+      size = 0;
+      for a in fr.arguments { size += len(a.name) + len(a.type_name) + len(told(a.value)); }
+      for v in fr.variables { size += len(v.name) + len(v.type_name) + len(told(v.value)); }
+      println("{size >= 0}");
+    }
+  }
+  println("{t} {b} {f} {s} {c} {p.k}");
+}
+
+fn main() {
+  at(true, 41, 1.5, 2.5f, 'x', "hi", P { k: 3 });
+  made = [BoolVal { b: true }, IntVal { n: 1 }, LongVal { n: 2 }, FloatVal { f: 1.5 }, SingleVal { f: 2.5f }, CharVal { c: 'c' }, TextVal { t: "t" }, RefVal { store: 1, rec: 2, pos: 3 }, FnVal { d_nr: 4 }, OtherVal { description: "o" }];
+  for m in made { println(told(m)); }
+}
+--- loft 0 --interpret frame.loft
+at frame.loft 33 41
+true
+hi true 1.5 2.5 x 3
+boolean true
+integer 1
+i64 2
+float 1.5
+single 2.5
+character c
+text t
+record true true true
+function true
+other o
+--- loft 0 --native frame.loft
+at frame.loft 33 41
+true
+hi true 1.5 2.5 x 3
+boolean true
+integer 1
+i64 2
+float 1.5
+single 2.5
+character c
+text t
+record true true true
+function true
+other o

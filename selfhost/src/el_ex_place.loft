@@ -1801,7 +1801,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     e.nstore_what = "the assignment target";
   }
   prev_pf = e.nstore_at;
-  e.nstore_at = vars.from;
+  // (Whoever named what is stored, as `insert` does, has said where its value stands.)
+  e.nstore_at = if prev_pw != "" && prev_pf >= 0 { prev_pf } else { vars.from };
   v = if nullw != null { nullw } else { stored(e, vars, x, pt) };
   e.nstore_what = prev_pw;
   e.nstore_at = prev_pf;

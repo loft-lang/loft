@@ -905,3 +905,715 @@ warning: audio 0.2.0 is affected by LOFT-2026-0003 (security_critical): audio 0.
 --- loft 0 HOME=<d>/home LOFT_HOME=<d>/home LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret <d>/at-0.2.1/s.loft
 0.2.1
 warning: audio 0.2.1 is affected by LOFT-2026-0004 (security_high): on a 32-bit target, an OGG file's stated length is not checked before it sizes a buffer; fixed in audio 0.2.5 — loft install audio@0.2.5
+=== a_declared_path_dependency_outranks_a_stray_lib
+--- file .loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file elsewhere/lib/probepkg.loft
+pub fn probe_id() -> text { "cwd lib" }
+--- file proj/dev/probepkg/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+--- file proj/dev/probepkg/src/probepkg.loft
+pub fn probe_id() -> text { "declared copy" }
+--- file proj/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { path = "dev/probepkg" }
+--- file proj/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- loft 0 @elsewhere HOME=<d> LOFT_HOME=<d> LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret <d>/proj/s.loft
+declared copy
+=== a_lib_flag_inside_the_package_outranks_a_pin
+--- file inside/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file inside/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file inside/proj/libs/probepkg.loft
+pub fn probe_id() -> text { "flat fix" }
+--- file inside/proj/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file inside/proj/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "0.1.0"
+--- file inside/proj/pkgs/probepkg/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file inside/proj/pkgs/probepkg/src/probepkg.loft
+pub fn probe_id() -> text { "packaged fix" }
+--- file inside/proj/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- loft 0 @inside/proj HOME=<d>/inside LOFT_HOME=<d>/inside LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --lib libs s.loft
+flat fix
+advice[lib-flag-override]: `use probepkg` runs `inside/proj/libs/probepkg.loft` from `--lib`, not the pinned probepkg 0.1.0
+  --> inside/proj/s.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+--- loft 0 @inside/proj HOME=<d>/inside LOFT_HOME=<d>/inside LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --lib <d>/inside/proj/libs s.loft
+flat fix
+advice[lib-flag-override]: `use probepkg` runs `inside/proj/libs/probepkg.loft` from `--lib`, not the pinned probepkg 0.1.0
+  --> inside/proj/s.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+--- loft 0 @inside/proj HOME=<d>/inside LOFT_HOME=<d>/inside LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --lib pkgs s.loft
+packaged fix
+advice[lib-flag-override]: `use probepkg` runs `inside/proj/pkgs/probepkg/src/probepkg.loft` from `--lib`, not the pinned probepkg 0.1.0
+  --> inside/proj/s.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+--- loft 0 @inside/proj HOME=<d>/inside LOFT_HOME=<d>/inside LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --lib <d>/inside/proj/pkgs s.loft
+packaged fix
+advice[lib-flag-override]: `use probepkg` runs `inside/proj/pkgs/probepkg/src/probepkg.loft` from `--lib`, not the pinned probepkg 0.1.0
+  --> inside/proj/s.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+--- gone inside/proj/loft.lock
+--- loft 0 @inside/proj HOME=<d>/inside LOFT_HOME=<d>/inside LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --lib libs s.loft
+flat fix
+=== a_lib_flag_outranks_a_pin_and_says_so
+--- file .loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file over/probepkg.loft
+pub fn probe_id() -> text { "my fix" }
+--- file proj/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file proj/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "0.1.0"
+--- file proj/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- loft 0 @proj HOME=<d> LOFT_HOME=<d> LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --lib <d>/over s.loft
+my fix
+advice[lib-flag-override]: `use probepkg` runs `over/probepkg.loft` from `--lib`, not the pinned probepkg 0.1.0
+  --> proj/s.loft:1:17
+  |
+1 | use probepkg::*;
+  |                 ^
+=== a_lib_flag_outranks_the_working_directorys_lib
+--- file .loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file over/who.loft
+pub fn who() -> text { "override" }
+this line is not loft
+--- file plain/lib/who.loft
+pub fn who() -> text { "project lib" }
+--- file plain/main.loft
+use who::*;
+fn main() { println("{who()}"); }
+--- loft 3 @plain HOME=<d> LOFT_HOME=<d> LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --lib <d>/over main.loft
+error: Expect token =
+  --> over/who.loft:2:10
+  |
+2 | this line is not loft
+  |          ^
+
+error: Expect constants to be in upper case style
+  --> over/who.loft:2:10
+  |
+2 | this line is not loft
+  |          ^
+
+error: Expect token ;
+  --> over/who.loft:2:22
+  |
+2 | this line is not loft
+  |                      ^
+
+advice[module-name-shadowed]: module 'who' is declared by two files — 'plain/lib/who.loft' and 'over/who.loft' — and a module's file name is shared across the whole dependency graph, so this `use` binds the second one. Rename one file and its `use` if you meant the other
+  --> plain/main.loft:1:12
+  |
+1 | use who::*;
+  |            ^
+
+error: aborting due to 3 previous errors
+--- or
+error: Syntax error: unexpected 'this'
+  --> over/who.loft:2:1
+  |
+2 | this line is not loft
+  | ^
+
+error: aborting due to 1 previous error
+=== a_module_beside_the_script_is_not_rebound_by_a_flag
+--- file .loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file .loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file app/helper.loft
+pub fn who() -> text { "beside" }
+--- file app/main.loft
+use helper;
+fn main() { println(helper::who()); }
+--- file over/helper.loft
+pub fn who() -> text { "flag" }
+--- loft 0 @app HOME=<d> LOFT_HOME=<d> LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --lib <d>/over main.loft
+beside
+=== a_pinned_name_loads_its_pin_whatever_lies_in_a_directory
+--- file pinned/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file pinned/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file pinned/elsewhere/lib/probepkg.loft
+pub fn probe_id() -> text { "cwd lib" }
+--- file pinned/elsewhere/probepkg.loft
+pub fn probe_id() -> text { "cwd file" }
+--- file pinned/proj/lib/probepkg.loft
+pub fn probe_id() -> text { "package lib" }
+--- file pinned/proj/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file pinned/proj/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "0.1.0"
+--- file pinned/proj/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- loft 0 @pinned/elsewhere HOME=<d>/pinned LOFT_HOME=<d>/pinned LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret <d>/pinned/proj/s.loft
+probepkg-0.1.0
+--- loft 0 @pinned/proj HOME=<d>/pinned LOFT_HOME=<d>/pinned LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret s.loft
+probepkg-0.1.0
+--- file pinned/bare/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- file pinned/bare/s.loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- loft 0 @pinned/elsewhere HOME=<d>/pinned LOFT_HOME=<d>/pinned LOFT_NO_CACHE=1 LOFT_OFFLINE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret <d>/pinned/bare/s.loft
+probepkg-0.1.0
+=== a_name_a_facade_keeps_names_the_facade_and_a_cure_that_compiles
+--- file fac/loft.toml
+[package]
+name = "fac"
+version = "0.1.0"
+
+[library]
+entry = "src/fac.loft"
+--- file fac/src/fac.loft
+use inner;
+pub fn mk() -> inner::Thing { inner::Thing { a: 3 } }
+--- file fac/src/inner.loft
+pub struct Thing { pub a: integer }
+--- file fac2/loft.toml
+[package]
+name = "fac2"
+version = "0.1.0"
+
+[library]
+entry = "src/fac2.loft"
+--- file fac2/src/fac2.loft
+use inner;
+pub fn mk2() -> integer { inner::other() }
+--- file fac2/src/inner.loft
+pub fn other() -> integer { 9 }
+--- file facp/loft.toml
+[package]
+name = "facp"
+version = "0.1.0"
+
+[library]
+entry = "src/facp.loft"
+--- file facp/src/facp.loft
+use inner;
+pub use inner::(Thing);
+pub fn mk() -> inner::Thing { inner::Thing { a: 3 } }
+--- file facp/src/inner.loft
+pub struct Thing { pub a: integer }
+--- file prog.loft
+use fac2::*;
+use fac::*;
+fn main() { t: Thing = mk(); println("{t.a}"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret <d>/prog.loft --lib <d>/fac --lib <d>/fac2
+error: Undefined type Thing — `fac` uses it from `inner` but does not pass it on, because a plain `use` binds for its own file only: write `inner::Thing`, or have `fac` pass it on with `pub use inner::(Thing);`
+  --> prog.loft:3:23
+  |
+3 | fn main() { t: Thing = mk(); println("{t.a}"); }
+  |                       ^
+
+error: aborting due to 1 previous error
+--- file prog.loft
+use fac2::*;
+use fac::*;
+fn main() { t: inner::Thing = mk(); println("{t.a}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/prog.loft --lib <d>/fac --lib <d>/fac2
+3
+--- file prog.loft
+use fac::*;
+use fac2::*;
+fn main() { t: Thing = mk(); println("{t.a}"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret <d>/prog.loft --lib <d>/fac --lib <d>/fac2
+error: Undefined type Thing — `fac` uses it from its module `inner` but does not pass it on, and that module has no name this file can write: have `fac` pass it on with `pub use inner::(Thing);`
+  --> prog.loft:3:23
+  |
+3 | fn main() { t: Thing = mk(); println("{t.a}"); }
+  |                       ^
+
+error: aborting due to 1 previous error
+--- file prog.loft
+use fac::*;
+use fac2::*;
+fn main() { t: inner::Thing = mk(); println("{t.a}"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret <d>/prog.loft --lib <d>/fac --lib <d>/fac2
+error: Undefined type inner::Thing — `inner` declares no type `Thing`
+  --> prog.loft:3:30
+  |
+3 | fn main() { t: inner::Thing = mk(); println("{t.a}"); }
+  |                              ^
+
+error: aborting due to 1 previous error
+--- file prog.loft
+use facp::*;
+use fac2::*;
+fn main() { t: Thing = mk(); println("{t.a}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/prog.loft --lib <d>/facp --lib <d>/fac2
+3
+=== a_package_directory_named_after_it_still_binds_its_own_entry
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.1.0/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn own_marker() -> integer { 1 }
+--- file home/.loft/registry/probepkg-0.1.0/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file home/.loft/registry/probepkg-0.1.0/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file probepkg/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file probepkg/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file probepkg/src/probepkg.loft
+pub fn own_marker() -> integer { 2010 }
+--- file probepkg/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file probepkg/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- loft 0 @probepkg HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --tests tests
+OWN 2010
+  ok    tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --tests <d>/probepkg/tests
+OWN 2010
+  ok    probepkg/tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    probepkg/tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @probepkg HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json test
+OWN 2010
+  ok    tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @probepkg HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret tests/t.loft
+OWN 2010
+--- loft 0 @probepkg HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native tests/t.loft
+OWN 2010
+--- loft 0 @probepkg HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret tests/via.loft
+OWN 2010
+--- loft 0 @probepkg HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native tests/via.loft
+OWN 2010
+=== a_package_directory_not_named_after_it_binds_its_own_entry
+--- file checkout/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file checkout/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file checkout/src/probepkg.loft
+pub fn own_marker() -> integer { 2010 }
+--- file checkout/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file checkout/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.1.0/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn own_marker() -> integer { 1 }
+--- file home/.loft/registry/probepkg-0.1.0/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file home/.loft/registry/probepkg-0.1.0/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --tests tests
+OWN 2010
+  ok    tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --tests <d>/checkout/tests
+OWN 2010
+  ok    checkout/tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    checkout/tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json test
+OWN 2010
+  ok    tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret tests/t.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native tests/t.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret tests/via.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native tests/via.loft
+OWN 2010
+=== a_package_without_a_declared_entry_finds_its_own_src_modules
+--- file checkout/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+--- file checkout/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file checkout/src/probepkg.loft
+pub fn own_marker() -> integer { 2010 }
+--- file checkout/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file checkout/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.1.0/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn own_marker() -> integer { 1 }
+--- file home/.loft/registry/probepkg-0.1.0/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file home/.loft/registry/probepkg-0.1.0/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --tests tests
+OWN 2010
+  ok    tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --tests <d>/checkout/tests
+OWN 2010
+  ok    checkout/tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    checkout/tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json test
+OWN 2010
+  ok    tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret tests/t.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native tests/t.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret tests/via.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native tests/via.loft
+OWN 2010
+=== a_sibling_directory_carrying_the_name_does_not_outrank_the_package
+--- file checkout/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file checkout/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file checkout/src/probepkg.loft
+pub fn own_marker() -> integer { 2010 }
+--- file checkout/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file checkout/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file home/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file home/.loft/registry/probepkg-0.1.0/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file home/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn own_marker() -> integer { 1 }
+--- file home/.loft/registry/probepkg-0.1.0/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file home/.loft/registry/probepkg-0.1.0/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file probepkg/loft.toml
+[package]
+name = "probepkg"
+version = "0.9.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file probepkg/src/other.loft
+use probepkg;
+pub fn other_marker() -> integer { probepkg::own_marker() }
+--- file probepkg/src/probepkg.loft
+pub fn own_marker() -> integer { 2 }
+--- file probepkg/tests/t.loft
+use probepkg;
+fn main() {
+  m = probepkg::own_marker();
+  assert(m == 2010, "bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- file probepkg/tests/via.loft
+use other;
+fn main() {
+  m = other::other_marker();
+  assert(m == 2010, "the src module bound the copy marked {m}");
+  println("OWN {m}");
+}
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --tests tests
+OWN 2010
+  ok    tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret --tests <d>/checkout/tests
+OWN 2010
+  ok    checkout/tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    checkout/tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json test
+OWN 2010
+  ok    tests/t.loft  (1 fn: main)
+OWN 2010
+  ok    tests/via.loft  (1 fn: main)
+
+coverage: all 2 functions were entered by these tests
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret tests/t.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native tests/t.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --interpret tests/via.loft
+OWN 2010
+--- loft 0 @checkout HOME=<d>/home LOFT_HOME=<d>/home LOFT_NO_CACHE=1 LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json --native tests/via.loft
+OWN 2010

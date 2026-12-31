@@ -924,6 +924,15 @@ loft> Error: `Box` cannot be built outside `hidden`: its field `hid` is not `pub
   fix: declare every field of `Box` `pub` in `hidden`, or build it with `hidden`'s functions at <repl>:1:10
 Warning[never-read]: Variable c is never read at <repl>:1:4
 loft> loft> 
+--- or
+true
+4
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> Error: field `hid` of `Box` is not `pub` in `hidden`.
+  fix: declare it `pub hid` in `hidden` at <repl>:1:6
+loft> Error: `Box` cannot be built outside `hidden`: its field `hid` is not `pub`.
+  fix: declare every field of `Box` `pub` in `hidden`, or build it with `hidden`'s functions at <repl>:1:5
+loft> loft> 
 === a_definition_is_called_from_a_later_input
 --- typed
 fn dbl(x: integer) -> integer { x + x }

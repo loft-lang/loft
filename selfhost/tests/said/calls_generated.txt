@@ -492,3 +492,43 @@ fn up() -> integer { store_memory_dest() }
 fn main() { println("{up()}"); }
 --- loft 2 LOFT_ERRORS=compact --native bare.loft
 loft: the C backend does not carry this program yet: store_memory_dest: native store_memory_dest (%%)
+=== a_lazy_read_gives_one_answer_down_rust_and_down_loft
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/s9_two_paths.loft
+  loft-driver key=42
+value rust=grace loft=grace
+float rust=0.25 loft=0.25
+identity rust=true loft=true
+resident rust=1 loft=1
+  loft-driver key=7
+second rust=alan loft=alan
+touched rust=2 loft=2
+  loft-driver key=999
+absent rust=true loft=true
+clean rust=[] loft=[]
+s9 ok
+--- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/s9_two_paths.loft
+  loft-driver key=42
+value rust=grace loft=grace
+float rust=0.25 loft=0.25
+identity rust=true loft=true
+resident rust=1 loft=1
+  loft-driver key=7
+second rust=alan loft=alan
+touched rust=2 loft=2
+  loft-driver key=999
+absent rust=true loft=true
+clean rust=[] loft=[]
+s9 ok
+--- loft 0 --native --static --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/s9_two_paths.loft
+  loft-driver key=42
+value rust=grace loft=grace
+float rust=0.25 loft=0.25
+identity rust=true loft=true
+resident rust=1 loft=1
+  loft-driver key=7
+second rust=alan loft=alan
+touched rust=2 loft=2
+  loft-driver key=999
+absent rust=true loft=true
+clean rust=[] loft=[]
+s9 ok

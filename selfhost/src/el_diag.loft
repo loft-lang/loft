@@ -2600,7 +2600,7 @@ pub fn hidden_import_cure(e: el::El, what: text, name: text) -> text {
       if bi.for_source == lib && !bi.star && len(bi.names) == 0 && bi.lib_source >= 0 {
         if el::exported(e, bi.lib_source, name) >= 0 || el::exported(e, bi.lib_source, "n_{name}") >= 0 {
           bq = qualifier_of(e, bi.lib_source);
-          return hidden_cure_text(e, what, name, via, bq, bq, bi.lib_source);
+          return hidden_cure_text(e, what, name, via, last_segment(bq), bq, bi.lib_source);
         }
       }
     }

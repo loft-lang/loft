@@ -759,3 +759,24 @@ a check builds per file
 RESUMED ticks=
 --- has said
 exited gen=1 retired=true
+=== a_package_names_itself_with_another_library_loaded
+--- file loft.toml
+[package]
+name = "glib"
+version = "0.1.0"
+loft = ">=0.8"
+[library]
+entry = "src/glib.loft"
+--- file src/gdep.loft
+pub fn helper(x: integer) -> integer { return x * 2; }
+--- file src/glib.loft
+use gdep;
+pub fn base(x: integer) -> integer { return x + 1; }
+pub fn far(x: integer) -> integer { return glib::base(x) + gdep::helper(x); }
+--- file run.loft
+use glib;
+fn main() { println("{glib::far(4)}"); }
+--- loft 0 --check --lib src src/glib.loft
+ok
+--- loft 0 --interpret run.loft
+13

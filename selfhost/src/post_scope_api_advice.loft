@@ -449,7 +449,6 @@ pub fn advise_api_per_call_work(e: el::El, b: ir::Bundle, std_end: integer) {
       || def.def_type != el::DT_FUNCTION
       || def.synthetic != ""
       || def.instance_of >= 0
-      || def.source != el::MAIN_SOURCE
       || (el_ir::unspan(code) is NdNull) {
       continue;
     }

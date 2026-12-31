@@ -14,6 +14,7 @@
 // `doc`, `build`, `check`).
 
 use lil_exit;
+use file_paths;
 use file_name;
 use ir;
 use load;
@@ -1359,7 +1360,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
   if check_only {
     // (The running program that asked for its next instance reads where that is.)
-    println(if (env_variable("LOFT_CHECK_ARTIFACT") ?? "") == "" { "ok" } else { "ok {lil_test_run::canonical_path(file_name)} {built.exe_path}" });
+    println(if (env_variable("LOFT_CHECK_ARTIFACT") ?? "") == "" { "ok" } else { "ok {lil_test_run::canonical_path(file_name)} {file_paths::absolute(built.exe_path)}" });
     return 0;
   }
   if has_dist_dir {
