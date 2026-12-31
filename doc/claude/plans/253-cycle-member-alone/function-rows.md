@@ -177,8 +177,8 @@ enough.  The switches exist per rewrite (`LOFT_NO_INLINE_LEAF`, `LOFT_NO_WRAPPER
 
 - the group job of the driver, `in_call_cycles` and `refuse_lone_cycles`;
 - the `*_elsewhere` fields and the test "placed or parsed" at every reader;
-- `LOFT_PLACE_OVER_PARSED`, `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` as switches: what the
-  last two do stays, as the only way.
+- `LOFT_PLACE_OVER_PARSED`, `LOFT_NO_RENUMBER_VARS` and `LOFT_NO_PIN_RETURN_CLASS` as switches: what
+  the last two turn off stays, as the only way.
 
 ## What it does not change
 
@@ -211,7 +211,7 @@ a result: send the case.
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
-## Answers: claims 1, 2, 4, 5, 9, 10 and 11
+## Answers: claims 1, 2, 4, 5, 9, 10, 11 and 13
 
 **1 holds for 29 of the 32 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
 9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
@@ -267,8 +267,12 @@ can be counted twice, as two traces see them.  `sub_rule_pure` was asked only af
 `return_places`, met a function whose own walk had not ended.
 
 **The smallest change to the design** is one stage before P, for these answers, under the group rule of
-@PLN251: a function outside the asker's circle answers with its conclusion.  One inside it has no safe answer
-today: neither its declaration nor what its first reading found is enough (below).
+@PLN251: a function outside the asker's circle answers with its conclusion.  One inside it answers with what its
+first reading found, closed over the calls whose answer reaches the return (loft#3582); a list answered in a
+buffer borrows no parameter (loft#3586).  Over the elaborator that misses no borrow the last reading finds (10
+without it) and names 20 too many (69 without it): a local that looks into a parameter, which the last reading copies.
+A call whose answer goes elsewhere must not count: a first form that counted every call added 3417 borrows, and the
+elaborator was refused at 55 places for handing an answer on beside its container (`@FR-B-Disturb`).
 They stay closed answers in the header, and the list of asked answers rebuilds a file when one moves.  Within a
 circle nothing is taken from a conclusion, so nothing can support itself.  The price: an edit that moves
 such an answer parses the files that asked again, callees first, instead of once.  Between the stages the facts
@@ -310,7 +314,12 @@ read.  It was compared exactly with the answer of the whole build.
 | the same | the elaborator: 3526 functions with a buffer, 2265 of them only through what they call | all equal |
 
 - **How far claim 5 goes**: the order was shuffled for `disturbs` on suite programs and the small circle, and for
-  `appends_only` on paper.  Not for the hidden buffers, and there is no result yet for the elaborator.
+  `appends_only` on paper.  The hidden buffers were solved again from the same rows in shuffled order: 20 orders of
+  the elaborator (19233 functions) and 3 of each of the 37 suite programs, no function differs.
+- **On the elaborator the order does show**, in one field: the `cause` of `disturbs` is `Overwritten` in one order and
+  `Grown` in another (419 places, and 18 in a third order).  The merge keeps the cause it met first, unless the second
+  is `Reshaped`.  Every other field is equal.  The cause is read (`end_variant_views`), so a header needs a fixed
+  choice between the two; 14 pairs of small programs showed no difference in what they answer.
 - **The rows need a function's file or number, not its name alone**: 4098 functions of the elaborator share a name
   with another.  A row found by name joins two functions into one, and the solver then did not stop.
 - **The term of the hidden buffers** is, for each element type: a function's own number, plus the largest number
@@ -378,12 +387,79 @@ The split was made by following callee numbers through the names of variables.  
 the direct "own" ones, all 40 were right.  Of the direct 273, 29 only ask whether there is a body and 21 are
 templates and defaults.  `src/main.rs` is not counted.
 
+### Claim 13: small bodies in a header, tried on the crawler
+
+**The split can be as fast as the one unit, where the owner also writes a version of a small file reader that takes the
+held cursor, and the caller knows a small function has no effects.**  `bench/18_consumer_crawler` is cut into five
+units with the routines and their callers on different sides (`probes/header_units/trial.sh`), at `-O3`, with loft's
+own copying of bodies off in the split.  Every variant gives the same answers.  User instructions, against the unit `--ship` writes:
+
+| | 60 lines | 60, `-flto` | 90 lines | 90 + edits | + edits, `-flto` | no bodies | nor versions |
+|---|---|---|---|---|---|---|---|
+| sum of the rows | +13 % | +10 % | +10 % | +0.1 % | -0.2 % | +22 % | +45 % |
+| `build_walls` | +25 % | +3 % | +4 % | +4 % | -1 % | +30 % | +30 % |
+| `build_vis` | +42 % | +47 % | +42 % | -17 % | 0 | +430 % | +874 % |
+| `hydro_pitfill` | +5 % | +2 % | +5 % | +5 % | +2 % | +65 % | +176 % |
+| `talus_relax` | 0 | +3 % | 0 | 0 | +3 % | +85 % | +450 % |
+| `binary_read` | +258 % | +239 % | +243 % | -2 % | -2 % | +271 % | +271 % |
+
+"60 lines" is the largest C body that goes into the header.  The last two columns are the control: declarations only.
+`format_specs` costs 6 % without `-flto`; `quadratic_out` is 14 % less in the control, not looked into.
+
+The two edits are by hand (`hand.py`):
+
+- `binary_read`: a call of `read_one_i16` hides the read, so the loop holds no cursor.
+  `LOFT_NO_INLINE_READER=1` alone costs the same +235 %.  The owner's version takes the held cursor, and the caller holds and releases it.
+- `build_vis`: the caller does not split its loop where `rgba` is a call.  It lacks a fact, not the body.
+
+**What the row names**, read from the code:
+
+| Version | Its inputs | Can the owner write it without a caller |
+|---|---|---|
+| `__inv` | the fields it reads and does not write, the vectors it indexes, the record addresses | yes: its body, the field types, its callees' rows |
+| `__vf` | linear comparisons over those inputs | yes |
+| `__rg` | one fixed bound for every integer parameter | yes, with "worth it", which counts operators three calls deep |
+| `__nn`, `_pl` | a mask of parameters | no, the caller picks it: a request, or one agreed mask; not tried |
+| the reader | parameter `p` is a `File` it only reads scalars from, of these widths | yes; the caller tests that nothing else in its loop sees the file |
+| (`rgba`) | writes no store, cannot fail, never null | a fact, no version |
+
+**How many versions:** 13 on 12 functions of the crawler; 344 on 342 of the elaborator's 13 546 functions, at most two
+of one (`versions.py`).  Those are the ones a caller asks for.  An owner that sees no caller writes more: not counted.
+
+**What a changed small body rebuilds**, elaborator, 60 lines: 1633 of 3984 small functions are called from another
+file.  Half of those from one file, nine in ten from at most 7, `len` of a vector from 240, `el::def` from 127.  A small
+body that calls another in a header adds to that.  A changed large body rebuilds its own file.
+
+**Limits.**  One program.  The callers' C was written with the whole program in view, so it is not shown that the facts
+they use can come from rows.  The edits are by hand.  Each unit carries the whole runtime: five take 34 s to compile, the one 18 s.
+
 ### A template as source text
 
 A body's names mean what they mean in its own file.  Read as the user's own text, `helper(x)` finds the
 user's `helper` where both files have one, and says nothing; a private function or constant, or a name
 the file took with `use`, is not found at all.  So the text needs its file's scope beside it: its `use` lines and the
 declarations of the private names it mentions.  Not probed.
+
+## What it replaces of steps 6a, 6b, 7 and 8b
+
+Step 4a makes the names and the return classes of a lone unit those of its cut.  It takes away none of
+these four steps.
+
+**How much hangs on 6b.**  Counted with [cycle_files.py](probes/cycle_files.py) over the headers of the elaborator's
+whole build, by the driver's own two questions (`ordered_groups`, `in_call_cycles`): of the 137 files that use each
+other, 83 are built alone after an edit of a body, and 54 build all 137, as they hold a function on a circle of
+calls that crosses a file.  Those 54 have 112061 of the group's 187298 lines.  Of the 12565 times a commit of
+December changed one of the program's files, 5699 (45%) fell on such a file, in this group or another; 1429 of
+2149 commits touch at least one.
+
+| Step | With the rows | What stays |
+|---|---|---|
+| 6a, how many files have facts that hang on their circle | not needed: a header holds no conclusion, so nothing can support itself | nothing |
+| 6b, such a file built alone after an edit of a body | R2 to R6 | the proof that one front end runs |
+| 7, an edit that moves a header | the restart of P1 goes: the solver has that fixpoint (R2, R3) | the files that asked a changed answer are parsed again, callees first where the answer belongs to the stage before P (claim 2) |
+| 8b, every read of a callee's body | the audit: with R7 a site that is missed does not compile | the work: about 490 sites in 239 functions (claim 9) |
+
+No file is built sooner before R6.  R2 is the first point where the design can fail on a real fact.
 
 ## The order of building, if it holds
 

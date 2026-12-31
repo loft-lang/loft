@@ -1734,12 +1734,12 @@ pub fn refuse_retype(e: el::El, vars: el_vars::Vars) {
 }
 
 // The same for a value stored in a field.
-pub fn refuse_field_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, field: text, at: integer) -> boolean {
+pub fn refuse_field_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, field: text, peek: integer) -> boolean {
   if e.first_pass || !apart(e, have, want) {
     return false;
   }
   named = value_kind(e, want) < 7 || value_kind(e, want) == 9;
-  field_store_refusal(e, have, want, if named { field } else { "" }, at);
+  field_store_refusal(e, have, want, if named { field } else { "" }, peek);
   true
 }
 
@@ -2605,7 +2605,8 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
 
 // `@FR-N-Store` on an index or slice bound (`"the index"`, lenient on narrow ints): a seam first
 // covered after it compiled warns, never refuses; raising its tier is COMPATIBILITY.md's process.
-pub fn check_nullable_index(e: el::El, vars: el_vars::Vars, at_tok: integer, code: ir::Node, tp: ir::TypeT) {
+// Told where the operator of the index `n` ends, or at `start` where it is written without one.
+pub fn check_nullable_index(e: el::El, vars: el_vars::Vars, n: integer, start: integer, code: ir::Node, tp: ir::TypeT) {
   if e.first_pass || e.source == el::STD_SOURCE || (env_variable("LOFT_NO_NULLFLOW") ?? "") != "" {
     return;
   }
@@ -2614,7 +2615,12 @@ pub fn check_nullable_index(e: el::El, vars: el_vars::Vars, at_tok: integer, cod
       nm = source_type_name(e, inner);
       told = null_cure(e, vars, code, "the index", nm, false);
       cure = if told != "" { told } else { "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`" };
-      el::diag_warn(e, "", at_tok, "a nullable `{nm}?` is stored into the index of the non-null type `integer` — it becomes null there; {cure}");
+      said = "a nullable `{nm}?` is stored into the index of the non-null type `integer` — it becomes null there; {cure}";
+      match e.p.nodes[n]! {
+        SBin { at } => el::warn_past(e, "", at, said),
+        SMember { at } => el::warn_past(e, "", at, said),
+        _ => el::diag_warn(e, "", if start > 0 { start } else { e.p.nodes[n]!.at }, said)
+      }
     },
     _ => {}
   }
@@ -2803,16 +2809,17 @@ pub fn reject_retype(e: el::El, vars: el_vars::Vars, var_nr: integer, var_tp: ir
   el::diag_error(e, at, "Variable '{nm}' cannot change type from {source_type_name(e, vt0)} to {source_type_name(e, td0)}; use a new variable name or cast with 'as'");
 }
 
-// `Parser::field_store_refusal`: a wrong-typed field store with its cast or declaration cure.
-pub fn field_store_refusal(e: el::El, s_type: ir::TypeT, f_type: ir::TypeT, field: text, at: integer) {
+// `Parser::field_store_refusal`: a wrong-typed field store with its cast or declaration cure.  Told where the token
+// `peek` after the value ends.
+pub fn field_store_refusal(e: el::El, s_type: ir::TypeT, f_type: ir::TypeT, field: text, peek: integer) {
   got = source_type_name(e, s_type);
   want = source_type_name(e, f_type);
   target = if field == "" { "a field" } else { "field {field}" };
   if el_types::base(f_type) is TyVector {
-    el::diag_error(e, at, "Cannot assign {got} to {target} of type {want} — build the value at the field's type (declare it `: {want}` where it is made)");
+    el::error_past(e, peek, "Cannot assign {got} to {target} of type {want} — build the value at the field's type (declare it `: {want}` where it is made)");
   } else if plain_scalar(el_types::base(f_type)) && plain_scalar(el_types::base(s_type)) {
-    el::diag_error(e, at, "Cannot assign {got} to {target} of type {want} — use 'as {want}' to cast explicitly");
+    el::error_past(e, peek, "Cannot assign {got} to {target} of type {want} — use 'as {want}' to cast explicitly");
   } else {
-    el::diag_error(e, at, "Cannot assign {got} to {target} of type {want}");
+    el::error_past(e, peek, "Cannot assign {got} to {target} of type {want}");
   }
 }

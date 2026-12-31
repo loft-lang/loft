@@ -315,6 +315,16 @@ loft> loft> loft> loft> loft> Error: `a = …` binds nothing: the right-hand sid
 loft> loft> loft> loft> session reset.
 loft> Error: Unknown variable 'v' at <repl>:1:1
 loft> loft> loft> 
+--- or
+1
+null
+[99,2,3]
+3
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> Error: `a = …` binds nothing: the right-hand side answers no value — `assert` declares no result: give it one (`-> T`), or call it as a statement, `assert(…);` at <repl>:1:5
+loft> loft> loft> loft> session reset.
+loft> Error: Unknown variable 'v' at <repl>:1:1
+loft> loft> loft> 
 === a_variable_that_is_bound_again_and_again
 --- typed
 n = 0

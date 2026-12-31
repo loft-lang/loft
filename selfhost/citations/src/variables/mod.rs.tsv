@@ -33,7 +33,7 @@ registered	@I61	The port allocates stack slots in its scope pass.	selfhost/src/s
 registered	loft#1665	The port refuses a text payload view where it would be materialised ("view_walk::collect_views_to_materialise: a text payload view").	selfhost/src/scope_phase.loft
 registered	loft#1664	The port refuses a materialised group-member vector view ("scan::respelled_group_write: a materialised group-member vector view").	selfhost/src/scope_phase.loft
 registered	loft#666	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
-registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place.loft
+registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place_compound.loft
 registered	loft#1073	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
 registered	loft#944	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
 registered	loft#1034	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
@@ -55,7 +55,7 @@ registered	loft#1472	The port runs the value-struct copy in its own pass, which 
 registered	@FR-R-ElemFirst	The port asks which variables may view a store where it pairs the element-first rewrite's temps with their append.	selfhost/src/ir_elem_pairs.loft
 registered	loft#1333	the port asks whether a binding has a borrow arm in `has_borrow_arm`, which keeps it	selfhost/src/scope_scan_set.loft
 registered	loft#1543	The port's view walk asks only whether a view is used after its container is disturbed and keeps no link-versus-view fact; a `&` link to a whole container stays live as Rust keeps it on every shape of the attic script a-link-to-a-whole-container-survives-that-containers-growth (p3/settle/mc/p1543.loft), both halves.
-registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule under `LOFT_RENUMBER_VARS` (`el_vars::work_claim`, `el_vars::reclaim_after`).
+registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule (`el_vars::work_claim`, `el_vars::reclaim_after`).
 registered	loft#2983	the port mints the backing in the pass that needs it	selfhost/src/scope_capture_binds.loft
 registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft
 registered	loft#3461	The port finds the loop of the variable itself and answers for no other.	selfhost/src/el_ex_null.loft

@@ -1,0 +1,8 @@
+uncarried	0
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_ex_subpattern.loft
+registered	@F99	a catalogue tag, not a rule: each port file carries its own subsystem tag
+registered	@PLN186	A plan tag, which the port does not write.
+registered	loft#2048	The port answers as the Rust does, on both backends: `rules/matching/P-Opt/2048-an-optional-group-stands-anywhere-in-a-slice.loft`.
+registered	loft#2591	The port answers as the Rust does, on both backends: `rules/binding/B-Scope/2591-a-name-an-alternation-captured-ends-with-its-arm.loft`.

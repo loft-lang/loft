@@ -25,8 +25,8 @@ use el_trace;
 use own;
 use el_ex_assign;
 use el_group;
+use el_group_several;
 use el_vp_census;
-use el_ex_place;
 use el_ex_instance_rewrite;
 use el_ex_format;
 use el_ex_match;
@@ -288,6 +288,10 @@ fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, vec: ir::N
   }
   // (`type_info` of a stack tuple is no row: the insert names none, as Rust's does.)
   idb = if ib is TyTuple { 65535 } else { db };
+  hs: vector<el_group::Holder> = if grouped { el_group::holders(e, vars, el_ir::unspan(vec)) } else { [] };
+  if len(hs) > 0 && !(hs[0]!.link is NdNull) {
+    return el_ir::v_block(ahead + staged.steps + el_group_several::inserted(e, vars, hs[0]!, staged.index, tmp, set), ir::TyVoid, "insert");
+  }
   ops = staged.steps + [el_ir::v_set(tmp, el::cl(e, "OpInsertVector", [vec, ir::NdInt { n: stride }, staged.index, ir::NdInt { n: idb }])), set];
   // `@FR-Col-Group`: a record entering through any member is in every member.  An insert
   // reaches no `OpFinishRecord`, so the new element is handed to the keyed siblings here, once

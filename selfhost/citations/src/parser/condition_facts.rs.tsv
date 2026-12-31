@@ -1,0 +1,12 @@
+uncarried	0
+port	selfhost/src/el_ex_proof.loft
+port	selfhost/src/el_ex_base.loft
+registered	@C182	The port keeps the decision in this file.	selfhost/src/el_ex_link.loft
+registered	@C183	The port keeps the decision in this file.	selfhost/src/el_head_cells.loft
+registered	@FR-Col-Lookup	The port keeps the rule in this file.	selfhost/src/el_ex_operator.loft
+registered	@FR-E-Report	The port keeps the rule in this file.	lib/loft_vm/src/state.loft
+registered	@FR-N-Div	The port keeps the rule in this file.	selfhost/src/el_ex_binary.loft
+registered	@FR-N-Domain	The port keeps the rule in this file.	selfhost/src/el_ex_binary.loft
+registered	@FR-N-Prop	The port keeps the rule in this file.	selfhost/src/el_ex_binary.loft
+registered	@I58	a catalogue tag, not a rule: each port file carries its own subsystem tag
+registered	@PLN25	A plan tag; the port names the plan in this file.	selfhost/src/el_ex_place.loft

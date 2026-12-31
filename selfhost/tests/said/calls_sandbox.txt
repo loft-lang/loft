@@ -1282,8 +1282,6 @@ RAN false
 --- loft 0 @own/src --native mod.loft
 RAN false
 --- loft 0 @elsewhere --native-emit <d>/elsewhere/out.c <d>/own/src/mod.loft
---- loft 0 @elsewhere --html <d>/elsewhere/out.html <d>/own/src/mod.loft
-wrote elsewhere/out.html%%
 --- loft 0 @elsewhere --check <d>/own/src/mod.loft
 ok
 --- loft 0 --check own/src/mod.loft
@@ -1313,6 +1311,22 @@ RAN false
   ok    own/src/mod.loft  (2 fns: main, test_it)
 
 test result: ok. 2 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_program_is_judged_by_the_policy_of_its_package_as_a_page
+--- needs node clang wasm-ld wasm-opt
+--- dir elsewhere
+--- file own/loft.toml
+[package]
+name = "own"
+version = "0.1.0"
+--- dir own/src
+--- file own/src/mod.loft
+fn main() {
+  t = mtime("x") ?? 0;
+  println("RAN {t < 0}");
+}
+fn test_it() { assert((mtime("x") ?? 0) >= 0, "t"); }
+--- loft 0 @elsewhere --html <d>/elsewhere/out.html <d>/own/src/mod.loft
+wrote elsewhere/out.html%%
 === a_release_is_judged_by_the_hook_it_runs
 --- file itself/loft.toml
 [sandbox]

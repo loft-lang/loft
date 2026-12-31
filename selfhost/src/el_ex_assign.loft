@@ -34,6 +34,9 @@ use binds;
 use el_ex_absent;
 use el_ex_compound;
 use el_ex_place;
+use el_ex_place_literal;
+use el_ex_place_compound;
+use el_ex_declare;
 use el_ex_place_write;
 use el_ex_object;
 use el_ex_member;
@@ -1307,7 +1310,7 @@ pub fn note_length_bind(e: el::El, vars: el_vars::Vars, v: integer, value: ir::N
 pub fn declaration_noted(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean) -> Ex {
   mark = e.pass1_unresolved;
   tmark = el_ex_bind::target_mention_open_name(vars, if rhs != null { name } else { "" });
-  r = el_ex_member::with_held_record(e, el_ex_place::declaration(e, vars, special, name, tn, rhs, value_const: value_const));
+  r = el_ex_member::with_held_record(e, el_ex_declare::declaration(e, vars, special, name, tn, rhs, value_const: value_const));
   el_ex_bind::target_mention_close(e, vars, tmark, r, if rhs != null { el::past_node(e, rhs!) } else { -1 });
   if rhs != null {
     dv = el_vars::var(vars, name);
@@ -1408,7 +1411,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if cd_name != "" {
         match e.p.nodes[rhs ?? 0] {
           SAs { e: ce, tp: ct } => {
-            declared = el_ex_bind::noted_bind(e, vars, el_ex_place::declaration(e, vars, fixed, cd_name, ct, ce));
+            declared = el_ex_bind::noted_bind(e, vars, el_ex_declare::declaration(e, vars, fixed, cd_name, ct, ce));
             vars.bind_at = around;
             return declared;
           },
@@ -1457,7 +1460,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
     SLet { fixed, name, amp, tfixed, tp, e: rhs } => {
       around = el_rebind::bind_opens(e, vars, n, name, e.at);
-      let_bind = if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else if fixed && !amp && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_bind::const_declaration(e, vars, name, tp!, rhs!, tfixed)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) };
+      let_bind = if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_declare::amp_declaration(e, vars, name, tp!, rhs!)) } else if fixed && !amp && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_bind::const_declaration(e, vars, name, tp!, rhs!, tfixed)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) };
       vars.bind_at = around;
       if !e.first_pass {
         el_vars::note_buffer_bind(vars, el_vars::var(vars, name));
@@ -2555,7 +2558,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     receiver_literal(e, vars, rhs!, typed: bound >= 0 && !el_types::is_unknown(el_vars::tp(vars, bound)));
   }
   if rhs != null {
-    el_ex_place::unqualify_literal(e, rhs!);
+    el_ex_place_literal::unqualify_literal(e, rhs!);
   }
   // `parse_object`'s update bound to a fresh local from a base LOCAL (`d = S { f: v, ..u }`): the
   // local is bound from the base as `d = u` binds (a copy), then each named field is written.
@@ -2822,7 +2825,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         }
         if op != "=" && el_convert::plain_scalar(el_types::base(mt)) {
           cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: tvar, idx: tix }, tx.code], [mt, tx.tp], spelled: op);
-          if !el_types::is_unknown(cx.tp) && el_ex_place::check_compound_result(e, op[..-1], mt, tx.tp, cx.tp) {
+          if !el_types::is_unknown(cx.tp) && el_ex_place_compound::check_compound_result(e, op[..-1], mt, tx.tp, cx.tp) {
             cx = el_ex_binary::width32_op(e, op[..-1], mt, tx.tp, cx);
             guarded = el_convert::guard_compound(e, cx.code, mt, mt is TyOptional);
             return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: guarded }, ir::TyVoid);
@@ -2941,7 +2944,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return ex(ir::NdNull, ir::TyVoid);
   }
   if op != "=" {
-    return el_ex_place::compound_counted(e, vars, op, target, rhs!);
+    return el_ex_place_compound::compound_counted(e, vars, op, target, rhs!);
   }
   if op == "=" && el_ex_call::refuse_const_lhs_assign(e, vars, target) {
     return ex(ir::NdNull, ir::TyVoid);
@@ -3007,7 +3010,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       }
     }
     if len(rclears) > 0 {
-      rapp = el_ex_place::compound(e, vars, "+=", target, rhs!);
+      rapp = el_ex_place_compound::compound(e, vars, "+=", target, rhs!);
       return ex(ir::NdInsert { items: rclears + [rapp.code] }, rapp.tp);
     }
   }
@@ -3138,7 +3141,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     if !e.first_pass && el_ir::reads_var(x.code, v) {
       wtl = el_vars::work_text_p2(vars);
-      return ex(el_ex_place::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
+      return ex(el_ex_place_compound::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
         el::cl(e, "OpClearText", [ir::NdVar { n: wtl }]),
         el::cl(e, "OpAppendText", [ir::NdVar { n: wtl }, x.code]),
         el_ir::v_set(v, ir::NdVar { n: wtl })
@@ -3186,7 +3189,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if text_link_rp && re_point && ended_bind != v {
     x = expression(e, vars, rhs!);
     store_rp = el_ex_assign_link::is_store_text_link_rhs(e, vars, x.code);
-    el_ex_place::bind_text_link_kind(e, vars, at, v, store_rp);
+    el_ex_declare::bind_text_link_kind(e, vars, at, v, store_rp);
     if !vars.vars[v].argument {
       if !vars.text_links.contains(v) {
         vars.text_links += [v];
@@ -3428,7 +3431,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // An empty literal rebinding a local takes the local's own type: a keyed local starts over
   // with no store, as its declaration does; a vector local gets a fresh one of its element.
-  if el_ex_place::vec_lit_len(e, rhs!) == 0 {
+  if el_ex_place_literal::vec_lit_len(e, rhs!) == 0 {
     cur = el_vars::tp(vars, v);
     if keyed_kind(el_types::base(cur)) && !(el_types::base(cur) is TyVector) && !vars.amp_keyed.contains(v) && !link {
       el_vars::drop_use(vars, v);
@@ -3695,8 +3698,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = if op == "=" { match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 } } else { -1 };
   x = expression(e, vars, rhs!);
-  if op == "=" && !e.first_pass && x.tp is TyVoid {
-    x = nothing_to_bind(e, vars, v, rhs!, x.code);
+  if op == "=" && x.tp is TyVoid {
+    // (Typed `void` on the first pass, the local would hold that on the second, whose reads of it
+    // each said so again.)
+    x = if e.first_pass { ex(x.code, ir::TyNever) } else { nothing_to_bind(e, vars, v, rhs!, x.code) };
   }
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
@@ -3882,7 +3887,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if amp_place_rhs && !e.first_pass && v >= 0 && calls(e, el_ir::unspan(x.code), "OpGetRecord") && !vars.keyed_links.contains(v) {
     vars.keyed_links += [v];
   }
-  if el_ex_place::promotes_text_param(e, vars, v) {
+  if el_ex_place_compound::promotes_text_param(e, vars, v) {
     // (`change_var_type`'s `depend_all` runs on the parameter itself, the variable the bind
     // names, before the bind moves to its shadow: it borrows what the value borrows.)
     pds = el_types::deps(el_vars::tp(vars, v));
@@ -4337,7 +4342,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // pass only, it shifts no buffer the first pass numbered (loft#665).
   if promoted_text && !e.first_pass && el_ir::reads_var(x.code, v) {
     w = el_vars::work_text_p2(vars);
-    return ex(el_ex_place::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
+    return ex(el_ex_place_compound::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
       el::cl(e, "OpClearText", [ir::NdVar { n: w }]),
       el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]),
       el_ir::v_set(v, ir::NdVar { n: w })
@@ -4345,7 +4350,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   if el_types::base(el_vars::tp(vars, v)) is TyText && el_ir::reads_var(x.code, v) {
     w = el_vars::work_text(vars);
-    return ex(el_ex_place::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
+    return ex(el_ex_place_compound::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
       el::cl(e, "OpClearText", [ir::NdVar { n: w }]),
       el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]),
       el_ir::v_set(v, ir::NdVar { n: w })
@@ -4376,7 +4381,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if x.tp is TyRefVar && match x.tp { TyRefVar { inner } => el_types::base(inner) is TyText, _ => false } {
     // A copy of a store-kind link (`OpVarRef(t)`) is the store kind too.
     store = el_ex_assign_link::is_store_text_link_rhs(e, vars, x.code);
-    el_ex_place::bind_text_link_kind(e, vars, at, v, store);
+    el_ex_declare::bind_text_link_kind(e, vars, at, v, store);
     if !vars.vars[v].argument {
       if !vars.text_links.contains(v) {
         vars.text_links += [v];

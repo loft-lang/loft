@@ -1,0 +1,26 @@
+uncarried	0
+port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_bind.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_ex_pattern.loft
+registered	@FR-Col-Insert-Absent	The port keeps the rule in this file.	selfhost/src/el_ex_absent.loft
+registered	@FR-I-Lit	The port keeps the rule in this file.	lib/loft_opt/src/opt_range.loft
+registered	@FR-L-CapHeap	The port keeps the rule in this file.	selfhost/src/el_ex_vector.loft
+registered	@FR-N-Arith	The port keeps the rule in this file.	lib/loft_opt/src/opt_range.loft
+registered	@FR-N-Opt	The port keeps the rule in this file.	selfhost/src/el_convert.loft
+registered	@FR-N-Store	The port keeps the rule in this file.	selfhost/src/el_convert.loft
+registered	@FR-T-Chk	The port keeps the rule in this file.	selfhost/src/el_convert.loft
+registered	@FR-T-Syn	The port keeps the rule in this file.	selfhost/src/el_definitions.loft
+registered	@FR-W-Op	The port keeps the rule in this file.	selfhost/src/el_convert.loft
+registered	@I58	a catalogue tag, not a rule: each port file carries its own subsystem tag
+registered	@PLN204	A plan tag, which the port does not write.
+registered	loft#1103	The port answers as the Rust does, on both backends: `attic/scripts/1103b-a-nullable-branch-arm-refused.loft`.
+registered	loft#1117	The port answers as the Rust does, on both backends: `attic/scripts/1117-an-if-joins-two-variants-to-their-enum.loft`.
+registered	loft#1390	The port answers as the Rust does, on both backends: `attic/scripts/a-variant-arm-joins-with-its-enum.loft`.
+registered	loft#1714	The port answers as the Rust does, on both backends: `rules/types/N-Shape/a-sub-rule-may-answer-an-optional.loft`.
+registered	loft#1793	The port answers as the Rust does, on both backends: `rules/types/N-Decl/1380b-an-else-if-chain-arm-of-another-type-is-refused.loft`.
+registered	loft#2315	The port answers as the Rust does, on both backends: `rules/types/C-Var/2315-a-variant-or-null-arm-joins-an-optional-enum-result-over-any-subject.loft`.
+registered	loft#2493	The port answers as the Rust does, on both backends: `tests/scripts/2493-a-block-arm-ending-in-a-local-joins-an-optional-result.loft`.
+registered	loft#3429	The port names the case in this file.	selfhost/src/el_ex_base.loft
+registered	loft#980	The port names the case in this file.	selfhost/src/el_ex_member.loft

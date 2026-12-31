@@ -27,9 +27,10 @@
 //!   half below): a stop terminates the job, and loft's end closes it.
 //! - **macOS:** the process group, and the stop through it.  macOS has no
 //!   `PR_SET_PDEATHSIG` (@PLN184 open question 5), so driver death is one watcher process per
-//!   loft — not per tree — started with the first owned group: it holds the read end of a pipe
-//!   only loft writes, learns each owned group as it starts and ends, and stops the ones left
-//!   when the pipe closes, which the kernel does however loft ends, `SIGKILL` included.
+//!   loft — not per tree — started with the first child: it holds the read end of a pipe only
+//!   loft writes, learns each owned group and each foreground child as it starts and ends, and
+//!   stops the ones left when the pipe closes, which the kernel does however loft ends,
+//!   `SIGKILL` included.  A compiled program has the same watcher (`src/c/loft_process.h`).
 //! - **The other unixes:** the process group, and the stop through it; an owned tree is
 //!   stopped by loft's own ends that run code (a normal exit, `SIGINT`/`SIGTERM`, which are
 //!   forwarded) but not when loft itself is `SIGKILL`ed.
@@ -1064,6 +1065,10 @@ mod os {
             let pid = i32::try_from(child.id()).unwrap_or(0);
             let group = if kind == Kind::Foreground { 0 } else { pid };
             let forwarded = kind == Kind::Owned && group > 0 && forward_to(group);
+            #[cfg(target_os = "macos")]
+            if kind == Kind::Foreground {
+                watcher::tell('+', pid);
+            }
             Tree {
                 group,
                 pid,
@@ -1102,6 +1107,7 @@ mod os {
         }
 
         pub(super) fn release(&mut self, _child: &Child) {
+            forget_foreground(self.group, self.pid);
             if self.forwarded {
                 forget(self.group);
                 self.forwarded = false;
@@ -1147,6 +1153,7 @@ mod os {
             if r == 0 && signo != libc::SIGCHLD {
                 return false;
             }
+            forget_foreground(self.group, self.pid);
             if self.forwarded {
                 forget(self.group);
                 self.forwarded = false;
@@ -1254,7 +1261,7 @@ mod os {
     fn forward_to(group: i32) -> bool {
         install_forwarding();
         #[cfg(target_os = "macos")]
-        watcher::tell('+', group);
+        watcher::tell('+', -group);
         GROUPS.iter().any(|slot| {
             slot.compare_exchange(0, group, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
@@ -1269,21 +1276,35 @@ mod os {
                 .any(|slot| slot.load(Ordering::SeqCst) == group)
     }
 
+    /// A foreground child has ended (it leads no group: `group` is 0): the watcher lets go of
+    /// its id before the child is reaped.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(unused_variables, reason = "only macOS has a watcher to tell")
+    )]
+    fn forget_foreground(group: i32, pid: i32) {
+        #[cfg(target_os = "macos")]
+        if group == 0 {
+            watcher::tell('-', pid);
+        }
+    }
+
     fn forget(group: i32) {
         #[cfg(target_os = "macos")]
-        watcher::tell('-', group);
+        watcher::tell('-', -group);
         for slot in &GROUPS {
             let _ = slot.compare_exchange(group, 0, Ordering::SeqCst, Ordering::SeqCst);
         }
     }
 
     /// Driver death on macOS, which has no `PR_SET_PDEATHSIG` (@PLN184 open question 5): one
-    /// watcher per loft process, started with its first owned group, ends every owned group
-    /// still running when loft ends — however loft ends, `SIGKILL` included.  It is a shell
-    /// reading `+<group>` / `-<group>` lines from a pipe only loft holds the write end of
+    /// watcher per loft process, started with its first child, ends every owned group and every
+    /// foreground child still running when loft ends — however loft ends, `SIGKILL` included.
+    /// It is a shell reading `+ <whom>` / `- <whom>` lines, `<whom>` as `kill` takes it (a
+    /// group below zero, a process above), from a pipe only loft holds the write end of
     /// (Rust opens it close-on-exec, so no child inherits it); the pipe's end of file IS
-    /// loft's end, which the kernel delivers whatever killed it.  Then each group gets
-    /// `SIGTERM`, the same [`GRACE`] a stop gives, and `SIGKILL` — as a stop would.  The
+    /// loft's end, which the kernel delivers whatever killed it.  Then each gets `SIGTERM`, the
+    /// same [`GRACE`] a stop gives, and a group `SIGKILL` — as a stop would.  The
     /// watcher leads a group of its own and ignores the terminal's signals, so a `Ctrl-C` or a
     /// harness ending loft's group does not take it first.
     #[cfg(target_os = "macos")]
@@ -1299,23 +1320,23 @@ mod os {
                 -) n=' '; for x in $gs; do [ \"$x\" = \"$g\" ] || n=\"$n$x \"; done; gs=$n ;;\n\
               esac\n\
             done\n\
-            for g in $gs; do kill -s TERM -- -$g 2>/dev/null; done\n\
+            for g in $gs; do kill -s TERM -- $g 2>/dev/null; done\n\
             i=0\n\
             while [ $i -lt 40 ]; do\n\
               alive=\n\
-              for g in $gs; do kill -s 0 -- -$g 2>/dev/null && alive=1; done\n\
+              for g in $gs; do kill -s 0 -- $g 2>/dev/null && alive=1; done\n\
               [ -z \"$alive\" ] && exit 0\n\
               sleep 0.05; i=$((i+1))\n\
             done\n\
-            for g in $gs; do kill -s KILL -- -$g 2>/dev/null; done\n";
+            for g in $gs; do case $g in -*) kill -s KILL -- $g 2>/dev/null ;; esac; done\n";
 
         /// The watcher's input; `None` until the first owned group, or when it could not start
         /// (the groups are then stopped by loft's own ends, as before).
         static PIPE: Mutex<Option<std::process::ChildStdin>> = Mutex::new(None);
         static STARTED: std::sync::Once = std::sync::Once::new();
 
-        pub(super) fn tell(op: char, group: i32) {
-            if group <= 0 {
+        pub(super) fn tell(op: char, whom: i32) {
+            if whom == 0 {
                 return;
             }
             STARTED.call_once(|| {
@@ -1329,7 +1350,7 @@ mod os {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(input) = pipe.as_mut()
-                && writeln!(input, "{op} {group}").is_err()
+                && writeln!(input, "{op} {whom}").is_err()
             {
                 // The watcher is gone (it ends only when its input does, so something killed
                 // it): nothing is left to tell.

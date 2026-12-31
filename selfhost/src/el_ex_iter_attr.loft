@@ -16,8 +16,9 @@ use el_types;
 use el_schema;
 use el_ex_assign;
 use el_group;
+use el_group_several;
 use el_ex_into;
-use el_ex_place;
+use el_ex_place_type;
 use el_ex_vector;
 use el_ex_loop;
 use el_ex_walk;
@@ -687,7 +688,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
       el_vars::set_amp_link(vars, lc!.coll_var);
     }
   }
-  vct = if !(vcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, vcu))) } else { ir::TyVoid };
+  vct = if !(vcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place_type::place_type(e, vars, vcu))) } else { ir::TyVoid };
   if vct is TyVoid && lc != null && lc!.coll_var >= 0 {
     vct = el_types::base(el_types::peel_link(el_vars::tp(vars, lc!.coll_var)));
   }
@@ -717,7 +718,12 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     von = if vars.reversed.contains(lv) { 64 } else { 0 };
     vrem = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: row }]);
     // A member of a linked group: the element leaves every sibling first (`@FR-Col-Group`).
-    if vgrouped {
+    vholders: vector<el_group::Holder> = if vgrouped { el_group::holders(e, vars, vcu) } else { [] };
+    if vgrouped && !(vholders[0]!.link is NdNull) {
+      // (The slot goes first: a row of four bytes that releases nothing.)
+      slot = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: el_schema::schema_type(e, "single") }]);
+      vrem = ir::NdInsert { items: [slot] + el_group_several::removed(e, vholders[0]!, ir::NdVar { n: step_v }) };
+    } else if vgrouped {
       vrem = ir::NdInsert { items: el_group::sibling_unlinks(e, vars, vcu, ir::NdVar { n: step_v }) + [vrem] };
     }
     if holds_gen {
@@ -742,7 +748,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   if lc != null && lc!.coll_var >= 0 && (el_ex_into::any_user_call(e, [kcu]) || !el_group::read_again(e, vars, kcu)) {
     kcu = ir::NdVar { n: lc!.coll_var };
   }
-  kct = if !(kcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, kcu))) } else { ir::TyVoid };
+  kct = if !(kcu is NdNull) { el_types::base(el_types::peel_link(el_ex_place_type::place_type(e, vars, kcu))) } else { ir::TyVoid };
   if kct is TyVoid && lc != null && lc!.coll_var >= 0 {
     kct = el_types::base(el_types::peel_link(el_vars::tp(vars, lc!.coll_var)));
   }

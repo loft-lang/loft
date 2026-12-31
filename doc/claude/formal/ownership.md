@@ -117,7 +117,18 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 pass 1 left, so pass 1's protocol must be the one pass 2 keeps.  Where pass 1
                 decided a return while reading one nobody had settled (a call to the
                 function itself, or to one declared below it), the return copies into its
-                buffer on both passes: a copy is sound whatever the callee answers.  Anything
+                buffer on both passes: a copy is sound whatever the callee answers.  A PARAMETER
+                handed to such a call is not copied (the buffer may be the very variable the
+                caller handed over, `s = f(s)`, and the copy would be added to it):
+                the return names it as soon as every declaration is read, before pass 2 lowers
+                any caller, where a call whose answer reaches the return answers it (one too few,
+                and a caller frees a record it still holds; one too many, and it is refused for
+                handing the answer on beside its argument, `(B-Disturb)`).  An answer
+                bound to a local the program names was copied there (`(B-Copy)`) and is no
+                borrow through that local, unless the local is a `&` link.  A LIST answered in a hidden buffer names that buffer and NO
+                parameter, between the passes and from the end of its body on: every exit
+                delivers there, and a caller told of a parameter copies the buffer into
+                itself.  Anything
                 a further pass would change is a defect of pass 2 (the opt-in pass 3,
                 `LOFT_PASS2_REPEAT=1`, and `LOFT_RETURN_DRIFT=1` name it).
   (O-Derived)   FREE PLACEMENT IS DERIVED, NOT DECIDED.  Free a local iff it owns its store

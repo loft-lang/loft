@@ -161,6 +161,7 @@ static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
 #include "loft_paged_load.h"
 #include "loft_sock.h"
 #include "loft_https.h"
+#define LOFT_REC_PROGRAM 1
 #include "loft_process.h"
 
 /* The text parser (`loft_parse.h`, `loft_json.h`) reads its unit's type table and asks which
@@ -6212,6 +6213,17 @@ void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t v
     loft_crt_no_typed_keyed_on = -1;
 }
 
+/* What this process starts for itself is no part of the program it runs: see `loft_rec_dir`. */
+void loft_crt_own_runs(void) {
+    char nr[32];
+    snprintf(nr, sizeof nr, "%ld", (long) getpid());
+#if defined(_WIN32)
+    _putenv_s("LOFT_RUN_OWN", nr);
+#else
+    setenv("LOFT_RUN_OWN", nr, 1);
+#endif
+}
+
 void loft_crt_unset_env(const char *name, int64_t nlen) {
     if (!name || nlen <= 0 || nlen >= 512) return;
     char nb[512];
@@ -6319,6 +6331,7 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
     close(report[0]);
     int status = 0, late = 0;
     if (pid > 0) {
+        loft_proc_watch(&loft_main_cx, '+', pid);
         struct timespec t0, t, nap = { 0, 2000000 };
         clock_gettime(CLOCK_MONOTONIC, &t0);
         for (;;) {
@@ -6333,6 +6346,7 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
                 nanosleep(&nap, 0);
             }
         }
+        loft_proc_watch(&loft_main_cx, '-', pid);
     }
     signal(SIGINT, was_int);
     signal(SIGQUIT, was_quit);
@@ -6405,10 +6419,12 @@ int64_t loft_crt_measured_run(const char *words, int64_t len) {
     int failed = pid < 0 || read(report[0], &not_there, 1) == 1;
     close(report[0]);
     if (pid < 0) return -1;
+    loft_proc_watch(&loft_main_cx, '+', pid);
     int status = 0;
     struct rusage ru;
     while (waitpid(pid, &status, 0) < 0)
         if (errno != EINTR) return -1;
+    loft_proc_watch(&loft_main_cx, '-', pid);
     /* (The one child this process has.) */
     if (failed || getrusage(RUSAGE_CHILDREN, &ru) != 0) return -1;
     loft_crt_run_peak = loft_crt_peak_kib(&ru);

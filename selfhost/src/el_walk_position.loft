@@ -16,6 +16,7 @@ use el_schema;
 use el_ex_base;
 use el_ex_walk;
 use diagnostics;
+use el_place_list_form;
 use el_walk_call_follow;
 use el_walk_effects;
 use el_walk_places;
@@ -3661,6 +3662,7 @@ pub fn register_moved_vector_walks(e: el::El) {
     }
   }
 
+  el_place_list_form::make_list_forms(e);
   el_walk_call_follow::follow_marked_calls(e);
   for dg in all_diags {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", dg.msg, dg.file, dg.line, 1);
