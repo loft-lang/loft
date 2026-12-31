@@ -237,7 +237,7 @@ its source once per step (loft-lang/loft#3281), and the port takes up what that 
 
 Left: `lil_middle` copies a node's children at each level of such a chain
 ([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through
-`place!` (`r.n! += 1`) is refused, its meaning not ruled.
+`place!` (`r.n! += 1`) is refused: it writes the place, and halts where the place is absent (`@FR-E-Asgn-Discharge`).
 
 `({ c = w[i]; c })!` on an absent element stops with `{ c = w[i]; c } is null` in Rust and with
 `a value is null` in the port: a `!` on a block names the block's text.
@@ -478,7 +478,6 @@ Rust's; the column is the port's own, at the start of the wrong part, and is nev
 | 17 | A C compiler that refuses the C of a program was told as the program's mistake; the message now names the backend and keeps the C file | read |
 | 18 | A refusal of the sandbox was told again for each designated caller and once more at column 1, and a raw write without its cure | `selfhost/tests/sandbox_check_test.loft` |
 | 19 | `St { items: [] }` and `St { items: 3 }` of a generic `St<T>` with nothing else that names `T` were accepted, and the statement did nothing | `selfhost/tests/said/wrong_programs.txt` |
-| 20 | In a generic function `q.n += x`, with `q: Bag<T>`, `n: integer` and `x: T`: the Rust judges it for each type the function is used with, the port refuses it, as both refuse `q.n = q.n + x` and `s += x` | measured; open, which of the two is the rule is not decided |
 | 21 | `fn g(n: &N) -> M { inner(n.mm) }`, where `inner(m: &M) -> &M` only answers its link: the Rust says that `n` has `&` but is never modified, the port takes every hand-over to a `&` parameter for a change and accepts it (`el_amp_advice.loft`, `body_modifies_any`).  What the callee writes must be known first, also of a function that is read later | measured, ten forms: four differ |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
