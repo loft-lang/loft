@@ -93,6 +93,7 @@ use scope_held_answer;
 use scope_held_places;
 use store_records;
 use call_groups;
+use frame;
 
 // Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -672,20 +673,45 @@ fn settled_rewrites(b: ir::Bundle, code: ir::Node, f: ir::Function) -> text {
   w.why
 }
 
-// Lay out again the frame of each function that holds a closure record in a local: the passes above
-// read those locals where they place a release, later than the body the first layout saw.  A record
-// local dead by that layout lent its slot to the record a write displaces, so the two compared
-// equal and the displaced one was never released (loft#3470).
+// `@FR-H-Free` — lay out again the frame of each function where a closure record's local shares its slot
+// with a local that lives beside it: the passes above read record locals where they place a release,
+// later than the body the first layout saw.  A record local dead by that layout lent its slot to the
+// record a write displaces, so the two compared equal and the displaced one was never released
+// (loft#3470).  Every other frame stays as it was laid out.
 fn lay_out_closure_frames(b: ir::Bundle, from: integer, settled: vector<boolean>, ivs_out: &vector<scope::Intervals>) {
+  if env_variable("LOFT_NO_RECORD_FRAME_LAYOUT") != null {
+    return;
+  }
   for d_nr in from..len(b.data.definitions) {
     d = b.data.definitions[d_nr]!;
     if !(settled[d_nr] ?? false) || len(d.code) == 0 {
       continue;
     }
-    if len([for x in d.variables.variables if scope_capture_builds::is_record_local(d.variables, x#index) { 1 }]) > 0 {
+    records: vector<integer> = [for x in d.variables.variables if scope_capture_builds::is_record_local(d.variables, x#index) { x#index }];
+    if len(records) > 0 && record_shares_a_live_slot(d.variables, scope::intervals(scope::zero_var_size(d.code[0]!), d.variables, scope::ops_of(b)), records) {
       relayout_host_result(b, d_nr, ivs_out);
     }
   }
+}
+
+// Does a closure record's local share stack bytes with a local that is live beside it?
+fn record_shares_a_live_slot(f: ir::Function, iv: scope::Intervals, records: vector<integer>) -> boolean {
+  for r in records {
+    rv = f.variables[r]!;
+    rw = frame::width(rv.type_def[0] ?? ir::TyVoid, false);
+    if rv.stack_pos == 65535 || iv.first_def[r]! == scope::NO_DEF || rw == 0 {
+      continue;
+    }
+    for w in f.variables {
+      ww = frame::width(w.type_def[0] ?? ir::TyVoid, false);
+      if w#index != r && w.stack_pos != 65535 && iv.first_def[w#index]! != scope::NO_DEF && ww > 0
+        && rv.stack_pos < w.stack_pos + ww && w.stack_pos < rv.stack_pos + rw
+        && iv.first_def[r]! <= iv.last_use[w#index]! && iv.first_def[w#index]! <= iv.last_use[r]! {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 fn relayout_host_result(b: ir::Bundle, d_nr: integer, ivs_out: &vector<scope::Intervals>) {

@@ -937,6 +937,7 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
         // closure of `z` (loft#3565).
         if let Value::Block(bl) = cur.unspan()
             && bl.name == "displaced_closures"
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_DISPLACING_WRITE_HANDS_OFF"))
             && let Some(place) = bl.operators.last()
         {
             cur = place;

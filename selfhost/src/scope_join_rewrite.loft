@@ -238,7 +238,7 @@ pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean
     // the place the block answers.  Unread, `h.k = z` left both `z` and `h` releasing the closure of
     // `z` (loft#3565).
     place = match scope_fn::unspan(cur) {
-      NdBlock { block } => if block[0].name == "displaced_closures" && len(block[0].operators) > 0 { block[0].operators[-1] } else { null },
+      NdBlock { block } => if block[0].name == "displaced_closures" && env_variable("LOFT_NO_DISPLACING_WRITE_HANDS_OFF") == null && len(block[0].operators) > 0 { block[0].operators[-1] } else { null },
       _ => null
     };
     if place != null {
