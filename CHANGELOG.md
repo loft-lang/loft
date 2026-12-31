@@ -1262,6 +1262,11 @@ part once, on both backends.  Through a function that answers a link this holds 
 `people().names[1]! += ["Ann"]` released the answer twice, and in a loop the next write could land in released room.
 An append to a list in a tuple below a call, `pairs()[1]!.1 += [9]`, runs the call once (loft#3600).
 
+**A function that answers a list sees the element it is given, not a copy.**  With `def` answering a link, `def(e,
+0).list[1]!` handed to a function that answers a list was copied first, and so was a `&` link to it: a write to the
+element by another name was not seen in the function.  A function that answers a number was right (loft#3626).  The
+copy was of the whole record, so such a call is faster as well.
+
 **A length reads what was appended to a captured list.**  In `match s.nodes[0] { N { xs } => { add(s); xs += [7]; len(xs) } }`,
 where `add` moves the list `xs` lies in, the warning `lost-write` said that nothing reads `xs` after the append, so a
 build that refuses warnings refused a right program.
