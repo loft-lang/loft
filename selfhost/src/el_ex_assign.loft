@@ -1978,7 +1978,8 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // point widens back to `τ?`.  `x = &E!` reads `x` present past its halt check, from here on.
   pw = match e.p.nodes[target] { SName { name: pwn, member: pwm, made: pwmade } => if pwm == "" { el_vars::var(vars, pwn, el_vars::node_kind(pwmade)) } else { -1 }, _ => -1 };
   if pw >= 0 {
-    el_ex_proof::end_proofs_of(e, vars, pw);
+    points = op == "=" && !vars.vars[pw].argument && match e.p.nodes[rhs ?? -1] { SUnary { op: puo } => puo == "&", _ => false };
+    if points { el_ex_proof::end_proofs_of_pointed(e, vars, pw); } else { el_ex_proof::end_proofs_of(e, vars, pw); }
     if vars.amp_narrowed == pw {
       el_ex_proof::push_present(vars, pw);
     }
