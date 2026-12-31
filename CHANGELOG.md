@@ -1531,6 +1531,10 @@ crashed (loft#3557).
 the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
 as in a file (loft#3516).
 
+**A program with a type named as one of the library's can be changed while it runs.**  With
+`LOFT_LIVE_RELOAD=1` and a `struct File` of your own, the program said that the name was taken and then
+watched nothing.  An edit is taken over now, as in any other program (loft#3516).
+
 **A mistake at the prompt changes nothing.**  A declaration that was refused still left its marks: a method
 with a typo could not be written again, and a second `struct` of the same name gave the first one its fields.
 What was declared before stays as it was now, and you can correct the mistake (loft#3543).
