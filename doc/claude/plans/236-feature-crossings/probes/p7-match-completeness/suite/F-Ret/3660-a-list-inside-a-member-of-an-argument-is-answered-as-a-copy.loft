@@ -13,6 +13,8 @@
 // HOLDS: the argument keeps `[5,6]` and the answer reads `[5,6,7]`, on both backends, with nothing
 // leaked and nothing released twice.
 // CHANNEL: the asserts, and the leak check of the run.
+// @falsified-at: 2026-12-31 on main f460269ed — four of the five routines fail on the interpreter and
+//   with `--native`: the argument reads `[5,6,7]`.  With the cure all five pass on both.
 
 struct In { ps: vector<integer>, up: Bx? }
 struct Bx { inn: In, more: vector<In> }
