@@ -3,3 +3,4 @@ port	lib/loft_ir/src/ir_wrapper.loft
 port	lib/loft_opt/src/opt_lazy_split.loft
 port	lib/loft_opt/src/opt_split_table.loft
 registered	@FR-R-LoopRecord	The candidate a loop may keep is answered where the port's variant pass asks it (record_candidate), not in its split-table files.	selfhost/src/scope_variants.loft
+port	lib/loft_ir/src/loop_shape.loft

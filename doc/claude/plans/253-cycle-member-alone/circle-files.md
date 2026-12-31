@@ -8,7 +8,21 @@ the whole build of `selfhost/bench/lil_elab.loft`; the edits are December 2026's
 - 49 files are on ONE circle, of 310 functions.  It is the parser reading an expression inside an
   expression (`el_ex_assign::expression`), so no move of a function takes it away.
 - 5 are on small circles only: `el_ex_base`, `el_convert` and `el_truth` (7 functions, with three files of the large
-  circle), `el_def_package` and `el_auto_use` (9 functions).  `el_ex_base` has one function there, `stored`.  Whether it can move is not tried.
+  circle), `el_def_package` and `el_auto_use` (9 functions).
+
+## If `el_ex_base::stored` moved
+
+Read from the calls in the headers; nothing is moved.  The circle of 7:
+
+`stored` > `el_convert::convert_store` > `el_truth::presence` > `el_ex_binary::present_check` >
+`el_ex_operator::tuple_not_null` > `el_convert::convert_admitting` > `convert_store`, and `convert_store` >
+`el_ex_closure::tuple_declared` > `stored`.
+
+- **What goes along: nothing.**  Of the loft functions of the program `stored` calls two, `el_convert::convert_store` and
+  `el_types::is_unknown`.  Its 24 callers, in 15 files, stay where they are and would name its new file.
+- **What it frees: `el_ex_base` alone** (240 edits), whichever file of the circle takes it.  `el_convert` and
+  `el_truth` stay on the circle: it closes without `stored` too, through `presence`.  `el_def_package` and
+  `el_auto_use` are on the other circle.  No file comes on a circle that was on none.
 
 | Edits | File | Functions on a circle | Of a circle of | The shortest circle through it |
 |---|---|---|---|---|

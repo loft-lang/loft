@@ -333,12 +333,24 @@ impl Facts<'_> {
                 .as_ref()
                 .and_then(|m| m.get(&d))
                 .is_some_and(|m| m.keys().any(|&(slot, _)| at(slot)))
-            // A slot past the arguments is what the function holds itself: its captures.
+            // A slot past the arguments is what the function holds itself: its captures.  In a
+            // function that has none it is the buffer its answer goes to, which holds nothing of
+            // `holder` (`@FR-O-Buffer`).
             || !named
                 && self.loose.get(&d).is_some_and(|m| {
-                    m.iter()
-                        .any(|&slot| usize::from(slot) >= args.len() || at(slot))
+                    m.iter().any(|&slot| {
+                        at(slot) || usize::from(slot) >= args.len() && self.has_captures(d)
+                    })
                 })
+    }
+
+    /// Is function `d` a closure, which reads what it captured out of a parameter of its own?
+    fn has_captures(&self, d: u32) -> bool {
+        self.data
+            .def(d)
+            .attributes()
+            .iter()
+            .any(|a| a.label() == "__closure")
     }
 
     /// Does anything in `v` move or replace something `holder` holds?

@@ -15,6 +15,7 @@ use frame;
 use own;
 use binds;
 use lower;
+use loop_shape;
 use char_walk;
 use ret_adopt;
 use bgen_set;
@@ -1900,6 +1901,14 @@ fn assign_text(g: Gen, v: integer, value: ir::Node) {
       }
     }
   } else if !is_view {
+    // `@FR-E-Asgn` — a value that a `break`, `continue` or `return` can leave is on the stack
+    // before the text it replaces is emptied.
+    if loop_shape::can_leave(value) {
+      _ = generate(g, value, false);
+      init_slot(g, v, "OpClearText");
+      init_slot(g, v, "OpAppendText");
+      return;
+    }
     add_op(g, "OpClearText");
     put_u16(g.o, g.position - pos);
   }

@@ -21,12 +21,11 @@ the one an exit answers takes it at that exit (`variants::exit_owner`).  A build
 not know which functions a value may name, so such a program is built whole.  The store records follow a closure handed
 over; `LOFT_NO_VALUE_HAND_OVER=1` lends at every call, and they report the use after the release.
 
-### A loop over a key range holds its source in a local (loft#3281, loft#3283)
+### A field written through its variant is watched for the place it replaces (loft#3278)
 
-`parser/collections.rs::hold_range_source` (in loft `el_ex_key_range::range_source`) binds the source of a key range or a
-partial key ahead of the walk, as `hold_loop_value` does for a whole collection, so `OpIterate` and every `OpStep` read
-one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_its_holder` names the record a `!` or a
-`??` holds as what such a local borrows, so it frees nothing of its own (`@FR-H-FreeTwice`).
+A field typed `T?` of a record, or as an enum whose variants carry fields, is written through its place after its variant
+is zeroed.  `rebuild_watch` in `parser/objects.rs` (in loft `el_ex_place::variant_field_reads`) builds the literal apart
+where such a field names the place, as it did for a collection field (`@FR-E-Asgn`).
 
 ### A place a function value answers keeps its owner in an arm (loft#3624)
 
@@ -35,6 +34,14 @@ one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_
 through a function value, because what such a call answers has no owner of the caller's.  A place has one, the argument's:
 the arm is judged as the same call by name is, unless it reads the local it replaces (`@FR-O-Detach`).  The store records
 report the fault with `LOFT_NO_PLACE_ANSWER_ARM=1`.
+
+### A loop over a key range holds its source in a local (loft#3281, loft#3283)
+
+`parser/collections.rs::hold_range_source` (in loft `el_ex_key_range::range_source`) binds the source of a key range or a
+partial key ahead of the walk, as `hold_loop_value` does for a whole collection, so `OpIterate` and every `OpStep` read
+one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_its_holder` names the record a `!` or a
+`??` holds as what such a local borrows, so it frees nothing of its own (`@FR-H-FreeTwice`).
+
 
 ### A closure an arm's call answers has one owner
 

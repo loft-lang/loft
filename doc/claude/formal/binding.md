@@ -306,6 +306,16 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                     - a closure that may outlive it captured it (closures.md L-CapOne): the
                       closure keeps the copy, and shares nothing with the place; or
                     - its container is DISTURBED (B-Disturb).
+                  A call counts as one the walk cannot see into only where the function called,
+                  or one below it, runs a function value or a generator, or where neither its
+                  body nor its header is at hand (`unseen_code`).  One that keeps a function
+                  value, or hands it on, writes nothing by that: the call that runs it does.  A
+                  function that runs a parameter of its own counts, also where each caller names
+                  the function it hands over: what that one writes is not looked up.
+                  A drop hook that runs a function value (`(H-Drop)`) is such code too: where the
+                  block that binds its value ends, where a new value takes its place, and in the
+                  function called.  A parameter that a closure made in the function captured,
+                  and writes, counts as written by the call.
                   Every other projection bind stays a view: one only READ, whose source nothing
                   writes while it is live, costs nothing (heap.md H-View).  The decision is the
                   scope pass's view walk (`scopes::view_walk`); `LOFT_NO_COPY_RULE=1` keeps the

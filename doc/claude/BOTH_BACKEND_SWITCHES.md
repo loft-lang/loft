@@ -872,14 +872,13 @@ at its end unwritten when an earlier arm ran.  **`LOFT_NO_COND_HOIST_ENTRY_INIT=
 right of `&&` / `||`, where the other path skips it.  The records report both as
 `store-unwritten-free`; guards `loft-suite/rules/heap/H-Drop/2759-…`, `H-Free/2761-…`.
 
-**`LOFT_NO_SELF_UPDATE_REFILL=1`** (`@FR-H-Drop`, `(H-Spent)`, default-ON, the scope pass, BOTH
-backends) treats a self-update (`r = Res { uses: r.uses + 1, ..r }`, built apart because it reads
-`r`) as moving `r` away for good: the update's own snapshot runs the hook on the record still in
-use, and `r`'s scope end frees it without one, so in a loop the hook never runs.  The cure is
-`scopes::handoff::value_moves_its_target`: a statement whose value moves its own target refills
-it, so the target keeps its release.  The records report it as `store-copied-lease` ("released
-by OpFreeRef without its drop hook"); guard
-`loft-suite/rules/heap/H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft`.
+**`LOFT_NO_SELF_UPDATE_REFILL=1`** (`@FR-H-Drop`, `(H-Spent)`, default-ON, the scope pass, BOTH backends) treats a
+self-update (`r = Res { uses: r.uses + 1, ..r }`, built apart because it reads `r`) as moving `r` away for good: the hook
+runs on the record still in use, and never at `r`'s scope end.  The cure is `scopes::handoff::value_moves_its_target`;
+the records report `store-copied-lease`; guard `H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft`.
+**`LOFT_NO_REFILL_PER_PATH=1`** (same rule and pass) lets a move stop a local's release on every path although the local
+gets a new value in an arm, a block or a loop: the hook of that value never runs.  The cure is
+`scopes::handoff::refilled_deeper`, the report is the same, and the guard is `H-Spent/3605-….loft`.
 
 **`LOFT_NO_VIEW_RETURN_COPY=1`** (`@FR-F-Ret`, `@FR-B-Copy`, default-ON, generic instantiation,
 BOTH backends) reads a whole record bind in a generic instance (`q = g`) as a view when the

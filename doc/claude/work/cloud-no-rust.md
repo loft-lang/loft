@@ -2,7 +2,11 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
+**Your branch holds more than twenty finished commits without a `Ready-to-merge:` line, the cure of issue #3634 among
+them.**  Merge `origin/tuxedo-merger`, run the quick checks, and push one commit whose text says `Ready-to-merge: <sha>`:
+nothing is joined without it.
+
+**Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
 `origin/tuxedo-merger` before you go on.  The join added three things that an offer needs from you next time: the
 format of `tests/selfhost.rs`, a row in `src-ledger-judged.tsv` for each new test inside `src/`, and in a new cell the
 `@falsified-at` line above `CHANNEL`, with an `ARMED` line where a switch shows the fault
