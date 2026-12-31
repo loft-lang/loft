@@ -1274,6 +1274,10 @@ for a loop over the whole collection: put the answer in a variable first (#3281)
 `f` a function value that answers its `&` argument, released `p`'s list with `a`, and a later write to `p` could show in
 `a`.  `a` has a list of its own now, as where the function is called by its name (loft#3624).
 
+**`x is Variant { field }` reads the fields a library shows, as `match` does.**  A field that is not `pub` in its
+library is refused there too (loft#3609).  A program that read one asks the library's functions for the value
+(`v.as_number()`), or the library declares the field `pub`.
+
 **A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
 `h` a function value, no longer leaves a closure of each pass in memory.
 
