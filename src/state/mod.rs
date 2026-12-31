@@ -1689,6 +1689,10 @@ impl State {
         if call == self.stack_trace_lib_nr && !self.call_stack.is_empty() {
             let handle = &self.data_ptr;
             let data_opt: Option<&Data> = handle.get();
+            // A file is named from the program's own directory, as a compiled program names it.  The
+            // test runner names no roots for an interpreted file, so there the program says them.
+            let roots = crate::source_name::program_roots()
+                .or_else(|| data_opt.map(|data| data.source_roots(None)));
             self.database.call_stack_snapshot = self
                 .call_stack
                 .iter()
@@ -1699,7 +1703,11 @@ impl State {
                     {
                         let def = &data.definitions[f.d_nr as usize];
                         let name = def.trace_name();
-                        let file = def.position().file.to_string();
+                        let file = &def.position().file;
+                        let file = roots.as_ref().map_or_else(
+                            || file.to_string(),
+                            |r| crate::source_name::name(file, r),
+                        );
                         // A frame's `line` is the call site that ENTERED it, 0 where no loft
                         // call did — the entry frame, a parallel worker's entry frame (its
                         // caller is on another thread) and a compiler-synthesised call

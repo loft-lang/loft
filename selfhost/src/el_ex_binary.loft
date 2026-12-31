@@ -28,7 +28,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
-use el_ex_place;
+use el_ex_place_literal;
 use el_ex_object;
 use el_closure_flow;
 use el_ex_member;
@@ -451,6 +451,11 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
   if b is TyBoolean {
     return el::cl(e, "OpNeBool", [subject, el::cl(e, "OpConvBoolFromNull", [])]);
   }
+  // `@FR-G-Mono` — which test says that a type variable's value is there depends on what it stands
+  // for: each instance asks it at its own type (`coalesce_not_null`'s first arm).
+  if !record && el_types::type_var(e, el_types::base(b)) >= 0 {
+    return el_ir::v_block([subject], b, "tvnullcheck");
+  }
   if record {
     return el::cl(e, "OpConvBoolFromRef", [subject]);
   }
@@ -506,7 +511,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // here to mint the same view holder `__ncc_N` as pass 2.
   if e.first_pass && el_ir::unspan(x.code) is NdNull && el_types::base(x.tp) is TyVector {
     ul = el_ex_base::unparen(e, l);
-    if (e.p.nodes[ul] is SVecLit && el_ex_place::vec_lit_len(e, ul) > 0) || e.p.nodes[ul] is SComprehension || match e.p.nodes[ul] { SBin { op: uop } => uop == "+", _ => false } {
+    if (e.p.nodes[ul] is SVecLit && el_ex_place_literal::vec_lit_len(e, ul) > 0) || e.p.nodes[ul] is SComprehension || match e.p.nodes[ul] { SBin { op: uop } => uop == "+", _ => false } {
       x = ex(el_ir::v_block([ir::NdNull], x.tp, "Vector"), x.tp);
     }
   }
@@ -614,7 +619,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.enum_hint = prev_ceh;
   // (The first pass builds a literal default's value into a `_vec_N` whose code it leaves out;
   // `build_null_coalesce_default_inner` decides that buffer's flags on this pass all the same.)
-  if e.first_pass && el_types::base(x.tp) is TyVector && el_ex_place::vec_lit_len(e, r) > 0 {
+  if e.first_pass && el_types::base(x.tp) is TyVector && el_ex_place_literal::vec_lit_len(e, r) > 0 {
     for lv in vars.vars {
       if lv#index >= first_new && starts_with(own::label_of(lv), "_vec_") {
         register_default_literal(e, vars, el_ir::v_block([ir::NdVar { n: lv#index }], el_vars::tp(vars, lv#index), "Vector"), if x.code is NdVar { x.tp } else { el_types::base(x.tp) }, borrows: callee_result_borrows(e, x.code));

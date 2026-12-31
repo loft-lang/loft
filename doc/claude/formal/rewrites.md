@@ -2627,7 +2627,8 @@ Sites: `generation::range::{range, op_range, range_vars, plain_form}`, the range
                  temps.  A product by a literal keeps `loft_mul` (its bounds fold against the
                  constant) and tests its null answer.  An operator (R-GuardedChain) admitted
                  is that rule's; a memoised subchain ((R-Invariant)) is a leaf.  Only inside a
-                 loop, and one operator only where the local carries itself (`acc = acc + e`).
+                 loop, and one operator only where the local carries itself (`acc = acc + e`);
+                 the same for a chain over one value and literals: `l = 2 * i + 1` stays checked.
                  C only; not under the release-pass probe ((R-Counter)'s probe clause).
 
   (R-StickySum)  a loop's integer SUM — a local every mention of which inside the loop is its
@@ -4131,7 +4132,9 @@ read it.  Guard
                  the intersection.  A variant counts as ranging a call only when it
                  turns at least three operators plain that the plain body keeps
                  checked — its own, and those of the callee variants it newly
-                 ranges, three deep.  Inside the guarded copy a
+                 ranges, three deep.  Where files are built apart, these counts read
+                 only the bodies the writing unit holds: a callee of another file runs
+                 and gains nothing.  Inside the guarded copy a
                  local's derived range is kept only when every assignment of it in the
                  whole function lies in the block and it never escapes by reference.  A
                  call there — or inside a ranged variant — whose every integer argument

@@ -1697,7 +1697,7 @@ impl FnWriter<'_> {
     /// (per function, a static the main thread owns: a `par` worker takes and parks nothing) at
     /// entry, empty, and parked there at each release instead of freed.  Taking empties the slot, so a recursive frame takes nothing and frees its own;
     /// a taken text is an empty text, as a fresh one is.  `LOFT_NO_WORK_PARK=1` frees them.
-    /// Under `LOFT_RENUMBER_VARS`, the variable number in each name the writer builds from one
+    /// The variable number in each name the writer builds from one
     /// (`loft_own<v>`, `loft_pa<v>_<k>`, …) becomes the variable's C rank (`Cx::c_rank`), as
     /// its own name's does (@PLN253 B7).
     fn rank_tokens(&self, out: String) -> String {

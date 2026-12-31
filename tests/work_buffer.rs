@@ -6,6 +6,7 @@
 //! local is an ARGUMENT of its function (the IR header names it beside the parameters), a
 //! declined one stays a local.  The cells' values pass on either form, so only this pin sees
 //! an admission drift; the null road is run here too, since no source can spell it.
+use loft::file_access as fa;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -281,17 +282,17 @@ const EXPECTED_RESULTS: &[(&str, &[&str])] = &[
     ("n_sum_evens", &["__ref_1"]),        // scalar elements
     ("n_cross", &["__ref_1", "__ref_2"]), // two results alive together
     ("n_styles", &["__ref_1"]),
-    ("n_first_word", &[]), // answers a text: its text buffer is numbered after the ref
-    ("n_note", &["__ref_1"]), // an element's text stored in the caller's record
-    ("n_deep", &["__ref_1"]), // calls itself: that is what runs it again
-    ("n_pass", &[]),       // the result is the answer: the call fills the return buffer
-    ("n_grown", &[]),      // appended to
-    ("n_bag", &[]),        // stored whole in a record
-    ("n_via", &[]),        // handed to a callee
-    ("n_bump", &[]),       // an element written
-    ("n_guarded", &["__ref_1"]), // an exit before the call
-    ("n_once", &[]),       // no call of it stands in a loop
-    ("n_c14w", &[]),       // a par worker has no result of its own
+    ("n_first_word", &["__ref_1"]), // answers a text through a buffer of its own
+    ("n_note", &["__ref_1"]),       // an element's text stored in the caller's record
+    ("n_deep", &["__ref_1"]),       // calls itself: that is what runs it again
+    ("n_pass", &[]),                // the result is the answer: the call fills the return buffer
+    ("n_grown", &[]),               // appended to
+    ("n_bag", &[]),                 // stored whole in a record
+    ("n_via", &[]),                 // handed to a callee
+    ("n_bump", &[]),                // an element written
+    ("n_guarded", &["__ref_1"]),    // an exit before the call
+    ("n_once", &[]),                // no call of it stands in a loop
+    ("n_c14w", &[]),                // a par worker has no result of its own
     ("n_mix", &["__ref_1"]),
 ];
 
@@ -414,3 +415,51 @@ fn a_reader_handed_no_buffer_answers_the_same_and_leaks_nothing() {
 }
 
 // ── the function-value clause ──────────────────────────────────────────────────────────
+
+/// `@FR-R-WorkBuffer` — a call's result that is only read is the caller's buffer whatever number
+/// the first pass gave it: `names` reads `listed`'s vector and answers its own, and the first
+/// pass numbers the buffer of the call before the answer's.  A number follows what a build had
+/// declared by then, so an admission that asks it makes a function's parameters depend on the
+/// build.  `both`, with two such calls, takes them in the order its body does.
+/// @falsified-at: 06e99b29a3 — under `LOFT_NO_RENUMBER_VARS=1` `names` has no parameter for it.
+///   CHANNEL: the IR header of each function.
+///   WITNESS: "keeps its mint: numbered before an argument".
+///   HOLDS: `listed`, which takes its answer's buffer alone.
+#[test]
+fn a_results_buffer_is_the_callers_whatever_the_first_pass_numbered_it() {
+    let dir = std::env::temp_dir().join(format!("loft-work-buffer-{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("scratch");
+    let src = dir.join("names.loft");
+    fa::write(
+        &src,
+        r#"struct R { a: integer, t: text }
+fn listed(n: integer) -> vector<R> { [for i in 0..n { R { a: i, t: "r{i}" } }] }
+fn names(n: integer) -> vector<text> { [for r in listed(n) { r.t }] }
+fn both(n: integer) -> text {
+  one = listed(n)[0];
+  two = listed(n + 1)[1];
+  if one == null || two == null { return "none"; }
+  "{one!.t}+{two!.t}"
+}
+fn main() { for n in 1..4 { println("{names(n)} {both(n)}"); } }
+"#,
+    )
+    .expect("write the program");
+    let out = loft()
+        .arg("introspect")
+        .arg(&src)
+        .output()
+        .expect("spawn loft introspect");
+    let ir = String::from_utf8_lossy(&out.stdout).into_owned();
+    let refs = |name: &str| {
+        header_line_of(&ir, name)
+            .split(", ")
+            .filter_map(|p| p.split_once(':').map(|(n, _)| n.to_string()))
+            .filter(|p| p.starts_with("__ref_"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(refs("n_listed"), Vec::<String>::new());
+    assert_eq!(refs("n_names"), ["__ref_1"]);
+    assert_eq!(refs("n_both"), ["__ref_1", "__ref_2"]);
+    let _ = fa::remove_dir_all(&dir);
+}

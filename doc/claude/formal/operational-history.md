@@ -542,3 +542,9 @@ Guard `tests/dev_soft_halt_surfaces_overflow.rs`.
   with an integer.  Measured before the change: no program in the suite, the attic, loft's tests,
   the stdlib or 241 library files wrote a character `+` a non-text operand.
 
+
+## What the reporting `+` costs at an unguarded site
+
+2026-12-31, `--ship`, gcc: an addition whose first use is a comparison (`ei = 6 * i + edge; if ei < n`)
+hands its null on, so it takes the reporting operator (loft#3517, loft#3518, loft#3519).  In
+18_consumer_crawler `build_walls` runs 0.3 % more instructions for it, the whole bench 0.2 %.

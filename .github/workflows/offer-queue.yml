@@ -152,7 +152,7 @@ jobs:
         run: |
           git clone -q https://github.com/loft-lang/loft-suite.git "$RUNNER_TEMP/suite"
           python3 queue/scripts/offer_queue.py batch --out batch --suite "$RUNNER_TEMP/suite" --only "$OFFER"
-          mv sorted/programs.txt "$RUNNER_TEMP/" && rm -r sorted
+          mv sorted/programs.txt sorted/tests.txt "$RUNNER_TEMP/" && rm -r sorted
           python3 queue/scripts/offer_queue.py take batch
           rm -rf "$RUNNER_TEMP/suite"
       - name: Build loft
@@ -164,13 +164,22 @@ jobs:
       - name: Say that it does not build
         if: steps.loft.outcome != 'success'
         run: python3 queue/scripts/offer_queue.py run --out found/${{ matrix.offer.nr }}.json -- sh -c 'echo "loft does not build"; exit 1'
-      # Without a program that failed a tool did not build: then one program shows whose it is.
+      # Where nothing failed by name a tool did not build: then one program shows whose it is.
       - name: The programs that failed
         if: steps.loft.outcome == 'success'
         run: |
-          [ -s "$RUNNER_TEMP/programs.txt" ] || echo tests/scripts/01-integers.loft > "$RUNNER_TEMP/programs.txt"
+          if [ ! -s "$RUNNER_TEMP/programs.txt" ]; then
+            [ ! -s "$RUNNER_TEMP/tests.txt" ] || exit 0
+            echo tests/scripts/01-integers.loft > "$RUNNER_TEMP/programs.txt"
+          fi
           python3 queue/scripts/offer_queue.py run --out found/${{ matrix.offer.nr }}.json --programs "$RUNNER_TEMP/programs.txt" -- \
             python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --budget 5400
+      - name: The tests that failed
+        if: steps.loft.outcome == 'success'
+        run: |
+          [ -s "$RUNNER_TEMP/tests.txt" ] || exit 0
+          python3 queue/scripts/offer_queue.py run --out found/${{ matrix.offer.nr }}.json --tests "$RUNNER_TEMP/tests.txt" -- \
+            cargo test --release --locked --test per_file_build
       - uses: actions/upload-artifact@v4
         with:
           name: alone-${{ matrix.offer.nr }}

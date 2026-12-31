@@ -3327,6 +3327,9 @@ pub fn process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, 
   c_process_run(stk, argv_at, in_at, os, or_, op, es, er, ep)
 }
 
+fn c_own_runs();
+#c "loft_crt_own_runs" "void()"
+
 fn c_foreground(words: text, wlen: integer, ms: integer) -> integer;
 #c "loft_crt_foreground" "int64_t(const char*, int64_t, int64_t)"
 
@@ -3529,6 +3532,10 @@ fn c_fault_chain(lines: text, len: integer);
 
 // What a fault the runtime tells ends with: the calls the program is in.
 pub fn fault_chain(lines: text) { c_fault_chain(lines, lines.size()); }
+
+// What this process starts for itself is no part of the program it runs: no recording of the program's calls
+// (`LOFT_RUN_RECORD`, `LOFT_RUN_REPLAY`) holds it or answers it.
+pub fn own_runs() { c_own_runs(); }
 
 fn c_listen(port: integer, why: vector<u8>, cap: integer) -> integer;
 #c "loft_crt_listen" "int64_t(int64_t, char*, int64_t)"

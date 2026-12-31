@@ -1,0 +1,12 @@
+uncarried	0
+port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/load.loft
+port	lib/loft_ir/src/type_json.loft
+registered	@C70	Why the Rust's JSON of the IR is of a whole bundle; the port's image is one too (`load`).
+registered	@FR-I-Keep	The port keeps the rule in this file.	lib/loft_vm/src/state.loft
+registered	@PLAN28	A plan tag, which the port does not write.
+registered	@PLN109	A plan tag, which the port does not write.
+registered	@PLN187	A plan tag, which the port does not write.
+registered	DESIGN_DECISIONS_PLATFORM.md	A page the comment points at.
+registered	STARTUP_CACHE_PLAN.md	A page the comment points at.
+registered	tests/scripts	A page the comment points at; the port points at it in this file.	selfhost/src/el_buffers.loft

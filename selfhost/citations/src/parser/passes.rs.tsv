@@ -1,0 +1,65 @@
+uncarried	0
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/lil_layout.loft
+port	selfhost/src/el.loft
+port	selfhost/src/el_def_package.loft
+port	selfhost/src/el_ex_link.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/el_late_borrows.loft
+registered	@C202	The port keeps the decision in this file.	lib/loft_cgen/src/cgen_fn.loft
+registered	@FR-E-Assert	The port keeps the rule in this file.	selfhost/src/el_ship_assertions.loft
+registered	@FR-I-Position	The port keeps the rule in this file.	selfhost/src/el_walk_places.loft
+registered	@FR-L-Upgrade-Null	The port keeps the rule in this file.	selfhost/src/lil_layout_change.loft
+registered	@FR-L-Upgrade-Routine	The port keeps the rule in this file.	selfhost/src/lil_layout_change.loft
+registered	@FR-L-Upgrade-Source	The port keeps the rule in this file.	selfhost/src/lil_layout_base.loft
+registered	@FR-N-Join	The port keeps the rule in this file.	selfhost/src/el_ex_if.loft
+registered	@FR-O-Oracle	The port keeps the rule in this file.	lib/loft_ir/src/own.loft
+registered	@FR-Op-Hook	The port keeps the rule in this file.	selfhost/src/el_ex_format.loft
+registered	@FR-R-CursorPlain	The port keeps the rule in this file.	selfhost/src/el_chain_settle.loft
+registered	@FR-R-Demote	The port keeps the rule in this file.	selfhost/src/el_ex_into.loft
+registered	@FR-R-GenInline	The port keeps the rule in this file.	selfhost/src/el_chain_settle.loft
+registered	@FR-R-InlineLeaf	The port keeps the rule in this file.	selfhost/src/ir_leaf_inline.loft
+registered	@FR-R-ValueRecord	The port keeps the rule in this file.	lib/loft_cgen/src/cgen_fn.loft
+registered	@FR-R-WalkPlain	The port keeps the rule in this file.	selfhost/src/el_walk_places.loft
+registered	@FR-R-WorkBuffer	The port keeps the rule in this file.	selfhost/src/el_buffers.loft
+registered	@PLAN49	A plan tag, which the port does not write.
+registered	@PLN104	A plan tag; the port names the plan in this file.	selfhost/src/el_tret.loft
+registered	@PLN11	A plan tag; the port names the plan in this file.	lib/loft_ir/src/ir.loft
+registered	@PLN119	A plan tag; the port names the plan in this file.	lib/loft_ir/src/own.loft
+registered	@PLN12	A plan tag on the prompt's input; the port's prompt is `repl`.
+registered	@PLN13	A plan tag, which the port does not write.
+registered	@PLN130	A plan tag; the port names the plan in this file.	selfhost/src/el_ex_place.loft
+registered	@PLN131	A plan tag; the port names the plan in this file.	selfhost/src/lil_fix.loft
+registered	@PLN162	A plan tag; the port names the plan in this file.	selfhost/src/el_dispatch.loft
+registered	@PLN196	A plan tag; the port names the plan in this file.	lib/loft_cgen/src/cgen_store.loft
+registered	@PLN233	A plan tag on the repeat of the second pass; the port repeats it by the same facts and names no plan.
+registered	@PLN25	A plan tag; the port names the plan in this file.	selfhost/src/el_ex_place.loft
+registered	@PLN86	A plan tag; the port names the plan in this file.	lib/loft_ir/src/ir.loft
+registered	@PLN98	A plan tag, which the port does not write.
+registered	DEBUG_STORES.md	A page the comment points at.
+registered	formal/tuples.md	A page the comment points at; the port points at it in this file.	lib/loft_ir/src/binds.loft
+registered	loft#1006	The port names the case in this file.	lib/loft_bgen/src/bgen_tuple.loft
+registered	loft#1023	The port names the case in this file.	selfhost/src/el_ex_instance.loft
+registered	loft#1153	The port names the case in this file.	selfhost/src/el_ex_substitute.loft
+registered	loft#1177	The port names the case in this file.	selfhost/src/scope_inline_returns.loft
+registered	loft#1178	A comment on the Rust's own two passes over a lambda's return buffer; the port reads a lambda in one place.
+registered	loft#1179	The port names the case in this file.	lib/loft_cgen/src/cgen_fnval.loft
+registered	loft#1182	The port names the case in this file.	selfhost/src/el_retpromo.loft
+registered	loft#1188	The port names the case in this file.	selfhost/src/el_retpromo.loft
+registered	loft#1260	The port names the case in this file.	lib/loft_syntax/src/diagnostics.loft
+registered	loft#1648	The Rust reads each source once per pass; the port reads a file once into its tokens, so its passes cannot meet two texts.
+registered	loft#1761	The port names the case in this file.	selfhost/src/el_auto_use.loft
+registered	loft#1801	A binary with no `default/` beside it; the port has no such binary yet (@PLN254 PORT_WORK Part 10, row 41).
+registered	loft#1802	The port answers as the Rust does, on both backends: `rules/binding/B-Scope/1802-a-par-loop-variable-ends-with-its-loop.loft`.
+registered	loft#2478	The port answers as the Rust does, on both backends: `rules/types/N-Join/2478-an-inferred-local-bound-from-a-function-declared-below-joins-its-null.loft`.
+registered	loft#2547	The port names the case in this file.	selfhost/src/el_schema.loft
+registered	loft#2660	The port names the case in this file.	selfhost/src/el_ex_into.loft
+registered	loft#2763	The port names the case in this file.	selfhost/src/el_ex_into.loft
+registered	loft#3144	The port names the case in this file.	selfhost/src/scope_free_vars.loft
+registered	loft#3516	A declaration at the prompt that takes a library type's name: `selfhost/tests/repl_test.loft` holds the answer of both.
+registered	loft#662	The port names the case in this file.	selfhost/src/el_ex_instance.loft
+registered	loft#665	The port names the case in this file.	lib/loft_bgen/src/bgen_image.loft
+registered	loft#763	An assertion over the Rust's two passes: which definitions pass 2 may add. A comment names the bound stub.
+registered	loft#779	The port answers as the Rust does, on both backends: `attic/scripts/149-reference-survives-callee-reshape.loft`.
+registered	loft#918	The port names the case in this file.	selfhost/src/el_tret.loft
+registered	tests/frontend_counts.rs	A page the comment points at; the port points at it in this file.	selfhost/src/post_scope_dead_stores.loft

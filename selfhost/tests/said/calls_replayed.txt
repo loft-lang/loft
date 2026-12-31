@@ -1181,6 +1181,12 @@ loft: store memory limit reached — 800 B in use, limit 2.0 GiB
   the growth that crossed it
     a store of type `main_vector<integer>` (kt=%%) growing 800 B → 2.2 GiB
 
+  where the memory is
+    main_vector<integer>     kt=%%         800 B  in 1 store
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
+
   Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
 --- file native.loft
 
@@ -1198,6 +1204,12 @@ loft: store memory limit reached — 800 B in use, limit 2.0 GiB
 
   the growth that crossed it
     a store of type `main_vector<integer>` (kt=%%) growing 800 B → 2.2 GiB
+
+  where the memory is
+    main_vector<integer>     kt=%%         800 B  in 1 store
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
 
   Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
 === the_diagnostic_opt_out_does_not_change_the_answer

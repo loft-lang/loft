@@ -31,7 +31,14 @@ pub struct Proven {
   set_ix: vector<integer>,
   walked_v: vector<integer>,
   walked_depth: vector<integer>,
-  views: vector<LoopView>
+  views: vector<LoopView>,
+  // The calls of `walk follow call` blocks, each with the walk index moved beside it.
+  calls: vector<FollowedCall>
+}
+
+struct FollowedCall {
+  node: ir::Node,
+  ix: integer
 }
 
 pub fn empty_proven() -> Proven {
@@ -43,7 +50,8 @@ fn none(n: integer) -> Proven {
     set_ix: [for _ in 0..n { -1 }],
     walked_v: [for _ in 0..n { -1 }],
     walked_depth: [for _ in 0..n { -1 }],
-    views: []
+    views: [],
+    calls: []
   }
 }
 
@@ -386,6 +394,7 @@ pub fn of(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Proven {
     return p;
   }
   followed(b, code, p);
+  followed_calls(code, p);
   live: vector<integer> = [];
   prove(b, p, code, live);
   p
@@ -678,4 +687,82 @@ pub fn spared(b: ir::Bundle, p: Proven, stmt: ir::Node) -> vector<integer> {
     return [];
   }
   [for lv in p.views if lv.ix == ix { lv.v }]
+}
+
+// The calls whose walk reads its loop variable again behind them (`el_walk_call_follow`): each stands in a `walk
+// follow call` block whose first statement copies the walk's index, one block in the other where several walks
+// follow it.  Where the block has no `walk follow reaim` the loop variable is left to the copy.
+fn followed_calls(n: ir::Node, p: Proven) {
+  if is_named_block(n, CALL_MARK) {
+    ops = block_ops(n);
+    if len([for o in ops if reads_again(o) { 1 }]) > 0 {
+      ix = match scope_fn::unspan(ops[0]!) { NdSet { inner } => var_of(inner), _ => -1 };
+      if ix >= 0 && ix < len(p.walked_v) && p.walked_v[ix]! >= 0 {
+        calls_of(n, ix, p);
+      }
+    }
+  }
+  for c in scope_fn::children(n) {
+    followed_calls(c, p);
+  }
+}
+
+const CALL_MARK = "walk follow call";
+
+fn calls_of(n: ir::Node, ix: integer, p: Proven) {
+  if n is NdCall || n is NdCallRef {
+    p.calls += [FollowedCall { node: n, ix: ix }];
+  }
+  for c in scope_fn::children(n) {
+    calls_of(c, ix, p);
+  }
+}
+
+// Does `n` read the loop variable of its own walk again, a walk inside it left out?
+fn reads_again(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      nm = block[0]!.name;
+      if nm == CALL_MARK || nm == "walk follow reaim" {
+        return nm != CALL_MARK;
+      }
+      for o in block[0]!.operators {
+        if reads_again(o) {
+          return true;
+        }
+      }
+      false
+    },
+    NdIf { t, f } => reads_again(t) || reads_again(f),
+    _ => false
+  }
+}
+
+struct CallViews {
+  found: boolean,
+  ixs: vector<integer>
+}
+
+// `@FR-I-Item` — the loop variables the calls in `stmt` leave naming their element: every call that `disturbs`
+// (by definition) admits, and every call of a function value, is one the parser followed for them, and the loop
+// variable is read again behind it.
+pub fn spared_by_calls(p: Proven, stmt: ir::Node, disturbs: vector<boolean>) -> vector<integer> {
+  if len(p.calls) == 0 {
+    return [];
+  }
+  kept = CallViews { found: false, ixs: [] };
+  narrow_to_calls(p, stmt, disturbs, kept);
+  [for lv in p.views if kept.ixs.contains(lv.ix) { lv.v }]
+}
+
+fn narrow_to_calls(p: Proven, n: ir::Node, disturbs: vector<boolean>, kept: CallViews) {
+  moves = match n { NdCall { def_nr } => disturbs[def_nr] ?? false, NdCallRef => true, _ => false };
+  if moves {
+    here = [for c in p.calls if c.node == n { c.ix }];
+    kept.ixs = if kept.found { [for i in kept.ixs if here.contains(i) { i }] } else { here };
+    kept.found = true;
+  }
+  for c in scope_fn::children(n) {
+    narrow_to_calls(p, c, disturbs, kept);
+  }
 }

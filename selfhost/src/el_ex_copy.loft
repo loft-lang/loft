@@ -37,7 +37,9 @@ use el_retpromo;
 // A returned call copied into the return buffer `rb` builds its answer in a buffer of this
 // frame's own, never in `rb`: handed `rb`, the copy
 // read the answer into the store it was already in and the bound local's free released the
-// store being handed up (`@FR-F-Ret`).
+// store being handed up (`@FR-F-Ret`).  So does a call handed another buffer this frame got from
+// its caller (`@FR-H-FreeTwice`): the local its answer is bound to is released here, and that
+// buffer is the caller's to release.
 fn hand_call_a_frame_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
@@ -45,7 +47,14 @@ fn hand_call_a_frame_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: int
         return n;
       }
       i = ir_vr_shape::hidden_return_buffer_attr(el::def(e, def_nr));
-      if i < 0 || i >= len(args) || el_ir::unspan(args[i]!) != ir::NdVar { n: rb } {
+      if i < 0 || i >= len(args) {
+        return n;
+      }
+      lent = match el_ir::unspan(args[i]!) {
+        NdVar { n: b } => b == rb || (b >= 0 && b < len(vars.vars) && vars.vars[b]!.argument && len(env_variable("LOFT_NO_FRAME_BUFFER_FOR_CALL")) == 0),
+        _ => false
+      };
+      if !lent {
         return n;
       }
       bt = el_types::without_deps(el::def(e, def_nr).attributes[i]!.typedef[0] ?? ir::TyVoid);

@@ -2124,7 +2124,7 @@ impl Cx<'_> {
     }
 
     /// `d`'s variables in the order C declares them: by [`Self::c_rank`], the unranked last.
-    /// By number unless `LOFT_RENUMBER_VARS` ranks them by the code (@PLN253 B7).
+    /// Ranked by the code; `LOFT_NO_RENUMBER_VARS` goes by number (@PLN253 B7).
     pub(crate) fn c_order(&self, d: u32, count: usize) -> Vec<usize> {
         let mut order: Vec<usize> = (0..count).collect();
         if crate::keys::renumber_vars_enabled() {
@@ -4424,6 +4424,12 @@ fn emit_per_file(
 ) -> Result<(String, std::collections::HashSet<u32>), Refusal> {
     if let Some(refusal) = layout_from_another_file(data) {
         return Err(refusal);
+    }
+    if let Some(function) = &data.whole_only {
+        return Err(Refusal {
+            function: function.clone(),
+            why: "a written place whose list a function of another file moves".to_string(),
+        });
     }
     let mut unwritten = std::collections::HashSet::new();
     // Each function left out, by the least refusal its reach holds (`FACT_C_REFUSES`).

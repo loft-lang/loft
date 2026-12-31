@@ -10,6 +10,7 @@ use super::link_keep::moves_through_a_name;
 use super::link_reaim::callee_appends_only;
 use super::places::call_arg_at;
 use crate::data::{Data, Deps, Type, Value, v_set};
+use crate::parser::place_follow::FOLLOWED;
 use crate::variables::Function;
 use std::collections::HashMap;
 
@@ -321,7 +322,7 @@ fn starts_at_a_capture(place: &Value, function: &Function, data: &Data) -> bool 
 /// Is `d` a `-> &T` function whose call may stand where its place is used?  It answers the same
 /// place then as where it was written, and running it has no other effect.  One with an effect of
 /// its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
-pub(super) fn place_call_repeats(data: &Data, d: u32) -> bool {
+pub(crate) fn place_call_repeats(data: &Data, d: u32) -> bool {
     data.def(d).returned_ref && only_reads(data, d, 0)
 }
 
@@ -630,6 +631,17 @@ fn owners(v: u16, vars: &Function, out: &mut Vec<u16>) {
     }
 }
 
+/// Is `v` the variable that keeps the index of a followed place (`parser::place_follow`)?
+fn is_followed_index(v: &Value, vars: &Function) -> bool {
+    matches!(v.unspan(), Value::Var(v)
+        if vars.is_compiler_generated(*v) && vars.label(*v).starts_with(FOLLOWED))
+}
+
+/// Does `place` read a followed index?
+fn is_followed(place: &Value, vars: &Function) -> bool {
+    place.any_node(&mut |n| is_followed_index(n, vars))
+}
+
 /// `@FR-E-Place` — is a place found after operands that do `moves` to the lists?  Yes where one adds to a list
 /// or renews it and none moves elements.  Where one does, the place is found first if its address stands
 /// ([`PlaceLists::stand`]); an address in a list that is changed would lead into the room the list left, so
@@ -862,6 +874,10 @@ pub(super) fn lift_indices(
     }
     for arg in args.iter_mut().skip(1) {
         if !(runs_a_call(arg, data) || every && !is_literal(arg)) {
+            continue;
+        }
+        // The index of a followed place is read where the place is found.
+        if is_followed_index(arg, function) {
             continue;
         }
         let Some(tp) = Scopes::operand_value_type(arg, function, data) else {
@@ -1949,8 +1965,13 @@ impl Scopes<'_> {
         };
         let none = PlaceLists(None);
         let seen = &mut self.appending;
+        // The index of a followed place holds only behind every operand.
+        let followed = ls
+            .iter()
+            .any(|o| moves(o, function) && is_followed(o, function));
         let Some(last) = (1..ls.len()).rev().find(|&k| {
-            may_move_a_list(&ls[k], data, disturbed)
+            followed && runs_a_call(&ls[k], data) && !moves(&ls[k], function)
+                || may_move_a_list(&ls[k], data, disturbed)
                 || list_move(&ls[k], None, &none, &facts, seen).0 == ListMove::Adds
         }) else {
             return;
@@ -1966,7 +1987,8 @@ impl Scopes<'_> {
                 .iter()
                 .any(|o| may_move_a_list(o, data, disturbed))
         };
-        if !place_goes_last(operands, may_move)
+        if !followed
+            && !place_goes_last(operands, may_move)
             && !ls[..last].iter().any(|o| moves(o, function) && linked(o))
         {
             return;

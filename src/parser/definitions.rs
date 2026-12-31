@@ -4354,6 +4354,9 @@ impl Parser {
             if let Some(v) = &version {
                 self.version_links_at = Some(*self.lexer.peek_pos());
                 self.lexer.links_ahead(&v.binds);
+                for [name, record, field] in &v.links {
+                    self.link_parameter(name, record, field);
+                }
             }
             self.parse_code();
             // A routine's length, from its `fn` line to the line of the `}` that ends its body.
@@ -4388,7 +4391,9 @@ impl Parser {
             self.last_closure_work_var = u16::MAX;
             if !self.first_pass {
                 let body_had_errors = self.lexer.diagnostics().error_count() > errors_before_body;
-                self.check_ref_mutations(&arguments, body_had_errors || operator_refused);
+                // (A link handed beside its record is written through that record.)
+                let linked = version.as_ref().is_some_and(|v| !v.links.is_empty());
+                self.check_ref_mutations(&arguments, body_had_errors || operator_refused || linked);
                 self.warn_empty_body_return(self.context, body_had_errors);
                 self.warn_api_per_call_work();
                 // Analyse each `let r = parallel_for(...)` site for materialising

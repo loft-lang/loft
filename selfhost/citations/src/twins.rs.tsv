@@ -1,0 +1,20 @@
+uncarried	0
+port	selfhost/src/scope_variants.loft
+port	lib/loft_cgen/src/cgen.loft
+port	selfhost/src/lil_test_run.loft
+port	selfhost/src/lil_line.loft
+port	selfhost/src/lil_debug.loft
+registered	@F21	a catalogue tag, not a rule: each port file carries its own subsystem tag
+registered	@FR-C-Arms	The port keeps the rule in this file.	selfhost/src/el_ex_parallel.loft
+registered	@FR-R-AppendTwin	The port keeps the rule in this file.	lib/loft_cgen/src/cgen_append.loft
+registered	@FR-R-Destination	The port keeps the rule in this file.	lib/loft_cgen/src/cgen_dest.loft
+registered	@FR-R-Escape	The port keeps the rule in this file.	selfhost/src/ir_value_record.loft
+registered	@FR-R-HandOver	The port keeps the rule in this file.	lib/loft_cgen/src/cgen_apart.loft
+registered	@FR-R-Header	The port keeps the rule in this file.	lib/loft_opt/src/opt_hoist.loft
+registered	@FR-R-Inputs	The port keeps the rule in this file.	lib/loft_opt/src/opt_hoist.loft
+registered	@FR-R-NonSentinelParam	The port keeps the rule in this file.	lib/loft_cgen/src/cgen_fn.loft
+registered	@FR-R-PureReuse	The port keeps the rule in this file.	selfhost/src/scope_pure_reuse.loft
+registered	@I62	a catalogue tag, not a rule: each port file carries its own subsystem tag
+registered	@PLN211	A plan tag; the port names the plan in this file.	lib/loft_opt/src/opt_writes.loft
+registered	@PLN236	A plan tag; the port names the plan in this file.	selfhost/src/scope_link_reaim.loft
+registered	@FR-E-Place	The port keeps the rule in this file.	selfhost/src/el_place_fixup.loft

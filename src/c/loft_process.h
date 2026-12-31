@@ -4,8 +4,8 @@
  * the interpreter gives each a thread), so no pipe can fill while another is waited on.  The argv
  * arrives as one text, each word length-prefixed (`3:git3:log`); a text that starts with `@<op>:`
  * names one of the library's other operations, its words encoded the same way.  A child leads a
- * process group of its own, so a stop, a timeout and (Linux, `PR_SET_PDEATHSIG`) this program's
- * end reach everything it started; the terminal's signals and `SIGTERM` are passed on to every
+ * process group of its own, so a stop, a timeout and this program's end (Linux:
+ * `PR_SET_PDEATHSIG`; macOS: a watcher) reach everything it started; the terminal's signals and `SIGTERM` are passed on to every
  * group this program holds.  `lib/git`'s native (`git_query`) runs git through the same
  * spawn.  On Windows the same rules hold over a job object per child and pipes the pump peeks
  * (@PLN203 C8).  Compiled in for a unit that reaches either (LOFT_PROCESS). */
@@ -138,6 +138,68 @@ static void loft_proc_forward(int sig) {
     }
 }
 
+#if defined(__APPLE__) || defined(LOFT_PROC_WATCHER)
+/* This program's end on macOS, which has no `PR_SET_PDEATHSIG`: one watcher per program, started with its
+ * first child, ends what is still running when the program ends, however it ends.  It is a shell reading
+ * `+ <whom>` / `- <whom>` lines, `<whom>` as `kill` takes it (a group below zero, a process above), from a
+ * pipe only this program writes: the end of that file IS the program's end (`platform_process.rs`, the
+ * same script).  It leads a group of its own and ignores the terminal's signals. */
+static const char loft_proc_watcher[] =
+    "trap '' INT QUIT HUP TERM\n"
+    "gs=' '\n"
+    "while read -r op g; do\n"
+    "  case $op in\n"
+    "    +) gs=\"$gs$g \" ;;\n"
+    "    -) n=' '; for x in $gs; do [ \"$x\" = \"$g\" ] || n=\"$n$x \"; done; gs=$n ;;\n"
+    "  esac\n"
+    "done\n"
+    "for g in $gs; do kill -s TERM -- $g 2>/dev/null; done\n"
+    "i=0\n"
+    "while [ $i -lt 40 ]; do\n"
+    "  alive=\n"
+    "  for g in $gs; do kill -s 0 -- $g 2>/dev/null && alive=1; done\n"
+    "  [ -z \"$alive\" ] && exit 0\n"
+    "  sleep 0.05; i=$((i+1))\n"
+    "done\n"
+    "for g in $gs; do case $g in -*) kill -s KILL -- $g 2>/dev/null ;; esac; done\n";
+LOFT_STATE int loft_proc_watch_end LOFT_INIT(-1);
+LOFT_STATE int loft_proc_watch_once LOFT_INIT(0);
+
+/* Tell the watcher of `whom`: '+' it runs, '-' it has ended.  Without a watcher (it could not start) the
+ * program's own ends stop what it started, as before. */
+static void loft_proc_watch(loft_cx *cx, char op, long whom) {
+    if (loft_once_begin(&loft_proc_watch_once)) {
+        int ends[2];
+        if (pipe(ends) == 0) {
+            fcntl(ends[1], F_SETFD, fcntl(ends[1], F_GETFD) | FD_CLOEXEC);
+            pid_t pid = fork();
+            if (pid == 0) {
+                setpgid(0, 0);
+                int nowhere = open("/dev/null", O_WRONLY);
+                dup2(ends[0], 0);
+                dup2(nowhere, 1);
+                dup2(nowhere, 2);
+                if (nowhere > 2) close(nowhere);
+                if (ends[0] > 2) close(ends[0]);
+                execl("/bin/sh", "sh", "-c", loft_proc_watcher, (char *) 0);
+                _exit(127);
+            }
+            close(ends[0]);
+            if (pid > 0) loft_proc_watch_end = ends[1];
+            else close(ends[1]);
+        }
+        loft_once_end(&loft_proc_watch_once);
+    }
+    if (loft_proc_watch_end < 0 || whom == 0) return;
+    char line[32];
+    int n = snprintf(line, sizeof line, "%c %ld\n", op, whom);
+    ssize_t told = write(loft_proc_watch_end, line, (size_t) n);
+    (void) told;
+}
+#else
+static void loft_proc_watch(loft_cx *cx, char op, long whom) { (void) cx; (void) op; (void) whom; }
+#endif
+
 LOFT_STATE int loft_fs_loft_proc_track_once LOFT_INIT(0);
 static void loft_proc_track(loft_cx *cx, pid_t group, int on) {
     /* `@FR-C-Publish`: the handlers installed loft_fs_loft_proc_track_once, by the first thread that starts a child. */
@@ -156,6 +218,7 @@ static void loft_proc_track(loft_cx *cx, pid_t group, int on) {
         }
         loft_once_end(&loft_fs_loft_proc_track_once);
     }
+    loft_proc_watch(cx, on ? '+' : '-', -(long) group);
     /* The groups table: any thread that starts or ends a child writes it, and the signal
      * handler reads it — each slot taken or given back by one compare-and-swap. */
     for (size_t i = 0; i < 256; i++) {
@@ -225,7 +288,7 @@ static int loft_spawn(loft_cx *cx, char **argv, const size_t *lens, size_t n, in
     pid_t pid = fork();
     if (pid == 0) {
         setpgid(0, 0);
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOFT_PROC_WATCHER)
         prctl(PR_SET_PDEATHSIG, SIGTERM);
         if (getppid() != parent) _exit(0);
 #else
@@ -734,7 +797,15 @@ static void loft_run_live(loft_cx *cx, loft_words *w, const char *in, size_t inl
  * the first unused entry whose `argv` and `stdin` match (the same call twice walks its entries
  * and stays on the last), and a run with none answers -1 and says so. ── */
 
+/* loft written in loft runs a program in its own process, and starts programs itself (the C
+ * compiler) with the same library.  The switches are the program's: `LOFT_RUN_OWN` holds the number
+ * of the process whose own calls are neither recorded nor replayed.  The interpreted program's calls
+ * come through the unit that defines LOFT_REC_PROGRAM. */
 static const char *loft_rec_dir(loft_cx *cx, const char *var) {
+#ifndef LOFT_REC_PROGRAM
+    const char *own = getenv("LOFT_RUN_OWN");
+    if (own && atol(own) == (long) getpid()) return 0;
+#endif
     const char *d = getenv(var);
     return d && *d ? d : 0;
 }
@@ -761,10 +832,10 @@ static char **loft_rec_entries(loft_cx *cx, const char *dir, size_t *n) {
     char **names = loft_dir_names(cx, dir, &nn);
     if (!names) return 0;
     for (size_t i = 0; i < nn; i++) {
-        size_t len = strlen(dir) + strlen(names[i]) + 2;
+        size_t len = strlen(dir) + strlen(loft_dir_name_own(names[i])) + 2;
         char *p = (char *) malloc(len);
         if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
-        snprintf(p, len, "%s/%s", dir, names[i]);
+        snprintf(p, len, "%s/%s", dir, loft_dir_name_own(names[i]));
         free(names[i]);
         if (!loft_is_dir(cx, p)) {
             free(p);

@@ -1,0 +1,108 @@
+=== the_ceiling_ends_one_test_and_names_what_filled_the_heap
+--- file runaway.loft
+struct Cell { const q: integer, m: integer }
+fn test_ok() {
+  v: vector<Cell> = [];
+  for i in 0..10 { v += [Cell { q: i, m: 1 }] }
+  assert(len(v) == 10, "ok test still runs");
+}
+fn test_runaway() {
+  big: vector<Cell> = [];
+  for i in 0..100000000 { big += [Cell { q: i, m: 2 }] }
+  assert(len(big) > 0, "never reached");
+}
+fn test_after() {
+  assert(1 + 1 == 2, "the test after it runs");
+}
+--- loft 1 LOFT_MEMORY_LIMIT=64M --interpret --tests runaway.loft
+  FAIL  runaway.loft::test_runaway  —  loft: store memory limit reached — %% in use, limit 64.0 MiB
+
+  the growth that crossed it
+    a store of type `main_vector<Cell>` (kt=%%) growing %%
+    the store was allocated at pc=%%
+
+  where the memory is
+    main_vector<Cell>        kt=%%  in 1 store
+    ?                        kt=%%
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+
+  FAIL  runaway.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- or
+  FAIL  runaway.loft::test_runaway  —  loft: store memory limit reached — %% in use, limit 64.0 MiB
+
+  the growth that crossed it
+    a store of type `main_vector<Cell>` (kt=%%) growing %%
+
+  where the memory is
+    main_vector<Cell>        kt=%%  in 1 store
+    ?                        kt=%%
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+
+  FAIL  runaway.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== the_ceiling_can_be_set_and_turned_off
+--- file modest.loft
+struct Cell { const q: integer, m: integer }
+fn test_modest() {
+  v: vector<Cell> = [];
+  for i in 0..200000 { v += [Cell { q: i, m: 1 }] }
+  assert(len(v) == 200000, "modest allocation is fine");
+}
+--- loft 1 LOFT_MEMORY_LIMIT=1M --interpret --tests modest.loft
+  FAIL  modest.loft::test_modest  —  loft: store memory limit reached — %% in use, limit 1.0 MiB
+
+  the growth that crossed it
+    a store of type `main_vector<Cell>` (kt=%%) growing %%
+    the store was allocated at pc=%%
+
+  where the memory is
+    main_vector<Cell>        kt=%%  in 1 store
+    ?                        kt=%%
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+
+  FAIL  modest.loft  (1 failed, 0 passed)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- or
+  FAIL  modest.loft::test_modest  —  loft: store memory limit reached — %% in use, limit 1.0 MiB
+
+  the growth that crossed it
+    a store of type `main_vector<Cell>` (kt=%%) growing %%
+
+  where the memory is
+    main_vector<Cell>        kt=%%  in 1 store
+    ?                        kt=%%
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+
+  FAIL  modest.loft  (1 failed, 0 passed)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_MEMORY_LIMIT=0 --interpret --tests modest.loft
+  ok    modest.loft  (1 fn: test_modest)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_MEMORY_LIMIT=plenty --interpret --tests modest.loft
+  ok    modest.loft  (1 fn: test_modest)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+loft: LOFT_MEMORY_LIMIT='plenty' is not a size (try 2G, 512M or 0) — keeping the default 0 B
+loft: LOFT_MEMORY_LIMIT='plenty' is not a size (try 2G, 512M or 0) — keeping the default 2.0 GiB

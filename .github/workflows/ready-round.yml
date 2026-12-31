@@ -146,7 +146,7 @@ jobs:
         shard: [0, 1, 2, 3, 4, 5]
     env:
       CI: ''   # the tools as they are offered, not built here
-      PACKAGES: ca-certificates gcc git libc6-dev python3
+      PACKAGES: ca-certificates gcc git libc6-dev make python3
     steps:
       # The mirror gives these 96 MB in two seconds or in seven minutes.  They are kept under the
       # list of files apt asks for, so a newer version of one is fetched and kept anew.

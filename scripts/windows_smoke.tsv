@@ -124,6 +124,15 @@ doc/claude/plans/253-cycle-member-alone/probes/census/diags.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/member.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/member_lone.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/unitdiff.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/cycle_files.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/header_units/cut.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/header_units/hand.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/header_units/tab.sh	--help
+doc/claude/plans/253-cycle-member-alone/probes/header_units/tick.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/header_units/trial.sh	--help
+doc/claude/plans/253-cycle-member-alone/probes/header_units/versions.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/list_circles.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/record_circles.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/cycle_member/alone.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/cycle_member/rounds.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/cycle_member/units.py	--help

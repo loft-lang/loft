@@ -213,6 +213,9 @@ pub struct PlacedState {
   pub lone_sources: vector<integer>,
   pub bodied_elsewhere: vector<integer>,
   pub written_elsewhere: vector<text>,
+  // `@FR-E-Place` — a function here whose written place, or walk, follows its element only where the body of a
+  // function of a file built apart is at hand (`el_place_follow`): the program is built whole.  "" for none.
+  pub whole_only: text,
   pub calls_elsewhere: vector<PlacedCalls>,
   pub facts_elsewhere: vector<PlacedFact>,
   pub parsed_facts_elsewhere: vector<PlacedFact>,
@@ -228,6 +231,9 @@ pub struct PlacedState {
   // The `walk_effects` line of each function here, by definition number, "" for none: found as
   // the parse ends (`el_walk_effects::header_texts`), written with the header.
   pub walk_effects: vector<text>,
+  // The `list_form` line of each followed form a file makes of its functions for the callers in other files
+  // (`el_place_list_form::make_list_forms`), likewise.
+  pub list_forms: vector<text>,
   // The `compound` line of each function here, likewise (`el_headers::note_copied_callees`).
   pub compound: vector<text>,
   // Each closure record's attribute that shares a captured vector (`El::shared_vecs`), written with
@@ -389,6 +395,7 @@ pub fn empty_placed_state() -> PlacedState {
     lone_sources: [],
     bodied_elsewhere: [],
     written_elsewhere: [],
+    whole_only: "",
     calls_elsewhere: [],
     facts_elsewhere: [],
     parsed_facts_elsewhere: [],
@@ -398,6 +405,7 @@ pub fn empty_placed_state() -> PlacedState {
     ref_targets: [],
     copied_callees: [],
     walk_effects: [],
+    list_forms: [],
     compound: [],
     shared: [],
     importer_types: [],
@@ -817,7 +825,7 @@ pub fn callable_elsewhere(b: ir::Bundle, st: PlacedState, d: integer) -> boolean
     return false;
   }
   def = b.data.definitions[d]!;
-  def.pub_visible || def.operator_form || def.name.starts_with("Op") || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
+  def.pub_visible || def.operator_form || def.name.starts_with("Op") || binds::is_list_form(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
 }
 
 // `binds::callable_elsewhere`'s case of a dispatcher, asked of the placed state.
@@ -958,6 +966,9 @@ pub fn format_placed(st: PlacedState) -> text {
   if len(st.written_elsewhere) > 0 {
     lines += ["written_elsewhere\t{st.written_elsewhere.join(" ")}"];
   }
+  if st.whole_only != "" {
+    lines += ["whole_only\t{esc_field(st.whole_only)}"];
+  }
   if len(st.link_homes) > 0 {
     lines += ["link_homes\t{join_ints(st.link_homes)}"];
   }
@@ -1023,6 +1034,8 @@ pub fn parse_placed_text(raw: text) -> PlacedState {
       st.lone_sources = parse_ints(cols[1] ?? "");
     } else if tag == "bodied_elsewhere" {
       st.bodied_elsewhere = parse_ints(cols[1] ?? "");
+    } else if tag == "whole_only" {
+      st.whole_only = unesc_field(cols[1] ?? "");
     } else if tag == "link_homes" {
       st.link_homes = parse_ints(cols[1] ?? "");
     } else if tag == "ref_targets" {

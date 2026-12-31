@@ -205,6 +205,45 @@ pub struct LoopSpelling {
   pub prior: integer
 }
 
+// A key range of a sorted or an index (`s[lo..hi]`, `s[lo..=hi]`, either end
+// open): its iterator `_iter_N`, started by `OpIterate(c, on, arg, keys, n, from…, n, to…)`
+// and stepped by `OpStep` — the record, or the null sentinel past the range.
+pub struct KeyRange {
+  pub iter: integer,
+  pub start: ir::Node,
+  pub coll: ir::Node,
+  pub on: integer,
+  pub arg: integer,
+  pub elem: ir::TypeT,
+  // A walk of the WHOLE collection: `x#iter_state` and `x#index`, started with no bounds.
+  pub whole: boolean = false,
+  pub idx: integer = -1,
+  // A partial key (`s[k1]` of a `sorted<T[k1, k2]>`, `parse_key`'s partial-key match): the
+  // range `k1..=k1`, its step block named "Partial key match".
+  pub partial: boolean = false,
+  // What stands before the walk's start: a call source held in `_vector_N` (`hold_loop_source`).
+  pub pre: vector<ir::Node> = [],
+  // The local that holds the walk's source, and that source (`el_ex_key_range::range_source`).
+  pub held: integer = -1,
+  pub source: ir::Node = ir::NdNull,
+  // The store type `OpRemove` takes inside a key range walk — an index's own, a sorted one's
+  // element type — and the field syntax node.
+  pub rm_tp: integer = 0,
+  pub fie: integer = -1,
+  pub ct: ir::TypeT = ir::TyVoid
+}
+
+// The source a loop is about to read.
+pub struct LoopSource {
+  // Is what is parsed now a loop's source?
+  pub context: boolean = false,
+  // The source's syntax node, and whether `rev(…)` was written round it.
+  pub site: integer = -1,
+  pub rev: boolean = false,
+  // The walk a key range or a partial key over any place answered (box-of-one).
+  pub made: vector<KeyRange> = []
+}
+
 pub struct KeyLoop {
   pub lv: integer,
   pub iter: integer,
@@ -377,7 +416,7 @@ pub struct Vars {
   pub work_ref_p2: integer = 0,
   pub work_refs: vector<integer>,
   // `Function::work_claims`: the work refs in the order this pass claimed each, the source order of
-  // their sites, which the numbers the first pass gave can disagree with (`LOFT_RENUMBER_VARS`).
+  // their sites, which the numbers the first pass gave can disagree with (off: `LOFT_NO_RENUMBER_VARS`).
   pub work_claims: vector<integer>,
   // The work refs the first pass made parameters, each with the site that minted it: `work_ref`
   // steps over one at any other site (`argument_of_another_site`).
@@ -819,7 +858,7 @@ pub struct Vars {
   // The plain enum a bare variant name resolves in first (`enum_hint`, `@FR-T-Chk-Var`): set
   // while an item is checked at an enum element; -1 elsewhere.
   pub enum_hint: integer = -1,
-  pub iterable_context: boolean = false,
+  pub source_of: LoopSource = LoopSource {},
   pub wide_lit_ok: boolean = false,
   pub head_vars: vector<integer> = [],
   pub head_cells: vector<integer> = [],
@@ -1473,7 +1512,7 @@ pub fn in_claim_order(v: Vars, refs: vector<integer>) -> vector<integer> {
   [for k in keys { k % 65536 }]
 }
 
-// `order_head_work_inits` (`@FR-H-Drop`): under `LOFT_RENUMBER_VARS`, the null inits of the work
+// `order_head_work_inits` (`@FR-H-Drop`): the null inits of the work
 // refs that open a body in the order this pass claimed each, where a number can follow which callees
 // the first pass had read.  A buffer's place in the release sweep is its init's.  Each init is put
 // at the front, so they stand in reverse claim order; a ref never claimed stands by where the body
@@ -1516,7 +1555,7 @@ pub fn order_head_inits(v: Vars, ops: vector<ir::Node>) -> vector<ir::Node> {
   out + ops[len(heads)..]
 }
 
-// `Function::promoted_at_this_site`: under `LOFT_RENUMBER_VARS`, the argument the first pass
+// `Function::promoted_at_this_site`: the argument the first pass
 // promoted from the work ref THIS site minted — the same storage, not claimed yet on this pass — or
 // -1.  Its name finds it only where both passes minted as many refs before the site.
 fn promoted_at_this_site(v: Vars, t: ir::TypeT) -> integer {

@@ -35,7 +35,6 @@ use own;
 use el_ex_assign;
 use el_group;
 use el_vp_census;
-use el_ex_place;
 use el_ex_call;
 use el_held_defaults;
 use el_ex_instance;
@@ -2344,6 +2343,8 @@ pub fn in_domain(e: el::El, name: text, args: vector<ir::Node>, vars: el_vars::V
   if const_ok {
     return true;
   }
+  // `LOFT_NO_MATH_DOMAIN` keeps the constants alone.
+  if (env_variable("LOFT_NO_MATH_DOMAIN") ?? "") != "" { return false; }
   sg = if len(args) > 0 { domain_sign(e, args[0], vars) } else { SIGN_UNKNOWN };
   if name == "sqrt" || name == "pow" {
     return sg != SIGN_UNKNOWN;

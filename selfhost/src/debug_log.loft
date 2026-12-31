@@ -20,6 +20,9 @@ use state;
 use fill_run;
 use bgen_image;
 
+// A function value on the stack: its number, and the reference of what it captured.
+const FN_REF_BYTES = 24;
+
 pub struct LogConfig {
   pub active: boolean,
   pub ir: boolean,
@@ -1231,7 +1234,7 @@ fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: 
     if a.mutable {
       atp = a.typedef[0] ?? ir::TyVoid;
       if (odef.name == "OpPutFnRef" || odef.name == "OpVarFnRef") && (atp is TyText) {
-        s.stack_pos -= 16;
+        s.stack_pos -= FN_REF_BYTES;
         parts[a_rev] = "{a.name}: fn-ref[{s.stack_pos}]";
       } else {
         v = dump_stack_val(b, st, s, atp, -1, buf);
@@ -1254,6 +1257,10 @@ fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: 
 fn format_log_result(b: ir::Bundle, st: bgen_image::Stream, s: state::State, odef: ir::Definition, code: integer, buf: &vector<u8>) -> text {
   if odef.name == "OpReturn" {
     return dump_return_result(st, s, code, buf);
+  }
+  // The operator is declared `-> text`, and pushes a function value: its bytes are no text.
+  if odef.name == "OpVarFnRef" {
+    return " -> fn-ref[{s.stack_pos - FN_REF_BYTES}]";
   }
   oret = odef.returned[0] ?? ir::TyVoid;
   if oret is TyVoid {

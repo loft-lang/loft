@@ -650,6 +650,19 @@ pub fn hidden_return_buffer_attr(d: ir::Definition) -> integer? {
   null
 }
 
+// Is the answer of `d` bound by a copy: may it be a record the caller handed over?  (With
+// `LOFT_NO_REASSIGN_COPY` only a call that takes a record copies, the raw path that the fuzz gate's
+// control needs.)
+fn copies_the_answer_of(d: ir::Definition) -> boolean {
+  if env_variable("LOFT_NO_REASSIGN_COPY") == null {
+    return !return_adopts_fresh_store(d);
+  }
+  for a in d.attributes {
+    if !a.hidden && match base(a.typedef[0] ?? ir::TyVoid) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false } { return true; }
+  }
+  false
+}
+
 // An empty return dep, or the lone `["??"]`
 // one-buffer marker (`u16::MAX`).
 pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
@@ -741,10 +754,16 @@ pub fn out_of_home(b: ir::Bundle, home: text, d: integer) -> boolean {
   file != home && !ir::is_stdlib_source(file)
 }
 
+// `Definition::is_list_form`: the form of a function that follows an element of a list it moves
+// (`<key>@pl_…`), which its file declares beside the function.
+pub fn is_list_form(def: ir::Definition) -> boolean {
+  def.def_type == 1 && def.name.contains("@pl_")
+}
+
 // Can another file's unit call function `d` (`Data::callable_elsewhere`), in a per-file build?
 pub fn callable_elsewhere(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
+  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || is_list_form(def) || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
 }
 
 // Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants' own can be
@@ -4254,7 +4273,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     // callee's minted store (@PLN164 B1).  A method takes the caller's buffer as a global does,
     // so the fact is read for both (`is_loft_defined`, loft#810).
     cd = &b.data.definitions[callee!]!;
-    if !return_adopts_fresh_store(cd)
+    if copies_the_answer_of(cd)
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == own::MAX && stashed) && alias_v)
         && !var.view_elided

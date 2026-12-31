@@ -556,7 +556,7 @@ pub(crate) fn leave_home(data: &Data) {
 
 /// Is `def`'s body in a unit compiled apart from the function being written?  Only in a
 /// per-file build, and never for the standard library, whose bodies every unit has.
-fn out_of_sight(data: &Data, def: &crate::data::Definition) -> bool {
+pub(crate) fn out_of_sight(data: &Data, def: &crate::data::Definition) -> bool {
     !def.is_stdlib()
         && range_memo(
             data,

@@ -1,0 +1,497 @@
+=== truncation_still_reads_and_a_broken_signature_does_not
+--- file mk.loft
+struct Part { const id: integer, name: text }
+fn main() {
+    parts: hash<Part[id]> = [];
+    parts += Part { id: 7, name: "bolt" };
+    parts += Part { id: 91, name: "nut" };
+    assert(store_persist_copy(parts, "good.store"), "write the image");
+}
+--- file one.loft
+struct Part { const id: integer, name: text }
+fn main() {
+    path = arguments()[0] ?? "";
+    parts: hash<Part[id]> = [];
+    _b = store_bind_lazy(parts, path);
+    p = parts[7];
+    println("null={p == null} faults={store_lazy_faults(parts)} err=[{store_lazy_error(parts)}]");
+}
+--- file cut.loft
+fn main() {
+  whole = read_bytes("good.store") ?? [];
+  half = whole[..len(whole) / 2];
+  assert(write_bytes("half.store", half), "half");
+  for i in 0..4 { whole[i] = 0; }
+  assert(write_bytes("nosig.store", whole), "nosig");
+}
+--- loft 0 --interpret mk.loft
+--- loft 0 --interpret cut.loft
+--- copy good.store.dschema half.store.dschema
+--- copy good.store.dschema nosig.store.dschema
+--- loft 0 --interpret one.loft half.store
+null=false faults=0 err=[]
+--- loft 0 --interpret one.loft nosig.store
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing nosig.store — it cannot be opened as a paged source; loaded NOTHING (a refusal, not an absent key)
+--- or
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing nosig.store — it cannot be opened as a paged source: not a loft store image (the file does not begin with the store signature); loaded NOTHING (a refusal, not an absent key)
+=== a_source_that_is_not_an_image_reports_a_fault
+--- file mk.loft
+struct Part { const id: integer, name: text }
+fn main() {
+    parts: hash<Part[id]> = [];
+    parts += Part { id: 7, name: "bolt" };
+    parts += Part { id: 91, name: "nut" };
+    assert(store_persist_copy(parts, "good.store"), "write the image");
+}
+--- file one.loft
+struct Part { const id: integer, name: text }
+fn main() {
+    path = arguments()[0] ?? "";
+    parts: hash<Part[id]> = [];
+    _b = store_bind_lazy(parts, path);
+    p = parts[7];
+    println("null={p == null} faults={store_lazy_faults(parts)} err=[{store_lazy_error(parts)}]");
+}
+--- file empty.store
+--- file junk.store
+not-a-store
+--- file long.store
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+--- loft 0 --interpret mk.loft
+--- loft 0 --interpret one.loft good.store
+null=false faults=0 err=[]
+--- loft 0 --interpret one.loft no_such.store
+null=true faults=1 err=[no_such.store: No such file or directory (os error 2)]
+store loader: refusing no_such.store — the image cannot be opened; loaded NOTHING (a refusal, not an absent key)
+--- or
+null=true faults=1 err=[No such file or directory (os error 2)]
+store loader: refusing no_such.store — the image cannot be opened; loaded NOTHING (a refusal, not an absent key)
+--- copy good.store.dschema empty.store.dschema
+--- copy good.store.dschema junk.store.dschema
+--- copy good.store.dschema long.store.dschema
+--- loft 0 --interpret one.loft empty.store
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing empty.store — it cannot be opened as a paged source; loaded NOTHING (a refusal, not an absent key)
+--- or
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing empty.store — it cannot be opened as a paged source: not a loft store image (the file does not begin with the store signature); loaded NOTHING (a refusal, not an absent key)
+--- loft 0 --interpret one.loft junk.store
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing junk.store — it cannot be opened as a paged source; loaded NOTHING (a refusal, not an absent key)
+--- or
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing junk.store — it cannot be opened as a paged source: not a loft store image (the file does not begin with the store signature); loaded NOTHING (a refusal, not an absent key)
+--- loft 0 --interpret one.loft long.store
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing long.store — it cannot be opened as a paged source; loaded NOTHING (a refusal, not an absent key)
+--- or
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing long.store — it cannot be opened as a paged source: not a loft store image (the file does not begin with the store signature); loaded NOTHING (a refusal, not an absent key)
+--- loft 0 --interpret one.loft .
+null=true faults=1 err=[Is a directory (os error 21)]
+store loader: refusing . — it has no layout sidecar (`.dschema`) beside it, so nothing records the layout its records were written with; write it with store_persist_copy, which writes both; loaded NOTHING (a refusal, not an absent key)
+--- or
+null=true faults=1 err=[not a loft store image (the file does not begin with the store signature)]
+store loader: refusing . — it has no layout sidecar (`.dschema`) beside it, so nothing records the layout its records were written with; write it with store_persist_copy, which writes both; loaded NOTHING (a refusal, not an absent key)
+=== a_loop_exit_ahead_of_an_adopting_literal_rebind_frees_once
+--- file exits.loft
+struct Inner { a: integer }
+struct Rich { sub: Inner, xs: vector<integer> }
+struct P { v: integer }
+
+fn f_below(p: P, k: integer) -> P {
+  x = later_p(p);
+  for i in 0..3 {
+    if i == k { return p; }
+    x = P { v: i + 20 };
+  }
+  x
+}
+fn later_p(a: P) -> P { if a.v % 2 == 1 { return P { v: a.v + 100 }; } a }
+
+fn f_rich(p: Rich, k: integer) -> Rich {
+  x = later_rich(p);
+  for i in 0..3 {
+    if i == k { return p; }
+    x = Rich { sub: Inner { a: i + 20 }, xs: [i, i + 1] };
+  }
+  x
+}
+fn later_rich(a: Rich) -> Rich {
+  if a.sub.a % 2 == 1 { return Rich { sub: Inner { a: a.sub.a + 100 }, xs: [99] }; }
+  a
+}
+
+fn f_choice(p: P, k: integer, c: boolean) -> P {
+  x = P { v: 100 };
+  for i in 0..3 {
+    if i == k { return p; }
+    x = if c { P { v: i + 20 } } else { P { v: i + 30 } };
+  }
+  x
+}
+
+fn f_opt(k: integer, c: boolean) -> integer {
+  x: P? = P { v: 100 };
+  for i in 0..3 {
+    if i == k { return 0; }
+    x = if c { P { v: i + 20 } } else { null };
+  }
+  if x { x.v } else { -1 }
+}
+
+fn f_view_outer(q: P, k: integer, c: boolean) -> integer {
+  x: P? = q;
+  for i in 0..3 {
+    if i == k { return 0; }
+    x = if c { P { v: i + 20 } } else { null };
+  }
+  if x { x.v } else { -1 }
+}
+
+fn f_view_nested(q: P, k: integer, c: boolean) -> integer {
+  s = 0;
+  for o in 0..2 {
+    x: P? = q;
+    for i in 0..3 {
+      if i == k { return s; }
+      x = if c { P { v: i + 20 + o } } else { null };
+    }
+    if x { s += x.v; }
+  }
+  s
+}
+
+fn f_sibling(q: P, k: integer, c: boolean) -> integer {
+  s = 0;
+  if k >= 0 {
+    x: P? = P { v: 50 };
+    if x { s += x.v; }
+  }
+  for i in 0..3 {
+    if i == k { return s; }
+    x: P? = if c { P { v: i + 10 } } else { q };
+    if x { s += x.v; }
+  }
+  s
+}
+
+fn main() {
+  q = P { v: 4 };
+  q_odd = P { v: 5 };
+  t1 = 0; t1_odd = 0;
+  for k in 0..4 { t1 += f_below(q, k).v; t1_odd += f_below(q_odd, k).v; }
+  assert(t1 == 4 + 4 + 4 + 22, "t1: {t1}");
+  assert(t1_odd == 5 + 5 + 5 + 22, "t1_odd: {t1_odd}");
+
+  rq = Rich { sub: Inner { a: 4 }, xs: [1, 2, 3] };
+  rq_odd = Rich { sub: Inner { a: 5 }, xs: [7] };
+  tr = 0; tr_odd = 0;
+  for k in 0..4 {
+    a = f_rich(rq, k);
+    b = f_rich(rq_odd, k);
+    tr += a.sub.a + len(a.xs);
+    tr_odd += b.sub.a + len(b.xs);
+  }
+  assert(tr == 7 * 3 + (22 + 2), "tr: {tr}");
+  assert(tr_odd == 6 * 3 + (22 + 2), "tr_odd: {tr_odd}");
+
+  t3 = 0;
+  for k in 0..4 { t3 += f_choice(q, k, true).v + f_choice(q, k, false).v; }
+  assert(t3 == (4 + 4 + 4 + 22) + (4 + 4 + 4 + 32), "t3: {t3}");
+
+  t4 = 0;
+  for k in 0..4 { t4 += f_opt(k, true) + f_opt(k, false); }
+  assert(t4 == 22 + (-1), "t4: {t4}");
+
+  t6 = 0;
+  for k in 0..4 { t6 += f_view_outer(q, k, true); }
+  assert(t6 == 22, "t6: {t6}");
+
+  assert(f_view_nested(q, 1, true) == 0 && f_view_nested(q, 9, true) == 22 + 23, "t7");
+  assert(f_sibling(q, 1, true) == 60 && f_sibling(q, 9, true) == 50 + 10 + 11 + 12, "t8");
+  assert(f_mat_copy(0) == 1 && f_mat_copy(2) == 1011 && f_mat_copy(4) == 1141, "t9");
+  println("ok");
+}
+
+enum Ty { TVoid, TNever, TInt { min: integer }, TText { dep: vector<integer> } }
+struct Ex { code: integer, tp: Ty }
+fn ex_of(i: integer) -> Ex {
+  Ex { code: i, tp: if i % 3 == 0 { TInt { min: i } } else if i % 3 == 1 { TText { dep: [i] } } else { TNever } }
+}
+fn ty_kind(t: Ty) -> integer {
+  match t { TVoid => 1, TNever => 2, TInt { min } => 10 + min, TText { dep } => 100 + len(dep) }
+}
+// 9. Materialised view inside loop followed by enum-unit literal (`loft#2334` guard):
+// `t = x.tp` strips `t`'s deps into an owner, so the later `t = TVoid` copies rather than adopting.
+fn f_mat_copy(k: integer) -> integer {
+  t = TVoid;
+  acc = 0;
+  x = ex_of(0);
+  for s in 0..k {
+    x = ex_of(s);
+    t = x.tp;
+    if s % 2 == 0 {
+      if !(t is TNever) { t = TVoid; }
+      continue;
+    }
+    x = ex_of(s + 7);
+    acc += ty_kind(t);
+    t = TVoid;
+  }
+  acc * 10 + ty_kind(t)
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_LEAK_CHECK=1 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret exits.loft
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_LEAK_CHECK=1 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native exits.loft
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_LEAK_CHECK=1 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native --lean exits.loft
+ok
+=== swapped_same_named_variants_have_different_identities
+--- file putx.loft
+enum PV1 { NoneA, Item { v: text } }
+enum PV2 { NoneB, Item { v: u32 } }
+struct H { a: PV1, b: PV2 }
+struct W { hs: vector<H> }
+fn main() {
+  w = W { hs: [H { a: PV1::Item { v: "six" }, b: PV2::Item { v: 6 } }] };
+  assert(store_persist_copy(w, "w.store"), "write");
+  println("{w}");
+}
+--- file getx.loft
+enum PV1 { NoneA, Item { v: text } }
+enum PV2 { NoneB, Item { v: u32 } }
+struct H { a: PV1, b: PV2 }
+struct W { hs: vector<H> }
+fn main() {
+  w = W { hs: [] };
+  println("{store_load(w, "w.store")} {w}");
+}
+--- file gety.loft
+enum PV2 { NoneB, Item { v: text } }
+enum PV1 { NoneA, Item { v: u32 } }
+struct H { a: PV1, b: PV2 }
+struct W { hs: vector<H> }
+fn main() {
+  w = W { hs: [] };
+  println("{store_load(w, "w.store")} {w}");
+}
+--- loft 0 --interpret putx.loft
+{hs:[{a:Item {v:"six"},b:Item {v:6}}]}
+--- loft 0 --interpret getx.loft
+true {hs:[{a:Item {v:"six"},b:Item {v:6}}]}
+--- loft 0 --interpret gety.loft
+false {hs:[]}
+store_load: refusing w.store — it was written with a different layout, and it cannot be converted to this program's: W.hs[].a.Item.v: changes from text to an integer.
+--- loft 0 --native putx.loft
+{hs:[{a:Item {v:"six"},b:Item {v:6}}]}
+--- loft 0 --native getx.loft
+true {hs:[{a:Item {v:"six"},b:Item {v:6}}]}
+--- loft 0 --native gety.loft
+false {hs:[]}
+store_load: refusing w.store — it was written with a different layout, and it cannot be converted to this program's: W.hs[].a.Item.v: changes from text to an integer.
+=== a_hash_written_under_either_bucket_sizing_reads_under_both
+--- copy <loft>/tests/golden/images/odd-buckets.loft t.loft
+--- copy <loft>/tests/golden/images/odd-buckets/forty.store forty.store
+--- copy <loft>/tests/golden/images/odd-buckets/forty.store.dschema forty.store.dschema
+--- loft 0 --interpret t.loft
+true found=40 sum=780 len=40
+found=400 sum=79800 len=400
+--- loft 0 --interpret t.loft write
+true
+--- loft 0 --interpret t.loft
+true found=40 sum=780 len=40
+found=400 sum=79800 len=400
+--- copy <loft>/tests/golden/images/odd-buckets/forty.store forty.store
+--- copy <loft>/tests/golden/images/odd-buckets/forty.store.dschema forty.store.dschema
+--- loft 0 --native t.loft
+true found=40 sum=780 len=40
+found=400 sum=79800 len=400
+--- loft 0 --native t.loft write
+true
+--- loft 0 --native t.loft
+true found=40 sum=780 len=40
+found=400 sum=79800 len=400
+=== a_package_files_unpublished_function_links_from_its_unit_built_alone
+--- file lib/pk.loft
+#package
+fn inner() -> integer { 41 }
+--- file main.loft
+use pk;
+
+fn main() {
+  println("{pk::inner()}");
+}
+--- loft 0 --native --lib lib main.loft
+41
+--- file lib/pk.loft
+#package
+fn inner() -> integer { 51 }
+--- loft 0 --native --lib lib main.loft
+51
+=== a_closure_another_file_puts_in_a_types_fn_field_builds_whole
+--- file lib/cx.loft
+pub struct Ctx { pub n: integer, pub f: fn(float) -> float }
+
+pub fn base() -> integer { 41 }
+
+pub fn run(c: const Ctx, x: float) -> float { c.f(x) + c.n as float }
+--- file fields.loft
+use cx;
+
+fn main() {
+  v = [1, 2, 5];
+  c = cx::Ctx { n: cx::base(), f: fn(x: float) -> float { x + v[2]! as float } };
+  println("{cx::run(c, 1.0)}");
+}
+--- loft 0 --native --lib lib fields.loft
+47
+--- file lib/cx.loft
+pub struct Ctx { pub n: integer, pub f: fn(float) -> float }
+
+pub fn base() -> integer { 51 }
+
+pub fn run(c: const Ctx, x: float) -> float { c.f(x) + c.n as float }
+--- loft 0 --native --lib lib fields.loft
+57
+=== the_untouched_copy_runs_the_program
+--- file hello.loft
+fn main() {
+  println("ran {1 + 1}");
+}
+--- copy <loft>/default std/default
+--- loft 0 LOFT_NO_CACHE=1 --path <d>/std --interpret hello.loft
+ran 2
+=== an_operator_declared_mid_table_is_refused_by_slot_and_name
+--- file hello.loft
+fn main() {
+  println("ran {1 + 1}");
+}
+--- file insert.loft
+// Declares one operator more: after `OpGotoWord` (`mid`), or behind all of them (`last`).
+fn main(words: vector<text>) {
+  code = file("std/default/01_code.loft").content() ?? "";
+  at = code.find("fn OpGotoWord(") ?? -1;
+  assert(at > 0, "OpGotoWord");
+  stop = at + (code[at..].find("\n#hot\n") ?? 0);
+  body = code[stop + 6..];
+  body = body[0..body.find("\n") ?? 0];
+  decl = code[at..stop];
+  if (words[0] ?? "") == "mid" {
+    after = code[stop + 6..];
+    after = after[(after.find("\n") ?? 0) + 1..];
+    after = after[(after.find("\n") ?? 0) + 1..];
+    whole = code[0..size(code) - size(after)] + decl.replace("OpGotoWord", "OpSkewProbe") + "\n" + body + "\n" + after;
+    assert(file("std/default/01_code.loft").write(whole).ok(), "write");
+  } else {
+    files = [for f in file("std/default").files() if f.path.ends_with(".loft") { f.path }];
+    sort(files);
+    last = files[len(files) - 1]!;
+    whole = (file(last).content() ?? "") + "\n" + decl.replace("OpGotoWord", "OpSkewTail") + "\n#cold\n" + body + "\n";
+    assert(file(last).write(whole).ok(), "write");
+  }
+}
+--- copy <loft>/default std/default
+--- loft 0 --interpret insert.loft mid
+--- loft 3 LOFT_NO_CACHE=1 --path <d>/std --interpret hello.loft
+loft: the standard library at `std/default` does not match this loft binary (build %%): operator slot %% declares `OpSkewProbe` where the binary carries `%%`.
+  The binary and `default/` come from different trees.  Rebuild loft from the tree that owns this `default/` (`cargo build --bin loft`; `make fill` first when an operator was added or removed), or pass `--path` pointing at the tree this binary was built from.
+--- or
+loft: the standard library does not match this loft: operator slot %% declares `OpSkewProbe` where this loft carries `%%`.
+  The two come from different trees: use the `default/` this loft was made with, or build loft from the tree that owns this one.
+=== an_operator_past_the_table_names_make_fill
+--- file hello.loft
+fn main() {
+  println("ran {1 + 1}");
+}
+--- file insert.loft
+// Declares one operator more: after `OpGotoWord` (`mid`), or behind all of them (`last`).
+fn main(words: vector<text>) {
+  code = file("std/default/01_code.loft").content() ?? "";
+  at = code.find("fn OpGotoWord(") ?? -1;
+  assert(at > 0, "OpGotoWord");
+  stop = at + (code[at..].find("\n#hot\n") ?? 0);
+  body = code[stop + 6..];
+  body = body[0..body.find("\n") ?? 0];
+  decl = code[at..stop];
+  if (words[0] ?? "") == "mid" {
+    after = code[stop + 6..];
+    after = after[(after.find("\n") ?? 0) + 1..];
+    after = after[(after.find("\n") ?? 0) + 1..];
+    whole = code[0..size(code) - size(after)] + decl.replace("OpGotoWord", "OpSkewProbe") + "\n" + body + "\n" + after;
+    assert(file("std/default/01_code.loft").write(whole).ok(), "write");
+  } else {
+    files = [for f in file("std/default").files() if f.path.ends_with(".loft") { f.path }];
+    sort(files);
+    last = files[len(files) - 1]!;
+    whole = (file(last).content() ?? "") + "\n" + decl.replace("OpGotoWord", "OpSkewTail") + "\n#cold\n" + body + "\n";
+    assert(file(last).write(whole).ok(), "write");
+  }
+}
+--- copy <loft>/default std/default
+--- loft 0 --interpret insert.loft last
+--- loft 3 LOFT_NO_CACHE=1 --path <d>/std --interpret hello.loft
+loft: the standard library at `std/default` does not match this loft binary (build %%): operator slot %% declares `OpSkewTail`, and this binary has no body for it.
+  An operator was added to `default/` after this binary was built: run `make fill` and rebuild (`cargo build --bin loft`).
+--- or
+loft: the standard library does not match this loft: operator slot %% declares `OpSkewTail`, and this loft has no body for it.
+  An operator was added to `default/` after this loft was made: write its body (`selfhost/front/create.loft`) and build again.
+=== a_sibling_module_of_a_bare_script_still_lints
+--- file helper1260.loft
+pub struct Side {
+  pub a: integer,
+  b: integer
+}
+pub fn side() -> Side {
+  Side { a: 1 }
+}
+--- file sib.loft
+use helper1260;
+fn main() {
+  println("{helper1260::side().a}");
+}
+--- loft 0 --interpret sib.loft
+1
+advice[omitted-field-zero]: `Side` literal omits the field `b`, which takes the type's zero — nothing in the declaration chose that value
+  --> helper1260.loft:6:11
+  |
+6 |   Side { a: 1 }
+  |           ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- or
+1
+advice[omitted-field-zero]: `Side` literal omits the field `b`, which takes the type's zero — nothing in the declaration chose that value
+  --> helper1260.loft:6:9
+  |
+6 |   Side { a: 1 }
+  |         ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== lost_write_offers_place_return_fix_on_value_accessor
+--- file acc.loft
+struct Enemy { hp: integer }
+struct State { enemies: vector<Enemy> }
+fn first(s: State) -> Enemy { s.enemies[0] }
+fn main() {
+  s = State { enemies: [Enemy { hp: 10 }] };
+  first(s).hp = 5;
+}
+--- loft 0 --explain --interpret acc.loft
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+  --> acc.loft:6
+  |
+6 |   first(s).hp = 5;
+  |   ^
+  fix  write the element itself instead of a call that returns it   needs: the write is meant to reach what the call read it from   [reference · @F21]
+  fix  declare `first`'s return `-> &Enemy`   needs: every caller of `first` means to reach the element: a plain bind of its result then views the element instead of copying it   [reference · @F21]
+--- or
+warning[lost-write]: this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back.
+  --> acc.loft:6:3
+  |
+6 |   first(s).hp = 5;
+  |   ^
+  fix  write the element itself instead of a call that returns it   needs: the write is meant to reach what the call read it from   [reference · @F21]
+  fix  declare `first`'s return `-> &Enemy`   needs: every caller of `first` means to reach the element: a plain bind of its result then views the element instead of copying it   [reference · @F21]

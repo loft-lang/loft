@@ -146,7 +146,8 @@ fn joined_here(b: ir::Bundle, n: ir::Node, copy_d: integer, f: ir::Function) -> 
   }
 }
 
-fn copy_site(b: ir::Bundle, node: ir::Node, copy_d: integer, f: ir::Function) -> ir::Node {
+// (The `double-move` report reads the split too: it runs before this pass.)
+pub fn copy_site(b: ir::Bundle, node: ir::Node, copy_d: integer, f: ir::Function) -> ir::Node {
   match node {
     NdCall { def_nr, args } => {
       if def_nr != copy_d || len(args) != 3 || !scope_args::is_value_branch(args[0]!) || !writable(args[0]!) {

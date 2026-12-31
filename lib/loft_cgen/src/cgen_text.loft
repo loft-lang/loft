@@ -776,7 +776,7 @@ fn is_ident_byte(c: integer) -> boolean {
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
 }
 
-// `FnWriter::rank_tokens`: under `LOFT_RENUMBER_VARS`, the variable number in each name the writer
+// `FnWriter::rank_tokens`: the variable number in each name the writer
 // builds from one (`loft_own<v>`, `loft_pa<v>_<k>`, …) becomes the variable's rank, as its own
 // name's does.
 pub fn rank_tokens(ranks: vector<integer>, body: text) -> text {

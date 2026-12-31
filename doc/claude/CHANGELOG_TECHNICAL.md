@@ -10,6 +10,33 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A loop over a key range holds its source in a local (loft#3281, loft#3283)
+
+`parser/collections.rs::hold_range_source` (in loft `el_ex_key_range::range_source`) binds the source of a key range or a
+partial key ahead of the walk, as `hold_loop_value` does for a whole collection, so `OpIterate` and every `OpStep` read
+one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_its_holder` names the record a `!` or a
+`??` holds as what such a local borrows, so it frees nothing of its own (`@FR-H-FreeTwice`).
+
+### A place a function value answers keeps its owner in an arm (loft#3624)
+
+`a = if c { [E { k: 5 }] } else { f(p) }`, `f` a function value that answers its `&` argument (`@FR-B-RefType-Return`,
+`@FR-H-FreeTwice`), both halves.  `Parser::vec_arm_copies` asked for the bind to be written out per arm for every call
+through a function value, because what such a call answers has no owner of the caller's.  A place has one, the argument's:
+the arm is judged as the same call by name is, unless it reads the local it replaces (`@FR-O-Detach`).  The store records
+report the fault with `LOFT_NO_PLACE_ANSWER_ARM=1`.
+
+### A closure an arm's call answers has one owner
+
+`a = if c { h(i) } else { … }`, `h` a function value (`@FR-L-CapOwn`, `@FR-H-FreeTwice`), both halves.
+`Scopes::arm_bind` lifted the closure `h(i)` answers into a temp of the arm, though `a` owns it: both released it.
+Where `a` outlives a loop's pass, a local whose closure an arm gives to `a` released it at its own next assignment,
+after `a` had: `closure_keep::given_on` names such a local and its rebind releases nothing; one that nothing names
+afterwards is set to null at the hand-over, so `a` stands aside for no dead name.  And the null the parser puts ahead of
+a choice was dropped by the scope pass after the release it stands for, so an arm not taken in the next pass released
+the old closure again.  None of them adds a store test.  The store records read the answer as a store of the caller's
+and report all three (`Run::fresh_value_call`).  Switches: `LOFT_NO_ARM_CLOSURE_BINDING=1`,
+`LOFT_NO_GIVEN_ON_DECLINE=1`, `LOFT_NO_CLOSURE_RENULL=1`.
+
 ### An arm that hands on a generic's list releases its own list alone
 
 `materialize_vector_arms_collect` released the backing an arm's block type names, meant for a literal that lost its borrow

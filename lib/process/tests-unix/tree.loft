@@ -16,11 +16,14 @@ fn pause(ms: integer) {
   s.stop();
 }
 
-// Does the process `pid` still exist?  A stopped one is reaped by the system shortly after,
-// so this asks for up to two seconds before answering that it does.
+// Does the process `pid` still run?  A stopped one is reaped by the system shortly after, so this
+// asks for up to two seconds before answering that it does; in a container whose first process
+// reaps nothing its entry stays, as a zombie, and that one does not run.
+const RUNS = `kill -0 "$1" && ! grep -q "^State:[[:space:]]*Z" "/proc/$1/status"`;
+
 fn still_there(pid: text) -> boolean {
   for _ in 0..20 {
-    k: Command = "kill -0 {pid}";
+    k: Command = "sh -c {RUNS} sh {pid}";
     if !k.run().ok { return false; }
     pause(100);
   }

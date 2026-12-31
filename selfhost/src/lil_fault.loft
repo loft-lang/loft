@@ -37,6 +37,14 @@ fn told_at(s: state::State, defs: const vector<ir::Definition>) -> state_ops::Pl
   at
 }
 
+// The names a program that asks for its own frames reads: a file from `root`, the directory of the program, as a
+// compiled program has it.
+pub fn name_frames(s: state::State, img: ir::RunImage, b: ir::Bundle, root: text) {
+  if !img.natives.contains("n_stack_trace") { return; }
+  std = opt_names::std_dir(b);
+  s.frame_files = [for f in img.files { opt_names::name_from(f, root, std) }];
+}
+
 // `RuntimeError::render`: what stopped the program, the line it was at and the calls that led there.  A
 // file is named from `root`, the directory of the program, and not from the root of this machine.
 pub fn shown(s: state::State, defs: const vector<ir::Definition>, root: text) -> text {

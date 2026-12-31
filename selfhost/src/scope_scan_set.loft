@@ -234,7 +234,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   // A redundant re-init `Set(v, Null)` for an already-in-scope var is elided, except on a keyed
   // collection where `Set(s, Null)` on a rebind clears the collection in place (@P302).
-  if was_in_scope && value_null && !scope_fn::is_keyed(t) {
+  // And a function value (`@FR-H-FreeTwice`): the closure it held has just been released, or another
+  // name releases it, so a name that keeps it would release it again.  `LOFT_NO_CLOSURE_RENULL=1` elides it.
+  if was_in_scope && value_null && !scope_fn::is_keyed(t)
+    && (!(scope_fn::base(t) is TyFunction) || env_variable("LOFT_NO_CLOSURE_RENULL") != null) {
     return ir::NdInsert { items: [] };
   }
   transition_free: ir::Node? = null;

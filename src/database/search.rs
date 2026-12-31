@@ -866,8 +866,11 @@ impl Stores {
                 records.push(slot);
             }
         }
-        for rec in &records {
-            self.insert_keyed_copy(dest, rec, tp, parent, parent_tp, field);
+        // `@FR-L-Null` — a write to the collection of an absent record goes nowhere.
+        if !parent.is_null() {
+            for rec in &records {
+                self.insert_keyed_copy(dest, rec, tp, parent, parent_tp, field);
+            }
         }
         if free_source
             && src.store_nr != dest.store_nr

@@ -1,0 +1,494 @@
+=== a_keyed_collection_is_the_map_its_writes_made
+--- file keyed.loft
+struct EH { k: text, v: integer }
+struct CH { m: hash<EH[k]> }
+struct ES { k: text, v: integer }
+struct CS { m: sorted<ES[k]> }
+struct EI { n: integer, k: text, v: integer }
+struct CI { m: index<EI[n, k]> }
+fn h5() {
+  c = CH { m: [] };
+  c.m += [EH { k: "k000", v: 1 }];
+  c.m += [EH { k: "k001", v: 8 }];
+  c.m += [EH { k: "k002", v: 15 }];
+  c.m += [EH { k: "k003", v: 22 }];
+  c.m += [EH { k: "k004", v: 29 }];
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  println("h5 pop={cnt};{out}");
+}
+fn h6() {
+  c = CH { m: [] };
+  c.m += [EH { k: "k000", v: 1 }];
+  c.m += [EH { k: "k001", v: 8 }];
+  c.m += [EH { k: "k002", v: 15 }];
+  c.m += [EH { k: "k003", v: 22 }];
+  c.m += [EH { k: "k004", v: 29 }];
+  c.m += [EH { k: "k005", v: 36 }];
+  c.m["k002"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  println("h6 pop={cnt};{out}");
+}
+fn h8() {
+  c = CH { m: [] };
+  c.m += [EH { k: "k000", v: 1 }];
+  c.m += [EH { k: "k001", v: 8 }];
+  c.m += [EH { k: "k002", v: 15 }];
+  c.m += [EH { k: "k003", v: 22 }];
+  c.m += [EH { k: "k004", v: 29 }];
+  c.m += [EH { k: "k005", v: 36 }];
+  c.m += [EH { k: "k006", v: 43 }];
+  c.m += [EH { k: "k007", v: 50 }];
+  c.m["k000"] = null;
+  c.m["k003"] = null;
+  c.m["k007"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  println("h8 pop={cnt};{out}");
+}
+fn h3() {
+  c = CH { m: [] };
+  c.m += [EH { k: "k000", v: 1 }];
+  c.m += [EH { k: "k001", v: 8 }];
+  c.m += [EH { k: "k002", v: 15 }];
+  c.m["k000"] = null;
+  c.m["k001"] = null;
+  c.m["k002"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  println("h3 pop={cnt};{out}");
+}
+fn s5() {
+  c = CS { m: [] };
+  c.m += [ES { k: "k000", v: 1 }];
+  c.m += [ES { k: "k001", v: 8 }];
+  c.m += [ES { k: "k002", v: 15 }];
+  c.m += [ES { k: "k003", v: 22 }];
+  c.m += [ES { k: "k004", v: 29 }];
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  println("s5 pop={cnt};{out}");
+}
+fn s6() {
+  c = CS { m: [] };
+  c.m += [ES { k: "k000", v: 1 }];
+  c.m += [ES { k: "k001", v: 8 }];
+  c.m += [ES { k: "k002", v: 15 }];
+  c.m += [ES { k: "k003", v: 22 }];
+  c.m += [ES { k: "k004", v: 29 }];
+  c.m += [ES { k: "k005", v: 36 }];
+  c.m["k002"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  println("s6 pop={cnt};{out}");
+}
+fn s8() {
+  c = CS { m: [] };
+  c.m += [ES { k: "k000", v: 1 }];
+  c.m += [ES { k: "k001", v: 8 }];
+  c.m += [ES { k: "k002", v: 15 }];
+  c.m += [ES { k: "k003", v: 22 }];
+  c.m += [ES { k: "k004", v: 29 }];
+  c.m += [ES { k: "k005", v: 36 }];
+  c.m += [ES { k: "k006", v: 43 }];
+  c.m += [ES { k: "k007", v: 50 }];
+  c.m["k000"] = null;
+  c.m["k003"] = null;
+  c.m["k007"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  println("s8 pop={cnt};{out}");
+}
+fn s3() {
+  c = CS { m: [] };
+  c.m += [ES { k: "k000", v: 1 }];
+  c.m += [ES { k: "k001", v: 8 }];
+  c.m += [ES { k: "k002", v: 15 }];
+  c.m["k000"] = null;
+  c.m["k001"] = null;
+  c.m["k002"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  println("s3 pop={cnt};{out}");
+}
+fn i5() {
+  c = CI { m: [] };
+  c.m += [EI { n: 0, k: "x", v: 1 }];
+  c.m += [EI { n: 1, k: "x", v: 8 }];
+  c.m += [EI { n: 2, k: "x", v: 15 }];
+  c.m += [EI { n: 3, k: "x", v: 22 }];
+  c.m += [EI { n: 4, k: "x", v: 29 }];
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.n}={e.v};"; }
+  println("i5 pop={cnt};{out}");
+}
+fn i6() {
+  c = CI { m: [] };
+  c.m += [EI { n: 0, k: "x", v: 1 }];
+  c.m += [EI { n: 1, k: "x", v: 8 }];
+  c.m += [EI { n: 2, k: "x", v: 15 }];
+  c.m += [EI { n: 3, k: "x", v: 22 }];
+  c.m += [EI { n: 4, k: "x", v: 29 }];
+  c.m += [EI { n: 5, k: "x", v: 36 }];
+  c.m[2, "x"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.n}={e.v};"; }
+  println("i6 pop={cnt};{out}");
+}
+fn ix8() {
+  c = CI { m: [] };
+  c.m += [EI { n: 0, k: "x", v: 1 }];
+  c.m += [EI { n: 1, k: "x", v: 8 }];
+  c.m += [EI { n: 2, k: "x", v: 15 }];
+  c.m += [EI { n: 3, k: "x", v: 22 }];
+  c.m += [EI { n: 4, k: "x", v: 29 }];
+  c.m += [EI { n: 5, k: "x", v: 36 }];
+  c.m += [EI { n: 6, k: "x", v: 43 }];
+  c.m += [EI { n: 7, k: "x", v: 50 }];
+  c.m[0, "x"] = null;
+  c.m[3, "x"] = null;
+  c.m[7, "x"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.n}={e.v};"; }
+  println("ix8 pop={cnt};{out}");
+}
+fn i3() {
+  c = CI { m: [] };
+  c.m += [EI { n: 0, k: "x", v: 1 }];
+  c.m += [EI { n: 1, k: "x", v: 8 }];
+  c.m += [EI { n: 2, k: "x", v: 15 }];
+  c.m[0, "x"] = null;
+  c.m[1, "x"] = null;
+  c.m[2, "x"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.n}={e.v};"; }
+  println("i3 pop={cnt};{out}");
+}
+fn h5f() {
+  c = CH { m: [] };
+  c.m += [EH { k: "k000", v: 1 }];
+  c.m += [EH { k: "k001", v: 8 }];
+  c.m += [EH { k: "k002", v: 15 }];
+  c.m += [EH { k: "k003", v: 22 }];
+  c.m += [EH { k: "k004", v: 29 }];
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("h5f pop={cnt};{out}fold={total},{peak};");
+}
+fn h6f() {
+  c = CH { m: [] };
+  c.m += [EH { k: "k000", v: 1 }];
+  c.m += [EH { k: "k001", v: 8 }];
+  c.m += [EH { k: "k002", v: 15 }];
+  c.m += [EH { k: "k003", v: 22 }];
+  c.m += [EH { k: "k004", v: 29 }];
+  c.m += [EH { k: "k005", v: 36 }];
+  c.m["k002"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("h6f pop={cnt};{out}fold={total},{peak};");
+}
+fn h8f() {
+  c = CH { m: [] };
+  c.m += [EH { k: "k000", v: 1 }];
+  c.m += [EH { k: "k001", v: 8 }];
+  c.m += [EH { k: "k002", v: 15 }];
+  c.m += [EH { k: "k003", v: 22 }];
+  c.m += [EH { k: "k004", v: 29 }];
+  c.m += [EH { k: "k005", v: 36 }];
+  c.m += [EH { k: "k006", v: 43 }];
+  c.m += [EH { k: "k007", v: 50 }];
+  c.m["k000"] = null;
+  c.m["k003"] = null;
+  c.m["k007"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("h8f pop={cnt};{out}fold={total},{peak};");
+}
+fn h3f() {
+  c = CH { m: [] };
+  c.m += [EH { k: "k000", v: 1 }];
+  c.m += [EH { k: "k001", v: 8 }];
+  c.m += [EH { k: "k002", v: 15 }];
+  c.m["k000"] = null;
+  c.m["k001"] = null;
+  c.m["k002"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("h3f pop={cnt};{out}fold={total},{peak};");
+}
+fn s5f() {
+  c = CS { m: [] };
+  c.m += [ES { k: "k000", v: 1 }];
+  c.m += [ES { k: "k001", v: 8 }];
+  c.m += [ES { k: "k002", v: 15 }];
+  c.m += [ES { k: "k003", v: 22 }];
+  c.m += [ES { k: "k004", v: 29 }];
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("s5f pop={cnt};{out}fold={total},{peak};");
+}
+fn s6f() {
+  c = CS { m: [] };
+  c.m += [ES { k: "k000", v: 1 }];
+  c.m += [ES { k: "k001", v: 8 }];
+  c.m += [ES { k: "k002", v: 15 }];
+  c.m += [ES { k: "k003", v: 22 }];
+  c.m += [ES { k: "k004", v: 29 }];
+  c.m += [ES { k: "k005", v: 36 }];
+  c.m["k002"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("s6f pop={cnt};{out}fold={total},{peak};");
+}
+fn s8f() {
+  c = CS { m: [] };
+  c.m += [ES { k: "k000", v: 1 }];
+  c.m += [ES { k: "k001", v: 8 }];
+  c.m += [ES { k: "k002", v: 15 }];
+  c.m += [ES { k: "k003", v: 22 }];
+  c.m += [ES { k: "k004", v: 29 }];
+  c.m += [ES { k: "k005", v: 36 }];
+  c.m += [ES { k: "k006", v: 43 }];
+  c.m += [ES { k: "k007", v: 50 }];
+  c.m["k000"] = null;
+  c.m["k003"] = null;
+  c.m["k007"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("s8f pop={cnt};{out}fold={total},{peak};");
+}
+fn s3f() {
+  c = CS { m: [] };
+  c.m += [ES { k: "k000", v: 1 }];
+  c.m += [ES { k: "k001", v: 8 }];
+  c.m += [ES { k: "k002", v: 15 }];
+  c.m["k000"] = null;
+  c.m["k001"] = null;
+  c.m["k002"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.k}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("s3f pop={cnt};{out}fold={total},{peak};");
+}
+fn i5f() {
+  c = CI { m: [] };
+  c.m += [EI { n: 0, k: "x", v: 1 }];
+  c.m += [EI { n: 1, k: "x", v: 8 }];
+  c.m += [EI { n: 2, k: "x", v: 15 }];
+  c.m += [EI { n: 3, k: "x", v: 22 }];
+  c.m += [EI { n: 4, k: "x", v: 29 }];
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.n}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("i5f pop={cnt};{out}fold={total},{peak};");
+}
+fn i6f() {
+  c = CI { m: [] };
+  c.m += [EI { n: 0, k: "x", v: 1 }];
+  c.m += [EI { n: 1, k: "x", v: 8 }];
+  c.m += [EI { n: 2, k: "x", v: 15 }];
+  c.m += [EI { n: 3, k: "x", v: 22 }];
+  c.m += [EI { n: 4, k: "x", v: 29 }];
+  c.m += [EI { n: 5, k: "x", v: 36 }];
+  c.m[2, "x"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.n}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("i6f pop={cnt};{out}fold={total},{peak};");
+}
+fn ix8f() {
+  c = CI { m: [] };
+  c.m += [EI { n: 0, k: "x", v: 1 }];
+  c.m += [EI { n: 1, k: "x", v: 8 }];
+  c.m += [EI { n: 2, k: "x", v: 15 }];
+  c.m += [EI { n: 3, k: "x", v: 22 }];
+  c.m += [EI { n: 4, k: "x", v: 29 }];
+  c.m += [EI { n: 5, k: "x", v: 36 }];
+  c.m += [EI { n: 6, k: "x", v: 43 }];
+  c.m += [EI { n: 7, k: "x", v: 50 }];
+  c.m[0, "x"] = null;
+  c.m[3, "x"] = null;
+  c.m[7, "x"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.n}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("i8f pop={cnt};{out}fold={total},{peak};");
+}
+fn i3f() {
+  c = CI { m: [] };
+  c.m += [EI { n: 0, k: "x", v: 1 }];
+  c.m += [EI { n: 1, k: "x", v: 8 }];
+  c.m += [EI { n: 2, k: "x", v: 15 }];
+  c.m[0, "x"] = null;
+  c.m[1, "x"] = null;
+  c.m[2, "x"] = null;
+  cnt: integer = 0;
+  out: text = "";
+  for e in c.m { cnt += 1; out += "{e.n}={e.v};"; }
+  sumfn = fn(a: integer, b: integer) -> integer { a + b };
+  maxfn = fn(a: integer, b: integer) -> integer { if a > b { a } else { b } };
+  total: integer = 0;
+  peak: integer = 0;
+  for e in c.m { total = sumfn(total, e.v); peak = maxfn(peak, e.v); }
+  println("i3f pop={cnt};{out}fold={total},{peak};");
+}
+fn main() {
+  h5();
+  h6();
+  h8();
+  h3();
+  s5();
+  s6();
+  s8();
+  s3();
+  i5();
+  i6();
+  ix8();
+  i3();
+  h5f();
+  h6f();
+  h8f();
+  h3f();
+  s5f();
+  s6f();
+  s8f();
+  s3f();
+  i5f();
+  i6f();
+  ix8f();
+  i3f();
+}
+--- loft 0 --no-warnings --interpret keyed.loft
+h5 pop=5;k000=1;k001=8;k002=15;k003=22;k004=29;
+h6 pop=5;k000=1;k001=8;k003=22;k004=29;k005=36;
+h8 pop=5;k001=8;k002=15;k004=29;k005=36;k006=43;
+h3 pop=0;
+s5 pop=5;k000=1;k001=8;k002=15;k003=22;k004=29;
+s6 pop=5;k000=1;k001=8;k003=22;k004=29;k005=36;
+s8 pop=5;k001=8;k002=15;k004=29;k005=36;k006=43;
+s3 pop=0;
+i5 pop=5;0=1;1=8;2=15;3=22;4=29;
+i6 pop=5;0=1;1=8;3=22;4=29;5=36;
+ix8 pop=5;1=8;2=15;4=29;5=36;6=43;
+i3 pop=0;
+h5f pop=5;k000=1;k001=8;k002=15;k003=22;k004=29;fold=75,29;
+h6f pop=5;k000=1;k001=8;k003=22;k004=29;k005=36;fold=96,36;
+h8f pop=5;k001=8;k002=15;k004=29;k005=36;k006=43;fold=131,43;
+h3f pop=0;fold=0,0;
+s5f pop=5;k000=1;k001=8;k002=15;k003=22;k004=29;fold=75,29;
+s6f pop=5;k000=1;k001=8;k003=22;k004=29;k005=36;fold=96,36;
+s8f pop=5;k001=8;k002=15;k004=29;k005=36;k006=43;fold=131,43;
+s3f pop=0;fold=0,0;
+i5f pop=5;0=1;1=8;2=15;3=22;4=29;fold=75,29;
+i6f pop=5;0=1;1=8;3=22;4=29;5=36;fold=96,36;
+i8f pop=5;1=8;2=15;4=29;5=36;6=43;fold=131,43;
+i3f pop=0;fold=0,0;
+--- loft 0 --no-warnings --native keyed.loft
+h5 pop=5;k000=1;k001=8;k002=15;k003=22;k004=29;
+h6 pop=5;k000=1;k001=8;k003=22;k004=29;k005=36;
+h8 pop=5;k001=8;k002=15;k004=29;k005=36;k006=43;
+h3 pop=0;
+s5 pop=5;k000=1;k001=8;k002=15;k003=22;k004=29;
+s6 pop=5;k000=1;k001=8;k003=22;k004=29;k005=36;
+s8 pop=5;k001=8;k002=15;k004=29;k005=36;k006=43;
+s3 pop=0;
+i5 pop=5;0=1;1=8;2=15;3=22;4=29;
+i6 pop=5;0=1;1=8;3=22;4=29;5=36;
+ix8 pop=5;1=8;2=15;4=29;5=36;6=43;
+i3 pop=0;
+h5f pop=5;k000=1;k001=8;k002=15;k003=22;k004=29;fold=75,29;
+h6f pop=5;k000=1;k001=8;k003=22;k004=29;k005=36;fold=96,36;
+h8f pop=5;k001=8;k002=15;k004=29;k005=36;k006=43;fold=131,43;
+h3f pop=0;fold=0,0;
+s5f pop=5;k000=1;k001=8;k002=15;k003=22;k004=29;fold=75,29;
+s6f pop=5;k000=1;k001=8;k003=22;k004=29;k005=36;fold=96,36;
+s8f pop=5;k001=8;k002=15;k004=29;k005=36;k006=43;fold=131,43;
+s3f pop=0;fold=0,0;
+i5f pop=5;0=1;1=8;2=15;3=22;4=29;fold=75,29;
+i6f pop=5;0=1;1=8;3=22;4=29;5=36;fold=96,36;
+i8f pop=5;1=8;2=15;4=29;5=36;6=43;fold=131,43;
+i3f pop=0;fold=0,0;
+=== a_function_no_backend_carries_is_refused_by_its_name
+--- file bare.loft
+fn store_memory_dest() -> integer;
+#native
+fn up() -> integer { store_memory_dest() }
+fn main() { println("{up()}"); }
+--- loft 2 LOFT_ERRORS=compact --native bare.loft
+loft: the C backend does not carry this program yet: store_memory_dest: native store_memory_dest (%%)

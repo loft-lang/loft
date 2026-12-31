@@ -552,7 +552,11 @@ impl Scopes<'_> {
                     ls.extend(post);
                 }
             }
-            let call_release = call_rebind.map(|(_, post)| post).unwrap_or_default();
+            let call_release = call_rebind.map_or_else(Vec::new, |(_, post)| {
+                let mut after = self.spent_givers(v);
+                after.extend(post);
+                after
+            });
             if rebind_is_group {
                 at_end.extend(rebind_release);
                 at_end.extend(call_release);

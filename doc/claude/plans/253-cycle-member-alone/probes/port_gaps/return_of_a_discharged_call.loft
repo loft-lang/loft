@@ -1,0 +1,5 @@
+// @PLN253: the port refuses a returned call discharged with `!` ("a `return` of a record that is not a literal: block ncr"); expected 7.
+enum N { Leaf { v: integer }, Pair { w: integer } }
+fn f1(p: N, k: integer, d: integer) -> N { return f2(p, k)!; }
+fn f2(p: N, k: integer) -> N? { if k == 3 { return null; } p }
+fn main() { a = Leaf { v: 7 }; b = f1(a, 1, 3); if b is Leaf { v } { println("{v}"); } }

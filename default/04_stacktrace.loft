@@ -13,16 +13,16 @@
 /// recover the concrete value from a StackFrame's argument list.
 pub enum ArgValue {
   NullVal,
-  BoolVal { b: boolean },
+  BoolVal { pub b: boolean },
   IntVal { pub n: integer },
   LongVal { pub n: i64 },
-  FloatVal { f: f64 },
-  SingleVal { f: single },
-  CharVal { c: character },
+  FloatVal { pub f: f64 },
+  SingleVal { pub f: single },
+  CharVal { pub c: character },
   TextVal { pub t: text },
-  RefVal { store: integer, rec: integer, pos: integer },
-  FnVal { d_nr: integer },
-  OtherVal { description: text },
+  RefVal { pub store: integer, pub rec: integer, pub pos: integer },
+  FnVal { pub d_nr: integer },
+  OtherVal { pub description: text },
 }
 
 /// One function argument in a stack frame.
@@ -35,14 +35,14 @@ pub struct ArgInfo {
 /// One local variable or parameter in a stack frame (see `stack_trace`).
 pub struct VarInfo {
   pub name: text,
-  type_name: text,
+  pub type_name: text,
   pub value: ArgValue,
 }
 
 /// One call frame in the stack trace.
 pub struct StackFrame {
   pub function: text,
-  file: text,
+  pub file: text,
   pub line: integer,
   pub arguments: vector<ArgInfo>,
   pub variables: vector<VarInfo>,

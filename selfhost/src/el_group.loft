@@ -15,6 +15,7 @@ use el_types;
 use el_schema;
 use el_ex_object;
 use el_ex_place;
+use el_ex_place_type;
 use el_ex_append;
 use el_ex_member;
 use el_ex_name;
@@ -26,6 +27,7 @@ use el_link_records;
 use el_convert;
 use el_diag;
 use binds;
+use el_group_several;
 
 pub GROUP_WRITE = "group_write";
 pub GROUP_ELEM_WRITE = "group_elem_write";
@@ -33,13 +35,27 @@ pub GROUP_ELEM_WRITE = "group_elem_write";
 // One record type a collection field may be read from: `tag` is the ordinal of the variant the value
 // must hold (0 where nothing is to be asked) and `value` that value; `place` is the field read, its
 // guard kept, `base` the record it reads, `tp` the record's schema type, `off` the field's position.
-pub struct Holder { tag: integer, value: ir::Node, place: ir::Node, base: ir::Node, pub tp: integer, pub off: integer }
+// `link` is the link the list was named by where it may name another list of the record
+// (`el_group_several`): the member is not known, and the place written is the link's.
+pub struct Holder { tag: integer, value: ir::Node, pub place: ir::Node, pub base: ir::Node, pub tp: integer, pub off: integer, pub link: ir::Node = ir::NdNull }
 
 // `Parser::group_holders`: the record types the collection field `coll` may be read from.  A field of
 // a struct has one.  A field of a struct enum's value has one for each variant that keeps this field at
 // this place, less those a tag test around the read or the arm it stands in rules out.  Empty for any
 // other place.
 pub fn holders(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<Holder> {
+  link = el_group_several::link_of(e, vars, coll);
+  c = if link is NdNull { null } else { el_group_several::captured(e, coll) };
+  hs = holders_read(e, vars, if c == null { coll } else { el_link_records::captured_list(e, c!) });
+  if !(link is NdNull) {
+    for h in hs {
+      hs[h#index].link = link;
+    }
+  }
+  hs
+}
+
+fn holders_read(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<Holder> {
   place = el_walk_places::through_null_arm(e, coll);
   match place {
     // A pattern's payload binding, or a `&` link: the field it was bound from.
@@ -105,7 +121,7 @@ fn variant_holders(e: el::El, vars: el_vars::Vars, read: ir::Node, base: ir::Nod
   args = match read { NdCall { args: ra } => ra, _ => [] };
   off = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
   content = match el_ir::unspan(args[2] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
-  btp = el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, base)));
+  btp = el_types::base(el_types::peel_link(el_ex_place_type::place_type(e, vars, base)));
   en = el_types::struct_enum_def(btp);
   if en < 0 || off < 0 || is_nullable_wrapper(e, btp) {
     return [];
@@ -179,7 +195,7 @@ pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link:
   if known >= 0 && record == ir::NdVar { n: known } {
     return null;
   }
-  def = if own { record_def(e, first.tp) } else { el_types::struct_enum_def(el_types::base(el_types::peel_link(el_ex_place::place_type(e, vars, record)))) };
+  def = if own { record_def(e, first.tp) } else { el_types::struct_enum_def(el_types::base(el_types::peel_link(el_ex_place_type::place_type(e, vars, record)))) };
   if def < 0 {
     return null;
   }
@@ -554,7 +570,7 @@ pub fn refile_after_sort(e: el::El, vars: el_vars::Vars, call: Ex) -> Ex {
       }
       list_tp = match el_ir::unspan(args[0]!) {
         NdBlock { block } => block[0]!.result[0] ?? ir::TyVoid,
-        _ => el_types::base(el_ex_place::place_type(e, vars, checked_read(args[0]!) ?? args[0]!))
+        _ => el_types::base(el_ex_place_type::place_type(e, vars, checked_read(args[0]!) ?? args[0]!))
       };
       opened = open_checked(e, vars, args[0]!, list_tp, beside: [for a in args[1..] { a }]);
       resets = sibling_resets(e, vars, el_ir::unspan(opened.place));
@@ -643,8 +659,11 @@ pub fn record_origin(vars: el_vars::Vars, link: integer, read: ir::Node, def: in
 }
 
 // A write to link `link` is a write to the field `field` of `held` (`Vars.field_links`).
-fn record_target(e: el::El, vars: el_vars::Vars, link: integer, held: integer, field: text) {
-  e.p.nodes += [SName { at: e.at, name: el_vars::name_of(vars, held), member: "", made: el_vars::made(vars, held) }];
+pub fn record_target(e: el::El, vars: el_vars::Vars, link: integer, held: integer, field: text) {
+  name = el_vars::name_of(vars, held);
+  // (A parameter counts as named by the program, and is found under the name the compiler made for it.)
+  made = el_vars::made(vars, held) || el_vars::var(vars, name, el_vars::Made) == held;
+  e.p.nodes += [SName { at: e.at, name: name, member: "", made: made }];
   e.p.nodes += [SMember { at: e.at, e: len(e.p.nodes) - 1, name: field, args: [], call: false }];
   target = len(e.p.nodes) - 1;
   at = el_vars::field_link_at(vars, link);
@@ -708,6 +727,12 @@ pub fn field_at(e: el::El, tp: integer, off: integer) -> integer {
 
 // The members of the group the held field is in, itself among them; empty for a field of no group.
 pub fn members(e: el::El, h: Holder) -> vector<el_ex_object::GroupMember> { el_ex_object::keyed_group_members(e, h.tp, h.off) }
+
+// The members a write through the held field owes: every other one, and each where the list is one of
+// several.
+fn others(e: el::El, h: Holder) -> vector<el_ex_object::GroupMember> {
+  [for m in members(e, h) if m.off != h.off || !(h.link is NdNull) { m }]
+}
 
 // Is the collection field `coll` a member of a group in any record it may be read from?
 pub fn grouped(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> boolean {
@@ -777,7 +802,7 @@ fn by_holder(e: el::El, hs: vector<Holder>, build: fn(Holder) -> vector<ir::Node
 // member the removal is spelled through releases it.  Each reads the record's key, so these come first.
 pub fn sibling_unlinks(e: el::El, vars: el_vars::Vars, coll: ir::Node, rec: ir::Node) -> vector<ir::Node> {
   by_holder(e, holders(e, vars, coll), |h| {
-    [for m in members(e, h) if m.off != h.off { el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(h.place, m.off, m.content), rec, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }]) }]
+    [for m in others(e, h) { el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(h.place, m.off, m.content), rec, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }]) }]
   })
 }
 
@@ -867,8 +892,12 @@ pub fn filed_apart(e: el::El, vars: el_vars::Vars, place: ir::Node, built: ir::N
   ex(ir::NdNull, ir::TyVoid)
 }
 
-// `Parser::keyed_sibling_view_resets`: every other member of the group forgets its records.
+// `Parser::keyed_sibling_view_resets`: every other member of the group forgets its records.  A link to
+// one of several lists owes none: its records enter one by one (`el_group_several::by_record`).
 pub fn sibling_resets(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<ir::Node> {
+  if !(el_group_several::link_of(e, vars, coll) is NdNull) {
+    return [];
+  }
   by_holder(e, holders(e, vars, coll), |h| {
     [for m in members(e, h) if m.off != h.off { el::cl(e, "OpClearKeyed", [el_ex_object::keyed_field_at(h.place, m.off, m.content), ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }]) }]
   })
@@ -877,7 +906,7 @@ pub fn sibling_resets(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<
 // `Parser::keyed_sibling_view_fills` (loft#1152): after a whole-vector write to `coll`, one
 // `OpIndexGroup` per other member of its group.
 pub fn sibling_fills(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<ir::Node> {
-  if e.first_pass {
+  if e.first_pass || !(el_group_several::link_of(e, vars, coll) is NdNull) {
     return [];
   }
   by_holder(e, holders(e, vars, coll), |h| {

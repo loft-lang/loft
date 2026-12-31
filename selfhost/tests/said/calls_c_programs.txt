@@ -1005,6 +1005,7 @@ warning: a nullable `integer?` is stored into the return value of the non-null t
 
 note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
 === a_shipped_page_takes_no_switch_from_its_url
+--- needs node clang wasm-ld wasm-opt
 --- file page.loft
 fn main() {
   println("page");
@@ -1680,6 +1681,12 @@ loft: store memory limit reached — 800 B in use, limit 1.0 MiB
   the growth that crossed it
     a store of type `main_vector<integer>` (kt=%%) growing 800 B → 8.0 MiB
 
+  where the memory is
+    main_vector<integer>     kt=%%         800 B  in 1 store
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
+
   Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
 --- loft 0 --native-c <d>/grow.loft
 1048576
@@ -1709,6 +1716,7 @@ warning[loop-without-end]: this `while` has no end of its own and does not say w
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 [timeout] deadline reached after 1s (graceful)
 === native_c_html_page_runs_its_program
+--- needs node clang wasm-ld wasm-opt
 --- file page.loft
 struct P { k: integer, v: text }
 fn main() {

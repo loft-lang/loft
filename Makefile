@@ -767,6 +767,8 @@ view-refresh:
 # Scans the repo for @P-id / @PLAN-id references, writes
 # index/tags.json.  See doc/claude/plans/37-tracker-index/.
 # CLI query wrapper (`scripts/idx`) lands in plan-37 phase 01.
+# The loft that scans; a check that built another one names it.
+INDEX_LOFT ?= ./target/release/loft
 index:  ## Refresh index/tags.json via the loft scanner
 	@# @PLAN37 phase 07 sub-commits A.5→J: scan.loft is now the
 	@# sole canonical scanner; the legacy bash scan.sh + the
@@ -778,7 +780,7 @@ index:  ## Refresh index/tags.json via the loft scanner
 	@# captures one, the terminal shows the other.  The
 	@# `--no-warnings` flag (@P282 close) keeps stdout free of
 	@# the loft compiler's warning preamble.
-	@if [ ! -x target/release/loft ]; then \
+	@if [ ! -x $(INDEX_LOFT) ]; then \
 	    echo "host loft binary missing; run: cargo build --release"; exit 1; \
 	fi
 	@mkdir -p index
@@ -787,7 +789,7 @@ index:  ## Refresh index/tags.json via the loft scanner
 	@# compile costs seconds, but the per-source cache
 	@# (tools/indexer/src/.loft/cache/) survives across runs, so the
 	@# everyday `make index` invocation is the warm path.
-	@LOFT_INDEX_BUCKETED=1 ./target/release/loft --ship --no-warnings --lib lib/ \
+	@LOFT_INDEX_BUCKETED=1 $(INDEX_LOFT) --ship --no-warnings --lib lib/ \
 	    tools/indexer/src/scan.loft > index/tags.json
 
 index-install-hook:
