@@ -58,6 +58,10 @@ LABELS = {
 # Jobs that REPORT on the others and fail only because they did; filing them repeats
 # the failure they report.
 META_JOB = re.compile(r"→ tracked issue|Daily status|Nightly health|^notify$", re.I)
+# A run of which ONE leg is read: its other legs are workflows that report their own runs, and a
+# step is reported once.  The workflow's name → (what the leg's jobs begin with, the workflow the
+# rows belong to).
+ONE_LEG = {"Release gate": ("switch-ab.yml / ", "switch-ab")}
 
 # ── the extractor: a pure function of the log text ─────────────────────────────
 
@@ -270,6 +274,15 @@ def jobs_of(r: str, run: dict) -> list[dict]:
         page += 1
 
 
+def own_jobs(run: dict, jobs: list[dict]) -> tuple[str, list[dict]]:
+    """The workflow a run's rows stand under, and the jobs that are its own to report, each by the
+    name it has in that workflow."""
+    if run["name"] not in ONE_LEG:
+        return run["name"], jobs
+    prefix, workflow = ONE_LEG[run["name"]]
+    return workflow, [{**j, "name": j["name"][len(prefix):]} for j in jobs if j["name"].startswith(prefix)]
+
+
 def pr_of(r: str, run: dict) -> int | None:
     # Only a `pull_request` run speaks for a PR: a dispatch or push on a branch that HAS
     # an open PR is that branch's own evidence and lists the PR all the same.
@@ -299,7 +312,7 @@ def main_conclusions(r: str, run: dict, default: str) -> tuple[dict, dict | None
     # failure was already there.
     for other in runs["workflow_runs"]:
         if other["id"] != run["id"] and other["event"] != "pull_request" and other["created_at"] < run["created_at"]:
-            return {j["name"]: j["conclusion"] for j in jobs_of(r, other)}, other
+            return {j["name"]: j["conclusion"] for j in own_jobs(other, jobs_of(r, other))[1]}, other
     return {}, None
 
 
@@ -356,10 +369,12 @@ def findings(r: str, run_id: str) -> tuple[dict, list[dict], dict]:
     if pr is None and run["head_branch"] != default:
         ctx["skipped"] = f"a {run['event']} run on `{run['head_branch']}` — only PRs and `{default}` file"
         return ctx, [], {}
-    jobs = jobs_of(r, run)
+    workflow, jobs = own_jobs(run, jobs_of(r, run))
     required = required_names(r, pr, run["head_sha"]) if pr else set()
     on_main, main_run = main_conclusions(r, run, default)
     ctx["main_run"] = main_run
+    ctx["one_leg"] = run["name"] in ONE_LEG
+    run = ctx["run"] = {**run, "name": workflow}
     out = []
     for j in jobs:
         if META_JOB.search(j["name"]) or j["name"] in required:
@@ -598,7 +613,9 @@ def process(run_id: str, dry: bool) -> int:
     pr_summary(ctx, items, n, dry)
     # A run whose every failure was the RUNNER's is retried once: nothing of loft's failed.
     run = ctx["run"]
-    if items and all(d["kind"] == "infra" for d in items) and run["run_attempt"] == 1 and not dry:
+    # Not one that reports a single leg: its other legs' failures are not known here.
+    retry = items and all(d["kind"] == "infra" for d in items) and not ctx["one_leg"]
+    if retry and run["run_attempt"] == 1 and not dry:
         gh("run", "rerun", str(run["id"]), "--failed", check=False)
     print(f"\n{len(items)} red step(s) in run {run_id}; combined issue {n or '(none — all green)'}")
     return 0
@@ -671,6 +688,13 @@ def selftest() -> int:
     update_state(st, *fake(3, []))
     if st["sections"] or "Nothing is red." not in render(st, "main")[1]:
         print("FAIL combined state: a green run must empty its section")
+        bad += 1
+    # Of a release gate's run one leg is read, under the name its own workflow gives it; of any
+    # other run every job.
+    gate = [{"name": "switch-ab.yml / on against off (1/1)"}, {"name": "ci.yml / Clippy"}, {"name": "verdict"}]
+    if own_jobs({"name": "Release gate"}, gate) != ("switch-ab", [{"name": "on against off (1/1)"}]) \
+            or own_jobs({"name": "CI"}, gate) != ("CI", gate):
+        print("FAIL one leg: a gate run reports its switch-ab leg and nothing else")
         bad += 1
     # A job without a machine is no green one; a run a newer push stopped is not reported.
     lost = {"conclusion": "cancelled", "steps": []}
