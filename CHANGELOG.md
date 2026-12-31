@@ -1241,6 +1241,15 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A copy keeps its value when the original is written through an enum or a function.**  After `t = p`, a
+call that wrote the record `p` names could change `t` too, when it reached the record inside an enum's
+variant, through a function that had captured it, or through an argument written as an `if` or a `match`.
+The item of a `for` over `list.filter(…)` or over a generator of your own changed the same way
+(loft#3639).
+
+**In a compiled program, a copy that steps into its own child stays a copy.**  After
+`t = r; t = t.kids[0];` a later write to `r` was read through `t` (loft#3640).
+
 **An assignment that is left writes nothing.**  `v += [x, if x == 3 { continue; } else { 9 }]` left a lone 3 in
 `v`, and `break`, `return` and `?? continue` did the same, in a text, a list, a record, a tuple and a keyed list, with
 `=` and with `+=`.  `t = "<{x}{y ?? continue}>"` left half a text, and `v = f(x) ?? continue` an empty list.  The

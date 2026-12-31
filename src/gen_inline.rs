@@ -393,7 +393,9 @@ fn yielded_var(data: &Data, yielded: &Value) -> Option<u16> {
 
 /// Does loft function `f` only READ the heap value it is handed at position `i`?  It, and
 /// what it calls, write nothing through that parameter, and it is no `&` link.  A function
-/// without a loft body is taken to write: every fallback here keeps the copy.
+/// without a loft body is taken to write: every fallback here keeps the copy.  So is one handed
+/// a value that can carry a function: calling it is no write through the parameter, and its
+/// captures are written.
 fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
     let def = data.def(f);
     if def.name.starts_with("Op") || !def.is_loft_defined() || matches!(def.code(), Value::Null) {
@@ -402,7 +404,9 @@ fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
     let Some(&p) = def.variables.arguments().get(i) else {
         return false;
     };
-    !matches!(def.variables.tp(p).base(), Type::RefVar(_))
+    let tp = def.variables.tp(p);
+    !matches!(tp.base(), Type::RefVar(_))
+        && !crate::copy_view::carries_a_function(data, tp)
         && !crate::use_analysis::params_written_through(data, f).contains(&p)
 }
 
@@ -678,12 +682,9 @@ fn undisturbed(
                         {
                             continue;
                         }
-                        let reaches = match a.unspan() {
-                            Value::Block(b) | Value::Loop(b) => reach.reaches(&b.result),
-                            Value::Insert(_) | Value::Set(..) => true,
-                            _ => crate::copy_view::operand_reaches(a, r.vars, data, &reach),
-                        };
-                        if reaches && !reads_argument(data, *op, i) {
+                        if crate::copy_view::operand_reaches(a, r.vars, data, &reach)
+                            && !reads_argument(data, *op, i)
+                        {
                             why = Some("the turn can write a record of the item's type");
                             return;
                         }

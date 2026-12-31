@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-CopyView` — `t = p` copies (`@FR-B-Copy`), and the copy is a view only where nothing in
+// `t`'s live range can write a record of its type.  What a call can write is asked of what its
+// arguments can hold, and an argument holds a record in more ways than through a struct's fields:
+// inside an enum's variant, and in what a function it carries has captured.  Each routine binds `t`,
+// makes the call that writes 99 over the record `t` was copied from, and adds `t.x + t.y`: 1 + 2.
+//
+// HOLDS: 3 for every form, on both backends, and the write seen by the caller (99).
+// CHANNEL: the asserts.
+
+struct P { x: integer, y: integer }
+struct S { ps: vector<P> }
+enum E { V { s: S }, C }
+enum G<T> { Full { v: T }, Empty }
+struct HoldsE { e: E }
+struct HoldsF { f: fn(integer) -> integer }
+
+fn mk() -> S { S { ps: [P { x: 1, y: 2 }] } }
+fn in_enum() -> E { V { s: mk() } }
+
+fn write(s: S) { s.ps[0].x = 99; }
+fn write_enum(e: E) { match e { V { s } => { s.ps[0].x = 99; }, C => {} } }
+fn write_generic(g: G<S>) { match g { Full { v } => { v.ps[0].x = 99; }, Empty => {} } }
+fn write_field(h: HoldsE) { write_enum(h.e); }
+fn write_list(l: vector<E>) { write_enum(l[0]!); }
+fn call(f: fn(integer) -> integer) { _ = f(99); }
+fn call_const(f: const fn(integer) -> integer) { _ = f(99); }
+fn call_field(h: const HoldsF) { _ = (h.f)(99); }
+fn run_out(g: iterator<integer>) { for _ in g { } }
+fn steps(s: S) -> iterator<integer> { s.ps[0].x = 99; yield 1; }
+
+// how the argument holds the record
+fn by_enum(s: S, e: E) -> integer { n = 0; for p in s.ps { t = p; write_enum(e); n += t.x + t.y; } n }
+fn by_generic(s: S, g: G<S>) -> integer { n = 0; for p in s.ps { t = p; write_generic(g); n += t.x + t.y; } n }
+fn by_field(s: S, h: HoldsE) -> integer { n = 0; for p in s.ps { t = p; write_field(h); n += t.x + t.y; } n }
+fn by_list(s: S, l: vector<E>) -> integer { n = 0; for p in s.ps { t = p; write_list(l); n += t.x + t.y; } n }
+fn by_function(s: S, f: fn(integer) -> integer) -> integer { n = 0; for p in s.ps { t = p; call(f); n += t.x + t.y; } n }
+fn by_const_function(s: S, f: fn(integer) -> integer) -> integer {
+  n = 0;
+  for p in s.ps { t = p; call_const(f); n += t.x + t.y; }
+  n
+}
+fn by_function_field(s: S, h: HoldsF) -> integer { n = 0; for p in s.ps { t = p; call_field(h); n += t.x + t.y; } n }
+fn by_generator(s: S) -> integer {
+  g = steps(s);
+  n = 0;
+  for p in s.ps { t = p; run_out(g); n += t.x + t.y; }
+  n
+}
+
+// how the argument is written
+fn as_choice(s: S, o: S, c: boolean) -> integer {
+  n = 0;
+  for p in s.ps { t = p; write(if c { s } else { o }); n += t.x + t.y; }
+  n
+}
+fn as_match(s: S, e: E) -> integer {
+  n = 0;
+  for p in s.ps { t = p; write(match e { V { s: q } => q, C => s }); n += t.x + t.y; }
+  n
+}
+
+fn test_a_variant_holds_the_record() {
+  a = in_enum();
+  match a { V { s } => assert(by_enum(s, a) == 3 and s.ps[0].x == 99, "enum: {a}"), C => assert(false, "no V") }
+  g: G<S> = Full { v: mk() };
+  match g { Full { v } => assert(by_generic(v, g) == 3 and v.ps[0].x == 99, "generic enum"), Empty => assert(false, "no Full") }
+  h = HoldsE { e: in_enum() };
+  match h.e { V { s } => assert(by_field(s, h) == 3 and s.ps[0].x == 99, "an enum field: {h}"), C => assert(false, "no V") }
+  l: vector<E> = [in_enum()];
+  match l[0] { V { s } => assert(by_list(s, l) == 3 and s.ps[0].x == 99, "a list of enums: {l}"), C => assert(false, "no V") }
+}
+
+fn test_a_function_holds_the_record() {
+  a = mk();
+  assert(by_function(a, fn(i: integer) -> integer { a.ps[0].x = i; i }) == 3 and a.ps[0].x == 99, "function: {a}");
+  b = mk();
+  assert(by_const_function(b, fn(i: integer) -> integer { b.ps[0].x = i; i }) == 3 and b.ps[0].x == 99, "const function: {b}");
+  c = mk();
+  h = HoldsF { f: fn(i: integer) -> integer { c.ps[0].x = i; i } };
+  assert(by_function_field(c, h) == 3 and c.ps[0].x == 99, "a function field: {c}");
+  d = mk();
+  assert(by_generator(d) == 3 and d.ps[0].x == 99, "generator: {d}");
+}
+
+fn test_the_argument_is_a_choice() {
+  a = mk();
+  assert(as_choice(a, mk(), true) == 3 and a.ps[0].x == 99, "if: {a}");
+  e = in_enum();
+  match e { V { s } => assert(as_match(s, e) == 3 and s.ps[0].x == 99, "match: {e}"), C => assert(false, "no V") }
+}
