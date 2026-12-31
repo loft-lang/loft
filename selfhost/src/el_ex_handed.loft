@@ -13,6 +13,7 @@ use el_vars;
 use el_types;
 use binds;
 use ir_pass_tree;
+use scope_displaced_closure;
 use el_ex_generic;
 use el_ex_instance;
 use el_ex_instance_rewrite;
@@ -443,10 +444,14 @@ fn handed_up(n: ir::Node) -> ir::Node {
 }
 
 // `names_stores`: is every value the branches of `n` end in a name, or a member of a named tuple?  They
-// go into `out`.  Any other value may be a store that a copy would leave behind.
-fn names_stores(n: ir::Node, out: &vector<integer>) -> boolean {
+// go into `out`.  Any other value may be a store that a copy would leave behind; a branch that leaves
+// hands up none.
+fn names_stores(e: el::El, n: ir::Node, out: &vector<integer>) -> boolean {
+  if scope_displaced_closure::leaves(n, [el::def_nr(e, "n_exit"), el::def_nr(e, "n_panic")]) {
+    return true;
+  }
   match handed_up(n) {
-    NdIf { t, f } => names_stores(t, out) && names_stores(f, out),
+    NdIf { t, f } => names_stores(e, t, out) && names_stores(e, f, out),
     NdVar { n: x } => {
       out += [x];
       true
@@ -508,7 +513,7 @@ fn names_to_own(e: el::El, vars: el_vars::Vars, code: ir::Node, rebound: vector<
       continue;
     }
     named: vector<integer> = [];
-    if lends_its_answer(e, s.rhs) || (handed_up(s.rhs) is NdIf && names_stores(s.rhs, named)) {
+    if lends_its_answer(e, s.rhs) || (handed_up(s.rhs) is NdIf && names_stores(e, s.rhs, named)) {
       out += [v];
     }
   }
@@ -546,7 +551,7 @@ fn own_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer, rhs: ir::No
   // is written again.
   owning = hd.owning.contains(v);
   named: vector<integer> = [];
-  if (owning || handed_up(rhs) is NdIf) && names_stores(rhs, named) {
+  if (owning || handed_up(rhs) is NdIf) && names_stores(e, rhs, named) {
     foreign = len([for dp in el_types::deps(el_vars::tp(vars, v)) if !named.contains(dp) { 1 }]) > 0;
     again = hd.rebound.contains(v) || len([for x in named if hd.rebound.contains(x) { 1 }]) > 0;
     if (owning || !foreign) && again {

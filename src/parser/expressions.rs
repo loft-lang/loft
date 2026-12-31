@@ -1791,6 +1791,7 @@ impl Parser {
             if !self.in_loop {
                 diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
             }
+            self.value_left(Some(0));
             *val = Value::Continue(0);
             Type::Never
         } else if self.lexer.has_token("break") {
@@ -1825,8 +1826,10 @@ impl Parser {
                         ret_tp.source_name(&self.data)
                     );
                 }
+                self.value_left(None);
                 *val = Value::Return(Box::new(break_val));
             } else {
+                self.value_left(Some(0));
                 *val = Value::Break(0);
             }
             Type::Never
@@ -4847,6 +4850,71 @@ use a separate collection or add after the loop"
         }
     }
 
+    /// @FR-N-Decl — an assignment's TARGET is a PLACE, not a value read, so a flow
+    /// narrowing has nothing to say about it: the proof describes what the slot currently
+    /// HOLDS and it dies at this write (`parse_assign_op_inner` drops it once the store is
+    /// built).  The target was parsed as an expression, which peels a proven-non-null
+    /// variable to its base — so a declared `τ?` slot answered `τ`, and writing a `τ?` into
+    /// its own declared type was reported as a nullable reaching a non-null slot.  Restoring
+    /// just the marker keeps the deps and the reference spelling the read derived.
+    pub(super) fn declared_face(
+        &self,
+        to: &Value,
+        f_type: &Type,
+        parent_tp: &Type,
+    ) -> Option<Type> {
+        match to.unspan() {
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && matches!(self.vars.tp(*v_nr), Type::Optional(_))
+                    && !matches!(f_type, Type::Optional(_)) =>
+            {
+                Some(Type::Optional(Box::new(f_type.clone())))
+            }
+            // The same through a link (`@FR-B-Ref-Write`): `s = null` inside `if s != null` writes
+            // the `S?` that `s: &S?` names.
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_DECLARED_FACE"))
+                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(d) if d.is_optional())
+                    && matches!(f_type.base(), Type::RefVar(n) if !n.is_optional()) =>
+            {
+                match f_type.base() {
+                    Type::RefVar(n) => Some(Type::RefVar(Box::new(Type::optional((**n).clone())))),
+                    _ => None,
+                }
+            }
+            // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
+            // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
+            // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
+            // absent keyed destination is materialised by the write itself, which
+            // is what makes the bare `h[k] = v` and the discharged `h?[k] = v` agree.  Carried
+            // into the place, the receiver's `?` left the target unrecognised as one and the
+            // write lowered to a READ, losing it in silence.
+            Value::Call(d_nr, _)
+                if self.data.def(*d_nr).name() == "OpGetRecord"
+                    && matches!(f_type, Type::Optional(_)) =>
+            {
+                Some(f_type.base().clone())
+            }
+            // The same for a VECTOR element place and for a field reached through one: the `?`
+            // an untrusted index puts on the READ (`@FR-N-Domain`, @C80 — an overrun reads null)
+            // says nothing about the SLOT, whose type is what the collection or the record
+            // declares.  Carried into the place it made the target `τ?`, so `@FR-N-Store` was
+            // never asked: `v[i] = x as integer?` stored the null with no warning, and a narrow
+            // `v[i] = 300 as u8?` stored the default `0` where `v[0] = …` is refused — the
+            // check hung on how the index was SPELLED.
+            _ if matches!(f_type, Type::Optional(_))
+                && self.element_slot_is_non_null(to, parent_tp) =>
+            {
+                Some(f_type.base().clone())
+            }
+            _ => None,
+        }
+    }
+
     /// Apply the operator `op` to an already-parsed LHS and parse the RHS, then rewrite
     /// `code` into the assignment IR.  Returns `Type::Void`.
     // threads LHS context (to, f_type, parent_tp, var_nr) alongside op and &mut self
@@ -5626,6 +5694,11 @@ use a separate collection or add after the loop"
             let place = std::mem::take(&mut self.divided_place);
             ((!place.is_empty()).then_some(place), *self.lexer.peek_pos())
         });
+        let right_at = *self.lexer.peek_pos();
+        let mut place = to.clone();
+        let before = self.value_before_place(op, f_type, &parent_tp, &mut place, &right_at);
+        let made_before = before.as_ref().map(|(name, steps)| (steps.len(), *name));
+        let to = &place;
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
         if let Some((place, right_start)) = divided {
             self.refuse_defaulted_divisor(op, place, &right_start, true);
@@ -5634,6 +5707,11 @@ use a separate collection or add after the loop"
         // still comes into existence with its first bind.
         if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
             *code = self.maybe_prepend_cell_alloc(std::mem::replace(code, Value::Null), to);
+        }
+        self.steps_before = made_before;
+        if let Some((_, mut steps)) = before {
+            steps.push(std::mem::replace(code, Value::Null));
+            *code = Value::Insert(steps);
         }
         self.refuse_chained_assignment(op);
         tp
@@ -5701,63 +5779,7 @@ use a separate collection or add after the loop"
                 return Type::Void;
             }
         }
-        // @FR-N-Decl — an assignment's TARGET is a PLACE, not a value read, so a flow
-        // narrowing has nothing to say about it: the proof describes what the slot currently
-        // HOLDS and it dies at this write (`parse_assign_op_inner` drops it once the store is
-        // built).  The target was parsed as an expression, which peels a proven-non-null
-        // variable to its base — so a declared `τ?` slot answered `τ`, and writing a `τ?` into
-        // its own declared type was reported as a nullable reaching a non-null slot.  Restoring
-        // just the marker keeps the deps and the reference spelling the read derived.
-        let declared_face = match to.unspan() {
-            Value::Var(v_nr)
-                if self.vars.exists(*v_nr)
-                    && self.narrowed_non_null.contains(v_nr)
-                    && matches!(self.vars.tp(*v_nr), Type::Optional(_))
-                    && !matches!(f_type, Type::Optional(_)) =>
-            {
-                Some(Type::Optional(Box::new(f_type.clone())))
-            }
-            // The same through a link (`@FR-B-Ref-Write`): `s = null` inside `if s != null` writes
-            // the `S?` that `s: &S?` names.
-            Value::Var(v_nr)
-                if self.vars.exists(*v_nr)
-                    && self.narrowed_non_null.contains(v_nr)
-                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_DECLARED_FACE"))
-                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(d) if d.is_optional())
-                    && matches!(f_type.base(), Type::RefVar(n) if !n.is_optional()) =>
-            {
-                match f_type.base() {
-                    Type::RefVar(n) => Some(Type::RefVar(Box::new(Type::optional((**n).clone())))),
-                    _ => None,
-                }
-            }
-            // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
-            // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
-            // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
-            // absent keyed destination is materialised by the write itself, which
-            // is what makes the bare `h[k] = v` and the discharged `h?[k] = v` agree.  Carried
-            // into the place, the receiver's `?` left the target unrecognised as one and the
-            // write lowered to a READ, losing it in silence.
-            Value::Call(d_nr, _)
-                if self.data.def(*d_nr).name() == "OpGetRecord"
-                    && matches!(f_type, Type::Optional(_)) =>
-            {
-                Some(f_type.base().clone())
-            }
-            // The same for a VECTOR element place and for a field reached through one: the `?`
-            // an untrusted index puts on the READ (`@FR-N-Domain`, @C80 — an overrun reads null)
-            // says nothing about the SLOT, whose type is what the collection or the record
-            // declares.  Carried into the place it made the target `τ?`, so `@FR-N-Store` was
-            // never asked: `v[i] = x as integer?` stored the null with no warning, and a narrow
-            // `v[i] = 300 as u8?` stored the default `0` where `v[0] = …` is refused — the
-            // check hung on how the index was SPELLED.
-            _ if matches!(f_type, Type::Optional(_))
-                && self.element_slot_is_non_null(to, &parent_tp) =>
-            {
-                Some(f_type.base().clone())
-            }
-            _ => None,
-        };
+        let declared_face = self.declared_face(to, f_type, &parent_tp);
         let f_type = declared_face.as_ref().unwrap_or(f_type);
         let group_parent = parent_tp.clone();
         let group_to = to.clone();
@@ -11058,7 +11080,7 @@ use a separate collection or add after the loop"
     }
 
     /// [`Self::lift_index_temps`] for the indices `lifts` picks.
-    fn lift_index_temps_where(
+    pub(super) fn lift_index_temps_where(
         &mut self,
         chain: &mut Value,
         lifts: &dyn Fn(&Self, &Value) -> bool,
@@ -13218,7 +13240,21 @@ use a separate collection or add after the loop"
                 None
             };
             let rhs_at = *self.lexer.peek_pos();
-            let mut rhs_tp = self.expression(&mut rhs);
+            // `@FR-E-Asgn` — a value the statement can leave is made ahead of the write.
+            let first = member_for_null
+                .clone()
+                .and_then(|m| self.value_ahead("=", &m, true, &rhs_at));
+            let mut value_bind = None;
+            let mut rhs_tp = if let Some((name, bind, tp)) = first {
+                value_bind = Some(bind);
+                rhs = Value::Var(name);
+                tp
+            } else {
+                self.open_assign(&Value::Null, "=");
+                let tp = self.expression(&mut rhs);
+                self.close_assign(&rhs, "=", &rhs_at);
+                tp
+            };
             if let Some(prev) = saved_expected {
                 self.expected = prev;
             }
@@ -13357,7 +13393,8 @@ use a separate collection or add after the loop"
             self.hold_unowned_members(&mut rhs, &rhs_tp, !lhs.chain.is_empty());
             self.member_names_its_list(&lhs, &rhs, &rhs_tp);
             let write = build_nested_tuple_assign(code, &lhs, rhs);
-            let mut ops: Vec<Value> = member_snapshot.into_iter().collect();
+            let mut ops: Vec<Value> = value_bind.into_iter().collect();
+            ops.extend(member_snapshot);
             ops.extend(fill);
             *code = if ops.is_empty() {
                 write

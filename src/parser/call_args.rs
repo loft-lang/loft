@@ -1204,6 +1204,7 @@ impl Parser {
             _ => None,
         });
         let level = cursor.and_then(|v| self.vars.loop_of_cursor(v));
+        self.value_left(level);
         // Handed on: `c` is this function's own parameter and it breaks it too
         // (`close_cursor_breaks`, or its type says `#break`) — pass its own flag.
         let own = cursor.filter(|_| level.is_none()).map(|v| {
@@ -1278,11 +1279,21 @@ impl Parser {
     /// `@FR-I-Break` — on pass 1, each argument that is a cursor PARAMETER of this
     /// function, handed on outside any loop of this function that walks it, is an edge for
     /// `close_cursor_breaks`: if `callee` breaks that argument, this function breaks its own.
+    /// Handed the cursor of a loop here, it ends that loop: then the call leaves the assignment
+    /// it stands in (`@FR-E-Asgn`).
     pub(crate) fn note_cursor_hand_on(&mut self, callee: &str, args: &[Value]) {
         if self.context == u32::MAX {
             return;
         }
         for (j, arg) in args.iter().enumerate() {
+            if let Value::Var(v) = *arg.unspan()
+                && self.vars.exists(v)
+            {
+                let level = self.vars.loop_of_cursor(v);
+                if level.is_some() || self.vars.is_argument(v) {
+                    self.value_may_leave(level, callee, j);
+                }
+            }
             if let Value::Var(v) = *arg.unspan()
                 && self.vars.exists(v)
                 && self.vars.is_argument(v)

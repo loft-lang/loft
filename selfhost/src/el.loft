@@ -814,6 +814,14 @@ pub struct DenseHeadLink {
   pub head_name: text
 }
 
+// A call in the function `caller` that hands on the loop cursor `cursor`.
+pub struct CursorCall {
+  pub caller: integer,
+  pub cursor: text,
+  pub callee_name: text,
+  pub param_idx: integer
+}
+
 pub struct CursorBreakEdge {
   pub caller: integer,
   pub param: text,
@@ -1388,6 +1396,9 @@ pub struct El {
   pub minted_heads: vector<MintedHead> = [],
   pub dense_head_links: vector<DenseHeadLink> = [],
   pub cursor_param_edges: vector<CursorBreakEdge> = [],
+  // `@FR-I-Break`: the calls handed a loop cursor, and of those the ones that break it.
+  pub cursor_calls: vector<CursorCall> = [],
+  pub breaking_calls: vector<CursorCall> = [],
   pub placed: per_file::PlacedState = per_file::empty_placed_state(),
   pub given_homes: vector<program_layouts::GivenHome> = [],
   pub late_stub_keys: vector<text> = [],

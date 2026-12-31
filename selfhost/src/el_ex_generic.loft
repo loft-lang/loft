@@ -1620,7 +1620,7 @@ fn views_argument(vars: el_vars::Vars, u: ir::Node) -> boolean {
 pub fn has_view_return_leaf(e: el::El, vars: el_vars::Vars, node: ir::Node, tail: boolean) -> boolean {
   match el_ir::unspan(node) {
     NdReturn { inner } => has_view_return_leaf(e, vars, inner, true),
-    NdIf { t, f } => has_view_return_leaf(e, vars, t, tail) || has_view_return_leaf(e, vars, f, tail),
+    NdIf { cond, t, f } => has_view_return_leaf(e, vars, cond, false) || has_view_return_leaf(e, vars, t, tail) || has_view_return_leaf(e, vars, f, tail),
     NdBlock { block } => {
       ops = block[0].operators;
       n = len(ops);
@@ -1648,7 +1648,12 @@ pub fn has_view_return_leaf(e: el::El, vars: el_vars::Vars, node: ir::Node, tail
       }
       false
     },
-    _ => tail && is_view_return_leaf(e, vars, node)
+    // A `return` inside a value (`z = if c { return q.a; } else { a }`) is an exit too.
+    _ => {
+      if tail && is_view_return_leaf(e, vars, node) { return true; }
+      for c in el_ir::children(node) { if has_view_return_leaf(e, vars, c, false) { return true; } }
+      false
+    }
   }
 }
 
@@ -1723,7 +1728,7 @@ pub fn copy_returned_views_into(e: el::El, vars: el_vars::Vars, node: ir::Node, 
     } else {
       ir::NdReturn { inner: copy_returned_views_into(e, vars, inner, copy, owned, rec_tp, views, true) }
     },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_views_into(e, vars, t, copy, owned, rec_tp, views, tail), f: copy_returned_views_into(e, vars, f, copy, owned, rec_tp, views, tail) },
+    NdIf { cond, t, f } => ir::NdIf { cond: copy_returned_views_into(e, vars, cond, copy, owned, rec_tp, views, false), t: copy_returned_views_into(e, vars, t, copy, owned, rec_tp, views, tail), f: copy_returned_views_into(e, vars, f, copy, owned, rec_tp, views, tail) },
     NdBlock { block } => {
       b0 = block[0];
       n = len(b0.operators);
@@ -1742,7 +1747,8 @@ pub fn copy_returned_views_into(e: el::El, vars: el_vars::Vars, node: ir::Node, 
       n = len(items);
       ir::NdInsert { items: [for op in items { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, views, tail && op#index + 1 == n) }] }
     },
-    _ => node
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => if el_ex_instance::has_return(node) { el_ir::with_kids(node, [for c in el_ir::children(node) { copy_returned_views_into(e, vars, c, copy, owned, rec_tp, views, false) }]) } else { node }
   }
 }
 

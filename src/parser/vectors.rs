@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 use super::expressions::{build_nested_tuple_assign, extract_nested_tuple_lhs};
+use super::left_values::{IN_ITEMS, IN_RECORD};
 use super::{
     Argument, DefType, Function, Level, Parser, ToString, Type, Value, diagnostic_format, v_block,
     v_if, v_loop, v_set,
@@ -1143,6 +1144,7 @@ impl Parser {
             let divert =
                 into_place || matches!(val, Value::Var(_)) && self.peek_paren_value_apart();
             let mut member0 = Value::Null;
+            let exits = self.exits_so_far();
             let t = if divert {
                 let t = self.expression(&mut member0);
                 *val = member0;
@@ -1167,6 +1169,8 @@ impl Parser {
                 // same reason; a tuple member is the same fact one level in (loft#943).
                 let mut values = vec![val.clone()];
                 let mut types = vec![t.unrewritten()];
+                self.exits_since_stand_in(exits, IN_RECORD);
+                let around = self.stands_in(IN_RECORD);
                 // Collected only while the check is live: a Vec per literal otherwise
                 let facts_on = self.abstract_on();
                 let mut facts = Vec::new();
@@ -1200,6 +1204,7 @@ impl Parser {
                         break;
                     }
                 }
+                self.stands_again(around);
                 if seeding {
                     self.expected = saved_expected;
                 }
@@ -6463,7 +6468,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             self.lexer.has_token("]");
             return Type::Unknown(0);
         }
+        let around = self.stands_in(IN_ITEMS);
         let t = self.parse_vector_inner(var_tp, val, parent_tp);
+        self.stands_again(around);
         self.leave_depth();
         t
     }
@@ -9134,8 +9141,22 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     }
 
     // <item> ::== ['for' | <expr> ]
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_item(
+        &mut self,
+        elm: u16,
+        in_t: &mut Type,
+        declared: bool,
+        open: Option<&Type>,
+        res: &mut Vec<Value>,
+    ) -> Option<Type> {
+        let around = self.stands_in(IN_ITEMS);
+        let ended = self.parse_item_inner(elm, in_t, declared, open, res);
+        self.stands_again(around);
+        ended
+    }
+
+    #[expect(clippy::too_many_lines, reason = "inherited")]
+    fn parse_item_inner(
         &mut self,
         elm: u16,
         in_t: &mut Type,

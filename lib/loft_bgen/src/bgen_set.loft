@@ -20,6 +20,7 @@ use bgen;
 use narrow;
 use bgen_tuple;
 use bgen_text;
+use loop_shape;
 
 // `bind_lowering::re_bind`, every switch at its default.
 fn re_bind(g: bgen::Gen, v: integer, value: ir::Node) -> binds::ReBind {
@@ -270,8 +271,15 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     if bgen_text::set_text_call(g, v, value, "OpClearStackText") {
       return;
     }
+    // (`@FR-E-Asgn` — after a value that can leave the statement.)
+    first = loop_shape::can_leave(value);
+    if first {
+      _ = bgen::generate(g, value, false);
+    }
     bgen::init_slot(g, v, "OpClearStackText");
-    _ = bgen::generate(g, value, false);
+    if !first {
+      _ = bgen::generate(g, value, false);
+    }
     bgen::init_slot(g, v, "OpAppendStackText");
     return;
   }
