@@ -1634,12 +1634,12 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     #[cfg(debug_assertions)]
     {
         crate::variables::validate_slots(
-            &data.definitions[d_nr as usize].variables,
+            &data.bodies[d_nr as usize].variables,
             data,
             d_nr,
             true, // V2 is scope-blind — skip I7 (zone-frame invariant).
         );
-        crate::variables::validate_alignment(&data.definitions[d_nr as usize].variables);
+        crate::variables::validate_alignment(&data.bodies[d_nr as usize].variables);
     }
 }
 
