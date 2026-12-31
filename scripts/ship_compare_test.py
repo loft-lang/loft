@@ -57,6 +57,13 @@ class Table(unittest.TestCase):
     def test_the_peak_is_the_highest_step_and_not_their_sum(self):
         self.assertEqual(s.cost(self.ROWS, lambda x: x != "rust")[2], 30)
 
+    def test_a_table_that_compares_nothing_says_so_first(self):
+        first = lambda rows, wrong=None: s.report(rows, wrong or {}, {}, {}, []).splitlines()[0]
+        self.assertEqual(first(self.ROWS), "**1 of 1 programs were compared.**")
+        self.assertIn("**0 of 1 programs were compared.**  The others", first(self.ROWS[:1]))
+        self.assertIn("**0 of 1 ", first(self.ROWS, {RUN: "another answer"}))
+        self.assertEqual([s.compared(x, {})[1] for x in (self.ROWS, self.ROWS[:1], [])], [False, True, True])
+
     def test_a_chain_that_stopped_has_no_ratio(self):
         self.assertIn("not finished", self.line(self.ROWS[:3], {RUN: "lil_middle failed: x"}))
 

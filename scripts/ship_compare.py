@@ -228,6 +228,18 @@ def ratio(a, b):
     return a[k] / b[k] if b[k] else None
 
 
+def compared(rows, wrong):
+    """What the table is worth, in one line, and whether a row of it compares nothing: a report
+    without a single ratio is as green as a full one, so it says so where one looks first."""
+    steps = {}
+    for r in rows:
+        steps.setdefault((r["work"], r["program"]), set()).add(r["step"])
+    full = [k for k, got in steps.items() if LAST[k[0]] in got and k not in wrong]
+    short = len(full) < len(steps) or not steps
+    return (f"**{len(full)} of {len(steps)} programs were compared.**"
+            + ("  The others say nothing about the ratio; the reason is under the tables." if short else "")), short
+
+
 def report(rows, wrong, missing, builds, base):
     """The table, as a run's page shows it."""
     keys = list(dict.fromkeys((r["work"], r["program"]) for r in rows))
@@ -235,7 +247,7 @@ def report(rows, wrong, missing, builds, base):
     giga = lambda c: f"{c / 1e9:.1f}" if c else "–"
     times = lambda x: f"{x:.2f}" if x else "–"
     counted = any(r["instructions"] for r in rows)
-    out = ["## Loft in loft with `--ship`, beside the Rust loft", "",
+    out = [compared(rows, wrong)[0], "", "## Loft in loft with `--ship`, beside the Rust loft", "",
            "Both are optimised in full.  `ratio` is loft in loft over Rust, of the "
            + ("instructions" if counted else "processor time: this machine does not count instructions, and each figure is the lowest of its runs") + ".",
            "", "| work | program | Rust: 10^9 instr. | CPU s | peak MB | loft in loft: 10^9 instr. | CPU s | peak MB | ratio |"
@@ -386,6 +398,10 @@ def main():
         with open(os.path.join(o.out, "report.md"), "w", encoding="utf-8") as f:
             f.write(text)
     print(text)
+    line, short = compared(rows, wrong)
+    if short and os.environ.get("GITHUB_ACTIONS"):
+        why = "; ".join(f"{t}: {w}" for t, w in missing.items())
+        print(f"::warning title=NOT COMPARED::{line.replace('*', '')}" + (f"  Not built: {why}" if why else ""))
     return 1 if wrong or not rows else 0
 
 

@@ -252,6 +252,9 @@ gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship
 | `another answer` | loft in loft answered otherwise, so its cost says nothing; its first error line stands under **Wrong**, and the run is red |
 | `not compared` | a tool this program needs was not built; the reason is under the tables |
 
+The first line counts the programs that were compared.  Where a row compares nothing the run
+carries a warning titled `NOT COMPARED` too, with the tool that was not built.
+
 The second table has the steps, so a high ratio is looked for there first.  A program that only
 compiles (`c`) shows the compiler; one that runs long (`run`) shows `lil_vm`.
 
