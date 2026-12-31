@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Hide` (@C98, loft#3637): the library's `hit` is an overload set, for a `Fire` and for an `Ice`.  An own `hit` with
+// parameters of another type joins it (`joined`, in the library below that has none of the same); this file's own has
+// the parameters of one member, so it hides the set, above its declaration and below it.  `f_hide_q_lib::hit` reaches it.
+//
+// @falsified-at: f460269edc — refused, exit 3, interpreted and native
+//   CHANNEL: the compile
+//   WITNESS: "Cannot redefine 'hit'".
+//   HOLDS: `joined()`, the own function that joins the set.
+use f_hide_q_lib::*;
+use f_hide_join_lib;
+
+fn first() -> integer { hit(Fire { n: 5 }) }
+
+fn hit(f: Fire) -> integer { f.n + 100 }
+
+fn main() {
+  assert(first() == 105, "above: {first()}");
+  assert(hit(Fire { n: 6 }) == 106, "below");
+  assert(f_hide_q_lib::hit(Fire { n: 5 }) == 5 && f_hide_q_lib::hit(Ice { m: 5 }) == 50, "the library's");
+  assert(f_hide_join_lib::joined() == "3 5 50", f_hide_join_lib::joined());
+}

@@ -716,6 +716,33 @@ parser, the two pattern parsers); `Data::reached_from` (`src/data/imports.rs`), 
 header records its `use`s as its parse would (`Parser::place_header_group`).  Guards:
 `loft-suite/rules/calls/F-Reach/`.
 
+### A file's own name wins over one that `use lib::*` brings in
+
+```
+  (F-Hide)    a function, a type or a constant that file F declares wins, in all of F, over the
+              name that a wildcard `use L::*` of F brings in, whatever kind the library's is and
+              in whatever order the files are read.  One advice at F's definition says that it
+              hides the library's (`hides-import`); that one stays reached as `L::name`, and L
+              keeps its own.  Another file that imports L is not touched.
+                - a name F imports by itself, `use L::(name)`, is not declared again: refused;
+                - two wildcards that bring in one name are refused where it is used (@C98);
+                - an overload set of L is joined by F's definition with parameters of other
+                  types (Disp-Key) and hidden by one with the parameters of a member;
+                - what belongs to a type goes with it: F's own `Rec` hides L's `Rec`, its
+                  methods and what is made of it (`vector<Rec>`), and a function of F hides no
+                  method (F-OneBody).
+```
+
+**In words.** The nearest definition is the one a reader of the file expects, and a library that
+gains a name breaks no program that imports it with `*`.  A name written in the `use` itself is a
+choice made in this file, so a second one of that name is a contradiction, not a shadow.
+
+*Anchors:* `Data::claim_own_names` and `Data::hides` (`src/data/own_names.rs`), asked by
+`Data::import_all`; the names of a file are read before its `use`s are applied
+(`libscan::scan_own_names`); `Parser::advise_hidden_imports`.  Loft in loft:
+`selfhost/src/el_own_names.loft`, `el::hides`.  Guards:
+`doc/claude/plans/254-rust-out/cells/rules/calls/F-Hide/`.
+
 ### Where an item is declared changes nothing a program can observe
 
 ```

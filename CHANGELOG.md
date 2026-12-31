@@ -32,6 +32,12 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**Your own name wins over the one `use lib::*` brings in.**  A function, a type or a constant that a file declares hides
+the library's of that name in that file, and an advice says so; it was refused, or accepted when the files happened to be
+read in another order.  Write `lib::name` for the library's.  An own function with exactly the parameters of one of the
+library's overloads hides that whole name.  A name you import by itself, `use lib::(name)`, is still not declared again
+(loft#3637).
+
 **A name that still exists is not declared again.**  `total: integer = 9` in a block, with a `total` around it, read as a
 new variable and changed the outer one; with another type it changed that variable's type, so a `u8` could hold 900
 without a word.  It is refused now: *"`total` is declared already and still exists here"*.  Write `total = 9` to change

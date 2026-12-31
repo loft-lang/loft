@@ -657,8 +657,8 @@ fn issue1080_two_different_files_of_one_name_are_still_distinct() {
 /// The issue reported the check as unreliable: it fires in a minimal package and not in a
 /// real one "with the same ingredients". The ingredients differ in exactly one axis, and
 /// it is the IMPORT FORM. A wildcard `use dep::*;` puts every public name into this
-/// source's namespace, so declaring one of them again is a genuine redefinition and is
-/// refused; a SELECTIVE `use dep::(a, b);` imports only what it names, and a bare
+/// source's namespace but the ones the file declares itself, which win with an advice
+/// (`@FR-F-Hide`); a SELECTIVE `use dep::(a, b);` imports only what it names, and a bare
 /// `use dep;` imports no name at all — only the `dep::` qualifier (@C98) — so a local
 /// declaration of any other name is an ordinary, unambiguous definition, which is the
 /// coexistence @PLN102 C97 blessed.
@@ -706,14 +706,15 @@ fn issue1094_import_form_decides_a_name_clash_and_a_clash_names_both_sites() {
         )
     };
 
-    // A — the wildcard puts `Frame` in this source, so declaring it again is refused.
+    // A — the file's own `Frame` wins over the one the wildcard offers, and an advice says so
+    // (`@FR-F-Hide`).
     let wildcard = run(
         "wildcard.loft",
-        "use depa::*;\nstruct Frame { fm_x: float }\nfn main() { print(\"{depa_helper()}\") }\n",
+        "use depa::*;\nstruct Frame { fm_x: float }\nfn main() { f = Frame { fm_x: 5.0 }; print(\"local={f.fm_x} dep={depa_helper()}\") }\n",
     );
     assert!(
-        wildcard.contains("conflicts with"),
-        "`use depa::*;` imports `Frame`, so a local one is a redefinition: {wildcard}"
+        wildcard.contains("local=5 dep=1") && wildcard.contains("hides-import"),
+        "the LOCAL `Frame` hides the one `use depa::*;` offers: {wildcard}"
     );
 
     // A2 — the bare import brings in only the `depa::` qualifier (@C98), so the local

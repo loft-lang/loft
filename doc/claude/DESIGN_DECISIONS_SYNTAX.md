@@ -134,7 +134,7 @@ same-spelled stdlib name, and `as` aliases resolve any clash.  A name that does 
 because of its import form says so and names both cures.  A file's own definition wins over a
 name that `use lib::*` brings in, with one advice that it hides the library's, which stays
 reachable as `lib::name`; against a name imported by itself (`use lib::(a, b)`) it is refused
-(built with issue #3637; until then it is refused in both forms).  **Why.** A qualifying program cannot
+(`formal/calls.md` `(F-Hide)`).  **Why.** A qualifying program cannot
 collide with stdlib or library growth, an explicit import keeps its binding forever, and a
 library's own imports do not leak into its consumers' namespace.
 

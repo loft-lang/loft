@@ -45,6 +45,7 @@ mod layout;
 mod lookup;
 mod names;
 mod operators;
+mod own_names;
 mod sources;
 mod types;
 mod value;
@@ -774,6 +775,11 @@ pub struct Data {
     /// breaks). What is not well-defined is the bare name, and that is exactly
     /// where this is consulted.
     ambiguous: HashMap<(String, u16), Vec<u32>>,
+    /// `@FR-F-Hide` — what each file that is being read declares ([`Self::claim_own_names`]):
+    /// a wildcard import leaves those names out.
+    own_names: HashMap<u16, std::collections::HashSet<String>>,
+    /// The names the wildcards left out ([`own_names::HiddenImport`]), for the advice.
+    hidden_imports: Vec<own_names::HiddenImport>,
     /// loft#874 — key fields named by a keyed collection that its ELEMENT type does
     /// not have: `(declaring def, attribute nr, element def, the name)`.
     ///
@@ -1276,6 +1282,8 @@ impl Data {
             package_files: HashSet::new(),
             source_labels: HashMap::new(),
             ambiguous: HashMap::new(),
+            own_names: HashMap::new(),
+            hidden_imports: Vec::new(),
             unknown_key_fields: Vec::new(),
             adopted_stubs: Vec::new(),
             twins: crate::twins::Twins::default(),

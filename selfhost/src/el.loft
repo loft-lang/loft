@@ -755,6 +755,18 @@ pub struct ForwardGenericSite {
   pub args: vector<ir::TypeT>,
 }
 
+// A name the file of `source` declares, under `key(source, name)` (`Data::own_names`).
+pub struct OwnName {
+  pub key: text
+}
+
+// One name that a wildcard import left out, because the importing file declares it.
+pub struct HiddenImport {
+  pub into: integer,
+  pub name: text,
+  pub lib: integer
+}
+
 pub struct AmbigImport {
   pub into: integer,
   pub key: text,
@@ -1389,6 +1401,8 @@ pub struct El {
   // answers one of them, named again by its own field, as it stands and lays nothing out.
   pub instances_minting: vector<integer> = [],
   pub ambiguous_imports: vector<AmbigImport> = [],
+  pub own_names: hash<OwnName[key]> = [],
+  pub hidden_imports: vector<HiddenImport> = [],
   pub skip_next_vis: boolean = false,
   pub dollar_record: integer = -1,
   pub base_def_count: integer = 0,
@@ -1934,7 +1948,7 @@ pub fn name_tok(el: El, from: integer, name: text) -> integer {
 
 // ── the definition table (the Rust `Data`) ────────────────────────────────────────────────
 
-fn key(source: integer, name: text) -> text {
+pub fn key(source: integer, name: text) -> text {
   ir_base_names::key(source, name)
 }
 
@@ -2602,9 +2616,143 @@ pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> 
   r
 }
 
+// `@FR-F-Hide` (@C98) — does the file of `into` hide `k`, which a wildcard of `lib` offers as `d`?  Its
+// own function, type or constant wins over the library's of that name.  An overload set of the
+// library's is joined by an own definition with parameters of other types and hidden by one with
+// the same (`el_own_names::hide_overload_set`, noted there).  A method belongs to its type: it is
+// hidden with the type, never by a function's name (`@FR-F-OneBody`).
+fn hides(el: El, k: text, into: integer, lib: integer, d: integer) -> boolean {
+  // (A stub is a name the library's file only mentions: the importer's own definition fills it.)
+  if into == STD_SOURCE || def(el, d).def_type == DT_UNKNOWN {
+    return false;
+  }
+  parts = key_parts(k);
+  if parts.of != "" && !k.starts_with("f_") {
+    return spells_an_own(el, into, parts.of);
+  }
+  name = if parts.of != "" { parts.rest } else if k.starts_with("n_") { k[2..] } else { k };
+  // A made type (`vector<Rec>`) has no declaration of its own.
+  if len([for c in name if !name_char(c) { 1 }]) > 0 {
+    return spells_an_own(el, into, name);
+  }
+  if !owns(el, into, name) {
+    return false;
+  }
+  set = source_nr(el, lib, name);
+  if set >= 0 && def(el, set).def_type == DT_DYNAMIC && !is_hidden(el, into, name, lib) {
+    return false;
+  }
+  if def(el, d).source != into {
+    note_hidden(el, into, name, lib);
+  }
+  true
+}
+
+pub struct KeyParts {
+  // The type a method belongs to, or the spelling of a free overload's parameters; "" for a key of neither.
+  pub of: text,
+  pub rest: text
+}
+
+// `Data::split_key`: a `t_`, `f_` or `i_` key, `t_<LEN><of>_<rest>`, in its two parts.
+fn key_parts(k: text) -> KeyParts {
+  none = KeyParts { of: "", rest: "" };
+  if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
+    return none;
+  }
+  digits = 0;
+  #decreases size(k) - (digits + 2)
+  while digits + 2 < size(k) && k[digits + 2] >= '0' && k[digits + 2] <= '9' {
+    digits += 1;
+  }
+  n = k[2..2 + digits] as integer ?? -1;
+  if digits == 0 || n < 0 || 2 + digits + n >= size(k) || k[2 + digits + n] != '_' {
+    return none;
+  }
+  KeyParts { of: k[2 + digits..2 + digits + n], rest: k[3 + digits + n..] }
+}
+
+fn name_char(c: character) -> boolean {
+  is_alphanumeric(c) || c == '_'
+}
+
+// Is a name in the type `spelling` (`vector<Rec>`) one that the file of `source` declares?  The library's
+// type of that spelling is another one.
+fn spells_an_own(el: El, source: integer, spelling: text) -> boolean {
+  word = "";
+  for c in spelling {
+    if name_char(c) {
+      word += c;
+    } else {
+      if word != "" && owns(el, source, word) {
+        return true;
+      }
+      word = "";
+    }
+  }
+  word != "" && owns(el, source, word)
+}
+
+// Does the file of `source` declare `name` as a function, a type or a constant?  Asked of the names
+// it was read with (`el_own_names::claim`) and, for a file placed from its header, of its definitions.
+fn owns(el: El, source: integer, name: text) -> boolean {
+  if el.own_names[key(source, name)] != null {
+    return true;
+  }
+  if name.starts_with("__") {
+    return false;
+  }
+  for k in [name, "n_{name}"] {
+    d = source_nr(el, source, k);
+    if d < 0 || def(el, d).source != source {
+      continue;
+    }
+    t = def(el, d).def_type;
+    if t == DT_DYNAMIC {
+      for a in def(el, d).attributes {
+        m = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: r } => r, _ => -1 };
+        if m >= 0 && m < len(el.b.data.definitions) && !def(el, m).name.starts_with("t_") {
+          return true;
+        }
+      }
+    } else if t != DT_UNKNOWN && t != DT_ENUM_VALUE {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_hidden(el: El, into: integer, name: text, lib: integer) -> boolean {
+  for h in el.hidden_imports {
+    if h.into == into && h.lib == lib && h.name == name {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn note_hidden(el: El, into: integer, name: text, lib: integer) {
+  if !is_hidden(el, into, name, lib) {
+    el.hidden_imports += [HiddenImport { into: into, name: name, lib: lib }];
+  }
+}
+
+// The name under `k` in `source` given up again (`def_names.remove`), a private import's record with it.
+pub fn unbind_name(el: El, source: integer, name: text) {
+  k = key(source, name);
+  if el.names[k] != null {
+    el.names[k] = null;
+    el.private[k] = null;
+    note_source_key_removed(el, source);
+  }
+}
+
 // `Data::import_all`: everything `lib` makes importable to `into`, bound in `into`.
 pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stub: boolean = false) {
   for n in importable_names(el, lib, into) {
+    if hides(el, n.key, into, lib, n.nr) {
+      continue;
+    }
     // Rebinding over a forward stub (`Data::import_all_overwrite`) is no second import:
     // what it replaces declares nothing, so no rival is noted.
     if !over_stub {

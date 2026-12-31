@@ -116,6 +116,7 @@ nullable-store warning: [WARNING_FIXES.md](WARNING_FIXES.md).
 | `unknown-manifest-name` | error | The package's own `loft.toml` has a section or a name that is not in `index/manifest_names.tsv` (`@C214`); loft read past it. Only the package the program lies in is judged. | Take the name the message offers, or the section it says the name belongs under. |
 | `manifest-name-above-floor` | error | A name that changes how the package is built or run came with a later loft than its `loft` floor admits (`@C214`): the older one would pass over it. | Raise the floor to the version the message gives. |
 | `unknown-dependency` | error | A name under `[dependencies]` without a `path` that nothing on this machine answers and the registry's index does not list (`@C214`). Quiet without an index; nothing is fetched. | Take the name the message offers, or give the folder: `{ path = "../name" }`. |
+| `hides-import` | advice | A function, type or constant of this file has the name of one that its `use lib::*` brings in, and wins (`@FR-F-Hide`, @C98).  Once for each name, at the file's own definition. | Nothing to fix when the own one was meant; `lib::name` reaches the library's, and another name reaches both. `LOFT_NO_HIDES_IMPORT` silences it. | M |
 | `lib-flag-override` | advice | A `--lib` directory of this run provides a library the project pins or declares by path, and its copy runs instead (`@C173`: what the run says outranks what the project declares, which outranks what lies in a directory).  Says which copy runs, so a patched library is not mistaken for the released one.  Once per name; quiet for a name nothing pins or declares.  [PACKAGES.md § Resolution order](PACKAGES.md#resolution-order). | Nothing to fix: drop the `--lib` to run the pinned copy, or `loft develop <name>` to keep a copy that outranks the pin. `LOFT_NO_LIB_OVERRIDE` silences it. | M · `@F55` |
 | `const-reevaluated` | advice | A file-scope `const` is an inlined expression, so its initialiser runs at every reference. | Compute it once in a function that caches. | C · `@F18` |
 | `literal-wider-than-32` | error | An integer literal that does not fit 32 bits in a file under the 32-bit regime (`#width 32`, [WIDTH32.md](WIDTH32.md)), where a plain literal is an `i32`. | Write it with the `l` suffix (`5000000000l`), or give the binding the type `i64`. | C · `@F4` |
@@ -734,6 +735,8 @@ form looks exactly like an empty one. Adjacency is the signal rather than the gr
 because the idiom is written TOGETHER while a group nobody intended is two fields added at
 different times for different reasons. Quiet on adjacent members, on a pair with no keyed
 member, and on a LIBRARY's struct, which a consumer cannot rearrange) ·
+`LOFT_NO_HIDES_IMPORT` (`@FR-F-Hide` `hides-import` ADVICE: a definition of the file hides what a
+wildcard import offers under that name) ·
 `LOFT_NO_LIB_OVERRIDE` (`@C173` `lib-flag-override` ADVICE: a `--lib` directory replaced
 a library the project pins or declares by path — says which copy runs, once per name) ·
 `LOFT_NO_UNDECLARED_DEP` (loft#968 `undeclared-dependency` ADVICE: `use <pkg>` resolved a
