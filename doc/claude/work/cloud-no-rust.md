@@ -27,7 +27,10 @@ time; one offer for each.
 600 s that the corpus job gives a program.  Cut each into files of their own; every case stays tested and the bound is not raised.
 
 **Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
-the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  After them, the rows that wait for
+the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  The same loft test,
+`host_call_test.loft`, is red in the corpus job of `integration-ready`: with the Rust loft
+`test_c_host_program_loads_and_calls_compiled_loft_units` ends with `host_call_live failed (-2)`, and loft in loft passes.
+The file takes 411 s there, so look first whether that call met a time bound of its own.  After them, the rows that wait for
 something: go through them once and close each whose reason is gone.
 
 **Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
