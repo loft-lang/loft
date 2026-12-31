@@ -1,0 +1,71 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — no program of `tests/scripts` reads a word that nothing wrote: a record is handed out filled with a pattern
+// instead of zeros (`LOFT_POISON_CLAIM`), and a program that fails then and not without it leans on the zeros.
+//
+// CHANNEL: how the program ends, and a stop inside the runtime that it told of and went on from.
+// WITNESS: a program that ends well only without the pattern is found, and one that fails both ways is not.
+// HOLDS: the list of programs that may lean on the zeros is empty; a new one is cured where the word should be written.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+const PARTS = 6;
+
+// Did the program end badly, or tell of a stop inside the runtime?
+fn stops(path: text, poisoned: boolean) -> boolean {
+  c: process::Command = "env LOFT_TIMEOUT=60 {process::path(said::beside())} --interpret {process::path(path)}";
+  if poisoned { c = "env LOFT_POISON_CLAIM=1 LOFT_TIMEOUT=60 {process::path(said::beside())} --interpret {process::path(path)}"; }
+  c.refused = "";
+  r = c.run(timeout: 80000);
+  all = r.stdout + r.stderr;
+  r.code != 0 || all.contains("panicked") || all.contains("BUG (#") || all.contains("refused to walk") || all.contains("out of bounds")
+}
+
+fn leans(path: text) -> boolean { stops(path, true) && !stops(path, false) }
+
+fn scripts() -> vector<text> {
+  names = [for f in file("{source_dir()}/../../tests/scripts").files() if f.path.ends_with(".loft") { f.path.replace("\\", "/") }];
+  names.sort();
+  names
+}
+
+fn sweep(part: integer) {
+  all = scripts();
+  assert(len(all) > 500, "{len(all)} programs are read");
+  lean: vector<text> = [];
+  for p in all {
+    if p#index % PARTS != part || p.ends_with("/.loft") { continue; }
+    source = file(p).content() ?? "";
+    if source.contains("@EXPECT_ERROR") || source.contains("@IGNORE") { continue; }
+    if leans(p) { lean += [p[(p.rfind("/") ?? -1) + 1..p.size()]]; }
+  }
+  assert(len(lean) == 0, "these lean on a claimed record being zero: {lean}");
+}
+
+fn test_no_script_leans_on_a_claimed_record_being_zero() { sweep(0); }
+
+fn test_no_script_leans_on_a_claimed_record_being_zero_second() { sweep(1); }
+
+fn test_no_script_leans_on_a_claimed_record_being_zero_third() { sweep(2); }
+
+fn test_no_script_leans_on_a_claimed_record_being_zero_fourth() { sweep(3); }
+
+fn test_no_script_leans_on_a_claimed_record_being_zero_fifth() { sweep(4); }
+
+fn test_no_script_leans_on_a_claimed_record_being_zero_sixth() { sweep(5); }
+
+fn made(source: text) -> boolean {
+  at = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_poisoned_{ticks()}.loft";
+  _ = file(at).write(source);
+  found = leans(at);
+  _ = delete(at);
+  found
+}
+
+fn test_a_program_that_leans_on_it_is_found() {
+  assert(made("fn main() {{ assert(env_variable(\"LOFT_POISON_CLAIM\") == null, \"leans\"); }}\n"), "it is not found");
+  assert(!made("fn main() {{ assert(false, \"fails\"); }}\n"), "one that fails both ways is found");
+  assert(!made("fn main() {{ println(\"fine\"); }}\n"), "one that never fails is found");
+}

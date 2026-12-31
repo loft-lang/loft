@@ -1,0 +1,625 @@
+=== a_variant_without_fields_and_with_a_method_is_carried
+--- file a.loft
+enum Mix { Dot, Sq { side: integer }, Gap }
+fn area(self: Dot) -> integer { 1 }
+fn area(self: Sq) -> integer { self.side * self.side }
+fn area(self: Gap) -> integer { 7 }
+struct R { k: integer, m: Mix }
+struct W { a: integer, one: Mix, two: Mix, v: vector<Mix>, h: hash<R[k]> }
+fn main() {
+  w = W { a: 5, one: Mix.Gap, two: Sq { side: 4 } };
+  w.v = [Mix.Gap, Sq { side: 3 }, Mix.Dot];
+  w.h += [R { k: 1, m: Mix.Gap }, R { k: 2, m: Sq { side: 6 } }];
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- file b.loft
+enum Mix { Dot, Sq { side: integer }, Gap }
+fn area(self: Dot) -> integer { 1 }
+fn area(self: Sq) -> integer { self.side * self.side }
+fn area(self: Gap) -> integer { 7 }
+struct R { k: integer, m: Mix }
+struct W { a: integer, z: integer, one: Mix, two: Mix, v: vector<Mix>, h: hash<R[k]> }
+fn main() {
+  w = W { one: Mix.Dot, two: Mix.Dot };
+  println("{store_load(w, "a.store")} {w.a} {w.z} {w.one.area()} {w.two.area()}");
+  for m in w.v { print("{m.area()} "); }
+  println("{w.h[1]!.m.area()} {w.h[2]!.m.area()}");
+}
+--- loft 0 --interpret a.loft
+saved true
+--- copy a.store was.store
+--- copy a.store.dschema was.dschema
+--- loft 0 --interpret b.loft 2>said
+true 5 0 7 16
+7 9 1 7 36
+--- loft 0 --native b.loft 2>said
+true 5 0 7 16
+7 9 1 7 36
+--- same a.store was.store
+--- same a.store.dschema was.dschema
+--- loft 0 layout upgrade b.loft a.store >told 2>said
+--- copy a.store.old there
+--- loft 0 --interpret b.loft 2>said
+true 5 0 7 16
+7 9 1 7 36
+--- loft 0 --native b.loft 2>said
+true 5 0 7 16
+7 9 1 7 36
+--- copy <loft>/tests/golden/images/unit-variant-2026.12.0/root.store a.store
+--- copy <loft>/tests/golden/images/unit-variant-2026.12.0/root.store.dschema a.store.dschema
+--- has a.store.dschema
+Dot	size=0	enumvalue[1]{}
+--- file b.loft
+enum Mix { Dot, Sq { side: integer }, Gap }
+fn area(self: Dot) -> integer { 1 }
+fn area(self: Sq) -> integer { self.side * self.side }
+fn area(self: Gap) -> integer { 7 }
+struct R { k: integer, m: Mix }
+struct W { a: integer, z: integer, one: Mix, two: Mix, v: vector<Mix>, h: hash<R[k]> }
+fn main() {
+  w = W { one: Mix.Dot, two: Mix.Dot };
+  println("{store_load(w, "a.store")} {store_verify(w)} {w}");
+}
+--- loft 0 --interpret b.loft 2>said
+true true {a:5,z:0,one:null,two:Sq {side:4},v:[null,Sq {side:3},null],h:[{k:1,m:null},{k:2,m:Sq {side:6}}]}
+--- loft 0 --native b.loft 2>said
+true true {a:5,z:0,one:null,two:Sq {side:4},v:[null,Sq {side:3},null],h:[{k:1,m:null},{k:2,m:Sq {side:6}}]}
+=== an_older_inline_hash_upgrades
+--- copy <loft>/tests/golden/images/inline-removed-h3/inline.store a.store
+--- copy <loft>/tests/golden/images/inline-removed-h3/inline.store.dschema a.store.dschema
+--- file b.loft
+struct T { k: integer, n: text, x: integer }
+struct W { h: hash<T[k]> }
+fn main() {
+  w = W {};
+  if !store_load(w, "a.store") { println("not loaded"); return; }
+  hits = 0; nsum = 0;
+  for i in 0..500 { e = w.h[i * 3]; if e != null { hits += 1; nsum += len(e.n); } }
+  walk = 0; for t in w.h { walk += t.k; }
+  w.h += [T { k: 9999, n: "z", x: 1 }];
+  w.h[0] = null;
+  println("{len(w.h)} {hits} {nsum} {walk} {w.h[3] == null} {w.h[6] != null} {store_verify(w)}");
+}
+--- copy a.store was.store
+--- copy a.store.dschema was.dschema
+--- loft 0 --interpret b.loft 2>said
+375 375 1418 280875 true true true
+--- loft 0 --native b.loft 2>said
+375 375 1418 280875 true true true
+--- same a.store was.store
+--- same a.store.dschema was.dschema
+--- loft 0 layout upgrade b.loft a.store >told 2>said
+--- loft 0 --interpret b.loft 2>said
+375 375 1418 280875 true true true
+--- loft 0 --native b.loft 2>said
+375 375 1418 280875 true true true
+=== an_image_holding_the_nul_record_reads_null
+--- copy <loft>/tests/golden/images/null-text-n0/root.store a.store
+--- copy <loft>/tests/golden/images/null-text-n0/root.store.dschema a.store.dschema
+--- file b.loft
+struct NT { k: text, v: integer }
+struct NS { k: text, v: integer }
+struct NI { k: text, v: integer }
+struct NInner { t: text?, n: integer }
+struct NRoot {
+  opt: text?, plain: text, empty: text, here: text, inner: NInner,
+  elems: vector<text?>, h: hash<NT[k]>, s: sorted<NS[k]>, i: index<NI[k]>
+}
+fn show(t: text?) -> text { if t == null { "N" } else { "'" + t + "'" } }
+fn main() {
+  e = "";
+  r = NRoot { opt: e, plain: e, empty: e, here: e, inner: NInner { t: e, n: 0 }, elems: [], h: [], s: [], i: [] };
+  if !store_load(r, "a.store") { println("not loaded"); return; }
+  nt: text? = null;
+  b = "b";
+  out = "{show(r.opt)} {show(r.plain)} {show(r.empty)} {show(r.here)} {show(r.inner.t)} {r.inner.n} |";
+  for x in r.elems { out += " {show(x)}"; }
+  out += " | {r.h[nt].v ?? -1}{r.h[e].v ?? -1}{r.h[b].v ?? -1} |";
+  for x in r.s { out += " {show(x.k)}"; }
+  out += " |";
+  for x in r.i { out += " {show(x.k)}"; }
+  println(out);
+}
+--- copy a.store was.store
+--- copy a.store.dschema was.dschema
+--- loft 0 --interpret b.loft 2>said
+N N '' 'a' N 7 | 'a' N '' | 123 | N '' 'b' | N '' 'b'
+--- loft 0 --native b.loft 2>said
+N N '' 'a' N 7 | 'a' N '' | 123 | N '' 'b' | N '' 'b'
+--- same a.store was.store
+--- same a.store.dschema was.dschema
+=== an_older_token_image_meets_the_release_floor_below
+--- copy <loft>/tests/golden/images/trie-edge-t1/trie.store a.store
+--- file a.store.dschema
+LOFT-DSCHEMA v2
+hash=13991414177939093950
+root=trie<EWord[w]>
+slot=3
+version=1.4
+--
+@endian	little
+EWord	size=16	struct{w@8:text, v@0:integer}
+integer	size=8	base
+text	size=4	base
+trie<EWord[w]>	size=4	trie<EWord[0]>
+--facts--
+--- file loft.toml
+[package]
+name = "cell"
+version = "3.0"
+data_compatible_with = "2.0"
+data_bridge = "2.3"
+--- file b.loft
+struct EWord { w: text, v: integer }
+fn main() {
+  t: trie<EWord[w]> = [];
+  if !store_load(t, "a.store") { println("not loaded"); return; }
+  s = "";
+  for e in t { s += "{e.v},"; }
+  println("{len(t)} {s}");
+}
+--- copy a.store was.store
+--- copy a.store.dschema was.dschema
+--- loft 0 --interpret b.loft 2>said
+not loaded
+--- has said
+this store was written by 1.4, and this program reads stores from 2.0 on; open it once with 2.3, then with this one
+--- loft 0 --native b.loft 2>said
+not loaded
+--- has said
+this store was written by 1.4, and this program reads stores from 2.0 on; open it once with 2.3, then with this one
+--- same a.store was.store
+--- same a.store.dschema was.dschema
+=== an_older_token_image_meets_the_release_floor_above
+--- copy <loft>/tests/golden/images/trie-edge-t1/trie.store a.store
+--- file a.store.dschema
+LOFT-DSCHEMA v2
+hash=13991414177939093950
+root=trie<EWord[w]>
+slot=3
+version=1.4
+--
+@endian	little
+EWord	size=16	struct{w@8:text, v@0:integer}
+integer	size=8	base
+text	size=4	base
+trie<EWord[w]>	size=4	trie<EWord[0]>
+--facts--
+--- file loft.toml
+[package]
+name = "cell"
+version = "3.0"
+data_compatible_with = "1.0"
+--- file b.loft
+struct EWord { w: text, v: integer }
+fn main() {
+  t: trie<EWord[w]> = [];
+  if !store_load(t, "a.store") { println("not loaded"); return; }
+  s = "";
+  for e in t { s += "{e.v},"; }
+  println("{len(t)} {s}");
+}
+--- copy a.store was.store
+--- copy a.store.dschema was.dschema
+--- loft 0 --interpret b.loft 2>said
+5 1,2,3,4,5,
+--- loft 0 --native b.loft 2>said
+5 1,2,3,4,5,
+--- same a.store was.store
+--- same a.store.dschema was.dschema
+=== an_older_token_image_meets_the_release_floor_unrecorded
+--- copy <loft>/tests/golden/images/trie-edge-t1/trie.store a.store
+--- file a.store.dschema
+LOFT-DSCHEMA v2
+hash=13991414177939093950
+root=trie<EWord[w]>
+slot=3
+--
+@endian	little
+EWord	size=16	struct{w@8:text, v@0:integer}
+integer	size=8	base
+text	size=4	base
+trie<EWord[w]>	size=4	trie<EWord[0]>
+--facts--
+--- file loft.toml
+[package]
+name = "cell"
+version = "3.0"
+data_compatible_with = "2.0"
+--- file b.loft
+struct EWord { w: text, v: integer }
+fn main() {
+  t: trie<EWord[w]> = [];
+  if !store_load(t, "a.store") { println("not loaded"); return; }
+  s = "";
+  for e in t { s += "{e.v},"; }
+  println("{len(t)} {s}");
+}
+--- copy a.store was.store
+--- copy a.store.dschema was.dschema
+--- loft 0 --interpret b.loft 2>said
+5 1,2,3,4,5,
+--- loft 0 --native b.loft 2>said
+5 1,2,3,4,5,
+--- same a.store was.store
+--- same a.store.dschema was.dschema
+=== a_callee_that_only_holds_a_function_value_costs_no_copy
+--- file held.loft
+struct Item { n: integer }
+struct Shelf { items: vector<Item> }
+struct Later { f: fn(integer), n: integer }
+fn run(l: Later) { l.f(l.n); }
+fn count(l: Later) -> integer { l.n }
+fn below(l: Later) -> integer { count(l) }
+fn reads_count(s: Shelf, l: Later) -> integer { x = s.items[0]!; a = count(l); x.n + a }
+fn reads_below(s: Shelf, l: Later) -> integer { x = s.items[0]!; a = below(l); x.n + a }
+fn reads_run(s: Shelf, l: Later) -> integer { x = s.items[0]!; run(l); x.n }
+fn main() {
+  s = Shelf { items: [Item { n: 1 }] };
+  l = Later { f: fn(n: integer) { s.items[0].n = n; }, n: 77 };
+  println("{reads_count(s, l)} {reads_below(s, l)} {reads_run(s, l)} {s.items[0]!.n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_DISTURB=1 --interpret held.loft 2>err
+78 78 1 77
+--- has err
+[materialise] reads_run 
+--- lacks err
+[materialise] reads_count 
+[materialise] reads_below 
+=== a_builders_types_are_imported_when_its_library_is_placed
+--- file loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file p.loft
+struct Basket { names: sorted<Bag[key]>, tag: text }
+fn main() {
+  k = Basket { names: bag(["pear", "apple", "pear"]), tag: "t" };
+  println("{k.names.size()} {k.names.has(\"apple\")}");
+}
+--- dir empty
+--- loft 0 @empty LOFT_PER_FILE=1 --native <d>/p.loft 2>said
+2 true
+--- loft 0 @empty LOFT_PER_FILE=1 --native <d>/p.loft 2>said
+2 true
+=== a_promoted_return_buffer_choice_rebound_agrees
+--- file p.loft
+struct P { v: integer }
+fn w(a: P) -> P { if a.v % 2 == 1 { return P { v: a.v + 100 }; } a }
+fn f_if(p: P, k: integer) -> P {
+  if k < 0 { return P { v: 55 }; }
+  x = if k == 0 { w(p) } else { p };
+  x = p;
+  for i in 0..3 {
+    if i == k { return x; }
+    x = P { v: i + 20 };
+  }
+  x
+}
+fn f_match(p: P, k: integer) -> P {
+  if k < 0 { return P { v: 55 }; }
+  x = match k { 0 => w(p), _ => p };
+  x = p;
+  for i in 0..3 {
+    if i == k { return x; }
+    x = P { v: i + 20 };
+  }
+  x
+}
+fn main() {
+  q = P { v: 4 };
+  qo = P { v: 5 };
+  t_if = 0;
+  t_match = 0;
+  for k in -1..4 {
+    t_if += f_if(q, k).v;
+    t_match += f_match(q, k).v;
+  }
+  r_odd = f_if(qo, 0).v + f_match(qo, 1).v;
+  println("{t_if} {t_match} {r_odd} {q.v} {qo.v}");
+  assert(t_if == 55 + 4 + 20 + 21 + 22 && q.v == 4, "if {t_if} {q.v}");
+  assert(t_match == 55 + 4 + 20 + 21 + 22 && qo.v == 5, "match {t_match} {qo.v}");
+  assert(r_odd == 5 + 20, "odd {r_odd}");
+}
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 --interpret --no-warnings p.loft
+122 122 25 4 5
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 --native --no-warnings p.loft
+122 122 25 4 5
+=== a_compiled_body_answers_what_its_loft_body_answers
+--- needs cc
+--- file stub.loft
+fn main() {
+}
+--- loft 0 --emit-c-bodies <d>/loft_bodies.c stub.loft >said
+--- file one.c
+static char *GIVEN[] = { "abc", "aBc", "ABC", "123", "a1", " ", "", "\303\251", "\303\211\303\200", "\331\243\331\244", "x y", "\011" };
+static char **loft_fields(const char *path, int *n) { (void) path; *n = (int) (sizeof GIVEN / sizeof *GIVEN); return GIVEN; }
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+int64_t loft_crt_stack_new(int64_t *io, int64_t n, int64_t bytes);
+void loft_crt_stack_str_code(int64_t store, int64_t at, const char *code, int64_t from, int64_t len);
+int64_t loft_crt_stack_get(int64_t which, int64_t store, int64_t at);
+int64_t loft_body_find(const char *name, int64_t len);
+int64_t loft_body_call(int64_t entry, int64_t stk, int64_t sp);
+static const char *FNS[] = { "t_4text_is_alphabetic", "t_4text_is_alphanumeric",
+    "t_4text_is_control", "t_4text_is_lowercase", "loft_shared_t_4text_is_numeric",
+    "t_4text_is_uppercase", "t_4text_is_whitespace" };
+static int64_t stk;
+static void line(const char *t, int64_t len) {
+    for (size_t f = 0; f < sizeof FNS / sizeof *FNS; f++) {
+        int64_t e = loft_body_find(FNS[f], (int64_t) strlen(FNS[f]));
+        loft_crt_stack_str_code(stk, 40, t, 0, len);
+        int64_t top = loft_body_call(e, stk, 56);
+        if (top != 48) { printf("-"); continue; }
+        printf("%d", (int) loft_crt_stack_get(0, stk, 40));
+    }
+    printf("\n");
+}
+static int utf8(uint32_t c, char *o) {
+    if (c < 0x80) { o[0] = (char) c; return 1; }
+    if (c < 0x800) { o[0] = (char) (0xC0 | (c >> 6)); o[1] = (char) (0x80 | (c & 63)); return 2; }
+    if (c < 0x10000) { o[0] = (char) (0xE0 | (c >> 12)); o[1] = (char) (0x80 | ((c >> 6) & 63)); o[2] = (char) (0x80 | (c & 63)); return 3; }
+    o[0] = (char) (0xF0 | (c >> 18)); o[1] = (char) (0x80 | ((c >> 12) & 63)); o[2] = (char) (0x80 | ((c >> 6) & 63)); o[3] = (char) (0x80 | (c & 63)); return 4;
+}
+int main(int argc, char **argv) {
+    int64_t io[3] = { 0, 0, 0 };
+    loft_crt_stack_new(io, 3, 1 << 16);
+    stk = io[0];
+    if (argc == 2 && strcmp(argv[1], "sweep") == 0) {
+        char b[4];
+        for (uint32_t c = 1; c < 1114112; c += 7) {
+            if (c >= 55296 && c <= 57343) continue;
+            line(b, utf8(c, b));
+        }
+    } else {
+        int n = 0;
+        char **t = argc == 2 ? loft_fields(argv[1], &n) : 0;
+        for (int i = 0; i < n; i++) line(t[i], (int64_t) strlen(t[i]));
+    }
+    printf("unknown %lld\n", (long long) loft_body_find("t_4File_lines", 13));
+    return 0;
+}
+--- run 0 cc -std=c11 -w -O2 -c -I. -I<loft>/src/c -I<loft>/loft-ffi/include <loft>/selfhost/crt/shim/crt.c -o crt.o
+--- run 0 cc -std=c11 -w -O2 one.c crt.o -o one -lm -lpthread -ldl
+--- file ref.loft
+fn b(x: boolean) -> text { if x { "1" } else { "0" } }
+fn row(t: text) {
+  println("{b(t.is_alphabetic())}{b(t.is_alphanumeric())}{b(t.is_control())}{b(t.is_lowercase())}{b(t.is_numeric())}{b(t.is_uppercase())}{b(t.is_whitespace())}");
+}
+fn main() {
+  for t in ["abc", "aBc", "ABC", "123", "a1", " ", "", "é", "ÉÀ", "٣٤", "x y", "\t"] { row(t); }
+  println("unknown -1");
+}
+--- file sweep.loft
+fn b(x: boolean) -> text { if x { "1" } else { "0" } }
+fn row(t: text) {
+  println("{b(t.is_alphabetic())}{b(t.is_alphanumeric())}{b(t.is_control())}{b(t.is_lowercase())}{b(t.is_numeric())}{b(t.is_uppercase())}{b(t.is_whitespace())}");
+}
+fn main() {
+  cp = 1;
+  while cp < 1114112 {
+    if cp < 55296 || cp > 57343 { row("{cp as character}"); }
+    cp += 7;
+  }
+  println("unknown -1");
+}
+--- run 0 <d>/one given >got
+--- loft 0 --interpret ref.loft >want 2>said
+--- same got want
+--- run 0 <d>/one sweep >got
+--- loft 0 --interpret sweep.loft >want 2>said
+--- same got want
+--- run 0 LOFT_NO_COMPILED_BODIES=1 <d>/one given
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+unknown -1
+--- run 0 cc -std=c11 -w -O2 -c -I. -I<loft>/src/c -I<loft>/loft-ffi/include -DLOFT_CRT_NO_BODIES <loft>/selfhost/crt/shim/crt.c -o crt.o
+--- run 0 cc -std=c11 -w -O2 one.c crt.o -o one -lm -lpthread -ldl
+--- run 0 <d>/one given
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+-------
+unknown -1
+=== a_compiled_text_answer_is_appended_as_its_loft_body_answers
+--- needs cc
+--- file stub.loft
+fn main() {
+}
+--- loft 0 --emit-c-bodies <d>/loft_bodies.c stub.loft >said
+--- file two.c
+static char *GIVEN[] = { "doc/claude/x.md", "../y.md", "1", "4", "doc/claude/x.md", "./z", "-3", "-1", "doc/claude/x.md", "../../q", "0", "100", "doc/claude/x.md", "/abs", "5", "2", "doc/claude/x.md", "w", "0", "0", "doc/claude/x.md", "", "1", "4", "doc/claude/x.md", "./../../../../up", "-3", "-1", "x.md", "../y.md", "-3", "-1", "x.md", "./z", "0", "100", "x.md", "../../q", "5", "2", "x.md", "/abs", "0", "0", "x.md", "w", "1", "4", "x.md", "", "-3", "-1", "x.md", "./../../../../up", "0", "100", "/foo/", "../y.md", "0", "100", "/foo/", "./z", "5", "2", "/foo/", "../../q", "0", "0", "/foo/", "/abs", "1", "4", "/foo/", "w", "-3", "-1", "/foo/", "", "0", "100", "/foo/", "./../../../../up", "5", "2", "", "../y.md", "5", "2", "", "./z", "0", "0", "", "../../q", "1", "4", "", "/abs", "-3", "-1", "", "w", "0", "100", "", "", "5", "2", "", "./../../../../up", "0", "0", "a/b/c", "../y.md", "0", "0", "a/b/c", "./z", "1", "4", "a/b/c", "../../q", "-3", "-1", "a/b/c", "/abs", "0", "100", "a/b/c", "w", "5", "2", "a/b/c", "", "0", "0", "a/b/c", "./../../../../up", "1", "4", "/", "../y.md", "1", "4", "/", "./z", "-3", "-1", "/", "../../q", "0", "100", "/", "/abs", "5", "2", "/", "w", "0", "0", "/", "", "1", "4", "/", "./../../../../up", "-3", "-1", "\303\251/\303\266", "../y.md", "-3", "-1", "\303\251/\303\266", "./z", "0", "100", "\303\251/\303\266", "../../q", "5", "2", "\303\251/\303\266", "/abs", "0", "0", "\303\251/\303\266", "w", "1", "4", "\303\251/\303\266", "", "-3", "-1", "\303\251/\303\266", "./../../../../up", "0", "100" };
+static char **loft_fields(const char *path, int *n) { (void) path; *n = (int) (sizeof GIVEN / sizeof *GIVEN); return GIVEN; }
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int64_t loft_crt_stack_new(int64_t *io, int64_t n, int64_t bytes);
+void loft_crt_stack_str_code(int64_t store, int64_t at, const char *code, int64_t from, int64_t len);
+void loft_crt_stack_put(int64_t which, int64_t store, int64_t at, int64_t v, int64_t is_null);
+int64_t loft_crt_slot_text(char *out, int64_t cap, int64_t store, int64_t at, int64_t arg);
+void loft_crt_slot_text_init(int64_t store, int64_t at);
+void loft_crt_set_slot_text(int64_t store, int64_t at, const char *val, int64_t bytes);
+void loft_crt_slot_text_clear(int64_t store, int64_t at);
+void loft_crt_set_place_ref(int64_t store, int64_t rec, int64_t pos, int64_t r_store, int64_t r_rec, int64_t r_pos);
+int64_t loft_body_find(const char *name, int64_t len);
+int64_t loft_body_call(int64_t entry, int64_t stk, int64_t sp);
+int64_t loft_body_call_dest(int64_t entry, int64_t stk, int64_t sp, int64_t s, int64_t r, int64_t p);
+static int64_t stk;
+static const char *a, *b;
+static int64_t from, to;
+/* The arguments of `fn` laid from 80; the stack top. */
+static int64_t lay(int fn) {
+    int64_t at = 80;
+    loft_crt_stack_str_code(stk, at, a, 0, (int64_t) strlen(a)); at += 16;
+    if (fn == 2) {
+        loft_crt_stack_str_code(stk, at, b, 0, (int64_t) strlen(b)); at += 16;
+        loft_crt_set_place_ref(stk, 1, 8 + at, stk, 1, 8 + 24); at += 16;
+        loft_crt_set_place_ref(stk, 1, 8 + at, stk, 1, 8 + 48); at += 16;
+    }
+    if (fn == 3) {
+        loft_crt_stack_put(6, stk, at, from, 0); at += 8;
+        loft_crt_stack_put(6, stk, at, to, 0); at += 8;
+        loft_crt_set_place_ref(stk, 1, 8 + at, stk, 1, 8 + 24); at += 16;
+    }
+    loft_crt_slot_text_clear(stk, 24);
+    loft_crt_slot_text_clear(stk, 48);
+    return at;
+}
+static void show(int64_t at, int64_t arg) {
+    char out[4096];
+    int64_t n = loft_crt_slot_text(out, sizeof out, stk, at, arg);
+    if (n < 0) printf("(null)"); else printf("%.*s", (int) n, out);
+}
+int main(int argc, char **argv) {
+    static const char *FNS[] = { "t_4text_dir", "loft_shared_t_4text_basename", "t_4text_resolve", "t_4text_char_slice" };
+    int64_t io[3] = { 0, 0, 0 };
+    loft_crt_stack_new(io, 3, 1 << 16);
+    stk = io[0];
+    loft_crt_slot_text_init(stk, 0);
+    loft_crt_slot_text_init(stk, 24);
+    loft_crt_slot_text_init(stk, 48);
+    int n = 0;
+    char **t = argc == 2 ? loft_fields(argv[1], &n) : 0;
+    for (int i = 0; i + 3 < n; i += 4) {
+        a = t[i]; b = t[i + 1]; from = atoll(t[i + 2]); to = atoll(t[i + 3]);
+        for (int fn = 0; fn < 4; fn++) {
+            int64_t e = loft_body_find(FNS[fn], (int64_t) strlen(FNS[fn]));
+            loft_crt_set_slot_text(stk, 0, "<", 1);
+            int64_t top = loft_body_call_dest(e, stk, lay(fn), stk, 1, 8);
+            if (top == 80) show(0, 0); else printf(top < 0 ? "-" : "!");
+            printf("|");
+            top = loft_body_call(e, stk, lay(fn));
+            if (top == 96) show(80, 1); else printf(top < 0 ? "-" : "!");
+            printf("|");
+        }
+        printf("\n");
+    }
+    /* A predicate has no destination form. */
+    int64_t p = loft_body_find("t_4text_is_numeric", 18);
+    loft_crt_stack_str_code(stk, 80, "12", 0, 2);
+    printf("predicate %lld\n", (long long) loft_body_call_dest(p, stk, 96, stk, 1, 8));
+    return 0;
+}
+--- run 0 cc -std=c11 -w -O2 -c -I. -I<loft>/src/c -I<loft>/loft-ffi/include <loft>/selfhost/crt/shim/crt.c -o crt.o
+--- run 0 cc -std=c11 -w -O2 two.c crt.o -o two -lm -lpthread -ldl
+--- file ref.loft
+fn row(a: text, b: text, f: integer, t: integer) {
+  println("<{a.dir()}|-|<{a.basename()}|-|<{a.resolve(b)}|{a.resolve(b)}|<{a.char_slice(f, t)}|{a.char_slice(f, t)}|");
+}
+fn main() {
+  row("doc/claude/x.md", "../y.md", 1, 4);
+  row("doc/claude/x.md", "./z", -3, -1);
+  row("doc/claude/x.md", "../../q", 0, 100);
+  row("doc/claude/x.md", "/abs", 5, 2);
+  row("doc/claude/x.md", "w", 0, 0);
+  row("doc/claude/x.md", "", 1, 4);
+  row("doc/claude/x.md", "./../../../../up", -3, -1);
+  row("x.md", "../y.md", -3, -1);
+  row("x.md", "./z", 0, 100);
+  row("x.md", "../../q", 5, 2);
+  row("x.md", "/abs", 0, 0);
+  row("x.md", "w", 1, 4);
+  row("x.md", "", -3, -1);
+  row("x.md", "./../../../../up", 0, 100);
+  row("/foo/", "../y.md", 0, 100);
+  row("/foo/", "./z", 5, 2);
+  row("/foo/", "../../q", 0, 0);
+  row("/foo/", "/abs", 1, 4);
+  row("/foo/", "w", -3, -1);
+  row("/foo/", "", 0, 100);
+  row("/foo/", "./../../../../up", 5, 2);
+  row("", "../y.md", 5, 2);
+  row("", "./z", 0, 0);
+  row("", "../../q", 1, 4);
+  row("", "/abs", -3, -1);
+  row("", "w", 0, 100);
+  row("", "", 5, 2);
+  row("", "./../../../../up", 0, 0);
+  row("a/b/c", "../y.md", 0, 0);
+  row("a/b/c", "./z", 1, 4);
+  row("a/b/c", "../../q", -3, -1);
+  row("a/b/c", "/abs", 0, 100);
+  row("a/b/c", "w", 5, 2);
+  row("a/b/c", "", 0, 0);
+  row("a/b/c", "./../../../../up", 1, 4);
+  row("/", "../y.md", 1, 4);
+  row("/", "./z", -3, -1);
+  row("/", "../../q", 0, 100);
+  row("/", "/abs", 5, 2);
+  row("/", "w", 0, 0);
+  row("/", "", 1, 4);
+  row("/", "./../../../../up", -3, -1);
+  row("é/ö", "../y.md", -3, -1);
+  row("é/ö", "./z", 0, 100);
+  row("é/ö", "../../q", 5, 2);
+  row("é/ö", "/abs", 0, 0);
+  row("é/ö", "w", 1, 4);
+  row("é/ö", "", -3, -1);
+  row("é/ö", "./../../../../up", 0, 100);
+  println("predicate -1");
+}
+--- run 0 <d>/two given >got
+--- loft 0 --interpret ref.loft >want 2>said
+--- same got want
+--- run 0 LOFT_NO_COMPILED_BODIES=1 <d>/two given >off
+--- has off
+-|-|-|-|-|-|-|-|
+--- lacks off
+<
+=== the_behaviour_of_the_golden_program_is_kept
+--- copy <loft>/tests/golden/behavior/corpus.out want
+--- loft 0 LOFT_ERRORS=compact --interpret <loft>/tests/golden/behavior/corpus.loft >got 2>said
+--- same got want
+--- loft 0 LOFT_ERRORS=compact --native <loft>/tests/golden/behavior/corpus.loft >got 2>said
+--- same got want
+=== the_lifetime_check_changes_nothing_of_what_is_shown
+--- loft 0 introspect <loft>/tests/scripts/85-temp-subject-borrow-return-uaf.loft >without 2>said
+--- loft 0 LOFT_LIFETIME_CHECK=- introspect <loft>/tests/scripts/85-temp-subject-borrow-return-uaf.loft >with 2>said
+--- same without with
+=== the_census_of_operators_names_the_line_of_main
+--- file p.loft
+fn leaf(x: integer) -> integer { x + 1 }
+fn note(x: integer) { if x < 0 { println("negative"); } }
+fn copy_it(v: const vector<integer>) -> integer {
+  w = v;
+  w[0] = 7;
+  len(w) + (w[0] ?? 0)
+}
+fn main() {
+  v = [for i in 0..1000 { i }];
+  a = 0; for i in 0..10 { a += leaf(i); }
+  note(a);
+  b = copy_it(v);
+  println("{a} {b}");
+}
+--- loft 0 LOFT_OP_CENSUS=<d>/census --interpret p.loft >out 2>said
+--- has out
+55 1007
+--- has census
+10	n_leaf	OpReturn	10	
+11	n_note	OpReturn	1	
+--- lacks census
+12	n_note	OpReturn	

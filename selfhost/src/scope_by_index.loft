@@ -618,7 +618,7 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) -> vector<Made> {
       queue += [d];
     }
   }
-  dmap = opt_vr_disturb::params_map(b);
+  dmap = opt_vr_disturb::callee_places(b);
   ops = own::ops_of(b);
   drop_defs = scope_reshape_refusals::settled_droppable_defs(b);
   walker = scope_view_walk::new_walker(b, dmap);
@@ -765,7 +765,7 @@ pub fn withdraw_refused(b: ir::Bundle, made: vector<Made>) {
   more = true;
   #ends "each round withdraws at least one form not yet gone or stops, and there are finitely many"
   while more {
-    dmap = opt_vr_disturb::params_map(b);
+    dmap = opt_vr_disturb::callee_places(b);
     ops = own::ops_of(b);
     drop_defs = scope_reshape_refusals::settled_droppable_defs(b);
     walker_w = scope_view_walk::new_walker(b, dmap);

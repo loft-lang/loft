@@ -110,6 +110,16 @@ fn test_every_link_between_documents_resolves() {
   assert(r.code == 0 && !r.stdout.contains("  fix "), "`make doc-fix` writes each `fix`; a `flag` wants a person:\n{r.stdout}{r.stderr}");
 }
 
+fn test_the_programs_reviewed_for_a_consumer_are_registered() {
+  if crt::windows() { return; }
+  holds("python3", "scripts/consumer_review.py", "--guard");
+}
+
+fn test_the_comparison_of_allocations_holds_its_verdicts() {
+  if crt::windows() { return; }
+  holds("python3", "scripts/c_alloc_diff.py", "--self-test");
+}
+
 fn test_every_form_of_expression_has_its_slot() {
   if crt::windows() { return; }
   holds("python3", "scripts/slot_matrix.py", "check");
