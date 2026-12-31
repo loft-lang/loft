@@ -297,9 +297,9 @@ impl Data {
     Will not, this is to internal data structures instead of a file.
     */
     pub fn dump(&self, d_nr: u32) {
-        let mut vars = Function::copy(&self.def(d_nr).variables);
+        let mut vars = Function::copy(&self.body(d_nr).variables);
         let mut s = Into { str: String::new() };
-        self.show_code(&mut s, &mut vars, &self.def(d_nr).code, 0, true)
+        self.show_code(&mut s, &mut vars, &self.body(d_nr).code, 0, true)
             .unwrap();
         println!("dump {}", s.str);
     }

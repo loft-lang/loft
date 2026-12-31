@@ -749,7 +749,7 @@ impl Data {
             .collect();
         let workers = self.def_number_args();
         while let Some(d) = work.pop() {
-            self.def(d).code.walk(&mut |v| {
+            self.body(d).code.walk(&mut |v| {
                 let mut name = |f: u32, value: bool| {
                     if f < self.definitions()
                         && self.def(f).def_type == DefType::Function

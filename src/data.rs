@@ -27,10 +27,10 @@ use crate::lexer::Lexer;
 // construct / pattern-match positions without depending on the private
 // `lexer` module.
 pub use crate::lexer::Position;
-use crate::variables::Function;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 
+mod body;
 mod def_index;
 mod definition;
 mod deps;
@@ -49,6 +49,7 @@ mod sources;
 mod types;
 mod value;
 
+pub use body::{Bodies, Body};
 pub(crate) use def_index::DefIndex;
 pub use definition::*;
 pub use deps::*;
@@ -460,6 +461,8 @@ impl LateText {
 /// The immutable data of a parsed loft program
 pub struct Data {
     pub definitions: Vec<Definition>,
+    /// The IR of each definition, under its number.
+    pub bodies: Bodies,
     /// @PLN244 — the coding standard's census sites the parser found (`crate::cs_census`);
     /// empty unless `LOFT_CS_CENSUS` is set.
     pub cs_sites: Vec<crate::cs_census::Site>,
@@ -1010,7 +1013,9 @@ impl Data {
         let twins: Vec<u32> = (0..self.definitions())
             .filter(|&d| {
                 let def = self.def(d);
-                def.is_c_twin() || (!def.c_sig.is_empty() && self.bodied_elsewhere.contains(&d))
+                let def_body = self.body(d);
+                def.is_c_twin(def_body)
+                    || (!def.c_sig.is_empty() && self.bodied_elsewhere.contains(&d))
             })
             .collect();
         if twins.is_empty() {
@@ -1018,7 +1023,7 @@ impl Data {
         }
         let mut bound = self.clone();
         for &d in &twins {
-            bound.definitions[d as usize].code = Value::Null;
+            bound.bodies[d as usize].code = Value::Null;
         }
         Some((bound, twins))
     }
@@ -1206,6 +1211,7 @@ impl Data {
     pub fn new() -> Data {
         Data {
             definitions: Vec::new(),
+            bodies: Bodies::default(),
             cs_sites: Vec::new(),
             limits: crate::limits::Limits::default(),
             open_world: false,
@@ -1462,6 +1468,7 @@ impl Data {
                     .collect()
             };
             self.definitions.truncate(keep as usize);
+            self.bodies.truncate(keep as usize);
             self.twins.truncate_defs(keep);
             // `Disp-Key` (@PLN162): an overload that joined a set and is now dropped must
             // leave the set too, or the name's dispatcher carries a routine number nothing
@@ -1766,7 +1773,6 @@ impl Data {
             next_sibling: u32::MAX,
             attributes: Vec::default(),
             attr_names: HashMap::default(),
-            code: Value::Null,
             returned: Type::Unknown(rec),
             returned_not_null: false,
             returned_fact: AliasFact::Plain,
@@ -1779,11 +1785,6 @@ impl Data {
             known_type: u16::MAX,
             code_position: 0,
             code_length: 0,
-            variables: {
-                let mut f = Function::new(name, position.file.as_str());
-                f.made_def = self.minting_made;
-                f
-            },
             pub_visible: false,
             null_safe: false,
             op_priority: OP_NORMAL,
@@ -1816,6 +1817,9 @@ impl Data {
             synthetic: None,
         };
         self.definitions.push(new_def);
+        let mut body = Body::none(name, position.file.as_str());
+        body.variables.made_def = self.minting_made;
+        self.bodies.push(body);
         self.note_kind(rec);
         rec
     }
@@ -1844,7 +1848,7 @@ impl Data {
         why: &'static str,
     ) -> u32 {
         let rec = self.definitions();
-        let def = self.twin_image(of, name, why);
+        let (def, body) = self.twin_image(of, name, why);
         let key = made_key(name, def.made);
         assert!(
             !self.def_names.contains(&key, def.source),
@@ -1852,6 +1856,7 @@ impl Data {
         );
         self.def_names.insert(&key, def.source, rec);
         self.definitions.push(def);
+        self.bodies.push(body);
         self.twins
             .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
         self.note_kind(rec);
@@ -1870,21 +1875,23 @@ impl Data {
     ) {
         let old = &self.definitions[into as usize];
         let (name, source, position, made) = (old.name.clone(), old.source, old.position, old.made);
-        let mut def = self.twin_image(of, &name, why);
+        let (mut def, body) = self.twin_image(of, &name, why);
         def.source = source;
         def.position = position;
         def.made = made;
         self.definitions[into as usize] = def;
+        self.bodies[into as usize] = body;
         self.twins
             .register_ir(of, crate::twins::Assumptions::one(assumption), into);
     }
 
     /// `of`'s definition, renamed `name` and detached from where `of` sits: no parent or
     /// children, no compiled code, not public.
-    fn twin_image(&self, of: u32, name: &str, why: &'static str) -> Definition {
+    fn twin_image(&self, of: u32, name: &str, why: &'static str) -> (Definition, Body) {
         let mut def = self.definitions[of as usize].clone();
+        let mut body = self.bodies[of as usize].clone();
         def.name = name.to_string();
-        def.variables.name = name.to_string();
+        body.variables.name = name.to_string();
         def.parent = u32::MAX;
         def.first_child = u32::MAX;
         def.next_sibling = u32::MAX;
@@ -1892,7 +1899,7 @@ impl Data {
         def.code_length = 0;
         def.pub_visible = false;
         def.synthetic = Some(why);
-        def
+        (def, body)
     }
 
     /// Mark a definition as synthesised by the compiler with a
