@@ -8,6 +8,7 @@
 use ir;
 use catalogue;
 use lang_buffer;
+use lang_caps;
 use lang_overview;
 use lil_complete;
 use lil_debug;
@@ -118,12 +119,12 @@ fn command(p: lil_session::Prompt, r: lil_line::Reader, root: text, typed: text)
   } else if cmd == "features" {
     print(lang_overview::features(catalogue::entries(root), rest));
   } else if cmd == "ops" {
-    caps = lang_overview::capabilities(lil_session::reading(p), more[0] ?? "");
+    caps = lang_caps::capabilities(lil_session::reading(p), more[0] ?? "");
     print(if caps == null { "no type `{more[0] ?? ""}` in scope — `:ops integer`, `:ops text`, `:ops <YourType>`\n" } else { lang_overview::caps_text(caps!) });
   } else if cmd == "doc" && len(more) > 1 && more[len(more) - 1]! == "run" {
     run_example(p, r, root, [for k in 0..len(more) - 1 { more[k]! }].join(" "));
   } else if cmd == "doc" {
-    print(lang_overview::doc(catalogue::entries(root), lang_buffer::every(lil_session::reading(p), [], root, rest), rest));
+    print(lang_overview::doc(catalogue::entries(root), lang_caps::cards_text(lang_buffer::every(lil_session::reading(p), [], root, rest)), rest));
   } else {
     eprintln("unknown command: :{cmd}  (:help)");
   }

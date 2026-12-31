@@ -219,6 +219,7 @@ selfhost/src/lang_ask.loft	what the language server answers, asked at a command 
 selfhost/src/lang_buffer.loft	what an editor asks of one file that is open in it, a host module of the Rust
 selfhost/src/lang_construct.loft	which construct of the language stands under the cursor, by the name its entry of the catalogue has (`op:??`, `kw:match`, `index:hash`), a host module of the Rust
 selfhost/src/lang_extract.loft	whole statements of a function made a function of their own, a host module of the Rust
+selfhost/src/lang_caps.loft	what a type can do as the prompt and an editor show it, a host module of the Rust
 selfhost/src/lang_overview.loft	what a program can use here, a host module of the Rust
 selfhost/src/lang_server.loft	`loft lsp`, the language server, a host module of the Rust
 selfhost/src/lang_tags.loft	the tags of the tracker in a file, a host module of the Rust

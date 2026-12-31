@@ -48,3 +48,7 @@ fn test_what_a_program_loads() { called::holds("calls_loads", 23); }
 // A package against the releases a registry of files lists: fetched when they are not here, each kind of break held
 // against the floor that declares it, and the records of a dependency only where the package shows them.
 fn test_what_a_release_promises_the_ones_after_it() { called::holds("calls_compat", 10); }
+
+// What `loft install`, `loft api`, `loft doc` and `loft cache` answer about the packages of a project and of this
+// machine, and what each leaves on disk.
+fn test_what_is_on_the_shelf() { called::holds("calls_shelf", 17); }

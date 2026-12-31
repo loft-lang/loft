@@ -1,0 +1,367 @@
+=== a_bare_install_is_silent_when_every_path_dep_resolves
+--- file app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../dep" }
+--- file app/src/app.loft
+pub fn hi() -> integer { 1 }
+--- file dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+--- file dep/src/dep.loft
+pub fn d() -> integer { 7 }
+--- dir home
+--- loft 0 @app HOME=<d>/home LOFT_OFFLINE=1 install
+=== a_bare_install_resolves_the_manifest_not_the_project
+--- dir home
+--- file proj/loft.toml
+[package]
+name    = "instprobe"
+version = "0.1.0"
+
+[library]
+entry = "src/proj.loft"
+
+[dependencies]
+moros_map = { path = "../nowhere/moros_map" }
+--- file proj/src/proj.loft
+pub fn hi() -> integer { 1 }
+--- loft 1 @proj HOME=<d>/home LOFT_OFFLINE=1 install
+loft install: path dependencies that do not lead to a package:
+  moros_map  NOT FOUND at `../nowhere/moros_map` — check the path
+--- lacks home/.loft/lib/instprobe/loft.toml?
+[package]
+--- lacks home/.loft/lib/proj/loft.toml?
+[package]
+=== a_bare_install_with_no_dependencies_names_the_other_spelling
+--- dir home
+--- file proj/loft.toml
+[package]
+name = "instprobe"
+version = "0.1.0"
+
+[library]
+entry = "src/proj.loft"
+--- file proj/src/proj.loft
+pub fn hi() -> integer { 1 }
+--- loft 0 @proj HOME=<d>/home LOFT_OFFLINE=1 install
+instprobe declares no dependencies.  (`loft install .` installs this package into ~/.loft/lib.)
+--- lacks home/.loft/lib/instprobe/loft.toml?
+[package]
+--- lacks home/.loft/lib/proj/loft.toml?
+[package]
+=== a_local_install_is_named_by_the_manifest_not_the_directory
+--- file checkout_dir_name/loft.toml
+[package]
+name    = "instprobe"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/instprobe.loft"
+--- file checkout_dir_name/src/instprobe.loft
+pub fn hi() -> integer { 1 }
+--- dir home
+--- loft 0 @checkout_dir_name HOME=<d>/home install .
+installed instprobe (2 files) → home/.loft/lib/instprobe
+--- holds home/.loft/lib/instprobe/loft.toml
+[package]
+name    = "instprobe"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry = "src/instprobe.loft"
+--- holds home/.loft/lib/instprobe/src/instprobe.loft
+pub fn hi() -> integer { 1 }
+--- lacks home/.loft/lib/checkout_dir_name/loft.toml?
+[package]
+=== an_install_refuses_a_package_name_that_is_a_path
+--- file evil/loft.toml
+[package]
+name    = "../../escaped"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg.loft"
+--- file evil/src/pkg.loft
+pub fn hi() -> integer { 1 }
+--- dir home
+--- loft 1 @evil HOME=<d>/home install .
+loft install: `../../escaped` is not a usable package name (lowercase ascii, digits and `_` only) — the manifest's `[package] name` decides the install directory, so it has to be a plain name
+--- lacks home/escaped/loft.toml?
+[package]
+--- lacks escaped/loft.toml?
+[package]
+--- lacks home/.loft/escaped/loft.toml?
+[package]
+=== the_api_hint_for_a_broken_path_dep_names_the_path
+--- dir home
+--- file loft.toml
+[package]
+name    = "instprobe"
+version = "0.1.0"
+
+[library]
+entry = "src/instprobe.loft"
+
+[dependencies]
+moros_map = { path = "../nowhere/moros_map" }
+--- file src/instprobe.loft
+pub fn hi() -> integer { 1 }
+--- loft 0 HOME=<d>/home LOFT_HOME=<d>/home api
+== project dependencies (loft.toml) ==
+  moros_map  NOT FOUND at `../nowhere/moros_map` — check the path
+%%%
+=== a_bare_install_without_a_manifest_names_both_spellings
+--- loft 1 install
+loft install: no loft.toml in %%
+%%%
+=== an_unknown_cache_subcommand_is_refused
+--- file- .loft/build-cache/demo-1.0.0/release/.loft-build-fp
+0
+--- file- .loft/build-cache/demo-1.0.0/release/libdemo.rlib
+x
+--- file .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- file .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- file .loft/registry/demo-1.0.0/native-auto/libloft_auto_demo_1_0_0_0000000000000001.so
+x
+--- loft 1 LOFT_HOME=<d> cache obliterate
+usage: loft cache <status|prune|warm> [--all] [--force]
+--- holds .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- holds .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- holds .loft/build-cache/demo-1.0.0/release/libdemo.rlib
+x
+=== forced_prune_takes_the_dead_generation_and_spares_the_sources
+--- file- .loft/build-cache/demo-1.0.0/release/.loft-build-fp
+0
+--- file- .loft/build-cache/demo-1.0.0/release/libdemo.rlib
+x
+--- file .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- file .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- file .loft/registry/demo-1.0.0/native-auto/libloft_auto_demo_1_0_0_0000000000000001.so
+x
+--- loft 0 LOFT_HOME=<d> cache prune --force
+build-cache                   2 B  1 entries
+                              2 B  1 reclaimable — cannot be selected by this loft
+registry native-auto          2 B  1 entries
+total                         4 B
+
+freed 2 B across 1 entries.
+--- holds .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- holds .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- lacks .loft/build-cache/demo-1.0.0/release/libdemo.rlib?
+x
+--- lacks .loft/build-cache/demo-1.0.0/release/.loft-build-fp?
+0
+=== prune_all_clears_the_caches_but_not_the_package
+--- file- .loft/build-cache/demo-1.0.0/release/.loft-build-fp
+0
+--- file- .loft/build-cache/demo-1.0.0/release/libdemo.rlib
+x
+--- file .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- file .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- file .loft/registry/demo-1.0.0/native-auto/libloft_auto_demo_1_0_0_0000000000000001.so
+x
+--- loft 0 LOFT_HOME=<d> cache prune --all --force
+build-cache                   2 B  1 entries
+                              2 B  1 reclaimable — everything (--all)
+registry native-auto          2 B  1 entries
+                              2 B  1 reclaimable — everything (--all)
+total                         4 B
+
+freed 4 B across 2 entries.
+--- holds .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- holds .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- lacks .loft/build-cache/demo-1.0.0/release/libdemo.rlib?
+x
+--- lacks .loft/build-cache/demo-1.0.0/release/.loft-build-fp?
+0
+--- lacks .loft/registry/demo-1.0.0/native-auto/libloft_auto_demo_1_0_0_0000000000000001.so?
+x
+=== prune_refuses_from_a_binary_that_is_not_the_installed_loft
+--- file- .loft/build-cache/demo-1.0.0/release/.loft-build-fp
+0
+--- file- .loft/build-cache/demo-1.0.0/release/libdemo.rlib
+x
+--- file .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- file .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- file .loft/registry/demo-1.0.0/native-auto/libloft_auto_demo_1_0_0_0000000000000001.so
+x
+--- loft 1 LOFT_HOME=<d> cache prune
+loft cache prune: this is not the installed loft, so it answers for a different
+  cache key — it would drop the generation the installed loft is still using,
+  and every project on this machine would rebuild from cold.
+
+  `loft cache status` is safe from here. Use the installed binary to prune, or
+  --force if this build IS the one you want the cache keyed to.
+--- holds .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- holds .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- holds .loft/build-cache/demo-1.0.0/release/libdemo.rlib
+x
+=== status_reports_without_touching_anything
+--- file- .loft/build-cache/demo-1.0.0/release/.loft-build-fp
+0
+--- file- .loft/build-cache/demo-1.0.0/release/libdemo.rlib
+x
+--- file .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- file .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- file .loft/registry/demo-1.0.0/native-auto/libloft_auto_demo_1_0_0_0000000000000001.so
+x
+--- loft 0 LOFT_HOME=<d> cache status
+build-cache                   2 B  1 entries
+                              2 B  1 reclaimable — cannot be selected by this loft
+registry native-auto          2 B  1 entries
+total                         4 B
+
+2 B reclaimable — `loft cache prune` to take it.
+  (this is not the installed loft: it answers for its own cache key, so the figure
+   above counts generations the installed loft is still using.)
+  (--all also drops the LIVE generation: correct, but the next build of each package pays a full rustc rebuild.)
+--- holds .loft/registry/demo-1.0.0/src/lib.loft
+fn demo() -> integer { 1 }
+--- holds .loft/registry/demo-1.0.0/loft.toml
+[package]
+name="demo"
+--- holds .loft/build-cache/demo-1.0.0/release/libdemo.rlib
+x
+=== a_doc_comment_is_shown_as_text_on_the_api_page
+--- file esclib/loft.toml
+[package]
+name = "esclib"
+version = "0.1.0"
+--- file esclib/src/esclib.loft
+// Answers a vector<T> & a <b>bold</b> claim, via `first(v)`.
+pub fn first_of(x: integer) -> integer { x }
+--- loft 0 doc <d>/esclib
+Generated docs for esclib: 0 guide(s), 1 API section(s) → esclib/doc
+--- has esclib/doc/api-general.html
+Answers a vector&lt;T&gt; &amp; a &lt;b&gt;bold&lt;/b&gt; claim, via <code>first(v)</code>.
+=== a_package_directory_documents_its_own_api
+--- file mylib/loft.toml
+[package]
+name = "mylib"
+version = "0.2.0"
+--- file mylib/src/mylib.loft
+// Add two numbers together and answer the sum.
+pub fn add_two(a: integer, b: integer) -> integer { a + b }
+--- loft 0 doc <d>/mylib
+Generated docs for mylib: 0 guide(s), 1 API section(s) → mylib/doc
+--- has mylib/doc/api-general.html
+pub fn add_two(a: integer, b: integer) -&gt; integer
+Add two numbers together and answer the sum.
+--- has mylib/doc/index.html
+API Reference
+api-general.html
+=== an_unresolvable_name_creates_nothing_and_fails
+--- loft 1 doc definitely_not_a_package_zzz
+loft doc: `definitely_not_a_package_zzz` is neither a directory nor an installed package.
+Point it at a package directory, or install the library first (`loft install definitely_not_a_package_zzz`).
+--- lacks definitely_not_a_package_zzz/doc/index.html?
+html
+=== api_name_form_resolves_installed_registry_copy
+--- file .loft/registry/fakelib-0.10.0/loft.toml
+[package]
+name = "fakelib"
+version = "0.10.0"
+--- file .loft/registry/fakelib-0.10.0/src/fakelib.loft
+// Greets v0.10.0.
+pub fn greet_0_10_0() {
+    println("hi");
+}
+--- file .loft/registry/fakelib-0.9.0/loft.toml
+[package]
+name = "fakelib"
+version = "0.9.0"
+--- file .loft/registry/fakelib-0.9.0/src/fakelib.loft
+// Greets v0.9.0.
+pub fn greet_0_9_0() {
+    println("hi");
+}
+--- loft 0 LOFT_HOME=<d> api fakelib
+# fakelib 0.10.0 — public API surface
+# generated from .loft/registry/fakelib-0.10.0
+# use it with: use fakelib::*;
+
+## src/fakelib.loft
+
+// Greets v0.10.0.
+pub fn greet_0_10_0()
+--- loft 0 LOFT_HOME=<d> api
+== installed registry packages ==
+  fakelib 0.10.0  .loft/registry/fakelib-0.10.0
+  fakelib 0.9.0  .loft/registry/fakelib-0.9.0
+
+`loft api <name>` prints a library's public API (signatures + doc comments).
+=== api_path_form_prints_public_surface
+--- root 0 api tests/fixtures/libs/imaging
+# imaging 0.1.0 — public API surface
+# generated from tests/fixtures/libs/imaging
+# use it with: use imaging::*;
+
+## src/imaging.loft
+
+// --- Imaging ---
+
+// Data per pixel of a PNG image.
+// Fields r, g, b hold red, green and blue intensity, each 0–255.
+pub struct Pixel {
+  r: integer limit(0, 255) not null,
+  g: integer limit(0, 255) not null,
+  b: integer limit(0, 255) not null,
+}
+
+// Returns the pixel colour as a packed 24-bit integer (0xRRGGBB).
+// Use for fast colour comparison or storage.
+pub fn value(self: Pixel) -> integer
+
+// Database structure with image data.
+// The actual data is in height rows of width length.
+pub struct Image {
+  name: text,
+  width: integer,
+  height: integer,
+  data: vector<Pixel not null>,  // `not null` (dense) is REQUIRED: the `#native` `n_load_png` bulk-creates this vector with `alloc_vector_from_bytes(3, …)` (3 contiguous bytes per Pixel) and `n_save_png` reads it back by raw pointer at the same 3-byte stride.  A native-managed raw-byte vector must keep the dense element layout the extension assumes — the nullable-by-default wrapping would change the stride and crash the FFI byte-copy.
+}
+
+// Write this image to a PNG file. Returns true on success.
+pub fn save_png(self: const Image, path: text) -> boolean
+
+// Decodes a PNG file and returns an Image.
+// Returns null if the file is not in text format.
+// Use to load sprite sheets or textures.
+pub fn png(self: File) -> Image?

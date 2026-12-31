@@ -15,6 +15,9 @@ use lil_install;
 use lil_host;
 use lil_integrity;
 use lil_verify_self;
+use lil_advisory;
+use lil_release;
+use file_paths;
 
 const HERE: text = "x86_64-unknown-linux-gnu";
 fn no_keys() -> vector<vector<integer>> { [] }
@@ -391,4 +394,95 @@ fn test_the_command_with_a_registry() {
     assert(run(["--allow-unsigned"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "installed");
   }
   scratch::remove_tree(base);
+}
+
+// ---- The registry's own files ------------------------------------------------------------------
+
+fn repository() -> text { if exists("default/01_code.loft") { "." } else { "../.." } }
+
+// A registry of files is read by its address, a withdrawn release is not chosen, and an advisory
+// speaks of the releases it names alone.
+#test
+fn test_a_registry_of_files() {
+  from = file_paths::absolute("{repository()}/tests/fixtures/mock-registry");
+  o = lil_install::default_options("2026.12.0");
+  o.home = place("mock_registry");
+  o.url = "file://{from}/index.json";
+  o.allow_unsigned = true;
+  o.allow_stale = true;
+  got = lil_install::load_index(o, false);
+  assert(got.problem == "" && got.raw != "", got.problem);
+  assert(lil_release::package_of(got.index, "test_beta") != null, "both packages");
+  alpha = lil_release::package_of(got.index, "test_alpha")!;
+  assert(len(alpha.releases) == 2, "{alpha}");
+  assert([for r in alpha.releases if r.yanked { r.version }].join(" ") == "0.1.0", "{alpha}");
+  best = lil_release::newest(alpha, "*", lil_release::Rules { running: "", prereleases: false });
+  assert(best >= 0 && alpha.releases[best]!.version == "0.2.0", "{best}");
+  feed = json_parse(file("{from}/advisories.json").content() ?? "");
+  assert(feed.field("advisories").len() == 2, "the feed");
+  said: vector<text> = [for v in ["test_alpha 0.1.0", "test_beta 0.1.0", "test_alpha 0.2.0"] {
+    w = v.split(' ');
+    "{v}:{[for h in lil_advisory::hits(feed, w[0]!, w[1]!) { h.severity }].join(",")}"
+  }];
+  assert(said.join("|") == "test_alpha 0.1.0:security_critical|test_beta 0.1.0:bug|test_alpha 0.2.0:", "{said}");
+  scratch::remove_tree(o.home);
+}
+
+const MADE: text = "2026.7.2";
+const BUILT_FOR = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"];
+
+// A release of small files, and what `gen-toolchain-entry.py` writes of it.
+fn entry_of(dir: text, more: vector<text>) -> process::Run {
+  _ = file("{dir}/loft-{MADE}-src.zip").write("source");
+  for t in BUILT_FOR {
+    zip: process::Command = "python3";
+    zip.argv += ["-c", "import zipfile,sys\nz=zipfile.ZipFile(sys.argv[1],'w')\nz.writestr(sys.argv[2],sys.argv[3])\nz.close()", "{dir}/loft-{MADE}-{t}.zip", "loft-{MADE}-{t}/SHA256SUMS", "{t}  default/a.loft\n"];
+    r = zip.run();
+    assert(r.ok, r.stderr);
+  }
+  c: process::Command = "python3";
+  c.argv += [file_paths::absolute("{repository()}/scripts/gen-toolchain-entry.py"), "--version", MADE, "--dir", dir, "--published", "2026-07-31T00:00:00Z"];
+  c.argv += [for m in more { m }];
+  c.run()
+}
+
+// The entry a release puts in the registry is read by the loft that updates itself from it: every build with the
+// digest of its own manifest, offered to the machine it is for.
+#test
+fn test_the_entry_a_release_writes() {
+  dir = place("toolchain_entry");
+  made = entry_of(dir, []);
+  assert(made.ok, made.stderr);
+  index = json_parse("{{\"schema_version\": 1, \"updated\": \"2026-07-31T00:00:00Z\", \"packages\": {made.stdout}}}");
+  assert(lil_release::index_problem(index) == "", lil_release::index_problem(index));
+  v = index.field("packages").field("loft").field("versions").field(MADE);
+  assert((v.field("url").as_text() ?? "").ends_with("-src.zip") && v.field("size").as_long() == 6, made.stdout);
+  anchors: vector<text> = [];
+  for t in BUILT_FOR {
+    b = v.field("binaries").field(t);
+    assert(!b.has_field("loft_ffi_fp"), "{t}: a fingerprint of a library");
+    a = b.field("manifest_sha256").as_text() ?? "";
+    assert(a.size() == 64 && !anchors.contains(a), "{t}: {a}");
+    anchors += [a];
+  }
+  assert(v.field("binaries").len() == len(BUILT_FOR), made.stdout);
+  o = offer(index, "2026.7.1", HERE);
+  assert(o.verdict == Newer && o.version == MADE && o.url.contains(HERE), "{o}");
+  assert(offer(index, "2026.7.1", "riscv64-unknown-linux-gnu").verdict == NotForHere, "a machine nothing is built for");
+  scratch::remove_tree(dir);
+}
+
+// An entry put into the index later than its release leaves the index's own date as it is.
+#test
+fn test_an_entry_does_not_date_the_index_back() {
+  dir = place("toolchain_splice");
+  newer = "2026-08-29T22:22:51Z";
+  index = "{dir}/index.json";
+  _ = file(index).write("{{\"schema_version\": 1, \"updated\": \"{newer}\", \"packages\": {{}}}}");
+  made = entry_of(dir, ["--splice-into", index]);
+  assert(made.ok, made.stderr);
+  now_there = json_parse(file(index).content() ?? "");
+  assert(lil_release::index_problem(now_there) == "" && now_there.field("updated").as_text() == newer, "{now_there}");
+  assert(now_there.field("packages").field("loft").field("versions").has_field(MADE), "the entry is in it");
+  scratch::remove_tree(dir);
 }
