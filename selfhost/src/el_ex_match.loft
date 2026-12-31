@@ -44,7 +44,7 @@ use el_ex_proof;
 use el_ex_member;
 use el_diag;
 use el_ex_object;
-use el_ex_place;
+use el_ex_place_literal;
 use diagnostics;
 use scope_par_writes;
 use scope_par_safety;
@@ -299,7 +299,7 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
     match e.p.nodes[ua] {
       SArm { pats: ups } => {
         for up in ups {
-          el_ex_place::unqualify_pattern(e, up);
+          el_ex_place_literal::unqualify_pattern(e, up);
         }
         if !e.first_pass {
           names: vector<text> = [];
