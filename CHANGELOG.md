@@ -1241,6 +1241,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A struct with a closure, named and then written over another one, releases each closure once.**  With
+`z = made(8); h.k = z`, where `h.k` held a closure already, the new closure was released by `z` and again by `h`, and the
+hook of what it captured ran twice (loft#3565).  Where the function built `z` itself, the interpreter did not release what
+the replaced closure had captured (loft#3470).  Both also under an `if` and in a loop.
+
 **A write into a constant is refused in every spelling.**  With `ROWS = [P { n: 1 }]` at the top of a file,
 `ROWS[0]!.n = 9`, `PRIMES.remove(0)`, `ROWS.sort_by(…)`, `for e in ROWS { e.n = 9 }` and
 `match ROWS[0]! { p: _ => { p.n = 9; } }` compiled, and a compiled program

@@ -1018,6 +1018,17 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
     }
     let mut cur = dest;
     loop {
+        // `@FR-L-CapOwn` — a place whose closures the write releases first (`{ ___oldrec_N = …; place }`)
+        // is the place the block answers.  Unread, `h.k = z` left both `z` and `h` releasing the
+        // closure of `z` (loft#3565).
+        if let Value::Block(bl) = cur.unspan()
+            && bl.name == "displaced_closures"
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_DISPLACING_WRITE_HANDS_OFF"))
+            && let Some(place) = bl.operators.last()
+        {
+            cur = place;
+            continue;
+        }
         let Value::Call(d, args) = cur.unspan() else {
             // A `&` variable's record is released by whoever holds the place it names (loft#3004),
             // and so is a field or an element a `&` names (loft#3013).
