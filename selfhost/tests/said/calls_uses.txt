@@ -1,0 +1,114 @@
+=== move_elide_record_drops_the_copy_but_keeps_the_survivor_copy
+--- file p.loft
+struct E { hp: integer, name: text }
+struct Outer { tag: integer, inner: E }
+fn t1_elem() -> integer {           // v[i] = e — element set, source dead → MOVE
+    v: vector<E> = [E{hp:1,name:"a"}, E{hp:2,name:"b"}];
+    e = E { hp: 9, name: "z" };
+    v[0] = e;
+    v[0].hp
+}
+fn t2_field() -> integer {          // o.inner = src — record field replacement, dead → MOVE
+    o = Outer { tag: 7, inner: E{hp:1,name:"a"} };
+    src = E { hp: 40, name: "z" };
+    o.inner = src;
+    o.inner.hp + o.tag
+}
+fn t5_survive() -> integer {        // source read after the set → must COPY (no move)
+    v: vector<E> = [E{hp:1,name:"a"}];
+    e = E { hp: 9, name: "z" };
+    v[0] = e;
+    e.hp + v[0].hp
+}
+fn main() { print("{t1_elem()} {t2_field()} {t5_survive()}\n"); }
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_LITERAL_HOST=1 introspect p.loft >off 2>off.said
+--- counts off n_t1_elem:ir
+1 OpCopyRecord
+--- counts off n_t2_field:ir
+2 OpCopyRecord
+--- counts off n_t5_survive:ir
+1 OpCopyRecord
+--- loft 0 LOFT_NO_LITERAL_HOST=1 introspect p.loft >on 2>on.said
+--- counts on n_t1_elem:ir
+0 OpCopyRecord
+--- counts on n_t2_field:ir
+1 OpCopyRecord
+--- counts on n_t5_survive:ir
+1 OpCopyRecord
+=== join_own_match_return_strips_the_borrow
+--- file p.loft
+struct E { hp: integer not null, name: text }
+enum Cell { Empty, Filled { items: vector<E> } }
+fn deliver(e: Cell) -> vector<E> { match e { Filled { items } => { items }, _ => { [] } } }
+fn filler(n: integer) -> integer { es: vector<E> = []; for j in 0..n { es += [E{hp:j, name:"f"}]; } return len(es); }
+fn main() {
+  inner: vector<E> = []; for k in 0..3 { inner += [E{hp:k * 10, name:"m"}]; }
+  cell = Filled { items: inner };
+  for i in 0..6 {
+    r = deliver(cell); acc = 0; for f in 0..6 { acc += filler(6); }
+    assert(len(inner) == 3, "src corrupted i{i}={len(inner)}");
+    assert(len(r) == 3, "match-return len i{i}={len(r)}");
+    assert(r[0].hp == 0 && r[2].hp == 20, "match-return values i{i}");
+    e = deliver(Empty {});
+    assert(len(e) == 0, "empty-arm i{i}={len(e)}");
+  }
+  print("match-return ok\n");
+}
+--- loft 0 LOFT_NO_JOIN_OWN=1 LOFT_NO_LATE_BORROWS=1 introspect p.loft >off 2>off.said
+--- has off
+fn n_deliver(e:ref(Cell), _mv_items_1:vector<ref(E)>) -> vector<ref(E)>["??"] {#block(1):vector<ref(E)>["__retbuf", "e"]
+--- loft 0 introspect p.loft >on 2>on.said
+--- has on
+fn n_deliver(e:ref(Cell), _mvcopy_1:vector<ref(E)>) -> vector<ref(E)>["??"] {#block(1):vector<ref(E)>["__retbuf"]
+=== local_source_leaks_without_join_own
+--- file p.loft
+struct M { hp: integer not null, name: text }
+fn dflt() -> M { M{hp:-1, name:"d"} }
+fn pick(t: vector<M>, salt: integer) -> M {
+  pool: vector<M> = []; for p in 0..len(t) { pool += [t[p] ?? dflt()]; }
+  chosen = dflt();
+  np = len(pool);
+  for wj in 0..np { if salt % np == wj { chosen = pool[wj] ?? dflt(); } }
+  chosen
+}
+fn main() {
+  t: vector<M> = []; for k in 0..4 { t += [M{hp:k * 10, name:"m"}]; }
+  // np=4: pick(t, salt) selects pool[salt % 4] -> hp = (salt % 4) * 10.
+  for i in 0..8 {
+    r = pick(t, i);
+    assert(r.hp == (i % 4) * 10, "pick i{i} hp={r.hp} want={(i % 4) * 10}");
+    assert(len(t) == 4, "src corrupted i{i} len={len(t)}");
+  }
+  print("local-source ok\n");
+}
+--- loft 0 LOFT_STORES=warn LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 LOFT_NO_OWNER_WITNESS=1 --interpret p.loft 2>interpret
+local-source ok
+--- has interpret
+not freed
+--- loft 0 LOFT_STORES=warn LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 LOFT_NO_OWNER_WITNESS=1 --native p.loft 2>native
+local-source ok
+--- has native
+not freed
+=== report_copies_is_user_facing_and_prints_once
+--- file p.loft
+struct Item { tags: vector<integer> }
+fn main() {
+    base: vector<integer> = [1, 2, 3];
+    a = Item { tags: base };                 // base survives → avoidable (construction copy)
+    print("{a.tags[0]} {base[0]}\n");
+    v: vector<Item> = [Item { tags: [0] }];
+    e = Item { tags: [9] };
+    v[0] = e;                                 // e survives → avoidable (record copy, located)
+    print("{v[0].tags[0]} {e.tags[0]}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 --report-copies --interpret --check p.loft >out 2>said
+--- counts said
+1 loft copy report
+--- has said
+fn n_main
+copies Item
+unbound cop
+avoidable
+--- lacks said
+return buffer
+fn t_

@@ -282,6 +282,8 @@ const PORT_CHECK_FILES: &[&str] = &[
     "called_lowered_test.loft",
     "called_buffers_test.loft",
     "called_disturb_test.loft",
+    "called_guards_test.loft",
+    "called_uses_test.loft",
     "called_kept_test.loft",
     "number_taken_test.loft",
     "pooled_buffer_test.loft",

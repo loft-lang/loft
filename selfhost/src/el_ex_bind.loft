@@ -799,9 +799,10 @@ pub fn vec_copy_ops(e: el::El, vars: el_vars::Vars, v: integer, src: ir::Node, e
 // `jo_copy_borrowed_arm_yield` (@PLN85 match_return): an enum arm that YIELDS a borrowed vector
 // capture (`Filled { items } => items`) yields an owned copy instead — `_mvcopy_N` in a store of
 // its own, cleared and appended to — so the value escapes owned.  An arm that yields nothing
-// yields no view; only the single-yield shape is rewritten.  Null where the arm is not one.
+// yields no view; only the single-yield shape is rewritten.  Null where the arm is not one, and
+// where `LOFT_NO_JOIN_OWN` asks for the borrow as it was written.
 pub fn jo_arm_copy(e: el::El, vars: el_vars::Vars, b: Ex) -> Ex? {
-  if b.tp is TyVoid || b.tp is TyNever {
+  if b.tp is TyVoid || b.tp is TyNever || len(env_variable("LOFT_NO_JOIN_OWN")) > 0 {
     return null;
   }
   v = match el_ir::unspan(b.code) {
