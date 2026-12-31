@@ -7,19 +7,22 @@
 `// TODAY: <line>` is a wrong answer that is known: it is named, and the exit is 0.  A program that gives
 neither line makes the exit 1.
 """
-import concurrent.futures, os, pathlib, re, subprocess, sys
+import argparse, concurrent.futures, os, pathlib, re, subprocess, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-LOFT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else "loft"
+PARSER = argparse.ArgumentParser(description="Run the programs of this folder on both backends.")
+PARSER.add_argument("loft", nargs="?", help="the loft to run (default: the one on the PATH)")
+GIVEN = PARSER.parse_args().loft
+LOFT = os.path.abspath(GIVEN) if GIVEN else "loft"
 
 
 def run(job):
     prog, mode = job
-    text = prog.read_text()
+    text = prog.read_text(encoding="utf-8")
     args = re.search(r"^// @ARGS: (.*)$", text, re.M)
     cmd = [LOFT, mode, *(args.group(1).split() if args else []), prog.name]
     env = dict(os.environ, LOFT_TIMEOUT="50", LOFT_LEAK_CHECK="1")
-    r = subprocess.run(cmd, cwd=HERE, env=env, capture_output=True, text=True)
+    r = subprocess.run(cmd, cwd=HERE, env=env, capture_output=True, text=True, encoding="utf-8")
     out = r.stdout + r.stderr
     want = re.search(r"^// (EXPECT|REFUSED): (.*)$", text, re.M)
     if want.group(1) == "REFUSED":
