@@ -674,10 +674,11 @@ remove", the event an unseen function value has today) for every parameter that 
 | Where | Changed | Of these |
 |---|---|---|
 | 4,701 programs of the suite and the repository | 11 | 5 newly refused, 5 with other C (one of them **wrong**, below), 1 with one more warning |
+| 389 programs of the 61 published libraries | 0 | 300 compared by their C, 89 without a `main` by their messages |
 | the elaborator, 496 files | 137 refusals, naming 77 functions | 132: a value and a part of it handed to one call; 5: a link held over a call |
 
 - Most of the 132 are walks that only read (`scan_rsf(def.code[0]!, def.code[0]!, …)`): `const` on the parameter is true there, and is
-  the cure.  How many write a field, where `const` is no cure, is not counted.  The libraries are not counted either.
+  the cure.  How many write a field, where `const` is no cure, is not counted.
 - One event stands for "changed in every way" in this count, so it is a lower bound: a part that is overwritten is not in it.
 - **A refusal has to come where the copy is made today.**  Four circle programs lose a write or show an old value without a word
   under the bare assumption (`loop-write-circle-harmless`, `loop-read-circle-writes`, `circle-over-two-files` among them).  How often the
