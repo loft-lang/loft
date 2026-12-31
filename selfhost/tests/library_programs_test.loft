@@ -31,7 +31,8 @@ fn programs() -> text {
 }
 
 // `word` without the directory of a file it names, and without the line and column behind that file.
-fn bare(word: text) -> text {
+fn bare(told: text) -> text {
+  word = if told.contains(".loft") { told.replace("\\", "/") } else { told };
   cut = word.rfind("/") ?? -1;
   if cut < 0 { return word; }
   name = word[cut + 1..size(word)];
@@ -45,7 +46,9 @@ fn held(line: text) -> text {
   place = "";
   said = line;
   if at > 0 && line[at..size(line)].contains(".loft:") {
-    parts = line[at + 4..size(line)].split(':');
+    // (A drive has a colon of its own.)
+    from = if line[at + 5..size(line)].starts_with(":\\") { at + 6 } else { at + 4 };
+    parts = line[from..size(line)].split(':');
     if len(parts) >= 3 {
       place = " at {bare(parts[0]!)}:{parts[1]!}";
       said = line[0..at];

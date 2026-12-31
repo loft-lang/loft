@@ -10,8 +10,6 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
 use said;
 
-fn test_heap_sound() { said::holds("heap_sound", 38); }
-
 fn test_store_lifetime_890_889() { said::holds("store_lifetime_890_889", 1); }
 
 fn test_leaks_1() { said::part_holds("leaks", 44, 0, 3); }

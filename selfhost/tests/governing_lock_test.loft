@@ -89,6 +89,8 @@ fn test_a_newer_release_is_seen_through_a_link() {
   link: process::Command = "ln -s {process::path(d)} {process::path("{d}-link")}";
   if !link.run().ok { return; }
   script("{d}/bare/s.loft");
+  // (Where a link takes a privilege, `ln -s` copies.)
+  if !exists("{d}-link/bare/s.loft") { return; }
   gets("{d}-link", "{d}-link/bare/s.loft", d, "0.9.0", "the newest");
   release(d, "0.10.0");
   gets("{d}-link", "{d}-link/bare/s.loft", d, "0.10.0", "a newer one has come");

@@ -81,7 +81,7 @@ fn test_a_program_that_calls_a_missing_component_does_not_start() {
   _ = file("{d}/ask.loft").write("use asks;\nfn main() {{\n  println(\"first\");\n  println(\"{{asks::fetch(\"GET\", \"\", \"\", \"\")}}\");\n}}\n");
   c: process::Command = "env LOFT_COMPONENTS={process::path("{d}/none")} LOFT_HOME={process::path(d)} {process::path("{d}/bare/loft")} --interpret --lib {process::path("{d}/lib")} {process::path("{d}/ask.loft")}";
   s = said(c);
-  assert(s.code == 1 && !s.out.contains("first") && s.out.contains("loft's component `net` (") && s.out.contains("is not installed: looked in {d}/none, ") && s.out.contains("Refusing to start"), "{s.code} {s.out}");
+  assert(s.code == 1 && !s.out.contains("first") && s.out.contains("loft's component `net` (") && s.out.replace("\\", "/").contains("is not installed: looked in {d.replace("\\", "/")}/none, ") && s.out.contains("Refusing to start"), "{s.code} {s.out}");
   // One that only names the package runs.
   _ = file("{d}/ask.loft").write("use asks;\nfn main() {{ println(\"runs\"); }}\n");
   s = said(c);
@@ -98,7 +98,8 @@ fn test_a_system_library_a_component_needs_is_asked_for_first() {
   if !bare(d) { return; }
   u: process::Command = "uname -s";
   mac = u.run().stdout.trim() == "Darwin";
-  own = if mac { "libloftnowhere.dylib" } else { "libloftnowhere.so.1" };
+  windows = (env_variable("OS") ?? "") == "Windows_NT";
+  own = if mac { "libloftnowhere.dylib" } else if windows { "loftnowhere.dll" } else { "libloftnowhere.so.1" };
   other = if mac { "libloftelse.so.1" } else { "libloftelse.dylib" };
   for libs in ["{own}", "{other}, {own}", "{other}"] {
     _ = file("{d}/lib/asks/loft.toml").write("[package]\nname = \"asks\"\nversion = \"0.1.0\"\n\n[native]\ncomponent = \"net\"\nruntime-libs = \"{libs}\"\n");

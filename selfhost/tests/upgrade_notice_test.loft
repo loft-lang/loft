@@ -139,7 +139,7 @@ fn verify_driver(exe: text, std_store: text) {
   out_side = run_exe(exe, args_side, "{d}/home", side, "");
   assert(
     out_side.contains("[registry] probepkg 0.1.0 is pinned; 0.2.0 is the newest release — run: loft pin ")
-      && out_side.contains("/sidecar/s.loft"),
+      && out_side.replace("\\", "/").contains("/sidecar/s.loft"),
     "sidecar lock behind index names `loft pin <resolved>` ({exe}):\n{out_side}",
   );
 

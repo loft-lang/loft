@@ -10127,6 +10127,7 @@ impl PathLive<'_> {
             }
         }
         writes += self.call_writes(node) + u32::from(self.writes_the_capture(node));
+        reads += u32::from(self.measures_the_capture(node));
         if report
             && writes > 0
             && !out
@@ -10298,6 +10299,16 @@ impl PathLive<'_> {
             !ok
         });
         ok && (!outward || group_namings(node, group) == excused)
+    }
+
+    /// Does `node` read how long the captured list is (`@FR-P-Cap-View`)?  An append and a clear count
+    /// as writes to a capture, and its length says that they were made.
+    fn measures_the_capture(&self, node: &Value) -> bool {
+        self.capture.is_some()
+            && node.any_node(&mut |n| {
+                matches!(n, Value::Call(op, args) if self.cx.lens.contains(op)
+                    && args.first().is_some_and(|a| mentions_any(a, self.group)))
+            })
     }
 
     /// Does the statement `node` change what the capture holds (`@FR-P-Cap-View`)?  An append, a

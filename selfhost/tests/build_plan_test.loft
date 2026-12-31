@@ -149,25 +149,27 @@ fn project(rest: text) -> text {
   d
 }
 
+fn built(d: text) -> boolean { exists("{d}/dist/demo") || exists("{d}/dist/demo.exe") }
+
 fn test_a_target_nobody_declared_is_refused() {
   d = project("");
   s = loft_in(d, ["build", "nope"]);
-  assert(s.code == 1 && s.out.contains("unknown build target `nope`") && !exists("{d}/dist/demo"), "{s.code}: {s.out}");
+  assert(s.code == 1 && s.out.contains("unknown build target `nope`") && !built(d), "{s.code}: {s.out}");
   s = loft_in(d, ["build"]);
-  assert(s.code == 0 && !s.out.contains("RAN") && exists("{d}/dist/demo"), "the native program, made and not run: {s.code}: {s.out}");
+  assert(s.code == 0 && !s.out.contains("RAN") && built(d), "the native program, made and not run: {s.code}: {s.out}");
   away(d);
 }
 
 fn test_a_tool_that_is_not_there_is_told_and_no_more() {
   d = project("[build.target.native.requires]\ntools = [\"sh\", \"no-such-tool-of-loft\"]\n");
   s = loft_in(d, ["build"]);
-  assert(s.code == 0 && s.out.contains("not on PATH: no-such-tool-of-loft (") && exists("{d}/dist/demo"), "{s.code}: {s.out}");
+  assert(s.code == 0 && s.out.contains("not on PATH: no-such-tool-of-loft (") && built(d), "{s.code}: {s.out}");
   away(d);
 }
 
 // A step runs when it must, a step without its output has failed, and a build with a failed step has too.
 fn test_the_asset_steps_of_a_build() {
-  d = project("[[build.asset]]\nname = \"pack\"\nrun = \"cat art/*.txt > pack.bin; echo step >> log.txt\"\ninputs = [\"art/*.txt\"]\noutputs = [\"pack.bin\"]\n[[build.asset]]\nname = \"page\"\nrun = \"false\"\ntargets = [\"html\"]\n");
+  d = project("[[build.asset]]\nname = \"pack\"\nrun = \"echo packed > pack.bin&& echo step >> log.txt\"\ninputs = [\"art/*.txt\"]\noutputs = [\"pack.bin\"]\n[[build.asset]]\nname = \"page\"\nrun = \"exit 1\"\ntargets = [\"html\"]\n");
   put("{d}/art/a.txt", "one");
   ran = 0;
   for c in [("output missing", true, ""), ("skipping", false, ""), ("inputs changed", true, "two"), ("skipping", false, "")] {
@@ -180,7 +182,7 @@ fn test_the_asset_steps_of_a_build() {
   s = loft_in(d, ["build"], "--force");
   assert(s.code == 0 && s.out.contains("(forced)"), "{s.out}");
   away(d);
-  d = project("[[build.asset]]\nname = \"pack\"\nrun = \"true\"\noutputs = [\"pack.bin\"]\n");
+  d = project("[[build.asset]]\nname = \"pack\"\nrun = \"exit 0\"\noutputs = [\"pack.bin\"]\n");
   s = loft_in(d, ["build"]);
   assert(s.code == 1 && s.out.contains("did not produce: pack.bin") && !s.out.contains("`pack` ✓"), "{s.code}: {s.out}");
   put("{d}/pack.bin", "");

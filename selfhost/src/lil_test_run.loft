@@ -1453,6 +1453,8 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   leaked = if ok && fault == "" { crt::live_stores() - live_before } else { 0 };
   left = if leaked > 0 { lil_test_leaks::report_since(b, mark) } else { "" };
   crt::told_end(leaked);
+  // (Stores made and given back, whether or not at one time: what a value costs that is made in a loop.)
+  if env_variable("LOFT_ALLOC_REPORT") != null { eprintln("loft-alloc: allocs={crt::serial_now() - mark}"); }
   leaked_texts = if leak_check || strict_stores || text_tl_on { crt::live_texts() - texts_before } else { 0 };
   if text_tl_on {
     crt::text_tl_summary();
