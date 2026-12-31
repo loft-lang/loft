@@ -166,6 +166,33 @@ pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> v
   callee_first_groups_from(calls, len(b.data.definitions))
 }
 
+// `work_buffer::on_file_circles`: by definition number, is the function on a circle of calls that
+// passes through more than one file?  Its members read each other before the scope pass is done
+// with them (`own::pin_return_classes`).
+pub fn on_file_circles(b: ir::Bundle) -> vector<boolean> {
+  on: vector<boolean> = [for _ in b.data.definitions { false }];
+  for g in callee_first_groups(b) {
+    first = b.data.definitions[g.members[0]!]!.source;
+    if len([for d in g.members if b.data.definitions[d]!.source != first { 1 }]) > 0 {
+      for d in g.members { on[d] = true; }
+    }
+  }
+  on
+}
+
+// By definition number: does the function, from `from` on, call itself?
+pub fn self_callers(b: ir::Bundle, from: integer) -> vector<boolean> {
+  on: vector<boolean> = [];
+  for d in b.data.definitions {
+    called: vector<integer> = [];
+    if d#index >= from && len(d.code) > 0 {
+      collect_callees(d.code[0]!, called, 0);
+    }
+    on += [called.contains(d#index)];
+  }
+  on
+}
+
 pub fn callee_first_groups_from(calls: CallGraph, n: integer) -> vector<Group> {
   index: vector<integer> = [for _ in 0..n { -1 }];
   low: vector<integer> = [for _ in 0..n { 0 }];
