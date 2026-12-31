@@ -3694,6 +3694,13 @@ use #count instead"
             // value-const value it is a write through a read-only name, as `ps.remove(i)` is.
             // Asked of the loop variable (a view the loop marked) and of the collection
             // variable itself, because a loop over scalars marks no view.
+            if !self.first_pass
+                && let Some(name) = self.constant_loops.get(&(self.context, index_var)).cloned()
+            {
+                self.refuse_constant_write(&name);
+                *t = Type::Void;
+                return;
+            }
             if !self.first_pass {
                 let coll = self.vars.loop_coll_var(index_var);
                 let place = if let Some(p) = self.const_views.get(&(self.context, index_var)) {
@@ -6217,6 +6224,8 @@ use #count instead"
                 slice_subj.as_ref().unwrap_or(&orig_coll_expr),
                 true,
             );
+            // `@FR-H-WriteLocked-Static` — and one over a constant's elements names places in it.
+            self.mark_constant_view(for_var, slice_subj.as_ref().unwrap_or(&orig_coll_expr));
             // loft#762 — `_` names THIS loop's binding while its body is parsed, and
             // the outer one again afterwards, so a later `_ = call()` keeps its own
             // slot instead of retyping the loop's.

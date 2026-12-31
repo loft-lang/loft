@@ -2023,6 +2023,9 @@ pub struct Parser {
     /// capture shares a record or collection with the binding it names (LOFT_LITERALS.md § Closures), so
     /// the closure may write it no more than that binding may.
     pub(crate) capture_const: std::collections::HashSet<String>,
+    /// `@FR-H-WriteLocked-Static` — the captures that name a place in a top-level constant (the
+    /// variable of a loop over one), each with the constant's name; saved with `capture_const`.
+    pub(crate) capture_constants: std::collections::HashMap<String, String>,
     /// `@FR-N-Guard` — what the lambda being parsed knows of its captures' presence.
     pub(crate) capture_proofs: condition_facts::CaptureProofs,
     /// `@FR-N-Guard` — per definition, the names the lambdas built in it write, at any depth
@@ -2031,6 +2034,7 @@ pub struct Parser {
         std::collections::HashMap<u32, std::collections::HashSet<String>>,
     /// The `capture_const` of each enclosing lambda, restored where `capture_context` is.
     pub(crate) capture_const_saved: Vec<std::collections::HashSet<String>>,
+    pub(crate) capture_constants_saved: Vec<std::collections::HashMap<String, String>>,
     /// loft#1869 — the closure LAMBDA each fn-ref local of the enclosing scope holds, by name,
     /// where the local is backed by a closure record built in that scope.  A lambda capturing
     /// such a fn-ref keeps the inner closure in a fn field of its own record, laid out for that
@@ -2523,6 +2527,9 @@ pub struct Parser {
     /// unchanged; this record is only what the refusal SAYS, because the author never wrote
     /// `const` on the view.
     pub(crate) const_views: std::collections::HashMap<(u32, u16), String>,
+    /// `@FR-H-WriteLocked-Static` — the variables that name a place in a top-level constant, by
+    /// `(context, variable)`, each with the constant's name (`Parser::mark_constant_view`).
+    pub(crate) constant_loops: std::collections::HashMap<(u32, u16), String>,
     /// `@FR-Const-Foreign` — the variables value-const because their first binding is a
     /// `-> const T` producer's value (`bind_foreign_value`): the author wrote no `const`, so a
     /// refused write names the copy as its cure instead.
@@ -3337,9 +3344,11 @@ impl Parser {
             capture_context: Vec::new(),
             capture_owner: std::collections::HashMap::new(),
             capture_const: std::collections::HashSet::new(),
+            capture_constants: std::collections::HashMap::new(),
             capture_proofs: condition_facts::CaptureProofs::default(),
             relayed_capture_writes: std::collections::HashMap::new(),
             capture_const_saved: Vec::new(),
+            capture_constants_saved: Vec::new(),
             capture_fn_lambda: std::collections::HashMap::new(),
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
@@ -3470,6 +3479,7 @@ impl Parser {
             proof_write_log: None,
             capture_variant: std::collections::HashMap::new(),
             const_views: std::collections::HashMap::new(),
+            constant_loops: std::collections::HashMap::new(),
             foreign_bound: std::collections::HashSet::new(),
             const_operands: std::collections::HashSet::new(),
             narrowed_non_null_exprs: Vec::new(),

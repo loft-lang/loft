@@ -1610,7 +1610,13 @@ impl Parser {
                     callref_pres.extend(setup);
                 }
             }
-            *val = Value::CallRef(v_nr, list.to_vec());
+            let mut handed = list.to_vec();
+            for (i, expected) in param_types.iter().enumerate() {
+                if let Some(arg) = handed.get_mut(i) {
+                    self.copy_constant_fn_value_arg(arg, &types[i], expected, param_consts.is(i));
+                }
+            }
+            *val = Value::CallRef(v_nr, handed);
             if let Some(p) = slot_ret_param {
                 return Some(self.wrap_slot_place_call(val, p, ret_type.as_ref(), callref_pres));
             }
@@ -1690,6 +1696,12 @@ impl Parser {
                     expected,
                     (i, name),
                     arg_pos.get(i),
+                );
+                self.copy_constant_fn_value_arg(
+                    &mut converted[i],
+                    &types[i],
+                    expected,
+                    param_consts.is(i),
                 );
             }
             // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
