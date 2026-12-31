@@ -1279,6 +1279,11 @@ value for `a` inside an `if`, a `match`, a block or a loop was never dropped, so
 word.  The hook runs now when the function ends, or when the next value replaces it, on exactly the paths that made the
 value; it is the same for a value that moved into a list, a tuple, a variant or another local (loft#3605).
 
+**A record with an `operator drop` and a closure in a field, made in an inner block, leaves what the closure captured to
+the function.**  In `{ gd = Guard { g: fn() { … s.n … }, … }; }` the end of the block released `s` along with `gd`, so the
+function read a released record after it, and released it again at its own end (loft#3629).  Such a struct
+handed to a function that copies it was released twice in the same way (loft#3628).
+
 **A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
 `e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
 

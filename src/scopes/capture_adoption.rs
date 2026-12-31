@@ -2730,17 +2730,14 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
     };
     // One type may serve several closures of one text, and the answer is the type's: a closure
     // of it that is in no staying struct keeps the adoption for all of them.
+    let made = built_records(data, function, code);
     let stays = |r: u32| {
         crate::keys::frame_host_borrows()
-            && (0..function.next_var())
-                .filter(|&w| {
-                    super::capture_builds::is_record_local(function, w) && record_of(w) == Some(r)
-                })
-                .all(|w| {
-                    builds
-                        .iter()
-                        .any(|b| b.record_local == w && !b.leaves && b.outlived)
-                })
+            && made.iter().filter(|&&w| record_of(w) == Some(r)).all(|&w| {
+                builds
+                    .iter()
+                    .any(|b| b.record_local == w && !b.leaves && b.outlived)
+            })
     };
     builds
         .iter()
@@ -2751,6 +2748,22 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
                 .into_iter()
                 .map(|(_, tp)| tp),
         )
+        .collect()
+}
+
+/// `@FR-L-CapOwn` — the closure-record locals of the frame that `code` gives a value.  A literal
+/// the parser reads twice leaves the record local of its first reading behind: no closure is ever
+/// in it, so it says nothing about where the closures of its type live.
+/// `LOFT_NO_BUILT_RECORDS_ONLY=1` counts it.
+fn built_records(data: &Data, function: &Function, code: &Value) -> Vec<u16> {
+    let mut lives = Lifetimes::default();
+    let ops = (data.def_nr("OpDatabase"), data.def_nr("OpSetDbRef"));
+    lives.read(code, data, ops);
+    (0..function.next_var())
+        .filter(|&w| {
+            super::capture_builds::is_record_local(function, w)
+                && (lives.fills.contains_key(&w) || crate::keys::built_records_only_off())
+        })
         .collect()
 }
 
@@ -2772,6 +2785,7 @@ pub(super) fn borrowed_beside_its_own(
         _ => None,
     };
     let builds = field_host_builds(data, function, code);
+    let made = built_records(data, function, code);
     for b in builds.iter().filter(|b| !b.leaves) {
         let Some(r) = record_of(b.record_local).filter(|r| !whole.contains(r)) else {
             continue;
@@ -2783,18 +2797,13 @@ pub(super) fn borrowed_beside_its_own(
                 Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
             ) && !matches!(function.tp(c).base(), Type::Reference(cell, _)
                     if data.def(*cell).label().starts_with("__cell_"))
-                && (0..function.next_var())
-                    .filter(|&w| {
-                        super::capture_builds::is_record_local(function, w)
-                            && record_of(w) == Some(r)
+                && made.iter().filter(|&&w| record_of(w) == Some(r)).all(|&w| {
+                    builds.iter().any(|o| {
+                        o.record_local == w
+                            && !o.leaves
+                            && (o.outlived_by.contains(&c) || !o.captured.contains(&c))
                     })
-                    .all(|w| {
-                        builds.iter().any(|o| {
-                            o.record_local == w
-                                && !o.leaves
-                                && (o.outlived_by.contains(&c) || !o.captured.contains(&c))
-                        })
-                    });
+                });
             if borrows {
                 out.push((r, c));
             }
