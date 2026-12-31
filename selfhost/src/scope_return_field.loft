@@ -248,11 +248,23 @@ fn tested_exit(cx: Cx, ops: vector<ir::Node>) -> Tested? {
   operators = [for o in copy!.operators if o#index < cn - 1 { o }];
   for k in at + 1..n - 1 {
     if !guards_own_buffer(cx, ops[k]!) {
-      operators += [ops[k]!];
+      operators += [keyed_on_buffer(cx, ops[k]!, ret)];
     }
   }
   operators += [ir::NdReturn { inner: ir::NdVar { n: cx.rb } }];
   Tested { at: at, exit: ir_pass_tree::with_operators(copy!, operators) }
+}
+
+// A free after the tested copy, as the bare exit spells it: keyed on the buffer, where the tested
+// one keys it on the answer `ret`, whose bind goes with the copy.
+fn keyed_on_buffer(cx: Cx, op: ir::Node, ret: integer) -> ir::Node {
+  match scope_fn::unspan(op) {
+    NdCall { def_nr, args } => if def_nr == cx.ops.free_if_distinct && len(args) == 2 && var_of(args[1]!) == ret {
+      return with_call(op, def_nr, [args[0]!, ir::NdVar { n: cx.rb }]);
+    },
+    _ => {}
+  }
+  op
 }
 
 // `Value::Var(x)` through spans.
