@@ -461,14 +461,20 @@ fn is_nonempty(v: &Value) -> bool {
 /// `OpFreeRefIfDistinct(a, x)` ("free `a` unless it is the result") frees `a` when it holds
 /// a store — `OpFreeRefIfDistinct(a, null)`, since the
 /// placeholder may be null and the plain free does not test for that;
-/// `OpFreeRefUnlessEntry(a, x, entry)` frees `a` unless it is the entry's store; a guard
-/// around one is kept.  A release that does not read `x` is unchanged.
+/// `OpFreeRefUnlessEntry(a, x, entry)` frees `a` unless it is the entry's store; the guard
+/// `if OpDistinctStore(a, x)` round a drop hook goes, since no result holds what `a` holds; any
+/// other guard is kept.  A release that does not read `x` is unchanged.
 fn for_jump(op: Value, x: u16, cx: &Cx) -> Value {
     let reads_place = |v: &Value| matches!(v.unspan(), Value::Var(y) if *y == x);
     match op {
         Value::Span(bx) => {
             let (p, inner) = *bx;
             Value::Span(Box::new((p, for_jump(inner, x, cx))))
+        }
+        Value::If(c, a, _)
+            if super::viewer_let_go::stores_compared(&c, cx.data).is_some_and(|(_, b)| b == x) =>
+        {
+            for_jump(*a, x, cx)
         }
         Value::If(c, a, b) => Value::If(
             c,

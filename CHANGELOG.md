@@ -1248,6 +1248,9 @@ function that moves the list.  `c` is a copy from the move on now, as it was wit
 statement that both moves the list and writes to the place the pattern found, `c += [grow(e)]` or `r.l = grow(e)`: write
 `x = grow(e);` before the pattern (loft#3533).
 
+A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
+with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).
+
 **A copy keeps its value when the original is written through an enum or a function.**  After `t = p`, a
 call that wrote the record `p` names could change `t` too, when it reached the record inside an enum's
 variant, through a function that had captured it, or through an argument written as an `if` or a `match`.
@@ -1273,6 +1276,14 @@ that writes its parameter (`f(ROWS[0]!)`) gets a copy, as a function called by n
 released the records of a `kept` that answers its argument on one path and a new record on another, and a name given such
 a choice twice released one twice, which stopped the program.  A choice of which one arm is such a call, given to a name
 that gets a new record later, to a member of a tuple or to an argument in a tuple, never released it either (loft#3643).
+
+**A name that is given a new record releases the old one once.**  `q = if k { f(x) } else { f(x) }` and then `q = f(x)` in
+a loop stopped the program with "a store was freed twice" where `f` stands on a circle of calls; with a literal as the
+new value in one arm of an `if`, a record stayed behind (loft#3647).
+
+**A payload enum that a function value answers in a choice is released once.**  `q = if k { f(x) } else { f(x) }`, where
+`f` is a local holding a function, and then a second value for `q`, stopped the program with "a store was freed twice"
+(loft#3646).
 
 **A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
