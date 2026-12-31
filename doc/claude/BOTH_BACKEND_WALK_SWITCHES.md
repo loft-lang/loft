@@ -123,7 +123,12 @@ With the switch on, such a call goes to the callee's walk-followed form (`<calle
 `@wfk<p>` where the loop variable keeps its element), which takes the index, the cursor, the keep
 and the own flag by `&` and moves them beside its removal; the loop variable is read again after
 the call (`followed_call`, `walk_followed_form`, `walk_follow.rs`;
-`callee_removals_masked`, `walk_position.rs`).  The bisect step when `x#index` after such a call
+`callee_moves_masked`, `walk_position.rs`).  Every other call that moves the walked list, through
+whatever it was handed, goes to the callee's place-followed form (`<callee>@pf…`, `place_follow.rs`):
+inserts only, however many, or one removal outside a loop, in a forward or a `rev` walk of the whole
+list.  The form moves a copy of the index, and the walk moves its index, cursor and loop variables by
+what that copy says (`walk_call_follow.rs`).  `LOFT_PLACE_FOLLOW=report` names a walk whose calls are
+not followed, with the reason.  The bisect step when `x#index` after such a call
 names the element after `x`, or a write through `x` after it is lost.
 
 **`LOFT_NO_WALK_FIXUP_SLICE=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2,

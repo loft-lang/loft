@@ -39,6 +39,7 @@ use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_chain_settle;
+use el_place_fixup;
 use el_refhome;
 use el_closure_flow;
 use ir;
@@ -348,6 +349,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   // (`@FR-R-GenInline`'s vector clause among its steps.)
   el_chain_settle::run(e);
   el_walk_position::register_moved_vector_walks(e);
+  el_place_fixup::follow_written_places(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);

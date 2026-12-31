@@ -99,3 +99,54 @@ pub struct WalkReplaceFn {
   pub cursors: vector<CursorSite> = []
 }
 
+// `@FR-E-Place` — one element read of a followed place: its step's position, and the variable that holds its
+// index (-1 for one read by key, whose keys are `keys`).  `written` where `is_written`: the number the program
+// wrote as the index.
+pub struct FollowLevel {
+  pub pos: integer,
+  pub index: integer,
+  pub keys: vector<ir::Node>,
+  pub is_written: boolean,
+  pub written: integer
+}
+
+// A place that follows its element past the moves beside it (`el_place_follow`), up to its last element read.
+pub struct FollowPlace {
+  pub valid: boolean,
+  pub root: integer,
+  pub steps: vector<PlaceStep>,
+  pub levels: vector<FollowLevel>
+}
+
+pub fn no_follow() -> FollowPlace {
+  FollowPlace { valid: false, root: -1, steps: [], levels: [] }
+}
+
+// A call in a walk's body that moves the walked list, and whether it removes: at most one element then, and
+// nothing else.
+pub struct NotedCall {
+  pub node: ir::Node,
+  pub removes: boolean
+}
+
+// The calls in one walk's body that move the walked list (`el_walk_call_follow`): the walk's index variable,
+// the walked element with its index in `at`, the copy of the index the calls are handed.
+pub struct WalkCalls {
+  pub valid: boolean,
+  pub index: integer,
+  pub follow: FollowPlace,
+  pub at: integer,
+  pub calls: vector<NotedCall>
+}
+
+pub fn no_walk_calls() -> WalkCalls {
+  WalkCalls { valid: false, index: -1, follow: no_follow(), at: -1, calls: [] }
+}
+
+// A followed call that waits for its form: the function it stands in, the copy of the index, and what the copy
+// follows.
+pub struct MarkedCall {
+  pub d: integer,
+  pub at: integer,
+  pub follow: FollowPlace
+}

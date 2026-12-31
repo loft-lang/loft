@@ -752,6 +752,13 @@ a kept pass that does not empty its vectors fails r1 with 102280.
 `par_reduce`'s `h * 1103515245` cost a high multiply on its chain (1.90× → 2.58×); keeping
 `loft_mul` for a product by a literal, 1.85×.
 
+A chain over one value and literals stays checked, 2026-12-31 (`--ship`, gcc, one pinned core, the least
+of 160 runs, million cycles).  `l = 2 * i + 1` in 18_consumer_crawler's `heap_sift_down`: speculated,
+`hydro_pitfill` takes 85.9 and the function passes (R-Inline)'s bound; checked, 84.2.  By instructions
+the speculated form is the cheaper one (344.0 M against 345.3 M), so only time shows it.  Two other
+bounds were tried: a product by a literal counts for no operator, 84.0, which takes the rule from two
+chains of 17_consumer_moros_dryopea at the same time; and only a local that carries itself, 87.0 (60 runs).
+
 ## `(R-NoThreads)` while the runtime kept thread-locals
 
 Until @PLN226 removed `LOFT_TLS`, `LOFT_NO_THREADS` also made the runtime's store table, frame
