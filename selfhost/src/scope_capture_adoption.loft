@@ -2212,6 +2212,15 @@ fn record_type(f: ir::Function, w: integer) -> integer {
 // so it says nothing about where the closures of its type live.  `LOFT_NO_BUILT_RECORDS_ONLY=1`
 // counts it.
 fn built_records(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  // Most frames hold no closure record, and nothing of theirs is worth a walk of the body.
+  held = false;
+  for w in 0..scope_fn::count(f) {
+    if scope_capture_builds::is_record_local(f, w) {
+      held = true;
+      break;
+    }
+  }
+  if !held { return []; }
   every = env_variable("LOFT_NO_BUILT_RECORDS_ONLY") != null;
   given: vector<integer> = [];
   for m in lifetimes_of(o, b, code).moments {

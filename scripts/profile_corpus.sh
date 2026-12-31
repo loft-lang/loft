@@ -45,7 +45,7 @@ command -v perf >/dev/null 2>&1 || ENGINE_OK=0
 [ "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 4)" -le 2 ] 2>/dev/null || ENGINE_OK=0
 
 echo "── building (release) ──" >&2
-cargo build --release --bin loft >&2 || exit 1
+scripts/cargo_turn.py run -- cargo build --release --bin loft >&2 || exit 1
 BIN=target/release/loft
 
 OUT="${LOFT_PROFILE_DIR:-${TMPDIR:-/tmp}}/loft-profile"
