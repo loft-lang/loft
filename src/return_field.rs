@@ -621,7 +621,10 @@ impl Cx<'_> {
                         _ => {
                             let freed = args[0].clone();
                             Value::If(
-                                Box::new(Value::Call(self.ops.distinct_store, vec![freed, witness])),
+                                Box::new(Value::Call(
+                                    self.ops.distinct_store,
+                                    vec![freed, witness],
+                                )),
                                 Box::new(op),
                                 Box::new(Value::Null),
                             )

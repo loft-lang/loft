@@ -4267,3 +4267,47 @@ n3_use_native.rs	a_partially_exporting_cdylib_marks_only_what_resolves	output: w
 n3_use_native.rs	an_artifact_built_by_another_loft_executable_is_not_adopted	host: waits for PORT_WORK Part 12 row 47: no unit of a library is built for the interpreter
 state_trace.rs	the_trace_prints_each_point_of_a_function_and_nothing_when_off	output: waits for PORT_WORK Part 12 row 48: the case of that name in said/owed.txt
 look_only.rs	a_command_that_only_looks_changes_nothing_in_the_project	output: waits for a registry a test can serve by itself: `check`, `layout`, `introspect` and eight more commands leave no `loft.lock` in a project whose run writes one
+literal_exit_buffer.rs	every_literal_exit_of_read_paint_writes_the_handed_buffer	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `every_literal_exit_of_read_paint_writes_the_handed_buffer`)
+literal_exit_buffer.rs	the_switch_restores_the_per_exit_stores	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `the_switch_restores_the_per_exit_stores`)
+literal_exit_buffer.rs	a_promoted_local_beside_a_literal_exit_keeps_its_per_exit_store	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `a_promoted_local_beside_a_literal_exit_keeps_its_per_exit_store`)
+literal_exit_buffer.rs	the_cells_hold_on_both_backends_and_under_the_switch	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `the_cells_hold_on_both_backends_and_under_the_switch`)
+literal_exit_buffer.rs	a_literal_exit_beside_a_chain_writes_the_chains_buffer	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `a_literal_exit_beside_a_chain_writes_the_chains_buffer`)
+literal_exit_buffer.rs	a_record_enums_variant_exits_write_the_handed_buffer	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `a_record_enums_variant_exits_write_the_handed_buffer`)
+store_swap.rs	a_copied_answer_is_exchanged_into_the_store_the_local_holds	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `a_copied_answer_is_exchanged_into_the_store_the_local_holds`)
+adopt_buffer_reuse.rs	the_entry_witness_guards_the_promoted_buffer	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `the_entry_witness_guards_the_promoted_buffer`)
+adopt_buffer_reuse.rs	the_pool_takes_an_adopting_callees_buffer	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `the_pool_takes_an_adopting_callees_buffer`)
+adopt_buffer_reuse.rs	an_inline_container_over_an_adopting_callee_is_released	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `an_inline_container_over_an_adopting_callee_is_released`)
+lazy_buffer.rs	the_interpreters_entry_init_is_the_sentinel	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `the_interpreters_entry_init_is_the_sentinel`)
+work_buffer.rs	a_non_escaping_local_is_promoted_and_anything_else_keeps_its_store	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `a_non_escaping_local_is_promoted_and_anything_else_keeps_its_store`)
+work_buffer.rs	a_result_only_read_is_promoted_and_any_other_use_keeps_its_mint	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `a_result_only_read_is_promoted_and_any_other_use_keeps_its_mint`)
+work_buffer.rs	a_results_buffer_is_the_callers_whatever_the_first_pass_numbered_it	closed: selfhost/tests/called_buffers_test.loft::test_whose_buffer_an_answer_lies_in (the case `a_results_buffer_is_the_callers_whatever_the_first_pass_numbered_it`)
+store_swap.rs	the_rebinds_exchange_their_stores_on_both_backends	closed: selfhost/tests/store_rebind_test.loft::test_the_rule_fires_in_the_script_of_the_rule
+store_swap.rs	no_store_is_exchanged_while_a_walk_is_live_on_both_backends	closed: selfhost/tests/store_rebind_test.loft::test_nothing_is_exchanged_while_a_walk_is_live
+store_swap.rs	a_record_holding_keyed_collections_or_children_moves_whole_on_both_backends	closed: selfhost/tests/store_exchange_test.loft::test_a_record_with_a_keyed_collection_moves_whole, test_a_record_with_children_moves_whole and test_a_record_a_link_lies_in_is_copied
+store_swap.rs	a_returned_local_bound_from_a_call_takes_the_answer_whole_on_both_backends	closed: selfhost/tests/store_rebind_test.loft::test_a_returned_local_takes_its_calls_answer
+pooled_buffer_release.rs	a_reused_buffer_of_a_heap_owning_record_releases_before_each_refill	closed: selfhost/tests/pooled_buffer_test.loft::test_a_buffer_used_again_is_released_by_the_type_it_is_made_as
+pooled_buffer_release.rs	a_buffer_of_scalars_takes_no_release	closed: selfhost/tests/pooled_buffer_test.loft::test_a_record_of_numbers_is_released_nowhere
+pooled_buffer_release.rs	a_struct_enum_buffer_is_released_through_its_parent_type	closed: selfhost/tests/pooled_buffer_test.loft::test_a_variant_is_released_by_the_type_of_its_enum
+store_swap.rs	the_switch_keeps_every_copy	output: waits for row 45 of PORT_WORK (NO_STORE_SWAP)
+pooled_buffer_release.rs	a_buffer_minted_at_entry_releases_before_each_use	output: waits for row 45 of PORT_WORK (NO_LAZY_BUFFER)
+adopt_buffer_reuse.rs	the_switch_restores_b1	output: waits for row 45 of PORT_WORK (NO_ADOPT_BUFFER_REUSE)
+lazy_buffer.rs	the_values_hold_on_both_backends_in_both_switch_states	output: waits for row 45 of PORT_WORK (NO_LAZY_BUFFER)
+branch_join.rs	a_split_ownership_join_names_what_it_can_alias	output: waits for row 45 of PORT_WORK (VAR_TABLE)
+branch_join.rs	a_join_of_two_owned_arms_stays_owned	output: waits for row 45 of PORT_WORK (VAR_TABLE)
+branch_join.rs	a_vector_local_is_backed_by_its_own_element_type	output: waits for row 45 of PORT_WORK (VAR_TABLE)
+branch_join.rs	a_witnessed_local_keeps_every_base_it_views	output: waits for row 45 of PORT_WORK (VAR_TABLE)
+branch_join.rs	a_name_bound_in_two_sibling_blocks_to_two_bases_is_two_bindings	output: waits for row 45 of PORT_WORK (VAR_TABLE)
+rebind_own_buffer.rs	a_builder_hands_its_own_buffer_to_the_step_it_rebinds_from	output: waits for row 45 of PORT_WORK (TRACE_REBIND)
+rebind_own_buffer.rs	the_switch_keeps_the_own_buffer_copied	output: waits for row 45 of PORT_WORK (TRACE_REBIND)
+rebind_own_buffer.rs	a_view_of_the_local_read_across_the_call_declines	output: waits for row 45 of PORT_WORK (TRACE_REBIND)
+rebind_own_buffer.rs	walk_replace_isolates_the_walk_so_rebind_admits_and_runs_cleanly	output: waits for row 45 of PORT_WORK (TRACE_REBIND)
+loop_record.rs	the_declines_are_the_designed_ones	output: waits for row 45 of PORT_WORK (TRACE_LOOP_RECORD)
+loop_record.rs	a_record_in_a_nest_is_kept_across_the_outermost_loop	output: waits for row 45 of PORT_WORK (TRACE_IR_LOOP_RECORD)
+loop_record.rs	a_literal_temporary_in_a_loop_keeps_its_store	output: waits for row 45 of PORT_WORK (TRACE_IR_LOOP_RECORD)
+work_buffer.rs	a_handed_down_buffer_climbs_to_the_frame_that_loops	output: waits for row 45 of PORT_WORK (TRACE_WORK_BUFFER; the parameters it names are held by `called_buffers_test.loft`)
+work_buffer.rs	a_caller_takes_a_callees_buffers_once_it_is_final	output: waits for row 45 of PORT_WORK (TRACE_WORK_BUFFER)
+work_buffer.rs	the_switch_keeps_every_local	output: waits for row 45 of PORT_WORK (NO_WORK_BUFFER)
+work_buffer.rs	the_null_road_answers_the_same_and_leaks_nothing	output: waits for row 45 of PORT_WORK (WORK_BUFFER_NULL)
+work_buffer.rs	the_result_switch_keeps_every_mint	output: waits for row 45 of PORT_WORK (NO_RESULT_BUFFER)
+work_buffer.rs	a_reader_handed_no_buffer_answers_the_same_and_leaks_nothing	output: waits for row 45 of PORT_WORK (WORK_BUFFER_NULL)
+loop_record.rs	the_switch_restores_the_per_pass_free_and_fresh_store	leaves: it asks that a mark of the Rust writer is absent, and the C never has the mark, so it can no longer fail; the answers in both states of the switch are `the_cells_hold_on_both_backends_in_both_switch_states_under_the_falsifiers`
