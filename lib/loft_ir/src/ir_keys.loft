@@ -137,3 +137,9 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
     _ => false,
   }
 }
+
+// `Definition::is_list_form`: the form of a function that follows an element of a list it moves
+// (`<key>@pl_…`), which its file declares beside the function.
+pub fn is_list_form(def: ir::Definition) -> boolean {
+  def.def_type == 1 && def.name.contains("@pl_")
+}

@@ -754,12 +754,6 @@ pub fn out_of_home(b: ir::Bundle, home: text, d: integer) -> boolean {
   file != home && !ir::is_stdlib_source(file)
 }
 
-// `Definition::is_list_form`: the form of a function that follows an element of a list it moves
-// (`<key>@pl_…`), which its file declares beside the function.
-pub fn is_list_form(def: ir::Definition) -> boolean {
-  def.def_type == 1 && def.name.contains("@pl_")
-}
-
 // Can another file's unit call function `d` (`Data::callable_elsewhere`), in a per-file build?
 pub fn callable_elsewhere(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
