@@ -810,7 +810,9 @@ fn introspect(src: &str, join_own: bool) -> String {
     if join_own {
         cmd.env_remove("LOFT_NO_JOIN_OWN");
     } else {
-        cmd.env("LOFT_NO_JOIN_OWN", "1");
+        // The borrow read after the callee is settled strips it as well, so both are off.
+        cmd.env("LOFT_NO_JOIN_OWN", "1")
+            .env("LOFT_NO_LATE_BORROWS", "1");
     }
     let out = cmd.output().expect("spawn loft introspect");
     let _ = fa::remove_file(&path);
