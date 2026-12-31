@@ -388,6 +388,46 @@ static void releasing_more_than_was_added_stops_at_zero(void) {
     cx->heap_total = was;
 }
 
+/* What the refusal lists: the most first, equal ones by their number, eight at most and the rest summed. */
+static void the_heap_is_listed_by_type(void) {
+    static const char *const names[12] = { "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l" };
+    loft_store_t *was = cx->stores, made[13];
+    uint32_t n = cx->nstores;
+    uint64_t total = cx->heap_total;
+    loft_text out = { 0 };
+    memset(made, 0, sizeof made);
+    for (int i = 0; i < 12; i++) {
+        made[i].live = 1;
+        made[i].known = (uint16_t) (11 - i);
+        made[i].size = i == 6 ? 1000 : 10;
+    }
+    made[12] = made[3]; /* a second one of `i` */
+    made[4].live = 0;   /* `h` was freed */
+    cx->stores = made;
+    cx->nstores = 13;
+    cx->heap_total = 8000 + 11 * 80;
+    loft_tn = names;
+    loft_ntn = 12;
+    loft_heap_breakdown(cx, &out);
+    cx->stores = was;
+    cx->nstores = n;
+    cx->heap_total = total;
+    loft_tn = 0;
+    loft_ntn = 0;
+    loft_push(cx, &out, "", 1);
+    static const char *const want = "    f                        kt=5         7.8 KiB  in 1 store\n"
+                                    "    i                        kt=8           160 B  in 2 stores\n"
+                                    "    a                        kt=0            80 B  in 1 store\n"
+                                    "    b                        kt=1            80 B  in 1 store\n"
+                                    "    c                        kt=2            80 B  in 1 store\n"
+                                    "    d                        kt=3            80 B  in 1 store\n"
+                                    "    e                        kt=4            80 B  in 1 store\n"
+                                    "    g                        kt=6            80 B  in 1 store\n"
+                                    "    \xe2\x80\xa6 and 3 more types holding 240 B\n";
+    CHECK(!strcmp((const char *) out.p, want), "%s", (const char *) out.p);
+    loft_text_free(cx, &out);
+}
+
 /* ---- small texts ---- */
 
 static void an_argv_decodes_word_for_word_or_not_at_all(void) {
@@ -658,6 +698,7 @@ int main(void) {
     RUN(a_memory_limit_is_read_as_a_person_writes_it);
     RUN(sizes_read_at_a_glance);
     RUN(releasing_more_than_was_added_stops_at_zero);
+    RUN(the_heap_is_listed_by_type);
     RUN(an_argv_decodes_word_for_word_or_not_at_all);
     RUN(newer_compares_numerically);
     RUN(a_sidecar_before_version_3_reads_a_nul_record_as_null);

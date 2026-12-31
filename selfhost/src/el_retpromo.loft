@@ -1706,6 +1706,16 @@ fn syn_projects_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   }
 }
 
+// Does the value one of the binds in `ops` takes read `var` (`delivered_leaf_reads`)?
+fn any_bind_reads(e: el::El, ops: vector<ir::Node>, var: integer) -> boolean {
+  for o in ops {
+    if match el_ir::unspan(o) { NdSet { inner } => delivered_leaf_reads(e, inner, var), _ => false } {
+      return true;
+    }
+  }
+  false
+}
+
 // `delivered_leaf_reads`: does a value the delivery copies out of `tail` read `var` — through an
 // `if`'s arms, a block's (not a literal's, not a re-minting one's) and an insert's last operator.
 pub fn delivered_leaf_reads(e: el::El, tail: ir::Node, var: integer) -> boolean {
@@ -1715,7 +1725,11 @@ pub fn delivered_leaf_reads(e: el::El, tail: ir::Node, var: integer) -> boolean 
     NdBlock { block } => {
       bl = block[0];
       mints = len([for o in bl.operators if match el_ir::unspan(o) { NdCall { def_nr } => def_nr == remint, _ => false } { 1 }]) > 0;
-      if bl.name != "Object" && !mints {
+      // (A `return_source` block reads its source into a handle first and copies from the
+      // handle: what the bind reads is the copy's source, loft#3614.)
+      if bl.name == "return_source" && env_variable("LOFT_NO_BOUND_SOURCE_READ") == null && any_bind_reads(e, bl.operators, var) {
+        true
+      } else if bl.name != "Object" && !mints {
         if len(bl.operators) > 0 { delivered_leaf_reads(e, bl.operators[-1]!, var) } else { false }
       } else {
         el_ir::reads_var(tail, var)

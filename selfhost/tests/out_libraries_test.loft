@@ -37,21 +37,21 @@ fn made(d: text) -> boolean {
 }
 
 fn test_a_program_written_out_carries_the_libraries_of_its_packages() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-out-{now()}-{ticks()}";
   if !made(d) { return; }
   prog = "{d}/prog.loft";
+  exe = if (env_variable("OS") ?? "") == "Windows_NT" { ".exe" } else { "" };
   run: process::Command = "{process::path(beside())} --native-c --lib {process::path("{d}/lib")} {process::path(prog)}";
   s = said(run);
   assert(s.code == 0 && s.out == "42 8\n", "where it was built: {s.code} {s.out}");
   out: process::Command = "{process::path(beside())} --native-c --out {process::path("{d}/dist")} --lib {process::path("{d}/lib")} {process::path(prog)}";
   s = said(out);
-  assert(s.code == 0 && exists("{d}/dist/prog") && exists("{d}/dist/libcell_c.so"), "written out: {s.code} {s.out}");
+  assert(s.code == 0 && exists("{d}/dist/prog{exe}") && exists("{d}/dist/libcell_c.so"), "written out: {s.code} {s.out}");
   // Moved, with what it was built from gone.
   assert(move("{d}/dist", "{d}/there").ok(), "moved");
   clear: process::Command = "rm -rf {process::path("{d}/lib")}";
   _ = clear.run();
-  there: process::Command = "{process::path("{d}/there/prog")}";
+  there: process::Command = "{process::path("{d}/there/prog{exe}")}";
   s = said(there);
   assert(s.code == 0 && s.out == "42 8\n", "somewhere else: {s.code} {s.out}");
   // The library is asked for where it is missing, by name and with where it goes.
@@ -64,7 +64,6 @@ fn test_a_program_written_out_carries_the_libraries_of_its_packages() {
 
 // A package with two optional libraries, of which one is installed, and a shim.
 fn test_an_installed_optional_library_is_available_beside_a_missing_one() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-optional-{now()}-{ticks()}";
   if !made(d) { return; }
   _ = file("{d}/lib/cell/loft.toml").write("[package]\nname = \"cell\"\nversion = \"1.2.0\"\n\n[c]\noptional-libs = [\"libcell_c.so\", \"libcell_none.so\"]\nshim = [\"c/twice.c\"]\n");

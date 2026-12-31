@@ -27,7 +27,6 @@ fn told(d: text, mode: text) -> text {
 }
 
 fn test_an_optional_library_answers_as_it_is_declared() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-optional-{now()}-{ticks()}";
   _ = mkdir_all("{d}/libs/widths/src");
   so = "{d}/libs/widths/libloftwidths.so";

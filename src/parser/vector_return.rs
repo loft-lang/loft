@@ -531,14 +531,20 @@ impl Parser {
                     matches!(last.unspan(), Value::Var(v)
                         if *v != w && self.vars.tp(*v).depend().is_empty())
                 });
+                let released = consumed.len();
                 let delivered = bl.operators.last_mut().is_some_and(|last| {
                     self.materialize_vector_arms_collect(elm, last, w, consumed)
                 });
                 // `@FR-H-DropOnce` — a literal's accumulator that lost its deps to another bind
                 // names no backing for the arm to free; the block that built it still does.  Left
                 // to the scope's end, the backing's hooks ran over the elements just handed on.
+                // A local released above owned its list itself (a generic's answer,
+                // `join-arm-owner`): its block carries the type of the whole branch, and the
+                // backing that names is another arm's, which this path never wrote
+                // (`@FR-H-Free`).
                 if delivered
                     && bare
+                    && consumed.len() == released
                     && crate::keys::built_return_first()
                     && let Some(Value::Insert(seq)) = bl.operators.last_mut().map(Value::unspan_mut)
                 {

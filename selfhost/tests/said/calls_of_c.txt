@@ -1,0 +1,69 @@
+=== a_package_brings_c_of_its_own
+--- copy <loft>/tests/lib/c_scalar_pkg lib/c_scalar_pkg
+--- loft 0 @lib/c_scalar_pkg --native test answer
+  ok    tests/answer.loft  (1 fn: main)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- loft 0 @lib/c_scalar_pkg --interpret test answer
+  ok    tests/answer.loft  (1 fn: main)
+
+coverage: 10 of 10 functions were never entered by these tests
+  src/c_scalar_pkg.loft:5  native_answer
+  src/c_scalar_pkg.loft:14  native_sentinel
+  src/c_scalar_pkg.loft:18  native_low16
+  src/c_scalar_pkg.loft:20  native_low8
+  src/c_scalar_pkg.loft:25  native_floor_half
+  src/c_scalar_pkg.loft:28  ns_fill
+  src/c_scalar_pkg.loft:35  native_span
+  src/c_scalar_pkg.loft:44  fill_in_place
+  src/c_scalar_pkg.loft:48  answer_plus
+  src/c_scalar_pkg.loft:49  span_sum
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @lib/c_scalar_pkg --native test narrow
+  ok    tests/narrow.loft  (1 fn: main)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- loft 0 @lib/c_scalar_pkg --interpret test narrow
+  ok    tests/narrow.loft  (1 fn: main)
+
+coverage: 10 of 10 functions were never entered by these tests
+  src/c_scalar_pkg.loft:5  native_answer
+  src/c_scalar_pkg.loft:14  native_sentinel
+  src/c_scalar_pkg.loft:18  native_low16
+  src/c_scalar_pkg.loft:20  native_low8
+  src/c_scalar_pkg.loft:25  native_floor_half
+  src/c_scalar_pkg.loft:28  ns_fill
+  src/c_scalar_pkg.loft:35  native_span
+  src/c_scalar_pkg.loft:44  fill_in_place
+  src/c_scalar_pkg.loft:48  answer_plus
+  src/c_scalar_pkg.loft:49  span_sum
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @lib/c_scalar_pkg --native test fill
+  ok    tests/fill.loft  (1 fn: main)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- loft 0 @lib/c_scalar_pkg --interpret test fill
+  ok    tests/fill.loft  (1 fn: main)
+
+coverage: 9 of 10 functions were never entered by these tests
+  src/c_scalar_pkg.loft:5  native_answer
+  src/c_scalar_pkg.loft:14  native_sentinel
+  src/c_scalar_pkg.loft:18  native_low16
+  src/c_scalar_pkg.loft:20  native_low8
+  src/c_scalar_pkg.loft:25  native_floor_half
+  src/c_scalar_pkg.loft:28  ns_fill
+  src/c_scalar_pkg.loft:35  native_span
+  src/c_scalar_pkg.loft:48  answer_plus
+  src/c_scalar_pkg.loft:49  span_sum
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_static_link_ships_one_file_that_runs_alone
+--- file s/p.loft
+#link static
+use c_scalar_pkg;
+fn main() { println("{c_scalar_pkg::native_answer()} {c_scalar_pkg::native_sentinel()}"); }
+--- loft 0 --native --lib <loft>/tests/lib --out <d>/s/dist s/p.loft
+ok
+--- or
+--- copy s/dist/p s1/p
+--- run 0 @s1 LOFT_HOME=<d>/s1 <d>/s1/p
+42 -1

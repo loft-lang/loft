@@ -1,0 +1,807 @@
+=== integer_variable_layout
+--- file a.loft
+fn main() {
+  x = 42;
+  y = 100;
+  z = x + y;
+  assert(z == 142);
+}
+--- loft 0 --introspect --show-types <d>/a.loft
+
+\=== types ===
+fn n_main -> void:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         x                        integer
+  1         y                        integer
+  2         z                        integer
+
+=== iter_yields_function_variables
+--- file a.loft
+fn main() {
+  x = 42;
+  y = 100;
+  z = x + y;
+  assert(z == 142);
+}
+--- loft 0 --introspect --show-slots <d>/a.loft
+
+\=== slots ===
+fn n_main:
+  #    arg  name                 type           scope  slot         live
+  ----------------------------------------------------------------------
+  0         x                    int            1      [8, 16)      [1, 4]
+  1         y                    int            1      [16, 24)     [3, 5]
+  2         z                    int            1      [8, 16)      [7, 8]
+
+
+=== iter_var_nr_matches_codegen
+--- file a.loft
+fn main() {
+  x = 42;
+  y = 100;
+  z = x + y;
+  assert(z == 142);
+}
+--- loft 0 --introspect <d>/a.loft
+\=== bytecode ===
+fn n_main() {#block(1):void
+  [2] x(1):integer = 42i32;
+  [3] y(1):integer = %%i32;
+  [4] z(1):integer = OpAddInt(x(1), y(1));
+  [5] n_assert(OpEqInt(z(1), %%i32), "z == 142", "a.loft", 5i32);
+}#block(1):void
+
+byte-code for a.loft:n_main()
+   0[0]: return-address  @abs=%%
+   0[8]: ReserveFrame(size=16)
+   3[24]: [2] ConstInt(val=42) -> integer var=x[8]:integer
+  12[32]: PutInt(var[8], value: integer)
+  15[24]: [3] ConstInt(val=100) -> integer var=y[16]:integer
+  24[32]: PutInt(var[16], value: integer)
+  27[24]: [4] IntVV(kind=0, a=16, b=8) -> integer var=z[8]:integer
+  33[32]: PutInt(var[8], value: integer)
+  36[24]: [5] CmpIntVC(kind=0, a=16, c=142) -> boolean
+  48[32]: ConstText(_value="z == 142") -> text
+  58[48]: ConstText(_value="a.loft") -> text
+  66[64]: ConstInt(val=5) -> integer
+  75[72]: StaticCall(n_assert)
+  78[24]: Return(ret=0, value=0, discard=24)
+
+
+\=== slots ===
+fn n_main:
+  #    arg  name                 type           scope  slot         live
+  ----------------------------------------------------------------------
+  0         x                    int            1      [8, 16)      [1, 4]
+  1         y                    int            1      [16, 24)     [3, 5]
+  2         z                    int            1      [8, 16)      [7, 8]
+
+
+
+\=== types ===
+fn n_main -> void:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         x                        integer
+  1         y                        integer
+  2         z                        integer
+
+=== iter_var_nr_matches_codegen_file_content
+--- file g.loft
+fn main() {
+  f = file("/nonexistent.txt");
+  t = f.content();
+  assert(t == null);
+}
+--- loft 0 --introspect --show-slots <d>/g.loft
+
+\=== slots ===
+fn n_main:
+  #    arg  name                 type           scope  slot         live
+  ----------------------------------------------------------------------
+  0         f                    ref(%%)       1      [48, 60)     [5, 29]
+  1         __ref_1              ref(%%)       1      [8, 20)      [0, 28]
+  2         t                    text?          1      [64, 88)     [10, 25]
+  3         __work_c1            text           1      [24, 48)     [2, 27]
+
+
+--- or
+
+\=== slots ===
+fn n_main:
+  #    arg  name                 type           scope  slot         live
+  ----------------------------------------------------------------------
+  0         f                    ref(%%)       1      [48, 60)     [5, 26]
+  1         __ref_1              ref(%%)       1      [8, 20)      [0, 7]
+  2         t                    text?          1      [64, 88)     [10, 25]
+  3         __work_c1            text           1      [24, 48)     [2, 27]
+
+
+=== arg_text_uses_str_layout
+--- file f.loft
+fn helper(s: text) -> integer {
+  s.len()
+}
+fn main() {
+  n = helper("hello");
+  assert(n == 5);
+}
+--- loft 0 --introspect --show-slots --fn n_helper <d>/f.loft
+
+\=== slots ===
+fn n_helper:
+  #    arg  name                 type           scope  slot         live
+  ----------------------------------------------------------------------
+  0    arg  s                    text           0      [0, 16)      -
+
+
+=== liveness_marks_dead_variables
+--- file a.loft
+fn main() {
+  x = 42;
+  y = 100;
+  z = x + y;
+  assert(z == 142);
+}
+--- typed
+:vars
+:continue
+--- loft 0 debug a.loft:2
+loft debugger — break at a.loft:2.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | x = <unset>, y = <unset>, z = <unset>
+(dbg) ⏸ paused in main | x = <unset>, y = <unset>, z = <unset>
+(dbg) ▶ resumed — run finished
+loft> 
+--- or
+loft debugger — break at a.loft:2.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | x = <unset>, y = <unset>, z = <unset>
+(dbg) ⏸ paused in main | x = <unset>, y = <unset>, z = <unset>
+(dbg) ▶ resumed — run finished
+=== iter_does_not_mutate_state
+--- file a.loft
+fn main() {
+  x = 42;
+  y = 100;
+  z = x + y;
+  assert(z == 142);
+}
+--- typed
+:vars
+:vars
+:vars
+:continue
+--- loft 0 debug a.loft:4
+loft debugger — break at a.loft:4.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | x = 42, y = 100, z = <unset>
+(dbg) ⏸ paused in main | x = 42, y = 100, z = <unset>
+(dbg) ⏸ paused in main | x = 42, y = 100, z = <unset>
+(dbg) ⏸ paused in main | x = 42, y = 100, z = <unset>
+(dbg) ▶ resumed — run finished
+loft> 
+--- or
+loft debugger — break at a.loft:4.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | x = 42, y = 100, z = <unset>
+(dbg) ⏸ paused in main | x = 42, y = 100, z = <unset>
+(dbg) ⏸ paused in main | x = 42, y = 100, z = <unset>
+(dbg) ⏸ paused in main | x = 42, y = 100, z = <unset>
+(dbg) ▶ resumed — run finished
+=== a_retargeted_append_source_is_not_a_runtime_local
+--- file e.loft
+struct FvBag { c: vector<integer> }
+fn main() { d = FvBag { c: [1] }; s: vector<integer> = [7, 8]; d.c += s; assert(len(d.c) == 3); }
+--- loft 0 --introspect --show-slots <d>/e.loft
+
+\=== slots ===
+fn n_main:
+  #    arg  name                 type           scope  slot         live
+  ----------------------------------------------------------------------
+  0         d                    ref(%%)       1      [8, 20)      [2, 40]
+  1         _elm_1               ref(%%)         -      -            -
+  2         s                    vec<int>       -      -            -
+  3         _elm_2               ref(%%)         -      -            -
+  4         __vdb_1              ref(%%)       1      [8, 20)      [0, 1]
+
+
+--- loft 0 --introspect --show-types <d>/e.loft
+
+\=== types ===
+fn n_main -> void:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         d                        ref(FvBag)
+  1         _elm_1                   ref(boolean)["d"]
+  2         s                        vector<integer>["__vdb_1"]
+  3         _elm_2                   ref(boolean)["d"]
+  4         __vdb_1                  ref(main_vector<integer>)
+
+=== a_fn_ref_return_borrows_the_argument_in_the_callers_space_for_every_kind
+--- file d.loft
+struct Fk1335 { k: integer, v: integer }
+struct Fbag1335 { m: hash<Fk1335[k]>, vs: vector<integer> }
+fn dense(x: integer, bag: Fbag1335) -> vector<integer> { assert(x == 1); h = fn(q: Fbag1335) -> vector<integer> { q.vs }; h(bag) }
+fn keyed(x: integer, bag: Fbag1335) -> hash<Fk1335[k]> { assert(x == 1); h = fn(q: Fbag1335) -> hash<Fk1335[k]> { q.m }; h(bag) }
+fn maybe(x: integer, bag: Fbag1335) -> hash<Fk1335[k]>? { assert(x == 1); h = fn(q: Fbag1335) -> hash<Fk1335[k]>? { q.m }; h(bag) }
+fn whole(x: integer, bag: Fbag1335) -> Fbag1335? { assert(x == 1); h = fn(q: Fbag1335) -> Fbag1335? { q }; h(bag) }
+fn main() { bag = Fbag1335 { m: [Fk1335 { k: 3, v: 41 }], vs: [5, 6] }; println("{len(dense(1, bag))} {len(keyed(1, bag))} {maybe(1, bag) != null} {whole(1, bag) != null} {len(bag.m)}"); }
+--- loft 0 --interpret d.loft
+2 1 true true 1
+--- loft 0 --introspect --show-types --fn n_dense <d>/d.loft
+
+\=== types ===
+fn n_dense -> vector<integer>["__retbuf"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  x                        integer
+  1    arg  bag                      ref(Fbag1335)
+  2    arg  __retbuf                 vector<integer>
+  3         h                        function([reference(%%, deps { items: [] })], vector(integer(-2147483647, 2147483647, false), deps { items: [] }), deps { items: [] }, constparams(0))
+  4         __fwd                    vector<integer>
+
+--- loft 0 --introspect --show-types --fn n_keyed <d>/d.loft
+
+\=== types ===
+fn n_keyed -> hash<Fk1335,["k"]>["bag"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  x                        integer
+  1    arg  bag                      ref(Fbag1335)
+  2         h                        function([reference(%%, deps { items: [] })], hash(%%, ["k"], deps { items: [0] }), deps { items: [] }, constparams(0))
+  3         __ret_tail_1             hash<Fk1335,["k"]>["bag"]
+
+--- loft 0 --introspect --show-types --fn n_maybe <d>/d.loft
+
+\=== types ===
+fn n_maybe -> hash<Fk1335,["k"]>["bag"]?:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  x                        integer
+  1    arg  bag                      ref(Fbag1335)
+  2         h                        function([reference(%%, deps { items: [] })], optional(hash(%%, ["k"], deps { items: [0] })), deps { items: [] }, constparams(0))
+  3         __ret_tail_1             hash<Fk1335,["k"]>["bag"]?
+
+--- loft 0 --introspect --show-types --fn n_whole <d>/d.loft
+
+\=== types ===
+fn n_whole -> ref(Fbag1335)["bag"]?:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  x                        integer
+  1    arg  bag                      ref(Fbag1335)
+  2    arg  __retbuf                 ref(Fbag1335)
+  3         h                        function([reference(%%, deps { items: [] })], optional(reference(%%, deps { items: [] })), deps { items: [] }, constparams(0))
+  4         __ret_tail_1             ref(Fbag1335)["bag"]?
+
+fn n_whole@cp2 -> ref(Fbag1335)?:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  x                        integer
+  1    arg  bag                      ref(Fbag1335)
+  2    arg  __retbuf                 ref(Fbag1335)
+  3         h                        function([reference(%%, deps { items: [] })], optional(reference(%%, deps { items: [] })), deps { items: [] }, constparams(0))
+  4         __ret_tail_1             ref(Fbag1335)?
+
+--- or
+
+\=== types ===
+fn n_whole -> ref(Fbag1335)?:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  x                        integer
+  1    arg  bag                      ref(Fbag1335)
+  2    arg  __retbuf                 ref(Fbag1335)
+  3         h                        function([reference(%%, deps { items: [] })], optional(reference(%%, deps { items: [] })), deps { items: [] }, constparams(0))
+  4         __ret_tail_1             ref(Fbag1335)?
+
+=== a_tuple_literal_projection_borrows_every_source_its_base_does
+--- file r.loft
+struct Ftpd5 { s: text }
+fn pick0(a: Ftpd5, b: Ftpd5) -> text { assert(len(a.s) + len(b.s) > 0); return (a.s, b.s).0; }
+fn pick1(a: Ftpd5, b: Ftpd5) -> text { assert(len(a.s) + len(b.s) > 0); return (a.s, b.s).1; }
+fn picka(a: Ftpd5, b: Ftpd5) -> text { assert(len(a.s) + len(b.s) > 0); return a.s; }
+fn pickb(a: Ftpd5, b: Ftpd5) -> text { assert(len(a.s) + len(b.s) > 0); return b.s; }
+fn main() { p = Ftpd5 { s: "PPPP" }; q = Ftpd5 { s: "QQ" }; println("{pick0(p, q)}{pick1(p, q)}{picka(p, q)}{pickb(p, q)}"); }
+--- loft 0 --interpret r.loft
+PPPPQQPPPPQQ
+--- loft 0 --introspect --show-types --fn n_pick0 <d>/r.loft
+
+\=== types ===
+fn n_pick0 -> text["a", "b"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  a                        ref(Ftpd5)
+  1    arg  b                        ref(Ftpd5)
+  2         __work_p2_1              text
+  3         __work_p2_2              text
+
+--- or
+
+\=== types ===
+fn n_pick0 -> text["a"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  a                        ref(Ftpd5)
+  1    arg  b                        ref(Ftpd5)
+  2         __work_p2_1              text
+  3         __work_p2_2              text
+
+--- loft 0 --introspect --show-types --fn n_pick1 <d>/r.loft
+
+\=== types ===
+fn n_pick1 -> text["a", "b"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  a                        ref(Ftpd5)
+  1    arg  b                        ref(Ftpd5)
+  2         __work_p2_1              text
+  3         __work_p2_2              text
+
+--- or
+
+\=== types ===
+fn n_pick1 -> text["b"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  a                        ref(Ftpd5)
+  1    arg  b                        ref(Ftpd5)
+  2         __work_p2_1              text
+  3         __work_p2_2              text
+
+--- loft 0 --introspect --show-types --fn n_picka <d>/r.loft
+
+\=== types ===
+fn n_picka -> text["a"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  a                        ref(Ftpd5)
+  1    arg  b                        ref(Ftpd5)
+  2         __work_p2_1              text
+  3         __work_p2_2              text
+
+--- loft 0 --introspect --show-types --fn n_pickb <d>/r.loft
+
+\=== types ===
+fn n_pickb -> text["b"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0    arg  a                        ref(Ftpd5)
+  1    arg  b                        ref(Ftpd5)
+  2         __work_p2_1              text
+  3         __work_p2_2              text
+
+=== synthesises_a_two_variant_enum
+--- file n.loft
+struct Row { id: integer, tag: text }
+struct Box { r: Row?, v: vector<Row?> }
+fn main() { b = Box { r: null, v: [Row { id: 1, tag: "a" }, null] }; println("{b}"); }
+--- loft 0 --interpret n.loft
+{r:null,v:[{id:1,tag:"a"},null]}
+--- loft 0 --introspect --show-bytecode <d>/n.loft
+\=== bytecode ===
+fn n_main() {#block(1):void
+  __ref_1(1):ref(__nullable<Row>) = null;
+  __work_1(1):text = "";
+  [3] b(1):ref(Box) = null;
+  OpDatabase(b(1), %%i32);
+  OpSetInt4(b(1), 24i32, 0i32);
+  OpSetInt4(b(1), 0i32, 0i32);
+  {#nullable_elem_set_null(2):void
+    OpClearKeyed(OpGetField(b(1), 0i32, %%i32), %%i32);
+    OpSetEnum(OpGetField(b(1), 0i32, %%i32), 0i32, 0u8(65535));
+  }#nullable_elem_set_null(2):void;
+  _elm_1(1):ref(Some)["b"] = OpNewRecord(b(1), %%i32, 1i32);
+  OpCopyRecord({#NullableSome(3):ref(__nullable<Row>)["__ref_1"]
+    OpDatabase(__ref_1(1), %%i32);
+    OpSetEnum(__ref_1(1), 0i32, 2u8(65535));
+    OpSetInt(OpGetField(__ref_1(1), 8i32, %%i32), 0i32, 1i32);
+    OpSetText(OpGetField(__ref_1(1), 8i32, %%i32), 8i32, "a");
+    __ref_1(1);
+  }#NullableSome(3):ref(__nullable<Row>)["__ref_1"], _elm_1(1), %%i32);
+  OpFinishRecord(b(1), _elm_1(1), %%i32, 1i32);
+  _elm_1(1):ref(Some)["b"] = OpNewRecord(b(1), %%i32, 1i32);
+  OpFinishRecord(b(1), _elm_1(1), %%i32, 1i32);
+  [3] n_println({#Formatted string(4):text["__work_1"]
+    __work_1(1):text = "";
+    OpFormatDatabase(__work_1(1), b(1), %%i32, 0i32);
+    __work_1(1);
+  }#Formatted string(4):text["__work_1"]);
+  OpFreeRef(b(1));
+  OpFreeText(__work_1(1));
+  OpFreeRef(__ref_1(1));
+}#block(1):void
+
+byte-code for n.loft:n_main()
+   0[0]: return-address  @abs=%%
+   0[8]: ReserveFrame(size=64)
+   3[72]: InitRef(var[8]) var=__ref_1[8]:ref(__nullable<Row>)
+   6[72]: InitText(var[24]) var=__work_1[24]:text
+   9[72]: [3] InitRef(var[48]) var=b[48]:ref(Box)
+  12[72]: Database(var[48], db_tp=%%) type=Box %%
+  18[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+  21[88]: ConstInt(val=0) -> integer
+  30[96]: SetInt4(v1: ref(reference), fld=24, val: integer)
+  33[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+  36[88]: ConstInt(val=0) -> integer
+  45[96]: SetInt4(v1: ref(reference), fld=0, val: integer)
+  48[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+  51[88]: GetField(v1: ref(reference), fld=0) -> ref(reference)["b"] type=__nullable<Row> %%
+  54[88]: ClearKeyed(dest: ref(reference), tp=%%)
+  58[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+  61[88]: GetField(v1: ref(reference), fld=0) -> ref(reference)["b"] type=__nullable<Row> %%
+  64[88]: ConstEnum(val=0) -> boolean
+  66[96]: SetEnum(v1: ref(reference), fld=0, val: boolean)
+  69[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+  72[88]: NewRecord(data: ref(reference), parent_tp=%%, fld=1) -> ref(reference)["b"]
+  77[88]: PutRef(var[60], value: ref(reference))
+  80[72]: DatabaseNP(var[8], db_tp=%%) type=__nullable<Row>::Some %%
+  86[72]: VarRef(var[8]) -> ref(reference) type=__nullable<Row> %% var=__ref_1[8]:ref(__nullable<Row>)
+  89[88]: ConstEnum(val=2) -> boolean
+  91[96]: SetEnum(v1: ref(reference), fld=0, val: boolean)
+  94[72]: VarRef(var[8]) -> ref(reference) type=__nullable<Row> %% var=__ref_1[8]:ref(__nullable<Row>)
+  97[88]: GetField(v1: ref(reference), fld=8) -> ref(reference)["b"] type=Row %%
+ 100[88]: ConstInt(val=1) -> integer
+ 109[96]: SetInt(v1: ref(reference), fld=0, val: integer)
+ 112[72]: VarRef(var[8]) -> ref(reference) type=__nullable<Row> %% var=__ref_1[8]:ref(__nullable<Row>)
+ 115[88]: GetField(v1: ref(reference), fld=8) -> ref(reference)["b"] type=Row %%
+ 118[88]: ConstText(_value="a") -> text
+ 121[104]: SetText(v1: ref(reference), fld=8, val: text)
+ 124[72]: VarRef(var[8]) -> ref(reference) type=__nullable<Row> %% var=__ref_1[8]:ref(__nullable<Row>)
+ 127[88]: VarRef(var[60]) -> ref(reference) type=__nullable<Row>::Some %% var=_elm_1[60]:ref(Some)["b"]
+ 130[104]: CopyRecord(data: ref(reference), to: ref(reference), tp=%%)
+ 134[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+ 137[88]: VarRef(var[60]) -> ref(reference) type=__nullable<Row>::Some %% var=_elm_1[60]:ref(Some)["b"]
+ 140[104]: FinishRecord(data: ref(reference), rec: ref(reference), parent_tp=%%, fld=1)
+ 145[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+ 148[88]: NewRecord(data: ref(reference), parent_tp=%%, fld=1) -> ref(reference)["b"]
+ 153[88]: PutRef(var[60], value: ref(reference))
+ 156[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+ 159[88]: VarRef(var[60]) -> ref(reference) type=__nullable<Row>::Some %% var=_elm_1[60]:ref(Some)["b"]
+ 162[104]: FinishRecord(data: ref(reference), rec: ref(reference), parent_tp=%%, fld=1)
+ 167[72]: [3] ClearText(var[24]) var=__work_1[24]:text
+ 170[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+ 173[88]: FormatDatabase(var[24], val: ref(reference), db_tp=%%, db_format=0)
+ 180[72]: VarText(var[24]) -> text var=__work_1[24]:text
+ 183[88]: Call(d_nr=%%, args_size=16, fn=n_println)
+ 202[72]: VarRef(var[48]) -> ref(reference) type=Box %% var=b[48]:ref(Box)
+ 205[88]: FreeRef(v1: ref(reference)) ; [store-free]
+ 206[72]: InitRefSentinel(var[48])
+ 209[72]: FreeText(var[24])
+ 212[72]: VarRef(var[8]) -> ref(reference) type=__nullable<Row> %% var=__ref_1[8]:ref(__nullable<Row>)
+ 215[88]: FreeRef(v1: ref(reference)) ; [store-free]
+ 216[72]: InitRefSentinel(var[8])
+ 219[72]: Return(ret=0, value=0, discard=72)
+
+=== a_tail_local_is_handed_to_its_bind_whatever_the_layout
+--- file one.loft
+struct S { a: integer, b: integer }
+fn mk(u: integer) -> S { S { a: u, b: 0 } }
+fn after(u: integer) -> S { v = mk(u); v }
+fn main() { t = after(1).a; assert(t == 1, "one line"); }
+--- file two.loft
+struct S { a: integer, b: integer }
+fn mk(u: integer) -> S { S { a: u, b: 0 } }
+fn after(u: integer) -> S {
+  v = mk(u);
+  v
+}
+fn main() { t = after(1).a; assert(t == 1, "two lines"); }
+--- file comment.loft
+struct S { a: integer, b: integer }
+fn mk(u: integer) -> S { S { a: u, b: 0 } }
+fn after(u: integer) -> S {
+  v = mk(u);
+  // nothing happens here
+
+  v
+}
+fn main() { t = after(1).a; assert(t == 1, "comment"); }
+--- file enum.loft
+enum Ev { A { x: integer }, B { y: text } }
+fn mk(u: integer) -> Ev { if u % 2 == 0 { A { x: u } } else { B { y: "b" } } }
+fn after(u: integer) -> Ev {
+  v = mk(u);
+  v
+}
+fn main() { r = after(2); assert(r is A, "enum"); }
+--- loft 0 --introspect --show-bytecode --fn n_after <d>/one.loft
+\=== bytecode ===
+fn n_after(u:integer, v:S) -> S["v"] {#block(1):ref(S)["__retbuf"]
+  __rbw_v(0):ref(S)["__rbw_v"] = OpRefAlias(v(0));
+  __rbo_v(0):boolean = false;
+  __ref_1(1):ref(S) = null;
+  [3] v(0):ref(S) = n_mk(u(0), v(0));
+  __rbo_v(0):boolean = true;
+  OpFreeRef(__ref_1(1));
+  return v(0);
+}#block(1):ref(S)["__retbuf"]
+
+byte-code for one.loft:n_after(u: integer[0], v: ref(S)[8]) -> ref(S)["__retbuf"]
+   0[20]: return-address  @abs=%%
+   0[32]: ReserveFrame(size=32)
+   3[64]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+   6[80]: RefAlias(r: ref(reference)) -> ref(reference)
+   7[80]: PutRef(var[32], value: ref(reference))
+  10[64]: ConstFalse() -> boolean var=__rbo_v[44]:boolean
+  11[72]: PutBool(var=28, value: boolean)
+  14[64]: InitRef(var[48]) var=__ref_1[48]:ref(S)
+  17[64]: [3] VarInt(var[0]) -> integer var=u[0]:integer
+  20[72]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+  23[88]: Call(d_nr=%%, args_size=24, fn=n_mk)
+  42[80]: PutRef(var[8], value: ref(reference))
+  45[64]: ConstTrue() -> boolean var=__rbo_v[44]:boolean
+  46[72]: PutBool(var=28, value: boolean)
+  49[64]: VarRef(var[48]) -> ref(reference) type=S %% var=__ref_1[48]:ref(S)
+  52[80]: FreeRef(v1: ref(reference)) ; [store-free]
+  53[64]: InitRefSentinel(var[48])
+  56[64]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+  59[80]: Return(ret=24, value=12, discard=80)
+
+--- loft 0 --introspect --show-bytecode --fn n_after <d>/two.loft
+\=== bytecode ===
+fn n_after(u:integer, v:S) -> S["v"] {#block(1):ref(S)["__retbuf"]
+  __rbw_v(0):ref(S)["__rbw_v"] = OpRefAlias(v(0));
+  __rbo_v(0):boolean = false;
+  __ref_1(1):ref(S) = null;
+  [4] v(0):ref(S) = n_mk(u(0), v(0));
+  __rbo_v(0):boolean = true;
+  [5] OpFreeRef(__ref_1(1));
+  return v(0);
+}#block(1):ref(S)["__retbuf"]
+
+byte-code for two.loft:n_after(u: integer[0], v: ref(S)[8]) -> ref(S)["__retbuf"]
+   0[20]: return-address  @abs=%%
+   0[32]: ReserveFrame(size=32)
+   3[64]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+   6[80]: RefAlias(r: ref(reference)) -> ref(reference)
+   7[80]: PutRef(var[32], value: ref(reference))
+  10[64]: ConstFalse() -> boolean var=__rbo_v[44]:boolean
+  11[72]: PutBool(var=28, value: boolean)
+  14[64]: InitRef(var[48]) var=__ref_1[48]:ref(S)
+  17[64]: [4] VarInt(var[0]) -> integer var=u[0]:integer
+  20[72]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+  23[88]: Call(d_nr=%%, args_size=24, fn=n_mk)
+  42[80]: PutRef(var[8], value: ref(reference))
+  45[64]: ConstTrue() -> boolean var=__rbo_v[44]:boolean
+  46[72]: PutBool(var=28, value: boolean)
+  49[64]: [5] VarRef(var[48]) -> ref(reference) type=S %% var=__ref_1[48]:ref(S)
+  52[80]: FreeRef(v1: ref(reference)) ; [store-free]
+  53[64]: InitRefSentinel(var[48])
+  56[64]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+  59[80]: Return(ret=24, value=12, discard=80)
+
+--- loft 0 --introspect --show-bytecode --fn n_after <d>/comment.loft
+\=== bytecode ===
+fn n_after(u:integer, v:S) -> S["v"] {#block(1):ref(S)["__retbuf"]
+  __rbw_v(0):ref(S)["__rbw_v"] = OpRefAlias(v(0));
+  __rbo_v(0):boolean = false;
+  __ref_1(1):ref(S) = null;
+  [4] v(0):ref(S) = n_mk(u(0), v(0));
+  __rbo_v(0):boolean = true;
+  [7] OpFreeRef(__ref_1(1));
+  return v(0);
+}#block(1):ref(S)["__retbuf"]
+
+byte-code for comment.loft:n_after(u: integer[0], v: ref(S)[8]) -> ref(S)["__retbuf"]
+   0[20]: return-address  @abs=%%
+   0[32]: ReserveFrame(size=32)
+   3[64]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+   6[80]: RefAlias(r: ref(reference)) -> ref(reference)
+   7[80]: PutRef(var[32], value: ref(reference))
+  10[64]: ConstFalse() -> boolean var=__rbo_v[44]:boolean
+  11[72]: PutBool(var=28, value: boolean)
+  14[64]: InitRef(var[48]) var=__ref_1[48]:ref(S)
+  17[64]: [4] VarInt(var[0]) -> integer var=u[0]:integer
+  20[72]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+  23[88]: Call(d_nr=%%, args_size=24, fn=n_mk)
+  42[80]: PutRef(var[8], value: ref(reference))
+  45[64]: ConstTrue() -> boolean var=__rbo_v[44]:boolean
+  46[72]: PutBool(var=28, value: boolean)
+  49[64]: [7] VarRef(var[48]) -> ref(reference) type=S %% var=__ref_1[48]:ref(S)
+  52[80]: FreeRef(v1: ref(reference)) ; [store-free]
+  53[64]: InitRefSentinel(var[48])
+  56[64]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+  59[80]: Return(ret=24, value=12, discard=80)
+
+--- loft 0 --introspect --show-bytecode --fn n_after <d>/enum.loft
+\=== bytecode ===
+fn n_after(u:integer, v:ref(Ev)) -> ref(Ev)["??"] {#block(1):ref(Ev)["__retbuf"]
+  __rbw_v(0):ref(Ev)["__rbw_v"] = OpRefAlias(v(0));
+  __rbo_v(0):boolean = false;
+  __ref_1(1):ref(Ev) = null;
+  [4] v(0):ref(Ev) = n_mk(u(0), v(0));
+  __rbo_v(0):boolean = true;
+  [5] OpFreeRef(__ref_1(1));
+  return v(0);
+}#block(1):ref(Ev)["__retbuf"]
+
+byte-code for enum.loft:n_after(u: integer[0], v: ref(Ev)[8]) -> ref(Ev)["__retbuf"]
+   0[20]: return-address  @abs=%%
+   0[32]: ReserveFrame(size=32)
+   3[64]: VarRef(var[8]) -> ref(reference) type=Ev %% var=v[8]:ref(Ev)
+   6[80]: RefAlias(r: ref(reference)) -> ref(reference)
+   7[80]: PutRef(var[32], value: ref(reference))
+  10[64]: ConstFalse() -> boolean var=__rbo_v[44]:boolean
+  11[72]: PutBool(var=28, value: boolean)
+  14[64]: InitRef(var[48]) var=__ref_1[48]:ref(Ev)
+  17[64]: [4] VarInt(var[0]) -> integer var=u[0]:integer
+  20[72]: VarRef(var[8]) -> ref(reference) type=Ev %% var=v[8]:ref(Ev)
+  23[88]: Call(d_nr=%%, args_size=24, fn=n_mk)
+  42[80]: PutRef(var[8], value: ref(reference))
+  45[64]: ConstTrue() -> boolean var=__rbo_v[44]:boolean
+  46[72]: PutBool(var=28, value: boolean)
+  49[64]: [5] VarRef(var[48]) -> ref(reference) type=Ev %% var=__ref_1[48]:ref(Ev)
+  52[80]: FreeRef(v1: ref(reference)) ; [store-free]
+  53[64]: InitRefSentinel(var[48])
+  56[64]: VarRef(var[8]) -> ref(reference) type=Ev %% var=v[8]:ref(Ev)
+  59[80]: Return(ret=24, value=12, discard=80)
+
+=== a_statement_between_the_bind_and_the_tail_keeps_the_work_ref
+--- file between.loft
+struct S { a: integer, b: integer }
+fn mk(u: integer) -> S { S { a: u, b: 0 } }
+fn after(u: integer) -> S {
+  v = mk(u);
+  w = u + 1;
+  v.b = w;
+  v
+}
+fn main() { t = after(1).b; assert(t == 2, "between"); }
+--- loft 0 --interpret between.loft
+--- loft 0 --introspect --show-bytecode --fn n_after <d>/between.loft
+\=== bytecode ===
+fn n_after(u:integer, v:S) -> S["v"] {#block(1):ref(S)["__retbuf"]
+  __rbw_v(0):ref(S)["__rbw_v"] = OpRefAlias(v(0));
+  __ref_1(1):ref(S) = null;
+  [4] v(0):ref(S) = n_mk(u(0), __ref_1(1));
+  [5] w(1):integer = OpAddInt(u(0), 1i32);
+  [6] OpSetInt(v(0), 8i32, w(1));
+  [7] return v(0);
+}#block(1):ref(S)["__retbuf"]
+
+byte-code for between.loft:n_after(u: integer[0], v: ref(S)[8]) -> ref(S)["__retbuf"]
+   0[20]: return-address  @abs=%%
+   0[32]: ReserveFrame(size=32)
+   3[64]: VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+   6[80]: RefAlias(r: ref(reference)) -> ref(reference)
+   7[80]: PutRef(var[32], value: ref(reference))
+  10[64]: InitRef(var[44]) var=__ref_1[44]:ref(S)
+  13[64]: [4] VarRef(var[8]) -> ref(reference) var=v[8]:ref(S)
+  16[80]: VarRef(var[32]) -> ref(reference)
+  19[96]: FreeRefIfDistinct(placeholder: ref(reference), witness: ref(reference))
+  20[64]: VarInt(var[0]) -> integer var=u[0]:integer
+  23[72]: VarRef(var[44]) -> ref(reference) type=S %% var=__ref_1[44]:ref(S)
+  26[88]: Call(d_nr=%%, args_size=24, fn=n_mk)
+  45[80]: PutRef(var[8], value: ref(reference))
+  48[64]: [5] IntVC(kind=0, a=64, c=1) -> integer var=w[56]:integer
+  60[72]: PutInt(var[56], value: integer)
+  63[64]: [6] VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+  66[80]: VarInt(var[56]) -> integer var=w[56]:integer
+  69[88]: SetInt(v1: ref(reference), fld=8, val: integer)
+  72[64]: [7] VarRef(var[8]) -> ref(reference) type=S %% var=v[8]:ref(S)
+  75[80]: Return(ret=24, value=12, discard=80)
+
+=== a_call_reading_the_tail_local_keeps_its_work_ref
+--- file grow1.loft
+struct Canvas { data: vector<integer>, w: integer }
+fn grow(c: const Canvas, extra: integer) -> Canvas {
+  g = Canvas { data: [], w: c.w + 1 };
+  for x in c.data { g.data += [x]; }
+  for _k in 0..extra { g.data += [c.w]; }
+  g
+}
+fn mk(t: integer) -> Canvas { Canvas { data: [t, t], w: t + 3 } }
+fn after(t: integer) -> Canvas { cv = mk(t); cv = grow(cv, 2); cv }
+fn main() { println("{after(3)}"); }
+--- file grow2.loft
+struct Canvas { data: vector<integer>, w: integer }
+fn grow(c: const Canvas, extra: integer) -> Canvas {
+  g = Canvas { data: [], w: c.w + 1 };
+  for x in c.data { g.data += [x]; }
+  for _k in 0..extra { g.data += [c.w]; }
+  g
+}
+fn mk(t: integer) -> Canvas { Canvas { data: [t, t], w: t + 3 } }
+fn after(t: integer) -> Canvas {
+  cv = mk(t);
+  cv = grow(cv, 2);
+  cv
+}
+fn main() { println("{after(3)}"); }
+--- loft 0 --interpret grow1.loft
+{data:[3,3,6,6],w:7}
+--- loft 0 --native grow2.loft
+{data:[3,3,6,6],w:7}
+--- loft 0 --introspect --show-bytecode --fn n_after <d>/grow1.loft
+\=== bytecode ===
+fn n_after(t:integer, cv:Canvas) -> Canvas["cv"] {#block(1):ref(Canvas)["__retbuf"]
+  __rbw_cv(0):ref(Canvas)["__rbw_cv"] = OpRefAlias(cv(0));
+  __ref_2(1):ref(Canvas) = null;
+  __ref_1(1):ref(Canvas) = null;
+  [9] cv(0):ref(Canvas) = n_mk(t(0), __ref_1(1));
+  cv(0):ref(Canvas) = n_grow(cv(0), 2i32, __ref_2(1));
+  return cv(0);
+}#block(1):ref(Canvas)["__retbuf"]
+
+byte-code for grow1.loft:n_after(t: integer[0], cv: ref(Canvas)[8]) -> ref(Canvas)["__retbuf"]
+   0[20]: return-address  @abs=%%
+   0[32]: ReserveFrame(size=40)
+   3[72]: VarRef(var[8]) -> ref(reference) type=Canvas %% var=cv[8]:ref(Canvas)
+   6[88]: RefAlias(r: ref(reference)) -> ref(reference)
+   7[88]: PutRef(var[32], value: ref(reference))
+  10[72]: InitRef(var[44]) var=__ref_2[44]:ref(Canvas)
+  13[72]: InitRef(var[56]) var=__ref_1[56]:ref(Canvas)
+  16[72]: [9] VarRef(var[8]) -> ref(reference) var=cv[8]:ref(Canvas)
+  19[88]: VarRef(var[32]) -> ref(reference)
+  22[104]: FreeRefIfDistinct(placeholder: ref(reference), witness: ref(reference))
+  23[72]: VarInt(var[0]) -> integer var=t[0]:integer
+  26[80]: VarRef(var[56]) -> ref(reference) type=Canvas %% var=__ref_1[56]:ref(Canvas)
+  29[96]: Call(d_nr=%%, args_size=24, fn=n_mk)
+  48[88]: PutRef(var[8], value: ref(reference))
+  51[72]: VarRef(var[8]) -> ref(reference) var=cv[8]:ref(Canvas)
+  54[88]: VarRef(var[8]) -> ref(reference) type=Canvas %% var=cv[8]:ref(Canvas)
+  57[104]: ConstInt(val=2) -> integer
+  66[112]: VarRef(var[44]) -> ref(reference) type=Canvas %% var=__ref_2[44]:ref(Canvas)
+  69[128]: Call(d_nr=%%, args_size=40, fn=n_grow)
+  88[104]: PutRef(var[8], value: ref(reference))
+  91[88]: VarRef(var[8]) -> ref(reference)
+  94[104]: VarRef(var[32]) -> ref(reference)
+  97[120]: FreeRefUnlessEntry(placeholder: ref(reference), witness: ref(reference), entry: ref(reference))
+  98[72]: VarRef(var[8]) -> ref(reference) type=Canvas %% var=cv[8]:ref(Canvas)
+ 101[88]: Return(ret=24, value=12, discard=88)
+
+--- loft 0 --introspect --show-bytecode --fn n_after <d>/grow2.loft
+\=== bytecode ===
+fn n_after(t:integer, cv:Canvas) -> Canvas["cv"] {#block(1):ref(Canvas)["__retbuf"]
+  __rbw_cv(0):ref(Canvas)["__rbw_cv"] = OpRefAlias(cv(0));
+  __ref_2(1):ref(Canvas) = null;
+  __ref_1(1):ref(Canvas) = null;
+  [10] cv(0):ref(Canvas) = n_mk(t(0), __ref_1(1));
+  [11] cv(0):ref(Canvas) = n_grow(cv(0), 2i32, __ref_2(1));
+  [12] return cv(0);
+}#block(1):ref(Canvas)["__retbuf"]
+
+byte-code for grow2.loft:n_after(t: integer[0], cv: ref(Canvas)[8]) -> ref(Canvas)["__retbuf"]
+   0[20]: return-address  @abs=%%
+   0[32]: ReserveFrame(size=40)
+   3[72]: VarRef(var[8]) -> ref(reference) type=Canvas %% var=cv[8]:ref(Canvas)
+   6[88]: RefAlias(r: ref(reference)) -> ref(reference)
+   7[88]: PutRef(var[32], value: ref(reference))
+  10[72]: InitRef(var[44]) var=__ref_2[44]:ref(Canvas)
+  13[72]: InitRef(var[56]) var=__ref_1[56]:ref(Canvas)
+  16[72]: [10] VarRef(var[8]) -> ref(reference) var=cv[8]:ref(Canvas)
+  19[88]: VarRef(var[32]) -> ref(reference)
+  22[104]: FreeRefIfDistinct(placeholder: ref(reference), witness: ref(reference))
+  23[72]: VarInt(var[0]) -> integer var=t[0]:integer
+  26[80]: VarRef(var[56]) -> ref(reference) type=Canvas %% var=__ref_1[56]:ref(Canvas)
+  29[96]: Call(d_nr=%%, args_size=24, fn=n_mk)
+  48[88]: PutRef(var[8], value: ref(reference))
+  51[72]: [11] VarRef(var[8]) -> ref(reference) var=cv[8]:ref(Canvas)
+  54[88]: VarRef(var[8]) -> ref(reference) type=Canvas %% var=cv[8]:ref(Canvas)
+  57[104]: ConstInt(val=2) -> integer
+  66[112]: VarRef(var[44]) -> ref(reference) type=Canvas %% var=__ref_2[44]:ref(Canvas)
+  69[128]: Call(d_nr=%%, args_size=40, fn=n_grow)
+  88[104]: PutRef(var[8], value: ref(reference))
+  91[88]: VarRef(var[8]) -> ref(reference)
+  94[104]: VarRef(var[32]) -> ref(reference)
+  97[120]: FreeRefUnlessEntry(placeholder: ref(reference), witness: ref(reference), entry: ref(reference))
+  98[72]: [12] VarRef(var[8]) -> ref(reference) type=Canvas %% var=cv[8]:ref(Canvas)
+ 101[88]: Return(ret=24, value=12, discard=88)
+
+=== a_nested_vector_has_one_definition_and_it_holds_the_store_type
+--- file vv.loft
+fn main() { g = [[1, 2], [3]]; println("{g}"); }
+--- loft 0 --interpret vv.loft
+[[1,2],[3]]
+--- loft 0 --introspect --show-types <d>/vv.loft
+
+\=== types ===
+fn n_main -> void:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         g                        vector<vector<integer>>["__vdb_1"]
+  1         _elm_1                   vector<integer>["g"]
+  2         _elm_2                   ref(boolean)["_elm_1"]
+  3         _elm_3                   ref(boolean)["_elm_1"]
+  4         __work_1                 text
+  5         __vdb_1                  ref(main_vector<vector<integer>>)
+

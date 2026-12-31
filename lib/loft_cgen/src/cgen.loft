@@ -622,6 +622,9 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
 const ANSWER = "loft_ref loft_main_answer = ";
 
 pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, ship: boolean = false) -> Unit {
+  if st.per_file && st.whole_only != "" {
+    return refuse("{st.whole_only}: a written place whose list a function of another file moves");
+  }
   cgen_clibs::bind_twins(b);
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
