@@ -1931,10 +1931,17 @@ fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::
   defs = scope_scan::defs(s, b);
   none = scope_held_places::PlaceLists { valid: false, items: [] };
   last = -1;
+  // The index of a followed place holds only behind every operand.
+  followed = false;
+  for o in ls {
+    followed = followed || scope_held_places::moves_with_a_list(b, o, f) && scope_held_places::is_followed(o, f);
+  }
+  low = if followed { 0 } else { first };
   k_rev = len(ls) - 1;
   #decreases k_rev
-  while k_rev > first {
-    if scope_held_places::may_move_a_list(b, ls[k_rev]!, s.ops.disturbs) || scope_held_places::list_move(b, ls[k_rev]!, -1, none, f, dist, defs, s.appending).does == scope_held_places::LM_ADDS {
+  while k_rev > low {
+    behind = followed && scope_held_places::runs_a_call(b, ls[k_rev]!) && !scope_held_places::moves_with_a_list(b, ls[k_rev]!, f);
+    if behind || scope_held_places::may_move_a_list(b, ls[k_rev]!, s.ops.disturbs) || scope_held_places::list_move(b, ls[k_rev]!, -1, none, f, dist, defs, s.appending).does == scope_held_places::LM_ADDS {
       last = k_rev;
       break;
     }
@@ -1960,7 +1967,7 @@ fn lift_moved_places(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::
       break;
     }
   }
-  if !scope_held_places::place_goes_last(operands, any_may_move) && !any_linked {
+  if !followed && !scope_held_places::place_goes_last(operands, any_may_move) && !any_linked {
     return;
   }
   for k in 0..last + 1 {

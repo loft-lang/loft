@@ -2099,6 +2099,8 @@ impl Parser {
     pub(crate) fn check_reshape_under_reference(&mut self) {
         // `@FR-E-Place` — the form of each write to a linked group, now that what moves a list is known.
         crate::scopes::choose_group_writes(&mut self.data, &self.database);
+        // And what a written place names after such a move.
+        self.follow_written_places();
         // `@FR-L-CapOwn` — a closure a call writes to its `&` parameter is a bind here: what is
         // refused below, and the scope pass, read whose closure each name holds.
         crate::scopes::bind_written(&mut self.data);

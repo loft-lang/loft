@@ -11,6 +11,7 @@
 // @ARGS: --lib lib/process/src
 // @falsified-at: 259fa59b4 — the interpreter stops with "native function `n_tcp_listen_on` not loaded", and
 // `--native-c` with "cgen: not carried: n_tcp_listen_on: a function without a loft body".
+use lil_bash;
 use process;
 
 struct Said { out: text, code: integer }
@@ -45,10 +46,11 @@ fn command(mode: text, d: text, prog: text, where_c: text, port: integer) -> pro
 }
 
 fn test_a_page_is_served_and_fetched_through_the_component() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-component-{now()}-{ticks()}";
   made(d);
-  build: process::Command = "{process::path("{beside()}-components")} --out {process::path("{d}/net")}";
+  own = beside();
+  builder = if own.ends_with(".exe") { "{own[0..size(own) - 4]}-components.exe" } else { "{own}-components" };
+  build: process::Command = "{process::path(builder)} --out {process::path("{d}/net")}";
   s = said(build);
   assert(s.code == 0 && s.out == "" && exists("{d}/net"), "built: {s.code} {s.out}");
   port = 20000 + ticks() % 20000;
@@ -68,19 +70,18 @@ fn test_a_page_is_served_and_fetched_through_the_component() {
 // A copy of this loft in `{d}/bare`, so that none of this checkout's components is found beside it.
 fn bare(d: text) -> boolean {
   _ = mkdir_all("{d}/bare");
-  copy: process::Command = "sh {process::flag("-c")} {process::args(["cp \"$1\" $(ls \"$(dirname \"$1\")\"/libcrt_shim_*.so 2>/dev/null) \"$2\"", "sh", beside(), "{d}/bare"])}";
+  copy: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cp \"$1\" $(ls \"$(dirname \"$1\")\"/libcrt_shim_*.so 2>/dev/null) \"$2\"", "sh", beside(), "{d}/bare"])}";
   said(copy).code == 0
 }
 
 fn test_a_program_that_calls_a_missing_component_does_not_start() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-component-{now()}-{ticks()}";
   made(d);
   if !bare(d) { return; }
   _ = file("{d}/ask.loft").write("use asks;\nfn main() {{\n  println(\"first\");\n  println(\"{{asks::fetch(\"GET\", \"\", \"\", \"\")}}\");\n}}\n");
   c: process::Command = "env LOFT_COMPONENTS={process::path("{d}/none")} LOFT_HOME={process::path(d)} {process::path("{d}/bare/loft")} --interpret --lib {process::path("{d}/lib")} {process::path("{d}/ask.loft")}";
   s = said(c);
-  assert(s.code == 1 && !s.out.contains("first") && s.out.contains("loft's component `net` (") && s.out.contains("is not installed: looked in {d}/none, ") && s.out.contains("Refusing to start"), "{s.code} {s.out}");
+  assert(s.code == 1 && !s.out.contains("first") && s.out.contains("loft's component `net` (") && s.out.replace("\\", "/").contains("is not installed: looked in {d.replace("\\", "/")}/none, ") && s.out.contains("Refusing to start"), "{s.code} {s.out}");
   // One that only names the package runs.
   _ = file("{d}/ask.loft").write("use asks;\nfn main() {{ println(\"runs\"); }}\n");
   s = said(c);
@@ -92,13 +93,13 @@ fn test_a_program_that_calls_a_missing_component_does_not_start() {
 // A system library the component needs and the machine has not is named, with what to do; one spelled for
 // another system is not asked for, and one after it still is.
 fn test_a_system_library_a_component_needs_is_asked_for_first() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-component-{now()}-{ticks()}";
   made(d);
   if !bare(d) { return; }
   u: process::Command = "uname -s";
   mac = u.run().stdout.trim() == "Darwin";
-  own = if mac { "libloftnowhere.dylib" } else { "libloftnowhere.so.1" };
+  windows = (env_variable("OS") ?? "") == "Windows_NT";
+  own = if mac { "libloftnowhere.dylib" } else if windows { "loftnowhere.dll" } else { "libloftnowhere.so.1" };
   other = if mac { "libloftelse.so.1" } else { "libloftelse.dylib" };
   for libs in ["{own}", "{other}, {own}", "{other}"] {
     _ = file("{d}/lib/asks/loft.toml").write("[package]\nname = \"asks\"\nversion = \"0.1.0\"\n\n[native]\ncomponent = \"net\"\nruntime-libs = \"{libs}\"\n");

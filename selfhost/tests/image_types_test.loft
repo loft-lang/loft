@@ -105,8 +105,10 @@ fn main() {{
     w = W {{ t: l }};
     println("wrote {{store_persist_copy(w, "list{{n}}.store")}}");
   }}
-  k = K {{ v: 0, kids: [] }};
-  for i in 1..20000 {{ k = K {{ v: i, kids: [k] }}; }}
+  // (From the outside in: a list around k copies all of it.)
+  k = K {{ v: 19999, kids: [K {{ v: 19998, kids: [] }}] }};
+  at = &k.kids[0];
+  for i in 2..20000 {{ at.kids += [K {{ v: 19999 - i, kids: [] }}]; at = &at.kids[0]; }}
   println("wrote {{store_persist_copy(k, "nest.store")}}");
 }}
 `;
