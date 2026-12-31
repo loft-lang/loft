@@ -3695,8 +3695,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = if op == "=" { match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 } } else { -1 };
   x = expression(e, vars, rhs!);
-  if op == "=" && !e.first_pass && x.tp is TyVoid {
-    x = nothing_to_bind(e, vars, v, rhs!, x.code);
+  if op == "=" && x.tp is TyVoid {
+    // (Typed `void` on the first pass, the local would hold that on the second, whose reads of it
+    // each said so again.)
+    x = if e.first_pass { ex(x.code, ir::TyNever) } else { nothing_to_bind(e, vars, v, rhs!, x.code) };
   }
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;

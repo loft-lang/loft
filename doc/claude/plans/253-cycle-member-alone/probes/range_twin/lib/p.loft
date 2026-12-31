@@ -1,0 +1,2 @@
+use q;
+pub fn use_it(n: integer) -> integer { if n > 90 { return 0; } q::many(n) }

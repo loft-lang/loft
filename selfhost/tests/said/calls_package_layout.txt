@@ -439,6 +439,14 @@ error: Name 'Nope' not found in library
   |           ^
 
 error: aborting due to 2 previous errors
+--- or
+error: Name 'Nope' not found in library
+  --> by_name_missing_errand/src/spawn.loft:1:22
+  |
+1 | use errand::(Errand, Nope);
+  |                      ^
+
+error: aborting due to 1 previous error
 --- file by_name_missing_spawn/loft.toml
 [package]
 name = "pkg"
@@ -469,6 +477,14 @@ error: Name 'Nope' not found in library
   |
 2 | pub struct Enemy { pub e_hp: integer, pub route: Errand }
 %%^
+
+error: aborting due to 1 previous error
+--- or
+error: Name 'Nope' not found in library
+  --> by_name_missing_spawn/src/spawn.loft:1:22
+  |
+1 | use errand::(Errand, Nope);
+  |                      ^
 
 error: aborting due to 1 previous error
 === declared_dep_beats_same_named_package_file

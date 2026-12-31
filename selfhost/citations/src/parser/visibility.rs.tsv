@@ -1,0 +1,11 @@
+uncarried	0
+port	selfhost/src/el_diag.loft
+port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_format.loft
+port	selfhost/src/el.loft
+port	selfhost/src/el_types.loft
+registered	@C101	The port keeps the decision in this file.	selfhost/src/el_ex_call.loft
+registered	@PLN187	A plan tag, which the port does not write.
+registered	@PLN236	A plan tag; the port names the plan in this file.	selfhost/src/scope_link_reaim.loft
+registered	loft#1882	The port answers as the Rust does, on both backends: `attic/scripts/1882-a-program-type-shadows-the-stdlib-name-above-its-declaration.loft`.
+registered	loft#2115	The port names the case in this file.	selfhost/src/el_ex_member.loft

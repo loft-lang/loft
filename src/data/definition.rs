@@ -10,7 +10,7 @@ use crate::variables::Function;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::{Debug, Display, Formatter};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Argument {
     pub name: String,
     pub typedef: Type,

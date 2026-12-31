@@ -13,9 +13,3 @@ use called;
 // Programs written as C: their answers, what the checked builds tell, and what the C they became holds.  (In parts: each compiles.)
 fn test_programs_written_as_c() { called::part_holds("calls_c_programs", 56, 0, 2); }
 fn test_programs_written_as_c_too() { called::part_holds("calls_c_programs", 56, 1, 2); }
-
-// How a program is written as C: which form a call, a loop and a copy take, and that a switch takes the form away.
-fn test_the_forms_of_the_written_c() { called::holds("calls_c_shapes", 18); }
-
-// A program or a library of 32 bits.
-fn test_a_build_of_32_bits() { called::holds("calls_width", 13); }

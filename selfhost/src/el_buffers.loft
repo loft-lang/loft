@@ -361,8 +361,8 @@ fn keep_claims(e: el::El, d: integer, vars: el_vars::Vars) {
   e.work_claims[d].claims = [for r in vars.work_claims { r }];
 }
 
-// The order `promote_in` takes a function's `count` variables in: by number, or under
-// `LOFT_RENUMBER_VARS` as the body first names them, those it never names last.
+// The order `promote_in` takes a function's `count` variables in: as the
+// body first names them, those it never names last.
 fn promotion_order(code: ir::Node, count: integer) -> vector<integer> {
   if !el_ir::renumbers_vars() {
     return [for v in 0..count { v }];
@@ -927,10 +927,10 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
   }
 }
 
-// `patch_callers_in` under `LOFT_RENUMBER_VARS`: the buffers the patches `added`, in this round and
-// the earlier ones, are claimed in the order the body first uses each.  A pooled buffer an earlier
-// round minted for a later site would keep that round's place, and which round reaches a site
-// follows which callees were declared.
+// `patch_callers_in`: the buffers the patches `added`, in this round and the earlier ones, are
+// claimed in the order the body first uses each.  A pooled buffer an earlier round minted for a
+// later site would keep that round's place, and which round reaches a site follows which callees
+// were declared.
 fn claim_added(vars: el_vars::Vars, code: ir::Node, added: vector<integer>) {
   if !el_ir::renumbers_vars() {
     return;

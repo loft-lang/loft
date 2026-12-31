@@ -66,6 +66,45 @@ static void a_child_ends_with_its_program(void) {
     CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM, "the child ended with %d", st);
     prctl(PR_SET_CHILD_SUBREAPER, 0);
 }
+
+#if defined(LOFT_PROC_WATCHER)
+/* The watcher alone: a child in the program's own group, as `--native` starts one, ends with it, and one
+ * that had ended before is not looked for. */
+static void a_child_in_the_programs_group_ends_with_it(void) {
+    int p[2];
+    pid_t child[2] = { 0, 0 };
+    CHECK(prctl(PR_SET_CHILD_SUBREAPER, 1) == 0, "an orphan comes to this test");
+    CHECK(pipe(p) == 0, "a pipe");
+    fflush(stdout);
+    pid_t program = fork();
+    if (program == 0) {
+        for (int i = 0; i < 2; i++) {
+            child[i] = fork();
+            if (child[i] == 0) {
+                /* (A program that is started holds no end of the pipe.) */
+                if (loft_proc_watch_end >= 0) close(loft_proc_watch_end);
+                for (;;) pause();
+            }
+            loft_proc_watch(cx, '+', child[i]);
+        }
+        loft_proc_watch(cx, '-', child[1]);
+        ssize_t w = write(p[1], child, sizeof child);
+        (void) w;
+        for (;;) pause();
+    }
+    close(p[1]);
+    CHECK(read(p[0], child, sizeof child) == (ssize_t) sizeof child, "the children's numbers");
+    close(p[0]);
+    kill(program, SIGKILL);
+    CHECK(WIFSIGNALED(ended(program)), "the program is gone");
+    int st = ended(child[0]);
+    CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM, "the child ended with %d", st);
+    CHECK(kill(child[1], 0) == 0, "the one let go of lives on");
+    kill(child[1], SIGKILL);
+    ended(child[1]);
+    prctl(PR_SET_CHILD_SUBREAPER, 0);
+}
+#endif
 #endif
 
 static volatile sig_atomic_t t_heard;
@@ -124,6 +163,9 @@ int main(void) {
 #if defined(LOFT_POSIX_HOST)
 #if defined(__linux__)
     RUN(a_child_ends_with_its_program);
+#if defined(LOFT_PROC_WATCHER)
+    RUN(a_child_in_the_programs_group_ends_with_it);
+#endif
 #endif
     RUN(an_interrupt_is_passed_on);
     RUN(a_child_does_not_take_this_programs_place);

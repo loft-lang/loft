@@ -18,6 +18,18 @@ pub fn absent(path: text) -> text {
   if path.contains("\u{FFFD}") { "\"{path}\" is not valid UTF-8, so loft cannot name it: rename the file or directory" } else { "no such file: {path}" }
 }
 
+// Whether loft may go on with `args`, which it reads itself: one that is no text would name another file, or a new one.
+// (A word for the program is not among them.)
+pub fn all_named(args: const vector<text>) -> boolean {
+  for a in args {
+    if a.contains("\u{FFFD}") && !exists(a) {
+      eprintln("loft: {absent(a)}");
+      return false;
+    }
+  }
+  true
+}
+
 // The directory `asked` names, else `system`, whole and never empty: an empty setting is none (a shell
 // writes one for `LOFT_TMPDIR=$TMPDIR` where the second is not set yet), and a relative one is read from the
 // working directory, for what is written there is run from another.

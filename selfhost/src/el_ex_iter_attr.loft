@@ -16,6 +16,7 @@ use el_types;
 use el_schema;
 use el_ex_assign;
 use el_group;
+use el_group_several;
 use el_ex_into;
 use el_ex_place;
 use el_ex_vector;
@@ -717,7 +718,12 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     von = if vars.reversed.contains(lv) { 64 } else { 0 };
     vrem = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: row }]);
     // A member of a linked group: the element leaves every sibling first (`@FR-Col-Group`).
-    if vgrouped {
+    vholders: vector<el_group::Holder> = if vgrouped { el_group::holders(e, vars, vcu) } else { [] };
+    if vgrouped && !(vholders[0]!.link is NdNull) {
+      // (The slot goes first: a row of four bytes that releases nothing.)
+      slot = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: el_schema::schema_type(e, "single") }]);
+      vrem = ir::NdInsert { items: [slot] + el_group_several::removed(e, vholders[0]!, ir::NdVar { n: step_v }) };
+    } else if vgrouped {
       vrem = ir::NdInsert { items: el_group::sibling_unlinks(e, vars, vcu, ir::NdVar { n: step_v }) + [vrem] };
     }
     if holds_gen {

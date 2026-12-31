@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/lang_names.loft
+registered	@C80	The port keeps the decision in this file.	selfhost/src/el_ex_binary.loft
+registered	@PLN115	The plan of the index; the port reads the names of the language server in `lang_names`.

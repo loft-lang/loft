@@ -905,8 +905,6 @@ fn each_member_alone_is_its_cut(name: &str, files: &[(&str, &str)], cycle: &[&st
                 ("LOFT_PLACE_OVER_PARSED", "1"),
                 ("LOFT_LONE_MEMBER", "1"),
                 ("LOFT_UNIT_USE", &bind),
-                ("LOFT_RENUMBER_VARS", "1"),
-                ("LOFT_PIN_RETURN_CLASS", "1"),
             ],
         );
         assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
@@ -1160,6 +1158,77 @@ fn main() {
         "9 2 10",
     );
 }
+
+/// `@FR-O-Borrow-Final`, `@FR-F-Ret` (@PLN253, loft#3582) — a list handed on through a circle of
+/// calls over two files: `q::pick` answers `p::hand`, which answers `t.kids` or `q::pick` again.
+/// The late borrow of `t` is added to both between the passes and dropped again, since a list is
+/// answered in its caller's buffer; the header holds what stands after that (`@swept`), whichever
+/// file the program names first.  By hand: `pick(n)` is the two kids up to 3 and one new record
+/// above it, `hand(n)` and `outer(n)` are `pick(n - 1)`; so `sum` is 202 up to 3, then 201 and 101
+/// twice, and `sum2` is 202 up to 4, then 101 twice.
+/// @falsified-at 2a51a834bd: the lone job builds `res` of `p::outer` outside its return buffer.
+#[test]
+fn a_lone_member_reads_a_list_handed_on_through_a_circle_as_its_cut_does() {
+    for (case, order) in [
+        ("p_first", "use p;\nuse q;\n"),
+        ("q_first", "use q;\nuse p;\n"),
+    ] {
+        let whole = format!("use r;\n{order}{CIRCLE_MAIN}");
+        each_member_alone_is_its_cut(
+            &format!("list_circle_{case}"),
+            &[
+                (
+                    "lib/r.loft",
+                    "pub struct Tr { pub n: integer, pub kids: vector<Tr> }\n",
+                ),
+                ("lib/p.loft", CIRCLE_P),
+                ("lib/q.loft", CIRCLE_Q),
+                ("whole.loft", &whole),
+            ],
+            &["p", "q"],
+            "202 202 202 202 202 202 201 202 101 101 101 101 10",
+        );
+    }
+}
+
+const CIRCLE_P: &str = r#"use r;
+use q;
+pub fn outer(t: r::Tr, n: integer) -> vector<r::Tr> {
+  res = q::pick(t, n - 1);
+  res
+}
+pub fn hand(t: r::Tr, n: integer) -> vector<r::Tr> {
+  if n <= 0 { return t.kids; }
+  q::pick(t, n - 1)
+}
+pub fn sum(t: r::Tr, n: integer) -> integer {
+  a = q::pick(t, n);
+  b = outer(t, n);
+  len(a) + len(b) * 100
+}
+"#;
+
+const CIRCLE_Q: &str = r#"use r;
+use p;
+pub fn pick(t: r::Tr, n: integer) -> vector<r::Tr> {
+  if n > 3 { return [r::Tr { n: t.n + n, kids: [] }]; }
+  p::hand(t, n - 1)
+}
+pub fn sum2(t: r::Tr, n: integer) -> integer {
+  a = p::hand(t, n);
+  b = p::outer(t, n);
+  len(a) + len(b) * 100
+}
+"#;
+
+const CIRCLE_MAIN: &str = r#"fn main() {
+  t = r::Tr { n: 10, kids: [r::Tr { n: 1, kids: [] }, r::Tr { n: 2, kids: [] }] };
+  for n in 1..7 {
+    print("{p::sum(t, n)} {q::sum2(t, n)} ");
+  }
+  println("{t.n}");
+}
+"#;
 
 /// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253) — on the body sweep a caller reads the borrows the
 /// sweep gave its callee's return, which the final walk may drop: `q::kids` answers `t.kids` or
@@ -2503,7 +2572,7 @@ fn a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone() {
     }
     let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "w", &[]);
     assert!(
-        cut.contains("loft_text *v3____tret_1"),
+        cut.contains("loft_text *v1____tret"),
         "the whole build hands `w::author_spelling` its caller's buffer"
     );
     let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);

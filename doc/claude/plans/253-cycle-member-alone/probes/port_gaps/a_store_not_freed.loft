@@ -1,0 +1,25 @@
+// @PLN253: generated (`list_circles.py 1300000`, 125): the port's answer is right and one store is not freed; Rust frees it.
+struct R { n: integer }
+struct H { rs: vector<R> }
+fn show(p: H) -> text { t = ""; for r in p.rs { t += "{r.n},"; } t }
+fn main() { for k in 0..5 {
+  s = H { rs: [R { n: 1 }, R { n: 2 }] }; a = f2(s, k, 4); println("{show(s)} {show(a)}"); s = f0(s, k, 3); x = H { rs: [R { n: 7 }] }; println("{show(s)} {show(x)}");
+} }
+fn f1(p: H, k: integer, d: integer) -> H {
+  if d <= 0 { return p; }
+  if k % 4 == 1 { return f1(p, k + 1, d - 1); }
+  if k % 4 == 0 { return p; }
+  z = f0(p, k + 1, d - 1); z
+}
+fn f2(p: H, k: integer, d: integer) -> H {
+  if d <= 0 { return p; }
+  if k % 4 == 2 { return f1(p, k + 1, d - 1); }
+  if k % 4 == 1 { return p; }
+  q = H { rs: [for r in p.rs { R { n: r.n } }] }; q.rs += [R { n: k }]; f2(q, k + 1, d - 1)
+}
+fn f0(p: H, k: integer, d: integer) -> H {
+  if d <= 0 { return p; }
+  if k % 4 == 3 { return p; }
+  if k % 4 == 1 { l = p; return f0(l, k + 1, d - 1); }
+  l = p; f1(l, k + 1, d - 1)
+}

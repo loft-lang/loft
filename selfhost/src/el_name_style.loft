@@ -41,43 +41,53 @@ pub fn check_params(e: el::El, params: const vector<integer>) {
   }
 }
 
+// The names a declaration makes are asked when it is made, so that one refused for its name as well tells both, also in a
+// program that the first pass refuses; a type variable's and an interface's when the whole program is known.
 pub fn check(e: el::El, item: integer) {
-  if e.default || e.first_pass { return; }
+  if e.default { return; }
+  made = el::declares(e);
   match e.p.nodes[item]! {
     SFn { at, is_op, name, tvars, params } => {
       // (A name written for an operator is told what to write: `el_op_def::refuse_op_named_function`.)
-      if !is_op && !is_lower(name) && !(name.starts_with("Op") && name[2] >= 'A' && name[2] <= 'Z') {
+      if made && !is_op && !is_lower(name) && !(name.starts_with("Op") && name[2] >= 'A' && name[2] <= 'Z') {
         refuse(e, at, name, "Expect function names to be in lower case style");
       }
       check_type_vars(e, tvars);
-      check_params(e, params);
+      if made { check_params(e, params); }
     },
     SEnum { at, name, tvars, variants } => {
-      if !is_camel(name) { refuse(e, at, name, "Expect enum definitions to be in camel case style"); }
+      if made && !is_camel(name) { refuse(e, at, name, "Expect enum definitions to be in camel case style"); }
       check_type_vars(e, tvars);
       for v in variants {
         match e.p.nodes[v]! {
-          SVariant { at: vat, name: vn } => if !is_camel(vn) { refuse(e, vat, vn, "Expect enum values to be in camel case style"); },
+          SVariant { at: vat, name: vn } => if made && !is_camel(vn) { refuse(e, vat, vn, "Expect enum values to be in camel case style"); },
           _ => {}
         }
       }
     },
     SInterface { at, name, members } => {
-      if !is_camel(name) { refuse(e, at, name, "Interface name '{name}' must be CamelCase"); }
+      if !e.first_pass && !is_camel(name) { refuse(e, at, name, "Interface name '{name}' must be CamelCase"); }
       for m in members {
         match e.p.nodes[m]! {
-          SIFn { params: mps } => check_params(e, mps),
+          SIFn { params: mps } => if made { check_params(e, mps); },
           _ => {}
         }
       }
     },
-    SAlias { at, name } => if !is_camel(name) { refuse(e, at, name, "Expect type definitions to be in camel case style"); },
-    SConst { at, name } => if !is_upper(name) { refuse(e, at, name, "Expect constants to be in upper case style"); },
+    SAlias { at, name } => if made && !is_camel(name) { refuse(e, at, name, "Expect type definitions to be in camel case style"); },
+    SConst { at, name } => if made && !is_upper(name) {
+      // (A constant's type stands before its `=`, and is read first.)
+      set = el::name_tok(e, at, name);
+      #decreases len(e.p.src) - set
+      while set < len(e.p.src) && !(e.p.src[set] is Assign) { set += 1; }
+      el::error_past(e, set + 1, "Expect constants to be in upper case style");
+    },
     _ => {}
   }
 }
 
 fn check_type_vars(e: el::El, tvars: const vector<integer>) {
+  if e.first_pass { return; }
   for t in tvars {
     match e.p.nodes[t]! {
       STVar { at, name } => if !is_camel(name) { refuse(e, at, name, "Type variable '{name}' must be CamelCase"); },
