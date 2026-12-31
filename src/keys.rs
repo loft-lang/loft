@@ -2324,11 +2324,11 @@ pub fn renumber_vars_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_RENUMBER_VARS"))
 }
 
-/// `LOFT_NO_PIN_RETURN_CLASS=1` — while the scope pass runs, a function's return class is read
-/// off its body as it stands again, so it follows which functions the pass has reached
-/// (`@FR-O-Oracle`, @PLN253 B12).  By default it is the one the body had as parsed
-/// (`use_analysis::pin_return_classes`), and after the pass the one the pass left
-/// (`unpin_return_classes`).
+/// `LOFT_NO_PIN_RETURN_CLASS=1` — the return class of a function on a circle of calls through
+/// more than one file is read off its body as it stands again, so it follows which functions the
+/// scope pass has reached (`@FR-O-Oracle`, @PLN253 B12).  By default it is the one the body had
+/// as parsed while the pass runs (`use_analysis::pin_return_classes`), and a function that calls
+/// itself keeps the one the pass left (`unpin_return_classes`).
 pub fn pin_return_class_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_PIN_RETURN_CLASS"))

@@ -4,14 +4,14 @@
 // @I90 — Canonical and absolute file-path helpers shared by CLI tools (`lil_api`, `lil_doc`) and
 // the elaborator (`el`) without pulling compiler front-end modules into standalone CLI utilities.
 
-use crt;
+use crt_os;
 
 // Is this Windows?  (Asked of what it says of itself: the front end also runs where no C can be called.)
 pub fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
 
 // Where a relative path starts: the working directory, its links followed.
 fn working_dir() -> text {
-  here = crt::real_path(".");
+  here = crt_os::real_path(".");
   if here != "" { here } else { env_variable("PWD") ?? "" }
 }
 
@@ -22,7 +22,7 @@ fn drive(p: text, windows: boolean) -> text {
 
 // A path made absolute: relative to the working directory, `.` and `..` steps folded and its links
 // followed (`file_access::plain_canonical`).
-pub fn absolute(p: text) -> text { crt::followed_path(absolute_from(p, working_dir(), on_windows())) }
+pub fn absolute(p: text) -> text { crt_os::followed_path(absolute_from(p, working_dir(), on_windows())) }
 
 // `absolute` from the directory `cwd`, no link followed.  On Windows either separator parts the names, and a
 // path may begin with a drive (`C:/`) or a server (`//server/`), which stays what it begins with.

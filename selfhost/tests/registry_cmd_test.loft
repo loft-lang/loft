@@ -7,7 +7,7 @@
 // is not signed: it names archives made during the test; `registry_cache_test` has the signatures.)
 //
 // CHANNEL: the assertions, and the files a command leaves.
-// @ARGS: --lib lib/loft_syntax/src
+// @ARGS: --lib selfhost/crt/src --lib lib/loft_syntax/src
 use lil_registry_cmd;
 use lil_registry_cache;
 use lil_install;
@@ -39,14 +39,42 @@ fn room(name: text) -> text {
   d
 }
 
-// The archive of a package, in the registry; its entry in the index.
-fn release(d: text, name: text, version: text, extra: text) -> text {
+fn write_pkg_tree(d: text, name: text, version: text) {
   top = "{d}/made/{name}-{version}";
   _ = mkdir_all("{top}/src");
   _ = file("{top}/loft.toml").write("[package]\nname = \"{name}\"\nversion = \"{version}\"\n");
   _ = file("{top}/src/{name}.loft").write("pub fn here() -> text {{ \"{version}\" }}\n");
+}
+
+// The archive of a package, in the registry; its entry in the index.
+fn release(d: text, name: text, version: text, extra: text) -> text {
+  write_pkg_tree(d, name, version);
   at = pack(d, "{name}-{version}");
   b = read_bytes(at) ?? [];
+  "\"{version}\": {{\"url\": \"file://{at}\", \"sha256\": \"{lil_integrity::sha256_hex(b)}\", \"size\": {len(b)}, \"loft\": \"\", \"published\": \"2026-01-01\"{extra}}}"
+}
+
+fn seed_archive(name: text, version: text) -> vector<u8> {
+  seed = "{temp_dir() ?? "."}/loft-packages-seed-v1";
+  tar = "{seed}/served/{name}-{version}.tar.gz";
+  if exists(tar) {
+    got = read_bytes(tar) ?? [];
+    if len(got) > 0 { return got; }
+  }
+  s = room("seed-{name}-{version}");
+  write_pkg_tree(s, name, version);
+  built = read_bytes(pack(s, "{name}-{version}")) ?? [];
+  _ = mkdir_all("{seed}/served");
+  _ = write_bytes(tar, built);
+  clear(s);
+  built
+}
+
+fn seeded_release(d: text, name: text, version: text, extra: text) -> text {
+  write_pkg_tree(d, name, version);
+  at = "{d}/served/{name}-{version}.tar.gz";
+  b = seed_archive(name, version);
+  _ = write_bytes(at, b);
   "\"{version}\": {{\"url\": \"file://{at}\", \"sha256\": \"{lil_integrity::sha256_hex(b)}\", \"size\": {len(b)}, \"loft\": \"\", \"published\": \"2026-01-01\"{extra}}}"
 }
 
@@ -79,8 +107,8 @@ fn read(path: text) -> text { if exists(path) { file(path).content() ?? "" } els
 // `tree` 0.1.0, which needs `leaf`; `leaf` 0.1.0 and 0.1.1, and 0.2.0 that says it breaks them.
 fn grown(name: text) -> text {
   d = room(name);
-  tree = release(d, "tree", "0.1.0", ", \"deps\": {{\"leaf\": \"^0.1\"}}");
-  leaf = [release(d, "leaf", "0.1.0", ""), release(d, "leaf", "0.1.1", ""), release(d, "leaf", "0.2.0", ", \"api_compatible_with\": \"0.2.0\"")].join(", ");
+  tree = seeded_release(d, "tree", "0.1.0", ", \"deps\": {{\"leaf\": \"^0.1\"}}");
+  leaf = [seeded_release(d, "leaf", "0.1.0", ""), seeded_release(d, "leaf", "0.1.1", ""), seeded_release(d, "leaf", "0.2.0", ", \"api_compatible_with\": \"0.2.0\"")].join(", ");
   serve(d, "\"tree\": {{\"description\": \"a tall one\", \"versions\": {{{tree}}}}}, \"leaf\": {{\"versions\": {{{leaf}}}}}");
   d
 }

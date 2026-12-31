@@ -9,8 +9,7 @@
 use process;
 use said;
 
-// What a call of the loft beside the test writes, `words` with their switches (`NAME=v`) first; it must succeed.
-pub fn told(words: const vector<text>) -> text {
+fn told_cmd(words: const vector<text>) -> process::Command {
   c: process::Command = "x";
   c.argv = ["env", "LOFT_NO_CACHE=1"];
   behind = false;
@@ -22,10 +21,67 @@ pub fn told(words: const vector<text>) -> text {
     c.argv += [w];
   }
   c.refused = "";
-  r = c.run(timeout: 240000);
+  c
+}
+
+fn check_told(words: const vector<text>, r: process::Run) -> text {
   assert(r.code == 0, "{words}: {r.code}\n{r.stdout}{r.stderr}");
   assert(!r.stderr.contains("not freed") && !r.stderr.contains("[strict-store]"), "{words}: a store went wrong\n{r.stderr}");
   r.stdout
+}
+
+fn drain_err(p: process::Lines) -> process::Run {
+  err = "";
+  #ends "the program's error stream ends when it does"
+  while true {
+    l = p.read_line();
+    if l == null { break; }
+    err += "{l}\n";
+  }
+  r = p.done();
+  process::Run { ok: r.ok, code: r.code, stdout: r.stdout, stderr: err, timed_out: r.timed_out }
+}
+
+// What a call of the loft beside the test writes, `words` with their switches (`NAME=v`) first; it must succeed.
+pub fn told(words: const vector<text>) -> text {
+  check_told(words, told_cmd(words).run(timeout: 240000))
+}
+
+// Several independent `told` calls run in concurrent batches, deduplicating identical command lists.
+pub fn told_all(jobs: vector<vector<text>>) -> vector<text> {
+  keys: vector<text> = [];
+  unique: vector<vector<text>> = [];
+  index_of: vector<integer> = [];
+  for j in jobs {
+    k = j.join("\x01");
+    found = -1;
+    for uk in keys {
+      if uk == k { found = uk#index; }
+    }
+    if found < 0 {
+      found = len(unique);
+      keys += [k];
+      unique += [j];
+    }
+    index_of += [found];
+  }
+  answers: vector<text> = [];
+  batch = 4;
+  from = 0;
+  #ends "from advances by batch in each round"
+  while from < len(unique) {
+    till = min(from + batch, len(unique));
+    open: vector<process::Lines> = [];
+    for i in from..till {
+      open += [told_cmd(unique[i]!).err_lines()];
+    }
+    for pr in open {
+      w = unique[from + pr#index]!;
+      answers += [check_told(w, drain_err(pr))];
+    }
+    from = till;
+  }
+  [for ix in index_of { answers[ix]! }]
 }
 
 // What `introspect` writes of the program `path`, with the switches `with`.
@@ -34,6 +90,27 @@ pub fn listing(path: text, with: const vector<text>) -> text {
   for w in with { words += [w]; }
   words += ["introspect", path];
   told(words)
+}
+
+pub fn diff_listings(a: text, b: text) -> text {
+  out = "";
+  for line in a.split('\n') {
+    if !line.starts_with("fn n_") && !line.starts_with("fn t_") { continue; }
+    name = line[3..(line.find("(") ?? size(line))];
+    if name.contains(" ") || !line.contains("(") { continue; }
+    if (b.find("\nfn {name}(") ?? -1) < 0 || without_numbers(body(a, name)) != without_numbers(body(b, name)) { out += " {name}"; }
+  }
+  out.trim()
+}
+
+pub fn changed_all(paths: vector<text>, switches: vector<text>) -> vector<text> {
+  jobs: vector<vector<text>> = [];
+  for i in 0..len(paths) {
+    jobs += [["introspect", paths[i]!]];
+    jobs += [[switches[i]!, "introspect", paths[i]!]];
+  }
+  outs = told_all(jobs);
+  [for i in 0..len(paths) { diff_listings(outs[2 * i]!, outs[2 * i + 1]!) }]
 }
 
 // The body of function `name`, as the compiler has it.

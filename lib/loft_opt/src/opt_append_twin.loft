@@ -495,9 +495,7 @@ fn window_of(b: ir::Bundle, d: integer, sizes: vector<integer>) -> integer {
   vb = views(def.variables, buf);
   code = def.code[0] ?? ir::NdNull;
   // Views the body binds itself (`v = OpGetField(B, …)`, `w = OpRefAlias(B)`).
-  nodes: vector<ir::Node> = [];
-  opt_non_sentinel::walk(code, fn(n: ir::Node) { nodes += [n]; });
-  for n in nodes {
+  opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
       NdSet { var: x, inner } => {
         match loop_shape::unspan(inner) {
@@ -514,11 +512,11 @@ fn window_of(b: ir::Bundle, d: integer, sizes: vector<integer>) -> integer {
       },
       _ => {},
     }
-  }
-  size = 0;
-  ok = true;
+  });
+  size_box = [0];
+  ok_box = [true];
   callees: vector<integer> = [];
-  for n in nodes {
+  opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
       NdCall { def_nr, args } => {
         name = def_name(b, def_nr);
@@ -527,12 +525,12 @@ fn window_of(b: ir::Bundle, d: integer, sizes: vector<integer>) -> integer {
           on1 = len(args) > 1 && on(vb, args[1]!);
           wsz = window_write(b, name, args, on1);
           if wsz < 0 {
-            ok = false;
+            ok_box[0] = false;
           } else if wsz > 0 {
-            if size == 0 {
-              size = wsz;
-            } else if size != wsz {
-              ok = false;
+            if size_box[0]! == 0 {
+              size_box[0] = wsz;
+            } else if size_box[0]! != wsz {
+              ok_box[0] = false;
             }
           }
         }
@@ -545,7 +543,9 @@ fn window_of(b: ir::Bundle, d: integer, sizes: vector<integer>) -> integer {
       },
       _ => {},
     }
-  }
+  });
+  size = size_box[0]!;
+  ok = ok_box[0]!;
   for c in callees {
     cs = window_of(b, c, sizes);
     if cs < 0 {
