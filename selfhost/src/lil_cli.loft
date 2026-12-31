@@ -1341,5 +1341,10 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return lil_c_driver::write_dist(built, file_name, dist_dir);
   }
   tell_its_source(file_name, lib_dirs);
-  lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs)
+  // (Before the run: the program may start in another directory.)
+  exe = lil_test_run::canonical_path(built.exe_path);
+  code = lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs);
+  // Asked to keep nothing, the program itself goes too.
+  if (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "" { _ = delete(exe); }
+  code
 }

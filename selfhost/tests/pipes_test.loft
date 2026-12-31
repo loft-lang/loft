@@ -57,13 +57,15 @@ fn test_the_output_of_the_tool_itself_ends_quietly() {
   }
 }
 
+// (Windows has no such device, and the shell there answers for a name that programs write to as to any other.)
 fn test_a_full_disk_is_a_failure() {
+  if !exists("/dev/full") { return; }
   runs = ["--version"];
   for how in ["--interpret", "--native"] {
     for name in ["p", "word", "ends"] { runs += ["--no-warnings {how} {name}.loft"]; }
   }
   for what in runs {
-    got = of_script("test -e /dev/full || {{ echo refused; exit 0; }}; $L {what} > /dev/full 2> /dev/null; test $? -ne 0 && echo refused");
+    got = of_script("$L {what} > /dev/full 2> /dev/null; test $? -ne 0 && echo refused");
     assert(got == "refused\n", "{what}: {got}");
   }
 }

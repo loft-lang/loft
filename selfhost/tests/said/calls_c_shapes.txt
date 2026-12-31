@@ -1599,3 +1599,284 @@ abc
 --- loft 0 --emit-c copied.c copied.loft
 --- lacks copied.c
 #define LOFT_FOREIGN 1
+
+=== a_loop_keeps_the_place_of_a_list_it_does_not_move
+--- file p.loft
+struct S { a: float = 0.0, b: float = 0.0 }
+struct V { n: integer = 0, xs: vector<integer> = [] }
+struct Tag { name: text = "" }
+struct L { x0: integer = 0, best: vector<float> }
+fn grow_it(t: vector<integer>, x: integer) { t += [x]; }
+fn dist(x: float, y: float) -> float { if x < 0.0 { atan2(y, x) } else { x + y } }
+fn dist_log(x: float, y: float) -> float { if x < 0.0 { log(x, 2.0) ?? 0.0 } else { x + y } }
+fn dist_grow(w: vector<integer>, x: float, y: float) -> float { if x < 0.0 { w += [1]; atan2(y, x) } else { x + y } }
+fn pick(x: integer) -> integer { z = x % 1000 ?? 0; if z < 1 { z += 1000; } z }
+fn pick_grow(w: vector<integer>, x: integer) -> integer { w += [1]; z = x % 1000 ?? 0; if z < 1 { z += 1000; } z }
+fn mk(u: float) -> S { S { a: u, b: u * 2.0 } }
+fn grown(n: integer) -> V { V { n: n, xs: [n] } }
+fn poke(s: S, u: float) -> S { s.a = u; s }
+fn via(u: float) -> S { t = mk(u); t.b = 1.0; t }
+fn scratch(u: float) -> S { c = S { a: u, b: u }; c.a = 2.0; mk(c.a) }
+fn label(t: Tag, u: float) -> float { t.name = "x"; u }
+fn peek(t: vector<integer>, i: integer) -> integer { t[i] ?? 0 }
+
+fn k_only_read(v: vector<integer>, n: integer) -> integer { s = 0; for i in 0..n { s = s + (v[i] ?? 0); } s }
+fn k_peek(v: vector<integer>, n: integer) -> integer { s = 0; for i in 0..n { s = s + (v[i] ?? 0) + peek(v, i); } s }
+fn k_atan(v: vector<integer>) -> float { t = 0.0; for i in 0..len(v) { t += dist(v[i]? as float, 1.0); } t }
+fn k_log(v: vector<integer>) -> float { t = 0.0; for i in 0..len(v) { t += dist_log(v[i]? as float, 1.0); } t }
+fn d_atan_grow(v: vector<integer>, w: vector<integer>) -> float { t = 0.0; for i in 0..len(v) { t += dist_grow(w, v[i]? as float, 1.0); } t }
+fn k_pick(v: vector<integer>) -> integer { t = 0; for i in 0..len(v) { t += pick(v[i]?); } t }
+fn d_pick_grow(v: vector<integer>, w: vector<integer>) -> integer { t = 0; for i in 0..len(v) { t += pick_grow(w, v[i]?); } t }
+fn k_mk(v: vector<integer>) -> float { t = 0.0; for i in 0..len(v) { t += mk(v[i]? as float).a; } t }
+fn k_bound(v: vector<integer>) -> float { t = 0.0; for i in 0..len(v) { s = mk(v[i]? as float); t += s.a; } t }
+fn k_poke(v: vector<integer>, s: S) -> float { t = 0.0; for i in 0..len(v) { t += poke(s, v[i]? as float).a; } t }
+fn k_via(v: vector<integer>) -> float { t = 0.0; for i in 0..len(v) { t += via(v[i]? as float).a; } t }
+fn d_scratch(v: vector<integer>) -> float { t = 0.0; for i in 0..len(v) { t += scratch(v[i]? as float).a; } t }
+fn d_grown(v: vector<integer>) -> integer { t = 0; for i in 0..len(v) { t += grown(v[i]?).n; } t }
+fn d_label(v: vector<integer>, t: Tag) -> float { r = 0.0; for i in 0..len(v) { r += label(t, v[i]? as float); } r }
+fn k_set(v: vector<integer>, n: integer) -> integer { s = 0; for i in 0..n { v[i] = (v[i] ?? 0) + 1; s = s + (v[i] ?? 0); } s }
+fn k_set_alias(v: vector<integer>, n: integer) -> integer { s = 0; u = v; for i in 0..n { u[i] = 1; s = s + (v[i] ?? 0); } s + len(u) }
+fn d_set_and_grow(v: vector<integer>, n: integer) -> integer { s = 0; for i in 0..n { v[i] = 1; v += [i]; s = s + (v[i] ?? 0); } s }
+fn k_field(lay: L, n: integer) -> float { s = 0.0; for i in 0..n { lay.best[i] = (lay.best[i] ?? 0.0) + 1.5; s += lay.best[i] ?? 0.0; } s }
+fn d_yield(v: vector<integer>, n: integer) -> iterator<integer> { for i in 0..n { yield v[i] ?? 0; } }
+
+fn r_only_read(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { s = s + (v[i] ?? 0); } s + len(w) + len(u) }
+fn r_append(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { s = s + (v[i] ?? 0); v += [i]; } s + len(w) + len(u) }
+fn r_append_other(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { s = s + (v[i] ?? 0); w += [i]; } s + len(w) + len(u) }
+fn r_remove(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { s = s + (v[i] ?? 0); v.remove(0); } s + len(w) + len(u) }
+fn r_clear(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { s = s + (v[i] ?? 0); v.clear(); } s + len(w) + len(u) }
+fn r_rebind(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { s = s + (v[i] ?? 0); v = w; } s + len(w) + len(u) }
+fn r_alias(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { s = s + (v[i] ?? 0); u += [i]; } s + len(w) + len(u) }
+fn r_call(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { s = s + (v[i] ?? 0); grow_it(v, i); } s + len(w) + len(u) }
+fn r_nested(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; w: vector<integer> = []; u = v; for i in 0..n { for j in 0..1 { v += [j]; } s = s + (v[i] ?? 0); } s + len(w) + len(u) }
+
+fn r_insert(v0: vector<integer>, n: integer) -> integer { v = v0; s = 0; for i in 0..n { s = s + (v[i] ?? 0); v.insert(0, i); } s + len(v) }
+fn r_records(v0: vector<S>, n: integer) -> float { v = v0; s = 0.0; for i in 0..n { s = s + v[i]!.a; v += [S { a: 1.0 }]; } s + (len(v) as float) }
+
+fn e_text(v: vector<text>, n: integer) -> integer { s = 0; for i in 0..n { s += size(v[i] ?? ""); } s }
+fn e_boolean(v: vector<boolean>, n: integer) -> integer { s = 0; for i in 0..n { if v[i] ?? false { s += 1; } } s }
+fn e_float(v: vector<float>, n: integer) -> float { s = 0.0; for i in 0..n { s += v[i] ?? 0.0; } s }
+fn e_single(v: vector<single>, n: integer) -> float { s = 0.0; for i in 0..n { s += (v[i] ?? 0.0f) as float; } s }
+fn e_nested(v: vector<vector<integer>>, n: integer) -> integer { s = 0; for i in 0..n { s += v[i]![0] ?? 0; } s }
+fn e_put(v: vector<boolean>, w: vector<text>, n: integer) { for i in 0..n { v[i] = true; w[i] = "z"; } }
+fn e_store(v: vector<float>, w: vector<single>, n: integer) { for i in 0..n { v[i] = 1.5; w[i] = 2.5f; } }
+
+fn q(n: integer = 3) -> vector<integer> { [n, 1, 2] }
+fn main() {
+  fs = [1.0, 2.0]; ss = [1.0f, 2.0f]; e_store(fs, ss, 1); bs = [false]; ts = ["a"]; e_put(bs, ts, 1);
+  println("{e_text(["ab", "c"], 2)} {e_boolean([true, false], 2)} {e_float(fs, 2)} {e_single(ss, 2)} {e_nested([[4, 5], [6]], 2)} {bs} {ts} {r_insert(q(), 3)} {r_records([S { a: 2.0 }], 2)}");
+  println("{k_only_read(q(), 3)} {k_peek(q(), 3)} {k_atan(q())} {k_log(q())} {d_atan_grow(q(), q())} {k_pick(q())} {d_pick_grow(q(), q())}");
+  println("{k_mk(q())} {k_bound(q())} {k_poke(q(), S {})} {k_via(q())} {d_scratch(q())} {d_grown(q())} {d_label(q(), Tag {})}");
+  println("{k_set(q(), 3)} {k_set_alias(q(), 3)} {d_set_and_grow(q(), 3)} {k_field(L { best: [1.0, 2.0] }, 2)}");
+  for x in d_yield(q(), 3) { print("{x} "); }
+  println("{r_only_read(q(), 3)} {r_append(q(), 3)} {r_append_other(q(), 3)} {r_remove(q(), 3)} {r_clear(q(), 3)} {r_rebind(q(), 3)} {r_alias(q(), 3)} {r_call(q(), 3)} {r_nested(q(), 3)}");
+}
+--- loft 0 --interpret --no-warnings p.loft
+3 1 3.5 4.5 10 [true] ["z"] 15 6
+6 12 9 9 9 6 6
+6 6 6 6 6 6 6
+9 9 3 6
+3 1 2 9 9 12 8 6 6 12 9 9
+--- loft 0 --native --no-warnings p.loft
+3 1 3.5 4.5 10 [true] ["z"] 15 6
+6 12 9 9 9 6 6
+6 6 6 6 6 6 6
+9 9 3 6
+3 1 2 9 9 12 8 6 6 12 9 9
+--- loft 0 --no-warnings --emit-c kept.c p.loft
+--- counts kept.c n_k_only_read__fr(
+1 = loft_vh_of(
+--- counts kept.c n_k_peek__fr(
+1 = loft_vh_of(
+--- counts kept.c n_k_atan__fr(
+1 = loft_vh_of(
+--- counts kept.c n_k_log__fr(
+1 = loft_vh_of(
+--- counts kept.c n_d_atan_grow__fr(
+0 = loft_vh_of(
+--- counts kept.c n_k_pick__fr(
+1 = loft_vh_of(
+--- counts kept.c n_d_pick_grow__fr(
+0 = loft_vh_of(
+--- counts kept.c n_k_mk__fr(
+1 = loft_vh_of(
+--- counts kept.c n_k_bound__fr(
+1 = loft_vh_of(
+--- counts kept.c n_k_poke__fr(
+1 = loft_vh_of(
+--- counts kept.c n_k_via__fr(
+1 = loft_vh_of(
+--- counts kept.c n_d_scratch__fr(
+1 = loft_vh_of(
+--- counts kept.c n_d_grown__fr(
+0 = loft_vh_of(
+--- counts kept.c n_d_label__fr(
+0 = loft_vh_of(
+--- counts kept.c n_k_set__fr(
+1 = loft_vh_of(
+--- counts kept.c n_k_set_alias__fr(
+2 = loft_vh_of(
+--- counts kept.c n_d_set_and_grow__fr(
+0 = loft_vh_of(
+--- counts kept.c n_k_field__fr(
+1 = loft_vh_of(
+--- counts kept.c n_r_only_read__fr(
+1 = loft_vh_of(
+--- counts kept.c n_r_append__fr(
+0 = loft_vh_of(
+--- counts kept.c n_r_append_other__fr(
+1 = loft_vh_of(
+--- counts kept.c n_r_remove__fr(
+0 = loft_vh_of(
+--- counts kept.c n_r_clear__fr(
+0 = loft_vh_of(
+--- counts kept.c n_r_rebind__fr(
+0 = loft_vh_of(
+--- counts kept.c n_r_alias__fr(
+1 = loft_vh_of(
+--- counts kept.c n_r_call__fr(
+1 = loft_vh_of(
+--- counts kept.c n_r_nested__fr(
+0 = loft_vh_of(
+--- counts kept.c n_r_insert__fr(
+0 = loft_vh_of(
+--- counts kept.c n_r_records__fr(
+0 = loft_vh_of(
+--- counts kept.c n_e_text__fr(
+1 = loft_vh_of(
+--- counts kept.c n_e_boolean__fr(
+1 = loft_vh_of(
+--- counts kept.c n_e_float__fr(
+1 = loft_vh_of(
+--- counts kept.c n_e_single__fr(
+1 = loft_vh_of(
+--- counts kept.c n_e_nested__fr(
+1 = loft_vh_of(
+--- counts kept.c n_e_put__fr(
+2 = loft_vh_of(
+--- counts kept.c n_e_store__fr(
+2 = loft_vh_of(
+--- has kept.c n_k_only_read__fr(
+loft_vh_get_int(cx, h1, 8,
+--- has kept.c n_k_set__fr(
+loft_vh_set_int_at(
+--- has kept.c n_e_float__fr(
+loft_vh_get_float(
+--- has kept.c n_k_field__fr(
+loft_vh_set_float_at(
+--- lacks kept.c n_k_only_read__fr(
+loft_vec_get(
+--- lacks kept.c n_k_set__fr(
+loft_vec_get(
+--- loft 0 LOFT_NO_WRITE_HOIST=1 --no-warnings --emit-c no-writes.c p.loft
+--- counts no-writes.c n_k_poke__fr(
+0 = loft_vh_of(
+--- counts no-writes.c n_k_set__fr(
+0 = loft_vh_of(
+--- counts no-writes.c n_k_set_alias__fr(
+1 = loft_vh_of(
+--- counts no-writes.c n_k_field__fr(
+0 = loft_vh_of(
+--- counts no-writes.c n_e_put__fr(
+0 = loft_vh_of(
+--- counts no-writes.c n_e_store__fr(
+0 = loft_vh_of(
+--- counts no-writes.c n_k_only_read__fr(
+1 = loft_vh_of(
+
+=== a_value_runs_the_hooks_of_all_it_holds
+--- file p.loft
+struct H { id: integer }
+operator drop(self: H) { if self.id != 0 { print(" {self.id}"); } }
+struct P { id: integer }
+struct WrapH { h: H }
+struct WrapP { p: P }
+struct L1 { h: H }
+struct L2 { a: L1 }
+struct L3 { b: L2 }
+struct M1 { p: P }
+struct M2 { a: M1 }
+enum WithH { VH { h: H }, VNone }
+enum WithP { VP { p: P }, VNone2 }
+enum Units { UA, UB, UC }
+struct VecH { v: vector<H> }
+struct VecP { v: vector<P> }
+struct VecWrap { v: vector<WrapH> }
+struct NodeH { h: H, kids: vector<NodeH> }
+struct NodeP { p: P, kids: vector<NodeP> }
+struct A { b: vector<B> }
+struct B { h: H, a: vector<A> }
+
+fn own() { x = H { id: 1 }; print("H{x.id}:"); }
+fn plain() { x = P { id: 2 }; print("P{x.id}:"); }
+fn field() { x = WrapH { h: H { id: 3 } }; print("WrapH{x.h.id}:"); }
+fn plain_field() { x = WrapP { p: P { id: 4 } }; print("WrapP{x.p.id}:"); }
+fn deep() { x = L3 { b: L2 { a: L1 { h: H { id: 5 } } } }; print("L3 {x.b.a.h.id}:"); }
+fn plain_deep() { x = M2 { a: M1 { p: P { id: 6 } } }; print("M2 {x.a.p.id}:"); }
+fn payload() { x = VH { h: H { id: 7 } }; n = match x { VH { h } => h.id, VNone => 0 }; print("WithH{n}:"); }
+fn no_payload() { x: WithH = VNone; n = match x { VH { h } => h.id, VNone => 0 }; print("VNone{n}:"); }
+fn plain_payload() { x = VP { p: P { id: 8 } }; n = match x { VP { p } => p.id, VNone2 => 0 }; print("WithP{n}:"); }
+fn units() { x = UB; print("Units {x}:"); }
+fn list() { x = VecH { v: [H { id: 9 }, H { id: 10 }] }; print("VecH{len(x.v)}:"); }
+fn plain_list() { x = VecP { v: [P { id: 11 }] }; print("VecP{len(x.v)}:"); }
+fn list_of_wrappers() { x = VecWrap { v: [WrapH { h: H { id: 12 } }] }; print("VecWrap{len(x.v)}:"); }
+fn cycle() { x = NodeH { h: H { id: 13 }, kids: [NodeH { h: H { id: 14 }, kids: [NodeH { h: H { id: 15 }, kids: [] }] }] }; print("NodeH{len(x.kids)}:"); }
+fn plain_cycle() { x = NodeP { p: P { id: 16 }, kids: [NodeP { p: P { id: 17 }, kids: [] }] }; print("NodeP{len(x.kids)}:"); }
+fn back_edge() { x = A { b: [B { h: H { id: 18 }, a: [A { b: [B { h: H { id: 19 }, a: [] }] }] }] }; print("A{len(x.b)}:"); }
+fn hook_end() { x = B { h: H { id: 20 }, a: [A { b: [B { h: H { id: 21 }, a: [] }] }] }; print("B{len(x.a)}:"); }
+
+fn main() {
+  own(); println("");
+  plain(); println("");
+  field(); println("");
+  plain_field(); println("");
+  deep(); println("");
+  plain_deep(); println("");
+  payload(); println("");
+  no_payload(); println("");
+  plain_payload(); println("");
+  units(); println("");
+  list(); println("");
+  plain_list(); println("");
+  list_of_wrappers(); println("");
+  cycle(); println("");
+  plain_cycle(); println("");
+  back_edge(); println("");
+  hook_end(); println("");
+}
+--- loft 0 --interpret p.loft
+H1: 1
+P2:
+WrapH3: 3
+WrapP4:
+L3 5: 5
+M2 6:
+WithH7: 7
+VNone0:
+WithP8:
+Units UB:
+VecH2: 9 10
+VecP1:
+VecWrap1: 12
+NodeH1: 15 14 13
+NodeP1:
+A1: 19 18
+B1: 21 20
+--- loft 0 --native p.loft
+H1: 1
+P2:
+WrapH3: 3
+WrapP4:
+L3 5: 5
+M2 6:
+WithH7: 7
+VNone0:
+WithP8:
+Units UB:
+VecH2: 9 10
+VecP1:
+VecWrap1: 12
+NodeH1: 15 14 13
+NodeP1:
+A1: 19 18
+B1: 21 20

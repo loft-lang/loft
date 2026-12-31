@@ -1,0 +1,986 @@
+=== a_dependencys_lints_do_not_reach_its_consumer
+--- file app/app.loft
+use mylib;
+fn main() {
+  t = mylib::make();
+  println("{t.a}");
+}
+--- file mylib/loft.toml
+[package]
+name = "mylib"
+version = "0.1.0"
+categories = ["testing"]
+--- file mylib/src/mylib.loft
+pub struct E {
+  id: integer,
+  name: text
+}
+pub struct World {
+  entities: vector<E>,
+  tick: integer,
+  spawn_index: hash<E[id]>
+}
+pub struct Thing {
+  pub a: integer,
+  b: integer,
+  c: integer
+}
+pub fn make() -> Thing {
+  Thing { a: 1 }
+}
+--- file mylib/tests/t.loft
+use mylib;
+fn test_make() {
+  t = mylib::make();
+  assert(t.a == 1, "a");
+}
+--- loft 0 @app --interpret app.loft --lib <d>/mylib/src
+1
+=== an_error_is_never_dropped_by_reach
+--- file app/app.loft
+use mylib;
+fn main() {
+  println("{mylib::make(1, 2, 3).a}");
+}
+--- file mylib/loft.toml
+[package]
+name = "mylib"
+version = "0.1.0"
+categories = ["testing"]
+--- file mylib/src/mylib.loft
+pub struct E {
+  id: integer,
+  name: text
+}
+pub struct World {
+  entities: vector<E>,
+  tick: integer,
+  spawn_index: hash<E[id]>
+}
+pub struct Thing {
+  pub a: integer,
+  b: integer,
+  c: integer
+}
+pub fn make() -> Thing {
+  Thing { a: 1 }
+}
+--- file mylib/tests/t.loft
+use mylib;
+fn test_make() {
+  t = mylib::make();
+  assert(t.a == 1, "a");
+}
+--- loft 3 @app --interpret app.loft --lib <d>/mylib/src
+error: Too many parameters for make
+  --> app/app.loft:3:34
+  |
+3 |   println("{mylib::make(1, 2, 3).a}");
+  |                                  ^
+
+error: aborting due to 1 previous error
+=== loft_fix_reaches_a_warning_level_fix
+--- file applic_0.loft
+struct T1003f { level: u8 }
+fn main() { t = T1003f { level: 7 }; s = t.level ?? 9; println("{s}"); }
+--- loft 0 LOFT_LINT_STRICT_INDEX=1 LOFT_NO_CACHE=1 fix <d>/applic_0.loft
+applic_0.loft
+  applic_0.loft:2  delete the `?? <default>`  [verified]
+--- file fix.loft
+struct T1003g { a: u8, b: u8 }
+fn main() {
+  t = T1003g { a: 4, b: 5 };
+  p = t.a ?? 8;
+  q = t.b ?? 9;
+  println("{p}{q}");
+}
+--- loft 0 fix --apply <d>/fix.loft
+fix.loft
+  fix.loft:4  delete the `?? <default>`  [applied]
+  fix.loft:5  delete the `?? <default>`  [applied]
+  wrote 2 fix(es) to fix.loft
+--- holds fix.loft
+struct T1003g { a: u8, b: u8 }
+fn main() {
+  t = T1003g { a: 4, b: 5 };
+  p = t.a;
+  q = t.b;
+  println("{p}{q}");
+}
+--- loft 0 --interpret <d>/fix.loft
+45
+=== yield_frame_still_runs_on_both_backends
+--- file interpret.loft
+fn main() { n = 0; while n < 3 { println("frame {n}"); n += 1; yield_frame(); } }
+--- loft 0 --interpret <d>/interpret.loft
+frame 0
+frame 1
+frame 2
+--- file native.loft
+fn main() { n = 0; while n < 3 { println("frame {n}"); n += 1; yield_frame(); } }
+--- loft 0 --native <d>/native.loft
+frame 0
+frame 1
+frame 2
+=== a_by_value_tuple_from_a_loop_body_still_runs_on_native
+--- file ok.loft
+fn g(n: integer) -> iterator<(integer, integer)> {
+  for i in 0..n { yield (i, i * 11); }
+}
+fn main() { s = 0; for t in g(3) { s += t.0 + t.1; } print("{s}\n"); }
+--- loft 0 --native <d>/ok.loft
+36
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> ok.loft:4:20
+  |
+4 | fn main() { s = 0; for t in g(3) { s += t.0 + t.1; } print("{s}\n"); }
+  |                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_failed_assert_without_main_fails_the_run
+--- file failed_assert/t.loft
+fn test_bad() { assert(1 + 1 == 3, "three"); }
+fn test_good() { assert(1 + 1 == 2, "two"); }
+--- loft 1 --interpret <d>/failed_assert/t.loft
+error: assertion failed: three
+  --> t.loft:1:1
+  |
+1 | fn test_bad() { assert(1 + 1 == 3, "three"); }
+  | ^
+FAIL test_bad
+--- file expected_fail/t.loft
+fn test_ok() { }
+// @EXPECT_FAIL: three
+fn test_bad() { assert(1 + 1 == 3, "three"); }
+--- loft 0 --interpret <d>/expected_fail/t.loft
+=== a_file_directive_heads_a_file_without_main
+--- file width32/t.loft
+#width 32
+fn test_a() { assert(2147483647 + 0 == 2147483647, "edge"); }
+--- loft 0 --interpret <d>/width32/t.loft
+--- file link/t.loft
+#link static
+fn test_a() { assert(2147483647 + 0 == 2147483647, "edge"); }
+--- loft 0 --interpret <d>/link/t.loft
+--- file width32_runs/t.loft
+#width 32
+fn test_a() { a = 2147483647; assert(a + 1 == null, "wrapped"); }
+--- loft 0 --interpret <d>/width32_runs/t.loft
+=== on_full_integer_warns_and_runs_interpret
+--- file nf_on_full_i.loft
+struct S { f: integer }
+fn main() {
+  y = 0;
+  s = S { f: 0 };
+  s.f = 10 / y;
+  print("f={s.f}\n");
+}
+--- loft 0 --interpret <d>/nf_on_full_i.loft
+f=null
+warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the assignment target `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> nf_on_full_i.loft:5:13
+  |
+5 |   s.f = 10 / y;
+  |             ^
+=== on_full_integer_warns_and_runs_native
+--- file nf_on_full_n.loft
+struct S { f: integer }
+fn main() {
+  y = 0;
+  s = S { f: 0 };
+  s.f = 10 / y;
+  print("f={s.f}\n");
+}
+--- loft 0 --native <d>/nf_on_full_n.loft
+f=null
+warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the assignment target `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> nf_on_full_n.loft:5:13
+  |
+5 |   s.f = 10 / y;
+  |             ^
+=== bare_text_cast_on_is_a_compile_error
+--- file on.loft
+fn main() { s = "3.14"; x = s as float; print("r={x}\n"); }
+--- loft 3 --interpret <d>/on.loft
+error[text-parse-may-fail]: a text parse `as float` may fail, and a bare cast asserts it cannot
+  --> on.loft:1:40
+  |
+1 | fn main() { s = "3.14"; x = s as float; print("r={x}\n"); }
+  |                                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- file on_explain.loft
+fn main() { s = "3.14"; x = s as float; print("r={x}\n"); }
+--- loft 3 --interpret <d>/on_explain.loft --explain
+error[text-parse-may-fail]: a text parse `as float` may fail, and a bare cast asserts it cannot
+  --> on_explain.loft:1:40
+  |
+1 | fn main() { s = "3.14"; x = s as float; print("r={x}\n"); }
+  |                                        ^
+  fix  give the parse a fallback: `?? <default>`   needs: `<default>` is the right value when the text does not parse   [null coalescing · @F2]
+  fix  fall back to the type's default: `(… as float?)?`   needs: an unparseable text becoming the `float` default is the result you want   [default fallback · @F96]
+  fix  make the cast checked   insert `?`   needs: the result may be nullable here — if the target is declared non-null (`x: τ`), widen it or take one of the fixes above instead   [checked cast · @F5]
+
+error: aborting due to 1 previous error
+=== an_enum_without_a_default_is_refused_without_the_advice
+--- file enum_endless.loft
+enum C { Link { next: C } }
+struct S { c: C, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret <d>/enum_endless.loft
+error: field `c: C` is an enum with no default — specify it in the constructor, give it `= <variant>`, or make it `C?` (defaults null)
+  --> enum_endless.loft:3:28|13
+  |
+3 | fn main() { s = S { n: 1 }; print("{s.n}"); }
+%%^
+
+error: aborting due to 1 previous error
+=== an_omitted_enum_field_is_advised_with_its_variant
+--- file enum_endless.loft
+enum C { Link { next: C } }
+struct S { c: C, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- file enum_variant.loft
+enum C { Red, Green }
+enum T { Node { left: T }, Leaf }
+struct S { c: C, t: T, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/enum_variant.loft
+1
+advice[omitted-field-zero]: `S` literal omits the fields `c`, `t`, which take the type's default (`c` is `Red`, `t` is `Leaf`) — nothing in the declaration chose that value
+  --> enum_variant.loft:4:22|20
+  |
+4 | fn main() { s = S { n: 1 }; print("{s.n}"); }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== an_omitted_optional_enum_field_is_not_advised
+--- file enum_endless.loft
+enum C { Link { next: C } }
+struct S { c: C, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- file enum_optional.loft
+enum C { Red, Green }
+struct S { c: C?, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- file enum_variant.loft
+enum C { Red, Green }
+enum T { Node { left: T }, Leaf }
+struct S { c: C, t: T, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/enum_optional.loft
+1
+=== an_omitted_scalar_field_is_still_advised
+--- file enum_endless.loft
+enum C { Link { next: C } }
+struct S { c: C, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- file enum_optional.loft
+enum C { Red, Green }
+struct S { c: C?, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- file enum_variant.loft
+enum C { Red, Green }
+enum T { Node { left: T }, Leaf }
+struct S { c: C, t: T, n: integer }
+fn main() { s = S { n: 1 }; print("{s.n}"); }
+--- file scalar.loft
+struct S { hover: integer, palette_pick: integer }
+fn main() { s = S { hover: 3 }; print("{s.palette_pick}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/scalar.loft
+0
+advice[omitted-field-zero]: `S` literal omits the field `palette_pick`, which takes the type's zero — nothing in the declaration chose that value
+  --> scalar.loft:2:26|20
+  |
+2 | fn main() { s = S { hover: 3 }; print("{s.palette_pick}"); }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== loops_at_once_answer_the_sequential_values_on_the_c
+--- file parpar.loft
+struct Score {
+  value: integer,
+}
+
+struct ScoreList {
+  items: vector<Score>,
+}
+
+fn double_score(r: const Score) -> integer {
+  r.value * 2
+}
+
+fn mk(n: integer, base: integer) -> ScoreList {
+  l = ScoreList { items: [] };
+  for i in 0..n {
+    l.items += [Score { value: base + i }];
+  }
+  l
+}
+
+fn inner_sum(r: const Score) -> integer {
+  l = mk(50, r.value);
+  s = 0;
+  for a in l.items par(b = double_score(a), 4) { s += b; }
+  s
+}
+
+fn arm(base: integer) {
+  l = mk(200, base);
+  s = 0;
+  for a in l.items par(b = double_score(a), 4) { s += b; }
+  assert(s == 400 * base + 39800, "arm {base}: {s}");
+}
+
+fn main() {
+  parallel {
+    arm(1000);
+    arm(2000);
+  }
+  outer = mk(8, 10);
+  t = 0;
+  for a in outer.items par(b = inner_sum(a), 4) { t += b; }
+  assert(t == 30400, "nested: {t}");
+  println("parpar ok {t}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-c --no-warnings <d>/parpar.loft
+parpar ok 30400
+=== loops_at_once_answer_the_sequential_values_on_the_interpreter
+--- file parpar.loft
+struct Score {
+  value: integer,
+}
+
+struct ScoreList {
+  items: vector<Score>,
+}
+
+fn double_score(r: const Score) -> integer {
+  r.value * 2
+}
+
+fn mk(n: integer, base: integer) -> ScoreList {
+  l = ScoreList { items: [] };
+  for i in 0..n {
+    l.items += [Score { value: base + i }];
+  }
+  l
+}
+
+fn inner_sum(r: const Score) -> integer {
+  l = mk(50, r.value);
+  s = 0;
+  for a in l.items par(b = double_score(a), 4) { s += b; }
+  s
+}
+
+fn arm(base: integer) {
+  l = mk(200, base);
+  s = 0;
+  for a in l.items par(b = double_score(a), 4) { s += b; }
+  assert(s == 400 * base + 39800, "arm {base}: {s}");
+}
+
+fn main() {
+  parallel {
+    arm(1000);
+    arm(2000);
+  }
+  outer = mk(8, 10);
+  t = 0;
+  for a in outer.items par(b = inner_sum(a), 4) { t += b; }
+  assert(t == 30400, "nested: {t}");
+  println("parpar ok {t}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --no-warnings <d>/parpar.loft
+parpar ok 30400
+=== an_empty_par_body_runs_its_workers_on_native
+--- file 987_native.loft
+fn i987_w(n: integer) -> integer {
+  println("row {n}");
+  n * n
+}
+fn main() {
+  rows = [10, 20, 30];
+  for a in rows par(b = i987_w(a), 2) { }
+  println("done");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/987_native.loft
+row %%
+row %%
+row %%
+done
+=== an_empty_par_body_runs_its_workers_on_the_interpreter
+--- file 987_interpret.loft
+fn i987_w(n: integer) -> integer {
+  println("row {n}");
+  n * n
+}
+fn main() {
+  rows = [10, 20, 30];
+  for a in rows par(b = i987_w(a), 2) { }
+  println("done");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/987_interpret.loft
+row %%
+row %%
+row %%
+done
+=== par_element_cells_interpret_under_poison
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 --tests <loft>/tests/scripts/1044-par-element-view-borrows-its-vector.loft
+  Warning[never-read]: Parameter x is never read at tests/scripts/1044-par-element-view-borrows-its-vector.loft:26:31
+  Warning[never-read]: Variable t is never read at tests/scripts/1044-par-element-view-borrows-its-vector.loft:56:6
+  Warning[never-read]: Variable t is never read at tests/scripts/1044-par-element-view-borrows-its-vector.loft:89:6
+  Warning[never-read]: Variable t is never read at tests/scripts/1044-par-element-view-borrows-its-vector.loft:108:6
+  ok    tests/scripts/1044-par-element-view-borrows-its-vector.loft  (7 fns: test_a_whole_value_bind_leaves_the_source_intact, test_a_named_whole_value_bind_leaves_the_source_intact, test_a_pass_through_worker_leaves_the_source_intact, test_several_elements_and_several_pars, test_control_a_field_read_is_unaffected, test_control_a_plain_loop_is_unaffected, test_control_a_scalar_element_is_unaffected)
+
+test result: ok. 7 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== par_element_cells_native_under_poison
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 --tests --native <loft>/tests/scripts/1044-par-element-view-borrows-its-vector.loft
+  Warning[never-read]: Parameter x is never read at tests/scripts/1044-par-element-view-borrows-its-vector.loft:26:31
+  Warning[never-read]: Variable t is never read at tests/scripts/1044-par-element-view-borrows-its-vector.loft:56:6
+  Warning[never-read]: Variable t is never read at tests/scripts/1044-par-element-view-borrows-its-vector.loft:89:6
+  Warning[never-read]: Variable t is never read at tests/scripts/1044-par-element-view-borrows-its-vector.loft:108:6
+  ok    tests/scripts/1044-par-element-view-borrows-its-vector.loft  (7 fns: test_a_whole_value_bind_leaves_the_source_intact, test_a_named_whole_value_bind_leaves_the_source_intact, test_a_pass_through_worker_leaves_the_source_intact, test_several_elements_and_several_pars, test_control_a_field_read_is_unaffected, test_control_a_plain_loop_is_unaffected, test_control_a_scalar_element_is_unaffected)
+
+test result: ok. 7 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+=== a_path_without_a_trailing_slash_finds_the_default_library
+--- file noslash.loft
+fn test_p1112_one() { assert(1 == 1, "one"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret --path <loft> --tests <d>/noslash.loft
+  ok    noslash.loft  (1 fn: test_p1112_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== both_spellings_of_the_same_directory_agree
+--- file bothspellings.loft
+fn test_p1112_one() { assert(1 == 1, "one"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret --path <loft> --tests <d>/bothspellings.loft
+  ok    bothspellings.loft  (1 fn: test_p1112_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NO_CACHE=1 --interpret --path <loft>/ --tests <d>/bothspellings.loft
+  ok    bothspellings.loft  (1 fn: test_p1112_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NO_CACHE=1 --interpret --tests <d>/bothspellings.loft
+  ok    bothspellings.loft  (1 fn: test_p1112_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== the_path_flag_does_not_move_test_discovery
+--- file discovery.loft
+fn test_p1112_one() { assert(1 == 1, "one"); }
+--- file nested/t2.loft
+fn test_p1112_two() { assert(2 == 2, "two"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret --path <loft> --tests <d>
+  ok    discovery.loft  (1 fn: test_p1112_one)
+  ok    nested/t2.loft  (1 fn: test_p1112_two)
+
+  .: 1 passed
+  nested: 1 passed
+
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NO_CACHE=1 --interpret --path <loft>/ --tests <d>
+  ok    discovery.loft  (1 fn: test_p1112_one)
+  ok    nested/t2.loft  (1 fn: test_p1112_two)
+
+  .: 1 passed
+  nested: 1 passed
+
+test result: ok. 2 passed; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NO_CACHE=1 --interpret --path <loft> --tests <d>/discovery.loft
+  ok    discovery.loft  (1 fn: test_p1112_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NO_CACHE=1 --interpret --path <loft>/ --tests <d>/discovery.loft
+  ok    discovery.loft  (1 fn: test_p1112_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_path_from_elsewhere_stays_inside_its_root
+--- file inside.loft
+fn at(root: text, path: text) -> text {
+  found = path_inside(root, path);
+  if found == null { "null" } else { "{found}" }
+}
+
+fn holds(root: text, path: text, want: text) {
+  got = at(root, path);
+  assert(got == want, "path_inside(\"{root}\", \"{path}\") is {got}, not {want}");
+}
+
+fn main() {
+  holds("public", "images/logo.png", "public/images/logo.png");
+  holds("public", "a/../b", "public/b");
+  holds("public", "./a/./b/", "public/a/b");
+  holds("public", "", "public");
+  holds("public", "a/b/../../c", "public/c");
+  holds("public", "../secret", "null");
+  holds("public", "a/../../secret", "null");
+  holds("public", "a/b/../../../c", "null");
+  holds("public", "a/../../a/b", "null");
+  holds("public", "/etc/passwd", "null");
+  holds("public", "C:/windows", "null");
+  holds("public", "..\\secret", "null");
+  holds("public", "a\\..\\..\\secret", "null");
+  // The join: a root with its own trailing separator, the file system's root, no root.
+  holds("public/", "x", "public/x");
+  holds("/", "x/y", "/x/y");
+  holds("", "x", "x");
+  println("path_inside: 16 held");
+}
+--- loft 0 --interpret --no-warnings inside.loft
+path_inside: 16 held
+--- loft 0 --native-c --no-warnings inside.loft
+path_inside: 16 held
+=== skip_named_const_nonzero_divisor
+--- file skip_named_const_div.loft
+const K = 2.0;
+const N = 4;
+fn main() {
+  x = 10.0; y = 20;
+  a = x / K;
+  b = y / N;
+  print("a={a} b={b}\n");
+}
+--- loft 0 --interpret <d>/skip_named_const_div.loft
+a=5 b=5
+--- file named_const_div_neg.loft
+fn main() {
+  x = 10.0;
+  c = ticks();
+  d = x / c;
+  print("d={d}\n");
+}
+--- loft 0 --interpret <d>/named_const_div_neg.loft
+d=0.%%
+=== a_sandboxed_library_file_is_judged_on_every_native_build
+--- dir home
+--- file prog.loft
+use plug;
+fn main() { assert(plug::scripted() != 0, "ran"); }
+#test
+fn test_it() { assert(plug::scripted() != 0, "ran"); }
+--- file lib/plug.loft
+pub fn scripted() -> integer { 21 + 21 }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+--- loft 0 LOFT_HOME=<d>/home --native prog.loft
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+--- loft 1 LOFT_HOME=<d>/home --native prog.loft
+error: sandboxed code rejected — 1 admission violation(s):
+lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+--- loft 1 LOFT_HOME=<d>/home --native prog.loft
+error: sandboxed code rejected — 1 admission violation(s):
+lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+=== a_sandboxed_library_file_is_judged_on_every_native_build_of_tests
+--- dir home
+--- file prog.loft
+use plug;
+fn main() { assert(plug::scripted() != 0, "ran"); }
+#test
+fn test_it() { assert(plug::scripted() != 0, "ran"); }
+--- file lib/plug.loft
+pub fn scripted() -> integer { 21 + 21 }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+--- loft 0 LOFT_HOME=<d>/home --tests --native prog.loft
+  ok    prog.loft  (1 fn: test_it)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; admission checked on 1 file]
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+--- loft 3 LOFT_HOME=<d>/home --tests --native prog.loft
+  Sandbox admission: lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+  FAIL  prog.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; admission checked on 1 file]
+--- loft 3 LOFT_HOME=<d>/home --tests --native prog.loft
+  Sandbox admission: lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+  FAIL  prog.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; admission checked on 1 file]
+=== a_sandboxed_library_file_is_judged_on_every_native_build_a_policy_added
+--- dir home
+--- file prog.loft
+use plug;
+fn main() { assert(plug::scripted() != 0, "ran"); }
+#test
+fn test_it() { assert(plug::scripted() != 0, "ran"); }
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+--- loft 0 LOFT_HOME=<d>/home --native prog.loft
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+--- loft 1 LOFT_HOME=<d>/home --native prog.loft
+error: sandboxed code rejected — 1 admission violation(s):
+lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+--- loft 1 LOFT_HOME=<d>/home --native prog.loft
+error: sandboxed code rejected — 1 admission violation(s):
+lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+=== a_sandboxed_library_file_is_judged_on_every_native_build_a_policy_added_of_tests
+--- dir home
+--- file prog.loft
+use plug;
+fn main() { assert(plug::scripted() != 0, "ran"); }
+#test
+fn test_it() { assert(plug::scripted() != 0, "ran"); }
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+--- loft 0 LOFT_HOME=<d>/home --tests --native prog.loft
+  ok    prog.loft  (1 fn: test_it)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+--- loft 3 LOFT_HOME=<d>/home --tests --native prog.loft
+  Sandbox admission: lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+  FAIL  prog.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; admission checked on 1 file]
+--- loft 3 LOFT_HOME=<d>/home --tests --native prog.loft
+  Sandbox admission: lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+  FAIL  prog.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; admission checked on 1 file]
+=== a_sandboxed_library_file_is_judged_on_every_native_build_a_policy_tightened
+--- dir home
+--- file prog.loft
+use plug;
+fn main() { assert(plug::scripted() != 0, "ran"); }
+#test
+fn test_it() { assert(plug::scripted() != 0, "ran"); }
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+allow = ["fs#read"]
+--- loft 0 LOFT_HOME=<d>/home --native prog.loft
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+--- loft 1 LOFT_HOME=<d>/home --native prog.loft
+error: sandboxed code rejected — 1 admission violation(s):
+lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+--- loft 1 LOFT_HOME=<d>/home --native prog.loft
+error: sandboxed code rejected — 1 admission violation(s):
+lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+=== a_sandboxed_library_file_is_judged_on_every_native_build_a_policy_tightened_of_tests
+--- dir home
+--- file prog.loft
+use plug;
+fn main() { assert(plug::scripted() != 0, "ran"); }
+#test
+fn test_it() { assert(plug::scripted() != 0, "ran"); }
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+allow = ["fs#read"]
+--- loft 0 LOFT_HOME=<d>/home --tests --native prog.loft
+  ok    prog.loft  (1 fn: test_it)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; admission checked on 1 file]
+--- file lib/plug.loft
+pub fn scripted() -> integer { mtime("loft.toml") }
+--- file loft.toml
+[sandbox]
+plug = ["lib/plug.loft"]
+[profile.plug]
+allow_libs = ["code"]
+--- loft 3 LOFT_HOME=<d>/home --tests --native prog.loft
+  Sandbox admission: lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+  FAIL  prog.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; admission checked on 1 file]
+--- loft 3 LOFT_HOME=<d>/home --tests --native prog.loft
+  Sandbox admission: lib/plug.loft:1:49: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+  FAIL  prog.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; admission checked on 1 file]
+=== cell_every_whole_image_loader_converts
+--- needs sha256sum
+--- file a.loft
+struct Item { id: integer, name: text }
+fn main() {
+  h: hash<Item[id]> = [];
+  for i in 1..5 { h += [Item { id: i, name: "n{i}" }]; }
+  println("saved {store_persist_copy(h, \"a.store\")}");
+}
+--- loft 0 --interpret a.loft
+saved true
+--- holds a.store.dschema
+LOFT-DSCHEMA v3
+hash=14281396773520809413
+root=hash<Item[id]>
+slot=3
+--
+@endian	little
+Item	size=16	struct{id@0:integer, name@8:text}
+hash<Item[id]>	size=4	hash<Item>(keys=[0],elem_size=16,placement=5)
+integer	size=8	base
+text	size=4	base
+--facts--
+--- copy a.store first.store
+--- file b.loft
+struct Item { id: integer, name: text, price: integer = 10, title: text = "{$.id}: {$.name}" }
+fn main() {
+  h: hash<Item[id]> = [];
+  if !store_load_url_trusted(h, "file://<d>/a.store") { println("not loaded"); return; }
+  println("{h[1].price} [{h[2].title}] {len(h)}");
+}
+--- loft 0 b.loft
+10 [2: n2] 4
+--- loft 0 --native-c b.loft
+10 [2: n2] 4
+--- file b.loft
+struct Item { id: integer, name: text, price: integer = 10, title: text = "{$.id}: {$.name}" }
+fn main() {
+  h: hash<Item[id]> = [];
+  if !store_load_url(h, "file://<d>/a.store", "<sha256 a.store>") { println("not loaded"); return; }
+  println("{h[1].price} [{h[2].title}] {len(h)}");
+}
+--- loft 0 b.loft
+10 [2: n2] 4
+--- loft 0 --native-c b.loft
+10 [2: n2] 4
+--- file b.loft
+struct Item { id: integer, name: text, price: integer = 10, title: text = "{$.id}: {$.name}" }
+fn main() {
+  h: hash<Item[id]> = [];
+  if !store_load_url(h, "file://<d>/a.store", "0000000000000000000000000000000000000000000000000000000000000000") { println("not loaded {len(h)}"); return; }
+  println("{h[1].price} [{h[2].title}] {len(h)}");
+}
+--- loft 0 b.loft
+not loaded 0
+store loader: refusing file://a.store — sha256 mismatch: expected `0000000000000000000000000000000000000000000000000000000000000000`, got `%%`
+--- loft 0 --native-c b.loft
+not loaded 0
+store loader: refusing file://a.store — sha256 mismatch: expected `0000000000000000000000000000000000000000000000000000000000000000`, got `%%`
+--- same a.store first.store
+=== cell_store_load_url_pins_the_sidecar_when_asked
+--- needs sha256sum
+--- file a.loft
+struct Item { id: integer, title: text }
+fn main() {
+  h: hash<Item[id]> = [];
+  h += [Item { id: 1, title: "one1" }, Item { id: 2, title: "two2" }];
+  println("saved {store_persist_copy(h, \"a.store\")}");
+}
+--- loft 0 --interpret a.loft
+saved true
+--- holds a.store.dschema
+LOFT-DSCHEMA v3
+hash=11125917048390664996
+root=hash<Item[id]>
+slot=3
+--
+@endian	little
+Item	size=16	struct{id@0:integer, title@8:text}
+hash<Item[id]>	size=4	hash<Item>(keys=[0],elem_size=16,placement=5)
+integer	size=8	base
+text	size=4	base
+--facts--
+--- file b.loft
+struct Item { id: integer, title: text }
+fn main() {
+  h: hash<Item[id]> = [];
+  ok = store_load_url(h, "file://<d>/a.store", "<sha256 a.store>");
+  println("{ok} {len(h)} {h[2]?.title}");
+}
+--- loft 0 b.loft
+true 2 two2
+--- loft 0 --native-c b.loft
+true 2 two2
+--- file b.loft
+struct Item { id: integer, title: text }
+fn main() {
+  h: hash<Item[id]> = [];
+  ok = store_load_url(h, "file://<d>/a.store", "<sha256 a.store>", "<sha256 a.store.dschema>");
+  println("{ok} {len(h)} {h[2]?.title}");
+}
+--- loft 0 b.loft
+true 2 two2
+--- loft 0 --native-c b.loft
+true 2 two2
+--- file b.loft
+struct Item { id: integer, title: text }
+fn main() {
+  h: hash<Item[id]> = [];
+  ok = store_load_url(h, "file://<d>/a.store", "<sha256 a.store>", "0000000000000000000000000000000000000000000000000000000000000000");
+  println("{ok} {len(h)} {h[2]?.title}");
+}
+--- loft 0 b.loft
+false 0 
+store_load_url: refusing file://a.store — its layout sidecar (`.dschema`) does not match the pin: expected `0000000000000000000000000000000000000000000000000000000000000000`, got `%%`.
+--- loft 0 --native-c b.loft
+false 0 
+store_load_url: refusing file://a.store — its layout sidecar (`.dschema`) does not match the pin: expected `0000000000000000000000000000000000000000000000000000000000000000`, got `%%`.
+--- file b.loft
+struct Item { id: integer, title: text }
+fn main() {
+  h: hash<Item[id]> = [];
+  ok = store_load_url(h, "file://<d>/a.store", "<sha256 a.store>", "<sha256 a.store.dschema>");
+  println("{ok} {len(h)} {h[2]?.title}");
+}
+--- move a.store.dschema was
+--- file a.store.dschema
+LOFT-DSCHEMA v3
+hash=11125917048390664996
+root=hash<Item[id]>
+slot=3
+--
+@endian	little
+Item	size=16	struct{id@0:integer, title@8:text}
+hash<Item[id]>	size=4	hash<Item>(keys=[0],elem_size=16,placement=5)
+integer	size=8	base
+text	size=4	base
+--facts--
+
+--- loft 0 b.loft
+false 0 
+store_load_url: refusing file://a.store — its layout sidecar (`.dschema`) does not match the pin: expected `%%`, got `%%`.
+--- loft 0 --native-c b.loft
+false 0 
+store_load_url: refusing file://a.store — its layout sidecar (`.dschema`) does not match the pin: expected `%%`, got `%%`.
+--- gone a.store.dschema
+--- loft 0 b.loft
+false 0 
+store_load_url: refusing file://a.store — its layout sidecar (`.dschema`) is pinned and could not be fetched.
+--- loft 0 --native-c b.loft
+false 0 
+store_load_url: refusing file://a.store — its layout sidecar (`.dschema`) is pinned and could not be fetched.
+=== the_cells_hold_on_both_backends_under_every_falsifier
+--- loft 0 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/164-buffer-is-the-place.loft
+164-buffer-is-the-place: 14 cells, the result built where it will live
+warning[variant-field-unchecked]: only `ShSome` of `Shape`'s 2 variants declare `sa`, and this access does not check which variant `sh` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if sh is ShSome { sa } { … }`, or `match`
+  --> tests/scripts/164-buffer-is-the-place.loft:81:27|20
+   |
+81 | fn d8(sh: Shape) { sh.sa = mkpts(2); }
+%%^
+
+warning[variant-field-unchecked]: only `ShSome` of `Shape`'s 2 variants declare `sa`, and this access does not check which variant `sh8` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if sh8 is ShSome { sa } { … }`, or `match`
+  --> tests/scripts/164-buffer-is-the-place.loft:134:45|38
+    |
+134 |   ok("d8 enum variant field ", "{len(sh8.sa)},{len(sh8.sb)}", "2,2");
+%%^
+
+warning[variant-field-unchecked]: only `ShSome` of `Shape`'s 2 variants declare `sb`, and this access does not check which variant `sh8` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if sh8 is ShSome { sb } { … }`, or `match`
+  --> tests/scripts/164-buffer-is-the-place.loft:134:59|52
+    |
+134 |   ok("d8 enum variant field ", "{len(sh8.sa)},{len(sh8.sb)}", "2,2");
+%%^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/164-buffer-is-the-place.loft
+164-buffer-is-the-place: 14 cells, the result built where it will live
+warning[variant-field-unchecked]: only `ShSome` of `Shape`'s 2 variants declare `sa`, and this access does not check which variant `sh` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if sh is ShSome { sa } { … }`, or `match`
+  --> tests/scripts/164-buffer-is-the-place.loft:81:27|20
+   |
+81 | fn d8(sh: Shape) { sh.sa = mkpts(2); }
+%%^
+
+warning[variant-field-unchecked]: only `ShSome` of `Shape`'s 2 variants declare `sa`, and this access does not check which variant `sh8` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if sh8 is ShSome { sa } { … }`, or `match`
+  --> tests/scripts/164-buffer-is-the-place.loft:134:45|38
+    |
+134 |   ok("d8 enum variant field ", "{len(sh8.sa)},{len(sh8.sb)}", "2,2");
+%%^
+
+warning[variant-field-unchecked]: only `ShSome` of `Shape`'s 2 variants declare `sb`, and this access does not check which variant `sh8` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if sh8 is ShSome { sb } { … }`, or `match`
+  --> tests/scripts/164-buffer-is-the-place.loft:134:59|52
+    |
+134 |   ok("d8 enum variant field ", "{len(sh8.sa)},{len(sh8.sb)}", "2,2");
+%%^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+=== the_cells_hold_on_both_backends_in_both_switch_states_under_the_falsifiers
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/157-loop-record.loft
+ok
+advice[omitted-field-zero]: `Lr` literal omits the fields `s`, `flag`, which take the type's zero — nothing in the declaration chose that value
+  --> tests/scripts/157-loop-record.loft:134:15|13
+    |
+134 |     r = Lr { a: i * 10, b: i, f: 1.0 };
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/157-loop-record.loft
+ok
+advice[omitted-field-zero]: `Lr` literal omits the fields `s`, `flag`, which take the type's zero — nothing in the declaration chose that value
+  --> tests/scripts/157-loop-record.loft:134:15|13
+    |
+134 |     r = Lr { a: i * 10, b: i, f: 1.0 };
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_LOOP_RECORD=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/157-loop-record.loft
+ok
+advice[omitted-field-zero]: `Lr` literal omits the fields `s`, `flag`, which take the type's zero — nothing in the declaration chose that value
+  --> tests/scripts/157-loop-record.loft:134:15|13
+    |
+134 |     r = Lr { a: i * 10, b: i, f: 1.0 };
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

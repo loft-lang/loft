@@ -1086,8 +1086,8 @@ impl CapViolation {
     }
 }
 
-/// A def's human-readable name for diagnostics — the stored `n_<fn>` global
-/// prefix stripped; method names (`t_<len><Type>_<m>`) are left as-is.
+/// A def's human-readable name for diagnostics: what its author wrote, which is also what the
+/// selector `fn:<name>` of a designation names (loft#3593: a method and a `drop` hook too).
 fn display_name(data: &Data, def_nr: u32) -> String {
     let n = data.def(def_nr).name();
     // The two thread starters a program never names: the source construct is what it wrote.
@@ -1100,6 +1100,9 @@ fn display_name(data: &Data, def_nr: u32) -> String {
         && !data.def(def_nr).cap().is_empty()
     {
         return "for … par(…)".to_string();
+    }
+    if n.starts_with("t_") {
+        return data.def(def_nr).original_name();
     }
     n.strip_prefix("n_").unwrap_or(n).to_string()
 }

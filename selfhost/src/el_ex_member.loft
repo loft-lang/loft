@@ -266,7 +266,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       return if is_idx_recv { field_of_held(e, vars, hx, hd, hft, name, args, true) } else { field_of_value(e, vars, hx, hd, hft, name, args) };
     }
     // Anything else was read once already: answered as a method call of that receiver is.
-    return el_ex_member::method_call_on(e, vars, at, hx, re!, name, args);
+    return el_group::refile_after_sort(e, vars, el_ex_member::method_call_on(e, vars, at, hx, re!, name, args));
   }
   if call || len(args) > 0 {
     return el_ex_member::method_call(e, vars, at, re!, name, args);

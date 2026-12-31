@@ -10,6 +10,12 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A statement whose answer is dropped counts as the write it is (loft#3602)
+
+`use_analysis::Uses::visit` (in loft `scope_use_analysis::visit`), which finds the copies a view can stand in for
+(`LOFT_NO_BORROW_ELIDE`), took every `Drop` node for a release and passed over what it holds.  It visits the expression
+now, so `v.remove(0);` and `take(v);` keep `v` a copy, as `b = take(v);` did (`@FR-B-Copy`).
+
 ### Only a value whose type has a `?` becomes a `boolean` by itself (loft#3225)
 
 `parser/truth.rs` (in loft `selfhost/src/el_truth.loft`) asks `(E-Truthy)` once, where program text puts a value in the

@@ -764,8 +764,8 @@ impl Uses {
                 }
                 self.loop_depth -= 1;
             }
-            // Scope machinery, not a user mutation: a free of `x` or `Drop(x)` must not
-            // count as a use of `x` (a free placed AFTER the last read is exactly what we
+            // Scope machinery, not a user mutation: a free of `x` must not
+            // count as a use of `x` (placed AFTER the last read it is exactly what we
             // want; the scope pass repositions it post-elision anyway). Visit nothing —
             // recursing would mark the arg `Other`.  Every spelling of a free, not the plain
             // one alone: a `return x` of a loop-body local ends with `OpFreeRefIfDistinct(x,
@@ -776,7 +776,9 @@ impl Uses {
             // `return x` in the pass in program order although no path reaches both.
             Value::Call(d, _) if self.frees.contains(d) || self.drop_functions.contains(d) => {}
             Value::If(..) if self.is_hook_release(node) => {}
-            Value::Drop(_) => {}
+            // `@FR-B-Copy` — a statement whose answer nothing reads (`v.remove(0);`, `take(v);`)
+            // writes what it writes with the answer used: only the answer is thrown away.
+            Value::Drop(inner) => self.visit(inner, Ctx::ReaderArg),
             Value::Set(v, rhs) => {
                 let null_rhs = match rhs.unspan() {
                     Value::Null => true,

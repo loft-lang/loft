@@ -1,0 +1,349 @@
+=== a_native_raise_inside_a_loop_halts_at_once
+--- file native_raise.loft
+fn inner(n: integer) -> integer {
+  t = 0;
+  for i in 0..n {
+    t += i;
+    assert(i < 5, "stopped at {i}");
+  }
+  t
+}
+fn main() {
+  for r in 0..3 {
+    println("round {r}");
+    x = inner(10);
+    println("after {x}");
+  }
+}
+--- loft 1 LOFT_NO_CACHE=1 --interpret <d>/native_raise.loft
+round 0
+error: assertion failed: stopped at 5
+  --> native_raise.loft:5:1
+  |
+5 |     assert(i < 5, "stopped at {i}");
+  | ^
+  in fn inner() ← called from
+        fn main()
+=== an_op_raise_inside_a_loop_halts_at_once
+--- file op_raise.loft
+fn deep(n: integer) -> integer {
+  deep(n + 1) + 1
+}
+fn main() {
+  for r in 0..3 {
+    println("round {r}");
+    x = deep(0);
+    println("after {x}");
+  }
+}
+--- loft 1 LOFT_NO_CACHE=1 --interpret <d>/op_raise.loft
+round 0
+error: call stack overflow — exceeded 10000 stack frames
+  --> op_raise.loft:1:1
+  |
+1 | fn deep(n: integer) -> integer {
+  | ^
+  in fn deep() ← called from
+        fn deep()
+        fn deep()
+        fn deep()
+        fn deep()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== with_the_flag_off_nothing_is_reported_and_the_run_succeeds
+--- file offinterpret/p.loft
+fn main() {
+  hi = 9223372036854775807;
+  lo = -9223372036854775807;
+  z = 0;
+  a = hi + 1;         println("A={a}");
+  b = lo - 2;         println("B={b}");
+  c = hi * 2;         println("C={c}");
+  d = (hi + 1) ?? 42; println("D={d}");
+  e = 7 / z;          println("E={e}");
+  g = 2 + 3;          println("G={g}");
+}
+--- loft 0 --interpret <d>/offinterpret/p.loft
+A=null
+B=null
+C=null
+D=42
+E=null
+G=5
+--- file offnative/p.loft
+fn main() {
+  hi = 9223372036854775807;
+  lo = -9223372036854775807;
+  z = 0;
+  a = hi + 1;         println("A={a}");
+  b = lo - 2;         println("B={b}");
+  c = hi * 2;         println("C={c}");
+  d = (hi + 1) ?? 42; println("D={d}");
+  e = 7 / z;          println("E={e}");
+  g = 2 + 3;          println("G={g}");
+}
+--- loft 0 --native <d>/offnative/p.loft
+A=null
+B=null
+C=null
+D=42
+E=null
+G=5
+=== a_call_site_still_reports_its_position
+--- file p.loft
+fn main() {
+  x = 1;
+  panic("boom");
+}
+--- loft 1 --interpret p.loft
+warning[never-read]: Variable x is never read
+  --> p.loft:2:6
+  |
+2 |   x = 1;
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: panic: boom
+  --> p.loft:3:1
+  |
+3 |   panic("boom");
+  | ^
+=== a_failing_assert_still_reports_its_position
+--- file p.loft
+fn main() {
+  x = 1;
+  assert(x == 2, "x must be two");
+}
+--- loft 1 --interpret p.loft
+error: assertion failed: x must be two
+  --> p.loft:3:1
+  |
+3 |   assert(x == 2, "x must be two");
+  | ^
+=== runaway_recursion_through_a_frameless_helper_hits_the_depth_cap
+--- file runaway.loft
+fn at(s: text, i: integer) -> integer { if i < 0 || i >= size(s) { -1 } else { s.byte_at(i) } }
+fn pick(n: integer) -> integer { at("ab", n % 2) }
+fn runaway(n: integer) -> integer { pick(n) + runaway(n + 1) }
+fn main() { println("{runaway(0)}"); }
+--- loft 1 LOFT_NO_INLINE_LEAF=1 --native <d>/runaway.loft
+error: call stack overflow — exceeded 10000 stack frames
+  --> runaway.loft:1:1
+  |
+1 | fn at(s: text, i: integer) -> integer { if i < 0 || i >= size(s) { -1 } else { s.byte_at(i) } }
+  | ^
+  in fn at() ← called from
+        fn pick()
+        fn runaway()
+        fn runaway()
+        fn runaway()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== runaway_recursion_through_a_method_hits_the_depth_cap
+--- file self.loft
+struct P { x: integer }
+fn depth(self: P, n: integer) -> integer { if n == 0 { 0 } else { self.depth(n - 1) + 1 } }
+fn main() { p = P { x: 1 }; println("{p.depth(10000000)}"); }
+--- loft 139 LOFT_NO_INLINE_LEAF=1 --ship <d>/self.loft
+error: the program crashed: a segmentation fault (SIGSEGV)
+  A compiled program ends this way when a recursion goes deeper than its stack holds.
+  `loft --interpret self.loft` stops such a recursion at 10000 calls and names the line it is on.
+--- loft 1 LOFT_NO_INLINE_LEAF=1 --native <d>/self.loft
+error: call stack overflow — exceeded 10000 stack frames
+  --> self.loft:2:1
+  |
+2 | fn depth(self: P, n: integer) -> integer { if n == 0 { 0 } else { self.depth(n - 1) + 1 } }
+  | ^
+  in fn P.depth() ← called from
+        fn P.depth()
+        fn P.depth()
+        fn P.depth()
+        fn P.depth()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+--- file mutual.loft
+struct P { x: integer }
+struct Q { y: integer }
+fn ping(self: P, q: Q, n: integer) -> integer { if n == 0 { 0 } else { q.pong(self, n - 1) + 1 } }
+fn pong(self: Q, p: P, n: integer) -> integer { if n == 0 { 0 } else { p.ping(self, n - 1) + 1 } }
+fn main() { println("{P { x: 1 }.ping(Q { y: 2 }, 10000000)}"); }
+--- loft 139 LOFT_NO_INLINE_LEAF=1 --ship <d>/mutual.loft
+error: the program crashed: a segmentation fault (SIGSEGV)
+  A compiled program ends this way when a recursion goes deeper than its stack holds.
+  `loft --interpret mutual.loft` stops such a recursion at 10000 calls and names the line it is on.
+--- loft 1 LOFT_NO_INLINE_LEAF=1 --native <d>/mutual.loft
+error: call stack overflow — exceeded 10000 stack frames
+  --> mutual.loft:3:1
+  |
+3 | fn ping(self: P, q: Q, n: integer) -> integer { if n == 0 { 0 } else { q.pong(self, n - 1) + 1 } }
+  | ^
+  in fn P.ping() ← called from
+        fn Q.pong()
+        fn P.ping()
+        fn Q.pong()
+        fn P.ping()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+--- file generic.loft
+fn depth<T>(self: vector<T>, n: integer) -> integer { if n == 0 { 0 } else { self.depth(n - 1) + 1 } }
+fn main() { v: vector<integer> = [1]; println("{v.depth(10000000)}"); }
+--- loft 139 LOFT_NO_INLINE_LEAF=1 --ship <d>/generic.loft
+error: the program crashed: a segmentation fault (SIGSEGV)
+  A compiled program ends this way when a recursion goes deeper than its stack holds.
+  `loft --interpret generic.loft` stops such a recursion at 10000 calls and names the line it is on.
+--- loft 1 LOFT_NO_INLINE_LEAF=1 --native <d>/generic.loft
+error: call stack overflow — exceeded 10000 stack frames
+  --> generic.loft:1:1
+  |
+1 | fn depth<T>(self: vector<T>, n: integer) -> integer { if n == 0 { 0 } else { self.depth(n - 1) + 1 } }
+  | ^
+  in fn i_7integer_t_6vector_depth() ← called from
+        fn i_7integer_t_6vector_depth()
+        fn i_7integer_t_6vector_depth()
+        fn i_7integer_t_6vector_depth()
+        fn i_7integer_t_6vector_depth()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+--- file frames.loft
+struct P { x: integer }
+fn show(self: P, n: integer) -> integer {
+if n == 0 { for f in stack_trace() { println("frame {f.function}"); } self.x }
+else { self.show(n - 1) + 1 }
+}
+fn main() { println("{P { x: 7 }.show(2)}"); }
+--- loft 0 LOFT_NO_INLINE_LEAF=1 --interpret <d>/frames.loft
+frame main
+frame P.show
+frame P.show
+frame P.show
+9
+--- loft 0 LOFT_NO_INLINE_LEAF=1 --native <d>/frames.loft
+frame main
+frame P.show
+frame P.show
+frame P.show
+9
+=== runaway_recursion_through_an_overload_member_or_a_generic_hits_the_depth_cap
+--- file member.loft
+struct P { x: integer }
+struct Q { y: integer }
+fn depth(a: P, n: integer) -> integer { if n == 0 { 0 } else { depth(a, n - 1) + 1 } }
+fn depth(a: Q, n: integer) -> integer { n }
+fn main() { println("{depth(P { x: 1 }, 10000000)}"); }
+--- loft 139 LOFT_NO_INLINE_LEAF=1 --ship <d>/member.loft
+warning[never-read]: Parameter a is never read
+  --> member.loft:4:40
+  |
+4 | fn depth(a: Q, n: integer) -> integer { n }
+  |                                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: the program crashed: a segmentation fault (SIGSEGV)
+  A compiled program ends this way when a recursion goes deeper than its stack holds.
+  `loft --interpret member.loft` stops such a recursion at 10000 calls and names the line it is on.
+--- loft 1 LOFT_NO_INLINE_LEAF=1 --native <d>/member.loft
+warning[never-read]: Parameter a is never read
+  --> member.loft:4:40
+  |
+4 | fn depth(a: Q, n: integer) -> integer { n }
+  |                                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: call stack overflow — exceeded 10000 stack frames
+  --> member.loft:3:1
+  |
+3 | fn depth(a: P, n: integer) -> integer { if n == 0 { 0 } else { depth(a, n - 1) + 1 } }
+  | ^
+  in fn f_9P#integer_depth() ← called from
+        fn f_9P#integer_depth()
+        fn f_9P#integer_depth()
+        fn f_9P#integer_depth()
+        fn f_9P#integer_depth()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+--- file instance.loft
+fn depth<T>(a: T, n: integer) -> integer { if n == 0 { 0 } else { depth(a, n - 1) + 1 } }
+fn main() { println("{depth(1, 10000000)}"); }
+--- loft 139 LOFT_NO_INLINE_LEAF=1 --ship <d>/instance.loft
+error: the program crashed: a segmentation fault (SIGSEGV)
+  A compiled program ends this way when a recursion goes deeper than its stack holds.
+  `loft --interpret instance.loft` stops such a recursion at 10000 calls and names the line it is on.
+--- loft 1 LOFT_NO_INLINE_LEAF=1 --native <d>/instance.loft
+error: call stack overflow — exceeded 10000 stack frames
+  --> instance.loft:1:1
+  |
+1 | fn depth<T>(a: T, n: integer) -> integer { if n == 0 { 0 } else { depth(a, n - 1) + 1 } }
+  | ^
+  in fn i_7integer_n_depth() ← called from
+        fn i_7integer_n_depth()
+        fn i_7integer_n_depth()
+        fn i_7integer_n_depth()
+        fn i_7integer_n_depth()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== the_lean_build_answers_what_the_interpreter_answers
+--- loft 0 LOFT_NO_INLINE_LEAF=1 --interpret <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/N4b-leaf-chain-cells.loft
+c1 97 99 -1 -1
+c2 3
+c3 3628800
+c4 true true false
+c5 240
+c6 41
+c7 5
+c8 1194
+c9 3 104 121
+c9 3 104 121
+c9 3 104 121
+c10 8
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_INLINE_LEAF=1 LOFT_STRICT_STORES=1 --ship <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/N4b-leaf-chain-cells.loft
+c1 97 99 -1 -1
+c2 3
+c3 3628800
+c4 true true false
+c5 240
+c6 41
+c7 5
+c8 1194
+c9 3 104 121
+c9 3 104 121
+c9 3 104 121
+c10 8
+=== a_document_nested_too_deep_is_refused_not_a_crash
+--- file deep.loft
+fn main() {
+  n = ((env_variable("N") ?? "3") as integer?) ?? 3;
+  s = "";
+  for _ in 0..n { s += "["; }
+  for _ in 0..n { s += "]"; }
+  json_parse(s);
+  println("depth {n} refused {json_errors().contains("nested more than 512 deep")} clean {json_errors() == ""}");
+}
+--- loft 0 --interpret --no-warnings deep.loft
+depth 3 refused false clean true
+--- loft 0 --interpret --no-warnings deep.loft
+depth %% refused false clean true
+--- loft 0 --interpret --no-warnings deep.loft
+depth %%
+--- loft 0 --interpret --no-warnings deep.loft
+depth %%
+--- loft 0 --native-c --no-warnings deep.loft
+depth 3 refused false clean true
+--- loft 0 --native-c --no-warnings deep.loft
+depth %% refused false clean true
+--- loft 0 --native-c --no-warnings deep.loft
+depth %%
+--- loft 0 --native-c --no-warnings deep.loft
+depth %%
+=== a_by_reference_argument_escapes_the_non_sentinel_proof
+--- file invariant_arith_escape.loft
+fn poison(n: &integer) { n = n * 4; }
+fn main() { k = 1; k = 4611686018427387904; poison(k); r = k + 1; println("r {r}"); }
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/invariant_arith_escape.loft
+r null
+warning[dead-assignment]: Dead assignment — 'k' is overwritten before being read
+  --> invariant_arith_escape.loft:2:19
+  |
+2 | fn main() { k = 1; k = 4611686018427387904; poison(k); r = k + 1; println("r {r}"); }
+  |                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

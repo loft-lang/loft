@@ -1235,6 +1235,16 @@ parameter by way of one declared below it, which calls back, was taken to answer
 record, and the list it came from then showed another value, or the program stopped with "a store was freed twice"
 (loft#3582).
 
+**A record written below a call runs that call once, and first.**  In `rows(c)[at(c)] = made(c)`, `person(c).home =
+made(c)` and the same with a value that may be absent, `made` ran before `rows` and `person`; a tuple written into an
+element ran them once for each member; `rows(c) += [made(c)]` ran `rows` twice.  All run from left to right now, each
+part once, on both backends.  Through a function that answers a link this holds where the value moves no list
+(loft#3592).
+
+**A list written into an element below a call releases the call's answer once.**  `people().names[1] = ["Ann"]` and
+`people().names[1]! += ["Ann"]` released the answer twice, and in a loop the next write could land in released room.
+An append to a list in a tuple below a call, `pairs()[1]!.1 += [9]`, runs the call once (loft#3600).
+
 **An index outside a list is reported once, and not where you ask for it.**  `v[9]` was reported twice where the
 records of the list belong to a hash or an index as well, and in a list of an enum with fields.  A read that the
 program tests, `x = v[9]; if x == null { … }`, was reported there too, and in a library function that answers a text
@@ -1269,6 +1279,11 @@ real reason (loft#3595), and a program with a function the C backend refuses cou
 
 **A library file keeps its warnings after you edit it.**  In a program without a `loft.toml`, the build after an edit of
 a file it imports said none of that file's warnings, and neither did any later `--native` run (loft#3590).
+
+**A changed copy of a list leaves the list it was copied from alone, also where the answer of the
+change is not used.**  In a function that copies its parameter, `v = list; v.remove(0);` took the
+element out of the caller's list, and so did a call of a function that changes `v` through a `&`
+parameter, when nothing read its answer (#3602).
 
 **A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
 memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
