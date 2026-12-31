@@ -131,9 +131,10 @@ fn test_the_hot_function_and_its_line() {
   has(line, " hot");
   // A path shorter than what is kept is told whole.
   assert(len([for l in rows(out, "── hottest paths") if l.ends_with(" main → hot") { l }]) == 1, out);
-  // A short operator is left to the samples: the few that were timed are those the machine held up.
+  // A short operator is left to the samples: the few that were timed are those the machine held up (none, and the
+  // report has no line of them).
   n = (out.split_text("loft CPU profile — ")[1] ?? "").split(' ')[0]! as integer ?? 0;
-  timed = (out.split_text(" ════\n  ")[1] ?? "").split(' ')[0]! as integer ?? 0;
+  timed = (out.split_text(" ════\n  ")[1] ?? "0").split(' ')[0]! as integer ?? 0;
   assert(n > 1000 && timed < n / 4, "{timed} operators timed beside {n} samples: {out}");
   // Off, it says nothing.
   quiet = told("quiet", TWO, "");

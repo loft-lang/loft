@@ -386,12 +386,14 @@ unset LOFT_TIMEOUT
 as=; [ "$(id -u)" = 0 ] && as="setpriv --reuid 65534 --regid 65534 --clear-groups"
 limited() { $as sh -c '{ ulimit -u 1 || ulimit -p 1; } 2>/dev/null; ulimit -c 0; exec "$@"' sh "$@"; }
 limited ./thread && exit 0
+# (Its own path: a folder on the way there, `a/../b`, may be closed to that user.)
+loft=$(realpath "$1")
 deep='-1 a document nested this deep could not be given a stack to read it in'
 is() { [ "$1" = "$2" ] || echo "$3: $1"; }
 is "$(DEPTH=400 limited ./read 2>&1)" 'read 400' 'the C'
 is "$(DEPTH=40000 limited ./read 2>&1)" "$deep" 'the C'
-is "$(DEPTH=400 limited "$1" --interpret --no-warnings read.loft 2>&1)" 'read 400' 'interpreted'
-is "$(DEPTH=40000 limited "$1" --interpret --no-warnings read.loft 2>&1)" "$deep" 'interpreted'
+is "$(DEPTH=400 limited "$loft" --interpret --no-warnings read.loft 2>&1)" 'read 400' 'interpreted'
+is "$(DEPTH=40000 limited "$loft" --interpret --no-warnings read.loft 2>&1)" "$deep" 'interpreted'
 DEPTH=3000 limited ./render >out 2>err
 [ -s out ] && echo 'something was rendered'
 grep -q 'no stack to render a value nested this deep' err || cat err
