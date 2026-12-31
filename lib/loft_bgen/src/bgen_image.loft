@@ -203,7 +203,7 @@ pub fn holds_too_much(b: ir::Bundle, d: integer, natives: vector<text>) -> boole
 }
 
 // The stack every node of `n` would take, were all of them held at once.
-fn values_held(b: ir::Bundle, fun: ir::Function, n: ir::Node) -> integer {
+fn values_held(b: ir::Bundle, fun: ir::Function, n: const ir::Node) -> integer {
   match n {
     NdSpan { pos: _, inner } => values_held(b, fun, inner),
     NdVar { n } => frame::stepped(frame::width(fun.variables[n]?.type_def[0] ?? ir::TyVoid, true)),
@@ -435,8 +435,12 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     return component_call(b, name);
   }
   def = b.data.definitions[def_nr]!;
-  if def.c_sig == "" || !bgen::body_null(def) {
+  if !bgen::body_null(def) {
     return "";
+  }
+  // (A `#native` without a symbol of its own has the name of its definition.)
+  if def.c_sig == "" {
+    return component_call(b, name);
   }
   why = "";
   sig = c_signature::parse(def.c_symbol, def.c_sig, c_signature::host(), why) ?? return "";

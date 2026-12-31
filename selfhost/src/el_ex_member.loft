@@ -3020,7 +3020,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   peeled_recv = match x.tp { TyRefVar { inner: pri } => pri, _ => x.tp };
   // `@FR-N-Coal`: a dense-only method on a nullable collection receiver names the `?` as the cause.
-  if (peeled_recv is TyOptional) && name != "len" && name != "size" && find_fn(e, name, mrecv) < 0 {
+  if (peeled_recv is TyOptional) && name != "len" && name != "size" && find_fn(e, name, mrecv) < 0 && slot_routine(e, mrecv, name) < 0 {
     if el_ex_loop::nullable_collection_refusal(e, peeled_recv, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     }

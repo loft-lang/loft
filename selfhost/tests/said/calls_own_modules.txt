@@ -602,3 +602,24 @@ error: `part_list` is declared by more than one module here — dep::catalogue::
 %%^
 
 error: aborting due to 1 previous error
+=== a_library_method_takes_a_nullable_text_where_only_its_dense_form_is_declared
+--- file lib/said.loft
+pub fn loud(self: text) -> text { "{self}!" }
+--- file m.loft
+use said;
+fn own(t: text?) -> text { t.loud() }
+fn main() {
+  words = ["a", "b"];
+  i = 0;
+  while i < 2 {
+    word = words[i];
+    println("{own(word)} {word.loud()} {words[i].loud()}");
+    i += 1;
+  }
+}
+--- loft 0 --no-warnings --interpret --lib lib m.loft
+a! a! a!
+b! b! b!
+--- loft 0 --no-warnings --native --lib lib m.loft
+a! a! a!
+b! b! b!

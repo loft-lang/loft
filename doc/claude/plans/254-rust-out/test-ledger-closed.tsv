@@ -4749,3 +4749,9 @@ timeout_breadcrumb.rs	a_hang_inside_a_native_is_hard_killed_and_named	output: wa
 view_written_back_lint.rs	a_write_back_after_the_place_was_written_is_reported_on_every_spelling	output: waits for row 45 of PORT_WORK (`LOFT_NO_COPY_RULE`)
 windows_rules.rs	under_the_emulated_host!	output: waits for row 56 of PORT_WORK
 issues/inconsistencies.rs	quality_6d_keyed_collection_constructor_hint	closed: selfhost/tests/called_answers_test.loft (the case quality_6d_keyed_collection_constructor_hint)
+viewer_markdown.rs	markdown_renderer_pins_high_impact_features	closed: selfhost/tests/served_programs_test.loft::test_a_page_of_markdown_is_html
+viewer_markdown.rs	the_viewer_serves_only_paths_under_the_project_root	closed: selfhost/tests/served_programs_test.loft::test_only_what_stands_in_the_project_is_served
+multiplayer_v3.rs	v3_http_routing	closed: selfhost/tests/served_programs_test.loft::test_the_game_server_answers_pages
+multiplayer_v3.rs	v3_full_game_over_websocket	closed: selfhost/tests/served_programs_test.loft::test_a_game_is_played_over_the_port_that_serves_the_page
+c_emit.rs	every_stdlib_native_has_a_c_arm_or_a_named_refusal	closed: selfhost/tests/stdlib_c_forms_test.loft::test_every_function_without_a_body_has_a_c_form
+store_diff.rs	the_store_differential_reports_its_plant_and_passes_agreeing_stores	output: waits for row 45 of PORT_WORK (`LOFT_STORE_DUMP`)
