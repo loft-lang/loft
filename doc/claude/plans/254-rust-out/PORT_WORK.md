@@ -72,10 +72,12 @@ group by itself as soon as it passes: a small offer is joined the same evening.
 - **The ordinary programs**: all of them are reached, about four in a thousand are wrong, and those have an owner.  One is yours, in the ground of your last cut, and holds the pull
   request: `F-Ret/a-list-that-may-be-absent-is-answered-from-inside-a-block`, refused with "a function returning a
   nullable vector from this tail: return".  Run it on the joined line first; it may be right by now.
-- **Yours, the tests that take too long** in the last run: `host_call_test` (811 s), `slot_matrix_test` (687 s),
-  `run_test` (584 s), `called_test`, `base_names_test`, `places_test`, `free_order_test` and `store_records_test` (past
-  their limit), and in the next group `lower_test`, `registry_cmd_test`, `loft_ir_test`, `bash_test` and `compat_test`
-  (one to three minutes).
+- **Joined**: the shorter module lists of `base_names_test`, `places_test` and `bodies`, and the page checks in batches.
+- **Yours, the tests that still take too long**: `lower_test` (315 s for both halves), `registry_cmd_test` (254 s),
+  `slot_matrix_test` (236 s), `loft_ir_test` (234 s), `bash_test` (214 s), `op_names_test` (209 s), `compat_test`
+  (201 s), `self_update_test` (176 s), `images_test` (164 s), `placed_forms_test` (148 s) and `rule_places_test` (143 s);
+  and of the round before, `host_call_test`, `run_test`, `free_order_test` and `store_records_test`: measure those first.
+  `called_test` is in the hands of `cloud-no-rust`: leave it.
 - `selfhost/src/el_ex_place.loft` stands at 4990 lines, just under the ceiling of 5000: put nothing new into it.  Its
   split is yours too, once the write that follows its element (issue #3532) is joined.
 
