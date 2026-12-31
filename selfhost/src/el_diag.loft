@@ -989,7 +989,8 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, call_id
   }
 }
 
-// Two types of one name in one file: the later is refused, naming where the first stands.
+// Two types of one name, in one file or one of them the standard library's: the later is refused,
+// naming where the first stands.
 fn type_conflict(e: el::El, kind: text, name: text, at: integer) {
   first = -1;
   first_kind = "";
@@ -1001,7 +1002,7 @@ fn type_conflict(e: el::El, kind: text, name: text, at: integer) {
     }
   }
   if first < 0 {
-    el::error_past(e, el::name_tok(e, at, name) + 1, "{kind} '{name}' conflicts with a type of the same name");
+    clash_with(e, kind, name, at, el::def_nr(e, name));
     return;
   }
   p = el::pos_at(e, el::name_tok(e, first, name) + 1);
@@ -2125,7 +2126,7 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
       SAlias { at, name: aname, tp: atp } => {
         check_syn_type(e, atp);
         if seen_types.contains(aname) {
-          el::diag_error(e, at, "type '{aname}' conflicts with a type of the same name{declared_at(e, aname)}");
+          type_conflict(e, "type", aname, at);
         } else {
           seen_types += [aname];
         }
@@ -3718,14 +3719,6 @@ pub fn report_const_callback_argument(e: el::El, vars: el_vars::Vars, builtin: t
     el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is not `const`: their value is read-only, and a plain parameter names the caller's value — declare that parameter `const` if the callback only reads it, or pass a copy of the collection");
     diagnostics::fix_last(e.diags, "declare parameter {nr + 1} of the callback passed to `{builtin}` `const`", "the callback only reads that parameter", "const parameters · @F18");
   }
-}
-
-// Where the type `name` was declared first, for a message that ends in it; "" where nothing holds it.
-fn declared_at(e: el::El, name: text) -> text {
-  d = el::def_nr(e, name);
-  if d < 0 { return ""; }
-  pos = el::def(e, d).position;
-  " already defined at {pos.file}:{pos.line}:{pos.pos}"
 }
 
 // An operator's key reads as its form (`@FR-Op-Name`): `plus`, never `#plus`.
