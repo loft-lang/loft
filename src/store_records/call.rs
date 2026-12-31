@@ -2972,12 +2972,25 @@ impl Run<'_> {
         }
         self.handed_no_buffer(d, args, &s);
         self.buffer_refilled(d, args, &val.pts, &mut s);
+        // A local of the program is such a buffer too, where the call's answer is bound to it
+        // (`a = take(2)`): what `a` held may have moved, and the answer has a lease of its own.
+        let handed = self
+            .data
+            .def(d)
+            .hidden_return_buffer_attr()
+            .and_then(|a| args.get(a))
+            .and_then(|a| match a.unspan() {
+                Value::Var(b) => Some(Self::stores_of(&Self::pts(&s, *b))),
+                _ => None,
+            })
+            .unwrap_or_default();
         for k in Self::stores_of(&val.pts) {
-            if buffers.contains(&k) {
+            if buffers.contains(&k) || handed.contains(&k) {
                 s.dropped.remove(&k);
                 s.dropped_must.remove(&k);
                 s.hooked_this_pass.retain(|(h, _)| *h != k);
                 s.dropped_unless.retain(|(x, _)| *x != k);
+                s.lease_copied.remove(&k);
             }
         }
         self.call_write_backs(&mut s, d, args);
