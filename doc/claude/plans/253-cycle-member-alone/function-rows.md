@@ -211,7 +211,7 @@ a result: send the case.
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
-## Answers: claims 1, 2, 4, 5, 9, 10 and 11
+## Answers: claims 1, 2, 4, 5, 9, 10, 11 and 13
 
 **1 holds for 29 of the 32 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
 9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
@@ -386,6 +386,52 @@ through `code()` and `variables()`.  The rest is a function's own body, or a pas
 The split was made by following callee numbers through the names of variables.  Of 40 sites drawn at random from
 the direct "own" ones, all 40 were right.  Of the direct 273, 29 only ask whether there is a body and 21 are
 templates and defaults.  `src/main.rs` is not counted.
+
+### Claim 13: small bodies in a header, tried on the crawler
+
+**The split can be as fast as the one unit, where the owner also writes a version of a small file reader that takes the
+held cursor, and the caller knows a small function has no effects.**  `bench/18_consumer_crawler` is cut into five
+units with the routines and their callers on different sides (`probes/header_units/trial.sh`), at `-O3`, with loft's
+own copying of bodies off in the split.  Every variant gives the same answers.  User instructions, against the unit `--ship` writes:
+
+| | 60 lines | 60, `-flto` | 90 lines | 90 + edits | + edits, `-flto` | no bodies | nor versions |
+|---|---|---|---|---|---|---|---|
+| sum of the rows | +13 % | +10 % | +10 % | +0.1 % | -0.2 % | +22 % | +45 % |
+| `build_walls` | +25 % | +3 % | +4 % | +4 % | -1 % | +30 % | +30 % |
+| `build_vis` | +42 % | +47 % | +42 % | -17 % | 0 | +430 % | +874 % |
+| `hydro_pitfill` | +5 % | +2 % | +5 % | +5 % | +2 % | +65 % | +176 % |
+| `talus_relax` | 0 | +3 % | 0 | 0 | +3 % | +85 % | +450 % |
+| `binary_read` | +258 % | +239 % | +243 % | -2 % | -2 % | +271 % | +271 % |
+
+"60 lines" is the largest C body that goes into the header.  The last two columns are the control: declarations only.
+`format_specs` costs 6 % without `-flto`; `quadratic_out` is 14 % less in the control, not looked into.
+
+The two edits are by hand (`hand.py`):
+
+- `binary_read`: a call of `read_one_i16` hides the read, so the loop holds no cursor.
+  `LOFT_NO_INLINE_READER=1` alone costs the same +235 %.  The owner's version takes the held cursor, and the caller holds and releases it.
+- `build_vis`: the caller does not split its loop where `rgba` is a call.  It lacks a fact, not the body.
+
+**What the row names**, read from the code:
+
+| Version | Its inputs | Can the owner write it without a caller |
+|---|---|---|
+| `__inv` | the fields it reads and does not write, the vectors it indexes, the record addresses | yes: its body, the field types, its callees' rows |
+| `__vf` | linear comparisons over those inputs | yes |
+| `__rg` | one fixed bound for every integer parameter | yes, with "worth it", which counts operators three calls deep |
+| `__nn`, `_pl` | a mask of parameters | no, the caller picks it: a request, or one agreed mask; not tried |
+| the reader | parameter `p` is a `File` it only reads scalars from, of these widths | yes; the caller tests that nothing else in its loop sees the file |
+| (`rgba`) | writes no store, cannot fail, never null | a fact, no version |
+
+**How many versions:** 13 on 12 functions of the crawler; 344 on 342 of the elaborator's 13 546 functions, at most two
+of one (`versions.py`).  Those are the ones a caller asks for.  An owner that sees no caller writes more: not counted.
+
+**What a changed small body rebuilds**, elaborator, 60 lines: 1633 of 3984 small functions are called from another
+file.  Half of those from one file, nine in ten from at most 7, `len` of a vector from 240, `el::def` from 127.  A small
+body that calls another in a header adds to that.  A changed large body rebuilds its own file.
+
+**Limits.**  One program.  The callers' C was written with the whole program in view, so it is not shown that the facts
+they use can come from rows.  The edits are by hand.  Each unit carries the whole runtime: five take 34 s to compile, the one 18 s.
 
 ### A template as source text
 

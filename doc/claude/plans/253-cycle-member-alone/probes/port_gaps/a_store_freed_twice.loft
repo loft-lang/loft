@@ -1,0 +1,15 @@
+// @PLN253: generated (`record_circles.py --absent 0`, 76): the port frees a store twice in `f1`; Rust answers it.
+enum N { Leaf { v: integer }, Span { inner: vector<N>, w: integer }, Last { w: integer, kids: vector<N> }, Pair { items: vector<integer>, w: integer } }
+fn show(n: N) -> text { match n { Leaf { v } => "L{v}", Span { inner, w } => "S{w}({show(inner[0]!)})", Pair { items, w } => "P{items}{w}", Last { w, kids } => "K{w}({show(kids[0]!)})", _ => "-" } }
+fn use_it(k: integer, d: integer) -> integer { if d <= 0 { return 0; } s = Pair { items: [k, 4], w: 6 }; r = f1(s, k, d - 1); t = Pair { items: [7, 8, 9], w: 5 }; e = "{show(s)}{show(r)}{show(t)}"; len(e) }
+fn main() { for k in 0..7 {
+  s = Pair { items: [k, 4], w: 6 }; r = f0(s, k, 5); t = Pair { items: [7, 8, 9], w: 5 }; r2 = f1(t, k + 1, 4);
+  u = Span { inner: [Pair { items: [k], w: 1 }], w: k }; r3 = f2(u, k, 5); x = Leaf { v: 90 + k };
+  println("{show(s)} {show(r)} {show(t)} {show(r2)} {show(u)} {show(r3)} {show(x)} {use_it(k, 3)}"); } }
+struct G { n: N, k: integer }
+fn lent(p: N, k: integer) -> G? { if k == 6 { return null; } G { n: p, k: k } }
+fn f3(p: N, k: integer, d: integer) -> N? { if d <= 0 { return Last { w: d, kids: [Leaf { v: d }] }; } if k == 2 { return null; } l = Leaf { v: k }; if k == 0 { w = f1(l, k, d - 1); q = Pair { items: [8, k], w: 3 }; if show(q) != "" && k != 2 { return w; } } if k > 3 { (f4(p, k, d - 1) ?? p) } else { Last { w: k, kids: if k > 3 { [p, p] } else { [(f4(p, k, d - 1) ?? Leaf { v: 40 })] } } } }
+fn f1(p: N, k: integer, d: integer) -> N { if d <= 0 { return Leaf { v: d }; } if k == 0 { return Last { w: k, kids: if k > 2 { [p] } else { [Leaf { v: k }] } }; } z = (f4(p, k, d - 1) ?? p); z }
+fn f4(p: N, k: integer, d: integer) -> N? { if d <= 0 { return Leaf { v: d }; } h = lent(p, k); if h != null && k > 3 { return h!.n; } z = (f3(p, k, d - 1) ?? p); z }
+fn f2(p: N, k: integer, d: integer) -> N { if d <= 0 { return p; } h = lent(p, k); if h != null && k > 3 { return h!.n; } for i in 0..2 { if i + k == 4 { wn = f3(p, k, d - 1); if wn != null { q = Pair { items: [8, k], w: 3 }; if show(q) != "" { return wn!; } } } } Last { w: k, kids: [p] } }
+fn f0(p: N, k: integer, d: integer) -> N { if d <= 0 { return Last { w: d, kids: [Leaf { v: d }] }; } h = lent(p, k); if h != null && k > 3 { return f1(h!.n, k, d - 1); } l = Leaf { v: k }; if k == 6 { w = f2(l, k, d - 1); q = Pair { items: [8, k], w: 3 }; if show(q) != "" && k != 2 { return w; } } if k == 2 { return p; } p }
