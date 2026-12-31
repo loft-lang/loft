@@ -1340,6 +1340,11 @@ the function.**  In `{ gd = Guard { g: fn() { … s.n … }, … }; }` the end o
 function read a released record after it, and released it again at its own end (loft#3629).  Such a struct
 handed to a function that copies it was released twice in the same way (loft#3628).
 
+**A list built by a walk ends what it walked before the next statement.**  `v = [for x in rows() { x.id }]` ran the
+`operator drop` of each row when the function ended, so a file or a lock stayed open longer than the program says; the
+same walk as a `for` statement was right.  Now both end the rows once the walk is done, also in an arm of an `if` and
+over a part of an answer, `made().rows[0..2]` (loft#3301).
+
 **A function may name a record with an `operator drop` and a closure in a field before it answers it.**  In
 `fn make() -> Guard { s = Shelf { … }; gd = Guard { g: fn() { … s.n … }, … }; gd }` the function released `s` although the
 closure took it along, and the caller released it again.  It showed only for some numbers of locals in the function
