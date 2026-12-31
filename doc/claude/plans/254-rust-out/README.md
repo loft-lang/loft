@@ -28,17 +28,17 @@ nothing else.  Work that serves no line of it goes to another hand.
 | # | What | Who | Done when |
 |---|---|---|---|
 | L1 | Each file compiles on its own, in any order | `tuxedo-loft2`, @PLN253 | that plan is closed |
-| L2 | Loft in loft is fast enough | after L1 | every program of the corpus is reached within the job's time, and S6 below holds |
+| L2 | Loft in loft is fast enough | the speed work; circles of calls after L1 | every program of the corpus is reached within the job's time, and S6 below holds |
 | L3 | Loft in loft compiles itself | `tuxedo-porter` | P1 below: its own sources give the C it was built from |
 | L4 | One `loft` program, no script around the stages | `tuxedo-porter`, after L3 | P2 below |
 | L5 | The other tools: the editor server, the debug adapter, the documentation, the keys | after L4 | P4 below |
 | L6 | The build without cargo, here and in the libraries | after L4 | P6 and P5L below |
 | L7 | The Rust tests that have no loft twin yet | `cloud-no-rust` | the ledgers of P3 and P3b have no open row |
 
-**L2 depends on L1 (owner).**  Until a file, and a function in it, is truly compiled on its own, a measurement cannot
-say what is slow inside a function, so nothing there is tuned before.  Most of the slowness lies in the compile that
-goes from body to body through the calls, and that is what L1 takes away.  A program that does not finish at all is
-still looked at: its cause may be a fault.
+**What of L2 waits for L1 (owner).**  The compile of functions that call each other in a circle is not tuned now: L1
+takes that work away.  A program that loft in loft compiles much slower than the Rust does, without such an interaction
+between its functions, is tuned now.  So each slow program is first sorted: is its time in the walks from body to body,
+or in the work on one function?
 
 The same answers and the same C (S2, S3) belong to each line: a program that answers wrong goes before speed.
 

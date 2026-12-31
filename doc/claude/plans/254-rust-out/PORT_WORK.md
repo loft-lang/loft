@@ -27,8 +27,8 @@ Where this file is newer on the branch `tuxedo-merger`, that one counts:
 the checks: [LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
 
 **This is the highest priority of the project (owner): [the list before the Rust can go](README.md#the-list-before-the-rust-can-go).**
-Work fully on L3 of it, then L4; L2 waits for L1 (owner), and so does the memory of the big
-tools.  The rows below stand in that order: what keeps the port from building itself and its wrong answers, then the
+Work fully on L3 of it, then L4; L2 is with the speed work, and the memory of the
+big tools waits for L1 (owner).  The rows below stand in that order: what keeps the port from building itself and its wrong answers, then the
 same C, then the rest.  Claim no other issue; one you find is filed and left free.
 
 ## Who takes what
