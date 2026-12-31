@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// AN ARM THAT LEAVES HANDS THE NAME NO STORE (`@FR-H-FreeTwice`, `@FR-E-Asgn`).  In
+// `z = match x { 3 => { continue; }, _ => a };` the arms that answer lend `z` a parameter or give it
+// a copy, whichever the function needs, and the arm that ends the round changes nothing about that:
+// `z` keeps what it held, and each store is released once.
+//
+// Values hand-computed: x walks 1 to 4.  Round 3 is left, so round 4 or, after `break`, round 2
+// wrote `z` last; round 2 takes `b` and the others `a`.
+//
+// Axes it MOVES: the choice (`if`, `match`), the way out (`continue`, `break`, `return`), a plain
+//   function or a generic, and the type (a record, a list, a list of lists, a text).
+//
+// @falsified-at: 0a1dcdde8 — `test_a_record_that_a_match_chooses`, `test_a_generic_over_a_list` and
+//   `test_a_generic_over_lists` end with "a store was freed twice" on both backends;
+//   `test_a_generic_over_a_text` lacks its last answer, interpret only.
+// CHANNEL: the run's exit code, and the asserts.
+// ARMED: no instrument.
+// WITNESS: each message prints what was chosen, and the inputs.
+// HOLDS: `test_a_record_that_an_if_chooses`.
+
+struct P { a: integer }
+
+fn by_match(a: P, b: P) -> P { z = b; for x in 1..5 { z = match x { 3 => { continue; }, 2 => b, _ => a }; } z }
+fn by_match_ended(a: P, b: P) -> P { z = a; for x in 1..5 { z = match x { 3 => { break; }, 2 => b, _ => a }; } z }
+fn by_match_left(a: P, b: P, n: integer) -> P { z = a; if n > 9 { return z; } z = match n { 3 => { return b; }, _ => a }; z }
+fn by_if(a: P, b: P) -> P { z = b; for x in 1..5 { z = if x == 3 { continue; } else if x == 2 { b } else { a }; } z }
+
+fn pick<T>(a: T, b: T) -> T { z = b; for x in 1..5 { z = if x == 3 { continue; } else { a }; } z }
+fn pick_ended<T>(a: T, b: T) -> T { z = a; for x in 1..5 { z = match x { 3 => { break; }, 2 => b, _ => a }; } z }
+fn pick_left<T>(a: T, b: T, n: integer) -> T { z = a; for x in 1..n { z = match x { 3 => { return b; }, _ => a }; } z }
+
+#test
+fn test_a_record_that_a_match_chooses() {
+  p = P { a: 1 };
+  q = P { a: 2 };
+  got = "{by_match(p, q).a}{by_match_ended(p, q).a}{by_match_left(p, q, 3).a}{by_match_left(p, q, 4).a}";
+  assert(got == "1221" and p.a == 1 and q.a == 2, "match: {got} {p} {q}");
+}
+
+#test
+fn test_a_record_that_an_if_chooses() {
+  p = P { a: 1 };
+  q = P { a: 2 };
+  assert(by_if(p, q).a == 1 and p.a == 1 and q.a == 2, "if: {by_if(p, q)} {p} {q}");
+}
+
+#test
+fn test_a_generic_over_a_list() {
+  p = [1];
+  q = [2];
+  got = "{pick(p, q)}{pick_ended(p, q)}{pick_left(p, q, 5)}{pick_left(p, q, 3)}";
+  assert(got == "[1][2][2][1]" and p == [1] and q == [2], "a list: {got} {p} {q}");
+}
+
+#test
+fn test_a_generic_over_lists() {
+  p = [[1]];
+  q = [[2]];
+  got = "{pick(p, q)}{pick_ended(p, q)}{pick_left(p, q, 5)}";
+  assert(got == "[[1]][[2]][[2]]" and p == [[1]] and q == [[2]], "lists: {got} {p} {q}");
+}
+
+#test
+fn test_a_generic_over_a_text() {
+  got = "{pick("a", "b")}{pick_ended("a", "b")}{pick_left("a", "b", 5)}";
+  assert(got == "abb", "a text: {got}");
+}
+
+fn main() {
+  test_a_record_that_a_match_chooses();
+  test_a_record_that_an_if_chooses();
+  test_a_generic_over_a_list();
+  test_a_generic_over_lists();
+  test_a_generic_over_a_text();
+}

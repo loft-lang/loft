@@ -1253,6 +1253,11 @@ of `s.v` between the two saw the new list instead of the old one (loft#3612).
 A call that answers a tuple, in a loop, with an argument that ends the round (`(a, l) = pair(x, if x == 3 { continue; }
 else { 9 })`), ended the interpreted program with "a store was freed twice". It runs now.
 
+**A `return` inside a value gives the caller a copy in a generic function too.**  In `fn pick<T>(…) -> T` the line
+`z = if done { return b; } else { a };` handed up `b` itself, and a program with a list or a record crashed or
+released it twice.  A name that a `match` or an `if` writes in a loop, with an arm that ends in `continue` or
+`break`, was released twice as well (`z = match x { 3 => { continue; }, _ => a };`).
+
 **A block may open with a declaration where a record is expected.**  `p: P = { t: P = make(); t }` was refused with
 "Unknown field P.t".
 

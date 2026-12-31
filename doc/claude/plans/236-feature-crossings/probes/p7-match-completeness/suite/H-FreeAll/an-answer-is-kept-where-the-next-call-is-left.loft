@@ -13,7 +13,7 @@
 //   takes it (a destructuring, a member read in place, a local that is rebound, a record local
 //   that an `if` or a `match` chooses for), and the way out (`continue`, `break`, `return`).
 //
-// @falsified-at: f460269ed — `test_a_destructuring`, `test_a_local_that_is_rebound` and
+// @falsified-at: 0a1dcdde8 — `test_a_destructuring`, `test_a_local_that_is_rebound` and
 //   `test_a_record_that_an_arm_builds` end with "a store was freed twice", interpret; native: the
 //   second of these.
 // CHANNEL: the run's exit code, and the asserts.
