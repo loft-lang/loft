@@ -10,6 +10,13 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### `lost-write` follows a jump to the loop it belongs to (loft#3649, the warning)
+
+`(B-Copy)`, both halves.  `PathLive` read every loop inside an expression as a way back to the copy, so one
+`"{[for d in ds { d.n }]}"` after a write kept it quiet.  A jump is now counted from the loops of the statement
+itself, and only one that leaves the statement asks what is read where it lands.  No program of the suite, the examples,
+the libraries and the consumers' sources (6644 files) gets a new warning.
+
 ### An instance made inside another gets its caller's text buffer (loft#3658)
 
 `(G-Mono)`, `(O-Buffer)`: `right<text>` is made while the body of `left<text>` is, before `left` has its hidden `&text`

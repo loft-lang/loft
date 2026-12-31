@@ -1241,6 +1241,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+A write into a copy that nothing reads again is reported (`lost-write`) also when a later statement holds a loop inside
+an expression.  `for x in e.ds { cut(e); x.n += 10; }`, with a `cut` that removes two elements, was silent when
+`println("{[for d in e.ds { d.n }]}")` came after it.  The walk itself still loses that write (#3649).
+
 Two generic functions that call each other and answer their own value compile for a text again:
 `fn a<T>(v: T, d: integer) -> T { if d > 0 { return b(v, d - 1); } v }` with a `b` that calls `a` stopped the compiler
 when `T` was `text` (#3658).

@@ -10222,18 +10222,29 @@ impl PathLive<'_> {
 
     /// Liveness before a statement that jumps from inside an expression — a `for` header's
     /// `i = {… if done break …}`.  One that never names the copy is live where its successors
-    /// are: after it, at each loop it breaks or continues, and nowhere past a `return`.  One
-    /// that names the copy, or holds a loop of its own (whose jumps count from it), counts as
-    /// a read: the walk cannot follow it, so it keeps every write before it quiet.
+    /// are: after it, at each loop it breaks or continues, and nowhere past a `return`.  A jump
+    /// to a loop of the statement itself (`"{[for d in ds { d.n }]}"`) stays inside it.  One that
+    /// names the copy counts as a read: the walk cannot follow it, so it keeps every write before
+    /// it quiet.
     fn jump_live(&self, node: &Value, out: bool) -> bool {
-        let mut live = out || mentions_any(node, self.group);
-        node.walk(&mut |n| match n {
-            Value::Loop(_) | Value::Iter(..) | Value::Yield(_) => live = true,
-            Value::Break(k) => live |= Self::jump(&self.breaks, *k),
-            Value::Continue(k) => live |= Self::jump(&self.continues, *k),
-            _ => {}
-        });
-        live
+        /// `inner`: how many loops of the statement itself stand around `n`.
+        fn leaves(walk: &PathLive, n: &Value, inner: u16) -> bool {
+            let past = |targets: &[bool], k: u16| {
+                k.checked_sub(inner)
+                    .is_some_and(|k| PathLive::jump(targets, k))
+            };
+            let here = match n {
+                Value::Iter(..) | Value::Yield(_) => true,
+                Value::Break(k) => past(&walk.breaks, *k),
+                Value::Continue(k) => past(&walk.continues, *k),
+                _ => false,
+            };
+            let inner = inner + u16::from(matches!(n, Value::Loop(_)));
+            let mut live = here;
+            n.for_each_child(&mut |c| live = live || leaves(walk, c, inner));
+            live
+        }
+        out || mentions_any(node, self.group) || leaves(self, node, 0)
     }
 
     /// Does `node` act on the copy and on nothing else (`@FR-B-Copy`)?  A statement that writes
