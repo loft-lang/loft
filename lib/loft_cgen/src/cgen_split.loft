@@ -357,7 +357,8 @@ fn statements(lines: vector<text>, ok: &boolean) -> vector<Stmt> {
       prev = out[len(out) - 1]!;
       co = [for x in prev.orig { x }];
       cb = [for x in prev.bare { x }];
-      out = [for x in out[0..len(out) - 1] { x }];
+      // loft#3665: slice assignment while Rust builds stage 0.
+      out = out[0..len(out) - 1];
       has_cur = true;
     }
     // A region opens where a statement would start: nothing gathered yet but `#line`s.

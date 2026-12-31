@@ -654,14 +654,15 @@ fn ensure_ss_memo(c: VWCache, b: ir::Bundle, eff_d: integer, f: ir::Function) {
 
 fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, copy_on: boolean, load_defs: boolean) {
   n = scope_fn::count(f);
-  eff_d = if d_nr >= 0 { d_nr } else { scope_fn::fn_def_nr(b, f) };
+  alias_d = scope_fn::fn_def_nr(b, f);
+  eff_d = if d_nr >= 0 { d_nr } else { alias_d };
   alias_p: vector<integer> = [];
   alias_q: vector<integer> = [];
   alias_moved: vector<boolean> = [];
   ensure_kids(cache, b);
-  if eff_d >= 0 && eff_d < len(cache.ss_done) {
-    ensure_ss_memo(cache, b, eff_d, f);
-    for idx in cache.ss_start[eff_d]!..cache.ss_end[eff_d]! {
+  if alias_d >= 0 && alias_d < len(cache.ss_done) {
+    ensure_ss_memo(cache, b, alias_d, f);
+    for idx in cache.ss_start[alias_d]!..cache.ss_end[alias_d]! {
       v = cache.ss_p[idx]!;
       q = cache.ss_q[idx]!;
       moved = collection_element(scope_fn::tp(f, v));
@@ -673,7 +674,7 @@ fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Nod
     for v in 0..n {
       if scope_fn::is_argument(f, v) {
         moved = collection_element(scope_fn::tp(f, v));
-        for q in scope_copy_events::sharing_args(b, eff_d, f, v, cache.kids) {
+        for q in scope_copy_events::sharing_args(b, alias_d, f, v, cache.kids) {
           alias_p += [v];
           alias_q += [q];
           alias_moved += [moved == null || scope_fn::type_may_hold_in(b, scope_fn::tp(f, q), [moved!], cache.kids)];

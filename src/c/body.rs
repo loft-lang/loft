@@ -10475,7 +10475,14 @@ impl FnWriter<'_> {
                 }
             } else {
                 values.push(i);
-                modes.push((*c, 0));
+                // A closure handed over reaches each function's owning version (3).
+                let handed = crate::variants::by_value::is_handed(&args[i]);
+                if handed && crate::variants::by_value::beyond_reach(self.cx.data, self.d) {
+                    return Err("a closure handed over through a function value, \
+                         which another file may have made"
+                        .to_string());
+                }
+                modes.push((*c, if handed { 3 } else { 0 }));
             }
         }
         let ret = if let crate::data::Type::RefVar(inner) = ret.base()

@@ -3476,6 +3476,15 @@ fn put_fn_ref(g: Gen, v: integer) {
 // The positions among `params` where a `&text` parameter is
 // handed the STORE kind of a text link (`is_store_text_arg`: a call answering a reference that
 // is not `OpCreateStack` — a place in a record), as a bit mask; 0 when every one is the stack kind.
+fn takes_text_link(params: vector<ir::TypeT>) -> boolean {
+  for p in params {
+    if (match base(p) { TyRefVar { inner } => base(inner) is TyText, _ => false }) {
+      return true;
+    }
+  }
+  false
+}
+
 fn store_text_mask(g: Gen, params: vector<ir::TypeT>, args: vector<ir::Node>) -> integer {
   mask = 0;
   for p in params {
@@ -3574,6 +3583,10 @@ fn call_ref(g: Gen, v: integer, args: vector<ir::Node>) -> ir::TypeT {
   // @PLN167 C3 (loft#1656) — a text field or element handed to a `&text` parameter picks the
   // STORE instance of whichever function the slot holds (`Data::store_text_mask`).
   mask = store_text_mask(g, params, args);
+  if mask == 0 && !takes_text_link(params) {
+    // `@FR-L-CapOwn` — a closure handed over picks the owning version (`scope_by_value`).
+    mask = binds::handed_mask(args);
+  }
   if mask == 0 {
     add_op(g, "OpCallRef");
     put_u16(g.o, dist);

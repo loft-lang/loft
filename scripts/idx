@@ -1,8 +1,8 @@
-#!/usr/bin/env bash
+#!/usr/bin/env python3
 # scripts/idx — query the tracker-tag index (plan-37 phase 01 + 03).
 #
 # Reads index/tags.json (run `make index` to refresh).  All
-# output is JSON; pipe to `jq -r` for plain text if needed.
+# output is JSON.
 #
 # Forms:
 #   idx tag:@P259                 — exact tag match
@@ -77,290 +77,200 @@
 #                      If the tag's line ALONE exceeds B bytes
 #                      (PROBLEMS.md rows are huge), excerpt is
 #                      truncated to B bytes — never expanded.
+import json
+import os
+import re
+import sys
 
-set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IDX="$ROOT/index/tags.json"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IDX = os.path.join(ROOT, "index", "tags.json")
 # The @C<n> citations in the library repos' tests/, read at each repo's origin/main by
 # `make guards-fetch` (@PLN175).  Committed, so reading it needs no network.
-LIBGUARDS="$ROOT/index/library_guards.json"
+LIBGUARDS = os.path.join(ROOT, "index", "library_guards.json")
+SUBJECTS = os.path.join(ROOT, "doc", "claude")
+NUMBERS = {"--before": "before", "--after": "after", "--lines": "after", "--para": "para", "--max-bytes": "max"}
+MIRROR = "doc/features/"
 
-if [ ! -f "$IDX" ]; then
-  echo "scripts/idx: $IDX missing — run: make index" >&2
-  exit 1
-fi
 
-# Defaults — context disabled.
-BEFORE=0
-AFTER=0
-PARA=0
-MAX_BYTES=4096
-SELECT=""          # --code / --doc ref-kind filter (empty = all)
-QUERY=""
+def stop(said, code=2):
+    print(f"scripts/idx: {said}", file=sys.stderr)
+    sys.exit(code)
 
-# The decision queries take their own flags, so they leave before the loop below.
-case "${1:-}" in
-  decision-work) shift; exec python3 "$ROOT/scripts/decisions.py" list "$@" ;;
-  decision:*)    exec python3 "$ROOT/scripts/decisions.py" show "${1#decision:}" ;;
-esac
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --before)    BEFORE="$2"; shift 2 ;;
-    --after)     AFTER="$2"; shift 2 ;;
-    --lines)     AFTER="$2"; shift 2 ;;   # back-compat alias
-    --para)      PARA="$2"; shift 2 ;;
-    --max-bytes) MAX_BYTES="$2"; shift 2 ;;
-    --code)      SELECT="code"; shift ;;
-    --doc)       SELECT="doc"; shift ;;
-    --mirror)    SELECT="mirror"; shift ;;
-    -*|--help|help|"") QUERY="${QUERY:-$1}"; shift ;;
-    *)           if [ -z "$QUERY" ]; then QUERY="$1"; shift
-                 else echo "scripts/idx: extra arg '$1'" >&2; exit 2; fi ;;
-  esac
-done
-[ -z "$QUERY" ] && QUERY=""
+def show(answer):
+    print(json.dumps(answer, indent=2, ensure_ascii=False))
 
-# extract_excerpt FILE LINE BEFORE AFTER PARA MAX_BYTES
-# Read FILE: include BEFORE lines preceding LINE, the LINE
-# itself, then either AFTER more lines OR until PARA empty
-# lines (whichever first), capped at MAX_BYTES total.
-extract_excerpt() {
-  awk -v line="$2" -v before="$3" -v after="$4" -v para="$5" -v max="$6" '
-    BEGIN {
-      start = line - before
-      if (start < 1) start = 1
-      content = ""
-      total = 0
+
+def load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def decisions(*args):
+    """scripts/decisions.py is the one decoder of the decision register."""
+    sys.stdout.flush()
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    sys.argv = [os.path.join(ROOT, "scripts", "decisions.py"), *args]
+    import runpy
+    runpy.run_path(sys.argv[0], run_name="__main__")
+
+
+def excerpt(path, line, want):
+    """`line` of the file with the lines around it that `want` asks for, at most `want["max"]` bytes."""
+    if not os.path.isfile(path):
+        return ""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        rows = fh.read().split("\n")
+    last = line + want["after"]
+    if want["para"]:
+        last, empty = len(rows) if not want["after"] else last, 0
+        for n in range(line + 1, min(last, len(rows)) + 1):
+            empty = 0 if rows[n - 1] else empty + 1
+            if empty >= want["para"]:
+                last = n - 1
+                break
+    text = "\n".join(rows[max(1, line - want["before"]) - 1:last]).strip("\n")
+    if len(text.encode()) > want["max"]:
+        text = text.encode()[:want["max"]].decode(errors="ignore") + "...[truncated]"
+    return text
+
+
+def refs(found, want):
+    """Print the references `found`, those of the kind asked for, each with its excerpt where one is asked for."""
+    kinds = {
+        "code": lambda f: not f.endswith(".md"),
+        "doc": lambda f: f.endswith(".md"),
+        "mirror": lambda f: f.startswith(MIRROR) and not f.endswith("/README.md"),
     }
-    NR < start { next }
-    NR >= start && NR <= line {
-      if (content == "") {
-        content = $0
-        total = length($0)
-      } else {
-        newlen = total + length($0) + 1
-        if (newlen > max) {
-          content = substr(content "\n" $0, 1, max) "...[truncated]"
-          exit
-        }
-        content = content "\n" $0
-        total = newlen
-      }
-      if (NR == line) {
-        if (total >= max) {
-          content = substr(content, 1, max) "...[truncated]"
-          exit
-        }
-        if (after == 0 && para == 0) { exit }
-        empties = 0
-        remain = after
-      }
-      next
-    }
-    NR > line {
-      if ($0 == "") {
-        empties++
-        if (para > 0 && empties >= para) { exit }
-      } else {
-        empties = 0
-      }
-      newlen = total + length($0) + 1
-      if (newlen > max) {
-        content = substr(content "\n" $0, 1, max) "...[truncated]"
-        exit
-      }
-      content = content "\n" $0
-      total = newlen
-      if (after > 0) {
-        remain--
-        if (remain <= 0) { exit }
-      }
-    }
-    END { print content }
-  ' "$1"
-}
+    if want["kind"]:
+        found = [r for r in found if kinds[want["kind"]](r["file"])]
+    if want["before"] or want["after"] or want["para"]:
+        found = [{**r, "excerpt": excerpt(os.path.join(ROOT, r["file"]), int(r["line"]), want)} for r in found]
+    show(found)
 
-# Filter a JSON array of refs by kind: --code keeps implementation files
-# (non-.md), --doc keeps documentation (.md), --mirror keeps only the canonical
-# generated page doc/features/<slug>.md (excludes the TOC).  No-op when SELECT is
-# empty.  Only the flat-array forms (tag:/gh:/incoming:@) are filtered.
-filter_kind() {
-  case "$SELECT" in
-    code)   jq 'map(select(.file | endswith(".md") | not))' ;;
-    doc)    jq 'map(select(.file | endswith(".md")))' ;;
-    mirror) jq 'map(select((.file | startswith("doc/features/")) and (.file | endswith("/README.md") | not)))' ;;
-    *)      cat ;;
-  esac
-}
 
-# Apply context-extraction to a JSON array of refs.
-add_excerpts() {
-  if [ "$BEFORE" -eq 0 ] && [ "$AFTER" -eq 0 ] && [ "$PARA" -eq 0 ]; then
-    cat   # no-op when no context flags
-    return
-  fi
-  local payload
-  payload=$(cat)
-  local n
-  n=$(echo "$payload" | jq 'length')
-  if [ "$n" -eq 0 ]; then echo "$payload"; return; fi
-  local i=0 out="[" first=1
-  while [ "$i" -lt "$n" ]; do
-    local ref file line excerpt
-    ref=$(echo "$payload" | jq ".[$i]")
-    file=$(echo "$ref" | jq -r '.file')
-    line=$(echo "$ref" | jq -r '.line')
-    if [ -f "$ROOT/$file" ]; then
-      excerpt=$(extract_excerpt "$ROOT/$file" "$line" "$BEFORE" "$AFTER" "$PARA" "$MAX_BYTES")
-    else
-      excerpt=""
-    fi
-    local enriched
-    enriched=$(echo "$ref" | jq --arg e "$excerpt" '. + {excerpt: $e}')
-    if [ "$first" -eq 1 ]; then first=0; else out="$out,"; fi
-    out="$out$enriched"
-    i=$((i + 1))
-  done
-  echo "$out]" | jq '.'
-}
+def headings():
+    """Every `## C<n> ` heading of the decision register: its id, its file, its line and its text.  The register
+    is one flat id sequence spread over the subject files."""
+    for name in sorted(os.listdir(SUBJECTS)):
+        if name.startswith("DESIGN_DECISIONS_") and name.endswith(".md"):
+            with open(os.path.join(SUBJECTS, name), encoding="utf-8") as fh:
+                for n, row in enumerate(fh, 1):
+                    m = re.match(r"## C([0-9]+(?:\.[A-Z])?) ", row)
+                    if m:
+                        yield m[1], f"doc/claude/{name}", n, row[3:].rstrip("\n")
 
-case "$QUERY" in
-  tag:*)
-    t="${QUERY#tag:}"
-    # @GH<n> → a deterministic GitHub URL (issues + PRs share one number
-    # space; /issues/<n> redirects to /pull/<n> when n is a PR).  No gh call.
-    if [[ "$t" =~ ^@GH([0-9]+)$ ]]; then
-      echo "→ https://github.com/loft-lang/loft/issues/${BASH_REMATCH[1]}  (issue or PR — GitHub redirects)"
-    fi
-    # @PLN<n> → the loft-lang/plans issue that IS the plan (CLAUDE.md § Tracker
-    # tags).  Same treatment as @GH and for the same reason: the id lives in a
-    # remote tracker, so the URL is deterministic and no `gh` call is made.
-    if [[ "$t" =~ ^@PLN([0-9]+)$ ]]; then
-      echo "→ https://github.com/loft-lang/plans/issues/${BASH_REMATCH[1]}  (plan ${BASH_REMATCH[1]})"
-    fi
-    # @C<n> → the register entry the citation resolves to (a local file, so the
-    # heading line is read rather than a URL printed).
-    if [[ "$t" =~ ^@C([0-9]+(\.[A-Z])?)$ ]]; then
-      entry=$(cd "$ROOT" && grep -n -m1 "^## C${BASH_REMATCH[1]} " doc/claude/DESIGN_DECISIONS_*.md | head -1 || true)
-      if [[ -n "$entry" ]]; then
-        echo "→ ${entry/:## /  }"
-      else
-        echo "→ no entry C${BASH_REMATCH[1]} in doc/claude/DESIGN_DECISIONS_*.md" >&2
-      fi
-    fi
-    jq --arg t "$t" '.[$t] // []' "$IDX" | filter_kind | add_excerpts
-    if [[ "$t" =~ ^@C[0-9] && -f "$LIBGUARDS" ]]; then
-      jq -r --arg t "$t" '.repos | to_entries[] | .key as $r | .value.commit[0:9] as $c
-        | .value.files[] | .path as $p | .cites[] | select(.tag == $t)
-        | "→ library guard  \($r):\($p):\(.line)  (origin/main \($c))"' "$LIBGUARDS"
-    fi
-    ;;
-  next-decision)
-    # The register is one flat id sequence spread over the subject files, so the
-    # next id is read from all of them — and an id two files define is refused here.
-    heads=$(cd "$ROOT" && grep -H -o -E '^## C[0-9]+(\.[A-Z])? ' doc/claude/DESIGN_DECISIONS_*.md \
-      | sed -E 's/:## C/\t/; s/ $//')
-    dups=$(printf '%s\n' "$heads" | cut -f2 | sort | uniq -d)
-    if [[ -n "$dups" ]]; then
-      for d in $dups; do
-        echo "C$d is defined twice: $(printf '%s\n' "$heads" | awk -F'\t' -v d="$d" '$2 == d {print $1}' | tr '\n' ' ')" >&2
-      done
-      exit 1
-    fi
-    top=$(printf '%s\n' "$heads" | awk -F'\t' '{split($2, a, "."); print a[1] "\t" $1}' | sort -n | tail -1)
-    echo "highest: C${top%%$'\t'*}  (${top#*$'\t'})"
-    echo "next:    C$(( ${top%%$'\t'*} + 1 ))"
-    ;;
-  decisions)
-    # One row per register entry, in id order: where it is cited, split by kind.
-    # scripts/decisions.py is the one decoder; it reads the index, so `make index` first.
-    exec python3 "$ROOT/scripts/decisions.py" counts
-    ;;
-  gh:*)
-    # idx gh:247 → the issue/PR URL + every @GH247 reference (offline).
-    n="${QUERY#gh:}"
-    echo "→ https://github.com/loft-lang/loft/issues/${n}  (issue or PR — GitHub redirects)"
-    jq --arg t "@GH${n}" '.[$t] // []' "$IDX" | filter_kind | add_excerpts
-    ;;
-  prefix:*)
-    # prefix returns an OBJECT; flatten refs across all matching
-    # tags before applying excerpts, then re-group by tag.
-    jq --arg p "${QUERY#prefix:}" '
-      [ to_entries[]
-        | select(.key | startswith($p))
-        | { (.key): .value } ]
-      | add // {}
-    ' "$IDX"
-    # NOTE: --lines / --para don't apply to prefix output (the
-    # nested-object shape would change).  Use tag: per match if
-    # excerpts are needed.
-    ;;
-  file:*)
-    jq --arg f "${QUERY#file:}" '
-      [ to_entries[]
-        | select(.key != "broken" and .key != "links" and .key != "legacy")
-        | { tag: .key,
-            refs: [.value[] | select(.file == $f)] }
-        | select(.refs | length > 0) ]
-      | sort_by(.tag)
-    ' "$IDX"
-    # NOTE: same as prefix — excerpts not auto-applied to the
-    # nested refs[].
-    ;;
-  incoming:*)
-    # Backlinks (plan-37 phase 09).  Two cases:
-    #   incoming:@PLAN22  → delegates to tag:@PLAN22
-    #   incoming:<path>   → looks up .links bucket
-    # Path normalisation: trailing / → /README.md;
-    # bare basename (PROBLEMS.md) → unique match if any.
-    Q="${QUERY#incoming:}"
-    case "$Q" in
-      @*)
-        jq --arg t "$Q" '.[$t] // []' "$IDX" | filter_kind | add_excerpts
-        ;;
-      *)
-        # Try the path verbatim first; then with /README.md
-        # appended; then as a unique substring of any key.
-        jq --arg p "$Q" '
-          (.links // {}) as $L
-          | ($L[$p])
-            // ($L[($p | sub("/$"; "/README.md"))])
-            // ($L[($p + "/README.md")])
-            // (
-                 [ $L | to_entries[]
-                   | select(.key | endswith("/" + $p) or (. == $p))
-                   | .value ]
-                 | if length == 1 then .[0]
-                   elif length == 0 then []
-                   else {ambiguous: ([$L | keys[] | select(endswith("/" + $p))])}
-                   end
-               )
-        ' "$IDX"
-        ;;
-    esac
-    ;;
-  all)
-    jq '
-      [ to_entries[]
-        | select(.key != "broken")
-        | { tag: .key, count: (.value | length) } ]
-      | sort_by(-.count)
-    ' "$IDX"
-    ;;
-  broken)
-    jq '.broken // []' "$IDX"
-    ;;
-  broken-links)
-    jq '.broken_links // []' "$IDX"
-    ;;
-  ""|-h|--help|help)
-    # Print the whole leading comment block (from line 2 to the first
-    # non-comment line) so the usage stays complete as it grows.
-    awk 'NR==1{next} /^#/{print; next} {exit}' "$0"
-    ;;
-  *)
-    echo "scripts/idx: unknown query '$QUERY' (try: idx help)" >&2
-    exit 2
-    ;;
-esac
+
+def tag(t, index, want):
+    # A tracker's id lives in a remote tracker, so its URL is known without asking.
+    # GitHub sends /issues/<n> on to /pull/<n> where n is a pull request.
+    if m := re.fullmatch(r"@GH([0-9]+)", t):
+        print(f"→ https://github.com/loft-lang/loft/issues/{m[1]}  (issue or PR — GitHub redirects)")
+    if m := re.fullmatch(r"@PLN([0-9]+)", t):
+        print(f"→ https://github.com/loft-lang/plans/issues/{m[1]}  (plan {m[1]})")
+    if m := re.fullmatch(r"@C([0-9]+(?:\.[A-Z])?)", t):
+        entry = next((h for h in headings() if h[0] == m[1]), None)
+        if entry:
+            print(f"→ {entry[1]}:{entry[2]}  {entry[3]}")
+        else:
+            print(f"→ no entry C{m[1]} in doc/claude/DESIGN_DECISIONS_*.md", file=sys.stderr)
+    refs(index.get(t) or [], want)
+    if re.match(r"@C[0-9]", t) and os.path.isfile(LIBGUARDS):
+        for repo, held in load(LIBGUARDS)["repos"].items():
+            for f in held["files"]:
+                for c in f["cites"]:
+                    if c["tag"] == t:
+                        print(f"→ library guard  {repo}:{f['path']}:{c['line']}  (origin/main {held['commit'][:9]})")
+
+
+def next_decision():
+    where = {}
+    for nr, name, _, _ in headings():
+        where.setdefault(nr, []).append(name)
+    twice = {nr: names for nr, names in where.items() if len(names) > 1}
+    for nr, names in sorted(twice.items()):
+        print(f"C{nr} is defined twice: {' '.join(names)}", file=sys.stderr)
+    if twice:
+        sys.exit(1)
+    top = max(where, key=lambda nr: int(nr.split(".")[0]))
+    print(f"highest: C{top.split('.')[0]}  ({where[top][0]})")
+    print(f"next:    C{int(top.split('.')[0]) + 1}")
+
+
+def incoming(path, links):
+    """Who links to `path`: as it is written, with /README.md, or as the one file it is the end of."""
+    for p in (path, path.removesuffix("/") + "/README.md"):
+        if links.get(p) is not None:
+            return links[p]
+    ends = [k for k in links if k.endswith("/" + path)]
+    return links[ends[0]] if len(ends) == 1 else {"ambiguous": sorted(ends)} if ends else []
+
+
+def usage():
+    """The comment block at the top of this file."""
+    with open(os.path.abspath(__file__), encoding="utf-8") as fh:
+        for row in fh.readlines()[1:]:
+            if not row.startswith("#"):
+                break
+            print(row, end="")
+
+
+def answer(query, want):
+    if query in ("", "-h", "--help", "help"):
+        return usage()
+    if query == "next-decision":
+        return next_decision()
+    if query == "decisions":
+        return decisions("counts")
+    if not os.path.isfile(IDX):
+        stop(f"{IDX} missing — run: make index", 1)
+    index = load(IDX)
+    kind, colon, rest = query.partition(":")
+    if kind == "tag" and colon:
+        tag(rest, index, want)
+    elif kind == "gh" and colon:
+        tag(f"@GH{rest}", index, want)
+    elif kind == "prefix" and colon:
+        show({t: found for t, found in index.items() if t.startswith(rest)})
+    elif kind == "file" and colon:
+        found = {t: [r for r in rows if r.get("file") == rest] for t, rows in index.items() if t not in ("broken", "links", "legacy") and isinstance(rows, list)}
+        show([{"tag": t, "refs": rows} for t, rows in sorted(found.items()) if rows])
+    elif kind == "incoming" and rest.startswith("@"):
+        refs(index.get(rest) or [], want)
+    elif kind == "incoming" and colon:
+        show(incoming(rest, index.get("links") or {}))
+    elif query == "all":
+        show(sorted(({"tag": t, "count": len(rows)} for t, rows in index.items() if t != "broken"), key=lambda r: -r["count"]))
+    elif query in ("broken", "broken-links"):
+        show(index.get(query.replace("-", "_")) or [])
+    else:
+        stop(f"unknown query '{query}' (try: idx help)")
+
+
+def main():
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    args = sys.argv[1:]
+    # The decision queries take their own flags.
+    if args and args[0] == "decision-work":
+        return decisions("list", *args[1:])
+    if args and args[0].startswith("decision:"):
+        return decisions("show", args[0].removeprefix("decision:"))
+    want, query = {"before": 0, "after": 0, "para": 0, "max": 4096, "kind": ""}, ""
+    while args:
+        a = args.pop(0)
+        if a in NUMBERS:
+            if not args or not args[0].isdigit():
+                stop(f"{a} needs a number")
+            want[NUMBERS[a]] = int(args.pop(0))
+        elif a in ("--code", "--doc", "--mirror"):
+            want["kind"] = a[2:]
+        elif not query:
+            query = a
+        else:
+            stop(f"extra arg '{a}'")
+    return answer(query, want)
+
+
+if __name__ == "__main__":
+    main()

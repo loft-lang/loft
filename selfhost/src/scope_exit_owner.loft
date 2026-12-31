@@ -1,0 +1,389 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+//
+// `@FR-L-CapOwn` (loft#3441) — a function made a value that builds several closures over one it
+// was handed.
+//
+// `fn w(f) { a = fn() { f() }; b = fn() { f() + 1 }; if c() { a } else { b } }`: the record of
+// one closure can own `f` from its build on (`scope_variants::captured_once`), and of two only the
+// one that leaves may.  So ownership is given where the function is left: ahead of `return a`, `a`'s
+// record takes `f`; an exit that answers neither leaves `f` to the frame, which releases it.  A
+// closure built in the exit itself takes it there.  What an exit answers is read from the text
+// (`scope_held_answer::exit_by_arm` writes one exit per arm), and nothing is asked at run time.
+
+use ir;
+use scope_fn;
+use ir_pass_tree;
+use scope_held_answer;
+use scope_capture_builds;
+
+const BUILD: text = "fn_ref_with_closure";
+
+fn def_name(b: ir::Bundle, d: integer) -> text {
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
+}
+
+fn var_of(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) { NdVar { n: v } => v, _ => -1 }
+}
+
+fn tp(f: ir::Function, v: integer) -> ir::TypeT {
+  if v < 0 || v >= scope_fn::count(f) { ir::TyVoid } else { scope_fn::tp(f, v) }
+}
+
+fn call(d: integer, args: vector<ir::Node>) -> ir::Node {
+  ir::NdCall { def_nr: d, args: args }
+}
+
+// Which local `n`, a statement of a closure's build, puts the closure of in the record, with that
+// record's local (`OpSetDbRef(record, at, OpFnRefClosure(local))`); -1s for any other.
+pub struct Captured {
+  pub record: integer,
+  pub local: integer
+}
+
+pub fn closure_captured(b: ir::Bundle, n: ir::Node) -> Captured {
+  none = Captured { record: -1, local: -1 };
+  match n {
+    NdCall { def_nr, args } => {
+      if len(args) != 3 || def_name(b, def_nr) != "OpSetDbRef" {
+        return none;
+      }
+      match scope_fn::unspan(args[2]!) {
+        NdCall { def_nr: c, args: of } => if len(of) == 1 && def_name(b, c) == "OpFnRefClosure" && var_of(args[0]!) >= 0 && var_of(of[0]!) >= 0 {
+          return Captured { record: var_of(args[0]!), local: var_of(of[0]!) };
+        },
+        _ => {}
+      }
+      none
+    },
+    _ => none
+  }
+}
+
+// May local `x` name the closure parameter `p` holds?
+pub fn names_param(f: ir::Function, x: integer, p: integer) -> boolean {
+  work = [x];
+  met: vector<integer> = [];
+  #ends "each local is followed once"
+  while len(work) > 0 {
+    y = work[len(work) - 1]!;
+    work.remove(len(work) - 1);
+    if y == p {
+      return true;
+    }
+    if y < scope_fn::count(f) && !met.contains(y) {
+      met += [y];
+      work += scope_fn::depend(tp(f, y));
+    }
+  }
+  false
+}
+
+// The place of the owner slot record local `record` has for the closure of parameter `p`, -1 for none.
+pub fn own_slot(b: ir::Bundle, f: ir::Function, record: integer, p: integer) -> integer {
+  rec = match scope_fn::base(tp(f, record)) { TyReference { n } => n, _ => -1 };
+  field = "{scope_fn::written_name(f, p)}__own";
+  if rec < 0 || scope_capture_builds::attr(b, rec, field) < 0 {
+    return -1;
+  }
+  t = b.types[b.data.definitions[rec]!.known_type];
+  if t == null {
+    return -1;
+  }
+  fields: vector<ir::DbField> = match t!.parts[0] { PtStruct { fields } => fields, PtEnumValue { fields } => fields, _ => [] };
+  for fld in fields {
+    if fld.name == field {
+      return if fld.position == 65535 { -1 } else { fld.position };
+    }
+  }
+  -1
+}
+
+// The statement that gives `record` the closure local `own_v` holds, moved parameter `p`'s; null
+// where the record has no place for an owner.
+pub fn give(b: ir::Bundle, f: ir::Function, record: integer, own_v: integer, p: integer) -> ir::Node? {
+  slot = own_slot(b, f, record, p);
+  if slot < 0 {
+    return null;
+  }
+  closure = call(scope_fn::def_nr(b, "OpFnRefClosure"), [ir::NdVar { n: own_v }]);
+  call(scope_fn::def_nr(b, "OpSetDbRef"), [ir::NdVar { n: record }, ir::NdInt { n: slot }, closure])
+}
+
+// Local `local` holds a closure whose record is `record` up to an exit that answers the local.
+struct Named { local: integer, record: integer }
+
+// What one exit names, and whether it names the parameter itself or a build over it.
+struct Left { named: vector<integer>, itself: boolean }
+
+// Where the closures built over one parameter take it.
+pub struct Exits {
+  // The records built in an exit: they own it from the build on.
+  built: vector<integer>,
+  named: vector<Named>,
+  // An exit leaves with the parameter, or with what a call it is handed to answers.
+  itself: boolean,
+  // Each local given a value, once per bind.
+  binds: vector<integer>,
+  // Locals read as a value other than as what an exit answers.
+  read: vector<integer>,
+  // The closures over the parameter an exit names: at most one leaves there.
+  in_exit: integer,
+  left: vector<Left>,
+  pub ok: boolean
+}
+
+fn no_exits() -> Exits {
+  Exits { built: [], named: [], itself: false, binds: [], read: [], in_exit: 0, left: [], ok: true }
+}
+
+// Adds each local `n` names, as a value or as the closure of a function value.
+fn names_in(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdVar { n: a } => { out += [a]; },
+    NdFnRef { var: a } => { out += [a]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    names_in(c, out);
+  }
+}
+
+// An exit, answering `x`.
+fn exit(b: ir::Bundle, f: ir::Function, p: integer, x: ir::Node, w: Exits) {
+  read = [for v in w.read { v }];
+  outer = w.in_exit;
+  w.in_exit = 0;
+  walk(b, f, p, x, -1, false, true, w);
+  w.ok = w.ok && w.in_exit <= 1;
+  named: vector<integer> = [];
+  names_in(x, named);
+  over = named.contains(p);
+  w.itself = w.itself || over;
+  w.left += [Left { named: named, itself: over || w.in_exit > 0 }];
+  w.in_exit = outer;
+  w.read = read;
+}
+
+// `to`: the local the value of `n` is bound to, -1 for none.
+fn walk(b: ir::Bundle, f: ir::Function, p: integer, n: ir::Node, to: integer, in_loop: boolean, at_exit: boolean, w: Exits) {
+  // Under a span the node itself is walked: `unspan` copies what it answers.
+  match n {
+    NdSpan { inner } => { walk(b, f, p, inner, to, in_loop, at_exit, w); return; },
+    _ => {}
+  }
+  cap = closure_captured(b, n);
+  if cap.record >= 0 {
+    if cap.local != p {
+      w.ok = w.ok && !names_param(f, cap.local, p);
+      return;
+    }
+    w.ok = w.ok && !in_loop && own_slot(b, f, cap.record, p) >= 0;
+    if at_exit {
+      w.in_exit += 1;
+      w.built += [cap.record];
+    } else if to >= 0 {
+      w.named += [Named { local: to, record: cap.record }];
+    } else {
+      w.ok = false;
+    }
+    return;
+  }
+  match n {
+    NdReturn { inner } => { exit(b, f, p, inner, w); return; },
+    NdSet { var, inner } => {
+      if !scope_fn::is_null(inner) {
+        w.binds += [var];
+      }
+      walk(b, f, p, inner, if is_build(inner) { var } else { -1 }, in_loop, at_exit, w);
+      return;
+    },
+    NdVar { n: a } => { w.read += [a]; return; },
+    NdFnRef { var: a } => { w.read += [a]; return; },
+    NdFnRefDnr { n: a } => { w.read += [a]; return; },
+    NdBlock { block } => if is_build(n) {
+      // `exit_by_arm` leaves from inside the build an arm answers.
+      k = len(block[0]!.operators);
+      leaves = k > 0 && is_return(block[0]!.operators[k - 1]!);
+      for c in block[0]!.operators {
+        walk(b, f, p, c, to, in_loop && !leaves, at_exit || leaves, w);
+      }
+      if leaves {
+        w.in_exit = 0;
+      }
+      return;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk(b, f, p, c, -1, in_loop || n is NdLoop, at_exit, w);
+  }
+}
+
+fn is_build(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_build(inner), NdBlock { block } => block[0]!.name == BUILD, _ => false }
+}
+
+fn is_return(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_return(inner), NdReturn => true, _ => false }
+}
+
+// Written one exit per arm, a block around branches answers nothing itself.
+fn has_left(last: ir::Node) -> boolean {
+  match last {
+    NdSpan { inner } => has_left(inner),
+    NdReturn => true,
+    NdIf => true,
+    NdBlock { block } => (block[0]!.result[0] ?? ir::TyVoid) is TyNever,
+    _ => false
+  }
+}
+
+fn count_of(v: vector<integer>, x: integer) -> integer {
+  len([for y in v if y == x { y }])
+}
+
+fn holds(w: Exits, a: integer) -> boolean {
+  for h in w.named {
+    if h.local == a {
+      return true;
+    }
+  }
+  false
+}
+
+// Where the closures a function of locals `f`, whose body is `code`, builds over its parameter `p`
+// take it; `ok` is false where the text does not say which closure an exit leaves with.
+pub fn exits(b: ir::Bundle, f: ir::Function, code: ir::Node, p: integer) -> Exits {
+  w = no_exits();
+  by_arm = scope_held_answer::exit_by_arm(code);
+  match scope_fn::unspan(by_arm) {
+    NdBlock { block } => {
+      last = len(block[0]!.operators) - 1;
+      void = (block[0]!.result[0] ?? ir::TyVoid) is TyVoid;
+      for o in block[0]!.operators {
+        if o#index < last || has_left(o) || void {
+          walk(b, f, p, o, -1, false, false, w);
+        } else {
+          exit(b, f, p, o, w);
+        }
+      }
+      w.ok = w.ok && last >= 0;
+    },
+    _ => { w.ok = false; }
+  }
+  for h in w.named {
+    w.ok = w.ok && count_of(w.binds, h.local) == 1 && !w.read.contains(h.local) && !scope_fn::is_captured(f, h.local);
+  }
+  // An exit leaves with one of them: beside another, or beside the parameter, which of the two
+  // is to release it is not told.
+  for l in w.left {
+    many = if l.itself { 1 } else { 0 };
+    for a in l.named {
+      many += if holds(w, a) { 1 } else { 0 };
+    }
+    w.ok = w.ok && many <= 1;
+  }
+  w
+}
+
+// Can each exit of the function say which closure over its parameter `p` it leaves with?
+pub fn told(b: ir::Bundle, f: ir::Function, code: ir::Node, p: integer) -> boolean {
+  exits(b, f, code, p).ok
+}
+
+// Is ownership of `p` given at the exits, though one closure alone is built over it?  Where another
+// exit leaves with `p` itself, `if c { wrap(f) } else { a }`, the record of `a` may not own it from
+// its build on: released on the way out, it would take `f` along.
+pub fn beside_itself(b: ir::Bundle, f: ir::Function, code: ir::Node, p: integer) -> boolean {
+  w = exits(b, f, code, p);
+  w.ok && w.itself && len(w.named) > 0
+}
+
+// The closure exit value `x` names, answered or handed on, goes with what its record holds: the
+// statement that says so, null for an exit that names none.
+fn taken_by(b: ir::Bundle, f: ir::Function, w: Exits, x: ir::Node, own_v: integer, p: integer) -> ir::Node? {
+  named: vector<integer> = [];
+  vars_in(x, named);
+  for a in named {
+    for h in w.named {
+      if h.local == a {
+        return give(b, f, h.record, own_v, p);
+      }
+    }
+  }
+  null
+}
+
+// [`taken_by`] of what `n` returns; null where it is no return.
+fn leaves_with(b: ir::Bundle, f: ir::Function, w: Exits, n: ir::Node, own_v: integer, p: integer) -> ir::Node? {
+  match n {
+    NdSpan { inner } => leaves_with(b, f, w, inner, own_v, p),
+    NdReturn { inner } => taken_by(b, f, w, inner, own_v, p),
+    _ => null
+  }
+}
+
+fn vars_in(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdVar { n: a } => { out += [a]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    vars_in(c, out);
+  }
+}
+
+fn visit(b: ir::Bundle, f: ir::Function, w: Exits, n: ir::Node, own_v: integer, p: integer) -> ir::Node {
+  taken = leaves_with(b, f, w, n, own_v, p);
+  if taken != null {
+    return ir::NdInsert { items: [taken!, n] };
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  out: vector<ir::Node> = [];
+  for c in kids {
+    out += [visit(b, f, w, c, own_v, p)];
+    if n is NdBlock {
+      cap = closure_captured(b, scope_fn::unspan(c));
+      if cap.record >= 0 && w.built.contains(cap.record) {
+        built = give(b, f, cap.record, own_v, p);
+        if built != null {
+          out += [built!];
+        }
+      }
+    }
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// `code`, one exit per arm, where each closure that leaves takes `own_v`, parameter `p`'s closure.
+pub fn take(b: ir::Bundle, f: ir::Function, w: Exits, code: ir::Node, own_v: integer, p: integer) -> ir::Node {
+  done = visit(b, f, w, code, own_v, p);
+  match done {
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      if k == 0 || has_left(block[0]!.operators[k - 1]!) {
+        return done;
+      }
+      taken = taken_by(b, f, w, block[0]!.operators[k - 1]!, own_v, p);
+      if taken == null {
+        return done;
+      }
+      out: vector<ir::Node> = [];
+      for o in block[0]!.operators {
+        if o#index == k - 1 {
+          out += [taken!];
+        }
+        out += [o];
+      }
+      ir_pass_tree::with_children(done, out)
+    },
+    _ => done
+  }
+}

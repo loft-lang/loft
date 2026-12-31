@@ -28,6 +28,11 @@ fn off() -> bool {
 
 /// The locals the closure that the call `value` answers was made over.
 fn made_over(value: &Value, data: &Data) -> Vec<u16> {
+    // Handed over through a value, it may be: the answer is the only one to hold it.
+    let handed = crate::variants::by_value::handed_locals(value);
+    if !handed.is_empty() {
+        return handed;
+    }
     let Value::Call(g, args) = value.unspan() else {
         return Vec::new();
     };

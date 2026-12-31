@@ -202,11 +202,37 @@ def a_place_is_handed_over(line):
     assert f"process {pid}," in left, left
 
 
+def an_older_script_takes_its_turn(line):
+    """Its places do not say whether they run, and it waits only for a place that is a check."""
+    def older(number, kind, *args):
+        p = line.start(sys.executable, "-c", "import time; time.sleep(30)", *args)
+        start = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import cargo_turn; "
+                                "print(cargo_turn.started(int(sys.argv[2])))", str(HERE), str(p.pid)],
+                               capture_output=True, text=True).stdout.strip()
+        place = {"pid": p.pid, "start": start, "kind": kind, "what": "older", "in": "x", "since": time.time()}
+        os.makedirs(line.env["LOFT_CARGO_TURN_DIR"], exist_ok=True)
+        pathlib.Path(line.env["LOFT_CARGO_TURN_DIR"], f"{number:08d}").write_text(json.dumps(place), encoding="utf-8")
+        return p
+
+    line.machine["rooms"] = 2
+    older(1, "cargo", "a build that runs")
+    waits = older(2, "cargo", "cargo_turn.py run -- cargo build")
+    line.cargo("one", 30)
+    line.until("waiting (before it in the line) for older")
+    one = json.loads(pathlib.Path(line.env["LOFT_CARGO_TURN_DIR"], "00000003").read_text(encoding="utf-8"))
+    assert one["kind"] == "check", one
+    waits.kill()
+    line.until("one has the turn")
+    line.cargo("two")
+    line.until("waiting (room for 2) for older")
+
+
 CASES = [(oldest_first, "1"), (as_many_as_there_is_room_for, "1"), (memory_decides_too, "1"),
          (what_a_compile_holds_already_is_not_asked_again, "1"), (the_first_one_starts_whatever_is_free, "1"),
          (nobody_passes_a_check_that_waits, "1"), (a_cargo_under_a_cargo_does_not_wait_for_it, "1"),
          (a_place_ends_with_its_process, "1"), (the_line_that_stands_still_names_who_holds_it, "0.03"),
-         (what_a_place_starts_passes_on_it, "1"), (a_place_is_handed_over, "1")]
+         (what_a_place_starts_passes_on_it, "1"), (a_place_is_handed_over, "1"),
+         (an_older_script_takes_its_turn, "1")]
 
 
 def main():

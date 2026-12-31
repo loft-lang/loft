@@ -397,6 +397,24 @@ pub fn tables(b: ir::Bundle, img: ir::RunImage) {
       store_insts += [orig, mask, d#index];
     }
   }
+  // `@FR-L-CapOwn` — a call that hands a closure over reaches the owning version of whichever
+  // function the slot holds, or that function where its body cannot own it (`scope_by_value`).
+  handed: vector<integer> = [];
+  for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == 1 && len(d_body.code) > 0 {
+      binds::handed_masks(d_body.code[0]!, handed);
+    }
+  }
+  if len(handed) > 0 {
+    for d in b.data.definitions {
+      if d.def_type == 1 && !d.name.contains("@") && (match binds::base(d.returned[0] ?? ir::TyVoid) { TyFunction => true, _ => false }) {
+        for m in handed {
+          store_insts += [d#index, m, binds::owning_instance(b, d#index, m)];
+        }
+      }
+    }
+  }
   img.types = b.types;
   img.store_insts = store_insts;
   img.ops = ops;

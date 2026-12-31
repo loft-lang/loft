@@ -65,8 +65,11 @@ fn has(v: vector<integer>, x: integer) -> boolean {
 // inspect `definitions`/`types` while pushing diagnostics onto `el::El` without aliasing `e.b`.
 pub fn lint_snapshot(b: ir::Bundle) -> ir::Bundle {
   snap = ir::empty_bundle();
+  snap.data.source = b.data.source;
   snap.data.definitions = [for d in b.data.definitions { d }];
   snap.data.bodies = [for d in b.data.bodies { d }];
+  snap.data.imports = [for imp in b.data.imports { imp }];
+  snap.data.use_names = [for u in b.data.use_names { u }];
   snap.types = [for t in b.types { t }];
   // What the headers say of the functions placed from them: without it a placed callee reads as a
   // native here, and a check that asks what it does to its arguments finds nothing.
