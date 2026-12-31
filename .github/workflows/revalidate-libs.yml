@@ -260,7 +260,19 @@ jobs:
         if: ${{ github.event_name != 'pull_request' && !inputs.only }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 loft-src/scripts/thirdparty.py --check --repo "lib/${{ matrix.sub }}"
+          SUB: ${{ matrix.sub }}
+        # Upstream changes read on the library's main count as read: they ask for no release.
+        # A main that cannot be read fails here, rather than being taken for an unread one.
+        run: |
+          set -euo pipefail
+          git -C lib fetch -q --depth=1 origin refs/heads/main
+          main="$RUNNER_TEMP/main-loft.toml"
+          if git -C lib cat-file -e "FETCH_HEAD:$SUB/loft.toml" 2>/dev/null; then
+            git -C lib show "FETCH_HEAD:$SUB/loft.toml" > "$main"
+          else
+            : > "$main"   # the package has left main: only what it published counts
+          fi
+          python3 loft-src/scripts/thirdparty.py --check --repo "lib/$SUB" --main "$main"
 
       # System libraries the lib's native crate links against, declared as `build-deps`
       # in its loft.toml (graphics → libgl-dev, libasound2-dev) and in the manifests of

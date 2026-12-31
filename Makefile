@@ -188,7 +188,7 @@ doctor:
 # beside the binary is compiled for it: `--native`, `--native-wasm` and `--html` compile
 # through the C, so an install carries no runtime library.
 install-artifacts:
-	@scripts/lean_build.sh --bin loft
+	@python3 scripts/cargo_turn.py run -- scripts/lean_build.sh --bin loft
 
 install:
 	@if [ -n "$(SUDO)" ]; then \
