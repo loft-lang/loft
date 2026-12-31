@@ -1278,6 +1278,17 @@ fn keep_objects(used: &std::collections::HashSet<std::path::PathBuf>, dir: &std:
     sweep_unit_objects(dir, used, UNIT_CACHE_KEEP);
 }
 
+/// The front end's samples per file, taken as it ends, its phases printed under `LOFT_TIMING`:
+/// what follows is the C compiler's time.
+fn front_end_samples() -> Vec<(String, u64)> {
+    if std::env::var_os("LOFT_TIMING").is_some() {
+        eprint!("{}", loft::timeout::phase_samples_report());
+    }
+    let front = loft::timeout::file_samples();
+    loft::timeout::checkpoint_phase("compile-c/keys");
+    front
+}
+
 /// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
 /// lines) compiled to an object on its own — the shared one owning the runtime's state
 /// (`LOFT_SPLIT_OWN`), every other using it (`LOFT_SPLIT_USE`) — then the objects linked into
@@ -1312,7 +1323,7 @@ fn split_build(
         .collect();
     let cache = cache.filter(|dir| cache_dir_ready(dir));
     crate::build_times::since_mark("C written", "this process");
-    let front = loft::timeout::file_samples();
+    let front = front_end_samples();
     let units: Vec<&str> = text
         .split(loft::c::SPLIT_UNIT)
         .filter(|u| !u.is_empty())

@@ -859,7 +859,7 @@ impl Definition {
     /// Declared in `default/` — the standard library.
     #[must_use]
     pub fn is_stdlib(&self) -> bool {
-        crate::file_access::is_stdlib_source(self.position.file.as_str())
+        self.position.file.is_stdlib()
     }
 
     #[must_use]
@@ -870,7 +870,7 @@ impl Definition {
         if !self.name.starts_with("n_") || self.is_compiler_written_fn() {
             return false;
         }
-        if crate::file_access::is_stdlib_source(self.position.file.as_str()) {
+        if self.position.file.is_stdlib() {
             return false;
         }
         // Only the AUTHOR's parameters count: `text_return` / `ref_return` add hidden buffers.

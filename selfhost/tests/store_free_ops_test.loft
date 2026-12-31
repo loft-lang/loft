@@ -52,7 +52,7 @@ fn test_every_operator_on_numbers_is_answered_for() {
   open: vector<text> = [];
   seen: vector<text> = [];
   for d in b.data.definitions {
-    if !d.name.starts_with("Op") || !((b.data.bodies[d#index]?.code[0] ?? ir::NdNull) is ir::NdNull) || !numbers(d) { continue; }
+    if !d.name.starts_with("Op") || !((b.data.bodies[d#index]!.code[0] ?? ir::NdNull) is ir::NdNull) || !numbers(d) { continue; }
     asked += 1;
     if known.contains(d.name) {
       seen += [d.name];

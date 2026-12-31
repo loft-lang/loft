@@ -11,7 +11,10 @@
 
 /// Optimised IR to bytecode.
 pub mod compile {
-    pub use crate::compile::{byte_code, byte_code_with_store, close_program, show_code};
+    pub use crate::compile::{
+        byte_code, byte_code_with_store, close_program, generate_bodies, generation_is_observed,
+        prepare_compiled, show_code,
+    };
     pub(crate) use crate::compile::{escape_text, unescape_text};
 }
 

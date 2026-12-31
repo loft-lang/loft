@@ -32,7 +32,7 @@ fn test_every_function_without_a_body_has_a_c_form() {
   asked = 0;
   without: vector<text> = [];
   for d in b.data.definitions {
-    bodyless = (d.code[0] ?? ir::NdNull) is NdNull;
+    bodyless = (b.data.bodies[d#index]!.code[0] ?? ir::NdNull) is NdNull;
     // (A method of an interface, or of a type variable (`#`), is the type's own by the time code is written.)
     owner = if d.parent >= 0 && d.parent < len(b.data.definitions) { b.data.definitions[d.parent]!.def_type } else { -1 };
     if d.def_type != 1 || !bodyless || d.c_sig != "" || d.native != "" || d.name.starts_with("Op") || d.name.contains("#") || owner == INTERFACE { continue; }
