@@ -343,3 +343,8 @@ loop into the branch's temporary without releasing what an earlier pass left the
 **`LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1`** (`@C220`, a refusal, BOTH backends) compiles a call that puts a closure in a
 struct or a `&` closure which outlives the one it calls (`src/scopes/outlived_closures.rs`).  The program then reads a
 released store.  Guard: `L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft`.
+
+**`LOFT_NO_SETTLED_CLOSURES=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) leaves a name that is given another
+name's closure on one path and a call's on the other to release what it holds (`src/scopes/settled_closures.rs`):
+`a = if c { f } else { made(1) }; a = made(2)` then releases the closure `f` holds.  Guard:
+`L-CapOwn/3622-a-name-given-another-names-closure-or-a-calls-releases-only-its-own.loft`.

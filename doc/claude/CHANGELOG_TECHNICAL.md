@@ -10,6 +10,17 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A name given another name's closure releases only its own (loft#3622)
+
+`a = if c { f } else { made(1) }; a = made(2)` displaces a closure that is `f`'s on one path and `a`'s on the other.
+`Parser::name_arm_closures` gives each closure a call makes for such a name one of its own, also where the later
+assignment is a call alone.  `src/scopes/settled_closures.rs` (in loft `scope_settled_closures`) then reads the whole
+frame: where every closure has one owner in the text, the owners release and the other names are borrowers that release
+nothing (`ClosureKeep::borrowers`).  The names the parser gave are declared at the top of the function, and an
+assignment to `a` sets the ones it no longer answers to null, so a displaced closure ends where it is displaced.  No
+store is compared, and such a frame has fewer comparisons than before.  A frame the text does not settle keeps what it
+had.  `LOFT_NO_SETTLED_CLOSURES=1` settles none.
+
 ### A write into a constant is refused however it is spelled (loft#3631)
 
 `Parser::constant_place` (in loft `el_constant_place::of_code`, `of_place`) is the one answer to *which constant does this

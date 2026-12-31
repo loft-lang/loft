@@ -1241,6 +1241,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A name that is given another name's closure, or one a call makes, releases only its own.**  After
+`a = if c { f } else { made(1) }`, the assignment `a = made(9)` released the closure `f` still held, and `f()` then read
+something else or stopped the program.  A closure made for `a` is now released where `a` is given another one, its `drop`
+hook with it, and `f` keeps its own.  A loop that chooses in each pass keeps no closure of an earlier pass (#3622).
+
 **A write into a constant is refused in every spelling.**  With `ROWS = [P { n: 1 }]` at the top of a file,
 `ROWS[0]!.n = 9`, `PRIMES.remove(0)`, `ROWS.sort_by(…)`, `for e in ROWS { e.n = 9 }` and
 `match ROWS[0]! { p: _ => { p.n = 9; } }` compiled, and a compiled program
