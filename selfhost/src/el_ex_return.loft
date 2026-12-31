@@ -575,7 +575,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
           ce_buf = vector_buffer(e, vars);
-          ce_whole = el_ex_deliver::copied_whole(e, v.code, ce_buf, result);
+          ce_whole = el_ex_deliver::whole_copy_into(e, v.code, ce_buf, result);
           if ce_whole != null {
             return ex(ir::NdReturn { inner: ce_whole! }, ir::TyNever);
           }

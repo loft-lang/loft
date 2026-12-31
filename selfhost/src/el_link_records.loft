@@ -360,8 +360,8 @@ pub fn hand_over(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
     hand_over_several(e, v, -1, el_ir::unspan(binds[0]!.read), binds[0]!.def);
     return code;
   }
-  read = member_read(binds[0]!);
-  if !(read is NdNull) && len([for b in binds if member_read(b) != read { 1 }]) == 0 {
+  read = bound_member(binds[0]!);
+  if !(read is NdNull) && len([for b in binds if bound_member(b) != read { 1 }]) == 0 {
     e.link_handed_over = true;
     return read;
   }
@@ -412,7 +412,7 @@ pub fn link_parameters(e: el::El, vars: el_vars::Vars) {
 }
 
 // The list bind `b` names, read from the record held for it.
-fn member_read(b: el::LinkBind) -> ir::Node {
+fn bound_member(b: el::LinkBind) -> ir::Node {
   match el_ir::unspan(b.read) {
     NdCall { def_nr, args } => if b.held >= 0 && len(args) > 0 { ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: b.held }] + args[1..] } } else { ir::NdNull },
     _ => ir::NdNull
