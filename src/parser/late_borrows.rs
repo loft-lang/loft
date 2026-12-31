@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+//! @I58 — Parser (two-pass recursive descent to IR): what a return borrows, settled between the passes.
+//!
 //! `@FR-O-Borrow-Final` (loft#3582) — the parameters a function answers by way of a call pass 1
 //! read before its callee was settled.
 //!
