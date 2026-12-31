@@ -1582,7 +1582,7 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
     }
     cdef = r.b.data.definitions[callee!]!;
     if binds::return_adopts_fresh_store(cdef) || vrec.view_elided
-        || binds::adopts_minted_at_bind(r.b, r.ops.own_ops, f, v, value) {
+        || binds::adopts_minted_at_bind(r.b, r.ops.own_ops, f, v, value, callee) {
       return fa_dec("F9b", -1, -1, -1);
     }
     return fa_dec("F9c", shape_rec, -1, -1);

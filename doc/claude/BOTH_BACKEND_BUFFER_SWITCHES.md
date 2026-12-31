@@ -193,6 +193,10 @@ rebind of the promoted local (plan 51 cluster 3's shape; native guards that free
 `_rb_w_`), which is the plan's B1b.  **`LOFT_NO_ADOPT_FIRST_BIND=1`** restores the copy and
 is the first bisect step for a leak, a double free or a wrong field out of a local bound
 from such a callee; `LOFT_STRICT_STORES=1` and `LOFT_POISON=1` are the falsifiers.
+A call through a function value whose one function is known adopts as the direct call does: both
+dispatchers hand it a null record buffer, so it mints its answer.  **`LOFT_NO_FN_VALUE_ADOPTS=1`**
+copies that answer and releases the original, and a stored reference the answer holds into itself
+then names the released record (`@FR-H-RefHome`).
 
 **Reuse the adopting call's buffer (@PLN164 B1b, `@FR-O-Buffer`, default-ON, both backends,
 scopes pass):** the record-buffer pool now takes those buffers too, so such a callee is handed

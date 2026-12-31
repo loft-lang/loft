@@ -7029,7 +7029,7 @@ impl FnWriter<'_> {
         }
         if data.def(f).return_adopts_fresh_store()
             || self.vars.is_view_elided(v)
-            || ua::adopts_minted_at_bind(data, self.vars, v, x)
+            || ua::adopts_minted_at_bind(data, self.d, self.vars, v, x)
         {
             return None;
         }

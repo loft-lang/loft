@@ -27,6 +27,22 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A second name for a record inside a function's answer is refused where that answer ends.**  With a `reference<T>` that
+a function's answer holds into itself, this compiled and printed `35`, the newer record, or read a released one:
+
+```loft
+c = pick(2);          // pick(i) answers a Bag whose `h.doc` names a record of its own
+b = c;
+c = pick(1);          // ends the record that `b.h.doc` names
+println("{b.h.doc.n}");
+```
+
+It is refused now, with the reason and the way out: read what you need before the next answer, or give the field the record
+type itself, so that it holds its own copy.  A copy made again in every pass (`c = pick(i); b = c;`) stays accepted where
+nothing reads through `b` in between; where the copy stands in an inner loop, which may not run, it is refused.  So is an
+answer of a function value copied into a field, an element or a list (`o.b = f(i)`), as it was for a function called by its
+name (loft#3603).
+
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
 With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
@@ -1240,6 +1256,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A function value's answer keeps the records it refers to.**  `g = fn(q: integer) -> Bag { lit(q) }; b = g(2);` read a
+released record through a `reference<T>` that the answer holds into itself; it gives what `b = lit(2)` gives now
+(loft#3603).
 
 A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
 with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).

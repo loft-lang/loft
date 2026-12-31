@@ -423,8 +423,11 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 choice, a tuple's member, an optional.  A record that lies in the answer itself
                 goes with it, and lasts as long as the answer: a call's buffer until its next
                 call, a variable that takes the answer over while each later assignment of it
-                is such a call again.  Any other assignment ends the record, so a second name
-                that is still read after it is refused.  A call through a function value answers what its function does;
+                is such a call again, of a function that builds its answer in the buffer it is
+                offered.  Any other assignment ends the record, so a second name
+                that is still read after it is refused, unless that name is copied anew after
+                each such assignment, before anything reads through it.  A field, an element or
+                a list takes no answer over: it copies one that ends at its own statement.  A call through a function value answers what its function does;
                 where any function may be meant, it is taken to keep a reference to every
                 argument one could name.  A
                 record reached through a parameter has its home in the caller.  A local
@@ -521,7 +524,10 @@ through calls: what it cannot see, no `deps` can.
   `carried` for a callee's copy of one argument into another; a return buffer holds only until its
   next call refills it).  An answer that holds a reference into itself is a pair of the buffer with
   itself (`Walk::holds_itself`); `Walk::taken_over` gives it the life of the variable that takes it,
-  and `Walk::assigned_later` asks whether another value may still come.  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
+  and `Walk::assigned_later` asks whether another value may still come.  `Walk::refills` reads
+  whether the callee answers the buffer it is offered (`live_buffer::live_buffer_reason`), and
+  `Walk::renewed_with` whether the second name is copied anew before anything reads through it.
+  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
   after the home and admits it to `evacuate`; a hold kept that way carries `evacuated_from`, so
   `Walk::copy` judges a copy taken inside the home's block by the home's life.

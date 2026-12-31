@@ -1475,8 +1475,13 @@ impl Scopes<'_> {
             // takes: the deps are stripped below (the local OWNS the store the callee
             // minted) and its free is guarded by identity against the call's buffer.  One
             // home decides it for the two backends' bind arms too.
-            let adopts_minted =
-                crate::use_analysis::adopts_minted_at_bind(data, function, v, unspanned_value);
+            let adopts_minted = crate::use_analysis::adopts_minted_at_bind(
+                data,
+                self.d_nr,
+                function,
+                v,
+                unspanned_value,
+            );
 
             // @PLN85 `local_source` over-free fix (LOFT_JOIN_OWN): `v` holds an OWNED
             // store (this adopts-fresh call) that a later borrow/join reassignment
