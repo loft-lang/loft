@@ -80,7 +80,16 @@ selfhost_files! {
     the_selfhost_layout_tests_pass => "layout_test.loft",
     the_selfhost_lazy_source_tests_pass => "lazy_source_test.loft",
     the_selfhost_library_programs_tests_pass => "library_programs_test.loft",
+    the_selfhost_library_programs_built_tests_pass => "library_programs_built_test.loft",
+    the_selfhost_library_programs_built_2_tests_pass => "library_programs_built_2_test.loft",
+    the_selfhost_library_programs_built_3_tests_pass => "library_programs_built_3_test.loft",
+    the_selfhost_library_programs_built_4_tests_pass => "library_programs_built_4_test.loft",
+    the_selfhost_library_refusals_tests_pass => "library_refusals_test.loft",
     the_selfhost_library_runs_tests_pass => "library_runs_test.loft",
+    the_selfhost_library_own_editor_tests_pass => "library_own_editor_test.loft",
+    the_selfhost_library_own_map_tests_pass => "library_own_map_test.loft",
+    the_selfhost_library_own_mesh_tests_pass => "library_own_mesh_test.loft",
+    the_selfhost_library_own_times_tests_pass => "library_own_times_test.loft",
     the_selfhost_library_image_tests_pass => "library_image_test.loft",
     the_selfhost_lifetime_report_tests_pass => "lifetime_report_test.loft",
     the_selfhost_live_reload_tests_pass => "live_reload_test.loft",
@@ -128,6 +137,9 @@ selfhost_files! {
     the_selfhost_server_component_tests_pass => "server_component_test.loft",
     the_selfhost_crossed_tests_pass => "crossed_test.loft",
     the_selfhost_https_tests_pass => "https_test.loft",
+    the_selfhost_https_images_tests_pass => "https_images_test.loft",
+    the_selfhost_https_pages_tests_pass => "https_pages_test.loft",
+    the_selfhost_https_waits_tests_pass => "https_waits_test.loft",
     the_selfhost_prompt_line_tests_pass => "prompt_line_test.loft",
     the_selfhost_html_tests_pass => "html_test.loft",
     the_selfhost_optional_library_tests_pass => "optional_library_test.loft",
@@ -215,6 +227,9 @@ selfhost_files! {
     the_selfhost_images_more_tests_pass => "images_more_test.loft",
     the_selfhost_image_refusals_tests_pass => "image_refusals_test.loft",
     the_selfhost_image_content_tests_pass => "image_content_test.loft",
+    the_selfhost_image_kinds_tests_pass => "image_kinds_test.loft",
+    the_selfhost_image_loss_tests_pass => "image_loss_test.loft",
+    the_selfhost_image_reload_tests_pass => "image_reload_test.loft",
     the_selfhost_image_reads_tests_pass => "image_reads_test.loft",
     the_selfhost_image_order_tests_pass => "image_order_test.loft",
     the_selfhost_image_layouts_tests_pass => "image_layouts_test.loft",
@@ -391,7 +406,7 @@ fn selfhost_file_passes(file: &str) {
         warm_libraries();
     }
     if source.contains("\"--native\"")
-        || ["use images;", "use changed_images::"]
+        || ["use images;", "use changed_images::", "use served;"]
             .iter()
             .any(|u| source.contains(u))
     {

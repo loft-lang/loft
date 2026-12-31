@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+//
+// @F16 — the programs of several files beside `tests/lib` that are refused, and what each is told
+// (`lib/loft_testkit/src/library_programs.loft`).  They are refused before they run, so one road is enough.
+use library_programs;
+
+fn test_every_refused_program_is_told_what_is_held_of_it() {
+  seen = library_programs::say_what_is_held(false, "--interpret");
+  assert(seen == 15, "{seen} programs");
+}

@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — a store read over `http` and `https` (@F40): the certificates loft trusts are those of the machine, with
+// `SSL_CERT_FILE` in their place as for curl; a certificate that is not trusted, or names another address, lets no
+// request across; and a paged load reads the pages it needs by range.
+//
+// CHANNEL: the program's lines, its error output, and what the server saw: a request it saw crossed the handshake,
+// and the bytes it sent say whether the image crossed whole.
+// Each case is a program of its own, for the certificates are read once; the programs of one server run at one time.
+// The server is Python with its `ssl`; the tests stop at their first line where there is no bash or no such Python.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib selfhost/src --no-warnings
+use served;
+use process;
+use said;
+
+// A record that holds many others, each with a text on a page of its own.
+const HOLDS = `struct Row {{ name: text, n: integer }}
+struct Rec {{ id: integer, rows: vector<Row> }}
+fn main() {{
+  h: hash<Rec[id]> = [];
+  base = env_variable("BASE") ?? "";
+  if base == "" {{
+    for i in 0..3 {{
+      e = Rec {{ id: i, rows: [] }};
+      for k in 0..100 {{ e.rows += [Row {{ name: "{{i}}-{{k:700}}", n: k }}]; }}
+      h += [e];
+    }}
+    println("WROTE {{store_persist_copy(h, "i.store")}}");
+    return;
+  }}
+  got = store_load_keys(h, "{{base}}/i.store", [1]);
+  sum = 0;
+  for r in h[1]!.rows {{ sum += size(r.name) + r.n; }}
+  println("KEYS {{got}} sum={{sum}}");
+}}
+`;
+
+// Over a link a load costs what it waits, and pages that do not wait for one another are served::asked for together
+// (loft#3478): `depth` is how often it waited.  A page a time, each road waited as often as it served::asked.
+fn waits(r: served::Case, call: text, what: text, most: integer) {
+  at = r.err.find(call) ?? -1;
+  assert(at >= 0, "{what}: `{call}` in {r}");
+  line = r.err[at..].split('\n')[0] ?? "";
+  from = line.find(" depth=") ?? -1;
+  assert(from >= 0, "{what}: {line}");
+  depth = line[from + 7..].split(' ')[0]! as integer? ?? 0;
+  assert(depth > 0 && depth <= most, "{what}: {line}");
+}
+
+// @falsified-at: 47ce70281 — CHANNEL: the `depth` a load tells of itself.  WITNESS: 34 waits for 35 requests
+// interpreted, 46 for 46 compiled, 9 for 29 since.  HOLDS: what is loaded, which was right before too.
+fn test_pages_that_do_not_wait_for_one_another_are_asked_for_together() {
+  if !served::ready() { return; }
+  d = served::made(HOLDS, "WROTE true");
+  for r in served::asked(d, served::Server {}, served::on_both("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096")) {
+    backend = served::BACKENDS[r#index]!;
+    assert(r.out.contains("KEYS 1 sum=75150\n"), "{backend}: {r}");
+    waits(r, "store_load_keys:", backend, 6);
+  }
+  _ = file("{d}/p.loft").write(file("{served::top()}/tests/scripts/1064-load-keys-text.loft").content() ?? "");
+  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/pack", "P1064_MODE=write"])} {process::path(said::beside())} --no-warnings --native {process::path("{d}/p.loft")}";
+  assert(c.run(timeout: 60000).stdout.contains("seeded="), d);
+  for r in served::asked(d, served::Server {}, served::on_both("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096 LOFT_PERSIST_TEST_PATH=$BASE/pack P1064_MODE=batch")) {
+    backend = served::BACKENDS[r#index]!;
+    assert(r.out.contains("loaded=24 chars=1282 len=24 verify=true"), "{backend}: {r}");
+    waits(r, "store_load_keys_text:", backend, 14);
+  }
+  served::dropped(d);
+}
