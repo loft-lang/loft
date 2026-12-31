@@ -642,6 +642,8 @@ fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, rd: integer, 
       NdCallRef => "a function value is called before its last read",
       NdYield => "the function suspends or forks before its last read",
       NdParallel => "the function suspends or forks before its last read",
+      // @FR-O-Proxy asks copy: a local that borrows nothing may release what it held, and the call
+      // then keeps its copy.
       NdSet { var, inner } => if !scope_fn::has(views, var) && (scope_fn::has(kept, var) || (!is_null(inner) && len(scope_fn::depend(scope_fn::tp(f, var))) == 0 && walk_view::reaches(b, k.variants, scope_fn::tp(f, var), rd))) {
         "a record of its type is given a new value before its last read"
       } else {
@@ -818,6 +820,8 @@ fn exits_of(b: ir::Bundle, f: integer, buf: integer) -> Exits {
   while grew {
     grew = false;
     for x in names {
+      // @FR-O-Proxy asks copy: a local that borrows nothing has no home in a parameter, and its
+      // exit builds the answer in the buffer.
       if scope_fn::has(e.local, x) || scope_fn::is_argument(vars, x) || len(scope_fn::depend(scope_fn::tp(vars, x))) == 0 {
         continue;
       }

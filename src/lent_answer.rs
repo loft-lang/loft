@@ -516,6 +516,8 @@ fn disturbs(
             Value::Set(x, rhs)
                 if !views.contains(x)
                     && (kept.contains(x)
+                        // @FR-O-Proxy asks copy: a local that borrows nothing may release what
+                        // it held, and the call then keeps its copy.
                         || !matches!(rhs.unspan(), Value::Null)
                             && vars.tp(*x).depend().is_empty()
                             && reach.reaches(vars.tp(*x))) =>
@@ -625,6 +627,8 @@ impl<'a> Exits<'a> {
         while grew {
             grew = false;
             for (x, all) in &binds {
+                // @FR-O-Proxy asks copy: a local that borrows nothing has no home in a parameter,
+                // and its exit builds the answer in the buffer.
                 if homes.contains_key(x) || vars.is_argument(*x) || vars.tp(*x).depend().is_empty()
                 {
                     continue;
