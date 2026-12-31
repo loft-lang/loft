@@ -624,6 +624,21 @@ changed in every way, more than once, and a `const` one as not changed.
 - Whether two functions are on one circle may not hang on the order the functions are written in.
 - The whole build assumes what a lone file assumes, also where the bodies are there.
 
+### A callee whose header is not there yet
+
+Two files can use each other with no function on a circle: `a.f` calls `b.g`, and `b.h` calls `a.k`.  83 of the elaborator's 137 files that
+use each other are of this kind.  No order of files gives each callee its header first; an order of functions does (`k`, `h`, `g`, `f`).
+
+- **The order of work is that of the functions, across files.**  A file's two texts are put together when its last function is done.
+- **Off a circle nothing is assumed.**  The assumptions above are for a callee on the caller's own circle, and for no other.  A callee that is
+  merely not compiled yet is a mistake of the order: the compile stops and names both functions.  Assuming there would make the
+  answer depend on the order of building.
+- **After an edit the other headers are there, and one may be old**: `h` was compiled when `k` did something else.  A header is read only while
+  each answer on its list still holds.  When one moved, that function is compiled again before its caller, and its file is parsed for it.
+  Each such step goes one call further up, so it ends.
+
+Not tried yet: how many files such a step opens in the elaborator.  Of 73 edits counted, 54 moved no answer at all (claim 7).
+
 ### The register: what is assumed on a circle
 
 Every place where a walk around a circle answered.  Each is looked at again for speed or for fewer refusals once the walks are gone.
