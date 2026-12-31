@@ -1258,7 +1258,6 @@ impl Parser {
     pub(super) fn between_passes(&mut self) {
         crate::timeout::checkpoint_phase("parse/between-passes");
         self.close_late_borrows();
-        self.data.note_swept_borrows();
         // `@FR-Op-Const` (@C205) — every operand type is known now: an operator's read-only
         // operands are `const` in its signature before any call to it is checked.
         self.data.mark_const_operands();
@@ -1316,6 +1315,9 @@ impl Parser {
         self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
         self.settle_list_returns();
+        // `settle_list_returns` is the last step here that changes what a return borrows (the two
+        // below widen locals and report), so this is what the final walk reads.
+        self.data.note_swept_borrows();
         self.widen_late_call_joins();
         self.refuse_variant_mentions();
         // Last: every definition pass 1 parsed now exists, and those numbered from here on
