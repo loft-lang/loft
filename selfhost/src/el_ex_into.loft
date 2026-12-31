@@ -447,7 +447,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     link_handover(e, vars, vt, o);
     return ex(el_ir::v_set(v, o.code), ir::TyRewritten { inner: ir::TyReference { n: d, dep: [] } });
   }
-  // `rebuild_watch` (`arm_rebuild_watch`): a collection field whose value names the local, or a
+  // `rebuild_watch` (`arm_rebuild_watch`): a collection field, or one of an enum with field-carrying
+  // variants (`T?` of a record among them, loft#3278), whose value names the local, or a
   // local viewing its store, would read what the in-place re-init clears (`@FR-E-Asgn`: the
   // right-hand side is computed before the store; `@FR-R-InPlaceLiteral`: a field may read the
   // old value through a view of the same place) — the literal is then parsed again built apart,
@@ -465,7 +466,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             at = el_types::base(el::def(e, d).attributes[a]!.typedef[0]);
             // (`arm_capture_watch`, `@FR-L-CapRebind`: any other field is read before the re-init, but
             // a lambda in it that captures the local holds the old record on.)
-            if if at is TyVector || keyed_kind(at) { el_ex_place_type::names_one_of(e, vars, fe!, watch) } else { captured_in(e, vars, fe!, v) } {
+            if if at is TyVector || keyed_kind(at) || el_types::struct_enum_def(at) >= 0 { el_ex_place_type::names_one_of(e, vars, fe!, watch) } else { captured_in(e, vars, fe!, v) } {
               if e.first_pass {
                 p1_watch_hit = true;
               } else {
@@ -1980,7 +1981,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 list += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
-            } else if el_ex_slot::copies_slot(e, x, sed, r) {
+            } else if el_ex_slot::copies_slot(e, x, sed) {
               if !e.first_pass {
                 list += [el::cl(e, "OpCopyRecord", [x.code, slot_ref, kt])];
               }
@@ -4725,7 +4726,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
               out += [el_ex_slot::nullable_set_null(e, vars, sed, slot_ref)];
             } else if struct_ref(e, el_types::peel_link(nx.tp)) == nullable_payload(e, sed) {
               out += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, nx.code);
-            } else if el_ex_slot::copies_slot(e, nx, sed, r) {
+            } else if el_ex_slot::copies_slot(e, nx, sed) {
               out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
             } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
               return null;

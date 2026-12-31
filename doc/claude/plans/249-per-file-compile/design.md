@@ -559,6 +559,8 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
       caller counts what it handed over as written, and its plain binds of a place in it take
       their copies (`@FR-B-Copy`, `use_analysis::hand_ons`).  Guard:
       `a_placed_callee_answers_what_it_hands_to_a_function_value` (`tests/per_file_build.rs`);
+    - `runs_unseen` says that a call of the function may run code no body names: a function value, a
+      generator, a native (`@FR-B-Copy`, `unseen_code`).  A function that runs none writes no line;
     - a fact can have readers before the scope pass and after it (`disturbed_params_map`
       answers the parser's reshape refusals and the scope pass), so the header carries the
       final body's answer, and beside it, under `<name>@p`, the body-as-parsed answer where

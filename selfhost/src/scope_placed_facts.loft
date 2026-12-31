@@ -28,6 +28,8 @@ use scope_par_writes;
 use scope_place_result;
 use scope_rebind_place;
 use scope_view_walk;
+use scope_fn;
+use unseen_code;
 
 pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
 pub const FACT_APPENDS_ONLY = "appends_only";
@@ -51,6 +53,8 @@ pub const FACT_REMOVES = "removes";
 // (`scope_call_writes::hand_ons`): which function runs is no fact of its body, so the caller counts
 // what it handed over as written (`@FR-B-Copy`).
 pub const FACT_HANDS_ON = "hands_on";
+// A call of the function may run code no body names (`unseen_code`).
+pub const FACT_RUNS_UNSEEN = "runs_unseen";
 pub const FACT_REASSIGNS_REF = "reassigns_ref";
 pub const FACT_FRAME_RECORDS = "frame_records";
 // The function got its text buffer after the second pass, when its callers were already read
@@ -104,6 +108,7 @@ pub const ALL_FACT_NAMES = [
   "tuple_reads",
   "keeps_closure",
   "hands_on",
+  "runs_unseen",
   "removes",
   "par_write",
   "c_refuses",
@@ -273,6 +278,7 @@ pub struct ProgramFacts {
   pub list_forms: vector<text>,
   pub compound: vector<text>,
   pub stored_pairs: vector<text>,
+  pub unseen: vector<boolean>,
   // The walk that judges a parameter dead at a disturbance, and what it keeps per callee.
   pub walker: scope_view_walk::VWCache,
 }
@@ -290,6 +296,7 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     list_forms: st.list_forms,
     compound: st.compound,
     stored_pairs: el_refhome::pair_facts(b),
+    unseen: unseen_code::of_program(b, scope_fn::kids_of(b)).runs,
     walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b)),
   }
 }
@@ -391,6 +398,9 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   }
   if len(hands_on) > 0 {
     out += [FactPair { name: FACT_HANDS_ON, answer: [for p in hands_on { "{p}" }].join(" ") }];
+  }
+  if program.unseen[d]! {
+    out += [FactPair { name: FACT_RUNS_UNSEEN, answer: "" }];
   }
   add_answer(out, FACT_REMOVES, program.removes, d);
   add_answer(out, FACT_PAR_WRITE, program.par_write, d);

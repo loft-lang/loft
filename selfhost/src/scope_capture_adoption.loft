@@ -2165,8 +2165,9 @@ fn claimed_walk(n: ir::Node, f: ir::Function, child_rec: integer, retbuf: intege
 pub fn handed_host_records(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   builds = handed_host_builds(o, b, f, code);
+  made = built_records(o, b, f, code);
   for hb in builds {
-    if hb.leaves || !(hb.handed || (frame_host_borrows() && type_stays(f, builds, hb.record_local))) {
+    if hb.leaves || !(hb.handed || (frame_host_borrows() && type_stays(f, builds, made, hb.record_local))) {
       continue;
     }
     match scope_fn::base(scope_fn::tp(f, hb.record_local)) {
@@ -2196,13 +2197,28 @@ fn record_type(f: ir::Function, w: integer) -> integer {
   match scope_fn::base(scope_fn::tp(f, w)) { TyReference { n: r } => r, _ => -1 }
 }
 
+// `@FR-L-CapOwn` — the closure-record locals of the frame that `code` gives a value.  A literal the
+// parser reads twice leaves the record local of its first reading behind: no closure is ever in it,
+// so it says nothing about where the closures of its type live.  `LOFT_NO_BUILT_RECORDS_ONLY=1`
+// counts it.
+fn built_records(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  every = env_variable("LOFT_NO_BUILT_RECORDS_ONLY") != null;
+  given: vector<integer> = [];
+  for m in lifetimes_of(o, b, code).moments {
+    if m.record < 0 {
+      scope_scan::set_add(given, m.local);
+    }
+  }
+  [for w in 0..scope_fn::count(f) if scope_capture_builds::is_record_local(f, w) && (every || scope_fn::has(given, w)) { w }]
+}
+
 // One type may serve several closures of one text, and the answer is the type's: does every closure
 // of the type of `w` lie in a struct that stays, and capture only what the frame names for as long
 // as the struct lives?
-fn type_stays(f: ir::Function, builds: vector<HandedBuild>, w: integer) -> boolean {
+fn type_stays(f: ir::Function, builds: vector<HandedBuild>, made: vector<integer>, w: integer) -> boolean {
   r = record_type(f, w);
-  for w2 in 0..scope_fn::count(f) {
-    if !scope_capture_builds::is_record_local(f, w2) || record_type(f, w2) != r {
+  for w2 in made {
+    if record_type(f, w2) != r {
       continue;
     }
     if len([for hb in builds if hb.record_local == w2 && !hb.leaves && hb.outlived { 1 }]) == 0 {
@@ -2222,13 +2238,14 @@ pub fn borrowed_beside_its_own(o: scope_scan::Ops, b: ir::Bundle, f: ir::Functio
     return out;
   }
   builds = handed_host_builds(o, b, f, code);
+  made = built_records(o, b, f, code);
   for hb in builds {
     r = record_type(f, hb.record_local);
     if hb.leaves || r < 0 || scope_fn::has(whole, r) {
       continue;
     }
     for c in hb.outlived_by {
-      if is_a_store(b, f, c) && type_borrows(f, builds, r, c) {
+      if is_a_store(b, f, c) && type_borrows(f, builds, made, r, c) {
         scope_scan::set_add(out, r * 65536 + c);
       }
     }
@@ -2248,9 +2265,9 @@ fn is_a_store(b: ir::Bundle, f: ir::Function, c: integer) -> boolean {
 
 // The type's answer again: does every closure of type `r` that captured `c` lie in a struct that stays
 // and that `c` outlives?
-fn type_borrows(f: ir::Function, builds: vector<HandedBuild>, r: integer, c: integer) -> boolean {
-  for w in 0..scope_fn::count(f) {
-    if !scope_capture_builds::is_record_local(f, w) || record_type(f, w) != r {
+fn type_borrows(f: ir::Function, builds: vector<HandedBuild>, made: vector<integer>, r: integer, c: integer) -> boolean {
+  for w in made {
+    if record_type(f, w) != r {
       continue;
     }
     if len([for hb in builds if hb.record_local == w && !hb.leaves && (scope_fn::has(hb.outlived_by, c) || !scope_fn::has(hb.captured, c)) { 1 }]) == 0 {
