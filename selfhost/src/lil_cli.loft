@@ -277,9 +277,11 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
 fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" } else { "" }}" }
 
 // A program that is edited while it runs asks its next instance of the source, the libraries and the driver named here
-// (`engine_host::rebuild_start`); what the caller already named stands.
+// (`engine_host::rebuild_start`); what the caller already named stands.  The libraries are told in full: the program runs
+// in the folder of its source, not in the caller's.
 fn tell_its_source(file_name: text, lib_dirs: vector<text>) {
-  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
+  libs = [for d in lib_dirs { lil_test_run::canonical_path(d) }];
+  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={libs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
     at = told.find("=")!;
     if (env_variable(told[0..at]) ?? "") == "" { crt::set_env(told[0..at], told[at + 1..size(told)]); }
   }

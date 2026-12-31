@@ -15,7 +15,7 @@ fn test_the_files_of_a_page() { called::holds("calls_embeds", 5); }
 
 // Pages: each program is built with `--html` beside seven others, and its module is run by node with the page's own
 // parts — what it prints, its files, clocks and stops, and what a build refuses.  Four are WASI modules.
-fn test_a_page_runs_its_program() { called::holds("calls_pages", 31); }
+fn test_a_page_runs_its_program() { called::holds("calls_pages", 32); }
 
 // What a page hands to its own script (`deliver`): records, collections, narrow numbers and values that stay shared.
 fn test_a_page_hands_its_values_over() { called::holds("calls_delivered", 17); }

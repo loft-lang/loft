@@ -132,6 +132,7 @@ selfhost_files! {
     the_selfhost_isolated_stair_tests_pass => "isolated_stair_test.loft",
     the_selfhost_numbers_apart_tests_pass => "numbers_apart_test.loft",
     the_selfhost_served_programs_tests_pass => "served_programs_test.loft",
+    the_selfhost_unwritable_place_tests_pass => "unwritable_place_test.loft",
     the_selfhost_stdlib_c_forms_tests_pass => "stdlib_c_forms_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
     the_selfhost_new_tests_pass => "new_test.loft",

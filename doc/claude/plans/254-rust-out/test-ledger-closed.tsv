@@ -4755,3 +4755,14 @@ multiplayer_v3.rs	v3_http_routing	closed: selfhost/tests/served_programs_test.lo
 multiplayer_v3.rs	v3_full_game_over_websocket	closed: selfhost/tests/served_programs_test.loft::test_a_game_is_played_over_the_port_that_serves_the_page
 c_emit.rs	every_stdlib_native_has_a_c_arm_or_a_named_refusal	closed: selfhost/tests/stdlib_c_forms_test.loft::test_every_function_without_a_body_has_a_c_form
 store_diff.rs	the_store_differential_reports_its_plant_and_passes_agreeing_stores	output: waits for row 45 of PORT_WORK (`LOFT_STORE_DUMP`)
+c_emit.rs	a_backend_finds_the_layers_header_wherever_the_two_are_installed	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of its name in `said/calls_bindings.txt`)
+c_emit.rs	native_c_writes_a_wasm_module_a_wasi_host_runs	closed: selfhost/tests/called_pages_test.loft::test_a_page_runs_its_program (the case of its name in `said/calls_pages.txt`; Node is the WASI host)
+par_contexts.rs	loops_at_once_race_on_nothing_under_thread_sanitizer	closed: selfhost/tests/called_built_test.loft::test_the_c_of_a_program_compiled_by_itself (the case of its name in `said/calls_built.txt`)
+doc_command.rs	out_flag_redirects_the_output	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (the case of its name in `said/calls_own_modules.txt`)
+per_file_place.rs	a_program_in_a_directory_its_user_cannot_write_in_runs	closed: selfhost/tests/unwritable_place_test.loft::test_a_program_in_a_folder_its_user_cannot_write_in_runs
+per_file_place.rs	a_program_runs_where_the_cache_cannot_be_written_either	closed: selfhost/tests/unwritable_place_test.loft::test_a_program_runs_where_its_caches_cannot_be_written_either
+c_emit.rs	a_file_unit_built_from_headers_equals_the_whole_builds_cut	output: waits for the per-file build of @PLN253 (the port's unit built from headers declares defaults that its cut of the whole build does not)
+per_file_build.rs	a_placed_callee_answers_whether_it_runs_a_function_value	output: waits for the per-file build of @PLN253 (the keys of a header file)
+c_emit.rs	builds_at_the_same_time_compile_a_shared_unit_once	output: waits for row 60 of PORT_WORK (builds at the same time share one compile of a unit)
+engine_host_kernel.rs	s5_local_swap_hands_over	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (the case of its name in `said/calls_own_modules.txt`)
+engine_host_kernel.rs	s5_c_local_swap_hands_over	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (the case of its name in `said/calls_own_modules.txt`)

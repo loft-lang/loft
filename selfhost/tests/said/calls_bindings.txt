@@ -819,3 +819,50 @@ sqlite float wrote=7 exact=6/7 inlined=false plain=true
 schema ok
 --- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/schema_pure.loft
 schema ok
+=== a_backend_finds_the_layers_header_wherever_the_two_are_installed
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab/src lctab-0.1.0/src
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab/c lctab-0.1.0/c
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab/loft.toml lctab-0.1.0/loft.toml
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab_a/src lctab_a-0.1.0/src
+--- copy <loft>/tests/fixtures/c_abi/pkg/lctab_a/c lctab_a-0.1.0/c
+--- file lctab_a-0.1.0/loft.toml
+[package]
+name = "lctab_a"
+version = "0.1.0"
+
+[library]
+entry = "src/lctab_a.loft"
+
+[c]
+shim = "c/lctab_a.c"
+
+[dependencies]
+lctab = { path = "../lctab-0.1.0" }
+--- file app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+lctab = { path = "../lctab-0.1.0" }
+lctab_a = { path = "../lctab_a-0.1.0" }
+--- file app/src/main.loft
+use lctab_a;
+use lctab;
+fn main() {
+  println("{lctab::use_backend(lctab_a::table())} {lctab::apply(4)} {lctab::name()}");
+}
+--- lacks lctab_a-0.1.0/src/lctab_a.loft
+use lctab
+--- loft 0 LOFT_PER_FILE=1 XDG_CACHE_HOME=<d>/cache --interpret <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=1 XDG_CACHE_HOME=<d>/cache --interpret <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=0 XDG_CACHE_HOME=<d>/cache --native <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=0 XDG_CACHE_HOME=<d>/cache --native <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=1 XDG_CACHE_HOME=<d>/cache --native <d>/app/src/main.loft
+true 19 lctab_a
+--- loft 0 LOFT_PER_FILE=1 XDG_CACHE_HOME=<d>/cache --native <d>/app/src/main.loft
+true 19 lctab_a

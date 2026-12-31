@@ -882,3 +882,25 @@ wrote p.html (%%)
 ok
 exports: %%loft_start%%
 loft_start: OK
+=== native_c_writes_a_wasm_module_a_wasi_host_runs
+--- needs node wasi
+--- file w.loft
+struct P { k: integer, v: text }
+fn main() {
+  s = 0;
+  for i in 1..=10 { s += i * i; }
+  t = "";
+  for i in 0..4 { t += "{i}-"; }
+  h: hash<P[k]> = [P { k: 7, v: "seven" }];
+  println("{s} {t} {h[7].v}");
+}
+--- file run.mjs
+import fs from "node:fs";
+import { WASI } from "node:wasi";
+process.removeAllListeners("warning");
+const wasi = new WASI({ version: "preview1", args: ["p"], env: {}, preopens: {} });
+const { instance } = await WebAssembly.instantiate(fs.readFileSync(process.argv[2]), wasi.getImportObject());
+process.exitCode = wasi.start(instance);
+--- loft 0 --native-c --native-wasm <d>/w.wasm <d>/w.loft
+--- node 0 <d>/run.mjs <d>/w.wasm
+385 0-1-2-3- seven

@@ -26,7 +26,7 @@ fn test_two_modules_of_one_name() { called::holds("calls_module_names", 7); }
 fn test_the_files_of_a_package() { called::holds("calls_package_layout", 2); }
 
 // What `use` finds of a package's own modules, of `use self::` and of another package's of the same name.
-fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 25); }
+fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 29); }
 
 // Imports across several libraries, and the process library.
 fn test_what_programs_over_libraries_answer() { called::holds("calls_libraries", 20); }

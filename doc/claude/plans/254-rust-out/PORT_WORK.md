@@ -586,6 +586,7 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 57 | `--dev-soft-halt`, for `tuxedo-porter`: an interpreted run tells the line and not the column, and under `--native` the compiler's own folding of constants writes `soft-halt:` lines into the user's output | open: two Rust tests name this row |
 | 58 | The standard library as one compiled C unit that an interpreted run calls (`src/compiled_stdlib.rs`, `LOFT_STDLIB_UNIT_DIR`) | open: a speed-up; the answers are the same without it. `stdlib_unit.rs` names this row |
 | 59 | The debugger, for `tuxedo-porter`: a link to a narrow place shows the value behind it where the Rust shows `<&u8>`, and setting a narrow place of a record through the prompt tells nothing where the Rust answers | open: `frame_readers.rs` names this row |
+| 60 | Builds at the same time share one compile of a unit: the Rust claims a unit, and a second build waits for it (`compiled by another build`); the port has no claim, so three builds at once compile `runtime` three times | open: the answers are the same, the work is not. `c_emit.rs::builds_at_the_same_time_compile_a_shared_unit_once` names this row |
 
 **Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
 Rust first.
