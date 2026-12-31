@@ -10502,8 +10502,22 @@ fn main() {
         p.data.open_world = true;
     }
     let t_byte_code = std::time::Instant::now();
-    compile::byte_code_with_store(&mut state, &mut p.data, warm_store.as_ref());
-    build_times::since_mark("bytecode", "this process");
+    // A compiled run reads no bytecode: it is generated only where the run falls back to the
+    // interpreter below.  What listens to the generator itself, or takes its code or the slots it
+    // places (a program image), has it now.
+    let bytecode_later = (native_mode || native_emit.is_some())
+        && !check_ends_before_native
+        && emit_run_image.is_none()
+        && emit_image.is_none()
+        && placed_libs.is_empty()
+        && !compile::generation_is_observed();
+    if bytecode_later {
+        compile::prepare_compiled(&mut state, &mut p.data, warm_store.as_ref());
+        build_times::since_mark("program closed", "this process");
+    } else {
+        compile::byte_code_with_store(&mut state, &mut p.data, warm_store.as_ref());
+        build_times::since_mark("bytecode", "this process");
+    }
     loft::platform::phase("byte_code", t_byte_code.elapsed().as_secs_f64());
     // @PLN91 — the run image is taken from the bytecode as the interpreter would run it.
     if let Some(out) = &emit_run_image {
@@ -11903,6 +11917,9 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
              unset LOFT_REQUIRE_NATIVE to allow interpreter fallback."
         );
         std::process::exit(loft::exit_code::REFUSED);
+    }
+    if bytecode_later {
+        compile::generate_bodies(&mut state, &mut p.data, warm_store.as_ref());
     }
 
     // Initialize the runtime logger

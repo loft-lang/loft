@@ -1310,6 +1310,7 @@ pub(crate) fn splice(
     prepared: &Prepared,
     abs_file: &str,
 ) -> Result<String, String> {
+    loft::timeout::checkpoint_phase("per-file/splice");
     let placed: HashSet<String> = data
         .placed_sources
         .iter()

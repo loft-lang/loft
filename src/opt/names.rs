@@ -418,8 +418,7 @@ fn fn_ident(
     // function of the same name (@C97), and only the definitions this crate EMITS share its flat
     // namespace — renaming the runtime's call left it calling a symbol
     // nothing defines.
-    let runtime_provided = *def_body.code() == crate::data::Value::Null
-        && crate::file_access::is_stdlib_source(def.position().file.as_str());
+    let runtime_provided = *def_body.code() == crate::data::Value::Null && def.is_stdlib();
     // @PLN249 B10b — a per-file build compiles a file apart from the program's others, so a
     // function's name may not depend on which other files define the same name: every one
     // outside the standard library carries its file, which every program loads whole.
