@@ -64,6 +64,7 @@ fn no_such_field(e: el::El, at: integer, fname: text, vd: integer) {
   }
 }
 
+// `@FR-P-Alt-Same` — may one name be bound as `a0` in one pattern and as `b0` in another of the arm?
 pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
   b = el_types::without_deps(b0);
@@ -409,7 +410,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
 
-// The join of two branches' integer capture types: the range holding both (no forced width
+// The join of two branches' integer capture types (`@FR-P-Alt-Same`): the range holding both (no forced width
 // where they differ).
 fn alt_join(a: ir::TypeT, b: ir::TypeT) -> ir::TypeT {
   sa = match a { TyInteger { spec } => spec, _ => i32_spec() };
@@ -444,6 +445,7 @@ fn branch_test(e: el::El, at: ir::Node, br: el_ex_match::AltBranch) -> ir::Node 
 
 // `parse_slice_alternation_element` over any struct-enum value `at` (slice element, tuple element,
 // or field read — `@FR-P-Alt`): returns its tag-or condition, conditional field binds, and aliases.
+// A branch may capture the whole element it matched, `a:V | b:W` (`@FR-G-Pat-Prec`).
 // The alternation commits to its first match: one condition, so a guard that rejects it rejects
 // the arm, with no retry of the next alternative (@C162).
 // `sed` may be a plain STRUCT (loft#3156): its alternatives have no tag, so each asks its fields'
@@ -721,10 +723,10 @@ pub fn rep_group(e: el::El, n: integer) -> integer {
 // `parse_slice_repetition` over a vector (no cursor): the run `( [x:] V [{ f, … }] )*` (or `+`,
 // with an optional separator `(Sep)`) from the head's end, a `_rep_end_N` local stepping over the
 // elements that are `V`; the arm matches where the run reaches the fixed tail (or, with a
-// `..rest` after the tail, where the tail fits after it).  The tail is read from the end, or
-// forward from the run's end when a rest follows; a variant there is tested and bound, a name
+// `..rest` after the tail, where the tail fits after it).  The tail is read from the end
+// (`@FR-P-Whole`), or forward from the run's end when a rest follows (`@FR-P-Seq`); a variant there is tested and bound, a name
 // bound — and a fixed head before the run likewise, at its own positions.  Once the arm commits,
-// a capture collects the run's elements, a `{ f }` the run's fields, and the rest what follows
+// a capture collects the run's elements, a `{ f }` the run's fields (`@FR-P-Rep-Ty`), and the rest what follows
 // the tail — each a fresh vector.  An alternation or a `?` group, a literal and a cursor subject
 // are refused by name.
 #long "inherited"
@@ -2273,6 +2275,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
       }
       r.code
     },
+    // `@FR-P-Range`
     PRange { lo, hi, inclusive } => {
       if lo == null || hi == null || enum_subject {
         el::refuse(e, "an open range pattern");

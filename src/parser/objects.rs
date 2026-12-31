@@ -5660,7 +5660,7 @@ impl Parser {
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
             }
             self.vars.defined(for_var);
-            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
             let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
             // length (`@FR-I-For`), as the statement `for` and the comprehension end.
@@ -9556,6 +9556,11 @@ impl Parser {
             );
             Type::Reference(td_nr, crate::data::Deps::none())
         } else {
+            // `@FR-O-Borrow-Final` — pass 1 has no place for a literal that is an answer: it
+            // ends in no value, or its last field's value would be read as the answer.
+            if self.first_pass && *code == Value::Null && crate::keys::late_borrows() {
+                list.push(Value::Null);
+            }
             *code = Value::Insert(list);
             Type::Rewritten(Box::new(Type::Reference(td_nr, crate::data::Deps::none())))
         }

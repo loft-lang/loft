@@ -1467,6 +1467,15 @@ impl Scopes<'_> {
         }
     }
 
+    /// `@FR-L-CapOwn` — the closure a function value answers in an arm is the binding's, as the one a
+    /// call by name answers is: a temp that held it too would release it a second time.
+    /// `LOFT_NO_ARM_CLOSURE_BINDING=1` gives it the temp.
+    fn binding_takes_closure(bound: u16, function: &Function) -> bool {
+        bound != u16::MAX
+            && matches!(function.tp(bound).base(), Type::Function(..))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_CLOSURE_BINDING").is_some())
+    }
+
     /// What gives this arm tail a binding of its own, or `None` where the arm keeps the value
     /// it has.  The answer is what the SINGLE bind `t = <tail>` would leave `t` holding, and
     /// the temp is bound by that single bind's own lowering — nothing here re-derives a copy:
@@ -1552,6 +1561,7 @@ impl Scopes<'_> {
                     _ => None,
                 }
             }
+            Value::CallRef(_, _) if Self::binding_takes_closure(bound, function) => None,
             Value::CallRef(_, _) => self
                 .arm_callref_lift_type(tail, data, function)
                 .map(ArmBind::Bind),

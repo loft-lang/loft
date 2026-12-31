@@ -1,0 +1,8 @@
+uncarried	0
+port	selfhost/src/el_ex_link.loft
+port	selfhost/src/el_ex_closure.loft
+registered	@FR-F-Return	The port keeps the rule in this file.	selfhost/src/scope_free_vars.loft
+registered	@FR-L-Null	The port keeps the rule in this file.	selfhost/src/el_ex_into.loft
+registered	@FR-L-OutOfLine	The port keeps the rule in this file.	selfhost/src/el_schema.loft
+registered	@I58	a catalogue tag, not a rule: each port file carries its own subsystem tag
+registered	@PLN239	A plan tag; the port names the plan in this file.	selfhost/src/scope_variants.loft

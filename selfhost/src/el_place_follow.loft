@@ -54,9 +54,9 @@ struct NamedPlace {
   place: el_walk_rec::ReplacePlace
 }
 
-struct KnownNumber {
-  v: integer,
-  n: integer
+pub struct KnownNumber {
+  pub v: integer,
+  pub n: integer
 }
 
 // The body a followed place or a move of its lists stands in.
@@ -69,7 +69,7 @@ pub struct FollowBody {
   // The name the followed place is held in, whose own writes are no moves; -1 for none.
   pub held: integer,
   // The parameters a call gave a number.
-  numbers: vector<KnownNumber>
+  pub numbers: vector<KnownNumber>
 }
 
 // `at` (counted from the end of `list` where negative) names the element `index` follows.
@@ -363,11 +363,11 @@ fn what_it_names(e: el::El, f: ir::Function, v: integer, rhs: ir::Node) -> Named
 // one of them is not known.  `past`: such a name lies past an element read, so which element it names is not
 // known here.
 struct PastNames {
-  place: el_walk_rec::ReplacePlace,
+  pub place: el_walk_rec::ReplacePlace,
   past: boolean
 }
 
-fn past_names(place: el_walk_rec::ReplacePlace, body: FollowBody) -> PastNames {
+pub fn past_names(place: el_walk_rec::ReplacePlace, body: FollowBody) -> PastNames {
   cur = place;
   past = false;
   for _ in 0..8 {
@@ -705,32 +705,183 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
     }
     // Placed from its header, which says whether it reorders such a list or puts another record in the
     // place of one.
-    for h in handed {
-      if placed_moves(e, d, h) {
-        return stops(OTHER_FILE);
-      }
+    if len([for h in handed if placed_moves(e, d, h) { 1 }]) == 0 {
+      return nothing();
     }
-    return nothing();
+    if list_form_serves(e, d, handed) == null {
+      return stops(OTHER_FILE);
+    }
   }
   Event { kind: EV_CALL, why: "", level: -1, conds: [], d: d, handed: handed }
 }
 
 fn placed_moves(e: el::El, d: integer, handed: Handed) -> boolean {
   fact = own::placed_fact(e.b, d, "walk_effects") ?? return true;
-  if fact == own::ABSENT {
+  fact != own::ABSENT && len([for t in fact.split(' ') if effect_meets(e, t, handed) { 1 }]) > 0
+}
+
+// Is `token` of the header's line `walk_effects` a move of a list `handed` lies in?
+fn effect_meets(e: el::El, token: text, handed: Handed) -> boolean {
+  if !(token.starts_with("r") || token.starts_with("m")) || el_walk_effects::token_slot(token) != handed.param {
     return false;
   }
+  steps = el_walk_effects::steps_of(e, el_walk_effects::after_equals(token));
+  len(steps) <= len(handed.below.steps)
+    && len([for s in steps if s.kind != el_walk_places::STEP_DEEPER && !same_step(s, handed.below.steps[s#index]!) { 1 }]) == 0
+}
+
+// How a form's name says what it follows: the parameter, and each step to the element.
+pub fn spelled(h: Handed) -> text {
+  out = "_{h.param}";
+  nth = 0;
+  for s in h.below.steps {
+    if s.kind == el_walk_places::STEP_FIELD {
+      out += "f{s.offset}";
+    } else if s.kind == el_walk_places::STEP_TUPLE {
+      out += "t{s.offset}";
+    } else if s.kind == el_walk_places::STEP_OPEN {
+      out += "o{s.offset}";
+    } else if s.kind == el_walk_places::STEP_DEEPER {
+      out += "d";
+    } else {
+      keyed = nth < len(h.below.levels) && h.below.levels[nth]!.index < 0;
+      if keyed {
+        out += "k";
+        for k in h.below.levels[nth]!.keys {
+          out += spelled_key(k);
+        }
+      } else {
+        out += "i";
+      }
+      nth += 1;
+    }
+  }
+  out
+}
+
+// A key in a form's name; one whose value is not known here is `x`, as no move is judged by it.
+fn spelled_key(key: ir::Node) -> text {
+  match el_ir::unspan(key) {
+    NdInt { n } => "_{n}",
+    NdLong { n } => "_{n}",
+    NdEnum { ord } => "_{ord}",
+    NdBoolean { b } => if b { "_1" } else { "_0" },
+    NdText { s } => {
+      out = "_t";
+      for k in 0..s.size() {
+        out += "{s.byte_at(k):02x}";
+      }
+      out
+    },
+    _ => "_x"
+  }
+}
+
+// ── The form of a function another file calls (`<name>@pl_<parameter>f<offset>…i`) ─────────────
+//
+// `@FR-E-Place`, `@FR-F-Order` — it follows an element of one list that lies in plain fields of a
+// parameter, a fact of the function alone: the file that holds the function makes one for each such
+// list its body moves (`el_place_list_form::make_list_forms`), and its header holds the form.
+
+// The first list `h` names, where it lies in plain fields of the parameter.
+fn first_list(h: Handed) -> Handed? {
+  level = h.below.levels[0] ?? return null;
+  if level.index < 0 || len([for s in h.below.steps[0..level.pos] if s.kind != el_walk_places::STEP_FIELD { 1 }]) > 0 {
+    return null;
+  }
+  under = el_walk_rec::FollowPlace { valid: true, root: h.below.root, steps: h.below.steps[0..level.pos + 1], levels: [level] };
+  Handed { param: h.param, below: under, from: 0, conds: h.conds }
+}
+
+pub fn list_form_name(e: el::El, d: integer, list: Handed) -> text {
+  "{el::def(e, d).name}@pl{spelled(list)}"
+}
+
+// The list whose form of `d` serves a caller that reaches its place through `handed`: the one list on the way
+// that `d` moves.
+pub fn list_form_serves(e: el::El, d: integer, handed: vector<Handed>) -> Handed? {
+  if len(handed) != 1 {
+    return null;
+  }
+  h = handed[0]!;
+  list = first_list(h) ?? return null;
+  if list.param >= written_params(el::def(e, d)) {
+    return null;
+  }
+  if el_ir::unspan(body_of(e, d)) is NdNull {
+    return if placed_list_form(e, d, list) >= 0 && moves_no_other_list(e, d, h, list) { list } else { null };
+  }
+  one = effect_below(e, d, list);
+  if one.why != "" || !one.moves || !same_effect(one, effect_below(e, d, h)) {
+    return null;
+  }
+  list
+}
+
+// What `d` does to the element `h` names, whichever element of a list on the way a caller has.
+fn effect_below(e: el::El, d: integer, h: Handed) -> FollowEffect {
+  none: vector<integer?> = [for _ in el::def(e, d).attributes { null }];
+  seen: vector<text> = [];
+  callee_effect(e, d, none, [Handed { param: h.param, below: h.below, from: h.from, conds: [] }], seen)
+}
+
+fn same_effect(a: FollowEffect, b: FollowEffect) -> boolean {
+  a.why == b.why && a.moves == b.moves && a.ends == b.ends && a.takes == b.takes && a.shifts == b.shifts && a.insert == b.insert && a.remove == b.remove
+    && a.reverse == b.reverse && a.renew == b.renew && a.again == b.again
+}
+
+// The form of `d`, placed from its header, that follows an element of `list`; -1 for none.
+fn placed_list_form(e: el::El, d: integer, list: Handed) -> integer {
+  def = el::def(e, d);
+  el::source_nr(e, def.source, el::made_key(list_form_name(e, d, list), def.made))
+}
+
+// Does `d`, placed from its header, move nothing on the way to the place of `h` but `list`?
+fn moves_no_other_list(e: el::El, d: integer, h: Handed, list: Handed) -> boolean {
+  fact = own::placed_fact(e.b, d, "walk_effects") ?? return false;
   for t in fact.split(' ') {
-    if !(t.starts_with("r") || t.starts_with("m")) || el_walk_effects::token_slot(t) != handed.param {
+    if !effect_meets(e, t, h) {
       continue;
     }
     steps = el_walk_effects::steps_of(e, el_walk_effects::after_equals(t));
-    if len(steps) <= len(handed.below.steps)
-      && len([for s in steps if s.kind != el_walk_places::STEP_DEEPER && !same_step(s, handed.below.steps[s#index]!) { 1 }]) == 0 {
-      return true;
+    if len(steps) + 1 != len(list.below.steps) || len([for s in steps if s.kind == el_walk_places::STEP_DEEPER { 1 }]) > 0 {
+      return false;
     }
   }
-  false
+  true
+}
+
+// What `d`, placed from its header, does to the element `handed` names, as the fact of its form says
+// (`el_place_list_form::list_form_fact`).
+fn placed_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vector<Handed>) -> FollowEffect {
+  list = list_form_serves(e, d, handed) ?? return stopped(OTHER_FILE);
+  form = placed_list_form(e, d, list);
+  if form < 0 {
+    return stopped(OTHER_FILE);
+  }
+  fact = own::placed_fact(e.b, form, "list_form") ?? own::ABSENT;
+  if fact == own::ABSENT {
+    return stopped(OTHER_FILE);
+  }
+  space = fact.find(" ") ?? fact.size();
+  kinds = fact[0..space];
+  at: integer? = null;
+  if space + 2 <= fact.size() {
+    n = fact[space + 2..fact.size()] as integer ?? -1;
+    at = if fact[space + 1..space + 2] == "=" { n } else { numbers[n] };
+  }
+  level = list.below.levels[0]!;
+  out = no_effect();
+  out.moves = true;
+  out.ends = kinds.contains("e");
+  out.takes = at != null && level.is_written && level.written == at!;
+  out.shifts = if kinds.contains("2") { 2 } else { 1 };
+  out.insert = kinds.contains("i");
+  out.remove = kinds.contains("r");
+  out.reverse = kinds.contains("v");
+  out.renew = kinds.contains("w");
+  out.again = kinds.contains("a");
+  out
 }
 
 // The part of `follow` below a parameter handed its first `steps` steps, added to `out`; `front` is what the
@@ -897,6 +1048,10 @@ fn stopped(why: text) -> FollowEffect {
 
 pub fn callee_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
   def = el::def(e, d);
+  if el_ir::unspan(body_of(e, d)) is NdNull {
+    does = placed_effect(e, d, numbers, handed);
+    return if does.why == "" && answers_beside_a_move(e, d, handed) { stopped(BESIDE_A_MOVE) } else { does };
+  }
   params = el_walk_places::fn_arguments(def.variables);
   out = no_effect();
   facts = FollowBody { names: [], targets: [], captures: [], held: -1, numbers: [] };
@@ -951,10 +1106,15 @@ pub fn callee_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: v
   if len(handed) > 1 && under_a_condition {
     return stopped("two ways to the list");
   }
-  if under_a_condition && !((el_types::base(answer) is TyVoid) || el_ex_base::is_scalar(el_types::base(answer))) {
-    return stopped("a list or record answered beside a move in an element");
-  }
-  out
+  if answers_beside_a_move(e, d, handed) { stopped(BESIDE_A_MOVE) } else { out }
+}
+
+const BESIDE_A_MOVE = "a list or record answered beside a move in an element";
+
+// Does `d`, which moves the followed element only under a condition, answer a list or a record?
+fn answers_beside_a_move(e: el::El, d: integer, handed: vector<Handed>) -> boolean {
+  answer = el_types::base(returned_type(e, d));
+  len([for h in handed if len(h.conds) > 0 { 1 }]) > 0 && !((answer is TyVoid) || el_ex_base::is_scalar(answer))
 }
 
 // The followed place `place` names, each index not yet in a variable standing as 65534 and below; not `valid`

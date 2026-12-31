@@ -3379,7 +3379,19 @@ use a separate collection or add after the loop"
             // A call through a function value has no buffer of the caller's to deliver into, so
             // the store it answers belongs to nobody the joined value could name: the bind is
             // written out in the arm, which gives the answer the owner `x = f()` gives it.
-            Value::CallRef(..) if crate::keys::opaque_call_tail_lift() => Some(true),
+            // One that answers a place (`fn(&vector<E>) -> &vector<E>`) has an owner, the
+            // argument's: it is judged as the same call by name is (`@FR-B-RefType-Return`), and
+            // a bind of its own would release that owner's store (loft#3624).
+            // `LOFT_NO_PLACE_ANSWER_ARM=1` writes it out.
+            Value::CallRef(_, args)
+                if crate::keys::opaque_call_tail_lift()
+                    && (crate::env_once!(
+                        std::env::var_os("LOFT_NO_PLACE_ANSWER_ARM").is_some()
+                    ) || !crate::use_analysis::callref_answers_a_place(&self.vars, node)
+                        || args.iter().any(|a| a.reads_var(var_nr))) =>
+            {
+                Some(true)
+            }
             // `@FR-O-Detach` — so is one that reads the local it replaces: from the second
             // evaluation the local views the buffer the call is handed, and only a bind of its
             // own swaps that buffer for another before the call clears it.
@@ -3947,15 +3959,23 @@ use a separate collection or add after the loop"
             };
             if let Some(at) = at {
                 let holders = self.group_holders(to, Some(parent_tp));
-                let resets = self.group_sibling_resets(&holders);
+                let resets = if holders.iter().any(|h| h.link.is_some()) {
+                    self.group_clear(&holders)
+                } else {
+                    self.group_sibling_resets(&holders)
+                };
                 let mut ls = match std::mem::replace(code, Value::Null) {
                     Value::Insert(ls) => ls,
                     other => vec![other],
                 };
+                already_reset = !self.files_in_group(&ls[at..], &holders);
                 ls.splice(at..at, resets);
                 *code = Value::Insert(ls);
-                already_reset = true;
             }
+        }
+        if let Some(h) = holders.iter().find(|h| h.link.is_some()) {
+            self.append_by_record(code, to, h);
+            return;
         }
         if !wrote {
             return;

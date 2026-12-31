@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/el_schema.loft
+registered	@PLN191	Why the Rust splits this from the part a compiled program links; the port has no such split.
+registered	loft#3516	A declaration at the prompt that takes a library type's name: `selfhost/tests/repl_test.loft` holds the answer of both.
+registered	loft#624	The port names the case in this file.	selfhost/src/el_ex_literal.loft

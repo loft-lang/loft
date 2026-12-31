@@ -10,7 +10,7 @@ use crate::variables::Function;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::{Debug, Display, Formatter};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Argument {
     pub name: String,
     pub typedef: Type,
@@ -1860,6 +1860,13 @@ impl Definition {
         self.def_type == DefType::Function
             && self.name.contains("@of")
             && !self.name.starts_with("n___lambda_")
+    }
+
+    /// Is this the form of a function that follows an element of a list it moves (`<key>@pl_…`,
+    /// `parser/place_follow/list_forms.rs`)?  Its file declares it beside the function.
+    #[must_use]
+    pub fn is_list_form(&self) -> bool {
+        self.def_type == DefType::Function && self.name.contains("@pl_")
     }
 
     /// Is this a copy of another function's body, whose calls are those of the function it was

@@ -1,0 +1,865 @@
+=== the_count_of_a_repeated_element
+--- file count.loft
+fn main() {
+  v = [1; "a"];
+  println("{len(v)}");
+}
+--- file added.loft
+fn main() {
+  v: vector<integer> = [];
+  v += [1; "a"];
+  println("{len(v)}");
+}
+--- file field.loft
+struct V { v: vector<integer> }
+fn main() {
+  p = V { v: [1; "a"] };
+  println("{len(p.v)}");
+}
+--- file records.loft
+struct P { n: integer }
+fn main() {
+  v = [P { n: 1 }; "a"];
+  println("{len(v)}");
+}
+--- loft 3 --interpret count.loft
+error: Expect a number as the object multiplier
+  --> count.loft:2:15
+  |
+2 |   v = [1; "a"];
+  |               ^
+
+%%%
+--- loft 3 --interpret added.loft
+error: Expect a number as the object multiplier
+  --> added.loft:3:16
+  |
+3 |   v += [1; "a"];
+  |                ^
+
+%%%
+--- loft 3 --interpret field.loft
+error: Expect a number as the object multiplier
+  --> field.loft:3:22
+  |
+3 |   p = V { v: [1; "a"] };
+  |                      ^
+
+%%%
+--- loft 3 --interpret records.loft
+error: Expect a number as the object multiplier
+  --> records.loft:3:24
+  |
+3 |   v = [P { n: 1 }; "a"];
+  |                        ^
+
+%%%
+=== a_value_that_does_not_fit_its_field
+--- file stored.loft
+struct P { n: integer, m: integer?, t: text? }
+fn steps() -> iterator<integer> { yield from 5; }
+fn stored(p: P) { p.n = "a"; }
+fn absent(p: P) { p.m = "a"; }
+fn told(p: P) { p.t = 5; }
+fn main() {
+  p = P { n: 1 };
+  stored(p);
+  absent(p);
+  told(p);
+  for s in steps() { println("{s} {p}"); }
+}
+--- loft 3 --interpret stored.loft
+error: yield from requires an iterator expression
+  --> stored.loft:2:48
+  |
+2 | fn steps() -> iterator<integer> { yield from 5; }
+  |                                                ^
+
+error: Cannot assign text to a field of type integer
+  --> stored.loft:3:29
+  |
+3 | fn stored(p: P) { p.n = "a"; }
+  |                             ^
+
+error: Cannot assign text to a field of type integer?
+  --> stored.loft:4:29
+  |
+4 | fn absent(p: P) { p.m = "a"; }
+  |                             ^
+
+error: Cannot assign integer to a field of type text?
+  --> stored.loft:5:25
+  |
+5 | fn told(p: P) { p.t = 5; }
+  |                         ^
+
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> stored.loft:11:3
+   |
+11 |   for s in steps() { println("{s} {p}"); }
+   |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 4 previous errors
+=== a_tuple_of_one
+--- file alone.loft
+fn main() {
+  a = (1,);
+  println("{a}");
+}
+--- loft 3 --interpret alone.loft
+error: Tuple literals require at least 2 elements
+  --> alone.loft:2:12
+  |
+2 |   a = (1,);
+  |            ^
+
+error: aborting due to 1 previous error
+=== a_field_left_out_is_told_at_its_literal
+--- file left.loft
+struct Inner { y: integer }
+struct Outer { count: integer, inner: Inner }
+fn plain() -> Outer { Outer { count: 1 } }
+fn maybe(n: integer) -> Outer? { if n > 0 { Outer { count: n } } else { null } }
+fn main() {
+  o = Outer { count: 3 };
+  println("{o.count} {plain().count} {maybe(2)!.count}");
+}
+--- loft 0 LOFT_ERRORS=compact --interpret left.loft
+3 1 2
+Advice[omitted-field-zero]: `Outer` literal omits the field `inner`, which takes the type's zero — nothing in the declaration chose that value at left.loft:3:36
+Advice[omitted-field-zero]: `Outer` literal omits the field `inner`, which takes the type's zero — nothing in the declaration chose that value at left.loft:4:58
+Advice[omitted-field-zero]: `Outer` literal omits the field `inner`, which takes the type's zero — nothing in the declaration chose that value at left.loft:6:20
+=== a_function_may_not_have_a_name_that_is_taken
+--- file narrow.loft
+fn i8() -> integer { 3 }
+fn main() { println("x"); }
+--- file word.loft
+fn text() -> integer { 3 }
+fn main() { println("x"); }
+--- file kind.loft
+fn vector() -> integer { 3 }
+fn main() { println("x"); }
+--- file method.loft
+fn u8(self: integer) -> integer { 3 }
+fn main() { println("x"); }
+--- file record.loft
+struct P { n: integer }
+fn P() -> integer { 3 }
+fn main() { println("x"); }
+--- file choice.loft
+enum E { A, B }
+fn E() { }
+fn main() { println("x"); }
+--- file alias.loft
+type Q = integer;
+fn Q() { }
+fn main() { println("x"); }
+--- file fixed.loft
+N = 3;
+fn N() { }
+fn main() { println("x"); }
+--- file promise.loft
+interface J { fn a(self: Self); }
+fn J() { }
+fn main() { println("x"); }
+--- file twice.loft
+fn f() { }
+fn f() { }
+fn main() { println("x"); }
+--- file library.loft
+fn println() { }
+fn sum(v: vector<integer>) -> integer { 3 }
+fn main() { println("x"); }
+--- file receiver.loft
+struct P { n: integer }
+fn doit(self: P) -> integer { 1 }
+fn doit(p: P) -> integer { 2 }
+fn main() { println("x"); }
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret narrow.loft
+Error: Cannot redefine 'i8' (already defined at default/01_code.loft:28:14) at narrow.loft:1:11
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret word.loft
+Error: Cannot redefine 'text' (already defined at default/01_code.loft:21:19) at word.loft:1:13
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret kind.loft
+Error: Cannot redefine 'vector' (already defined at default/01_code.loft:1539:21) at kind.loft:1:15
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret method.loft
+Error: Cannot redefine 'u8' (already defined at default/01_code.loft:26:14) at method.loft:1:24
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret record.loft
+Error: Expect function names to be in lower case style at record.loft:2:6
+Error: Cannot redefine 'P' (already defined at record.loft:1:11) at record.loft:2:10
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret choice.loft
+Error: Expect function names to be in lower case style at choice.loft:2:6
+Error: Cannot redefine 'E' (already defined at choice.loft:1:9) at choice.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret alias.loft
+Error: Expect function names to be in lower case style at alias.loft:2:6
+Error: Cannot redefine 'Q' (already defined at alias.loft:1:9) at alias.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret fixed.loft
+Error: Expect function names to be in lower case style at fixed.loft:2:6
+Error: Cannot redefine 'N' (already defined at fixed.loft:1:7) at fixed.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret promise.loft
+Error: Expect function names to be in lower case style at promise.loft:2:6
+Error: Cannot redefine 'J' (already defined at promise.loft:1:14) at promise.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret twice.loft
+Error: Cannot redefine 'f' (already defined at twice.loft:1:9) at twice.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret library.loft
+Error: `println` is a standard-library function, and its name is reserved for it: a program cannot define its own `println` (the standard library's is at default/01_code.loft:2047:28); choose another name at library.loft:1:15
+Error: `sum` is a standard-library function, and its name is reserved for it: a program cannot define its own `sum` (the standard library's is at default/01_code.loft:2627:67); choose another name at library.loft:2:30
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret receiver.loft
+Error: Cannot redefine 'doit' (already defined at receiver.loft:2:20) — a name has one body per receiver type, and `x.doit(…)` and `doit(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one at receiver.loft:3:17
+=== two_things_of_one_name_are_told_once
+--- file alias.loft
+struct A { n: integer }
+type A = integer;
+fn main() { println("x"); }
+--- file aliases.loft
+type A = integer;
+type A = text;
+fn main() { println("x"); }
+--- file narrow.loft
+type i8 = text;
+fn main() { println("x"); }
+--- file choice.loft
+enum text { A }
+fn main() { println("x"); }
+--- file fixed.loft
+A = 3;
+A = 4;
+fn main() { println("x"); }
+--- file fixed_record.loft
+struct A { n: integer }
+A = 3;
+fn main() { println("x"); }
+--- file fixed_variant.loft
+enum E { A }
+A = 3;
+fn main() { println("x"); }
+--- file record.loft
+struct integer { n: text }
+fn main() { println("x"); }
+--- file records.loft
+struct A { n: integer }
+struct A { m: integer }
+fn main() { println("x"); }
+--- file variants.loft
+enum E { A, A }
+fn main() { println("x"); }
+--- file payload.loft
+enum E { A { n: integer }, A { m: integer } }
+fn main() { println("x"); }
+--- file fields.loft
+struct S { a: integer, a: integer = 3, const a: text }
+fn main() { println("x"); }
+--- file variant_fields.loft
+enum E { A { n: integer, n: text }, B }
+fn main() { println("x"); }
+--- file parameters.loft
+fn f(a: integer, a: text) { }
+fn main() { println("x"); }
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret alias.loft
+Error: type 'A' conflicts with a struct of the same name already defined at alias.loft:1:11 — pick a different name at alias.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret aliases.loft
+Error: type 'A' conflicts with a type of the same name already defined at aliases.loft:1:9 — pick a different name at aliases.loft:2:9
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret narrow.loft
+Error: Expect type definitions to be in camel case style at narrow.loft:1:10
+Error: type 'i8' conflicts with a type of the same name already defined at default/01_code.loft:28:14 — pick a different name at narrow.loft:1:10
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret choice.loft
+Error: Expect enum definitions to be in camel case style at choice.loft:1:12
+Error: enum 'text' conflicts with a type of the same name already defined at default/01_code.loft:21:19 — pick a different name at choice.loft:1:12
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret fixed.loft
+Error: constant 'A' conflicts with a constant of the same name already defined at fixed.loft:1:7 — pick a different name at fixed.loft:2:7
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret fixed_record.loft
+Error: constant 'A' conflicts with a struct of the same name already defined at fixed_record.loft:1:11 — pick a different name at fixed_record.loft:2:7
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret fixed_variant.loft
+Error: constant 'A' conflicts with an enum variant of the same name already defined at fixed_variant.loft:1:13 — pick a different name at fixed_variant.loft:2:7
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret record.loft
+Error: struct 'integer' conflicts with a type of the same name already defined at default/01_code.loft:15:22 — pick a different name at record.loft:1:17
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret records.loft
+Error: struct 'A' conflicts with a struct of the same name already defined at records.loft:1:11 — pick a different name at records.loft:2:11
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret variants.loft
+Error: Duplicate variant `A` in enum `E` at variants.loft:1:16
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret payload.loft
+Error: Duplicate variant `A` in enum `E` at payload.loft:1:31
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret fields.loft
+Error: field `a` is already declared at fields.loft:1:26
+Error: field `a` is already declared at fields.loft:1:48
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret variant_fields.loft
+Error: field `n` is already declared at variant_fields.loft:1:28
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret parameters.loft
+Error: Double attribute 'f.a' at parameters.loft:1:20
+=== a_name_out_of_style_is_told_where_it_is_made
+--- file style.loft
+zz: integer = 3;
+yy = 4;
+type abc = text;
+enum def { A, b }
+fn Fg(Ab: integer) { }
+fn main() { println("x"); }
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret style.loft
+Error: Expect constants to be in upper case style at style.loft:1:16
+Error: Expect constants to be in upper case style at style.loft:2:7
+Error: Expect type definitions to be in camel case style at style.loft:3:11
+Error: Expect enum definitions to be in camel case style at style.loft:4:11
+Error: Expect enum values to be in camel case style at style.loft:4:18
+Error: Expect function names to be in lower case style at style.loft:5:7
+Error: Expect function attributes to be in lower case style at style.loft:5:10
+=== a_cell_that_would_release_twice_is_refused
+--- file refused.loft
+struct H { id: integer }
+struct S { h: H }
+struct Hold { h: H }
+struct SN { h: H? }
+enum W { WH { h: H }, WNone }
+struct Bag { v: vector<H>, tag: integer }
+struct K { key: integer, h: H }
+struct KBox { hs: hash<K[key]> }
+operator drop(self: H) { println("D{self.id}"); }
+fn mk(id: integer) -> H { println("M{id}"); return H { id: id }; }
+fn lit(id: integer) -> integer { println("M{id}"); return id; }
+fn mk_s(id: integer) -> S { return S { h: mk(id) }; }
+
+fn p_k7_b(x: S) { t = x; println("R{t.h.id}"); }
+fn p_k7() { s = S { h: mk(9) }; p_k7_b(s); println("R{s.h.id}"); }
+fn p_v2() { v: vector<H> = [mk(81)]; d = v; v += [mk(82)]; println("R{len(d)}"); }
+fn p_v4_b(p: vector<H>) { u = p; println("R{len(u)}"); }
+fn p_v4() { v: vector<H> = [mk(84)]; p_v4_b(v); }
+fn p_o1() { v: vector<(H, integer)> = [(mk(10), 1)]; for e in v { u = e; println("R{u.0.id}"); } }
+fn p_o3_m() -> H { t = (mk(13), 1); x = t.0; return x; }
+fn p_o3() { r = p_o3_m(); println("R{r.id}"); }
+fn p_o5_m(p: (H, integer)) { c = Hold { h: p.0 }; println("R{c.h.id}"); }
+fn p_o5() { t = (mk(16), 1); p_o5_m(t); println("R{t.0.id}"); }
+fn p_o4_m(d: H) -> H { t: (H?, integer) = (mk(14), 1); return t.0 ?? d; }
+fn p_o4() { d = mk(15); r = p_o4_m(d); println("R{r.id}"); }
+fn p_l1() { a: H? = mk(24); for i in 0..2 { x = a ?? mk(25 + i); println("R{x.id}"); } }
+fn p_l2() { a: H? = null; for i in 0..2 { x = a ?? mk(27 + i); println("R{x.id}"); } }
+fn p_h2_b(p: H) { x = mk(42); x = p; println("R{x.id}"); }
+fn p_h2() { a = mk(43); p_h2_b(a); println("R{a.id}"); }
+fn p_h4_b(p: H) { x = p; x = mk(47); println("R{x.id}"); }
+fn p_h4() { a = mk(48); p_h4_b(a); println("R{a.id}"); }
+fn p_h6_b(p: H, c: boolean) { x = mk(51); if c { x = p; } println("R{x.id}"); }
+fn p_h6() { a = mk(52); p_h6_b(a, false); println("R{a.id}"); }
+fn p_h3_b(p: H) { x = mk(44); x = p; x = mk(45); println("R{x.id}"); }
+fn p_h3() { a = mk(46); p_h3_b(a); println("R{a.id}"); }
+fn p_h5_b(p: H, c: boolean) { x = mk(49); if c { x = p; } println("R{x.id}"); }
+fn p_h5() { a = mk(50); p_h5_b(a, true); println("R{a.id}"); }
+fn p_h7_b(p: H) { x = mk(53); for i in 0..2 { x = mk(54 + i); x = p; } println("R{x.id}"); }
+fn p_h7() { a = mk(56); p_h7_b(a); println("R{a.id}"); }
+fn p_g1_b(k: integer) { x: H = if k > 0 { mk_s(64).h } else { mk_s(65).h }; println("R{x.id}"); }
+fn p_g1() { p_g1_b(1); p_g1_b(0); }
+fn p_g3_b(k: integer) { x: H = match k { 1 => mk_s(68).h, _ => mk(69) }; println("R{x.id}"); }
+fn p_g3() { p_g3_b(1); }
+fn p_g4() { for i in 0..4 { x: H = if i % 2 == 0 { mk_s(70 + i).h } else { mk(80 + i) }; println("R{x.id}"); } }
+fn p_g5_b(k: integer) { x: H = mk(90); x = if k > 0 { mk_s(91).h } else { mk(92) }; println("R{x.id}"); }
+fn p_g5() { p_g5_b(1); }
+fn p_s4_b(c: boolean) { a = mk(103); b = mk(104); x = mk(105); if c { x = a; } else { x = b; } y = a; println("R{x.id} Y{y.id}"); }
+fn p_s4() { p_s4_b(false); }
+fn c_field_ret_m() -> H { s = S { h: mk(36001) }; return s.h; }
+fn c_field_ret_b() { x = c_field_ret_m(); println("R{x.id}"); }
+fn c_field_ret() {  c_field_ret_b();  }
+fn c_elem_ret_m() -> H { vs: vector<H> = [mk(48001)]; return vs[0]; }
+fn c_elem_ret_b() { x = c_elem_ret_m(); println("R{x.id}"); }
+fn c_elem_ret() {  c_elem_ret_b();  }
+fn c_tuple_tuplem_b() { tt = (mk(56001), 1); t = (tt.0, 1); println("R{t.0.id}"); }
+fn c_tuple_tuplem() {  c_tuple_tuplem_b();  }
+fn c_tuple_ret_m() -> H { tt = (mk(60001), 1); return tt.0; }
+fn c_tuple_ret_b() { x = c_tuple_ret_m(); println("R{x.id}"); }
+fn c_tuple_ret() {  c_tuple_ret_b();  }
+fn c_param_local_b(p: H) {  x = p; println("R{x.id}"); }
+fn c_param_local() { a = mk(61001); c_param_local_b(a); println("R{a.id}"); }
+fn c_param_annot_b(p: H) {  x: H = p; println("R{x.id}"); }
+fn c_param_annot() { a = mk(62001); c_param_annot_b(a); println("R{a.id}"); }
+fn c_param_field_b(p: H) {  c = Hold { h: p }; println("R{c.h.id}"); }
+fn c_param_field() { a = mk(64001); c_param_field_b(a); println("R{a.id}"); }
+fn c_param_nullable_b(p: H) {  x: H? = p; println("R{x.id}"); }
+fn c_param_nullable() { a = mk(63001); c_param_nullable_b(a); println("R{a.id}"); }
+fn c_param_push_b(p: H) {  v: vector<H> = []; v += [p]; println("R{v[0].id}"); }
+fn c_param_push() { a = mk(66001); c_param_push_b(a); println("R{a.id}"); }
+fn c_param_enum_b(p: H) {  w: W = WH { h: p }; match w { WH { h } => println("R{h.id}"), WNone => {} } }
+fn c_param_enum() { a = mk(65001); c_param_enum_b(a); println("R{a.id}"); }
+fn c_param_arm_b(p: H, k: integer) {  x: H = if k > 0 { p } else { mk(69003) }; println("R{x.id}"); }
+fn c_param_arm() { a = mk(69001); c_param_arm_b(a, 1); println("R{a.id}"); }
+fn c_param_tuplem_b(p: H) {  t = (p, 1); println("R{t.0.id}"); }
+fn c_param_tuplem() { a = mk(68001); c_param_tuplem_b(a); println("R{a.id}"); }
+fn c_param_veclit_b(p: H) {  v: vector<H> = [p]; println("R{v[0].id}"); }
+fn c_param_veclit() { a = mk(67001); c_param_veclit_b(a); println("R{a.id}"); }
+fn c_param_arm0_b(p: H, k: integer) {  x: H = if k > 0 { p } else { mk(70003) }; println("R{x.id}"); }
+fn c_param_arm0() { a = mk(70001); c_param_arm0_b(a, 0); println("R{a.id}"); }
+fn c_param_reassign_b(p: H) {  x = mk(71003); x = p; println("R{x.id}"); }
+fn c_param_reassign() { a = mk(71001); c_param_reassign_b(a); println("R{a.id}"); }
+fn c_param_ret_m(p: H) -> H {  return p; }
+fn c_param_ret_b(p: H) { x = c_param_ret_m(p); println("R{x.id}"); }
+fn c_param_ret() { a = mk(72001); c_param_ret_b(a); println("R{a.id}"); }
+fn c_pfield_field_b(p: S) {  c = Hold { h: p.h }; println("R{c.h.id}"); }
+fn c_pfield_field() { a = S { h: mk(76001) }; c_pfield_field_b(a); println("R{a.h.id}"); }
+fn c_pfield_enum_b(p: S) {  w: W = WH { h: p.h }; match w { WH { h } => println("R{h.id}"), WNone => {} } }
+fn c_pfield_enum() { a = S { h: mk(77001) }; c_pfield_enum_b(a); println("R{a.h.id}"); }
+fn c_pfield_veclit_b(p: S) {  v: vector<H> = [p.h]; println("R{v[0].id}"); }
+fn c_pfield_veclit() { a = S { h: mk(79001) }; c_pfield_veclit_b(a); println("R{a.h.id}"); }
+fn c_pfield_tuplem_b(p: S) {  t = (p.h, 1); println("R{t.0.id}"); }
+fn c_pfield_tuplem() { a = S { h: mk(80001) }; c_pfield_tuplem_b(a); println("R{a.h.id}"); }
+fn c_pfield_push_b(p: S) {  v: vector<H> = []; v += [p.h]; println("R{v[0].id}"); }
+fn c_pfield_push() { a = S { h: mk(78001) }; c_pfield_push_b(a); println("R{a.h.id}"); }
+fn c_callproj_local_b() {  x = mk_s(85001).h; println("R{x.id}"); }
+fn c_callproj_local() {  c_callproj_local_b();  }
+fn c_pfield_ret_m(p: S) -> H {  return p.h; }
+fn c_pfield_ret_b(p: S) { x = c_pfield_ret_m(p); println("R{x.id}"); }
+fn c_pfield_ret() { a = S { h: mk(84001) }; c_pfield_ret_b(a); println("R{a.h.id}"); }
+fn c_callproj_annot_b() {  x: H = mk_s(86001).h; println("R{x.id}"); }
+fn c_callproj_annot() {  c_callproj_annot_b();  }
+fn c_callproj_nullable_b() {  x: H? = mk_s(87001).h; println("R{x.id}"); }
+fn c_callproj_nullable() {  c_callproj_nullable_b();  }
+fn c_callproj_field_b() {  c = Hold { h: mk_s(88001).h }; println("R{c.h.id}"); }
+fn c_callproj_field() {  c_callproj_field_b();  }
+fn c_callproj_enum_b() {  w: W = WH { h: mk_s(89001).h }; match w { WH { h } => println("R{h.id}"), WNone => {} } }
+fn c_callproj_enum() {  c_callproj_enum_b();  }
+fn c_callproj_veclit_b() {  v: vector<H> = [mk_s(91001).h]; println("R{v[0].id}"); }
+fn c_callproj_veclit() {  c_callproj_veclit_b();  }
+fn c_callproj_push_b() {  v: vector<H> = []; v += [mk_s(90001).h]; println("R{v[0].id}"); }
+fn c_callproj_push() {  c_callproj_push_b();  }
+fn c_callproj_arm_b(k: integer) {  x: H = if k > 0 { mk_s(93001).h } else { mk(93003) }; println("R{x.id}"); }
+fn c_callproj_arm() {  c_callproj_arm_b(1);  }
+fn c_callproj_arm0_b(k: integer) {  x: H = if k > 0 { mk_s(94001).h } else { mk(94003) }; println("R{x.id}"); }
+fn c_callproj_arm0() {  c_callproj_arm0_b(0);  }
+fn c_callproj_reassign_b() {  x = mk(95003); x = mk_s(95001).h; println("R{x.id}"); }
+fn c_callproj_reassign() {  c_callproj_reassign_b();  }
+fn q_present_param_call_tuplem_b(a: H?) {   t = (a ?? mk(21002), 1); println("R{t.0.id}"); }
+fn q_present_param_call_tuplem() { q: H? = mk(21001); q_present_param_call_tuplem_b(q); }
+fn q_present_param_call_local_b(a: H?) {   x = a ?? mk(19002); println("R{x.id}"); }
+fn q_present_param_call_local() { q: H? = mk(19001); q_present_param_call_local_b(q); }
+fn q_present_param_call_arm_b(a: H?, k: integer) {   x: H = if k > 0 { a ?? mk(22002) } else { mk(22003) }; println("R{x.id}"); }
+fn q_present_param_call_arm() { q: H? = mk(22001); q_present_param_call_arm_b(q, 1); }
+fn q_present_param_var_local_b(a: H?) {  b = mk(25002); x = a ?? b; println("R{x.id}"); }
+fn q_present_param_var_local() { q: H? = mk(25001); q_present_param_var_local_b(q); }
+fn q_present_param_call_ret_m(a: H?) -> H {   return a ?? mk(24002); }
+fn q_present_param_call_ret_b(a: H?) { x = q_present_param_call_ret_m(a); println("R{x.id}"); }
+fn q_present_param_call_ret() { q: H? = mk(24001); q_present_param_call_ret_b(q); }
+fn q_present_param_var_tuplem_b(a: H?) {  b = mk(27002); t = (a ?? b, 1); println("R{t.0.id}"); }
+fn q_present_param_var_tuplem() { q: H? = mk(27001); q_present_param_var_tuplem_b(q); }
+fn q_present_param_var_arm_b(a: H?, k: integer) {  b = mk(28002); x: H = if k > 0 { a ?? b } else { mk(28003) }; println("R{x.id}"); }
+fn q_present_param_var_arm() { q: H? = mk(28001); q_present_param_var_arm_b(q, 1); }
+fn q_present_param_literal_local_b(a: H?) {   x = a ?? H { id: lit(31002) }; println("R{x.id}"); }
+fn q_present_param_literal_local() { q: H? = mk(31001); q_present_param_literal_local_b(q); }
+fn q_present_param_literal_tuplem_b(a: H?) {   t = (a ?? H { id: lit(33002) }, 1); println("R{t.0.id}"); }
+fn q_present_param_literal_tuplem() { q: H? = mk(33001); q_present_param_literal_tuplem_b(q); }
+fn q_present_param_literal_arm_b(a: H?, k: integer) {   x: H = if k > 0 { a ?? H { id: lit(34002) } } else { mk(34003) }; println("R{x.id}"); }
+fn q_present_param_literal_arm() { q: H? = mk(34001); q_present_param_literal_arm_b(q, 1); }
+fn q_present_param_literal_ret_m(a: H?) -> H {   return a ?? H { id: lit(36002) }; }
+fn q_present_param_literal_ret_b(a: H?) { x = q_present_param_literal_ret_m(a); println("R{x.id}"); }
+fn q_present_param_literal_ret() { q: H? = mk(36001); q_present_param_literal_ret_b(q); }
+fn q_present_field_call_tuplem_b() { s = SN { h: mk(39001) };  t = (s.h ?? mk(39002), 1); println("R{t.0.id}"); }
+fn q_present_field_call_tuplem() {  q_present_field_call_tuplem_b(); }
+fn q_present_field_call_field_b() { s = SN { h: mk(38001) };  c = Hold { h: s.h ?? mk(38002) }; println("R{c.h.id}"); }
+fn q_present_field_call_field() {  q_present_field_call_field_b(); }
+fn q_present_field_call_push_b() { s = SN { h: mk(41001) };  v: vector<H> = []; v += [s.h ?? mk(41002)]; println("R{v[0].id}"); }
+fn q_present_field_call_push() {  q_present_field_call_push_b(); }
+fn q_present_field_call_ret_m() -> H { s = SN { h: mk(42001) };  return s.h ?? mk(42002); }
+fn q_present_field_call_ret_b() { x = q_present_field_call_ret_m(); println("R{x.id}"); }
+fn q_present_field_call_ret() {  q_present_field_call_ret_b(); }
+fn q_present_field_var_tuplem_b() { s = SN { h: mk(45001) }; b = mk(45002); t = (s.h ?? b, 1); println("R{t.0.id}"); }
+fn q_present_field_var_tuplem() {  q_present_field_var_tuplem_b(); }
+fn q_present_field_var_field_b() { s = SN { h: mk(44001) }; b = mk(44002); c = Hold { h: s.h ?? b }; println("R{c.h.id}"); }
+fn q_present_field_var_field() {  q_present_field_var_field_b(); }
+fn q_present_field_var_push_b() { s = SN { h: mk(47001) }; b = mk(47002); v: vector<H> = []; v += [s.h ?? b]; println("R{v[0].id}"); }
+fn q_present_field_var_push() {  q_present_field_var_push_b(); }
+fn q_present_field_var_ret_m() -> H { s = SN { h: mk(48001) }; b = mk(48002); return s.h ?? b; }
+fn q_present_field_var_ret_b() { x = q_present_field_var_ret_m(); println("R{x.id}"); }
+fn q_present_field_var_ret() {  q_present_field_var_ret_b(); }
+fn q_present_field_literal_field_b() { s = SN { h: mk(50001) };  c = Hold { h: s.h ?? H { id: lit(50002) } }; println("R{c.h.id}"); }
+fn q_present_field_literal_field() {  q_present_field_literal_field_b(); }
+fn q_present_field_literal_tuplem_b() { s = SN { h: mk(51001) };  t = (s.h ?? H { id: lit(51002) }, 1); println("R{t.0.id}"); }
+fn q_present_field_literal_tuplem() {  q_present_field_literal_tuplem_b(); }
+fn q_present_field_literal_ret_m() -> H { s = SN { h: mk(54001) };  return s.h ?? H { id: lit(54002) }; }
+fn q_present_field_literal_ret_b() { x = q_present_field_literal_ret_m(); println("R{x.id}"); }
+fn q_present_field_literal_ret() {  q_present_field_literal_ret_b(); }
+fn q_present_field_literal_push_b() { s = SN { h: mk(53001) };  v: vector<H> = []; v += [s.h ?? H { id: lit(53002) }]; println("R{v[0].id}"); }
+fn q_present_field_literal_push() {  q_present_field_literal_push_b(); }
+fn q_default_param_call_local_b(a: H?) {   x = a ?? mk(73002); println("R{x.id}"); }
+fn q_default_param_call_local() { q: H? = null; q_default_param_call_local_b(q); }
+fn q_default_param_call_tuplem_b(a: H?) {   t = (a ?? mk(75002), 1); println("R{t.0.id}"); }
+fn q_default_param_call_tuplem() { q: H? = null; q_default_param_call_tuplem_b(q); }
+fn q_default_param_call_arm_b(a: H?, k: integer) {   x: H = if k > 0 { a ?? mk(76002) } else { mk(76003) }; println("R{x.id}"); }
+fn q_default_param_call_arm() { q: H? = null; q_default_param_call_arm_b(q, 1); }
+fn q_default_param_call_ret_m(a: H?) -> H {   return a ?? mk(78002); }
+fn q_default_param_call_ret_b(a: H?) { x = q_default_param_call_ret_m(a); println("R{x.id}"); }
+fn q_default_param_call_ret() { q: H? = null; q_default_param_call_ret_b(q); }
+fn q_default_param_var_local_b(a: H?) {  b = mk(79002); x = a ?? b; println("R{x.id}"); }
+fn q_default_param_var_local() { q: H? = null; q_default_param_var_local_b(q); }
+fn q_default_param_var_tuplem_b(a: H?) {  b = mk(81002); t = (a ?? b, 1); println("R{t.0.id}"); }
+fn q_default_param_var_tuplem() { q: H? = null; q_default_param_var_tuplem_b(q); }
+fn q_default_param_var_arm_b(a: H?, k: integer) {  b = mk(82002); x: H = if k > 0 { a ?? b } else { mk(82003) }; println("R{x.id}"); }
+fn q_default_param_var_arm() { q: H? = null; q_default_param_var_arm_b(q, 1); }
+fn q_default_param_literal_local_b(a: H?) {   x = a ?? H { id: lit(85002) }; println("R{x.id}"); }
+fn q_default_param_literal_local() { q: H? = null; q_default_param_literal_local_b(q); }
+fn q_default_param_literal_arm_b(a: H?, k: integer) {   x: H = if k > 0 { a ?? H { id: lit(88002) } } else { mk(88003) }; println("R{x.id}"); }
+fn q_default_param_literal_arm() { q: H? = null; q_default_param_literal_arm_b(q, 1); }
+fn q_default_param_literal_tuplem_b(a: H?) {   t = (a ?? H { id: lit(87002) }, 1); println("R{t.0.id}"); }
+fn q_default_param_literal_tuplem() { q: H? = null; q_default_param_literal_tuplem_b(q); }
+fn q_default_param_literal_ret_m(a: H?) -> H {   return a ?? H { id: lit(90002) }; }
+fn q_default_param_literal_ret_b(a: H?) { x = q_default_param_literal_ret_m(a); println("R{x.id}"); }
+fn q_default_param_literal_ret() { q: H? = null; q_default_param_literal_ret_b(q); }
+fn q_default_field_call_field_b() { s = SN { h: null };  c = Hold { h: s.h ?? mk(92002) }; println("R{c.h.id}"); }
+fn q_default_field_call_field() {  q_default_field_call_field_b(); }
+fn q_default_field_call_tuplem_b() { s = SN { h: null };  t = (s.h ?? mk(93002), 1); println("R{t.0.id}"); }
+fn q_default_field_call_tuplem() {  q_default_field_call_tuplem_b(); }
+fn q_default_field_call_ret_m() -> H { s = SN { h: null };  return s.h ?? mk(96002); }
+fn q_default_field_call_ret_b() { x = q_default_field_call_ret_m(); println("R{x.id}"); }
+fn q_default_field_call_ret() {  q_default_field_call_ret_b(); }
+fn q_default_field_call_push_b() { s = SN { h: null };  v: vector<H> = []; v += [s.h ?? mk(95002)]; println("R{v[0].id}"); }
+fn q_default_field_call_push() {  q_default_field_call_push_b(); }
+fn q_default_field_var_field_b() { s = SN { h: null }; b = mk(98002); c = Hold { h: s.h ?? b }; println("R{c.h.id}"); }
+fn q_default_field_var_field() {  q_default_field_var_field_b(); }
+fn q_default_field_var_tuplem_b() { s = SN { h: null }; b = mk(99002); t = (s.h ?? b, 1); println("R{t.0.id}"); }
+fn q_default_field_var_tuplem() {  q_default_field_var_tuplem_b(); }
+fn q_default_field_var_push_b() { s = SN { h: null }; b = mk(101002); v: vector<H> = []; v += [s.h ?? b]; println("R{v[0].id}"); }
+fn q_default_field_var_push() {  q_default_field_var_push_b(); }
+fn q_default_field_var_ret_m() -> H { s = SN { h: null }; b = mk(102002); return s.h ?? b; }
+fn q_default_field_var_ret_b() { x = q_default_field_var_ret_m(); println("R{x.id}"); }
+fn q_default_field_var_ret() {  q_default_field_var_ret_b(); }
+fn q_default_field_literal_field_b() { s = SN { h: null };  c = Hold { h: s.h ?? H { id: lit(104002) } }; println("R{c.h.id}"); }
+fn q_default_field_literal_field() {  q_default_field_literal_field_b(); }
+fn q_default_field_literal_tuplem_b() { s = SN { h: null };  t = (s.h ?? H { id: lit(105002) }, 1); println("R{t.0.id}"); }
+fn q_default_field_literal_tuplem() {  q_default_field_literal_tuplem_b(); }
+fn q_default_field_literal_push_b() { s = SN { h: null };  v: vector<H> = []; v += [s.h ?? H { id: lit(107002) }]; println("R{v[0].id}"); }
+fn q_default_field_literal_push() {  q_default_field_literal_push_b(); }
+fn q_default_field_literal_ret_m() -> H { s = SN { h: null };  return s.h ?? H { id: lit(108002) }; }
+fn q_default_field_literal_ret_b() { x = q_default_field_literal_ret_m(); println("R{x.id}"); }
+fn q_default_field_literal_ret() {  q_default_field_literal_ret_b(); }
+fn c_field_field_b() { s = S { h: mk(28001) }; c = Hold { h: s.h }; println("R{c.h.id}"); }
+fn c_field_field() {  c_field_field_b();  }
+fn c_field_enum_b() { s = S { h: mk(29001) }; w: W = WH { h: s.h }; match w { WH { h } => println("R{h.id}"), WNone => {} } }
+fn c_field_enum() {  c_field_enum_b();  }
+fn c_field_push_b() { s = S { h: mk(30001) }; v: vector<H> = []; v += [s.h]; println("R{v[0].id}"); }
+fn c_field_push() {  c_field_push_b();  }
+fn c_field_veclit_b() { s = S { h: mk(31001) }; v: vector<H> = [s.h]; println("R{v[0].id}"); }
+fn c_field_veclit() {  c_field_veclit_b();  }
+fn c_field_tuplem_b() { s = S { h: mk(32001) }; t = (s.h, 1); println("R{t.0.id}"); }
+fn c_field_tuplem() {  c_field_tuplem_b();  }
+fn c_elem_field_b() { vs: vector<H> = [mk(40001)]; c = Hold { h: vs[0] }; println("R{c.h.id}"); }
+fn c_elem_field() {  c_elem_field_b();  }
+fn c_elem_enum_b() { vs: vector<H> = [mk(41001)]; w: W = WH { h: vs[0] }; match w { WH { h } => println("R{h.id}"), WNone => {} } }
+fn c_elem_enum() {  c_elem_enum_b();  }
+fn c_elem_push_b() { vs: vector<H> = [mk(42001)]; v: vector<H> = []; v += [vs[0]]; println("R{v[0].id}"); }
+fn c_elem_push() {  c_elem_push_b();  }
+fn c_elem_veclit_b() { vs: vector<H> = [mk(43001)]; v: vector<H> = [vs[0]]; println("R{v[0].id}"); }
+fn c_elem_veclit() {  c_elem_veclit_b();  }
+fn c_elem_tuplem_b() { vs: vector<H> = [mk(44001)]; t = (vs[0], 1); println("R{t.0.id}"); }
+fn c_elem_tuplem() {  c_elem_tuplem_b();  }
+fn c_tuple_field_b() { tt = (mk(52001), 1); c = Hold { h: tt.0 }; println("R{c.h.id}"); }
+fn c_tuple_field() {  c_tuple_field_b();  }
+fn c_tuple_enum_b() { tt = (mk(53001), 1); w: W = WH { h: tt.0 }; match w { WH { h } => println("R{h.id}"), WNone => {} } }
+fn c_tuple_enum() {  c_tuple_enum_b();  }
+fn c_tuple_push_b() { tt = (mk(54001), 1); v: vector<H> = []; v += [tt.0]; println("R{v[0].id}"); }
+fn c_tuple_push() {  c_tuple_push_b();  }
+fn c_tuple_veclit_b() { tt = (mk(55001), 1); v: vector<H> = [tt.0]; println("R{v[0].id}"); }
+fn c_tuple_veclit() {  c_tuple_veclit_b();  }
+fn q_present_param_call_field_b(a: H?) {   c = Hold { h: a ?? mk(20002) }; println("R{c.h.id}"); }
+fn q_present_param_call_field() { q: H? = mk(20001); q_present_param_call_field_b(q); }
+fn q_present_param_call_push_b(a: H?) {   v: vector<H> = []; v += [a ?? mk(23002)]; println("R{v[0].id}"); }
+fn q_present_param_call_push() { q: H? = mk(23001); q_present_param_call_push_b(q); }
+fn q_present_param_var_field_b(a: H?) {  b = mk(26002); c = Hold { h: a ?? b }; println("R{c.h.id}"); }
+fn q_present_param_var_field() { q: H? = mk(26001); q_present_param_var_field_b(q); }
+fn q_present_param_var_push_b(a: H?) {  b = mk(29002); v: vector<H> = []; v += [a ?? b]; println("R{v[0].id}"); }
+fn q_present_param_var_push() { q: H? = mk(29001); q_present_param_var_push_b(q); }
+fn q_present_param_var_ret_m(a: H?) -> H {  b = mk(30002); return a ?? b; }
+fn q_present_param_var_ret_b(a: H?) { x = q_present_param_var_ret_m(a); println("R{x.id}"); }
+fn q_present_param_var_ret() { q: H? = mk(30001); q_present_param_var_ret_b(q); }
+fn q_present_param_literal_field_b(a: H?) {   c = Hold { h: a ?? H { id: lit(32002) } }; println("R{c.h.id}"); }
+fn q_present_param_literal_field() { q: H? = mk(32001); q_present_param_literal_field_b(q); }
+fn q_present_param_literal_push_b(a: H?) {   v: vector<H> = []; v += [a ?? H { id: lit(35002) }]; println("R{v[0].id}"); }
+fn q_present_param_literal_push() { q: H? = mk(35001); q_present_param_literal_push_b(q); }
+fn q_default_param_call_field_b(a: H?) {   c = Hold { h: a ?? mk(74002) }; println("R{c.h.id}"); }
+fn q_default_param_call_field() { q: H? = null; q_default_param_call_field_b(q); }
+fn q_default_param_call_push_b(a: H?) {   v: vector<H> = []; v += [a ?? mk(77002)]; println("R{v[0].id}"); }
+fn q_default_param_call_push() { q: H? = null; q_default_param_call_push_b(q); }
+fn q_default_param_var_field_b(a: H?) {  b = mk(80002); c = Hold { h: a ?? b }; println("R{c.h.id}"); }
+fn q_default_param_var_field() { q: H? = null; q_default_param_var_field_b(q); }
+fn q_default_param_var_push_b(a: H?) {  b = mk(83002); v: vector<H> = []; v += [a ?? b]; println("R{v[0].id}"); }
+fn q_default_param_var_push() { q: H? = null; q_default_param_var_push_b(q); }
+fn q_default_param_var_ret_m(a: H?) -> H {  b = mk(84002); return a ?? b; }
+fn q_default_param_var_ret_b(a: H?) { x = q_default_param_var_ret_m(a); println("R{x.id}"); }
+fn q_default_param_var_ret() { q: H? = null; q_default_param_var_ret_b(q); }
+fn q_default_param_literal_field_b(a: H?) {   c = Hold { h: a ?? H { id: lit(86002) } }; println("R{c.h.id}"); }
+fn q_default_param_literal_field() { q: H? = null; q_default_param_literal_field_b(q); }
+fn q_default_param_literal_push_b(a: H?) {   v: vector<H> = []; v += [a ?? H { id: lit(89002) }]; println("R{v[0].id}"); }
+fn q_default_param_literal_push() { q: H? = null; q_default_param_literal_push_b(q); }
+fn p_e1() { vs: vector<H> = [mk(1)]; v: vector<H> = []; v += [vs[0]]; println("R{v[0].id}"); }
+fn p_e2() { vs: vector<H> = [mk(3)]; v: vector<H> = []; v += [vs[0]]; println("R{v[0].id}"); }
+fn main() {
+  p_k7();
+  p_v2();
+  p_v4();
+  p_o1();
+  p_o3();
+  p_o5();
+  p_o4();
+  p_l1();
+  p_l2();
+  p_h2();
+  p_h4();
+  p_h6();
+  p_h3();
+  p_h5();
+  p_h7();
+  p_g1();
+  p_g3();
+  p_g4();
+  p_g5();
+  p_s4();
+  c_field_ret();
+  c_elem_ret();
+  c_tuple_tuplem();
+  c_tuple_ret();
+  c_param_local();
+  c_param_annot();
+  c_param_field();
+  c_param_nullable();
+  c_param_push();
+  c_param_enum();
+  c_param_arm();
+  c_param_tuplem();
+  c_param_veclit();
+  c_param_arm0();
+  c_param_reassign();
+  c_param_ret();
+  c_pfield_field();
+  c_pfield_enum();
+  c_pfield_veclit();
+  c_pfield_tuplem();
+  c_pfield_push();
+  c_callproj_local();
+  c_pfield_ret();
+  c_callproj_annot();
+  c_callproj_nullable();
+  c_callproj_field();
+  c_callproj_enum();
+  c_callproj_veclit();
+  c_callproj_push();
+  c_callproj_arm();
+  c_callproj_arm0();
+  c_callproj_reassign();
+  q_present_param_call_tuplem();
+  q_present_param_call_local();
+  q_present_param_call_arm();
+  q_present_param_var_local();
+  q_present_param_call_ret();
+  q_present_param_var_tuplem();
+  q_present_param_var_arm();
+  q_present_param_literal_local();
+  q_present_param_literal_tuplem();
+  q_present_param_literal_arm();
+  q_present_param_literal_ret();
+  q_present_field_call_tuplem();
+  q_present_field_call_field();
+  q_present_field_call_push();
+  q_present_field_call_ret();
+  q_present_field_var_tuplem();
+  q_present_field_var_field();
+  q_present_field_var_push();
+  q_present_field_var_ret();
+  q_present_field_literal_field();
+  q_present_field_literal_tuplem();
+  q_present_field_literal_ret();
+  q_present_field_literal_push();
+  q_default_param_call_local();
+  q_default_param_call_tuplem();
+  q_default_param_call_arm();
+  q_default_param_call_ret();
+  q_default_param_var_local();
+  q_default_param_var_tuplem();
+  q_default_param_var_arm();
+  q_default_param_literal_local();
+  q_default_param_literal_arm();
+  q_default_param_literal_tuplem();
+  q_default_param_literal_ret();
+  q_default_field_call_field();
+  q_default_field_call_tuplem();
+  q_default_field_call_ret();
+  q_default_field_call_push();
+  q_default_field_var_field();
+  q_default_field_var_tuplem();
+  q_default_field_var_push();
+  q_default_field_var_ret();
+  q_default_field_literal_field();
+  q_default_field_literal_tuplem();
+  q_default_field_literal_push();
+  q_default_field_literal_ret();
+  c_field_field();
+  c_field_enum();
+  c_field_push();
+  c_field_veclit();
+  c_field_tuplem();
+  c_elem_field();
+  c_elem_enum();
+  c_elem_push();
+  c_elem_veclit();
+  c_elem_tuplem();
+  c_tuple_field();
+  c_tuple_enum();
+  c_tuple_push();
+  c_tuple_veclit();
+  q_present_param_call_field();
+  q_present_param_call_push();
+  q_present_param_var_field();
+  q_present_param_var_push();
+  q_present_param_var_ret();
+  q_present_param_literal_field();
+  q_present_param_literal_push();
+  q_default_param_call_field();
+  q_default_param_call_push();
+  q_default_param_var_field();
+  q_default_param_var_push();
+  q_default_param_var_ret();
+  q_default_param_literal_field();
+  q_default_param_literal_push();
+  p_e1();
+  p_e2();
+}
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret refused.loft
+Error[copy-of-droppable]: cannot copy `x` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:14:%%
+Error[read-after-move]: `v` is read after its value moved at line 16 — the structure it moved into releases it now at refused.loft:16:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:17:%%
+Error[copy-of-droppable]: cannot copy a member of `v` here — `v` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:19:%%
+Error[copy-of-droppable]: cannot copy a member of `t` here — `t` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:20:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:22:%%
+Error[copy-of-droppable]: cannot copy a member of `t` here — `t` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:24:%%
+Error[copy-of-droppable]: cannot copy `d` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:24:%%
+Error[read-after-move]: `a` is read after its value moved at line 26 — the structure it moved into releases it now at refused.loft:26:%%
+Error[read-after-move]: `a` is read after its value moved at line 27 — the structure it moved into releases it now at refused.loft:27:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:28:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:30:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:32:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:34:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:36:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:38:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:40:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:40:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:42:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:44:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:45:%%
+Error[read-after-move]: `a` is read after its value moved at line 47 — the structure it moved into releases it now at refused.loft:47:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:49:%%
+Error[copy-of-droppable]: cannot copy a member of `vs` here — `vs` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:52:%%
+Error[copy-of-droppable]: cannot copy a member of `tt` here — `tt` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:55:%%
+Error[copy-of-droppable]: cannot copy a member of `tt` here — `tt` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:57:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:60:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:62:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:64:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:66:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:68:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:70:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:72:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:74:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:76:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:78:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:80:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:82:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:85:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:87:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:89:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:91:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:93:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:95:%%
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:97:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:100:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:102:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:104:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:106:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:108:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:110:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:112:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:114:%%
+Error[copy-of-droppable]: cannot copy a member of the container here — the container still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:116:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:118:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:120:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:122:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:124:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:126:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:129:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:131:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:133:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:135:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:137:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:139:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:142:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:144:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:146:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:148:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:151:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:153:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:155:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:157:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:160:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:162:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:164:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:167:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:169:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:171:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:173:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:175:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:178:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:180:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:182:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:184:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:186:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:188:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:190:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:193:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:195:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:197:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:200:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:202:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:204:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:206:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:208:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:211:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:213:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:215:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:217:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:220:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:222:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:224:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:226:%%
+Error[copy-of-droppable]: cannot copy a member of `s` here — `s` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:228:%%
+Error[copy-of-droppable]: cannot copy a member of `vs` here — `vs` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:230:%%
+Error[copy-of-droppable]: cannot copy a member of `vs` here — `vs` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:232:%%
+Error[copy-of-droppable]: cannot copy a member of `vs` here — `vs` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:234:%%
+Error[copy-of-droppable]: cannot copy a member of `vs` here — `vs` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:236:%%
+Error[copy-of-droppable]: cannot copy a member of `vs` here — `vs` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:238:%%
+Error[copy-of-droppable]: cannot copy a member of `tt` here — `tt` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:240:%%
+Error[copy-of-droppable]: cannot copy a member of `tt` here — `tt` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:242:%%
+Error[copy-of-droppable]: cannot copy a member of `tt` here — `tt` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:244:%%
+Error[copy-of-droppable]: cannot copy a member of `tt` here — `tt` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:246:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:248:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:250:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:252:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:254:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:256:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:259:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:261:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:263:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:265:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:267:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:269:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:271:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:274:%%
+Error[copy-of-droppable]: cannot copy `a` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at refused.loft:276:%%
+Error[copy-of-droppable]: cannot copy a member of `vs` here — `vs` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:278:%%
+Error[copy-of-droppable]: cannot copy a member of `vs` here — `vs` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at refused.loft:279:%%
+=== a_list_a_container_still_holds_is_not_bound
+--- file held.loft
+struct H { id: integer }
+struct S { h: H }
+struct Hold { h: H }
+struct SN { h: H? }
+enum W { WH { h: H }, WNone }
+struct Bag { v: vector<H>, tag: integer }
+struct K { key: integer, h: H }
+struct KBox { hs: hash<K[key]> }
+operator drop(self: H) { println("D{self.id}"); }
+fn mk(id: integer) -> H { println("M{id}"); return H { id: id }; }
+fn lit(id: integer) -> integer { println("M{id}"); return id; }
+fn mk_s(id: integer) -> S { return S { h: mk(id) }; }
+fn p_v3() { b = Bag { v: [mk(83)], tag: 1 }; d = b.v; println("R{len(d)}"); }
+fn main() { p_v3(); }
+--- loft 3 LOFT_ERRORS=compact --no-warnings --interpret held.loft
+Error[copy-of-droppable]: cannot copy a member of `b` here — `b` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at held.loft:13:%%

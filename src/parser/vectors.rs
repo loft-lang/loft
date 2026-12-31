@@ -3413,6 +3413,22 @@ that variable, field or element by its own name"
                 {
                     continue;
                 }
+                if let Some(name) = cap_name.strip_suffix(super::closures::LINK_SLOT) {
+                    let fill = self.relayed_capture_read(&cap_name).or_else(|| {
+                        let v = self.vars.var(crate::variables::VarName::written(name));
+                        (v != u16::MAX).then_some(Value::Var(v))
+                    });
+                    if let Some(fill) = fill {
+                        alloc_steps.push(self.set_field_no_check(
+                            closure_rec_d,
+                            aid,
+                            0,
+                            Value::Var(w),
+                            fill,
+                        ));
+                    }
+                    continue;
+                }
                 // loft#1869 — a fn-ref's closure half fills from the record local behind it,
                 // named as the capture is (a frame's own slot, loft#2886, is `f<frame>__<name>`).
                 let fn_ref_half = slot_name
@@ -4619,6 +4635,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.finalize_capture_storage(parent_d);
         self.share_unchanged_value_captures(parent_d);
         self.add_capture_owner_slots(parent_d);
+        self.add_captured_link_slots(parent_d);
         self.box_nested_capture_attrs(parent_d);
         self.reject_shared_mutable_scalar_captures(parent_d);
         self.unrename_mixed_mid_return_locals(parent_d);
@@ -5222,7 +5239,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
             None => Vec::new(),
         };
-        let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
+        let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
         let mut if_step = self.loop_filter();
         // Captured BEFORE `iterator` rewrites `create_iter`: the collection as written, so
         // the length-based break re-reads the SOURCE rather than the iterator state.
@@ -10415,8 +10432,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `Optional(Vector)` they all answered "no", so `v += [x]` with `x: vector<T>?`
         // stored the DbRef as a 4-byte int.
         let shape = in_t.base();
+        // An append enters every list of the record, so any one of them says it.
+        let several = self.captured_several_read(val);
+        if let Some((read, _)) = &several {
+            *val = read.clone();
+        }
         let is_field = self.is_field(val);
-        let captured = self.captured_link_record(val, parent_tp);
+        let captured = several
+            .map(|(_, record)| record)
+            .or_else(|| self.captured_link_record(val, parent_tp));
         let parent_tp = captured.as_ref().unwrap_or(parent_tp);
         let ed_nr = self.data.type_def_nr(in_t);
         if ed_nr == u32::MAX && self.first_pass && crate::data::Data::type_has_unresolved(in_t) {

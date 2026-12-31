@@ -21,6 +21,8 @@
 //! `LOFT_NO_PLACE_FOLLOW=1` leaves every place as it was; `LOFT_PLACE_FOLLOW=report` names, on
 //! stderr, each write that a move reached and what stopped the follow.
 
+mod list_forms;
+
 use super::walk_replace::collect_fnref_targets;
 use super::{Data, DefType, Parser, Type, Value, v_block, v_if, v_set};
 use crate::data::I32;
@@ -164,7 +166,7 @@ enum Event {
 }
 
 /// What the operands of a write do to its place.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct Effect {
     moves: bool,
     /// The element, or what it lies in, may be gone.
@@ -193,7 +195,7 @@ impl Effect {
 pub(super) type Stopped = &'static str;
 
 /// The kinds of move that reach a place.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "one flag for each kind, any of which may be there"
@@ -786,6 +788,8 @@ impl Parser {
             handed.retain(|h| self.placed_moves(d, h));
             return if handed.is_empty() {
                 Event::None
+            } else if self.list_form_serves(d, &handed).is_some() {
+                Event::Call(d, handed)
             } else {
                 Event::Unknown(OTHER_FILE)
             };
@@ -800,24 +804,29 @@ impl Parser {
         let Some(fact) = fact else {
             return true;
         };
+        fact.iter()
+            .flat_map(|t| t.split(' '))
+            .any(|token| self.effect_meets(token, handed))
+    }
+
+    /// Is `token` of the fact [`crate::scopes::FACT_WALK_EFFECTS`] a move of a list `handed` lies in?
+    fn effect_meets(&self, token: &str, handed: &Handed) -> bool {
         let same = |a: &PlaceStep, b: &PlaceStep| match (a, b) {
             (PlaceStep::Field { offset: a, .. }, PlaceStep::Field { offset: b, .. }) => a == b,
             (PlaceStep::Deeper, _) => true,
             _ => a == b,
         };
-        fact.iter().flat_map(|t| t.split(' ')).any(|token| {
-            let (head, steps) = token.split_once('=').unwrap_or((token, ""));
-            matches!(head.as_bytes().first(), Some(b'r' | b'm'))
-                && head[1..].parse() == Ok(handed.param)
-                && {
-                    let steps = self.steps_of(steps);
-                    steps.len() <= handed.below.steps.len()
-                        && steps
-                            .iter()
-                            .zip(&handed.below.steps)
-                            .all(|(a, b)| same(a, b))
-                }
-        })
+        let (head, steps) = token.split_once('=').unwrap_or((token, ""));
+        matches!(head.as_bytes().first(), Some(b'r' | b'm'))
+            && head[1..].parse() == Ok(handed.param)
+            && {
+                let steps = self.steps_of(steps);
+                steps.len() <= handed.below.steps.len()
+                    && steps
+                        .iter()
+                        .zip(&handed.below.steps)
+                        .all(|(a, b)| same(a, b))
+            }
     }
 
     /// What running `code` does to `follow`; the reason where that is not followed.
@@ -912,6 +921,10 @@ impl Parser {
         seen: &mut HashSet<String>,
     ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
+        if matches!(def.code.unspan(), Value::Null) {
+            let out = self.placed_effect(d, numbers, handed)?;
+            return Self::answer_beside_a_move(def, handed).map(|()| out);
+        }
         let mut out = Effect::default();
         let mut facts = None;
         for h in handed {
@@ -963,12 +976,20 @@ impl Parser {
         if handed.len() > 1 && handed.iter().any(|h| !h.conds.is_empty()) {
             return Err("two ways to the list");
         }
+        Self::answer_beside_a_move(def, handed).map(|()| out)
+    }
+
+    /// What a call that moves the followed element only under a condition may answer.
+    fn answer_beside_a_move(
+        def: &crate::data::Definition,
+        handed: &[Handed],
+    ) -> Result<(), Stopped> {
         if handed.iter().any(|h| !h.conds.is_empty())
             && !(matches!(def.returned.base(), Type::Void) || crate::data::is_scalar(&def.returned))
         {
             return Err("a list or record answered beside a move in an element");
         }
-        Ok(out)
+        Ok(())
     }
 
     // ── The fix-ups beside the moves ──
@@ -1036,13 +1057,19 @@ impl Parser {
                 }
                 let from = handed.iter().map(|h| h.from).min().unwrap_or(0);
                 let conds = handed[0].conds.clone();
-                let given: Vec<u16> = follow.levels[from..]
+                let mut given: Vec<u16> = follow.levels[from..]
                     .iter()
                     .filter_map(|l| l.index)
                     .collect();
                 let behind = written_params(self.data.def(d));
                 let hidden = args.split_off(behind);
-                let form = self.followed_form(d, &handed, follow, from, ops);
+                let form = if let Some(list) = self.list_form_serves(d, &handed) {
+                    // Where the element is gone, what lay in it is not found behind it.
+                    given.truncate(1);
+                    self.list_form(d, &list, ops)
+                } else {
+                    self.followed_form(d, &handed, follow, from, ops)
+                };
                 if report() {
                     let of = self.data.def(form);
                     eprintln!("[place follow] {} of {}", of.name(), of.position.file);
@@ -1128,8 +1155,21 @@ impl Parser {
         for h in handed {
             name.push_str(&spelled(h));
         }
+        self.form_named(d, &name, handed, follow, from, ops)
+    }
+
+    /// The form of `d` called `name`, made where it is not there yet.
+    fn form_named(
+        &mut self,
+        d: u32,
+        name: &str,
+        handed: &[Handed],
+        follow: &Follow,
+        from: usize,
+        ops: Ops,
+    ) -> u32 {
         let of = self.data.def(d);
-        let key = crate::data::made_key(&name, of.made);
+        let key = crate::data::made_key(name, of.made);
         let known = self.data.source_nr(of.source, &key);
         if known != u32::MAX {
             return known;
@@ -1137,7 +1177,7 @@ impl Parser {
         let form = self.data.add_ir_twin(
             d,
             crate::twins::Assumption::PlaceFollowed(handed[0].param),
-            &name,
+            name,
             WHY,
         );
         let by_ref = Type::RefVar(Box::new(I32.clone()));

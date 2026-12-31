@@ -1365,6 +1365,18 @@ impl Parser {
         if ops.is_empty() {
             return remove;
         }
+        if holders[0].link.is_some() {
+            let mut remove = remove;
+            if let Value::Call(_, args) = remove.unspan_mut()
+                && let Some(tp) = args.last_mut()
+            {
+                *tp = Value::Int(i32::from(self.database.name("single")));
+            }
+            // (The slot goes first: a row of four bytes that releases nothing.)
+            let mut ops = vec![remove];
+            ops.extend(self.group_removed(&holders[0], &Value::Var(elem_var)));
+            return Value::Insert(ops);
+        }
         ops.push(remove);
         Value::Insert(ops)
     }
@@ -1421,6 +1433,20 @@ impl Parser {
         self.vars.mark_inline_ref(found);
         self.vars.set_skip_free(found);
         ops.push(Value::Set(found, Box::new(to.clone())));
+        if let Some(w) = holders[0].link.clone() {
+            ops.push(if relink {
+                let index = match to.unspan() {
+                    Value::Call(_, a) => a.last().cloned().unwrap_or(Value::Null),
+                    _ => Value::Null,
+                };
+                self.group_replaced(&holders[0], &w, &index, found, |p| {
+                    build(p, Value::Var(found), &to)
+                })
+            } else {
+                self.group_removal(&holders[0], found)
+            });
+            return Some(ops);
+        }
         ops.extend(self.group_sibling_unlinks(&holders, &Value::Var(found)));
         ops.push(build(self, Value::Var(found), &to));
         if relink {
@@ -5324,7 +5350,7 @@ use #count instead"
     /// `??` holds (`maybe(1)!.l`) is in that record's store, and its type names no holder: the
     /// holder is read off the value, or the local would free the store beside it (`@FR-B-View`,
     /// `@FR-H-FreeTwice`).
-    pub(super) fn viewing_its_holder(&self, value: &Value, tp: Type) -> Type {
+    pub(crate) fn viewing_its_holder(&self, value: &Value, tp: Type) -> Type {
         let projection = matches!(value.unspan(), Value::Call(d, _)
             if crate::use_analysis::is_projection_op(&self.data, *d));
         if !projection || !tp.depend().is_empty() {
@@ -5407,6 +5433,10 @@ use #count instead"
     /// what is held (a `for` statement's ordered keyed source, the comprehension's and the
     /// format loop's).
     pub(crate) fn hold_loop_source(&mut self, expr: &mut Value, in_type: &mut Type) -> Value {
+        // `may()!.a` is held in the record the `!` took: the local views it (`@FR-B-View`).
+        if !self.first_pass {
+            *in_type = self.viewing_its_holder(expr, in_type.clone());
+        }
         let src_var = self.create_unique("vector", in_type);
         self.vars.set_iteration_source(src_var);
         if !self.first_pass {
@@ -6003,6 +6033,10 @@ use #count instead"
             } else {
                 self.hold_group_record(&mut expr, &in_type, u16::MAX)
             };
+            // The walk's locals view the record held here, which is released by its own name.
+            if !self.first_pass && held_record.is_some() {
+                in_type = self.viewing_its_holder(&expr, in_type);
+            }
             let walked_read = match &checked_place {
                 Some((read, _)) => read.clone(),
                 None => expr.clone(),
@@ -6056,7 +6090,7 @@ use #count instead"
             } else {
                 self.extract_walk_source(&expr, &in_type)
             };
-            if let Some((ref sub, _, _)) = walk_src
+            if let Some((ref sub, ..)) = walk_src
                 && Self::is_source_place(sub, &self.data)
             {
                 self.record_source_places(sub);
@@ -6172,7 +6206,7 @@ use #count instead"
             // fallback below can tell "there is no iterable here" from "the iterable already
             // said what is wrong with it".
             let errors_before_iterable = self.lexer.diagnostics().error_count();
-            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
             let (iter_var, pre_var, for_var, if_step, create_iter, iter_next, destructure_setup) =
                 self.parse_for_iter_setup(
                     &id,
@@ -10246,6 +10280,7 @@ use #count instead"
         if let Value::Var(vec_var) = &list[0] {
             self.vars.depend(tmp, *vec_var);
         }
+        let at = index.clone();
         // tmp = OpInsertVector(v, elem_size, idx, db_tp)
         let insert_call = self.cl(
             "OpInsertVector",
@@ -10269,6 +10304,13 @@ use #count instead"
         } else {
             self.set_element(elm_tp, 0, Value::Var(tmp), elem)
         };
+        if grouped {
+            let holders = self.group_holders(&list[0], None);
+            if let Some((h, w)) = holders.first().and_then(|h| h.link.clone().map(|w| (h, w))) {
+                steps.extend(self.group_inserted(h, &w, &at, tmp, set_val));
+                return v_block([ahead, steps].concat(), Type::Void, "insert");
+            }
+        }
         steps.push(v_set(tmp, insert_call));
         steps.push(set_val);
         // `@FR-Col-Group` — a record entering through any member is in every member, by any
@@ -11617,12 +11659,83 @@ impl Parser {
 }
 
 impl Parser {
+    /// `@FR-I-For` — the source of a key range or a partial-key match, `code` of type `tp`, is
+    /// evaluated once, as that of a walk over the whole collection is
+    /// ([`Self::hold_loop_source`]).  Read again by every step, `mk().a[1..9]` made a new record at
+    /// each and `v[i].a[1..9]` went on in another collection once the body moved `i` (loft#3281).
+    /// A local and a field path of one name the same place at each step and are left as they are.
+    /// Answers the bind and leaves `code` naming the local, on which `tp` then depends: the
+    /// records walked are in it.
+    pub(crate) fn hold_range_source(&mut self, code: &mut Value, tp: &mut Type) -> Option<Value> {
+        if self.first_pass
+            || !matches!(tp.base(), Type::Sorted(..) | Type::Index(..))
+            || self.reads_one_place(code)
+        {
+            return None;
+        }
+        let mut held_tp = self.viewing_its_holder(code, tp.clone());
+        // A call's own collection is in the container that took its answer (`{ w = made(); w }`).
+        if let Value::Block(bl) = code.unspan()
+            && bl.name == "inline_container"
+            && let Some(Value::Var(container)) = bl.operators.last().map(Value::unspan)
+        {
+            held_tp = held_tp.depending(*container);
+        }
+        let held = self.create_unique("vector", &held_tp);
+        // A view is written before its one read, an owner keeps its store ([`Self::hold_loop_source`]).
+        if !held_tp.depend().is_empty() {
+            self.vars.mark_inline_ref(held);
+        }
+        self.vars.set_type(held, held_tp);
+        self.vars.set_iteration_source(held);
+        self.vars.defined(held);
+        self.vars.hold_loop_value(code, held);
+        *tp = tp.without_deps().depending(held);
+        Some(v_set(held, std::mem::replace(code, Value::Var(held))))
+    }
+
+    /// The local [`Self::hold_range_source`] bound for the walk `code`, if it bound one.
+    pub(crate) fn held_range_source(code: &Value) -> Option<u16> {
+        if let Value::Iter(_, start, _, _) = code.unspan()
+            && let Value::Insert(ops) = start.unspan()
+            && let Some(Value::Set(held, _)) = ops.first().map(Value::unspan)
+        {
+            return Some(*held);
+        }
+        None
+    }
+
+    /// Does `v` name the same place whenever it is read: a local, or a field path of one?  An
+    /// index or a key on the way is an expression of its own, whose value the body may change; a
+    /// call, a branch or a block may answer another place each time.
+    fn reads_one_place(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Var(_) => true,
+            Value::Call(d, args) => {
+                self.data.def(*d).name().starts_with("OpGet")
+                    && args.first().is_some_and(|root| self.reads_one_place(root))
+                    && args[1..]
+                        .iter()
+                        .all(|a| matches!(a.unspan(), Value::Int(_)))
+            }
+            _ => false,
+        }
+    }
+
     /// `@FR-I-Resume` — a key range or a partial-key match (`Value::Iter`, built where the
     /// subscript was read) resumed by key: its end bound — `till` walking forward, `from`
     /// walking `rev` — evaluated once into locals (`{walk}#end0…`) that `OpIterate` and every
     /// step read, and its `OpStep` an `OpStepKey`.  Anything not shaped as those two sites
     /// build it stays as it is.
     fn resume_range(&mut self, start: Value, next: Value) -> (Value, Value) {
+        if let Value::Insert(ops) = start.unspan()
+            && let [bind @ Value::Set(..), walk] = ops.as_slice()
+        {
+            // The source is bound first (`hold_range_source`).
+            let bind = bind.clone();
+            let (start, next) = self.resume_range(walk.clone(), next);
+            return (Value::Insert(vec![bind, start]), next);
+        }
         let Value::Set(iter, iterate) = start.unspan() else {
             return (start, next);
         };

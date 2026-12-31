@@ -161,7 +161,9 @@ a record before `front` ran, and names the new one afterwards. The element lies 
 A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes, so no address of it
 stands. There the position moves with the element, as a walk's `x#index` does ((I-Index), iteration.md): the
 compiler keeps it in a local and writes its change beside the insert or the removal. A function that makes the
-move runs in a form that is handed the position and moves it (`parser::place_follow`). A write whose operands
+move runs in a form that is handed the position and moves it (`parser::place_follow`). For a function of another
+file that form is in the file's header, one for each list in plain fields of a parameter that the function's own body
+moves (`parser::place_follow::list_forms`); for any other the program is built whole. A write whose operands
 move nothing has no such local. What is not followed yet is D-op-29.
 
 A path differs here from a VARIABLE, whose contents are its value: `v[set(v)]` reads the list `v`

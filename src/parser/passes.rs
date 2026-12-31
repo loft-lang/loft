@@ -500,7 +500,7 @@ impl Parser {
     }
 
     /// A body ends (a function's or a lambda's): on pass 1, a call to it reads a settled return
-    /// from here on.
+    /// from here on; on both, a list's return names its buffer (`settle_list_return`).
     pub(super) fn body_end(&mut self, d: u32) {
         if self.first_pass && d != u32::MAX {
             // Sized once for every definition so far: grown insert by insert, the set cost a
@@ -510,6 +510,12 @@ impl Parser {
             }
             self.pass1_ended.insert(d);
         }
+        if d != u32::MAX {
+            self.settle_list_return(d);
+            if self.first_pass {
+                self.note_answer_flow(d);
+            }
+        }
         self.state_trace_fn_end(d);
     }
 
@@ -518,8 +524,8 @@ impl Parser {
     /// one nobody settled yet when it is the function being lowered or one not declared yet
     /// (declared below; pass 1 drops that call from the body it builds).  Pass 2 may then
     /// answer otherwise, but only for an argument that is not a parameter: a borrow of a
-    /// parameter is the same borrow on both passes, while a borrow of a local view is copied
-    /// on pass 2.  Such a call is counted (`unsettled_calls`).
+    /// parameter is added to the return between the passes (`close_late_borrows`), while a
+    /// borrow of a local view is copied on pass 2.  Such a call is counted (`unsettled_calls`).
     pub(super) fn note_unsettled_call(
         &mut self,
         c: u32,
@@ -549,7 +555,8 @@ impl Parser {
                 && self.data.def(c).native.is_empty()
                 && self.data.def(c).rust.is_empty()
                 && self.data.def(c).source == self.data.def(self.context).source);
-        // A parameter is borrowed the same on both passes.  One passed in another position
+        // A parameter is borrowed the same on both passes (`close_late_borrows`).  One passed in
+        // another position
         // (`twin(n, b, a)`) can change WHICH parameter the answer borrows, but copying there
         // turns a borrow the caller relies on into a copy (`pick(b, a, n - 1)`, frame_vars),
         // and no code differs between the passes for it — so it is not counted.
@@ -1136,12 +1143,13 @@ impl Parser {
 
     /// `LOFT_RETURN_DRIFT=1` — each function whose return dependencies differ between pass 1 and
     /// pass 2, one line on stderr:
-    /// `return-drift <name> <file>:<line> pass1=[…] pass2=[…] harmful|benign`.  HARMFUL is pass 1
+    /// `return-drift <name> <file>:<line> pass1=[…] pass2=[…] harmful|late|benign`.  HARMFUL is pass 1
     /// recording a borrow of a VISIBLE parameter that pass 2 dropped: a caller pass 2 reads
     /// BEFORE the callee's own pass-2 body (a callee declared below it) still types the call
     /// with pass 1's borrow, reads its owned result as a view, and never frees it (loft#2660's
     /// class; `@FR-O-Borrow-Final` keeps no list across the passes, and settling the return
-    /// itself is @PLN233's).
+    /// itself is @PLN233's).  LATE is pass 2 adding a borrow of a visible parameter: such a
+    /// caller takes a view of its own record for a fresh one, and frees it (loft#3582).
     fn report_return_drift(&mut self) {
         if self.pass1_returns.is_empty() {
             return;
@@ -1162,6 +1170,11 @@ impl Parser {
                     && !self.data.attr_label(d, j as usize).starts_with("__")
                     && !after.contains(&j)
             });
+            let late = after.iter().any(|&j| {
+                (j as usize) < attrs
+                    && !self.data.attr_label(d, j as usize).starts_with("__")
+                    && !before.contains(&j)
+            });
             let def = self.data.def(d);
             eprintln!(
                 "return-drift\t{}\t{}:{}\tpass1={:?}\tpass2={:?}\t{}",
@@ -1170,7 +1183,11 @@ impl Parser {
                 def.position.line,
                 before,
                 after,
-                if harmful { "harmful" } else { "benign" }
+                match (harmful, late) {
+                    (true, _) => "harmful",
+                    (_, true) => "late",
+                    _ => "benign",
+                }
             );
         }
     }
@@ -1240,7 +1257,7 @@ impl Parser {
 
     pub(super) fn between_passes(&mut self) {
         crate::timeout::checkpoint_phase("parse/between-passes");
-        self.data.note_swept_borrows();
+        self.close_late_borrows();
         // `@FR-Op-Const` (@C205) — every operand type is known now: an operator's read-only
         // operands are `const` in its signature before any call to it is checked.
         self.data.mark_const_operands();
@@ -1297,6 +1314,10 @@ impl Parser {
         self.unrename_block_locals();
         self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
+        self.settle_list_returns();
+        // `settle_list_returns` is the last step here that changes what a return borrows (the two
+        // below widen locals and report), so this is what the final walk reads.
+        self.data.note_swept_borrows();
         self.widen_late_call_joins();
         self.refuse_variant_mentions();
         // Last: every definition pass 1 parsed now exists, and those numbered from here on

@@ -220,6 +220,12 @@ class CutOff(unittest.TestCase):
         self.assertEqual(said, ["the Rust loft: FAIL a.loft::g — assertion failed: 3",
                                 "output line 2: the Rust loft prints '2', the port '3'"])
 
+    def test_a_held_call_that_differs_is_told_with_both_texts(self):
+        said = lil_check.SAID.told("  ok  a\n  FAIL  c.loft::t  —  assertion failed: 1 of the 2 of calls_x differ: one\n"
+                                   "== one: --native p.loft: exit 1, not 0\nsaid:\nno clang\nnot:\nok\n")
+        self.assertEqual(said, ["FAIL c.loft::t — assertion failed: 1 of the 2 of calls_x differ: one",
+                                "== one: --native p.loft: exit 1, not 0", "said:", "no clang", "not:", "ok"])
+
     def test_the_table_of_steps_is_there_while_the_run_goes_on(self):
         steps = lil_check.step_timings
         with tempfile.TemporaryDirectory() as d, mock.patch.object(steps, "_ON", True), \

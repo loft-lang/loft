@@ -711,6 +711,7 @@ impl Data {
             || self.copied_callees.contains(&d)
             || self.file_shares_package(def.position.file.as_str())
             || self.dispatches_callable(d)
+            || def.is_list_form()
     }
 
     /// Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants'

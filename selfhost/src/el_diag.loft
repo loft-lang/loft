@@ -976,46 +976,36 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, call_id
   if fnm == "" {
     return;
   }
-  for d in b.data.definitions {
-    if d.name == "n_{fnm}" {
-      for k in 0..len(args) {
-        w = loop_word_of(cx.p, b, def, args[k], st);
-        if w != "" && k < len(d.attributes) && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
-          el::error_past(cx, el::after_node(cx, call_idx), "Cannot pass `{w}` (the loop's own state) to the `&` parameter {k + 1} of `{fnm}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{fnm}` only reads it");
-        }
-      }
-      return;
-    }
-  }
-}
-
-// Two types of one name, in one file or one of them the standard library's: the later is refused,
-// naming where the first stands.
-fn type_conflict(e: el::El, kind: text, name: text, at: integer) {
-  first = -1;
-  first_kind = "";
-  for n in e.p.nodes {
-    here = match n { SStruct { at: sa, name: sn } => if sn == name { sa } else { -1 }, SEnum { at: ea, name: en } => if en == name { ea } else { -1 }, SAlias { at: aa, name: an } => if an == name { aa } else { -1 }, _ => -1 };
-    if here >= 0 && here < at && (first < 0 || here < first) {
-      first = here;
-      first_kind = match n { SStruct { at: _ } => "struct", SEnum { at: _ } => "enum", _ => "type" };
-    }
-  }
-  if first < 0 {
-    clash_with(e, kind, name, at, el::def_nr(e, name));
+  // (The function this file calls by that name: another file may have one of its own.)
+  nr = el::def_nr(cx, "n_{fnm}");
+  if nr < 0 {
     return;
   }
-  p = el::pos_at(e, el::name_tok(e, first, name) + 1);
-  article = if first_kind == "enum" { "an" } else { "a" };
-  el::error_past(e, el::name_tok(e, at, name) + 1, "{kind} '{name}' conflicts with {article} {first_kind} of the same name already defined at {p.file}:{p.line}:{p.pos} — pick a different name");
+  d = el::def(cx, nr);
+  for k in 0..len(args) {
+    w = loop_word_of(cx.p, b, def, args[k], st);
+    if w != "" && k < len(d.attributes) && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
+      el::error_past(cx, el::after_node(cx, call_idx), "Cannot pass `{w}` (the loop's own state) to the `&` parameter {k + 1} of `{fnm}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{fnm}` only reads it");
+    }
+  }
 }
 
-// The declaration of `name` at token `at`, whose name definition `d` of another file holds here already.
+// The `;` that ends the declaration at token `at`.
+pub fn semi_tok(e: el::El, at: integer) -> integer {
+  semi = at;
+  #decreases len(e.p.src) - semi
+  while semi < len(e.p.src) && !(e.p.src[semi] is Semi) { semi += 1; }
+  semi
+}
+
+// The declaration of `name` at token `at`, whose name definition `d` holds here already.  A constant's is told where
+// its `;` is passed, which is where its definition stands.
 pub fn clash_with(e: el::El, kind: text, name: text, at: integer, d: integer) {
   p = el::def(e, d).position;
   held = el::def(e, d).def_type;
   first = if held == el::DT_ENUM { "an enum" } else if held == el::DT_STRUCT { "a struct" } else if held == el::DT_TYPE_TEMPLATE { "a type template" } else if held == el::DT_INTERFACE { "an interface" } else if held == el::DT_CONSTANT { "a constant" } else if held == el::DT_ENUM_VALUE { "an enum variant" } else { "a type" };
-  el::error_past(e, el::name_tok(e, at, name) + 1, "{kind} '{name}' conflicts with {first} of the same name already defined at {p.file}:{p.line}:{p.pos} — pick a different name");
+  past = if kind == "constant" { semi_tok(e, at) } else { el::name_tok(e, at, name) + 1 };
+  el::error_past(e, past, "{kind} '{name}' conflicts with {first} of the same name already defined at {p.file}:{p.line}:{p.pos} — pick a different name");
 }
 
 fn check_amp_operand(cx: el::El, at: integer, inner: integer?, st: SynDiagState) {
@@ -1092,15 +1082,15 @@ fn is_all_upper_ident(nm: text) -> boolean {
   has_up
 }
 
-fn expr_roots_in_const_place_call(p: syntax::Syntax, b: ir::Bundle, idx: integer?) -> text {
+fn expr_roots_in_const_place_call(cx: el::El, b: ir::Bundle, idx: integer?) -> text {
   cur = idx;
   #ends "each step peels a field, subscript or paren to a child syntax node"
   while cur != null {
     ci = cur!;
-    if ci < 0 || ci >= len(p.nodes) {
+    if ci < 0 || ci >= len(cx.p.nodes) {
       return "";
     }
-    match p.nodes[ci]! {
+    match cx.p.nodes[ci]! {
       SParen { e } => { cur = e; continue; }
       SMember { e, name: mnm, call } => {
         if !call {
@@ -1117,13 +1107,10 @@ fn expr_roots_in_const_place_call(p: syntax::Syntax, b: ir::Bundle, idx: integer
       SIndex { e } => { cur = e; continue; }
       SCall { f } => {
         if f != null {
-          match p.nodes[f!]! {
+          match cx.p.nodes[f!]! {
             SName { name: cfn, member: cm } => if cm == "" {
-              for cd in b.data.definitions {
-                if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cfn}" && cd.returned_const {
-                  return cfn;
-                }
-              }
+              d = el::def_nr(cx, "n_{cfn}");
+              if d >= 0 && el::def(cx, d).returned_const { return cfn; }
             },
             _ => {}
           }
@@ -1438,7 +1425,7 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
-            if !fixed && expr_roots_in_const_place_call(cx.p, b, inner_u) != "" {
+            if !fixed && expr_roots_in_const_place_call(cx, b, inner_u) != "" {
               el::diag_error(cx, uat, "Cannot bind mutable link '{lname}' to a `const &` return place — declare `const {lname} = &…` or copy without `&`");
             }
             // A link to a loop word is a write past it (`@FR-I-LoopWord`).
@@ -1513,7 +1500,7 @@ fn walk_fn_syn_diags(
     }
     SAssign { at, fixed, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
-      cp_target_fn = expr_roots_in_const_place_call(cx.p, b, target);
+      cp_target_fn = expr_roots_in_const_place_call(cx, b, target);
       if cp_target_fn != "" {
         el::diag_error(cx, at, "Cannot modify place returned by '{cp_target_fn}': it is declared `-> const &…`");
       }
@@ -1614,7 +1601,7 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
-            if plain_lhs != "" && !fixed && expr_roots_in_const_place_call(cx.p, b, inner_u) != "" {
+            if plain_lhs != "" && !fixed && expr_roots_in_const_place_call(cx, b, inner_u) != "" {
               el::diag_error(cx, uat, "Cannot bind mutable link '{plain_lhs}' to a `const &` return place — declare `const {plain_lhs} = &…` or copy without `&`");
             }
             if inner_u != null {
@@ -1966,12 +1953,11 @@ fn walk_fn_syn_diags(
 
 // Run read-only syntax + declaration semantic diagnostics over `tree`, and over
 // every other file of the program (a warning still reaches only the author of its file).
-pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer) {
+pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer) {
   e.known_names = [];
   for g in ["len", "assert", "panic", "print", "println", "eprint", "eprintln", "sizeof"] { know(e, g); }
   // `@PLN22 Phase 2`: prelude structs/enums (`Format`, `File`, …) are shadowable; only
   // built-in type-keywords (`DT_TYPE`: `integer`, `vector`, `hash`, `sorted`, `iterator`, …) are not.
-  std_types: vector<text> = [];
   for d in b.data.definitions {
     if d.def_type == el::DT_FUNCTION {
       if d.name.starts_with("n_") {
@@ -1983,14 +1969,13 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
     } else if d.def_type == el::DT_ENUM_VALUE || d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM || d.def_type == el::DT_CONSTANT {
       know(e, d.name);
     }
-    if d#index < std_upto && d.def_type == el::DT_TYPE { std_types += [d.name]; }
   }
   for w in el_own_files::all_others(e) {
     stood = el_own_files::enter(e, w);
-    scan_file(e, b, el_own_files::root(e), std_upto, std_types);
+    scan_file(e, b, el_own_files::root(e));
     el_own_files::leave(e, stood);
   }
-  scan_file(e, b, tree, std_upto, std_types);
+  scan_file(e, b, tree);
 }
 
 fn know(e: el::El, name: text) {
@@ -1999,13 +1984,12 @@ fn know(e: el::El, name: text) {
 
 // `scan_syntax_diagnostics` of the file that is current.
 #long "inherited"
-fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_types: const vector<text>) {
+fn scan_file(e: el::El, b: ir::Bundle, tree: integer) {
   if tree < 0 || tree >= len(e.p.nodes) {
     return;
   }
   check_number_separators(e);
   items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
-  seen_types: vector<text> = [for t in std_types { t }];
   own_fns = [for d in b.data.definitions if d.def_type == el::DT_FUNCTION && d.source == e.source { d#index }];
   for item in items {
     match e.p.nodes[item]! {
@@ -2033,21 +2017,10 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
         if st_d >= 0 && !e.default {
           el_groups::advise(e, st_d, fields);
         }
-        if seen_types.contains(sname) {
-          type_conflict(e, "struct", sname, at);
-        } else {
-          seen_types += [sname];
-        }
-        field_names: vector<text> = [];
         for fi in fields {
           fnd = e.p.nodes[fi]!;
           match fnd {
             SFieldDecl { at: fat, fixed, name: fnm, mods } => {
-              if field_names.contains(fnm) {
-                el::diag_error(e, fat, "field `{fnm}` is already declared");
-              } else {
-                field_names += [fnm];
-              }
               has_const_mod = fixed;
               has_virtual_mod = false;
               for mi in mods {
@@ -2092,11 +2065,6 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
             }
           }
         }
-        if seen_types.contains(ename) {
-          type_conflict(e, "enum", ename, at);
-        } else {
-          seen_types += [ename];
-        }
         for vi in variants {
           match e.p.nodes[vi]! {
             SVariant { at: vat, name: vname, fields: vfields, positional } => {
@@ -2123,14 +2091,7 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
           }
         }
       }
-      SAlias { at, name: aname, tp: atp } => {
-        check_syn_type(e, atp);
-        if seen_types.contains(aname) {
-          type_conflict(e, "type", aname, at);
-        } else {
-          seen_types += [aname];
-        }
-      }
+      SAlias { tp: atp } => check_syn_type(e, atp),
       SConst { tp: ctp } => check_syn_type(e, ctp),
       SFn { at, is_op, name: fnm, tvars, params, ret, body } => {
         check_syn_type(e, ret);
@@ -2181,20 +2142,6 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
           rktv = keyed_tvar_of_syn_type(e.p, ret, tv_names);
           if rktv != "" {
             el::diag_error(e, at, "the return type is a keyed collection over the type variable {rktv}, and its key names a field that {rktv} does not have until it is instantiated — declare the collection over a concrete record type (`hash<Entry[key]>`)" );
-          }
-        }
-        // Reserved free stdlib function check (only for non-method free functions with 0 self param):
-        has_self = len(params) > 0 && (match e.p.nodes[params[0]!]! { SParam { name: pn } => pn == "self" || pn == "both", _ => false });
-        is_reserved_kw = fnm == "assert" || fnm == "panic" || fnm == "sizeof" || fnm == "debug_assert" || starts_with(fnm, "#kw#");
-        // (A library names its own functions: each is found by the library's name.)
-        if !has_self && !is_op && !is_reserved_kw && e.source == el::MAIN_SOURCE {
-          for sd in b.data.definitions {
-            // (`@FR-F-Std`: only a `pub` name is the standard library's in a program.)
-            if sd#index < std_upto && (sd.def_type == el::DT_FUNCTION || sd.def_type == el::DT_GENERIC) && sd.pub_visible && sd.name == "n_{fnm}" {
-              spos = sd.position;
-              el::diag_error(e, at, "`{fnm}` is a standard-library function, and its name is reserved for it: a program cannot define its own `{fnm}` (the standard library's is at {spos.file}:{spos.line}:{spos.pos}); choose another name");
-              break;
-            }
           }
         }
         st = SynDiagState {
@@ -3721,11 +3668,29 @@ pub fn report_const_callback_argument(e: el::El, vars: el_vars::Vars, builtin: t
   }
 }
 
-// An operator's key reads as its form (`@FR-Op-Name`): `plus`, never `#plus`.
-pub fn redefined_fn(e: el::El, at: integer, name: text, prev_nr: integer) {
-  pos = el::def(e, prev_nr).position;
+// The definition that has the name of the function `name` already: a type, a constant or an interface by its bare
+// name, a function of the standard library by its key; -1 for none.  A library's names are its own (@C97).
+pub fn holds_name(e: el::El, name: text, method: boolean) -> integer {
+  if e.source != el::MAIN_SOURCE { return el::source_nr(e, e.source, name); }
+  // (`assert` and its like are words of the language, refused as such.)
+  if !method && !["assert", "panic", "sizeof", "debug_assert"].contains(name) {
+    f = el::source_nr(e, el::STD_SOURCE, "n_{name}");
+    if f >= 0 && el::def(e, f).pub_visible { return f; }
+  }
+  el::written_nr(e, name)
+}
+
+// A function of a name that `prev_nr` has, told where its `)` is passed.
+pub fn redefined_fn(e: el::El, after: integer, name: text, prev_nr: integer) {
+  d = el::def(e, prev_nr);
+  pos = d.position;
+  // An operator's key reads as its form (`@FR-Op-Name`): `plus`, never `#plus`.
   shown = if name.starts_with("#") { name[1..] } else { name };
-  el::diag_error(e, at, "Cannot redefine '{shown}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
+  if e.source == el::MAIN_SOURCE && el::source_nr(e, el::STD_SOURCE, d.name) == prev_nr && (d.name.starts_with("n_") || el::is_operator(d)) {
+    el::error_past(e, after, "`{shown}` is a standard-library function, and its name is reserved for it: a program cannot define its own `{shown}` (the standard library's is at {pos.file}:{pos.line}:{pos.pos}); choose another name");
+  } else {
+    el::error_past(e, after, "Cannot redefine '{shown}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
+  }
 }
 
 // A field `name` of `rec` whose type is a function, or holds one, and that names none.

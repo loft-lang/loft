@@ -4453,6 +4453,14 @@ impl Parser {
                         types.push(arg_tp);
                     }
                     self.lexer.token(")");
+                    // The answer in THIS frame, as a call through a local has it: the function
+                    // type names what it borrows by parameter, and an arm of an `if` joins the
+                    // two spaces otherwise (`@FR-O-Borrow`, `@FR-O-Move`).
+                    let ret_type = Box::new(Self::fnref_result_type(
+                        *ret_type,
+                        &types,
+                        Self::capturing_fnref_var(&self.vars, fn_work),
+                    ));
                     if self.first_pass {
                         self.note_fn_value_hand_ons(&param_types, &list);
                     }
