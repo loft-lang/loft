@@ -355,7 +355,7 @@ impl Run<'_> {
                 // A local written again names a record of its own from here.
                 st.stale_records.remove(x);
                 if matches!(val.unspan(), Value::CallRef(..))
-                    && self.data.def(self.d_nr).variables.is_lift_temp(*x)
+                    && self.data.body(self.d_nr).variables.is_lift_temp(*x)
                 {
                     self.lift_call = Some(std::ptr::from_ref(val.unspan()));
                 }
