@@ -1256,6 +1256,9 @@ A loop over a part of an element of a list that has no name runs the drop hooks 
 also for `f()!`, `f() ?? g()`, a block and a function value in place of `f()`.  No hook ran before.  Behind an `if` or a
 `match`, `(if c { f() } else { g() })[0]!.l`, the interpreter stopped with "Store access out of bounds" (#3287).
 
+A lambda that returns a call's list early and ends in a value without `return` compiles:
+`fn(c: boolean) -> vector<integer> { if c { return f(1); } f(3) }` stopped the compiler with "H5 two-pass contract" (#3319).
+
 A write into a copy that nothing reads again is reported (`lost-write`) also when a later statement holds a loop inside
 an expression.  `for x in e.ds { cut(e); x.n += 10; }`, with a `cut` that removes two elements, was silent when
 `println("{[for d in e.ds { d.n }]}")` came after it.  The walk itself still loses that write (#3649).

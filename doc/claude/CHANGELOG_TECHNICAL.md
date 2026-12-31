@@ -19,6 +19,12 @@ the value on the element those temps name (`presence_test`), and the place is fo
 may move the list.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.  A tuple written behind a `!`
 (`v.t[i(v)]![j(v)] = (a(v), b(v))`) still makes its values first.
 
+### A lambda's early exit leaves the buffer to its tail (loft#3319)
+
+`(F-Ret)`.  The Rust half was cured with the buffer a lambda waits for (loft#3312) and had no guard.  In the port a
+lambda with an early exit through the buffer and a tail local bound to a call (`r = f(3); r`) handed that call a buffer of
+its own, which nobody released: `collapse_tail_calls` is the fast path of `nrvo_collapse_tail_set`.
+
 ### A list without a name is held whole while a part of it is read (loft#3287)
 
 `(H-Drop)`, both halves.  `for x in f()[0]!.l` binds the list `f` answers to a temporary (`__ref_p2_N`), which views the

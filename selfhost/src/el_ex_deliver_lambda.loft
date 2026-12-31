@@ -84,6 +84,10 @@ pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     _ => {}
   }
   v = match tail { NdVar { n } => n, _ => -1 };
+  // (The buffer took the tail local's name: with an earlier exit that filled it too.)
+  if v >= 0 && v == rb {
+    bl = el_ex_deliver_exit::collapse_tail_calls(vars, bl, v);
+  }
   whole = LambdaExits { code: ir::NdBlock { block: [bl] }, done: false };
   if v < 0 || v == rb || vars.vars[v]!.argument || !(el_types::base(el_vars::tp(vars, v)) is TyVector) {
     return whole;
