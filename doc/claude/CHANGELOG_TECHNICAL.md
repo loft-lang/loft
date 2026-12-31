@@ -10,6 +10,12 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A field written through its variant is watched for the place it replaces (loft#3278)
+
+A field typed `T?` of a record, or as an enum whose variants carry fields, is written through its place after its variant
+is zeroed.  `rebuild_watch` in `parser/objects.rs` (in loft `el_ex_place::variant_field_reads`) builds the literal apart
+where such a field names the place, as it did for a collection field (`@FR-E-Asgn`).
+
 ### A place a function value answers keeps its owner in an arm (loft#3624)
 
 `a = if c { [E { k: 5 }] } else { f(p) }`, `f` a function value that answers its `&` argument (`@FR-B-RefType-Return`,

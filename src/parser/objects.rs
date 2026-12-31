@@ -7935,14 +7935,23 @@ impl Parser {
                 // — is written through its field after the re-init, so the #330 hoist below
                 // cannot reach it: watch for the author naming the local, or a view of it,
                 // inside it (see `Parser::rebuild_watch`).
+                // A field of an enum with field-carrying variants, `T?` of a record among them, is
+                // written through its field too, its variant zeroed first: `q = Arm { t: q.t }`
+                // read the zeroed variant (loft#3278).  In a place that is no whole local
+                // (`v[0] = Arm { t: v[0]!.t }`) the literal is built apart as well.
                 // Any other member runs before the re-init, so it reads the old record; but a
                 // lambda in it that captures the local holds that record on, and `@FR-L-CapRebind`
                 // moves the local to a fresh store instead of refilling the one it holds.
-                let collection_member = primed && crate::parser::vectors::is_collection(&td_base);
+                let variant_field = primed && matches!(td_base, Type::Enum(_, true, _));
+                let placed_member =
+                    variant_field || primed && crate::parser::vectors::is_collection(&td_base);
                 let watch = match self_read_root {
+                    Some((xv, off)) if variant_field && off == crate::use_analysis::ANY_FIELD => {
+                        Some(xv)
+                    }
                     Some((xv, off))
                         if off == crate::use_analysis::ANY_FIELD
-                            && (collection_member || crate::keys::caprebind_mint())
+                            && (placed_member || crate::keys::caprebind_mint())
                             && (matches!(self.vars.tp(xv).base(), Type::Reference(d, _) if *d == td_nr)
                                 || self.is_variant_of_local(xv, td_nr)) =>
                     {
@@ -7951,7 +7960,7 @@ impl Parser {
                     _ => None,
                 };
                 let outer_watch = watch.map(|xv| {
-                    if collection_member {
+                    if placed_member {
                         self.arm_rebuild_watch(xv)
                     } else {
                         self.arm_capture_watch(xv)
@@ -7967,6 +7976,10 @@ impl Parser {
                     if self.rebuild_watch_hit {
                         sinks.build_apart = true;
                         sinks.apart_reason = "rebuild_watch";
+                        if variant_field {
+                            sinks.decline_place = true;
+                            sinks.decline_reason = "rebuild_watch";
+                        }
                     }
                     self.rebuild_watch = w;
                     self.rebuild_watch_hit = hit;
@@ -9223,7 +9236,7 @@ impl Parser {
                 || declined_place
                 || !Self::reads_only_value(&self.data, code))
             && (!self.is_captured_dbref(code) || self.reads_a_pointer_field(code))
-            && !self.builds_into_element(code, td_nr)
+            && (declined_place || !self.builds_into_element(code, td_nr))
         {
             new_object = true;
             self.data.set_referenced(td_nr, self.context, Value::Null);
