@@ -145,22 +145,17 @@ impl<'a> AnswerWalk<'a> {
 /// Can a value of this type be a view of a record or a collection somebody else owns?
 fn may_view(tp: &Type) -> bool {
     match tp.base() {
-        Type::Text(_) | Type::Function(..) => false,
         Type::Tuple(elems) => elems.iter().any(may_view),
         Type::RefVar(inner) => may_view(inner),
         Type::Enum(_, is_ref, _) => *is_ref,
-        t => {
-            matches!(
-                t,
-                Type::Reference(..)
-                    | Type::Vector(..)
-                    | Type::Sorted(..)
-                    | Type::Hash(..)
-                    | Type::Index(..)
-                    | Type::Radix(..)
-                    | Type::Trie(..)
-            )
-        }
+        Type::Reference(..)
+        | Type::Vector(..)
+        | Type::Sorted(..)
+        | Type::Hash(..)
+        | Type::Index(..)
+        | Type::Radix(..)
+        | Type::Trie(..) => true,
+        _ => false,
     }
 }
 
