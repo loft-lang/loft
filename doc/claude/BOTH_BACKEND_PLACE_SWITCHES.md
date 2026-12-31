@@ -71,7 +71,8 @@ an element with the value read before the place's index (`h.ps[next(h)] = made(h
 first).  With it off, an index that runs code or that the value can change is taken into an
 `__index_N` ahead of the write (`Parser::record_place_turn`), and so are a call or a choice the place starts at
 and the indices below it (`scopes::place_turn`).  Behind a `!` the indices and the test itself go ahead there
-too: `v.rows[i(v)]![j(v)] = made(v)`.  A local the value writes is
+too: `v.rows[i(v)]![j(v)] = made(v)`.  A tuple's members all read the temps of one place; with the switch each runs
+the indices again.  A local the value writes is
 `fix_place_before_value`'s, which no switch turns off.
 
 **`LOFT_NO_PLACE_HOLDER=1`** (`@FR-B-View`, parse time) types the name a write's place is bound to

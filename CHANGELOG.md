@@ -1251,6 +1251,10 @@ A closure that ends in the name of a list a call filled no longer loses a list a
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
 
+A tuple written into a place reached through a list or a key runs each index once. `v.rows[next(v)]![0] = (8, 9)`
+ran `next` for every member, so the members of one tuple went to different elements; a tuple that is a field,
+`v.rows[next(v)]!.at = (8, 9)`, did the same (#3681).
+
 A record written into a place with a `!` in it finds its place before it makes its value.  `v.rows[i(v)]![j(v)] = made(v)`
 called `made` first, so a `made` that changes what an index reads had its record written to another element.  An absent
 `v.rows[i(v)]!` now stops the program before `made` runs, and the same holds for `v.o!.p = made(v)` and

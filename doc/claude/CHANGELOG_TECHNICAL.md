@@ -10,14 +10,22 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A tuple's write runs its place once (loft#3681)
+
+`(E-Once)`, both halves.  A tuple is written member by member, each write with a copy of the place, and only the last
+index had a name.  `place_turn::turned_tuple` takes what the place starts at, its indices and its tests ahead of the
+value and lets every member's write read the same temps (`tuple_elem_index_set`, `tuple_field_set_via_assign`; the
+turned block is `tuple_set_in_turn`).  The port wrote the members through one held address; it builds the front end's
+shape now.  A place whose index is followed is left as it was: there the members do not follow together
+(loft#3684).  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.
+
 ### A `!` in a place is tested ahead of the value (loft#3316)
 
 `(E-Asgn)`, both halves.  `Parser::record_place_turn` gives the indices of a place their turn up to the first `!`, which
 is a block of its own; behind it nothing moved.  `turn_copied_place` and `turned_slot_write` now also take a place that
 goes through a `!`, a `?` or the pick of a slot that may be absent.  The indices go into temps, each test runs ahead of
 the value on the element those temps name (`presence_test`), and the place is found again behind the value, as the value
-may move the list.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.  A tuple written behind a `!`
-(`v.t[i(v)]![j(v)] = (a(v), b(v))`) still makes its values first.
+may move the list.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.
 
 ### The call a one-line lambda opens with fills its buffer (loft#3692)
 

@@ -621,16 +621,19 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       tplace_ve = peeled_vec_elem;
       tsetup_ve: vector<ir::Node> = [];
-      if len(velems) > 1 && (el_ex_into::any_user_call(e, [peeled_vec_elem]) || addressing_has_effects(e, peeled_vec_elem)) {
-        vtd_p = el_types::tuple_def_of(e, [for vmp in velems { el_types::without_deps(vmp) }]);
-        vpr_p = place_root(e, peeled_vec_elem);
-        f3_p = el_vars::create_unique(vars, "_place", ir::TyReference { n: if vtd_p >= 0 { vtd_p } else { 0 }, dep: if vpr_p >= 0 { [vpr_p] } else { [] } });
-        el_vars::set_skip_free(vars, f3_p, "tuple_elem_place");
-        tsetup_ve = [el_ir::v_set(f3_p, peeled_vec_elem)];
-        tplace_ve = ir::NdVar { n: f3_p };
+      // (`hoist_index_arg`: each member writes through its own copy of the place, so the last index
+      // gets a name.  The indices before it have theirs from `scope_place_turn::turned_tuple`.)
+      match peeled_vec_elem {
+        NdCall { def_nr: vnr, args: vargs } => if !(el_ir::unspan(vargs[-1]!) is NdVar || el_ir::unspan(vargs[-1]!) is NdInt) {
+          vidx = el_vars::create_unique(vars, "__elm_idx", count_type(e));
+          el_vars::set_defined(vars, vidx);
+          tsetup_ve = [el_ir::v_set(vidx, vargs[-1]!)];
+          tplace_ve = ir::NdCall { def_nr: vnr, args: vargs[..len(vargs) - 1] + [ir::NdVar { n: vidx }] };
+        },
+        _ => {}
       }
       vx = el_ex_tuple::as_other_tuple(e, vars, vx, el_ex_tuple::tuple_hint_type(e, ir::TyTuple { elems: velems })) ?? vx;
-      vw = el_place_write::tuple_place_write(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_set");
+      vw = el_place_write::tuple_place_write(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_index_set");
       if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", el::past_statement(e)) {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -639,7 +642,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
         return ex(ir::NdNull, ir::TyVoid);
       }
       if len(tsetup_ve) > 0 {
-        return ex(ir::NdInsert { items: tsetup_ve + [vw!] }, ir::TyVoid);
+        match vw! {
+          NdBlock { block: vwb } => {
+            vwb0 = vwb[0]!;
+            vwb0.operators = tsetup_ve + vwb0.operators;
+            return ex(ir::NdBlock { block: [vwb0] }, ir::TyVoid);
+          },
+          _ => return ex(ir::NdInsert { items: tsetup_ve + [vw!] }, ir::TyVoid)
+        }
       }
       return ex(vw!, ir::TyVoid);
     }

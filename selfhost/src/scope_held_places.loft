@@ -542,10 +542,11 @@ pub fn is_followed(place: ir::Node, f: ir::Function) -> boolean {
 // source order: each one that runs a call and, with `every`, each one that is no literal, and before
 // them the receiver the path starts at (`receiver_type`).  Answers the place over the temps.  `s` homes the temps when the scan asks; the pass before it has none.
 // With `tests`, the test of each `!` in the path goes along, behind the indices it reads (`@FR-E-Asgn`).
-pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean, tests: boolean = false) -> ir::Node {
+// The temps in `reuse` are taken first, in order: a place that is written twice reads one set of them.
+pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean, tests: boolean = false, reuse: vector<integer> = []) -> ir::Node {
   receiver = receiver_type(b, place, f);
   if receiver != null {
-    held = new_temp(s, f, receiver!);
+    held = next_temp(s, f, receiver!, reuse);
     // The buffer the value stands in is released by its own owner.
     f.variables[held].skip_free = true;
     before += [scope_fn::v_set(held, place)];
@@ -553,7 +554,7 @@ pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, befo
   }
   match place {
     NdSpan { pos, inner } => {
-      r = lift_indices(s, b, inner, before, f, every, tests);
+      r = lift_indices(s, b, inner, before, f, every, tests: tests, reuse: reuse);
       return ir::NdSpan { pos: pos, inner: r };
     },
     // `v[i()]!` holds its element in a name of its own first; the index is in that bind.
@@ -564,7 +565,7 @@ pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, befo
       bl = block[0]!;
       at = held_bind_at(bl);
       ahead: vector<ir::Node> = [];
-      bl.operators[at] = lift_in_bind(s, b, bl.operators[at]!, ahead, f, every, tests);
+      bl.operators[at] = lift_in_bind(s, b, bl.operators[at]!, ahead, f, every, tests, reuse);
       test = if tests { presence_test(b, bl, at) } else { null };
       if len(ahead) > 0 {
         // A name that starts at null inside starts before what now runs ahead.
@@ -600,14 +601,14 @@ pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, befo
   out: vector<ir::Node> = [];
   for a in args {
     if a#index == 0 {
-      out += [lift_indices(s, b, a, before, f, every, tests)];
+      out += [lift_indices(s, b, a, before, f, every, tests: tests, reuse: reuse)];
       continue;
     }
     // The index of a followed place is read where the place is found.
     if (runs_a_call(b, a) || every && !is_literal(a)) && !is_followed_index(a, f) {
       tp = operand_value_type(b, a, f);
       if tp != null {
-        tmp = new_temp(s, f, tp!);
+        tmp = next_temp(s, f, tp!, reuse);
         before += [scope_fn::v_set(tmp, a)];
         out += [ir::NdVar { n: tmp }];
         continue;
@@ -659,6 +660,15 @@ fn unchecked(b: ir::Bundle, place: ir::Node) -> ir::Node {
   place
 }
 
+fn next_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT, reuse: vector<integer>) -> integer {
+  if len(reuse) == 0 {
+    return new_temp(s, f, tp);
+  }
+  held = reuse[0]!;
+  reuse.remove(0);
+  held
+}
+
 pub fn new_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT) -> integer {
   if s == null {
     scope_fn::add_temp_var(f, "__at_{scope_fn::count(f)}", tp)
@@ -671,7 +681,7 @@ pub fn new_temp(s: scope_scan::Scopes?, f: ir::Function, tp: ir::TypeT) -> integ
 // chooses a value (`mk(c)[i]`, `[f(), 2][i]`, `(if a { v } else { w })[i]`): the type of the name that
 // holds it, so that it runs before the indices and before the value.  Null for a variable, and for a
 // value whose address does not stand while a list is moved, as the place a `-> &T` call answers.
-fn receiver_type(b: ir::Bundle, v: ir::Node, f: ir::Function) -> ir::TypeT? {
+pub fn receiver_type(b: ir::Bundle, v: ir::Node, f: ir::Function) -> ir::TypeT? {
   if !(runs_a_call(b, v) || scope_fn::unspan(v) is NdIf) || !receiver_stands(b, v, f) {
     return null;
   }
@@ -717,14 +727,14 @@ fn in_buffers(f: ir::Function, views: vector<integer>) -> boolean {
   at > 0
 }
 
-fn lift_in_bind(s: scope_scan::Scopes?, b: ir::Bundle, op: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean, tests: boolean) -> ir::Node {
+fn lift_in_bind(s: scope_scan::Scopes?, b: ir::Bundle, op: ir::Node, before: vector<ir::Node>, f: ir::Function, every: boolean, tests: boolean, reuse: vector<integer>) -> ir::Node {
   match op {
     NdSpan { pos, inner } => {
-      r = lift_in_bind(s, b, inner, before, f, every, tests);
+      r = lift_in_bind(s, b, inner, before, f, every, tests, reuse);
       ir::NdSpan { pos: pos, inner: r }
     },
     NdSet { var, inner } => {
-      r = lift_indices(s, b, inner, before, f, every, tests);
+      r = lift_indices(s, b, inner, before, f, every, tests: tests, reuse: reuse);
       scope_fn::v_set(var, r)
     },
     _ => op
