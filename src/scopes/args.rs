@@ -639,7 +639,7 @@ fn is_followed_index(v: &Value, vars: &Function) -> bool {
 }
 
 /// Does `place` read a followed index?
-fn is_followed(place: &Value, vars: &Function) -> bool {
+pub(super) fn is_followed(place: &Value, vars: &Function) -> bool {
     place.any_node(&mut |n| is_followed_index(n, vars))
 }
 
@@ -913,7 +913,7 @@ fn presence_test(b: &crate::data::Block, at: usize, data: &Data) -> Option<Value
     (read && matches!(test.unspan(), Value::If(..))).then_some(test)
 }
 
-fn replace_name(v: &mut Value, name: u16, by: &Value, read: &mut bool) {
+pub(super) fn replace_name(v: &mut Value, name: u16, by: &Value, read: &mut bool) {
     if matches!(v, Value::Var(x) if *x == name) {
         *v = by.clone();
         *read = true;
