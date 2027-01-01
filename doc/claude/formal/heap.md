@@ -505,6 +505,11 @@ through calls: what it cannot see, no `deps` can.
   view releases nothing (`Stores::clear_releases_records`).  `OpDatabase` on a live store keeps
   its marks: `Stores::clear` answers `Store::kept_positions`, which the mint marks removed after
   the root's claim (`Store::entomb_kept`).  `claims_rebuild` and `Store::usage` skip them.
+- *A refill nothing outside names into.* Where the types say that no other variable of the function
+  can hold a reference to a record of the store, every reference to one ends with what the store
+  held.  A loop that refills it then releases the store and mints a new one, which has no mark
+  (`scopes::fresh_passes`), so a pass costs what the first did.  Elsewhere the marks stay and
+  their number grows with the passes; `entomb_kept` places them in one walk.
 - *The null of a slot.* A `τ?` slot whose payload has a record of its own
   (`Data::payload_has_home`, set by `Data::note_stored_ref_targets` before the nullable wrappers
   are made) lays the payload out as a `ChildRec` link (`Data::field_is_out_of_line`): the

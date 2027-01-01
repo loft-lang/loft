@@ -40,6 +40,8 @@
 <p>Assign a tuple to multiple names in one step using the <code>(a, b) = expr</code> form. This is concise when a function returns a tuple and you need both values.</p>
 <h2 id="comparing-tuples">Comparing tuples</h2>
 <p>Two tuples of the same shape compare element by element, left to right.</p>
+<h2 id="printing-tuples">Printing tuples</h2>
+<p>A tuple prints the way you write it, also inside a list or a struct, and <code>as</code> reads that text back into a tuple.  The <code>:j</code> form writes JSON.</p>
 <h2 id="three-or-more-elements">Three or more elements</h2>
 <p>Tuples can have any number of elements.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">min_max</span>(lo: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hi: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; (<span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="ty"><a href="stdlib-types.html">integer</a></span>) {
@@ -124,6 +126,14 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">1</span>, <span class="nm">9</span>) &lt;= (<span class="nm">1</span>, <span class="nm">9</span>), <span class="st">"but it is less-or-equal"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">1</span>, <span class="st">"abc"</span>) == (<span class="nm">1</span>, <span class="st">"abc"</span>), <span class="st">"text compares by value, not identity"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((<span class="nm">1</span>, <span class="st">"abc"</span>) != (<span class="nm">1</span>, <span class="st">"abd"</span>), <span class="st">"and differing text is not equal"</span>);</code></pre>
+<h2 id="printing-tuples">Printing tuples</h2>
+<pre><code>  point = (<span class="nm">1</span>, <span class="st">"a"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{point}"</span> == `(<span class="nm">1</span>,<span class="st">"a"</span>)`, <span class="st">"as you write it: {point}"</span>);
+  points = [(<span class="nm">1</span>, <span class="st">"a"</span>), (<span class="nm">2</span>, <span class="st">"b"</span>)];
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{points}"</span> == `[(<span class="nm">1</span>,<span class="st">"a"</span>),(<span class="nm">2</span>,<span class="st">"b"</span>)]`, <span class="st">"inside a list too: {points}"</span>);
+  again = <span class="st">"{point}"</span> <span class="kw">as</span> (<span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="ty"><a href="stdlib-types.html">text</a></span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(again == point, <span class="st">"the text reads back: {again}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{point:j}"</span> == `{{<span class="st">"_0"</span>:<span class="nm">1</span>,<span class="st">"_1"</span>:<span class="st">"a"</span>}}`, <span class="st">"JSON names each place: {point:j}"</span>);</code></pre>
 <h2 id="three-or-more-elements">Three or more elements</h2>
 <pre><code>  u = (<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(u.<span class="nm">0</span> + u.<span class="nm">1</span> + u.<span class="nm">2</span> == <span class="nm">6</span>, <span class="st">"triple sum: {u.0}+{u.1}+{u.2}"</span>);</code></pre>
@@ -149,6 +159,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @NAME: Tuples
 // @TITLE: Grouping values without defining a struct
+//
 //
 //
 //
@@ -184,6 +195,9 @@
 // This is concise when a function returns a tuple and you need both values.
 // ## Comparing tuples
 // Two tuples of the same shape compare element by element, left to right.
+// ## Printing tuples
+// A tuple prints the way you write it, also inside a list or a struct, and
+// 'as' reads that text back into a tuple.  The ':j' form writes JSON.
 // ## Three or more elements
 // Tuples can have any number of elements.
 
@@ -289,6 +303,15 @@ fn main() {
   assert((1, 9) &lt;= (1, 9), "but it is less-or-equal");
   assert((1, "abc") == (1, "abc"), "text compares by value, not identity");
   assert((1, "abc") != (1, "abd"), "and differing text is not equal");
+
+  // ## Printing tuples
+  point = (1, "a");
+  assert("{point}" == `(1,"a")`, "as you write it: {point}");
+  points = [(1, "a"), (2, "b")];
+  assert("{points}" == `[(1,"a"),(2,"b")]`, "inside a list too: {points}");
+  again = "{point}" as (integer, text);
+  assert(again == point, "the text reads back: {again}");
+  assert("{point:j}" == `{{"_0":1,"_1":"a"}}`, "JSON names each place: {point:j}");
 
   // ## Three or more elements
   u = (1, 2, 3);

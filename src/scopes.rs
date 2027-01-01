@@ -131,6 +131,7 @@ mod drops;
 mod exit_lifts;
 mod fn_param_targets;
 mod free_vars;
+mod fresh_passes;
 mod get_free_vars;
 mod handles;
 mod handoff;
@@ -1350,6 +1351,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // `@FR-H-RefHome` — a record a parameter's reference names is copied out before its
         // home's store is freed: decided on the settled IR, where the pass placed the frees.
         insert_evacuations(data, d_nr);
+        // `@FR-H-Removed` — a store a loop refills keeps no position where nothing outside names it.
+        fresh_passes::mint_anew(data, d_nr);
         // `@FR-L-CapOwn`, @C180 — a closure that outlives the owner of a parameter it captured
         // takes that store over: decided on the settled IR, where the pass placed the frees.
         crate::capture_takeover::rewrite(data, database, d_nr);

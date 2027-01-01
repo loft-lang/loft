@@ -201,10 +201,21 @@ class CutOff(unittest.TestCase):
         paths = {n: os.path.join(lil_check.ROOT, n) for n in names}
         self.assertEqual(lil_check.check_order(names, paths, 2400), [names[1], names[4], names[0], names[3], names[2]])
         self.assertEqual(lil_check.check_order(names, paths, 0), [names[0], names[2], names[3], names[1], names[4]])
+        self.assertEqual(lil_check.check_order(names, paths, 2400, 2), [names[1], names[4], names[0], names[2], names[3]])
         self.assertEqual(lil_check.by_kind(names, {names[1], names[4]}, {names[2], names[3]}),
                          "ordinary: 2 of 3 right; its own tests: 0 of 2 right, 2 not reached")
         self.assertEqual(lil_check.long_ones({names[2]: 700.0, names[1]: 3.0, names[3]: 61.0, names[0]: 90.0}, {names[2]}),
                          [f"TIME\t{names[2]}\t700 s, then cut off by --budget", f"TIME\t{names[0]}\t90 s", f"TIME\t{names[3]}\t61 s"])
+
+    def test_what_one_day_leaves_out_another_one_reaches(self):
+        for count in (1, 2, 7, 80, 304):
+            starts = [lil_check.own_start(day, count) for day in range(20000, 20007)]
+            self.assertTrue(all(0 <= at < count for at in starts))
+            a_third = -(-count // 3)
+            self.assertEqual({(at + i) % count for at in starts for i in range(a_third)}, set(range(count)))
+        self.assertEqual(lil_check.own_start(20000, 0), 0)
+        self.assertEqual(lil_check.same_order(["lil_check.py", "--budget", "9"], 4), "python3 lil_check.py --budget 9 --day 4")
+        self.assertEqual(lil_check.same_order(["lil_check.py", "--day", "4"], 4), "python3 lil_check.py --day 4")
 
     def test_a_program_that_is_not_right_says_what_failed(self):
         """An `oracle-fail exit 1` with no message left nobody a way to tell why."""

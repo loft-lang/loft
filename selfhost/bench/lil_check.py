@@ -57,7 +57,7 @@ not serve, the run says why and yours builds them.  `LOFT_LIL_RUNNER=<exe>` and 
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
 override turns the verdict cache off: it keys a record by the tools it built itself.
 """
-import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, zlib
+import argparse, concurrent.futures as cf, glob, hashlib, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time, zlib
 import c_tables
 import scratch  # noqa: E402
 
@@ -2301,13 +2301,33 @@ def is_own_test(name):
     return name.startswith("selfhost/")
 
 
-def check_order(names, paths, budget):
+def check_order(names, paths, budget, day=0):
     """The order a run takes its programs in.  With a budget the ordinary ones come first, then the
     compiler's own tests, the shorter before the longer, so that a run that is cut off has the most
-    verdicts.  Without one the long ones do: one of them begun last would alone keep the run going."""
+    verdicts; where the own tests begin moves with `day`, so that what one day leaves out another one
+    reaches.  Without one the long ones do: one of them begun last would alone keep the run going."""
     if budget:
-        return sorted(names, key=lambda n: (is_own_test(n), _reads_the_compiler(paths[n]), LONG_PROGRAMS.get(n, 0)))
+        by_time = sorted(names, key=lambda n: (_reads_the_compiler(paths[n]), LONG_PROGRAMS.get(n, 0)))
+        own = [n for n in by_time if is_own_test(n)]
+        at = own_start(day, len(own))
+        return [n for n in by_time if not is_own_test(n)] + own[at:] + own[:at]
     return sorted(names, key=lambda n: not _reads_the_compiler(paths[n]))
+
+
+def own_start(day, count):
+    """Which of `count` own tests is the first on `day`.  A step of 0.382 of them a day: the starts of
+    any few days in a row lie far apart."""
+    return day * count * 382 // 1000 % count if count else 0
+
+
+def today():
+    return int(time.time() // 86400)
+
+
+def same_order(argv, day):
+    """The call that takes the programs in the order of this one on any day."""
+    given = any(a == "--day" or a.startswith("--day=") for a in argv)
+    return shlex.join(["python3", *argv, *([] if given else ["--day", str(day)])])
 
 
 def by_kind(names, passing, not_reached):
@@ -2592,6 +2612,9 @@ def main():
     ap.add_argument("--budget", type=int, default=0, metavar="SECONDS",
                     help="end the run after SECONDS with the verdicts it has, and fail naming the programs without one; "
                          "a CI job gives less than its own limit, past which nothing would be said")
+    ap.add_argument("--day", type=int, default=None, metavar="N",
+                    help="with --budget: the day whose first own test the run takes (default: today, in days since "
+                         "1970); a run prints its number, and the same number gives the same order")
     ap.add_argument("--shard", default=None, help="K/N: check one of N parts of the defined corpus, a program's part by a hash of its path")
     ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
                     help="check the corpus programs changed since the merge base with BASE (origin/main)")
@@ -2788,6 +2811,10 @@ def main():
         results = {}
         not_reached = []
         took, said_by = {}, {}
+        day = today() if o.day is None else o.day
+        order = check_order(names, target_paths, o.budget, day)
+        if first := next((n for n in order if o.budget and is_own_test(n)), None):
+            print(f"the compiler's own tests begin at {first}; the same order again: {same_order(sys.argv, day)}", flush=True)
         with cf.ThreadPoolExecutor(o.jobs) as ex:
             futs = {
                 ex.submit(
@@ -2799,7 +2826,7 @@ def main():
                     cacheable_cgen=(not pre_cgen) or ephemeral_vc, skip_cgen_on_hold=o.skip_cgen_on_hold,
                     stages=stages,
                 ): n
-                for n in check_order(names, target_paths, o.budget)
+                for n in order
             }
             with Progress("programs checked", len(futs)) as said:
                 for fut in cf.as_completed(futs):

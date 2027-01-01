@@ -320,7 +320,10 @@ run, `loft develop` (below) declares your copy as a path dependency.
 A package loads once, so the copy chosen is the program's; every package that `use`s it
 must accept it.  The importing package's own range is checked against that copy wherever it
 was chosen — at its first `use` or a later one — and a copy outside it is refused, naming
-both declarations, rather than loaded anyway.  If the dependency has its own `loft.toml`, its
+both declarations, rather than loaded anyway.  A package that names it by a `path` accepts only
+the copy in that directory: two packages with two paths for one name are refused, whatever the
+versions, until both name one path or the run picks the copy with `--lib` (`@FR-F-Lookup`).  The
+directories a package's manifest adds serve the files of that package alone.  If the dependency has its own `loft.toml`, its
 version is checked against the requirement; which installed version a lock file selects is
 [LIBRARY_AUTHORING.md § Troubleshooting](LIBRARY_AUTHORING.md).
 

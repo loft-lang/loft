@@ -264,7 +264,7 @@ impl Parser {
                                     .and_then(|p| p.parent())
                                     .map(std::path::Path::to_path_buf),
                                 None => self
-                                    .cmdline_dep_root(dep)
+                                    .cmdline_dep_root(dep, from_file)
                                     .or_else(|| Self::registry_dep_root(&d, dep, value)),
                             }
                         };
@@ -292,7 +292,7 @@ impl Parser {
         // call (`auto_use_ambiguous`).  A declared copy that already answers a name
         // keeps it.  Each map keeps its own ambiguity — a builder two packages share says
         // nothing about a method of that name.
-        let (flag, twice) = self.directory_triggers();
+        let (flag, twice) = self.directory_triggers(from_file);
         let [twice_methods, twice_types, twice_builders] = twice;
         let [flag_methods, flag_types, flag_builders] = flag;
         for (all, seen, into) in [
@@ -318,10 +318,10 @@ impl Parser {
 
     /// The methods, types and builders of the packages in the `--lib` and `LOFT_LIB` directories,
     /// and for each of the three the names that two of those packages derive.
-    fn directory_triggers(&self) -> ([Names; 3], [Twice; 3]) {
+    fn directory_triggers(&mut self, from_file: &str) -> ([Names; 3], [Twice; 3]) {
         let mut flag: [Names; 3] = [Names::new(), Names::new(), Names::new()];
         let mut twice: [Twice; 3] = Default::default();
-        let mut dirs = self.lib_dirs.clone();
+        let mut dirs = self.search_dirs(from_file);
         dirs.extend(Self::loft_lib_dirs());
         for root in Self::packages_in(&dirs) {
             let mut one: [Names; 3] = [Names::new(), Names::new(), Names::new()];
@@ -349,8 +349,8 @@ impl Parser {
 
     /// The `--lib` copy of the package `dep`, the one `lib_path` would load from a command-line
     /// directory: the directory itself when it IS that package (#408), else `<dir>/<dep>`.
-    fn cmdline_dep_root(&mut self, dep: &str) -> Option<std::path::PathBuf> {
-        let mut dirs = self.lib_dirs.clone();
+    fn cmdline_dep_root(&mut self, dep: &str, from_file: &str) -> Option<std::path::PathBuf> {
+        let mut dirs = self.search_dirs(from_file);
         dirs.extend(Self::loft_lib_dirs());
         self.dep_root_in(dep, dirs)
     }
