@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A circle of calls that answers records of its own says so (loft#3710)
+
+`(O-Owner)`, both halves.  The class of an answer on a circle of calls was "borrows one of several", so a local bound to a
+partner's answer had no release.  `use_analysis::circles_that_own` reads each member once, with its partners taken to
+answer their own, and pins the class "owned" where every member says yes.  Members that may answer a part of a parameter keep
+the class they had.  The leak showed in 2026.12.0 for a circle whose first function stands first in the file.
+`LOFT_NO_CIRCLE_OWNS=1` switches it off.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement

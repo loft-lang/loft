@@ -1362,6 +1362,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**Functions that call each other no longer leave their answers behind in memory.**  Where `a` holds what `b` answers and
+returns it on one path only, and `b` may call `a`, each round left one record on the other path (loft#3710).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 

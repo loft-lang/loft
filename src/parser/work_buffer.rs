@@ -850,9 +850,9 @@ pub(crate) fn callee_first_groups(calls: &CallGraph, n: u32) -> crate::frame_cal
 /// The functions on a circle of calls that passes through more than one file.  Its members read
 /// each other before the scope pass is done with them, and a file built alone has its partners'
 /// bodies from their headers (`use_analysis::pin_return_classes`).
-pub(crate) fn on_file_circles(data: &Data) -> HashSet<u32> {
+pub(crate) fn on_file_circles(data: &Data, groups: &crate::frame_calls::Groups) -> HashSet<u32> {
     let mut found = HashSet::new();
-    for group in callee_first_groups(&static_calls(data), data.definitions()).iter() {
+    for group in groups.iter() {
         let source = |d: u32| data.def(d).source;
         if group.iter().any(|&d| source(d) != source(group[0])) {
             found.extend(group);
