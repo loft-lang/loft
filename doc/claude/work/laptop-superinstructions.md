@@ -20,10 +20,22 @@ cures.
 lives.  `speed` makes them visible and builds on them.  Go on changing what is inside as your work needs, and keep what they
 answer; where that has to change, say so in the offer.
 
+**A wrong answer of the lent answers, and `speed` cures it now (issue #3636):** a write through a `&` link to a field is taken for a read.
+```loft
+fn all(h: H) -> vector<P> { h.l }
+fn setn(n: &integer) { n = 9; }
+fn by_link(h: H, x: &integer) -> integer { v = all(h); setn(x); v[0]!.k }   // 9 where x lies in h.l[0]; must be 1
+```
+It lies in `reads_parameter` (`src/lent_answer.rs`) and `callee_written_params` (`src/use_analysis.rs`), with `reads_parameter_now`
+in loft in loft: leave those three to it.  Your step 2 of issue #3171 is merged, with issue #3691.  It hands out links to parts where a caller only reads, so
+ask of your own cut what happens when one of the parts is written through such a link while the list lives, also through a
+link kept in a local (`w = &h.l[0]!; x = &w.k; setn(x);`), and give it cells in your next offer, with what it answered.  The last form of issue #3171, an answer that is
+one record (`same(n)`, `first(n)`), goes to `speed` with its views for the answers of calls: you need not build it.
+
 | Order | Work | Done when |
 |---|---|---|
 | once the loft of `integration-ready` that can be downloaded has the cure of #3665 | put the comprehension back on the lines of `selfhost/` and `lib/` whose comment names #3665. Not before: the check tools are built by the downloaded loft, and one without the cure loses the items in silence | no comment names #3665 as the reason for a loop |
-| after step 2 | **#3667**, a guard of a `match` that orders a value that may be null gives no warning, where an `if` does. It is beside your #3669 | both halves warn in the guard, not where an arm before it takes `null` and not where the guard asks `x != null` first |
+| **now** | the cells for a write through a link, above; then **#3667**, a guard of a `match` that orders a value that may be null gives no warning, where an `if` does. It is beside your #3669 | both halves warn in the guard, not where an arm before it takes `null` and not where the guard asks `x != null` first |
 | after that | **#3666**, a range with one open end in `match` (`10..`, `..0`, `..=0`). Decided: build it; the issue says what each form takes, and that a number still needs its catch-all arm. Your warning of #3669 then also knows these ranges | the program of the issue prints `minus small big` on both backends and through both halves, with a cell for each form |
 
 ## Where new cells go

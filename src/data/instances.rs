@@ -774,6 +774,11 @@ impl Data {
         if let Some(nr) = self.def_names.get(&name, self.source) {
             return nr;
         }
+        // The tuples inside come first, whoever asks: a member without a record of its own has no
+        // layout, and the field was left out of this one.
+        for t in types {
+            self.ensure_tuple_defs(lexer, t);
+        }
         let d = self.add_def(&name, lexer.pos(), DefType::Struct);
         // Register globally (source 0) so other files referencing the
         // same tuple shape resolve to the same def.  Stamp `source = 0` too so

@@ -1317,6 +1317,14 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `v = "a"` in a later block was refused with *"Variable 'v' cannot change type"*, and so was a list of another kind.  The
 later one is a variable of its own, as it was already for a name bound without a type (loft#3661).
 
+**A `for` directly over a `filter` or `map` reads items that are tuples.**  `for t in v.filter(|y| { y.1 > 0 })` over
+a list of tuples stopped in a panic or gave garbage, with `--native` the program was refused, and the same held for a
+`map` that answers a tuple, for the two behind one another and in a comprehension.  A tuple that holds a tuple with a
+text, a list or a record can now be an item of a generator as well (loft#3688).
+
+**A generator left early releases what its tuples hold.**  When a walk stops before the generator has ended, a record or
+a list inside a tuple the generator had at that moment stayed in memory, and its `operator drop` did not run.
+
 **A list built from a slice of itself in a loop keeps its items.**  `v = [for t in v[0..len(v) - 1] { t }]` inside a
 loop gave an empty list from the second round on, with any form of slice, and said nothing (loft#3665).
 
@@ -1391,6 +1399,11 @@ call that wrote the record `p` names could change `t` too, when it reached the r
 variant, through a function that had captured it, or through an argument written as an `if` or a `match`.
 The item of a `for` over `list.filter(…)` or over a generator of your own changed the same way
 (loft#3639).
+
+**A copy keeps its value when a part of the original is written through another name.**  After `t = a`, a
+write to a record inside `a`, to one of its lists or through a `&` link to one of its fields could change
+`t` too, when that part had a name of its own (`i.k = 5`, then `t.inner.k`).  The item of a `for` over
+`list.filter(…)` or over a generator of your own changed the same way (loft#3686).
 
 **In a compiled program, a copy that steps into its own child stays a copy.**  After
 `t = r; t = t.kids[0];` a later write to `r` was read through `t` (loft#3640).

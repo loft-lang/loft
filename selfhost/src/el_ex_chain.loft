@@ -50,7 +50,7 @@ pub fn collected_cursor(e: el::El, src: ir::Node) -> Ex? {
 // `Parser::walk_chain_cursor`: a `for` or a comprehension over a chain walks its cursor.  A
 // reversed walk (`rev(map(v, f))`) needs the vector and keeps it.
 pub fn walk_chain_cursor(e: el::El, x: Ex, rev: boolean) -> Ex {
-  if rev || e.first_pass {
+  if rev {
     return x;
   }
   collected_cursor(e, x.code) ?? x
@@ -173,6 +173,24 @@ fn collect_stage(e: el::El, vars: el_vars::Vars, name: text, at: integer, list: 
   v
 }
 
+// `Parser::predict_stage`: the first pass's answer for a stage, the vector `predicted`, with the
+// stage's cursor kept beside it as `collect_stage` keeps it.  Both passes so walk one thing, and a loop
+// variable has the type of what the cursor yields: a tuple is a value there, and a view of its
+// stored form in a vector (`@FR-T-Cons`).
+fn predict_stage(e: el::El, vars: el_vars::Vars, name: text, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>, predicted: ir::TypeT) -> Ex {
+  st = stage_cursor(e, vars, name, at, list, types);
+  made = ir::NdBlock { block: [ir::Block { name: "Vector comprehension", operators: [], result: [predicted], scope: 65535, var_size: 0 }] };
+  e.chain_made = [];
+  e.chain_cursor = [];
+  e.chain_tp = [];
+  if st != null {
+    e.chain_made = [made];
+    e.chain_cursor = [st!.code];
+    e.chain_tp = [st!.tp];
+  }
+  ex(made, predicted)
+}
+
 // `Parser::refuse_combinator_source`: what `map` and `filter` do not walk, named.
 pub fn refuse_source(e: el::El, name: text, at: integer, src: ir::TypeT) {
   if e.first_pass || el_types::is_unknown(src) || el_types::base(src) is TyNever {
@@ -232,8 +250,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   }
   if e.first_pass {
     predicted = if !el_types::is_unknown(ret) && !(ret is TyVoid) { ir::TyVector { inner: map_element(e, ret), dep: [] } } else { placeholder };
-    _ = stage_cursor(e, vars, "map", at, list, types);
-    return ex(ir::NdNull, predicted);
+    return predict_stage(e, vars, "map", at, list, types, predicted);
   }
   if len(list) != 2 || len(types) != 2 {
     el::diag_error(e, at, "map requires 2 arguments: map(vector, f)");
@@ -277,8 +294,7 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   elem = if len(types) > 0 { el_ex_loop::combinator_source_elem(e, types[0]!) } else { null };
   if e.first_pass {
     predicted = if elem != null { ir::TyVector { inner: el_types::list_element(e, el_types::without_deps(elem!)), dep: [] } } else { placeholder };
-    _ = stage_cursor(e, vars, "filter", at, list, types);
-    return ex(ir::NdNull, predicted);
+    return predict_stage(e, vars, "filter", at, list, types, predicted);
   }
   if len(list) != 2 || len(types) != 2 {
     el::diag_error(e, at, "filter requires 2 arguments: filter(vector, pred)");
