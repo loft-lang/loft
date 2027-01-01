@@ -13,6 +13,7 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src --no-warnings
 use process;
 use said;
+use shell;
 
 // `serve <program>` starts one and waits until it says that it listens; `play <name> <program> <words…>` starts a player;
 // `ended` waits for the players and shows what each said behind `@@@@ <name>`, with how it ended.
@@ -24,20 +25,12 @@ N=; play() {{ n=$1; shift; N="$N $n"; {{ "$loft" --no-warnings --interpret "$@" 
 ended() {{ for n in $N; do says "$D/$n" '^code '; echo "@@@@ $n"; cat "$D/$n"; done; N=; }}
 `;
 
-fn no_bash() -> boolean {
-  c: process::Command = "x";
-  c.argv = ["bash", "-c", "exec 3<>/dev/null"];
-  c.refused = "";
-  !c.run(timeout: 20000).ok
-}
-
 // What the players of `script` said, in the order they are shown, and behind them the server; none where it cannot run.
 fn played(script: text) -> vector<text> {
-  if no_bash() { return []; }
   dir = "{temp_dir() ?? "."}/loft_games_{now()}_{ticks()}";
   _ = mkdir_all(dir);
   c: process::Command = "x";
-  c.argv = ["bash", "-c", "P={20000 + (ticks() % 20000)}; D='{dir}'\n{DRIVER}\n{script}\nsleep 0.5; echo '@@@@ server'; cat \"$D/server\"", "sh", "{source_dir()}/../..", said::beside()];
+  c.argv = [shell::bash(), "-c", "P={20000 + (ticks() % 20000)}; D='{dir}'\n{DRIVER}\n{script}\nsleep 0.5; echo '@@@@ server'; cat \"$D/server\"", "sh", "{source_dir()}/../..", said::beside()];
   c.refused = "";
   r = c.run(timeout: 280000);
   clear: process::Command = "rm -rf {process::path(dir)}";

@@ -10,6 +10,7 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
 use said;
+use shell;
 
 // `mk <folder> <answer>` writes a program whose library answers that; `go <folder> <caches> [NAME=value]` runs it.
 // An administrator becomes a user with no rights, who must reach both `loft` and the folder: a folder for temporary
@@ -36,13 +37,9 @@ go() {{
 `;
 
 fn told(steps: text) -> text {
-  probe: process::Command = "x";
-  probe.argv = ["bash", "-c", "exit 0"];
-  probe.refused = "";
-  if !probe.run(timeout: 20000).ok { return "not held here\n"; }
   at = "{temp_dir() ?? "."}/loft-unwritable-{ticks()}";
   c: process::Command = "x";
-  c.argv = ["bash", "-c", "{START}\n{steps}\nchmod -R u+w \"$W\"; rm -rf \"$W\"", "sh", said::beside(), at];
+  c.argv = [shell::bash(), "-c", "{START}\n{steps}\nchmod -R u+w \"$W\"; rm -rf \"$W\"", "sh", said::beside(), at];
   c.refused = "";
   r = c.run(timeout: 280000);
   assert(r.ok, "{r.stdout}{r.stderr}");

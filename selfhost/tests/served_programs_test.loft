@@ -13,6 +13,7 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
 use said;
+use shell;
 
 const VIEWER = `HERE=$(basename "$(pwd -P)"); serve --lib lib tools/viewer/src/main.loft`;
 const GAME = `cd tests/integration/multiplayer; HERE=; serve tictactoe_server_v3.loft`;
@@ -40,21 +41,13 @@ done
 sleep 1
 `;
 
-fn no_bash() -> boolean {
-  c: process::Command = "x";
-  c.argv = ["bash", "-c", "exec 3<>/dev/null"];
-  c.refused = "";
-  !c.run(timeout: 20000).ok
-}
-
 // What the program that `start` serves answers to each of `paths`, in their order, and what it said itself; none
 // where it cannot run here.
 fn answers(start: text, paths: vector<text>) -> vector<text> {
-  if no_bash() { return []; }
   root = "{source_dir()}/../..";
   told = "{temp_dir() ?? "."}/loft_served_{ticks()}.txt";
   c: process::Command = "x";
-  c.argv = ["bash", "-c", "P={20000 + (ticks() % 20000)}; OUT='{told}'\n{ASK.replace("@START", start)}", "sh", root, said::beside()] + paths;
+  c.argv = [shell::bash(), "-c", "P={20000 + (ticks() % 20000)}; OUT='{told}'\n{ASK.replace("@START", start)}", "sh", root, said::beside()] + paths;
   c.refused = "";
   r = c.run(timeout: 280000);
   server = file(told).content() ?? "";

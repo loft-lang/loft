@@ -13,6 +13,7 @@
 use kernel;
 use process;
 use said;
+use shell;
 
 const PROGRAM = `use server_natives;
 
@@ -243,14 +244,14 @@ TLSPUMP c0 m0:t1 d0
 DONE`;
 
 fn test_the_serving_component_answers_the_wire() {
-  if !kernel::shell() || (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("its bash has no named pipe that openssl can read") { return; }
   for b in ["--interpret", "--native"] {
     d = "{temp_dir() ?? "."}/loft_server_component_{ticks()}";
     assert(mkdir_all(d).ok(), d);
     _ = file("{d}/p.loft").write(PROGRAM);
     port = 20000 + (ticks() % 20000);
     c: process::Command = "x";
-    c.argv = ["bash", "-c", "{kernel::KNOWS}\n{WORDS}\nP={port}\n{SCRIPT}", "sh", d, said::beside(), "{source_dir()}/../..", b];
+    c.argv = [shell::bash(), "-c", "{kernel::KNOWS}\n{WORDS}\nP={port}\n{SCRIPT}", "sh", d, said::beside(), "{source_dir()}/../..", b];
     c.refused = "";
     r = c.run(timeout: 140000);
     said::clear_dir(d);

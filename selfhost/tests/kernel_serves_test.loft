@@ -14,6 +14,7 @@
 use process;
 use said;
 use kernel;
+use shell;
 
 const BOTH = ["--interpret", "--native"];
 const TOKEN = "00112233445566778899aabbccddeeff";
@@ -28,7 +29,6 @@ fn main() {{
 
 #test
 fn test_what_a_peer_says_reaches_the_program() {
-  if !kernel::shell() { return; }
   src = `use engine_host;
 struct W {{ events: integer, ticks: integer }}
 fn main() {{
@@ -52,7 +52,6 @@ fn main() {{
 // A frame of a client without a mask ends its connection (RFC 6455 § 5.1), and the kernel serves the others on.
 #test
 fn test_a_frame_without_a_mask_is_no_message() {
-  if !kernel::shell() { return; }
   for b in BOTH {
     got = kernel::heard(ECHO, b, "", "open 3 /ws; open 4 /ws; say 3 masked; hear 3; printf '\\x81\\x07unmaskd' >&4; echo \"[$(up cat <&4 | tr -cd '[:alnum:]:')]\"; say 3 after; hear 3");
     assert(got.starts_with("got:masked\n["), "{b}:\n{got}");
@@ -63,7 +62,6 @@ fn test_a_frame_without_a_mask_is_no_message() {
 // The debugger's words are the game's own unless the peer has the run's token.
 #test
 fn test_a_command_needs_the_token_of_the_run() {
-  if !kernel::shell() { return; }
   for b in BOTH {
     got = kernel::heard(ECHO, b, "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}", "open 3 '/ws?t={TOKEN}'; open 4 /ws; open 5 '/ws?t=00000000000000000000000000000000'\nfor f in 4 5; do say $f 'D!:bp nothing_here'; say $f hello; hear $f; done; say 3 'D!:bp nothing_here'; hear 3");
     assert(got.starts_with("got:hello\ngot:hello\nD:"), "{b}:\n{got}");
@@ -119,7 +117,6 @@ int main(int argc, char **argv) {{
 // A message that comes in drop by drop is given five seconds in all, and the peers behind it are served then.
 #test
 fn test_a_message_that_trickles_in_is_given_up() {
-  if !kernel::shell() { return; }
   for b in BOTH {
     got = kernel::heard(ECHO, b, "", "{WAITS}cat > drip.c <<'END'\n{DRIP}\nEND\n${{CC:-cc}} -o drip drip.c || echo 'no peer'\nopen 3 /ws; say 3 ready; hear 3\nfor m in frame head; do ./drip $P $m & D=$!; sleep 0.3; waits $m 10; wait $D; echo \"given up $?\"; done");
     assert(got.starts_with("got:ready\ngot:frame\nsoon\ngiven up 0\ngot:head\nsoon\ngiven up 0\n"), "{b}:\n{got}");
@@ -129,7 +126,6 @@ fn test_a_message_that_trickles_in_is_given_up() {
 // A peer that streams frames has a budget in each pump: a question asked meanwhile is answered in the next.
 #test
 fn test_a_peer_that_streams_holds_nobody() {
-  if !kernel::shell() { return; }
   pour = "{{ printf '\\x81\\xe4\\0\\0\\0\\0'; printf 'x%.0s' $(seq 100); }} > one; for k in $(seq 1000); do cat one; done > many\nopen 4 /ws; cat <&4 >/dev/null 2>&1 & D=$!; (while :; do cat many || break; done) >&4 2>/dev/null & Q=$!\n";
   for b in BOTH {
     got = kernel::heard(ECHO, b, "", "{WAITS}open 3 /ws; say 3 ready; hear 3\n{pour}sleep 0.5; waits q 4; kill $Q $D 2>/dev/null");
@@ -167,7 +163,6 @@ fn test_what_a_program_posts_to_itself_arrives() {
 // An event may work in threads, and a flip asked for between two events changes nothing the program means.
 #test
 fn test_an_event_works_in_threads_and_across_a_flip() {
-  if !kernel::shell() { return; }
   src = `use engine_host;
 struct W {{ events: integer }}
 fn add_two(a: integer, b: integer) -> integer {{ a + b }}
@@ -199,7 +194,6 @@ fn main() {{
 // A peer that gave its name is spoken to through the program: a command goes to it, its answer to who asked.
 #test
 fn test_a_named_peer_is_reached_through_the_program() {
-  if !kernel::shell() { return; }
   for b in BOTH {
     got = kernel::heard(ECHO, b, "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}", "open 3 '/ws?t={TOKEN}'; open 4 '/ws?t={TOKEN}'\nsay 4 'D!:iam alice'; hear 4; say 3 'D!:@alice:bp tick'; hear 3; hear 4; say 4 'D!:reply D:ok at the peer'; hear 3");
     assert(got.starts_with("D:registered alice\nD:relayed alice\nD!:bp tick\nD:ok at the peer\n"), "{b}:\n{got}");
@@ -210,7 +204,7 @@ fn test_a_named_peer_is_reached_through_the_program() {
 // goes with it, and each side is told by what it alone answers (a flip, a breakpoint).
 #test
 fn test_a_served_program_changes_to_its_shipped_build_and_back() {
-  if !kernel::shell() || on_windows() { return; }
+  if shell::left_out_on_windows("the change of builds is a POSIX host's") { return; }
   src = `use engine_host;
 struct W {{ events: integer }}
 fn bump(w: W) -> integer {{ w.events += 1; w.events }}
@@ -229,4 +223,3 @@ fn main() {{
 }
 
 // (The change of builds is a POSIX host's: `LOFT_SW_CAN` in the C kernel.)
-fn on_windows() -> boolean { source_dir().contains(":") }

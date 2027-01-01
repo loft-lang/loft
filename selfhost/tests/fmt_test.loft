@@ -5,8 +5,8 @@
 //
 // CHANNEL: the loft beside this program, run over a directory made for the test.  How a source is laid
 // out is held by the package itself, `tools/fmt/tests`.
-use lil_bash;
 use process;
+use shell;
 
 const TIDY = "fn main() {{\n  x = 1;\n}}\n";
 const UNTIDY = "fn main(){{\n      x=1 ;\n}}\n";
@@ -16,11 +16,6 @@ fn beside() -> text {
   dir = program_directory();
   for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
   "{dir}/../../release/loft"
-}
-
-fn shell() -> boolean {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
-  c.run().ok
 }
 
 fn here(name: text) -> text {
@@ -38,12 +33,11 @@ fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
 
 // `script` in `dir`, with `$LOFT` for the loft beside this program.
 fn sh(dir: text, script: text) -> process::Run {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cd \"$1\" && LOFT=\"$2\" && {script}", "sh", dir, beside()])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["cd \"$1\" && LOFT=\"$2\" && {script}", "sh", dir, beside()])}";
   c.run(timeout: 120000)
 }
 
 fn test_a_source_is_laid_out() {
-  if !shell() { return; }
   dir = here("one");
   put("{dir}/a.loft", UNTIDY);
   r = sh(dir, "\"$LOFT\" fmt a.loft");
@@ -58,7 +52,6 @@ fn test_a_source_is_laid_out() {
 }
 
 fn test_a_check_walks_a_directory_and_skips_what_was_built() {
-  if !shell() { return; }
   dir = here("tree");
   for d in ["src/deep", "native-auto", ".loft"] { assert(mkdir_all("{dir}/{d}").ok(), d); }
   put("{dir}/src/tidy.loft", TIDY);
@@ -73,7 +66,6 @@ fn test_a_check_walks_a_directory_and_skips_what_was_built() {
 }
 
 fn test_what_cannot_be_asked() {
-  if !shell() { return; }
   dir = here("ask");
   put("{dir}/a.loft", TIDY);
   r = sh(dir, "\"$LOFT\" fmt");

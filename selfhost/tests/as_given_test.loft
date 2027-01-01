@@ -10,9 +10,9 @@
 // HOLDS: a file system that takes no such name (that of a Mac): those tests end there.
 // @falsified-at: 1ee9846be3 — compiled, the sizes are 6 and the bytes raw (loft#3621).  The others by hand, by the Rust tests of the same rule (e7f78b3ecb on Windows, caea887418), which these repeat.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
-use lil_bash;
 use process;
 use said;
+use shell;
 
 const WAYS = ["--interpret", "--native"];
 const WIDE = "日本 é😀";
@@ -32,7 +32,7 @@ fn gone(d: text) {
 
 // A script of the shell with the loft that is asked as `$loft` and the folder as `$d`.
 fn told(d: text, script: text) -> process::Run {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["loft=$1; d=$2; {script}", "sh", said::beside(), d])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["loft=$1; d=$2; {script}", "sh", said::beside(), d])}";
   c.run(timeout: 280000)
 }
 
@@ -85,7 +85,7 @@ const LISTS = `fn main() {{
 // Two names that show alike, a name that is spelled with U+FFFD itself, and a plain one.  The shell on Windows makes a
 // character of its own of such a byte, so no name there is without text.
 fn test_a_name_that_is_not_text_is_listed_and_never_reached() {
-  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("the shell there makes a character of its own of a byte that is not text") { return; }
   d = room("listed");
   assert(mkdir_all("{d}/held").ok(), d);
   if !told(d, "cd \"$d/held\"; printf one > \"$(printf 'a\\200.txt')\" && printf two > \"$(printf 'a\\201.txt')\" && [ $(ls | wc -l) = 2 ] && LC_ALL=C ls | LC_ALL=C grep -q \"$(printf '\\200')\"").ok { gone(d); return; }
@@ -104,7 +104,7 @@ fn test_a_name_that_is_not_text_is_listed_and_never_reached() {
 }
 
 fn test_an_argument_that_is_not_text_is_shown_or_refused() {
-  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("the shell there makes a character of its own of a byte that is not text") { return; }
   d = room("argument");
   put("{d}/a.loft", SHOWS);
   put("{d}/beside.txt", "found");

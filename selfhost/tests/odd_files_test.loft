@@ -10,8 +10,7 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
 use process;
 use said;
-
-fn windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
+use shell;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
@@ -34,7 +33,7 @@ fn run(dir: text, words: vector<text>) -> process::Run {
 
 // (Windows makes a link only for a user who may.)
 fn test_a_link_that_leads_nowhere_is_listed() {
-  if windows() { return; }
+  if shell::left_out_on_windows("a link is made only by a user who may") { return; }
   d = folder();
   assert(mkdir_all("{d}/in").ok(), "in");
   _ = file("{d}/in/a.txt").write("a");
@@ -52,7 +51,7 @@ fn test_a_link_that_leads_nowhere_is_listed() {
 // 4 GiB and 10 bytes, with no block on the disk: refused by its size, before a byte is read.  (Where the file system
 // gives the file its blocks no test makes one.)
 fn test_a_file_of_more_bytes_than_a_list_counts_is_not_read() {
-  if windows() { return; }
+  if shell::left_out_on_windows("this file has no blocks only where the file system leaves them out") { return; }
   d = folder();
   _ = file("{d}/small.bin").write("0123456789");
   _ = file("{d}/p.loft").write("fn main() {{\n  b = read_bytes(env_variable(\"F\") ?? \"\");\n  println(\"read {{len(b)}}\");\n}}\n");
