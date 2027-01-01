@@ -912,6 +912,7 @@ impl Run<'_> {
                     self.fn_yield_stores(&s, &mut value, &handed);
                 }
                 self.yields_params(&value);
+                self.yielded_record(&mut s, y);
                 Self::hand_on(&mut s, &value);
                 self.shapes_forget(&mut s, &handed);
                 for w in handed {
@@ -3335,6 +3336,29 @@ fn reset_copies_fresh() -> bool {
 }
 
 impl Run<'_> {
+    /// The record of an answered tuple that a yield takes apart (`coroutine_layout`).  Two members
+    /// that view it are a double end (`@FR-H-FreeTwice`): the consumer releases each member by
+    /// itself.  One that no member views has given its hooks away with its members
+    /// (`@FR-H-DropOnce`), so the generator's plain release of it loses none.
+    fn yielded_record(&mut self, st: &mut State, yielded: &Value) {
+        if let Some(w) = crate::coroutine_layout::shared_by_members(self.data, yielded) {
+            let name = self.var_name(w);
+            self.find(
+                "double-end",
+                u32::MAX,
+                format!(
+                    "the yield hands over `{name}` once for each member that views it: the \
+                     consumer releases one store more than once"
+                ),
+            );
+        }
+        if let Some(w) = crate::coroutine_layout::emptied_by_yield(self.data, yielded) {
+            for k in Self::stores_of(&Self::pts(st, w)) {
+                st.dropped.insert(k);
+            }
+        }
+    }
+
     /// `(G-Own)` — what a yielded CALL of fn type hands the consumer: the closure record it
     /// answers, never a store a plain local holds.  Its answer names the stores the callee
     /// borrows (`mk(v, i)` names `v`'s), but the lambda captured a copy, so `v` stays the

@@ -24,6 +24,7 @@ use bgen;
 use bgen_tuple;
 use consts;
 use crt;
+use yield_hand;
 
 // The stream and each definition's start in it, one more entry for its end; `why` says what
 // stopped the writer where it wrote none.
@@ -604,25 +605,6 @@ fn with_declarations(b: ir::Bundle, st: Stream) -> vector<u32> {
 
 // ── generators (`ir_store::run_image_gens`) ──
 
-// `data::holds_dbref`: a reference, or a tuple holding one anywhere.
-fn holds_dbref(t: ir::TypeT) -> boolean {
-  bs = bgen::base(t);
-  if own::is_dbref(bs) {
-    return true;
-  }
-  match bs {
-    TyTuple { elems } => {
-      for e in elems {
-        if holds_dbref(e) {
-          return true;
-        }
-      }
-      false
-    }
-    _ => false,
-  }
-}
-
 fn dbref_slot(t: ir::TypeT) -> boolean {
   own::is_dbref(t) || (t is TyIterator)
 }
@@ -713,7 +695,7 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
         TyTuple { elems } => {
           any = false;
           for e in elems {
-            if holds_dbref(e) || dbref_slot(bgen::base(e)) {
+            if yield_hand::holds_dbref(e) || dbref_slot(bgen::base(e)) {
               any = true;
             }
           }
