@@ -289,7 +289,7 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
     },
     NdVar { n: v } => {
       t = el_vars::tp(vars, v);
-      if v == rb || el_types::deps(t).contains(rb) || !(el_types::base(t) is TyVector) {
+      if v == rb || el_types::deps(t).contains(rb) || !el_ex_base::stands_for_a_list(e, vars, v) {
         return n;
       }
       seq = [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, n, ir::NdInt { n: rec }])];
@@ -335,7 +335,7 @@ pub fn known_opt_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     NdIf { cond: _, t, f } => known_opt_arms(e, vars, t) && known_opt_arms(e, vars, f),
     NdBlock { block } => len(block[0].operators) > 0 && (if block[0].name == "Vector" { literal_backing_store(block[0]) >= 0 } else { known_opt_arms(e, vars, block[0].operators[-1]!) }),
     NdInsert { items } => len(items) > 0 && known_opt_arms(e, vars, items[-1]!),
-    NdVar { n: v } => v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyVector,
+    NdVar { n: v } => v >= 0 && el_ex_base::stands_for_a_list(e, vars, v),
     // (A captured list, read off the closure record, is a view copied in as a projection is.)
     NdCall { def_nr } => len(el_ex_deliver::hidden_ref_args(e, vars, n)) > 0 || projection_op(el::def(e, def_nr).name) || el::def(e, def_nr).name == "OpNullRefSentinel" || el_ex_deliver_exit::closure_rooted(e, n),
     _ => false
@@ -616,7 +616,7 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     }
   }
   ptail0 = el_ex_deliver_exit::peel_tail_blocks(tail);
-  param = match ptail0 { NdVar { n } => vars.vars[n]!.argument && !hidden_param(e, vars, n) && el_types::base(el_vars::tp(vars, n)) is TyVector, _ => false };
+  param = match ptail0 { NdVar { n } => vars.vars[n]!.argument && !hidden_param(e, vars, n) && el_ex_base::stands_for_a_list(e, vars, n), _ => false };
   // A vector field of a parameter is copied in as a whole vector parameter is.
   if !param && calls(e, ptail0, "OpGetField") {
     param = el_ex_base::param_root(e, vars, ptail0) >= 0;
@@ -991,7 +991,7 @@ pub fn deliverable_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean 
     NdSpan { inner } => deliverable_arms(e, vars, inner),
     NdReturn { inner } => deliverable_arms(e, vars, inner),
     NdIf { cond, t, f } => (is_vec_null_guard(e, cond, t) || deliverable_arms(e, vars, t)) && deliverable_arms(e, vars, f),
-    NdVar { n: v } => (vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_types::base(el_vars::tp(vars, v)) is TyVector) || arm_vector_local(e, vars, v) || v == el_ex_return::vector_buffer(e, vars),
+    NdVar { n: v } => (vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_ex_base::stands_for_a_list(e, vars, v)) || arm_vector_local(e, vars, v) || v == el_ex_return::vector_buffer(e, vars),
     NdBlock { block } => {
       ops = block[0].operators;
       if len(ops) == 0 {

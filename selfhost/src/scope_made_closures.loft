@@ -1,0 +1,594 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F11 — Tuples and fn locals that may hold the caller's closure.  Part of the scope and lifetime
+// tracker (`@I60`).
+//
+// `@FR-L-CapOwn`, `@FR-H-FreeTwice` — a local that is given a closure of the caller on one path and a made one on
+// another (`n = f; if c { n = made(2); }`).  No release of such a name is right on both paths, so each closure the
+// function makes for the name is given an owner of its own (`__madefn_N = made(2); n = __madefn_N`), which lives as
+// long as the name and releases it, and the name is a view of the parameter and of the owners: it releases nothing.
+// A member of a tuple local is such a name too (`t = (f, 1); if c { t = (made(2), 1); }`).
+//
+// Left as it is: a name whose closure may leave it (answered, captured, stored, handed to a call that keeps it).
+// Names that hold on to one closure while a loop makes the next are refused (`el_given_answers`).
+//
+// `LOFT_NO_MADE_OWNER=1` leaves every name as the parser built it.
+
+use ir;
+use binds;
+use scope_fn;
+use ir_pass_tree;
+use scope_tuple_fn_mirror;
+use scope_closure_keep;
+
+// Names that give each other closures, and what else they are given.
+struct Shared {
+  names: vector<scope_tuple_fn_mirror::Member>,
+  lenders: vector<integer>,
+  made: boolean
+}
+
+// The innermost statement list that holds every use of the names, and the index of the first that uses one.
+struct Home { ops: vector<ir::Node>, at: integer }
+
+// What the pass answers: the code, and the members of tuple locals that are views from here on.
+pub struct Owned { pub code: ir::Node, pub views: vector<scope_tuple_fn_mirror::View> }
+
+fn is_fn(t: ir::TypeT) -> boolean {
+  scope_fn::base(t) is TyFunction
+}
+
+fn is_given(f: ir::Function, v: integer) -> boolean {
+  v < scope_fn::count(f) && scope_fn::is_argument(f, v) && is_fn(scope_fn::tp(f, v))
+}
+
+fn any_given(f: ir::Function) -> boolean {
+  for v in 0..scope_fn::count(f) {
+    if is_given(f, v) { return true; }
+  }
+  false
+}
+
+fn holds(sh: Shared, v: integer) -> boolean {
+  for m in sh.names {
+    if m.t == v { return true; }
+  }
+  false
+}
+
+fn same(a: scope_tuple_fn_mirror::Member, b: scope_tuple_fn_mirror::Member) -> boolean {
+  a.t == b.t && a.path == b.path
+}
+
+fn among(ms: vector<scope_tuple_fn_mirror::Member>, x: scope_tuple_fn_mirror::Member) -> boolean {
+  for m in ms {
+    if same(m, x) { return true; }
+  }
+  false
+}
+
+fn member(t: integer, path: vector<integer>) -> scope_tuple_fn_mirror::Member {
+  scope_tuple_fn_mirror::Member { t: t, path: [for i in path { i }] }
+}
+
+// A temp a call through a member reads it by (`t.0()`): it lives for the call alone.
+fn is_call_temp(f: ir::Function, v: integer) -> boolean {
+  scope_fn::is_compiler_generated(f, v) && scope_fn::fn_label(f, v).starts_with("___fn_ref_tmp_")
+}
+
+// Every fn local and every fn member of a tuple local, grouped by who gives whom a closure.
+fn groups(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<Shared> {
+  todo: vector<scope_tuple_fn_mirror::Member> = [];
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::is_argument(f, v) || is_call_temp(f, v) || binds::is_closure_owner(f, v) {
+      continue;
+    }
+    match scope_fn::base(scope_fn::tp(f, v)) {
+      TyFunction => { todo += [member(v, [])]; },
+      TyTuple { elems } => for m in elems {
+        if is_fn(m) { todo += [member(v, [m#index])]; }
+      },
+      _ => {}
+    }
+  }
+  out: vector<Shared> = [];
+  // What the code names bounds the walk: each member joins once.
+  k = 0;
+  while k < len(todo) {
+    from = scope_tuple_fn_mirror::sources(f, code, todo[k]!);
+    group = Shared { names: [member(todo[k]!.t, todo[k]!.path)], lenders: [], made: false };
+    k += 1;
+    for value in from.values {
+      l = scope_tuple_fn_mirror::lender(b, f, value);
+      if l >= 0 {
+        if !group.lenders.contains(l) { group.lenders += [l]; }
+      } else if !is_plain_fn(scope_tuple_fn_mirror::tail_of(value)) {
+        group.made = true;
+      }
+    }
+    for n in from.members {
+      if binds::is_closure_owner(f, n.t) {
+        group.made = true;
+        if !group.lenders.contains(n.t) { group.lenders += [n.t]; }
+        continue;
+      }
+      if !among(todo, n) { todo += [member(n.t, n.path)]; }
+      group.names += [member(n.t, n.path)];
+    }
+    out = joined(out, group);
+  }
+  out
+}
+
+// A function without a closure.
+fn is_plain_fn(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdFnRef { var } => var == scope_fn::NONE,
+    _ => false
+  }
+}
+
+// `group` joined with every one of `all` it shares a name with.
+fn joined(all: vector<Shared>, group: Shared) -> vector<Shared> {
+  out: vector<Shared> = [];
+  one = Shared { names: [for m in group.names { member(m.t, m.path) }], lenders: [for l in group.lenders { l }], made: group.made };
+  for g in all {
+    meets = false;
+    for m in g.names {
+      if among(group.names, m) { meets = true; }
+    }
+    if !meets {
+      out += [g];
+      continue;
+    }
+    one.made = one.made || g.made;
+    for m in g.names {
+      if !among(one.names, m) { one.names += [member(m.t, m.path)]; }
+    }
+    for l in g.lenders {
+      if !one.lenders.contains(l) { one.lenders += [l]; }
+    }
+  }
+  out += [one];
+  out
+}
+
+// The local a node reads, writes or calls; -1 for any other.
+fn local_of(n: ir::Node) -> integer {
+  match n {
+    NdVar { n: v } => v,
+    NdSet { var } => var,
+    NdTupleGet { var } => var,
+    NdTuplePut { var } => var,
+    NdCallRef { var } => var,
+    _ => -1
+  }
+}
+
+fn mentions(n: ir::Node, sh: Shared) -> boolean {
+  u = scope_fn::unspan(n);
+  v = local_of(u);
+  if v >= 0 && holds(sh, v) {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if mentions(c, sh) { return true; }
+  }
+  false
+}
+
+// The statements of a block or a loop; null for any other node.
+fn list_of(u: ir::Node) -> vector<ir::Node>? {
+  match u {
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    _ => null
+  }
+}
+
+// The one child of `u` under which every use of the names stands; -1 where there is none.
+fn only_child(u: ir::Node, sh: Shared) -> integer {
+  v = match u { NdVar => -1, NdTupleGet => -1, _ => local_of(u) };
+  if v >= 0 && holds(sh, v) {
+    return -1;
+  }
+  only = -1;
+  for c in scope_fn::children(u) {
+    if mentions(c, sh) {
+      if only >= 0 { return -1; }
+      only = c#index;
+    }
+  }
+  only
+}
+
+fn home_list(n: ir::Node, sh: Shared) -> Home? {
+  u = scope_fn::unspan(n);
+  ops = list_of(u);
+  if ops == null {
+    at = only_child(u, sh);
+    return if at < 0 { null } else { home_list(scope_fn::children(u)[at]!, sh) };
+  }
+  using = [for op in ops! if mentions(op, sh) { op#index }];
+  if len(using) == 0 {
+    return null;
+  }
+  if len(using) == 1 {
+    inner = home_list(ops![using[0]!]!, sh);
+    if inner != null {
+      return inner;
+    }
+  }
+  Home { ops: ops!, at: using[0]! }
+}
+
+// Start each owner at null where the names' block begins to use them, so it ends where they do.
+fn declare(n: ir::Node, sh: Shared, owners: vector<integer>) -> ir::Node {
+  u = scope_fn::unspan(n);
+  kids = scope_fn::children(u);
+  ops = list_of(u);
+  at = -1;
+  if ops == null {
+    at = only_child(u, sh);
+  } else {
+    using = [for op in ops! if mentions(op, sh) { op#index }];
+    if len(using) == 0 {
+      return n;
+    }
+    if len(using) != 1 || home_list(ops![using[0]!]!, sh) == null {
+      out: vector<ir::Node> = [];
+      for op in ops! {
+        if op#index == using[0]! {
+          for o in owners { out += [scope_fn::v_set(o, ir::NdNull)]; }
+        }
+        out += [op];
+      }
+      return scope_tuple_fn_mirror::respan(n, ir_pass_tree::with_children(u, out));
+    }
+    at = using[0]!;
+  }
+  if at < 0 {
+    return n;
+  }
+  scope_tuple_fn_mirror::respan(n, ir_pass_tree::with_children(u, [for c in kids { if c#index == at { declare(c, sh, owners) } else { c } }]))
+}
+
+// Is one of the names written by a loop under `n`?
+fn makes_in_loop(n: ir::Node, sh: Shared, looped: boolean) -> boolean {
+  u = scope_fn::unspan(n);
+  inside = looped || u is NdLoop;
+  if inside {
+    v = match u { NdSet { var } => var, NdTuplePut { var } => var, _ => -1 };
+    if v >= 0 && holds(sh, v) { return true; }
+  }
+  for c in scope_fn::children(u) {
+    if makes_in_loop(c, sh, inside) { return true; }
+  }
+  false
+}
+
+// Does a value call something, or build a closure?
+fn calls_or_builds(n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall => { return true; },
+    NdCallRef => { return true; },
+    NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if calls_or_builds(c) { return true; }
+  }
+  false
+}
+
+// Is a closure made for one of the names under `n`?
+fn makes(n: ir::Node, sh: Shared) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => if holds(sh, var) && calls_or_builds(inner) { return true; },
+    NdTuplePut { var, inner } => if holds(sh, var) && calls_or_builds(inner) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if makes(c, sh) { return true; }
+  }
+  false
+}
+
+// Is `v` given its closure by a statement of the list that holds every use of it, with no closure made for the names
+// from there to its last use?
+fn passes_by(code: ir::Node, sh: Shared, v: integer) -> boolean {
+  alone = Shared { names: [member(v, [])], lenders: [], made: false };
+  home = home_list(code, alone);
+  if home == null {
+    return false;
+  }
+  first = home!.at;
+  bound = match scope_fn::unspan(home!.ops[first]!) { NdSet { var } => var == v, _ => false };
+  if !bound {
+    return false;
+  }
+  last = first;
+  for op in home!.ops {
+    if mentions(op, alone) { last = op#index; }
+  }
+  for op in home!.ops {
+    if op#index >= first && op#index <= last && makes(op, sh) { return false; }
+  }
+  true
+}
+
+// The locals of the program that may hold a closure while the next one is made for the names.  The backing a tuple
+// literal's member is handed in through is none, and neither is a name that only looks at the closure.
+fn keepers(code: ir::Node, f: ir::Function, sh: Shared) -> vector<integer> {
+  out: vector<integer> = [];
+  for m in sh.names {
+    label = scope_fn::fn_label(f, m.t);
+    backing = label.starts_with("__tuple_fn_") || label.starts_with("___tuple_fn_");
+    if !out.contains(m.t) && !backing && !passes_by(code, sh, m.t) {
+      out += [m.t];
+    }
+  }
+  out
+}
+
+// Does `n` read one of the names, or a member of one that is a closure or holds some?
+fn reads_name(n: ir::Node, f: ir::Function, sh: Shared) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => holds(sh, v),
+    NdTupleGet { var, idx } => holds(sh, var) && match scope_fn::base(scope_fn::tp(f, var)) {
+      TyTuple { elems } => idx < len(elems) && (is_fn(elems[idx]!) || scope_fn::base(elems[idx]!) is TyTuple),
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// May a closure of the names go where their block's end does not see it?
+fn leaves(b: ir::Bundle, n: ir::Node, f: ir::Function, sh: Shared) -> boolean {
+  if reads_name(n, f, sh) {
+    return true;
+  }
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => if holds(sh, var) || is_call_temp(f, var) { return bound_leaves(b, inner, f, sh); },
+    NdTuplePut { var, inner } => if holds(sh, var) { return bound_leaves(b, inner, f, sh); },
+    NdCall { def_nr, args } => {
+      for a in args {
+        if reads_name(a, f, sh) {
+          if !scope_closure_keep::only_calls_argument(b, def_nr, a#index) { return true; }
+        } else if leaves(b, a, f, sh) {
+          return true;
+        }
+      }
+      return false;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if leaves(b, c, f, sh) { return true; }
+  }
+  false
+}
+
+// `leaves` of a value bound to one of the names: what it ends in stays among them.
+fn bound_leaves(b: ir::Bundle, value: ir::Node, f: ir::Function, sh: Shared) -> boolean {
+  if reads_name(value, f, sh) {
+    return false;
+  }
+  match scope_fn::unspan(value) {
+    NdBlock { block } => list_leaves(b, block[0]!.operators, f, sh),
+    NdInsert { items } => list_leaves(b, items, f, sh),
+    NdIf { cond, t, f: other } => leaves(b, cond, f, sh) || bound_leaves(b, t, f, sh) || bound_leaves(b, other, f, sh),
+    NdTuple { items } => {
+      for m in items {
+        if bound_leaves(b, m, f, sh) { return true; }
+      }
+      false
+    },
+    _ => leaves(b, value, f, sh)
+  }
+}
+
+fn list_leaves(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, sh: Shared) -> boolean {
+  for op in ops {
+    if if op#index == len(ops) - 1 { bound_leaves(b, op, f, sh) } else { leaves(b, op, f, sh) } { return true; }
+  }
+  false
+}
+
+// Bind every closure made for the names to an owner of its own first.
+fn give_owners(b: ir::Bundle, n: ir::Node, f: ir::Function, sh: Shared, owners: &vector<integer>) -> ir::Node {
+  u = scope_fn::unspan(n);
+  kids = scope_fn::children(u);
+  if len(kids) == 0 {
+    return n;
+  }
+  value = kids[0]!;
+  match u {
+    NdSet { var } => for m in sh.names {
+      if m.t == var { value = own_leaf(b, value, m.path, ir_pass_tree::without_deps(scope_fn::tp(f, var)), f, owners); }
+    },
+    NdTuplePut { var, idx } => for m in sh.names {
+      if m.t == var && len(m.path) > 0 && m.path[-1]! == idx {
+        value = own_leaf(b, value, m.path[..len(m.path) - 1], member_type(scope_fn::tp(f, var), idx), f, owners);
+      }
+    },
+    _ => {}
+  }
+  new_kids = [for c in kids { give_owners(b, if c#index == 0 { value } else { c }, f, sh, owners) }];
+  scope_tuple_fn_mirror::respan(n, ir_pass_tree::with_children(u, new_kids))
+}
+
+fn member_type(t: ir::TypeT, i: integer) -> ir::TypeT {
+  match scope_fn::base(t) {
+    TyTuple { elems } => ir_pass_tree::without_deps(elems[i] ?? ir::TyVoid),
+    _ => ir::TyVoid
+  }
+}
+
+fn own_leaf(b: ir::Bundle, value: ir::Node, path: vector<integer>, t: ir::TypeT, f: ir::Function, owners: &vector<integer>) -> ir::Node {
+  if scope_tuple_fn_mirror::lender(b, f, value) >= 0 || is_plain_fn(value) {
+    return value;
+  }
+  u = scope_fn::unspan(value);
+  match u {
+    NdNull => value,
+    NdVar => value,
+    NdTupleGet => value,
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 {
+        return value;
+      }
+      if block[0]!.name == "fn_ref_with_closure" {
+        // The record of a lambda written in place is a local of the frame, which lets go of it.
+        match scope_fn::unspan(ops[-1]!) {
+          NdFnRef { var } => if !owners.contains(var) { owners += [var]; },
+          _ => {}
+        }
+        return value;
+      }
+      last_owned(b, value, u, ops, path, t, f, owners)
+    },
+    NdInsert { items } => if len(items) == 0 { value } else { last_owned(b, value, u, items, path, t, f, owners) },
+    NdIf { cond, t: then, f: other } => {
+      yes = own_leaf(b, then, path, t, f, owners);
+      no = own_leaf(b, other, path, t, f, owners);
+      scope_tuple_fn_mirror::respan(value, ir::NdIf { cond: cond, t: yes, f: no })
+    },
+    NdTuple { items } => {
+      if len(path) == 0 || path[-1]! >= len(items) {
+        return value;
+      }
+      at = path[-1]!;
+      one = own_leaf(b, items[at]!, path[..len(path) - 1], member_type(t, at), f, owners);
+      scope_tuple_fn_mirror::respan(value, ir::NdTuple { items: [for m in items { if m#index == at { one } else { m } }] })
+    },
+    _ => {
+      o = scope_fn::add_temp_var(f, "{binds::OWNER_PREFIX}{scope_fn::count(f)}", t);
+      owners += [o];
+      made = ir_pass_tree::block("made_closure", [scope_fn::v_set(o, u), ir::NdVar { n: o }], t, scope_fn::NONE);
+      scope_tuple_fn_mirror::respan(value, ir::NdBlock { block: [made] })
+    }
+  }
+}
+
+// A block or an insert whose last statement is the value.
+fn last_owned(b: ir::Bundle, value: ir::Node, u: ir::Node, ops: vector<ir::Node>, path: vector<integer>, t: ir::TypeT, f: ir::Function, owners: &vector<integer>) -> ir::Node {
+  last = own_leaf(b, ops[-1]!, path, t, f, owners);
+  scope_tuple_fn_mirror::respan(value, ir_pass_tree::with_children(u, [for op in ops { if op#index == len(ops) - 1 { last } else { op } }]))
+}
+
+fn is_reset(n: ir::Node, owners: vector<integer>) -> boolean {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => owners.contains(var) && scope_fn::is_null(inner),
+    _ => false
+  }
+}
+
+// The parser sets the owner of an arm to null ahead of each choice, which would lose the closure of the pass before
+// it: the owner starts at null once (`declare`), and its next closure displaces the last.
+fn forget_resets(n: ir::Node, owners: vector<integer>) -> ir::Node {
+  u = scope_fn::unspan(n);
+  kids = scope_fn::children(u);
+  if len(kids) == 0 {
+    return n;
+  }
+  drops = u is NdBlock || u is NdLoop || u is NdInsert;
+  scope_tuple_fn_mirror::respan(n, ir_pass_tree::with_children(u, [for c in kids if !(drops && is_reset(c, owners)) { forget_resets(c, owners) }]))
+}
+
+// Give each closure made for a name that may hold the caller's an owner of its own.
+pub fn own_the_made(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Owned {
+  views: vector<scope_tuple_fn_mirror::View> = [];
+  out = code;
+  if env_variable("LOFT_NO_MADE_OWNER") != null || !any_given(f) {
+    return Owned { code: out, views: views };
+  }
+  for sh in groups(b, code, f) {
+    if !sh.made || len([for l in sh.lenders if !binds::is_closure_owner(f, l) { l }]) == 0 {
+      continue;
+    }
+    home = home_list(out, sh);
+    if home == null {
+      continue;
+    }
+    again = len([for op in home!.ops if makes_in_loop(op, sh, false) { 1 }]) > 0;
+    if (again && len(keepers(out, f, sh)) > 1) || leaves(b, out, f, sh) {
+      continue;
+    }
+    owners: vector<integer> = [];
+    out = give_owners(b, out, f, sh, owners);
+    of = [for l in sh.lenders { l }];
+    of += owners;
+    made = [for o in of if binds::is_closure_owner(f, o) { o }];
+    out = declare(forget_resets(out, made), sh, made);
+    for m in sh.names {
+      if len(m.path) > 0 {
+        views += [scope_tuple_fn_mirror::View { t: m.t, path: [for i in m.path { i }], of: [for o in of { o }] }];
+      } else if !owners.contains(m.t) {
+        f.variables[m.t].type_def = [ir_pass_tree::with_deps(ir_pass_tree::without_deps(scope_fn::tp(f, m.t)), of)];
+      }
+    }
+  }
+  Owned { code: out, views: views }
+}
+
+// Names that hold on to a closure while a loop gives them the next, one of them the caller's.
+pub struct HeldOn {
+  // The fn parameter that stands for the caller's.
+  pub given: integer,
+  // The program's locals that hold them.
+  pub names: vector<integer>,
+  // The line a closure is made on; 0 for none in a loop.
+  pub line: integer
+}
+
+// The names `own_the_made` has no owner for: which of them may still hold the last closure when the loop makes the
+// next is a fact of the run.  The parser refuses them.
+pub fn held_on_in_a_loop(b: ir::Bundle, code: ir::Node, f: ir::Function) -> HeldOn? {
+  if !any_given(f) {
+    return null;
+  }
+  for sh in groups(b, code, f) {
+    given = [for l in sh.lenders if is_given(f, l) { l }];
+    home = home_list(code, sh);
+    if len(given) == 0 || !sh.made || home == null {
+      continue;
+    }
+    if len([for op in home!.ops if makes_in_loop(op, sh, false) { 1 }]) == 0 {
+      continue;
+    }
+    kept = keepers(code, f, sh);
+    if len(kept) < 2 || leaves(b, code, f, sh) {
+      continue;
+    }
+    at = MadeAt { at: 0, line: 0 };
+    line_made(code, sh, false, at);
+    return HeldOn {
+      given: given[0]!,
+      names: [for v in kept if !scope_fn::name(f, v).starts_with("_") && !scope_fn::name(f, v).contains(" ") { v }],
+      line: at.line
+    };
+  }
+  null
+}
+
+// The line the walk is at, and the one it found.
+struct MadeAt { at: integer, line: integer }
+
+// The line of the first write in a loop that makes a closure for the names.
+fn line_made(n: ir::Node, sh: Shared, looped: boolean, found: MadeAt) {
+  match n {
+    NdLine { n: l } => { found.at = l; },
+    NdSpan { pos } => { found.at = pos.line; },
+    _ => {}
+  }
+  if looped && found.line == 0 && (n is NdSet || n is NdTuplePut) && makes(n, sh) {
+    found.line = found.at;
+  }
+  for c in scope_fn::children(n) { line_made(c, sh, looped || n is NdLoop, found); }
+}

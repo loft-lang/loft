@@ -205,6 +205,12 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  neither a closure it captured nor one it was given.  The cure is the same for all
                  three, a closure that calls it (`fn() -> integer { f() }`).  A call that always hands
                  back one of its arguments answers that argument's closure under the name it has there.
+                 A LOCAL may be given the caller's closure on one path and one the function makes on
+                 another, by name or as a member of a tuple: each that is made has an owner of its
+                 own, which lives as long as the local, and the local views it.  REFUSED is the
+                 function in which two names hand such closures on while a loop gives them the next:
+                 which of them still holds the last one is a fact of the run.  The cure is
+                 `own(f)`, a function that answers `fn() -> integer { f() }`, in place of `f`.
                  A call through a function value HANDS OVER a closure its caller names where the
                  answer may outlive that name and nothing reads the name after the call: the function
                  the value names lets its answer hold it, or releases it, and the caller does neither.

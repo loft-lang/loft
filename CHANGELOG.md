@@ -1403,6 +1403,34 @@ records, `at` ran twice; so did a call in an `if`, a `??` or a block that stands
 stopped at 10 000 calls deep without a warning, also where it answers a struct enum or a tuple.  Now it
 runs as a loop, or warns `tail-call-not-jumped` where it cannot (#3302).
 
+**An arm of a `parallel` block may not write what is around it through a name that holds a function.**  After `h = push`,
+`parallel { { h(1, c); } … }` stopped the interpreter and let the arms of a compiled program write one list at the
+same time.  It is refused as `push(1, c)` is (loft#3725).
+
+**A function that answers the list behind its `&` parameter answers a copy.**  After `fn add(c: &vector<integer>,
+k: integer) -> vector<integer> { c += [k]; c }` and `s = add(list, 1)`, a write into `s` changed `list` too, in silence;
+through a function value it also stopped with a store freed twice, and so did a record.  The answer is now a value of its
+own, as it is for a parameter without `&`; a function that is to hand out the caller's own list says `-> &vector<integer>`
+(loft#3716).
+
+**A removal by key runs the path to its collection once.**  `e.ds[at(e, 0)]!.c[1] = null` called `at` twice, and where
+the second call answered another index the removal looked in one collection for a record of another; a record that holds a
+generator ran its key several times too (loft#3717).
+
+**A name may hold the caller's closure on one path and one of its own on another.**  `n = f; if c { n = made(2); }`
+released the closure the caller still had, or left the made one behind in memory; the same for a member of a tuple.  Each
+closure the function makes now ends with the function, and the caller's is left alone.  Two names that hand such closures
+on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
+
+**Functions that call each other no longer leave their answers behind in memory.**  Where `a` holds what `b` answers and
+returns it on one path only, and `b` may call `a`, each round left one record on the other path (loft#3710).
+
+**Reading one member off a tuple literal runs the other members.**  `(f(), 5).1` answered `5` without calling `f`, in
+silence.  The members are made left to right and then the one is read (loft#3317).
+
+**A closure that a call answers and nothing takes is released once.**  `a = { mk(1); 6 }` released what the closure had
+captured twice, and `(g(), mk(2)).1(3)`, which calls one on the spot, never did.
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 

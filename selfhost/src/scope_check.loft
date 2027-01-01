@@ -50,6 +50,7 @@ use scope_view_walk;
 use scope_vec_copy;
 use scope_forward_result;
 use scope_tuple_fn_mirror;
+use scope_made_closures;
 use scope_slice_text;
 use scope_slice_into;
 use scope_repeat_run;
@@ -123,7 +124,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
   // rewrite of this pass, and the variants are checked with the rest (they come after `from`).
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
-  own::pin_return_classes(b, from, call_groups::on_file_circles(b));
+  groups = call_groups::callee_first_groups(b);
+  own::pin_return_classes(b, from, call_groups::on_file_circles(b, groups), call_groups::circles(groups));
   scope_variants::fill_value_bodies(b, from);
   // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
   scope_answer_copies::copy_before_releases(b, from);
@@ -291,7 +293,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       orig_code = scope_called_closures::closures_outlive_their_frames(b, orig_code, vars);
       // `@FR-L-CapKeep` — a tuple local's fn member is mirrored by a fn local of its own.
       orig_code = scope_tuple_fn_mirror::name_yielded_answers(b, d_nr, orig_code, vars);
-      orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(b, orig_code, vars);
+      // `@FR-L-CapOwn` — a closure made for a name that may hold the caller's has an owner of its own.
+      owned = scope_made_closures::own_the_made(b, orig_code, vars);
+      orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(b, owned.code, vars, owned.views);
       // `@FR-H-Drop` — a `return` of another vector releases the elements the buffer still holds.
       orig_code = scope_delivery::release_displaced(b, ops, d_nr, orig_code, vars);
       // `@FR-L-CapOwn` — a closure replaced on some paths is its name's on the others.

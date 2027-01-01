@@ -969,7 +969,7 @@ pub(super) fn replace_name(v: &mut Value, name: u16, by: &Value, read: &mut bool
 }
 
 /// `place` with the element itself for each `!` that was tested ahead of it.
-fn unchecked(place: &Value, data: &Data) -> Value {
+pub(super) fn unchecked(place: &Value, data: &Data) -> Value {
     match place {
         Value::Span(s) => unchecked(&s.1, data),
         Value::Block(b) if b.name == "ncr" => {

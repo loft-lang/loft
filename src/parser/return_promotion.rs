@@ -2393,7 +2393,14 @@ impl Parser {
                 // through a local (`r = mk(); return r.ys`), whose record this frame frees before
                 // the caller reads the answer (`@FR-F-Ret`).  Every other nullable value has its
                 // own delivery at the end of the body (`deliver_mid_vector_returns`).
-                if let Type::Vector(elm_tp, dep) = t.base()
+                //
+                // A list behind a `&` parameter is the caller's in the same way, and its type
+                // says `&` until it is read.
+                let listed = match t.base() {
+                    Type::RefVar(to) if self.reads_a_linked_list(&v) => to.base(),
+                    own => own,
+                };
+                if let Type::Vector(elm_tp, dep) = listed
                     && (!matches!(t, Type::Optional(_))
                         || self.views_a_parameter(&v)
                         || (matches!(v.unspan(), Value::Call(..) | Value::TupleGet(..))
@@ -2418,6 +2425,7 @@ impl Parser {
                             (self.return_buffer().map_or(u16::MAX, |(a, _)| a), ref1_var)
                         } else if let Some((a, bv)) = self.return_buffer()
                             && (dep.iter().any(|&d| d != bv && self.vars.is_argument(d))
+                                || self.reads_a_linked_list(&v)
                                 // #488: a field VIEW rooted at a non-argument LOCAL
                                 // (`return r.pts` — the struct local is freed at scope
                                 // exit) needs the same element-copy into the caller's

@@ -1,0 +1,101 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which functions a program takes as a value (`@FR-O-Opaque`): the port of
+// `par_writes::functions_taken_as_values`.  A call through a value may reach any of them.
+// One answer, read by the par-worker check and the store records.
+// Part of store ownership and lifetime (`@I60`).
+use ir;
+use binds;
+
+// The functions some body takes as a value, each once, in order.  A `NdFnRef` names one; a function without
+// captures is its bare number as well, where a function is expected: in a bind, a `return`, an argument.
+pub fn taken_as_values(b: ir::Bundle) -> vector<integer> {
+  out: vector<integer> = [];
+  for body in b.data.bodies {
+    if len(body.code) == 0 {
+      continue;
+    }
+    returned = b.data.definitions[body#index]!.returned[0] ?? ir::TyVoid;
+    code = body.code[0]!;
+    bare_numbers(code, returned, out);
+    taken_in(b, body.variables, code, returned, out);
+  }
+  out.sort();
+  out
+}
+
+// What node `n` of a body with the names `f` takes as a value, where the body answers `returned`.
+fn taken_in(b: ir::Bundle, f: ir::Function, n: ir::Node, returned: ir::TypeT, out: &vector<integer>) {
+  match n {
+    NdFnRef { def_nr } => { note(def_nr, out); },
+    NdSpan { inner: sub } => { taken_in(b, f, sub, returned, out); },
+    NdCall { def_nr: d, args: kids } => {
+      wanted = b.data.definitions[d]!.attributes;
+      for kid in kids {
+        if kid#index < len(wanted) {
+          bare_numbers(kid, wanted[kid#index]!.typedef[0] ?? ir::TyVoid, out);
+        }
+        taken_in(b, f, kid, returned, out);
+      }
+    },
+    NdCallRef { var: v, args: kids } => {
+      wanted: vector<ir::TypeT> = match binds::base(type_of(f, v)) { TyFunction { args: ps } => ps, _ => [] };
+      for kid in kids {
+        if kid#index < len(wanted) {
+          bare_numbers(kid, wanted[kid#index]!, out);
+        }
+        taken_in(b, f, kid, returned, out);
+      }
+    },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { taken_in(b, f, kid, returned, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { taken_in(b, f, kid, returned, out); },
+    NdInsert { items: kids } => for kid in kids { taken_in(b, f, kid, returned, out); },
+    NdTuple { items: kids } => for kid in kids { taken_in(b, f, kid, returned, out); },
+    NdParallel { arms: kids } => for kid in kids { taken_in(b, f, kid, returned, out); },
+    NdSet { var: v, inner: sub } => { bare_numbers(sub, type_of(f, v), out); taken_in(b, f, sub, returned, out); },
+    NdReturn { inner: sub } => { bare_numbers(sub, returned, out); taken_in(b, f, sub, returned, out); },
+    NdDrop { inner: sub } => { taken_in(b, f, sub, returned, out); },
+    NdYield { inner: sub } => { taken_in(b, f, sub, returned, out); },
+    NdTuplePut { inner: sub } => { taken_in(b, f, sub, returned, out); },
+    NdIf { cond: when, t: yes, f: no } => {
+      taken_in(b, f, when, returned, out);
+      taken_in(b, f, yes, returned, out);
+      taken_in(b, f, no, returned, out);
+    },
+    NdIter { create: made, next: walked, init: start } => {
+      taken_in(b, f, made, returned, out);
+      taken_in(b, f, walked, returned, out);
+      taken_in(b, f, start, returned, out);
+    },
+    _ => {}
+  }
+}
+
+// The functions `given` names by their number, where a value of type `wanted` is expected.  Any other node is a
+// value a bind, a call or a `NdFnRef` elsewhere brought in, and is found there.
+fn bare_numbers(given: ir::Node, wanted: ir::TypeT, out: &vector<integer>) {
+  if !(binds::base(wanted) is TyFunction) {
+    return;
+  }
+  match given {
+    NdSpan { inner: sub } => { bare_numbers(sub, wanted, out); },
+    NdInt { n: d } => { note(d, out); },
+    NdIf { cond: _, t: yes, f: no } => { bare_numbers(yes, wanted, out); bare_numbers(no, wanted, out); },
+    NdBlock { block: blk } => { bare_numbers(blk[0]!.operators[-1] ?? ir::NdNull, wanted, out); },
+    NdInsert { items: kids } => { bare_numbers(kids[-1] ?? ir::NdNull, wanted, out); },
+    _ => {}
+  }
+}
+
+fn note(d: integer, out: &vector<integer>) {
+  if d >= 0 && !out.contains(d) {
+    out += [d];
+  }
+}
+
+fn type_of(f: ir::Function, v: integer) -> ir::TypeT {
+  x = f.variables[v] ?? return ir::TyVoid;
+  x.type_def[0] ?? ir::TyVoid
+}

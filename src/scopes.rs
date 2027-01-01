@@ -168,10 +168,12 @@ mod owner_handover;
 mod par_safety;
 mod pass_handover;
 mod place_turn;
+pub(crate) use place_turn::KEYED_REMOVAL;
 mod placed_facts;
 mod returned_build;
 pub(crate) use placed_facts::*;
 pub use placed_facts::{FactHooks, snapshot_parse_facts};
+pub(crate) mod made_closures;
 mod outlived_closures;
 mod par_writes;
 mod phase;
@@ -228,6 +230,7 @@ use last_use::{
 };
 use move_elide::{elide_borrows, move_elide};
 pub use par_safety::sub_rule_is_pure;
+pub(crate) use par_writes::functions_taken_as_values;
 pub use par_writes::{
     arm_write_refusals, closure_written_captures, worker_calls_parent_write_deep,
 };
@@ -1163,7 +1166,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
         tuple_fn_mirror::name_yielded_answers(d_nr, &mut orig_code, &mut orig_vars, data);
-        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars, data);
+        let views = made_closures::own_the_made(&mut orig_code, &mut orig_vars, data);
+        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars, data, &views);
         delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
         replaced_builds::let_go_where_kept(&mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
