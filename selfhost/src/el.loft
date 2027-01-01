@@ -1300,6 +1300,9 @@ pub struct El {
   // that were decided, to be pointed at their followed forms.
   pub walk_calls: el_walk_rec::WalkCalls = el_walk_rec::no_walk_calls(),
   pub walk_marked: vector<el_walk_rec::MarkedCall> = [],
+  // The followed forms, and the function whose own writes are followed now (`el_place_fixup::goes_round`).
+  pub followed_forms: vector<el_walk_rec::FollowedForm> = [],
+  pub form_writer: integer = -1,
   // `@FR-O-Borrow-Final` (`Parser::pass1_ended`, `unsettled_calls`, `ret_site_unsettled`,
   // `unsettled_sites`, `Variable::unresolved_pass1_read`): pass-1/pass-2 return and view facts.
   pub pass1_ended: vector<integer>,

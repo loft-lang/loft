@@ -1455,6 +1455,9 @@ fn stopped(why: text) -> FollowEffect {
   FollowEffect { why: why }
 }
 
+// The function of an entry of `seen`, which starts with its number.
+pub fn seen_function(entry: const text) -> integer { entry[0..entry.find(" ") ?? 0] as integer ?? -1 }
+
 pub fn callee_effect(e: el::El, d: integer, given: Given, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
   def = el::def(e, d);
   def_body = el::body(e, d);
