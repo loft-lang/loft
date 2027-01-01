@@ -20,6 +20,7 @@ use ir_elem_pairs;
 use ir_loop_records;
 use scope_args;
 use scope_capture_takeover;
+use scope_held_places;
 use scope_host_store;
 use scope_link_reaim;
 use scope_nested_refs;
@@ -69,6 +70,9 @@ pub const FACT_KEEPS_OFFERED = "keeps_offered";
 pub const FACT_WALK_EFFECTS = "walk_effects";
 // What the followed form of a function does to the element it follows, and which it removes (`@FR-E-Place`).
 pub const FACT_LIST_FORM = "list_form";
+// Running the function has no effect but its answer (`scope_held_places::place_call_repeats`): how many
+// calls one under another it runs.
+pub const FACT_ONLY_READS = "only_reads";
 pub const FACT_BUFFER_EXITS = "buffer_exits";
 pub const FACT_FILLS_BUFFER = "fills_buffer";
 pub const FACT_C_REFUSES = "c_refuses";
@@ -102,6 +106,7 @@ pub const ALL_FACT_NAMES = [
   "vector_writes",
   "walk_effects",
   "list_form",
+  "only_reads",
   "buffer_exits",
   "fills_buffer",
   "returns_non_sentinel",
@@ -383,6 +388,9 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   }
   add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
   add_answer(out, FACT_LIST_FORM, program.list_forms, d);
+  if scope_held_places::only_reads(b, d) {
+    out += [FactPair { name: FACT_ONLY_READS, answer: "1" }];
+  }
   exits = el_buffer_exits::callee_buffer_exits(b, null, d, []);
   if exits != null {
     out += [FactPair { name: FACT_BUFFER_EXITS, answer: if exits! { "exits" } else { "fills" } }];

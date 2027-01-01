@@ -2215,10 +2215,10 @@ impl State {
         let Some(def_body) = data.bodies.get(d_nr as usize) else {
             return owned;
         };
-        // Which locals: `crate::gen_facts::owned_store_local_slots` — a heap local or an iterator
+        // Which: `crate::gen_facts::stopped_stores` — a heap local, an iterator or a tuple's member
         // that owns its store, not the caller's arguments (a generator handle excepted,
         // `@FR-G-Hold`) nor a local a closure record adopted (`@FR-L-CapOwn`).
-        for (v, slot) in crate::gen_facts::owned_store_local_vars(data, def_body) {
+        for (slot, cascade) in crate::gen_facts::stopped_stores(data, def_body) {
             let off = slot as usize;
             if off + std::mem::size_of::<DbRef>() > bytes.len() {
                 continue; // local beyond the yield snapshot — never assigned
@@ -2236,7 +2236,7 @@ impl State {
             if db.rec == 0 {
                 continue;
             }
-            owned.push((db, crate::gen_facts::stopped_cascade(data, def_body, v)));
+            owned.push((db, cascade));
         }
         owned
     }

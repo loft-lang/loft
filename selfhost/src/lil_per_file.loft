@@ -1025,6 +1025,7 @@ fn build_link_seed(units_dir: text) -> text {
         || (t.find("loft_call_") != null && t.ends_with(";"))
         || t == "void loft_drop_closure(loft_cx *cx, loft_fn f);"
         || t == "loft_ref loft_type_named(loft_cx *cx, loft_str name);"
+        || t.starts_with("const loft_sidecar *loft_sidecar_open(")
         || t == "#define LOFT_NET 1" {
         seed += "{ln}\n";
       }

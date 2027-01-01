@@ -2173,6 +2173,14 @@ fn minted_roots(data: &Data, program: &Stores, scratch: &mut Option<Stores>, tps
     }
 }
 
+/// The root types [`minted_roots`] finds in the program's own functions.
+#[must_use]
+pub fn minted_types(data: &Data, program: &Stores) -> Vec<u16> {
+    let mut tps = Vec::new();
+    minted_roots(data, program, &mut None, &mut tps);
+    tps
+}
+
 /// Every root type a store is persisted, loaded or verified as: the type the C backend reads
 /// off each such call's value (`store_value_type`, then `root_type`), and for a value whose
 /// type is an untyped `reference` every type a store of the program is minted as.

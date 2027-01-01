@@ -32,13 +32,23 @@ use crate::variables::Function;
 pub(super) const MIRROR_PREFIX: &str = "__tfn_";
 
 /// Is `v` a mirror of a tuple member?
-pub(super) fn is_mirror(function: &Function, v: u16) -> bool {
+pub(crate) fn is_mirror(function: &Function, v: u16) -> bool {
     function.is_compiler_generated(v) && function.name(v).starts_with(MIRROR_PREFIX)
 }
 
 /// Whether `tp` is a tuple with a fn member: only such a local is given mirrors.
 fn holds_fn_member(tp: &Type) -> bool {
     matches!(tp.base(), Type::Tuple(members) if members.iter().any(|m| matches!(m.base(), Type::Function(..))))
+}
+
+/// The mirror of the member that `value` reads out of a tuple local.
+pub(super) fn mirror_read(function: &Function, value: &Value) -> Option<u16> {
+    let Value::TupleGet(t, i) = value.unspan() else {
+        return None;
+    };
+    mirrors_of(function, *t)
+        .into_iter()
+        .find(|&m| member_of(function, m) == Some((*t, *i)))
 }
 
 /// The mirrors of the tuple local `t`, in member order.
@@ -50,6 +60,102 @@ pub(super) fn mirrors_of(function: &Function, t: u16) -> Vec<u16> {
     (0..function.count())
         .filter(|&v| function.is_compiler_generated(v) && function.name(v).starts_with(&prefix))
         .collect()
+}
+
+/// The tuple local and the member that the mirror `v` stands for.
+fn member_of(function: &Function, v: u16) -> Option<(u16, u16)> {
+    if v >= function.count() || !is_mirror(function, v) {
+        return None;
+    }
+    let (t, i) = function.name(v)[MIRROR_PREFIX.len()..].split_once('_')?;
+    Some((t.parse().ok()?, i.parse().ok()?))
+}
+
+/// A member of a tuple local: the local, and the member's place in it from the inside out (`t.1.0`
+/// is `[0, 1]`).
+type Member = (u16, Vec<u16>);
+
+/// `@FR-L-CapOwn` — every value but null that fn local `v` is given in `code`, and where `v` stands
+/// for a member of a tuple, or takes one, what that member was given: the closure a tuple was
+/// written with is one the name may hold.  A write this does not see through (a call's tuple) is
+/// answered as it stands.  `LOFT_NO_MEMBER_RECORDS=1` answers the read of the member itself.
+pub(super) fn given_to<'a>(function: &Function, code: &'a Value, v: u16) -> Vec<&'a Value> {
+    let through = !crate::env_once!(std::env::var_os("LOFT_NO_MEMBER_RECORDS").is_some());
+    let mut given = Given::default();
+    if let Some((t, i)) = member_of(function, v).filter(|_| through) {
+        given.members.push((t, vec![i]));
+    } else {
+        let mut binds = Vec::new();
+        super::branches::binds_of(code, v, &mut binds);
+        for b in binds {
+            if through {
+                given.take(b, &[]);
+            } else if !matches!(b.unspan(), Value::Null) {
+                given.values.push(b);
+            }
+        }
+    }
+    let mut at = 0;
+    while let Some((t, path)) = given.members.get(at).cloned() {
+        at += 1;
+        given.written(code, t, &path);
+    }
+    given.values
+}
+
+/// What a name is given: values, and members of tuples still to be followed.
+#[derive(Default)]
+struct Given<'a> {
+    values: Vec<&'a Value>,
+    members: Vec<Member>,
+}
+
+impl<'a> Given<'a> {
+    /// What `value` gives the member at `path` in it; the value itself for an empty path.
+    fn take(&mut self, value: &'a Value, path: &[u16]) {
+        let mut follow = |t: u16, path: Vec<u16>| {
+            // A tuple is no deeper than its type, and a longer path comes of no program.
+            if path.len() <= 16 && !self.members.iter().any(|(x, p)| *x == t && *p == path) {
+                self.members.push((t, path));
+            }
+        };
+        match value.tail().unspan() {
+            Value::Null => {}
+            Value::TupleGet(t, i) => {
+                let mut inner = path.to_vec();
+                inner.push(*i);
+                follow(*t, inner);
+            }
+            Value::Var(t) if !path.is_empty() => follow(*t, path.to_vec()),
+            Value::If(_, a, b) if !path.is_empty() => {
+                self.take(a, path);
+                self.take(b, path);
+            }
+            Value::Tuple(ms) => match path.split_last() {
+                Some((i, rest)) if usize::from(*i) < ms.len() => {
+                    self.take(&ms[usize::from(*i)], rest);
+                }
+                _ => self.values.push(value),
+            },
+            _ => self.values.push(value),
+        }
+    }
+
+    /// What the writes of tuple local `t` in `node` give its member at `path`.
+    fn written(&mut self, node: &'a Value, t: u16, path: &[u16]) {
+        match node.unspan() {
+            Value::Set(x, value) if *x == t => self.take(value, path),
+            Value::TuplePut(x, i, value) if *x == t => {
+                if let Some((at, rest)) = path.split_last()
+                    && at == i
+                {
+                    self.take(value, rest);
+                }
+            }
+            _ => {}
+        }
+        node.for_each_child(&mut |c| self.written(c, t, path));
+    }
 }
 
 /// Give each fn member of every tuple local a mirror, re-read after each write of the tuple,

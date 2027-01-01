@@ -220,9 +220,11 @@ pub fn find_bind(n: ir::Node, t: integer) -> Found? {
   null
 }
 
-// Can a value of `t` hold a record of type `rd`?  The one walk that knows what a type can hold:
-// it follows an enum into its variants, and a type it does not know — a function, whose captures
-// it does not name — holds any record.  `variants` keeps the index that walk reads.
+// Can a write through a value of `t` be seen through a record of type `rd`?  It can where the value
+// holds such a record, and where it names a part of one: an inner record, a list of it, a `&` link
+// to one of its fields, at any depth.  Both directions are asked of the one walk that knows what a
+// type can hold: it follows an enum into its variants, and a type it does not know — a function,
+// whose captures it does not name — holds any record.  `variants` keeps the index that walk reads.
 pub fn reaches(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, rd: integer) -> boolean {
   match binds::base(t) {
     TyInteger => return false,
@@ -237,7 +239,7 @@ pub fn reaches(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, rd: integ
   if len(variants) == 0 {
     variants += own::variant_index(b);
   }
-  own::type_reaches_indexed(b, variants, t, rd, [])
+  own::type_reaches_indexed(b, variants, t, rd, []) || own::names_a_part(b, variants, t, rd)
 }
 
 // Can a value of `t` carry a function, or another value whose captures the type does not name?
@@ -307,6 +309,19 @@ pub fn arg_reaches(b: ir::Bundle, f: ir::Function, variants: vector<integer>, a:
 // Is `nm` an operator that only reads the records it is handed?
 pub fn reads_store(nm: text) -> boolean {
   nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpSize") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpEqRef" || nm == "OpNeRef"
+}
+
+pub LINK_WRITE = "a link that may name its record is written in its live range";
+
+// Does node `n` itself write through a `&` link that may name a record of type `rd` or a part of it
+// (`i = 5` with `i: &integer`)?  That write is a set of the link, and no operation.
+pub fn writes_through_link(b: ir::Bundle, f: ir::Function, variants: vector<integer>, n: ir::Node, rd: integer) -> boolean {
+  x = match n {
+    NdSet { var } => var,
+    NdTuplePut { var } => var,
+    _ => -1
+  };
+  x >= 0 && tp(f, x) is TyRefVar && reaches(b, variants, tp(f, x), rd)
 }
 
 // The `Call` arm of `disturbs`, for one call node.
@@ -640,7 +655,7 @@ pub fn walk_disturbs(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, wx: Wa
     NdCallRef => return "a function value is called in its live range",
     NdYield => return "its live range suspends or forks",
     NdParallel => return "its live range suspends or forks",
-    _ => {}
+    _ => if writes_through_link(b, f, cx.variants, n, wx.rd) { return LINK_WRITE; }
   }
   match n {
     NdSpan { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },

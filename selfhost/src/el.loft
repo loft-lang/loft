@@ -3040,6 +3040,19 @@ pub fn prelude_shadowed(el: El, name: text) -> boolean {
   p >= 0 && def(el, p).def_type != DT_UNKNOWN && !(def(el, p).def_type == DT_TYPE && def(el, p).source == STD_SOURCE)
 }
 
+// The entry of `e.instance_origins` for instance `d` of a generic function, -1 for any other.  The
+// entries stand in the order the instances were made, so in that of their numbers.
+pub fn instance_origin(e: El, d: integer) -> integer {
+  lo = 0;
+  hi = len(e.instance_origins);
+  #ends "each round halves what is left between lo and hi"
+  while lo < hi {
+    mid = (lo + hi) / 2;
+    if e.instance_origins[mid]!.d < d { lo = mid + 1; } else { hi = mid; }
+  }
+  if lo < len(e.instance_origins) && e.instance_origins[lo]!.d == d { lo } else { -1 }
+}
+
 pub fn def(el: El, d: integer) -> &ir::Definition {
   el.b.data.definitions[d]!
 }

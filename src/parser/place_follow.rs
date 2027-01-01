@@ -23,6 +23,7 @@
 
 mod captures;
 mod list_forms;
+mod tuple_writes;
 
 use super::walk_replace::collect_fnref_targets;
 use super::{Data, DefType, Parser, Type, Value, v_block, v_if, v_set};
@@ -1306,6 +1307,10 @@ impl Parser {
                 w.at = outer.or(Some(b.0));
                 self.follow_writes_in(vars, &mut b.1, before, whole, w);
                 w.at = outer;
+            }
+            Value::Block(b) if crate::scopes::tuple_slots::is_tuple_write(b) => {
+                self.follow_in_members(vars, &mut b.operators, w);
+                self.follow_tuple(vars, &mut b.operators, w);
             }
             Value::Block(_) | Value::Loop(_) | Value::Insert(_) => {
                 let list = match v {

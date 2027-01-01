@@ -572,11 +572,8 @@ fn is_table_item(item: HeadItem) -> boolean {
 }
 
 fn is_sidecar_item(item: HeadItem) -> boolean {
-  if item.body.trim_end().ends_with("}}") {
-    return false;
-  }
   for d in item.defines {
-    if d.starts_with("loft_sidecar") {
+    if d.starts_with("loft_sidecar__") {
       return true;
     }
   }

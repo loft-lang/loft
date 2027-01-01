@@ -21,6 +21,7 @@ use lower;
 use types;
 use frame;
 use bgen;
+use bgen_tuple;
 use consts;
 use crt;
 
@@ -694,6 +695,15 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
     // (`gen_facts::owned_store_locals`, the answer the loft VM's release reads beside them).
     if owned.contains(v#index) && slot != 65535 {
       g.owned_locals += [slot];
+    }
+  }
+  // Then the members of its tuple locals (`gen_facts::stopped_members`).
+  held = gen_facts::stopped_members(b.data, d);
+  for k in 0..len(held) / 2 {
+    v = held[2 * k]!;
+    var = f.variables[v]!;
+    if var.stack_pos != 65535 {
+      g.owned_locals += [var.stack_pos + bgen_tuple::local_member_offset(f, v, held[2 * k + 1]!)];
     }
   }
   g.zone2 = top - local_start;

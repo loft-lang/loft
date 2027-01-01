@@ -459,6 +459,15 @@ pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   own::label_of(f.variables[v]!).starts_with("_") && !is_value_param_shadow(f, v)
 }
 
+// The prefix of a mirror's name, the fn local a fn member of a tuple local is re-read into
+// (`__tfn_<t>_<i>`, `scope_tuple_fn_mirror`).
+pub MIRROR_PREFIX = "__tfn_";
+
+// Is `v` a mirror of a tuple member?
+pub fn is_mirror(f: ir::Function, v: integer) -> boolean {
+  in_range(f, v) && own::var_label(f, v).starts_with("_") && f.variables[v]!.name.starts_with(MIRROR_PREFIX)
+}
+
 // `@FR-F-ParamValue` (@C198): a value-struct
 // parameter's shadow, `__tp_<name>` of a record type beside the argument `<name>`: the
 // parameter's value under another name, no compiler temporary.  (The image carries no
@@ -766,7 +775,7 @@ pub fn out_of_home(b: ir::Bundle, home: text, d: integer) -> boolean {
 // Can another file's unit call function `d` (`Data::callable_elsewhere`), in a per-file build?
 pub fn callable_elsewhere(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || is_list_form(def) || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
+  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || is_list_form(def) || ir_keys::is_link_form(def) || ir_keys::is_owning_version(def) || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
 }
 
 // Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants' own can be
@@ -3176,6 +3185,13 @@ pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
   match unspan_node(value) {
     NdBlock { block } => {
       ops = block[0]!.operators;
+      if block[0]!.name == "ncr" && len(ops) > 0 {
+        // A discharge whose temporary took the store of a record written out.
+        held = match unspan_node(ops[-1]!) { NdVar { n } => n, _ => -1 };
+        if held >= 0 && in_range(f, held) && f.variables[held]!.join_moved {
+          return true;
+        }
+      }
       if block[0]!.name != "ncc" {
         return a_statement_binds_a_moved_join(f, ops);
       }
@@ -3411,6 +3427,36 @@ pub const HANDED: text = "handed_closure";
 // Is `a`, an argument of a call through a value, the callee's from the call on?
 pub fn is_handed(a: ir::Node) -> boolean {
   match a { NdSpan { inner } => is_handed(inner), NdBlock { block } => block[0]!.name == HANDED, _ => false }
+}
+
+// The closures a function of parameter types `params` takes, as a mask, where it answers one
+// (`closures_taken`).
+pub fn closures_taken(params: vector<ir::TypeT>, answer: ir::TypeT) -> integer {
+  mask = 0;
+  if base(answer) is TyFunction {
+    for p in params {
+      if p#index <= 62 && base(p) is TyFunction {
+        mask += 1 << p#index;
+      }
+    }
+  }
+  mask
+}
+
+// The closures a call of the function value `w` takes, as a mask, where it answers one.
+pub fn taken_through(f: ir::Function, w: integer) -> integer {
+  match base(tp(f, w)) {
+    TyFunction { args, result } => {
+      // A `&` parameter picks a body of its own (`Data::store_text_instance`).
+      for p in args {
+        if base(p) is TyRefVar {
+          return 0;
+        }
+      }
+      closures_taken(args, result)
+    },
+    _ => 0
+  }
 }
 
 // The arguments a call through a value hands over, as a parameter mask.

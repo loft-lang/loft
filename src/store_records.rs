@@ -2955,20 +2955,35 @@ fn fn_param_copy(function: &crate::variables::Function, val: &Value, value: &Val
 }
 
 /// Does `v` end — through its blocks' tails and both arms of every `if` — in tuple literals
-/// only, with at least one branch on the way?
-fn branch_ends_in_tuples(data: &Data, v: &Value) -> bool {
-    fn tails(data: &Data, v: &Value, branched: bool) -> Option<bool> {
+/// and tuple locals only, with at least one branch on the way?
+fn branch_ends_in_tuples(data: &Data, function: &crate::variables::Function, v: &Value) -> bool {
+    fn tails(
+        data: &Data,
+        function: &crate::variables::Function,
+        v: &Value,
+        branched: bool,
+    ) -> Option<bool> {
         match v.unspan() {
-            Value::If(_, a, b) => Some(tails(data, a, true)? && tails(data, b, true)?),
+            Value::If(_, a, b) => {
+                Some(tails(data, function, a, true)? && tails(data, function, b, true)?)
+            }
             Value::Block(bl) => {
                 let at = value_statement(data, &bl.operators)?;
-                tails(data, &bl.operators[at], branched)
+                tails(data, function, &bl.operators[at], branched)
             }
             Value::Tuple(_) => Some(branched),
+            Value::Var(t) if is_tuple_local(function, *t) => Some(branched),
             _ => None,
         }
     }
-    tails(data, v, false).unwrap_or(false)
+    tails(data, function, v, false).unwrap_or(false)
+}
+
+/// Is `t` a tuple this frame holds, with members the records follow by name?
+fn is_tuple_local(function: &crate::variables::Function, t: u16) -> bool {
+    t < function.count()
+        && !function.is_argument(t)
+        && matches!(function.tp(t).base(), crate::data::Type::Tuple(_))
 }
 
 /// The statement a list of them answers with: the last that is no release, for the scope pass
