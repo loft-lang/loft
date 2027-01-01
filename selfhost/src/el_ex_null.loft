@@ -56,7 +56,7 @@ use el_ex_slot;
 use el_ex_report;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
-// enum or text link is typed as its referent, a struct link as the referent borrowing the
+// enum or text link is typed as its referent, a struct or list link as the referent borrowing the
 // link's local; the operand's `?` is kept.
 pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
   opt = x.tp is TyOptional;
@@ -68,7 +68,7 @@ pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
         return ex(x.code, lt);
       }
       lsd = struct_ref(e, lb);
-      if lsd >= 0 && el::def(e, lsd).def_type == el::DT_STRUCT {
+      if lb is TyVector || lsd >= 0 && el::def(e, lsd).def_type == el::DT_STRUCT {
         lcv = match el_ir::unspan(x.code) { NdVar { n: lv } => lv, _ => -1 };
         li_ref = if lcv >= 0 { el_types::with_deps(li, [lcv]) } else { li };
         lt2 = if opt && !(li_ref is TyOptional) { ir::TyOptional { inner: li_ref } } else { li_ref };

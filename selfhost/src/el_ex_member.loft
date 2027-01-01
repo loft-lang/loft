@@ -1899,7 +1899,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       if !owns {
         el_vars::set_skip_free(vars, iw, "parse_part_inner");
       }
-      return ex(el_ir::v_block([el_ir::v_set(iw, ix.code), icr.code], icr.tp, "fn_call_tmp"), icr.tp);
+      return ex(el_ir::v_block(bound_callee(iw, ix.code) + [icr.code], icr.tp, "fn_call_tmp"), icr.tp);
     }
   }
   if name == "" {
@@ -3790,6 +3790,95 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
   } else if txt && (name == "length" || name == "size" || name == "count") {
     "the length is `len(s)`"
   } else { "" }
+}
+
+// `@FR-L-CapOwn` — the statements that bind the function value `callee` to the temporary `tmp` it is called through.  Of
+// a block that only runs something beside the value, the value is bound itself: `{ g(); m = mk(); h(); m }(3)` is
+// `g(); tmp = mk(); h(); tmp(3)`, so the closure has one name, which releases it.  The bind and what runs ahead of it are
+// one list.  A block that binds another local is kept whole: that local ends before the call (`Parser::bound_callee`).
+fn bound_callee(tmp: integer, callee: ir::Node) -> vector<ir::Node> {
+  whole = [el_ir::v_set(tmp, callee)];
+  ops = match el_ir::unspan(callee) {
+    NdBlock { block } => if len(block) > 0 && block[0].name == "block" { block[0].operators } else { [] },
+    _ => []
+  };
+  if len(ops) == 0 {
+    return whole;
+  }
+  last = len(ops) - 1;
+  tail = ops[last]!;
+  held = -1;
+  at = last;
+  value = tail;
+  match el_ir::unspan(tail) {
+    NdVar { n: m } => {
+      held = m;
+      at = -1;
+      for op in ops {
+        if at < 0 && op#index < last {
+          match el_ir::unspan(op) {
+            NdSet { var, inner } => {
+              if var == m {
+                at = op#index;
+                value = inner;
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+      if at < 0 {
+        return whole;
+      }
+    },
+    NdCall => {},
+    _ => { return whole; }
+  }
+  first: vector<ir::Node> = [];
+  behind: vector<ir::Node> = [];
+  for op in ops {
+    i = op#index;
+    if i == at {
+      first += [el_ir::v_set(tmp, value)];
+    } else if i < last {
+      runs_only = match el_ir::unspan(op) {
+        NdDrop => true,
+        NdLine => true,
+        NdBlock { block: db } => len(db) > 0 && db[0].name == "discard",
+        _ => false
+      };
+      if !runs_only || scope_fn::names_var(op, tmp) || (held >= 0 && scope_fn::names_var(op, held)) {
+        return whole;
+      }
+      if i < at {
+        first += [op];
+      } else {
+        behind += [op];
+      }
+    }
+  }
+  [ir::NdInsert { items: first }] + behind
+}
+
+// `f = { m = mk(); g(); m }` as `f = mk(); g()`, for a function value: the closure has one name (`bound_callee`).  With
+// two, each release of either would compare the two at run time (`Parser::closure_bound_once`).
+pub fn closure_bound_once(e: el::El, vars: el_vars::Vars, statement: ir::Node) -> vector<ir::Node> {
+  if e.first_pass {
+    return [statement];
+  }
+  match el_ir::unspan(statement) {
+    NdSet { var, inner } => {
+      if (el_types::base(el_vars::tp(vars, var)) is TyFunction) && (el_ir::unspan(inner) is NdBlock) {
+        ops = bound_callee(var, inner);
+        match ops[0]! {
+          NdInsert { items } => { return items + ops[1..]; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  [statement]
 }
 
 // `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry

@@ -1583,6 +1583,10 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if rwc != null {
         return scan_inner(s, b, rwc!, f);
       }
+      removal = scope_place_turn::turned_removal(b, [val], f);
+      if removal != null {
+        return scan_inner(s, b, ir::NdInsert { items: removal! }, f);
+      }
       scan_call(s, b, def_nr, args, f)
     },
     NdCallRef { var: v_nr, args } => {

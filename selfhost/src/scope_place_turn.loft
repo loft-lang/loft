@@ -19,6 +19,7 @@
 use ir;
 use binds;
 use el_ir;
+use ir_pass_tree;
 use scope_args;
 use scope_fn;
 use scope_held_places;
@@ -216,6 +217,68 @@ pub fn turn_copied_place(s: scope_scan::Scopes, b: ir::Bundle, written: ir::Node
   true
 }
 
+// port: turned_removal — `@FR-E-Once`, `@FR-Col-Remove`: the statements of `coll[key] = null`, the removal
+// last.  It names the path to the collection beside the record the key finds in it, and the release of the
+// generators that record holds ahead of it names both again.  An index in the path that runs a call is
+// taken into a temp ahead of them all, and with it every index and test of the path where the key runs a
+// call too.  Null where nothing runs twice.  `LOFT_NO_REMOVAL_PATH_ONCE=1` runs it at each name.
+pub fn turned_removal(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> vector<ir::Node>? {
+  releases = len(ops) > 1;
+  args: vector<ir::Node> = match scope_fn::unspan(ops[-1] ?? ir::NdNull) {
+    NdCall { def_nr, args: a } => if b.data.definitions[def_nr]!.name == "OpHashRemove" { a } else { return null },
+    _ => { return null; }
+  };
+  if len(args) != 3 || env_variable("LOFT_NO_REMOVAL_PATH_ONCE") != null {
+    return null;
+  }
+  path = scope_fn::unspan(args[0]!);
+  keys: vector<ir::Node> = [];
+  match scope_fn::unspan(args[1]!) {
+    NdCall { def_nr: _, args: found } => {
+      if len(found) == 0 || scope_fn::unspan(found[0]!) != path {
+        return null;
+      }
+      keys += found[1..];
+    },
+    _ => { return null; }
+  }
+  key_runs = len([for k in keys if scope_held_places::runs_a_call(b, k) { 1 }]) > 0;
+  if !scope_held_places::runs_a_call(b, scope_held_places::unchecked(b, path)) && !(releases && key_runs) {
+    return null;
+  }
+  out: vector<ir::Node> = [];
+  held = scope_held_places::lift_indices(null, b, path, out, f, key_runs, tests: key_runs);
+  if scope_held_places::runs_a_call(b, scope_held_places::unchecked(b, held)) {
+    return null;
+  }
+  turned_ops: vector<ir::Node> = [for o in ops { in_place_of(o, path, held) }];
+  if releases {
+    for k in keys {
+      if !scope_held_places::runs_a_call(b, k) {
+        continue;
+      }
+      tp = scope_held_places::operand_value_type(b, k, f);
+      if tp == null {
+        return null;
+      }
+      temp = scope_held_places::new_temp(null, f, tp!);
+      out += [scope_fn::v_set(temp, k)];
+      once: vector<ir::Node> = [for o in turned_ops { in_place_of(o, scope_fn::unspan(k), ir::NdVar { n: temp }) }];
+      turned_ops = once;
+    }
+  }
+  out += turned_ops;
+  out
+}
+
+// `n` with `held` wherever it names `written`.
+fn in_place_of(n: ir::Node, written: ir::Node, held: ir::Node) -> ir::Node {
+  if scope_fn::unspan(n) == written {
+    return held;
+  }
+  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { in_place_of(c, written, held) }])
+}
+
 // port: turned_slot_write — the block that writes a slot which may be absent, `[v = <value>,
 // (p = <place>; <write>)]`, with the start of the slot's path and its indices ahead of the value; null
 // where the block stays as it is.
@@ -231,6 +294,16 @@ pub fn turned_slot_write(b: ir::Bundle, bl: ir::Block, f: ir::Function, disturbs
     tuple.name = "tuple_set_in_turn";
     tuple.operators = ops!;
     return tuple;
+  }
+  if bl.name == "keyed_removal" {
+    steps = turned_removal(b, bl.operators, f);
+    if steps == null {
+      return null;
+    }
+    removal = bl;
+    removal.name = "keyed_removal_in_turn";
+    removal.operators = steps!;
+    return removal;
   }
   if bl.name != "nullable_elem_convert" || last < 1 {
     return null;

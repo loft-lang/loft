@@ -10,6 +10,7 @@ use el_ir;
 use el_types;
 use el_vars;
 use el_ex_assign;
+use el_ex_tuple;
 use binds;
 use scope_par_writes;
 
@@ -271,7 +272,7 @@ pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> 
     x = el_ex_assign::expression(e, vars, it);
     if !(x.code is NdNull) {
       // An arm is a statement: what it answers, nothing reads.
-      arms += [el_ex_assign::held_discard(e, vars, x.code, x.tp) ?? x.code];
+      arms += [el_ex_tuple::held_discard(e, vars, x.code, x.tp) ?? x.code];
     }
   }
   if !e.first_pass {

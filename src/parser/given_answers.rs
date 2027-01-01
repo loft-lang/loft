@@ -18,6 +18,7 @@ use crate::diagnostics::{Level, diagnostic_format};
 use crate::fxhash::FxHashSet as HashSet;
 use crate::lexer::Position;
 use crate::parser::Parser;
+use crate::scopes::made_closures::held_on_in_a_loop;
 
 /// A function used as a value on pass 2.
 pub(crate) struct FunctionValue {
@@ -138,6 +139,7 @@ impl Parser {
         }
         let mut refused: HashSet<u32> = HashSet::default();
         let mut found: Vec<(Position, String)> = Vec::new();
+        self.held_on_in_loops(&mut found);
         for d in 0..self.data.definitions() {
             let def = self.data.def(d);
             let def_body = self.data.body(d);
@@ -188,6 +190,47 @@ impl Parser {
         }
         for (at, text) in found {
             diagnostic_at!(self.lexer, &at, Level::Error, "{text}");
+        }
+    }
+
+    /// The functions whose names hold on to a closure of the caller's or to one a loop makes, while
+    /// the loop makes the next: neither the text nor the type says when to release it.
+    fn held_on_in_loops(&self, found: &mut Vec<(Position, String)>) {
+        for d in 0..self.data.definitions() {
+            let def = self.data.def(d);
+            let def_body = self.data.body(d);
+            let vars = &def_body.variables;
+            if !matches!(def.def_type, DefType::Function) || vars.done {
+                continue;
+            }
+            let Some(held) = held_on_in_a_loop(def_body.code(), vars, &self.data) else {
+                continue;
+            };
+            let names: Vec<String> = held
+                .names
+                .iter()
+                .map(|&v| format!("`{}`", vars.name(v)))
+                .collect();
+            let (who, verb) = match &names[..] {
+                [] => ("a name".to_string(), "holds"),
+                [one] => (one.clone(), "holds"),
+                [first @ .., last] => (format!("{} and {last}", first.join(", ")), "hold"),
+            };
+            let made = if held.line == 0 {
+                "one this function makes".to_string()
+            } else {
+                format!("one that line {} makes", held.line)
+            };
+            let given = vars.name(held.given);
+            let way_out = self.calls_it(given, vars.tp(held.given));
+            found.push((
+                def.position,
+                format!(
+                    "{who} {verb} on to the closure in `{given}` or to {made}, while a loop gives \
+                     them the next: no text says when to release it. In place of `{given}`, use what a \
+                     function `own({given})` answers: {way_out}"
+                ),
+            ));
         }
     }
 
