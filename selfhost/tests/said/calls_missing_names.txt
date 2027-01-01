@@ -1097,3 +1097,14 @@ fn main() {
 --- loft 3 LOFT_HOME=<d> --interpret --errors=compact <d>/prog.loft
 Error: Unknown function rand — the `random` package provides it; call `random::rand(…)`, or add `use random::(rand);` and call it bare at prog.loft:2:9
 Warning[never-read]: Variable v is never read at prog.loft:2:8
+=== a_refused_call_is_not_told_as_the_place_it_was_to_fill
+--- file prog.loft
+fn main() {
+  lg = nope();
+  x = 1;
+  x = nope(lg);
+  println("{x}");
+}
+--- loft 3 --interpret --errors=compact <d>/prog.loft
+Error[unknown-function]: Unknown function nope — did you mean 'move'? at prog.loft:2:%%
+Warning[dead-assignment]: Dead assignment — 'x' is overwritten before being read at prog.loft:3:%%

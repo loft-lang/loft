@@ -276,6 +276,33 @@ impl Parser {
         }
     }
 
+    /// Does the text from `at` name the variable `code` starts at?  A value that was refused
+    /// (`x = nope(y)`, an overload without a type to choose it) leaves the place it was to fill
+    /// in `code`, and its text names something else.
+    fn names_root_of(&self, code: &Value, at: &crate::lexer::Position) -> bool {
+        let mut root = code.unspan();
+        while let Value::Call(_, args) = root
+            && let Some(first) = args.first()
+        {
+            root = first.unspan();
+        }
+        let (Value::Var(v) | Value::TupleGet(v, _)) = root else {
+            return true;
+        };
+        let name = self.vars.name(*v).split('#').next().unwrap_or_default();
+        // (A captured name is a field of the closure's own record.)
+        name.starts_with("__")
+            || self
+                .lexer
+                .text_between(at, self.lexer.peek_pos())
+                .is_some_and(|text| {
+                    let text = text.trim_start_matches(['(', ' ']);
+                    text.strip_prefix(name).is_some_and(|rest| {
+                        !rest.starts_with(|c: char| c == '(' || c == '_' || c.is_alphanumeric())
+                    })
+                })
+    }
+
     /// `@FR-E-Asgn` — the right side of a plain `=` is `code` and nothing more: when it is the
     /// place itself the statement changes nothing.  A link (`x = &x`) and a value whose copy
     /// takes a lease are given more than the value they had.
@@ -295,7 +322,7 @@ impl Parser {
             .last()
             .and_then(|o| o.member.as_ref().or(o.to.as_ref().map(|(to, _)| to)))
             .is_some_and(|to| super::advice::same_named(&self.data, to, code));
-        if same && !self.amp_pending && !leases() {
+        if same && !self.amp_pending && !leases() && self.names_root_of(code, at) {
             self.warn_self_assign(at);
         }
     }
