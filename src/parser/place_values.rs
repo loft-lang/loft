@@ -72,12 +72,12 @@ impl Parser {
     ///
     /// The parser names it as a body that calls `d_nr`, whose final body may not be parsed
     /// yet; [`crate::variants::fill_value_bodies`] gives it `d_nr`'s body, its borrowing exits
-    /// copying, before the scope pass.  Answers `d_nr` itself for a lambda (its body is only
-    /// ever called through a value), for a function another load already compiled, and under
-    /// `LOFT_NO_VALUE_BODY=1`; `LOFT_NO_LINK_VALUE_BODY=1` leaves out one with a `&` parameter.
+    /// copying, before the scope pass — or, where another load compiled `d_nr`, a body that calls
+    /// it and copies.  Answers `d_nr` itself for a lambda (its body is only ever called through a
+    /// value) and under `LOFT_NO_VALUE_BODY=1`; `LOFT_NO_LINK_VALUE_BODY=1` leaves out one with
+    /// a `&` parameter.
     fn value_body(&mut self, d_nr: u32) -> u32 {
         let def = self.data.def(d_nr);
-        let def_body = self.data.body(d_nr);
         // A vector answer's value body forwards (`variants::vector_forwarder`): it calls `d_nr`
         // and copies the answer, so it needs no body of `d_nr`'s own.
         let vector = matches!(def.returned().base(), Type::Vector(..));
@@ -100,7 +100,6 @@ impl Parser {
         let links_off = crate::env_once!(std::env::var_os("LOFT_NO_LINK_VALUE_BODY").is_some());
         if self.first_pass
             || !borrows
-            || def_body.variables.done && !vector
             || def.name.starts_with("n___lambda")
             || def.closure_record() != u32::MAX
             || def.returned_ref

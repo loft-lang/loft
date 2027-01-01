@@ -1638,6 +1638,10 @@ pub fn fill_value_bodies(data: &mut Data) {
             continue;
         }
         if data.body(of).variables.done {
+            record_forwarder(data, t, of);
+            if report {
+                eprintln!("value body {}: forwards a record", data.def(of).name);
+            }
             continue;
         }
         fill_record_value_body(data, t, of);
@@ -1827,6 +1831,100 @@ fn vector_forwarder(data: &mut Data, f: u32, callee: u32) {
         // The body's result names the buffer by its VARIABLE; the return, by its attribute.
         returned.with_deps(&crate::data::Deps::frame1(w)),
         "vector_value_body",
+    );
+    def.returned = returned;
+}
+
+/// The value body of a function another load compiled, which answers a record: `f` calls
+/// `callee` with a buffer of its own and copies the answer into the return buffer, as
+/// [`vector_forwarder`] does for a vector (`@FR-O-Opaque`, `@FR-F-Return`).  Its header says that
+/// the answer may be a parameter's, and nothing of its body is read.
+fn record_forwarder(data: &mut Data, f: u32, callee: u32) {
+    let Some(w) = retbuf_var(data, f) else {
+        return;
+    };
+    let Some(td) = copied_record(&data.def(f).returned) else {
+        return;
+    };
+    let Some(buf) = data.def(f).hidden_return_buffer_attr() else {
+        return;
+    };
+    let kt = Value::Int(i32::from(data.def(td).known_type()));
+    let dense = !matches!(data.def(f).returned, Type::Optional(_));
+    let op = |name: &str| data.def_nr(name);
+    let (copy, db, is_null, sentinel, has_rec) = (
+        op("OpCopyRecord"),
+        op("OpDatabase"),
+        op("OpRefIsNull"),
+        op("OpNullRefSentinel"),
+        op("OpConvBoolFromRef"),
+    );
+    let def = &mut data.definitions[f as usize];
+    let def_body = &mut data.bodies[f as usize];
+    let scope = match &def_body.code {
+        Value::Block(bl) => bl.scope,
+        _ => u16::MAX,
+    };
+    let tp = def_body.variables.tp(w).without_deps();
+    let own = def_body.variables.add_unique("vown", &tp, scope);
+    let args: Vec<Value> = (0..def.attributes.len())
+        .map(|i| {
+            if i == buf {
+                Value::Var(own)
+            } else {
+                Value::Var(def_body.variables.var(def.attributes[i].var_name()))
+            }
+        })
+        .collect();
+    let call = Value::Call(callee, args);
+    let present = crate::data::v_if(
+        Value::Call(is_null, vec![Value::Var(w)]),
+        Value::Boolean(false),
+        Value::Call(has_rec, vec![Value::Var(w)]),
+    );
+    let mint = crate::data::v_if(
+        present,
+        Value::Null,
+        Value::Call(db, vec![Value::Var(w), kt.clone()]),
+    );
+    let mut ls = vec![crate::data::v_set(own, Value::Null)];
+    let answer = if dense {
+        ls.push(mint);
+        ls.push(Value::Call(copy, vec![call, Value::Var(w), kt]));
+        Value::Var(w)
+    } else {
+        let given: Vec<u16> = def
+            .attributes
+            .iter()
+            .filter(|a| !a.hidden)
+            .map(|a| def_body.variables.var(a.var_name()))
+            .chain([own])
+            .collect();
+        let view = tp.with_deps(&crate::data::Deps::frame(given));
+        let r = def_body.variables.add_unique("vans", &view, scope);
+        ls.push(crate::data::v_set(r, call));
+        crate::data::v_if(
+            Value::Call(is_null, vec![Value::Var(r)]),
+            Value::Call(sentinel, Vec::new()),
+            crate::data::v_block(
+                vec![
+                    mint,
+                    Value::Call(copy, vec![Value::Var(r), Value::Var(w), kt]),
+                    Value::Var(w),
+                ],
+                Type::Reference(td, crate::data::Deps::frame1(w)),
+                "materialized_view_return",
+            ),
+        )
+    };
+    ls.push(Value::Return(Box::new(answer)));
+    let returned = def.returned.with_deps(&crate::data::Deps::attrs(vec![
+        u16::try_from(buf).unwrap_or(u16::MAX),
+    ]));
+    def_body.code = crate::data::v_block(
+        ls,
+        returned.with_deps(&crate::data::Deps::frame1(w)),
+        "record_value_body",
     );
     def.returned = returned;
 }
