@@ -27,8 +27,13 @@ the cut and write its list, as you did in `C_WRITER_CUT.md`, and change no file 
 **The list of the scope cut, `SCOPE_CUT.md`, is joined.**  While the cut waits, three issues that touch no `scope_*` file, in this
 order, both halves each, offered together: issue #3780 (`:j` writes an enum value without fields as a bare name, which
 is no JSON), issue #3781 (`:j` in a generic bounded by `Printable` is refused), issue #3345 (a refused constant
-gives a second, untrue error at each use).  Claim each before you begin.  The scope cut goes before them the moment this page
+gives a second, untrue error at each use), issue #3782 (the error for printing a companion type names a bound that can not be
+written).  Claim each before you begin.  The scope cut goes before them the moment this page
 says that it may start.
+
+**With the scope cut: the missing `use` lines.**  A file that names another module without a `use` line of its own hides an edge
+from the tree of files.  `nouse.py` lists them and `--add` writes the lines; it comes into `scripts/` with the next offer of
+`projects`.  Yours are `scope_*` and the C writer.
 
 The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
 of a pass that are yours come in between.
