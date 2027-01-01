@@ -369,6 +369,11 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b, held1));
   }
+  // `@FR-N-Coal`: a record that an inner `!` has asked about is present, so the jump never runs.
+  if (record || senum) && is_asked_about(x.code) {
+    el_vars::set_skip_free(vars, el_vars::create_unique(vars, "ncr", b), "null_coalesce_exit");
+    return ex(x.code, b);
+  }
   code = el_ex_report::silence_guarded(e, x.code);
   held = -1;
   subject = code;
@@ -763,6 +768,26 @@ fn branch_mints_on_every_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boo
 pub fn is_never_absent(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdBlock { block } => block[0].name == "ncr" || block[0].name == "Object" || block[0].name == "EnumUnitLit",
+    _ => false
+  }
+}
+
+// Has a `!` or a `?? return` asked about `n` already: its "ncr" block, or a `??` whose default is one
+// (`f() ?? g()!`)?
+pub fn is_asked_about(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      if block[0].name != "ncc" {
+        return block[0].name == "ncr";
+      }
+      if len(block[0].operators) == 0 {
+        return false;
+      }
+      match el_ir::unspan(block[0].operators[-1]!) {
+        NdIf { f } => is_asked_about(f),
+        _ => false
+      }
+    },
     _ => false
   }
 }

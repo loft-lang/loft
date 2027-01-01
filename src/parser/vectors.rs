@@ -11678,11 +11678,26 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         // @FR-O-Proxy asks free — a VALUE that names an owner is released by it: a `??`'s temporary, a branch
         // that joins one, a member held already by the literal inside this one.  A call names
-        // what it was handed, which is no owner of what it answers.
-        if !direct && !tp.depend().is_empty() {
-            return None;
-        }
+        // what it was handed, which is no owner of what it answers.  So a choice of calls may
+        // answer a view on one path and a record of its own on another: it is bound to a view
+        // local, and the member is a copy of that, as `k = if …; (k, 1)` writes it.
         let call = val.unspan().clone();
+        if !direct && !tp.depend().is_empty() {
+            if tp.heap_def_nr().is_none()
+                || self.data.type_owns_droppable_anywhere(tp)
+                || !self.ends_in_calls(val)
+            {
+                return None;
+            }
+            let k = self.create_unique("__tuple_src", tp);
+            self.vars.defined(k);
+            self.change_var_type(k, tp);
+            let owned = self.owned_heap_copy(val, Value::Var(k), tp)?;
+            if let Value::Block(bl) = val.unspan_mut() {
+                bl.operators.insert(0, v_set(k, call));
+            }
+            return Some(owned);
+        }
         let own = tp.without_deps();
         // The bind below copies a record a call only hands back; a keyed collection is copied
         // here, as a write of it into a member is.
@@ -11698,6 +11713,39 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             "tuple_member_copy",
         );
         Some(member)
+    }
+
+    /// Is `v` a branch whose every arm ends in a call, a record written out, or null?  What its
+    /// type names is then what the calls were handed.  An arm that ends in a local names an owner.
+    fn ends_in_calls(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Null | Value::CallRef(..) => true,
+            Value::Call(d, args) => {
+                self.data.loft_defined(*d)
+                    || args.is_empty() && self.data.def(*d).name() == "OpNullRefSentinel"
+            }
+            Value::If(_, yes, no) => self.ends_in_calls(yes) && self.ends_in_calls(no),
+            // A record written out; a call bound to the buffer its arm was given, or copied out.
+            Value::Block(bl)
+                if bl.name == "Object"
+                    || bl.name == Self::JOIN_ARM_OWNER
+                    || bl.name == "materialized_view_return" =>
+            {
+                true
+            }
+            // `a ?? b`: the temporary that holds `a`, or `b`.
+            Value::Block(bl) if bl.name == "ncc" => match bl.operators.as_slice() {
+                [Value::Set(held, a), Value::If(_, yes, no)] => {
+                    matches!(yes.unspan(), Value::Var(v) if v == held)
+                        && self.ends_in_calls(a)
+                        && self.ends_in_calls(no)
+                }
+                _ => false,
+            },
+            Value::Block(bl) => bl.operators.last().is_some_and(|l| self.ends_in_calls(l)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| self.ends_in_calls(l)),
+            _ => false,
+        }
     }
 
     /// Does `v` hand on what a call answered or a branch chose: the call itself, by name or
@@ -12597,7 +12645,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 _ => None,
             })
         }
-        source_in(&self.data, &b.operators)
+        let source = source_in(&self.data, &b.operators)?;
+        // A source bound in the block itself (`{ k = if c { f(x) } else { x }; … }`) is what it
+        // was bound to: the block goes, and the bind with it.
+        match (source.unspan(), b.operators.first().map(Value::unspan)) {
+            (Value::Var(k), Some(Value::Set(bound, made))) if k == bound => Some((**made).clone()),
+            _ => Some(source),
+        }
     }
 
     ///
