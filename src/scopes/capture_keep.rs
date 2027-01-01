@@ -435,10 +435,18 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     let removed = super::disturbance::removed_params_map(data);
     let disturbed = crate::keys::callee_disturb_enabled()
         .then(|| super::disturbance::nulled_params_map(data, Some(database)));
+    let own_types = if candidates
+        .iter()
+        .any(|&d| super::disturbance::closure_param(&data.body(d).variables).is_some())
+    {
+        captured_types(data)
+    } else {
+        HashMap::default()
+    };
     let mut plans: Vec<(u32, CaptureKeeps, Option<Function>)> = Vec::new();
     for d in candidates {
         crate::data::checkpoint_def("parse/reshape-refusals/capture-keeps", data, d);
-        let named = NamedCaptures::write(data, database, d);
+        let named = NamedCaptures::write(data, database, d, &own_types);
         let def = data.def(d);
         let def_body = data.body(d);
         let vars = named.as_ref().map_or(&def_body.variables, |n| &n.vars);
@@ -478,6 +486,46 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     }
 }
 
+/// The type of each variable a closure captured, by the lambda and the field of its record: the
+/// field itself has the type it is STORED as (a list's is its element), so it is read off the
+/// variable the function around put there.
+fn captured_types(data: &Data) -> HashMap<(u32, i32), Type> {
+    let mut out: HashMap<(u32, i32), Type> = HashMap::default();
+    // What a closure inside a closure captured of what that one captured.
+    let mut handed_on: Vec<((u32, i32), (u32, i32))> = Vec::new();
+    let get_dbref = data.def_nr("OpGetDbRef");
+    for b in 0..data.definitions() {
+        let vars = &data.body(b).variables;
+        data.body(b).code.walk(&mut |n| {
+            let Some((lambda, fills)) = crate::use_analysis::closure_build(n, data) else {
+                return;
+            };
+            for (off, from) in fills {
+                match from.unspan() {
+                    Value::Var(v) if *v < vars.count() => {
+                        out.entry((lambda, off))
+                            .or_insert_with(|| vars.tp(*v).peel_link().without_deps());
+                    }
+                    Value::Call(g, args) if *g == get_dbref => {
+                        if let Some(Value::Int(at)) = args.get(1).map(Value::unspan) {
+                            handed_on.push(((lambda, off), (b, *at)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+    for _ in 0..handed_on.len() {
+        for (to, from) in &handed_on {
+            if let (Some(tp), false) = (out.get(from).cloned(), out.contains_key(to)) {
+                out.insert(*to, tp);
+            }
+        }
+    }
+    out
+}
+
 /// `@FR-L-CapWrite` — a closure's body while the walk reads it: what it captured is read off the
 /// closure's record (`OpGetDbRef(__closure, off)`), and the walk follows a place to a VARIABLE.  So
 /// each captured one stands there by its own name, and so does a temp the lowering reads it into
@@ -494,14 +542,20 @@ struct NamedCaptures {
 
 impl NamedCaptures {
     /// `None` where `d` is no closure, or reads nothing it captured.
-    fn write(data: &mut Data, database: &crate::database::Stores, d: u32) -> Option<Self> {
+    fn write(
+        data: &mut Data,
+        database: &crate::database::Stores,
+        d: u32,
+        own_types: &HashMap<(u32, i32), Type>,
+    ) -> Option<Self> {
         let closure = super::disturbance::closure_param(&data.body(d).variables)?;
         let record = data.def(data.def(d).closure_record());
         let fields: Vec<(i32, String, Type)> = (0u16..)
             .zip(record.attributes())
             .map(|(i, a)| {
-                let at = database.field_position(record.known_type(), i);
-                (i32::from(at), a.name.clone(), a.typedef.clone())
+                let at = i32::from(database.field_position(record.known_type(), i));
+                let tp = own_types.get(&(d, at)).unwrap_or(&a.typedef);
+                (at, a.name.clone(), tp.clone())
             })
             .collect();
         let mut vars = Function::copy(&data.body(d).variables);
@@ -531,6 +585,10 @@ impl NamedCaptures {
             // What a loop reads its elements from is told by the temp's source.
             let views = vars.tp(temp).without_deps().depending(of);
             vars.set_type(temp, views);
+            // A loop walks its list through a temp outside a closure as well (`_vector_1 = v`).
+            if matches!(vars.tp(temp).base(), Type::Vector(..)) {
+                continue;
+            }
             code.map_nodes(&mut |n| {
                 if matches!(n, Value::Var(v) if *v == temp) {
                     *n = Value::Var(of);
