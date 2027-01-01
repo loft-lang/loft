@@ -2,6 +2,9 @@
 
 How to work, offer and claim: [README.md](README.md).
 
+**Please push what you have of issue #3320 now**, half done as well, with a line in the commit text that says where it stands and what
+holds it up.  It is one of the five oldest without a cure.  If it is larger than it looked, say so: then it is cut smaller.
+
 **Your cures of #3667 and #3666 are joined**, and their five cells stand in the language suite.  Merge
 `origin/tuxedo-merger` before you go on.  Your cell of R-LentAnswer stood there already, by `speed`, with its receipt.
 A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`, as that one does.
