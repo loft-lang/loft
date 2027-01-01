@@ -9263,7 +9263,7 @@ pub fn warn_dead_stores(
                 );
                 continue;
             }
-            let name = func.name(v);
+            let name = func.written_name(v);
             // C23-R12 — a `_` name is unused on purpose; the lint reads the spelling.
             if name.starts_with('_')
                 || name.contains('#')
@@ -10903,7 +10903,7 @@ impl DoubleMove<'_> {
                 || self.func.holds_caller_record(v))
             && !self.func.is_captured(v)
             && !self.func.label(v).starts_with('_')
-            && !self.func.name(v).contains('#')
+            && !self.func.written_name(v).contains('#')
     }
 
     /// Is a member of `root` released by something other than the container it is copied into?
@@ -11006,7 +11006,7 @@ impl DoubleMove<'_> {
             && (root as usize) < self.func.count() as usize
             && !self.func.is_captured(root)
             && !self.func.label(root).starts_with('_')
-            && !self.func.name(root).contains('#')
+            && !self.func.written_name(root).contains('#')
             && copied_record_releases(self.data, &args[2])
             && self.member_released_elsewhere(root, 0)
         {
@@ -11046,7 +11046,7 @@ impl DoubleMove<'_> {
         // Only a variable the AUTHOR wrote can be acted on. A compiler temp handed off twice
         // (`__lift_N`, `__ref_N`, `_elm_N`) is either impossible or our own bug, and either
         // way names nothing the reader can edit.
-        if self.func.label(src).starts_with('_') || self.func.name(src).contains('#') {
+        if self.func.label(src).starts_with('_') || self.func.written_name(src).contains('#') {
             return;
         }
         let Some(at) = self.cur else { return };

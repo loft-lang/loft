@@ -21,6 +21,7 @@ port	selfhost/src/el_diag.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/header_write.loft
 port	selfhost/src/el_ex_bind.loft
+port	selfhost/src/el_rebind.loft
 registered	@FR-I-Remove	The port answers `x#remove` in its loop-attribute module, not in its variable table.	selfhost/src/el_ex_iter_attr.loft
 registered	loft#998	The port finds the loop `x#break` names where it lowers the loop attribute, not in its variable table.	selfhost/src/el_ex_null.loft
 registered	loft#1078	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.

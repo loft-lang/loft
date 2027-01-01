@@ -291,6 +291,15 @@ fn grants(lines: const vector<text>, from: integer, to: integer) -> vector<Grant
     line = lines[i]!;
     if !trimmed(line).starts_with("permissions:") { continue; }
     all = before_note(trimmed(line)[12..]);
+    if all.starts_with("{{") {
+      g = Grant { indent: indent(line), scopes: [] };
+      for w in all.replace("{{", "").replace("}}", "").split(',') {
+        cut = w.find(":");
+        if cut != null { g.scopes += [Scope { name: trimmed(w[..cut!]), level: level(trimmed(w[cut! + 1..])) }]; }
+      }
+      out += [g];
+      continue;
+    }
     if all != "" {
       out += [Grant { indent: indent(line), scopes: [Scope { name: "*", level: level(all) }] }];
       continue;
@@ -347,4 +356,20 @@ fn test_a_called_workflow_asks_for_no_more_than_it_is_given() {
   }
   assert(calls > 0, "a workflow calls another");
   assert(wrong.len() == 0, "{wrong}");
+}
+
+// A check that is to run at night is a part of the nightly run (CI_BUDGET.md): no other workflow starts by itself but
+// the one GitHub asks for.
+fn test_two_workflows_start_on_a_clock() {
+  found: vector<text> = [];
+  for e in entries(".github/workflows") {
+    for l in read(".github/workflows/{e.name}").split('\n') {
+      t = before_note(l);
+      if t.starts_with("schedule:") || t.starts_with("- cron:") {
+        if !found.contains(e.name) { found += [e.name]; }
+      }
+    }
+  }
+  sort(found);
+  assert(found.join(" ") == "codeql.yml nightly.yml", "{found}");
 }

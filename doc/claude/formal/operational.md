@@ -241,7 +241,8 @@ hands every such element over in place
                               named struct, generic-struct (interfaces.md (G-Type)), or enum-variant
                               literal or update (not in an anonymous `{ … }`); reduce e₁ … eₙ (after
                               `..base` when present, binding.md (B-Copy), ownership.md (O-Move)) in
-                              the order they are WRITTEN, each once, then build the record; a field
+                              the order they are WRITTEN, each once, then build the record; the
+                              names f₁ … fₙ differ, so a field given twice is refused; a field
                               left out without `..base` takes its declared default.
 ```
 

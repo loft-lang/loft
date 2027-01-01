@@ -598,6 +598,113 @@ impl<'a> BareScan<'a> {
     }
 }
 
+/// The functions, types, interfaces and constants a file declares at its top level, private ones
+/// included (`@FR-F-Hide`): the names a `use lib::*` leaves to the file.  A method (`self`) is
+/// none: it is reached through its type.  Strings and comments are skipped.
+#[must_use]
+pub fn scan_own_names(content: &str) -> Vec<&str> {
+    let b = content.as_bytes();
+    let mut names: Vec<&str> = Vec::new();
+    let (mut i, mut depth) = (0usize, 0usize);
+    // The keyword a name may follow, and whether a declaration may start here.
+    let mut keyword = "";
+    let mut fresh = true;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if c == b'"' || c == b'`' {
+            i = past_string(b, i);
+            fresh = false;
+        } else if c == b'\'' {
+            let close = if b.get(i + 1) == Some(&b'\\') {
+                i + 3
+            } else {
+                i + 2
+            };
+            i = if b.get(close) == Some(&b'\'') {
+                close + 1
+            } else {
+                i + 1
+            };
+            fresh = false;
+        } else if is_ident_start(c) {
+            let start = i;
+            while i < b.len() && is_ident_char(b[i]) {
+                i += 1;
+            }
+            let word = &content[start..i];
+            let next = skip_blanks(b, i);
+            if depth > 0 {
+                continue;
+            }
+            match keyword {
+                "fn" => {
+                    let open = generic_close(b, next).map_or(next, |g| skip_blanks(b, g + 1));
+                    if b.get(open) == Some(&b'(') && !takes_self(&content[open + 1..]) {
+                        push_once(word, &mut names);
+                    }
+                }
+                "" if fresh && matches!(b.get(next), Some(b'=' | b':')) => {
+                    push_once(word, &mut names);
+                }
+                "" => {}
+                _ => push_once(word, &mut names),
+            }
+            keyword = match word {
+                "fn" | "struct" | "enum" | "type" | "interface" | "const"
+                    if keyword.is_empty() && fresh =>
+                {
+                    word
+                }
+                _ => "",
+            };
+            fresh = fresh && matches!(word, "pub" | "value" | "const");
+        } else {
+            match c {
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            // A directive (`#pure`, `#c "name"`) ends with its line.
+            if c == b'\n' {
+                fresh = depth == 0;
+            } else if !c.is_ascii_whitespace() {
+                fresh = depth == 0 && matches!(c, b'}' | b';');
+                keyword = "";
+            }
+            i += 1;
+        }
+    }
+    names
+}
+
+/// The position behind the string that opens at `at`, its interpolations included.
+fn past_string(b: &[u8], at: usize) -> usize {
+    let quote = b[at];
+    let mut i = at + 1;
+    let mut inner = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'{' if inner == 0 && b.get(i + 1) == Some(&b'{') => i += 2,
+            b'{' => {
+                inner += 1;
+                i += 1;
+            }
+            b'}' => {
+                inner = inner.saturating_sub(1);
+                i += 1;
+            }
+            end if end == quote && inner == 0 => return i + 1,
+            _ => i += 1,
+        }
+    }
+    i
+}
+
 /// The first position at or after `at` that is not a space or a tab.
 fn skip_blanks(bytes: &[u8], mut at: usize) -> usize {
     while at < bytes.len() && (bytes[at] == b' ' || bytes[at] == b'\t') {
@@ -666,6 +773,20 @@ mod tests {
         let src = "const A = `struct File {{ size: integer }}`;\nconst B = \"open {{\";\n\
                    const C = `one \" {B} `;\nstruct Own { n: integer }\n";
         assert_eq!(scan_type_declarations(src), vec!["Own"]);
+    }
+
+    #[test]
+    fn a_files_own_names_are_its_functions_types_and_constants() {
+        let src = "use q::*;\n#pure\nfn grow(a: integer,\n  b: text) -> integer { in = 1; a }\n\
+                   pub fn put<T>(v: vector<T>) {}\nfn hit(self: Rec) {}\npub struct Rec { a: integer }\n\
+                   enum Kind { One }\nconst LOW = 1;\nHIGH: u8 = 2;\nvalue struct Pt { x: float }\n\
+                   #c \"fn no(\"\nfn bound(a: integer);\n// fn never() {}\ninterface Named { fn label(self: Self) }\n";
+        assert_eq!(
+            scan_own_names(src),
+            [
+                "grow", "put", "Rec", "Kind", "LOW", "HIGH", "Pt", "bound", "Named"
+            ]
+        );
     }
 
     #[test]

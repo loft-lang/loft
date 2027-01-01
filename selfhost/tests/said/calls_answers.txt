@@ -1633,7 +1633,7 @@ pub fn takes_frame(f: Frame) -> float { f.fb_y }
 --- file wildcard.loft
 use depa::*;
 struct Frame { fm_x: float }
-fn main() { print("{depa_helper()}") }
+fn main() { f = Frame { fm_x: 5.0 }; print("local={f.fm_x} dep={depa_helper()}") }
 --- file bare.loft
 use depa;
 struct Frame { fm_x: float }
@@ -1646,8 +1646,9 @@ fn main() { f = Frame { fm_x: 4.0 }; print("local={f.fm_x} dep={depa_helper()}")
 use depa::*;
 use depb::(takes_frame);
 fn main() { print("{takes_frame(Frame { fa_x: 1.0 })}") }
---- loft 3 LOFT_ERRORS=compact --interpret --lib libs wildcard.loft
-Error: struct 'Frame' conflicts with a struct of the same name already defined at libs/depa.loft:1:19 — pick a different name at wildcard.loft:2:15
+--- loft 0 LOFT_ERRORS=compact --interpret --lib libs wildcard.loft
+local=5 dep=1
+Advice[hides-import]: `Frame` hides the `Frame` that `use depa::*` brings in: write `depa::Frame` for that one at wildcard.loft:2:15
 --- loft 0 LOFT_ERRORS=compact --interpret --lib libs bare.loft
 local=6 dep=1
 --- loft 0 LOFT_ERRORS=compact --interpret --lib libs selective.loft

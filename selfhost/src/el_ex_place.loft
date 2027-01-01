@@ -49,6 +49,7 @@ use el_ex_name;
 use el_retpromo;
 use el_ex_link;
 use scope_nested_refs;
+use scope_pure;
 use el_ex_tuple;
 use el_walk_replace;
 use diagnostics;
@@ -1955,23 +1956,22 @@ fn writes_through(e: el::El, val: ir::Node, x: integer) -> boolean {
   false
 }
 
-// `pure_reuse::reads_only`: an operator that only reads its operands and answers a value.
+// An operator that only reads its operands and answers a value, each comparison with it.
 pub fn op_reads_only(nm: text) -> boolean {
-  for pf in ["OpGet", "OpLength", "OpConv", "OpCast", "OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpLt", "OpLe", "OpGt", "OpGe", "OpAnd", "OpOr", "OpXor", "OpNeg", "OpAbs", "OpShl", "OpShr", "OpLogical", "OpMathFunc", "OpEq", "OpNe"] {
-    if starts_with(nm, pf) {
-      return true;
-    }
-  }
-  nm == "OpNot" || nm == "OpRefIsNull" || nm == "OpRefAlias" || nm == "OpCreateStack" || nm == "t_6vector_len" || nm == "t_4text_len" || nm == "n_text_from_bytes" || nm == "n_text_from_byte_range"
+  nm.starts_with("OpEq") || nm.starts_with("OpNe") || scope_pure::reads_only(nm)
 }
 
-// `Parser::addressing_has_effects`: a user call or a bind anywhere (`ir_has_user_call`), or a
-// block holding a write (`w[{ c.calls += 1; 1 }]`).
+// `Parser::addressing_has_effects`: a user call or a bind anywhere (`ir_has_user_call`), a removal that answers
+// (`w[if v.remove(0) { 1 } else { 0 }]`, loft#3685), or a block holding a write (`w[{ c.calls += 1; 1 }]`).
 pub fn addressing_has_effects(e: el::El, n: ir::Node) -> boolean {
   el_ex_into::any_user_call(e, [n]) || block_writes(e, n, false)
 }
 
 fn block_writes(e: el::El, n: ir::Node, inside: boolean) -> boolean {
+  removes = match n { NdCall { def_nr: called, args: _ } => el::def(e, called).name.starts_with("OpRemove"), _ => false };
+  if removes {
+    return true;
+  }
   inb = inside || n is NdBlock || n is NdInsert;
   if inb {
     match n {

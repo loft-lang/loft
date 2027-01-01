@@ -737,6 +737,16 @@ avoiding an interior-sub-slice lifetime that neither backend models cleanly.
                  rebind of a live binding reads the value it holds (loft#1955).
 ```
 
+```
+  (B-Declare)    `x: τ = e` declares a variable `x`: it is refused where a variable `x` still
+                 exists, in the same block or an inner one, at the same type or another
+                 (@C221).  `x = e` changes the variable that is there.  Where the block that
+                 bound `x` has ended, `x: τ = e` is a new binding, (B-Scope).  A loop
+                 variable, a pattern's name and a parameter without `&` take no `=` at all
+                 and answer with that refusal: (I-LoopNoAssign), (P-CapNoAssign),
+                 (F-ParamNoAssign).
+```
+
 **In words.** loft follows rustc here: a local lives in the block that binds it.
 `if c { w = v; }` makes a `w` that ends with that arm, so its value is released at the arm's
 `}` ([heap.md](heap.md) `(H-Drop)`), and `println(w)` after the `if` does not compile. A local

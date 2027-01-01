@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what programs answer that were held one by one.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// Programs the Rust half was held to one by one: a declaration and the C routine behind it, a null where none may be,
+// a value read after it moved, a comparison that chains, hooks and names of a program beside those of the library.
+fn test_what_programs_answer() { called::part_holds("calls_programs", 57, 0, 3); }
+fn test_what_programs_answer_next() { called::part_holds("calls_programs", 57, 1, 3); }
+fn test_what_programs_answer_last() { called::part_holds("calls_programs", 57, 2, 3); }
+fn test_what_replayed_programs_answer() { called::part_holds("calls_replayed", 21, 0, 2); }
+fn test_what_replayed_programs_answer_next() { called::part_holds("calls_replayed", 21, 1, 2); }

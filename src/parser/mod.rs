@@ -2293,6 +2293,9 @@ pub struct Parser {
     /// an operator over two values of one enum, which the standard library answers through
     /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
     pub(crate) enum_number_asked: bool,
+    /// `@FR-C-Only` — an operator of the standard library reads a character among numbers by its
+    /// code point (`'a' + 1`, `c < 128`).  Elsewhere a character and a number are not each other's.
+    pub(crate) character_number_asked: bool,
     pub(crate) init_dollar_field_reads: u32,
     /// `@FR-F-Default-Field` — how the last `$` below a lambda in that default reads the record:
     /// there it is a capture, where anywhere else it is `Var(0)`.
@@ -2449,6 +2452,12 @@ pub struct Parser {
     pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
     /// The place `/=` or `%=` writes, as written, for the same refusal.
     pub(crate) divided_place: String,
+    /// The outermost binary operator read last: its text, where it stands, and where its left
+    /// operand starts ([`Parser::statement_without_effect`]).
+    pub(crate) last_operator: Option<(&'static str, Position, Position)>,
+    /// The call lowered in place of a call read last (`v.map(…)`): the name it was called by and
+    /// what it became, for `@FR-F-Unread` to know the statement that is nothing else.
+    pub(crate) lowered_call: Option<(String, Value)>,
     /// loft#1023 — definitions whose BODY has been parsed in the current second pass.
     ///
     /// A generic instantiated before its own template appears in this set was built from
@@ -3432,6 +3441,7 @@ impl Parser {
             init_reads_record: false,
             init_dollar_uses: 0,
             enum_number_asked: false,
+            character_number_asked: false,
             init_dollar_field_reads: 0,
             init_captured_record: None,
             dollar_record: None,
@@ -3481,6 +3491,8 @@ impl Parser {
             tuple_read: None,
             defaulted: None,
             divided_place: String::new(),
+            last_operator: None,
+            lowered_call: None,
             pass2_bodies: std::collections::HashSet::new(),
             param_writes_final: crate::fxhash::FxHashMap::default(),
             param_writes_final_keys: crate::fxhash::FxHashSet::default(),
