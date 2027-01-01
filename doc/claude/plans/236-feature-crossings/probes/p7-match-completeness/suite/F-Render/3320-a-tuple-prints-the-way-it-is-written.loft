@@ -72,6 +72,7 @@ fn test_inside_another_value() {
 fn test_in_a_generic() {
   same("{rep((1, 2))}", "[(1,2)]", "a list a generic builds");
   same("{rep((1, "z"))}", `[(1,"z")]`, "the same with a text");
+  same("{rep((1.5, true))}", "[(1.5,true)]", "a tuple nothing else names");
   same(show((1, 2)), "(1,2)", "a tuple is printable");
   same(show((1, "q")), `(1,"q")`, "the same with a text");
   same(beside(7), "(7,1)", "built of a type variable, a number");
@@ -107,6 +108,8 @@ fn test_one_that_is_absent() {
   same("{kept(v, 1)} {kept(v, 5)}", `(2,"b") null`, "held first");
   same("{any_at(v, 1)} {any_at(v, 5)}", `(2,"b") null`, "of a type variable");
   same("{any_kept(v, 1)} {any_kept(v, 5)}", `(2,"b") null`, "of a type variable, held first");
+  gone = v[9];
+  same(gone as text, "null", "as text");
   f = fn(n: integer) -> text { "{v[n]}" };
   same("{f(1)} {f(9)}", `(2,"b") null`, "in a lambda");
   said = "";
