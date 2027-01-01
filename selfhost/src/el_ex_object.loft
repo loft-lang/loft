@@ -968,7 +968,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   if e.lit_why != "" {
     return -1;
   }
-  inst = el_types::instance_def(e, template, args);
+  inst = el_schema::instance_def(e, template, args);
   el_dispatch::check_named_instance(e, inst, e.at);
   if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
 }

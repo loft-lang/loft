@@ -103,7 +103,7 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
     for opn in params {
       match e.p.nodes[opn] {
         SParam { name: opname, tp: optp } => {
-          opt = if optp != null { el_types::variant_or_type(e, optp!) } else { null };
+          opt = if optp != null { el_schema::variant_or_type(e, optp!) } else { null };
           if opt != null {
             otyped += [el::Capture { name: opname, tp: opt! }];
           }
@@ -142,13 +142,13 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
   // (A lambda that writes its signature out answers it all the same, as Rust types the
   // `fn(…) -> …` before the body: `xs.map(fn(x: integer) -> Shape { cap })` maps to `vector<Shape>`.)
   if ret != null {
-    rt = el_types::parse_type(e, ret!);
+    rt = el_schema::parse_type(e, ret!);
     args: vector<ir::TypeT> = [];
     typed = rt != null;
     for pn in params {
       match e.p.nodes[pn] {
         SParam { tp: ptp } => {
-          pt = if ptp != null { el_types::variant_or_type(e, ptp!) } else { null };
+          pt = if ptp != null { el_schema::variant_or_type(e, ptp!) } else { null };
           if pt == null { typed = false; } else { args += [pt!]; }
         },
         _ => { typed = false; }
@@ -247,7 +247,7 @@ fn register_nested_lambdas(e: el::El, vars: el_vars::Vars, n: integer, root: tex
             match e.p.nodes[pn] {
               SParam { name: pname, tp: ptp } => {
                 own += [pname];
-                pt = if ptp != null { el_types::variant_or_type(e, ptp!) } else { null };
+                pt = if ptp != null { el_schema::variant_or_type(e, ptp!) } else { null };
                 if pt != null {
                   ntyped += [el::Capture { name: pname, tp: pt! }];
                 }
@@ -357,7 +357,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         for dpn in params {
           match e.p.nodes[dpn] {
             SParam { amp: damp, fixed: dfixed, tp: dtp } => {
-              pt0 = if dtp == null { ir::TyUnknown { n: 0 } } else { el_types::variant_or_type(e, dtp!) ?? ir::TyUnknown { n: 0 } };
+              pt0 = if dtp == null { ir::TyUnknown { n: 0 } } else { el_schema::variant_or_type(e, dtp!) ?? ir::TyUnknown { n: 0 } };
               if dfixed {
                 d_consts = d_consts | (1l << len(d_args));
               }
@@ -366,7 +366,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             _ => {}
           }
         }
-        d_ret0 = if ret == null { ir::TyVoid } else { el_types::parse_type(e, ret!) ?? ir::TyUnknown { n: 0 } };
+        d_ret0 = if ret == null { ir::TyVoid } else { el_schema::parse_type(e, ret!) ?? ir::TyUnknown { n: 0 } };
         if ret_amp {
           d_consts = d_consts | (1l << 32);
         }
@@ -670,7 +670,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           shares = true;
         }
       }
-      answer = if ret != null { el_types::parse_type(e, ret!) } else { match hint { TyFunction { result } => result, _ => ir::TyVoid } };
+      answer = if ret != null { el_schema::parse_type(e, ret!) } else { match hint { TyFunction { result } => result, _ => ir::TyVoid } };
       if (env_variable("LOFT_ELAB_REFUSE_SHARED_VECTOR_LAMBDA") ?? "") == "" && answer != null && (el_types::base(answer!) is TyVector || keyed_kind(el_types::base(answer!))) {
         shares = false;
       }

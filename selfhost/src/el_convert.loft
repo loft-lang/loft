@@ -8,6 +8,7 @@
 // carry yet; the caller refuses that by name.
 use diagnostics;
 use ir;
+use syntax::*;
 use el;
 use el_ir;
 use el_types;
@@ -2843,4 +2844,19 @@ pub fn field_store_refusal(e: el::El, s_type: ir::TypeT, f_type: ir::TypeT, fiel
   } else {
     el::error_past(e, peek, "Cannot assign {got} to {target} of type {want}");
   }
+}
+
+// `@FR-F-Ret` — a parameter's type and the one after `->` (node `n`) say what they hold: a `vector`
+// without its element type is a list whose elements have no size, and was read past its end
+// (loft#3558).  The answer of a function type is refused where it is read.
+pub fn refuse_unclear(e: el::El, n: integer, t: ir::TypeT) {
+  if e.first_pass || !el_types::has_unknown(t) || match el_types::base(t) { TyFunction { result } => el_types::has_unknown(result), _ => false } { return; }
+  at = match e.p.nodes[n] {
+    SParam { at: x } => x,
+    STy { at: x } => x,
+    STyTuple { at: x } => x,
+    STyFn { at: x } => x,
+    _ => e.at
+  };
+  el::diag_error(e, at, "Expecting a clear type, found {source_type_name(e, t)}");
 }

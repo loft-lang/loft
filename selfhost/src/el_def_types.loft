@@ -68,7 +68,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   // `@FR-N-Decl`: a declared type is the value's commitment (`constant_into_declared`).
   declared: ir::TypeT? = null;
   if tp != null {
-    declared = el_types::parse_type(e, tp!);
+    declared = el_schema::parse_type(e, tp!);
     if declared == null {
       return;
     }
@@ -366,7 +366,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     was = e.context;
     e.context = d;
     e.machine_types = e.default;
-    t = el_types::alias_target(e, tp!);
+    t = el_schema::alias_target(e, tp!);
     e.machine_types = false;
     e.context = was;
     if t != null && (e.first_pass || !el_types::is_unknown(t!)) {
@@ -501,7 +501,7 @@ pub fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, va
   // (loft#2171).
   if len(tvars) > 0 {
     if !e.first_pass || template_is_regular(e, d, [], variants, true, at) {
-      el_types::refresh_instances(e, d);
+      el_schema::refresh_instances(e, d);
     }
   }
   if e.first_pass {
@@ -799,7 +799,7 @@ fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
     },
     _ => {}
   }
-  el_types::parse_type(e, tn)
+  el_schema::parse_type(e, tn)
 }
 
 // The types of a member's signature say what they hold (`@FR-F-Ret`), asked once every name is known.
@@ -808,13 +808,13 @@ fn clear_signature(e: el::El, d: integer, params: vector<integer>, ret: integer?
     match e.p.nodes[pn] {
       SParam { tp, init } => {
         t = if tp == null || init != null { null } else { iface_type(e, d, tp!) };
-        if t != null { el_types::refuse_unclear(e, pn, t!); }
+        if t != null { el_convert::refuse_unclear(e, pn, t!); }
       },
       _ => {}
     }
   }
   r = if ret == null { null } else { iface_type(e, d, ret!) };
-  if r != null { el_types::refuse_unclear(e, ret!, r!); }
+  if r != null { el_convert::refuse_unclear(e, ret!, r!); }
 }
 
 // `interface Name (: Super (+ Super)*)? { member… }`               Parser::parse_interface
@@ -1029,7 +1029,7 @@ fn iface_default_ret_type(e: el::El, ret: integer?, ret_amp: boolean) -> ir::Typ
   if ret == null {
     return ir::TyVoid;
   }
-  rt_parsed = el_types::parse_type(e, ret!);
+  rt_parsed = el_schema::parse_type(e, ret!);
   if rt_parsed == null {
     return null;
   }
@@ -1071,7 +1071,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
           e.context = saved_ctx;
           return;
         }
-        pt_raw = el_types::variant_or_type(e, tp!);
+        pt_raw = el_schema::variant_or_type(e, tp!);
         if pt_raw == null || (amp && pt_raw! is TyTuple) {
           e.type_vars = saved_tvs;
           e.context = saved_ctx;
