@@ -10,6 +10,7 @@
 // (`cgen_gen::abandoned_stores`), as Rust's three readers share one answer.
 // Part of the coroutine runtime (`@I84`).
 
+use binds;
 use ir;
 use loop_shape;
 
@@ -442,9 +443,8 @@ fn body_released(data: ir::Data, n: ir::Node, out: vector<integer>) {
 // `stopped_cascade` (`@FR-H-Drop` at a stopped frame): the drop routine the body runs on local
 // `v` alone — a type's hook or its `OpDropAll` cascade, never the skip-capable
 // `OpDropAllExcept` — run ahead of its free, as its scope's end would run it.  A closure
-// record's cascade releases the captures it adopted (`@FR-L-CapOwn`).  Only where the local's
-// scope holds every yield: one that may have ended before the stop is freed plainly.  -1 for
-// none, and throughout under `LOFT_NO_STOPPED_FRAME_CASCADE=1`.
+// record's cascade releases the captures it adopted (`@FR-L-CapOwn`).  -1 for none, and throughout
+// under `LOFT_NO_STOPPED_FRAME_CASCADE=1`.
 pub fn stopped_cascade(data: ir::Data, d: integer, v: integer) -> integer {
   cascade_on(data, d, v, -1)
 }
@@ -463,7 +463,9 @@ fn cascade_on(data: ir::Data, d: integer, v: integer, member: integer) -> intege
     return -1;
   }
   code = def.code[0] ?? ir::NdNull;
-  if !every_yield_inside(code, def.variables.variables[v]!.scope, false) {
+  // What the stop reads is null where the local has ended, its drop run, before the stop, and the
+  // local's slot is its own (`stopped_slots`), so the routine runs on what is still held.
+  if stop_own_slot_off() && !every_yield_inside(code, def.variables.variables[v]!.scope, false) {
     return -1;
   }
   drop_call_on(data, code, v, member)
@@ -531,4 +533,60 @@ fn names_it(n: ir::Node, v: integer, member: integer) -> boolean {
     NdTupleGet { var, idx } => var == v && idx == member,
     _ => member < 0 && loop_shape::var_of(n) == v
   }
+}
+
+// Is definition `d` a generator: a function whose frame a consumer may stop before its end?
+pub fn is_generator(data: ir::Data, d: integer) -> boolean {
+  peel(data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator
+}
+
+// `LOFT_NO_STOP_OWN_SLOT=1`: the locals a stop releases share their slots as any other's.
+pub fn stop_own_slot_off() -> boolean {
+  (env_variable("LOFT_NO_STOP_OWN_SLOT") ?? "") != ""
+}
+
+// `Function::tuple_owns_text` (`@FR-T-Record`): a tuple local the author named, or a parameter's
+// promoted copy (`__tp_<name>`), holds its own texts.
+pub fn tuple_owns_text(f: ir::Function, v: integer) -> boolean {
+  var = f.variables[v]!;
+  tuple = peel(var.type_def[0] ?? ir::TyVoid) is TyTuple;
+  tuple && !var.argument && (!binds::is_compiler_generated(f, v) || (var.made && var.name.starts_with("__tp_")))
+}
+
+// Does a tuple of `elems` have a text member, in a nested tuple too?
+fn carries_text(elems: vector<ir::TypeT>) -> boolean {
+  for e in elems {
+    found = match peel(e) {
+      TyText => true,
+      TyTuple { elems: inner } => carries_text(inner),
+      _ => false
+    };
+    if found {
+      return true;
+    }
+  }
+  false
+}
+
+// `stopped_slots` (`@FR-G-Hold`, `@FR-H-FreeTwice`): the locals of a generator whose slot is theirs for
+// the whole frame — those a stop reads to release a store, a closure or a tuple's text.  The stop does
+// not know which blocks have ended, so a slot that served two locals would be read as the wrong one.
+pub fn stopped_slots(data: ir::Data, d: integer) -> vector<integer> {
+  if !is_generator(data, d) || stop_own_slot_off() {
+    return [];
+  }
+  out = owned_store_locals(data, d);
+  held = stopped_members(data, d);
+  for k in 0..len(held) / 2 {
+    out += [held[2 * k]!];
+  }
+  out += stopped_fn_locals(data, d);
+  f = data.bodies[d]!.variables;
+  for v in f.variables {
+    texts = match peel(v.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => carries_text(elems), _ => false };
+    if texts && tuple_owns_text(f, v#index) {
+      out += [v#index];
+    }
+  }
+  out
 }
