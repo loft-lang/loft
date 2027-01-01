@@ -1349,6 +1349,11 @@ answer of parts of its argument (`Bin { l, r } => [l, r]`, a comprehension, `a +
 that says where each part lies, and nothing below a part is copied.  An item made in the function is
 still a copy, and so is every item beside it (loft#3171).
 
+**A second name for a record costs nothing where it is only read.**  `q = p` of a parameter or a local, and
+`q = first(p)` of a function that answers a part of what it is given, copied the record and all it holds.
+Where `q` is only read, and nothing that runs meanwhile can change what it was bound to, the record is now
+read where it lies.  Everywhere else `q` is its own copy, as before (loft#3683).
+
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
 element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
@@ -1371,6 +1376,18 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
+
+**A generator may yield the list a call answers.**  `yield numbers(1)`, with `numbers` answering a list of any type,
+stopped the program with "a store was freed twice", or the walk read a list that was released already.  Each step has a
+list of its own now (loft#3705).
+
+**The list a generator yields runs the drop hooks of its items.**  They never ran, for a list by itself or in a tuple; each
+runs once now, where the consumer's name for the list ends.  A list with such items that stands already, as in
+`a = mk(1); yield a;`, is refused, as a record is: make the list at the `yield` (loft#3705).
+
+**A tuple with a drop hook moves into a list or a field.**  `l += [t]`, `l = [t]`, `H { p: t }` and `h.p = t` were refused for a
+tuple that holds a record with such a hook.  The tuple is handed on now, so reading `t` after it is refused; for a tuple with
+a list of such records, where the hooks ran twice, that refusal is new (loft#3705).
 
 **A generator left in an inner block runs the drop hooks of what it holds there.**  With `{ s = D { n: 1 }; yield s.n; }
 yield 5;`, leaving the walk at the first `yield` released `s` without its hook; so did a walk inside the generator.  And

@@ -295,6 +295,7 @@ pub(super) fn run_scan_phase(
         refilled_by_value: HashSet::default(),
         tuple_call_mint: HashMap::default(),
         tuple_moved: HashMap::default(),
+        tuple_returned: HashSet::default(),
         tuple_depth: HashMap::default(),
         tuple_member_now: HashMap::default(),
         fnref_bound: Vec::new(),

@@ -18,6 +18,28 @@ loft#3316 put among them, kept the whole list inside its operand: in `e.ds[0]!.c
 after the first operand had taken the address of the collection, so the removal was lost, and the C backend refused
 the call.  `runs_ahead` names both kinds, for the hoist and for the span it is peeled out of.
 
+### A list a generator yields is the consumer's (loft#3705)
+
+`(G-Own)`, both halves.  `handed_temps` looked for the callee's buffer under the name `__retbuf`, which a function that
+promotes a local of its own does not have; it asks the definition now (`hidden_return_buffer_attr`), and
+`lazy_buffer_mints` gives the next pass of a loop a new store for a buffer that was handed over.  A step that is a list
+counts as a list of the local's own (`makes_own_list`), so its release runs the cascade; a list member of a tuple runs it
+too, unless the tuple was handed on, which a flag per path says (`step_list_member`).  A tuple local with a resource that is
+put somewhere whole is a move by name (`tuple_write_name`), and a tuple that a `return` copies out keeps its hooks for
+the caller (`returned_members`).
+
+The refusal of an existing value at a `yield` asks whether the type owns a resource anywhere, so a list is judged as a
+record is; loft in loft did so already.
+
+In loft in loft three older gaps close with it, which held back the cells of loft#3700 and loft#3703.  The name of a
+comprehension is new in every pass, as that of a `for` is, so handing it on is no `read-after-move`.  The element of a list
+of tuples is typed as the record of its members, without which the record built for it kept its own release.  And a local
+in a yielded tuple is judged as the local, where the copy the tuple made of it read as new.
+
+The store records gain two things: a call's list that replaces a field's list takes its items' hooks along, which was
+reported as a lost hook, and a list member of a tuple that is released without its hooks is reported.  Switches:
+BOTH_BACKEND_WALK_SWITCHES.md.
+
 ### The records leave a keyed member of a yielded tuple with its generator (loft#3688)
 
 `(G-Own)`, both halves.  A tuple with a keyed collection is not handed over by the yield; `advanced_members` gave each such
