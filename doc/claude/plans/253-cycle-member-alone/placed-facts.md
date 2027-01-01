@@ -48,10 +48,27 @@ reads that one (`Bundle.scoped`, Rust's `Data::scoped`).  `return_class` has no 
 | `host_answers` | `host_store.rs` | written and read | |
 | `forwards_foreign` | `parser/return_copy.rs` | written and read | |
 | `hands_on` | `scopes/call_writes.rs` | written and read |  |
+| `tells_copy` | `tells_copy.rs` | written and read | |
 | `runs_unseen` | `unseen_code.rs` | written and read | `unseen_code` |
 | `rebind_safe` | `rebind_place.rs` | written and read | |
 | `tuple_reads` | `c/mod.rs` | written and read | |
 | none: which parameters a function hands to a `par` worker | `parser/closure_flow.rs` (`worker_params_here`) | open in both: a placed function's body is not here to read, so a record holding a closure that writes its capture passes. No program reaches it while the file holding such a closure is built together with the file that runs it; a member built alone (step 4) is where it would | |
+
+**`tells_copy`: which parameters a function can tell from a copy, with nothing written.**  The header
+carries the parameter numbers.  A body's own part is a set of record types: those its identity tests
+compare, `File` where it works on one, and what it hands a native as a record.  A function tells the
+types its own body tells and those of each parameter it hands to a function that tells it; the functions
+of a circle all tell the sum of their own parts, so the order they are read in does not count.  A
+parameter is told where its type can hold such a record or be a part of one.  A function value is not
+asked: `hands_on` says such a place counts as written.
+
+**A narrower `hands_on`, not in the header yet.**  Inside its own file a function also knows
+`hands_on_unknown`: of the parameters it hands to a function value, those that go to another one than a
+function its caller gave it as a parameter.  The rest goes only to the caller's own function, so a call
+that writes that function out (`walk(s.list, |x| { n += [x.k] })`) knows whether anything is written.
+It is a fact of the function itself, names no function it calls, and closes in the same sum as
+`hands_on`: on a circle, a parameter that one member gives to an unknown function value is unknown for
+all.  Without the field, a function of another file counts as `hands_on_unknown` for all of `hands_on`.
 
 ## Other lines
 

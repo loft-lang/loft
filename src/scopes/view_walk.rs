@@ -454,8 +454,8 @@ fn copy_bind_verdict(
 /// writes through, and the ones whose place another route writes.  A closure built here that
 /// writes one of its captures writes through that local when it is called
 /// (`use_analysis::closure_written_captures`); `LOFT_NO_CLOSURE_WRITE_THROUGH=1` leaves the
-/// closure's writes out.  And the binds whose file is read from a position of its own
-/// (`told_copies::file_binds`).  `None` when the copy rule is switched off (`LOFT_NO_COPY_RULE=1`).
+/// closure's writes out.  And the locals told from their place with nothing written
+/// (`use_analysis::told_locals`).  `None` when the copy rule is switched off (`LOFT_NO_COPY_RULE=1`).
 /// The materialise and the droppable refusal (`reshape_refusals`) both ask it, so the two see
 /// one set.
 pub(super) fn copy_rule_locals(
@@ -473,9 +473,7 @@ pub(super) fn copy_rule_locals(
         // writes through `f`, which takes its copy (`@FR-B-View`).
         crate::use_analysis::links_reach_their_places(function, &mut w);
         identity_compared_locals(code, data, &mut w);
-        w.extend(crate::copy_view::told_copies::file_binds(
-            code, function, data,
-        ));
+        w.extend(crate::use_analysis::told_locals(code, function, data));
         w.extend(kept_plain_captures(code, function, data));
         // `@FR-H-RefSet` — a local whose record a stored reference names is that record's name:
         // what is written or compared through the reference, now or later, is the local's own.
