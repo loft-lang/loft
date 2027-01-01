@@ -183,6 +183,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     tuple_call_mint: [],
     tuple_member_now: [],
     tuple_moved: [],
+    tuple_returned: [],
     tuple_depth: [],
     written_tuple_members: scope_tuple_members::written_tuple_members_in(orig_code),
     tuple_claimants: scope_tuple_members::tuple_claimants_in(b, orig_code, orig_vars),

@@ -5903,28 +5903,37 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
-    /// The tuple local a comprehension's body is (`[for t in g() { t }]`), where its items own a
-    /// resource: the element takes its members themselves.  Evaluated into a slot first, the
-    /// members were copied out of a view while the local kept them, and the collection was
-    /// refused (`@FR-H-Move`).  `LOFT_NO_TUPLE_COLLECT_MOVE=1` answers none.
-    fn collected_tuple(&self, body: &Value, in_t: &Type) -> Option<u16> {
+    /// The tuple or list local a comprehension's body is (`[for t in g() { t }]`), where its items
+    /// own a resource: the element takes them out of the local itself.  Evaluated into a slot
+    /// first, the members were copied out of a view while the local kept them: the collection of a
+    /// tuple was refused, and a list's items were released twice (`@FR-H-Move`, loft#3705).  `LOFT_NO_TUPLE_COLLECT_MOVE=1` answers none.
+    /// Statements ahead of the item (`{ log(t); t }`) are handed back beside it, for a tail that
+    /// is the loop's own item `for_var`: a local of the body ends with the body.
+    fn collected_local(
+        &self,
+        body: &Value,
+        in_t: &Type,
+        for_var: u16,
+    ) -> Option<(Option<Value>, u16)> {
         let Value::Block(b) = body.unspan() else {
             return None;
         };
-        let mut ops = b
-            .operators
-            .iter()
-            .filter(|op| !matches!(op.unspan(), Value::Line(_)));
-        let (Some(Value::Var(t)), None) = (ops.next().map(Value::unspan), ops.next()) else {
+        let (Value::Var(t), ahead) = b.operators.split_last().map(|(l, r)| (l.unspan(), r))? else {
             return None;
         };
-        (!self.first_pass
-            && *t < self.vars.count()
-            && !self.vars.tp(*t).is_optional()
-            && matches!(self.vars.tp(*t).base(), Type::Tuple(_))
-            && self.data.type_owns_droppable_anywhere(in_t)
-            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_COLLECT_MOVE").is_some()))
-        .then_some(*t)
+        let bare = ahead.iter().all(|op| matches!(op.unspan(), Value::Line(_)));
+        if self.first_pass
+            || !(bare || *t == for_var)
+            || *t >= self.vars.count()
+            || self.vars.tp(*t).is_optional()
+            || !matches!(self.vars.tp(*t).base(), Type::Tuple(_) | Type::Vector(..))
+            || !self.data.type_owns_droppable_anywhere(in_t)
+            || super::members::tuple_collect_move_off()
+        {
+            return None;
+        }
+        let ahead = (!bare).then(|| v_block(ahead.to_vec(), Type::Void, b.name));
+        Some((ahead, *t))
     }
 
     /// The type of `_comp_N`, the slot a comprehension's body is evaluated into.
@@ -6324,7 +6333,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             _ => body,
         };
-        let handed = self.collected_tuple(&body, in_t);
+        let handed = self
+            .collected_local(&body, in_t, for_var)
+            .map(|(ahead, v)| {
+                lp.extend(ahead);
+                v
+            });
         let comp_var = handed.unwrap_or(comp_var);
         if handed.is_none() {
             lp.push(v_set(comp_var, body));
@@ -6422,14 +6436,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     Value::Var(comp_var),
                 )];
                 self.mark_copies_fresh(&mut write);
-                if handed.is_some() {
-                    // `@FR-H-Move` — the scope pass reads the move off the block's name.
-                    for w in &mut write {
-                        if let Value::Block(b) = w.unspan_mut() {
-                            b.name = "tuple_member_move";
-                        }
-                    }
-                }
                 lp.extend(write);
             }
             lp.push(self.cl(
@@ -12478,10 +12484,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             self.yield_owned_tuple(val, elems);
             return;
         }
-        let rec = tp.heap_def_nr();
-        if let Some(d_nr) = rec
-            && self.data.owns_droppable(d_nr)
-        {
+        if self.data.type_owns_droppable_anywhere(tp) {
             // `@FR-H-Copy-Refuse` — no function answers a value with a resource that something
             // else still holds: handing back a parameter, a capture or a part of one is refused
             // where that function is compiled.  So the answer of a function value is new.
