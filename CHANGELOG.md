@@ -1270,6 +1270,10 @@ list and writes through the capture, `c += [grow(e)]` or `r.l = grow(e)`, reache
 it matched (loft#3533).  A link names that place too: `r = &c[grow(e)]!`, and `l = &e.ds[0].c[grow(e)].vs` to a whole
 list, which led to the element that stands at the old position.
 
+**A record a call answers, written over an element of a linked group behind a key that moves the list, is released once.**
+`e.ds[0]!.c[front(e, 0)] = mkr(3, 9)`, where `D` holds `c` beside a hash of the same records, wrote the right record and then
+released the one of the call a second time, which stopped the compiled program with *"a store was freed twice"*.
+
 **A page built a second time keeps the fonts and files of its libraries.**  `--html` on an unchanged program left out
 what a library declares with `[[font]]` and `[[embed]]`, and said nothing; the first build had them (loft#3662).
 

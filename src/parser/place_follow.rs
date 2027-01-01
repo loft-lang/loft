@@ -1968,28 +1968,35 @@ impl Parser {
                 if self.op_name(*d) == "OpCopyRecord"
                     && matches!(args[1].unspan(), Value::Var(x) if *x == el) =>
             {
-                Some(&mut args[0])
+                Some(args)
             }
             _ => None,
         });
-        let Some(value) = made.filter(|v| !simple(v)) else {
+        let Some(args) = made.filter(|args| !simple(&args[0])) else {
             return Ok(None);
         };
         if !fixed {
             return Err("a group write of another shape");
         }
-        if let Value::Block(b) = value.unspan_mut()
+        if let Value::Block(b) = args[0].unspan_mut()
             && matches!(b.operators.last().map(Value::unspan), Some(Value::Var(_)))
         {
             let answer = b.operators.pop().unwrap_or(Value::Null);
             let steps = std::mem::take(&mut b.operators);
-            *value = answer;
+            args[0] = answer;
             return Ok(Some(Value::Insert(steps)));
         }
         let tp = vars.tp(el).without_deps();
         let v = vars.add_unique("follow_value", &tp, u16::MAX);
         vars.defined(v);
-        Ok(Some(v_set(v, std::mem::replace(value, Value::Var(v)))))
+        // `@FR-H-FreeTwice`: the name releases the value at its own end, so the copy does not.
+        if let Some(Value::Int(tp)) = args.get_mut(2) {
+            *tp &= !i32::from(crate::keys::COPY_FREE_SOURCE);
+        }
+        Ok(Some(v_set(
+            v,
+            std::mem::replace(&mut args[0], Value::Var(v)),
+        )))
     }
 
     /// The record a statement of a group write names its member in.

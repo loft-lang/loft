@@ -1012,7 +1012,7 @@ fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes
         }
         first = value_first(f, value, el_var);
         made = [first.op];
-        new[s#index] = with_value(s, first.record);
+        new[s#index] = with_value(s, first);
       }
       break;
     }
@@ -1039,8 +1039,19 @@ fn value_of(e: el::El, s: ir::Node, el_var: integer) -> ir::Node {
   ir::NdNull
 }
 
-fn with_value(s: ir::Node, value: ir::Node) -> ir::Node {
-  match el_ir::unspan(s) { NdCall { def_nr, args } => el_ir::respan(s, ir::NdCall { def_nr: def_nr, args: with_arg(args, 0, value) }), _ => s }
+// The copy `s`, which reads what `value_first` made.  A value that got a name is released at that name's end, so the
+// copy does not release it (`@FR-H-FreeTwice`).
+fn with_value(s: ir::Node, made: GroupSlot) -> ir::Node {
+  match el_ir::unspan(s) {
+    NdCall { def_nr, args } => {
+      copy = with_arg(args, 0, made.record);
+      if len(copy) > 2 && (made.op is NdSet) {
+        match el_ir::unspan(args[2]!) { NdInt { n } => { copy[2] = ir::NdInt { n: n & 32767 }; }, _ => {} }
+      }
+      el_ir::respan(s, ir::NdCall { def_nr: def_nr, args: copy })
+    },
+    _ => s
+  }
 }
 
 // The statement that makes `value`, in `op`, and what the copy into the element `el_var` then reads.
