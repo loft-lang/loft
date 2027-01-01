@@ -51,8 +51,15 @@ struct Placed {
   texts: vector<ir::Node>
 }
 
+// Every write of the program whose operands move its element, one through a capture first: that one becomes a write
+// by a path.
+pub fn follow_written_places(e: el::El) {
+  place_captured_writes(e);
+  el_place_fixup::follow_written_places(e);
+}
+
 // Gives each write through a capture that one of its operands moves the path the capture was found by.
-pub fn place_captured_writes(e: el::El) {
+fn place_captured_writes(e: el::El) {
   if !el_place_follow::follow_enabled() {
     return;
   }

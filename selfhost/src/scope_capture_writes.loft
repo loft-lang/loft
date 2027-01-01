@@ -147,6 +147,9 @@ fn written(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, at: integer) -
 
 // Is `v` a `&` the author wrote: to a scalar's place, a record's or a whole collection's?
 fn is_written_link(f: ir::Function, v: integer) -> boolean {
+  if v >= scope_fn::count(f) {
+    return false;
+  }
   x = f.variables[v]!;
   x.amp_link || x.amp_container_link || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
 }
