@@ -600,7 +600,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
               return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
             }
             if !(if e.first_pass { el_cell::cell_name(e, ct) != "" } else { el_cell::cell_of(e, ct) >= 0 }) {
-              return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: written by it, of this type {type_kind(ct)}", ret_at: ret);
+              return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: written by it, of this type {el_types::type_kind(ct)}", ret_at: ret);
             }
             written += [c];
             caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
@@ -610,7 +610,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           // capture left out of the box set would also escape the refusals below, loft#1408.)
           boxable = if e.first_pass { el_cell::cell_name(e, ct) != "" } else { el_cell::cell_of(e, ct) >= 0 };
           if !boxable {
-            return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: written by it, of this type {type_kind(ct)}", ret_at: ret);
+            return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: written by it, of this type {el_types::type_kind(ct)}", ret_at: ret);
           }
           withdrawn = e.first_pass && hidden_param(e, vars, cv) && !starts_with(el_vars::label(vars, cv), "_") && match el_vars::tp(vars, cv) { TyRefVar { inner: wti } => el_types::base(wti) is TyText, _ => false };
           if vars.vars[cv].argument && !withdrawn && !hidden_param(e, vars, cv) && (el_vars::tp(vars, cv) is TyRefVar) {
@@ -659,7 +659,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           _ => false
         };
         if !heap && !scalar_cap && !fn_cap && !tuple_cap {
-          return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: of this type {type_kind(ct)}", ret: if short { null } else { ret });
+          return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: of this type {el_types::type_kind(ct)}", ret: if short { null } else { ret });
         }
         caps += [el::Capture { name: c, tp: el_types::without_deps(ct), held_d: chd, made: if fn_cap { el_held_defaults::held_functions(e, vars, cv, c) } else { [] } }];
       }
@@ -1789,7 +1789,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     }
     // (`convert` answers for plain scalars alone: a function value fits its slot or it does not.)
     if !(fx.tp is TyFunction) || !el_types::is_equal(e, el_types::without_deps(fx.tp), el_types::without_deps(ft)) || (!e.first_pass && !el_types::fn_stands_for(fx.tp, ft)) {
-      refuse_known(e, fx.tp, "a value of another type written to a captured local: {type_kind(fx.tp)}");
+      refuse_known(e, fx.tp, "a value of another type written to a captured local: {el_types::type_kind(fx.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     ftmp = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
@@ -1814,7 +1814,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   }
   conv = el_convert::convert(e, vars, val, vt, ft, false);
   if conv == null {
-    refuse_known(e, vt, "a value of another type written to a captured local: {type_kind(vt)}");
+    refuse_known(e, vt, "a value of another type written to a captured local: {el_types::type_kind(vt)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   el_vars::in_use(vars, e.closure_var, true);
@@ -2182,7 +2182,7 @@ pub fn inline_capture(e: el::El, rd: integer, cslot: text) -> boolean {
   }
   match el_types::base(el::def(e, rd).attributes[ca]!.typedef[0] ?? ir::TyVoid) {
     TyReference { n: ird, dep: idp } => len(idp) == 0 && e.value_structs.contains(ird),
-    TyEnum { n: syn, is_ref: sr, dep: sdp } => sr && len(sdp) == 0 && el_ex_base::is_nullable_wrapper(e, ir::TyEnum { n: syn, is_ref: true, dep: [] }) && e.value_structs.contains(el_ex_into::nullable_payload(e, syn)),
+    TyEnum { n: syn, is_ref: sr, dep: sdp } => sr && len(sdp) == 0 && el_types::is_nullable_wrapper(e, ir::TyEnum { n: syn, is_ref: true, dep: [] }) && e.value_structs.contains(el_ex_into::nullable_payload(e, syn)),
     _ => false
   }
 }

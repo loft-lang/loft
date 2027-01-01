@@ -461,7 +461,7 @@ fn slice_append(e: el::El, vars: el_vars::Vars, w: integer, x: Ex, f: Fmt) -> ve
   }
   nx = el_ex_vector::slice_read(e, vars, el_ex_vector::SliceStart { init: init, subj: subj, idx: walk, elem: elem });
   if nx == null {
-    el::refuse(e, "a formatted slice of an element of this kind: {type_kind(elem)}");
+    el::refuse(e, "a formatted slice of an element of this kind: {el_types::type_kind(elem)}");
     return null;
   }
   wv = ir::NdVar { n: w };
@@ -1080,7 +1080,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     TyUnknown { n: _ } => {},
     // A value already refused where its type was lost.
     TyNever => {},
-    _ => el::refuse(e, "a formatted value of this type: {type_kind(tp)}")
+    _ => el::refuse(e, "a formatted value of this type: {el_types::type_kind(tp)}")
   }
 }
 

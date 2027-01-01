@@ -968,7 +968,7 @@ pub fn tuple_literal_writes(e: el::El, vars: el_vars::Vars, elems: vector<ir::Ty
     mt_el = elems[m#index] ?? ir::TyVoid;
     m_val = m;
     ta_tp = el::def(e, td).attributes[m#index]!.typedef[0] ?? ir::TyVoid;
-    if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, mt_el) {
+    if el_types::is_nullable_wrapper(e, ta_tp) && !el_types::is_nullable_wrapper(e, mt_el) {
       nsyn = el_types::struct_enum_def(ta_tp);
       nslot = el::cl(e, "OpGetField", [at, ir::NdInt { n: fs[m#index]!.position }, ir::NdInt { n: el::def(e, nsyn).known_type }]);
       ls += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, m_val, fresh: true);
@@ -1050,7 +1050,7 @@ fn absent_element(e: el::El, xs: vector<Ex>) -> ir::TypeT {
     if el_types::is_unknown(t) {
       continue;
     }
-    tagged = is_nullable_wrapper(e, t);
+    tagged = el_types::is_nullable_wrapper(e, t);
     if t is TyOptional || tagged {
       absent = true;
     }
@@ -1080,7 +1080,7 @@ fn absent_items(e: el::El, vars: el_vars::Vars, slot: ir::TypeT, elm: integer, i
   for it in items {
     k = it#index;
     tp = el_types::unrewritten(xs[k]!.tp);
-    if is_nullable_wrapper(e, tp) || (e.first_pass && el_types::is_unknown(tp)) {
+    if el_types::is_nullable_wrapper(e, tp) || (e.first_pass && el_types::is_unknown(tp)) {
       continue;
     }
     if !(tp is TyNull) && struct_ref(e, el_types::base(tp)) != pay {
@@ -1201,7 +1201,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     _ => ir::TyUnknown { n: 0 }
   };
   nested_want = match el_types::base(elem_decl) { TyVector { inner: _ } => el_types::base(elem_decl), _ => el_types::base(held_elem) };
-  tsyn = match elem_decl { TyEnum { n: tn } => if is_nullable_wrapper(e, elem_decl) { tn } else { -1 }, _ => -1 };
+  tsyn = match elem_decl { TyEnum { n: tn } => if el_types::is_nullable_wrapper(e, elem_decl) { tn } else { -1 }, _ => -1 };
   lwd = match elem_decl {
     TyOptional { inner: lwi } => match lwi {
       TyReference { n: lwn, dep: lwdep } => if !lwdep.contains(el_types::MARKER) && el_types::element_is_link_word(e, lwn) { lwn } else { -1 },
@@ -1261,7 +1261,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       written = el_ex_slot::nullable_item_write(e, vars, tsyn, ir::NdVar { n: elm }, tx);
       if written == null {
         if !el_types::is_unknown(tx.tp) {
-          el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");
+          el::refuse(e, "an item of a vector of nullable records that is no record of it: {el_types::type_kind(tx.tp)}");
         }
         return refused_build();
       }
@@ -1362,7 +1362,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // element is the tagged slot from here on, this item written into it as the later ones are.
     if len(xs) == 1 && tsyn < 0 && el_types::is_unknown(elem_decl) {
       slot_t = el_types::inferred_element(e, el_types::unlink(xs[0]!.tp));
-      if is_nullable_wrapper(e, slot_t) && !is_nullable_wrapper(e, xs[0]!.tp) {
+      if el_types::is_nullable_wrapper(e, slot_t) && !el_types::is_nullable_wrapper(e, xs[0]!.tp) {
         elem_decl = slot_t;
         tsyn = el_types::struct_enum_def(slot_t);
         el_vars::set_var_type(vars, elm, ir::TyReference { n: el::variant_of(e, tsyn, "Some"), dep: el_types::deps(el_vars::tp(vars, elm)) });
@@ -1371,7 +1371,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     if len(xs) > 1 && tsyn < 0 && lwd < 0 && !append && !had_unknown_p1 && (el_types::is_unknown(elem_decl) || (!e.first_pass && e.open_lists.contains(open_key))) {
       slot_mid = el_types::inferred_element(e, absent_element(e, xs));
-      if is_nullable_wrapper(e, slot_mid) {
+      if el_types::is_nullable_wrapper(e, slot_mid) {
         if !absent_items(e, vars, slot_mid, elm, items[..len(xs)], xs) {
           return refused_build();
         }
@@ -1400,7 +1400,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if tsyn < 0 && lwd < 0 && !append && (el_types::is_unknown(elem_decl) || (!e.first_pass && e.open_lists.contains(open_key))) {
     slot_n = el_types::inferred_element(e, absent_element(e, xs));
     if !(slot_n is TyVoid) {
-      if is_nullable_wrapper(e, slot_n) {
+      if el_types::is_nullable_wrapper(e, slot_n) {
         if !absent_items(e, vars, slot_n, elm, items, xs) {
           return refused_build();
         }
@@ -2305,7 +2305,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             _ => el_types::struct_enum_def(mx.tp)
           };
           if !mxn && (mx_enum != mixed_enum || mx.tp is TyOptional) {
-            el::refuse(e, "a vector literal mixing variant literals with a value that is no plain value of their enum: {type_kind(mx.tp)}");
+            el::refuse(e, "a vector literal mixing variant literals with a value that is no plain value of their enum: {el_types::type_kind(mx.tp)}");
             return refused_build();
           }
           mx_give = el_ex_link::gives_element_its_store(e, vars, mx.code);
@@ -2747,7 +2747,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     wrow = el_ex_vector::append_row(e, in_t);
     if wrow < 0 {
-      el::refuse(e, "an append built apart of this element type: {type_kind(in_t)}");
+      el::refuse(e, "an append built apart of this element type: {el_types::type_kind(in_t)}");
       return refused_build();
     }
     wtmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });

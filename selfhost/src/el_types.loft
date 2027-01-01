@@ -6,13 +6,9 @@ use ir;
 use per_file;
 use syntax::*;
 use el;
-use el_schema;
 use narrow;
 use type_names;
 use el_ir;
-use el_ex_substitute;
-use el_dispatch;
-use el_convert;
 use type_key;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
@@ -90,6 +86,27 @@ pub fn enum_context(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
+// A type's variant name, for a refusal that says which operands it met.
+pub fn type_kind(t: ir::TypeT) -> text {
+  s = "{t}";
+  cut = s.find(" ") ?? len(s);
+  s[0..cut]
+}
+
+// `Data::is_nullable_wrapper`: the synthetic `__nullable<S>` an embedded `S?` slot is stored as —
+// the spelling of `τ?` that is not `TyOptional`, so a "may this be absent?" test that matched only
+// `TyOptional` would call a nullable type non-null (loft#1123).
+pub fn is_nullable_wrapper(e: el::El, t: ir::TypeT?) -> boolean {
+  if t == null {
+    return false;
+  }
+  match base(t!) {
+    TyEnum { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
+    TyReference { n } => n >= 0 && starts_with(el::def(e, n).name, "__nullable<"),
+    _ => false
+  }
+}
+
 pub fn is_unknown(t: ir::TypeT) -> boolean { type_key::is_unknown(t) }
 
 pub fn has_unknown(t: ir::TypeT) -> boolean { type_key::has_unknown(t) }
@@ -106,7 +123,7 @@ pub fn refuse_unclear(e: el::El, n: integer, t: ir::TypeT) {
     STyFn { at: x } => x,
     _ => e.at
   };
-  el::diag_error(e, at, "Expecting a clear type, found {el_convert::source_type_name(e, t)}");
+  el::diag_error(e, at, "Expecting a clear type, found {e.pool.type_name(e, t)}");
 }
 
 // `Type::is_same`: one type, ignoring dependencies (the shapes compared, not the stores).
@@ -1410,13 +1427,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           if len(ats) == len(args) {
             inst = instance_def(e, tpl, ats);
             if !e.first_pass && inst >= 0 {
-              if is_open_instance(e, inst) {
-                el_schema::lay_out_open_instance(e, inst);
-              } else {
-                el_dispatch::check_named_instance(e, inst, el::past_node(e, n));
-                el_schema::lay_out_late(e, inst);
-                el_schema::lay_out_late_enum(e, inst);
-              }
+              e.pool.lay_out(e, inst, el::past_node(e, n));
             }
             if inst >= 0 && len(keys) == 0 && assoc == "" {
               if variant != "" {
@@ -2771,8 +2782,8 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
         if closed_ta != orig_ta {
           tinst = tuple_def(e, closed_ta, ir::Position { ..el::def(e, n).position });
           if tinst >= 0 {
-            if !e.first_pass && !is_open_instance(e, tinst) && el::def(e, tinst).known_type == el_schema::NO_TYPE {
-              el_schema::lay_out_late(e, tinst);
+            if !e.first_pass && !is_open_instance(e, tinst) && el::def(e, tinst).known_type == el::NO_TYPE {
+              e.pool.lay_out(e, tinst, -1);
             }
             return ir::TyReference { n: tinst, dep: dep };
           }
@@ -3127,8 +3138,7 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     // nothing out: laid out here, its variants were registered before their fields were
     // copied (`@FR-F-Order`).  The layout comes once every field is in, below.)
     if !e.first_pass && !is_open_instance(e, have) && !e.instances_minting.contains(have) {
-      el_schema::lay_out_late(e, have);
-      el_schema::lay_out_late_enum(e, have);
+      e.pool.lay_out(e, have, -1);
     }
     return have;
   }
@@ -3153,7 +3163,7 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     fill_enum_instance(e, template, d, bindings);
     e.instances_minting = [for im in e.instances_minting if im != d { im }];
     if !e.first_pass && !is_open_instance(e, d) {
-      el_schema::lay_out_late_enum(e, d);
+      e.pool.lay_out(e, d, -1);
     }
     return d;
   }
@@ -3168,7 +3178,7 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
   }
   e.instances_minting = [for im in e.instances_minting if im != d { im }];
   if !e.first_pass && !is_open_instance(e, d) {
-    el_schema::lay_out_late(e, d);
+    e.pool.lay_out(e, d, -1);
   }
   d
 }
@@ -3346,8 +3356,7 @@ pub fn refresh_instances(e: el::El, template: integer) {
       bindings: vector<TypeBinding> = [for p in params { TypeBinding { holder: p, bound: args[p#index]! } }];
       catch_up_open_instance(e, template, d, bindings);
       if !e.first_pass && !is_open_instance(e, d) {
-        el_schema::lay_out_late(e, d);
-        el_schema::lay_out_late_enum(e, d);
+        e.pool.lay_out(e, d, -1);
       }
     }
     d += 1;

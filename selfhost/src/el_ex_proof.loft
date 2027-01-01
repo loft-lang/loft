@@ -201,7 +201,7 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
       }
       if nm == "OpEqInt" && len(args) == 2 && is_zero(args[1]!) {
         tagged = tag_read_of(e, args[0]!);
-        if tagged >= 0 && is_nullable_wrapper(e, el_vars::tp(vars, tagged)) {
+        if tagged >= 0 && el_types::is_nullable_wrapper(e, el_vars::tp(vars, tagged)) {
           return [DivProof { v: tagged, then: false }];
         }
       }

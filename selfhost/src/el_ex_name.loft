@@ -99,7 +99,7 @@ fn assoc_field_type(e: el::El, vars: el_vars::Vars, st: integer) -> ir::TypeT? {
   nt = name_expression(e, vars, nm, "", false).tp;
   rd = match el_types::base(nt) { TyReference { n: rn } => rn, _ => -1 };
   // (A nullable struct read off its `__nullable<S>` carrier names `S`'s field, `@FR-N-Shape`.)
-  if el_ex_base::is_nullable_wrapper(e, nt) {
+  if el_types::is_nullable_wrapper(e, nt) {
     cn = match el_types::base(nt) { TyEnum { n: cen } => el::def(e, cen).name, TyReference { n: crn } => el::def(e, crn).name, _ => "" };
     rd = if len(cn) > 12 { el::def_nr(e, cn[11..size(cn) - 1]) } else { -1 };
   }
@@ -392,7 +392,7 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
     return ex(ir::NdNull, int_t);
   }
   aft = assoc_field_type(e, vars, value!);
-  aft_se = aft != null && match el_types::base(aft!) { TyEnum { is_ref } => is_ref && !is_nullable_wrapper(e, aft!), _ => false };
+  aft_se = aft != null && match el_types::base(aft!) { TyEnum { is_ref } => is_ref && !el_types::is_nullable_wrapper(e, aft!), _ => false };
   if aft != null && !aft_se {
     return sizeof_value(e, aft!, -1, int_t);
   }
@@ -408,7 +408,7 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
     return sizeof_value(e, x.tp, -1, int_t);
   }
   if !(el_types::base(x.tp) is TyTuple) && elm_def(e, x.tp) < 0 {
-    el::refuse(e, "a `sizeof` of a value of this type: {type_kind(x.tp)}");
+    el::refuse(e, "a `sizeof` of a value of this type: {el_types::type_kind(x.tp)}");
     return ex(ir::NdNull, int_t);
   }
   sizeof_value(e, x.tp, -1, int_t)
@@ -545,7 +545,7 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
     return null;
   }
   if !el_convert::plain_scalar(el_types::base(ft)) && !el_convert::plain_enum(el_types::base(ft)) && !is_text && !heap && !keyed_cap && !(el_types::base(ft) is TyTuple) && !(el_types::base(ft) is TyFunction) {
-    refuse_known(e, ft, "an `is` capture of a field of this type: {type_kind(ft)}");
+    refuse_known(e, ft, "an `is` capture of a field of this type: {el_types::type_kind(ft)}");
     return null;
   }
   if heap {
@@ -555,7 +555,7 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
     }
   }
   read = field_get(e, vd, a, stable);
-  if !e.first_pass && is_nullable_wrapper(e, ft) && read != null {
+  if !e.first_pass && el_types::is_nullable_wrapper(e, ft) && read != null {
     rtag = el_ex_slot::read_through_tag(e, vars, ex(read!, ft));
     if rtag == null {
       return null;
@@ -666,7 +666,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
       el::mistake(e, e.at, "'is' requires an enum type, got {el_convert::source_type_name(e, stp)}");
       return ex(ir::NdNull, ir::TyBoolean);
     }
-    refuse_known(e, stp, "an `is` on this subject, or with captures: {type_kind(stp)}");
+    refuse_known(e, stp, "an `is` on this subject, or with captures: {el_types::type_kind(stp)}");
     return ex(ir::NdNull, ir::TyBoolean);
   }
   resolved: vector<IsArmInfo> = [];
@@ -1665,7 +1665,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
         // the capture is as nullable as the variable it names.  (A slot held in the record itself
         // has its own tag, which its readers ask.)
-        if !(cr.tp is TyOptional) && !is_nullable_wrapper(e, cr.tp) && c.tp is TyOptional && (el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp))) {
+        if !(cr.tp is TyOptional) && !el_types::is_nullable_wrapper(e, cr.tp) && c.tp is TyOptional && (el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp))) {
           cr.tp = ir::TyOptional { inner: cr.tp };
         }
         if cr.tp is TyOptional {
@@ -2235,7 +2235,7 @@ pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: 
     return el_cell::read(e, got!, cc);
   }
   cat = el::def(e, rec).attributes[a]!.typedef[0] ?? ir::TyVoid;
-  if el_ex_base::is_nullable_wrapper(e, cat) && el_ex_closure::inline_capture(e, rec, cslot) {
+  if el_types::is_nullable_wrapper(e, cat) && el_ex_closure::inline_capture(e, rec, cslot) {
     return ex(got!, el_types::with_deps(cat, [cvar]));
   }
   // (A tuple the program also links is held as its record, and captured as its members.)
@@ -2282,7 +2282,7 @@ pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer
     return read;
   }
   ft = el::def(e, close_open_def(e, open_d, h, bound, all: all)).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
-  if !is_nullable_wrapper(e, ft) {
+  if !el_types::is_nullable_wrapper(e, ft) {
     return read;
   }
   tagged = el_ex_slot::read_through_tag(e, vars, ex(read, ft));
@@ -2499,13 +2499,13 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               } else if el_types::base(at) is TyText {
                 conv_t = stored(e, vars, ex(fval, ftp), at) ?? fval;
                 list += [el::cl(e, "OpSetTextReplace", [r, ir::NdInt { n: fpos }, conv_t])];
-              } else if is_nullable_wrapper(e, at) {
+              } else if el_types::is_nullable_wrapper(e, at) {
                 nsed0 = el_types::struct_enum_def(at);
                 nkt0 = ir::NdInt { n: el::def(e, nsed0).known_type };
                 nslot0 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt0]);
                 if ftp is TyNull {
                   list += [el_ex_slot::nullable_set_null(e, vars, nsed0, nslot0)];
-                } else if is_nullable_wrapper(e, ftp) {
+                } else if el_types::is_nullable_wrapper(e, ftp) {
                   list += [el::cl(e, "OpCopyRecord", [fval, nslot0, nkt0])];
                 } else {
                   list += el_ex_slot::nullable_slot_write(e, vars, nsed0, nslot0, fval);
@@ -2525,14 +2525,14 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               }
             } else if keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
               list += open_keyed_field_write(e, def.known_type, r, a, fpos, at, fval, ftp, false, grouped: linked.contains(fpos));
-            } else if is_nullable_wrapper(e, at) {
+            } else if el_types::is_nullable_wrapper(e, at) {
               nsed1 = el_types::struct_enum_def(at);
               nkt1 = ir::NdInt { n: el::def(e, nsed1).known_type };
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
               // (The record is newly made, so the slot is empty already.)
               if ftp is TyNull {
                 list += [el_ex_slot::nullable_set_null(e, vars, nsed1, nslot1)];
-              } else if is_nullable_wrapper(e, ftp) {
+              } else if el_types::is_nullable_wrapper(e, ftp) {
                 list += [el::cl(e, "OpCopyRecord", [fval, nslot1, nkt1])];
               } else {
                 list += el_ex_slot::nullable_slot_write(e, vars, nsed1, nslot1, fval);

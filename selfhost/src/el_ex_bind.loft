@@ -737,7 +737,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     }
   };
   if nm == "" || el_schema::wrapper_def_of(e, elm, nm) < 0 || rec < 0 {
-    el::refuse(e, "a whole-vector copy bind of this element type: {type_kind(elm)}");
+    el::refuse(e, "a whole-vector copy bind of this element type: {el_types::type_kind(elm)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
   if len(kept) > 0 {
@@ -828,7 +828,7 @@ pub fn jo_arm_copy(e: el::El, vars: el_vars::Vars, b: Ex) -> Ex? {
       _ => el_schema::elem_row(e, elm, nm)
     };
     if nm == "" || rows == null || rec < 0 {
-      el::refuse(e, "an owned copy of a yielded vector capture of this element type: {type_kind(elm)}");
+      el::refuse(e, "an owned copy of a yielded vector capture of this element type: {el_types::type_kind(elm)}");
       return null;
     }
   }

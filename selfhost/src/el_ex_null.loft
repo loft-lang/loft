@@ -484,7 +484,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
     }
     tcheck = el_ex_operator::tuple_not_null(e, vars, use_tv, te);
     if tcheck == null {
-      el::refuse(e, "a `??` on this type: {type_kind(lhs)}");
+      el::refuse(e, "a `??` on this type: {el_types::type_kind(lhs)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     tpick = el_ir::v_if(tcheck!, ir::NdVar { n: use_tv }, dc_t!);
@@ -501,7 +501,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
   }
   // A plain enum's value is a scalar here: its null is the zero ordinal (`OpConvBoolFromEnum`).
   if !el_convert::plain_scalar(lhs) && !el_convert::plain_enum(lhs) {
-    el::refuse(e, "a `??` on this type: {type_kind(lhs)}");
+    el::refuse(e, "a `??` on this type: {el_types::type_kind(lhs)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   result = lhs;
@@ -549,7 +549,7 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
   }
   taken = el_convert::convert_admitting(e, vars, subject, lhs, result);
   if check == null || taken == null {
-    el::refuse(e, "a `??` on this type: {type_kind(lhs)}");
+    el::refuse(e, "a `??` on this type: {el_types::type_kind(lhs)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // `record_coalesce_default`: the default and the type it had, which a narrow slot's check of
@@ -946,7 +946,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
         el_schema::make_vector_def(e, inner, nm, el::pos_at(e, ci + 1), true, narrow_early: false);
       }
       if arg == null || !(el_convert::plain_scalar(inner) || el_convert::plain_enum(inner) || struct_ref(e, inner) >= 0) || nm == "" {
-        el::refuse(e, "a file read of a vector with no size, or of this element type: {type_kind(inner)}");
+        el::refuse(e, "a file read of a vector with no size, or of this element type: {el_types::type_kind(inner)}");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       n_code = el_ex_assign::expression(e, vars, arg!).code;
@@ -988,7 +988,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
     }
     db_tp = el::def(e, rd_read).known_type;
     if db_tp == el_schema::NO_TYPE {
-      el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");
+      el::refuse(e, "a file read of a value with no byte layout: {el_types::type_kind(rt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     n_rec = if arg != null { n_arg_code } else { ir::NdInt { n: wire_binary_size(e, db_tp) } };
@@ -999,7 +999,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   dense = match rt { TyOptional { inner } => inner, _ => rt };
   // A plain enum is read as its byte (`@FR-R-TypedRead`).
   if !el_convert::plain_scalar(dense) && !(dense is TyText) && !el_convert::plain_enum(dense) {
-    el::refuse(e, "a file read of this type: {type_kind(rt)}");
+    el::refuse(e, "a file read of this type: {el_types::type_kind(rt)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   spec = match dense { TyInteger { spec: sp } => sp, _ => ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } };
@@ -1031,7 +1031,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   row = if whole8 { el_schema::schema_type(e, "integer") } else if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match dense { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, dense) } };
   nl = el_convert::null_of(e, dense);
   if row < 0 || nl == null {
-    el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");
+    el::refuse(e, "a file read of a value with no byte layout: {el_types::type_kind(rt)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   read = el::cl(e, "OpReadFile", [ir::NdVar { n: fv }, el::cl(e, "OpCreateStack", [ir::NdVar { n: tmp }]), n_code, ir::NdInt { n: row }]);
@@ -1627,7 +1627,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       x = ex(x.code, match x.tp { TyRefVar { inner } => inner, _ => x.tp });
     }
     // An `S?` slot's default is its record's (`read_through_tag`).
-    if is_nullable_wrapper(e, x.tp) {
+    if el_types::is_nullable_wrapper(e, x.tp) {
       rx = el_ex_slot::read_through_tag(e, vars, x);
       if rx == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1768,7 +1768,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       }
     }
     if !el_convert::plain_scalar(b) {
-      el::refuse(e, "a `?` default of this type: {type_kind(b)}");
+      el::refuse(e, "a `?` default of this type: {el_types::type_kind(b)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     d = scalar_default(e, b);
@@ -1825,7 +1825,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     // (A function value is tested by its definition's number.)
     // (A text is tested by its own truth, `OpConvBoolFromText`, its read made nullable as a
     // scalar's is.)
-    el::refuse(e, "a `!` on this type: {type_kind(b)}");
+    el::refuse(e, "a `!` on this type: {el_types::type_kind(b)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if e.first_pass {
@@ -1907,7 +1907,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     check = match subject { NdVar { n: btv } => el_ex_operator::record_tuple_not_null(e, vars, btv, boxed), _ => null };
   }
   if check == null {
-    el::refuse(e, "a `!` on this type: {type_kind(b)}");
+    el::refuse(e, "a `!` on this type: {el_types::type_kind(b)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   test = absent_halt(e, check!, shown, at);
@@ -2429,7 +2429,7 @@ pub fn non_null_slot_reads_null(tp: ir::TypeT) -> boolean {
 // Field name when `node` is a direct `.field` read whose non-nullable slot cannot read null.
 pub fn not_null_field_name(e: el::El, node: integer, x: Ex) -> text {
   tp = x.tp;
-  if tp is TyOptional || names_a_record(e, x.code) || el_types::is_pointer(tp) || el_ex_base::is_nullable_wrapper(e, tp) || non_null_slot_reads_null(tp) {
+  if tp is TyOptional || names_a_record(e, x.code) || el_types::is_pointer(tp) || el_types::is_nullable_wrapper(e, tp) || non_null_slot_reads_null(tp) {
     return "";
   }
   match e.p.nodes[node] {

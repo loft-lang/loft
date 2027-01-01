@@ -259,7 +259,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       continue;
     }
     // An item of a `vector<S?>` field (`parse_item`'s tagged arms, as `vector_build` has them).
-    if is_nullable_wrapper(e, inner) {
+    if el_types::is_nullable_wrapper(e, inner) {
       tsyn = el_types::struct_enum_def(inner);
       pay = el_ex_into::nullable_payload(e, tsyn);
       tat = ir::NdVar { n: elm };
@@ -277,7 +277,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         written = el_ex_slot::nullable_item_write(e, vars, tsyn, tat, tx);
         if written == null {
           if !el_types::is_unknown(tx.tp) {
-            el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");
+            el::refuse(e, "an item of a vector of nullable records that is no record of it: {el_types::type_kind(tx.tp)}");
           }
           return null;
         }
@@ -396,7 +396,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       for sx in sxs {
         sv = stored(e, vars, sx, in2);
         if sv == null {
-          refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {type_kind(sx.tp)}");
+          refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {el_types::type_kind(sx.tp)}");
           return null;
         }
         nbody += [el::cl(e, el_ex_literal::push_op(in2), el_ex_literal::push_args(e, vars, in2, nat, sv!))];
@@ -708,7 +708,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
 // The generic-instance target type a literal or template-qualified variant standing in a place of
 // type `tp` inherits (loft#2731, `@FR-G-Type`), or `TyVoid` when `tp` names no generic instance.
 pub fn literal_context(e: el::El, tp: ir::TypeT) -> ir::TypeT {
-  if is_nullable_wrapper(e, tp) {
+  if el_types::is_nullable_wrapper(e, tp) {
     pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(tp));
     if pay >= 0 && el::def(e, pay).instance_of >= 0 {
       return ir::TyOptional { inner: ir::TyReference { n: pay, dep: [] } };
@@ -1273,14 +1273,14 @@ pub fn to_default(e: el::El, t: ir::TypeT) -> ir::Node {
       }
       nl = if inner is TyInteger || inner is TyFloat || inner is TySingle || inner is TyBoolean || inner is TyCharacter { el_convert::null_of(e, inner) } else { null };
       if nl == null {
-        el::refuse(e, "an omitted field of this type: a nullable {type_kind(inner)}");
+        el::refuse(e, "an omitted field of this type: a nullable {el_types::type_kind(inner)}");
         return ir::NdNull;
       }
       nl!
     },
     TyTuple { elems } => ir::NdTuple { items: [for m in elems { to_default(e, m) }] },
     _ => {
-      el::refuse(e, "an omitted field of this type: {type_kind(t)}");
+      el::refuse(e, "an omitted field of this type: {el_types::type_kind(t)}");
       ir::NdNull
     }
   }
@@ -2031,11 +2031,11 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
       ops += [el::cl(e, "OpSetChildRec", [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: ol_kt }]), ol_val, ir::NdInt { n: ol_tp }])];
       continue;
     }
-    if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, m) {
+    if el_types::is_nullable_wrapper(e, ta_tp) && !el_types::is_nullable_wrapper(e, m) {
       nsyn = el_types::struct_enum_def(ta_tp);
       nkt = ir::NdInt { n: el::def(e, nsyn).known_type };
       nslot = el::cl(e, "OpGetField", [r, mpos, nkt]);
-      if el_ex_slot::in_slot_form(e, vars, nsyn, items[m#index]!) || (is_nullable_wrapper(e, vts[m#index]!) && el_types::struct_enum_def(vts[m#index]!) == nsyn) {
+      if el_ex_slot::in_slot_form(e, vars, nsyn, items[m#index]!) || (el_types::is_nullable_wrapper(e, vts[m#index]!) && el_types::struct_enum_def(vts[m#index]!) == nsyn) {
         ops += [el::cl(e, "OpCopyRecord", [items[m#index]!, nslot, nkt])];
       } else {
         ops += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!);
@@ -2239,7 +2239,7 @@ pub fn write_at(e: el::El, at: ir::Attribute, r: ir::Node, pos: ir::Node, val: i
   }
   op = write_op(at);
   if op == "" {
-    el::refuse(e, "a field write of this type: {type_kind(at.typedef[0] ?? ir::TyVoid)}");
+    el::refuse(e, "a field write of this type: {el_types::type_kind(at.typedef[0] ?? ir::TyVoid)}");
     return ir::NdNull;
   }
   el::cl(e, op, [r, pos, if op == "OpSetDbRef" && (el_ir::unspan(val) is NdNull) { el::cl(e, "OpNullRefSentinel", []) } else { val }])
@@ -2417,7 +2417,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       // (One that may be absent stays absent, `OpReplaceVector`.)
       bvec = el_types::base(bt) is TyVector;
       biter = el_types::base(bt) is TyIterator;
-      btag = is_nullable_wrapper(e, bt);
+      btag = el_types::is_nullable_wrapper(e, bt);
       btag_sd = if btag { el_ex_into::nullable_payload(e, el_types::struct_enum_def(bt)) } else { -1 };
       // (On the first pass the member is still the declared `P?`, not its tagged wrapper.)
       bdecl_opt = e.first_pass && bt is TyOptional && bsd >= 0 && !bol;
@@ -2642,7 +2642,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     }
     raw_et = elems[i] ?? ir::TyVoid;
     // `@FR-L-Null-Which` — a tagged `__nullable<S>` member is read through its tag into the name.
-    member = if is_nullable_wrapper(e, raw_et) { el_ex_slot::read_through_tag(e, vars, ex(ir::NdTupleGet { var: tmp, idx: i }, raw_et)) } else { null };
+    member = if el_types::is_nullable_wrapper(e, raw_et) { el_ex_slot::read_through_tag(e, vars, ex(ir::NdTupleGet { var: tmp, idx: i }, raw_et)) } else { null };
     et = if member == null { raw_et } else { member!.tp };
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
     etb = el_types::base(et);
