@@ -1482,6 +1482,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `@FR-R-LentAnswer` — an answer inside an argument is handed up as a view where the caller
     // only reads it: decided on every body's settled IR, with every release in place.
     crate::lent_answer::rewrite_program(data, database, &fresh);
+    // `@FR-R-CopyView` — a value only read names the place another name holds it at: what a call
+    // answered out of an argument, or a plain name.
+    crate::copy_view::held_by_another::rewrite_program(data, &fresh);
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);

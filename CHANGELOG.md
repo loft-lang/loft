@@ -1343,6 +1343,11 @@ answer of parts of its argument (`Bin { l, r } => [l, r]`, a comprehension, `a +
 that says where each part lies, and nothing below a part is copied.  An item made in the function is
 still a copy, and so is every item beside it (loft#3171).
 
+**A second name for a record costs nothing where it is only read.**  `q = p` of a parameter or a local, and
+`q = first(p)` of a function that answers a part of what it is given, copied the record and all it holds.
+Where `q` is only read, and nothing that runs meanwhile can change what it was bound to, the record is now
+read where it lies.  Everywhere else `q` is its own copy, as before (loft#3683).
+
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
 element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
