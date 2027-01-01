@@ -493,6 +493,37 @@ pub(super) fn unwrapped(v: &Value) -> Option<(u16, &Value, &Value)> {
         .then_some((*tmp, &**read, test))
 }
 
+/// The functions an effect was read in, each with the place it was read for.
+type Seen = HashSet<(u32, String)>;
+
+/// The followed forms, each with the function it is a form of.
+///
+/// A write in a form follows its element through one more form of each function its value calls.
+/// Where such a call comes back to the function the write stands in, every form asks for a next
+/// one: that write gets none.
+#[derive(Default)]
+pub(crate) struct FollowedForms {
+    of: FxHashMap<u32, u32>,
+    /// The function whose own writes are followed now; none while a form is made.
+    writer: Option<u32>,
+}
+
+impl FollowedForms {
+    fn base(&self, d: u32) -> u32 {
+        self.of.get(&d).copied().unwrap_or(d)
+    }
+
+    /// Would the form `d` need a form of its own for a write of the function it comes back to?
+    /// `seen`: what a call of `d` runs.
+    fn goes_round(&self, d: u32, seen: &Seen) -> bool {
+        self.of.contains_key(&d)
+            && self.writer.is_some_and(|w| {
+                let writer = self.base(w);
+                seen.iter().any(|(f, _)| self.base(*f) == writer)
+            })
+    }
+}
+
 impl Parser {
     fn op_name(&self, d: u32) -> &str {
         self.data.def(d).name()
@@ -1174,7 +1205,7 @@ impl Parser {
         code: &Value,
         follow: &Follow,
         body: &Body,
-        seen: &mut HashSet<String>,
+        seen: &mut Seen,
     ) -> Result<Effect, Stopped> {
         let mut out = Effect::default();
         let mut stopped = None;
@@ -1274,7 +1305,7 @@ impl Parser {
         d: u32,
         given: &Given,
         handed: &[Handed],
-        seen: &mut HashSet<String>,
+        seen: &mut Seen,
     ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
         let def_body = self.data.body(d);
@@ -1299,10 +1330,11 @@ impl Parser {
                     }
                 }
             }
-            if !seen.insert(format!(
-                "{d} {} {:?} {:?} {:?}",
+            let place = format!(
+                "{} {:?} {:?} {:?}",
                 h.param, below.steps, below.levels, given.functions
-            )) {
+            );
+            if !seen.insert((d, place)) {
                 // Reached before: what it moves counts, and may be made once more.
                 out.kinds.again = true;
                 continue;
@@ -1570,11 +1602,18 @@ impl Parser {
                 if let Value::Call(_, args) | Value::CallRef(_, args) = code.unspan() {
                     of.functions = self.handed_functions(d, args, follow, body);
                 }
-                let by_handed = match self.callee_effect(d, &of, &handed, &mut HashSet::new()) {
+                let mut seen = Seen::new();
+                let by_handed = match self.callee_effect(d, &of, &handed, &mut seen) {
                     Ok(e) if e.moves => e.by_handed,
                     Ok(_) => return,
                     Err(why) => return note_unwritten(vars, why),
                 };
+                if self.followed_forms.goes_round(d, &seen) {
+                    return note_unwritten(
+                        vars,
+                        "a write in a function that calls itself, below another such write",
+                    );
+                }
                 let (mut args, record) = match std::mem::replace(code, Value::Null) {
                     Value::Call(_, args) => (args, u16::MAX),
                     Value::CallRef(f, args) => {
@@ -1732,6 +1771,9 @@ impl Parser {
             name,
             WHY,
         );
+        let base = self.followed_forms.base(d);
+        self.followed_forms.of.insert(form, base);
+        let writer = self.followed_forms.writer.take();
         let by_ref = Type::RefVar(Box::new(I32.clone()));
         let first = written_params(self.data.def(form));
         let mut at = first;
@@ -1772,6 +1814,7 @@ impl Parser {
         let def_body = &mut self.data.bodies[form as usize];
         def_body.variables = vars;
         def_body.code = code;
+        self.followed_forms.writer = writer;
         form
     }
 
@@ -1798,6 +1841,7 @@ impl Parser {
                 let mut code = def_body.code.clone();
                 let mut vars = def_body.variables.clone();
                 let body = self.body_facts(&vars, &code);
+                self.followed_forms.writer = Some(d);
                 let mut writes = Writes {
                     function: d,
                     line: def.position.line,
@@ -1987,7 +2031,7 @@ impl Parser {
         vars: &Function,
         place: &Value,
         body: &Body,
-        seen: &mut HashSet<String>,
+        seen: &mut Seen,
     ) -> Result<Effect, Stopped> {
         let mut out = Effect::default();
         let Some(p) = self.place_with_indices(vars, place) else {
