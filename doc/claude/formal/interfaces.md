@@ -267,7 +267,8 @@ but a call in it that depends on the variable is decided per instance, so `wrap<
             a `τ?`'s nullability, a function type's signature, a library's type its library:
             `ma::Fill`).  One key per (template, bound types): two templates of one name, or
             one template at two types, are two keys — a name is unique only within its
-            module, so a library's template adds its library (`…@ma`);
+            module, so a library's template adds its library (`…@ma`), and a program's template
+            of a name the standard library has adds `@` alone (F-Std);
             an instance is never keyed as a METHOD on a bound type.
 ```
 

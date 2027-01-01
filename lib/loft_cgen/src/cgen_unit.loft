@@ -120,7 +120,7 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
 // `resolve_hot_helpers`: the helper markers resolved — `static inline` / `LOFT_HOT_INLINE` for a
 // candidate a hinted twin reaches (`hot_helpers`), `static` for every other.
 fn resolve_hot(code: text, candidates: vector<integer>, hot: vector<boolean>) -> text {
-  if len(candidates) == 0 {
+  if len(candidates) == 0 || code.find(HOT_MARKER) == null {
     return code;
   }
   candidate: vector<boolean> = [];
@@ -232,7 +232,7 @@ fn field_at(b: ir::Bundle, tp: integer, name: text) -> integer {
 // Does the unit reach the function called `name`?
 fn reaches(b: ir::Bundle, reached: vector<boolean>, name: text) -> boolean {
   for d in b.data.definitions {
-    if (reached[d#index] ?? false) && d.name == name {
+    if (reached[d#index] ?? false) && d.name == name && cgen_names::runtime_name(b, d#index) == name {
       return true;
     }
   }
@@ -261,7 +261,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     if !(reached[d#index] ?? false) {
       continue;
     }
-    n = d.name;
+    // (A program or a library may have a function of such a name: `@FR-F-Std`.)
+    n = cgen_names::runtime_name(b, d#index);
     rt = opt_native_refusal::in_binary(d.native);
     if rt.starts_with("loft_kernel_") || rt.starts_with("loft_swap_") || rt.starts_with("loft_rebuild_") || rt == "loft_live_flip" {
       engine = true;
@@ -278,7 +279,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     }
     // Asked apart from the chain below: these live in `02_files.loft`, whose branch takes
     // every function of that file.
-    if (cgen_natives::native_c(cgen_names::runtime_name(b, d#index)) ?? "") == "loft_pg_load_keys" || n == "n_store_load_url" || n == "n_store_load_url_trusted" {
+    if (cgen_natives::native_c(n) ?? "") == "loft_pg_load_keys" || n == "n_store_load_url" || n == "n_store_load_url_trusted" {
       fetches = true;
     }
     if cgen::is_lazy_native(n) {
@@ -289,13 +290,13 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
       // `file_map` is the one producer of a foreign store (@PLN174), and a mapped file is
       // read-only.
       foreign = true;
-    } else if d.position.file.ends_with("02_files.loft") && !n.starts_with("Op") && !n.contains("#") {
+    } else if d.position.file.ends_with("02_files.loft") && !d.name.starts_with("Op") && !d.name.contains("#") {
       // `@FR-Path-Case`: a unit that reaches the file library's functions compares a name with
       // its directory's entries through the full lowercase mapping, so it carries the case
       // table.  An `Op…` and a type's own `operator to_text` (`@C177` reaches every override)
       // are no file access.
       fold = true;
-    } else if n.starts_with("n_json_") || n.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue" || n == "n_store_parse_ahead_json" {
+    } else if n.starts_with("n_json_") || d.name.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue" || n == "n_store_parse_ahead_json" {
       json_tree = true;
     } else if n == "n_parse_errors_of" {
       parse_errors = true;
@@ -794,9 +795,9 @@ fn reads_data(b: ir::Bundle, reached: vector<boolean>) -> boolean {
     if !on {
       continue;
     }
-    n = b.data.definitions[on#index]!.name;
+    n = cgen_names::runtime_name(b, on#index);
     if n == "OpCastVectorFromText" || n == "n_struct_from_jsonvalue" || n == "n_store_parse_ahead" || n == "n_store_parse_ahead_json"
-      || n == "n_swap_world" || n.starts_with("n_store_load") || cgen::is_lazy_native(n) {
+      || b.data.definitions[on#index]!.native == "n_swap_world" || n.starts_with("n_store_load") || cgen::is_lazy_native(n) {
       return true;
     }
   }
@@ -1052,7 +1053,7 @@ fn reflect_table(b: ir::Bundle) -> text {
     rkind = types::reflect_kind(ts, kt);
     coll = types::reflect_collection(ts, kt);
     elem = types::reflect_element(ts, kt);
-    elem_nm = if elem == null { "" } else { ts[elem!]?.name ?? "#{elem!}" };
+    elem_nm = if elem == null { "" } else { ts[elem!].name ?? "#{elem!}" };
     nf = -1;
     f_ptr = "0";
     ndata = 0;
@@ -1062,7 +1063,7 @@ fn reflect_table(b: ir::Bundle) -> text {
       f_items: vector<text> = [];
       d_items: vector<text> = [];
       for fld in fields {
-        ft_nm = ts[fld.content]?.name ?? "#{fld.content}";
+        ft_nm = ts[fld.content].name ?? "#{fld.content}";
         fk = types::reflect_kind(ts, fld.content);
         fnl = if fld.nullable { 1 } else { 0 };
         f_items += ["{{ {cgen::c_string(fld.name)}, {cgen::c_string(ft_nm)}, {fld.position}, {fk}, {fnl} }}"];

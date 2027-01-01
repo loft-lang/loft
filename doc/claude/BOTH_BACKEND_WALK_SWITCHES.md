@@ -159,3 +159,25 @@ a function that calls it (`run(f: fn()) { f() }`) moves nothing at the call, and
 body reaches a call of a value nothing resolves keeps its plain step (`Parser::fn_value_calls`,
 `Parser::opaque_callers`, `walk_position.rs`).  The bisect step when a walk skips an element, or
 a reorder is not refused or does not halt, after a call that runs a function value.
+
+## What a generator hands over, and who takes it
+
+Each of these brings back one owner too many, or one too few, for a value that a generator or a list of tuples holds.
+
+- **`LOFT_NO_UNBOX_MEMBER_COPY=1`** (`@FR-G-Own`, `@FR-H-FreeTwice`) — `yield p(1)`, where a call answers a tuple, hands
+  every member over inside the one record the call filled, so that record is released once for each member and once by
+  the generator.  Without the switch one member takes the record along and every other one is moved into a store of its
+  own: the consumer releases each member by itself, and the members of one record cannot be released apart
+  (`Parser::yield_members_apart`, `coroutine_layout::emptied_by_yield`).  Guard: `rules/coroutines/G-Own/3701-…`.
+- **`LOFT_NO_NEXT_TUPLE_MINT=1`** (`@FR-H-Drop`) — `t = c#next`, a tuple, runs no drop hook of its members
+  (`scopes::tuple_members::tuple_call_mints`).  Guard: `rules/heap/H-Drop/3702-…`.
+- **`LOFT_NO_TUPLE_ELEMENT_CASCADE=1`** (`@FR-H-Drop`, `@FR-H-Move`) — a list of tuples runs no drop hook of its items,
+  and the function that builds it runs them (`Parser::cascade_element_for`, `type_placeholder_element`).  Guard:
+  `rules/heap/H-Drop/3703-…`.
+- **`LOFT_NO_TUPLE_COLLECT_MOVE=1`** (`@FR-H-Move`) — `[for t in g() { t }]` over tuples copies each member out of a tuple
+  that keeps it, which is refused where a member owns a resource (`Parser::collected_tuple`).
+- **`LOFT_NO_BLOCK_LOCAL_BIND=1`** (`@FR-H-Drop`) — `[for x in g() { x }]` runs the hook of each item when its turn ends
+  and again with the list (`scopes::scan_set::block_hands_local`).
+- **`LOFT_NO_BLOCK_BIND_DECLARED=1`** (`@FR-B-Scope`) — the record a comprehension's body builds belongs to the body's
+  block, and is released before the list takes it: the list holds zeroed records.  Guard of the last three:
+  `rules/iteration/I-Comp/3700-…`.

@@ -1433,8 +1433,7 @@ impl Scopes<'_> {
                 // closure-record construction in struct fields) must keep their outer span
                 // for native codegen.
                 let is_lift_preamble = matches!(&scanned, Value::Insert(ops)
-                    if ops.first().is_some_and(|op| matches!(op,
-                        Value::Set(v, _) if function.label(*v).starts_with("__lift_")))
+                    if ops.first().is_some_and(|op| super::args::runs_ahead(op, function, data))
                         || Self::is_null_init_preamble(ops, function));
                 if is_lift_preamble {
                     scanned

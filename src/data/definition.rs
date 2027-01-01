@@ -334,6 +334,12 @@ impl Attribute {
         crate::variables::VarName::new(&self.name, self.name_kind())
     }
 
+    /// Is this a hidden `&text` the function writes its text into ([`Definition::text_work_buffers`])?
+    #[must_use]
+    pub fn is_text_buffer(&self) -> bool {
+        self.hidden && matches!(&self.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
+    }
+
     /// C23-R7 — whose name this parameter's is (see [`Self::var_name`]).
     #[must_use]
     pub fn name_kind(&self) -> crate::variables::NameKind {
@@ -981,11 +987,12 @@ impl Definition {
     /// `contains`.  Used by diagnostics (the @PLN102 arc-C steer + fold lint).
     #[must_use]
     pub fn display_name(&self) -> &str {
-        let mut name = self.name.split('@').next().unwrap_or(self.name.as_str());
+        let mut name = self.name.as_str();
         // An instance displays as its template.
         while let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Instance) {
             name = parts.rest;
         }
+        name = name.split('@').next().unwrap_or(name);
         if let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Method) {
             return Data::form_of_key(parts.rest);
         }
@@ -1111,9 +1118,7 @@ impl Definition {
     pub fn text_work_buffers(&self) -> usize {
         self.attributes
             .iter()
-            .filter(|a| {
-                a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
-            })
+            .filter(|a| a.is_text_buffer())
             .count()
     }
 
@@ -1810,15 +1815,16 @@ impl Definition {
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
     fn source_name_of_key(key: &str) -> &str {
         // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
-        // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
-        let key = key.split('@').next().unwrap_or(key);
+        // function.  The spelling of an instance's types may hold an `@` too (`@FR-G-Key`), so the
+        // name is cut behind the decoded part only.
+        let unmarked = |name| str::split(name, '@').next().unwrap_or(name);
         if let Some(rest) = key.strip_prefix("n_") {
-            return rest;
+            return unmarked(rest);
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
-            Some(parts) => parts.rest,
-            None => key.get(2..).unwrap_or(key),
+            Some(parts) => unmarked(parts.rest),
+            None => unmarked(key.get(2..).unwrap_or(key)),
         }
     }
 
@@ -1928,10 +1934,13 @@ impl Definition {
     /// The name a trace, a profile or a runtime report shows for this definition: a free
     /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
     /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
-    /// `Money.plus`), any other key as it is.
+    /// `Money.plus`), an instance's as its template's name, any other key as it is.
     #[must_use]
     pub fn trace_name(&self) -> String {
-        if self.name.starts_with("n_") || self.name.starts_with("t_") {
+        if ["n_", "t_", "i_"]
+            .iter()
+            .any(|kind| self.name.starts_with(kind))
+        {
             Self::reader_name_of_key(&self.name)
         } else {
             self.name.clone()

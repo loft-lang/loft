@@ -746,6 +746,7 @@ impl Parser {
             // Where the statement's first token starts: `pos()` is the END of the token the
             // lexer holds, so a cure that inserts before the statement needs the peek.
             let stmt_start = *self.lexer.peek_pos();
+            let errors = self.lexer.diagnostics().error_count();
             tail_at = stmt_at;
             tail_mark = self.unsettled_calls;
             // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
@@ -1179,8 +1180,10 @@ impl Parser {
             {
                 // `@FR-F-Unread` (@C201) — a dropped call result is warned (`dropped-result`) and counted
                 // by the coding standard's census.  `_ = f()` drops one on purpose: that
-                // statement is a bind, not a value statement, so it never reaches here.
-                if !self.first_pass && !self.default {
+                // statement is a bind, not a value statement, so it never reaches here.  A statement
+                // that is refused is not told to do nothing as well.
+                let refused = self.lexer.diagnostics().error_count() > errors;
+                if !self.first_pass && !self.default && !refused {
                     let callee = match n.unspan() {
                         // A routine declared with no result answers nothing to read, whatever
                         // type the statement carries (a call through a nullable receiver is

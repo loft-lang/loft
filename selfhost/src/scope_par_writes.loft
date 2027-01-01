@@ -848,10 +848,10 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
     return "";
   }
   if !enter(visited, callee, next_w, next_c) {
-    at = visited.entries[callee, next_w, next_c]?.at ?? -1;
+    at = visited.entries[callee, next_w, next_c].at ?? -1;
     if at >= 0 {
       if at < visited.low { visited.low = at; }
-    } else if (visited.entries[callee, next_w, next_c]?.partial ?? -1) == visited.walk {
+    } else if (visited.entries[callee, next_w, next_c].partial ?? -1) == visited.walk {
       visited.low = 0;
     }
     return "";

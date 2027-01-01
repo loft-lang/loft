@@ -505,6 +505,7 @@ fn main() { s = S { h: mk(12) }; c = Hold { h: s.h }; s = s; println("{c.h.id}{s
 1212
 DROP:12
 DROP:12
+Warning[self-assign]: `s` is assigned to itself, which changes nothing at p12_self_assignment_keeps_the_copy_pending.loft:8:59
 Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p12_self_assignment_keeps_the_copy_pending.loft:8:50
 === p13_member_of_a_view_root
 struct H { id: integer }

@@ -5903,6 +5903,30 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
+    /// The tuple local a comprehension's body is (`[for t in g() { t }]`), where its items own a
+    /// resource: the element takes its members themselves.  Evaluated into a slot first, the
+    /// members were copied out of a view while the local kept them, and the collection was
+    /// refused (`@FR-H-Move`).  `LOFT_NO_TUPLE_COLLECT_MOVE=1` answers none.
+    fn collected_tuple(&self, body: &Value, in_t: &Type) -> Option<u16> {
+        let Value::Block(b) = body.unspan() else {
+            return None;
+        };
+        let mut ops = b
+            .operators
+            .iter()
+            .filter(|op| !matches!(op.unspan(), Value::Line(_)));
+        let (Some(Value::Var(t)), None) = (ops.next().map(Value::unspan), ops.next()) else {
+            return None;
+        };
+        (!self.first_pass
+            && *t < self.vars.count()
+            && !self.vars.tp(*t).is_optional()
+            && matches!(self.vars.tp(*t).base(), Type::Tuple(_))
+            && self.data.type_owns_droppable_anywhere(in_t)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_COLLECT_MOVE").is_some()))
+        .then_some(*t)
+    }
+
     /// The type of `_comp_N`, the slot a comprehension's body is evaluated into.
     ///
     /// `@FR-T-Record` — it holds a tuple for the step before its
@@ -6300,7 +6324,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             _ => body,
         };
-        lp.push(v_set(comp_var, body));
+        let handed = self.collected_tuple(&body, in_t);
+        let comp_var = handed.unwrap_or(comp_var);
+        if handed.is_none() {
+            lp.push(v_set(comp_var, body));
+        }
         if let Some(kt) = self.link_word_elem_kt(in_t) {
             // `@C182` — a link word is filled as the append fills one: an absent slot, then the
             // value through its field place.
@@ -6394,6 +6422,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     Value::Var(comp_var),
                 )];
                 self.mark_copies_fresh(&mut write);
+                if handed.is_some() {
+                    // `@FR-H-Move` — the scope pass reads the move off the block's name.
+                    for w in &mut write {
+                        if let Value::Block(b) = w.unspan_mut() {
+                            b.name = "tuple_member_move";
+                        }
+                    }
+                }
                 lp.extend(write);
             }
             lp.push(self.cl(
@@ -8921,6 +8957,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             Type::Enum(e, true, _) => Type::Enum(*e, true, deps),
             Type::Vector(inner, _) => Type::Vector(inner.clone(), deps),
+            // A tuple is stored as the record of its members.
+            Type::Tuple(_)
+                if !crate::env_once!(
+                    std::env::var_os("LOFT_NO_TUPLE_ELEMENT_CASCADE").is_some()
+                ) =>
+            {
+                let record = self.data.type_def_nr(in_t);
+                if record == u32::MAX {
+                    return;
+                }
+                Type::Reference(record, deps)
+            }
             _ => return,
         };
         self.vars.set_type(elm, typed);
@@ -12434,6 +12482,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if let Some(d_nr) = rec
             && self.data.owns_droppable(d_nr)
         {
+            // `@FR-H-Copy-Refuse` — no function answers a value with a resource that something
+            // else still holds: handing back a parameter, a capture or a part of one is refused
+            // where that function is compiled.  So the answer of a function value is new.
+            if matches!(val.tail().unspan(), Value::CallRef(..)) {
+                return;
+            }
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -12445,6 +12499,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             );
             return;
         }
+        self.yield_copy(val, tp, "OpCopyRecord");
+    }
+
+    /// The copy [`Self::yield_copied_value`] makes of `val`, a record or a vector of type `tp`,
+    /// into a backing of its own; `fill` is the operator that fills a record's.
+    fn yield_copy(&mut self, val: &mut Value, tp: &Type, fill: &str) {
+        let rec = tp.heap_def_nr();
         // The copy's backing is created OWNED: the value's own type may carry the deps of the
         // place it was read from, and a backing that inherited them would read as a borrow.
         let owned_create = tp.with_deps(&Deps::none());
@@ -12473,7 +12534,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }
             let copy = self.cl(
-                "OpCopyRecord",
+                fill,
                 &[src.clone(), Value::Var(o), Value::Int(i32::from(kt))],
             );
             let fill = if matches!(tp, Type::Optional(_))
@@ -12548,12 +12609,48 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if let Value::Block(bl) = val.unspan_mut()
             && bl.name == "tuple_unbox"
             && matches!(bl.operators.first().map(Value::unspan),
-                Some(Value::Set(_, r)) if !matches!(r.unspan(), Value::Call(..)))
+                Some(Value::Set(_, r)) if !matches!(r.unspan(), Value::Call(..) | Value::CallRef(..)))
             && !crate::keys::unbox_yield_handover_off()
             && let Some(Value::Tuple(items)) = bl.operators.last_mut().map(Value::unspan_mut)
         {
             for (item, elm) in items.iter_mut().zip(elems.to_vec()) {
                 self.yield_owned_value(item, &elm);
+            }
+        } else if let Value::Block(bl) = val.unspan_mut()
+            && bl.name == "tuple_unbox"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UNBOX_MEMBER_COPY").is_some())
+            && let Some(Value::Tuple(items)) = bl.operators.last_mut().map(Value::unspan_mut)
+        {
+            self.yield_members_apart(items, elems);
+        }
+    }
+
+    /// `@FR-G-Own`, `@FR-H-FreeTwice` — the members of the record a call answered, for a
+    /// consumer that releases each of them: one heap member takes the record's store along, and every other is moved into a store of its own.  The bytes that stay behind go
+    /// with the record's store and their hook is not run, so a member that owns a resource is
+    /// released once.  A nullable member may hold nothing to release, so it never takes the store
+    /// along; where every heap member is nullable the generator keeps the record and releases it
+    /// (`coroutine_layout::unboxed_answer`).
+    fn yield_members_apart(&mut self, items: &mut [Value], elems: &[Type]) {
+        fn flat<'a>(items: &'a mut [Value], elems: &[Type], out: &mut Vec<(&'a mut Value, Type)>) {
+            for (item, elm) in items.iter_mut().zip(elems) {
+                if let Type::Tuple(tps) = elm.base()
+                    && matches!(item.unspan(), Value::Tuple(_))
+                {
+                    if let Value::Tuple(inner) = item.unspan_mut() {
+                        flat(inner, tps, out);
+                    }
+                } else if crate::data::holds_dbref(elm) {
+                    out.push((item, elm.clone()));
+                }
+            }
+        }
+        let mut members = Vec::new();
+        flat(items, elems, &mut members);
+        let keeps = members.iter().position(|(_, t)| !t.is_optional());
+        for (i, (item, elm)) in members.into_iter().enumerate() {
+            if keeps != Some(i) {
+                self.yield_copy(item, &elm, "OpMoveField");
             }
         }
     }

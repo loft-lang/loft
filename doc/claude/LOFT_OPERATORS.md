@@ -239,6 +239,11 @@ Precedence: `?` binds **tightest** (like `.`/`[]`), tighter than `as` and every 
 so `a.b?` is `(a.b)?`, `x? as T` is `(x?) as T`, and — because `??` lexes greedily over `?` —
 `a ?? b?` is `a ?? (b?)`. Chaining works: `points[i]?.x` discharges then reads the field.
 
+**A `?` inside a chain ends the question whether anything was there.**  In `points[i]?.x ?? 7` the `?` gives an empty
+`Point` for a missing one, and its `x` is 0: the 7 is never used.  Other languages spell a null-safe step `?.`; in loft
+the plain `.` is that step, and the absence travels to the end of the chain: `points[i].x ?? 7`.  A `??`, a `?? return`
+and a test against null behind such a `?` warn (`absence-lost`), unless the `??` gives what the `?` gives (`?? 0`).
+
 The **default** is the one `has_default(T)` / `construct_default(T)` predicate that also backs the
 `S{}` zero value (one home per fact, [Goal E](GOALS.md)): scalar → `0`/`0.0`/`false`/`'\0'`,
 `text` → `""`, collection → empty, a **bare** enum → its first-defined variant, record → `S{}` with

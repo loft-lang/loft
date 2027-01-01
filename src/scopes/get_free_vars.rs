@@ -509,6 +509,7 @@ impl Scopes<'_> {
             // has the bare tuple's slots, so it owes the same frees: read through the `?`.
             if let Type::Tuple(elems) = function.tp(v).base() {
                 let elems = elems.clone();
+                let freed = ls.len();
                 ls.extend(tuple_owned_elem_frees(
                     &elems,
                     v,
@@ -522,6 +523,10 @@ impl Scopes<'_> {
                     },
                     None,
                 ));
+                if crate::gen_facts::is_generator(data.def(self.d_nr)) {
+                    let nulled = super::tuple_members::nulled_members(&ls[freed..], data);
+                    ls.extend(nulled);
+                }
                 ls.extend(self.tuple_handle_frees(v, function, data));
                 ls.extend(super::tuple_members::tuple_text_member_frees(
                     &elems, v, data, function,

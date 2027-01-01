@@ -523,7 +523,12 @@ impl Scopes<'_> {
             // owner of what each arm makes: bound as one value, a call through a function value
             // keeps an owner of its own beside it (loft#3177).
             || function.is_join_moved(v))
-            && Self::is_value_branch(value)
+            && (Self::is_value_branch(value)
+                // `[for x in g() { x }]`: the block hands on a local made outside it.  Bound as one
+                // value, a temp of the block held the record beside the element copied from it, and
+                // the hook ran for both (`@FR-H-DropOnce`).
+                || (data.type_owns_droppable_anywhere(function.tp(v))
+                    && block_hands_local(value, function)))
             && !matches!(function.tp(v), Type::RefVar(_))
             // Written out, a call arm's owner block becomes `v = call`: the binding is then the
             // call's only owner.  A never-freed holder with no owner witness (a `??` over a
@@ -603,7 +608,12 @@ impl Scopes<'_> {
             // was declared at the scope that `if` runs in, which for a `match` is the value
             // block holding its subject: released at that block's end, before the read
             // (loft#2687).
-            if new_binding {
+            // So does a first bind whose value is a block (`[for x in g() { D { … } }]`, the element
+            // of a comprehension): `LOFT_NO_BLOCK_BIND_DECLARED=1` leaves it to the block.
+            let first_from_block = !self.var_scope.contains_key(&v)
+                && matches!(value.unspan(), Value::Block(_))
+                && !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_BIND_DECLARED").is_some());
+            if new_binding || first_from_block {
                 self.register_binding(v, function);
                 let init = if !function.tp(v).is_optional()
                     && matches!(function.tp(v).base(), Type::Text(_))
@@ -1126,8 +1136,10 @@ impl Scopes<'_> {
             // (`scalar_match`); its arms join the same way (`@FR-H-FreeTwice`: the arms'
             // construction work-refs were never retired, and each freed its member again).
             // `LOFT_NO_MATCH_TUPLE_JOIN=1` reads only a bare `if`.
+            let advance = matches!(value.unspan(), Value::Block(b) if b.name == "next_tuple");
             let joined = if matches!(value.unspan(), Value::If(..))
-                || (!crate::env_once!(std::env::var_os("LOFT_NO_MATCH_TUPLE_JOIN").is_some())
+                || (!advance
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_TUPLE_JOIN").is_some())
                     && ends_in_branch(value))
             {
                 branch_tuple_call_mints(value, function, data, data.def_nr("OpNullRefSentinel"))
@@ -4473,4 +4485,14 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function, data: &Data
         }
     }
     out
+}
+
+/// A block whose value is a local of the program (`{ …; x }`), a plain name for its tail.
+/// `LOFT_NO_BLOCK_LOCAL_BIND=1` answers no.
+fn block_hands_local(v: &Value, function: &Function) -> bool {
+    matches!(v.unspan(), Value::Block(b)
+        if b.name == "block"
+            && matches!(b.operators.last().map(Value::unspan), Some(Value::Var(x))
+                if *x < function.count() && !function.is_compiler_generated(*x)))
+        && !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_LOCAL_BIND").is_some())
 }

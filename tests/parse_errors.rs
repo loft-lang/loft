@@ -896,7 +896,7 @@ fn stub_suppresses_missing_variant_warning() {
     // Rect has an empty-body stub — neither missing-variant nor unused-self warns;
     // empty-body-return nudges towards an explicit `{ 0.0 }`.
     code!(
-        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn area(self: Rect) -> float { }\nfn test() { 1 + 1; }"
+        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn area(self: Rect) -> float { }\nfn test() { _ = 1 + 1; }"
     )
     .warning(
         "empty body on `area` implicitly returns the default `float` at stub_suppresses_missing_variant_warning:6:23",
@@ -2547,7 +2547,7 @@ fn c61_local_shadow_renamed_ok() {
     code!(
         "fn run() -> integer {\n  \
            x = 99;\n  \
-           for loop_x in 0..3 { x + loop_x; }\n  \
+           for loop_x in 0..3 { _ = x + loop_x; }\n  \
            x\n\
          }"
     )
@@ -6532,7 +6532,7 @@ fn a_generic_amp_param_clash_names_both_bindings() {
         "fn swap_gen<T>(a: &T, b: &T) { tmp = a; a = b; b = tmp; }
 fn bad_width() { x: u8 = 1; y = 2; swap_gen(x, y); }"
     )
-    .expr("0")
+    .expr("_ = 0")
     .error(
         "`swap_gen` binds T to u8 through `a` and to integer through `b` — a type variable is one \
          type at a call; pass `b` a value of the same type, or give the two parameters a variable \
@@ -6556,7 +6556,7 @@ fn a_self_amp_method_refuses_a_literal_receiver() {
 #[test]
 fn a_self_amp_method_cannot_name_a_type_variable_receiver() {
     code!("fn bad_m<T>(self: &T, x: T) { self = x; }")
-        .expr("0")
+        .expr("_ = 0")
         .error(
             "a method's receiver cannot be the type variable T itself — a method is found on the \
              receiver's type, and T is not a type until it is instantiated; write `fn bad_m<T>(x: \
@@ -6571,7 +6571,7 @@ fn a_self_amp_method_and_free_function_share_one_body_slot() {
         "fn dup_m(self: &integer) { self += 1; }
 fn dup_m(x: integer) { assert(x >= 0); }"
     )
-    .expr("0")
+    .expr("_ = 0")
     .error(
         "Cannot redefine 'dup_m' (already defined at \
          a_self_amp_method_and_free_function_share_one_body_slot:1:27) — a name has one body per \
@@ -6596,11 +6596,11 @@ fn read_it<T: Reader>(x: T) -> text { x.show_r() }"
 
     code!(
         "interface Resettable { fn reset_r(self: &Self) }
-fn reset_r(self: float) { assert(self == self); }
+fn reset_r(self: float) { assert(self > 0.0); }
 fn do_reset<T: Resettable>(x: &T) { x.reset_r(); }
 fn call_it() { f = 1.5; do_reset(f); }"
     )
-    .expr("0")
+    .expr("_ = 0")
     .error(
         "'float' does not satisfy interface 'Resettable': 'reset_r' takes 'float' where the \
          interface declares '&float' at \

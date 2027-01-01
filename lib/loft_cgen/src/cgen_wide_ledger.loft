@@ -293,9 +293,13 @@ pub fn crossings(program: text) -> text {
   render_entries(entries, keys)
 }
 
+pub fn active() -> boolean {
+  (env_variable("LOFT_WIDTH") ?? "") == "32" && (env_variable("LOFT_WIDE_LEDGER") ?? "") != ""
+}
+
 // Write the 32-bit wide ledger to `LOFT_WIDE_LEDGER` when `LOFT_WIDTH=32`.
 pub fn write(b: ir::Bundle, fns: vector<integer>, program: text) {
-  if (env_variable("LOFT_WIDTH") ?? "") != "32" {
+  if !active() {
     return;
   }
   path = env_variable("LOFT_WIDE_LEDGER") ?? "";

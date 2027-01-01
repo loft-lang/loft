@@ -146,7 +146,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       // what each arm makes: bound as one value, a call through a function value keeps an owner
       // of its own beside it (loft#3177).
       || scope_fn::is_join_moved(f, v))
-    && scope_args::is_value_branch(value)
+    && (scope_args::is_value_branch(value)
+      // `[for x in g() { x }]`: the block hands on a local made outside it.  Bound as one value, a temp
+      // of the block held the record beside the element copied from it, and the hook ran for both
+      // (`@FR-H-DropOnce`).
+      || (type_hooks::owns_droppable(b, t) && block_hands_local(value, f)))
     && !(t is TyRefVar)
     // A never-freed holder with no owner witness has nothing that releases for it, so a call arm
     // written out as `v = call` would own nobody's store: kept as a value, its owner block keeps
@@ -199,8 +203,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       }
     }
     // `@FR-B-Scope` — the new binding belongs to the STATEMENT's block, so it is declared here,
-    // ahead of the written-out arms (loft#2687).
-    if new_binding {
+    // ahead of the written-out arms (loft#2687).  So does a first bind whose value is a block
+    // (`[for x in g() { D { … } }]`, the element of a comprehension):
+    // `LOFT_NO_BLOCK_BIND_DECLARED=1` leaves it to the block.
+    first_from_block = !scope_scan::in_scope(s, v) && scope_fn::unspan(value) is NdBlock && env_variable("LOFT_NO_BLOCK_BIND_DECLARED") == null;
+    if new_binding || first_from_block {
       scope_scan::register_binding(s, v, f);
       init: ir::Node = if scope_fn::is_text_bare(scope_fn::tp(f, v)) { ir::NdText { s: "" } } else { ir::NdNull };
       s.built_depth += 1;
@@ -471,7 +478,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // frees at reassignment and scope exit.
   if scope_fn::base(scope_fn::tp(f, v)) is TyTuple {
     joined: scope_tuple_members::BranchMints? = null;
-    if scope_fn::is_if(value) || (env_variable("LOFT_NO_MATCH_TUPLE_JOIN") == null && ends_in_branch(value)) {
+    advance = match scope_fn::unspan(value) { NdBlock { block } => block[0]!.name == "next_tuple", _ => false };
+    if scope_fn::is_if(value) || (!advance && env_variable("LOFT_NO_MATCH_TUPLE_JOIN") == null && ends_in_branch(value)) {
       joined = scope_tuple_members::branch_tuple_call_mints(b, value, f, s.ops.null_ref_sentinel);
     } else {
       plain = scope_tuple_members::tuple_call_mints(b, value, f);
@@ -3241,4 +3249,16 @@ fn move_discharged_literals(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov
   kept: vector<scope_scan::VarList> = [for e in s.witness_buffer if !temps.contains(e.v) { e }];
   s.witness_buffer.clear();
   s.witness_buffer += kept;
+}
+
+// A block whose value is a local of the program (`{ …; x }`), a plain name for its tail.
+// `LOFT_NO_BLOCK_LOCAL_BIND=1` answers no.
+fn block_hands_local(n: ir::Node, f: ir::Function) -> boolean {
+  tail = match scope_fn::unspan(n) {
+    NdBlock { block } => if block[0]!.name == "block" && len(block[0]!.operators) > 0 {
+      match scope_fn::unspan(block[0]!.operators[-1]!) { NdVar { n: x } => x, _ => -1 }
+    } else { -1 },
+    _ => -1
+  };
+  tail >= 0 && tail < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, tail) && env_variable("LOFT_NO_BLOCK_LOCAL_BIND") == null
 }

@@ -210,6 +210,11 @@ const CODES: &[(&str, &str)] = &[
         "fraction-lost",
         "fn main() { h: float = 7 / 2; print(\"{h}\"); }",
     ),
+    // `@FR-N-Chain` — a `?` inside the chain answered the absence its `??` asks about.
+    (
+        "absence-lost",
+        "struct P { n: integer } fn main() { v = [P { n: 1 }]; print(\"{v[5]?.n ?? 7}\"); }",
+    ),
     (
         "default-as-divisor",
         "fn get() -> integer? { null } fn main() { b = get(); x = 6 / b?; print(\"{x}\"); }",

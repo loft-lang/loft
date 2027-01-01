@@ -938,7 +938,7 @@ fn q1_schema_side_type_mismatch_pushes_diagnostic() {
 fn run() -> boolean {
     v = json_parse(\"{{\\\"name\\\":\\\"Alice\\\",\\\"age\\\":\\\"thirty\\\"}}\");
     u = User.parse(v);
-    if u == u {}
+    if u == null {}
     err = json_errors();
     err.contains(\"User.age\") && err.contains(\"expected JNumber\") && err.contains(\"got JString\")
 }"
@@ -958,7 +958,7 @@ fn q1_schema_side_missing_field_silent() {
 fn run() -> integer {
     v = json_parse(\"{{\\\"name\\\":\\\"Alice\\\"}}\");
     u = User.parse(v);
-    if u == u {}
+    if u == null {}
     json_errors().len()
 }"
     )
@@ -975,7 +975,7 @@ fn q1_schema_side_clean_parse_no_diagnostic() {
 fn run() -> integer {
     v = json_parse(\"{{\\\"name\\\":\\\"Alice\\\",\\\"age\\\":30}}\");
     u = User.parse(v);
-    if u == u {}
+    if u == null {}
     json_errors().len()
 }"
     )
@@ -996,7 +996,7 @@ struct Inbox { users: vector<User> }
 fn run() -> boolean {
     v = json_parse(\"{{\\\"users\\\":[{{\\\"name\\\":\\\"Alice\\\",\\\"age\\\":30}},{{\\\"name\\\":\\\"Bob\\\",\\\"age\\\":\\\"twenty\\\"}}]}}\");
     inbox = Inbox.parse(v);
-    if inbox == inbox {}
+    if inbox == null {}
     err = json_errors();
     err.contains(\"User.age\") && err.contains(\"expected JNumber\") && err.contains(\"got JString\")
 }"
@@ -1014,7 +1014,7 @@ fn q1_schema_side_text_field_receiving_number() {
 fn run() -> boolean {
     v = json_parse(\"{{\\\"name\\\":42}}\");
     u = User.parse(v);
-    if u == u {}
+    if u == null {}
     err = json_errors();
     err.contains(\"User.name\") && err.contains(\"expected JString\") && err.contains(\"got JInteger\")
 }"
@@ -1032,7 +1032,7 @@ fn q1_schema_side_boolean_field_receiving_string() {
 fn run() -> boolean {
     v = json_parse(\"{{\\\"active\\\":\\\"yes\\\"}}\");
     f = Flag.parse(v);
-    if f == f {}
+    if f == null {}
     err = json_errors();
     err.contains(\"Flag.active\") && err.contains(\"expected JBool\") && err.contains(\"got JString\")
 }"

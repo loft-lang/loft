@@ -24,6 +24,7 @@ use bgen;
 use bgen_tuple;
 use consts;
 use crt;
+use yield_hand;
 
 // The stream and each definition's start in it, one more entry for its end; `why` says what
 // stopped the writer where it wrote none.
@@ -515,7 +516,7 @@ fn trace_name_of(d: ir::Definition) -> text {
   if d.def_type != 1 {
     return "";
   }
-  if d.name.starts_with("t_") {
+  if d.name.starts_with("t_") || d.name.starts_with("i_") {
     return ir::reader_name_of_key(d.name);
   }
   if !d.name.starts_with("n_") {
@@ -604,25 +605,6 @@ fn with_declarations(b: ir::Bundle, st: Stream) -> vector<u32> {
 
 // ── generators (`ir_store::run_image_gens`) ──
 
-// `data::holds_dbref`: a reference, or a tuple holding one anywhere.
-fn holds_dbref(t: ir::TypeT) -> boolean {
-  bs = bgen::base(t);
-  if own::is_dbref(bs) {
-    return true;
-  }
-  match bs {
-    TyTuple { elems } => {
-      for e in elems {
-        if holds_dbref(e) {
-          return true;
-        }
-      }
-      false
-    }
-    _ => false,
-  }
-}
-
 fn dbref_slot(t: ir::TypeT) -> boolean {
   own::is_dbref(t) || (t is TyIterator)
 }
@@ -687,8 +669,12 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
       if end > top {
         top = end;
       }
-      if t is TyText {
-        g.text_locals += [v.stack_pos];
+      match gen_facts::peel(t) {
+        TyText => { g.text_locals += [v.stack_pos]; },
+        TyTuple { elems } => if gen_facts::tuple_owns_text(f, v#index) && !gen_facts::stop_own_slot_off() {
+          bgen_tuple::member_texts(elems, v.stack_pos, g.text_locals);
+        },
+        _ => {}
       }
     }
     // `owned_store_local_slots`: the slots of the stores an abandoned suspended frame frees
@@ -713,7 +699,7 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
         TyTuple { elems } => {
           any = false;
           for e in elems {
-            if holds_dbref(e) || dbref_slot(bgen::base(e)) {
+            if yield_hand::holds_dbref(e) || dbref_slot(bgen::base(e)) {
               any = true;
             }
           }

@@ -466,6 +466,13 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
       }
     },
     _ => {
+      // A tuple collected whole into an element is ONE hand-off of the tuple, not a copy of each
+      // member beside an owner that keeps it.
+      moved = match u { NdBlock { block: mb } => if mb[0]!.name == "tuple_member_move" && (mb[0]!.result[0] ?? ir::TyVoid) is TyVoid { scope_lease_calls::moved_tuple(u) } else { -1 }, _ => -1 };
+      if moved >= 0 {
+        record_source(w, moved, st);
+        return;
+      }
       retire_call_writes(b, w, u);
       match u {
         NdSpan { inner: sub } => { scan(b, w, sub, st); },

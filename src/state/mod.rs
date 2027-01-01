@@ -3699,7 +3699,9 @@ impl State {
                 .store_mut(&self.stack_cur)
                 .shadow_kill(at, step as usize);
         }
-        if step != 0 && crate::keys::poison_enabled() {
+        // A generator's frame is left as its first resume zeroed it: a stop before a slot is
+        // written reads those zeros as "nothing held" (`drop_text_locals_in_bytes`).
+        if step != 0 && crate::keys::poison_enabled() && !self.in_generator_frame() {
             const POISON: [u8; 4] = [0xEF, 0xBE, 0xAD, 0xDE];
             let rec = self.stack_cur.rec;
             let field_base = self.stack_cur.pos + base;
@@ -3708,6 +3710,14 @@ impl State {
                 store.write::<u8>(rec, field_base + off, POISON[(off & 3) as usize]);
             }
         }
+    }
+
+    /// Does the running code belong to a generator's own frame, and not to a function it calls?
+    fn in_generator_frame(&self) -> bool {
+        self.active_coroutines
+            .last()
+            .and_then(|&idx| self.coroutines[idx].as_ref())
+            .is_some_and(|f| f.call_depth == self.call_stack.len())
     }
 
     pub(crate) fn copy_result(&mut self, value: u16, pos: u32, fn_stack: u32) {

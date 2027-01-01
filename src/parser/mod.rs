@@ -2456,6 +2456,10 @@ pub struct Parser {
     /// The operand that last ended in a postfix `?`: where it starts, where its `?` stands,
     /// where the next token stands, and the type it took ([`Parser::refuse_defaulted_divisor`]).
     pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
+    /// The operand read last, where a `?` stands inside it (`Parser::warn_absence_lost`).
+    pub(super) defaulted_chain: Option<absence_lost::DefaultedChain>,
+    /// The field the last step of the operand being read named: its definition and its number.
+    pub(super) member_read: Option<(u32, usize)>,
     /// The place `/=` or `%=` writes, as written, for the same refusal.
     pub(crate) divided_place: String,
     /// The outermost binary operator read last: its text, where it stands, and where its left
@@ -2802,6 +2806,7 @@ pub(crate) fn callee_writes_param(fn_nr: u32, data: &Data, slot: usize) -> bool 
         .copied()
         .unwrap_or(true)
 }
+mod absence_lost;
 mod absent_list;
 mod advice;
 mod arm_join;
@@ -3511,6 +3516,8 @@ impl Parser {
             last_place_halt: None,
             tuple_read: None,
             defaulted: None,
+            defaulted_chain: None,
+            member_read: None,
             divided_place: String::new(),
             last_operator: None,
             compared_twice: None,

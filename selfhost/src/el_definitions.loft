@@ -90,18 +90,10 @@ use abstract_alias;
 // it would claim and free a store record on every call (loft#808).  A generic template's result
 // is boxed alike where its shape names no type variable (`-> (text, text)`), so its instances
 // inherit the delivery (@PLN85 generic-tuple-return-fix.md).
-pub fn has_lifetime_concern(e: el::El, t: ir::TypeT) -> boolean {
-  b = el_types::base(t);
-  match b {
-    TyTuple { elems } => len([for m in elems if has_lifetime_concern(e, m) { 1 }]) > 0,
-    _ => b is TyText || b is TyReference || b is TyVector || b is TyHash || b is TySorted || b is TyIndex || b is TyRadix || b is TyTrie || b is TyRefVar || (b is TyEnum && el_types::struct_enum_def(b) >= 0)
-  }
-}
-
 pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => {
-      concern = has_lifetime_concern(e, t);
+      concern = el_types::has_lifetime_concern(t);
       td = if concern { el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
       if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
         el_schema::lay_out_late(e, td);
@@ -1646,7 +1638,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // (A made function's key is its own: Rust's `add_made_fn` finds no incumbent to overload.)
     if !made && !builtin_left {
       if !is_op && !(len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both")) {
-        el_own_names::hide_overload_set(e, name, [for a in arguments { a.typedef }]);
+        el_own_names::hide_overload_set(e, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
       }
       key = el_dispatch::definition_key(e, key, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
     }

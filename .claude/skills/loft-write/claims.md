@@ -121,6 +121,21 @@ fn f(n: integer) -> integer {
 fn main() { println("{f(1)}"); }
 ```
 
+### A parameter that is written and never read
+
+- says: **A by-value text, tuple or value struct that is written and never read warns** (`lost-write`)
+- warns: lost-write
+- answers: a
+
+```loft-claim
+fn log(out: text) { out += "x"; }
+fn main() {
+  o = "a";
+  log(o);
+  println(o);
+}
+```
+
 ### A text parameter is not reassigned
 
 - says: A `text` parameter is not reassigned, like any other
@@ -275,6 +290,21 @@ fn main() {
 fn main() {
   half: float = 7 / 2;
   println("{half}");
+}
+```
+
+### A `?` inside a chain
+
+- says: **A `?` inside a chain hides the absence from what follows** (`absence-lost`)
+- warns: absence-lost
+- answers: 0 7
+
+```loft-claim
+struct Pt { n: integer }
+
+fn main() {
+  v = [Pt { n: 1 }];
+  println("{v[5]?.n ?? 7} {v[5].n ?? 7}");
 }
 ```
 
