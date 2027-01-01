@@ -533,3 +533,7 @@ store was freed twice" in a function that ends in a call.  The guard is
 subject of a returned `??` for handed on where the function copied it into its buffer, so nobody
 releases what the subject's call answered: the first bisect step for a leak in `return f(x) ?? y`.
 The guard is `heap/H-Free/a-coalesce-copied-into-the-answers-buffer-frees-what-its-call-answered`.
+
+**`LOFT_NO_COLLAPSE_BEHIND_CLEAR=1`** (`@FR-O-Buffer`, `return_collapse::nrvo_collapse_tail_set`) leaves the call that a
+one-line lambda opens with (`fn() -> vector<integer> { r = f(3); r }`) a buffer of its own, because the statement stands
+behind the clear of the lambda's buffer.  The first bisect step for one unreleased list per call of a closure.

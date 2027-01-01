@@ -938,6 +938,7 @@ impl Parser {
         // set is every call this body makes that is short of its target's arity.
         let mut short_calls: crate::fxhash::FxHashSet<u32> = crate::fxhash::FxHashSet::default();
         let mut needs_abi_reconcile = false;
+        let mut unbuffered: Vec<u32> = Vec::new();
         self.data.body(d_nr).code.walk(&mut |v| {
             if let Value::Call(d, args) = v {
                 let target = remap.get(d).copied().unwrap_or(*d);
@@ -947,6 +948,12 @@ impl Parser {
                     && !self.data.def(target).name().starts_with("Op")
                 {
                     let n_attrs = self.data.attributes(target);
+                    if target != d_nr
+                        && matches!(self.data.def(target).returned().base(), Type::Text(_))
+                        && self.data.def(target).text_work_buffers() == 0
+                    {
+                        unbuffered.push(target);
+                    }
                     if args.len() < n_attrs {
                         short_calls.insert(target);
                     } else if args.len() > n_attrs
@@ -976,6 +983,10 @@ impl Parser {
                 }
             }
         });
+        if !self.first_pass {
+            self.unbuffered_calls
+                .extend(unbuffered.into_iter().map(|t| (d_nr, t)));
+        }
         if crate::env_once!(std::env::var_os("LOFT_DBG_ACC").is_some()) {
             let names: Vec<String> = remap
                 .iter()

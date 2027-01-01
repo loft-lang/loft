@@ -7883,6 +7883,21 @@ impl Function {
         self.label(v).starts_with('_') && !self.is_value_param_shadow(v)
     }
 
+    /// `@FR-H-Drop` — does temporary `v` hold the whole list a call answers while a part
+    /// of it is read (`f()[0]!.l`)?  It views the call's buffer, `__ref_N`, and nothing else, so it
+    /// is released where its scope ends, as a local the program wrote (`v = f()`) is.
+    #[must_use]
+    pub fn holds_answer(&self, v: u16) -> bool {
+        let deps = self.tp(v).depend();
+        crate::keys::answer_holder_enabled()
+            && self.label(v).starts_with("__ref_p2_")
+            && matches!(self.tp(v).base(), Type::Vector(_, _))
+            && !deps.is_empty()
+            && deps
+                .iter()
+                .all(|&d| d < self.count() && self.label(d).starts_with("__ref_"))
+    }
+
     /// `@FR-B-Disturb` — is `v` a container no statement of the author's can name?  A temp of
     /// the lowering is; the `__closure` parameter is not: what a lambda reads through it are
     /// the places of the variables it captured, which its body writes by name.

@@ -4592,6 +4592,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         {
             return Some(*w);
         }
+        // `f()![k]` and `(if c { f() } else { g() })[k]`: the list comes from one call buffer or
+        // another, and is held whole, as a plain call's is (`@FR-H-Drop`).
+        if let Some(buffers) = self.delivering_buffers(code, typedef) {
+            let held = typedef
+                .without_deps()
+                .with_deps(&crate::data::Deps::frame(buffers));
+            return Some(self.bind_inline_container(code, &held));
+        }
         let Value::Call(d_nr, _) = code.unspan() else {
             return None;
         };
@@ -4631,6 +4639,34 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
         }
         self.held_place_root(v)
+    }
+
+    /// The call buffers a list comes from, where a choice (`if`, `match`), a block, a check (`f()!`)
+    /// or a default (`f() ?? g()`) answers it out of such buffers alone.  Each holds the list whole:
+    /// one that holds a record the list is a field of is that record's.
+    fn delivering_buffers(&self, code: &Value, tp: &Type) -> Option<Vec<u16>> {
+        if !crate::keys::answer_holder_enabled()
+            || !matches!(code.unspan(), Value::If(..) | Value::Block(_))
+            || !matches!(tp.base(), Type::Vector(..))
+        {
+            return None;
+        }
+        let mut buffers = Vec::new();
+        for d in tp.depend() {
+            // The value a `??` checks stands in a temporary, a view of the buffer it came through.
+            if self.vars.name(d).starts_with("__ncc_") {
+                buffers.extend(self.vars.tp(d).depend());
+            } else {
+                buffers.push(d);
+            }
+        }
+        let whole = |b: &u16| {
+            let name = self.vars.name(*b);
+            name.starts_with("__ref_")
+                && !name.starts_with("__ref_p2_")
+                && matches!(self.vars.tp(*b).base(), Type::Vector(..))
+        };
+        (!buffers.is_empty() && buffers.iter().all(whole)).then_some(buffers)
     }
 
     /// The innermost base of a chain of field projections, when `code` IS such a chain
