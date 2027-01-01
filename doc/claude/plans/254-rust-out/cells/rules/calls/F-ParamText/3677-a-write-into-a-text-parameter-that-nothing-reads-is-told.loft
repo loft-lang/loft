@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-ParamText` (loft#3677): a `text` parameter is the argument's value, so a write into it that nothing in the function
+// reads is lost, and it is told: an append of a text, of a format and of a character, in a loop and under a test.  A parameter
+// that is read, one that is handed back on another path, a `&text` and a name with `_` are not told; that half is held by
+// `a_written_parameter_that_is_read` of `calls_missing_names`, for a cell cannot forbid a warning.
+//
+// @EXPECT_WARNING: 'line_end' is written but never read — the write is LOST. A text parameter is the argument's value
+// @EXPECT_WARNING: 'counted' is written but never read
+// @EXPECT_WARNING: 'letter' is written but never read
+// @EXPECT_WARNING: 'once' is written but never read
+// @falsified-at: f460269edc
+//   CHANNEL: the compile, in the Rust, on both backends
+//   WITNESS: none of the four parameters was told.
+//   HOLDS: every answer: the program ran as it does now.
+fn log(line_end: text, line: text) { line_end += line + "\n"; }
+
+fn count(counted: text, n: integer) { for i in 0..n { counted += "{i}"; } }
+
+fn mark(letter: text) { letter += 'x'; }
+
+fn first(once: text, n: integer) { if n == 0 { once += "a"; } }
+
+fn through(out: &text) { out += "x"; }
+
+fn main() {
+  o = "a";
+  log(o, "one");
+  count(o, 3);
+  mark(o);
+  first(o, 0);
+  assert(o == "a", "the caller keeps its text, got {o}");
+  through(o);
+  assert(o == "ax", "a `&text` is written, got {o}");
+}

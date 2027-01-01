@@ -83,7 +83,7 @@ fn visit(b: ir::Bundle, u: Uses, code: ir::Node, member: integer) {
     NdVar { n } => if n == u.holder { u.read = true; },
     NdTupleGet { var, idx } => if var == u.holder && idx != member { u.read = true; },
     NdSet { var, inner } => if var == u.holder {
-      // The entry copy takes the argument; no program assigns a parameter (F-ParamNoAssign).
+      // The entry copy takes the argument; no program assigns a parameter (`@FR-F-ParamNoAssign`).
       if u.holder == u.param { u.read = true; }
     } else { visit(b, u, inner, -1); },
     NdTuplePut { var, idx, inner } => if var == u.holder {

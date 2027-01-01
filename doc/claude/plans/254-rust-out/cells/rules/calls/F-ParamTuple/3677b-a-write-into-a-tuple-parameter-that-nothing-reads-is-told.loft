@@ -1,0 +1,48 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-ParamTuple` (loft#3677): a by-value tuple parameter is the argument's value, so a write into it that nothing in the
+// function reads is lost, and it is told: a member given a value, one that grows by itself (`t.0 += 1` reads it only for
+// the write), a text member, a field of a record member, and a tuple in the tuple.  The forms that are read stay quiet:
+// `a_written_parameter_that_is_read` of `calls_missing_names`.
+//
+// @EXPECT_WARNING: 'put' is written but never read — the write is LOST. A tuple parameter is the argument's value
+// @EXPECT_WARNING: 'grown' is written but never read
+// @EXPECT_WARNING: 'named' is written but never read
+// @EXPECT_WARNING: 'held' is written but never read
+// @EXPECT_WARNING: 'inner' is written but never read
+// @falsified-at: f460269edc
+//   CHANNEL: the compile, in the Rust, on both backends
+//   WITNESS: none of the five parameters was told.
+//   HOLDS: every answer: the program ran as it does now.
+struct P { x: integer }
+
+fn set(put: (integer, integer)) { put.0 = 9; }
+
+fn grow(grown: (integer, integer)) { grown.0 += 1; }
+
+fn name(named: (integer, text)) { named.1 += "z"; }
+
+fn deep(held: (P, integer)) { held.0.x = 9; }
+
+fn nest(inner: (integer, (integer, integer))) { inner.1.0 = 9; }
+
+fn through(t: &(integer, integer)) { t.0 = 9; }
+
+fn main() {
+  p = (1, 2);
+  set(p);
+  grow(p);
+  assert(p == (1, 2), "the caller keeps its tuple, got {p.0} {p.1}");
+  q = (1, "t");
+  name(q);
+  assert(q.1 == "t", "its text too, got {q.1}");
+  r = (P { x: 1 }, 2);
+  deep(r);
+  assert(r.0.x == 1, "its record too, got {r.0.x}");
+  n = (1, (2, 3));
+  nest(n);
+  assert(n.1.0 == 2, "its tuple too, got {n.1.0}");
+  through(p);
+  assert(p == (9, 2), "a `&(…)` is written, got {p.0} {p.1}");
+}

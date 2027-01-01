@@ -32,6 +32,10 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A write into a text or a tuple parameter that nothing reads warns.**  `fn log(out: text, line: text) { out += line; }`
+changes nothing for its caller: the parameter is the argument's value.  It is told now (`lost-write`), as for a value struct;
+so is `t.0 = 9` for a tuple.  Declare the parameter `&text` or `&(…)`, or answer the new value.  No answer changes (#3677).
+
 **A whole division that becomes a float warns.**  `half: float = 7 / 2` gives 3: the fraction is gone before the
 number is a float.  Such a `/` is now told (`fraction-lost`), also as an argument, a field, a return value or beside a
 float.  Write `7 as float / 2` to keep the fraction, or `(7 / 2) as float` where the whole number is meant.  No answer

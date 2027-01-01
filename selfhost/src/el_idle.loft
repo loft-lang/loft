@@ -100,6 +100,13 @@ pub fn called_name(e: el::El, n: integer) -> text {
   }
 }
 
+// Was an error told inside statement `n`, which starts at token `at`, also before this pass: by the scanner or the parser?
+pub fn is_refused(e: el::El, n: integer, at: integer) -> boolean {
+  from = el::start_pos_at(e, at);
+  past = el::start_pos_at(e, el::past_node(e, n));
+  diagnostics::error_between(e.diags, from.file, (from.line, from.pos), (past.line, past.pos))
+}
+
 // `Parser::warn_idle_statement`: statement `n` starts at token `at`.
 pub fn warn(e: el::El, vars: el_vars::Vars, n: integer, at: integer) {
   meant = write_meant(e, vars, n);
