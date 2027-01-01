@@ -631,12 +631,21 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     vars.expect = el_types::without_deps(result);
   }
   b = el_ex_assign::parse_block(e, vars, body, "return from block", result);
+  // `@FR-H-FreeTwice` — what the delivery mints stands past the body, at no call's site: a copy
+  // booked at the tail call's own site left that call the caller's buffer on the second pass.
+  vars.mint_site = body;
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
   // (What the body itself answers, before any delivery: a short lambda with no declared
   // result takes it, loft#945.)
   vars.tail_tp = [b.tp];
-  b = el_materialize::leases_copied(e, vars, b, result) ?? b;
+  leased = el_materialize::leases_copied(e, vars, b, result);
+  if leased != null {
+    // `@FR-H-Copy-Lease`: the copies borrow nothing, so neither does the answer.  Typed as the join
+    // it was (`merge_join_params`), a `f(a)!` of it kept a view nobody releases.
+    b = leased!;
+    vars.tail_tp = [b.tp];
+  }
   el_variant_answers::note_answer(e, b.tp);
   // `block_result`'s conversion of a `null` tail to the declared result: the type's own null
   // (`Parser::null_value`) — the sentinel of a record or a vector, a scalar's or a text's

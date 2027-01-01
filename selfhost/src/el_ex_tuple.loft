@@ -4363,7 +4363,7 @@ pub fn open_tuple_field_write(e: el::El, vars: el_vars::Vars, read: ir::Node, tp
 // `@FR-T-Chk-Vec` — a `[]` in a tuple literal names no element: the place the tuple is written to does
 // (`b.t = ([], 2)`).  The value `rhs` for a place of `members`, each such `[]` read as that member's.
 pub fn value_for_place(e: el::El, vars: el_vars::Vars, rhs: integer, members: vector<ir::TypeT>) -> Ex {
-  hint = empty_list_hint(e, rhs, members);
+  hint = placed_member_hint(e, rhs, members);
   if hint is TyVoid {
     return el_ex_assign::expression(e, vars, rhs);
   }
@@ -4377,9 +4377,9 @@ pub fn value_for_place(e: el::El, vars: el_vars::Vars, rhs: integer, members: ve
   x
 }
 
-// The types of `members` where the tuple literal `n` has a `[]`, in a tuple within it too; the others
-// are left out, as a write converts them.  `TyVoid` where it has none.
-fn empty_list_hint(e: el::El, n: integer, members: vector<ir::TypeT>) -> ir::TypeT {
+// The types of `members` where the tuple literal `n` has a member that reads its type off its place, in a
+// tuple within it too; the others are left out, as a write converts them.  `TyVoid` where it has none.
+fn placed_member_hint(e: el::El, n: integer, members: vector<ir::TypeT>) -> ir::TypeT {
   items = match e.p.nodes[n] { STupleLit { elems } => elems, _ => return ir::TyVoid };
   if len(items) != len(members) {
     return ir::TyVoid;
@@ -4388,15 +4388,25 @@ fn empty_list_hint(e: el::El, n: integer, members: vector<ir::TypeT>) -> ir::Typ
   hint: vector<ir::TypeT> = [];
   for item in items {
     want = el_types::base(members[item#index]!);
-    typed = if empty_list_syntax(e, item) && (want is TyVector || keyed_kind(want)) {
+    typed = if takes_its_type(e, item, want) {
       el_types::without_deps(want)
     } else {
-      match tuple_hint_type(e, want) { TyTuple { elems: inner } => empty_list_hint(e, item, inner), _ => ir::TyVoid }
+      match tuple_hint_type(e, want) { TyTuple { elems: inner } => placed_member_hint(e, item, inner), _ => ir::TyVoid }
     };
     any = any || !(typed is TyVoid);
     hint += [typed];
   }
   if any { ir::TyTuple { elems: hint } } else { ir::TyVoid }
+}
+
+// A `[]`, a list for a keyed member, and a lambda or a name for a `fn(…)` have the type of the place.
+fn takes_its_type(e: el::El, n: integer, want: ir::TypeT) -> boolean {
+  match e.p.nodes[n] {
+    SVecLit { items } => keyed_kind(want) || (len(items) == 0 && want is TyVector),
+    SLambda { short } => short && want is TyFunction,
+    SName { member } => member == "" && want is TyFunction,
+    _ => false
+  }
 }
 
 fn empty_list_syntax(e: el::El, n: integer) -> boolean {

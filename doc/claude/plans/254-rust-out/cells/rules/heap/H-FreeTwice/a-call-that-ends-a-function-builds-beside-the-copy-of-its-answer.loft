@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-H-FreeTwice — a function that ends in a call answering a view of its own local copies that answer into the
+// caller's buffer, and the call builds in a buffer of this frame: were the two exchanged, the frame would release
+// what its caller releases too.
+//
+// Axes this file MOVES:  the exit (a tail, a `return`); what the local holds first (the parameter, a fresh record);
+//                        what it holds last (the same, a literal, a second choice).
+// Axes it HOLDS FIXED:   the record has one field; the call hands its argument back or answers a fresh record.
+// By hand: `palt` answers 100 more for an odd number and null for an even one; `pass` hands an even record back and
+//   answers 200 more for an odd one.
+//
+// @falsified-at: 9664b4027 — native 1 test failure -> 0.  In loft in loft, at c9aacebd8, native 4 tests failed and
+//   interpret 1.
+// CHANNEL: a store freed twice; the numbers stay right.
+// WITNESS: the Rust fails `returned`, where call and copy are minted at one source position; loft in loft fails
+//   `viewed`, `literal`, `second` and `returned`.
+// HOLDS: `fresh` and `bound` were right before, in both.
+
+struct P { v: integer }
+
+fn palt(a: P) -> P? { if a.v % 2 == 1 { P { v: a.v + 100 } } else { null } }
+fn pass(a: P) -> P { if a.v % 2 == 1 { return P { v: a.v + 200 }; } a }
+
+fn viewed(p: P) -> P { x = palt(p) ?? p; pass(x) }
+fn literal(p: P) -> P { x = palt(p) ?? p; if p.v > 0 { x = P { v: 32 }; } pass(x) }
+fn second(p: P) -> P { x = palt(p) ?? p; if p.v > 0 { x = palt(p) ?? P { v: 32 }; } pass(x) }
+fn returned(p: P) -> P { x = palt(p) ?? p; if p.v > 0 { x = palt(p) ?? P { v: 32 }; } return pass(x); }
+fn fresh(p: P) -> P { x = palt(p) ?? P { v: 32 }; pass(x) }
+fn bound(p: P) -> P { x = palt(p) ?? p; y = pass(x); y }
+
+fn read(f: fn(P) -> P) -> text {
+  got = "";
+  for v in [4, 7] { p = P { v: v }; r = f(p); got += "{r.v}/{p.v} "; }
+  got
+}
+
+fn test_viewed() { got = read(viewed); assert(got == "4/4 307/7 ", "viewed: {got}"); }
+fn test_literal() { got = read(literal); assert(got == "32/4 32/7 ", "literal: {got}"); }
+fn test_second() { got = read(second); assert(got == "32/4 307/7 ", "second: {got}"); }
+fn test_returned() { got = read(returned); assert(got == "32/4 307/7 ", "returned: {got}"); }
+fn test_fresh() { got = read(fresh); assert(got == "32/4 307/7 ", "fresh: {got}"); }
+fn test_bound() { got = read(bound); assert(got == "4/4 307/7 ", "bound: {got}"); }

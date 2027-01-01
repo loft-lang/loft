@@ -203,6 +203,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       el_ex_assign::expression(e, vars, x!)
     };
     vars.wide_lit_ok = prev_ret_wlo;
+    // (The value is read: what the delivery mints stands past it, at no call's site.)
+    vars.mint_site = -2 - jump_at;
     e.ret_site_unsettled = el::mark_site_unsettled(e, "{e.context}:ret:{jump_at}", ret_mark);
     el_variant_answers::note_answer(e, v.tp);
     if hinted || ret_chain >= 0 {

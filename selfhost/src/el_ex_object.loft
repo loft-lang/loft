@@ -451,9 +451,12 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     // empty or a keyed `[…]` member knows what it builds, as an item of a plain vector does.)
     keep_ten = vars.expect_node;
     keep_tex = ex(ir::NdNull, vars.expect);
-    if el_types::base(inner) is TyTuple && e.p.nodes[it] is STupleLit {
-      vars.expect_node = it;
-      vars.expect = el_types::base(inner);
+    if e.p.nodes[it] is STupleLit {
+      placed = if el_types::base(inner) is TyTuple { el_types::base(inner) } else { el_ex_tuple::tuple_literal_hint(e, inner) };
+      if !(placed is TyVoid) {
+        vars.expect_node = it;
+        vars.expect = placed;
+      }
     }
     x = el_ex_assign::expression(e, vars, it);
     vars.expect_node = keep_ten;

@@ -995,21 +995,23 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
     read_rec = el::cl(e, "OpReadFile", [ir::NdVar { n: fv }, el::cl(e, "OpCreateStack", [ir::NdVar { n: tmp_rec }]), n_rec, ir::NdInt { n: db_tp }]);
     return ex(el_ir::v_block([el_ir::v_set(tmp_rec, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: tmp_rec }, ir::NdInt { n: db_tp }]), read_rec, ir::NdVar { n: tmp_rec }], rt, "reading file"), rt);
   }
+  // A nullable scalar is read as its dense one is, into a local that starts out null.
+  dense = match rt { TyOptional { inner } => inner, _ => rt };
   // A plain enum is read as its byte (`@FR-R-TypedRead`).
-  if !el_convert::plain_scalar(rt) && !(rt is TyText) && !el_convert::plain_enum(rt) {
+  if !el_convert::plain_scalar(dense) && !(dense is TyText) && !el_convert::plain_enum(dense) {
     el::refuse(e, "a file read of this type: {type_kind(rt)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  spec = match rt { TyInteger { spec: sp } => sp, _ => ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } };
+  spec = match dense { TyInteger { spec: sp } => sp, _ => ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } };
   // (`as integer` names the eight bytes a file holds for one, in a 32-bit file too: @PLN217.)
-  whole8 = written == "integer" && rt is TyInteger;
-  forced = if rt is TyInteger && !whole8 { spec.forced_size } else { 0 };
-  bytes = if whole8 { 8 } else if forced > 0 { forced } else { elem_size(rt) };
+  whole8 = written == "integer" && dense is TyInteger;
+  forced = if dense is TyInteger && !whole8 { spec.forced_size } else { 0 };
+  bytes = if whole8 { 8 } else if forced > 0 { forced } else { elem_size(dense) };
   n_code = ir::NdNull;
   if arg != null {
     n_code = el_ex_assign::expression(e, vars, arg!).code;
     refuse_read_size(e, vars, fv, at, after_tp, written, rt, bytes, n_code);
-  } else if rt is TyText {
+  } else if dense is TyText {
     // (Its row holds a number, no size: loft#3450.)
     if !e.first_pass {
       el::diag_error(e, at, "f#read without (size) requires a fixed-width 'as <type>' cast (i32, u8, u16, integer, single, float, ...)");
@@ -1020,13 +1022,13 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   }
   el_vars::in_use(vars, fv, true);
   // `ensure_io_type`, on both passes: a narrow integer's row registered before the read's own.
-  el_ex_literal::io_rows(e, rt);
+  el_ex_literal::io_rows(e, dense);
   // A text is read into a work text, any other value into a fresh `_read_N`.
   tmp = if rt is TyText { el_vars::work_text(vars) } else { el_vars::create_unique(vars, "read", rt) };
   if e.first_pass {
     return ex(ir::NdNull, rt);
   }
-  row = if whole8 { el_schema::schema_type(e, "integer") } else if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match rt { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, rt) } };
+  row = if whole8 { el_schema::schema_type(e, "integer") } else if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match dense { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, dense) } };
   nl = el_convert::null_of(e, rt);
   if row < 0 || nl == null {
     el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");

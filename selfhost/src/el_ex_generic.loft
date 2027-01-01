@@ -328,6 +328,16 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
     // (A literal handed to a parameter that names no element — a template's `vector<T>` —
     // keeps its element temp bare: `unique_elm_var`'s `parent_tp` has no content.)
     hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+    // (A tuple literal given to a bare `T` that the arguments before it bound has that type:
+    // `v.insert(0, (1, f))` reads `f` as the list's own member does.)
+    if e.p.nodes[node] is STupleLit && el_types::type_var(e, hpt) >= 0 {
+      bound_t = template_binding(e, d, sofar);
+      if bound_t != null {
+        for bt in bound_t!.types {
+          hpt = el_ex_substitute::substitute(hpt, bound_t!.vars[bt#index] ?? -1, bt);
+        }
+      }
+    }
     // (An `if` or a `match` hands the collection to its arms, `arm_expect`.)
     k_lit = d >= 0 && !starts_with(el::def(e, d).name, "i_") && (e.p.nodes[node] is SVecLit || e.p.nodes[node] is SComprehension || e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch) && keyed_kind(el_types::base(hpt)) && !(el_types::base(hpt) is TyVector);
     if e.p.nodes[node] is SVecLit && !k_lit {
