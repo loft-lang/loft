@@ -1418,10 +1418,12 @@ impl Parser {
             Parts::Sorted(c, k) | Parts::Ordered(c, k) | Parts::Index(c, k) => {
                 (*c, k.iter().map(|(f, _)| *f).collect())
             }
-            Parts::Hash(c, k) => (*c, k.clone()),
+            Parts::Hash(c, k) | Parts::Radix(c, k) => (*c, k.clone()),
             Parts::Trie(c, f) => (*c, vec![*f]),
             _ => return Vec::new(),
         };
+        // The record a `T?` element holds.
+        let content = self.database.key_owner(content);
         let Parts::Struct(members) = &self.database.types[usize::from(content)].parts else {
             return Vec::new();
         };

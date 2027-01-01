@@ -154,7 +154,7 @@ fn add_moved_list(e: el::El, f: ir::Function, list: ir::Node, body: FollowBody, 
   steps = [for s in named.place.steps { s }];
   pos = len(steps);
   steps += [el_walk_places::elem_step()];
-  level = el_walk_rec::FollowLevel { pos: pos, index: 65534, keys: [], is_written: false, written: 0 };
+  level = el_walk_rec::FollowLevel { pos: pos, index: 65534, keys: [], row: -1, is_written: false, written: 0 };
   under = el_walk_rec::FollowPlace { valid: true, root: named.place.root, steps: steps, levels: [level] };
   new = Handed { param: named.place.root, below: under, from: 0, conds: [] };
   if len([for o in out if spelled(o) == spelled(new) { 1 }]) == 0 {
