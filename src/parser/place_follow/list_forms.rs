@@ -20,7 +20,8 @@ use super::{
     DefType, Effect, FOLLOWED_ELSEWHERE, Follow, Handed, HashSet, Kinds, Level, NOT_ANSWERED,
     OTHER_FILE, Ops, Parser, PlaceStep, Stopped, Value, WHY, enabled, spelled, written_params,
 };
-use crate::program_asks::{Ask, UNANSWERED};
+use crate::data::Ask;
+use crate::program_asks::UNANSWERED;
 use crate::scopes::{FACT_WALK_EFFECTS, placed_fact};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 

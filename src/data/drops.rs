@@ -5,10 +5,10 @@
 //! What happens when a value ends: its drop and copy hooks, the cascade that releases its members,
 //! and which types own a droppable or hold a generator.
 
+use super::Holds;
 use super::{
     Attribute, Data, DefType, Deps, RETIRED, STD_SOURCE, ScopedSpan, Type, Value, made_key,
 };
-use crate::program_fills::Holds;
 use std::collections::{HashMap, HashSet};
 
 impl Data {

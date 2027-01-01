@@ -13,6 +13,8 @@
 //!   CHANNEL: the program's output; the per-file trace; the strict store check.
 //!   WITNESS: `per-file: refused (the C backend does not carry this program yet: …)`.
 //!   HOLDS: the whole build, which comes first and answers right there.
+//! @falsified-at: 1e20e39a14 — the two tests of a function field that several files write: refused
+//!   in their first per-file build.
 //! @falsified-at: 764d36f28b — the closure's test, whose whole build is wrong before that one.
 
 use loft::file_access as fa;
@@ -391,4 +393,187 @@ fn main() {
         ],
         &["103 809", "41 43 23 23 [10,20]"],
     );
+}
+
+/// `@FR-L-CapOwn`, `@FR-L-Escape` — one function field holds closures that three files write, and
+/// the record beside it has room for each: what a closure captured is freed once, by the next
+/// write of the field or with the record that holds it, whichever file made it.  The same captured
+/// name stands for another type in each closure, and a captured value may itself have a hook.
+///
+/// By hand, `go(m, n)` is `f(n) + 4`: `4 + 1`; `5 * 2 + 3 + 10`; `3 * 10 + 1`; `2 + 1`;
+/// `5 + 3 + 1`; `(1 + 3) * 2`; `10 + 1` and then `11 + 1`; `50 + 1`; `3 + 3 + 1`; `100 + 7 + 1`;
+/// `70 + 1`, each with 4 added.  `act` adds 5 and 1; `nought(4)` is -4.
+#[test]
+fn a_function_field_holds_the_closures_of_every_file_that_writes_one() {
+    answers(
+        "fills",
+        &[
+            ("lib/shapes.loft", SHAPES),
+            (
+                "lib/fill.loft",
+                r#"// One captured name with four types: a number, a list handed in, a list of records with a hook.
+use shapes;
+pub fn flat(m: shapes::Mine, k: integer) { p = shapes::Pt { x: k, y: 3 }; l = k * 2; m.f = fn(n: integer) -> integer { p.x * n + p.y + l }; }
+pub fn lent(m: shapes::Mine, l: vector<integer>) { m.f = fn(n: integer) -> integer { l[0]! * 10 + n }; }
+pub fn tags(m: shapes::Mine, k: integer) { l = [shapes::Tag { id: k }, shapes::Tag { id: k + 1 }]; m.f = fn(n: integer) -> integer { len(l) + n }; }
+pub fn act(k: integer) -> shapes::Act { l = [k]; shapes::Act::Once { id: 1, f: fn(n: integer) -> integer { l[0]! + n } } }
+"#,
+            ),
+            (
+                "lib/more.loft",
+                r#"// A tuple, a function, a number two closures share, a record with a hook, and absent values.
+use shapes;
+pub fn tup(m: shapes::Mine, k: integer) { t = (k, "ab{k}"); m.f = fn(n: integer) -> integer { t.0 + t.1.size() + n }; }
+pub fn fnp(m: shapes::Mine, g: fn(integer) -> integer) { m.f = fn(n: integer) -> integer { g(n) * 2 }; }
+pub fn two(m: shapes::Mine, k: integer) { total = k; m.f = fn(n: integer) -> integer { total += n; total }; }
+pub fn rec(m: shapes::Mine, k: integer) { t = shapes::Tag { id: k }; m.f = fn(n: integer) -> integer { t.id + n }; }
+pub fn maybe(m: shapes::Mine, k: integer) { o: integer? = if k > 5 { null } else { k }; p: shapes::Pt? = shapes::Pt { x: k, y: 1 }; m.f = fn(n: integer) -> integer { (o ?? 100) + (p?.x ?? 0) + n }; }
+"#,
+            ),
+            (
+                "main.loft",
+                r#"use shapes; use fill; use more;
+
+// Every closure goes into one field and is released by the next write, or with its record.
+fn all() {
+  m = shapes::mine(4); w = [3, 4];
+  println("own {shapes::go(m, 1)}");
+  fill::flat(m, 5); println("flat {shapes::go(m, 2)}");
+  fill::lent(m, w); println("lent {shapes::go(m, 1)} {w}");
+  fill::tags(m, 30); println("tags {shapes::go(m, 1)}");
+  more::tup(m, 5); println("tup {shapes::go(m, 1)}");
+  more::fnp(m, fn(n: integer) -> integer { n + w[0]! }); println("fnp {shapes::go(m, 1)}");
+  more::two(m, 10); println("two {shapes::go(m, 1)} {shapes::go(m, 1)}");
+  more::rec(m, 50); println("rec {shapes::go(m, 1)}");
+  more::maybe(m, 3); println("maybe {shapes::go(m, 1)}");
+  more::maybe(m, 7); println("maybe {shapes::go(m, 1)}");
+  more::rec(m, 70); println("rec {shapes::go(m, 1)} {w}");
+}
+
+fn main() {
+  all(); println("after");
+  a = fill::act(5); println("act {shapes::run(a, 1)} {shapes::run(shapes::twice(1), 4)}");
+}
+"#,
+            ),
+        ],
+        &[
+            "own 9",
+            "flat 27",
+            "lent 35 [3,4]",
+            "tags 7",
+            "gone 30",
+            "gone 31",
+            "tup 13",
+            "fnp 12",
+            "two 15 16",
+            "rec 55",
+            "gone 50",
+            "maybe 11",
+            "maybe 112",
+            "rec 75 [3,4]",
+            "gone 70",
+            "after",
+            "act 6 -4",
+        ],
+    );
+}
+
+/// The types of the two tests of a function field that several files write.
+const SHAPES: &str = r#"// An enum whose variants declare one field name, and a type this file fills itself.
+pub enum Act { Once { pub id: integer, pub f: fn(integer) -> integer }, Twice { pub f: fn(integer) -> integer, pub much: integer } }
+pub struct Mine { pub f: fn(integer) -> integer, pub n: integer }
+pub value struct Pt { pub x: integer, pub y: u8 }
+pub struct Tag { pub id: integer }
+pub operator drop(self: Tag) { println("gone {self.id}"); }
+pub fn nought(n: integer) -> integer { 0 - n }
+pub fn twice(k: integer) -> Act { Twice { f: nought, much: k } }
+pub fn run(a: Act, n: integer) -> integer { a.f(n) }
+pub fn mine(k: integer) -> Mine { l = [k, k]; Mine { f: fn(n: integer) -> integer { l[0]! + n }, n: k } }
+pub fn go(m: Mine, n: integer) -> integer { m.f(n) + m.n }
+"#;
+
+/// The C unit of each library file in `dir`, by the file's name.
+fn units(dir: &Path) -> Vec<(String, String)> {
+    let found = fa::read_dir(dir.join(".loft/per-file/main/units")).expect("the units");
+    let mut out = Vec::new();
+    for path in found {
+        let name = path.file_name().expect("a name").to_string();
+        if name.ends_with(".c") {
+            let label = name.split('-').next().unwrap_or(&name).to_string();
+            out.push((label, fa::read_to_string(&path).expect("a unit's text")));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `@FR-L-Escape` — the room beside a function field follows the closures written into it at
+/// every edit: the only one stands in the last file built, its captured list gets a hook and loses
+/// it again, a second file writes one, and the last is taken away, so the layout goes back.  Each
+/// step answers right, builds no more than a file at a time, and leaves the units a fresh build
+/// of the same sources writes.
+#[test]
+fn the_room_for_a_closure_follows_every_edit_of_the_files_that_write_one() {
+    const AA: &str = r#"use shapes;
+pub fn held(k: integer) -> shapes::Gate { shapes::Gate { f: shapes::nought, n: k } }
+"#;
+    const GATE: &str = r#"pub struct Gate { pub f: fn(integer) -> integer, pub n: integer }
+pub struct Tag { pub id: integer }
+pub operator drop(self: Tag) { println("gone {self.id}"); }
+pub fn nought(n: integer) -> integer { 0 - n }
+"#;
+    const NONE: &str = "use shapes;\npub fn fill(g: shapes::Gate, k: integer) { g.n = k; }\n";
+    const LIST: &str = r#"use shapes;
+pub fn fill(g: shapes::Gate, k: integer) { l = [k, k + 1]; g.f = fn(n: integer) -> integer { len(l) + n }; }
+"#;
+    const HOOKED: &str = r#"use shapes;
+pub fn fill(g: shapes::Gate, k: integer) { l = [shapes::Tag { id: k }]; g.f = fn(n: integer) -> integer { len(l) + n }; }
+"#;
+    const TEXT: &str = r#"use shapes;
+pub fn held(k: integer) -> shapes::Gate { t = "abc{k}"; shapes::Gate { f: fn(n: integer) -> integer { t.size() * n }, n: k } }
+"#;
+    const MAIN: &str = r#"use shapes; use aa; use zz;
+fn all() { g = aa::held(4); println("{g.f(3)}"); zz::fill(g, 7); println("{g.f(3)}"); }
+fn main() { all(); println("end"); }
+"#;
+    let base = std::env::temp_dir().join(format!("loft-carry-fill-edits-{}", std::process::id()));
+    let _ = fa::remove_dir_all(&base);
+    let write = |dir: &Path, aa: &str, zz: &str| {
+        fa::create_dir_all(dir.join("lib")).expect("scratch");
+        for (file, text) in [
+            ("lib/shapes.loft", GATE),
+            ("lib/aa.loft", aa),
+            ("lib/zz.loft", zz),
+            ("main.loft", MAIN),
+        ] {
+            fa::write(dir.join(file), text).expect("a source");
+        }
+    };
+    let steps: [(&str, &str, &[&str]); 7] = [
+        (AA, NONE, &["-3", "-3", "end"]),
+        (AA, LIST, &["-3", "5", "end"]),
+        (AA, HOOKED, &["-3", "4", "gone 7", "end"]),
+        (AA, LIST, &["-3", "5", "end"]),
+        (TEXT, LIST, &["12", "5", "end"]),
+        (TEXT, NONE, &["12", "12", "end"]),
+        (AA, NONE, &["-3", "-3", "end"]),
+    ];
+    let edited = base.join("edited");
+    for (i, (aa, zz, want)) in steps.iter().enumerate() {
+        write(&edited, aa, zz);
+        let fresh = base.join(format!("fresh{i}"));
+        write(&fresh, aa, zz);
+        assert_eq!(run(&edited, ("LOFT_C_REFUSE", "none")), *want, "edit {i}");
+        assert_eq!(run(&fresh, ("LOFT_C_REFUSE", "none")), *want, "fresh {i}");
+        let (of_edit, of_fresh) = (units(&edited), units(&fresh));
+        assert_eq!(of_fresh.len(), 3, "a unit for each library file");
+        for (name, text) in &of_fresh {
+            assert!(
+                of_edit.iter().any(|(n, t)| n == name && t == text),
+                "edit {i}: the unit of `{name}` is not a fresh build's"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&base);
 }

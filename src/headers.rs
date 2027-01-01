@@ -1260,7 +1260,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     data.value_structs
         .extend(header.value_structs.iter().map(|&i| placed[i as usize]));
     for (lambda, own, frame, host, field) in &header.fills {
-        data.placed_fills.push(crate::program_fills::FieldFill {
+        data.placed_fills.push(crate::data::FieldFill {
             host: host.clone(),
             field: field.clone(),
             lambda: placed[*lambda as usize],
@@ -2413,16 +2413,7 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
             .collect();
         let _ = writeln!(keys, "@closure_params {}", list.join(" "));
     }
-    for (i, attr, tp) in &header.shared {
-        let _ = writeln!(
-            keys,
-            "@shared {i}\t{attr}\t{}",
-            crate::ir_schema::type_to_json(tp)
-        );
-    }
-    for (lambda, own, frame, host, field) in &header.fills {
-        let _ = writeln!(keys, "@fills {lambda}\t{own}\t{frame}\t{host}\t{field}");
-    }
+    keys.push_str(&closure_lines(header));
     for tp in &header.vectors {
         let _ = writeln!(keys, "@vector {}", crate::ir_schema::type_to_json(tp));
     }
@@ -2434,6 +2425,49 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         keys.push('\n');
     }
     crate::file_access::write(format!("{path}.keys"), keys)
+}
+
+/// What the file's closures capture and where they are kept ([`Header::shared`],
+/// [`Header::fills`]), read back by [`read_closure_line`].
+fn closure_lines(header: &Header) -> String {
+    use std::fmt::Write as _;
+    let mut keys = String::new();
+    for (i, attr, tp) in &header.shared {
+        let _ = writeln!(
+            keys,
+            "@shared {i}\t{attr}\t{}",
+            crate::ir_schema::type_to_json(tp)
+        );
+    }
+    for (lambda, own, frame, host, field) in &header.fills {
+        let _ = writeln!(keys, "@fills {lambda}\t{own}\t{frame}\t{host}\t{field}");
+    }
+    keys
+}
+
+/// A line [`closure_lines`] wrote, or false.
+#[cfg(feature = "mmap")]
+fn read_closure_line(header: &mut Header, line: &str) -> bool {
+    if let Some(s) = line.strip_prefix("@fills ") {
+        let f: Vec<&str> = s.splitn(5, '\t').collect();
+        if let [lambda, own, frame, host, field] = f[..]
+            && let (Ok(l), Ok(o), Ok(w)) = (lambda.parse(), own.parse(), frame.parse())
+        {
+            header
+                .fills
+                .push((l, o, w, host.to_string(), field.to_string()));
+        }
+    } else if let Some(s) = line.strip_prefix("@shared ") {
+        let f: Vec<&str> = s.splitn(3, '\t').collect();
+        if let [i, attr, tp] = f[..]
+            && let (Ok(i), Ok(tp)) = (i.parse(), crate::ir_schema::type_from_json(tp))
+        {
+            header.shared.push((i, attr.to_string(), tp));
+        }
+    } else {
+        return false;
+    }
+    true
 }
 
 /// Name every file `header` holds — its uses, and the file of each position — by `name`.
@@ -2676,24 +2710,8 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
         if let Ok(tp) = crate::ir_schema::type_from_json(s) {
             header.keyed.push(tp);
         }
-    } else if let Some(s) = line.strip_prefix("@fills ") {
-        let f: Vec<&str> = s.splitn(5, '\t').collect();
-        if let [lambda, own, frame, host, field] = f[..]
-            && let (Ok(l), Ok(o), Ok(w)) = (lambda.parse(), own.parse(), frame.parse())
-        {
-            header
-                .fills
-                .push((l, o, w, host.to_string(), field.to_string()));
-        }
-    } else if let Some(s) = line.strip_prefix("@shared ") {
-        let f: Vec<&str> = s.splitn(3, '\t').collect();
-        if let [i, attr, tp] = f[..]
-            && let (Ok(i), Ok(tp)) = (i.parse(), crate::ir_schema::type_from_json(tp))
-        {
-            header.shared.push((i, attr.to_string(), tp));
-        }
     } else {
-        return false;
+        return read_closure_line(header, line);
     }
     true
 }

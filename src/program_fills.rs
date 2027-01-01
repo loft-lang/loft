@@ -12,7 +12,7 @@
 //! not read ([`given`]).  A sum that changed gives a type another layout, and the files built with
 //! the old one are built again (`program_layouts::disagreements`).
 
-use crate::data::{Data, EXIT_SLOT, Type};
+use crate::data::{Data, EXIT_SLOT, Holds, Type};
 use crate::database::Stores;
 use crate::headers::FileKeys;
 use crate::parser::vectors::FN_RECORD;
@@ -23,22 +23,6 @@ const FILLS: &str = "program.fills";
 
 /// The name of the record of a variable that closures share starts so.
 pub const CELL: &str = "__cell_";
-
-/// One closure written into a function field, in a program whose files are read or placed here.
-#[derive(Clone, Debug)]
-pub struct FieldFill {
-    /// The struct or variant that declares the field, by key ([`host_key`]), and the field.
-    pub host: String,
-    pub field: String,
-    pub lambda: u32,
-    /// The closure's own record, and the one of the field, which the closure builds.
-    pub own: u32,
-    pub record: u32,
-    /// The function the closure is written in.
-    pub frame: u32,
-    /// Each slot of the closure's own record with the slot of the field's that holds it.
-    pub slots: Vec<(String, String)>,
-}
 
 /// How a slot of a closure another file writes lies in the record: all a file needs of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,54 +48,6 @@ pub struct Given {
     pub frame: String,
     pub slots: Vec<(String, Slot, Holds)>,
 }
-
-/// What a capture holds that decides how the field's record is filled and released, wherever a
-/// closure of the field is written.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Holds {
-    /// Something with a release of its own (`Data::type_owns_droppable_anywhere`).
-    pub hook: bool,
-    /// A generator (`Data::type_holds_generator`).
-    pub generator: bool,
-}
-
-impl Holds {
-    /// The ending that says so, in the sum and in the name of a record that stands for one of a
-    /// file not read here.
-    #[must_use]
-    pub fn mark(self) -> String {
-        let marks = [(self.hook, 'h'), (self.generator, 'g')];
-        (marks.iter().filter(|(holds, _)| *holds).map(|(_, m)| *m)).collect()
-    }
-
-    /// What a value of type `tp` holds.
-    #[must_use]
-    pub fn of_type(data: &Data, tp: &Type) -> Holds {
-        Holds {
-            hook: data.type_owns_droppable_anywhere(tp),
-            generator: data.type_holds_generator(tp),
-        }
-    }
-
-    fn of_mark(mark: &str) -> Holds {
-        Holds {
-            hook: mark.contains('h'),
-            generator: mark.contains('g'),
-        }
-    }
-
-    /// What the record named `name` stands for, [`STAND_IN`] and a mark at its end.
-    #[must_use]
-    pub fn of_record(name: &str) -> Holds {
-        match name.strip_prefix(STAND_IN) {
-            Some(rest) => Self::of_mark(rest.rsplit('_').next().unwrap_or_default()),
-            None => Holds::default(),
-        }
-    }
-}
-
-/// The name of a record that stands for a capture of a file that is not read here starts so.
-pub const STAND_IN: &str = "__unread_";
 
 /// The key of struct or variant `d`: the same in every process of a build.
 #[must_use]

@@ -13,9 +13,12 @@
 //! the same.
 
 use super::Parser;
-use crate::data::{Attribute, DefType, Deps, EXIT_SLOT, IntegerSpec, PROGRAM_RECORD, Type};
+use crate::data::{
+    Attribute, DefType, Deps, EXIT_SLOT, FieldFill, Holds, IntegerSpec, PROGRAM_RECORD, STAND_IN,
+    Type,
+};
 use crate::headers::FileKeys;
-use crate::program_fills::{CELL, FieldFill, Given, Holds, STAND_IN, Slot, host_key};
+use crate::program_fills::{CELL, Given, Slot, host_key};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The numbers that stand for the functions of files this process does not read: no definition

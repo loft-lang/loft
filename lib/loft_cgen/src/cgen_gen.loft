@@ -94,7 +94,7 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
   w.yields += 1;
   k = w.yields;
   line(w, ind, "fr->state = {k};");
-  line(w, ind, "LOFT_SAVE{w.index};");
+  line(w, ind, "LOFT_SAVE{frame_name(x, w)};");
   line(w, ind, "return;");
   line(w, 0, "loft_y{k}:;");
 }
@@ -852,7 +852,7 @@ fn collect_pairs(x: Cx, w: W, stores: vector<text>, n: ir::Node, out: vector<tex
 // `write_gen`: after the body is written into `w` — the creator's body as the text, and the
 // frame, the resume and the release as the parts.
 pub fn write_gen(x: Cx, w: W, code: ir::Node, name: text, list: text) -> Written {
-  d = w.index;
+  d = frame_name(x, w);
   line(w, 0, "loft_gen_end:");
   epilogue(w, 1);
   line(w, 1, "fr->done = 1;");
@@ -925,7 +925,7 @@ pub fn write_gen(x: Cx, w: W, code: ir::Node, name: text, list: text) -> Written
     }
   }
   bodies += release(x, w, fields, holds);
-  creator = creator_text(w, fields, holds);
+  creator = creator_text(x, w, fields, holds);
   creator += "    return loft_gen_new(cx, fr, loft_resume{d}, loft_genfree{d});\n";
   // A tuple shape among the fields is numbered by the unit's tuple structs.
   Written { text: resolve_tuples(x, creator), refused: "", name: name, ret: "loft_ref", list: resolve_tuples(x, list), storage: "static", generator: true, gen_decls: resolve_tuples(x, decls), gen_bodies: resolve_tuples(x, bodies) }
@@ -966,10 +966,16 @@ fn frame_saves(x: Cx, w: W, code: ir::Node, fields: vector<Field>, vars: integer
   saves
 }
 
+// What the names of the generator's frame and routines end with: its number, and in a unit of a
+// split build its name, since a function's number differs from process to process.
+fn frame_name(x: Cx, w: W) -> text {
+  if x.split_units { "_{cgen_names::c_name_mode(x.b, x.dups, w.index, x.per_file)}" } else { "{w.index}" }
+}
+
 // The release: a generator stopped before its end still holds its texts — its own, the ones
 // its tuples hold, and its copies of text arguments — and the stores it owns.
 fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
-  d = w.index;
+  d = frame_name(x, w);
   out = "static void loft_genfree{d}(loft_cx *cx, void *frp) {{\n    loft_gen{d} *fr = (loft_gen{d} *) frp;\n    if (!fr->done) {{\n";
   for f in fields {
     if f.shape == "text" && !f.param {
@@ -1032,8 +1038,8 @@ fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
 
 // The creator: the frame, its arguments — a text copied, since the generator outlives the
 // caller's view — and every other field at its initial value.
-fn creator_text(w: W, fields: vector<Field>, holds: vector<text>) -> text {
-  d = w.index;
+fn creator_text(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
+  d = frame_name(x, w);
   out = "    loft_gen{d} *fr = (loft_gen{d} *) calloc(1, sizeof *fr);\n    if (!fr) {{ fputs(\"loft: out of memory\\n\", stderr); abort(); }}\n";
   for f in fields {
     if f.param {

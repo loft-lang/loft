@@ -13,10 +13,9 @@
 //! process that links the program compares those with its own ([`disagreements`]); a file whose
 //! unit disagrees was generated for another program than this one, and is built again.
 
-use crate::data::{Data, DefType, Deps, Type};
+use crate::data::{Data, DefType, Deps, Holds, Type};
 use crate::database::{Parts, Stores};
 use crate::headers::{FileKeys, type_names};
-use crate::program_fills::Holds;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 

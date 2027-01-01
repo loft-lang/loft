@@ -13,7 +13,7 @@
 //! owner gives and every form has an ask ([`unsettled`]); a file where that does not hold is built
 //! again.
 
-use crate::data::Data;
+use crate::data::{Ask, Data};
 use crate::headers::FileKeys;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -25,24 +25,6 @@ pub const ASKS: &str = "asks";
 
 /// The answer to an ask whose owner has not been built with it.
 pub const UNANSWERED: &str = "?";
-
-/// Which form of which function: its key, the place it is to follow (`Parser::ask_of`) and
-/// whether a written place asks (those are followed after the walks).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Ask {
-    pub function: String,
-    pub place: String,
-    pub writes: bool,
-}
-
-/// The asks of the files a process reads.
-#[derive(Clone, Default)]
-pub struct Asks {
-    /// By the file that asks, the file that owns the function, and the ask: the answer used.
-    pub asked: BTreeMap<(u16, u16, Ask), String>,
-    /// The answers given to files this process does not read, by the owner.
-    pub answered: BTreeMap<(u16, Ask), String>,
-}
 
 /// One file's asks as they are stored.
 #[derive(Default)]

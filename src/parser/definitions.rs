@@ -8,7 +8,7 @@ use super::{
     is_op, is_upper, rename, v_block, v_if,
 };
 use crate::data::AliasFact;
-use crate::program_fills::STAND_IN;
+use crate::data::STAND_IN;
 use crate::variables::VarName;
 
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.

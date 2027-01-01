@@ -6334,16 +6334,17 @@ fn a_package_files_unpublished_function_links_from_its_unit_built_alone() {
     );
 }
 
-/// `@FR-L-Escape` (@PLN249) — a fn field a capturing lambda is assigned to holds the lambda's
-/// closure record beside it, so its type's layout follows from the file that writes the
-/// lambda, here the program.  The library's unit built alone lays the type out without the
-/// record: the per-file build is refused and the whole build answers.  The answers by hand:
-/// `run` gives `f(1.0) + n`, `1 + 5 + 41` = 47, then `1 + 5 + 51` = 57.
+/// `@FR-L-Escape` — a fn field a capturing lambda is assigned to holds the lambda's closure
+/// record beside it, so its type's layout follows from the file that writes the lambda, here the
+/// program's own, built last.  The library is laid out for it and is built again alone at an edit,
+/// with no build of the whole program.  The answers by hand: `run` gives `f(1.0) + n`,
+/// `1 + 5 + 41` = 47, then `1 + 5 + 51` = 57.
 /// @falsified-at 8315554e6e: the second build fails to link, `t_3Ctx_OpDropAll_m…` undefined;
 /// with that cascade linked, the lambda's capture reads null.
+/// @falsified-at 1e20e39a14: refused, and the whole build answers.
 #[test]
-fn a_closure_another_file_puts_in_a_types_fn_field_builds_whole() {
-    let (first, second, _) = answers_around_a_library_edit(
+fn a_closure_another_file_puts_in_a_types_fn_field_is_built_per_file() {
+    let (first, second, fronts) = answers_around_a_library_edit(
         "cascade_alone",
         &[
             (
@@ -6364,6 +6365,7 @@ fn a_closure_another_file_puts_in_a_types_fn_field_builds_whole() {
     );
     assert_eq!(first, "47");
     assert_eq!(second, "57");
+    assert_eq!(fronts, ["lib/pk.loft"], "the edited library alone");
 }
 
 /// `@FR-F-Package` (@PLN249) — a library file's warnings are said by every build of the program
