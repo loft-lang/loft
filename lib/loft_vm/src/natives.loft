@@ -1433,10 +1433,8 @@ fn native_upgrade_owed_ref(nh: integer, stk: integer, sp0: integer, _io: vector<
 
 // `light`'s branch for `nh == N_YIELD_FRAME`.
 fn native_yield_frame(_nh: integer, _stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
-  sp = sp0;
   // The frame-yield flag only a host's frame loop reads; a run from an image has none.
-  sp = sp;
-  sp
+  sp0
 }
 
 // `light`'s branch for `nh == N_TEXT_RFIND`.

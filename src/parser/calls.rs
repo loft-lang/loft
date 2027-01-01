@@ -359,9 +359,15 @@ impl Parser {
         // Unknown/MAX with no side effect, so it falls through to "Unknown function"
         // exactly as before).
         if d_nr == u32::MAX {
+            // (A call the compiler writes, `__cursor_vector(…)`, reaches the library's own.)
+            let free = if written {
+                self.called_def(source, name)
+            } else {
+                self.data.source_nr(source, &format!("n_{name}"))
+            };
             if self.first_pass {
                 let g_nr = if method_template == u32::MAX {
-                    let g = self.data.source_nr(source, &format!("n_{name}"));
+                    let g = free;
                     if g != u32::MAX && self.data.def(g).def_type() == DefType::Generic {
                         g
                     } else {
@@ -381,7 +387,7 @@ impl Parser {
                 }
             } else {
                 d_nr = if method_template == u32::MAX {
-                    self.try_generic_instantiation(source, name, types)
+                    self.try_generic_instantiation(free, name, types)
                 } else {
                     self.instantiate_template(method_template, name, types)
                 };
@@ -393,7 +399,7 @@ impl Parser {
                 // author at the call instead.  Answer the declared return, so the rest of the
                 // expression types as written.
                 let g_nr = if method_template == u32::MAX {
-                    self.data.source_nr(source, &format!("n_{name}"))
+                    free
                 } else {
                     method_template
                 };

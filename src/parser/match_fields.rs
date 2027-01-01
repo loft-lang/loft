@@ -829,35 +829,19 @@ impl Parser {
 
     /// Parse a match pattern literal (integer, float, text, boolean) and optionally
     /// a range suffix `..` or `..=`. Returns the pattern Value and its type.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one literal grammar: each literal kind and its optional range suffix share the type check and the diagnostics"
-    )]
     fn parse_match_pattern(&mut self, subject_type: &Type, subject_var: u16) -> (Value, Type) {
-        // INC#31: reject open-start ranges (`..hi =>`) in match arms with a
-        // useful diagnostic.  The range-pattern codegen further down assumes
-        // both `lo` and `hi` are real values — an absent `lo` would be
-        // silently encoded as Value::Null and either never match
-        // (interpreter) or crash native codegen.
-        if self.lexer.peek_token("..") {
-            // About the token the parser is HOLDING — the `..` that opens the pattern,
-            // consumed just below.  So this site names its position rather than taking
-            // `report_pos`'s consumed-source default, which is the `{` of the `match`
-            // on the line above.
-            let at = self.lexer.peek().clone();
-            self.lexer.specific(
-                &at,
-                Level::Error,
-                "open-ended range pattern `..hi` is not supported in match arms — \
-                 write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), \
-                 or use a guard like `n if n < hi`",
-            );
-            // Consume the `..` so the rest of the arm parses cleanly.
-            self.lexer.token("..");
-            self.lexer.has_token("=");
-            let mut hi = Value::Null;
-            self.expression(&mut hi);
-            return (Value::Boolean(false), Type::Boolean);
+        // `@FR-P-Range` — `..hi` and `..=hi`: every value up to the end, an absent one not among
+        // them (a null orders below every value).
+        let at = self.lexer.peek().clone();
+        if self.lexer.has_token("..") {
+            let inclusive = self.lexer.has_token("=");
+            if self.at_range_end() {
+                self.refuse_range_without_end(&at, inclusive);
+                return (Value::Boolean(false), Type::Boolean);
+            }
+            let (hi, _, incompatible) = self.pattern_value(subject_type);
+            let bound = Some((hi, inclusive));
+            return self.range_pattern(None, bound, subject_type, subject_var, incompatible);
         }
         // @FR-G-Pat-Group — a `( … )` in a pattern is a GROUP: `(2 | 3)` is the alternation and
         // `(2..=5)` the range, one condition either way.  Handed to `expression` it was a value:
@@ -901,6 +885,119 @@ impl Parser {
             self.skip_braced_block();
             return (Value::Boolean(false), Type::Boolean);
         }
+        let (lit, lit_type, incompatible) = self.pattern_value(subject_type);
+        // `@FR-P-Range` — `lo..hi`, `lo..=hi`, and `lo..`, which takes the largest value too.
+        let at = self.lexer.peek().clone();
+        if self.lexer.has_token("..") {
+            let inclusive = self.lexer.has_token("=");
+            if self.at_range_end() {
+                if inclusive {
+                    self.refuse_range_without_end(&at, true);
+                }
+                return self.range_pattern(
+                    Some(lit),
+                    None,
+                    subject_type,
+                    subject_var,
+                    incompatible,
+                );
+            }
+            let mut hi = Value::Null;
+            let hi_neg = self.lexer.has_token("-");
+            let hi_tp = self.pattern_operand(&mut hi);
+            if hi_neg && !self.first_pass {
+                hi = self.single_op("-", hi, hi_tp);
+            }
+            let bound = Some((hi, inclusive));
+            self.range_pattern(Some(lit), bound, subject_type, subject_var, incompatible)
+        } else if incompatible {
+            (
+                v_block(vec![Value::Boolean(false)], Type::Boolean, "range_pattern"),
+                Type::Boolean,
+            )
+        } else {
+            (lit, lit_type)
+        }
+    }
+
+    /// A range pattern that opens `at` and lacks the value it needs: a `..=` its end, and a `..`
+    /// with no start an end.
+    fn refuse_range_without_end(&mut self, at: &crate::lexer::LexResult, inclusive: bool) {
+        self.lexer.specific(
+            at,
+            Level::Error,
+            if inclusive {
+                "`..=` needs the value the range ends with — write `lo..` for a range without an end"
+            } else {
+                "`..` alone is no range — write `_` for any value, or give the range a start or an end"
+            },
+        );
+    }
+
+    /// Does a range pattern end at the cursor, so that the side it stands at is open?
+    pub(super) fn at_range_end(&self) -> bool {
+        ["=>", "|", "if", ",", ")", "]", "}"]
+            .iter()
+            .any(|t| self.lexer.peek_token(t))
+    }
+
+    /// `@FR-P-Range` — does a range without a start (`..0`, `..=LOW`) open at the cursor?  In a list
+    /// or a tuple, a `..` with a value behind it is a range, and one with a name or nothing behind it
+    /// is the rest.
+    pub(super) fn peek_open_start(&mut self) -> bool {
+        if !self.lexer.peek_token("..") {
+            return false;
+        }
+        let link = self.lexer.link();
+        self.lexer.cont();
+        let open = self.lexer.peek_token("=")
+            || self.peek_is_slice_literal()
+            || self
+                .peek_capital_name()
+                .is_some_and(|name| super::is_upper(&name));
+        self.lexer.revert(link);
+        open
+    }
+
+    /// The test of a range pattern over `subject_var`, either side left out where it is open.
+    /// A dead `false` where a bound has a type the subject never holds: that is reported already.
+    fn range_pattern(
+        &mut self,
+        lo: Option<Value>,
+        hi: Option<(Value, bool)>,
+        subject_type: &Type,
+        subject_var: u16,
+        incompatible: bool,
+    ) -> (Value, Type) {
+        let types = [subject_type.clone(), subject_type.clone()];
+        let hi_cond = hi.map(|(hi, inclusive)| {
+            let mut cond = Value::Null;
+            let op = if inclusive { "<=" } else { "<" };
+            self.call_op(&mut cond, op, &[Value::Var(subject_var), hi], &types);
+            cond
+        });
+        let lo_cond = if let Some(lo) = lo {
+            let mut cond = Value::Null;
+            self.call_op(&mut cond, "<=", &[lo, Value::Var(subject_var)], &types);
+            cond
+        } else {
+            let absent = self.null_pattern_test(Value::Var(subject_var), subject_type);
+            v_if(absent, Value::Boolean(false), Value::Boolean(true))
+        };
+        let cond = match hi_cond {
+            _ if incompatible => Value::Boolean(false),
+            Some(hi_cond) => v_if(lo_cond, hi_cond, Value::Boolean(false)),
+            None => lo_cond,
+        };
+        (
+            v_block(vec![cond], Type::Boolean, "range_pattern"),
+            Type::Boolean,
+        )
+    }
+
+    /// One value a pattern names — a literal, a constant, a range's bound — with its type, and
+    /// whether that type can never be the subject's, which is reported here.
+    fn pattern_value(&mut self, subject_type: &Type) -> (Value, Type, bool) {
         let pat_pos = *self.lexer.pos();
         let mut lit = Value::Null;
         let negate = self.lexer.has_token("-");
@@ -961,64 +1058,7 @@ impl Parser {
                 lit_type.source_name(&self.data)
             );
         }
-        // check for range pattern `lo..hi` or `lo..=hi`.
-        if self.lexer.has_token("..") {
-            let inclusive = self.lexer.has_token("=");
-            // INC#31: reject open-end range `lo..` in match arms — same
-            // silent-never-matches / native-codegen-crash trap as open-start.
-            if self.lexer.peek_token("=>")
-                || self.lexer.peek_token("|")
-                || self.lexer.peek_token("if")
-            {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "open-ended range pattern `lo..` is not supported in match arms — \
-                     write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), \
-                     or use a guard like `n if n >= lo`"
-                );
-                return (Value::Boolean(false), Type::Boolean);
-            }
-            let mut hi = Value::Null;
-            let hi_neg = self.lexer.has_token("-");
-            let hi_tp = self.pattern_operand(&mut hi);
-            if hi_neg && !self.first_pass {
-                hi = self.single_op("-", hi, hi_tp);
-            }
-            let mut lo_cond = Value::Null;
-            self.call_op(
-                &mut lo_cond,
-                "<=",
-                &[lit, Value::Var(subject_var)],
-                &[subject_type.clone(), subject_type.clone()],
-            );
-            let mut hi_cond = Value::Null;
-            self.call_op(
-                &mut hi_cond,
-                if inclusive { "<=" } else { "<" },
-                &[Value::Var(subject_var), hi],
-                &[subject_type.clone(), subject_type.clone()],
-            );
-            let range_cond = v_if(lo_cond, hi_cond, Value::Boolean(false));
-            // An incompatible pattern type can never match (see above): the range
-            // bounds were consumed for a clean parse, but the condition is dead.
-            let cond = if incompatible {
-                Value::Boolean(false)
-            } else {
-                range_cond
-            };
-            (
-                v_block(vec![cond], Type::Boolean, "range_pattern"),
-                Type::Boolean,
-            )
-        } else if incompatible {
-            (
-                v_block(vec![Value::Boolean(false)], Type::Boolean, "range_pattern"),
-                Type::Boolean,
-            )
-        } else {
-            (lit, lit_type)
-        }
+        (lit, lit_type, incompatible)
     }
 
     /// `@FR-W-Lit` — a decimal literal in a PATTERN is typed as the same literal in an
@@ -1073,15 +1113,19 @@ impl Parser {
         let mut covers: Vec<Cover> = Vec::new();
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
+        let mut absent_left = subject_nullable;
+
         let mut arm_at = None;
         while self.arm_follows(&mut arm_at) {
             let arm_pos = *self.lexer.peek_pos();
             let cover = self.peek_scalar_cover(subject_type);
+            let null_head = self.lexer.peek_token("null");
 
             // Parse pattern: literal, `true`, `false`, `_`, `name @ pattern`, or string.
             let mut pattern_val: Option<Value> = None;
             let mut is_wildcard = false;
             let mut arm_bindings: Vec<Value> = Vec::new();
+            let mut whole = None;
 
             // null pattern — matches when subject is null.  `!` is the null test of every
             // scalar but one: on a boolean it is the negation, so a `null` arm took `false`
@@ -1125,11 +1169,12 @@ impl Parser {
                     // @FR-P-Cap at the arm root — `name: pattern` (and the older `name @ pattern`)
                     // binds the subject and the sub-pattern still tests it; `name: _` is the
                     // catch-all that binds it.
-                    let bind_nr = self.pattern_binding(&id, subject_type);
+                    let absent = absent_left && self.at_wildcard();
+                    let bind_nr = self.subject_binding(&id, subject_type, absent);
+                    whole = absent.then_some(bind_nr);
                     self.vars.defined(bind_nr);
                     arm_bindings.push(v_set(bind_nr, Value::Var(v)));
-                    if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
-                    {
+                    if self.at_wildcard() {
                         self.lexer.has_identifier();
                         is_wildcard = true;
                     } else {
@@ -1138,7 +1183,8 @@ impl Parser {
                     }
                 } else {
                     // Bare identifier without `@` — wildcard binding (binds subject to name).
-                    let bind_nr = self.pattern_binding(&id, subject_type);
+                    let bind_nr = self.subject_binding(&id, subject_type, absent_left);
+                    whole = Some(bind_nr);
                     self.vars.defined(bind_nr);
                     arm_bindings.push(v_set(bind_nr, Value::Var(v)));
                     is_wildcard = true;
@@ -1173,6 +1219,7 @@ impl Parser {
             if guard_opt.is_none() {
                 covers.push(cover);
             }
+            absent_left &= !self.takes_absent(null_head, whole, guard_opt.as_ref());
 
             self.expect_match_arm_arrow();
             let mut arm_code = Value::Null;
@@ -1455,7 +1502,7 @@ impl Parser {
         if self.lexer.peek_token(":") {
             self.lexer.cont(); // `:`
             if let LexItem::Identifier(rule) = self.lexer.peek().has.clone() {
-                let fn_nr = self.data.def_nr(&format!("n_{rule}"));
+                let fn_nr = self.called_def(u16::MAX, &rule);
                 // On the first pass a rule written further down the file is not defined yet.
                 // A lower-case name that names nothing else cannot be a variant or a type here,
                 // so it is read as that rule: the binding it makes must be the same variable

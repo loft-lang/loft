@@ -57,6 +57,8 @@ nullable-store warning: [WARNING_FIXES.md](WARNING_FIXES.md).
 | `coalesce-default-type-mismatch` | error | A `??` default is not assignable where the value's type is expected. | Cast the default, or give it a matching type; a `boolean` default after a comparison is precedence — `??` binds looser, so parenthesise `(x ?? d) == y`. | C · `@F2` |
 | `default-as-divisor` | error | A `?` that ends the right side of `/`, `%`, `/=` or `%=` between two numbers: it defaults the divisor to 0, never the answer (`@FR-N-Default-Div`). `a / (b?)` in brackets is left alone. | Default the answer: `(a / b)?`, `a = (a / b)?`. | C · `@F2` |
 | `coalesce-of-a-test` | warning | A `??` whose left side is an unparenthesised comparison, `&&` or `||`: `??` binds looser than all three, so it coalesces the whole test, which is never null, and its default never runs (`a && b ?? d > c` reads `(a && b) ?? (d > c)`). A parenthesised test before `??` is left alone; a default of another type is still `coalesce-default-type-mismatch`. | Parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`. | C · `@F2` |
+| `self-compare` | warning | Both sides of `==`, `!=`, `<`, `<=`, `>` or `>=` name one variable, or one field, element or tuple member of it: the answer is always the same, for a null equals a null and a NaN is one (`(E-Eq)`).  Quiet where a side calls a function, and where the order is the type's own `operator compare`. | Name the other value; to ask whether a value is there, write `x != null`. | C · `@F1` |
+| `self-assign` | warning | The right side of a plain `=` is the place it is written to (`p.x = p.x;`), which changes nothing (`(E-Asgn)`).  Quiet under an `else` arm, which asks whether the write can take, and for a value whose copy takes a lease. | Delete the statement, or name the value that was meant. | C · `@F15` |
 | `ordering-of-a-nullable` | warning | An ordering (`<`, `<=`, `>`, `>=`) has an operand typed `τ?`: a null orders below every value (`(E-NullArg)`), so the test answers for a missing value as for the lowest one — `p.age < 18` is true for a person with no age.  An operand a guard, `??` or `!` discharged reads as `τ` and draws nothing; a `null` literal operand is not said, and neither is a null in a non-null `τ` (an overflow). | Give a missing value its stand-in, `(x ?? d) < y`; or test it first, `x != null && x < y`, or `x!` where it cannot be null. | C C · `@F2` `@F1` |
 | `shift-amount-out-of-range` | error | A constant shift outside `0..=63`, which has no defined result. | Shift by an amount inside the range. | C C · `@F37` `@F2` |
 | `c-binding-not-interpretable` | error | A `#c` binding takes more C arguments than the contract covers (`MAX_C_ARITY`, 32) — refused on BOTH backends, at the declaration in your own code and at any call site. | Wrap it in an ANSI-C shim taking at most 32 parameters. | M · `@F92` |
@@ -782,6 +784,8 @@ within the bar) ·
 `LOFT_NO_DROPPED_RESULT` (`dropped-result`, a WARNING by @C201: a statement that calls a
 routine answering a value and reads nothing of it, where `_ = f()` is the cure, or that does
 nothing) ·
+`LOFT_NO_SELF_PLACE` (`self-compare` and `self-assign`, WARNINGS: a comparison with one place on
+both sides, and a place assigned to itself) ·
 `LOFT_NO_LOOP_WITHOUT_END` (`loop-without-end` and `stale-loop-mark`, WARNINGS by @C199: a loop
 with no end of its own that carries none of `#ends`, `#bound`, `#endless`, and a marker over a
 `for` that ends of its own) ·

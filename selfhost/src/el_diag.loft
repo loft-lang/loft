@@ -1112,7 +1112,7 @@ fn expr_roots_in_const_place_call(cx: el::El, b: ir::Bundle, idx: integer?) -> t
         if f != null {
           match cx.p.nodes[f!]! {
             SName { name: cfn, member: cm } => if cm == "" {
-              d = el::def_nr(cx, "n_{cfn}");
+              d = el::named_fn(cx, cfn);
               if d >= 0 && el::def(cx, d).returned_const { return cfn; }
             },
             _ => {}
@@ -1258,6 +1258,7 @@ fn walk_fn_syn_diags(
     }
     SBlock { stmts } => {
       saved_live = len(st.live_vars);
+      saved_consts = len(st.consts);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
       term_kind = "";
@@ -1279,6 +1280,9 @@ fn walk_fn_syn_diags(
         }
       }
       pop_block_live(cx, st, saved_live, saved_plain, saved_amp, true);
+      // `@FR-B-Scope`: a name is `const` for its own block.
+      #decreases len(st.consts) - saved_consts
+      while len(st.consts) > saved_consts { st.consts.remove(len(st.consts) - 1); }
     }
     SStmt { e: se, semi } => {
       if se != null {
@@ -2745,7 +2749,7 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
     return;
   }
   on: vector<text> = [for md in e.b.data.definitions if method_receiver(md.name, name) != "" { method_receiver(md.name, name) }];
-  if len(on) > 0 && el::def_nr(e, "n_{name}") < 0 {
+  if len(on) > 0 && el::named_fn(e, name) < 0 {
     // (`method_receivers_named`: sorted, each once.)
     seen: sorted<Receiver[named]> = [];
     for o in on { if seen[o] == null { seen += [Receiver { named: o }]; } }
@@ -4034,8 +4038,7 @@ pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
   #ends "each source is pushed once, when it is first seen"
   while len(todo) > 0 {
     s = todo[len(todo) - 1]!;
-    // loft#3665: slice assignment while Rust builds stage 0; el_ex_loop carries the comprehension cure.
-    todo = todo[0..len(todo) - 1];
+    todo = [for t in todo[0..len(todo) - 1] { t }];
     for pi in e.applied_imports {
       lib = pi.lib_source;
       if pi.for_source == s && lib >= 0 && lib != el::STD_SOURCE && lib != pi.for_source && !seen.contains(lib) {

@@ -188,8 +188,13 @@ fn test_self_slice_comprehension_keeps_leading_elements() {
   todo = [10, 20, 30];
   todo = [for t in todo[0..len(todo) - 1] { t }];
   assert("{todo}" == "[10,20]", "single self slice pop: {todo}");
-  // Multi-round local `todo = [for t in todo[0..len(todo) - 1] { t }]` inside a loop is loft#3665
-  // in Rust's vector comprehension lowering (already cured in the port's el_ex_loop).
+  seen: vector<integer> = [];
+  #ends "each round takes one item off `todo`"
+  while len(todo) > 0 {
+    seen += [todo[len(todo) - 1]!];
+    todo = [for t in todo[0..len(todo) - 1] { t }];
+  }
+  assert("{seen}" == "[20,10]", "self slice pop in a loop: {seen}");
   got = bfs_field_slice_pop();
   assert("{got}" == "[0,2,1]", "field slice pop in loop: {got}");
 }

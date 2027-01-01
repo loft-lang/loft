@@ -8,6 +8,32 @@
 
 use super::{Level, Parser, Type, Value, diagnostic_format};
 
+/// `LOFT_NO_SELF_PLACE=1` switches `self-compare` and `self-assign` off.
+fn told_of_itself() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_SELF_PLACE").is_none())
+}
+
+/// Do `a` and `b` name one variable, or one field, element or tuple member of it?
+pub(super) fn same_named(data: &crate::data::Data, a: &Value, b: &Value) -> bool {
+    fn of_variable(v: &Value) -> bool {
+        match v.unspan() {
+            Value::Var(_) => true,
+            Value::Call(_, args) => args.first().is_some_and(of_variable),
+            _ => false,
+        }
+    }
+    match (a.unspan(), b.unspan()) {
+        (x @ Value::TupleGet(..), y) => x == y,
+        // (`fit::same_place` has no read of a character of a text.)
+        (Value::Call(d, xs), Value::Call(e, ys))
+            if d == e && data.def(*d).name() == "OpTextCharacter" =>
+        {
+            same_named(data, &xs[0], &ys[0]) && super::fit::same_place(data, &xs[1], &ys[1])
+        }
+        (x, y) => of_variable(x) && super::fit::same_place(data, x, y),
+    }
+}
+
 impl Parser {
     /// @PLN110 3a — warn on `for i in 0..len(s) { … s.byte_at(i) … }`.
     ///
@@ -259,6 +285,93 @@ impl Parser {
             edit: None,
             concept: "functions",
             concept_ref: "@F16",
+        });
+    }
+
+    /// The two sides of a comparison are parsed, the second from `at` to the cursor: do they name
+    /// one place?  Asked before either is converted for the operator.
+    pub(super) fn note_compared_twice(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        at: &crate::lexer::Position,
+    ) {
+        self.compared_twice = (!self.first_pass && same_named(&self.data, left, right))
+            .then(|| self.lexer.text_between(at, self.lexer.peek_pos()))
+            .flatten()
+            .map(|name| (name, *at));
+    }
+
+    /// `@FR-E-Eq` (loft#3675) — a value compared with itself has one answer, whatever the value
+    /// is: a null equals a null, and a NaN is one.  `code` is the comparison as it became: one that
+    /// calls an operator of the program's own is the program's to answer.
+    pub(super) fn warn_compared_with_itself(&mut self, operator: &str, code: &Value) {
+        let Some((name, at)) = self.compared_twice.take().filter(|_| told_of_itself()) else {
+            return;
+        };
+        if code.any_node(&mut |n| match n {
+            Value::Call(d, _) => self.data.def(*d).source != crate::data::STD_SOURCE,
+            Value::CallRef(..) => true,
+            _ => false,
+        }) {
+            return;
+        }
+        let equality = matches!(operator, "==" | "!=");
+        let hint = if equality {
+            format!(" — write `{name} != null` to test that a value is there")
+        } else {
+            String::new()
+        };
+        diagnostic_at!(
+            self.lexer,
+            &at,
+            Level::Warning,
+            code = "self-compare",
+            "`{name}` is compared with itself, so the answer is always the same{hint}"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: if equality {
+                format!("write `{name} != null`")
+            } else {
+                "name the other value".to_string()
+            },
+            condition: Some(if equality {
+                "the test was meant to ask whether a value is there".to_string()
+            } else {
+                "only you know which value was meant".to_string()
+            }),
+            edit: None,
+            concept: "nullable values",
+            concept_ref: "@F1",
+        });
+    }
+
+    /// `@FR-E-Asgn` (loft#3675) — the right side, from `at` to the cursor, is the place it is
+    /// written to.
+    pub(super) fn warn_self_assign(&mut self, at: &crate::lexer::Position) {
+        let Some(name) = self.lexer.text_between(at, self.lexer.peek_pos()) else {
+            return;
+        };
+        // A record written out is built in the place itself, so its value IS the place; and a
+        // write with an `else` arm asks whether it can take.
+        if name.contains('{') || self.lexer.peek_token("else") || !told_of_itself() {
+            return;
+        }
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "self-assign",
+            "`{name}` is assigned to itself, which changes nothing"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "delete the statement, or name the other value".to_string(),
+            condition: Some("only you know which value was meant".to_string()),
+            edit: None,
+            concept: "assignment",
+            concept_ref: "@F15",
         });
     }
 

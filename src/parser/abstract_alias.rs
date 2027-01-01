@@ -497,7 +497,7 @@ impl Parser {
             self.pending_lambda_facts = vec![(**inner).clone()];
             return;
         }
-        let mut callee = self.data.def_nr(&format!("n_{name}"));
+        let mut callee = self.called_def(u16::MAX, name);
         if callee == u32::MAX && matches!(before.first(), Some(AliasFact::Vector(_))) {
             callee = self.data.def_nr(&format!("t_6vector_{name}"));
         }

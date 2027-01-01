@@ -196,7 +196,7 @@ impl Parser {
     /// wrapped in a lambda is.  The cure is the `fn(…)` form, because naming a type inside
     /// the `|x|` shorthand is refused (@C62).
     pub(crate) fn generic_value_refusal(&self, name: &str) -> Option<String> {
-        let g = self.data.def_nr(&format!("n_{name}"));
+        let g = self.called_def(u16::MAX, name);
         (g != u32::MAX && self.data.def_type(g) == DefType::Generic).then(|| {
             format!(
                 "`{name}` is a generic function, and a generic is not a function VALUE — it has \
@@ -331,7 +331,7 @@ impl Parser {
             return None;
         };
         let nm = self.vars.name(*v);
-        let d_nr = self.data.def_nr(&format!("n_{nm}"));
+        let d_nr = self.called_def(u16::MAX, nm);
         if d_nr == u32::MAX || !matches!(self.data.def_type(d_nr), DefType::Function) {
             return None;
         }
@@ -768,6 +768,32 @@ impl Parser {
             &self.rebind_names(old).1,
             self.vars.name_kind(old),
         )) != u16::MAX
+    }
+
+    /// The type a binding of its own starts with where its value is a `tp`: that type, and none for
+    /// a `&` to anything but a record, a link whose own type its bind makes.
+    pub(crate) fn type_before_link(link: bool, tp: &Type) -> Type {
+        match tp.base() {
+            _ if !link => tp.clone(),
+            Type::Reference(..) | Type::Enum(_, true, _) => tp.clone(),
+            _ => Type::Unknown(0),
+        }
+    }
+
+    /// `@FR-B-Scope` — is a bind after the binding `v` has ended, a `&` one where `link` says so, a
+    /// variable of its own by how the two are spelled?  Being a link is of the binding
+    /// (`@FR-B-Ref-Alias`), and so is being `const`: where either is one, the later bind takes
+    /// nothing over (loft#3693, loft#3694).  Two links to a text stay one variable, which keeps
+    /// the kind of place it names across the arms of an `if` (`@FR-B-Ref-Repoint`); `tp` is the
+    /// type of the later bind.  `LOFT_NO_LINK_SPLIT=1` keeps the one variable always.
+    pub(crate) fn spelled_apart(&self, v: u16, link: bool, tp: &Type) -> bool {
+        let is_text = |t: &Type| matches!(t.peel_link(), Type::Text(_));
+        let texts = is_text(tp) && is_text(self.vars.tp(v));
+        !crate::keys::env_set("LOFT_NO_LINK_SPLIT")
+            && self
+                .bound_as
+                .get(&(self.context, v))
+                .is_some_and(|(linked, constant)| *constant || *linked != link || link && !texts)
     }
 
     /// Did a closure capture binding `v`, or did `v` hold one?  Asked on pass 1; pass 2 finds the
@@ -5382,7 +5408,7 @@ impl Parser {
                         || self.names_a_variable(s)
                         || self.capture_context.iter().any(|(n, _)| n == s)
                         || self.data.def_nr(s) != u32::MAX
-                        || self.data.def_nr(&format!("n_{s}")) != u32::MAX)
+                        || self.called_def(u16::MAX, s) != u32::MAX)
             }
             LexItem::Integer(_, _) | LexItem::Float(..) => true,
             _ => false,

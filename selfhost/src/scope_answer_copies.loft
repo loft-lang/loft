@@ -144,14 +144,14 @@ fn overlaps(b: ir::Bundle, types: vector<ir::TypeT>, answer: ir::TypeT, kids: sc
 // reference: a hook that writes no further than the value itself is none.
 fn writers_of(b: ir::Bundle, kids: scope_fn::Kids) -> vector<Writer> {
   out: vector<Writer> = [];
-  memo: vector<written_params::WrittenParamsMemo> = [];
+  memo = written_params::new_memo(b);
   for r in 0..len(b.data.definitions) {
     kind = b.data.definitions[r]!.def_type;
     if kind != ENUM && kind != ENUM_VALUE && kind != STRUCT {
       continue;
     }
     hook = type_hooks::drop_hook_nr(b, r);
-    if hook == type_hooks::NONE || !written_params::callee_written_params(b, hook, memo, []).contains(0) {
+    if hook == type_hooks::NONE || !written_params::callee_written_params(b, hook, memo.done, memo.mask).contains(0) {
       continue;
     }
     into = stored_references(b, ir::TyReference { n: r, dep: [] }, kids);

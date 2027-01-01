@@ -48,6 +48,16 @@ the program stays accepted, and so it does where the reference is written anew f
 is refused for a function value too, as it was for a function called by its name; one copied into a field (`o.b = f(i)`)
 is accepted for both where it is read in the same pass only (loft#3603).
 
+**The name a `match` gives its whole subject may be null, as the subject may.**  Over an `integer?`, `match n { 1 => 5,
+x => x }` was typed `integer` and answered null without a word, and `x if x < 10` took a missing value as a small one.
+The name is an `integer?` now until an arm took the null, so you get the warnings that `n` itself gives; for a narrow
+type such as `u8` the store is refused, as it is for `n`.  Put a `null =>` arm before it, or `x if x == null =>`.  `x if
+!x =>` is accepted too (loft#3667).
+
+**In a list pattern, `..` right before a value is a range now.**  `[..3]` was read as "anything, then a 3", with the comma
+left out; it is one element below 3 now.  Write the comma for the old meaning: `[.., 3]`.  `[..rest]` and `[.., x]` stay
+as they are (loft#3666).
+
 **A number is not taken where a `character` belongs, nor the other way round.**  `f(65)` for a `character` parameter
 answered with `A`, `f(-5)` with no character at all, and `"a1b2".split(1)` split nowhere, all without a word.  An argument,
 a field, an element, a key, an index, a default and an answer refuse it now, as a declared name did, and the message
@@ -60,6 +70,11 @@ writes the cast: `65 as character`, `c as integer`.  `'a' + 1` and `c < 128` sta
 keeps were taken without a word.  Each has a `dropped-result` warning now, and where a write was probably meant the
 message gives it: `x = 2`, `x += 1`.  A statement with a call in it stays as it was.  A write to a constant says that
 it is a constant, where it said "Not implemented operation = for type integer" (loft#3671).
+
+**A value compared with itself, or assigned to itself, is told.**  `p.y == p.y` beside `p.y == q.y` was taken without a
+word, and answers the same whatever `p.y` holds: a null equals a null, and a NaN is one.  It has a `self-compare` warning
+now, which names `p.y != null` as the way to ask whether a value is there; `p.x = p.x;` has a `self-assign` warning.  A
+side with a call in it stays quiet, and so does an order the type gives itself (loft#3675).
 
 **A record literal gives each field once.**  `P { a: 1, a: 2 }` kept the last value, and a list field given twice held
 both lists joined, without a word.  The second one is refused now, also in an update (`P { a: 1, a: 2, ..p }`).  A JSON
@@ -76,6 +91,15 @@ new variable and changed the outer one; with another type it changed that variab
 without a word.  It is refused now: *"`total` is declared already and still exists here"*.  Write `total = 9` to change
 the variable that is there, or give the new one a name of its own.  After the block that declared it a name is free
 again, and two arms of an `if` or a `match` may each declare it (loft#3668).
+
+**`&` and `const` end with the block of their name.**  After `{ l = &r.v; … }` a later `l = r.v` copies the list; it
+stayed the link, and what was added to the copy landed in `r`.  A name that was `const` in an ended block may be bound
+again; it was refused (loft#3693, loft#3694).
+
+**A function of yours may have the name of one the standard library keeps for itself.**  The name is not in your
+program, so it is free, but several places read the library's function there: a list literal or a lambda given to yours
+was refused, two functions of that name were, and a generic `null_first_less` was the library's, in silence.  Your own
+`map(1, more: "k")` with an argument by name was taken for the list's `map` (loft#3689).
 
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
@@ -1135,6 +1159,10 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**A range in a `match` may leave one end open**, as a slice and a loop may: `10.. => "big"`, `..0 => "minus"`,
+`..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
+takes a null, and a number still needs its `_` arm (loft#3666).
+
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
 With `over: true` the new file takes the place of the old one by the rename of the operating system.
@@ -1462,6 +1490,9 @@ new value in one arm of an `if`, a record stayed behind (loft#3647).
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And
 such a value is copied less often: a call that only keeps a function value, or hands it on, costs no copy.
+The same holds where the called function hands the place on under another name, a link, a loop's variable or a
+pattern's capture, or to a function that takes it with `&`, and where a closure writes through a link it captured.
+The list or the record a call answered, and the item of a generator, keep what they held too (loft#3636).
 
 **An assignment that is left writes nothing.**  `v += [x, if x == 3 { continue; } else { 9 }]` left a lone 3 in
 `v`, and `break`, `return` and `?? continue` did the same, in a text, a list, a record, a tuple and a keyed list, with
