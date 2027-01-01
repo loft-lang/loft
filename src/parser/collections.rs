@@ -6857,8 +6857,7 @@ use #count instead"
             return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
         };
         let work_d_nr = {
-            let prefixed = format!("n_{work_id}");
-            let nr = self.data.def_nr(&prefixed);
+            let nr = self.called_def(u16::MAX, &work_id);
             if nr == u32::MAX {
                 self.data.def_nr(&work_id)
             } else {
@@ -10291,7 +10290,13 @@ use #count instead"
     ) -> Value {
         let elem = list[2].clone();
         let elm_size = Value::Int(self.element_store_size(elm_tp));
-        let db_tp = self.type_info(elm_tp);
+        // The new slot is set to the defaults of this row: it holds the bytes of the element that
+        // stood there, and a hash written over them would release that element's.
+        let db_tp = if matches!(elm_tp.base(), Type::Tuple(_)) && !self.first_pass {
+            Value::Int(self.append_elem_tp(elm_tp))
+        } else {
+            self.type_info(elm_tp)
+        };
         let ed_nr = self.data.type_def_nr(elm_tp);
         let (mut steps, index, elem) =
             self.stage_insert_arguments(&list[0], &list[1], elem, elm_tp);

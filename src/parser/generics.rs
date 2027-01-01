@@ -710,17 +710,15 @@ impl Parser {
     /// receiving variable would "change type" between passes — #395).  Registers
     /// the synthetic struct on first encounter (idempotent via `tuple_def`);
     /// otherwise side-effect-free and safe to call repeatedly.
-    /// `source` is the library a qualified call names (`lib::f`), or `u16::MAX` for a
-    /// bare one: a qualified call reaches the library's generic whether or not the caller
-    /// imported its name (@C98).
+    /// `g_nr` is the definition the call names ([`Self::called_def`]), and `name` the spelling
+    /// it wrote: a qualified call (`lib::f`) reaches the library's generic whether or not the
+    /// caller imported its name (@C98).
     pub(super) fn predict_generic_return_type(
         &mut self,
-        source: u16,
+        g_nr: u32,
         name: &str,
         types: &[Type],
     ) -> Type {
-        let generic_name = format!("n_{name}");
-        let g_nr = self.data.source_nr(source, &generic_name);
         if g_nr == u32::MAX || self.data.def(g_nr).def_type() != DefType::Generic {
             return Type::Unknown(0);
         }
@@ -941,15 +939,13 @@ impl Parser {
     /// Also the gate for @FR-G-Gen's bound half: the `bindings` computed here are handed to
     /// [`Self::check_satisfaction`], so a type that does not satisfy the declared bounds is
     /// rejected at the instantiation rather than inside the specialised body.
-    /// `source` as in [`Self::predict_generic_return_type`].
+    /// `g_nr` as in [`Self::predict_generic_return_type`].
     pub(super) fn try_generic_instantiation(
         &mut self,
-        source: u16,
+        g_nr: u32,
         name: &str,
         types: &[Type],
     ) -> u32 {
-        let generic_name = format!("n_{name}");
-        let g_nr = self.data.source_nr(source, &generic_name);
         if g_nr == u32::MAX || self.data.def(g_nr).def_type() != DefType::Generic {
             return u32::MAX;
         }
@@ -3303,6 +3299,7 @@ impl Parser {
                 self.warn_instance_tail(d_nr, g_nr, &bindings);
             }
         }
+        self.complete_unbuffered_calls();
     }
 
     /// `@FR-F-ParamRef` / `@FR-G-Mono` — settle every `&` link whose referent type named a

@@ -1509,7 +1509,7 @@ impl Parser {
         if self.lexer.peek_token(":") {
             self.lexer.cont(); // `:`
             if let LexItem::Identifier(rule) = self.lexer.peek().has.clone() {
-                let fn_nr = self.data.def_nr(&format!("n_{rule}"));
+                let fn_nr = self.called_def(u16::MAX, &rule);
                 // On the first pass a rule written further down the file is not defined yet.
                 // A lower-case name that names nothing else cannot be a variant or a type here,
                 // so it is read as that rule: the binding it makes must be the same variable

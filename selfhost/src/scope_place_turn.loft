@@ -8,7 +8,9 @@
 // `made(c)[i(c)] = v(c)` copies a record, and a copy takes its source first; a slot that may be absent
 // is written from a value held ahead.  In both the receiver `made(c)` and the indices are taken into
 // temps ahead of the value here.  An index in a path that starts at a variable has its turn from the
-// parser (`el_ex_place::record_place_turn`).
+// parser (`el_ex_place::record_place_turn`), up to the first `!`: `v.rows[i(v)]![j(v)] = made(v)`
+// goes here.  Each `!` is tested ahead of the value too, and the element is found again behind it, as
+// the value may move the list.
 //
 // The place a `-> &T` call answers may lie in a list, so it is held only where the value moves none.
 // `LOFT_NO_RECORD_PLACE_TURN=1` leaves the order the write was built in.  Part of the scope and
@@ -16,11 +18,13 @@
 
 use ir;
 use binds;
+use el_ir;
 use scope_args;
 use scope_fn;
 use scope_held_places;
 use scope_link_keep;
 use scope_scan;
+use scope_tuple_slots;
 
 // What goes ahead of a value: `link` is the type of the place a `-> &T` call answers, null where
 // `scope_held_places::lift_indices` takes the start.
@@ -42,6 +46,22 @@ fn path_start(b: ir::Bundle, v: ir::Node) -> ir::Node {
     _ => {}
   }
   scope_fn::unspan(v)
+}
+
+// port: passes_a_check — does the path of a place go through a `!` or a `?`?  `record_place_turn`
+// gives no index behind one its turn.
+fn passes_a_check(b: ir::Bundle, v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: d, args } => len(args) > 0 && scope_held_places::names_a_place(b, d) && passes_a_check(b, args[0]!),
+    NdBlock { block } => scope_held_places::holds_an_element(b, block[0]!),
+    _ => false
+  }
+}
+
+// port: takes_a_turn — does the path of `place` start at a call, or go through a test: what the write
+// runs ahead of the value?
+fn takes_a_turn(b: ir::Bundle, place: ir::Node) -> boolean {
+  scope_held_places::runs_a_call(b, path_start(b, place)) || passes_a_check(b, place)
 }
 
 // port: path_start_mut — the place `v` with `held` for what its path starts at.
@@ -130,7 +150,7 @@ fn moves_a_list(b: ir::Bundle, v: ir::Node, f: ir::Function, disturbs: vector<bo
 // port: taken_ahead — what goes ahead of `values`; null where nothing has to, or nothing may.
 fn taken_ahead(b: ir::Bundle, place: ir::Node, values: vector<ir::Node>, f: ir::Function, disturbs: vector<boolean>) -> Ahead? {
   start = path_start(b, place);
-  if start is NdVar || !scope_held_places::runs_a_call(b, start) {
+  if !takes_a_turn(b, place) {
     return null;
   }
   calls = false;
@@ -156,7 +176,7 @@ fn taken_ahead(b: ir::Bundle, place: ir::Node, values: vector<ir::Node>, f: ir::
 // `place` with its start and its indices in temps, bound in `turn`.
 fn turned(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, ahead: Ahead, turn: vector<ir::Node>, f: ir::Function) -> ir::Node {
   if ahead.link == null {
-    return scope_held_places::lift_indices(s, b, place, turn, f, true);
+    return scope_held_places::lift_indices(s, b, place, turn, f, true, tests: true);
   }
   held = scope_held_places::new_temp(s, f, ahead.link!);
   f.variables[held].skip_free = true;
@@ -165,14 +185,14 @@ fn turned(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, ahead: Ahead, 
     turn += [scope_fn::v_set(held, ir::NdNull)];
   }
   turn += [scope_fn::v_set(held, path_start(b, place))];
-  scope_held_places::lift_indices(s, b, started_at(b, place, held), turn, f, true)
+  scope_held_places::lift_indices(s, b, started_at(b, place, held), turn, f, true, tests: true)
 }
 
 // port: turn_copied_place — the operands of a record copy, `ls[0]` into `ls[1]`: what the place's path
 // starts at and its indices go to `preamble` ahead of what was hoisted out of the value.  `written` is
 // the place before the scan, and `hoisted_from` where each operand's part of `preamble` starts.
 pub fn turn_copied_place(s: scope_scan::Scopes, b: ir::Bundle, written: ir::Node, hoisted_from: vector<integer>, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) -> boolean {
-  if !scope_held_places::runs_a_call(b, path_start(b, written)) {
+  if !takes_a_turn(b, written) {
     return false;
   }
   from = hoisted_from[0] ?? 0;
@@ -201,6 +221,17 @@ pub fn turn_copied_place(s: scope_scan::Scopes, b: ir::Bundle, written: ir::Node
 // where the block stays as it is.
 pub fn turned_slot_write(b: ir::Bundle, bl: ir::Block, f: ir::Function, disturbs: vector<boolean>) -> ir::Block? {
   last = len(bl.operators) - 1;
+  // (The new name says it had its turn: the block is scanned again.)
+  if scope_tuple_slots::is_tuple_write(bl) {
+    ops = turned_tuple(b, bl.operators, f, disturbs);
+    if ops == null {
+      return null;
+    }
+    tuple = bl;
+    tuple.name = "tuple_set_in_turn";
+    tuple.operators = ops!;
+    return tuple;
+  }
   if bl.name != "nullable_elem_convert" || last < 1 {
     return null;
   }
@@ -250,4 +281,93 @@ pub fn turned_slot_write(b: ir::Bundle, bl: ir::Block, f: ir::Function, disturbs
     _ => {}
   }
   null
+}
+
+// port: turned_tuple — the writes of a tuple's members, `[<an index temp>, t = <value>, <a write per
+// member>]` (`scope_tuple_slots`): every write names the slot by its own copy of the path, so what the path starts at,
+// its indices and its tests run once, ahead of the value.  Where the value moves the list a `-> &T` call's
+// place may lie in, the start runs after the value.  A block with a followed index stays: it is moved
+// where the value moves the list.
+fn turned_tuple(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, disturbs: vector<boolean>) -> vector<ir::Node>? {
+  if env_variable("LOFT_NO_RECORD_PLACE_TURN") != null {
+    return null;
+  }
+  for o in ops {
+    if scope_held_places::is_followed(o, f) {
+      return null;
+    }
+  }
+  first = scope_tuple_slots::first_write(b, ops);
+  if first < 0 {
+    return null;
+  }
+  places = scope_tuple_slots::slots(b, ops[first..]);
+  start = path_start(b, places[0] ?? return null);
+  spelled = "{start}";
+  for s in places {
+    if "{path_start(b, s)}" != spelled {
+      return null;
+    }
+  }
+  out = scope_tuple_slots::index_in_place(b, ops, first);
+  first -= len(ops) - len(out);
+  places = scope_tuple_slots::slots(b, out[first..]);
+  held: vector<ir::Node> = [];
+  after = false;
+  if scope_held_places::runs_a_call(b, start) {
+    link = link_answer_type(b, start);
+    if link != null {
+      for o in ops {
+        after = after || moves_a_list(b, o, f, disturbs);
+      }
+    }
+    tp = link ?? scope_held_places::receiver_type(b, start, f) ?? return null;
+    at = scope_held_places::new_temp(null, f, tp);
+    f.variables[at].skip_free = true;
+    places = [for s in places { started_at(b, s, at) }];
+    // (Declared null first: a bind that is a name's first copies the record a call answers.)
+    held = [scope_fn::v_set(at, ir::NdNull), scope_fn::v_set(at, start)];
+  }
+  runs = false;
+  for o in out[..first] + scope_tuple_slots::values(b, out[first..]) {
+    runs = runs || scope_held_places::runs_a_call(b, o);
+  }
+  ahead: vector<ir::Node> = [];
+  temps: vector<integer> = [];
+  turned: vector<ir::Node> = [];
+  for s in places {
+    mine: vector<ir::Node> = [];
+    again: vector<integer> = [for t in temps { t }];
+    slot = scope_held_places::lift_indices(null, b, s, mine, f, runs, tests: runs && !after, reuse: again);
+    turned += [slot];
+    if s#index == 0 {
+      ahead = mine;
+      temps = temps_of(mine);
+    } else if spelled_binds(mine) != spelled_binds(ahead) {
+      return null;
+    }
+  }
+  if len(held) == 0 && len(ahead) == 0 {
+    return null;
+  }
+  done: vector<ir::Node> = if after { ahead + out[..first] + held } else { held + ahead + out[..first] };
+  done += scope_tuple_slots::with_slots(b, out[first..], turned);
+  done
+}
+
+fn temps_of(ops: vector<ir::Node>) -> vector<integer> {
+  out: vector<integer> = [];
+  for o in ops {
+    match scope_fn::unspan(o) { NdSet { var } => { out += [var]; }, _ => {} }
+  }
+  out
+}
+
+// port: binds — the binds of `ops`, spelled out to compare.
+fn spelled_binds(ops: vector<ir::Node>) -> text {
+  out = "";
+  for o in ops {
+    match scope_fn::unspan(o) { NdSet { var, inner } => { out += "{var}={scope_fn::unspan(inner)};"; }, _ => {} }
+  }
+  out
 }

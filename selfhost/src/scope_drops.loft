@@ -1099,7 +1099,7 @@ pub fn producer_owned_vectors(s: scope_scan::Scopes, b: ir::Bundle, code: ir::No
     bufs = entry.items;
     inner = match scope_fn::base(scope_fn::tp(f, v)) { TyVector { inner: elem } => elem, _ => ir::TyVoid };
     if inner is TyVoid || collection_cascade_nr(s, b, inner) == type_hooks::NONE
-      || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || scope_fn::is_compiler_generated(f, v) {
+      || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || (scope_fn::is_compiler_generated(f, v) && !scope_fn::holds_answer(f, v)) {
       continue;
     }
     lit = scope_scan::list_of(backings, v);

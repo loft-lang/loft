@@ -35,7 +35,7 @@ pub fn tuple_place_write(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT
     if stored == null || e.first_pass {
       return stored;
     }
-    return el_ir::v_block([el_ir::v_set(tmp, val), stored!], ir::TyVoid, name);
+    return el_ir::v_block([el_ir::v_set(tmp, val)] + writes_of(stored!, name), ir::TyVoid, name);
   }
   td = el_types::tuple_def_of(e, elems);
   if td < 0 || el_types::is_open_instance(e, td) {
@@ -48,7 +48,17 @@ pub fn tuple_place_write(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT
   }
   built = el_expressions::boxed_tail_into(e, vars, val, w, td) ?? return null;
   copy = el_ex_object::tuple_field_set(e, vars, elems, r, base, ir::NdVar { n: w }, rec, name) ?? return null;
-  el_ir::v_block([built, copy], ir::TyVoid, name)
+  el_ir::v_block([built] + writes_of(copy, name), ir::TyVoid, name)
+}
+
+// The statements of the block `name` that `tuple_field_set` builds: beside the value, as the writes
+// of one place.
+fn writes_of(stored: ir::Node, name: text) -> vector<ir::Node> {
+  match stored {
+    NdBlock { block } => if block[0]!.name == name { return [for o in block[0]!.operators { o }]; },
+    _ => {}
+  }
+  [stored]
 }
 
 // port: fn members_may_read

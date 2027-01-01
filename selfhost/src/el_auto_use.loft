@@ -21,7 +21,7 @@ fn file_wants(e: el::El) -> el_triggers::Wanted {
     }
   }
   w = el_triggers::wanted(e.p.src);
-  w.builders = [for b in w.builders if el::def_nr(e, "n_{b}") < 0 { b }];
+  w.builders = [for b in w.builders if el::named_fn(e, b) < 0 { b }];
   e.auto_use.files += [el_triggers::FileWants { path: e.file, wants: w }];
   w
 }

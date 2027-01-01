@@ -2099,7 +2099,7 @@ impl Parser {
         let Some((_, fn_name)) = Self::h5_split_mangled(name) else {
             return false;
         };
-        let g_nr = self.data.def_nr(&format!("n_{fn_name}"));
+        let g_nr = self.called_def(u16::MAX, fn_name);
         if g_nr != u32::MAX && matches!(self.data.def_type(g_nr), DefType::Generic) {
             return true;
         }

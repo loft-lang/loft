@@ -8,7 +8,9 @@
 //! `made(c)[i(c)] = v(c)` copies a record, and a copy takes its source first; a slot that may be
 //! absent and a tuple are written from a value held ahead, member by member.  In each of them the
 //! receiver `made(c)` and the indices are taken into temps ahead of the value here.  An index in
-//! a path that starts at a variable has its turn from the parser (`Parser::record_place_turn`).
+//! a path that starts at a variable has its turn from the parser (`Parser::record_place_turn`), up
+//! to the first `!`: `v.rows[i(v)]![j(v)] = made(v)` goes here.  Each `!` is tested ahead of the
+//! value too, and the element is found again behind it, as the value may move the list.
 //!
 //! The place a `-> &T` call answers may lie in a list, so it is held only where the value moves
 //! none.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the order the write was built in.
@@ -17,6 +19,7 @@ use super::args::{
     held_bind_at, held_element, lift_indices, may_move_here, moves_an_argument, receiver_type,
     runs_a_call,
 };
+use super::tuple_slots::{each_slot, first_write, index_in_place, is_tuple_write, slots};
 use super::{DisturbedParams, Scopes};
 use crate::data::{Block, Data, Type, Value, v_set};
 use crate::variables::Function;
@@ -40,6 +43,23 @@ fn path_start<'v>(v: &'v Value, data: &Data) -> Option<&'v Value> {
         }
         other => Some(other),
     }
+}
+
+/// Does the path of a place go through a `!` or a `?`?  The parser gives no index behind one its turn.
+fn passes_a_check(v: &Value, data: &Data) -> bool {
+    match v.unspan() {
+        Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
+            args.first().is_some_and(|a| passes_a_check(a, data))
+        }
+        Value::Block(b) => held_element(b, data).is_some(),
+        _ => false,
+    }
+}
+
+/// Does the path of `place` start at a call, or go through a test: what the write runs ahead of the
+/// value?
+fn takes_a_turn(place: &Value, data: &Data) -> bool {
+    path_start(place, data).is_some_and(|s| runs_a_call(s, data)) || passes_a_check(place, data)
 }
 
 /// [`path_start`], to be replaced.
@@ -126,10 +146,7 @@ fn taken_ahead(
     disturbed: Option<&DisturbedParams>,
 ) -> Option<Ahead> {
     let start = path_start(place, data)?;
-    if matches!(start, Value::Var(_))
-        || !runs_a_call(start, data)
-        || !values.iter().any(|v| runs_a_call(v, data))
-        || kept_in_order()
+    if !takes_a_turn(place, data) || !values.iter().any(|v| runs_a_call(v, data)) || kept_in_order()
     {
         return None;
     }
@@ -175,7 +192,7 @@ impl Scopes<'_> {
             [a, b, c, ..] => (*a, *b, *c),
             _ => (0, 0, 0),
         };
-        if !path_start(written, data).is_some_and(|s| runs_a_call(s, data)) {
+        if !takes_a_turn(written, data) {
             return false;
         }
         let mut values = preamble[value_from..value_to].to_vec();
@@ -189,7 +206,14 @@ impl Scopes<'_> {
                 self.new_lift_var(f, tp)
             }));
         }
-        self.lift_place_indices(&mut ls[1], &mut turn, function, data, true);
+        lift_indices(
+            &mut ls[1],
+            &mut turn,
+            function,
+            data,
+            (true, true),
+            &mut |f, tp| self.new_lift_var(f, tp),
+        );
         preamble.splice(value_from..value_from, turn);
         true
     }
@@ -208,12 +232,20 @@ pub(super) fn turned_slot_write(
     data: &Data,
     disturbed: Option<&DisturbedParams>,
 ) -> Option<Block> {
-    let operators = match bl.name {
-        "nullable_elem_convert" => turned_nullable(&bl.operators, function, data, disturbed),
-        "tuple_elem_index_set" => turned_tuple(&bl.operators, function, data, disturbed),
-        _ => None,
-    }?;
+    let (name, operators) = match bl.name {
+        "nullable_elem_convert" => (
+            bl.name,
+            turned_nullable(&bl.operators, function, data, disturbed)?,
+        ),
+        // (The name says it had its turn: the block is scanned again.)
+        _ if is_tuple_write(bl) => (
+            "tuple_set_in_turn",
+            turned_tuple(&bl.operators, function, data, disturbed)?,
+        ),
+        _ => return None,
+    };
     Some(Block {
+        name,
         operators,
         ..bl.clone()
     })
@@ -266,7 +298,14 @@ fn turned_nullable(
         let bind = hold_link(&mut place, &tp, function, data, &mut at_temp)?;
         out.extend(viewed(bind));
     }
-    lift_indices(&mut place, &mut out, function, data, true, &mut at_temp);
+    lift_indices(
+        &mut place,
+        &mut out,
+        function,
+        data,
+        (true, true),
+        &mut at_temp,
+    );
     out.extend_from_slice(values);
     out.push(v_set(*to, place));
     out.extend_from_slice(&steps[1..]);
@@ -274,52 +313,95 @@ fn turned_nullable(
 }
 
 /// `[<index temps>, t = <value>, <a write per member>]`: every write names the slot by its own copy
-/// of the path, whose start runs once, ahead of the index.  Where the value moves the list a
-/// `-> &T` call's place may lie in, the start runs after the value.
+/// of the path (`@FR-E-Asgn`), so what the path starts at, its indices and its tests run once, ahead
+/// of the value.  Where the value moves the list a `-> &T` call's place may lie in, the start runs
+/// after the value.  A block with a followed index stays: it is moved where the value moves the list.
 fn turned_tuple(
     ops: &[Value],
     function: &mut Function,
     data: &Data,
     disturbed: Option<&DisturbedParams>,
 ) -> Option<Vec<Value>> {
-    let copy = data.def_nr("OpCopyRecord");
-    let place_of = |op: &Value| match op.unspan() {
-        Value::Call(d, args) if *d == copy && args.len() > 1 => Some(1),
-        Value::Call(d, args) if data.def(*d).name().starts_with("OpSet") && !args.is_empty() => {
-            Some(0)
-        }
-        _ => None,
-    };
-    let first = ops.iter().position(|op| place_of(op).is_some())?;
-    let slot = |op: &Value| match op.unspan() {
-        Value::Call(_, args) => args.get(place_of(op)?).cloned(),
-        _ => None,
-    };
-    let start = path_start(&slot(&ops[first])?, data)?.clone();
-    if !runs_a_call(&start, data)
-        || kept_in_order()
-        || !ops[first..]
-            .iter()
-            .all(|op| slot(op).is_some_and(|p| path_start(&p, data) == Some(&start)))
-    {
+    if kept_in_order() || ops.iter().any(|op| super::args::is_followed(op, function)) {
         return None;
     }
-    let link = link_answer_type(&start, data);
-    let after = link.is_some()
-        && ops
-            .iter()
-            .any(|op| moves_a_list(op, function, data, disturbed));
-    let tp = link.or_else(|| receiver_type(&start, function, data))?;
-    let held = at_temp(function, &tp);
-    function.set_skip_free(held);
-    let mut out = ops.to_vec();
-    for op in &mut out[first..] {
-        let k = place_of(op)?;
-        if let Value::Call(_, args) = op.unspan_mut() {
-            *path_start_mut(&mut args[k], data)? = Value::Var(held);
-        }
+    let first = first_write(ops, data)?;
+    let places = slots(&ops[first..], data);
+    let start = path_start(places.first()?, data)?.clone();
+    if !places.iter().all(|p| path_start(p, data) == Some(&start)) {
+        return None;
     }
-    let at = if after { first } else { 0 };
-    out.splice(at..at, viewed(v_set(held, start)));
+    let mut out = ops.to_vec();
+    let first = first - index_in_place(&mut out, first, data);
+    let mut held = Vec::new();
+    let mut after = false;
+    if runs_a_call(&start, data) {
+        let link = link_answer_type(&start, data);
+        after = link.is_some()
+            && ops
+                .iter()
+                .any(|op| moves_a_list(op, function, data, disturbed));
+        let tp = link.or_else(|| receiver_type(&start, function, data))?;
+        let at = at_temp(function, &tp);
+        function.set_skip_free(at);
+        each_slot(&mut out[first..], data, &mut |slot| {
+            if let Some(start) = path_start_mut(slot, data) {
+                *start = Value::Var(at);
+            }
+        });
+        held = viewed(v_set(at, start));
+    }
+    let mut beside = out.clone();
+    each_slot(&mut beside[first..], data, &mut |slot| *slot = Value::Null);
+    let runs = beside.iter().any(|op| runs_a_call(op, data));
+    let ahead = one_turn(&mut out[first..], (runs, runs && !after), function, data)?;
+    if held.is_empty() && ahead.is_empty() {
+        return None;
+    }
+    if after {
+        out.splice(first..first, held);
+        out.splice(0..0, ahead);
+    } else {
+        out.splice(0..0, held.into_iter().chain(ahead));
+    }
     Some(out)
+}
+
+/// The indices and the tests of the slots of a tuple's `writes`, to run once: each slot reads the
+/// temps of the first.  `None` where two of them do not have the same indices.
+fn one_turn(
+    writes: &mut [Value],
+    which: (bool, bool),
+    function: &mut Function,
+    data: &Data,
+) -> Option<Vec<Value>> {
+    let mut temps = Vec::new();
+    let mut ahead: Option<Vec<Value>> = None;
+    let mut alike = true;
+    each_slot(writes, data, &mut |slot| {
+        let mut mine = Vec::new();
+        let mut next = 0;
+        let again = ahead.is_some();
+        lift_indices(slot, &mut mine, function, data, which, &mut |f, tp| {
+            next += 1;
+            if again && next <= temps.len() {
+                return temps[next - 1];
+            }
+            let temp = at_temp(f, tp);
+            temps.push(temp);
+            temp
+        });
+        match &ahead {
+            None => ahead = Some(mine),
+            Some(first) => alike = alike && binds(&mine).eq(binds(first)),
+        }
+    });
+    ahead.filter(|_| alike)
+}
+
+fn binds(ops: &[Value]) -> impl Iterator<Item = (u16, &Value)> {
+    ops.iter().filter_map(|op| match op.unspan() {
+        Value::Set(v, index) => Some((*v, index.unspan())),
+        _ => None,
+    })
 }
