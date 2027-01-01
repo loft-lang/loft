@@ -19,6 +19,7 @@ use file_name;
 use ir;
 use load;
 use per_file;
+use const_off;
 use crt;
 use frontend;
 use backslash_path;
@@ -986,6 +987,11 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if bad_p != "" {
     eprintln("loft: {backslash_path::refusal_message(bad_p)}");
     return 2;
+  }
+  bad_list = const_off::problem();
+  if bad_list != "" {
+    eprintln("loft: {bad_list}");
+    return 1;
   }
 
   if ship_build {

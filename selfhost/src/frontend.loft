@@ -6,6 +6,7 @@
 // passes), then a program over it (`Parser::parse_file`), then the steps `after_pass2` runs on
 // the settled IR.  What the elaboration does not carry yet is recorded in `El.refused`.
 
+use const_off;
 use ir;
 use el_loop_walk;
 use lex;
@@ -63,6 +64,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
     el::refuse(e, "a source file that does not parse: {f}");
     return false;
   }
+  const_off::take_out(p, f);
   lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
   e.p = p;
   e.file = f;

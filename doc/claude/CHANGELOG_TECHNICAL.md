@@ -10,6 +10,12 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### `LOFT_NO_CONST=<list>` reads the `const` of listed files as not written
+
+A switch for measuring what a program needs its `const` for, both halves.  Every place that reads the word asks
+`Parser::has_const`, which answers no in a file the list names (`const_off`); the loft half takes the marks out of the
+tree before it is read.  The files are part of every cache key.  Home: BOTH_BACKEND_SWITCHES.md.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement

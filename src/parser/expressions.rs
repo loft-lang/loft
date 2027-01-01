@@ -2103,7 +2103,7 @@ impl Parser {
             // would be dropped and `- 1` start a statement of its own.  A void block still ends the statement: the operator loop stops at
             // a void left operand, as it does after an `if`.
             // `const x = expr` — mark the resulting local variable as const after initialisation.
-            let const_decl = self.lexer.has_keyword("const");
+            let const_decl = self.has_const();
             let prev_const_decl = self.in_const_decl;
             self.in_const_decl = const_decl;
             let res = self.parse_assign(val);
@@ -12680,7 +12680,7 @@ use a separate collection or add after the loop"
             // read-only borrow of the value (mutation through `x` is rejected; a
             // rebind is allowed).  Set the flag AFTER the type parse confirms this
             // is a real annotation (`= …` follows), mirroring the param parser.
-            let is_value_const = self.lexer.has_keyword("const");
+            let is_value_const = self.has_const();
             let mut got_annotation = false;
             self.type_fact = crate::data::AliasFact::Plain;
             if let Some(tp) = self.parse_type_full(u32::MAX, false)
