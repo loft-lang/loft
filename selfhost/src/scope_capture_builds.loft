@@ -497,7 +497,7 @@ pub fn goes_by(f: ir::Function, c: integer, nm: text) -> boolean {
 // (`Data::fn_def_nr`: a body's variables carry the name as written, its definition `n_<name>`;
 // a lambda's is a made definition, which the by-name lookup passes over.)
 fn frame_ids(b: ir::Bundle, f: ir::Function) -> vector<integer> {
-  d = frame_def(b, f);
+  d = scope_fn::fn_def_nr(b, f);
   ids: vector<integer> = [];
   // (A definition is made after the one it is an instance of.)
   #decreases d + 1
@@ -506,28 +506,6 @@ fn frame_ids(b: ir::Bundle, f: ir::Function) -> vector<integer> {
     d = b.data.definitions[d]!.instance_of;
   }
   ids
-}
-
-// The definition whose name the variable table `f` carries, -1 for none.
-pub fn frame_def(b: ir::Bundle, f: ir::Function) -> integer {
-  // (Of two functions of one name, the one of the file the table is from: a program may take the name of a library's
-  // private function, `@FR-F-Std`.)
-  for dn in b.data.definitions {
-    if !dn.made && dn.name == "n_{f.name}" && dn.position.file == f.file {
-      return dn#index;
-    }
-  }
-  d = scope_fn::def_nr(b, "n_{f.name}");
-  if d >= 0 {
-    return d;
-  }
-  for df in b.data.definitions {
-    // (A table a pass made carries its definition's whole name.)
-    if (df.made && df.name == "n_{f.name}") || df.name == f.name {
-      return df#index;
-    }
-  }
-  -1
 }
 
 // `@FR-L-CapOwn` (loft#2886): the attribute of

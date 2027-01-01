@@ -44,8 +44,10 @@ same C as before or has each difference explained, and brings its own check into
 The parser's group of step 5 is not moved before the trials of step 3 are shown to the owner.
 
 1. The sum of the closures that several files put in one field, and the written places, as they are being finished.
-2. The inventory: for each strict rule, every place that breaks it, in both halves; and each second form of a
+2. [The inventory](inventory.md): for each strict rule, every place that breaks it, in both halves; and each second form of a
    function, as made for speed or for the answer ([strict-rules.md](strict-rules.md) § Under S12).
+   The first form that becomes one body with a hidden value (S12) is the item handed with its list: it is the one
+   that refuses a program on its second run (loft#3755).
 3. Two trials.  One small group of the compiler's own files untangled: the work it takes, and what a function handed
    down as a value costs while the program runs.  And the list of [kept-references.md](kept-references.md) § To show
    before it is built.
@@ -57,12 +59,15 @@ The parser's group of step 5 is not moved before the trials of step 3 are shown 
    `expr`, which are handed down from above.  The limit of 5000 lines stays.
 6. The same for the other programs, then the advice becomes an error.  None of the library repositories has such a
    group; dryopea has two in `src`, and the suite holds cells that ask for it today.
+   The pair of loft#3757 becomes a cell of that error.
 7. The fallback goes (S9), and the programs that need it are cured with it.
 8. Libraries from their headers, each file parsed once (S2 to S4), the first build included; then the IR of generics
    and of sandboxed functions from a mapped image.
 9. Circles of calls inside one file by one flat sum of the fields they change (S8), which is measured and not built; the walks and the lists of calls go (S5).
 10. The IR goes with its function (S6), and the memory is measured again.  The plan closes when every file, in any
     order the tree allows, gives the same C.
+   With it the weekly gate runs each suite program that uses another file three times without a change, in a folder of
+   its own, and compares the answers (104 programs, about a minute).
 
 ### What is open
 
@@ -111,8 +116,14 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 5l | the per-file driver of loft in loft does what Rust's does: which files it builds again, what a stopped, edited or refused build leaves, what it prints and exits with | [`per_file_tests.py`](probes/lil/per_file_tests.py): Rust's own tests (`tests/per_file_build.rs`) run on the executable of `selfhost/front/loft.loft` all pass | built | building |
 | 5m | loft in loft: what a build cost, `times.tsv` beside the headers and the report of `LOFT_BUILD_TIMES`, and `loft --measure`, which starts a program so that its peak memory is its own | `a_timed_build_keeps_the_cost_of_each_file`, `a_child_of_a_large_process_reports_its_own_peak` and `a_per_file_build_keeps_one_row_for_each_file` in `per_file_tests.py` | built | building |
 | 5n | a unit holds the body of a function its generic's instance calls, so the instance takes the function's twin (`__wr`) again: a unit built apart sees no other file's body (`Cx::body_seen`) and makes an ordinary call.  The design says which units an edit of that body then builds again.  What it wins, in instructions of a per-file `--native` build: 8.5% where the function also builds a list, 21.7% where the loop does little but the call; `--ship` builds one unit and has the twin | units built alone equal their cut, and both programs are back at the lower count | open | open: loft in loft makes no difference between files here |
-| 5o | a closure that captures, written into a record another file declares, is ordinary code, and the per-file build carries it: the header names the layout the closure gives the record. Until then the C backend refuses such a program (`layout_from_another_file`) and the whole build answers without a word. The front of loft in loft did so by one line, `lil_compat::Tools.read`: at the tier of a plain `--native` its one C unit passed 16 GB in the C compiler, killed at a cap of 18 GB after 96 minutes. A constructor beside the record (`tools_over`) keeps it out of that shape | a program of two files, the closure in the second and the record in the first, is built per file and answers as the whole build does, before and after an edit of the closure's captures; a build that does fall back says so | open | open |
-| 5q | a written place whose list a function of another file moves (`@FR-E-Place`): the owner's header holds one form of the function for each list in plain fields of a parameter that its own body moves; what is left is built whole, [counted below](#a-list-moved-further-down-is-built-whole) | guard `a_written_place_is_followed_through_a_function_of_another_file`: the lone unit equals its cut | built | built, not run |
+| 5o | a closure that captures, written into a record another file declares, is ordinary code, and the per-file build carries it: each header names the closures its file writes, the build adds them up, and every file lays the record out from that sum ([the design](function-rows.md#a-function-field-filled-from-another-file)). `lil_compat::tools_over` keeps the front of loft in loft out of that shape and can go | `a_function_field_holds_the_closures_of_every_file_that_writes_one` and `the_room_for_a_closure_follows_every_edit_of_the_files_that_write_one` in `tests/per_file_carried.rs`: the same answers as the whole build, and after each edit the units of a fresh build | built | built, not run |
+| 5q | a written place whose list a function of another file moves (`@FR-E-Place`): the caller's file asks for the form of that place and the owner's file makes it, [on request](#a-list-moved-further-down-gets-its-form-on-request) | guards `a_written_place_is_followed_through_a_function_of_another_file` and `a_place_behind_a_running_key_is_followed_through_a_function_of_another_file`: the lone unit equals its cut | built | built, not run |
+| 5s | nothing falls back: a build is whole only where it is asked for (`LOFT_PER_FILE=0`, `--ship`, `--production`), and a file that cannot be built alone stops the build at once with the file, the function and the reason; the test runner likewise | the tests that rest on the fallback today ask for the message; a library with a compile error reads as in a whole build, said once | open | open |
+| 5t | a nightly check builds programs of several files three ways (fresh, with each library in a job of its own, whole) and holds them against each other.  It closes this plan: step 13 waits for it to be there and green | no build stops, the units of the first two are the same text, all three print the same; red on the build before `resume_range` was cured; its programs and its time are measured first (the 464 programs of several files in the suite and the libraries take 15 minutes for two of the three ways, five at a time) | open | open |
+| 5u | the test files of a package share one state.  A file's header and unit are one and the same for all of them as long as the program's sums (`program.links`, `program.fills`, `program.asks`) agree on its types and forms, so the shared state keeps a unit under those sums, and a test file adds only its own.  A build that leaves no state behind writes no headers, since nothing reads them.  Two runs at once each finish a file under another name and then move it into place, so neither reads half of one | the instructions of `loft test --native` over a package of many test files against `LOFT_PER_FILE=0`; two runs at once give what one gives | open | open |
+| 5v | a program under a `[sandbox]` policy is built per file: the program's own job judges every designated function, a library's from the image beside its header ([the design](function-rows.md#a-program-under-a-policy)) | every admission test gives the same refusals, in the same words, per file and whole; a change of the policy builds no library again | open | open |
+| 5w | no job opens the source of another file to parse it: a header that is missing or old is brought up to date first, and every user reads headers ([the ways back](function-rows.md#the-ways-back-to-a-librarys-source)) | `LOFT_TRACE_HEADERS=1` names no parsed file other than the job's own, in a fresh build, after an edit and in a `use` circle | open | open |
+| 5x | a build first makes the tree of its files, without a header or IR, and then brings each library up to date, lowest first ([the order](function-rows.md#the-order-of-a-build)).  A file is parsed once over the whole build | the tree is the same text from an empty and a full cache, and with one job and eight; `LOFT_TRACE_HEADERS=1` shows each file parsed once; the cost of a first build is measured against today's | open | open |
 | 5p | the design [one row per function](function-rows.md): a header holds what a function's own body gives and a term over its callees, and the answers are solved from the headers; validated before 6a, since it would replace 6a and 6b, most of 7 and the audit of 8b | its § What would prove it wrong, claims 1, 2 and 9 first | open | open |
 | 5q | a file of a cycle built alone lacks the second form of a function for small numbers (`mk…__rg`, `@FR-R-Range`) that its cut has, where that function calls back into the cycle; the answer is the same, the bytes are not | [the program](probes/range_twin/README.md): `q` alone equals its cut | open | open |
 | 5r | the elaborator's files on a circle of calls, each forced alone: 28 of 95 are not their cut, in the four kinds of [what a member of a circle of calls still lacks](#what-a-member-of-a-circle-of-calls-still-lacks) | the census there: every file identical | open | open |
@@ -127,7 +138,7 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 10 | the temporary traces `LOFT_TRACE_CLAIMS` and `LOFT_TRACE_WALK_MOVE` removed | no site reads them | open | n/a |
 | 11 | § Documentation, every line | `make docs-lint-gate`; each doc read against the code | open | n/a |
 | 12 | the feature crossing pass (STABILITY_METHOD.md) | its table, each cell run on both backends | open | open |
-| 13 | the plan's close: the issue's label, `plans/README.md`, @PLN249's open item 4 | the issue closed | open | n/a |
+| 13 | the plan's close, once 5t is green: the issue's label, `plans/README.md`, @PLN249's open item 4 | the issue closed | open | n/a |
 
 ## What a member of a circle of calls still lacks
 
@@ -198,7 +209,7 @@ whole build cuts for it, byte for byte, so the per-file build's job is one file 
 of loft's tree meets the 2-minute bar ([PERFORMANCE.md § What makes a slow compile a
 bug](../../PERFORMANCE.md#what-makes-a-slow-compile-a-bug)).
 
-## A list moved further down is built whole
+## A list moved further down gets its form on request
 
 A form for every function that may move a list, itself or through its calls, is too much C. Over the elaborator's
 program:
@@ -208,10 +219,13 @@ program:
 | those whose own body moves a list of a parameter | 7 | 0.71 % |
 | those that move one, themselves or through a call | 309 | 20.5 % |
 
-The second row is that large because of two lists in `el_vars::Vars` that nearly every parser function reaches. So a
-caller in another file follows the first row's functions alone. A program that writes a place beside a function of the
-second row is built whole: the same answers, from a slower build. **Open:** whether a build alone needs more of that
-row, or those two lists another home.
+So a form is made where a caller asks for it. A file notes beside its header (`<file>.hdr.asks`) which place it reaches
+through which function of another file, with the type of each key that only the running program knows and the function it
+hands on. The function's own file makes the form and notes what the call does to the element. The build goes on until no
+file has an ask that is not answered, and a request that no one makes any more takes its form with it
+(`src/program_asks.rs`, `src/parser/place_follow/list_forms.rs`).
+
+**Open:** a handed function of a third file that itself moves the list is not followed in any build (#3532).
 
 ## Effort + design
 

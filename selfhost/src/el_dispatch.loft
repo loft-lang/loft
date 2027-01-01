@@ -737,8 +737,8 @@ pub fn enum_fn(e: el::El) {
   todo: vector<ir::NameNr> = [];
   for d in e.b.data.definitions {
     // `@FR-F-Recv` — a function the program named: what the compiler made (a lambda, the function
-    // of a default) implements no method.
-    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || d.made || compiler_written(ir::def_label(d)) {
+    // of a default, the release of a variant that a placed file's header brings) implements no method.
+    if d.def_type != el::DT_FUNCTION || len(d.attributes) == 0 || d.made || compiler_written(ir::def_label(d)) || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept") || d.name.ends_with("_OpCopyAll") {
       continue;
     }
     recv = receiver_def_nr(e, d#index);

@@ -191,6 +191,7 @@ fn remove_header(hdr: &Path, label: &str) {
         format!("{base}.keys"),
         format!("{base}.dschema"),
         format!("{base}.{}", loft::program_layouts::LAYOUTS),
+        format!("{base}.{}", loft::program_asks::ASKS),
         base,
     ] {
         let _ = fa::remove_file(&p);
@@ -335,6 +336,37 @@ fn recorded_looks(state: &Path) -> Option<Vec<String>> {
     )
 }
 
+/// Adds to `dirty` the files that are built again for the asks (`program_asks`): a form asked of a
+/// file it was not built with is made, and the file that asked is built with the answer, one round
+/// for each file a call goes through.  The first of them after `round` rounds, as a failure says it.
+fn open_asks(
+    hdr: &Path,
+    labels: &[String],
+    round: usize,
+    dirty: &mut HashSet<usize>,
+) -> Option<String> {
+    let mut first = None;
+    for u in loft::program_asks::unsettled(&hdr.to_string_lossy(), labels) {
+        if u.label.is_empty() {
+            continue;
+        }
+        if trace() {
+            eprintln!(
+                "per-file: round {round}: {} is built again: {}",
+                u.label, u.why
+            );
+        }
+        dirty.extend(labels.iter().position(|l| *l == u.label));
+        first.get_or_insert_with(|| {
+            format!(
+                "loft: {} still has to be built again after {round} rounds: {}",
+                u.label, u.why
+            )
+        });
+    }
+    first
+}
+
 pub(crate) fn prepare(
     abs_file: &str,
     lib_flags: &[String],
@@ -375,7 +407,19 @@ pub(crate) fn prepare(
     let level_of = levels_of(&libs, &groups);
     let mut rebuilt = 0;
     let levels = level_of.iter().copied().max().map_or(0, |m| m + 1);
-    for level in 0..levels {
+    let labels: Vec<String> = libs.iter().map(|l| l.label.clone()).collect();
+    let mut round = 0;
+    for level in (0..levels).cycle() {
+        if level == 0 {
+            let open = open_asks(&hdr, &labels, round, &mut dirty);
+            if dirty.is_empty() {
+                break;
+            }
+            if let Some(why) = open.filter(|_| round > 2 * labels.len() + 4) {
+                return Err(Stop::Failed(why));
+            }
+            round += 1;
+        }
         let jobs: Vec<usize> = (0..groups.len())
             .filter(|&g| level_of[g] == level && groups[g].iter().any(|i| dirty.contains(i)))
             .collect();
@@ -415,30 +459,33 @@ pub(crate) fn prepare(
             }
             built => built?,
         };
-        // A header whose `@api` moved rebuilds the files that use it.
-        for (&i, old) in &before {
-            let label = libs[i].label.clone();
-            libs[i].keys = read_keys(&with_ext(&header_file(&hdr, &label), "keys"));
-            let new = libs[i]
-                .keys
-                .as_ref()
-                .map(|k| k.api.clone())
-                .unwrap_or_default();
-            if &new != old {
-                let path = libs[i].path.clone();
-                for (j, l) in libs.iter().enumerate() {
-                    if l.keys
-                        .as_ref()
-                        .is_some_and(|k| k.uses.iter().any(|(_, p)| *p == path))
-                    {
-                        dirty.insert(j);
-                    }
-                }
-            }
-        }
+        dirty_users(&hdr, &mut libs, &before, &mut dirty);
     }
     crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
     Ok(prepared)
+}
+
+/// After a level's files were built, `before` holding the `@api` each had: they are `dirty` no more,
+/// and one whose `@api` moved makes the files that use it so.
+fn dirty_users(
+    hdr: &Path,
+    libs: &mut [Lib],
+    before: &HashMap<usize, String>,
+    dirty: &mut HashSet<usize>,
+) {
+    for (&i, old) in before {
+        let keys = read_keys(&with_ext(&header_file(hdr, &libs[i].label), "keys"));
+        let new = keys.as_ref().map(|k| k.api.clone()).unwrap_or_default();
+        libs[i].keys = keys;
+        if &new != old {
+            let path = &libs[i].path;
+            dirty.extend((0..libs.len()).filter(|&j| {
+                let keys = libs[j].keys.as_ref();
+                keys.is_some_and(|k| k.uses.iter().any(|(_, p)| p == path))
+            }));
+        }
+    }
+    dirty.retain(|i| !before.contains_key(i));
 }
 
 /// Empty the state: every header and unit is the whole build's to write again.
@@ -738,6 +785,7 @@ fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
                 with_ext(&path, "keys"),
                 with_ext(&path, "dschema"),
                 with_ext(&path, loft::program_layouts::LAYOUTS),
+                with_ext(&path, loft::program_asks::ASKS),
                 path,
             ] {
                 let _ = fa::remove_file(&p);
@@ -1189,6 +1237,10 @@ fn units_of(c: &str) -> Vec<(&str, &str)> {
 /// In the state while files are built again for a moved layout ([`layouts_moved`]).
 const AGAIN: &str = "layouts.moved";
 
+/// In the state while files are built again for what they ask of each other, which that is
+/// ([`asks_open`]).
+const ASKED: &str = "asks.open";
+
 /// What [`layouts_moved`] answers.
 #[derive(PartialEq, Eq)]
 pub(crate) enum Layouts {
@@ -1196,8 +1248,51 @@ pub(crate) enum Layouts {
     Agree,
     /// Some units hold another layout and are gone: build the program again.
     Moved,
+    /// A form of a function that another file asked for is not there after the files were built
+    /// for it; what is missing.
+    Missing(String),
     /// The state could not be removed and would answer the same again: build whole.
     Stuck,
+}
+
+/// Was every file of the program built with the answers its asks have now (`program_asks`)?
+/// Where one was not, the next build makes what is asked for.
+fn asks_open(prepared: &Prepared, data: &Data) -> Layouts {
+    let hdr = prepared.hdr.to_string_lossy();
+    if let Err(e) = loft::program_asks::store_main(&hdr, data) {
+        return Layouts::Missing(format!("{hdr}: what the program asks is not written: {e}"));
+    }
+    let labels: Vec<String> = (known_libs(&prepared.state, &prepared.hdr).into_iter())
+        .map(|l| l.label)
+        .collect();
+    let open: Vec<String> = (loft::program_asks::unsettled(&hdr, &labels).into_iter())
+        .map(|u| {
+            let of = if u.label.is_empty() {
+                "the program"
+            } else {
+                &u.label
+            };
+            format!("{of}: {}", u.why)
+        })
+        .collect();
+    let asked = prepared.state.join(ASKED);
+    if open.is_empty() {
+        let _ = fa::remove_file(&asked);
+        return Layouts::Agree;
+    }
+    let text = open.join("\n");
+    if trace() {
+        for why in &open {
+            eprintln!("per-file: the program is built again: {why}");
+        }
+    }
+    if fa::read_to_string(&asked).is_ok_and(|before| before == text)
+        || fa::write(&asked, &text).is_err()
+    {
+        let _ = fa::remove_file(&asked);
+        return Layouts::Missing(text);
+    }
+    Layouts::Moved
 }
 
 /// Was a placed file's unit generated with another layout of a type than this program gives it
@@ -1250,7 +1345,7 @@ pub(crate) fn layouts_moved(
     }
     if stale.is_empty() {
         let _ = fa::remove_file(&again);
-        return Layouts::Agree;
+        return asks_open(prepared, data);
     }
     let everything = fa::exists(&again);
     if trace() {

@@ -1106,7 +1106,7 @@ fn fits_a_token(name: text) -> boolean {
 // A place's steps as a header writes them: `|`-separated, a field by its offset and the name of
 // the struct type it sits in, an open field by its number and its instance's name.  A name a
 // token cannot hold ends the place there.
-fn steps_text(e: el::El, steps: vector<el_walk_rec::PlaceStep>) -> text {
+pub fn steps_text(e: el::El, steps: vector<el_walk_rec::PlaceStep>) -> text {
   out: vector<text> = [];
   for st in steps {
     letter = if st.kind == el_walk_places::STEP_FIELD { "F" } else if st.kind == el_walk_places::STEP_OPEN { "O" } else { "" };

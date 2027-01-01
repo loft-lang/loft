@@ -3,6 +3,7 @@
 //
 // Types as the parser asks them (`Type`'s methods and `parse_type`), over `ir::TypeT` — the same variants under the image's names.
 use ir;
+use per_file;
 use syntax::*;
 use el;
 use el_schema;
@@ -2458,7 +2459,7 @@ fn owns_hook_seen(e: el::El, t: integer, h: text, seen: &vector<integer>) -> boo
     return false;
   }
   seen += [t];
-  if hook_of(e, t, h) >= 0 {
+  if hook_of(e, t, h) >= 0 || (h == "#drop" && per_file::stand_in_holds(el::def(e, t), "h")) {
     return true;
   }
   for a in el::def(e, t).attributes {
@@ -2525,6 +2526,9 @@ fn holds_generator_seen(e: el::El, t: ir::TypeT, seen: &vector<integer>) -> bool
         return false;
       }
       seen += [d];
+      if per_file::stand_in_holds(el::def(e, d), "g") {
+        return true;
+      }
       for a in el::def(e, d).attributes {
         if holds_generator_seen(e, a.typedef[0] ?? ir::TyVoid, seen) {
           return true;

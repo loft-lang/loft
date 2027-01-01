@@ -1,2 +1,3 @@
 uncarried	0
 port	selfhost/src/scope_copy_events.loft
+registered	loft#3709	why the lookup stays on the active file; the port keeps the same lookup as `fn_def_nr_in_use`	selfhost/src/scope_view_walk.loft

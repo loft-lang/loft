@@ -509,8 +509,7 @@ pub(super) fn cascade_frees_slot(data: &Data, vars: &Function, s: Slot) -> bool 
     let crate::data::Type::Reference(d, _) = vars.tp(s.record).base() else {
         return false;
     };
-    let name = data.def(*d).name();
-    let drop = data.def_nr(&format!("t_{}{name}_OpDropAll", name.len()));
+    let drop = data.drop_cascade_nr(*d);
     if drop == u32::MAX {
         return false;
     }

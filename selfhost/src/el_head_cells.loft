@@ -23,7 +23,8 @@ use el_ex_object;
 use binds;
 
 pub fn record_deferred_lambda_fields(e: el::El) {
-  if len(e.deferred_lambda_fields) == 0 {
+  // (Built file by file, the fields are settled once every file is read, `el_field_fills`.)
+  if len(e.deferred_lambda_fields) == 0 || e.placed.per_file {
     return;
   }
   kept: vector<el::DeferredLambdaField> = [];
