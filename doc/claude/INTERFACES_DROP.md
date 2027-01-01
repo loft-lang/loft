@@ -149,22 +149,29 @@ What follows from all of this, and is worth knowing before you reach for it:
   reachable: a library's symbols are module-scoped (@PLN102 @C97), and both askers
   run after parsing, when the current source is the main program.
 
-**Three things a drop does NOT do.** Each is a deliberate boundary, not an
+**Replacing or removing a value drops it**, at that statement and after the new value has been computed: a local, a field
+(`o.s = other`), an element (`v[i] = other`, `v.remove(i)`), a list that is emptied, and a record of a `hash`, `sorted` or
+`index` that stands alone.  Today only a local does (issue #3783); for the others, give the type a function that
+returns the resource and sets the handle to 0, and call it first.
+
+**One list owns, the rest refers.**  Keep what stands for something outside loft in a small type of its own, in ONE list, and
+refer to it elsewhere:
+
+```loft
+struct Texture { name: text, handle: integer }
+operator drop(self: Texture) { /* take it off the graphics card */ }
+struct Card  { active: vector<Texture> }
+struct Scene { tex: reference<Texture>? }
+```
+
+A reference to a removed texture reads null, and one to a replaced texture reads the new one, so the scene cannot use what
+is gone.
+
+**Two things a drop does NOT do.** Each is a deliberate boundary, not an
 omission:
 
-- **Taking a value OUT of its owner does not release it.** `v.remove(i)`,
-  `v[i] = other` and an overwritten FIELD `o.s = other` do not release the value that
-  goes away: it leaks, and the program is otherwise correct. (A reassigned LOCAL is
-  different — its record has one owner, the local, and the release runs there.) Releasing there would mean the runtime's free
-  cascade calling back into your loft code, inside the one operation the heap
-  invariant rests on, for a hook that by contract can neither fail nor answer. If
-  you churn a collection of live resources, release the old element yourself
-  before you replace it. The reasoning is
-  [DESIGN_DECISIONS.md § @C111](DESIGN_DECISIONS.md).
-- **A keyed collection does not release its records.** A `hash` / `sorted` /
-  `index` shares its records with the collection it is indexed from, so releasing
-  through one would release somebody else's element. Keep droppables in a plain
-  `vector`, or release them explicitly.
+- **What only refers to a record does not release it**: a `reference<T>` field, a `&` link, and a `hash`, `sorted` or `index`
+  beside a list of the same records.  The list releases each record once.
 - **A value moves once.** `a = C { h: h }; b = C { h: h }` moves `h` into `a`, and
   the second line reads a spent name: `error[read-after-move]`. Build the second
   container from its own value, or give it a copy the type can lease (`operator copy`).
