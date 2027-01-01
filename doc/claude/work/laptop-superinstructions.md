@@ -20,6 +20,17 @@ cures.
 lives.  `speed` makes them visible and builds on them.  Go on changing what is inside as your work needs, and keep what they
 answer; where that has to change, say so in the offer.
 
+**A wrong answer of the lent answers, and `speed` cures it now:** a write through a `&` link to a field is taken for a read.
+```loft
+fn all(h: H) -> vector<P> { h.l }
+fn setn(n: &integer) { n = 9; }
+fn by_link(h: H, x: &integer) -> integer { v = all(h); setn(x); v[0]!.k }   // 9 where x lies in h.l[0]; must be 1
+```
+It lies in `reads_parameter` (`src/lent_answer.rs`) and `callee_written_params` (`src/use_analysis.rs`), with `reads_parameter_now`
+in loft in loft: leave those three to it.  Your step 2 of issue #3171 hands out links to parts where a caller only reads, so
+ask of your own cut what happens when one of the parts is written through such a link while the list lives, also through a
+link kept in a local (`w = &h.l[0]!; x = &w.k; setn(x);`), and give it cells.  Say in the offer what it answered.
+
 | Order | Work | Done when |
 |---|---|---|
 | **now** | **#3171, step 2: A.**  The other body answers a list of links to the parts, and the loop of the caller follows them.  B is out: the owner does not want the code of loft in loft rewritten for what the compiler can do, since every programmer would have to write it so too.  Four things hold.  The proof is the one of step 1 and is made at compile time.  A file built alone needs nothing of another file but its header, and keeps the copy where the header does not say enough.  The plain loop keeps its spelling.  Where a part is not a place (a value made in the arm) the copy stays.  Give the calls that change in `lil_middle`, and the instructions of a run, before and after | `Bin { l, r } => [l, r]` in the table of the issue grows with the number of nodes on both backends, with the same answers.  `copy_view::Reach`, which your rule also asks, is being widened by the agent `speed` (issue #3686): leave `copy_view` to that agent |
