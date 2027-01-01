@@ -143,8 +143,9 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `…_NO_FN_YIELD=1`, `…_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
   handed is held by it (`(G-Hold)`): its free there releases that hold, never the caller's store,
   and the stop leaves it to that cascade.  The stop runs each local's drop routine before its free
-  (`gen_facts::stopped_cascade`), a fn local's closure with it (`stopped_fn_locals`); what it leaves
-  live is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
+  (`gen_facts::stopped_cascade`), a fn local's closure with it (`stopped_fn_locals`), and the
+  members of its tuple locals (`stopped_members`; an advance that answers a tuple mints a store
+  per heap member, `advanced_members`).  What it leaves live is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint

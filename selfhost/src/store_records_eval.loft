@@ -728,6 +728,79 @@ fn member_is_heap(r: Run, t: integer, i: integer) -> boolean {
   }
 }
 
+// `@FR-G-Own`, `@FR-T-Record` — an advance that answers a tuple hands the consumer each store its
+// members hold, fresh, or null once the cursor is exhausted: the member is released by whoever
+// took the tuple.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as no store.
+fn advanced_members(r: Run, x: integer, val: ir::Node, nid: integer, st: State) {
+  match binds::unspan_node(val) {
+    NdBlock { block } => {
+      if block[0]!.name == "next_tuple" {
+        handed_members(r, x, block[0]!.operators, st);
+      }
+    }
+    NdCall { def_nr, args } => {
+      f = r.b.data.bodies[r.d_nr]!.variables;
+      if x < 0 || x >= len(f.variables) || (r.b.data.definitions[def_nr]?.name ?? "") != "OpCoroutineNext"
+          || env_on("LOFT_RECORDS_NO_ADVANCE_MINT") {
+        return;
+      }
+      count = match binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => len(elems), _ => 0 };
+      for i in 0..count {
+        k = member_key(x, i);
+        if k == null || !member_is_heap(r, x, i) {
+          continue;
+        }
+        site = advance_site(r, nid, i, def_nr);
+        from = first_var(args, 0);
+        if from != null {
+          sr = r.sites[site]!;
+          sr.has_advances = true;
+          sr.advances = from!;
+          r.sites[site] = sr;
+        }
+        sk = fresh_store(st, site);
+        bind_var(r, st, k!, Val { pts: pts_add([pt_store(sk)], pt_null()), corr: [sk] });
+      }
+    }
+    _ => {}
+  }
+}
+
+// `p = g#next` takes its tuple through a local of the block that asks for the end
+// (`_next_val_1`): each member of `p` names what that local's member does, or null.
+fn handed_members(r: Run, x: integer, ops: vector<ir::Node>, st: State) {
+  for op in ops {
+    match binds::unspan_node(op) {
+      NdSet { var: step, inner: _ } => {
+        for i in 0..16 {
+          k = member_key(x, i);
+          from = member_key(step, i);
+          if k == null || from == null || !member_is_heap(r, x, i) {
+            continue;
+          }
+          value = read_var(st, from!);
+          if len(value.pts) > 0 {
+            bind_var(r, st, k!, Val { pts: pts_add(value.pts, pt_null()), corr: value.corr });
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+// One site per member however often the loop is walked (Rust keys it beside the advance's node).
+fn advance_site(r: Run, nid: integer, member: integer, d: integer) -> integer {
+  for a in r.advance_sites {
+    if a.nid == nid && a.member == member {
+      return a.site;
+    }
+  }
+  site = add_site(r, -1, OR_CALL, d);
+  r.advance_sites += [AdvanceSite { nid: nid, member: member, site: site }];
+  site
+}
+
 fn join_witness_has_members(f: ir::Function, base_var: integer) -> boolean {
   if base_var < 0 || base_var >= len(f.variables) {
     return false;
@@ -2188,6 +2261,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     taken_by: r.taken_by,
     taken: [for x in r.taken { x }],
     hosted_in: [for x in r.hosted_in { x }],
+    advance_sites: [for x in r.advance_sites { x }],
     refilled: [for x in r.refilled { x }],
     fields_took: [for x in r.fields_took { x }],
     answer: r.answer,
@@ -2705,6 +2779,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       refilled = [for rf in r.refilled { rf }];
       r.refilled = [];
       s = asg!.st;
+      advanced_members(r, x, val, unspan_nid(val, val_nid), s);
       out_val = asg!.val;
       mirror_takes_over(r, s, x, val);
       if child_rec {

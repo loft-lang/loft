@@ -290,3 +290,14 @@ fn reflect_field(value: const TypeInfo, position: integer, kt: integer) -> Value
 /// A one-element path is the single-position form, and answers identically.
 fn reflect_field_path(value: const TypeInfo, path: const vector<integer>, kt: integer) -> ValueInfo;
 #impure(host_io)
+
+// What a link names, for its type alone.  The records of a type that something links to lie apart
+// from the list that holds them, and links lie side by side in theirs, so a link names another type.
+struct LentWhole { n: integer }
+
+// A link to a part of a value: what a list holds for each part it names without a copy of it.  The
+// compiler builds such a list where the answer of a function is only read (`@FR-R-LentAnswer`).
+struct LentPart { at: reference<LentWhole> }
+
+// Names the list, so that its type is there for the compiler.
+struct LentParts { parts: vector<LentPart> }

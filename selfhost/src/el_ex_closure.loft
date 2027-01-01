@@ -76,22 +76,6 @@ use el_ex_slot;
 // (`vars.lambdas`, on both passes), and on the first pass its definition `n___lambda_<fn>_<N>`
 // and, where it captures a name, its closure record `__closure_<fn>_<N>` — the body is never
 // elaborated, the refusal stands.
-// `Data::ensure_tuple_defs`: the `__tuple<…>` record of every tuple `t` holds, inner first.
-pub fn ensure_tuple_defs(e: el::El, t: ir::TypeT, pos: ir::Position) {
-  match t {
-    TyTuple { elems } => {
-      for m in elems {
-        ensure_tuple_defs(e, m, pos);
-      }
-      _ = el_types::tuple_def(e, elems, pos);
-    },
-    TyVector { inner } => ensure_tuple_defs(e, inner, pos),
-    TyRefVar { inner } => ensure_tuple_defs(e, inner, pos),
-    TyOptional { inner } => ensure_tuple_defs(e, inner, pos),
-    _ => {}
-  }
-}
-
 fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<integer>, names: vector<text>, body: integer?, why: text, ret: integer? = null, ret_at: integer? = null) -> Ex {
   if e.context < 0 || body == null {
     el::refuse(e, why);
@@ -144,7 +128,7 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
       for cn in cnames {
         cv = el_vars::var(vars, cn);
         if cv >= 0 {
-          ensure_tuple_defs(e, el_vars::tp(vars, cv), rpos);
+          el_types::inner_tuple_defs(e, el_vars::tp(vars, cv), rpos);
         }
       }
     }
@@ -1149,7 +1133,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
   el_rebind::note_captured_own(e, vars, d, caps);
   for c in caps {
-    ensure_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
+    el_types::inner_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
     ft = if cells[c#index]! >= 0 { ir::TyReference { n: cells[c#index]!, dep: [el_types::MARKER] } } else { capture_storage(e, d, c.name, c.tp) };
     // A text capture's field keeps the borrows (and nullability) of the local it was captured from.
     if cells[c#index]! < 0 && el_types::base(c.tp) is TyText && el_vars::program_var(vars, c.name) >= 0 {
