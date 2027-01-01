@@ -330,7 +330,7 @@ it's a CI workflow addition.
 The chunk repos' `library-ci` gates their own pushes, and the registry's
 `pr-validate` gates schema + sha256 — but nothing re-checks a released
 tarball after loft moves.  `registry-validation.yml` (in the loft repo,
-04:30 UTC nightly + `workflow_dispatch`) closes that gap: one matrix leg
+a part of the nightly run + `workflow_dispatch`) closes that gap: one matrix leg
 per non-yanked package, each running `scripts/registry_validate.sh <pkg>`
 against loft built from main and the runner's current stable rustc.
 

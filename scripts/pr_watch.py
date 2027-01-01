@@ -32,6 +32,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import night  # noqa: E402
+
 FAILED = {"failure", "timed_out", "startup_failure", "action_required"}
 # The lines of a job log that name what failed — a test, an error annotation, a clippy error.
 FAIL_LINE = re.compile(
@@ -115,26 +118,29 @@ def fetch_log(rp, job_id, logs_dir):
 
 
 def nightly_reds(rp):
-    """main's latest run of each scheduled workflow that ended red."""
+    """main's latest run of each scheduled workflow that ended red.  The nightly run is looked into whatever
+    its end: a red library in it does not make it red."""
     runs = gh_json(f"repos/{rp}/actions/runs?branch=main&event=schedule&per_page=100")
     latest = {}
     for run in (runs or {}).get("workflow_runs", []):
         name = run["name"]
         if name not in latest or run["created_at"] > latest[name]["created_at"]:
             latest[name] = run
-    return [r for r in latest.values() if r.get("conclusion") in FAILED]
+    return [r for r in latest.values() if r.get("conclusion") in FAILED or (r["name"] == night.NAME and r.get("conclusion"))]
 
 
 def report_nightly(rp):
-    reds = nightly_reds(rp)
+    reds = []
+    for run in sorted(nightly_reds(rp), key=lambda r: r["name"]):
+        jobs = (night.standing if run["name"] == night.NAME else night.all_jobs)(gh_json, rp, run)
+        bad = [j["name"] for j in jobs if j.get("conclusion") in FAILED]
+        if bad or run["conclusion"] in FAILED:
+            reds.append(f"  {run['name']} ({run['created_at'][:16]}Z, run {run['id']}): {', '.join(bad) or '?'}")
     if not reds:
         print("main's scheduled runs: none red")
         return
-    print(f"main's scheduled runs: {len(reds)} red — fix them in this PR's red-step pass")
-    for run in sorted(reds, key=lambda r: r["name"]):
-        jobs = gh_json(f"repos/{rp}/actions/runs/{run['id']}/jobs?per_page=100") or {}
-        bad = [j["name"] for j in jobs.get("jobs", []) if j.get("conclusion") in FAILED]
-        print(f"  {run['name']} ({run['created_at'][:16]}Z, run {run['id']}): {', '.join(bad) or '?'}")
+    print("main's scheduled runs, red — fix them in this PR's red-step pass:")
+    print("\n".join(reds))
 
 
 def main():

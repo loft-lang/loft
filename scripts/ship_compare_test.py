@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lil_tools_fetch as fetch  # noqa: E402
@@ -90,7 +91,13 @@ class Table(unittest.TestCase):
     def test_a_tool_that_was_not_built_is_told(self):
         text = self.text(self.ROWS[:1], missing={"whole": {"lil_elab": "out of memory"}})
         self.assertIn("not compared", text)
-        self.assertIn("| `lil_elab` | whole (`--ship`) | **not built**, so not compared: out of memory |", text)
+        self.assertIn("| `lil_elab` | `--ship`, in 16 units | **not built**, so not compared: out of memory |", text)
+        self.assertIn("| `cgen` | whole (`--ship`) | 5 s |", self.text(self.ROWS[:1], builds={"whole": {"cgen": "5 s"}}))
+
+    def test_only_a_whole_build_of_a_large_tool_has_its_units(self):
+        with mock.patch.dict(os.environ, {}):
+            units = lambda *a: s.tool_env("loft", *a).get("LOFT_C_UNITS")
+            self.assertEqual([units("whole", "lil_elab"), units("whole", "cgen"), units("files", "lil_elab")], ["16", None, "1"])
 
     def test_the_change_against_an_earlier_table(self):
         before = [self.ROWS[0], row("lil_vm", 400, 1, 1)]

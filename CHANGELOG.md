@@ -1268,6 +1268,9 @@ variant only.  It is given now for a number, text, character, boolean, decimal o
 takes, a value or range inside an earlier range, and the same in a tuple, a record or a variant's fields.  The
 message names the pattern: `an earlier arm already takes `2..=4`` (loft#3669).
 
+**A long chain of `else if` runs interpreted as it does compiled.**  From 1,000 arms on the interpreter
+stopped with an internal error; the compiler refuses such a chain past 1,200.
+
 **A function that answers a list inside a member of its argument answers a copy.**  Where two structs
 contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, up: Bx? }`),
 `fn f(b: Bx) -> vector<integer> { b.inn.ps }` handed up the list of `b` itself, and an append to the answer

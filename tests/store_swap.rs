@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: counts the Rust writer's store exchanges — its `--native` runs as `--native-rust` until then.
 //! `@FR-H-SwapIn` — the rebind copy of a minted result into a reset root is an exchange of the
 //! two stores, PINNED on the cells (`tests/scripts/a-rebind-from-a-fresh-result-exchanges-the-
 //! stores.loft`) by counting the exchanges `LOFT_TRACE_STORE_SWAP=1` names: the cells' values

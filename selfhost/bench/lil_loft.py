@@ -861,13 +861,15 @@ def _emit_host_c_cli(raw_args):
     try:
         if use_port:
             _, runner, cgen, std, env = _find_tools()
-            run_env = dict(env, PWD=os.getcwd(), LOFT_C_UNITS="0" if mono else "1")
+            # The writer and the stored stdlib: the C of `crt` that `host_cgen` links is made with them.
+            run_env = dict(env, PWD=os.getcwd(), LOFT_C_UNITS="0" if mono else "1", LOFT_LIL_CGEN=cgen)
             if stdlib_override and os.path.isdir(stdlib_override):
                 std_ov = os.path.join(tmp, "ov_std.store")
                 ps = subprocess.run([runner, "--emit-std", std_ov, stdlib_override], env=run_env, timeout=timeout)
                 if ps.returncode != 0 or not os.path.isfile(std_ov):
                     return ps.returncode or 1
                 std = std_ov
+            run_env["LOFT_LIL_STD_STORE"] = std
 
             import hashlib
             hc_key_src = hashlib.sha256()
@@ -891,11 +893,13 @@ def _emit_host_c_cli(raw_args):
                 if ph1.returncode == 0 and os.path.isfile(hc_st):
                     ph2 = subprocess.run([cgen, hc_st, hc_c, lil_check.RUNTIME_DIR], env=hc_build_env, timeout=timeout)
                     if ph2.returncode == 0 and os.path.isfile(hc_c):
-                        rc_hc, built_hc, _, _ = scratch.compile_emitted_c(ROOT, hc_c, lil_check.RUNTIME_DIR, hc_build_env, timeout)
+                        rc_hc, built_hc, said_hc, _ = scratch.compile_emitted_c(ROOT, hc_c, lil_check.RUNTIME_DIR, hc_build_env, timeout)
                         if rc_hc == 0 and built_hc and os.path.isfile(built_hc):
                             tmp_hc = f"{hc_bin}.{os.getpid()}.tmp"
                             shutil.copy2(built_hc, tmp_hc)
                             os.replace(tmp_hc, hc_bin)
+                        else:
+                            print(f"loft: host_cgen is interpreted, many times slower: its C did not build\n{said_hc}", file=sys.stderr)
 
             def run_hc(*hc_args):
                 if os.path.isfile(hc_bin) and os.access(hc_bin, os.X_OK):

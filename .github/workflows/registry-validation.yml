@@ -10,8 +10,8 @@
 # stable rustc, and run its shipped test suite on BOTH backends.
 #
 # One matrix leg per package@VERSION (fail-fast off) → a red night names the
-# exact release that rotted.  Runs at 04:30 UTC, after the 03:00 full-matrix CI,
-# so a red here with a green CI points at package rot, not a loft break.
+# exact release that rotted.  Runs in the nightly run after `ci.yml`,
+# so a red here with a green `ci.yml` points at package rot, not a loft break.
 #
 # TWO SCOPES, because the two questions have different urgencies (loft#1462).
 # The nightly validates each package's TIP — what `loft install` gets today, so a
@@ -31,13 +31,6 @@
 name: registry-validation
 
 on:
-  schedule:
-    # Nightly: the tip of every package.
-    - cron: '30 4 * * *'
-    # Weekly: from the contract boundary on, the newest release of each API line — the check
-    # that loft keeps the contract's promise.  Older releases are held, not tested
-    # (scripts/registry_matrix_versions.py § contract).
-    - cron: '30 5 * * 0'
   workflow_dispatch:
     inputs:
       scope:
@@ -58,6 +51,12 @@ on:
       scope:
         type: string
         default: tip
+      parallel:
+        description: 'at most this many legs at once'
+        type: number
+      report_only:
+        description: 'Set by nightly.yml: a red job is reported and does not make the run red'
+        type: boolean
 
 permissions:
   contents: read
@@ -74,6 +73,7 @@ jobs:
   # sat untested).  Fail the night if any repo package is missing from the index.
   coverage:
     # @windows-exempt: platform-free — reads the registry
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,6 +93,7 @@ jobs:
   # listed but no longer downloadable.
   retention:
     # @windows-exempt: platform-free — reads the registry
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,6 +112,7 @@ jobs:
 
   discover:
     # @windows-exempt: platform-free — lists packages
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     outputs:
       packages: ${{ steps.list.outputs.packages }}
@@ -122,10 +124,9 @@ jobs:
       - name: List registry packages
         id: list
         env:
-          # The weekly cron asks for the contract scope; everything else takes the tip, including a
-          # `workflow_call` that names no scope.  A scheduled run carries no inputs, which is
-          # why the cron string is what selects here.  `full` is by hand only.
-          SCOPE: ${{ github.event.schedule == '30 5 * * 0' && 'contract' || inputs.scope || 'tip' }}
+          # nightly.yml asks for the tip every night and for the contract scope on its weekly night.
+          # `full` is by hand only.
+          SCOPE: ${{ inputs.scope || 'tip' }}
         run: |
           set -uo pipefail
           curl -sSfL https://raw.githubusercontent.com/loft-lang/registry/main/index.json -o index.json
@@ -218,9 +219,11 @@ jobs:
   validate:
     # @windows-exempt: a library's platforms are its own CI's choice
     needs: discover
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.parallel || 256 }}
       matrix:
         package: ${{ fromJson(needs.discover.outputs.packages) }}
     steps:

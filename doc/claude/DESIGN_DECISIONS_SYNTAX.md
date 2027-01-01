@@ -351,7 +351,7 @@ Decided 2026-10-12 (owner) — [record](DESIGN_DECISIONS-history.md#c149--one-st
 **Holds at:** `tests/scripts/the-variable-limit-arrives-before-the-frame-cap.loft` (the margin),
 `the-counts-within-the-limit-compile.loft` beside `a-count-past-the-limit-is-refused.loft` (the
 count itself) — under lowered limits per commit, and at 300 and 64 KiB in `tests/limits_full/`,
-nightly.
+nightly; `tests/limits.rs` (the frame at 64 KiB, interpreted and compiled).
 **Catalogue:** [LOFT.md § Limits](LOFT.md#limits) · [COMPATIBILITY.md](COMPATIBILITY.md) (the consumer function it refuses).
 
 ## C157 — a name is refused only when two definitions own it and nothing in its context picks one

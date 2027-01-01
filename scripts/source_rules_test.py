@@ -70,6 +70,7 @@ class Broken(unittest.TestCase):
             "python-utf8": ("Makefile", lambda text: text.replace("export PYTHONUTF8 := 1", "")),
             "script-hazards": ("scripts/weekly.py", add("p.read" + "_text()")),
             "script-smoke": ("scripts/windows_smoke.tsv", add("scripts/no_such.py\t--help")),
+            "library-files": ("lib/loft_ir/src/loft_ir.loft", lambda text: text.replace("use ir_c_names;\n", "")),
             "ci-windows": (".github/workflows/ci.yml", add("\njobs:\n  extra:\n    runs-on: ubuntu-latest")),
         }
         self.assertEqual(set(cases), set(s.RULES), "a rule without a case that breaks it")
@@ -77,10 +78,10 @@ class Broken(unittest.TestCase):
             with self.subTest(name):
                 self.broken(name, path, change)
 
-    def test_the_rust_test_of_each_rule_exists(self):
+    def test_the_test_of_each_rule_exists(self):
         for name, (_, test) in s.RULES.items():
             path, fn = test.split(": ")
-            self.assertIn(f"fn {fn}()", s.text(path), name)
+            self.assertRegex(s.text(path), rf"(fn {fn}\(\)|def {fn}\(self\))", name)
 
 
 if __name__ == "__main__":

@@ -29,8 +29,9 @@ on:
       parallel:
         description: 'at most this many legs at once'
         type: number
-  schedule:
-    - cron: '17 6 * * *'          # nightly, off the hour
+      report_only:
+        description: 'Set by nightly.yml: a red job is reported and does not make the run red'
+        type: boolean
   push:
     branches: [main]
     paths:                        # only the loft surface a library compiles against
@@ -61,6 +62,7 @@ jobs:
   # matrix leg per published package at its latest version → (repo, tag, subpath).
   discover:
     # @windows-exempt: platform-free — lists libraries
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
@@ -96,6 +98,7 @@ jobs:
     # @windows-exempt: platform-free — compares library refs
     needs: discover
     if: ${{ !inputs.only }}
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout loft (for the checker)
@@ -127,6 +130,7 @@ jobs:
     # @windows-exempt: builds the Linux loft the library legs run
     needs: discover
     if: ${{ needs.discover.outputs.count != '0' && !inputs.built }}
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -196,6 +200,7 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.count != '0'
       && (needs.build.result == 'success' || inputs.built) }}
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     # A leg's own work is a few minutes; this bounds one that is stuck (a hung test, a
     # stalled download) so it fails as itself instead of holding the run for hours.
@@ -244,7 +249,7 @@ jobs:
       # ago (`thirdparty.py` STALE_OK) instead of failing a library nothing changed in.
       - name: Third-party register answers (last run's) — ${{ matrix.name }}
         if: ${{ github.event_name != 'pull_request' && !inputs.only }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/loft/thirdparty
           key: thirdparty-registers-${{ matrix.sub }}-${{ github.run_id }}
@@ -268,6 +273,12 @@ jobs:
             : > "$main"   # the package has left main: only what it published counts
           fi
           python3 loft-src/scripts/thirdparty.py --check --repo "lib/$SUB" --main "$main"
+      - name: Keep the register answers for the next run — ${{ matrix.name }}
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.only }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/loft/thirdparty
+          key: thirdparty-registers-${{ matrix.sub }}-${{ github.run_id }}
 
       # System libraries the lib's native crate links against, declared as `build-deps`
       # in its loft.toml (graphics → libgl-dev, libasound2-dev) and in the manifests of
@@ -495,6 +506,7 @@ jobs:
     # @windows-exempt: platform-free — aggregates the revalidation
     needs: [discover, build, revalidate, unreleased]
     if: always()
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4        # for scripts/lib_warning_scan.py

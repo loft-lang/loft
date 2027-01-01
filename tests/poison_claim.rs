@@ -3,8 +3,7 @@
 //! `LOFT_POISON_CLAIM=1` — the claim-side twin of `LOFT_POISON`'s poison-on-free, and the
 //! falsifier for *"does this caller rely on zero-on-claim?"*.  A freshly claimed payload
 //! reads `0xDEADBEEF`, so a caller relying on zero-init fails loudly instead of inheriting
-//! recycled bytes that happen to look like zeros (which is why `LOFT_NO_ZERO_CLAIM=1` was
-//! never a real test of the question).
+//! recycled bytes that happen to look like zeros.
 //!
 //! This pins the census the owner's ruling is measured against: fix the callers that rely
 //! on zeros rather than paying a memset on every claim.  The number only moves DOWN — a

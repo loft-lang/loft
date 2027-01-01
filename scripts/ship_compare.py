@@ -9,8 +9,9 @@
     scripts/ship_compare.py --key TOOL [--way files]     what names that build: the digest of its inputs
 
 Each tool is built in two ways, both at `-O3`.  `files`: a C unit for each source file, compiled
-apart, which fits a small machine.  `whole`: `--ship`, the program as one unit.  Rust is one column
-and each way has its own.
+apart, which fits a small machine.  `whole`: `--ship`, the program as one unit; a tool of `UNITS`,
+which the C compiler cannot hold as one on GitHub's machines, as that many, and the table says so.
+Rust is one column and each way has its own.
 
 The bar: loft in loft, optimised, does not have to be quicker than the Rust loft, and it must not
 be a lot slower.  The other checks run tools compiled file by file at a light level; their times
@@ -64,6 +65,9 @@ LAST = {"run": "lil_vm", "tests": "lil_vm", "c": "cgen"}
 TOOLS = tuple(dict.fromkeys([*scratch.STAGES, *LAST.values()]))
 COLS = ["work", "program", "way", "step", "instructions", "cpu_ms", "peak_kib"]
 WAYS = {"files": "file by file", "whole": "whole (`--ship`)"}
+# The tools whose C, as one unit, needs more memory than the machine has: the units of their `--ship`
+# build.  Four are compiled at a time, about 2 GB each.
+UNITS = {"lil_elab": 16}
 # The libraries a test of `selfhost/tests` is compiled with (`run_selfhost_tests.py`).
 SELFHOST_LIBS = ["selfhost/src", "selfhost/crt/src",
                  *(f"lib/{n}/src" for n in ("loft_syntax", "loft_ir", "loft_opt", "loft_bgen", "loft_vm", "loft_cgen", "process", "loft_testkit"))]
@@ -290,8 +294,9 @@ def report(rows, wrong, missing, builds, base):
             for r in rows if r["way"] != "rust"]
     if any(builds.values()) or any(missing.values()):
         out += ["", "| build | | |", "|---|---|---|"]
-        out += [f"| `{t}` | {WAYS[w]} | {b} |" for w in ways for t, b in builds[w].items()]
-        out += [f"| `{t}` | {WAYS[w]} | **not built**, so not compared: {b} |" for w in ways for t, b in missing[w].items()]
+        built = lambda w, t: f"`--ship`, in {UNITS[t]} units" if w == "whole" and t in UNITS else WAYS[w]
+        out += [f"| `{t}` | {built(w, t)} | {b} |" for w in ways for t, b in builds[w].items()]
+        out += [f"| `{t}` | {built(w, t)} | **not built**, so not compared: {b} |" for w in ways for t, b in missing[w].items()]
     if wrong:
         out += ["", "**Wrong:**", "", *(f"- `{p}` ({w}, {WAYS[way]}): {x}" for (w, p, way), x in wrong.items())]
     return "\n".join(out) + "\n"
@@ -311,12 +316,13 @@ def read_table(path):
     return [{"way": "rust" if r["step"] == "rust" else "whole", **r} for r in rows]
 
 
-def tool_env(loft, way=None):
+def tool_env(loft, way=None, tool=None):
     """The environment of a run, and of a build in one `way`.  The tier is set for this process,
     where `scratch` reads it: it then builds, and finds, the tools of that way."""
     if way:
         os.environ["LOFT_LIL_STAGE_TOOL_BUILD"] = os.environ["LOFT_CGEN_TOOL_BUILD"] = "ship" if way == "whole" else "semantics"
-    return {**({"LOFT_PRODUCTION": "1", "LOFT_C_UNITS": "1"} if way == "files" else {}), **scratch.shared_native_env(ROOT, loft, dict(os.environ)), "LOFT_NO_WARNINGS": "1", "LOFT_NO_CACHE": "1"}
+    units = {"LOFT_C_UNITS": str(UNITS[tool])} if way == "whole" and tool in UNITS else {}
+    return {**({"LOFT_PRODUCTION": "1", "LOFT_C_UNITS": "1"} if way == "files" else units), **scratch.shared_native_env(ROOT, loft, dict(os.environ)), "LOFT_NO_WARNINGS": "1", "LOFT_NO_CACHE": "1"}
 
 
 def digest(tool, loft, env):
@@ -331,7 +337,7 @@ def build(tool, loft, top, way):
     where the checkout is a merge GitHub made for the run, which no branch holds."""
     there = os.path.join(top, way, tool)
     os.makedirs(there, exist_ok=True)
-    env, began = tool_env(loft, way), time.monotonic()
+    env, began = tool_env(loft, way, tool), time.monotonic()
     about = {"tool": tool, "way": way, "commit": (os.environ.get("SHIP_COMMIT") or scratch._git_commit(ROOT))[:10], "digest": digest(tool, loft, env)}
     try:
         shutil.copy2(scratch.build_tool(ROOT, loft, tool, env), os.path.join(there, tool))
@@ -386,7 +392,7 @@ def main():
     loft = os.path.abspath(o.loft)
     env = tool_env(loft)
     if o.key:
-        print(digest(o.key, loft, tool_env(loft, o.way)))
+        print(digest(o.key, loft, tool_env(loft, o.way, o.key)))
         return 0
     if o.build:
         if not o.tools:
@@ -403,7 +409,7 @@ def main():
         if o.tools:
             tools[way], missing[way], builds[way] = handed(there[way])
         else:
-            tools[way] = {t: scratch.build_tool(ROOT, loft, t, tool_env(loft, way)) for t in TOOLS}
+            tools[way] = {t: scratch.build_tool(ROOT, loft, t, tool_env(loft, way, t)) for t in TOOLS}
             missing[way], builds[way] = {}, {}
         tools[way]["loft"] = loft
     import verdict_cache

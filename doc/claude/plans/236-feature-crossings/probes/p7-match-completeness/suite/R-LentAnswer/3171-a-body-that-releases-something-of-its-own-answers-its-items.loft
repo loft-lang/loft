@@ -11,8 +11,10 @@
 //
 // HOLDS: each answer has the items of the place it names.
 // CHANNEL: the asserts, on both backends and through both halves of loft in loft.
-// @falsified-at: 2026-12-31 on 2fa06a4fc (`run_front --pure`) — `own_text`, `tail_if` and `itself`
-//   answer no items.
+// @falsified-at: 2026-12-31 on 3541669f8 — all three tests fail: the interpreter answers no items for a
+//   text of the body's own and stops on the function that walks its own answer, and the C backend
+//   refuses that function; through loft in loft (`run_front --pure`, 2fa06a4fc) `own_text`, `tail_if`
+//   and `itself` answer no items.
 
 enum T { Leaf { v: integer }, Node { kids: vector<T>, n: integer }, Pair { l: T, r: T } }
 struct S { list: vector<T>, more: vector<T>, name: text }
