@@ -23,6 +23,12 @@ carried is nearly empty.  Before it:
      evaluation position", and the compiled program answers null for a parameter of the lambda (`kp`).  A pass takes a
      sample of the programs, so it may be older than that pass; the joined change that touches captured names and parameters
      is the one of `el_refhome.loft` and `scope_stored_refs.loft`.
+   Three programs of the corpus are wrong in loft in loft alone and nobody holds them.  They come after the cures above:
+   - `rules/calls/F-Std/a-program-function-beside-the-forms-of-the-library-is-a-value.loft`
+   - `rules/concurrency/C-Det/a-par-worker-with-several-forms-is-the-one-its-call-takes.loft`
+   - `rules/layout/L-OutOfLine/a-tuple-member-of-a-recursive-type-is-a-child-wherever-it-sits.loft`
+
+   The first two are about a name with several forms, so look at them beside #3672.
 2. Merge `origin/tuxedo-merger`, run `python3 doc/claude/plans/253-cycle-member-alone/probes/use_groups.py --cuts`, and
    start with `cgen_fn`.
 3. Your cut of the C writer (`C_WRITER_CUT.md`) is read and is right: every function keeps one home, and seven are handed
