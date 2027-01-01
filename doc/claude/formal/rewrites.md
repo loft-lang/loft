@@ -6145,12 +6145,15 @@ answered here rather than decided in the code.
                  element links only where it is a place that is there: a made value
                  (`[l, Leaf { v: 7 }]`), an element read by an index that no walk gave, and a
                  nullable member keep the copy of the whole answer, since one list holds
-                 either links or records.  `LOFT_NO_LENT_PARTS=1`.
+                 either links or records.  A LIST handed up beside them may have an absent
+                 holder (`b[0].ops`): it gives no links, as its copy gave no elements.
+                 `LOFT_NO_LENT_PARTS=1`.
                  Switches `LOFT_NO_LENT_ANSWER=1` (both parts),
                  `LOFT_TRACE_LENT_ANSWER=1`; guards
                  `loft-suite/rules/rewrites/R-LentAnswer/3171-an-answer-inside-an-argument-is-read-where-it-lies.loft`,
                  `…/3171-an-answer-the-caller-could-see-change-stays-a-copy.loft`,
                  `…/3171-a-list-of-parts-is-read-where-the-parts-lie.loft`,
+                 `…/3171-a-list-of-parts-the-caller-could-see-change-stays-a-copy.loft`,
                  `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`.
   (R-ValueLocal) a plain local bound from a call R-ValueRecord admits — the result a
                  no-heap record of at most eight scalars, nested or flat — carries the

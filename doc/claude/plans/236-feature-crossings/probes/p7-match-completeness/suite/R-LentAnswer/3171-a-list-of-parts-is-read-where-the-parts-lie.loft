@@ -12,7 +12,7 @@
 // HOLDS: the items, their order and their number are those of the copies.
 // CHANNEL: the asserts, on both backends and through both halves of loft in loft.
 // RECEIPT: the values are the same without the links; what the cell catches is a wrong rewrite.  With
-// every link made to the first item of a list handed up, all three tests fail on both backends.
+// every link made to the first item of a list handed up, the first three tests fail on both backends.
 
 enum T { Leaf { v: integer }, Bin { l: T, r: T }, Node { kids: vector<T>, first: T }, Two { a: vector<T>, b: vector<T> } }
 struct P { x: integer, name: text }
@@ -93,4 +93,18 @@ fn test_every_way_to_read_the_list_reads_the_parts() {
   n = 0;
   for p in ends(b) { for q in some(b, true) { n += p.x * q.x; } }
   assert(n == 24, "a walk in a walk: {n}");
+}
+
+struct Blk { ops: vector<I>, mark: integer }
+enum I { Num { v: integer }, Set { inner: I }, Body { block: vector<Blk> } }
+
+// A list handed up beside built ones, whose holder may be absent.
+fn steps(n: I) -> vector<I> { match n { Set { inner } => [inner], Body { block } => block[0].ops, _ => [] } }
+fn total(n: I) -> integer { s = if n is Num { v } { v } else { 1 }; for c in steps(n) { s += total(c); } s }
+
+fn test_a_list_with_an_absent_holder_has_no_items() {
+  none = Body { block: [] };
+  two = Body { block: [Blk { ops: [Num { v: 5 }, Set { inner: Num { v: 7 } }], mark: 1 }] };
+  assert(total(none) == 1 && len(steps(none)) == 0, "an absent holder: {total(none)}");
+  assert(total(two) == 14 && len(steps(two)) == 2, "a holder that is there: {total(two)}");
 }
