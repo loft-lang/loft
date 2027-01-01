@@ -423,11 +423,6 @@ impl<'a> Reach<'a> {
         crate::typedef::type_reaches(self.data, tp, self.rd, &mut HashSet::new())
             || crate::typedef::names_a_part(self.data, tp, self.rd)
     }
-
-    /// The one direction: can a value of type `tp` hold such a record itself?
-    pub(crate) fn holds(&self, tp: &Type) -> bool {
-        crate::typedef::type_reaches(self.data, tp, self.rd, &mut HashSet::new())
-    }
 }
 
 /// Can a value of `tp` carry a function, or another value whose captures the type does not name?

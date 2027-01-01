@@ -176,16 +176,15 @@ fn open_root(x: Cx, w: W, v: ir::Node) -> boolean {
 
 // `Cx::open_roots`: the sidecar of every root such a store can have, so the store's own type
 // picks among them at run time.  A root whose layout cannot be copied is left out, and
-// `loft_sidecar_open` refuses a store of it aloud.
+// `loft_sidecar_open` refuses a store of it aloud.  The store may be minted in another file, so in
+// a split build the link unit's chooser answers (`cgen_link::SIDECAR_OPEN`).
 fn open_roots(x: Cx, w: W) {
-  if x.per_file {
-    refuse(w, "a store whose type only the whole program knows");
-    return;
-  }
   if x.open_named {
     return;
   }
   x.open_named = true;
+  // The load or write reads the type table, whatever types this file knows itself.
+  cgen_tables::name_types(x);
   for s in x.b.sidecars {
     tp = s.tp;
     cgen_tables::name_types(x);
@@ -196,6 +195,11 @@ fn open_roots(x: Cx, w: W) {
     _ = sidecar_of(x, w, tp);
     x.open_sidecars[tp] = true;
   }
+}
+
+// The chooser the units of the link call, over every root they can mint (`sidecars::add_seeded`).
+pub fn seed_open_roots(x: Cx) {
+  open_roots(x, W { why: "", alias_vec: ir::NdNull });
 }
 
 // `with_open_sidecar`: `head`, the store, `mid`, the sidecar it picks and `)` — or 0 for a
@@ -515,14 +519,20 @@ pub fn sidecar_table(x: Cx) -> text {
     rekey = if row.dump.find(KEY_ORDER) != null { "loft_types, {table_rows(x)}" } else { "0, 0" };
     out += "static const loft_sidecar loft_sidecar{sx} = {{ {tp}, loft_scb{sx}, loft_sca{sx}, UINT64_C({u64_dec(row.hash)}), loft_scd{sx}, {c_string(x.b.oldest)}, {c_string(x.b.bridge)}, {walks}, {rekey}, {up} }};\n";
   }
+  out
+}
+
+// `sidecar_chooser`: the sidecar of a store's own type, among every root the program can mint; empty
+// where nothing asks for one.  A split build's is the link unit's (`cgen_link::SIDECAR_OPEN`).
+pub fn sidecar_chooser(x: Cx) -> text {
   if !x.open_named {
-    return out;
+    return "";
   }
   cases = "";
   for tp in cgen::table_order(x, x.open_sidecars) {
     cases += "    case {tp}: return &loft_sidecar{cgen::table_suffix(x, tp)};\n";
   }
-  "{out}static const loft_sidecar *loft_sidecar_open(loft_cx *cx, loft_ref r, const char *who) {{\n    if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores) return 0;\n    switch (LOFT_KNOWN(cx->stores[r.store_nr])) {{\n{cases}    default: break;\n    }}\n    fprintf(stderr, \"%s: refusing a value whose type this program has no layout for.\\n\", who);\n    return 0;\n}}\n"
+  "static const loft_sidecar *loft_sidecar_open(loft_cx *cx, loft_ref r, const char *who) {{\n    if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores) return 0;\n    switch (LOFT_KNOWN(cx->stores[r.store_nr])) {{\n{cases}    default: break;\n    }}\n    fprintf(stderr, \"%s: refusing a value whose type this program has no layout for.\\n\", who);\n    return 0;\n}}\n"
 }
 
 // Does the unit convert a store of another layout on load?

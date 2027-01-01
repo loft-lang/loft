@@ -30,7 +30,9 @@ It lies in `reads_parameter` (`src/lent_answer.rs`) and `callee_written_params` 
 in loft in loft: leave those three to it.  The last form of issue #3171, an answer that is
 one record (`same(n)`, `first(n)`), goes to `speed` with its views for the answers of calls: you need not build it.
 
-No row is open.
+| Order | Work | Done when |
+|---|---|---|
+| **now** | **#3698**, `null` among the alternatives of an arm (`1 \| null`, `R \| null`, `w: null`) is refused with a message about `OpEqInt`, where `null` as an arm of its own is taken. Claim it first. It is the same code as #3667, so look at both before you close either | the program of the issue answers `1 1 1 1 1` in both halves, with a cell |
 
 ## Where new cells go
 

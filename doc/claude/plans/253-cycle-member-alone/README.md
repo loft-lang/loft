@@ -126,11 +126,6 @@ The refused files, each with the function its first and only error names. None i
 
 **Open:**
 
-- **That a call only reads (the 12 refused).** A path that starts at a link call, such as
-  `el::def(e, d).attributes`, may be worked out again behind a move where the call only reads.
-  `only_reads` (`src/scopes/args.rs`) asks the callee's body, and a placed function has none, so the
-  answer is no and the file is refused. The owner's header needs a fact for it, beside the others of
-  `src/scopes/placed_facts.rs`, read there and in `link_acts_beside` (`src/parser/place_links.rs`).
 - **The growth of a callee's own return buffer (`el_ex_binary`).** In `callee_result_borrows` the
   whole build binds the answer of `el::def(…)` to a temp first and copies it, and the file alone does
   not. `src/scopes/link_keep.rs` asks what a call moves: of a callee with a body that includes the

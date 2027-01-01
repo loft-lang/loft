@@ -16,8 +16,7 @@
 //! The callee writes none of the records its parameters reach.  The caller only reads the answer
 //! and the locals that view it, and from the call to the last of those reads nothing it runs can
 //! write, move or free a record the answer holds: asked of what the operands' types can hold, as
-//! `@FR-R-CopyView` asks it, and of what a called function writes through its parameters.  A part
-//! of such a record written under a name of its own (`x = &h.one.k; x = 9`) is asked by that name.
+//! `@FR-R-CopyView` asks it, and of what a called function writes through its parameters.
 //!
 //! Decided after every body is settled, on the final IR.  `LOFT_NO_LENT_ANSWER=1` keeps every
 //! copy; `LOFT_TRACE_LENT_ANSWER=1` names each call lent and each one that keeps its copy, with
@@ -25,9 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::copy_view::{
-    Reach, carries_a_function, operand_reaches, reads_store, writes_through_link,
-};
+use crate::copy_view::{Reach, carries_a_function, operand_reaches, reads_store};
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::database::Stores;
 use crate::lent_parts::{LinkTypes, Linked, Parts, follow, lists_read};
@@ -356,6 +353,7 @@ fn admit_from(
     let Some(v) = answer else {
         return Ok(site);
     };
+    let reach = Reach::new(data, rd);
     let views = views_of(vars, v)?;
     let uses = Uses {
         data,
@@ -369,16 +367,8 @@ fn admit_from(
     }
     let range = live_range(code, &views, v, &uses).ok_or("a read of it lies outside the block")?;
     let kept = kept_by(vars, &site.roots);
-    let ground = Ground {
-        data,
-        vars,
-        reach: Reach::new(data, rd),
-        views: &views,
-        kept: &kept,
-        buffers: hidden_parameters(data, d_nr),
-    };
     for s in range {
-        disturbs(s, &ground, buffer)?;
+        disturbs(s, vars, data, &reach, &views, &kept, buffer)?;
     }
     Ok(site)
 }
@@ -589,17 +579,16 @@ fn live_range<'a>(
     Some(range)
 }
 
-/// Can statement `s` write, move or free a record of the reach or a part of one, or end one of
-/// `kept`?
-fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'static str> {
-    let &Ground {
-        data,
-        vars,
-        ref reach,
-        views,
-        kept,
-        ..
-    } = ground;
+/// Can statement `s` write, move or free a record of the reach, or end one of `kept`?
+fn disturbs(
+    s: &Value,
+    vars: &Function,
+    data: &Data,
+    reach: &Reach,
+    views: &HashSet<u16>,
+    kept: &HashSet<u16>,
+    buffer: u16,
+) -> Result<(), &'static str> {
     let mut why = Ok(());
     s.walk(&mut |n| {
         if why.is_err() {
@@ -626,14 +615,10 @@ fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'static str>
                 }
                 let loft_fn = data.loft_defined(*op) && !name.starts_with("Op");
                 for (i, a) in args.iter().enumerate() {
-                    let p = data.def(*op).attributes().get(i);
-                    let hidden = p.is_some_and(|p| p.hidden);
-                    // A `&` parameter is written: one that is not is refused where it is declared.
-                    let linked = p.is_some_and(|p| links_a_place(&p.typedef));
+                    let hidden = data.def(*op).attributes().get(i).is_some_and(|p| p.hidden);
                     if operand_reaches(a, vars, data, reach)
-                        && !(loft_fn && !linked && reads_parameter(data, *op, i))
+                        && !(loft_fn && reads_parameter(data, *op, i))
                         && !(loft_fn && hidden && apart(a))
-                        && !ground.own_part(a)
                     {
                         why = Err(if loft_fn {
                             "a call before its last read can write a record of its type"
@@ -655,94 +640,14 @@ fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'static str>
                         // it held, and the call then keeps its copy.
                         || !matches!(rhs.unspan(), Value::Null)
                             && vars.tp(*x).depend().is_empty()
-                            && reach.holds(vars.tp(*x))) =>
+                            && reach.reaches(vars.tp(*x))) =>
             {
                 why = Err("a record of its type is given a new value before its last read");
-            }
-            Value::Set(..) | Value::TuplePut(..) if ground.writes_a_link(n) => {
-                why = Err("a `&` link is written before its last read");
             }
             _ => {}
         }
     });
     why
-}
-
-/// Is `tp` a `&` type, so that a value of it names a place?
-fn links_a_place(tp: &Type) -> bool {
-    matches!(tp.base(), Type::RefVar(_))
-}
-
-/// What the statements between an answer and its last read are judged by.
-struct Ground<'a> {
-    data: &'a Data,
-    vars: &'a Function,
-    reach: Reach<'a>,
-    /// The locals that view the answer, and the ones it lies in.
-    views: &'a HashSet<u16>,
-    kept: &'a HashSet<u16>,
-    /// The function's own buffers among its parameters, the one of its answer with them.
-    buffers: HashSet<u16>,
-}
-
-fn hidden_parameters(data: &Data, f: u32) -> HashSet<u16> {
-    let vars = data.body(f).variables();
-    let all = data.def(f).attributes().iter();
-    all.filter(|a| a.hidden)
-        .map(|a| vars.var(a.var_name()))
-        .collect()
-}
-
-impl Ground<'_> {
-    /// Is `a` a place in a local of a type that holds no record of the answer, such as a number or
-    /// a list that the function builds?  Its type may be that of a part (`@FR-R-LentAnswer`), and a
-    /// local that nothing borrows is none.
-    fn own_part(&self, a: &Value) -> bool {
-        let root = match a.unspan() {
-            Value::Call(op, args) if self.data.def(*op).name() == "OpCreateStack" => {
-                args.first().and_then(var_of)
-            }
-            _ => place_root(a, self.data),
-        };
-        root.is_some_and(|x| !self.reach.holds(self.vars.tp(x)) && self.own(x))
-    }
-
-    /// Is what `x` names its own, and no place in a value that another name holds?
-    fn own(&self, x: u16) -> bool {
-        let mut seen = HashSet::from([x]);
-        let mut open = vec![x];
-        while let Some(x) = open.pop() {
-            if self.buffers.contains(&x) {
-                continue;
-            }
-            let tp = self.vars.tp(x);
-            if links_a_place(tp) {
-                return false;
-            }
-            // A number, a text and the tag of an enum lie in the local.
-            if tp.heap_dep().is_none() && !self.reach.reaches(tp) {
-                continue;
-            }
-            if self.vars.is_argument(x) || self.kept.contains(&x) {
-                return false;
-            }
-            open.extend(tp.depend().into_iter().filter(|d| seen.insert(*d)));
-        }
-        true
-    }
-
-    /// Does `n` write the place that a link names?  The value that binds the link is a place.
-    fn writes_a_link(&self, n: &Value) -> bool {
-        let binds = matches!(n, Value::Set(_, rhs) if match rhs.unspan() {
-            Value::Null => true,
-            Value::Call(op, _) => {
-                names_a_place(self.data, *op) || self.data.def(*op).name() == "OpCreateStack"
-            }
-            _ => false,
-        });
-        let own = matches!(n, Value::Set(x, _) if self.own(*x));
-        !binds && !own && writes_through_link(n, self.vars, &self.reach)
-    }
 }
 
 /// The parameters a body can lend from: those with a place that some exit copies into the
@@ -810,8 +715,7 @@ fn leaves_be(data: &Data, f: u32, buf_at: usize) -> Result<(), &'static str> {
     }
     let reach = Reach::new(data, rd);
     for (i, a) in def.attributes().iter().enumerate() {
-        let writes = || links_a_place(&a.typedef) || !reads_parameter(data, f, i);
-        if i != buf_at && !a.hidden && reach.reaches(&a.typedef) && writes() {
+        if i != buf_at && !a.hidden && reach.reaches(&a.typedef) && !reads_parameter(data, f, i) {
             return Err("the function writes what a parameter reaches");
         }
     }
