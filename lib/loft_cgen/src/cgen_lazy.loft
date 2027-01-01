@@ -8,13 +8,13 @@
 // declaration and its free at every exit).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use loop_shape;
 use char_walk;
 use opt_lazy_split;
 use opt_split_table;
+use cgen_cx::*;
+use cgen_w::*;
 
 // The table whose local is `v` (a table's own, or a walk's alias of one); -1 for none.
 pub fn table_of(w: W, v: integer) -> integer {

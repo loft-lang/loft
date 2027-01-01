@@ -23,14 +23,14 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use loop_shape;
 use opt_decode_view;
 use opt_decode_structure;
 use cgen_apart;
 use el_ir;
+use cgen_cx::*;
+use cgen_w::*;
 
 // Both clauses' plans (`Cx::dv_plan`, `Cx::ps_plan`), made once: empty for an OPEN unit, under
 // `LOFT_NO_DECODE_VIEW=1`, and when a region function is also an `@FR-R-Apart` instance 2 twin,

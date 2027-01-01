@@ -8,6 +8,8 @@ use loft_ir;
 use loft_opt;
 use loft_bgen;
 use cgen;
+use cgen_seen;
+use cgen_cx;
 use cgen_apart;
 use cgen_append;
 use cgen_bind;

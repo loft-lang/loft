@@ -14,9 +14,7 @@
 use cgen_transient;
 use ir;
 use component_rows;
-use cgen::(Cx, new_cx, STACK_OVERFLOW_HELP, source_name);
 use cgen;
-use cgen_w::*;
 use cgen_fn;
 use cgen_clibs;
 use cgen_names;
@@ -41,6 +39,9 @@ use per_file;
 use lib_ids;
 use cgen_units;
 use cgen_link;
+use cgen_seen;
+use cgen_cx::*;
+use cgen_w::*;
 
 // What the assembly wrote, or why it was not.
 pub struct Assembled {
@@ -282,7 +283,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     if (cgen_natives::native_c(n) ?? "") == "loft_pg_load_keys" || n == "n_store_load_url" || n == "n_store_load_url_trusted" {
       fetches = true;
     }
-    if cgen::is_lazy_native(n) {
+    if is_lazy_native(n) {
       lazy = true;
       fetches = true;
     }
@@ -461,29 +462,6 @@ fn proto_list(list: text) -> text {
   out.join(", ")
 }
 
-fn from_declaration(b: ir::Bundle, d: integer) -> boolean {
-  def = b.data.definitions[d]!;
-  def_body = b.data.bodies[d]!;
-  has_code = len(def_body.code) > 0 && !(def_body.code[0]! is NdNull);
-  def.c_sig != "" || cgen_clibs::is_forwarded(b, d) || (!has_code && def.native != "")
-}
-
-fn split_file(x: Cx, d: integer) -> text? {
-  def = x.b.data.definitions[d]!;
-  if x.per_file && (def.name == "n___upgrade_drain" || def.name == "n___upgrade_register") {
-    return null;
-  }
-  if x.per_file && (opt_names::is_stdlib(def) || per_file::is_made_for_calls(def) || per_file::is_cascade_of_spelled_type(x.b, d) || from_declaration(x.b, d)) {
-    return cgen_units::SPLIT_COPY;
-  }
-  def.position.file
-}
-
-// Does each unit that calls `d` hold a copy of it (`split_file` answers `SPLIT_COPY`)?
-pub fn copied(x: Cx, d: integer) -> boolean {
-  split_file(x, d) == cgen_units::SPLIT_COPY
-}
-
 fn wrap_split_fn(file: text?, body: text) -> text {
   if file == null {
     return body;
@@ -538,7 +516,7 @@ fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
 // One function or twin written into `p`, or why not.
 fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>) -> text {
   // `@PLN249`: a function placed from its header has its body in that file's unit; declare its prototype here.
-  if cgen_names::is_plain(t) && per_file::is_placed_bodied(x.placed, t.d) && !(x.split_units && from_declaration(x.b, t.d)) {
+  if cgen_names::is_plain(t) && per_file::is_placed_bodied(x.placed, t.d) && !(x.split_units && cgen_seen::from_declaration(x.b, t.d)) {
     cr = per_file::placed_fact(x.placed, t.d, "c_refuses");
     if cr != null && cr! != per_file::PLACED_FACT_ABSENT && cr! != "" {
       return cr!;
@@ -559,7 +537,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   } else if !cgen_names::is_plain(t) && x.per_file {
     cgen_units::SPLIT_COPY
   } else {
-    split_file(x, t.d)
+    cgen_seen::split_file(x, t.d)
   };
   // A `#c` binding (@PLN24): the C function itself, called through its declared signature —
   // no frame of its own, so no `__fr` wrapper.
@@ -605,7 +583,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   }
   // A split body keeps the wrapper's storage: its parts are not one unit with it.
   // A split body, and one on a call cycle, keep the wrapper's storage (`on_call_cycle`).
-  storage = if wr.split || cgen::on_call_cycle(x, t.d) { wr.storage } else { body_storage(wr.storage) };
+  storage = if wr.split || on_call_cycle(x, t.d) { wr.storage } else { body_storage(wr.storage) };
   x.gen_decls += ["{storage} {wr.ret} {wr.name}__fr({wr.list});\n"];
   p.protos += ["{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n"];
   x.gen_bodies += [if sfile != null { wrap_split_fn(sfile, wr.text) } else { "\n{wr.text}" }];
@@ -621,9 +599,9 @@ fn seed_link_cx(x: Cx) {
     return;
   }
   for tp in 0..len(x.b.types) {
-    tid = cgen::type_ident(x, tp);
+    tid = type_ident(x, tp);
     if x.seed.types.contains(tid) {
-      _ = cgen::type_number(x, tp);
+      _ = type_number(x, tp);
       // A unit names a type by number to read its row of the type table: a copy, a free, a format
       // of a value this build may never make.
       cgen_tables::name_types(x);
@@ -632,9 +610,9 @@ fn seed_link_cx(x: Cx) {
     // The unit that parses the type was written, so its row can be: a refusal here would leave
     // the constant out, and the link names it.
     if x.seed.parses.contains(tid) && cgen_parse::type_parses(x, tp) {
-      _ = cgen::parse_number(x, tp);
+      _ = parse_number(x, tp);
     }
-    sc_name = "loft_sidecar{cgen::table_suffix(x, tp)}";
+    sc_name = "loft_sidecar{table_suffix(x, tp)}";
     if x.seed.sidecars.contains(sc_name) {
       cgen_store::seed_sidecar(x, tp);
     }
@@ -797,7 +775,7 @@ fn reads_data(b: ir::Bundle, reached: vector<boolean>) -> boolean {
     }
     n = cgen_names::runtime_name(b, on#index);
     if n == "OpCastVectorFromText" || n == "n_struct_from_jsonvalue" || n == "n_store_parse_ahead" || n == "n_store_parse_ahead_json"
-      || b.data.definitions[on#index]!.native == "n_swap_world" || n.starts_with("n_store_load") || cgen::is_lazy_native(n) {
+      || b.data.definitions[on#index]!.native == "n_swap_world" || n.starts_with("n_store_load") || is_lazy_native(n) {
       return true;
     }
   }
@@ -979,11 +957,11 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     }
     for tid in sorted_tp_ids {
       how = if x.per_file { cgen_link::recipe_comment(b, x.tids, tn, tid) } else { "" };
-      id_decls += ["{how}extern const uint32_t loft_tp_{cgen::type_ident(x, tid)};\n"];
+      id_decls += ["{how}extern const uint32_t loft_tp_{type_ident(x, tid)};\n"];
     }
     for tid in sorted_parse_ids {
       how = if x.per_file { cgen_link::recipe_comment(b, x.tids, tn, tid) } else { "" };
-      id_decls += ["{how}extern const uint32_t loft_ptp_{cgen::type_ident(x, tid)};\n"];
+      id_decls += ["{how}extern const uint32_t loft_ptp_{type_ident(x, tid)};\n"];
     }
     id_decls.sort_by(fn(s: text) -> text { last_line_of(s) });
     split_ids_head = id_decls.join("");
@@ -993,10 +971,10 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
       split_ids_shared += "const int64_t loft_fnid_{cn} = INT64_C({fid});\n";
     }
     for tid in sorted_tp_ids {
-      split_ids_shared += "const uint32_t loft_tp_{cgen::type_ident(x, tid)} = {tid};\n";
+      split_ids_shared += "const uint32_t loft_tp_{type_ident(x, tid)} = {tid};\n";
     }
     for tid in sorted_parse_ids {
-      split_ids_shared += "const uint32_t loft_ptp_{cgen::type_ident(x, tid)} = {tid};\n";
+      split_ids_shared += "const uint32_t loft_ptp_{type_ident(x, tid)} = {tid};\n";
     }
     if cgen_parse::parses(x) {
       split_ids_shared += cgen_parse::parse_table(x);
@@ -1066,7 +1044,7 @@ fn reflect_table(b: ir::Bundle) -> text {
         ft_nm = ts[fld.content].name ?? "#{fld.content}";
         fk = types::reflect_kind(ts, fld.content);
         fnl = if fld.nullable { 1 } else { 0 };
-        f_items += ["{{ {cgen::c_string(fld.name)}, {cgen::c_string(ft_nm)}, {fld.position}, {fk}, {fnl} }}"];
+        f_items += ["{{ {c_string(fld.name)}, {c_string(ft_nm)}, {fld.position}, {fk}, {fnl} }}"];
         if fld.name != "enum" && fld.position != 65535 && !fld.name.starts_with("#") {
           cls = 0;
           st = 0;
@@ -1124,7 +1102,7 @@ fn reflect_table(b: ir::Bundle) -> text {
     v_ptr = "0";
     match t.parts[0] {
       PtEnum { values } => {
-        v_items: vector<text> = [for v in values { cgen::c_string(v.name) }];
+        v_items: vector<text> = [for v in values { c_string(v.name) }];
         v_body = if len(v_items) == 0 { "\"\"" } else { v_items.join(", ") };
         out += "static const char *const loft_rv{kt}[] = {{ {v_body} }};\n";
         nv = len(v_items);
@@ -1152,7 +1130,7 @@ fn reflect_table(b: ir::Bundle) -> text {
         #decreases len(keys) - (ki2 + 1)
         while ki2 + 1 < len(keys) {
           ef = efields[keys[ki2]!]!;
-          k_items += ["{{ {cgen::c_string(ef.name)}, {ef.position}, {keys[ki2 + 1]!} }}"];
+          k_items += ["{{ {c_string(ef.name)}, {ef.position}, {keys[ki2 + 1]!} }}"];
           ki2 += 2;
         }
         k_body = if len(k_items) == 0 { "{{ \"\", 0, 0 }}" } else { k_items.join(", ") };
@@ -1161,11 +1139,11 @@ fn reflect_table(b: ir::Bundle) -> text {
         k_ptr = "loft_rk{kt}";
       }
     }
-    nm_c = cgen::c_string(t.name);
-    entries += ["{{ {nm_c}, {nm_c}, {rkind}, INT64_C({t.size}), {cgen::c_string(elem_nm)}, {coll}, {nf}, {f_ptr}, {nv}, {v_ptr}, {nk}, {k_ptr}, {ndata}, {d_ptr} }}"];
+    nm_c = c_string(t.name);
+    entries += ["{{ {nm_c}, {nm_c}, {rkind}, INT64_C({t.size}), {c_string(elem_nm)}, {coll}, {nf}, {f_ptr}, {nv}, {v_ptr}, {nk}, {k_ptr}, {ndata}, {d_ptr} }}"];
   }
   out += "static const loft_rtype loft_rtypes[] = {{ {entries.join(",\n    ")} }};\nstatic const uint32_t loft_nrtypes = {count};\n";
-  none_nm = cgen::c_string("#{count}");
+  none_nm = c_string("#{count}");
   out += "static const loft_rtype loft_rnone = {{ \"\", {none_nm}, 14, INT64_C(0), \"\", 1, -1, 0, -1, 0, -1, 0, 0, 0 }};\n";
   lay: vector<text> = [
     "{ti}",

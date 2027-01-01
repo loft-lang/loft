@@ -8,10 +8,9 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen;
-use cgen::(Cx);
 use cgen_tables;
 use types;
+use cgen_cx::*;
 
 // `eq_type`: type `tp` and every type its comparison reaches, registered — or why not.
 pub fn eq_type(x: Cx, tp: integer) -> text {
@@ -81,7 +80,7 @@ pub fn eq_fn(x: Cx, tp: integer) -> text {
   } else if tp == 6 {
     "loft_eq_u32"
   } else {
-    "loft_eq{cgen::table_suffix(x, tp)}"
+    "loft_eq{table_suffix(x, tp)}"
   }
 }
 
@@ -108,13 +107,13 @@ fn eq_fields(x: Cx, fields: vector<ir::DbField>, ind: text) -> text {
 // `eq_code`: every registered type's comparison.
 pub fn eq_code(x: Cx) -> text {
   out = "";
-  tps = cgen::table_order(x, x.eqs);
+  tps = table_order(x, x.eqs);
   for tp in tps {
-    out += "static int loft_eq{cgen::table_suffix(x, tp)}(loft_cx *cx, loft_ref a, loft_ref b);\n";
+    out += "static int loft_eq{table_suffix(x, tp)}(loft_cx *cx, loft_ref a, loft_ref b);\n";
   }
   for tp in tps {
     t = x.b.types[tp]!;
-    out += "static int loft_eq{cgen::table_suffix(x, tp)}(loft_cx *cx, loft_ref a, loft_ref b) {{\n";
+    out += "static int loft_eq{table_suffix(x, tp)}(loft_cx *cx, loft_ref a, loft_ref b) {{\n";
     out += "    if (loft_same_place(cx, a, b)) return 1;\n";
     out += "    if (a.rec == 0 || b.rec == 0) return a.rec == 0 && b.rec == 0;\n";
     out += match t.parts[0]! {

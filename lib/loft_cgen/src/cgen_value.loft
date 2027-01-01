@@ -9,19 +9,17 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_types;
 use loop_shape;
 use opt_tuple_reads;
-use cgen_fn;
 use cgen_ref;
 use cgen_tables;
 use cgen_vr;
 use cgen_apart;
-use cgen;
 use per_file;
 use cgen_scalar;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `vr_ptr_params`: the parameter positions of `d` at which a value record arrives by pointer.
 // The IR's tuples (a tuple the source writes) of three or more SCALAR members the body only
@@ -182,7 +180,7 @@ pub fn slice_carrier_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, d
     }
     cgen_tables::describe_type(x, tp);
     cgen_tables::copy_type(x, tp);
-    return E { code: "loft_slice_take(cx, loft_types, &{w.names[var]!}, {cgen_ref::enum_parent_size(x.b, tp)}, {cgen::type_number(x, tp)})", kind: K_VOID };
+    return E { code: "loft_slice_take(cx, loft_types, &{w.names[var]!}, {cgen_ref::enum_parent_size(x.b, tp)}, {type_number(x, tp)})", kind: K_VOID };
   }
   if name == "OpSetInt4" && len(args) == 3 && args[1]! == ir::NdInt { n: 0 } && args[2]! == ir::NdInt { n: 0 } {
     done = true;

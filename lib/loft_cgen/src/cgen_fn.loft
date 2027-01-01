@@ -16,8 +16,6 @@
 
 use ir;
 use el_ir;
-use cgen::(Cx, request_twin, source_name);
-use cgen;
 use binds;
 use opt_apart_value;
 use cgen_transient;
@@ -25,7 +23,6 @@ use cgen_vr;
 use opt_vr_facts;
 use cgen_names;
 use cgen_types;
-use cgen_w::*;
 use cgen_loop;
 use cgen_text;
 use cgen_ref;
@@ -85,10 +82,12 @@ use opt_append_twin;
 use cgen_rotate;
 use opt_hand_over;
 use opt_apart;
-use cgen_parse;
 use opt_apart_records;
 use opt_apart_vector;
 use cgen_scalar;
+use cgen_seen;
+use cgen_cx::*;
+use cgen_w::*;
 
 // Is `code` one identifier: letters, digits and underscores only?
 fn identifier(code: text) -> boolean {
@@ -875,7 +874,7 @@ fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
     opt_non_sentinel::walk(x.b.data.bodies[d]!.code[0]!, fn(n: ir::Node) {
       match n {
         NdCall { def_nr, args: _ } => {
-          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.bodies[def_nr]!) && cgen::body_seen(x, d, def_nr) {
+          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.bodies[def_nr]!) && cgen_seen::body_seen(x, d, def_nr) {
             callees += [def_nr];
           }
         },
@@ -917,7 +916,7 @@ fn ranged_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, inv: boolean) ->
   if w.gen_elem != "" || len(args) > 63 || (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
     return false;
   }
-  if !(cgen_names::is_loft_defined(x.b, d) || x.placed.bodied_elsewhere.contains(d)) || !cgen::body_seen(x, w.index, d) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
+  if !(cgen_names::is_loft_defined(x.b, d) || x.placed.bodied_elsewhere.contains(d)) || !cgen_seen::body_seen(x, w.index, d) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
     return false;
   }
   facts = if len(w.over) > 0 { w.over[len(w.over) - 1]! } else { w.rv };
@@ -1395,7 +1394,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // file takes none either: what a twin assumes is read off the callee's body, which a unit
   // compiled apart from that file does not see (`cgen::body_seen`).
   tr_named = trc.name != "";
-  foreign = !cgen::body_seen(x, w.index, d);
+  foreign = !cgen_seen::body_seen(x, w.index, d);
   no_twin = tr_named || foreign;
   if places == 0 && native == "" && len(args) < 64 && !no_twin {
     kh = cgen_hoist::kept_header_arg(x, w, d, args);
@@ -4032,7 +4031,7 @@ pub fn write_function(x: Cx, twin: cgen_names::Twin) -> Written {
 
 // `@FR-R-Transient`: the body of definition `d` written with transient facts `tf` — a twin's
 // (its inner body, no frame wrapper) or a site's.
-pub fn write_transient_body(x: Cx, d: integer, tf: cgen_transient::TrFn) -> Written {
+pub fn write_transient_body(x: Cx, d: integer, tf: TrFn) -> Written {
   write_body(x, cgen_names::plain(d), -1, false, [], tf, PS_NONE, 0, 0)
 }
 
@@ -4045,7 +4044,7 @@ pub fn write_positional(x: Cx, d: integer, mode: integer, off: integer, vtp: int
 // The body of twin `twin` (`FnWriter::write`); with `work_ret` a `__wr` twin's — the body
 // alone, answering nothing, its result the caller's buffer `work_ret`.  In a per-file build the
 // cross-call facts and ranges are asked for this function's file until it is written.
-fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: cgen_transient::TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
+fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
   if !x.b.per_file {
     return write_body_here(x, twin, work_ret, cold_on, helper, tf, ps_mode, ps_off, ps_vtp);
   }
@@ -4061,7 +4060,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
 }
 
 #long "inherited"
-fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: cgen_transient::TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
+fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
   index = twin.d;
   // `@FR-R-Base`'s guard clause: the guarded index slots marked in the code every body of the
   // function is written from (`opt_below_len::mark`).
@@ -4399,7 +4398,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
         w.decls += ["{w.names[tf.phantom]!} = (loft_ta_vec *) loft_ta_alloc(cx, sizeof(loft_ta_vec));"];
       }
     }
-    if cgen_transient::has_roots(tf) {
+    if has_roots(tf) {
       w.decls += ["loft_ta_mark_t loft_tmf = loft_ta_mark(cx);"];
     }
   }
@@ -4628,7 +4627,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   body = cgen_text::expand_epilogues(w);
   statements = statement_count(body);
   out += body;
-  if w.marked_line != 0 { out += "{cgen::LINE_RESET}\n"; }
+  if w.marked_line != 0 { out += "{LINE_RESET}\n"; }
   // The arms' functions land only with the body that calls them: a body the writer declines is
   // written again, and its arms with it.
   if len(armed) == 2 {
@@ -4696,7 +4695,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   // marker resolved once the twins are written, or out of line.
   outer = if small || hot_twin { "static inline" } else if twins_hinted && statements <= 80 && plain_but_rg(twin) { "static /*loft_hot:{index}*/" } else { "static" };
   // A body whose calls reach it again keeps the wrapper's hint and no more (`on_call_cycle`).
-  if cgen::on_call_cycle(x, index) {
+  if on_call_cycle(x, index) {
     storage = outer;
   }
   // A positional twin is framed plainly (`framed_plain`), under its own name.

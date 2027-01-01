@@ -12,8 +12,6 @@
 
 use ir;
 use type_names;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_types;
 use cgen_names;
@@ -26,6 +24,8 @@ use cgen_gen_live;
 use held;
 use cgen_scalar;
 use yield_hand;
+use cgen_cx::*;
+use cgen_w::*;
 
 // The element shape of a function returning `iterator<T>`, "" for any other function and
 // "void" for a generator of nothing.

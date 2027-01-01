@@ -6,14 +6,13 @@
 // keyed clause (`keyed_in_place`, `stage_literal_writes`).
 
 use ir;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_ref;
 use cgen_tables;
 use loop_shape;
 use opt_keyed_place;
+use cgen_cx::*;
+use cgen_w::*;
 
 // One staged field write of a keyed literal: the setter and its operands, the base left null
 // until the claimed record names it.
@@ -85,7 +84,7 @@ fn in_place(x: Cx, w: W, args: vector<ir::Node>, ind: integer, taken: &boolean) 
   kc = if kind == "hash" { "LOFT_KEYED_HASH" } else if kind == "sorted" { "LOFT_KEYED_SORTED" } else if kind == "index" { "LOFT_KEYED_INDEX" } else if kind == "ordered" { "LOFT_KEYED_ORDERED" } else if kind == "spatial" { "LOFT_KEYED_SPATIAL" } else { "LOFT_KEYED_TRIE" };
   common = "{kc}, {kname}, {len(kparts)}, {kv}, {len(values)}";
   e = temp(w, "ref");
-  elem_c = cgen::type_number(x, elem);
+  elem_c = type_number(x, elem);
   line(w, ind, "{e} = loft_keyed_place_begin(cx, loft_types, {elem_c}, {ct}, {common});");
   line(w, ind, "loft_fill(cx, {e}, {cgen_tables::default_name(x, elem)}, {x.b.types[elem].size});");
   raw_expr(w, e, "ref");

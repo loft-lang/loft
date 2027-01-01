@@ -10,12 +10,12 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_tables;
 use cgen_ref;
 use ptypes;
 use types;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `Cx::parse_type`: type `tp` and every type a parse of it reaches registered, or a refusal
 // for a kind the C walk does not read.

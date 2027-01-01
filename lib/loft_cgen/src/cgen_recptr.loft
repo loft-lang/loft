@@ -13,15 +13,15 @@
 use cgen_vr;
 use cgen_transient;
 use ir;
-use cgen::(Cx);
 use loop_shape;
 use opt_view;
 use cgen_fn;
 use cgen_apart;
 use cgen_hoist;
 use cgen_names;
-use cgen_w::*;
 use cgen_scalar;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_RECORD_PTR") ?? "0") == "0"

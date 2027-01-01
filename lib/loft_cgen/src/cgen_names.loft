@@ -177,4 +177,3 @@ pub fn const_idents(b: ir::Bundle, st: per_file::PlacedState) -> vector<text> {
   }];
   numbered(names)
 }
-

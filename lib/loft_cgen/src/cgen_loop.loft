@@ -16,7 +16,6 @@
 
 use cgen_transient;
 use ir;
-use cgen::(Cx);
 use binds;
 use loop_shape;
 use el_ir;
@@ -27,7 +26,6 @@ use opt_non_sentinel;
 use opt_range;
 use opt_ranged_call;
 use cgen_fn;
-use cgen_text;
 use cgen_ref;
 use cgen_hoist;
 use cgen_win;
@@ -39,6 +37,7 @@ use opt_view;
 use opt_facts;
 use cgen_file;
 use opt_hoist;
+use cgen_cx::*;
 use cgen_w::*;
 
 // The trips a peeled loop may have, and the IR nodes its copies may hold together.

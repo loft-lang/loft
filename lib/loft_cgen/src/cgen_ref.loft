@@ -20,8 +20,6 @@ use cgen_deliver;
 use cgen_show;
 use cgen_eq;
 use consts;
-use cgen;
-use cgen::(Cx);
 use loop_shape;
 use cgen_fn;
 use cgen_names;
@@ -39,8 +37,9 @@ use cgen_append;
 use binds;
 use opt_non_sentinel;
 use types;
-use cgen_w::*;
 use cgen_scalar;
+use cgen_cx::*;
+use cgen_w::*;
 
 // A program write as its `_at` setter (`set_at`): `f(args…, file, line)`.
 fn set_at(w: W, f: text, args: vector<text>) -> E {
@@ -192,7 +191,7 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     // `database_operator`: the record's type is described; a vector wrapper's old collection
     // is released through its descriptor.
     cgen_tables::describe_type(x, tp);
-    tp_c = cgen::type_number(x, tp);
+    tp_c = type_number(x, tp);
     if is_vector_wrapper(x.b, tp) {
       cgen_tables::copy_type(x, tp);
       cgen_tables::name_types(x);
@@ -291,7 +290,7 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     f = if name == "OpDropEnter" { "loft_drop_enter" } else { "loft_drop_leave" };
-    return E { code: "{f}(cx, {as_ref(w, r)}, {cgen::type_number(x, tp)})", kind: K_VOID };
+    return E { code: "{f}(cx, {as_ref(w, r)}, {type_number(x, tp)})", kind: K_VOID };
   }
   if name == "OpStoreLive" && count == 1 {
     r = cgen_fn::expr(x, w, args[0], ind);
@@ -524,23 +523,23 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
         if filed_in != "" {
           cgen_tables::name_types(x);
           cgen_tables::describe_type(x, elem);
-          return E { code: "(void) loft_hh_insert(cx, &{filed_in}, loft_types, {cgen::type_number(x, elem)}, {place}, {rec}, {keys}, 0)", kind: K_VOID };
+          return E { code: "(void) loft_hh_insert(cx, &{filed_in}, loft_types, {type_number(x, elem)}, {place}, {rec}, {keys}, 0)", kind: K_VOID };
         }
         cgen_tables::name_types(x);
         cgen_tables::describe_type(x, elem);
-        return E { code: "(void) loft_hash_insert(cx, loft_types, {cgen::type_number(x, elem)}, {place}, {rec}, {keys}, 0)", kind: K_VOID };
+        return E { code: "(void) loft_hash_insert(cx, loft_types, {type_number(x, elem)}, {place}, {rec}, {keys}, 0)", kind: K_VOID };
       }
       if kind == "index" || kind == "ordered" {
         cgen_tables::name_types(x);
         cgen_tables::describe_type(x, elem);
-        return E { code: "(void) {if kind == "index" { "loft_ix_insert" } else { "loft_ordered_insert" }}(cx, loft_types, {cgen::type_number(x, elem)}, {place}, {rec}, {keys}, 0)", kind: K_VOID };
+        return E { code: "(void) {if kind == "index" { "loft_ix_insert" } else { "loft_ordered_insert" }}(cx, loft_types, {type_number(x, elem)}, {place}, {rec}, {keys}, 0)", kind: K_VOID };
       }
       if kind == "array" {
         return E { code: "loft_array_append(cx, {place}, {rec})", kind: K_VOID };
       }
       cgen_tables::name_types(x);
       cgen_tables::describe_type(x, elem);
-      return E { code: "(void) loft_rx_insert_record(cx, loft_types, {cgen::type_number(x, elem)}, {place}, {rec}, {keys}, {if kind == "trie" { 1 } else { 0 }}, 0)", kind: K_VOID };
+      return E { code: "(void) loft_rx_insert_record(cx, loft_types, {type_number(x, elem)}, {place}, {rec}, {keys}, {if kind == "trie" { 1 } else { 0 }}, 0)", kind: K_VOID };
     }
     return E { code: "loft_vec_finish(cx, {place})", kind: K_VOID };
   }
@@ -578,7 +577,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     // `fresh_default_tp`: a fresh destination whose source is absent takes the type's
     // default image, as a claim promises no value (`@C137`) — unless that image is all zero,
     // which the minted record already is.
-    tp_c = cgen::type_number(x, tp);
+    tp_c = type_number(x, tp);
     if fresh && struct_type && !default_is_zero_registered(x, tp) {
       s_held = temp(w, "ref");
       d_held = temp(w, "ref");
@@ -622,7 +621,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     pair = [args[0], args[2]];
     holder = cgen_fn::arg(x, w, pair, 0, ind);
     home = cgen_fn::arg(x, w, pair, 1, ind);
-    return E { code: "loft_evacuate(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, holder)}, {fld}, {as_ref(w, home)}, {size}, {image}, {n}, {if foreign { 1 } else { 0 }})", kind: K_VOID };
+    return E { code: "loft_evacuate(cx, loft_types, {type_number(x, tp)}, {as_ref(w, holder)}, {fld}, {as_ref(w, home)}, {size}, {image}, {n}, {if foreign { 1 } else { 0 }})", kind: K_VOID };
   }
   // `OpMoveRecord` (`@FR-R-MoveLast`) and `OpMoveField`: a record moved into the field `dst`
   // names.
@@ -633,7 +632,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     dst = cgen_fn::arg(x, w, pair, 1, ind);
     f = if name == "OpMoveRecord" { "loft_move_record_out" } else { "loft_move_field" };
     cgen_tables::copy_type(x, tp);
-    return E { code: "{f}(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, src)}, {as_ref(w, dst)})", kind: K_VOID };
+    return E { code: "{f}(cx, loft_types, {type_number(x, tp)}, {as_ref(w, src)}, {as_ref(w, dst)})", kind: K_VOID };
   }
   // A slice value appended to a place reaches here as `OpSliceVector` already
   // (`@FR-R-SliceInto`).
@@ -647,7 +646,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     pair = [args[0], args[1]];
     into = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     from = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
-    tp_c = cgen::type_number(x, tp);
+    tp_c = type_number(x, tp);
     if name == "OpPrependVector" {
       cgen_tables::copy_type(x, tp);
       return E { code: "loft_vec_prepend(cx, loft_types, {tp_c}, {into}, {from}, {if linked { 1 } else { 0 }})", kind: K_BOOL };
@@ -695,10 +694,10 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     from = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
     if x.b.types[tp].linked {
       cgen_tables::copy_type(x, tp);
-      return E { code: "loft_vec_replace_array(cx, loft_types, {cgen::type_number(x, tp)}, {into}, {from})", kind: K_VOID };
+      return E { code: "loft_vec_replace_array(cx, loft_types, {type_number(x, tp)}, {into}, {from})", kind: K_VOID };
     }
     cgen_tables::copy_type(x, tp);
-    return E { code: "loft_vec_replace(cx, loft_types, loft_ntypes, {cgen::type_number(x, tp)}, {into}, {from})", kind: K_VOID };
+    return E { code: "loft_vec_replace(cx, loft_types, loft_ntypes, {type_number(x, tp)}, {into}, {from})", kind: K_VOID };
   }
   if (name == "OpAdoptVector" || name == "OpMoveVector") && count == 3 {
     tp = cgen_scalar::literal(w, args[2], "element type") ?? return none();
@@ -716,7 +715,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     from = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
     f = if name == "OpAdoptVector" { "loft_vec_adopt" } else if linked { "loft_move_vector_array" } else { "loft_move_vector" };
     cgen_tables::copy_type(x, tp);
-    return E { code: "{f}(cx, loft_types, {cgen::type_number(x, tp)}, {into}, {from})", kind: K_VOID };
+    return E { code: "{f}(cx, loft_types, {type_number(x, tp)}, {into}, {from})", kind: K_VOID };
   }
   if (name == "OpSliceVector" || name == "OpSliceView") && count == 5 {
     tp = cgen_scalar::literal(w, args[4], "element type") ?? return none();
@@ -753,7 +752,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     into = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     times = as_int(w, cgen_fn::arg(x, w, pair, 1, ind));
     cgen_tables::copy_type(x, ctp);
-    return E { code: "loft_vec_append_copy(cx, loft_types, {cgen::type_number(x, ctp)}, {into}, {times})", kind: K_VOID };
+    return E { code: "loft_vec_append_copy(cx, loft_types, {type_number(x, ctp)}, {into}, {times})", kind: K_VOID };
   }
   if name == "OpKeepVectorRange" && count == 4 {
     tp = cgen_scalar::literal(w, args[1], "element type") ?? return none();
@@ -767,7 +766,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     lo = as_int(w, cgen_fn::arg(x, w, three, 1, ind));
     hi = as_int(w, cgen_fn::arg(x, w, three, 2, ind));
     cgen_tables::copy_type(x, tp);
-    keep = "loft_keep_vector_range(cx, loft_types, {cgen::type_number(x, tp)}, {vec_c}, {size}, {lo}, {hi})";
+    keep = "loft_keep_vector_range(cx, loft_types, {type_number(x, tp)}, {vec_c}, {size}, {lo}, {hi})";
     // A push header on the path takes the clamped length at the op's own site.
     pushing = cgen_hoist::push_head(x, w, args[0]);
     if pushing >= 0 {
@@ -788,12 +787,12 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     if x.b.types[tp].linked {
       cgen_tables::name_types(x);
       cgen_tables::describe_type(x, tp);
-      return E { code: "loft_vec_remove_linked(cx, loft_types, {cgen::type_number(x, tp)}, {vec_c}, {at_c})", kind: K_COND };
+      return E { code: "loft_vec_remove_linked(cx, loft_types, {type_number(x, tp)}, {vec_c}, {at_c})", kind: K_COND };
     }
     if types::owns_heap(x.b.types, tp) {
       cgen_tables::name_types(x);
       cgen_tables::describe_type(x, tp);
-      return E { code: "loft_vec_remove_at(cx, loft_types, {cgen::type_number(x, tp)}, {vec_c}, {at_c})", kind: K_COND };
+      return E { code: "loft_vec_remove_at(cx, loft_types, {type_number(x, tp)}, {vec_c}, {at_c})", kind: K_COND };
     }
     return E { code: "loft_vec_remove(cx, {vec_c}, {x.b.types[tp].size}, {at_c})", kind: K_COND };
   }
@@ -801,7 +800,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
     cgen_tables::copy_type(x, tp);
-    return E { code: "loft_free_record_in(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, r)})", kind: K_VOID };
+    return E { code: "loft_free_record_in(cx, loft_types, {type_number(x, tp)}, {as_ref(w, r)})", kind: K_VOID };
   }
   // `OpSetKeyed(coll, value, tp, n, key…)` (`c[k…] = v`, `set_keyed`): the record copied into
   // the collection at its keys, a deep copy filed under the subscript (@FR-Col-Assign); the type's
@@ -847,7 +846,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     kname = cgen_tables::keys_name(x, tp);
     kc = if kind == "hash" { "LOFT_KEYED_HASH" } else if kind == "sorted" { "LOFT_KEYED_SORTED" } else if kind == "index" { "LOFT_KEYED_INDEX" } else if kind == "ordered" { "LOFT_KEYED_ORDERED" } else if kind == "spatial" { "LOFT_KEYED_SPATIAL" } else { "LOFT_KEYED_TRIE" };
     free = if raw & 32768 != 0 { 1 } else { 0 };
-    return E { code: "loft_set_keyed(cx, loft_types, {cgen::type_number(x, elem)}, {coll}, {value}, {kc}, {kname}, {len(kparts)}, {kv}, {len(values)}, {free}, 0)", kind: K_VOID };
+    return E { code: "loft_set_keyed(cx, loft_types, {type_number(x, elem)}, {coll}, {value}, {kc}, {kname}, {len(kparts)}, {kv}, {len(values)}, {free}, 0)", kind: K_VOID };
   }
   // `OpLinkRecord(data, rec, ptp, fld)` (`group_operator`, `@FR-Col-Group`): a record the
   // vector member holds handed to the other members after an element write.
@@ -966,7 +965,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     kc = if kind == "hash" { "LOFT_KEYED_HASH" } else if kind == "sorted" { "LOFT_KEYED_SORTED" } else if kind == "index" { "LOFT_KEYED_INDEX" } else if kind == "ordered" { "LOFT_KEYED_ORDERED" } else if kind == "spatial" { "LOFT_KEYED_SPATIAL" } else { "LOFT_KEYED_TRIE" };
     flinked = if x.b.types[elem]!.linked { 1 } else { 0 };
     keyed_src = if (cgen_scalar::literal(w, args[3], "type") ?? 0) & 32768 != 0 { 1 } else { 0 };
-    return E { code: "loft_fill_keyed(cx, loft_types, {cgen::type_number(x, elem)}, {place}, {src}, {kc}, {kname}, {len(x.b.types[tp]!.keys)}, {flinked}, {if raw & 32768 != 0 { 1 } else { 0 }}, {group}, {keyed_src})", kind: K_VOID };
+    return E { code: "loft_fill_keyed(cx, loft_types, {type_number(x, elem)}, {place}, {src}, {kc}, {kname}, {len(x.b.types[tp]!.keys)}, {flinked}, {if raw & 32768 != 0 { 1 } else { 0 }}, {group}, {keyed_src})", kind: K_VOID };
   }
   // `OpRemove(state, data, on, tp)` (`e#remove` in a walk, `walk_remove`): the element the
   // walk visited last leaves the collection, and the walk goes on with the one after it.
@@ -1000,7 +999,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       cgen_tables::name_types(x);
       cgen_tables::describe_type(x, elem);
       d = cgen_fn::expr(x, w, args[1], ind);
-      return E { code: "loft_ix_walk_remove(cx, loft_types, {cgen::type_number(x, elem)}, &{w.names[state]!}, {as_ref(w, d)}, {keys}, {len(x.b.types[tp]!.keys)}, {reverse})", kind: K_VOID };
+      return E { code: "loft_ix_walk_remove(cx, loft_types, {type_number(x, elem)}, &{w.names[state]!}, {as_ref(w, d)}, {keys}, {len(x.b.types[tp]!.keys)}, {reverse})", kind: K_VOID };
     }
     if call == "" {
       refuse(w, "a removal in a walk of kind {kind}");
@@ -1009,7 +1008,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     cgen_tables::name_types(x);
     cgen_tables::describe_type(x, tp);
     d = cgen_fn::expr(x, w, args[1], ind);
-    return E { code: "{call}(cx, loft_types, {cgen::type_number(x, tp)}, &{w.names[state]!}, {as_ref(w, d)}, {reverse})", kind: K_VOID };
+    return E { code: "{call}(cx, loft_types, {type_number(x, tp)}, &{w.names[state]!}, {as_ref(w, d)}, {reverse})", kind: K_VOID };
   }
   // `==` on two records by content, through the type's comparison.
   if (name == "OpEqContent" || name == "OpNeContent") && count == 3 {
@@ -1058,7 +1057,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     if checked >= 2 {
       return E { code: "((void) ({as_view(w, v)}), loft_take_parsed(cx))", kind: K_REF };
     }
-    return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {cgen::parse_number(x, tp)}, {checked})", kind: K_REF };
+    return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {parse_number(x, tp)}, {checked})", kind: K_REF };
   }
   // The out-of-line child records and a buffer's own store.
   if name == "OpStoreBufOnly" && count == 1 {
@@ -1071,7 +1070,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     pair = [args[0], args[1]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     a = cgen_fn::arg(x, w, pair, 1, ind);
-    return E { code: "loft_release_rec_if_distinct(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, r)}, {as_ref(w, a)})", kind: K_VOID };
+    return E { code: "loft_release_rec_if_distinct(cx, loft_types, {type_number(x, tp)}, {as_ref(w, r)}, {as_ref(w, a)})", kind: K_VOID };
   }
   // The out-of-line field operators (`@PLN219`): the move, the in-place child, the demote and the
   // slot tag.
@@ -1081,7 +1080,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     pair = [args[0], args[1]];
     f = cgen_fn::arg(x, w, pair, 0, ind);
     src = cgen_fn::arg(x, w, pair, 1, ind);
-    return E { code: "loft_move_child_rec(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, f)}, {as_ref(w, src)})", kind: K_VOID };
+    return E { code: "loft_move_child_rec(cx, loft_types, {type_number(x, tp)}, {as_ref(w, f)}, {as_ref(w, src)})", kind: K_VOID };
   }
   if name == "OpChildRecInPlace" && count == 2 {
     tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
@@ -1090,7 +1089,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     image = cgen_tables::default_name(x, tp);
     f = cgen_fn::expr(x, w, args[0], ind);
     t = temp(w, "ref");
-    line(w, ind, "{t} = loft_child_rec_in_place(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, f)}, {image}, {x.b.types[tp].size});");
+    line(w, ind, "{t} = loft_child_rec_in_place(cx, loft_types, {type_number(x, tp)}, {as_ref(w, f)}, {image}, {x.b.types[tp].size});");
     return E { code: t, kind: K_REF };
   }
   if name == "OpDemoteRec" && count == 3 {
@@ -1098,7 +1097,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     cgen_tables::copy_type(x, tp);
     r = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_demote_rec(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, r)}, {fld})", kind: K_VOID };
+    return E { code: "loft_demote_rec(cx, loft_types, {type_number(x, tp)}, {as_ref(w, r)}, {fld})", kind: K_VOID };
   }
   // `misc_operator`'s integer arithmetic: the null-preserving absolute value and power.
   if name == "OpAbsInt" && count == 1 {
@@ -1134,7 +1133,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       }
     }
     host = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_place_record(cx, {as_ref(w, host)}, {cgen::type_number(x, tp)}, {size}, {image}, {n}, {if foreign { 1 } else { 0 }})", kind: K_REF };
+    return E { code: "loft_place_record(cx, {as_ref(w, host)}, {type_number(x, tp)}, {size}, {image}, {n}, {if foreign { 1 } else { 0 }})", kind: K_REF };
   }
   if name == "OpConstRef" && count == 1 {
     d = cgen_scalar::literal(w, args[0], "constant") ?? return none();
@@ -1148,7 +1147,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       return none();
     }
     x.consts[d] = true;
-    return E { code: "loft_const_{cgen::const_ident(x, d)}", kind: K_REF };
+    return E { code: "loft_const_{const_ident(x, d)}", kind: K_REF };
   }
   // The file operators (`file_operator`), but for the reads and writes of a value.
   if (name == "OpGetFile" || name == "OpSizeFile" || name == "OpSyncFile") && count == 1 {
@@ -1225,7 +1224,7 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     pair = [args[0], args[1]];
     a = cgen_fn::arg(x, w, pair, 0, ind);
     b = cgen_fn::arg(x, w, pair, 1, ind);
-    return E { code: "loft_deliver(cx, {as_int(w, a)}, {c_string(tname)}, {f}, {as_ref(w, b)}, {cgen::type_number(x, tp)}, {page[0]!}, {page[1]!})", kind: K_VOID };
+    return E { code: "loft_deliver(cx, {as_int(w, a)}, {c_string(tname)}, {f}, {as_ref(w, b)}, {type_number(x, tp)}, {page[0]!}, {page[1]!})", kind: K_VOID };
   }
   if (name == "OpExpose" || name == "OpRelease") && count == 3 {
     pair = [args[0], args[1]];
@@ -1238,7 +1237,7 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     }
     tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
     page = cgen_deliver::deliver_page(x, tp);
-    return E { code: "loft_expose(cx, {as_int(w, a)}, {as_ref(w, b)}, {cgen::type_number(x, tp)}, {page[0]!}, {page[1]!})", kind: K_VOID };
+    return E { code: "loft_expose(cx, {as_int(w, a)}, {as_ref(w, b)}, {type_number(x, tp)}, {page[0]!}, {page[1]!})", kind: K_VOID };
   }
   if name == "OpReverseVector" && count == 2 {
     size = cgen_scalar::literal(w, args[1], "element size") ?? return none();
@@ -1277,7 +1276,7 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       vec_kind = 2;
       tdesc = "loft_types";
     }
-    return E { code: "loft_cursor_stage_vec_rem(cx, {tdesc}, {cgen::type_number(x, tp)}, {size}, {vec_kind}, {vec_c}, {walk_c})", kind: K_VOID };
+    return E { code: "loft_cursor_stage_vec_rem(cx, {tdesc}, {type_number(x, tp)}, {size}, {vec_kind}, {vec_c}, {walk_c})", kind: K_VOID };
   }
   if name == "OpAppendTextBytes" && count == 4 {
     vec_c = as_ref(w, cgen_fn::arg(x, w, args, 0, ind));
@@ -1400,7 +1399,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     t = temp(w, "ref");
     cgen_tables::name_types(x);
     cgen_tables::describe_type(x, tp);
-    line(w, ind, "{t} = loft_new_child_rec(cx, loft_types, {cgen::type_number(x, tp)}, {as_ref(w, r)}, {cgen_tables::default_name(x, tp)}, {x.b.types[tp].size});");
+    line(w, ind, "{t} = loft_new_child_rec(cx, loft_types, {type_number(x, tp)}, {as_ref(w, r)}, {cgen_tables::default_name(x, tp)}, {x.b.types[tp].size});");
     return E { code: t, kind: K_REF };
   }
   // `@FR-B-OutOfLine`: a write into an out-of-line field.
@@ -1410,7 +1409,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     into = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     from = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
     cgen_tables::copy_type(x, raw & 16383);
-    return E { code: "loft_set_child_rec(cx, loft_types, {cgen::type_number(x, raw & 16383)}, {into}, {from}, {if raw & 32768 != 0 { 1 } else { 0 }})", kind: K_VOID };
+    return E { code: "loft_set_child_rec(cx, loft_types, {type_number(x, raw & 16383)}, {into}, {from}, {if raw & 32768 != 0 { 1 } else { 0 }})", kind: K_VOID };
   }
   if name == "OpAdoptChildRec" && count == 3 {
     tp = cgen_scalar::literal(w, args[2], "type") ?? return none();
@@ -1418,7 +1417,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     into = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     from = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
     cgen_tables::copy_type(x, tp);
-    return E { code: "loft_adopt_child_rec(cx, loft_types, {cgen::type_number(x, tp)}, {into}, {from})", kind: K_VOID };
+    return E { code: "loft_adopt_child_rec(cx, loft_types, {type_number(x, tp)}, {into}, {from})", kind: K_VOID };
   }
   done = false;
   none()
@@ -1448,10 +1447,10 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       }
       cgen_tables::name_types(x);
       cgen_tables::describe_type(x, tp);
-      return E { code: "loft_remove_claims_mode(cx, loft_types, {cgen::type_number(x, tp)}, {dest_c}, 1)", kind: K_VOID };
+      return E { code: "loft_remove_claims_mode(cx, loft_types, {type_number(x, tp)}, {dest_c}, 1)", kind: K_VOID };
     }
     cgen_tables::copy_type(x, raw);
-    return E { code: "loft_remove_claims(cx, loft_types, {cgen::type_number(x, raw)}, {dest_c})", kind: K_VOID };
+    return E { code: "loft_remove_claims(cx, loft_types, {type_number(x, raw)}, {dest_c})", kind: K_VOID };
   }
   if (name == "OpLengthSpatial" || name == "OpLengthTrie" || name == "OpLengthHash" || name == "OpSizeSpatial" || name == "OpSizeTrie" || name == "OpSizeIndex" || name == "OpLengthIndex") && count == 1 {
     counted = if name == "OpLengthHash" { cgen_table::handle(x, w, args[0]) } else { "" };
@@ -1539,7 +1538,7 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     coll_c = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     elem_c = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
     ckind = if kind == "hash" { "LOFT_KEYED_HASH" } else if kind == "sorted" { "LOFT_KEYED_SORTED" } else if kind == "index" { "LOFT_KEYED_INDEX" } else if kind == "ordered" || kind == "array" { "LOFT_KEYED_ORDERED" } else if kind == "spatial" { "LOFT_KEYED_SPATIAL" } else { "LOFT_KEYED_TRIE" };
-    return E { code: "loft_cursor_stage_keyed_rem(cx, loft_types, {cgen::type_number(x, etp)}, {ckind}, {kname}, {nk}, {size}, {coll_c}, {elem_c})", kind: K_VOID };
+    return E { code: "loft_cursor_stage_keyed_rem(cx, loft_types, {type_number(x, etp)}, {ckind}, {kname}, {nk}, {size}, {coll_c}, {elem_c})", kind: K_VOID };
   }
   if name == "OpFreeScratch" && count == 1 {
     r = cgen_fn::expr(x, w, args[0], ind);
@@ -1569,7 +1568,7 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     } else {
       "({keep.join(" && ")}) | {swap}"
     };
-    return E { code: "loft_replace_keyed(cx, loft_types, {cgen::type_number(x, tp)}, {from}, {into}, {flags})", kind: K_VOID };
+    return E { code: "loft_replace_keyed(cx, loft_types, {type_number(x, tp)}, {from}, {into}, {flags})", kind: K_VOID };
   }
   done = false;
   none()
@@ -1592,7 +1591,7 @@ fn ref_ops_8(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     count_c = as_int(w, cgen_fn::arg(x, w, pair, 1, ind));
     cgen_tables::name_types(x);
     cgen_tables::describe_type(x, tp);
-    return E { code: "loft_hash_reserve(cx, loft_types, {cgen::type_number(x, tp)}, {coll_c}, {count_c})", kind: K_VOID };
+    return E { code: "loft_hash_reserve(cx, loft_types, {type_number(x, tp)}, {coll_c}, {count_c})", kind: K_VOID };
   }
   if name == "OpHashRemove" && count == 3 {
     raw = cgen_scalar::literal(w, args[2], "type") ?? return none();
@@ -1604,7 +1603,7 @@ fn ref_ops_8(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       return none();
     }
     elem = content_of(x.b, tp);
-    elem_c = cgen::type_number(x, elem);
+    elem_c = type_number(x, elem);
     nk = len(x.b.types[tp].keys);
     // `@FR-R-TypedKeyed`'s removal clause: `h[k] = null` on a hash with ONE 8-byte integer key
     // removes the entry from where the walk that finds it is (`loft_hash_remove_i64`, one probe
@@ -1703,7 +1702,7 @@ fn ref_ops_8(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     tp = raw & 32767;
     root = as_ref(w, cgen_fn::expr(x, w, args[0], ind));
     cgen_tables::copy_type(x, tp);
-    tp_c = cgen::type_number(x, tp);
+    tp_c = type_number(x, tp);
     walk = "loft_remove_claims(cx, loft_types, {tp_c}, {root})";
     if raw & 32768 == 0 {
       return E { code: walk, kind: K_VOID };
@@ -1942,7 +1941,7 @@ fn write_file(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
     if why != "" {
       refuse(w, why);
     }
-    "loft_ser{cgen::table_suffix(x, tp)}(cx, &loft_b, {as_ref(w, value)}, loft_le);"
+    "loft_ser{table_suffix(x, tp)}(cx, &loft_b, {as_ref(w, value)}, loft_le);"
   };
   if w.why != "" {
     return none();
@@ -2068,7 +2067,7 @@ fn read_file(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
       refuse(w, why);
       return none();
     }
-    set = "loft_de{cgen::table_suffix(x, tp)}(cx, {name}, loft_le, loft_d, (size_t) loft_n);";
+    set = "loft_de{table_suffix(x, tp)}(cx, {name}, loft_le, loft_d, (size_t) loft_n);";
   }
   line(w, ind, "{{");
   // A read of up to 15 bytes lands in a stack buffer: no allocation per value.
@@ -2133,10 +2132,10 @@ pub fn keyed_native(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integ
     }
     if is_text {
       cgen_tables::copy_type(x, elem);
-      return E { code: "loft_keyed_entry_text(cx, loft_types, {cgen::type_number(x, elem)}, {ct}, {cgen_tables::keys_name(x, tp)}, {nk}, {codes[0]})", kind: K_REF };
+      return E { code: "loft_keyed_entry_text(cx, loft_types, {type_number(x, elem)}, {ct}, {cgen_tables::keys_name(x, tp)}, {nk}, {codes[0]})", kind: K_REF };
     }
     cgen_tables::copy_type(x, elem);
-    return E { code: "loft_keyed_entry_ints(cx, loft_types, {cgen::type_number(x, elem)}, {ct}, {cgen_tables::keys_name(x, tp)}, {nk}, (int64_t[]){{ {codes.join(", ")} }})", kind: K_REF };
+    return E { code: "loft_keyed_entry_ints(cx, loft_types, {type_number(x, elem)}, {ct}, {cgen_tables::keys_name(x, tp)}, {nk}, (int64_t[]){{ {codes.join(", ")} }})", kind: K_REF };
   }
   done = false;
   none()
@@ -2231,7 +2230,7 @@ fn calls_bind_lazy(b: ir::Bundle, code: ir::Node) -> boolean {
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
       NdCall { def_nr, args: _ } => {
-        if def_nr >= 0 && def_nr < len(b.data.definitions) && cgen::is_lazy_native(cgen_names::runtime_name(b, def_nr)) {
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && is_lazy_native(cgen_names::runtime_name(b, def_nr)) {
           hit[0] = true;
         }
       },
@@ -2673,7 +2672,7 @@ pub fn hash_reserve(x: Cx, w: W, lp: ir::Block, ind: integer) {
   cgen_tables::name_types(x);
   cgen_tables::describe_type(x, hf.tp);
   flush(w, ind);
-  line(w, ind, "{{ int64_t pn = loft_add(cx, loft_sub(cx, {hi}, {lo}), INT64_C({if hf.inclusive { 1 } else { 0 }})); if (pn > 0 && pn != LOFT_NULL && {h}.store_nr != 0xFFFF && {h}.rec != 0) loft_hash_reserve(cx, loft_types, {cgen::type_number(x, hf.tp)}, {h}, loft_add(cx, loft_hash_len(cx, {h}), loft_mul(cx, pn, INT64_C({hf.per_pass})))); }}");
+  line(w, ind, "{{ int64_t pn = loft_add(cx, loft_sub(cx, {hi}, {lo}), INT64_C({if hf.inclusive { 1 } else { 0 }})); if (pn > 0 && pn != LOFT_NULL && {h}.store_nr != 0xFFFF && {h}.rec != 0) loft_hash_reserve(cx, loft_types, {type_number(x, hf.tp)}, {h}, loft_add(cx, loft_hash_len(cx, {h}), loft_mul(cx, pn, INT64_C({hf.per_pass})))); }}");
 }
 
 // `mint_complete` (`@FR-R-CompleteWrite`): does the function's literal of type `tp` write
@@ -2936,7 +2935,7 @@ pub fn read_call(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integer)
   tp = cgen_scalar::literal(w, args[1]!, "type") ?? return none();
   cgen_parse::parse_type(x, w, tp);
   val = cgen_fn::expr(x, w, args[0]!, ind);
-  nr = cgen::parse_number(x, tp);
+  nr = parse_number(x, tp);
   if route == "n_store_parse_ahead" {
     strict = match binds::unspan_node(args[2] ?? ir::NdNull) { NdBoolean { b } => b, _ => false };
     return E { code: "loft_store_parse_ahead(cx, loft_ptypes, {as_view(w, val)}, {nr}, {if strict { 1 } else { 0 }})", kind: K_BOOL };

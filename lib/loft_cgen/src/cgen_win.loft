@@ -8,8 +8,6 @@
 use cgen_transient;
 use ir;
 use cgen_tables;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_apart;
 use cgen_names;
@@ -23,6 +21,8 @@ use el_ir;
 use loop_shape;
 use own;
 use cgen_scalar;
+use cgen_cx::*;
+use cgen_w::*;
 
 // The window held for the vector at `path`, -1 for none.
 pub fn window_at(w: W, path: text) -> integer {

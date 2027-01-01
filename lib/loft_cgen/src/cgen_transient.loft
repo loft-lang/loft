@@ -25,18 +25,17 @@ use cgen_types;
 use el_ir;
 use binds;
 use types;
-use cgen;
-use cgen::(Cx, type_ident);
 use opt_transient;
-use cgen_tables;
 use cgen_ref;
 use cgen_names;
 use cgen_fn;
-use cgen_w::*;
 use cgen_vr;
 use opt_vr_shape;
 use opt_vr_facts;
 use cgen_scalar;
+use cgen_seen;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `LOFT_NO_TRANSIENT=1` keeps every value in the store.
 pub fn enabled() -> boolean {
@@ -405,32 +404,6 @@ pub fn in_groups(x: Cx, kind: integer, g: integer, groups: vector<boolean>) -> b
 
 // --- One function's transient facts (`TrFn`) ---------------------------------------------------
 
-// Per variable: its kind (0 none, 1 a record of group `g`, 2 a vector of records of group `g`), a
-// dead buffer (handed to a producer twin: never minted, never read), a root (its arena mark is the
-// frame's `loft_tmf`), nullable (an element read past the end), owned (a record this twin builds
-// itself), and a text lift (a local served by another text: a copied argument, or a work-buffer
-// call's result).
-pub struct TrFn {
-  pub any: boolean,
-  pub kind: vector<integer>,
-  pub g: vector<integer>,
-  pub dead: vector<boolean>,
-  pub roots: vector<boolean>,
-  pub nullable: vector<boolean>,
-  pub owned: vector<boolean>,
-  // A twin builds its transient values; a site only reads them.
-  pub builds: boolean,
-  // The return buffer a result twin answers instead of taking, -1 none; the twin's result shape.
-  pub phantom: integer,
-  pub ret: text,
-  // Set while a producer call is evaluated for a transient local.
-  pub want_result: boolean,
-  pub lifts_done: boolean,
-  pub lift_has: vector<boolean>,
-  pub lift_src: vector<ir::Node>,
-  pub lift_copy: vector<boolean>,
-}
-
 pub fn no_fn() -> TrFn {
   TrFn { any: false, kind: [], g: [], dead: [], roots: [], nullable: [], owned: [], builds: false, phantom: -1, ret: "", want_result: false, lifts_done: false, lift_has: [], lift_src: [], lift_copy: [] }
 }
@@ -624,7 +597,7 @@ fn derives(x: Cx, v: ir::Node, tf: TrFn) -> boolean {
 // -1 for none.  A callee whose body the caller's unit does not see is no producer.
 fn producer_buffer(x: Cx, caller: integer, f: integer, args: vector<ir::Node>) -> integer {
   b = x.b;
-  if f < 0 || f >= len(b.data.definitions) || !cgen::body_seen(x, caller, f) {
+  if f < 0 || f >= len(b.data.definitions) || !cgen_seen::body_seen(x, caller, f) {
     return -1;
   }
   def = b.data.definitions[f]!;
@@ -1257,16 +1230,6 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   out.inner = "static {rtype} {inner_name}({written.list})";
   out.body = "{wrapper}}}\n\n{out.inner} {{\n{body}";
   out
-}
-
-// Does the body hold a root (a site)?
-pub fn has_roots(tf: TrFn) -> boolean {
-  for r in tf.roots {
-    if r {
-      return true;
-    }
-  }
-  false
 }
 
 // `lean`: a twin or a site, which the store-plan rewrites leave alone — and a producer or
@@ -2392,7 +2355,7 @@ pub fn call_args(x: Cx, w: W, d: integer, args: vector<ir::Node>, xs: vector<tex
   }
   // A twin is written from its function's body, which a unit has for its own file's functions
   // alone (`cgen::body_seen`).
-  if !cgen::body_seen(x, w.index, d) {
+  if !cgen_seen::body_seen(x, w.index, d) {
     refuse(w, "a transient twin of {def_name(x.b, d)}, in another file's unit");
     return out;
   }

@@ -9,9 +9,6 @@
 
 use cgen_transient;
 use ir;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_win;
 use binds;
@@ -20,6 +17,9 @@ use opt_append_twin;
 use opt_non_sentinel;
 use cgen_ref;
 use el_ir;
+use cgen_seen;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `LOFT_NO_APPEND_TWIN=1` — `X += f(args)` builds f's result in a buffer of its own and copies
 // it into X again.
@@ -109,7 +109,7 @@ pub fn append_site(x: Cx, w: W, v: ir::Node, ind: integer) -> boolean {
     return false;
   }
   site = opt_append_twin::call_site(x.b, v, w.index, w.ap_memo);
-  if site.callee < 0 || !cgen::body_seen(x, w.index, site.callee) {
+  if site.callee < 0 || !cgen_seen::body_seen(x, w.index, site.callee) {
     return false;
   }
   args = site.args;

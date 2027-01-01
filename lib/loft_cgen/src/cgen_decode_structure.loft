@@ -22,8 +22,6 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_names;
 use cgen_types;
@@ -32,12 +30,14 @@ use cgen_parallel;
 use loop_shape;
 use opt_names;
 use opt_decode_view;
-use opt_decode_structure::(Producer, PsPlan, MARK_FILE, P_DROP, C_SKIP, P_YIELD, C_WALK, SLOT_NONE, SLOT_NUM, SLOT_TEXT, SLOT_BUILT);
+use opt_decode_structure::(Producer, MARK_FILE, P_DROP, C_SKIP, P_YIELD, C_WALK, SLOT_NUM, SLOT_TEXT, SLOT_BUILT);
 use opt_decode_structure;
 use opt_decode_structure_scan::(Consumer, R_NONE, R_T, R_D);
 use opt_decode_structure_scan;
 use cgen_decode_view;
 use cgen_unit;
+use cgen_cx::*;
+use cgen_w::*;
 
 // The marker a closure's exits carry: the copies back to the site's locals go there.
 PSC_OUT = "@@loft-psc-out@@";
