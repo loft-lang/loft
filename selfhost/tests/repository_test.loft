@@ -264,7 +264,7 @@ fn set_in_text() -> hash<Code[name]> {
   out: hash<Code[name]> = [];
   for dir in ["selfhost/src", "lib/loft_cgen/src"] {
     for f in named(dir, ".loft") {
-      parts = split_text(read("{dir}/{f}"), "#define ");
+      parts = split(read("{dir}/{f}"), "#define ");
       for p in parts {
         if p#index > 0 {
           name = "";
@@ -416,7 +416,7 @@ const NOT_WRITTEN = ["char-slice-byte-bound", "stale-long-mark", "stale-loop-mar
 // the catalogue, and a fix that needs no condition is one `loft fix` offers, or is listed above.
 fn test_every_code_says_a_fix_and_where_to_read_of_it() {
   features = read_any("index/features.json").replace(" ", "");
-  cases = read_any("selfhost/tests/said/calls_codes.txt").split_text("\n=== ");
+  cases = read_any("selfhost/tests/said/calls_codes.txt").split("\n=== ");
   seen: vector<text> = [];
   for c in cases {
     name = c.split('\n')[0] ?? "";
@@ -462,7 +462,7 @@ fn test_every_code_of_the_index_has_a_program() {
   for name in ["calls_codes", "calls_more_codes"] { said += read_any("selfhost/tests/said/{name}.txt"); }
   codes: vector<text> = [];
   for l in read_any("doc/claude/DIAGNOSTICS.md").split('\n') {
-    cells = l.split_text(" | ");
+    cells = l.split(" | ");
     if len(cells) < 3 || !cells[0]!.starts_with("| `") || !["error", "warning", "advice"].contains(cells[1]!) { continue; }
     codes += [cells[0]![3..size(cells[0]!) - 1]];
   }

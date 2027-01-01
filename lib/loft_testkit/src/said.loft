@@ -117,7 +117,7 @@ fn same(got: text, want: text) -> boolean {
 // spelled as it was given: Windows has a short name for a long folder, and its own separator.
 pub fn without_folder(said: text, own: text) -> text {
   out = "";
-  for part in said.split_text(own) {
+  for part in said.split(own) {
     if part#index == 0 { out = part; continue; }
     at = max(out.rfind(" ") ?? -1, out.rfind("\n") ?? -1);
     out = "{out[0..at + 1]}{part[1..]}";

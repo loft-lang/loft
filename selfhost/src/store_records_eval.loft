@@ -744,6 +744,20 @@ fn advanced_members(r: Run, x: integer, val: ir::Node, nid: integer, st: State) 
         return;
       }
       count = match binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => len(elems), _ => 0 };
+      // A closure in a tuple the yield does not hand over stays the generator's: the member names the cursor's own.
+      cursor = first_var(args, 0);
+      if cursor != null && !env_on("LOFT_RECORDS_NO_KEPT_ADVANCE") {
+        kept = match binds::base(f.variables[cursor!]!.type_def[0] ?? ir::TyVoid) {
+          TyIterator { step } => !sr_yield_handed_over(step),
+          _ => false
+        };
+        for i in 0..count {
+          k = member_key(x, i);
+          if kept && k != null && member_is_fn(r, x, i) {
+            bind_var(r, st, k!, Val { pts: [pt_param(cursor!)], corr: [] });
+          }
+        }
+      }
       for i in 0..count {
         k = member_key(x, i);
         if k == null || !member_is_heap(r, x, i) {
@@ -774,7 +788,7 @@ fn handed_members(r: Run, x: integer, ops: vector<ir::Node>, st: State) {
         for i in 0..16 {
           k = member_key(x, i);
           from = member_key(step, i);
-          if k == null || from == null || !member_is_heap(r, x, i) {
+          if k == null || from == null || !(member_is_heap(r, x, i) || member_is_fn(r, x, i)) {
             continue;
           }
           value = read_var(st, from!);

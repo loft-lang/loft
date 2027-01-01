@@ -46,7 +46,7 @@ fn played(script: text) -> vector<text> {
     println(r.stdout);
     return [];
   }
-  parts = r.stdout.split_text("@@@@ ");
+  parts = r.stdout.split("@@@@ ");
   assert(len(parts) > 2, "{r}");
   [for p in parts if p#index > 0 { p }]
 }
@@ -56,7 +56,7 @@ fn ends_well(p: text, all: vector<text>, lines: vector<text>) {
   for l in lines { assert(p.contains(l), "`{l}` is not in {p}\n{all}"); }
 }
 
-fn count(t: text, what: text) -> integer { len(t.split_text(what)) - 1 }
+fn count(t: text, what: text) -> integer { len(t.split(what)) - 1 }
 
 // One player after another: each wins a game of its own, though the first one's place is still taken.
 fn test_a_player_who_comes_later_plays_its_own_game() {

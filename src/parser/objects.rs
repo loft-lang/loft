@@ -221,7 +221,14 @@ impl Parser {
                 && key.kind == crate::data::KeyKind::Method
                 && key.rest == name
             {
-                out.push(key.spelling.to_string());
+                // (A form of an overload set spells its other parameters behind a `#`.)
+                out.push(
+                    key.spelling
+                        .split('#')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
+                );
             }
         }
         out.sort_unstable();

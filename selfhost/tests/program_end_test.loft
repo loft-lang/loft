@@ -36,7 +36,7 @@ fn ran(mode: text, conf: text, body: text) -> text {
   "{r.stdout}{r.stderr}"
 }
 
-fn times(got: text, part: text) -> integer { len(got.split_text(part)) - 1 }
+fn times(got: text, part: text) -> integer { len(got.split(part)) - 1 }
 
 fn test_exit_says_nothing_and_its_low_byte_is_the_code() {
   for mode in ["--interpret", "--native-c"] {

@@ -1454,11 +1454,11 @@ dead-store-dbg: fn=t_4File_lines var=e uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=t_4text_split var=result uses=4 reads=5 write_targets=0
 dead-store-dbg: fn=t_4text_split var=p uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=t_4text_split var=c uses=3 reads=1 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=out uses=7 reads=9 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=n uses=3 reads=3 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=sl uses=4 reads=4 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=p uses=3 reads=3 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=i uses=6 reads=6 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=out uses=7 reads=9 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=n uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=sl uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=p uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=i uses=6 reads=6 write_targets=0
 dead-store-dbg: fn=n_move var=there uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=t_12Release#text_#compare var=p uses=7 reads=3 write_targets=0
 dead-store-dbg: fn=t_12Release#text_#compare var=major uses=2 reads=2 write_targets=0

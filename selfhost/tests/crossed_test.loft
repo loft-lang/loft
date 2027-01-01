@@ -277,8 +277,8 @@ const PINNED = [
 fn test_a_text_is_read_into_a_record_alike() {
   if !ready() { return; }
   d = made(PARSED);
-  want = told(d, "interpret", "none", "none").split_text("#check\n");
-  got = told(d, "native", "none", "none").split_text("#check\n");
+  want = told(d, "interpret", "none", "none").split("#check\n");
+  got = told(d, "native", "none", "none").split("#check\n");
   assert(len(want) == 2510 && len(got) == len(want), "{len(want)} and {len(got)} answers");
   for p in PINNED {
     held = false;

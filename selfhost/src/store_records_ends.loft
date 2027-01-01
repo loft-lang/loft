@@ -377,7 +377,9 @@ fn report_param_ends(r: Run, v: integer, how: text, report: boolean, has_only: b
     add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` may be the caller's store, and {how} releases it");
   }
   if report && len(params) == 1 && how != "OpFreeText" && params[0]!.kind == PT_PARAM {
-    add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` is freed by {how}, but its store is the caller's");
+    // A closure an advance keeps names its cursor (`advanced_members`).
+    whose = if r.params.contains(params[0]!.param) { "the caller's" } else { "its generator's" };
+    add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` is freed by {how}, but its store is {whose}");
   }
 }
 
