@@ -1221,7 +1221,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   // (`fn_ref_arg_types`); a name bound as a value shadows it.
   // (`@FR-F-Std`: a function the program names, not a private standard-library item.)
   fd = el::look_written(e, source, "n_{name}");
-  if fd < 0 && source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_DYNAMIC && el_dispatch::own_set(e, name) == d {
+  if fd < 0 && source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_DYNAMIC && el_dispatch::scope_set(e, name) == d {
     ov = overload_as_value(e, vars, d, name);
     if ov >= 0 {
       fd = ov;

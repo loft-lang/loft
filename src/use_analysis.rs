@@ -8156,6 +8156,35 @@ struct Census<'a> {
 }
 
 impl Census<'_> {
+    /// Judge the copy of tuple `base` whole at `node`, once for all its members, and answer the
+    /// tuple it is a view of.
+    fn judge_whole_tuple(&mut self, node: &Value, base: u16) -> u16 {
+        use crate::lease::{Lease, Refusal};
+        let (root, through_member) = self.frame.resolve_view(base);
+        if self.whole_tuple != Some(root)
+            && crate::lease::copy_observed(self.data, self.func.tp(base).base())
+        {
+            let (lease, liveness) = if through_member {
+                let refused = Lease::Refuse(Refusal::Container(root));
+                let column = lease_column(self.func, refused.clone());
+                (refused, column)
+            } else {
+                (
+                    self.frame.written_var_verdict(root, self.placement),
+                    lease_column(self.func, self.frame.liveness_var_verdict(node, root)),
+                )
+            };
+            let tp = self.data.display_type_name(self.func.tp(base));
+            self.emit("tuple", &tp, &[root], "-", (Some(&lease), &liveness), false);
+        }
+        if let Some((rhs, v)) = self.rhs_of
+            && std::ptr::eq(rhs, node)
+        {
+            crate::copy_manifest::note_lease_site(self.data, self.d_nr, v);
+        }
+        root
+    }
+
     /// Is `src` one member of the whole tuple being copied (`whole_tuple`) — read straight
     /// (`t.0`), or through the stash a nullable member is written through (`__ref_2 = t.1`)?
     /// That tuple's copy is ONE site, judged as the whole; its member copies are its parts, a
@@ -8528,32 +8557,7 @@ impl Census<'_> {
             // member copies inside it are not listed again.
             Value::Tuple(items) => {
                 if let Some(base) = crate::lease::whole_tuple_source(self.func, node) {
-                    let (root, through_member) = self.frame.resolve_view(base);
-                    if self.whole_tuple != Some(root)
-                        && crate::lease::copy_observed(self.data, self.func.tp(base).base())
-                    {
-                        let (lease, liveness) = if through_member {
-                            let refused = Lease::Refuse(Refusal::Container(root));
-                            let column = lease_column(self.func, refused.clone());
-                            (refused, column)
-                        } else {
-                            (
-                                self.frame.written_var_verdict(root, self.placement),
-                                lease_column(
-                                    self.func,
-                                    self.frame.liveness_var_verdict(node, root),
-                                ),
-                            )
-                        };
-                        let tp = self.data.display_type_name(self.func.tp(base));
-                        self.emit("tuple", &tp, &[root], "-", (Some(&lease), &liveness), false);
-                    }
-                    if let Some((rhs, v)) = self.rhs_of
-                        && std::ptr::eq(rhs, node)
-                    {
-                        crate::copy_manifest::note_lease_site(self.data, self.d_nr, v);
-                    }
-                    whole = Some(root);
+                    whole = Some(self.judge_whole_tuple(node, base));
                 } else if let Some((rhs, v)) = self.rhs_of
                     && std::ptr::eq(rhs, node)
                     // The snapshot a tuple rebuilt from its own members reads is no line of the
@@ -8580,6 +8584,15 @@ impl Census<'_> {
                             self.emit("item", &tp, &from, func.name(v), (Some(&lease), "-"), false);
                         }
                     }
+                }
+            }
+            // A tuple collected whole into an element (`[for t in g() { t }]`) is written there
+            // member by member, and moves as `u = t` does.
+            Value::Block(b)
+                if b.name == "tuple_member_move" && matches!(b.result.base(), Type::Void) =>
+            {
+                if let Some(base) = crate::lease::moved_tuple(node) {
+                    whole = Some(self.judge_whole_tuple(node, base));
                 }
             }
             // Every `return` of a droppable is judged here: refused when it hands out a value the
@@ -9228,6 +9241,9 @@ pub fn warn_dead_stores(
             data,
             dead_store_accesses(&def_body.code, func, data),
         );
+        for (param, kind) in crate::lost_parameter::lost_writes(&def_body.code, func, data) {
+            report_lost_parameter_write(func, param, kind, def_file, diags);
+        }
         for i in 0..n {
             let v = i as u16;
             // `@FR-F-ParamValue` — a value-struct parameter's entry copy holds what the body
@@ -9235,7 +9251,7 @@ pub fn warn_dead_stores(
             if let Some(param) = func.param_copy_of(v, data) {
                 let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
                 if reads == 0 && write_targets > 0 {
-                    report_lost_parameter_write(func, param, def_file, diags);
+                    report_lost_parameter_write(func, param, "value-struct", def_file, diags);
                 }
                 continue;
             }
@@ -9398,12 +9414,13 @@ pub fn warn_dead_stores(
     }
 }
 
-/// `lost-write` for a value-struct PARAMETER the body writes and never reads
-/// (`@FR-F-ParamValue`, @C198): the parameter is the argument's value, so the write ends with the call.
+/// `lost-write` for a value-struct, `text` or tuple PARAMETER (`kind`) the body writes and never
+/// reads (`@FR-F-ParamValue`, @C198; `@FR-F-ParamText`, `@FR-F-ParamTuple`): the parameter is the argument's value, so the write ends with the call.
 /// `&` is the way to change the caller's value, as for a scalar parameter.
 fn report_lost_parameter_write(
     func: &crate::variables::Function,
     param: u16,
+    kind: &str,
     def_file: &str,
     diags: &mut crate::diagnostics::Diagnostics,
 ) {
@@ -9413,7 +9430,7 @@ fn report_lost_parameter_write(
         crate::diagnostics::Level::Warning,
         Some("lost-write"),
         &format!(
-            "'{name}' is written but never read — the write is LOST. A value-struct parameter is \
+            "'{name}' is written but never read — the write is LOST. A {kind} parameter is \
              the argument's value, so the write stays in this function and the caller's value \
              does not change."
         ),
@@ -10767,6 +10784,15 @@ impl DoubleMove<'_> {
                     // sound answer for a tier that gates.
                     self.retire_written_roots(arm);
                     self.scan(arm, &mut Handoffs::default());
+                }
+            }
+            // A tuple collected whole into an element is ONE hand-off of the tuple, not a copy
+            // of each member beside an owner that keeps it.
+            Value::Block(b)
+                if b.name == "tuple_member_move" && matches!(b.result.base(), Type::Void) =>
+            {
+                if let Some(t) = crate::lease::moved_tuple(node) {
+                    self.record_source(t, st);
                 }
             }
             // A loop body is certain relative to ITSELF (two hand-offs inside one iteration

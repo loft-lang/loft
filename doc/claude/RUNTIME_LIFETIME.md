@@ -55,6 +55,8 @@ everything.  It chooses no owner among holders, so it needs no § Allowed row (@
 ## The register
 
 `scripts/runtime_lifetime.py` counts each mechanism's source sites; its ids are the rows below.
+⚠ It counts this compiler's source, not what the compiler emits: a change that gives an emitted copy a comparison it did
+not have moves no row.  Compare the emitted C before and after (`--native-emit`) for that.
 Its `loft` and `own` columns count the compiler written in loft (`selfhost/src`, `lib/loft_*`),
 under the same names and under names of its own; they are reported and fail nothing.
 

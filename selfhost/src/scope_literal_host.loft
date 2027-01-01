@@ -168,9 +168,15 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Nod
 
 // Does some struct or variant declare a `reference<T>` field (a stored reference with a target
 // type)?  A program without one stores no reference, so the record-home analysis
-// (`@FR-H-RefHome`) has nothing to judge and no literal is refused by name.
+// (`@FR-H-RefHome`) has nothing to judge and no literal is refused by name.  The standard
+// library's record of one link (`LentPart`) is written by no source and not asked.
 pub fn has_reference_fields(b: ir::Bundle) -> boolean {
+  link = scope_fn::def_nr(b, "LentPart");
+  link_type = if link < 0 { -1 } else { b.data.definitions[link]!.known_type };
   for t in b.types {
+    if t#index == link_type {
+      continue;
+    }
     fields: vector<ir::DbField> = [];
     match t.parts[0] ?? ir::PtBase {
       PtStruct { fields: fs } => { fields = fs; },

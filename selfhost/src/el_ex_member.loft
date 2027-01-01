@@ -1906,7 +1906,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
   rfi = "";
-  fset = if source >= 0 { el_dispatch::source_set(e, source, name) } else { el_dispatch::own_set(e, name) };
+  fset = if source >= 0 { el_dispatch::source_set(e, source, name) } else { el_dispatch::scope_set(e, name) };
   // (A call of a set that gives names: `el_ex_named` puts the arguments in order once their types are known.)
   given_names: vector<text> = if fset >= 0 { el_ex_named::written(e, args, 0) } else { [] };
   if fset >= 0 && len(given_names) == 0 && el_ex_named::wrongly(e, args) {
@@ -2143,7 +2143,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   // `@FR-Disp-Select` (@PLN162): a name that is an overload set reaches the member its argument
   // types select; any other name, the definition `find_fn` resolves.  A qualified call reaches
   // the overload set of the package it names alone (`source_set`, `@FR-Disp-Key`).
-  set = if source < 0 { el_dispatch::own_set(e, name) } else { el_dispatch::source_set(e, source, name) };
+  set = if source < 0 { el_dispatch::scope_set(e, name) } else { el_dispatch::source_set(e, source, name) };
   if e.unhinted_set_refused {
     e.unhinted_set_refused = false;
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2821,7 +2821,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
   }
   mrfi = "";
-  mset = el_dispatch::own_set(e, name);
+  mset = el_dispatch::scope_set(e, name);
   mnamed_hd = if mset < 0 { hint_nr } else { -1 };
   mnames: vector<text> = if mset >= 0 { el_ex_named::written(e, args, 1) } else { [] };
   if mset >= 0 && len(mnames) == 0 && el_ex_named::wrongly(e, args) {
@@ -3011,7 +3011,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // receiver first (`x.m(a)` is `m(x, a)`, `F-Recv`).
   mrecv = routed_receiver(x.tp, types);
   mslot_ok = has_method_slot(e, mrecv, name);
-  mset = if mslot_ok { el_dispatch::own_set(e, name) } else { -1 };
+  mset = if mslot_ok { el_dispatch::scope_set(e, name) } else { -1 };
   if mset < 0 && mslot_ok {
     mrdef = match el_types::base(el_types::unlink(mrecv)) { TyReference { n: mrn } => mrn, TyEnum { n: men } => men, _ => -1 };
     if mrdef >= 0 {

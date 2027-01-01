@@ -322,6 +322,17 @@ pub(super) fn tuple_call_mints(
     {
         return Some((0..elems.len() as u16).map(|i| (i, None)).collect());
     }
+    // `t = g#next` holds the advance's answer in a pass-through temp, and binds that or nulls.
+    // `LOFT_NO_NEXT_TUPLE_MINT=1` reads no mint there: the members' hooks never ran.
+    if let Value::Block(b) = rhs.unspan()
+        && b.name == "next_tuple"
+        && !crate::env_once!(std::env::var_os("LOFT_NO_NEXT_TUPLE_MINT").is_some())
+    {
+        return b.operators.iter().find_map(|op| match op.unspan() {
+            Value::Set(_, advance) => tuple_call_mints(advance, function, data),
+            _ => None,
+        });
+    }
     let members = literal_members(rhs)?;
     let mut out = HashMap::default();
     for (idx, m) in members.iter().enumerate() {

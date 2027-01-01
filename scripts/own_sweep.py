@@ -25,9 +25,9 @@ Each run gets one verdict:
   CLEAN   neither found anything
 
 A refusal cell (`@EXPECT_ERROR`) never runs under --tests, so a switched run of one is
-compiled only (`--emit-image`, the compile-only report): where the switch lets the cell
-compile, the refusal it lifted is the fault (kind `unrefused`), and the checker must report the
-defect the compiler refused.
+compiled only (`--emit-image`, the compile-only report): an expected refusal that the switch
+lifts is the fault (kind `unrefused`), and the checker must report the defect the compiler
+refused.
 
 With --wrong a failed test counts as a run-time fault too (kind `wrong`), so a check
 that reports a wrong answer before it runs (`store-out-of-scope`, @FR-B-Scope) is
@@ -243,26 +243,55 @@ def crashed(returncode, out):
 
 
 def run_refusal(loft, cell, switch, timeout, env, fault_log):
-    """A refusal cell's switched run: compiled only, its lifted refusal the fault."""
+    """A refusal cell's switched run: compiled only, each expected refusal it lifted the fault.
+
+    Compiled without the switch as well: a cell holds many refusals, and one the switch leaves
+    alone keeps the compile failing.  A compile that fails and names no error fell over, which
+    is no reading of the cell."""
     os.unlink(fault_log)
-    fd, image = tempfile.mkstemp(prefix="own_sweep_", suffix=".img")
-    os.close(fd)
+    plain = {k: v for k, v in env.items() if k not in switch.split("+")}
     try:
-        p = subprocess.run([loft, "--emit-image", image, cell], env=env, capture_output=True,
-                           text=True, errors="replace", timeout=timeout + 10,
-                           cwd=os.path.dirname(cell),
-                           preexec_fn=cap_memory if resource is not None else None)
-        out = p.stdout + p.stderr
+        whole = compile_only(loft, cell, timeout, plain)
+        p = compile_only(loft, cell, timeout, env)
     except subprocess.TimeoutExpired:
         return cell, switch, "timeout", 0, "", "", ()
-    finally:
-        os.unlink(image)
-    kinds = ["unrefused"] if p.returncode == 0 else []
+    out = p.stdout + p.stderr
+    with open(cell, encoding="utf-8", errors="replace") as fh:
+        expected = EXPECTED.findall(fh.read())
+    gone = p.returncode == 0 or lifted(expected, whole.stdout + whole.stderr, out)
+    kinds = ["unrefused"] if gone else []
+    if any(r.returncode != 0 and not REFUSED.search(r.stdout + r.stderr) for r in (whole, p)):
+        kinds.append("crash")
     reds = len(RED.findall(out))
     first_red = next((ln for ln in out.splitlines() if RED.match(ln)), "")
     red_kinds = ",".join(sorted(set(RED_KIND.findall(out))))
     red_lines = tuple(red_identity(ln) for ln in RED_LINE.findall(out))
     return cell, switch, ",".join(kinds), reds, first_red, red_kinds, red_lines
+
+
+def compile_only(loft, cell, timeout, env):
+    """Compile `cell` and run nothing."""
+    fd, image = tempfile.mkstemp(prefix="own_sweep_", suffix=".img")
+    os.close(fd)
+    try:
+        return subprocess.run([loft, "--emit-image", image, cell], env=env, capture_output=True,
+                              text=True, errors="replace", timeout=timeout + 10,
+                              cwd=os.path.dirname(cell),
+                              preexec_fn=cap_memory if resource is not None else None)
+    finally:
+        os.unlink(image)
+
+
+# An error the compile names, and the text a cell expects of one.
+REFUSED = re.compile(r"^error(?:\[[^\]]*\])?: .*", re.M | re.I)
+EXPECTED = re.compile(r"^\s*// @EXPECT_ERROR: *(.*\S)", re.M)
+
+
+def lifted(expected, before, after):
+    """The `expected` texts that fewer errors of `after` hold than of `before`."""
+    def count(text, out):
+        return sum(text in ln for ln in REFUSED.findall(out))
+    return [t for t in sorted(set(expected)) if count(t, after) < count(t, before)]
 
 
 def new_findings(red_lines, baseline):

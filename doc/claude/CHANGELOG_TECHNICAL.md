@@ -10,6 +10,11 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The records leave a keyed member of a yielded tuple with its generator (loft#3688)
+
+`(G-Own)`, both halves.  A tuple with a keyed collection is not handed over by the yield; `advanced_members` gave each such
+member a fresh store of the consumer's and reported it as a leak.
+
 ### A field behind an optional field roots a returned place (loft#3697)
 
 `(B-RefType-Return)`.  `resolve_place_leaf_root` met the two-armed read of an optional field (`if <present> { payload }
@@ -33,6 +38,25 @@ where the place is written, so a value that changes the variable does not change
 is worked out once, where it stood.  A function of another file whose move lies behind a key has no list form in its
 header, so such a program is built whole.  Port: `el_place_follow`, `el_place_fixup`.  `LOFT_NO_PLACE_FOLLOW=1` is the
 bisect step.
+
+### What a generator hands over has one owner in every place that takes it (loft#3695, loft#3700 to loft#3703)
+
+`yield` of a call through a function value hands the answer on where the type owns a resource (`yield_copied_value`): no
+function answers such a value while something else holds it.  A tuple that a call answered is unboxed at the `yield`, and
+its members are parted (`yield_members_apart`): one that is always there takes the record's store along, every other is moved
+into a store of its own.  That copy has one reason: the consumer releases each member by itself, and two members of one
+record cannot be released apart.  Where every member may be null the generator keeps the record and releases it without its
+hooks (`coroutine_layout::emptied_by_yield`).  `t = c#next` mints the members of `t`; a list of tuples has a drop cascade
+through the record of its members; a comprehension whose body is the walked tuple moves it; and the slot a comprehension's
+body fills is declared in the pass and not in the body's block.  In loft in loft the three copies of `yield_handed_over` are
+one file, `lib/loft_ir/src/yield_hand.loft`.  Switches: BOTH_BACKEND_WALK_SWITCHES.md.
+
+### A callback's answer that names itself is judged where the callback is named
+
+(H-RefHome) took the answer of a function parameter for one that may hold a reference into itself, and refused each copy of
+it in the function that calls it: `l.map(made)` did not compile for a record with any `reference<T>` field.  The parameter
+is paired with itself now in the callee's summary (`Walk::asked_of_caller`), and the call that names a function judges it
+(`Walk::answer_fits`).
 
 ### A closure lent to a tuple local is a view (loft#3699, loft#3704)
 

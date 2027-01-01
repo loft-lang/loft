@@ -1138,3 +1138,101 @@ fn main() {
 }
 --- loft 0 --interpret --check --explain e.loft
 ok
+=== a_written_parameter_that_is_read
+--- file e.loft
+fn told(out: text) -> integer {
+  out += "x";
+  len(out)
+}
+
+fn shown(out: text) {
+  out += "x";
+  println(out);
+}
+
+fn back(out: text, n: integer) -> text {
+  if n == 0 { return out; }
+  out += "x";
+  ""
+}
+
+fn walked(out: text) {
+  for c in 0..2 {
+    println(out);
+    out += "{c}";
+  }
+}
+
+fn member(t: (integer, integer)) -> integer {
+  t.0 = 9;
+  t.1
+}
+
+fn moved(t: (integer, integer)) -> integer {
+  t.0 += t.1;
+  t.0
+}
+
+fn swapped(t: (integer, text)) {
+  k = t.1;
+  t.1 += "z";
+  println(k);
+}
+
+fn asked(t: (integer, integer)) {
+  t.0 = { println("{t.0}"); 5 };
+}
+
+fn kept(t: (integer, integer)) {
+  t.0 = 9;
+  f = || { t.0 };
+  println("{f()}");
+}
+
+fn linked(out: &text, t: &(integer, integer)) {
+  out += "x";
+  t.0 = 9;
+}
+
+fn meant(_out: text, _t: (integer, integer)) {
+  _out += "x";
+  _t.0 = 9;
+}
+
+fn main() {
+  o = "a";
+  p = (1, 2);
+  shown(back(o, told(o)));
+  walked(o);
+  println("{member(p)} {moved(p)}");
+  swapped((1, o));
+  asked(p);
+  kept(p);
+  meant(o, p);
+  linked(o, p);
+  println("{o} {p.0}");
+}
+--- loft 0 --interpret --check --explain e.loft
+ok
+=== a_refused_statement_is_not_told_to_do_nothing
+--- file e.loft
+fn gen<T>(a: T) -> T { a }
+
+fn two() -> integer { 2 }
+
+fn main() {
+  count = 1;
+  cound + 1;
+  gen(8, 1);
+  sizeof(C);
+  count == 2;
+  two();
+  println("{count}");
+}
+--- loft 3 --interpret --errors=compact e.loft
+Error[unknown-variable]: Unknown variable 'cound' — did you mean 'count'? at e.loft:7:3
+Error: Too many parameters for gen at e.loft:8:%%
+Error: Unknown variable 'C' at e.loft:9:%%
+Error: Expect a variable or type after sizeof at e.loft:9:%%
+Warning[dropped-result]: this statement does nothing: its value is dropped, and nothing reads it — write `count = 2` to change `count` at e.loft:10:3
+Warning[dropped-result]: the result of `two` is dropped: nothing reads it at e.loft:11:3

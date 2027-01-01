@@ -576,6 +576,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         }
         // (The last statement of a block may be the value of the statement around it, whose `else`
         // is not read yet.)
+        errors = diagnostics::error_count(e.diags);
         x = el_ex_store::statement(e, vars, se ?? 0, orelse, !semi && s#index == len(stmts) - 1 && context != "return from block");
         vars.slice_node = keep_slice;
         if seeded {
@@ -706,8 +707,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if valued && (semi || result is TyVoid) {
           // `@FR-F-Unread` (@C201) — a statement that calls a routine answering a value and reads
           // nothing of it is warned; `_ = f()` is a bind and never reaches here
-          // (`Parser::warn_dropped_result`).
-          if !e.first_pass && !e.default && (env_variable("LOFT_NO_DROPPED_RESULT") ?? "") == ""
+          // (`Parser::warn_dropped_result`).  One that is refused is not told to do nothing as well.
+          refused = diagnostics::error_count(e.diags) > errors || se != null && el_idle::is_refused(e, se!, at);
+          if !refused && !e.first_pass && !e.default && (env_variable("LOFT_NO_DROPPED_RESULT") ?? "") == ""
               && el_standard::package_meets_standard(e.file) {
             dropped = match el_ir::unspan(x.code) {
               NdCall { def_nr: cd, args: _ } => if el::def(e, cd).def_type == el::DT_FUNCTION && !el::def(e, cd).name.starts_with("Op") && !((el::def(e, cd).returned[0] ?? ir::TyVoid) is TyVoid) { "the result of `{ir::source_name_of_key(el::def(e, cd).name)}`" } else { "" },

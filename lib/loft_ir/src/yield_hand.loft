@@ -1,0 +1,227 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a `yield` hands to the consumer (`@FR-G-Own`): the port of
+// `coroutine_layout::yield_handed_over`, `yield_handed_temps` and `emptied_by_yield`.  What an
+// advance produces is the consumer's, so the generator forgets every compiler temp that holds it.
+// One answer, read by the scope pass, both writers and the store records.
+// Part of the coroutine runtime (`@I84`).
+use ir;
+use binds;
+use own;
+
+// A yielded value the consumer takes over: a record, an enum with fields, a vector, or a tuple whose
+// every store-backed member is one of those.
+pub fn handed_over(tp: ir::TypeT) -> boolean {
+  match binds::base(tp) {
+    TyTuple { elems } => {
+      stored = [for e in elems if holds_dbref(e) { e }];
+      len(stored) > 0 && len([for e in stored if !member(e) { 1 }]) == 0
+    },
+    _ => member(tp)
+  }
+}
+
+fn member(tp: ir::TypeT) -> boolean {
+  match binds::base(tp) {
+    TyReference { n: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector { inner: _ } => true,
+    _ => false
+  }
+}
+
+// `data::holds_dbref`: a heap value, or a tuple holding one at any depth.
+pub fn holds_dbref(tp: ir::TypeT) -> boolean {
+  b = binds::base(tp);
+  match b {
+    TyTuple { elems } => len([for e in elems if holds_dbref(e) { 1 }]) > 0,
+    _ => own::is_dbref(b)
+  }
+}
+
+// The compiler temps a yield of `value` hands to the consumer: the value's tail, each member of a
+// tuple, a call's `__retbuf` arguments, a yielded lambda's closure record with the copies it
+// adopted (loft#1676), the record an unboxed tuple is read from.  Each one's owner too, where it is a view of
+// another temp.
+pub fn handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  gives = match b.data.definitions[d]!.returned[0] ?? ir::TyVoid {
+    TyIterator { step } => handed_over(step) || (binds::base(step) is TyFunction),
+    _ => false
+  };
+  if !gives {
+    return out;
+  }
+  f = b.data.bodies[d]!.variables;
+  walk(b, f, value, out);
+  i = 0;
+  #ends "a closure: out gains only temps of f not already in it, and i advances once per round"
+  while i < len(out) {
+    for dep in own::tp_depend(f, out[i]!) {
+      hand(f, dep, out);
+    }
+    i += 1;
+  }
+  out
+}
+
+// Is `v` a compiler temp that can hold what a yield hands over: not an argument, made by the
+// compiler, store-backed or a function value (its handle half holds a closure record)?
+fn temp(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) || f.variables[v]!.argument || !binds::is_compiler_generated(f, v) {
+    return false;
+  }
+  t = binds::base(f.variables[v]!.type_def[0] ?? ir::TyVoid);
+  own::is_dbref(t) || (t is TyFunction)
+}
+
+fn hand(f: ir::Function, v: integer, out: vector<integer>) {
+  if temp(f, v) && !out.contains(v) {
+    out += [v];
+  }
+}
+
+fn var_of(n: ir::Node) -> integer {
+  match binds::unspan_node(n) { NdVar { n: v } => v, _ => -1 }
+}
+
+fn walk(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<integer>) {
+  tail = binds::unspan_node(value);
+  match tail {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "fn_ref_with_closure" && len(bl.operators) > 0 {
+        adopted_copies(b, f, bl, out);
+      }
+      if bl.name == "tuple_unbox" {
+        ua = unboxed_answer(b, bl);
+        if ua.record >= 0 && ua.views > 0 && (env_variable("LOFT_NO_UNBOX_YIELD_HANDOVER") ?? "") == "" {
+          hand(f, ua.record, out);
+        }
+        at = unboxed_members(bl);
+        if at >= 0 {
+          walk(b, f, bl.operators[at]!, out);
+          return;
+        }
+      }
+    },
+    _ => {}
+  }
+  #ends "each round descends one block into its last operator; the IR is a finite tree"
+  while tail is NdBlock {
+    ops = match tail { NdBlock { block } => block[0]!.operators, _ => [] };
+    if len(ops) == 0 {
+      return;
+    }
+    tail = binds::unspan_node(ops[-1]!);
+  }
+  match tail {
+    NdVar { n } => hand(f, n, out),
+    NdFnRef { def_nr: _, var } => if var != 65535 { hand(f, var, out); },
+    NdCall { def_nr, args } => {
+      attrs = b.data.definitions[def_nr]!.attributes;
+      for a in args {
+        if a#index < len(attrs) && own::attr_label(attrs[a#index]!).starts_with("__retbuf") {
+          hand(f, var_of(a), out);
+        }
+      }
+    },
+    NdTuple { items } => {
+      for it in items {
+        walk(b, f, it, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// A yielded lambda's closure build: the record hands over the copies it adopted as well, each
+// `OpSetDbRef(record, pos, copy)` fill.
+fn adopted_copies(b: ir::Bundle, f: ir::Function, bl: ir::Block, out: vector<integer>) {
+  w = match binds::unspan_node(bl.operators[-1]!) { NdFnRef { def_nr: _, var } => var, _ => -1 };
+  if w < 0 {
+    return;
+  }
+  for op in bl.operators {
+    match binds::unspan_node(op) {
+      NdCall { def_nr, args } => if b.data.definitions[def_nr]!.name == "OpSetDbRef" && len(args) > 2 && var_of(args[0]!) == w {
+        hand(f, var_of(args[2]!), out);
+      },
+      _ => {}
+    }
+  }
+}
+
+// The statement of a `tuple_unbox` block that is the yielded tuple, or -1.  In a loop the scope pass
+// puts the release of the record the temp held before around the bind and behind the tuple, so the
+// tuple need not be the last statement, nor the bind the first.
+fn unboxed_members(bl: ir::Block) -> integer {
+  at = -1;
+  for op in bl.operators {
+    if binds::unspan_node(op) is NdTuple {
+      at = op#index;
+    }
+  }
+  at
+}
+
+// The temp of a `tuple_unbox` block that holds the record a call answered (-1: none), and how many
+// members take that record's store along.
+struct Unboxed { record: integer, views: integer }
+
+// A member that is a view of the record takes its store along; one that was moved into a store of
+// its own (`yield_members_apart`) takes nothing, so a record with no viewing member stays the
+// generator's.
+fn unboxed_answer(b: ir::Bundle, bl: ir::Block) -> Unboxed {
+  at = unboxed_members(bl);
+  if at >= 0 {
+    members = bl.operators[at]!;
+    for op in bl.operators {
+      w = match binds::unspan_node(op) {
+        NdSet { var, inner } => { r = binds::unspan_node(inner); if (r is NdCall) || (r is NdCallRef) { var } else { -1 } },
+        _ => -1
+      };
+      if w >= 0 && binds::reads_var(members, w) {
+        return Unboxed { record: w, views: views(b, members, w) };
+      }
+    }
+  }
+  Unboxed { record: -1, views: 0 }
+}
+
+// The members of the tuple `n` that are a view of the record in `w` (`OpGetField`).
+fn views(b: ir::Bundle, n: ir::Node, w: integer) -> integer {
+  match binds::unspan_node(n) {
+    NdTuple { items } => { count = 0; for it in items { count += views(b, it, w); } count },
+    NdCall { def_nr, args } => if b.data.definitions[def_nr]!.name == "OpGetField" && len(args) > 0 && binds::reads_var(args[0]!, w) { 1 } else { 0 },
+    _ => 0
+  }
+}
+
+// The record a `yield` of `value` leaves with the generator after every member with a store moved
+// out of it, or -1: its members' hooks are the consumer's to run (`@FR-H-DropOnce`), and the
+// generator releases the store alone.
+pub fn emptied_by_yield(b: ir::Bundle, value: ir::Node) -> integer {
+  match binds::unspan_node(value) {
+    NdBlock { block } => if block[0]!.name == "tuple_unbox" {
+      ua = unboxed_answer(b, block[0]!);
+      if ua.views > 0 { -1 } else { ua.record }
+    } else { -1 },
+    _ => -1
+  }
+}
+
+// The record that two or more members of a yielded tuple take along, or -1: the consumer releases
+// each member by itself, so that record would be released once for each of them
+// (`@FR-H-FreeTwice`).  The store records ask this; `yield_members_apart` leaves one such member.
+pub fn shared_by_members(b: ir::Bundle, value: ir::Node) -> integer {
+  match binds::unspan_node(value) {
+    NdBlock { block } => if block[0]!.name == "tuple_unbox" {
+      ua = unboxed_answer(b, block[0]!);
+      if ua.views > 1 { ua.record } else { -1 }
+    } else { -1 },
+    _ => -1
+  }
+}

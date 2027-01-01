@@ -709,7 +709,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
     }
     prog_body = cgen_tidy::tidy_unit("{a.written}{bind}");
-    cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_body}");
+    if cgen_wide_ledger::active() {
+      cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_body}");
+    }
     unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
     unit += entry(b.target, anchor, call, runs_programs(b));
@@ -721,7 +723,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   empty_function(b, main, decls, bodies);
   written = "{cgen_clibs::tables(b, st, [])}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
   prog_empty = cgen_tidy::tidy_unit(written);
-  cgen_wide_ledger::write(b, [mi], "{cgen_tidy::RUNTIME_END}{prog_empty}");
+  if cgen_wide_ledger::active() {
+    cgen_wide_ledger::write(b, [mi], "{cgen_tidy::RUNTIME_END}{prog_empty}");
+  }
   out = "{unit_defines(shipped, b.target)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   out += entry(b.target, anchor, call, runs_programs(b));

@@ -79,7 +79,10 @@ struct RefHold {
   // The variable whose store the record was built in or copied into (-1 none): it lasts as long.
   kept_in: integer,
   // `home` took over an answer that holds this reference to a record of its own.
-  own: boolean
+  own: boolean,
+  // The function parameter that answered it (-1 none), where only the caller knows whether the
+  // answer holds one (`asked_of_caller`).
+  answered_by: integer
 }
 
 struct RefRefusal {
@@ -2805,13 +2808,13 @@ fn hold_for(w: RefWalk, f: ir::Function, home: integer, field: text) -> RefHold?
   ch: vector<integer> = [];
   rc = ref_chain(w, f, home, ch);
   if rc < 0 {
-    return RefHold { home: home, home_path: [], param: -1 - rc, field: field, root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: false, kept_in: -1, own: false };
+    return RefHold { home: home, home_path: [], param: -1 - rc, field: field, root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: false, kept_in: -1, own: false, answered_by: -1 };
   }
   hl = home_life(w, f, home);
   if hl == null {
     return null;
   }
-  RefHold { home: home, home_path: hl!, param: -1, field: field, root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: false, kept_in: -1, own: false }
+  RefHold { home: home, home_path: hl!, param: -1, field: field, root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: false, kept_in: -1, own: false, answered_by: -1 }
 }
 
 // The references `v` carries: a parameter's are its caller's, every other the walk has recorded.
@@ -2823,7 +2826,7 @@ fn holds_of(w: RefWalk, f: ir::Function, v: integer) -> vector<RefHold> {
   rc = ref_chain(w, f, v, ch);
   if rc < 0 {
     p = -1 - rc;
-    return [RefHold { home: p, home_path: [], param: p, field: "", root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: true, kept_in: -1, own: false }];
+    return [RefHold { home: p, home_path: [], param: p, field: "", root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: true, kept_in: -1, own: false, answered_by: -1 }];
   }
   [for hv in w.holds_var if hv == v { w.holds_list[hv#index]! }]
 }
@@ -2912,6 +2915,11 @@ fn written_var_name(f: ir::Function, v: integer) -> text {
 
 fn callee_short_name(b: ir::Bundle, d: integer) -> text {
   nm = b.data.definitions[d]!.name;
+  // (An instance shows as its template, and a method as its own name.)
+  #ends "each round takes a prefix off the name"
+  while binds::split_key_kind(nm) != binds::KEY_NONE {
+    nm = binds::split_key_rest(nm);
+  }
   if starts_with(nm, "n_") { nm[2..] } else { nm }
 }
 
@@ -3207,6 +3215,13 @@ fn walk_call(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir::Node>)
     if link.holder >= len(args) || link.home >= len(args) {
       continue;
     }
+    of_function = link.home < len(b.data.definitions[callee]!.attributes) && el_types::base(b.data.definitions[callee]!.attributes[link.home]!.typedef[0] ?? ir::TyVoid) is TyFunction;
+    if of_function && link.holder == link.home {
+      if !answer_fits(b, w, f, callee, args[link.home]!) {
+        return;
+      }
+      continue;
+    }
     ha = args[link.holder]!;
     h = walk_root(b, ha);
     if h < 0 {
@@ -3218,7 +3233,7 @@ fn walk_call(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir::Node>)
       continue;
     }
     holds: vector<RefHold> = [];
-    if link.home < len(b.data.definitions[callee]!.attributes) && el_types::base(b.data.definitions[callee]!.attributes[link.home]!.typedef[0] ?? ir::TyVoid) is TyFunction {
+    if of_function {
       if !handed_own(b, w, f, cx!, args[link.home]!) {
         return;
       }
@@ -3568,6 +3583,7 @@ fn fn_value_own(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -> 
 // answer wherever the type has one.
 fn own_of(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -> vector<text> {
   out: vector<text> = [];
+  d = -1;
   match el_ir::unspan(value) {
     NdVar { n: fv } => {
       read_fn_values(b, w, f);
@@ -3578,19 +3594,24 @@ fn own_of(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -> vector
         if len(named) > 0 {
           out += [named[0]!.field];
         }
-        return out;
-      }
-      if !w.callees.contains(d) {
-        w.callees += [d];
-      }
-      slot = binds::hidden_return_buffer_attr(b.data.definitions[d]!) ?? -1;
-      for link in w.pairs[d]! {
-        if slot >= 0 && link.holder == slot && link.home == slot {
-          out += [link.field];
-        }
       }
     },
+    // A function named where its value goes is its number.
+    NdInt { n: dn } => { d = dn; },
+    NdFnRef { def_nr: dr } => { d = dr; },
     _ => {}
+  }
+  if d < 0 || d >= len(b.data.definitions) {
+    return out;
+  }
+  if !w.callees.contains(d) {
+    w.callees += [d];
+  }
+  slot = binds::hidden_return_buffer_attr(b.data.definitions[d]!) ?? -1;
+  for link in w.pairs[d]! {
+    if slot >= 0 && link.holder == slot && link.home == slot {
+      out += [link.field];
+    }
   }
   out
 }
@@ -3612,6 +3633,32 @@ fn handed_own(b: ir::Bundle, w: RefWalk, f: ir::Function, cx: CarryCtx, value: i
   true
 }
 
+// What the function parameter `fv` answers is put where a reference into itself (`field`) would outlive
+// its record.  Only the caller knows the function, so it is told and judges it (`answer_fits`): the
+// parameter paired with itself (`Walk::asked_of_caller`).
+fn asked_of_caller(w: RefWalk, f: ir::Function, fv: integer, field: text) {
+  holds_itself(w, f, fv, field, true);
+}
+
+// May the function `value` be handed to `callee`, which puts its answer where a reference into itself
+// would outlive its record (`Walk::answer_fits`)?
+fn answer_fits(b: ir::Bundle, w: RefWalk, f: ir::Function, callee: integer, value: ir::Node) -> boolean {
+  for one in value_arms(value) {
+    fields = own_of(b, w, f, one);
+    if len(fields) == 0 {
+      continue;
+    }
+    fv = match el_ir::unspan(one) { NdVar { n: v } => if f.variables[v]!.argument { v } else { -1 }, _ => -1 };
+    if fv >= 0 {
+      asked_of_caller(w, f, fv, fields[0]!);
+      continue;
+    }
+    w.refusals += [RefRefusal { line: w.cur_line, msg: "the `{fields[0]!}` field would outlive the record it names: that record lies in what the function handed to `{callee_short_name(b, callee)}` answers, and that answer is copied; give the field the record type itself so it holds its own copy" }];
+    return false;
+  }
+  true
+}
+
 // The holder of `cx` takes `value`, an answer (or a part of one) that holds the references `fields`
 // into itself.  The answer lies in a temporary of the call: a variable takes the whole of it over
 // (`bound`), while a part, an answer copied into a field or an element, and one copied on to the
@@ -3620,11 +3667,11 @@ fn handed_own(b: ir::Bundle, w: RefWalk, f: ir::Function, cx: CarryCtx, value: i
 // Answers whether the holder may keep it (`Walk::keep_own`).
 fn keep_own(b: ir::Bundle, w: RefWalk, f: ir::Function, cx: CarryCtx, value: ir::Node, bound: boolean, fields: vector<text>) -> boolean {
   whole = (bound || !answer_home()) && el_ir::unspan(value) is NdCallRef;
-  by_param = match fn_value_call(b, value) { NdCallRef { var: fv } => f.variables[fv]!.argument, _ => false };
+  by_param = match fn_value_call(b, value) { NdCallRef { var: fv } => if f.variables[fv]!.argument { fv } else { -1 }, _ => -1 };
   for field in fields {
     if cx.caller {
       // The caller names the function: `handed_own`.
-      if by_param {
+      if by_param >= 0 {
         continue;
       }
       refuse_ends_here(w, f, cx, field);
@@ -3636,12 +3683,17 @@ fn keep_own(b: ir::Bundle, w: RefWalk, f: ir::Function, cx: CarryCtx, value: ir:
     }
     passes = !whole && life_outlives(false, cx.p, w.path);
     if passes && read_once_ended(b, w, f, cx.h, -1, w.path) {
+      if by_param >= 0 {
+        asked_of_caller(w, f, by_param, field);
+        continue;
+      }
       refuse_ends_here(w, f, cx, field);
       return false;
     }
     hold = hold0!;
     hold.root = true;
     hold.own = true;
+    hold.answered_by = by_param;
     if passes {
       // Another name for it lasts as long as this pass.
       hold.home_path = w.path;
@@ -3656,7 +3708,7 @@ fn keep_own(b: ir::Bundle, w: RefWalk, f: ir::Function, cx: CarryCtx, value: ir:
 // The refusal of a reference into a temporary that ends with the block walked now.
 fn refuse_ends_here(w: RefWalk, f: ir::Function, cx: CarryCtx, field: text) {
   plain = CarryCtx { h: cx.h, caller: cx.caller, param: cx.param, p: cx.p, via: "", direct: false };
-  hold = RefHold { home: cx.h, home_path: w.path, param: -1, field: field, root: true, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: false, kept_in: -1, own: false };
+  hold = RefHold { home: cx.h, home_path: w.path, param: -1, field: field, root: true, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: false, kept_in: -1, own: false, answered_by: -1 };
   w.refusals += [RefRefusal { line: w.cur_line, msg: outlive_message(w, f, plain, hold) }];
 }
 
@@ -3861,6 +3913,10 @@ fn walk_carry(b: ir::Bundle, w: RefWalk, cx: CarryCtx, holds: vector<RefHold>) {
       continue;
     }
     resolved = resolve_hold(b, w, cx, judged, msg);
+    if resolved == 0 && hold.answered_by >= 0 {
+      asked_of_caller(w, f, hold.answered_by, hold.field);
+      continue;
+    }
     if resolved == 0 {
       w.refusals += [RefRefusal { line: w.cur_line, msg: msg }];
       return;
@@ -3965,10 +4021,12 @@ fn offered_buffer_call(b: ir::Bundle, val: ir::Node, home: integer) -> vector<in
 }
 
 // `Stores::has_reference_fields`: some struct (or variant) declares a `reference<T>` field —
-// a pointer field, the marker dep.  The compiler's own records (`__…`) are not declarations.
+// a pointer field, the marker dep.  The compiler's own records (`__…`) are not declarations, and
+// the standard library's record of one link (`LentPart`) is written by no source.
 fn has_reference_fields(b: ir::Bundle) -> boolean {
+  link = scope_fn::def_nr(b, "LentPart");
   for d in b.data.definitions {
-    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(d.name, "__") {
+    if d#index == link || !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(d.name, "__") {
       continue;
     }
     for a in d.attributes {

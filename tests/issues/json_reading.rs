@@ -25,7 +25,7 @@ fn p54_err_reports_path_into_nested_object() {
     code!(
         "fn run_perno() -> boolean {
     v_perno = json_parse(`{{\"a\": {{\"b\": 1.}}}}`);
-    if v_perno == v_perno {}
+    if v_perno == null {}
     json_errors().contains(\"/a/b\")
 }"
     )
@@ -43,7 +43,7 @@ fn p54_err_reports_path_into_array_element() {
     code!(
         "fn run_perae() -> boolean {
     v_perae = json_parse(\"[1, 2, 1.]\");
-    if v_perae == v_perae {}
+    if v_perae == null {}
     json_errors().contains(\"/2\")
 }"
     )
@@ -59,7 +59,7 @@ fn p54_err_reports_line_and_column() {
     code!(
         "fn run_perlc() -> boolean {
     v_perlc = json_parse(\"{{\\n  \\\"x\\\": 1.\\n}}\");
-    if v_perlc == v_perlc {}
+    if v_perlc == null {}
     json_errors().contains(\"line 2\")
 }"
     )
@@ -76,7 +76,7 @@ fn p54_err_context_snippet_includes_caret() {
     code!(
         "fn run_percsic() -> boolean {
     v_percsic = json_parse(\"{{\\\"x\\\": 1.}}\");
-    if v_percsic == v_percsic {}
+    if v_percsic == null {}
     json_errors().contains(\"^\")
 }"
     )
@@ -97,7 +97,7 @@ fn p54_err_path_escapes_slash_and_tilde() {
     code!(
         "fn run_perpest() -> boolean {
     v_perpest = json_parse(`{{\"a/b~c\": 1.}}`);
-    if v_perpest == v_perpest {}
+    if v_perpest == null {}
     json_errors().contains(\"/a~1b~0c\")
 }"
     )

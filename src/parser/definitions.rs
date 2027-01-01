@@ -12492,12 +12492,13 @@ impl Parser {
                 let it = self.data.iterator_def();
                 (it != u32::MAX).then(|| (Type::Reference(it, crate::data::Deps::none()), it))
             }
-            // A tuple element whose only droppables are generator handles, stored in the
-            // element (loft#1585): released through its synthetic record's cascade.  A tuple
-            // holding a RECORD with a hook is left out — that record lives in a store of its
-            // own, which the call that minted it releases, hook and all.
+            // A tuple element is the record of its members: what they own — a record with a hook,
+            // a generator handle (loft#1585) — is released through that record's cascade.
+            // `LOFT_NO_TUPLE_ELEMENT_CASCADE=1` releases a tuple of handles alone.
             Type::Tuple(elems)
-                if elems.iter().any(|e| matches!(e.base(), Type::Iterator(..)))
+                if !crate::env_once!(
+                    std::env::var_os("LOFT_NO_TUPLE_ELEMENT_CASCADE").is_some()
+                ) || elems.iter().any(|e| matches!(e.base(), Type::Iterator(..)))
                     && elems.iter().all(|e| {
                         matches!(e.base(), Type::Iterator(..))
                             || !self.data.type_owns_droppable_anywhere(e)

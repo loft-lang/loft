@@ -212,6 +212,8 @@ Parameter modifiers:
 (`@FR-F-ParamNoAssign`), and no whole link is made of one (`l = &p`).  Give the new value a name of
 its own (`next = n + 1`), or declare the parameter `&T` where the caller's value is meant to change.
 A compound write (`n += 1`, `v += [x]`) and a write to a part (`p.x = 7`) are allowed.
+**A by-value text, tuple or value struct that is written and never read warns** (`lost-write`):
+`fn log(out: text) { out += "x"; }` changes nothing for its caller.  Write `out: &text`.
 
 A local reference is bound with `a = &b` (or `a: &T = b`); the operand must be addressable (a
 variable / struct field / vector element / `-> &T` call). Full model: [LOFT_DECLARATIONS.md § References](../../../doc/claude/LOFT_DECLARATIONS.md).
