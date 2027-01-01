@@ -12,21 +12,20 @@
 // parameter.
 
 use ir;
+use binds;
 use scope_fn;
 use ir_pass_tree;
-
-MIRROR_PREFIX = "__tfn_";
 
 // One mirror: tuple local `t`, member `i`, the mirror local `m`.
 struct Mirror { t: integer, i: integer, m: integer }
 
 pub fn is_mirror(f: ir::Function, v: integer) -> boolean {
-  scope_fn::is_compiler_generated(f, v) && scope_fn::name(f, v).starts_with(MIRROR_PREFIX)
+  binds::is_mirror(f, v)
 }
 
 // The mirrors of `t`, in member order.
 pub fn mirrors_of(f: ir::Function, t: integer) -> vector<integer> {
-  prefix = "{MIRROR_PREFIX}{t}_";
+  prefix = "{binds::MIRROR_PREFIX}{t}_";
   [for v in 0..scope_fn::count(f) if scope_fn::is_compiler_generated(f, v) && scope_fn::name(f, v).starts_with(prefix) { v }]
 }
 
@@ -74,7 +73,7 @@ fn member_of(f: ir::Function, v: integer) -> Member? {
   if v < 0 || v >= scope_fn::count(f) || !is_mirror(f, v) {
     return null;
   }
-  parts = scope_fn::name(f, v)[len(MIRROR_PREFIX)..].split('_');
+  parts = scope_fn::name(f, v)[len(binds::MIRROR_PREFIX)..].split('_');
   Member { t: parts[0]! as integer ?? return null, path: [parts[1]! as integer ?? return null] }
 }
 
@@ -223,7 +222,7 @@ pub fn mirror_tuple_fn_members(code: ir::Node, f: ir::Function) -> ir::Node {
         }
         plain += [own];
         mt = if is_param { ir_pass_tree::with_deps(own, [param]) } else { own };
-        mv = scope_fn::add_temp_var(f, "{MIRROR_PREFIX}{t}_{m#index}", mt);
+        mv = scope_fn::add_temp_var(f, "{binds::MIRROR_PREFIX}{t}_{m#index}", mt);
         mirrors += [Mirror { t: t, i: m#index, m: mv }];
       } else {
         plain += [m];

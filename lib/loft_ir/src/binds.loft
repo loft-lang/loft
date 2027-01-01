@@ -459,6 +459,15 @@ pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   own::label_of(f.variables[v]!).starts_with("_") && !is_value_param_shadow(f, v)
 }
 
+// The prefix of a mirror's name, the fn local a fn member of a tuple local is re-read into
+// (`__tfn_<t>_<i>`, `scope_tuple_fn_mirror`).
+pub MIRROR_PREFIX = "__tfn_";
+
+// Is `v` a mirror of a tuple member?
+pub fn is_mirror(f: ir::Function, v: integer) -> boolean {
+  in_range(f, v) && own::var_label(f, v).starts_with("_") && f.variables[v]!.name.starts_with(MIRROR_PREFIX)
+}
+
 // `@FR-F-ParamValue` (@C198): a value-struct
 // parameter's shadow, `__tp_<name>` of a record type beside the argument `<name>`: the
 // parameter's value under another name, no compiler temporary.  (The image carries no
@@ -3411,6 +3420,36 @@ pub const HANDED: text = "handed_closure";
 // Is `a`, an argument of a call through a value, the callee's from the call on?
 pub fn is_handed(a: ir::Node) -> boolean {
   match a { NdSpan { inner } => is_handed(inner), NdBlock { block } => block[0]!.name == HANDED, _ => false }
+}
+
+// The closures a function of parameter types `params` takes, as a mask, where it answers one
+// (`closures_taken`).
+pub fn closures_taken(params: vector<ir::TypeT>, answer: ir::TypeT) -> integer {
+  mask = 0;
+  if base(answer) is TyFunction {
+    for p in params {
+      if p#index <= 62 && base(p) is TyFunction {
+        mask += 1 << p#index;
+      }
+    }
+  }
+  mask
+}
+
+// The closures a call of the function value `w` takes, as a mask, where it answers one.
+pub fn taken_through(f: ir::Function, w: integer) -> integer {
+  match base(tp(f, w)) {
+    TyFunction { args, result } => {
+      // A `&` parameter picks a body of its own (`Data::store_text_instance`).
+      for p in args {
+        if base(p) is TyRefVar {
+          return 0;
+        }
+      }
+      closures_taken(args, result)
+    },
+    _ => 0
+  }
 }
 
 // The arguments a call through a value hands over, as a parameter mask.
