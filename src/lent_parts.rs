@@ -314,10 +314,10 @@ impl<'a> Parts<'a> {
         }
     }
 
-    /// The parameters `v` is a place in, when it is one that is there.
+    /// The parameters `v` is a place in.
     fn part(&mut self, v: &Value) -> Result<(), &'static str> {
         let mut from = Vec::new();
-        if !self.is_there(v) || !home_of(v, self.e.data, &self.e.homes, &mut from) {
+        if !home_of(v, self.e.data, &self.e.homes, &mut from) {
             return Err(KEEPS_ONE);
         }
         for p in from {
@@ -485,6 +485,7 @@ impl<'a> Parts<'a> {
                     }
                     args[2] = Value::Int(self.links.record);
                 } else {
+                    // A list whose holder is absent reads as empty, as its copy was.
                     let place = args[1].clone();
                     self.part(&place)?;
                     let to = first.expect("a list is a local");
@@ -504,6 +505,9 @@ impl<'a> Parts<'a> {
                 let set = data.def_nr("OpSetDbRef");
                 let lifted = var_of(&args[0]).and_then(|x| self.lifted.get(&x)).cloned();
                 let src = lifted.unwrap_or_else(|| args[0].clone());
+                if !self.is_there(&src) {
+                    return Err(KEEPS_ONE);
+                }
                 self.part(&src)?;
                 return Ok(Some(Value::Call(
                     set,

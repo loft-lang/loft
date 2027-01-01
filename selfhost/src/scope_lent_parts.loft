@@ -1,0 +1,702 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-LentAnswer`, the clause of the parts — a function that builds its answer of places inside
+// its argument hands up a list of links to them where the caller only reads the answer (loft#3171).
+//
+// `fn children(n: N) -> vector<N> { match n { Bin { l, r } => [l, r], … } }` has no list in its
+// argument to hand up: the list is new, and each element a copy of a part of `n`.  Such a call
+// names the body `f@lp<mask>`, whose lists hold where each part lies (`LentPart`) in place of a copy
+// of it, and the caller's reads of an element follow the link.
+//
+// Every element of every list the body answers is a place in a parameter: one value made in the
+// body keeps the copies of them all, for a list holds elements of one kind.  A place that may be
+// absent keeps them too: a copy of it is a record, and a link to it is none.
+//
+// What the callee may write, and what may happen in the caller while the answer is read, is asked
+// by `scope_lent_answer`, whose proof this is.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use ir_pass_tree;
+use lower;
+use scope_fn;
+use scope_lent_exits;
+
+// The size of a link in a list, what `OpSetDbRef` writes.
+LINK = 12;
+
+// The element number of a whole record (`u16::MAX`).
+WHOLE = 65535;
+
+OTHER = "the body uses the list it answers other than by building it";
+KEEPS_ONE = "an element of the answer is no place that is there";
+
+// The standard library's record of one link, and the lists of it; `def` -1 where there is none.
+pub struct Links {
+  pub def: integer,
+  pub record: integer,
+  pub list: integer,
+  pub main: integer,
+  pub main_def: integer
+}
+
+// A local the walk over a list handed over needs.
+struct Made {
+  name: text,
+  tp: ir::TypeT,
+  scope: integer
+}
+
+// A body rewritten to answer links.  `why`: why it keeps its copies, "" for none.
+pub struct Parts {
+  pub why: text,
+  // The parameters the links lie in.
+  pub mask: vector<integer>,
+  links: Links,
+  // The list is one of records that lie apart, whose elements are read through a word.
+  linked: boolean,
+  // The size of an element that lies in the list.
+  size: integer,
+  // The answer's buffer and every list that is appended to one of these, the stores made for those
+  // lists, and the locals that name the element being made.
+  lists: vector<integer>,
+  stores: vector<integer>,
+  elements: vector<integer>,
+  // The locals of the body whose every bind is a place that is there.
+  present: vector<integer>,
+  // The locals that hold a copy of a place on its way to an element, each with its place, and the
+  // locals those copies are made in.
+  lifted: vector<integer>,
+  places: vector<ir::Node>,
+  lifts: vector<integer>,
+  built: integer,
+  made: vector<Made>,
+  // The number the next local made gets, and the last scope of the body.
+  next_var: integer,
+  scope: integer
+}
+
+// The types of a list of links; `def` -1 for a standard library without them.
+pub fn links_of(b: ir::Bundle) -> Links {
+  none = Links { def: -1, record: -1, list: -1, main: -1, main_def: -1 };
+  def = scope_fn::def_nr(b, "LentPart");
+  if def < 0 {
+    return none;
+  }
+  elem = ir::TyReference { n: def, dep: [] };
+  main = lower::main_vector_of(b, [ir::TyVector { inner: elem, dep: [] }]) ?? return none;
+  list = match b.types[main]!.parts[0] ?? return none {
+    PtStruct { fields } => fields[0]!.content,
+    _ => -1
+  };
+  if list < 0 {
+    return none;
+  }
+  Links { def: def, record: b.data.definitions[def]!.known_type, list: list, main: main, main_def: scope_fn::def_nr(b, lower::wrapper_name_of(b, elem)) }
+}
+
+// The type of a list of links that borrows what `t` borrows.
+pub fn list_like(l: Links, t: ir::TypeT) -> ir::TypeT {
+  ir::TyVector { inner: ir::TyReference { n: l.def, dep: [] }, dep: [for d in scope_fn::depend(t) { d }] }
+}
+
+// ----- the body ---------------------------------------------------------------------------------
+
+// What `f`'s body is as one whose every answered list holds links; `.why` says why it keeps its
+// copies.  The body itself is made by `linked_code`.
+pub fn parts_of(b: ir::Bundle, f: integer, e: scope_lent_exits::Exits, links: Links) -> Parts {
+  body = &b.data.bodies[f]!;
+  vars = &body.variables;
+  p = Parts { why: "", mask: [], links: links, linked: false, size: 0, lists: [e.buf], stores: [], elements: [], present: [], lifted: [], places: [], lifts: [], built: 0, made: [], next_var: scope_fn::count(vars), scope: last_scope(body.code[0]!) };
+  rd = scope_lent_exits::element_of(b.data.definitions[f]!.returned[0] ?? ir::TyVoid);
+  if rd < 0 {
+    p.why = "the answer is no list of records";
+    return p;
+  }
+  kt = b.data.definitions[rd]!.known_type;
+  p.linked = b.types[kt]!.linked;
+  p.size = b.types[kt]!.size;
+  find_lists(b, e, p, body.code[0]!, vars);
+  find_makers(b, e, p);
+  find_present(b, e, p, vars);
+  find_lifts(b, e, p, body.code[0]!, vars);
+  p
+}
+
+// The body of `p`, every list it answers holding links; `p.why` where it has to keep its copies.
+pub fn linked_code(b: ir::Bundle, f: integer, e: scope_lent_exits::Exits, p: Parts) -> ir::Node {
+  code = link(b, e, p, b.data.bodies[f]!.code[0]!, true);
+  if p.why == "" && p.built == 0 {
+    p.why = "no exit answers a list of places in a parameter";
+  }
+  p.mask.sort();
+  code
+}
+
+// Give the locals of `t`, a copy of the body `p` was asked of, the types they have with links in its
+// lists, and it the ones it needs more.
+pub fn declare(b: ir::Bundle, t: integer, e: scope_lent_exits::Exits, p: Parts) {
+  body = &b.data.bodies[t]!;
+  vars = &body.variables;
+  for x in p.lists {
+    vars.variables[x].type_def = [list_like(p.links, scope_fn::tp(vars, x))];
+  }
+  for x in p.elements {
+    vars.variables[x].type_def = [ir::TyReference { n: p.links.def, dep: [for d in scope_fn::depend(scope_fn::tp(vars, x)) { d }] }];
+  }
+  for x in p.stores {
+    if x != e.buf {
+      vars.variables[x].type_def = [ir::TyReference { n: p.links.main_def, dep: [for d in scope_fn::depend(scope_fn::tp(vars, x)) { d }] }];
+    }
+  }
+  for m in p.made {
+    _ = ir_pass_tree::add_unique(vars, m.name, m.tp, m.scope);
+  }
+}
+
+// ----- what the locals of the body are ------------------------------------------------------------
+
+// The buffer, and every list appended to one of these that is no place itself.
+fn find_lists(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, code: ir::Node, vars: ir::Function) {
+  before = 0;
+  #ends "a round that finds no list is the last"
+  while len(p.lists) > before {
+    before = len(p.lists);
+    _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
+      match n {
+        NdCall { def_nr, args } => if appends(e, def_nr) { note_list(e, p, vars, scope_lent_exits::var_of(args[0]!), last_local(args[1]!)); },
+        NdSet { var, inner } => note_list(e, p, vars, var, scope_lent_exits::var_of(inner)),
+        // The list a body answers that it built in the buffer's own store.
+        NdReturn => note_built(b, e, p, vars, last_local(n)),
+        NdBlock => note_built(b, e, p, vars, last_local(n)),
+        _ => {}
+      }
+      false
+    });
+  }
+}
+
+fn note_built(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, vars: ir::Function, from: integer) {
+  if in_buffer(b, e, from) {
+    note_list(e, p, vars, e.buf, from);
+  }
+}
+
+fn note_list(e: scope_lent_exits::Exits, p: Parts, vars: ir::Function, to: integer, from: integer) {
+  if from >= 0 && scope_fn::has(p.lists, to) && !scope_fn::has(p.lists, from) && !scope_fn::has(e.local, from) && !scope_fn::is_argument(vars, from) {
+    p.lists += [from];
+  }
+}
+
+// The stores made for the lists, and the locals that name an element of one.
+fn find_makers(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts) {
+  for x in e.bound {
+    match scope_fn::unspan(x.value) {
+      NdCall { def_nr, args } => {
+        of = if len(args) > 0 { scope_lent_exits::var_of(args[0]!) } else { -1 };
+        nm = b.data.definitions[def_nr]!.name;
+        if of >= 0 && nm == "OpGetField" && scope_fn::has(p.lists, x.var) {
+          add(p.stores, of);
+        }
+        // The name the body keeps for the store of its buffer.
+        if of == e.buf && nm == "OpRefAlias" {
+          add(p.stores, x.var);
+        }
+        if of >= 0 && nm == "OpNewRecord" && scope_fn::has(p.lists, of) {
+          add(p.elements, x.var);
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+fn add(to: vector<integer>, x: integer) {
+  if !scope_fn::has(to, x) {
+    to += [x];
+  }
+}
+
+// Is `x` the list in the store of the buffer, whatever its bind?
+fn in_buffer(b: ir::Bundle, e: scope_lent_exits::Exits, x: integer) -> boolean {
+  some = false;
+  for y in e.bound {
+    if y.var == x {
+      some = true;
+      if !(first_of(b, y.value, "OpGetField") == e.buf) {
+        return false;
+      }
+    }
+  }
+  some
+}
+
+// The local that is the first operand of `n`, a call of `name`; -1 for anything else.
+fn first_of(b: ir::Bundle, n: ir::Node, name: text) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if len(args) > 0 && b.data.definitions[def_nr]!.name == name { scope_lent_exits::var_of(args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+fn appends(e: scope_lent_exits::Exits, op: integer) -> boolean { op == e.append || op == e.replace }
+
+fn nullable(vars: ir::Function, x: integer) -> boolean { scope_fn::tp(vars, x) is TyOptional }
+
+// The locals whose every bind is a place that is there.
+fn find_present(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, vars: ir::Function) {
+  bound: vector<boolean> = [for _ in 0..scope_fn::count(vars) { false }];
+  for y in e.bound {
+    bound[y.var] = true;
+  }
+  for x in e.local {
+    if !(bound[x] ?? false) && !nullable(vars, x) {
+      p.present += [x];
+    }
+  }
+  grew = true;
+  #ends "a round that finds no local is the last"
+  while grew {
+    grew = false;
+    for x in e.local {
+      if (bound[x] ?? false) && !scope_fn::has(p.present, x) && !nullable(vars, x) && always_there(b, e, p, x) {
+        p.present += [x];
+        grew = true;
+      }
+    }
+  }
+}
+
+fn always_there(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, x: integer) -> boolean {
+  for y in e.bound {
+    if y.var == x && !is_there(b, p, y.value) {
+      return false;
+    }
+  }
+  true
+}
+
+// Is `v` a place that is there, for a parameter that is?  An element read by its index may lie past
+// the end, except the one a walk stands on.
+fn is_there(b: ir::Bundle, p: Parts, v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => scope_fn::has(p.present, x),
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      (nm == "OpGetField" || nm == "OpRefFromChildRec") && len(args) > 0 && is_there(b, p, args[0]!)
+    },
+    // The step of a walk, which ends before the element past the last is used.
+    NdBlock { block } => block[0]!.name == "iter next" && len(block[0]!.operators) > 0 && steps(b, p, block[0]!.operators[-1]!),
+    _ => false
+  }
+}
+
+// The element a walk reads: at once, or the field at its start where the list holds more beside it.
+fn steps(b: ir::Bundle, p: Parts, v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return false;
+      }
+      nm = b.data.definitions[def_nr]!.name;
+      if nm == "OpGetField" {
+        return steps(b, p, args[0]!);
+      }
+      (nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable") && is_there(b, p, args[0]!)
+    },
+    _ => false
+  }
+}
+
+// The one bind of the local `x`; null where it has none or several.
+fn only_bind(e: scope_lent_exits::Exits, x: integer) -> ir::Node? {
+  at = -1;
+  for y in e.bound {
+    if y.var == x {
+      if at >= 0 {
+        return null;
+      }
+      at = y#index;
+    }
+  }
+  if at < 0 { null } else { scope_fn::unspan(e.bound[at]!.value) }
+}
+
+// The copies a comprehension makes ahead of its element, `x = { lift = <place>; lift }`, where
+// nothing reads either but the copy into the element.
+fn find_lifts(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, code: ir::Node, vars: ir::Function) {
+  mentions: vector<integer> = [for _ in 0..scope_fn::count(vars) { 0 }];
+  copied: vector<integer> = [];
+  _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
+    match n {
+      NdVar { n: x } => mentions[x] += 1,
+      NdCall { def_nr, args } => {
+        x = if len(args) > 0 { scope_lent_exits::var_of(args[0]!) } else { -1 };
+        nm = b.data.definitions[def_nr]!.name;
+        if x >= 0 && nm == "OpFreeRef" {
+          mentions[x] -= 1;
+        } else if x >= 0 && nm == "OpCopyRecord" && element_of_list(b, p, args[1]!) >= 0 {
+          add(copied, x);
+        }
+      },
+      _ => {}
+    }
+    false
+  });
+  for x in copied {
+    if (mentions[x] ?? 0) != 1 {
+      continue;
+    }
+    bind = only_bind(e, x) ?? continue;
+    steps = match bind { NdBlock { block } => statements(block[0]!.operators), _ => continue };
+    if len(steps) != 2 {
+      continue;
+    }
+    answer = scope_lent_exits::var_of(steps[1]!);
+    match steps[0]! {
+      NdSet { var: lift, inner: place } => if lift == answer && (mentions[lift] ?? 0) == 1 && only_bind(e, lift) != null && is_there(b, p, place) {
+        p.lifted += [x];
+        p.places += [place];
+        add(p.lifts, lift);
+      },
+      _ => {}
+    }
+  }
+}
+
+// `ops` without the marks of a line.
+fn statements(ops: vector<ir::Node>) -> vector<ir::Node> {
+  [for o in ops if !(scope_fn::unspan(o) is NdLine) { scope_fn::unspan(o) }]
+}
+
+// The local `n` answers: itself, or the last of a block's; -1 for none.
+fn last_local(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => last_local(inner),
+    NdBlock { block } => if len(block[0]!.operators) > 0 { scope_lent_exits::var_of(block[0]!.operators[-1]!) } else { -1 },
+    NdReturn { inner } => last_local(inner),
+    _ => scope_lent_exits::var_of(n)
+  }
+}
+
+// The highest scope number of `code`.
+fn last_scope(code: ir::Node) -> integer {
+  seen: vector<integer> = [1];
+  _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
+    s = match n { NdBlock { block } => block[0]!.scope, NdLoop { block } => block[0]!.scope, _ => 65535 };
+    if s != 65535 && s > seen[0]! {
+      seen[0] = s;
+    }
+    false
+  });
+  seen[0]!
+}
+
+// ----- the body with links ------------------------------------------------------------------------
+
+fn tracks(p: Parts, x: integer) -> boolean { scope_fn::has(p.lists, x) || scope_fn::has(p.stores, x) || scope_fn::has(p.elements, x) }
+
+fn keep(p: Parts, n: ir::Node, why: text) -> ir::Node {
+  if p.why == "" {
+    p.why = why;
+  }
+  n
+}
+
+// `n` with every mention of an answered list spelled for a list of links.  `answers`: the value of
+// `n` is the function's answer.
+fn link(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, n: ir::Node, answers: boolean) -> ir::Node {
+  if p.why != "" {
+    return n;
+  }
+  match n {
+    NdSpan { pos, inner } => {
+      whole = link(b, e, p, inner, answers);
+      // What takes the place of a statement stands without its position.
+      if whole is NdNull || ir_pass_tree::call_def(whole) != ir_pass_tree::call_def(inner) { whole } else { ir::NdSpan { pos: pos, inner: whole } }
+    },
+    NdVar { n: x } => if tracks(p, x) && !(answers && (x == e.buf || in_buffer(b, e, x))) { keep(p, n, OTHER) } else { n },
+    NdSet { var, inner } => if scope_fn::has(p.lifted, var) {
+      ir::NdNull
+    } else if tracks(p, var) {
+      ir::NdSet { var: var, inner: link_bind(b, e, p, var, inner) }
+    } else {
+      link_children(b, e, p, n)
+    },
+    NdCall { def_nr, args } => link_call(b, e, p, n, def_nr, args),
+    NdReturn { inner } => ir::NdReturn { inner: link(b, e, p, inner, true) },
+    NdDrop { inner } => ir::NdDrop { inner: link(b, e, p, inner, true) },
+    NdIf { cond, t, f } => {
+      test = link(b, e, p, cond, false);
+      then = link(b, e, p, t, answers);
+      ir::NdIf { cond: test, t: then, f: link(b, e, p, f, answers) }
+    },
+    NdBlock { block } => {
+      out = ir_pass_tree::with_operators(block[0]!, link_each(b, e, p, block[0]!.operators, answers));
+      result = block[0]!.result[0] ?? ir::TyVoid;
+      if answers && (scope_fn::base(result) is TyVector) {
+        out.result = [list_like(p.links, result)];
+      }
+      ir::NdBlock { block: [out] }
+    },
+    NdInsert { items } => ir::NdInsert { items: link_each(b, e, p, items, answers) },
+    NdTupleGet { var } => if tracks(p, var) { keep(p, n, OTHER) } else { n },
+    NdCallRef { var } => if tracks(p, var) { keep(p, n, OTHER) } else { link_children(b, e, p, n) },
+    NdLoop => link_children(b, e, p, n),
+    NdTuple => link_children(b, e, p, n),
+    NdTuplePut => link_children(b, e, p, n),
+    NdIter => link_children(b, e, p, n),
+    NdYield => link_children(b, e, p, n),
+    NdParallel => link_children(b, e, p, n),
+    _ => n
+  }
+}
+
+fn link_children(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, n: ir::Node) -> ir::Node {
+  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { link(b, e, p, c, false) }])
+}
+
+fn link_each(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, ops: vector<ir::Node>, answers: boolean) -> vector<ir::Node> {
+  [for o in ops {
+    // A value that nothing reads: an arm of a body that answers its buffer after it.
+    dropped = scope_fn::unspan(o) is NdIf | NdBlock;
+    link(b, e, p, o, (answers && o#index + 1 == len(ops)) || dropped)
+  }]
+}
+
+// What `x`, an answered list, its store or its element, is bound to.
+fn link_bind(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, x: integer, value: ir::Node) -> ir::Node {
+  list = scope_fn::has(p.lists, x);
+  match value {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: link_bind(b, e, p, x, inner) },
+    NdNull => value,
+    NdVar { n: y } => if list && scope_fn::has(p.lists, y) { value } else { keep(p, value, OTHER) },
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      // The buffer's store by its other name.
+      if !list && nm == "OpRefAlias" {
+        return value;
+      }
+      of = if len(args) > 0 { scope_lent_exits::var_of(args[0]!) } else { -1 };
+      if list && nm == "OpGetField" && scope_fn::has(p.stores, of) {
+        return with_int(def_nr, args, 2, p.links.list);
+      }
+      if nm == "OpNewRecord" && scope_fn::has(p.elements, x) && scope_fn::has(p.lists, of) {
+        return with_int(def_nr, args, if list { 2 } else { 1 }, p.links.list);
+      }
+      keep(p, value, OTHER)
+    },
+    _ => keep(p, value, OTHER)
+  }
+}
+
+// The call with the number `k` as its operand `at`.
+fn with_int(op: integer, args: vector<ir::Node>, at: integer, k: integer) -> ir::Node {
+  ir::NdCall { def_nr: op, args: [for a in args { if a#index == at { ir::NdInt { n: k } } else { a } }] }
+}
+
+// An operation on an answered list, its store or its element; `n` is the call.
+fn link_call(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, n: ir::Node, op: integer, args: vector<ir::Node>) -> ir::Node {
+  nm = b.data.definitions[op]!.name;
+  first = if len(args) > 0 { scope_lent_exits::var_of(args[0]!) } else { -1 };
+  list = scope_fn::has(p.lists, first);
+  store = scope_fn::has(p.stores, first);
+  if store && nm == "OpDatabase" {
+    return with_int(op, args, 1, p.links.main);
+  }
+  if store && nm == "OpSetInt4" {
+    return ir::NdCall { def_nr: op, args: [for a in args { if a#index == 0 { a } else { link(b, e, p, a, false) } }] };
+  }
+  if (store || list) && nm.starts_with("OpFree") {
+    return n;
+  }
+  if nm == "OpFreeRef" && scope_fn::has(p.lifts, first) {
+    return ir::NdNull;
+  }
+  if list && nm == "OpPreAllocVector" {
+    return with_int(op, args, 2, LINK);
+  }
+  if list && (nm == "OpClearVector" || nm == "OpLengthVector") {
+    return n;
+  }
+  if list && appends(e, op) {
+    return link_append(b, e, p, op, args, first);
+  }
+  if list && nm == "OpFinishRecord" {
+    return with_int(op, args, 2, p.links.list);
+  }
+  to = if nm == "OpCopyRecord" { element_of_list(b, p, args[1]!) } else { -1 };
+  if to < 0 {
+    return link_children(b, e, p, n);
+  }
+  // A copy that takes its source over has a value to take, not a place.
+  if ((ir_pass_tree::int_of(args[2]!) ?? 32768) & 32768) != 0 {
+    return keep(p, n, KEEPS_ONE);
+  }
+  p.built += 1;
+  src = args[0]!;
+  for x in p.lifted {
+    if x == scope_lent_exits::var_of(args[0]!) {
+      src = p.places[x#index]!;
+    }
+  }
+  if !is_there(b, p, src) {
+    return keep(p, n, KEEPS_ONE);
+  }
+  part(b, e, p, src);
+  ir::NdCall { def_nr: scope_fn::def_nr(b, "OpSetDbRef"), args: [ir::NdVar { n: to }, ir::NdInt { n: 0 }, src] }
+}
+
+// A list appended to the answered list `to`: one of links too, or a place that holds the parts.
+fn link_append(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, op: integer, args: vector<ir::Node>, to: integer) -> ir::Node {
+  from = args[1]!;
+  if !scope_fn::has(p.lists, last_local(from)) {
+    // A list whose holder is absent reads as empty, as its copy was.
+    part(b, e, p, from);
+    return if p.why == "" { link_every(b, p, to, from, op == e.replace) } else { ir::NdCall { def_nr: op, args: args } };
+  }
+  ir::NdCall { def_nr: op, args: [args[0]!, link_list(b, e, p, from), ir::NdInt { n: p.links.record }] + args[3..len(args)] }
+}
+
+// `n`, a list made where it is appended, as a list of links.
+fn link_list(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: link_list(b, e, p, inner) },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      out = ir_pass_tree::with_operators(block[0]!, link_each(b, e, p, ops[0..len(ops) - 1], false) + [ops[-1]!]);
+      out.result = [list_like(p.links, block[0]!.result[0] ?? ir::TyVoid)];
+      ir::NdBlock { block: [out] }
+    },
+    _ => n
+  }
+}
+
+// Note the parameters `v` is a place in.
+fn part(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, v: ir::Node) {
+  from: vector<integer> = [];
+  if !scope_lent_exits::home_of(b, v, e, from) {
+    _ = keep(p, v, KEEPS_ONE);
+    return;
+  }
+  for x in from {
+    add(p.mask, x);
+  }
+}
+
+// The local of the element a copy goes to, itself or its start; -1 for another record.
+fn element_of_list(b: ir::Bundle, p: Parts, to: ir::Node) -> integer {
+  of = match scope_fn::unspan(to) {
+    NdCall { def_nr, args } => if b.data.definitions[def_nr]!.name == "OpGetField" && ir_pass_tree::int_of(args[1]!) == 0 { scope_lent_exits::var_of(args[0]!) } else { -1 },
+    _ => scope_lent_exits::var_of(to)
+  };
+  if scope_fn::has(p.elements, of) { of } else { -1 }
+}
+
+fn call(b: ir::Bundle, name: text, args: vector<ir::Node>) -> ir::Node {
+  ir::NdCall { def_nr: scope_fn::def_nr(b, name), args: args }
+}
+
+// `to` with a link to each element of the list at `place`, in place of a copy of them.
+fn link_every(b: ir::Bundle, p: Parts, to: integer, place: ir::Node, replaces: boolean) -> ir::Node {
+  outer = p.scope + 1;
+  inner = p.scope + 2;
+  p.scope = inner;
+  at = p.next_var;
+  element = at + 1;
+  p.next_var += 2;
+  length = call(b, "OpLengthVector", [place]);
+  p.made += [
+    Made { name: "link_at", tp: b.data.definitions[scope_fn::def_nr(b, "OpLengthVector")]!.returned[0] ?? ir::TyVoid, scope: outer },
+    Made { name: "link_elm", tp: ir::TyReference { n: p.links.def, dep: [to] }, scope: inner }
+  ];
+  i = ir::NdVar { n: at };
+  read = if p.linked { call(b, "OpVectorRefNullable", [place, i]) } else { call(b, "OpGetVectorNullable", [place, ir::NdInt { n: p.size }, i]) };
+  leave = ir::NdBlock { block: [ir_pass_tree::block("break", [ir::NdBreak { n: 0 }], ir::TyVoid, inner)] };
+  list = ir::NdInt { n: p.links.list };
+  whole = ir::NdInt { n: WHOLE };
+  elm = ir::NdVar { n: element };
+  walk = [
+    ir::NdIf { cond: call(b, "OpLeInt", [length, i]), t: leave, f: ir::NdNull },
+    ir::NdSet { var: element, inner: call(b, "OpNewRecord", [ir::NdVar { n: to }, list, whole]) },
+    call(b, "OpSetDbRef", [elm, ir::NdInt { n: 0 }, read]),
+    call(b, "OpFinishRecord", [ir::NdVar { n: to }, elm, list, whole]),
+    ir::NdSet { var: at, inner: call(b, "OpAddInt", [i, ir::NdInt { n: 1 }]) }
+  ];
+  ops: vector<ir::Node> = if replaces { [call(b, "OpClearVector", [ir::NdVar { n: to }])] } else { [] };
+  ops += [ir::NdSet { var: at, inner: ir::NdInt { n: 0 } }, ir::NdLoop { block: [ir_pass_tree::block("links of a list", walk, ir::TyVoid, inner)] }];
+  ir::NdBlock { block: [ir_pass_tree::block("links", ops, ir::TyVoid, outer)] }
+}
+
+// ----- the caller ---------------------------------------------------------------------------------
+
+// The lists of the caller that are the answer `v` itself, in `lists`; false where it reads more of
+// them than their length and their elements.
+pub fn lists_read(b: ir::Bundle, f: ir::Function, code: ir::Node, v: integer, views: vector<integer>, lists: vector<integer>) -> boolean {
+  for x in views {
+    if x == v || ((scope_fn::base(scope_fn::tp(f, x)) is TyVector) && names_a_view(f, code, x, views)) {
+      lists += [x];
+    }
+  }
+  only_elements(b, code, lists)
+}
+
+fn names_a_view(f: ir::Function, code: ir::Node, x: integer, views: vector<integer>) -> boolean {
+  scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
+    match n {
+      NdSet { var, inner } => {
+        r = scope_lent_exits::var_of(inner);
+        var == x && r >= 0 && scope_fn::has(views, r) && (scope_fn::base(scope_fn::tp(f, r)) is TyVector)
+      },
+      _ => false
+    }
+  })
+}
+
+fn only_elements(b: ir::Bundle, n: ir::Node, lists: vector<integer>) -> boolean {
+  skip = false;
+  match n {
+    NdVar { n: x } => return !scope_fn::has(lists, x),
+    NdSet { var, inner } => if scope_fn::has(lists, var) && scope_lent_exits::var_of(inner) >= 0 { return true; },
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      skip = len(args) > 0 && scope_lent_exits::var_of(args[0]!) >= 0 && (nm == "OpLengthVector" || nm == "t_6vector_len" || index_at(nm) > 0);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if !(skip && c#index == 0) && !only_elements(b, c, lists) {
+      return false;
+    }
+  }
+  true
+}
+
+// Where the index stands in `op`, a read of one element of a list; 0 for another operation.
+fn index_at(op: text) -> integer {
+  if op == "OpVectorRefNullable" || op == "OpVectorRef" {
+    1
+  } else if op == "OpGetVectorNullable" || op == "OpGetVector" {
+    2
+  } else {
+    0
+  }
+}
+
+// `n` with every read of an element of `lists` following the link it finds there.
+pub fn follow(b: ir::Bundle, n: ir::Node, lists: vector<integer>) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      at = index_at(nm);
+      if at > 0 && len(args) > at && scope_fn::has(lists, scope_lent_exits::var_of(args[0]!)) {
+        by_size = if nm.ends_with("Nullable") { "OpGetVectorNullable" } else { "OpGetVector" };
+        read = call(b, by_size, [args[0]!, ir::NdInt { n: LINK }, follow(b, args[at]!, lists)]);
+        return call(b, "OpGetDbRef", [read, ir::NdInt { n: 0 }]);
+      }
+    },
+    _ => {}
+  }
+  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { follow(b, c, lists) }])
+}

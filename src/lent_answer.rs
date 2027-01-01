@@ -824,12 +824,12 @@ pub(crate) fn home_of(
         Value::Call(op, args) if names_a_place(data, *op) => {
             args.first().is_some_and(|a| home_of(a, data, homes, from))
         }
-        // `{ x = <place>; if !x { panic }; x }`, an element that must be there.
         // The step of a walk, `{ i = i + 1; <list>[i] }`: the element it stands on.
         Value::Block(b) if b.name == "iter next" => b
             .operators
             .last()
             .is_some_and(|l| home_of(l, data, homes, from)),
+        // `{ x = <place>; if !x { panic }; x }`, an element that must be there.
         Value::Block(b) => b
             .operators
             .last()
