@@ -959,7 +959,7 @@ fn disturbed_in(b: ir::Bundle, p: Pass, d: integer, n: ir::Node, rd: integer, ap
     NdCallRef => return WHY_CALLS,
     NdYield => return WHY_FORKS,
     NdParallel => return WHY_FORKS,
-    _ => {}
+    _ => if walk_view::writes_through_link(b, b.data.bodies[d]!.variables, p.variants, u, rd) { return WHY_WRITES; }
   }
   for c in scope_fn::children(u) {
     why = disturbed_in(b, p, d, c, rd, ap);

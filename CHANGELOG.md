@@ -1372,6 +1372,11 @@ variant, through a function that had captured it, or through an argument written
 The item of a `for` over `list.filter(…)` or over a generator of your own changed the same way
 (loft#3639).
 
+**A copy keeps its value when a part of the original is written through another name.**  After `t = a`, a
+write to a record inside `a`, to one of its lists or through a `&` link to one of its fields could change
+`t` too, when that part had a name of its own (`i.k = 5`, then `t.inner.k`).  The item of a `for` over
+`list.filter(…)` or over a generator of your own changed the same way (loft#3686).
+
 **In a compiled program, a copy that steps into its own child stays a copy.**  After
 `t = r; t = t.kids[0];` a later write to `r` was read through `t` (loft#3640).
 
