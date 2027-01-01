@@ -821,8 +821,8 @@ Every cell is a self-contained loft program — its `fn main()` or its `#test` f
 assert correct behaviour, no HTML generation, no `@NAME`/`@TITLE` headers — run through
 `loft --tests` on both backends, with the leak gate armed (`LOFT_LEAK_CHECK=1`).  It runs
 here by `make suite ARGS="@FR-B-Copy --mode both"` against the checkout beside this tree,
-and on every PR as the required `Language suite` check, at the suite commit
-`tests/loft-suite.pin` names.  `make index` and `./scripts/idx tag:@FR-…` list a rule's
+and on every PR as the required `Language suite` check (three parts side by side, gathered by
+the job of that name), at the suite commit `tests/loft-suite.pin` names.  `make index` and `./scripts/idx tag:@FR-…` list a rule's
 cells there beside the code sites here.
 
 `tests/scripts/` keeps the programs that cannot leave: **a program stays here when something

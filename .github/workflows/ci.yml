@@ -1338,12 +1338,19 @@ jobs:
   # `native::native_scripts_NN` chunks), so no PR may run without it; a docs-only diff pays
   # the cached build and a run it cannot fail.  Runs on every push to main too — the nightly
   # reading of the rules.  The leak gate (`LOFT_LEAK_CHECK`) is armed by the runner itself.
-  language-suite:
+  # Three parts side by side, each every third cell, with the one binary `release-loft` builds;
+  # the required name belongs to `language-suite`, which gathers them.
+  language-suite-part:
     # @windows-exempt: one platform's reading of the rules; the corpus runs on windows-latest daily through the in-repo chunks
-    name: Language suite (ubuntu-latest)
+    name: Language suite (ubuntu-latest) [${{ matrix.part }}/3]
+    needs: release-loft
     if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
     # @PLN203 — the suite's native cells compile through the C backend, as the `test` job's do.
     env:
       LOFT_NATIVE_BACKEND: c
@@ -1356,47 +1363,69 @@ jobs:
         uses: ./.github/actions/windows-gcc
 
       - uses: ./.github/actions/checkout-suite
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-      - name: Install mold
-        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold
-      # Read-only, from the `test` job's cache, as `index-hygiene` does: the path list must stay
-      # IDENTICAL to that job's, or the restore never matches.
-      - name: Restore cargo registry and build (the test job's, read-only)
-        uses: actions/cache/restore@v4
+      - name: The release loft binary (`release-loft`)
+        uses: actions/download-artifact@v4
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.loft/build-cache
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
-            ${{ runner.os }}-cargo-
-      - name: Build the release loft binary
-        run: cargo build --release --bin loft
+          name: release-loft
+          path: target/release
+      # An artifact does not keep the executable bit.
+      - run: chmod +x target/release/loft
       - name: Every cell sits under a rule it cites
+        if: matrix.part == 0
         run: python3 loft-suite/loft-suite check
       - name: Run the rules on the interpreter and the C backend
         run: >
           python3 loft-suite/loft-suite run --loft target/release/loft --mode both-c
-          --jobs 4 --timeout 300 --junit target/loft-suite-junit.xml
-      - name: Keep the suite junit
+          --jobs 4 --timeout 300 --shard ${{ matrix.part }}/3 --junit target/loft-suite-junit-${{ matrix.part }}.xml
+      - name: Keep this part's junit
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
+        with:
+          name: loft-suite-part-${{ matrix.part }}
+          path: target/loft-suite-junit-${{ matrix.part }}.xml
+          retention-days: 1
+          if-no-files-found: ignore
+
+  # The required check: red unless every part is green, so also for one that was cancelled or
+  # skipped (`always()`: a job skipped with its parts would count as green).  As `test-pr-gate`.
+  language-suite:
+    # @windows-exempt: platform-free — gathers the suite's parts
+    name: Language suite (ubuntu-latest)
+    needs: language-suite-part
+    if: ${{ always() && !contains(inputs.kept, 'ci') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: The junit of each part
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: loft-suite-part-*
+          path: target/parts
+          merge-multiple: true
+      - name: One junit of the whole suite
+        continue-on-error: true
+        run: python3 scripts/junit_join.py target/loft-suite-junit.xml target/parts/*.xml
+      - name: Keep the suite junit
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: loft-suite-junit
           path: target/loft-suite-junit.xml
           retention-days: 7
           if-no-files-found: ignore
+      - name: Every part is green
+        run: |
+          echo "the three parts: ${{ needs.language-suite-part.result }}"
+          [ "${{ needs.language-suite-part.result }}" = "success" ]
 
-  # The release `loft` the C backend sweep's shards run, built once for the six of them.
-  sweep-loft:
-    # @windows-exempt: the binary of the Linux sweep below
-    name: C backend sweep (loft)
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && (!contains(inputs.kept, 'ci') || inputs.shards)
+  # The release `loft` that the parts of the language suite and the shards of the C backend sweep
+  # run, built once.  On every diff, as the suite is.
+  release-loft:
+    # @windows-exempt: the binary of the Linux jobs beside it
+    name: loft for the suite and the sweep (ubuntu)
+    if: ${{ !contains(inputs.kept, 'ci') || inputs.shards }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1422,7 +1451,7 @@ jobs:
         run: cargo build --release --bin loft
       - uses: actions/upload-artifact@v4
         with:
-          name: sweep-loft
+          name: release-loft
           path: target/release/loft
           retention-days: 1
 
@@ -1438,7 +1467,7 @@ jobs:
   c-sweep:
     # @windows-exempt: the Linux leg of C8; MinGW and MSVC sweeps are C8's Windows half
     name: C backend sweep (${{ matrix.shard }}/6)
-    needs: [changes, sweep-loft]
+    needs: [changes, release-loft]
     if: needs.changes.outputs.code == 'true' && (!contains(inputs.kept, 'ci') || inputs.shards)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -1473,10 +1502,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
             ${{ runner.os }}-cargo-
-      - name: The release loft binary (`sweep-loft`)
+      - name: The release loft binary (`release-loft`)
         uses: actions/download-artifact@v4
         with:
-          name: sweep-loft
+          name: release-loft
           path: target/release
       # An artifact does not keep the executable bit.
       - run: chmod +x target/release/loft
