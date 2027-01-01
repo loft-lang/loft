@@ -1954,7 +1954,7 @@ impl Parser {
                 self.call_op_as(
                     &mut Value::Null,
                     step,
-                    op,
+                    &format!("{step}="),
                     &read,
                     &[f_type.clone(), src_tp.clone()],
                 );
