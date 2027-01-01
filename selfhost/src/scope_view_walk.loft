@@ -198,6 +198,8 @@ struct VW {
   captures: boolean,
   through: vector<integer>,
   by_subject: vector<boolean>,
+  // The captures an append to a linked group goes through (`Function::group_write_views`).
+  grouped: vector<integer>,
   beside: scope_capture_writes::Beside,
   wb: scope_write_back::WBState,
   rem_keys: vector<RemKey>,
@@ -544,7 +546,7 @@ fn blank_vw(f: ir::Function) -> VW {
     steps: [], defs: own::new_defs(), fn_defs_on: false,
     proven: scope_index_proof::empty_proven(),
     alias_p: [], alias_q: [], alias_moved: [],
-    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], captures: false, through: [], by_subject: [], beside: scope_capture_writes::no_beside(), wb: scope_write_back::empty_wb(),
+    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], captures: false, through: [], by_subject: [], grouped: [], beside: scope_capture_writes::no_beside(), wb: scope_write_back::empty_wb(),
     rem_keys: [], written: [], temp_names: [], write_backs: [],
     judge_dead: true, deferred: []
   }
@@ -715,6 +717,10 @@ fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Nod
   w.alias_moved = alias_moved;
   w.kept = scope_capture_keep::kept(code, f);
   w.by_subject = scope_capture_writes::by_subject(b, f, code);
+  w.grouped = [];
+  if w.captures {
+    scope_capture_keep::group_captures(b, f, code, w.grouped);
+  }
   w.judge_dead = true;
 }
 
@@ -3707,8 +3713,8 @@ pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir
 }
 
 // A shaken view read or written by `stmt` is condemned; a
-// captured one at once.  The element a write to a linked group builds (loft#1664,
-// `group_write_views`, not in the image) is read as every vector its type names; any other local
+// captured one at once.  The element a write to a linked group builds (loft#1664) is read as the
+// capture it is added through, and any element as the author's vector its type names; any other local
 // is read as itself, so `cur` beside a capture of it (`match cur { C { args: a } => … }`) is no
 // read of `a`.
 fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
@@ -3759,7 +3765,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
       continue;
     }
     for d in scope_fn::deps(w.f, x) {
-      if scope_fn::base(scope_fn::tp(w.f, d)) is TyVector {
+      if scope_fn::base(scope_fn::tp(w.f, d)) is TyVector && (w.grouped.contains(d) || !scope_capture_keep::views_a_place(w.f, d)) {
         extra += [d];
       }
     }

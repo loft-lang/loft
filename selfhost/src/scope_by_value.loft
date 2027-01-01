@@ -107,39 +107,30 @@ pub fn hands(rhs: ir::Node, v: integer) -> boolean {
   scope_fn::has(handed_locals(rhs), v)
 }
 
-// The closures a function of parameter types `params` takes, as a mask, where it answers one.
-fn closures_taken(params: vector<ir::TypeT>, answer: ir::TypeT) -> integer {
-  mask = 0;
-  if is_fn(answer) {
-    for p in params {
-      if p#index <= MAX_BIT && is_fn(p) {
-        mask += bit(p#index);
-      }
-    }
-  }
-  mask
-}
-
 // [`closures_taken`] of function `d`.
 pub fn taken_by(b: ir::Bundle, d: integer) -> integer {
   shown = [for a in b.data.definitions[d]!.attributes if !a.hidden && a.name != "__closure" { a.typedef[0] ?? ir::TyVoid }];
-  closures_taken(shown, b.data.definitions[d]!.returned[0] ?? ir::TyVoid)
+  binds::closures_taken(shown, b.data.definitions[d]!.returned[0] ?? ir::TyVoid)
 }
 
-// The closures a call of the function value `w` takes, as a mask, where it answers one.
-pub fn taken_through(f: ir::Function, w: integer) -> integer {
-  match scope_fn::base(tp(f, w)) {
-    TyFunction { args, result } => {
-      // A `&` parameter picks a body of its own (`Data::store_text_instance`).
-      for p in args {
-        if scope_fn::base(p) is TyRefVar {
-          return 0;
-        }
+// The closures any function read here can be handed, each way a call may hand them (every mask
+// within [`taken_by`]), in order.  A per-file build makes those versions whether a call here asks
+// for them or not: the call may stand in another file.
+pub fn masks_taken(b: ir::Bundle, from: integer) -> vector<integer> {
+  found: vector<integer> = [];
+  for d in b.data.definitions if d#index >= from && d.def_type == 1 && !d.name.contains("@") && len(b.data.bodies[d#index]!.code) > 0 {
+    taken = taken_by(b, d#index);
+    mask = taken;
+    #decreases mask
+    while mask > 0 {
+      if !found.contains(mask) {
+        found += [mask];
       }
-      closures_taken(args, result)
-    },
-    _ => 0
+      mask = (mask - 1) & taken;
+    }
   }
+  found.sort();
+  found
 }
 
 // ---- The sites -------------------------------------------------------------------------------
@@ -319,7 +310,7 @@ fn hand_call(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::N
     _ => {}
   }
   params: vector<ir::TypeT> = match scope_fn::base(tp(f, value)) { TyFunction { args: p } => p, _ => [] };
-  taken = taken_through(f, value);
+  taken = binds::taken_through(f, value);
   if taken == 0 {
     hand.ok = false;
     return n;
@@ -351,7 +342,7 @@ fn hand_call(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::N
       // A function that captures nothing has no closure to hand.
       NdInt => { lent = true; },
       NdFnRef { var: held } => if held == NONE { lent = true; } else { hand.ok = false; },
-      NdCallRef { var: inner } => if taken_through(f, inner) != 0 {
+      NdCallRef { var: inner } => if binds::taken_through(f, inner) != 0 {
         given = hand_call(b, ops, w, f, code, pass, site, whole, a, hand);
       } else if !scope_displaced_closure::released_here(b, given, f) {
         hand.ok = false;
@@ -386,7 +377,7 @@ pub fn hands_on(b: ir::Bundle, ops: own::Ops, from: integer, d: integer, f: ir::
   }
   match scope_fn::unspan(n) {
     NdCallRef { var, args } => {
-      taken = taken_through(f, var);
+      taken = binds::taken_through(f, var);
       let_go: vector<integer> = [];
       for a in args {
         if a#index > MAX_BIT || (taken & bit(a#index)) == 0 {
@@ -402,7 +393,7 @@ pub fn hands_on(b: ir::Bundle, ops: own::Ops, from: integer, d: integer, f: ir::
           },
           NdInt => true,
           NdFnRef { var: held } => held == NONE,
-          NdCallRef { var: inner } => if taken_through(f, inner) != 0 { hands_on(b, ops, from, d, f, a, given) } else { scope_displaced_closure::released_here(b, a, f) },
+          NdCallRef { var: inner } => if binds::taken_through(f, inner) != 0 { hands_on(b, ops, from, d, f, a, given) } else { scope_displaced_closure::released_here(b, a, f) },
           NdCall => scope_displaced_closure::released_here(b, a, f) || scope_variants::moved_closures(b, ops, from, d, f, a, [], []) >= 0,
           _ => false
         };
@@ -469,7 +460,7 @@ fn walk(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, 
       k = w.sets;
       w.sets += 1;
       c = called(inner);
-      if c.value >= 0 && taken_through(f, c.value) != 0 {
+      if c.value >= 0 && binds::taken_through(f, c.value) != 0 {
         // The answer outlives the block or the pass that made what it holds, or leaves by a name.
         site = Site { to: var, set_k: k, inside: inside, named: mentions(code, var).named > 0, given: [] };
         if site.named || beyond(code, pass, inside, var) {
@@ -538,7 +529,7 @@ fn takes_in_an_arm(f: ir::Function, n: ir::Node) -> boolean {
     _ => {}
   }
   c = called(n);
-  c.value >= 0 && taken_through(f, c.value) != 0
+  c.value >= 0 && binds::taken_through(f, c.value) != 0
 }
 
 // Is this the block of one value, no arm's?

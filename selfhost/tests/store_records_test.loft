@@ -114,6 +114,11 @@ fn bag() -> ir::TypeT { ir::TyReference { n: BAG, dep: [] } }
 
 fn items(dep: vector<integer>) -> ir::TypeT { ir::TyHash { n: ITEM, names: [], dep: dep } }
 
+// The type of a function value that takes and answers what `takes` and `answer` say.
+fn closure(takes: vector<ir::TypeT> = [], answer: ir::TypeT = ir::TyVoid) -> ir::TypeT {
+  ir::TyFunction { args: takes, result: answer, dep: [], consts: 0 }
+}
+
 // The report on a function of these parameters and locals whose body is `ops`.
 fn told(takes: vector<ir::Variable>, locals: vector<ir::Variable>, ops: vector<ir::Node>) -> text {
   item = definition("Item", [], kind: 5);
@@ -195,4 +200,18 @@ fn test_a_name_bound_after_the_end_frees_a_second_time() {
 fn test_a_store_nobody_releases_is_a_leak() {
   has(told([], [local("x", bag())], [mint(0)]), "leak", "`x`", "O-Complete");
   has(told([], [local("x", bag())], [ir::NdLine { n: 7 }, mint(0)]), "leak", "`x`", "O-Complete", site: "line 7");
+}
+
+// `a = w(f)` through a function value lends `f`: the answer may hold it, so a call of `a` after the
+// end of `f` reads a freed store, and one before that end does not.
+#test
+fn test_a_call_through_a_closure_reads_the_one_it_was_given() {
+  takes = [local("w", closure(takes: [closure()], answer: closure()), argument: true), local("h", closure(answer: closure()), argument: true)];
+  locals = [local("f", closure()), local("a", closure())];
+  made = ir::NdSet { var: 2, inner: ir::NdCallRef { var: 1, args: [] } };
+  given = ir::NdSet { var: 3, inner: ir::NdCallRef { var: 0, args: [read(2)] } };
+  run = ir::NdCallRef { var: 3, args: [] };
+  has(told(takes, locals, [made, given, call(FREE, [read(2)]), run, call(FREE, [read(3)])]), "use-after-end", "`a`", "H-Read");
+  got = told(takes, locals, [made, given, run, call(FREE, [read(3)]), call(FREE, [read(2)])]);
+  assert(!got.contains("use-after-end"), "read before the end: {got}");
 }

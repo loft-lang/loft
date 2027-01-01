@@ -26,7 +26,7 @@ use opt_vr_disturb;
 use ir_param_value_copy;
 use scope_capture_keep;
 use vp_census;
-use written_params::(def_name, is_proj_op, is_write_first_arg, place_root, arg_roots, callee_written_params, WrittenParamsMemo);
+use written_params::(def_name, is_proj_op, is_write_first_arg, place_root, arg_roots, callee_written_params, new_memo, WrittenParamsMemo);
 
 fn pure_write_target(nm: text) -> integer {
   if nm == "OpCopyRecord" {
@@ -631,7 +631,7 @@ fn collect_local_closure_defs(node: ir::Node, x: integer, made: &vector<integer>
 }
 
 // local_closure_confined
-fn local_closure_confined(b: ir::Bundle, def: ir::Body, x: integer, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
+fn local_closure_confined(b: ir::Bundle, def: ir::Body, x: integer, memo: &vector<MemoBool>, visiting: vector<integer>, wm: WrittenParamsMemo) -> boolean {
   if x < 0 || x >= scope_fn::count(def.variables) || scope_fn::is_argument(def.variables, x) {
     return false;
   }
@@ -641,16 +641,15 @@ fn local_closure_confined(b: ir::Bundle, def: ir::Body, x: integer, memo: &vecto
   if other || len(made) == 0 {
     return false;
   }
-  wm: vector<WrittenParamsMemo> = [];
   for d in made {
-    if d < 0 || d >= len(b.data.definitions) || !effect_confined(b, d, memo, visiting) || len(callee_written_params(b, d, wm, [])) > 0 {
+    if d < 0 || d >= len(b.data.definitions) || !effect_confined(b, d, memo, visiting, wm) || len(callee_written_params(b, d, wm.done, wm.mask)) > 0 {
       return false;
     }
   }
   true
 }
 
-fn effect_confined_walk(b: ir::Bundle, def: ir::Body, node: ir::Node, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
+fn effect_confined_walk(b: ir::Bundle, def: ir::Body, node: ir::Node, memo: &vector<MemoBool>, visiting: vector<integer>, wm: WrittenParamsMemo) -> boolean {
   u = el_ir::unspan(node);
   match u {
     NdCall { def_nr: d, args } => {
@@ -678,12 +677,12 @@ fn effect_confined_walk(b: ir::Bundle, def: ir::Body, node: ir::Node, memo: &vec
             }
           }
         }
-      } else if !effect_confined(b, d, memo, visiting) {
+      } else if !effect_confined(b, d, memo, visiting, wm) {
         return false;
       }
     },
     NdCallRef { var: x } => {
-      if !local_closure_confined(b, def, x, memo, visiting) {
+      if !local_closure_confined(b, def, x, memo, visiting, wm) {
         return false;
       }
     },
@@ -692,7 +691,7 @@ fn effect_confined_walk(b: ir::Bundle, def: ir::Body, node: ir::Node, memo: &vec
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if !effect_confined_walk(b, def, c, memo, visiting) {
+    if !effect_confined_walk(b, def, c, memo, visiting, wm) {
       return false;
     }
   }
@@ -700,7 +699,7 @@ fn effect_confined_walk(b: ir::Bundle, def: ir::Body, node: ir::Node, memo: &vec
 }
 
 // effect_confined (`@FR-B-Copy`)
-pub fn effect_confined(b: ir::Bundle, fn_nr: integer, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
+pub fn effect_confined(b: ir::Bundle, fn_nr: integer, memo: &vector<MemoBool>, visiting: vector<integer>, wm: WrittenParamsMemo) -> boolean {
   mi = lookup_bool_memo(memo, fn_nr);
   if mi >= 0 {
     return memo[mi]!.val;
@@ -714,7 +713,7 @@ pub fn effect_confined(b: ir::Bundle, fn_nr: integer, memo: &vector<MemoBool>, v
   if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
     return false;
   }
-  ok = effect_confined_walk(b, def_body, body, memo, visiting + [fn_nr]);
+  ok = effect_confined_walk(b, def_body, body, memo, visiting + [fn_nr], wm);
   memo += [MemoBool { key: fn_nr, val: ok }];
   ok
 }
@@ -1058,7 +1057,7 @@ fn answers_apart(b: ir::Bundle, rhs: ir::Node, group: vector<integer>) -> boolea
   }
 }
 
-fn spread_taint_step(b: ir::Bundle, node: ir::Node, taint: vector<integer>, reached: &vector<integer>, wm: &vector<WrittenParamsMemo>) {
+fn spread_taint_step(b: ir::Bundle, node: ir::Node, taint: vector<integer>, reached: &vector<integer>, wm: WrittenParamsMemo) {
   u = el_ir::unspan(node);
   match u {
     NdSet { var: to, inner: rhs } => if mentions_any(rhs, taint) && !taint.contains(to) && !reached.contains(to) {
@@ -1093,7 +1092,7 @@ fn spread_taint_step(b: ir::Bundle, node: ir::Node, taint: vector<integer>, reac
             }
           }
         } else {
-          cw = callee_written_params(b, c, wm, []);
+          cw = callee_written_params(b, c, wm.done, wm.mask);
           for a in args {
             if cw.contains(a#index) {
               for r in arg_roots(b, a) {
@@ -1113,7 +1112,7 @@ fn spread_taint_step(b: ir::Bundle, node: ir::Node, taint: vector<integer>, reac
   }
 }
 
-fn spread_taint(b: ir::Bundle, code: ir::Node, seed: vector<integer>, wm: &vector<WrittenParamsMemo>) -> vector<integer> {
+fn spread_taint(b: ir::Bundle, code: ir::Node, seed: vector<integer>, wm: WrittenParamsMemo) -> vector<integer> {
   taint = [for s in seed { s }];
   for _ in 0..64 {
     reached: vector<integer> = [];
@@ -1152,7 +1151,7 @@ fn any_return_mentions(node: ir::Node, taint: vector<integer>) -> boolean {
 }
 
 // answer_apart_from
-fn answer_apart_from(b: ir::Bundle, callee: integer, p: integer, wm: &vector<WrittenParamsMemo>, memo: &vector<MemoApart>) -> boolean {
+fn answer_apart_from(b: ir::Bundle, callee: integer, p: integer, wm: WrittenParamsMemo, memo: &vector<MemoApart>) -> boolean {
   for ma in memo {
     if ma.def_nr == callee && ma.param == p {
       return ma.val;
@@ -1256,27 +1255,29 @@ fn path_jump_target(targets: vector<boolean>, k: integer) -> boolean {
   if idx >= 0 && idx < len(targets) { targets[idx]! } else { true }
 }
 
-fn path_jump_live_walk(node: ir::Node, breaks: vector<boolean>, continues: vector<boolean>, live: &boolean) {
+// Where a statement that jumps from inside an expression may go on (`@FR-B-Copy`); `inner`: how many
+// loops of the statement itself stand around `node`.  A jump to one of those stays inside it.
+fn path_jump_live_walk(node: ir::Node, breaks: vector<boolean>, continues: vector<boolean>, inner: integer, live: &boolean) {
   u = el_ir::unspan(node);
   match u {
-    NdLoop => { live = true; },
     NdYield => { live = true; },
-    NdBreak { n } => if path_jump_target(breaks, n) { live = true; },
-    NdContinue { n } => if path_jump_target(continues, n) { live = true; },
+    NdBreak { n } => if n >= inner && path_jump_target(breaks, n - inner) { live = true; },
+    NdContinue { n } => if n >= inner && path_jump_target(continues, n - inner) { live = true; },
     _ => {}
   }
+  within = if u is NdLoop { inner + 1 } else { inner };
   for c in scope_fn::children(u) {
-    path_jump_live_walk(c, breaks, continues, live);
+    path_jump_live_walk(c, breaks, continues, within, live);
   }
 }
 
-fn path_call_writes(b: ir::Bundle, node: ir::Node, v: integer, wm: &vector<WrittenParamsMemo>) -> integer {
+fn path_call_writes(b: ir::Bundle, node: ir::Node, v: integer, wm: WrittenParamsMemo) -> integer {
   u = el_ir::unspan(node);
   w = 0;
   match u {
     NdCall { def_nr: callee, args } => {
       if callee >= 0 && callee < len(b.data.definitions) && !starts_with(def_name(b, callee), "Op") && !binds::native_callee(b, callee) {
-        cw = callee_written_params(b, callee, wm, []);
+        cw = callee_written_params(b, callee, wm.done, wm.mask);
         for a in args {
           if cw.contains(a#index) && arg_roots(b, a).contains(v) {
             w += 1;
@@ -1318,7 +1319,7 @@ fn has_any_callref(node: ir::Node) -> boolean {
   false
 }
 
-fn writes_only_copy_walk(b: ir::Bundle, node: ir::Node, is_top_outward: boolean, outward: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>, excused: &integer) -> boolean {
+fn writes_only_copy_walk(b: ir::Bundle, node: ir::Node, is_top_outward: boolean, outward: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo, excused: &integer) -> boolean {
   u = el_ir::unspan(node);
   if is_top_outward {
     match u {
@@ -1343,8 +1344,8 @@ fn writes_only_copy_walk(b: ir::Bundle, node: ir::Node, is_top_outward: boolean,
         } else if !(scope_pure::reads_only(nm) || scope_pure_reuse::pure_native(b, d)) {
           return false;
         }
-      } else if effect_confined(b, d, confined, []) {
-        cw = callee_written_params(b, d, wm, []);
+      } else if effect_confined(b, d, confined, [], wm) {
+        cw = callee_written_params(b, d, wm.done, wm.mask);
         for a in args {
           if cw.contains(a#index) && !arg_in_copy(b, a, st.v) {
             return false;
@@ -1409,7 +1410,7 @@ fn answer_kept(b: ir::Bundle, top: ir::Node) -> ir::Node {
 }
 
 // PathLive::writes_only_the_copy
-fn writes_only_the_copy(b: ir::Bundle, body: ir::Node, node: ir::Node, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+fn writes_only_the_copy(b: ir::Bundle, body: ir::Node, node: ir::Node, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) -> boolean {
   top = answer_kept(b, el_ir::unspan(node));
   outward = match top {
     NdSet { var: to, inner: rhs } => !st.group.contains(to) && match el_ir::unspan(rhs) {
@@ -1458,7 +1459,7 @@ fn path_record_lost(st: PathLiveState) {
 // (`@FR-P-Cap-View`)?  An append, a clear or a store through it does, and so does a number given a
 // new value from its own (`n += 1`), which is a bind.  A method of the standard library
 // (`xs.clear()`) is still the call here: the scope pass puts its operator in the call's place.
-fn writes_the_capture(b: ir::Bundle, node: ir::Node, st: PathLiveState, wm: &vector<WrittenParamsMemo>) -> boolean {
+fn writes_the_capture(b: ir::Bundle, node: ir::Node, st: PathLiveState, wm: WrittenParamsMemo) -> boolean {
   if st.capture < 0 {
     return false;
   }
@@ -1470,7 +1471,7 @@ fn writes_the_capture(b: ir::Bundle, node: ir::Node, st: PathLiveState, wm: &vec
         into = 0;
       }
       if into < 0 && def_nr >= 0 && def_nr < len(b.data.definitions) && ir::is_stdlib_source(b.data.definitions[def_nr]!.position.file) {
-        into = callee_written_params(b, def_nr, wm, [])[0] ?? -1;
+        into = callee_written_params(b, def_nr, wm.done, wm.mask)[0] ?? -1;
       }
       if into < 0 || into >= len(args) {
         return false;
@@ -1497,10 +1498,10 @@ fn reads_a_length(b: ir::Bundle, node: ir::Node, group: vector<integer>) -> bool
   false
 }
 
-fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) -> boolean {
   if holds_jump(node) {
     live = out || mentions_any(node, st.group);
-    path_jump_live_walk(node, st.breaks, st.continues, live);
+    path_jump_live_walk(node, st.breaks, st.continues, 0, live);
     return live;
   }
   acc: vector<ReadWrite> = [for _ in 0..scope_fn::count(f) { ReadWrite { reads: 0, writes: 0 } }];
@@ -1533,7 +1534,7 @@ fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out
   reads > 0 || (out && !kills)
 }
 
-fn path_seq(b: ir::Bundle, f: ir::Function, body: ir::Node, ops: vector<ir::Node>, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+fn path_seq(b: ir::Bundle, f: ir::Function, body: ir::Node, ops: vector<ir::Node>, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) -> boolean {
   lines: vector<integer> = [];
   ln = st.line;
   for op in ops {
@@ -1568,7 +1569,7 @@ fn path_seq(b: ir::Bundle, f: ir::Function, body: ir::Node, ops: vector<ir::Node
 }
 
 // PathLive::live_in
-fn path_live_in(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+fn path_live_in(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) -> boolean {
   match node {
     NdSpan { pos, inner } => {
       was_has = st.has_span;
@@ -1731,7 +1732,7 @@ fn lookup_var_pos(vpos: vector<VarDeclPos>, name: text, def_pos: ir::Position) -
 }
 
 // report_writes_dead_after (`@FR-B-Copy`)
-fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) -> boolean {
   f = def_body.variables;
   if holds_a_number(scope_fn::tp(f, v)) {
     return false;
@@ -1764,7 +1765,7 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, def_b
 // A length observes how many elements there are and none of their values, so it is no reader of a
 // store into one (`e[0] = 7; len(e)`).  It does read what an append, a removal or a clear did, so
 // for a capture the two kinds of write are judged apart.
-fn writes_dead_after(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, capture: integer, keep: integer, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> vector<LostSite> {
+fn writes_dead_after(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, capture: integer, keep: integer, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) -> vector<LostSite> {
   f = def_body.variables;
   body = def_body.code[0] ?? ir::NdNull;
   group: vector<integer> = [v];
@@ -1830,7 +1831,7 @@ fn report_lost_sites(e: el::El, lost: vector<LostSite>, msg: text, fix: text, me
 // (`@FR-P-Cap-View`): its place got a new value, so a write through the capture after that lands
 // in the value it kept.  (After the function's other variables: a kept value's variable is among
 // its last.)
-fn report_lost_capture_writes(e: el::El, b: ir::Bundle, d: integer, mat: vector<integer>, vs_copies: vector<integer>, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+fn report_lost_capture_writes(e: el::El, b: ir::Bundle, d: integer, mat: vector<integer>, vs_copies: vector<integer>, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) {
   for kept in 0..len(b.data.bodies[d]!.variables.variables) {
     if !scope_capture_keep::is_keep(b.data.bodies[d]!.variables, kept) {
       continue;
@@ -1883,7 +1884,7 @@ fn read_beside_its_binds(node: ir::Node, v: integer) -> boolean {
 // (`@FR-P-Cap-View`): a write to it that no path reads afterwards.  Where the write to a `text`
 // reaches the subject, the statement that writes it back is such a read.  A number nothing reads at
 // all is `never-read`'s, which every name gets but the `_mv_` ones an enum's arm makes.
-fn report_lost_value_writes(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+fn report_lost_value_writes(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) {
   f = def_body.variables;
   if holds_a_number(scope_fn::tp(f, v)) && !starts_with(scope_fn::fn_label(f, v), "_mv_") && !read_beside_its_binds(def_body.code[0] ?? ir::NdNull, v) {
     return;
@@ -1899,7 +1900,7 @@ fn report_lost_value_writes(e: el::El, b: ir::Bundle, def: ir::Definition, def_b
 }
 
 // report_lost_field_writes (`@FR-B-Copy`, `@FR-F-Ret`)
-fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, def_body: ir::Body, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) {
   if report_writes_dead_after(e, b, def, def_body, mat, vs_copies, v, def_file, vpos, confined, apart, wm) {
     return;
   }
@@ -2000,7 +2001,7 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
   dmap = opt_vr_disturb::params_map(b, std_end);
   confined: vector<MemoBool> = [];
   apart: vector<MemoApart> = [];
-  wm: vector<WrittenParamsMemo> = [];
+  wm = new_memo(b);
   walker = scope_view_walk::new_walker(b, dmap);
   for w in el_own_files::others(e) {
     stood = el_own_files::enter(e, w);
@@ -2019,7 +2020,7 @@ fn print_accesses(fn_name: text, f: ir::Function, acc: const vector<ReadWrite>) 
   }
 }
 
-fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integer, walker: scope_view_walk::VWCache, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integer, walker: scope_view_walk::VWCache, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) {
   dumps = env_variable("LOFT_DUMP_READS") != null;
   nd = len(b.data.definitions);
   for d_nr in std_end..nd {

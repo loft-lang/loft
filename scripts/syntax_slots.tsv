@@ -148,6 +148,8 @@ op-as	operator	N-Cast	once	1	float	s = <S> as integer;
 op-is	operator	E-Is	once	1	enum	if <S> is Green { s = 1; }
 op-is-alt	operator	E-Is	once	1	enum	if <S> is Red | Green { s = 1; }
 op-is-not	operator	E-Is	once	1	enum	if <S> is not Red | Blue { s = 1; }
+op-is-alt-bind	operator	E-Is	once	1	enum	g0 = s < 0; g0 = <S> is Red | Green; if g0 { s = 1; }
+op-is-alt-item	operator	E-Is	once	1	enum	gs = [<S> is Red | Green]; if gs[0] { s = 1; }
 op-and-left	operator	E-And	once	1	bool	if <S> && b { s = 1; }
 op-and-right-taken	operator	E-And	cond	1	bool	if b && <S> { s = 1; }
 op-and-right-skipped	operator	E-And	cond	0	bool	if nb && <S> { s = 1; }

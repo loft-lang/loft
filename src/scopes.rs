@@ -190,7 +190,9 @@ mod text_replace;
 mod text_return_check;
 mod tuple_binds;
 mod tuple_fn_mirror;
+pub(crate) use tuple_fn_mirror::is_mirror;
 mod tuple_members;
+pub(crate) mod tuple_slots;
 mod unnamed_vectors;
 mod value_names;
 mod value_struct;
@@ -1478,7 +1480,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::host_store::rewrite_program(data, &fresh);
     // `@FR-R-LentAnswer` — an answer inside an argument is handed up as a view where the caller
     // only reads it: decided on every body's settled IR, with every release in place.
-    crate::lent_answer::rewrite_program(data, &fresh);
+    crate::lent_answer::rewrite_program(data, database, &fresh);
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);

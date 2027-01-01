@@ -5,6 +5,7 @@
 // @FR-E-NullArg: a null single is contagious, equals null and orders below every value.
 // @FR-E-Uncomp: `0.0f / 0.0f` is null, `1.0f / 0.0f` infinity.
 // @FR-N-Parse: `"not_a_number" as single?` is null.
+// @EXPECT_WARNING: `bad` is compared with itself, so the answer is always the same — write `bad != null` to test that a value is there
 fn main() {
   // --- Arithmetic ---
   assert(3.0f - 1.0f == 2.0f, "single sub");

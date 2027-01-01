@@ -26,15 +26,28 @@ use std::collections::{HashMap, HashSet};
 
 use crate::copy_view::{Reach, carries_a_function, operand_reaches, reads_store};
 use crate::data::{Data, DefType, Deps, Type, Value};
+use crate::database::Stores;
+use crate::lent_parts::{LinkTypes, Linked, Parts, follow, lists_read};
 use crate::use_analysis::names_a_place;
 use crate::variables::Function;
 
 /// Rewrite every admitted call in `fresh`, the functions the scope pass is checking.
-pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
+pub fn rewrite_program(data: &mut Data, stores: &Stores, fresh: &[u32]) {
     if !crate::keys::lent_answer_enabled() {
         return;
     }
-    let mut callees = Callees::default();
+    let links = if crate::keys::lent_parts_enabled() {
+        LinkTypes::new(data, stores)
+    } else {
+        None
+    };
+    let mut callees = Callees {
+        stores,
+        links,
+        masks: HashMap::new(),
+        parts: HashMap::new(),
+        twins: HashMap::new(),
+    };
     for &d_nr in fresh {
         if data.def_type(d_nr) != DefType::Function {
             continue;
@@ -45,15 +58,30 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
             continue;
         }
         // Made while this body is still in place: a function may walk an answer of its own.
-        for site in &sites {
-            callees
-                .twins
-                .entry(site.callee)
-                .or_insert_with(|| lent_body(data, site.callee, &callees.masks[&site.callee]));
-        }
+        sites.retain(|site| {
+            let key = (site.callee, site.lists.is_some());
+            if !callees.twins.contains_key(&key)
+                && let Some(twin) = other_body(data, &callees, site)
+            {
+                callees.twins.insert(key, twin);
+            }
+            callees.twins.contains_key(&key)
+        });
         let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
         for site in &sites {
-            retarget(&mut code, site, callees.twins[&site.callee]);
+            retarget(
+                &mut code,
+                site,
+                callees.twins[&(site.callee, site.lists.is_some())],
+            );
+            if let (Some(lists), Some(links)) = (&site.lists, callees.links) {
+                follow(&mut code, data, lists);
+                let vars = &mut data.bodies[d_nr as usize].variables;
+                for &x in lists.iter().chain([&site.buffer]) {
+                    let tp = links.list_like(vars.tp(x));
+                    vars.set_type(x, tp);
+                }
+            }
             if let Some(v) = site.answer {
                 let vars = &mut data.bodies[d_nr as usize].variables;
                 let tp = with_roots(vars.tp(v), &site.roots);
@@ -78,11 +106,62 @@ fn with_roots(tp: &Type, roots: &[u16]) -> Type {
 }
 
 /// What this pass knows of the functions called: the parameters a body can lend from (none: it
-/// cannot), and the twin made for it.
-#[derive(Default)]
-struct Callees {
+/// cannot), those a list of links it answers lies in, and the bodies made for them.
+struct Callees<'a> {
+    stores: &'a Stores,
+    links: Option<LinkTypes>,
     masks: HashMap<u32, Result<Vec<usize>, &'static str>>,
-    twins: HashMap<u32, u32>,
+    parts: HashMap<u32, Result<Vec<usize>, &'static str>>,
+    /// By function, and whether the body answers links.
+    twins: HashMap<(u32, bool), u32>,
+}
+
+/// The body `site` calls in place of its function's own; `None` where that body, which this pass
+/// may have changed since it was asked, answers no links now.
+fn other_body(data: &mut Data, callees: &Callees, site: &Site) -> Option<u32> {
+    if site.lists.is_none() {
+        return Some(lent_body(data, site.callee, &callees.masks[&site.callee]));
+    }
+    let links = callees.links?;
+    let buf_at = buffer_at(data, site.callee)?;
+    let e = Exits::new(data, site.callee, buffer_of(data, site.callee, buf_at));
+    let linked = Parts::linked(&e, site.callee, callees.stores, links).ok()?;
+    Some(linked_body(data, site.callee, buf_at, linked, links))
+}
+
+/// `f`'s twin that answers links to parts of the parameters in its mask.
+fn linked_body(data: &mut Data, f: u32, buf_at: usize, linked: Linked, links: LinkTypes) -> u32 {
+    let bits = bits_of(&linked.mask);
+    let name = format!("{}@lp{bits}", data.def(f).name());
+    let t = data.add_ir_twin(
+        f,
+        crate::twins::Assumption::LentParts(bits),
+        &name,
+        "an answer of links to parts of a parameter (@FR-R-LentAnswer)",
+    );
+    let def = &mut data.definitions[t as usize];
+    let buffer = &mut def.attributes[buf_at];
+    buffer.typedef = links.list_like(&buffer.typedef);
+    let deps = std::iter::once(buf_at).chain(linked.mask.iter().copied());
+    def.returned = links
+        .list_like(&def.returned)
+        .with_deps(&Deps::attrs(deps.map(|p| p as u16).collect()));
+    let body = &mut data.bodies[t as usize];
+    linked.declare(&mut body.variables);
+    body.code = linked.code;
+    body.variables.reset_intervals();
+    crate::scopes::compute_function_intervals(data, t);
+    crate::scopes::assign_function_slots(data, t);
+    t
+}
+
+fn bits_of(mask: &[usize]) -> u64 {
+    mask.iter().fold(0u64, |m, &p| m | 1 << p.min(63))
+}
+
+fn buffer_of(data: &Data, f: u32, buf_at: usize) -> u16 {
+    let vars = data.body(f).variables();
+    vars.var(data.def(f).attributes()[buf_at].var_name())
 }
 
 /// One admitted call: `callee(…, buffer)` in the caller.
@@ -94,10 +173,12 @@ struct Site {
     answer: Option<u16>,
     /// The locals the lent arguments are places in.
     roots: Vec<u16>,
+    /// The locals that are the list, for an answer of links; `None` for a place handed up.
+    lists: Option<HashSet<u16>>,
 }
 
 /// The record a list holds, for a list that can be lent.
-fn element_of(tp: &Type) -> Option<u32> {
+pub(crate) fn element_of(tp: &Type) -> Option<u32> {
     // A list that may be absent, or whose elements may be, has a copy that says more than `[]`.
     if tp.is_optional() {
         return None;
@@ -111,7 +192,7 @@ fn element_of(tp: &Type) -> Option<u32> {
     }
 }
 
-fn var_of(v: &Value) -> Option<u16> {
+pub(crate) fn var_of(v: &Value) -> Option<u16> {
     match v.unspan() {
         Value::Var(x) => Some(*x),
         _ => None,
@@ -197,16 +278,47 @@ fn admit(
     args: &[Value],
     callees: &mut Callees,
 ) -> Result<Site, &'static str> {
-    let vars = data.body(d_nr).variables();
-    let code = data.body(d_nr).code();
     if !crate::variants::in_reach(data, d_nr, f) {
         return Err("the function lies in a file compiled apart");
     }
-    let mask = callees
+    let by_place = callees
         .masks
         .entry(f)
         .or_insert_with(|| lendable(data, f))
-        .clone()?;
+        .clone();
+    let by_links = callees.links.map(|links| {
+        let stores = callees.stores;
+        callees
+            .parts
+            .entry(f)
+            .or_insert_with(|| links_parts(data, f, stores, links))
+            .clone()
+    });
+    // A body that builds a list of parts answers links to them all, the places it hands up too.
+    if let Some(Ok(mask)) = &by_links
+        && let Ok(site) = admit_from(data, d_nr, answer, f, args, mask, true)
+    {
+        return Ok(site);
+    }
+    match (by_place, by_links) {
+        (Ok(mask), _) => admit_from(data, d_nr, answer, f, args, &mask, false),
+        (Err(_), Some(Ok(mask))) => admit_from(data, d_nr, answer, f, args, &mask, true),
+        (Err(NO_PLACE), Some(Err(why))) | (Err(why), _) => Err(why),
+    }
+}
+
+/// The caller's side for a body that lends from the parameters in `mask`, a place or `links`.
+fn admit_from(
+    data: &Data,
+    d_nr: u32,
+    answer: Option<u16>,
+    f: u32,
+    args: &[Value],
+    mask: &[usize],
+    links: bool,
+) -> Result<Site, &'static str> {
+    let vars = data.body(d_nr).variables();
+    let code = data.body(d_nr).code();
     let rd = element_of(data.def(f).returned()).ok_or("the answer is no list of records")?;
     let buffer = buffer_at(data, f)
         .and_then(|at| args.get(at))
@@ -219,7 +331,7 @@ fn admit(
         return Err("the buffer is handed to more than one call");
     }
     let mut roots = Vec::new();
-    for &p in &mask {
+    for &p in mask {
         let root = args
             .get(p)
             .and_then(|a| place_root(a, data))
@@ -231,16 +343,16 @@ fn admit(
             roots.push(root);
         }
     }
-    let site = Site {
+    let mut site = Site {
         callee: f,
         buffer,
         answer,
         roots,
+        lists: links.then(HashSet::new),
     };
     let Some(v) = answer else {
         return Ok(site);
     };
-    let reach = Reach::new(data, rd);
     let views = views_of(vars, v)?;
     let uses = Uses {
         data,
@@ -249,10 +361,21 @@ fn admit(
     if !uses.reads(code, false) {
         return Err("the answer is used other than by reading");
     }
+    if links {
+        site.lists = Some(lists_read(code, data, vars, v, &views)?);
+    }
     let range = live_range(code, &views, v, &uses).ok_or("a read of it lies outside the block")?;
     let kept = kept_by(vars, &site.roots);
+    let ground = Ground {
+        data,
+        vars,
+        reach: Reach::new(data, rd),
+        views: &views,
+        kept: &kept,
+        buffers: hidden_parameters(data, d_nr),
+    };
     for s in range {
-        disturbs(s, vars, data, &reach, &views, &kept, buffer)?;
+        disturbs(s, &ground, buffer)?;
     }
     Ok(site)
 }
@@ -387,10 +510,13 @@ fn reads_parameter(data: &Data, f: u32, i: usize) -> bool {
         && !def.is_operator()
         && !data.bodied_elsewhere.contains(&f)
         && !def.name().contains("@mv")
-        && def
-            .attributes()
-            .get(i)
-            .is_some_and(|a| !a.hidden && !carries_a_function(data, &a.typedef))
+        && def.attributes().get(i).is_some_and(|a| {
+            // `@FR-F-ParamRef` — what a function writes through a `&` parameter stands in no
+            // row of its own: the type says that it may.
+            !a.hidden
+                && (a.constant || !matches!(a.typedef.base(), Type::RefVar(_)))
+                && !carries_a_function(data, &a.typedef)
+        })
         && !crate::use_analysis::params_written_through(data, f).contains(&at)
         && !crate::use_analysis::hands_to_a_value_call(data, f, at, &mut Vec::new())
 }
@@ -464,15 +590,15 @@ fn live_range<'a>(
 }
 
 /// Can statement `s` write, move or free a record of the reach, or end one of `kept`?
-fn disturbs(
-    s: &Value,
-    vars: &Function,
-    data: &Data,
-    reach: &Reach,
-    views: &HashSet<u16>,
-    kept: &HashSet<u16>,
-    buffer: u16,
-) -> Result<(), &'static str> {
+fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'static str> {
+    let &Ground {
+        data,
+        vars,
+        ref reach,
+        views,
+        kept,
+        ..
+    } = ground;
     let mut why = Ok(());
     s.walk(&mut |n| {
         if why.is_err() {
@@ -503,6 +629,7 @@ fn disturbs(
                     if operand_reaches(a, vars, data, reach)
                         && !(loft_fn && reads_parameter(data, *op, i))
                         && !(loft_fn && hidden && apart(a))
+                        && !ground.own_place(a)
                     {
                         why = Err(if loft_fn {
                             "a call before its last read can write a record of its type"
@@ -524,9 +651,13 @@ fn disturbs(
                         // it held, and the call then keeps its copy.
                         || !matches!(rhs.unspan(), Value::Null)
                             && vars.tp(*x).depend().is_empty()
-                            && reach.reaches(vars.tp(*x))) =>
+                            && reach.reaches(vars.tp(*x))
+                            && !ground.own_part(*x)) =>
             {
                 why = Err("a record of its type is given a new value before its last read");
+            }
+            _ if crate::copy_view::writes_through_link(n, vars, reach) => {
+                why = Err("a link that may name its record is written before its last read");
             }
             _ => {}
         }
@@ -534,9 +665,106 @@ fn disturbs(
     why
 }
 
+/// What the statements between an answer and its last read are judged by.
+struct Ground<'a> {
+    data: &'a Data,
+    vars: &'a Function,
+    reach: Reach<'a>,
+    /// The locals that view the answer, and the ones it lies in.
+    views: &'a HashSet<u16>,
+    kept: &'a HashSet<u16>,
+    /// The function's own buffers among its parameters.
+    buffers: HashSet<u16>,
+}
+
+fn hidden_parameters(data: &Data, f: u32) -> HashSet<u16> {
+    let vars = data.body(f).variables();
+    let all = data.def(f).attributes().iter();
+    all.filter(|a| a.hidden)
+        .map(|a| vars.var(a.var_name()))
+        .collect()
+}
+
+impl Ground<'_> {
+    /// Is `a` a place in an [own part](Self::own_part)?
+    fn own_place(&self, a: &Value) -> bool {
+        let root = match a.unspan() {
+            Value::Call(op, args) if self.data.def(*op).name() == "OpCreateStack" => {
+                args.first().and_then(var_of)
+            }
+            _ => place_root(a, self.data),
+        };
+        root.is_some_and(|x| self.own_part(x))
+    }
+
+    /// Is local `x` a value of its own of a type that holds no record of the answer, as a number or
+    /// a list that the function builds?  Such a type may be that of a part (`@FR-R-LentAnswer`), and
+    /// a local that borrows from nothing else is none.
+    fn own_part(&self, x: u16) -> bool {
+        !self.reach.holds(self.vars.tp(x))
+            && !carries_a_function(self.data, self.vars.tp(x))
+            && self.own(x)
+    }
+
+    /// Is what `x` names its own, and no place in a value that another name holds?
+    fn own(&self, x: u16) -> bool {
+        let mut seen = HashSet::from([x]);
+        let mut open = vec![x];
+        while let Some(x) = open.pop() {
+            if self.buffers.contains(&x) {
+                continue;
+            }
+            let tp = self.vars.tp(x);
+            if matches!(tp.base(), Type::RefVar(_)) {
+                return false;
+            }
+            // A number, a text and the tag of an enum lie in the local.
+            if tp.heap_dep().is_none() && !self.reach.reaches(tp) {
+                continue;
+            }
+            if self.vars.is_argument(x) || self.kept.contains(&x) || self.views.contains(&x) {
+                return false;
+            }
+            open.extend(tp.depend().into_iter().filter(|d| seen.insert(*d)));
+        }
+        true
+    }
+}
+
 /// The parameters a body can lend from: those with a place that some exit copies into the
 /// return buffer.  The clauses of the callee's side.
 fn lendable(data: &Data, f: u32) -> Result<Vec<usize>, &'static str> {
+    let buf_at = plain_body(data, f)?;
+    let buf = buffer_of(data, f, buf_at);
+    let mut masked: Vec<usize> = Vec::new();
+    let mut code = data.body(f).code().clone();
+    lend_exits(&mut code, true, &Exits::new(data, f, buf), &mut masked);
+    if masked.is_empty() {
+        return Err(NO_PLACE);
+    }
+    leaves_be(data, f, buf_at)?;
+    masked.sort_unstable();
+    Ok(masked)
+}
+
+const NO_PLACE: &str = "no exit answers a place in a parameter";
+
+/// The parameters whose parts a body builds its answer of.
+fn links_parts(
+    data: &Data,
+    f: u32,
+    stores: &Stores,
+    links: LinkTypes,
+) -> Result<Vec<usize>, &'static str> {
+    let buf_at = plain_body(data, f)?;
+    let e = Exits::new(data, f, buffer_of(data, f, buf_at));
+    let linked = Parts::linked(&e, f, stores, links)?;
+    leaves_be(data, f, buf_at)?;
+    Ok(linked.mask)
+}
+
+/// The attribute position of the buffer of a function whose body this pass may read and copy.
+fn plain_body(data: &Data, f: u32) -> Result<usize, &'static str> {
     let def = data.def(f);
     if def.def_type != DefType::Function
         || data.bodied_elsewhere.contains(&f)
@@ -550,16 +778,14 @@ fn lendable(data: &Data, f: u32) -> Result<Vec<usize>, &'static str> {
     {
         return Err("the function has no plain body of its own");
     }
+    element_of(def.returned()).ok_or("the answer is no list of records")?;
+    buffer_at(data, f).ok_or("the function builds its answer in no buffer")
+}
+
+/// The body writes none of the records its answer may hold.
+fn leaves_be(data: &Data, f: u32, buf_at: usize) -> Result<(), &'static str> {
+    let def = data.def(f);
     let rd = element_of(def.returned()).ok_or("the answer is no list of records")?;
-    let buf_at = buffer_at(data, f).ok_or("the function builds its answer in no buffer")?;
-    let vars = data.body(f).variables();
-    let buf = vars.var(def.attributes()[buf_at].var_name());
-    let mut masked: Vec<usize> = Vec::new();
-    let mut code = data.body(f).code().clone();
-    lend_exits(&mut code, true, &Exits::new(data, f, buf), &mut masked);
-    if masked.is_empty() {
-        return Err("no exit answers a place in a parameter");
-    }
     if data.body(f).code().any_node(&mut |n| {
         matches!(
             n,
@@ -577,8 +803,7 @@ fn lendable(data: &Data, f: u32) -> Result<Vec<usize>, &'static str> {
     if hook_reaches(data, &reach) {
         return Err("a drop hook of the program can write a record of its type");
     }
-    masked.sort_unstable();
-    Ok(masked)
+    Ok(())
 }
 
 /// Is there a type with a drop hook whose values reach the records of `reach`?  Its hook runs
@@ -596,14 +821,14 @@ fn hook_reaches(data: &Data, reach: &Reach) -> bool {
 
 /// What an exit is judged with: the body's locals, and which of them name a place in a
 /// parameter.
-struct Exits<'a> {
-    data: &'a Data,
+pub(crate) struct Exits<'a> {
+    pub(crate) data: &'a Data,
     clear: u32,
-    append: u32,
-    replace: u32,
-    buf: u16,
+    pub(crate) append: u32,
+    pub(crate) replace: u32,
+    pub(crate) buf: u16,
     /// Per local, the parameters its every bind is a place in.
-    homes: HashMap<u16, Vec<usize>>,
+    pub(crate) homes: HashMap<u16, Vec<usize>>,
 }
 
 impl<'a> Exits<'a> {
@@ -662,7 +887,7 @@ impl<'a> Exits<'a> {
 }
 
 /// Is `v` a place in a parameter?  The parameters are added to `from`.
-fn home_of(
+pub(crate) fn home_of(
     v: &Value,
     data: &Data,
     homes: &HashMap<u16, Vec<usize>>,
@@ -680,6 +905,11 @@ fn home_of(
         Value::Call(op, args) if names_a_place(data, *op) => {
             args.first().is_some_and(|a| home_of(a, data, homes, from))
         }
+        // The step of a walk, `{ i = i + 1; <list>[i] }`: the element it stands on.
+        Value::Block(b) if b.name == "iter next" => b
+            .operators
+            .last()
+            .is_some_and(|l| home_of(l, data, homes, from)),
         // `{ x = <place>; if !x { panic }; x }`, an element that must be there.
         Value::Block(b) => b
             .operators
@@ -781,7 +1011,7 @@ fn lent_body(data: &mut Data, f: u32, mask: &Result<Vec<usize>, &'static str>) -
     let mask = mask
         .as_ref()
         .expect("a call is admitted for a body that lends");
-    let bits = mask.iter().fold(0u64, |m, &p| m | 1 << p.min(63));
+    let bits = bits_of(mask);
     let name = format!("{}@ln{bits}", data.def(f).name());
     let t = data.add_ir_twin(
         f,

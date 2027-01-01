@@ -1939,6 +1939,26 @@ impl Parser {
             && bl.name == Self::TV_FIELD
             && let [Value::Int(open), Value::Int(f_nr), receiver] = &bl.operators[..]
         {
+            // `@FR-G-Gen` — the instances store what the body wrote, so what `q.n += x` may ask
+            // of a `T` is judged here, as the written-out `q.n + x` is.  An element added to a
+            // list asks nothing of it.
+            if !self.first_pass
+                && op != "="
+                && !crate::data::is_collection(f_type.base())
+                && [f_type, src_tp]
+                    .iter()
+                    .any(|t| self.generic_type_name(t.base()).is_some())
+            {
+                let step = op.trim_end_matches('=');
+                let read = [to.clone(), val.clone()];
+                self.call_op_as(
+                    &mut Value::Null,
+                    step,
+                    &format!("{step}="),
+                    &read,
+                    &[f_type.clone(), src_tp.clone()],
+                );
+            }
             return v_block(
                 vec![
                     Value::Int(*open),
@@ -6857,8 +6877,7 @@ use #count instead"
             return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
         };
         let work_d_nr = {
-            let prefixed = format!("n_{work_id}");
-            let nr = self.data.def_nr(&prefixed);
+            let nr = self.called_def(u16::MAX, &work_id);
             if nr == u32::MAX {
                 self.data.def_nr(&work_id)
             } else {
@@ -9075,9 +9094,7 @@ use #count instead"
             } else {
                 placeholder
             };
-            self.stage_cursor("map", list, types);
-            *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
-            return predicted;
+            return self.predict_stage("map", val, list, types, predicted);
         }
         if list.len() != 2 {
             diagnostic!(
@@ -9379,9 +9396,7 @@ use #count instead"
                 } else {
                     placeholder
                 };
-            self.stage_cursor("filter", list, types);
-            *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
-            return predicted;
+            return self.predict_stage("filter", val, list, types, predicted);
         }
         let in_elem_type = match self.parse_filter_validate(list, types) {
             Ok((elem, _)) => elem,
@@ -9457,6 +9472,24 @@ use #count instead"
             &pos,
         );
         matches!(stage_tp.base(), Type::Iterator(..)).then_some((stage, stage_tp))
+    }
+
+    /// The first pass's answer for a stage: the vector `predicted`, with the stage's cursor kept
+    /// beside it as [`Self::collect_stage`] keeps it.  Both passes so walk one thing, and a loop
+    /// variable has the type of what the cursor yields: a tuple is a value there, and a view of
+    /// its stored form in a vector (`@FR-T-Cons`).
+    fn predict_stage(
+        &mut self,
+        name: &'static str,
+        val: &mut Value,
+        list: &[Value],
+        types: &[Type],
+        predicted: Type,
+    ) -> Type {
+        let stage = self.stage_cursor(name, list, types);
+        *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
+        self.collected_chain = stage.map(|(cursor, tp)| (val.clone(), cursor, tp));
+        predicted
     }
 
     /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a `for` or a comprehension over a chain walks
@@ -10281,7 +10314,13 @@ use #count instead"
     ) -> Value {
         let elem = list[2].clone();
         let elm_size = Value::Int(self.element_store_size(elm_tp));
-        let db_tp = self.type_info(elm_tp);
+        // The new slot is set to the defaults of this row: it holds the bytes of the element that
+        // stood there, and a hash written over them would release that element's.
+        let db_tp = if matches!(elm_tp.base(), Type::Tuple(_)) && !self.first_pass {
+            Value::Int(self.append_elem_tp(elm_tp))
+        } else {
+            self.type_info(elm_tp)
+        };
         let ed_nr = self.data.type_def_nr(elm_tp);
         let (mut steps, index, elem) = self.stage_insert_arguments(place, &list[1], elem, elm_tp);
         // Create a temp var with dependency on the vector to prevent premature free

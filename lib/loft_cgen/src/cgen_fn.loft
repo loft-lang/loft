@@ -762,6 +762,14 @@ fn op_call(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
     return E { code: "{helper}(cx, {as_int(w, first)}, {as_int(w, second)}{at})", kind: K_INT };
   }
   op = cgen_scalar::comparison(name);
+  // Which function a value names: the number is the whole program's, so it is written as a function
+  // value is, by the name a unit compiled apart can use (`cgen_fnval::fn_number`).
+  if op != "" && count == 2 && x.split_units {
+    named = named_function(x, w, args, op);
+    if named.code != "" {
+      return named;
+    }
+  }
   if op != "" && count == 2 {
     first = literal32(args[0]!, arg(x, w, args, 0, ind));
     second = literal32(args[1]!, arg(x, w, args, 1, ind));
@@ -1972,17 +1980,16 @@ fn fn_ref_field_read(x: Cx, w: W, all: vector<ir::Node>, target: text, ind: inte
   }
 }
 
-// May a value function `d` calls name a function of another file, in a build that writes each file's
-// unit apart (@PLN249)?  An owning version is written beside its function's body, and a unit
-// compiled apart cannot know that this call wants one: the whole build answers.
-fn beyond_reach(b: ir::Bundle, d: integer) -> boolean {
-  home = binds::home_of(b, d);
-  for o in b.data.definitions {
-    if o.def_type == 1 && binds::out_of_home(b, home, o#index) {
-      return true;
-    }
+// The comparison of the function a value names with function number `args[1]`, or no code where
+// `args` are no such pair.
+fn named_function(x: Cx, w: W, args: vector<ir::Node>, op: text) -> E {
+  none_such = E { code: "", kind: K_INT };
+  v = match loop_shape::unspan(args[0]!) { NdFnRefDnr { n } => n, _ => -1 };
+  d = match loop_shape::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+  if v < 0 || d < 0 || d >= len(x.b.data.definitions) || x.b.data.definitions[d]!.def_type != 1 {
+    return none_such;
   }
-  false
+  compared("{w.names[v]!}.d", op, cgen_fnval::fn_number(x, d))
 }
 
 // A call through function value `v` (`call_ref`): the dispatcher of its signature.
@@ -2065,10 +2072,6 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
     } else {
       // A closure handed over reaches each function's owning version (3).
       handed = binds::is_handed(args[i]!);
-      if handed && x.per_file && beyond_reach(x.b, w.index) {
-        refuse(w, "a closure handed over through a function value, which another file may have made");
-        return none();
-      }
       m = if handed { 3 } else { 0 };
       modes += ["{s}:{m}"];
       mode_nums += [m];

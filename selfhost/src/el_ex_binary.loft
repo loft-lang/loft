@@ -58,6 +58,7 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
+use el_self;
 use el_ex_deliver_syntax;
 use el_ex_report;
 
@@ -166,7 +167,11 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if !e.first_pass && (op == "/" || op == "%") && (el_ir::unspan(b.code) == ir::NdInt { n: 0 } || el_ir::unspan(b.code) == ir::NdLong { n: 0 }) {
     el::diag_past(e, diagnostics::DG_WARNING, "divide-by-constant-zero", el::past_node(e, r), "{if op == "/" { "Division" } else { "Modulo" }} by constant zero — result is always null");
   }
+  twice = is_comparison(op) && op != "<=>" && !e.first_pass && el_self::of_variable(a.code) && el_self::same_named(e, l, r);
   x = el_ex_operator::builtin_op(e, vars, op, a, b);
+  if twice {
+    el_self::compared_with_itself(e, op, r, x.code);
+  }
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
   if !e.first_pass && (op == "<<" || op == ">>") {
@@ -368,6 +373,11 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
       held1 = el_ex_null::ncr_temp(e, vars, x.code, b);
     }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b, held1));
+  }
+  // `@FR-N-Coal`: a record that an inner `!` has asked about is present, so the jump never runs.
+  if (record || senum) && is_asked_about(x.code) {
+    el_vars::set_skip_free(vars, el_vars::create_unique(vars, "ncr", b), "null_coalesce_exit");
+    return ex(x.code, b);
   }
   code = el_ex_report::silence_guarded(e, x.code);
   held = -1;
@@ -763,6 +773,26 @@ fn branch_mints_on_every_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boo
 pub fn is_never_absent(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdBlock { block } => block[0].name == "ncr" || block[0].name == "Object" || block[0].name == "EnumUnitLit",
+    _ => false
+  }
+}
+
+// Has a `!` or a `?? return` asked about `n` already: its "ncr" block, or a `??` whose default is one
+// (`f() ?? g()!`)?
+pub fn is_asked_about(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      if block[0].name != "ncc" {
+        return block[0].name == "ncr";
+      }
+      if len(block[0].operators) == 0 {
+        return false;
+      }
+      match el_ir::unspan(block[0].operators[-1]!) {
+        NdIf { f } => is_asked_about(f),
+        _ => false
+      }
+    },
     _ => false
   }
 }

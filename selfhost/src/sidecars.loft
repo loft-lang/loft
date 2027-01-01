@@ -837,11 +837,18 @@ pub fn populate(b: ir::Bundle) {
 // header has no body here that names them.
 pub fn add_seeded(b: ir::Bundle, st: per_file::PlacedState) {
   seed = cgen_link::read_seed();
-  if len(seed.sidecars) == 0 {
+  if len(seed.sidecars) == 0 && !seed.open {
     return;
   }
+  // A unit that mints a store names its type, so the types the units name hold every root.
+  roots: vector<integer> = [];
+  if seed.open {
+    minted_roots(b, roots);
+  }
   have = [for s in b.sidecars { s.tp }];
-  add_rows(b, [for id in cgen_names::type_idents_for(b, st) if !have.contains(id#index) && seed.sidecars.contains("loft_sidecar__{id}") { id#index }]);
+  add_rows(b, [for id in cgen_names::type_idents_for(b, st)
+    if !have.contains(id#index)
+      && (seed.sidecars.contains("loft_sidecar__{id}") || (seed.open && (seed.types.contains(id) || roots.contains(id#index)))) { id#index }]);
 }
 
 fn add_rows(b: ir::Bundle, tps: const vector<integer>) {

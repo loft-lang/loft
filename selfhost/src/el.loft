@@ -461,7 +461,9 @@ pub struct OpenAssign {
   pub root: integer,
   pub steps: vector<integer>,
   pub compound: boolean,
-  pub written: boolean
+  pub written: boolean,
+  // The right side is the place again: its node, else -1.
+  pub same: integer = -1
 }
 
 // `Parser::answer_flows`: how a body's answer comes about.  Step 0 is the return, and each edge
@@ -2952,6 +2954,11 @@ pub fn variant_of(el: El, d: integer, name: text) -> integer {
 // is not `pub` is the compiler's, so it wins over a definition of the same name the current
 // source made for itself.
 pub fn def_nr(el: El, name: text) -> integer {
+  // `@FR-F-Std` — a struct or enum it keeps without `pub` is in no program's namespace, and
+  // nothing is lowered to it by its name.
+  if el.source != STD_SOURCE && std_private_type(el, name) {
+    return source_nr(el, el.source, name);
+  }
   d = own_or_std(el, name);
   if d < 0 && len(env_variable("LOFT_NAME_KIND") ?? "") > 0 && made_family(name) && own_or_std(el, made_key(name, true)) >= 0 {
     name_kind(el, "written lookup of a made definition", name);
@@ -2963,6 +2970,22 @@ pub fn def_nr(el: El, name: text) -> integer {
     }
   }
   d
+}
+
+// `Data::is_std_private_type`: is `name` a struct or an enum the standard library declares
+// without `pub`?  One the compiler made (`main_vector<T>`) has a name that no declaration can
+// give.
+fn std_private_type(el: El, name: text) -> boolean {
+  d = source_nr(el, STD_SOURCE, name);
+  if d < 0 || def(el, d).pub_visible || (def(el, d).def_type != DT_STRUCT && def(el, d).def_type != DT_ENUM) {
+    return false;
+  }
+  for c in name {
+    if !c.is_alphanumeric() {
+      return false;
+    }
+  }
+  true
 }
 
 // `Data::own_or_std`: the current source's own binding of `name`, else the standard library's.
@@ -2986,6 +3009,12 @@ pub fn written_nr(el: El, name: text) -> integer {
   }
   s = source_nr(el, STD_SOURCE, name);
   if s >= 0 && def(el, s).pub_visible { s } else { -1 }
+}
+
+// The function that the program names `name`, -1 for none (`@FR-F-Std`): its own before a library routine of that name that is
+// not `pub`, which `def_nr` answers, the lookup of the compiler for a routine of its own (loft#3689).
+pub fn named_fn(el: El, name: text) -> integer {
+  written_nr(el, "n_{name}")
 }
 
 // `Parser::written_def` (`@FR-F-Std`): a lookup of a name the source WROTE, in `source` when
@@ -3017,6 +3046,19 @@ pub fn prelude_shadowed(el: El, name: text) -> boolean {
   }
   p = source_nr(el, STD_SOURCE, name);
   p >= 0 && def(el, p).def_type != DT_UNKNOWN && !(def(el, p).def_type == DT_TYPE && def(el, p).source == STD_SOURCE)
+}
+
+// The entry of `e.instance_origins` for instance `d` of a generic function, -1 for any other.  The
+// entries stand in the order the instances were made, so in that of their numbers.
+pub fn instance_origin(e: El, d: integer) -> integer {
+  lo = 0;
+  hi = len(e.instance_origins);
+  #ends "each round halves what is left between lo and hi"
+  while lo < hi {
+    mid = (lo + hi) / 2;
+    if e.instance_origins[mid]!.d < d { lo = mid + 1; } else { hi = mid; }
+  }
+  if lo < len(e.instance_origins) && e.instance_origins[lo]!.d == d { lo } else { -1 }
 }
 
 pub fn def(el: El, d: integer) -> &ir::Definition {

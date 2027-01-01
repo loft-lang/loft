@@ -1502,7 +1502,14 @@ impl Parser {
             *code = check;
         } else {
             condition.push(check);
-            *code = Value::Insert(condition);
+            // `@FR-E-Is` — the answer is a value wherever one may stand, so the bind of the subject
+            // and the test are one block.  Where a field is captured they lie in the condition
+            // itself: the branch below reads the subject.
+            *code = if any_capture {
+                Value::Insert(condition)
+            } else {
+                v_block(condition, Type::Boolean, "is")
+            };
         }
         Type::Boolean
     }

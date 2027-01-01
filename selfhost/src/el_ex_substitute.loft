@@ -330,7 +330,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
       return m;
     }
   }
-  if el::def_nr(e, "n_{fname}") >= 0 {
+  if el::named_fn(e, fname) >= 0 {
     return -1;
   }
   for c in el::possible(e, fname) {
@@ -1282,11 +1282,16 @@ fn creates_stack_of(e: el::El, n: ir::Node, p: integer) -> boolean {
   false
 }
 
-// The definition an instance's key names, looked up in the instance's own source — its
-// template's library — before the caller's scope, which need not import it (loft#2952).
+// The template instance `d` was made of.  The program that made it knows; only for one it did not
+// make is the template looked up by the name in the key, in the instance's own source before the
+// caller's scope (loft#2952): another generic of that name may answer there.
 pub fn instance_key_target(e: el::El, d: integer) -> integer {
   if d < 0 || d >= len(e.b.data.definitions) {
     return -1;
+  }
+  o = el::instance_origin(e, d);
+  if o >= 0 {
+    return e.instance_origins[o]!.template;
   }
   cd = el::def(e, d);
   if binds::split_key_kind(cd.name) != 3 {

@@ -794,6 +794,7 @@ pull request, a push or by hand.  The parts of a line follow each other; the lin
 |---|---|---|
 | loft's own | `ci.yml`, five test legs at once | the full suite on ubuntu, macOS and Windows, and the native suites under a STATIC link (`static-link`: `LOFT_NATIVE_CABI=0`, every suite that links a package, ubuntu and macOS, @PLN197).  The compiled backend is the C (`@C170`) |
 | | `miri.yml` in three turns: `sanitizers`, `sweeps`, `rest` | Miri, ASan UAF/OOB, ASan interpreter leak, POISON arena-UAF, POISON-CLAIM claimed-slot gate (both backends), STACK-SHADOW frame-slot gate, TSan, native-backend ASan, the C backend's ASan sweep (`c-sweep-unsound`, eight shards), debug-assertions, valgrind memcheck sweep (release binary, both backends), the slot matrix with every cell on the C backend (`slot-matrix-c`, @PLN221), release-gate sweeps (the ignored tests whose reason names the job: ownership fuzz replay, SI-2 check, whole corpus in one process, cross-mode and native leak gates, keyed-collection poison sweep and differential, seed-corpus replay), toolchain matrix (beta, nightly and the MSRV building loft), library health, stale-plan audit |
+| | `self-compile.yml`, one machine | `make self-compile ARGS="cgen --self"`: `cgen` elaborated by `lil_elab`, closed by `lil_middle`, written by `cgen`, compiled with `cc`, and compared byte for byte against the Rust-built `cgen` over ten corpus programs and over `cgen.loft` itself (~48.5 min wall, 6,973 MiB peak RSS in `lil_middle --close`) |
 | beside it, after `ci.yml` | `windows-scripts.yml` | each script's cheapest invocation on Windows (`scripts/windows_smoke.tsv`) |
 | | `browser-threads.yml` | the threaded-wasm browser leg |
 | | `registry-validation.yml` (scope `tip`), three at once | each published package's NEWEST stable installed + tested on both backends, 42 legs |
@@ -827,8 +828,7 @@ sweeps end with a fault made on purpose, which they have to report (`scripts/che
 
 **The same subject in `ci.yml` and `miri.yml`, and why both stay.**  ASan on ubuntu: a pinned compiler there,
 the newest nightly compiler here.  The C sweeps: plain C on Linux there; under ASan, under poison and by
-other compilers here.  The language suite: its rule cells there; here once more with the attic, as the suite
-has no way to run the attic alone.
+other compilers here.  The language suite: its rule cells there, its attic here.
 
 **The bound.**  About twelve jobs at once, and fifteen in the weekly night, so that a pull request opened in
 the evening finds machines; in the first ten minutes the short jobs of `ci.yml` pass it.  A new part goes to
@@ -994,6 +994,5 @@ masks the next. Three things make the reading honest:
 ## See also
 
 - [TESTING.md](TESTING.md) — the test framework; [RUNNING_TESTS.md](RUNNING_TESTS.md) — `LOFT_LOG`, targeted-suite map
-- [DEVELOPMENT.md](DEVELOPMENT.md) — workflow and where changes land
-- [PERFORMANCE.md](PERFORMANCE.md) — runtime benchmarks (not CI cost)
+- [DEVELOPMENT.md](DEVELOPMENT.md) — workflow and where changes land; [PERFORMANCE.md](PERFORMANCE.md) — runtime benchmarks (not CI cost)
 - [CI_BUDGET-history.md](CI_BUDGET-history.md) — the dated measurements and experiments behind this doc

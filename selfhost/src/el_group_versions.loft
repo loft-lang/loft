@@ -220,7 +220,7 @@ fn handed_link(e: el::El, vars: el_vars::Vars, whole: ir::Node, v: integer) -> H
   }
   // A link the function wrote was handed over as the member it names (`el_link_records::hand_over`),
   // except in an instance of a generic function, whose template knew no group.
-  if el_vars::label(vars, v) == "" && origin_of(e, e.context) < 0 {
+  if el_vars::label(vars, v) == "" && el::instance_origin(e, e.context) < 0 {
     return null;
   }
   binds: vector<ir::Node> = [];
@@ -355,20 +355,10 @@ fn refuse_unknown(e: el::El, vars: el_vars::Vars, f: integer, l: const HandedLin
   el::diag_error_pos(e, at.file, at.line, at.pos, "`{l.handed.field}` of `{holder}` keeps its records together with another collection, and which function `{nm}` holds is not known here, so what it writes would miss that one — call the function by its name, or hand over the `{holder}`");
 }
 
-// The entry of `e.instance_origins` for instance `d` of a generic function, -1 for any other.
-fn origin_of(e: el::El, d: integer) -> integer {
-  for o in e.instance_origins {
-    if o.d == d {
-      return o#index;
-    }
-  }
-  -1
-}
-
 // The version of function `d` whose parameters `handed` are the records those fields lie in.
 fn version(e: el::El, d: integer, handed: const vector<Handed>, call: ir::Position, made: &vector<integer>) -> integer {
   // An instance of a generic function is its template's text, in its template's file.
-  o = origin_of(e, d);
+  o = el::instance_origin(e, d);
   written = if o >= 0 { e.instance_origins[o]!.template } else { d };
   home = el::def(e, e.context).source;
   // `@` occurs in no other key, and every name decoder cuts at it: the version is the author's
@@ -537,7 +527,7 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
       from = len(e.b.data.definitions);
       keep_bound = e.bound_vars;
       e.bound_vars = [];
-      o = origin_of(e, d);
+      o = el::instance_origin(e, d);
       if o >= 0 {
         origin = e.instance_origins[o]!;
         for tv in origin.vars {

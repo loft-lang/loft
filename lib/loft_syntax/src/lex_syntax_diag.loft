@@ -334,18 +334,20 @@ fn known_shape(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagno
   false
 }
 
-// A half-open range as a `match` pattern, and a typed parameter of a `|x|` lambda.
+fn refuse_range(p: syntax::Syntax, k: integer, file: text, d: diagnostics::Diagnostics, said: text) {
+  diagnostics::add_at(d, diagnostics::DG_ERROR, said, file, p.line[k] ?? 1, p.col[k] ?? 1);
+}
+
+// A range without the value it needs as a `match` pattern, and a typed parameter of a `|x|` lambda.
 fn known_pattern(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagnostics) -> boolean {
   for k in max(0, f - 2)..min(len(p.src), f + 4) {
     if !(p.src[k]! is DotDot) || !in_match(p, k) { continue; }
-    before = tok_at(p, k - 1);
-    behind = tok_at(p, k + 1);
-    if (before is LBrace || before is Comma || before is Pipe) && (tok_at(p, k + 2) is FatArrow || tok_at(p, k + 2) is Pipe) {
-      diagnostics::add_at(d, diagnostics::DG_ERROR, "open-ended range pattern `..hi` is not supported in match arms — write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), or use a guard like `n if n < hi`", file, p.line[k] ?? 1, p.col[k] ?? 1);
+    if tok_at(p, k + 1) is FatArrow | Pipe | KwIf && tok_at(p, k - 1) is LBrace | Comma | Pipe {
+      refuse_range(p, k, file, d, "`..` alone is no range — write `_` for any value, or give the range a start or an end");
       return true;
     }
-    if behind is FatArrow || behind is Pipe || behind is KwIf {
-      after(p, k, file, d, "open-ended range pattern `lo..` is not supported in match arms — write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), or use a guard like `n if n >= lo`");
+    if tok_at(p, k + 1) is Assign && tok_at(p, k + 2) is FatArrow | Pipe | KwIf | Comma | RParen | RBracket | RBrace {
+      refuse_range(p, k, file, d, "`..=` needs the value the range ends with — write `lo..` for a range without an end");
       return true;
     }
   }

@@ -14,7 +14,7 @@
 //! What names no single path stays a call: exits that answer different places, a place below
 //! a local or a record the call made, a key that is no number.
 
-use super::place_follow::{Body, FOLLOWED, OTHER_FILE, Ops, Stopped, simple, unwrapped};
+use super::place_follow::{Body, FOLLOWED, Ops, Stopped, simple, unwrapped};
 use super::{Parser, Type, Value, v_block, v_set};
 use crate::variables::Function;
 
@@ -279,7 +279,7 @@ impl Parser {
         let def = self.data.def(d);
         let def_body = self.data.body(d);
         if matches!(def_body.code.unspan(), Value::Null) {
-            return Err(OTHER_FILE);
+            return self.placed_link_path(d).ok_or(SHAPE);
         }
         if def
             .attributes()
@@ -303,6 +303,74 @@ impl Parser {
             return Err("a link into a parameter that is given another value");
         }
         Ok(link)
+    }
+
+    /// The path `d`, placed from its header, answers, as its file wrote it in `d@At`
+    /// ([`Self::link_place`]); `None` where it has no one path.
+    fn placed_link_path(&self, d: u32) -> Option<LinkPath> {
+        let def = self.data.def(d);
+        let at = self.data.source_nr(
+            def.source,
+            &crate::data::made_key(&format!("{}@At", def.name()), def.made),
+        );
+        let (code, _) = self.data.bodies_elsewhere.get(&at)?;
+        let Value::Block(b) = code.unspan() else {
+            return None;
+        };
+        let first = u16::try_from(def.attributes().len()).ok()?;
+        let mut path = b.operators.first()?.clone();
+        rename(&mut path, &|v| {
+            Value::Var(if v < first { v } else { HOLE + (v - first) })
+        });
+        Some(LinkPath {
+            param: path_root(self, &path)?,
+            path,
+            holes: (self.data.def(at).attributes()[usize::from(first)..].iter())
+                .map(|a| a.typedef.clone())
+                .collect(),
+        })
+    }
+
+    /// For the callers in other files of the `-> &T` function `d`: its form `d@pl`
+    /// ([`Self::link_form`]), and `d@At`, whose body is the place `d` answers with the positions
+    /// and keys that form hands out as parameters.
+    pub(super) fn make_link_forms(&mut self, d: u32, ops: Ops) {
+        if !self.data.def(d).returned_ref {
+            return;
+        }
+        if let Ok(link) = self.link_path(d, ops, 0)
+            && self.link_form(d, &link, ops, 0).is_ok()
+        {
+            self.link_place(d, &link);
+        }
+    }
+
+    fn link_place(&mut self, d: u32, link: &LinkPath) {
+        let name = format!("{}@At", self.data.def(d).name());
+        let at = self.data.add_ir_twin(
+            d,
+            crate::twins::Assumption::PlaceFollowed(link.param),
+            &name,
+            WHY,
+        );
+        let mut vars = Function::new(&name, "");
+        for a in self.data.def(at).attributes() {
+            let v = vars.add_unique("link", &a.typedef, u16::MAX);
+            vars.become_argument(v);
+        }
+        let first = self.data.def(at).attributes().len();
+        let def_body = &mut self.data.bodies[at as usize];
+        def_body.code = Value::Null;
+        def_body.variables = vars;
+        for (i, tp) in (first..).zip(&link.holes) {
+            crate::shared_call::insert_param(&mut self.data, at, i, tp);
+        }
+        let mut path = link.path.clone();
+        rename(&mut path, &|v| {
+            Value::Var(if v < HOLE { v } else { v - HOLE + first as u16 })
+        });
+        let result = self.data.def(at).returned.clone();
+        self.data.bodies[at as usize].code = v_block(vec![path], result, "place follow");
     }
 
     /// `d@pl`: all that `d` does, its answer handed out as the positions and keys of `link`.

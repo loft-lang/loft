@@ -538,6 +538,18 @@ pub fn install_gen_drops(b: ir::Bundle, s: state::State) {
       }
       k += 1;
     }
+    held = gen_facts::stopped_members(b.data, d);
+    for m in 0..len(held) / 2 {
+      v = held[2 * m]!;
+      if f.variables[v]!.stack_pos == 65535 {
+        continue;
+      }
+      dr = gen_facts::stopped_member_cascade(b.data, d, v, held[2 * m + 1]!);
+      if dr >= 0 {
+        s.gen_drops += [g#index, k, dr];
+      }
+      k += 1;
+    }
     // `@FR-G-Call` — the fn locals whose closure a stopped frame releases, by their slots.
     for v in gen_facts::stopped_fn_locals(b.data, d) {
       slot = f.variables[v]!.stack_pos;

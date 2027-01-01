@@ -330,6 +330,96 @@ pub fn collapse_defining_call(vars: el_vars::Vars, bl: ir::Block, v: integer) ->
   out
 }
 
+// Does the body `bl` end in `v`, in a plain block at its tail too?
+pub fn ends_in(bl: ir::Block, v: integer) -> boolean {
+  match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
+    NdVar { n } => n == v,
+    NdBlock { block: inner } => inner[0].name == "block" && ends_in(inner[0], v),
+    _ => false
+  }
+}
+
+// Is every bind of `v` in `bl` that reaches its end a statement of it that binds a call's answer?
+fn binds_only_calls(bl: ir::Block, v: integer) -> boolean {
+  calls = 0;
+  all = 0;
+  for o in bl.operators {
+    all += sets_before_end(o, v);
+    match el_ir::unspan(o) {
+      NdSet { var, inner } => if var == v && el_ex_base::defining_call_node(inner) != null { calls += 1; },
+      _ => {}
+    }
+  }
+  calls > 0 && calls == all
+}
+
+// How many binds of `v` in `n` a run to the body's end passes: what an exit binds
+// (`return { r = f(1, r); r }`) never gets there.
+fn sets_before_end(n: ir::Node, v: integer) -> integer {
+  match el_ir::unspan(n) {
+    NdReturn => 0,
+    NdBlock { block } => sets_in_list(block[0].operators, v),
+    NdLoop { block } => sets_in_list(block[0].operators, v),
+    NdInsert { items } => sets_in_list(items, v),
+    NdIf { cond, t, f } => sets_before_end(cond, v) + sets_before_end(t, v) + sets_before_end(f, v),
+    _ => el_ex_base::sets(n, v)
+  }
+}
+
+fn sets_in_list(l: vector<ir::Node>, v: integer) -> integer {
+  n = 0;
+  for o in l { n += sets_before_end(o, v); }
+  n
+}
+
+// `nrvo_collapse_tail_set`'s fast path: the calls bound to the return buffer `v` right before the
+// tail that answers it fill that buffer, whatever an earlier exit of `bl` bound it to.  `bl` as it
+// came where the statement before the tail is no such bind, or its call reads `v`.
+pub fn collapse_tail_calls(vars: el_vars::Vars, bl: ir::Block, v: integer) -> ir::Block {
+  // (`{ r = f(3); r }` at the tail: the statements are that block's.)
+  match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
+    NdBlock { block: inner } => if inner[0].name == "block" {
+      deep = bl;
+      deep.operators[-1] = el_ex_deliver::respan(bl.operators[-1]!, ir::NdBlock { block: [collapse_tail_calls(vars, inner[0], v)] });
+      return deep;
+    },
+    _ => {}
+  }
+  // Every bind of `v` is a call, whatever stands between them and the tail (`r = f(3); r += [7]; r`).
+  if binds_only_calls(bl, v) {
+    every = collapse_defining_call(vars, bl, v);
+    if every != null {
+      return every!;
+    }
+  }
+  first = len(bl.operators) - 1;
+  for k in rev(0..len(bl.operators) - 1) {
+    bound = match el_ir::unspan(bl.operators[k]!) {
+      NdLine => true,
+      NdSet { var, inner } => var == v && el_ex_base::defining_call_node(inner) != null && !el_ir::reads_var(inner, v),
+      _ => false
+    };
+    if !bound {
+      break;
+    }
+    first = k;
+  }
+  if first == len(bl.operators) - 1 {
+    return bl;
+  }
+  run = bl;
+  run.operators = [for o in bl.operators[first..len(bl.operators) - 1] { o }];
+  filled = collapse_defining_call(vars, run, v);
+  if filled == null {
+    return bl;
+  }
+  out = bl;
+  for o in filled!.operators {
+    out.operators[first + o#index] = o;
+  }
+  out
+}
+
 // Every bind of the return buffer `v` from a call fills the buffer the caller handed in: a call that makes a store of its
 // own runs into `__fwd` first, any other is handed the buffer.  Null where one of them can do neither.
 pub fn fill_from_calls(e: el::El, vars: el_vars::Vars, bl: ir::Block, v: integer) -> ir::Block? {

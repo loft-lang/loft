@@ -10,6 +10,7 @@
 // @FR-B-Copy: a plain bind of a vector copies it.
 // @FR-E-NullArg: a null orders below every value, and a `<` over a value that may be null says so.
 // @EXPECT_WARNING: the left operand of this `<` may be null
+// @EXPECT_WARNING: `bad` is compared with itself, so the answer is always the same — write `bad != null` to test that a value is there
 // Loft catches most mistakes at compile time. The ones that get through are
 // surprises rather than crashes: a value that reads as null, a count in the
 // wrong unit, a write that lands somewhere else than you meant. This page

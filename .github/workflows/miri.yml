@@ -939,17 +939,19 @@ jobs:
       - uses: ./.github/actions/checkout-suite
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
-      - name: Install mold + sqlite
-        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold libsqlite3-0
+      - name: Install mold, sqlite and valgrind (the instruction counts)
+        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold libsqlite3-0 valgrind
       - name: Build the release loft binary
         run: cargo build --release --bin loft
       - name: The interpreter and the C writer name one store effect per assignment
         run: python3 scripts/bind_census.py --loft target/release/loft --suite "$LOFT_SUITE_DIR" --jobs 4 --writer c --check --examples 3
       # @PLN229 A3 — loft's own work grows linearly with a program: a call chain and a flat
-      # program of 2000 and of 4000 functions, each written to C within 2.5x of its half.
+      # program of 500, 1000 and 2000 functions, the second step within 2.2x of the first.
       - name: Compile time grows linearly with the program
         if: always()
-        run: bash scripts/scaling-guard.sh --loft target/release/loft
+        run: >-
+          bash scripts/scaling-guard.sh --loft target/release/loft
+          --count-with "valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null"
 
   slot-matrix-c:
     # @windows-exempt: the matrix generates platform-free loft; the Windows C compiler is c-sweep-platforms' question
@@ -1665,10 +1667,10 @@ jobs:
       - name: cargo audit
         run: cargo audit
       # THIRDPARTY.md, with the registers, for loft itself — NVD, OSV, the GitHub advisories
-      # of each upstream and component, RustSec, upstream changes to vendored files, newer
-      # SDK releases.  A new advisory against something loft ships fails this the morning
-      # after it is published.  Each published library gets the same check in its own
-      # `revalidate-libs` leg, in the pass that already goes over them.
+      # of each upstream and component, RustSec, upstream fixes of a security class to vendored
+      # files.  A new advisory against something loft ships fails this the morning after it is
+      # published, whatever `cargo audit` answered.  Each published library gets the same check
+      # in its own `revalidate-libs` leg, in the pass that already goes over them.
       # The registers' last answers, carried from run to run: a register that times out is
       # answered from its answer of up to a week ago (`thirdparty.py` STALE_OK), instead of
       # failing the job on one slow request.
@@ -1679,22 +1681,40 @@ jobs:
           key: thirdparty-registers-${{ github.run_id }}
           restore-keys: thirdparty-registers-
       - name: Third-party code — provenance and advisories (loft)
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/thirdparty.py --check --no-libs
+        run: python3 scripts/thirdparty.py --check --no-libs --only advisories
       - name: Keep the register answers for the next run
-        if: github.ref == 'refs/heads/main'
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/loft/thirdparty
           key: thirdparty-registers-${{ github.run_id }}
 
+  newer-versions:
+    # @windows-exempt: platform-free — asks each upstream which versions it has
+    # @nightly-class: report — a newer version is there to be read, which is not the language broken
+    name: Newer versions of third-party code, to be read
+    # Beside `audit`, not in it: a red here says that an upstream released a version or changed
+    # a file that loft ships (THIRDPARTY.md § When to update), and no advisory hides behind it.
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
+    needs: pr-ci-started
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: What the upstreams have that was not read yet (loft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/thirdparty.py --check --no-libs --only newer
+
   attic:
     # @windows-exempt: platform-free — loft programs on the interpreter and the C backend
     # @nightly-class: report — the attic holds programs no rule claims yet: a red is a lead for a rule, not the language broken
-    name: Language suite with its attic (interpreter + C)
+    name: The attic of the language suite (interpreter + C)
     # The attic (loft-suite/attic/: programs read and found to describe no rule) is still tested,
-    # nightly, and gates nothing; the per-PR suite runs only the rule cells.  A program leaves it
+    # nightly, and gates nothing; the suite of ci.yml runs the rule cells.  A program leaves it
     # only when a rule claims it (TESTING.md § Curating the suite).
     if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' && !contains(inputs.kept, 'rest') }}
     needs: pr-ci-started
@@ -1709,12 +1729,12 @@ jobs:
         run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold
       - name: Build the release loft
         run: cargo build --release --bin loft
-      - name: The suite and its attic, interpreter and C
+      - name: The attic, interpreter and C
         # Two attic programs test loft's own libraries (`use parser;`, `use lexer;` from lib/),
         # which they found from loft's tree before they moved; the suite runs from its own root.
         env:
           LOFT_LIB: ${{ github.workspace }}/lib
-        run: python3 "$LOFT_SUITE_DIR/loft-suite" run --attic --mode both-c --loft "$PWD/target/release/loft"
+        run: python3 "$LOFT_SUITE_DIR/loft-suite" run --attic-only --mode both-c --loft "$PWD/target/release/loft"
 
   toolchain-matrix:
     # @windows-exempt: varies the Rust toolchain, not the platform
@@ -1903,7 +1923,7 @@ jobs:
     name: PR-head nightly report
     if: always() && inputs.pr_head
     needs: [stale-plans-audit, stale-claims, asan-leak-gate, c-sweep-unsound, c-sweep-platforms, c-sweep-macos,
-            valgrind, release-gate-sweeps, audit, toolchain-matrix, library-health]
+            valgrind, release-gate-sweeps, audit, newer-versions, toolchain-matrix, library-health]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -2057,7 +2077,7 @@ jobs:
     # @windows-exempt: platform-free — writes an issue
     name: → tracked issue (red-steps digest)
     needs: [pr-ci-started, loft-for-sweeps, stale-plans-audit, stale-claims, miri, asan, asan-leak-gate, poison, native-poison, poison-claim, stack-shadow, tsan,
-            valgrind, c-sweep-unsound, c-sweep-platforms, c-sweep-macos, c-sweep-android, bind-census, release-gate-sweeps, debug-asserts, audit,
+            valgrind, c-sweep-unsound, c-sweep-platforms, c-sweep-macos, c-sweep-android, bind-census, release-gate-sweeps, debug-asserts, audit, newer-versions,
             toolchain-matrix, library-health, slot-matrix-c, attic]
     if: always() && github.event_name != 'pull_request' && !inputs.from_gate && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
@@ -2074,7 +2094,7 @@ jobs:
     # @windows-exempt: platform-free — writes the daily status
     name: Daily status (the one place to look)
     needs: [pr-ci-started, loft-for-sweeps, stale-plans-audit, stale-claims, miri, asan, asan-leak-gate, poison, native-poison, poison-claim, stack-shadow, tsan,
-            valgrind, c-sweep-unsound, c-sweep-platforms, c-sweep-macos, c-sweep-android, bind-census, release-gate-sweeps, debug-asserts, audit,
+            valgrind, c-sweep-unsound, c-sweep-platforms, c-sweep-macos, c-sweep-android, bind-census, release-gate-sweeps, debug-asserts, audit, newer-versions,
             toolchain-matrix, library-health, slot-matrix-c, attic]
     # The digest describes the default branch's nightlies, so it follows `notify`: not a
     # PR, not the release gate, and not a dispatch on another branch.

@@ -244,7 +244,7 @@ fn var_names_a_place(f: ir::Function, v: integer) -> boolean {
 }
 
 // The operators of `t` that reach a place something writes.
-pub fn written_places(b: ir::Bundle, t: Tree, f: ir::Function, memo: &vector<written_params::WrittenParamsMemo>) -> vector<boolean> {
+pub fn written_places(b: ir::Bundle, t: Tree, f: ir::Function, walker: scope_view_walk::VWCache) -> vector<boolean> {
   out = [for _ in t.nodes { false }];
   names: vector<integer> = [];
   for id in 0..len(t.nodes) {
@@ -264,7 +264,7 @@ pub fn written_places(b: ir::Bundle, t: Tree, f: ir::Function, memo: &vector<wri
             }
           }
         } else if binds::loft_defined(b, d) {
-          written = written_params::callee_written_params(b, d, memo, []);
+          written = written_params::callee_written_params(b, d, walker.cw_done, walker.cw_mask);
           for j in 0..len(ks) {
             if written.contains(j) {
               steps(b, t, ks[j]!, out, names);
@@ -716,8 +716,7 @@ fn def_refusals(b: ir::Bundle, d_nr: integer, walker: scope_view_walk::VWCache, 
     return out;
   }
   f = def_body.variables;
-  memo: vector<written_params::WrittenParamsMemo> = [];
-  written = written_places(b, t, f, memo);
+  written = written_places(b, t, f, walker);
   defs = if has_fn_var(f) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
   raw: vector<scope_reshape_refusals::ReshapeRefusal> = [];
   for id in 0..len(t.nodes) {

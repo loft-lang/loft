@@ -540,6 +540,7 @@ element, and a slice element before or after the `..`.
 | `Order { lines: [first, ..] }`, `([], _)`, `[[1, ..], ..]` | a slice pattern over a vector |
 | `Rect { at: (0, y) }`, `((1, b), c)` | a tuple pattern over a tuple |
 | `Order { n: count: 1..=9 }`, `[.., last: 7 \| 8]` | a name, then the test of the value it names |
+| `Order { n: 10.. }`, `(..0, _)`, `[..3, x]` | a range with one open end; `[..rest]` and `[.., x]` stay the rest |
 | `[(A \| B), ..]`, `(A \| B) => …` | alternatives grouped by parentheses |
 | `Order { state: State::Paid }` | a variant named through its enum |
 
@@ -603,13 +604,15 @@ wrote the copy.  A subject that is a temporary (`match make_e() { … }`) has no
 write back to, so a write there updates only the arm's own view.
 
 **Scalar match:** the subject is an integer, text, float, boolean, or character. Arms
-are literal values, ranges, `null`, or `_`:
+are literal values, ranges, `null`, or `_`.  A range may leave one end open: `100..`, `..0`,
+`..=0`; no range takes a `null`, and ranges that together name every number still need the `_`:
 
 ```
 match score {
     null     => "absent",
     90..=100 => "A",
     80..90   => "B",
+    ..0      => "below zero",
     1 | 2 | 3 => "low",
     _        => "other"
 }
