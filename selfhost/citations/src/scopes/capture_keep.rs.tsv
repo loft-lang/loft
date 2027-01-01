@@ -1,3 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_capture_keep.loft
 port	selfhost/src/scope_view_walk.loft
+port	selfhost/src/scope_capture_ends.loft

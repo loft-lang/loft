@@ -6058,6 +6058,13 @@ impl Function {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].amp_link
     }
 
+    /// Is `var_nr` a `&` the author wrote: to a scalar's place, a record's or a whole collection's?
+    pub fn is_written_link(&self, var_nr: u16) -> bool {
+        matches!(self.tp(var_nr).base(), Type::RefVar(_))
+            || self.is_amp_link(var_nr)
+            || self.is_amp_container_link(var_nr)
+    }
+
     /// Record that a `&` names narrow local `var_nr` (see `Variable::linked_narrow`).  A local
     /// whose type is not narrow takes no flag: it links as the 8-byte slot it is.
     pub fn set_linked_narrow(&mut self, var_nr: u16) {

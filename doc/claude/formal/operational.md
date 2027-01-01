@@ -184,9 +184,12 @@ list that shares its records with a hash is filed there too, so for these the va
 `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` with a `pick` that answers no one path is refused, and
 `v = grow(e, 9);` goes first.
 
-A name that a pattern captured, `c` in `if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }`, is no path
-that can be written again: it names the list where the pattern found it. `c[0]` is addressed before `grow`
-runs, and the write lands in the element, which keeps its place when the outer list moves.
+A name that a pattern captured, `c` in `if e.ds[0]!.s is Box { c } { c += [grow(e)] }`, stands for the path
+it was found by, `e.ds[0].s.c`, in a statement that writes through it and moves the list itself. The
+position is taken where the pattern binds `c`, and follows its element; after the statement `c` names the
+element where it stands. An operand that takes the element away or gives it a new value ends the capture as
+(P-Cap-View) says: the write lands nowhere, and `c` keeps what it matched (`parser::place_follow::captures`,
+`scopes::capture_writes`).
 
 An element handed to a function is held while that function runs, and no address taken before it
 survives the list's move. `f(e, def(e, 0).list[1]!)`, with `f` growing the list, gives `f` a copy
@@ -749,7 +752,7 @@ drift apart; verified both backends —
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
 
-- **D-op-29** *(loft#3532, loft#3533)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
+- **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
   the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
   `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
   called; and where the operand moves the list a member of a linked group is itself written in.  Behind a `-> &τ`

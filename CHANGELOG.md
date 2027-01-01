@@ -1264,9 +1264,11 @@ be released twice, which stopped the program (loft#3660).
 **A part of a list's element that a pattern captured keeps the value it matched when the list moves.**  In
 `if ds[0]!.s is Box { c } { ds += […]; … }`, with a `!` in the subject, `c` went on naming the room the list had: it read
 an empty list or other records' bytes, and a write through it afterwards changed them.  So did a `match` whose arm calls a
-function that moves the list.  `c` is a copy from the move on now, as it was without the `!`.  Not covered yet is one
-statement that both moves the list and writes to the place the pattern found, `c += [grow(e)]` or `r.l = grow(e)`: write
-`x = grow(e);` before the pattern (loft#3533).
+function that moves the list.  `c` is a copy from the move on now, as it was without the `!`.  A statement that both moves the
+list and writes through the capture, `c += [grow(e)]` or `r.l = grow(e)`, reaches the element the pattern found, as
+`e.ds[0].l += [grow(e)]` does; where `grow` takes that element out of the list the write goes nowhere and `c` keeps what
+it matched (loft#3533).  A link names that place too: `r = &c[grow(e)]!`, and `l = &e.ds[0].c[grow(e)].vs` to a whole
+list, which led to the element that stands at the old position.
 
 **A page built a second time keeps the fonts and files of its libraries.**  `--html` on an unchanged program left out
 what a library declares with `[[font]]` and `[[embed]]`, and said nothing; the first build had them (loft#3662).

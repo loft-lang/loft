@@ -21,6 +21,7 @@
 //! `LOFT_NO_PLACE_FOLLOW=1` leaves every place as it was; `LOFT_PLACE_FOLLOW=report` names, on
 //! stderr, each write that a move reached and what stopped the follow.
 
+mod captures;
 mod list_forms;
 
 use super::walk_replace::collect_fnref_targets;
@@ -1350,7 +1351,7 @@ impl Parser {
                 }
             }
             Value::Set(x, value) => {
-                let link = matches!(vars.tp(*x).base(), Type::RefVar(_)) || vars.is_amp_link(*x);
+                let link = vars.is_written_link(*x);
                 self.follow_writes_in(vars, value, before, whole, w);
                 if link && whole {
                     self.follow_place_alone(vars, value, before, w);
@@ -1520,6 +1521,16 @@ impl Parser {
                     let mut x = std::mem::replace(&mut args[at], Value::Null);
                     if let Some(f) = &follow {
                         self.fix_up(vars, &mut x, f, body, ops);
+                    }
+                    // The index a capture was found by keeps its name: a later write through the
+                    // capture reads it too.
+                    if let Value::Var(held) = x.unspan()
+                        && vars.is_compiler_generated(*held)
+                        && vars.label(*held).starts_with(captures::HELD_INDEX)
+                    {
+                        given.push(Some(*held));
+                        args[at] = x;
+                        return Ok(());
                     }
                     let i = vars.add_unique(&FOLLOWED[1..FOLLOWED.len() - 1], &I32, u16::MAX);
                     vars.defined(i);

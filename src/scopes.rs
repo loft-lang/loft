@@ -104,6 +104,10 @@ pub(crate) use capture_keep::{
     TEXT_CELL, after_keep, enabled as keeps_captures, kept_capture,
     rewrite_program as keep_captures,
 };
+pub(crate) use capture_writes::{
+    WRITE_TO_PLACE, Write as CaptureWrite, given_back, moving_writes, names_a_matched_place,
+    root_of as capture_root,
+};
 mod closure_keep;
 mod confinement;
 mod construct_elide;

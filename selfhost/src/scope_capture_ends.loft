@@ -1,0 +1,100 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+//
+// `@FR-P-Cap-View` — the two passes that ask the view walk which statements end a pattern's capture: the one that gives
+// a capture its copy in front of such a statement, and the one that lists the writes through a capture that move the
+// list it was found in themselves (`@FR-E-Place`).
+
+use ir;
+use opt_vr_disturb;
+use scope_capture_keep;
+use scope_capture_writes;
+use scope_fn;
+use scope_view_walk;
+
+fn has_body(b: ir::Bundle, d: integer) -> boolean {
+  code = b.data.bodies[d]!.code[0];
+  b.data.definitions[d]!.def_type == 1 && code != null && !scope_fn::is_null(code!)
+}
+
+// rewrite_program: every capture a later statement reads after its place got a new value moves to a copy in front of
+// that value (`scope_capture_keep`).
+pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
+  if !scope_capture_keep::enabled() {
+    return;
+  }
+  todo: vector<integer> = [];
+  for d in std_end..len(b.data.definitions) {
+    if has_body(b, d) && scope_capture_writes::has_captures(b.data.bodies[d]!.variables) {
+      todo += [d];
+    }
+  }
+  if len(todo) == 0 {
+    return;
+  }
+  cache = scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b, std_end, nulls: true));
+  for d in todo {
+    code = b.data.bodies[d]!.code[0]!;
+    f = b.data.bodies[d]!.variables;
+    idt = scope_capture_keep::number(code);
+    keeps = scope_view_walk::walk_captures(b, cache, d, code, idt, scope_capture_writes::no_beside());
+    plan = scope_capture_keep::write_through_places(b, d, idt, keeps);
+    if len(keeps.past) > 0 {
+      placed = b.data.bodies[d]!.code[0]!;
+      b.data.bodies[d].code = [scope_capture_keep::drop_write_backs(placed, idt, keeps.past)];
+    }
+    if len(keeps.grouped) > 0 {
+      appended = b.data.bodies[d]!.code[0]!;
+      b.data.bodies[d].code = [scope_capture_keep::respell_appends(b, f, appended, idt, keeps.grouped)];
+    }
+    if len(keeps.confirmed) > 0 || len(plan.stmts) > 0 {
+      scope_capture_keep::write_keeps(b, d, idt, keeps.confirmed, plan);
+    }
+  }
+}
+
+// A body with writes through a capture that one of their own operators moves.
+pub struct MovingWrites {
+  pub d: integer,
+  // The body, the operators of every write through a capture marked (`scope_capture_writes::marked`).
+  pub code: ir::Node,
+  pub writes: vector<scope_capture_writes::Write>,
+  // The writes that move, by their numbers in `writes`.
+  pub moving: vector<integer>
+}
+
+pub fn moving_writes(b: ir::Bundle, std_end: integer) -> vector<MovingWrites> {
+  asked: vector<MovingWrites> = [];
+  for d in std_end..len(b.data.definitions) {
+    if !has_body(b, d) || !scope_capture_writes::has_captures(b.data.bodies[d]!.variables) {
+      continue;
+    }
+    writes: vector<scope_capture_writes::Write> = [];
+    code = scope_capture_writes::marked(b, b.data.bodies[d]!.variables, b.data.bodies[d]!.code[0]!, writes);
+    if len(writes) > 0 {
+      asked += [MovingWrites { d: d, code: code, writes: writes, moving: [] }];
+    }
+  }
+  out: vector<MovingWrites> = [];
+  if len(asked) == 0 {
+    return out;
+  }
+  cache = scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b, std_end, nulls: true));
+  for m in asked {
+    idt = scope_capture_keep::number(m.code);
+    told = scope_capture_writes::beside(m.writes, m.code, idt);
+    _ = scope_view_walk::walk_captures(b, cache, m.d, m.code, idt, told);
+    moving: vector<integer> = [];
+    for w in told.writes {
+      if w.moved && w.live && !(w.ends && scope_capture_writes::runs_again(m.code, w#index, w.through)) {
+        moving += [w#index];
+      }
+    }
+    if len(moving) > 0 {
+      out += [MovingWrites { d: m.d, code: m.code, writes: told.writes, moving: moving }];
+    }
+  }
+  out
+}
