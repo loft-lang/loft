@@ -7,7 +7,26 @@ job: merge `origin/tuxedo-merger` before you go on.  Your cells stand in the lan
 join gave four variables of `attic/scripts/interpolation-hook.loft` names of their own, and two documents and a row of
 `src-ledger-judged.tsv` named cells by their place on your branch: name them as `loft-suite/rules/...` from the start.
 
-**Now: the other small ones of the parser, each decided or settled by a rule:** issue #3672 (`split`
+**First: two faults of the joined cures**, which the language suite found; the next pull request waits for the first.
+- A name declared with a type in a second comprehension loses that type, and nothing says so:
+  ```loft
+  struct Rec { a: integer }
+  fn main() {
+    one: Rec? = Rec { a: 1 };
+    if one != null { m = [for _ in 0..3 { q: integer = one.a; one = null; q }]; println("{m}"); }
+    two: Rec? = Rec { a: 2 };
+    if two != null { m = [for _ in 0..3 { q: integer = two.a; two = null; q }]; println("{m}"); }
+  }
+  ```
+  The first `q` is told that a null is stored into an `integer`.  The second is not: it became `integer?`, whatever the
+  program wrote.  In two `for` statements both are told.  The cell is
+  `rules/types/N-Guard/3404-the-body-of-a-loop-runs-again-after-its-own-writes.loft`.  Look at the whole set: a
+  comprehension, a loop, a block and a lambda, each after each, with a declared type that the value does not have by itself
+  (`float` from a number, a narrow integer, `T?` from a `T`, an interface).
+- The same message names a variable as the compiler numbers it: "stored into the local `q#600022`", "`q2#b1`".  A message
+  has the name the program wrote.  Look at every message that prints a local's name.
+
+**Then: the other small ones of the parser, each decided or settled by a rule:** issue #3672 (`split`
 accepts a text), issue #3689 (a function of the program named like a private one of the standard library is checked against the library's: a list literal is refused), issue #3675 (a value compared with itself or assigned to itself gets a warning), issue #3676 (a whole-number
 division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a
 tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
