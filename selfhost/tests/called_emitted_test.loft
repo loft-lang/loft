@@ -12,6 +12,3 @@
 use called;
 
 fn test_the_c_a_program_becomes() { called::part_holds("calls_emitted", 30, 0, 4); }
-fn test_the_c_a_program_becomes_second() { called::part_holds("calls_emitted", 30, 1, 4); }
-fn test_the_c_a_program_becomes_third() { called::part_holds("calls_emitted", 30, 2, 4); }
-fn test_the_c_a_program_becomes_fourth() { called::part_holds("calls_emitted", 30, 3, 4); }

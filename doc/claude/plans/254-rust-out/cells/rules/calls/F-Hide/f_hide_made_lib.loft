@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The library that makes types of a type its user hides (`@FR-F-Hide`).
+//
+// @falsified-at: none — a fixture; the cells beside it hold it.
+//   CHANNEL: the asserts of the cells.
+//   WITNESS: none of its own.
+//   HOLDS: the cells beside it.
+pub struct Rec { pub a: integer }
+pub struct Item { pub n: integer }
+pub struct Held<T> { pub v: T }
+
+pub fn shown<T>(self: Held<T>) -> text { "held" }
+pub fn recs() -> vector<Rec> { [Rec { a: 7 }, Rec { a: 8 }] }
+pub fn many(v: const vector<Rec>) -> text { "theirs {len(v)} {v[0].a}" }
+pub fn total() -> integer { h = Held { v: Rec { a: 7 } }; h.v.a }
+pub fn items_of(n: integer) -> vector<Item> { [for i in 0..n { Item { n: i + 1 } }] }
+pub fn sum(v: const vector<Item>) -> integer { t = 0; for i in v { t += i.n; } t }

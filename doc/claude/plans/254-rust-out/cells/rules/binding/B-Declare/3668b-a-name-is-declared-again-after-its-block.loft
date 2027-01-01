@@ -1,0 +1,48 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Declare` (@C221, loft#3668), what stays: a name whose block ended is free, so it is declared again, at the same
+// type or another (`@FR-B-Scope`): two arms of an `if`, two arms of a `match`, two loops, a loop's next pass, after the
+// block, after a loop variable of that name; a plain `=` in a block writes the outer variable; and a lambda's own local
+// may have the name of a local declared after it.
+//
+// @falsified-at: f460269edc
+//   CHANNEL: both compilers, on both backends
+//   WITNESS: "Variable 'w' cannot change type from integer to vector<integer>".
+//   HOLDS: the names declared again at the type they had.
+struct P { a: integer }
+enum E { A { n: integer }, B }
+
+fn arms(c: boolean) -> integer {
+  if c { x: integer = 3; return x; } else { x: text = "four"; return len(x); }
+}
+
+fn matched(e: E) -> integer {
+  match e {
+    A { n } => { y: integer = n + 1; y },
+    B => { y: P = P { a: 7 }; y.a }
+  }
+}
+
+fn main() {
+  assert(arms(true) == 3 && arms(false) == 4, "two arms of an if");
+  assert(matched(A { n: 4 }) == 5 && matched(B) == 7, "two arms of a match");
+  sum = 0;
+  for i in 0..3 { z: integer = i * 2; sum += z; }
+  for i in 0..3 { z: text = "ab"; sum += len(z) + i; }
+  assert(sum == 6 + 9, "two loops, and each pass anew: {sum}");
+  z: float = 1.5;
+  assert(z == 1.5, "after the blocks");
+  i: text = "free";
+  assert(i == "free", "after a loop variable of that name");
+  { w: integer = 1; sum += w; }
+  w: vector<integer> = [1, 2];
+  assert(sum == 16 && len(w) == 2, "after a bare block");
+  total: integer = 0;
+  if sum > 0 { total = 9; }
+  assert(total == 9, "a plain write is the outer variable's");
+  f = fn(n: integer) -> integer { later: integer = n + 1; later };
+  later: integer = 40;
+  assert(f(1) == 2 && later == 40, "a lambda's local is its own");
+  println("ok");
+}

@@ -1,0 +1,40 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-WriteLocked-Static` (loft#3671): a write to a file's constant is refused by the constant's name, also where the
+// constant is a value that stands in its place: a number, a float, a character, a boolean and an enum value, by `=` and
+// by `+=`.  A local with the name of no constant, and one bound from a constant, are written as ever.
+//
+// @EXPECT_ERROR: Cannot modify constant 'MOST': a constant is read-only — bind it to a local first (`v = MOST`), which copies, and write through the local
+// @EXPECT_ERROR: Cannot modify constant 'ADDED': a constant is read-only
+// @EXPECT_ERROR: Cannot modify constant 'HALF': a constant is read-only
+// @EXPECT_ERROR: Cannot modify constant 'MARK': a constant is read-only
+// @EXPECT_ERROR: Cannot modify constant 'WANTED': a constant is read-only
+// @EXPECT_ERROR: Cannot modify constant 'HUE': a constant is read-only
+// @EXPECT_ERROR: Cannot modify constant 'NAMES': a constant is read-only
+// @falsified-at: f460269edc
+//   CHANNEL: both compilers, on both backends
+//   WITNESS: "Not implemented operation = for type integer" for `MOST = 5`, and for `MARK = 'y'` "Cannot assign to
+//     attribute on type 'OpConvCharacterFromInt'".
+//   HOLDS: `NAMES = ["c"]`, a constant with a store of its own.
+enum Hue { Red, Blue }
+MOST = 10;
+ADDED = 11;
+HALF = 0.5;
+MARK = 'x';
+WANTED = true;
+HUE = Hue.Red;
+NAMES = ["a", "b"];
+
+fn main() {
+  MOST = 5;
+  ADDED += 5;
+  HALF = 0.25;
+  MARK = 'y';
+  WANTED = false;
+  HUE = Hue.Blue;
+  NAMES = ["c"];
+  most = MOST;
+  most += 1;
+  println("{most}");
+}

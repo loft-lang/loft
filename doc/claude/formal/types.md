@@ -920,7 +920,8 @@ one program answers the same on every backend and every processor
 
 ```
   (C-Only)    ⤳ is the only implicit coercion.  Every other type change is an explicit
-              op or cast and appears in the syntax.
+              op or cast in the syntax: a `character` and a number are each other's only by an
+              `as`, wherever a value is given or stored; `'a' + 1` and `c < 128` are (E-Concat)'s.
 ```
 
 ### Recursive types

@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Hide` (@C98, loft#3637): a library's private `grow` wins over the `grow` that its `use f_hide_q_lib::*` brings
+// in, in whichever order the program names the two.  This file names `f_hide_q_lib` first; the other order was
+// refused already and is beside it.  `outer(4)` = 4 + 1, `grow("ab", 1)` = 2 + 1, `inner()` = 3 + 7, `back()` = 1 + 1.
+//
+// @falsified-at: none — answered 5 3 10 2 on f460269edc too, interpreted and native; it holds the accepted order
+//   CHANNEL: the assert
+//   WITNESS: the message prints the four answers.
+//   HOLDS: the other order beside it.
+use f_hide_q_lib;
+use f_hide_p_lib;
+
+fn main() {
+  said = "{f_hide_p_lib::outer(4)} {f_hide_q_lib::grow("ab", 1)} {f_hide_q_lib::inner()} {f_hide_q_lib::back()}";
+  assert(said == "5 3 10 2", said);
+}

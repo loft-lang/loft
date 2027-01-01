@@ -57,6 +57,7 @@ use el_ex_cast;
 use el_keyed_assign;
 use el_ex_link;
 use el_ex_assign_link;
+use el_idle;
 use el_ex_loop;
 use el_loop_rounds;
 use el_ex_pattern;
@@ -711,8 +712,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               NdCall { def_nr: cd, args: _ } => if el::def(e, cd).def_type == el::DT_FUNCTION && !el::def(e, cd).name.starts_with("Op") && !((el::def(e, cd).returned[0] ?? ir::TyVoid) is TyVoid) { "the result of `{ir::source_name_of_key(el::def(e, cd).name)}`" } else { "" },
               NdCallRef { var: _, args: _ } => "the result of the call through a function value",
               NdIter { var: _ } => "the slice",
-              _ => ""
+              _ => {
+                lowered = if se == null { "" } else { el_idle::called_name(e, se!) };
+                if lowered == "" { "" } else { "the result of `{lowered}`" }
+              }
             };
+            if dropped == "" && se != null && el_idle::has_no_effect(e, vars, x.code, t) {
+              el_idle::warn(e, vars, se!, at);
+            }
             if dropped != "" {
               el::diag_warn(e, "dropped-result", at, "{dropped} is dropped: nothing reads it");
               dr_at = el::start_pos_at(e, at);
@@ -1471,7 +1478,9 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el_ex_bind::noted_bind(e, vars, ab, first: first)
     },
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
-    SLet { fixed, name, amp, tfixed, tp, e: rhs } => {
+    SLet { at: let_at, fixed, name, amp, tfixed, tp, e: rhs } => {
+      // (Read on as a variable of its own, so the declared type is told no second time.)
+      if tp != null && el_binder_refusal::refuse_redeclared(e, vars, let_at, name) { _ = el_rebind::rebind_after_block(e, vars, el_vars::program_var(vars, name), ir::TyUnknown { n: 0 }, let_at); }
       around = el_rebind::bind_opens(e, vars, n, name, e.at);
       let_bind = if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_declare::amp_declaration(e, vars, name, tp!, rhs!)) } else if fixed && !amp && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_bind::const_declaration(e, vars, name, tp!, rhs!, tfixed)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) };
       vars.bind_at = around;
@@ -3455,7 +3464,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a rebound parameter of a heap type: `{el_vars::name_of(vars, v)}` from {syn_kind(e, rhs!)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if (e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension) && ended_bind >= 0 && ended_bind == v {
+  if ended_bind >= 0 && ended_bind == v && (e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension || (el_types::is_collection(el_types::base(el_vars::tp(vars, v))) && lex::spell(e.p.src[el_ex_null::node_start(e, rhs!)]) == "[")) {
     v = el_rebind::split_for_list(e, vars, v, el_ex_for::statement_end(e, at));
     if v != ended_bind {
       ended_bind = -1;

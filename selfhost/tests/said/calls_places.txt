@@ -863,3 +863,97 @@ fn p_v3() { b = Bag { v: [mk(83)], tag: 1 }; d = b.v; println("R{len(d)}"); }
 fn main() { p_v3(); }
 --- loft 3 LOFT_ERRORS=compact --no-warnings --interpret held.loft
 Error[copy-of-droppable]: cannot copy a member of `b` here — `b` still owns that member and releases it when it goes, so the copy releases it a second time. Read it where it lives, or build a new value here at held.loft:13:%%
+=== a_warning_about_a_null_points_at_the_value
+--- file caret.loft
+struct R { n: integer, s: text }
+struct H { k: integer }
+fn take(a: integer) -> integer { a + 1 }
+fn if_tail(v: vector<R>, i: integer, b: boolean) -> integer {
+  if b { 4 } else { v[i].n }
+}
+fn local_tail(v: vector<R>, i: integer) -> integer {
+  x = v[i].n;
+  x
+}
+fn argument(v: vector<R>, i: integer) -> integer {
+  x = v[i].n;
+  take(x)
+}
+fn field(v: vector<R>, i: integer) -> H {
+  x = v[i].n;
+  H { k: x }
+}
+fn binding(v: vector<R>, i: integer) -> integer {
+  x = v[i].n;
+  y: integer = x;
+  y
+}
+fn early(v: vector<R>, i: integer, b: boolean) -> integer {
+  x = v[i].n;
+  if b {
+    return x;
+  }
+  0
+}
+fn field_write(v: vector<R>, i: integer, h: H) {
+  x = v[i].n;
+  h.k = x;
+}
+fn element(v: vector<R>, i: integer, w: vector<integer>) {
+  x = v[i].n;
+  w += [x];
+}
+fn yielded(v: vector<R>, i: integer) -> iterator<integer> {
+  x = v[i].n;
+  yield x;
+}
+fn indexed(v: vector<R>, i: integer, w: vector<integer>) -> integer {
+  x = v[i].n;
+  w[x]
+}
+fn text_tail(v: vector<R>, i: integer, b: boolean) -> text {
+  x = v[i].s;
+  if b { "a" } else { x }
+}
+fn tuple_member(v: vector<R>, i: integer) -> (integer, integer) {
+  x = v[i].n;
+  t = (1, 2);
+  t.1 = x;
+  t
+}
+fn inserted(v: vector<R>, i: integer, w: vector<integer>) {
+  x = v[i].n;
+  insert(w, 0, x);
+}
+fn main() {
+  v = [R { n: 0, s: "q" }];
+  h = H { k: 0 };
+  w: vector<integer> = [5];
+  field_write(v, 0, h);
+  element(v, 0, w);
+  inserted(v, 0, w);
+  for y in yielded(v, 0) { println("{y}"); }
+  println("{if_tail(v, 0, false)} {local_tail(v, 0)} {argument(v, 0)} {field(v, 0).k}");
+  println("{binding(v, 0)} {early(v, 0, true)} {indexed(v, 0, w)} {text_tail(v, 0, false)}");
+  println("{tuple_member(v, 0).1}");
+}
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 --interpret caret.loft
+0
+0 0 1 0
+0 0 0 q
+0
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer`%% at caret.loft:5:%%
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer`%% at caret.loft:9:3
+Warning: a nullable `integer?` is stored into parameter 1 of `take` of the non-null type `integer`%% at caret.loft:13:8
+Warning: a nullable `integer?` is stored into the field of the non-null type `integer`%% at caret.loft:17:10
+Warning: a nullable `integer?` is stored into the local `y` of the non-null type `integer`%% at caret.loft:21:16
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer`%% at caret.loft:27:12
+Warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer`%% at caret.loft:33:9
+Warning: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer`%% at caret.loft:37:9
+Warning: a nullable `integer?` is stored into the yielded value of the non-null type `integer`%% at caret.loft:41:9
+Warning: a nullable `integer?` is stored into the index of the non-null type `integer`%% at caret.loft:45:5
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer`%% at caret.loft:45:5
+Warning: a nullable `text?` is stored into the return value of the non-null type `text`%% at caret.loft:49:3
+Warning: a nullable `integer?` is stored into the tuple element of the non-null type `integer`%% at caret.loft:54:9
+Warning: a nullable `integer?` is stored into the element `insert` stores of the non-null type `integer`%% at caret.loft:59:16
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at caret.loft:68:3
