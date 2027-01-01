@@ -6,18 +6,22 @@ How to work, offer and claim: [README.md](README.md).
 The four cells of `cells/rules` stand in the language suite, and that folder is empty again.  Your cure of
 `nest.sh` came with it.
 
-**Now: issue #3668, decided by the owner**, a wrong answer that nothing reports: a second declaration of a name
-that still exists (`total: integer = 9` in a block, over an outer `total`) is refused, with two ways out in the message.
-The comment on the issue says what is wanted; the decision is C221.
+**First: offer what you have.**  Seven cures stand on your branch and are in no joined line: issues #3637, #3661, #3668, #3673,
+#3674, #3671 and #3685, with the slow tests cut in files of their own and the steady `https_waits_test`.  Merge
+`origin/tuxedo-merger` (four files meet: `CHANGELOG.md`, `scripts/slot_reach.tsv`, `called_compiled_test.loft`,
+`host_call_test.loft`), run your usual checks and give the `Ready-to-merge:` line.  Say in its text which programs of the
+language suite follow issue #3668, by file and line, so that the suite moves with it.
 
-**Then: issue #3637, decided by the owner.**  A file's own definition wins over a name that `use lib::*` brings in,
-with one advice; a name imported by itself (`use lib::(a, b)`) stays refused.  Decision C98 and the last comment on the
-issue say what is wanted, the cells and the text included.  Rust and loft in loft together.
+**In the same offer, two tests that hold up the next pull request**, since the Rust tests of `integration-ready` run them and a
+pull request needs those green:
+- `ssh_client_test.loft`: `cc -std=c11` over BearSSL is refused by gcc 14 and later (`getentropy` is not declared under strict
+  C).  The Rust compiles those files without `-std`; do the same.
+- `kernel_client_test.loft`, two of its six (`test_ticks_go_on_while_a_request_is_out`,
+  `test_the_two_servers_of_the_board_say_the_same`): the libraries `server` and `web` are not installed there.  Let them say what
+  they need and hold there, as your other tests do, and tell which job does have them, so that they are held somewhere.
+If the merge grows large, offer these two by themselves first.
 
-**After #3637, eight small ones of the parser, each decided or settled by a rule, in this order:** issue #3673 (a number is
-taken where a character belongs, and the other way round; (C-Only) refuses it; count first who leans on it), issue #3674 (a
-field given twice in a literal is refused), issue #3671 (a statement that does nothing gets the `dropped-result` warning; with
-it the message for a write to a constant, which reads "Not implemented operation = for type integer"), issue #3672 (`split`
+**After that offer, the other small ones of the parser, each decided or settled by a rule:** issue #3672 (`split`
 accepts a text), issue #3675 (a value compared with itself or assigned to itself gets a warning), issue #3676 (a whole-number
 division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a
 tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
@@ -28,25 +32,12 @@ time; one offer for each.
 becomes cannot go through that folder.  `START` asks only whether that user reaches `loft`; let it ask the same of `$W`, and
 choose a folder it can reach where there is one, so that the test is held there and not only passed over.
 
-**Four more of yours are red in the corpus**, each by what the machine has or has not:
-- `ssh_client_test.loft`: `cc -std=c11` over BearSSL is refused by gcc 14 and later (`getentropy` is not declared under strict
-  C).  The Rust compiles those files without `-std`; do the same.
-- `kernel_client_test.loft`: the libraries `server` and `web` are not installed there.  Let it say what it needs and hold
-  there, as your other tests do, and tell which job does have them, so that it is held somewhere.
-- `called_built_test.loft`: one of its 15, the thread sanitizer's: it exits 0 as it should and what it says differs.
-- `called_layouts_test.loft`, `called_ends_test.loft`: over the 300 s (your cut of the slow tests may cure it).
-
-**A test that is not steady**: `https_waits_test.loft` (`test_pages_that_do_not_wait_for_one_another_are_asked_for_together`)
-failed once in the Rust tests of `integration-ready` and was right in the second try: `depth=19` for 41 requests where 14 is
-asked, on a busy machine.  Hold what the server decides and not what the clock does: let it answer only when the requests
-that may stand beside one another have come in.  The bound is not raised.
+**Two more of yours are red in the corpus**: `called_built_test.loft`, one of its 15, the thread sanitizer's (it exits 0 as it
+should and what it says differs), and `called_layouts_test.loft`, which needs more than the 600 s of a program there.
 
 **Joined beside your work**: `called_compiled_test.loft` builds the C library that `lcabi` binds before it runs, and
 `host_call_test.loft` says when its host program was stopped after 180 s; the writer of that program is now built once
 instead of interpreted.  Merge `origin/tuxedo-merger` before you touch either.
-
-**Before those eight, two tests to cut**: `called_compiled_test.loft` and `called_programs_test.loft` need more than the
-600 s that the corpus job gives a program.  Cut each into files of their own; every case stays tested and the bound is not raised.
 
 **Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
 the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  The same loft test,
