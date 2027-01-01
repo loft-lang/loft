@@ -1917,6 +1917,8 @@ impl Parser {
             }
         } else if self.data.def_nr(name) != u32::MAX
             && !self.at_binding_name()
+            // `@FR-F-Std` — the program's own function, beside a set of the library's.
+            && !(self.data.has_overload_set(name) && self.called_def(u16::MAX, name) != u32::MAX)
             && !matches!(
                 self.data.def_type(self.data.def_nr(name)),
                 // @PLN22 Phase 1 — exclude EnumValue: a bare variant used as a
