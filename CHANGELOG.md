@@ -16,6 +16,15 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your setup
 
+**Two packages that name one library by two different paths are refused.**  Both got the copy that was read first,
+so one of them called a library it did not declare, and nothing said so.  Give both the same path, or choose the copy
+with `--lib`.  In 2026.12.0 the interpreter gave each package its own copy and `--native` did not (loft#3754).
+
+**A package's dependencies are its own.**  A library that one package declares with a `path` was found for every other
+file of the program too, also before the copy in a `LOFT_LIB` directory, and which one depended on the order of the
+`use` lines.  A file that is no longer given such a library says so, and names the `loft.toml` to declare it in
+(loft#3751).
+
 **The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
 which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
 file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.

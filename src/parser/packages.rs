@@ -84,6 +84,25 @@ pub(super) struct ResolvedPkg {
     manifest: Option<manifest::Manifest>,
 }
 
+/// Where a `use` name was found (`Parser::lib_path`).
+#[derive(Clone)]
+pub(super) struct FoundLib {
+    file: String,
+    from: FoundIn,
+}
+
+/// What the search read beside the file, and a second look applies again.
+#[derive(Clone, Default)]
+pub(super) enum FoundIn {
+    /// Nothing: the file stands alone.
+    #[default]
+    File,
+    /// The manifest of a package that lies in this directory.
+    Directory(String),
+    /// The manifest in this package root.
+    Package(std::path::PathBuf),
+}
+
 impl Parser {
     /// The entry file of a dependency declared by PATH — `dep = { path = "…" }` relative to
     /// the manifest's directory `d`, or the project's `lib/<dep>` — read from the package's
@@ -348,7 +367,40 @@ impl Parser {
         crate::file_access::is_dir(path)
     }
 
+    /// The file that `use id` names in the file being read.
+    ///
+    /// `@FR-F-Lookup` — a name of a file is looked up once in a program's parse: the second pass
+    /// takes the answer of the first, and only applies the manifest of the package again.
     pub(super) fn lib_path(&mut self, id: &str) -> String {
+        let key = (id.to_string(), self.lexer.pos().file);
+        if let Some(found) = self.found_libs.get(&key).cloned() {
+            match found.from {
+                FoundIn::Directory(dir) => {
+                    let _ = self.lib_path_manifest(&dir, id);
+                }
+                FoundIn::Package(root) => {
+                    self.register_native_manifest(&root.join("loft.toml"), &root);
+                }
+                FoundIn::File => {}
+            }
+            return found.file;
+        }
+        self.found_in = FoundIn::File;
+        let file = self.find_lib(id);
+        if self.holds(&file) {
+            let from = std::mem::take(&mut self.found_in);
+            self.found_libs.insert(
+                key,
+                FoundLib {
+                    file: file.clone(),
+                    from,
+                },
+            );
+        }
+        file
+    }
+
+    fn find_lib(&mut self, id: &str) -> String {
         // @PLN249 B10d — a per-file build's library process names its one file directly; its
         // package's manifest is read as any lookup of the file reads it, so the file's `#c`
         // bindings take the package's libraries (an optional one is resolved when first called).
@@ -1003,6 +1055,64 @@ impl Parser {
     ) {
     }
 
+    /// `@FR-F-Lookup` — the copy of `id` this program loads (the package at `loaded`) against the
+    /// path the package whose file says `use id` declares for it: another directory is another
+    /// copy, also where both hold one version, and is refused.  A `--lib` directory of this run
+    /// answers for every file (`@C173`).
+    pub(super) fn loaded_copy_is_the_declared_one(
+        &mut self,
+        id: &str,
+        cur_script: &str,
+        loaded: &std::path::Path,
+    ) {
+        let loaded = crate::file_access::plain_canonical(loaded);
+        let Some(declared) = self.declared_path_dep_root(id, script_dir(cur_script)) else {
+            return;
+        };
+        if declared == loaded
+            || self
+                .flag_lib_dirs
+                .iter()
+                .any(|d| loaded.starts_with(std::path::Path::new(d)))
+        {
+            return;
+        }
+        let here = self.package_name_of(cur_script);
+        let mut users: Vec<String> = self
+            .use_paths
+            .values()
+            .cloned()
+            .chain(self.program_entry.map(|f| f.to_string()))
+            .filter(|file| {
+                self.declared_path_dep_root(id, script_dir(file)).as_ref() == Some(&loaded)
+            })
+            .collect();
+        users.sort();
+        let other = match users.first() {
+            Some(file) => format!("the one `{}` declares", self.package_name_of(file)),
+            None => "the one it found first".to_string(),
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{here}` declares `{id}` at {}, and this program loads {other}, at {} — a program \
+             holds one copy of a library, and a path names one directory, whatever version lies \
+             there.\n  fix: give both the same path, or choose the copy for this run with \
+             `--lib {}`",
+            declared.display(),
+            loaded.display(),
+            loaded.display()
+        );
+    }
+
+    /// The name of the package `file` belongs to, or `file` where it belongs to none.
+    fn package_name_of(&self, file: &str) -> String {
+        crate::resolution_scope::project_root(file)
+            .and_then(|r| self.read_manifest(&r.join("loft.toml").to_string_lossy()))
+            .and_then(|m| m.name)
+            .unwrap_or_else(|| file.to_string())
+    }
+
     /// Walk up from `cur_dir` looking for a `loft.toml`; on hit, the package's
     /// parent directory may contain sibling packages.  When the sibling is
     /// found directly (not via `lib_path_manifest`), the sibling's own
@@ -1059,13 +1169,29 @@ impl Parser {
         }
     }
 
+    /// The directories searched for what `file` names: those of the command line and the program,
+    /// then those the manifest of `file`'s own package adds.  What another package's manifest adds
+    /// is no answer here, so which packages were read before decides nothing (`@FR-F-Lookup`).
+    pub(super) fn search_dirs(&mut self, file: &str) -> Vec<String> {
+        let mut dirs = self.lib_dirs.clone();
+        if let Some((root, _)) = self.package_declared_deps(script_dir(file)) {
+            for (of, dir) in &self.package_dirs {
+                if *of == root && !dirs.contains(dir) {
+                    dirs.push(dir.clone());
+                }
+            }
+        }
+        dirs
+    }
+
     /// `--lib` / `--project` command-line flag directories, flat layout.
     /// Registers any discovered `loft.toml` in the file's ancestry.
     pub(super) fn probe_cmdline_lib_dirs(&mut self, id: &str, f: &mut String) {
         if self.holds(f) {
             return;
         }
-        let lib_dirs = self.lib_dirs.clone();
+        let here = self.lexer.pos().file;
+        let lib_dirs = self.search_dirs(here.as_str());
         for l in &lib_dirs {
             let candidate = format!("{l}{}{id}.loft", sep_str());
             if self.holds_path(&candidate) {
@@ -1100,7 +1226,8 @@ impl Parser {
         if self.holds(f) {
             return;
         }
-        let lib_dirs = self.lib_dirs.clone();
+        let here = self.lexer.pos().file;
+        let lib_dirs = self.search_dirs(here.as_str());
         for l in &lib_dirs {
             if let Some(entry) = self.lib_path_manifest(l, id) {
                 *f = entry;
@@ -1773,6 +1900,7 @@ impl Parser {
         if !self.loft_floor_holds(&id, &m) {
             return;
         }
+        self.found_in = FoundIn::Package(pkg_dir.to_path_buf());
         let pkg_dir = pkg_dir.to_string_lossy().to_string();
         // Register the dlopen-side native lib path (interpreter mode).  The
         // `[library] native = "..."` form registers the cdylib for dlopen;
@@ -1801,62 +1929,7 @@ impl Parser {
         }
         self.record_placement(&m, &pkg_dir);
         self.register_c_libraries(&m, &pkg_dir);
-        if let Some(ref crate_name) = m.native_crate {
-            let rust_crate = crate_name.replace('-', "_");
-            if !self
-                .data
-                .native_packages
-                .iter()
-                .any(|(c, _)| c == crate_name)
-            {
-                self.data
-                    .native_packages
-                    .push((crate_name.clone(), pkg_dir.clone()));
-            }
-            // Populate `native_symbols` and `def.native` from `[native.functions]`, matching
-            // `apply_manifest_side_effects`, so sibling-package resolution dispatches both
-            // native codegen and interpreter calls to the cdylib.
-            for (loft_name, rust_symbol) in &m.native_functions {
-                self.data
-                    .native_symbols
-                    .insert(loft_name.clone(), rust_symbol.clone());
-            }
-            for (loft_name, rust_symbol) in &m.native_functions {
-                let candidates = [format!("n_{loft_name}"), loft_name.clone()];
-                for d_nr in 0..self.data.definitions() {
-                    let def = self.data.def(d_nr);
-                    if !def.native().is_empty() {
-                        continue;
-                    }
-                    if !candidates.iter().any(|c| c == def.name()) {
-                        continue;
-                    }
-                    if !crate::file_access::is_under(def.position().file.as_str(), &pkg_dir) {
-                        continue;
-                    }
-                    rust_symbol.clone_into(&mut self.data.definitions[d_nr as usize].native);
-                }
-            }
-            // Restrict `#native` symbol-to-crate mapping to definitions inside `pkg_dir`,
-            // matching `apply_manifest_side_effects`, so load order cannot assign one
-            // package's symbols to another.
-            for d_nr in 0..self.data.definitions() {
-                let def = self.data.def(d_nr);
-                let sym = def.native();
-                if sym.is_empty() {
-                    continue;
-                }
-                if !crate::file_access::is_under(def.position().file.as_str(), &pkg_dir) {
-                    continue;
-                }
-                if self.data.native_symbol_crates.contains_key(sym) {
-                    continue;
-                }
-                self.data
-                    .native_symbol_crates
-                    .insert(sym.to_string(), rust_crate.clone());
-            }
-        }
+        self.register_native_crate(&m, &pkg_dir);
         // Register `[wasm.bridge]` crate, routes, and `host_js` outside the `m.native_crate`
         // guard so browser-only bridge libraries with no `[native]` section still wire their
         // routes in `--html` builds (#453), matching `apply_manifest_side_effects`.
@@ -1899,8 +1972,10 @@ impl Parser {
     /// side effects.
     pub(super) fn lib_path_manifest(&mut self, dir: &str, id: &str) -> Option<String> {
         let resolved = self.lib_path_manifest_resolve(dir, id)?;
+        self.found_in = FoundIn::File;
         if let Some(m) = resolved.manifest.as_ref() {
             self.apply_manifest_side_effects(dir, &resolved.pkg_dir, m);
+            self.found_in = FoundIn::Directory(dir.to_string());
         }
         Some(resolved.entry)
     }
@@ -2233,10 +2308,68 @@ impl Parser {
         }
     }
 
+    /// The Rust crate a package is linked against, and which of its functions it holds: for the
+    /// C this build writes and for the calls the interpreter makes.
+    fn register_native_crate(&mut self, m: &manifest::Manifest, pkg_dir: &str) {
+        let Some(crate_name) = &m.native_crate else {
+            return;
+        };
+        let rust_crate = crate_name.replace('-', "_");
+        // Two packages may stand on one crate (a component loft ships): each is an owner of the
+        // functions in its own directory.
+        let owner = (crate_name.clone(), pkg_dir.to_string());
+        if !self.data.native_packages.contains(&owner) {
+            self.data.native_packages.push(owner);
+        }
+        for (loft_name, rust_symbol) in &m.native_functions {
+            self.data
+                .native_symbols
+                .insert(loft_name.clone(), rust_symbol.clone());
+        }
+        // Make `[native.functions]` manifest entries equivalent to `#native "symbol"`
+        // annotations by populating `def.native` on matching definitions inside `pkg_dir`,
+        // so interpreter native wiring and bytecode dispatch resolve them alongside native
+        // codegen's `native_symbols` table.
+        for (loft_name, rust_symbol) in &m.native_functions {
+            let candidates = [format!("n_{loft_name}"), loft_name.clone()];
+            for d_nr in 0..self.data.definitions() {
+                let def = self.data.def(d_nr);
+                if !def.native().is_empty() {
+                    continue;
+                }
+                if !candidates.iter().any(|c| c == def.name()) {
+                    continue;
+                }
+                if !crate::file_access::is_under(def.position().file.as_str(), pkg_dir) {
+                    continue;
+                }
+                rust_symbol.clone_into(&mut self.data.definitions[d_nr as usize].native);
+            }
+        }
+        // Map only `#native` symbols whose definition lives inside `pkg_dir` so
+        // manifest registration order cannot assign one package's symbols to another's
+        // Rust crate.
+        for d_nr in 0..self.data.definitions() {
+            let def = self.data.def(d_nr);
+            let sym = def.native();
+            if sym.is_empty() {
+                continue;
+            }
+            if !crate::file_access::is_under(def.position().file.as_str(), pkg_dir) {
+                continue;
+            }
+            if self.data.native_symbol_crates.contains_key(sym) {
+                continue;
+            }
+            self.data
+                .native_symbol_crates
+                .insert(sym.to_string(), rust_crate.clone());
+        }
+    }
+
     /// Apply parser-state side effects for a resolved package: native-library and C-library
     /// registration, native-symbol and wasm-bridge bookkeeping, dependency search directories
     /// (`lib_dirs`), and queued transitive package loads (`pending_pkg_deps`).
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn apply_manifest_side_effects(
         &mut self,
         dir: &str,
@@ -2284,63 +2417,7 @@ impl Parser {
         self.record_placement(m, pkg_dir);
         // PKG.4: register native function symbols and package crate info.
         self.register_c_libraries(m, pkg_dir);
-        if let Some(ref crate_name) = m.native_crate {
-            let rust_crate = crate_name.replace('-', "_");
-            if !self
-                .data
-                .native_packages
-                .iter()
-                .any(|(c, _)| c == crate_name)
-            {
-                self.data
-                    .native_packages
-                    .push((crate_name.clone(), pkg_dir.to_string()));
-            }
-            for (loft_name, rust_symbol) in &m.native_functions {
-                self.data
-                    .native_symbols
-                    .insert(loft_name.clone(), rust_symbol.clone());
-            }
-            // Make `[native.functions]` manifest entries equivalent to `#native "symbol"`
-            // annotations by populating `def.native` on matching definitions inside `pkg_dir`,
-            // so interpreter native wiring and bytecode dispatch resolve them alongside native
-            // codegen's `native_symbols` table.
-            for (loft_name, rust_symbol) in &m.native_functions {
-                let candidates = [format!("n_{loft_name}"), loft_name.clone()];
-                for d_nr in 0..self.data.definitions() {
-                    let def = self.data.def(d_nr);
-                    if !def.native().is_empty() {
-                        continue;
-                    }
-                    if !candidates.iter().any(|c| c == def.name()) {
-                        continue;
-                    }
-                    if !crate::file_access::is_under(def.position().file.as_str(), pkg_dir) {
-                        continue;
-                    }
-                    rust_symbol.clone_into(&mut self.data.definitions[d_nr as usize].native);
-                }
-            }
-            // Map only `#native` symbols whose definition lives inside `pkg_dir` so
-            // manifest registration order cannot assign one package's symbols to another's
-            // Rust crate.
-            for d_nr in 0..self.data.definitions() {
-                let def = self.data.def(d_nr);
-                let sym = def.native();
-                if sym.is_empty() {
-                    continue;
-                }
-                if !crate::file_access::is_under(def.position().file.as_str(), pkg_dir) {
-                    continue;
-                }
-                if self.data.native_symbol_crates.contains_key(sym) {
-                    continue;
-                }
-                self.data
-                    .native_symbol_crates
-                    .insert(sym.to_string(), rust_crate.clone());
-            }
-        }
+        self.register_native_crate(m, pkg_dir);
         // Register the WASM bridge crate and symbol routes for `--html` builds.
         if let Some(ref bridge_crate) = m.wasm_bridge_crate {
             if !self
@@ -2373,6 +2450,7 @@ impl Parser {
         // Plain version dependencies (`foo = "0.1"`) register this package's parent `dir`
         // for sibling lookup (`<dir>/<dep_name>`); path dependencies (`foo = { path = "…" }`)
         // resolve relative to `pkg_dir` and register the resolved path's parent directory.
+        let root = crate::file_access::plain_canonical_str(pkg_dir);
         for (dep_name, dep_value) in &m.dependencies {
             let resolved_parent = if let Some(path) = manifest::extract_path_dep(dep_value) {
                 let dep_pkg_path = std::path::Path::new(pkg_dir).join(path);
@@ -2382,8 +2460,9 @@ impl Parser {
             } else {
                 dir.to_string()
             };
-            if !self.lib_dirs.contains(&resolved_parent) {
-                self.lib_dirs.push(resolved_parent.clone());
+            let serves = (root.clone(), resolved_parent.clone());
+            if !self.package_dirs.contains(&serves) {
+                self.package_dirs.push(serves);
             }
             if !self.data.use_exists(dep_name) {
                 let from = self.lexer.pos().file.to_string();

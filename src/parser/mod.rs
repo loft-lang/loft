@@ -1012,6 +1012,14 @@ pub struct Parser {
     /// one of them provides outranks a pin and a declaration (`packages::lib_path`).  The
     /// rest of `lib_dirs` is implicit (a package's own `src/`, its parent for siblings).
     pub flag_lib_dirs: Vec<String>,
+    /// The directories a package's manifest adds for its dependencies, each beside the root of
+    /// that package: they serve its own files alone (`search_dirs`, `@FR-F-Lookup`).
+    package_dirs: Vec<(String, String)>,
+    /// `@FR-F-Lookup` — the file each `use` name of a file was found to mean, for the whole of one
+    /// program's parse.
+    found_libs: HashMap<(String, crate::lexer::FileName), packages::FoundLib>,
+    /// The package the search of the moment answered from (`lib_path`).
+    found_in: packages::FoundIn,
     /// The names already reported as taken from a `--lib` directory over a pin or a
     /// declaration: one note per name.
     pub(crate) lib_override_reported: std::collections::HashSet<String>,
@@ -3312,6 +3320,9 @@ impl Parser {
             line: 0,
             lib_dirs: Vec::new(),
             flag_lib_dirs: Vec::new(),
+            package_dirs: Vec::new(),
+            found_libs: HashMap::new(),
+            found_in: packages::FoundIn::File,
             lib_override_reported: std::collections::HashSet::new(),
             own_lib: None,
             pending_native_libs: Vec::new(),
@@ -4306,6 +4317,7 @@ impl Parser {
                             && let Some(pkg_root) = crate::resolution_scope::project_root(&loaded)
                         {
                             self.loaded_copy_meets_declaring_range(&id, &cur_script, &pkg_root);
+                            self.loaded_copy_is_the_declared_one(&id, &cur_script, &pkg_root);
                         }
                     }
                     if self.data.use_exists(&id) {
@@ -4359,10 +4371,11 @@ impl Parser {
                                     crate::per_file::LIBRARY_NOT_FOUND
                                 );
                             } else {
+                                let declare = self.declare_here(&id);
                                 diagnostic!(
                                     self.lexer,
                                     Level::Error,
-                                    "Library '{id}' {} searched lib/, lib_dirs, and sibling packages",
+                                    "Library '{id}' {} searched lib/, lib_dirs, and sibling packages{declare}",
                                     crate::per_file::LIBRARY_NOT_FOUND
                                 );
                             }
