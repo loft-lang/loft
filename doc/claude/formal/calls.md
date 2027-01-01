@@ -704,11 +704,13 @@ in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one
   (F-Reach)   a qualifier `L::` written in file F names library L only when F reaches L: F
               names L in a `use` (`use L;`, `use L::…`, `use L as m;` for `m::`,
               `use self::L`), or a library F reaches names L in a `use`, and so on.  A file
-              that writes no `use` reaches the libraries loaded for the qualifiers it names
-              (Disp-Trigger).  F's own package name and the standard library are reached.  A
+              that writes no `use`, the program's or a used one, reaches the libraries loaded
+              for the qualifiers it names (Disp-Trigger); where F belongs to another package
+              than the program's, those are only that package's own modules and the
+              dependencies its manifest declares.  F's own package name and the standard library are reached.  A
               qualifier on a library F does not reach is refused where it is written, naming
-              the cure (`use L;`), whatever other files of the program load L and in whatever
-              order (@C209).
+              the cure (`use L;`, and in such a package the entry in its `loft.toml`),
+              whatever other files of the program load L and in whatever order (@C209).
 ```
 
 **In words.** What a file can name is decided by the file and what it uses, never by the rest
