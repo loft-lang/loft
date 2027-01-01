@@ -219,7 +219,8 @@ A function body ending in an expression (no `;`) returns that value. Functions w
 A call whose result nothing reads is the **`dropped-result` warning** (it gates under
 `LOFT_DENY_WARNINGS=1`): read the result — `assert(f.write(s).ok(), …)`, `if !delete(p).ok() { … }`
 — or drop it on purpose with `_ = f(…)`, which releases the value at the end of the statement
-exactly as the bare call did.  A void call never warns, and `_ =` of one is an error.  A routine
+exactly as the bare call did.  A void call never warns, and `_ =` of one is an error.  A statement
+that does nothing (`x == 2;`, `v[0];`) has the same warning.  A routine
 over 100 lines needs `#long "<why it is one routine>"` above it (`long-routine`).  A loop with
 no end of its own — `while`, `for i in 0..`, a `for` over your own generator or `operator next`
 type — needs one of `#decreases <measure>`, `#ends "<what ends it>"`, `#bound <most rounds>` or

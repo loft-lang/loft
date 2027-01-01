@@ -171,8 +171,8 @@ impl Parser {
     }
 
     /// `@FR-Disp-Applicable` — does a call's argument of type `arg` reach a `param` slot through
-    /// one of the stdlib's implicit conversions (`integer` into `float`, `single` or
-    /// `character`, a value into `boolean`, …)?  [`Parser::can_convert`] answers the
+    /// one of the stdlib's implicit conversions (`integer` into `float` or `single`, a value
+    /// into `boolean`, …)?  [`Parser::can_convert`] answers the
     /// conversions that emit nothing; these are the ones `convert` emits an `OpConv…` for, and a
     /// lone definition takes them, so a member of a set must too.  Asked through the same
     /// predicate `convert` scans with ([`crate::data::Data::converts_with`]), the handle and
@@ -198,6 +198,13 @@ impl Parser {
         if matches!(arg.base(), Type::Enum(_, false, _))
             && matches!(param.base(), Type::Integer(..))
         {
+            return false;
+        }
+        // `@FR-C-Only`: a character and a number are each other's only by `as`.
+        if matches!(
+            (arg.base(), param.base()),
+            (Type::Character, Type::Integer(_)) | (Type::Integer(_), Type::Character)
+        ) {
             return false;
         }
         let check = match arg.base() {

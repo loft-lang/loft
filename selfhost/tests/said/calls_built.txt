@@ -392,6 +392,8 @@ deep='-1 a document nested this deep could not be given a stack to read it in'
 is() { [ "$1" = "$2" ] || echo "$3: $1"; }
 is "$(DEPTH=400 limited ./read 2>&1)" 'read 400' 'the C'
 is "$(DEPTH=40000 limited ./read 2>&1)" "$deep" 'the C'
+# (A build in a folder that is private to the administrator cannot be asked as that user.)
+$as test -x "$loft" || exit 0
 is "$(DEPTH=400 limited "$loft" --interpret --no-warnings read.loft 2>&1)" 'read 400' 'interpreted'
 is "$(DEPTH=40000 limited "$loft" --interpret --no-warnings read.loft 2>&1)" "$deep" 'interpreted'
 DEPTH=3000 limited ./render >out 2>err
@@ -774,7 +776,9 @@ null false 31 lctab_b
 --- needs tsan
 --- file do.sh
 cc -std=c11 -w -O1 -g -fsanitize=thread -pthread -DLOFT_CALL_CHAIN -DLOFT_POSIX_HOST -I<loft>/src/c parpar.c -o parpar -lm || exit 1
-for run in 1 2 3 4 5; do TSAN_OPTIONS="halt_on_error=1 exitcode=66" ./parpar || exit; done
+for run in 1 2 3 4 5; do TSAN_OPTIONS="halt_on_error=1 exitcode=66" ./parpar 2>said; r=$?
+  # Under a limit of memory the sanitizer starts the program again without one, and says so.
+  grep -v 'limited virtual address space\|Re-execing with unlimited' said >&2; [ $r = 0 ] || exit $r; done
 --- file parpar.loft
 struct Score {
   value: integer,

@@ -32,6 +32,51 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A second name for a record inside a function's answer is refused where it is read after that answer ended.**  With a `reference<T>` that
+a function's answer holds into itself, this compiled and printed `35`, the newer record, or read a released one:
+
+```loft
+c = pick(2);          // pick(i) answers a Bag whose `h.doc` names a record of its own
+b = c;
+c = pick(1);          // ends the record that `b.h.doc` names
+println("{b.h.doc.n}");
+```
+
+It is refused now, with the reason and the way out: give the second answer a name of its own (`d = pick(1)`), or give the
+field the record type itself, so that it holds its own copy.  Where nothing reads through `b` after `c` got its next value,
+the program stays accepted, and so it does where the reference is written anew first (`b.h.doc = &c.h.doc`).  In a loop, an answer copied into an element or added to a list (`o[0] = f(i)`, `o += [f(i)]`)
+is refused for a function value too, as it was for a function called by its name; one copied into a field (`o.b = f(i)`)
+is accepted for both where it is read in the same pass only (loft#3603).
+
+**A number is not taken where a `character` belongs, nor the other way round.**  `f(65)` for a `character` parameter
+answered with `A`, `f(-5)` with no character at all, and `"a1b2".split(1)` split nowhere, all without a word.  An argument,
+a field, an element, a key, an index, a default and an answer refuse it now, as a declared name did, and the message
+writes the cast: `65 as character`, `c as integer`.  `'a' + 1` and `c < 128` stay as they are (loft#3673).
+
+**An index that removes an element is worked out once in a compound write.**  `counts[if queue.remove(0) { 1 } else
+{ 0 }] += 1` took two elements out of `queue`, without a word (loft#3685).
+
+**A statement that does nothing is told.**  `x == 2;` beside `x = 2;`, `p.a;`, `a + b;` and a comprehension nobody
+keeps were taken without a word.  Each has a `dropped-result` warning now, and where a write was probably meant the
+message gives it: `x = 2`, `x += 1`.  A statement with a call in it stays as it was.  A write to a constant says that
+it is a constant, where it said "Not implemented operation = for type integer" (loft#3671).
+
+**A record literal gives each field once.**  `P { a: 1, a: 2 }` kept the last value, and a list field given twice held
+both lists joined, without a word.  The second one is refused now, also in an update (`P { a: 1, a: 2, ..p }`).  A JSON
+text with a key twice is read as before: its last value counts (loft#3674).
+
+**Your own name wins over the one `use lib::*` brings in.**  A function, a type or a constant that a file declares hides
+the library's of that name in that file, and an advice says so; it was refused, or accepted when the files happened to be
+read in another order.  Write `lib::name` for the library's.  An own function with exactly the parameters of one of the
+library's overloads hides that whole name.  A name you import by itself, `use lib::(name)`, is still not declared again
+(loft#3637).
+
+**A name that still exists is not declared again.**  `total: integer = 9` in a block, with a `total` around it, read as a
+new variable and changed the outer one; with another type it changed that variable's type, so a `u8` could hold 900
+without a word.  It is refused now: *"`total` is declared already and still exists here"*.  Write `total = 9` to change
+the variable that is there, or give the new one a name of its own.  After the block that declared it a name is free
+again, and two arms of an `if` or a `match` may each declare it (loft#3668).
+
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
 With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
@@ -1252,6 +1297,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A name whose block ended takes any type again, also when it was written with one.**  After `{ v: integer = 1; }` a
+`v = "a"` in a later block was refused with *"Variable 'v' cannot change type"*, and so was a list of another kind.  The
+later one is a variable of its own, as it was already for a name bound without a type (loft#3661).
+
 **A list built from a slice of itself in a loop keeps its items.**  `v = [for t in v[0..len(v) - 1] { t }]` inside a
 loop gave an empty list from the second round on, with any form of slice, and said nothing (loft#3665).
 
@@ -1267,6 +1316,25 @@ can say no for `Blue`, which then has no arm.  The match compiled and answered n
 variant only.  It is given now for a number, text, character, boolean, decimal or `null` an earlier arm already
 takes, a value or range inside an earlier range, and the same in a tuple, a record or a variant's fields.  The
 message names the pattern: `an earlier arm already takes `2..=4`` (loft#3669).
+
+**A list taken out of a field and cut to a part leaves the field alone.**  After
+`cut = way.steps`, the line `cut = cut[1..2]` also shortened `way.steps`, and
+`cut += way.steps[1..2]` also lengthened it, with no message.  Both now change only `cut`, as every
+other write of it did (loft#3682).
+
+**A function value's answer keeps the records it refers to.**  `g = fn(q: integer) -> Bag { lit(q) }; b = g(2);` read a
+released record through a `reference<T>` that the answer holds into itself; it gives what `b = lit(2)` gives now
+(loft#3603).
+
+**An answer copied into a field or an element keeps the records it refers to.**  With a `reference<T>` that a function's
+answer holds into itself, `o.b = lit(1); println("{o.b.h.doc.n}")` read a released record, and so did `o[0] = lit(1)` and
+`l = [lit(1)]`, or a part of an answer in an `if` (`if q { v = lit(1).h; }`), or an answer with a default
+(`if q { o.b = f(0) ?? lit(2); }`), or that of a function which may hand back its argument.  They read the record that the answer
+holds now (loft#3603).
+
+**A copy of an answer out of an inner block is accepted whatever made the answer.**  `b = lit(0); if q { c = f(2); b = c; }`
+was refused where `f` is a function value, and where the answer comes from a choice or a `??`, and accepted for a function
+called by its name.  `c` gets one value only, so the record that `b` refers to is kept for all of them (loft#3603).
 
 **A long chain of `else if` runs interpreted as it does compiled.**  From 1,000 arms on the interpreter
 stopped with an internal error; the compiler refuses such a chain past 1,200.
@@ -1409,6 +1477,19 @@ handed to a function that copies it was released twice in the same way (loft#362
 `operator drop` of each row when the function ended, so a file or a lock stayed open longer than the program says; the
 same walk as a `for` statement was right.  Now both end the rows once the walk is done, also in an arm of an `if` and
 over a part of an answer, `made().rows[0..2]` (loft#3301).
+
+**A function answers the value it had before its `operator drop` hooks run.**  With `operator drop(self: Mark) {
+self.s.one.n = 77; }`, this program printed `77 77` and prints `1 77` now:
+
+```loft
+fn first(s: Shelf) -> Item { m = Mark { s: s }; assert(m.s.one.n == 1, ""); s.one }
+fn main() { s = Shelf { one: Item { n: 1 } }; x = first(s); println("{x.n} {s.one.n}"); }
+```
+
+The caller read what the hook had written after the answer was given; `x = s.one; x` at the end of `first` always gave
+`1`.  It holds for a record, an enum value and a `T?`, also from an early `return` and through a function that hands the
+answer on.  A `text` answered straight from a field still shows the hook's write: name it first, `t = s.name; t`
+(loft#3632).
 
 **A function may name a record with an `operator drop` and a closure in a field before it answers it.**  In
 `fn make() -> Guard { s = Shelf { … }; gd = Guard { g: fn() { … s.n … }, … }; gd }` the function released `s` although the

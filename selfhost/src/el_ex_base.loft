@@ -4130,8 +4130,13 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
     if el_ex_call::one_plain_enum(types) {
       e.enum_number_asked = true;
     }
+    character_asked = e.character_number_asked;
+    if def.source == el::STD_SOURCE && starts_with(def.name, "Op") {
+      e.character_number_asked = true;
+    }
     c = el_convert::convert_admitting(e, vars, arg, at, pt);
     e.enum_number_asked = asked;
+    e.character_number_asked = character_asked;
     if c == null {
       return null;
     }

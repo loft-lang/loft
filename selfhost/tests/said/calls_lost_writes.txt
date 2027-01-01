@@ -1424,6 +1424,7 @@ dead-store-dbg: fn=t_6vector_sort_by var=pd uses=4 reads=3 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=lo uses=4 reads=4 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=mid uses=3 reads=3 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=hi uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=i#%% uses=7 reads=8 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=j uses=7 reads=8 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=out uses=3 reads=2 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=p uses=2 reads=2 write_targets=0
@@ -1506,6 +1507,7 @@ dead-store-dbg: fn=n___cursor_slice var=hi uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=n___cursor_slice var=t0 uses=3 reads=3 write_targets=0
 dead-store-dbg: fn=n___cursor_slice var=t1 uses=3 reads=3 write_targets=0
 dead-store-dbg: fn=n___cursor_slice var=e uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=e#1 uses=3 reads=1 write_targets=0
 dead-store-dbg: fn=n___cursor_text var=c uses=3 reads=1 write_targets=0
 dead-store-dbg: fn=n___cursor_text_plain var=c uses=1 reads=1 write_targets=0
 dead-store-dbg: fn=n___cursor_text_slice var=c uses=3 reads=1 write_targets=0

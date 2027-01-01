@@ -653,7 +653,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       scope_scan::oracle_guard(s, unspanned);
       // A local bound from a callee that returns its own promoted local takes the pairing a
       // fresh-adopting callee's result takes (@PLN164 B1, `@FR-O-Move`).
-      adopts_minted = binds::adopts_minted_at_bind(b, s.own_ops, f, v, unspanned);
+      adopts_minted = binds::adopts_minted_at_bind(b, s.own_ops, f, v, unspanned, fn_nr);
       // `v` holds an OWNED store (this adopts-fresh call) a later borrow or join reassignment
       // displaces: its deps are stripped so it owns it everywhere.  The `@FR-O-Override` veto
       // is read alone, not `proxy_says_owned`: the strip asks whether a dep list is left, which

@@ -52,14 +52,16 @@ fn waits(r: served::Case, call: text, what: text, most: integer) {
 // interpreted, 46 for 46 compiled, 9 for 29 since.  HOLDS: what is loaded, which was right before too.
 fn test_pages_that_do_not_wait_for_one_another_are_asked_for_together() {
   if !served::ready() { return; }
-  d = served::made(HOLDS, "WROTE true");
+  // (A hash is salted anew in each run, and the salt decides which pages the keys fall on: the same load waits 6 to
+  // 19 times.  With a salt of its own it waits the same each time.)
+  d = served::made(HOLDS, "WROTE true", "export LOFT_HASH_SEED=1");
   for r in served::asked(d, served::Server {}, served::on_both("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096")) {
     backend = served::BACKENDS[r#index]!;
     assert(r.out.contains("KEYS 1 sum=75150\n"), "{backend}: {r}");
     waits(r, "store_load_keys:", backend, 6);
   }
   _ = file("{d}/p.loft").write(file("{served::top()}/tests/scripts/1064-load-keys-text.loft").content() ?? "");
-  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/pack", "P1064_MODE=write"])} {process::path(said::beside())} --no-warnings --native {process::path("{d}/p.loft")}";
+  c: process::Command = "env {process::args(["LOFT_HASH_SEED=1", "LOFT_PERSIST_TEST_PATH={d}/pack", "P1064_MODE=write"])} {process::path(said::beside())} --no-warnings --native {process::path("{d}/p.loft")}";
   assert(c.run(timeout: 60000).stdout.contains("seeded="), d);
   for r in served::asked(d, served::Server {}, served::on_both("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096 LOFT_PERSIST_TEST_PATH=$BASE/pack P1064_MODE=batch")) {
     backend = served::BACKENDS[r#index]!;

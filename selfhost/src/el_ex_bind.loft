@@ -1713,13 +1713,14 @@ fn track_write(e: el::El, vars: el_vars::Vars, v: integer, past: integer) {
     return;
   }
   x = vars.vars[v]!;
-  if x.name.starts_with("_") || x.name.contains("#") || x.value_const || vars.const_bindings.contains(v) || el_types::type_owns(e, el_vars::tp(vars, v), []) {
+  written = el_vars::written_name_of(vars, v);
+  if x.name.starts_with("_") || written.contains("#") || x.value_const || vars.const_bindings.contains(v) || el_types::type_owns(e, el_vars::tp(vars, v), []) {
     return;
   }
   now = el_vars::reads(vars, v);
   for w in vars.writes {
     if w.nr == v && w.reads == now && !x.captured && !vars.captured.contains(v) && !e.referenced_locals.contains(e.context * 65536 + v) {
-      el::diag_past(e, diagnostics::DG_WARNING, "dead-assignment", w.past, "Dead assignment — '{x.name}' is overwritten before being read");
+      el::diag_past(e, diagnostics::DG_WARNING, "dead-assignment", w.past, "Dead assignment — '{written}' is overwritten before being read");
     }
   }
   vars.writes = [for k in vars.writes if k.nr != v { k }] + [el_vars::PlainWrite { nr: v, reads: now, past: past }];

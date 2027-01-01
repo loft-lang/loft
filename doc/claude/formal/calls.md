@@ -346,7 +346,11 @@ static disjointness proof over arguments and reachable fields.
              stands for that place rather than returning a fresh value.
              A result that BORROWS a visible argument — the `{Attr(param)}` return of (O-Move) —
              is not fresh, and (B-Copy) copies it at the bind that takes it, reassigned or
-             chosen by an `if`, on both backends (O-NoDiverge); a return that borrows a
+             chosen by an `if`, on both backends (O-NoDiverge).  Where a drop hook of the
+             callee's own locals may write what is borrowed, the copy is made in the return
+             buffer before the first release instead, so the answer is the value the last
+             expression had (heap.md H-Drop); a function that hands such an answer on does
+             the same.  A return that borrows a
              closure's own capture
              is declined rather than copied (loft#1353).  The return is the JOIN of every
              delivery site, each early `return` and the tail, per specialisation (G-Mono): a
@@ -596,8 +600,12 @@ DESIGN_DECISIONS.md @C123.
   (F-Unread)  a STATEMENT that is a call of a routine answering a value, or a call through
               a function value, reads nothing of that value and is warned
               (`dropped-result`, @C201); `_ = f()` and `_name = f()` drop it on purpose and
-              are not.  A call of a routine declared with no return type, and an operator,
-              answer nothing to read.  It gates under deny-warnings.  The standard library
+              are not.  A call of a routine declared with no return type answers nothing to
+              read.  A statement ended by `;` that calls nothing and writes nothing does
+              nothing, and is warned the same way: a comparison, arithmetic, a logical
+              expression, a name, a field, an element, a literal, a list or a comprehension.
+              One with a call in it (`ready || start();`), or whose value's release runs an
+              `operator drop`, is not.  It gates under deny-warnings.  The standard library
               is not measured, and neither is a package whose declared `loft` floor
               predates the coding standard (`cs_census::MARKERS_SINCE`), as (F-Long).
 
@@ -715,6 +723,33 @@ parser, the two pattern parsers); `Data::reached_from` (`src/data/imports.rs`), 
 `Data::uses_of` and the libraries loaded for a no-`use` file's qualifiers; a file placed from its
 header records its `use`s as its parse would (`Parser::place_header_group`).  Guards:
 `loft-suite/rules/calls/F-Reach/`.
+
+### A file's own name wins over one that `use lib::*` brings in
+
+```
+  (F-Hide)    a function, a type or a constant that file F declares wins, in all of F, over the
+              name that a wildcard `use L::*` of F brings in, whatever kind the library's is and
+              in whatever order the files are read.  One advice at F's definition says that it
+              hides the library's (`hides-import`); that one stays reached as `L::name`, and L
+              keeps its own.  Another file that imports L is not touched.
+                - a name F imports by itself, `use L::(name)`, is not declared again: refused;
+                - two wildcards that bring in one name are refused where it is used (@C98);
+                - an overload set of L is joined by F's definition with parameters of other
+                  types (Disp-Key) and hidden by one with the parameters of a member;
+                - what belongs to a type goes with it: F's own `Rec` hides L's `Rec`, its
+                  methods and what is made of it (`vector<Rec>`), and a function of F hides no
+                  method (F-OneBody).
+```
+
+**In words.** The nearest definition is the one a reader of the file expects, and a library that
+gains a name breaks no program that imports it with `*`.  A name written in the `use` itself is a
+choice made in this file, so a second one of that name is a contradiction, not a shadow.
+
+*Anchors:* `Data::claim_own_names` and `Data::hides` (`src/data/own_names.rs`), asked by
+`Data::import_all`; the names of a file are read before its `use`s are applied
+(`libscan::scan_own_names`); `Parser::advise_hidden_imports`.  Loft in loft:
+`selfhost/src/el_own_names.loft`, `el::hides`.  Guards:
+`../loft-suite/rules/calls/F-Hide/`.
 
 ### Where an item is declared changes nothing a program can observe
 

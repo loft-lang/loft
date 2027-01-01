@@ -1,6 +1,7 @@
 uncarried	0
 port	selfhost/src/el_triggers.loft
 port	selfhost/src/el_def_package.loft
+port	selfhost/src/el_own_names.loft
 registered	@C101	`std::` names the standard library, never a package; the port finds that name taken before it looks for a library.	selfhost/src/lil_new.loft
 registered	@C97	Beside @C98, why `std::` is an escape from a shadowed name; the scan itself only passes it over.
 registered	@PLN13	A plan tag on the reserved `std::`; no plan file is in the repo.

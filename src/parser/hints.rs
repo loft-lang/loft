@@ -401,6 +401,46 @@ impl Parser {
         );
     }
 
+    /// `@FR-H-WriteLocked-Static` — refuse `NAME = …` and `NAME += …` where `NAME`, the statement
+    /// from `start` to the cursor, is a constant whose value stands in its place (a number, a
+    /// character, a boolean, an enum value).  A constant with a store of its own is refused by the
+    /// place it names ([`Self::constant_place`]), and a text by the text assignment.
+    pub(crate) fn refuse_scalar_constant_write(
+        &mut self,
+        start: &crate::lexer::Position,
+        code: &mut Value,
+    ) -> bool {
+        let Some(op) = ["=", "+=", "-=", "*=", "%=", "/="]
+            .into_iter()
+            .find(|op| self.lexer.peek_token(op))
+        else {
+            return false;
+        };
+        let Some(name) = self.lexer.text_between(start, self.lexer.peek_pos()) else {
+            return false;
+        };
+        let d = self.data.def_nr(&name);
+        if d == u32::MAX
+            || self.vars.var(crate::variables::VarName::written(&name)) != u16::MAX
+            || !matches!(self.data.def_type(d), DefType::Constant)
+            || matches!(
+                self.data.def(d).returned.base(),
+                Type::Text(_) | Type::Vector(..)
+            )
+            || self.constant_place(code).is_some()
+        {
+            return false;
+        }
+        self.lexer.has_token(op);
+        if !self.first_pass {
+            self.refuse_constant_write(&name);
+        }
+        let mut value = Value::Null;
+        self.expression(&mut value);
+        *code = Value::Null;
+        true
+    }
+
     /// A library function that writes the vector it is called on, lowered here instead of called:
     /// `insert`, `remove`, `reverse`, `sort`, and the `clear` of a vector whose records others
     /// name.  No argument is bound to its declared `self`, so what the binding asks is asked here,

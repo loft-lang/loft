@@ -319,15 +319,23 @@ fn is_element_or_link(b: ir::Bundle, d: integer) -> boolean {
   nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable" || nm == "OpGetDbRef"
 }
 
+// Whether the operator `nm` writes the record or collection its first argument names.  A part
+// appended in one block (`v += w[a..b]`) and a part kept in place (`v = v[a..b]`, `@FR-Slice-Value`)
+// are such writes: a view written so is a copy (`@FR-B-Copy`).
+pub fn writes_its_first_argument(nm: text) -> boolean {
+  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
+    || nm == "OpAppendVector" || nm == "OpSliceVector" || nm == "OpKeepRange" || nm == "OpKeepVectorRange" || nm == "OpPrependVector"
+    || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
+    || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
+    || nm == "OpReverseVector" || nm == "OpSortVector"
+    || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField"
+}
+
 pub fn find_field_written_vars(b: ir::Bundle, n: ir::Node, written: vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
       nm = b.data.definitions[def_nr]!.name;
-      first = nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
-        || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
-        || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
-        || nm == "OpReverseVector" || nm == "OpSortVector"
-        || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField";
+      first = writes_its_first_argument(nm);
       second = nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpMoveField";
       for a in args {
         if (a#index == 0 && first) || (a#index == 1 && second) {

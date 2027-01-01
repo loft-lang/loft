@@ -7,15 +7,19 @@
 // CHANNEL: the lines the client prints, and the ticks the server counted while its request was out.
 // WITNESS: `udp=true` is printed by the client from the kernel's own word; a value that comes while every datagram is
 // dropped can only have come over the connection.
-// HOLDS: a machine without bash, where each test stops at its first line; each wait has only an upper bound.
+// HOLDS: a machine without bash, where each test stops at its first line; one without python3 or without the library
+// `server`, where the test that needs it says so; each wait has only an upper bound.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use kernel;
 
 const BOTH = ["--interpret", "--native"];
 
-// Starts `v1.loft` with `environment` before it; `hold <text>` waits for a line of it.
+// `hold <text>` waits for a line of the other program.
+const HOLD = `hold() {{ for k in $(seq 400); do grep -q "$1" c && return; sleep 0.1; done; echo "never: $1"; }}; `;
+
+// Starts `v1.loft` with `environment` before it.
 fn client(road: text, environment: text) -> text {
-  "hold() {{ for k in $(seq 400); do grep -q \"$1\" c && return; sleep 0.1; done; echo \"never: $1\"; }}; {environment} \"$2\" {road} --no-warnings --lib \"$3\" v1.loft >c 2>&1 & C=$!; "
+  "{HOLD}{environment} \"$2\" {road} --no-warnings --lib \"$3\" v1.loft >c 2>&1 & C=$!; "
 }
 
 fn told_by_client() -> text {
@@ -89,22 +93,24 @@ fn main() {{
 `
 }
 
-const SLOW = `use server;
-use web;
-fn main() {{
-  s = server::listen_on("127.0.0.1", PORT + 1);
-  println("open");
-  r = s#next;
-  if r != null {{ web::sleep_ms(400); r.respond(200, "hello-engine {{r.path}}"); }}
-  s.close();
-}}
+// Answers one request after 0.4 s.  Python, as the peer of `https_test.loft` is: no library has to be there.
+const SLOW = `import http.server, time
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        time.sleep(0.4)
+        said = ("hello-engine " + self.path).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(said))); self.end_headers(); self.wfile.write(said)
+s = http.server.HTTPServer(("127.0.0.1", PORT + 1), H)
+print("open", flush=True)
+s.handle_request()
 `;
 
 fn test_ticks_go_on_while_a_request_is_out() {
   if !kernel::shell() { return; }
   for b in BOTH {
-    got = kernel::heard(asking("http://127.0.0.1:{{PORT + 1}}/probe"), b, "", "{client("--interpret", "")}hold open; echo >go; wait $G; wait $C; cat c", [SLOW]);
-    if got.contains("component `net`") && got.contains("is not installed") { println(got); return; }
+    got = kernel::heard(asking("http://127.0.0.1:{{PORT + 1}}/probe"), b, "", "{HOLD}command -v python3 >/dev/null || {{ echo 'no python3'; exit; }}; python3 v1.loft >c 2>&1 & C=$!; hold open; echo >go; wait $G; wait $C; cat c", [SLOW]);
+    if got.contains("no python3") { println("not held here: no python3"); return; }
     assert(got.contains("answered 200 [hello-engine /probe] after many\n"), "{b}:\n{got}");
   }
 }
@@ -150,7 +156,8 @@ fn main() {{
 }
 
 // The board of the demo, served by the kernel's loop and by the `server` library's: both players hear the same from
-// either, the one who comes later and asks again included.
+// either, the one who comes later and asks again included.  The library `server` is fetched where it is not there yet, so
+// this is held wherever the registry of libraries can be reached, and says so where it cannot.
 fn test_the_two_servers_of_the_board_say_the_same() {
   if !kernel::shell() { return; }
   script = `open 3 /ws; sleep 0.2; echo "a $(ask 3 1:2,3,5)"; open 4 /ws; echo "b $(hear 4)"; say 3 1:2,3,7; sleep 0.2
@@ -160,8 +167,11 @@ both 1:2,3,5; both 1:4,4,2; both 2:4,4; both 1:7,7,3; both 3:6; echo "b $(ask 4 
   for name in ["server_kernel", "server"] {
     src = file("{source_dir()}/../../tools/audience-demo/{name}.loft").content() ?? "";
     assert(src.contains("port = 18083;"), name);
-    got = kernel::heard(src.replace("18083", "PORT"), "--interpret", "\"$2-components\" net >made 2>&1;", script);
-    if name == "server" && got.contains("component `net`") && got.contains("is not installed") { println(got); return; }
+    got = kernel::heard(src.replace("18083", "PORT"), "--interpret", "\"$2-components\" net >made 2>&1; unset LOFT_OFFLINE;", script);
+    if name == "server" && (got.contains("component `net`") && got.contains("is not installed") || got.contains("ibrary 'server' not found")) {
+      println("not held here: the library `server` or the component `net` is not there\n{got}");
+      return;
+    }
     assert(got.starts_with(want), "{name}:\n{got}");
   }
 }

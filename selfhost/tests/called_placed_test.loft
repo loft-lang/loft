@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a library in another process and a unit on another's stores answer, and what both backends do alike.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// A library that asks for a process of its own (`placement`) answers as one beside the program does.
+fn test_a_library_in_another_process_answers_the_same() { called::holds("calls_placement", 22); }
+
+// A compiled library in the interpreter's own process, on the interpreter's stores.
+fn test_a_compiled_library_on_the_interpreters_stores() { called::holds("calls_hosted_units", 4); }
+
+// Two programs made for both backends: what a keyed collection holds after its writes, worked out by hand, and a
+// function neither has a body for.
+fn test_what_both_backends_do_alike() { called::holds("calls_generated", 3); }

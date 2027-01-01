@@ -672,8 +672,7 @@ pub fn member_changes(e: el::El, from: ir::TypeT, to: ir::TypeT) -> boolean {
   changes_representation(e, from, to) || member_converts(from, to)
 }
 
-// A member declared `boolean` is asked as a flag (loft#3162); an integer and a character are each
-// other's.
+// A member declared `boolean` is asked as a flag (loft#3162).
 pub fn member_converts(from: ir::TypeT, to: ir::TypeT) -> boolean {
   fb = el_types::base(from);
   match el_types::base(to) {
@@ -687,8 +686,6 @@ pub fn member_converts(from: ir::TypeT, to: ir::TypeT) -> boolean {
       TyReference { n: _ } => true,
       _ => false
     },
-    TyCharacter => fb is TyInteger,
-    TyInteger { spec: _ } => fb is TyCharacter,
     _ => false
   }
 }
@@ -777,6 +774,13 @@ pub fn convert(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, s
   guard_range(e, c!, should, guard_source(vars, code, src), should is TyOptional)
 }
 
+// Is one of the two a character and the other an integer?
+fn character_and_number(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  pa = el_types::peel_link(a);
+  pb = el_types::peel_link(b);
+  pa is TyCharacter && pb is TyInteger || pa is TyInteger && pb is TyCharacter
+}
+
 fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, explicit: boolean) -> ir::Node? {
   if src is TyNever {
     return code;
@@ -805,6 +809,10 @@ fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT,
     return null;
   }
   if !plain_scalar(src) || !plain_scalar(should) {
+    return null;
+  }
+  // `@FR-C-Only` — a number is a character, and a character a number, only by an `as`.
+  if !explicit && !e.first_pass && !e.character_number_asked && character_and_number(src, should) {
     return null;
   }
   if !e.first_pass && narrowing_int(src, should) {
@@ -922,6 +930,10 @@ pub fn converts(e: el::El, src: ir::TypeT, should: ir::TypeT) -> boolean {
   }
   // `@FR-Op-EnumNum`: a plain enum reaches an integer slot only by `as`.
   if plain_enum(src) && el_types::base(should) is TyInteger {
+    return false;
+  }
+  // `@FR-C-Only`: a character and a number are each other's only by `as`.
+  if character_and_number(src, should) {
     return false;
   }
   for d in el::possible(e, "OpConv") {
@@ -1389,6 +1401,9 @@ pub fn operator_form_written(e: el::El, form: text, m: integer) -> text {
 // stands where a number is expected — `as` the number type, which takes the variant number.
 // For a function value, `fewer_parameters_cure`.
 pub fn enum_number_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  if character_and_number(from, to) {
+    return if el_types::peel_link(from) is TyCharacter { " — write `as integer` for the character's number" } else { " — write `as character` for the character of that number" };
+  }
   if el_types::base(from) is TyFunction {
     return fewer_parameters_cure(e, from, to);
   }
