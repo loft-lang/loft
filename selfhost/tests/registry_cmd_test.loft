@@ -10,6 +10,7 @@
 // @ARGS: --lib selfhost/crt/src --lib lib/loft_syntax/src --lib lib/process/src --lib lib/loft_testkit/src --lib lib/ansi/src
 use crt_os;
 use lil_registry_cmd;
+use lil_bash;
 use lil_registry_cache;
 use lil_install;
 use process;
@@ -462,13 +463,14 @@ fn test_installs_of_one_package_at_the_same_moment_all_succeed() {
     for n in 0..6 {
       _ = mkdir_all("{d}/p-{round}-{n}");
       c: process::Command = "x";
-      c.argv = ["bash", "-c", "cd \"$1\" && exec \"$2\" install --allow-unsigned race > said 2>&1", "sh", "{d}/p-{round}-{n}", said::beside()];
+      c.argv = [lil_bash::program(), "-c", "exec > \"$1/said\" 2>&1; cd \"$1\" && exec \"$2\" install --allow-unsigned race", "sh", "{d}/p-{round}-{n}", said::beside()];
       c.refused = "";
       began += [c.start()];
     }
     for n in 0..6 {
       p = began[n]!;
-      assert(p.wait(60000) && p.code == 0, "round {round}, program {n}: {p.error}{read("{d}/p-{round}-{n}/said")}");
+      how = if p.wait(60000) { "ended with {p.code}" } else { "still runs after a minute" };
+      assert(how == "ended with 0", "round {round}, program {n} {how}: {p.error}{read("{d}/p-{round}-{n}/said")}");
     }
     kept = "{home}/.loft/registry";
     assert(read("{kept}/race-0.1.0/src/race.loft") == read("{d}/made/race-0.1.0/src/race.loft") && exists("{kept}/race-0.1.0/loft.toml"), "whole");
