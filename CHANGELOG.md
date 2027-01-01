@@ -1380,6 +1380,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list literal whose calls add to the same list keeps its order.**  `v += [f(b), f(b)]`, where `v` is `b.nums` and `f`
+adds to `b.nums`, put the first answer in before the second call ran, so the second saw it: `[5,100,2,100,4]` for
+`[5,100,100,2,3]`.  All parts are worked out first now, for numbers and texts as they were for records.  A literal of
+up to 32 calls is no longer built apart and copied, so leaving out `const` costs nothing there (loft#3745).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 

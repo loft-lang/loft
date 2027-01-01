@@ -148,6 +148,9 @@ pub(super) fn nested_fn_key(at: &crate::lexer::Position) -> (String, u32, u32) {
     (at.file.as_str().to_string(), at.line, at.pos)
 }
 
+/// The most parts a literal may have for their answers to be held in temps of the frame.
+const STAGED_PARTS: usize = 32;
+
 impl Parser {
     /// The store op that writes one NARROW-integer vector element the concrete build sites
     /// emit — [`narrow_elm_write`] with the element in a local; see its doc for the contract.
@@ -6852,6 +6855,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             };
             self.staging_takes_every_call(elm, root, &res)
         };
+        // Where every part is a value of its own that a temp can hold, a part that may change the
+        // destination needs no list built apart: all are evaluated first, in source order, and
+        // the elements are made from the temps.
+        let staged_parts = !self.first_pass
+            && !self.stage_before_elements
+            && !keyed_dest
+            && self.parts_are_own_values(&in_t, &res);
         if !self.first_pass
             && !keyed_dest
             && ((is_field && self.chain_gives_to_a_call())
@@ -6873,6 +6883,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     && res.iter().any(|p| self.value_may_read_vector_place(vec, p)))
                 // (Staged, every such call runs before the first element is made.)
                 || (!self.stage_before_elements
+                    && !staged_parts
                     && (self.literal_part_may_write_destination(
                         vec,
                         val,
@@ -6884,7 +6895,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         &in_t,
                         &res.iter().collect::<Vec<_>>(),
                     )))
-                || (named_elsewhere && !self.stage_before_elements))
+                || (named_elsewhere && !self.stage_before_elements && !staged_parts))
         {
             self.stage_before_elements = false;
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
@@ -6918,6 +6929,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // (Values taken before the first element read it as it stands: no copy of it is kept.)
         let snapshot = if self.stage_before_elements {
             None
+        } else if staged_parts
+            && (named_elsewhere
+                || self.literal_part_may_write_destination(
+                    vec,
+                    val,
+                    is_field,
+                    &res.iter().collect::<Vec<_>>(),
+                ))
+        {
+            let scalar_elem = crate::data::is_scalar(&in_t) || matches!(in_t.base(), Type::Text(_));
+            let mut parts: Vec<&mut Value> = res.iter_mut().collect();
+            Some(self.stage_literal_parts(&in_t, &mut parts, scalar_elem))
         } else {
             let mut parts: Vec<&mut Value> = res.iter_mut().collect();
             self.snapshot_read_destination(vec, val, is_var, is_field, &in_t, &mut parts, true)
@@ -8230,12 +8253,38 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
     }
 
+    /// `@FR-E-Asgn-Compound` — is every part of a literal a value of its own, which a temp holds
+    /// from its evaluation to the append: a scalar or a text, or the answer of a call that
+    /// borrows nothing it was given?  A borrowed answer names a record a later part may change.
+    /// Each temp has a place in the frame, so a long literal is built apart, and so is one whose
+    /// elements run a hook at their end.
+    fn parts_are_own_values(&self, in_t: &Type, parts: &[Value]) -> bool {
+        parts.len() <= STAGED_PARTS
+            && crate::keys::append_staging_enabled()
+            && (crate::data::is_scalar(in_t)
+                || matches!(in_t.base(), Type::Text(_))
+                || !self.data.type_owns_droppable_anywhere(in_t)
+                    && parts.iter().all(|p| {
+                        self.stages_as_a_call(p, in_t)
+                            && matches!(p.unspan(), Value::Call(d, _) if {
+                                let def = self.data.def(*d);
+                                let params = def.attributes();
+                                !def.name().starts_with("Op")
+                                    && !def.returned_ref
+                                    && def.returned().depend().iter().all(|&a| {
+                                        params.get(usize::from(a)).is_some_and(|p| p.hidden)
+                                    })
+                            })
+                    }))
+    }
+
     /// `@FR-E-Asgn-Compound` — may a call in `parts` change the collection `dest` through a name
     /// this function does not see: the caller's closure behind a function value, or another
     /// argument that holds the same collection?  An element made in its place before such a call
     /// is written into a block the collection has left.  Only a destination the caller can reach (an
-    /// argument, a capture, a view) has another name, and only an element that is a record of its
-    /// own is made first: a number or a text is evaluated before it is pushed.
+    /// argument, a capture, a view) has another name.  An element that is a record of its own is
+    /// made before the call; a number or a text is evaluated before it is pushed, so there only
+    /// the parts behind the first one meet an element already pushed.
     fn written_by_another_name(
         &self,
         vec: u16,
@@ -8245,7 +8294,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         in_t: &Type,
         parts: &[Value],
     ) -> bool {
-        if crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_)) {
+        if parts.len() < 2 && (crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_)))
+        {
             return false;
         }
         let root = if is_field {
@@ -8694,7 +8744,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     }
                     _ => in_t.clone(),
                 };
+                // (A record without text or lists is copied flat, or never leaves the C stack.)
+                let gives_away = self.call_gives_away_its_store(part)
+                    && in_t
+                        .base()
+                        .heap_def_nr()
+                        .is_some_and(|d| self.database.owns_heap(self.data.def(d).known_type()));
                 let tmp = self.vars.work_refs_p2(&tp, &mut self.lexer);
+                if gives_away {
+                    self.staged_answers.push(tmp);
+                }
                 temps.push(crate::data::v_set(
                     tmp,
                     std::mem::replace(part, Value::Var(tmp)),
@@ -10697,6 +10756,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // element's values ahead of the FIRST mint, in source order — the second element's
         // read must see what the destination held before the first was filed.
         // So does an append whose values call what may change the list by another name.
+        let staged_answers = std::mem::take(&mut self.staged_answers);
         let stage_all = std::mem::take(&mut self.stage_before_elements)
             || !self.first_pass
                 && crate::keys::append_staging_enabled()
@@ -10941,13 +11001,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     // the plain-variable assignment path.  Suppressed
                     // under WASM where frame yield/resume creates store
                     // aliases that cannot yet be tracked.
+                    // The answer of a staged call is read by this copy alone.
+                    let staged = match p.unspan() {
+                        Value::Var(v) if staged_answers.contains(v) => Some(*v),
+                        _ => None,
+                    };
                     #[cfg(not(feature = "wasm"))]
-                    let free_source_bit: i32 =
-                        if !self.first_pass && self.call_gives_away_its_store(p) {
-                            0x8000
-                        } else {
-                            0
-                        };
+                    let free_source_bit: i32 = if !self.first_pass
+                        && (staged.is_some() || self.call_gives_away_its_store(p))
+                    {
+                        0x8000
+                    } else {
+                        0
+                    };
                     #[cfg(feature = "wasm")]
                     let free_source_bit: i32 = 0;
                     let type_nr = if self.first_pass {
@@ -11003,7 +11069,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     // store had taken the slot.  The work-ref stops naming it here.
                     if free_source_bit != 0
                         && !self.first_pass
-                        && let Some(w) = object_work_ref(p, &self.vars)
+                        && let Some(w) = staged.or_else(|| object_work_ref(p, &self.vars))
                         && !append_source_disarm_off()
                     {
                         ls.push(v_set(w, self.cl("OpNullRefSentinel", &[])));

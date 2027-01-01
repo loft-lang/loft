@@ -874,12 +874,12 @@ pub fn replaced_by_list(e: el::El, vars: el_vars::Vars, place: ir::Node, src: ir
 }
 
 // A literal built apart, `built`, filed in the keyed field `place`: `=` replaces what it held
-// (`vars.keyed_stage_len` says the clear is made), `+=` adds to it.
+// (`vars.staging.keyed` says the clear is made), `+=` adds to it.
 pub fn filed_apart(e: el::El, vars: el_vars::Vars, place: ir::Node, built: ir::Node, inner: ir::TypeT, replaces: boolean) -> Ex {
   if replaces {
     whole = replaced_by_list(e, vars, place, built, inner);
     if whole != null {
-      vars.keyed_stage_len = -1;
+      vars.staging.keyed = -1;
       return whole!;
     }
   } else {
