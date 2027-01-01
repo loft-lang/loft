@@ -23,7 +23,6 @@ use el_walk_places;
 use el_walk_rec;
 use el_walk_replace;
 use own;
-use per_file;
 use ir_pass_tree;
 use el_ex_substitute;
 
@@ -3606,7 +3605,8 @@ pub fn register_moved_vector_walks(e: el::El) {
   grow_map: vector<el_walk_effects::FnEffects> = [];
   el_walk_effects::build_vector_effect_maps(e, op_ids, fn_values, reorder_map, move_map, grow_map);
   shared_at_calls = param_pairs_shared_at_calls(e);
-  if per_file::write_dir() != "" || per_file::check_dir() != "" {
+  // What one file asks another's functions is answered from these, also where no header is written.
+  if e.placed.per_file {
     e.placed.walk_effects = el_walk_effects::header_texts(e, op_ids, fn_values);
   }
   el_place_list_form::declare_asked_forms(e);

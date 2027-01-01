@@ -507,7 +507,8 @@ match s {
 Each pattern binds from its own variant, and the body runs for whichever one matched.  A name
 every pattern binds takes the join of its types (`integer` and `u8` give `integer`); types with
 no join are refused, naming the capture (`@FR-P-Alt-Same`).  A name only some patterns bind is
-nullable in the body (`@FR-P-Alt-Diff`): `Circle { r } | Pt => r ?? 0`.  A rename links fields
+nullable in the body (`@FR-P-Alt-Diff`): `Circle { r } | Pt => r ?? 0`.  `null` may be one of them,
+over any kind of value: `1 | null`, `Red | null`, `w: Circle { r } | null`.  A rename links fields
 of different names into one variable: `Circle { r }, Rect { w: r, h } => r`.  A guard after the
 last pattern applies to whichever one matched.  A multi-pattern arm takes enum variants and,
 over a tuple subject, whole tuple patterns — so one arm covers both orders of a pair:

@@ -577,3 +577,49 @@ fn main() { all(); println("end"); }
     }
     let _ = fa::remove_dir_all(&base);
 }
+
+/// `@FR-R-LentAnswer`, `@FR-B-Copy` — a list an answer lends is no copy, which an identity test
+/// tells.  The test may come into another file later, and the unit that asks for the list is kept
+/// then: what it hands to that file it must have copied before.
+///
+/// @falsified-at: eae5f7867a — none: that build lends no answer.  With `ToldCopies` reading the
+///   whole program in a per-file build the second run answers true.
+///   CHANNEL: the program's output.  WITNESS: `["true"]` for `["false"]`.
+///   HOLDS: the first run, before the file has the test.
+#[test]
+fn a_list_handed_to_another_file_is_a_copy_before_that_file_asks_which_it_is() {
+    let dir = std::env::temp_dir().join(format!("loft-carry-asks-{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("scratch");
+    let holds = |test: &str| {
+        let text = format!(
+            "use aa;\npub fn holds(l: vector<aa::C>, x: aa::C) -> boolean {{\n  \
+             for c in l {{ if {test} {{ return true; }} }}\n  false\n}}\n"
+        );
+        fa::write(dir.join("lib/ab.loft"), text).expect("a source");
+    };
+    for (file, text) in [
+        (
+            "lib/aa.loft",
+            "pub struct C { pub n: integer }\npub struct H { pub l: vector<C> }\n",
+        ),
+        (
+            "lib/ac.loft",
+            "use aa;\nuse ab;\nfn give(h: aa::H) -> vector<aa::C> { h.l }\n\
+             pub fn ask(h: aa::H) -> boolean { l = give(h); ab::holds(l, h.l[0]!) }\n",
+        ),
+        (
+            "main.loft",
+            "use aa;\nuse ac;\n\
+             fn main() { println(\"{ac::ask(aa::H { l: [aa::C { n: 1 }] })}\"); }\n",
+        ),
+    ] {
+        fa::write(dir.join(file), text).expect("a source");
+    }
+    let env = ("LOFT_C_REFUSE", "none");
+    holds("c.n > x.n");
+    assert_eq!(run(&dir, env), ["false"], "no test of identity");
+    holds("&c == &x");
+    assert_eq!(run(&dir, env), ["false"], "the test came in later");
+    let _ = fa::remove_dir_all(&dir);
+}

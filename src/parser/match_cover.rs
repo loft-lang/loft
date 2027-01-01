@@ -39,6 +39,15 @@ impl Cover {
         Cover::Named(name.to_string(), Vec::new())
     }
 
+    /// Is the absent value among what this takes by name (`null`, `1 | null`)?
+    pub(super) fn takes_null(&self) -> bool {
+        match self {
+            Cover::Any(of) => of.iter().any(Cover::takes_null),
+            Cover::Named(name, _) => name == "null",
+            _ => false,
+        }
+    }
+
     /// The patterns an alternation lists, each a row of its own.
     fn alternatives(self) -> Vec<Cover> {
         match self {
@@ -389,21 +398,6 @@ impl Parser {
             return Some(Cover::Span(true, i64::from(c), i64::from(c)));
         }
         self.lexer.has_cstring().map(Cover::Text)
-    }
-
-    /// `warn_unreachable` for the arm of a plain struct, whose rows name no variant.
-    pub(super) fn warn_unreachable_rows(
-        &mut self,
-        earlier: &[StructRow],
-        arm: &[StructRow],
-        at: Option<&Position>,
-    ) {
-        let whole = |row: &StructRow| Cover::Named("_".to_string(), row.clone());
-        if let Some(at) = at {
-            let earlier: Vec<Cover> = earlier.iter().map(whole).collect();
-            let arm: Vec<Cover> = arm.iter().map(whole).collect();
-            self.warn_unreachable(&earlier, &arm, at);
-        }
     }
 
     /// `@FR-M-Match` — selection takes the first arm that matches, so an arm whose every pattern
