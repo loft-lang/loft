@@ -57,7 +57,8 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   one hold the call hands over (`@FR-G-Hold`).  Two releases, or a read after one, is a finding;
   a frame live at an exit is not, as a holder's cascade may release it.  A step (`g#next`)
   answers a record or vector the consumer owns; a look (`peek(g)`) answers a view of the
-  cursor's store.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
+  cursor's store, and a closure in a tuple that a step answers stays the generator's
+  (`…_NO_KEPT_ADVANCE=1`).  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
   A step after the end of a closure the frame reads is one too (`@FR-G-Call`, `…_NO_FRAME_CLOSURE=1`).
 - **Call, factory** — a call to a function answering a closure that captures some of its
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
