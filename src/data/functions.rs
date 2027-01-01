@@ -174,7 +174,7 @@ impl Data {
     }
 
     /// The members of overload set `main`; none when it is no set.
-    pub(super) fn set_members(&self, main: u32) -> Vec<u32> {
+    pub(crate) fn set_members(&self, main: u32) -> Vec<u32> {
         if main == u32::MAX || self.def(main).def_type != DefType::Dynamic {
             return Vec::new();
         }

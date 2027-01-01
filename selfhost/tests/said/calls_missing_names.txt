@@ -1257,3 +1257,15 @@ fn main() {
 }
 --- loft 0 --interpret --errors=compact e.loft
 0 5 7  3 false 0 Red 7 0 0 7 0 true true 1
+=== a_successor_with_two_forms
+--- file e.loft
+fn old_f(a: text) -> integer { new_f(a) }
+#superseded "new_f"
+
+fn new_f(a: integer) -> integer { a }
+
+fn new_f(a: text) -> integer { len(a) }
+
+fn main() { println("{new_f("abc")} {new_f(4)}"); }
+--- loft 0 --interpret --errors=compact e.loft
+3 4
