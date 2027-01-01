@@ -40,8 +40,14 @@ The named part is a copy of itself and of all below it, at each level.  That is 
 value, and the copy is left out only where nothing may write the original meanwhile.  A function value may have captured
 the tree, so `const` in its type does not say that it leaves the tree alone.
 
-In the C of `cgen` with all seven handed down, 30 functions make such a copy that they did not make before, some of a
-plan of the whole program.  Each gets the place itself in the call, or a `&` link, before `expr` is handed down.
+Counted in the C of `cgen`, the copies fall with the seven handed down: 1957 places where there were 3638, and 67 MB of
+C where there were 77.  Most functions of the circle had a second body, which the compiler no longer makes.  In 25
+functions one or two copies come in: a node that gets a name in a function that also takes `Cx`, which now holds
+functions.  None is rewritten to get round the compiler; loft-lang/loft#3171 holds the two forms.
+
+Three plans of the whole program were the answer of a function (`cgen_vr::plan`, `cgen_apart::plan`, `value_plan`) and
+would have been copied at each call.  They are asked for by `ask_plan` and `ask_value_plan` now, and read where they lie.
+A link held over a call that reaches a writer above is named anew behind it (`@FR-B-Ref-Repoint`).
 
 The other way, moving the callers up, was looked at first: 27 files call `expr`, so they would all have to become one.
 

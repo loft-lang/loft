@@ -21,9 +21,9 @@ use opt_facts;
 use opt_push;
 use opt_range;
 use opt_non_sentinel;
-use cgen_fn;
 use cgen_names;
 use cgen_ask;
+use cgen_arg;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -162,7 +162,7 @@ pub fn hold_vectors(x: Cx, w: W, lp: ir::Block, ind: integer) -> opt_hoist::Loop
     }
     kept = w.pending;
     w.pending = [];
-    read = cgen_fn::expr(x, w, sc.call, ind);
+    read = x.up.expr(x, w, sc.call, ind);
     nested = w.pending;
     w.pending = kept;
     for t in nested {
@@ -208,7 +208,7 @@ pub fn hold_vectors(x: Cx, w: W, lp: ir::Block, ind: integer) -> opt_hoist::Loop
     }
     saved = w.pending;
     w.pending = [];
-    e = cgen_fn::expr(x, w, v.vector, ind);
+    e = x.up.expr(x, w, v.vector, ind);
     inner = w.pending;
     w.pending = saved;
     for t in inner {
@@ -244,7 +244,7 @@ pub fn hold_pushes(x: Cx, w: W, lp: ir::Block, verdict: opt_hoist::LoopHoist, in
     }
     saved = w.pending;
     w.pending = [];
-    e = cgen_fn::expr(x, w, p.vector, ind);
+    e = x.up.expr(x, w, p.vector, ind);
     inner = w.pending;
     w.pending = saved;
     for t in inner {
@@ -270,7 +270,7 @@ pub fn hold_pushes(x: Cx, w: W, lp: ir::Block, verdict: opt_hoist::LoopHoist, in
     }
     saved = w.pending;
     w.pending = [];
-    e = cgen_fn::expr(x, w, p.vector, ind);
+    e = x.up.expr(x, w, p.vector, ind);
     inner = w.pending;
     w.pending = saved;
     for t in inner {
@@ -289,7 +289,7 @@ pub fn hold_pushes(x: Cx, w: W, lp: ir::Block, verdict: opt_hoist::LoopHoist, in
 // `push_bits`: the value a scalar push writes, as the bits its header routine takes; the
 // routine in `put`.
 fn push_bits(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, put: &text) -> text {
-  val = cgen_fn::expr(x, w, args[len(args) - 1], ind);
+  val = x.up.expr(x, w, args[len(args) - 1], ind);
   if name == "OpPushInt" {
     put = "loft_ph_put8";
     return "(uint64_t) {as_int(w, val)}";
@@ -909,7 +909,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     if counted != "" {
       return E { code: "({held_proof(x, w, args[0], h)}, loft_vh_at_ref(cx, {h}, {size}, {counted}))", kind: K_REF };
     }
-    i = as_index(w, cgen_fn::expr(x, w, args[2], ind));
+    i = as_index(w, x.up.expr(x, w, args[2], ind));
     guard = guard_index(x, w, args[2]);
     if guard == 1 {
       return E { code: "({held_proof(x, w, args[0], h)}, loft_vh_at_ref(cx, {h}, {size}, {i}))", kind: K_REF };
@@ -918,7 +918,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     index = if guard == 0 { i } else { index_arg(x, w, args[2], i, nn) };
     proof = held_proof(x, w, args[0], h);
     if name == "OpGetVector" {
-      return E { code: "({proof}, loft_vh_get_at{nn}(cx, {h}, {size}, {index}, {cgen_fn::site(w)}))", kind: K_REF };
+      return E { code: "({proof}, loft_vh_get_at{nn}(cx, {h}, {size}, {index}, {cgen_arg::site(w)}))", kind: K_REF };
     }
     return E { code: "({proof}, loft_vh_get{nn}(cx, {h}, {size}, {index}))", kind: K_REF };
   }
@@ -947,7 +947,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     if counted != "" {
       return E { code: "({held_proof(x, w, el.vec, held)}, {if name == "OpGetInt" { "loft_vh_at_int" } else { "loft_vh_at_float" }}(cx, {held}, {size}, {counted}, {fld}))", kind: k };
     }
-    i = as_index(w, cgen_fn::expr(x, w, el.idx, ind));
+    i = as_index(w, x.up.expr(x, w, el.idx, ind));
     if vf_raw {
       return E { code: cgen_ask::access(name, held, size, fld, i, "", false), kind: k };
     }
@@ -959,7 +959,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     if fits != "" {
       raw = if name == "OpGetInt" { "loft_vh_at_int" } else { "loft_vh_at_float" };
       checked = if name == "OpGetInt" { "loft_vh_get_int" } else { "loft_vh_get_float" };
-      return E { code: "({held_proof(x, w, el.vec, held)}, {fits} ? {raw}(cx, {held}, {size}, {i}, {fld}) : {checked}{if el.report { "_at" } else { "" }}(cx, {held}, {size}, {i}, {fld}{if el.report { ", {cgen_fn::site(w)}" } else { "" }}))", kind: k };
+      return E { code: "({held_proof(x, w, el.vec, held)}, {fits} ? {raw}(cx, {held}, {size}, {i}, {fld}) : {checked}{if el.report { "_at" } else { "" }}(cx, {held}, {size}, {i}, {fld}{if el.report { ", {cgen_arg::site(w)}" } else { "" }}))", kind: k };
     }
     nn = "_lt";
     index = if guard == 0 { i } else { index_arg(x, w, el.idx, i, nn) };
@@ -970,7 +970,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return E { code: "({proof}, {f.replace("loft_vh_", "loft_ph_")}(cx, &{held[16..held.size() - 1]}, {size}, {index}, {fld}))", kind: k };
     }
     if el.report {
-      return E { code: "({proof}, {f}_at{nn}(cx, {held}, {size}, {index}, {fld}, {cgen_fn::site(w)}))", kind: k };
+      return E { code: "({proof}, {f}_at{nn}(cx, {held}, {size}, {index}, {fld}, {cgen_arg::site(w)}))", kind: k };
     }
     return E { code: "({proof}, {f}{nn}(cx, {held}, {size}, {index}, {fld}))", kind: k };
   }
@@ -994,7 +994,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     fld = cgen_ask::literal(w, args[1], "field") ?? return none();
     proof = held_proof(x, w, el.vec, held);
     counted = counter_index(x, w, el.idx, held);
-    i = if counted != "" { "" } else { as_index(w, cgen_fn::expr(x, w, el.idx, ind)) };
+    i = if counted != "" { "" } else { as_index(w, x.up.expr(x, w, el.idx, ind)) };
     guard = if counted != "" || vf_raw { -1 } else { guard_index(x, w, el.idx) };
     nn = "_lt";
     index = if counted != "" || vf_raw { "" } else if guard >= 0 { i } else { index_arg(x, w, el.idx, i, nn) };
@@ -1004,7 +1004,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       "loft_vh_at_addr(cx, {held}, {size}, {i})"
     } else if guard == 1 {
       "loft_vh_at_addr(cx, {held}, {size}, {index})"
-    } else if el.report { "loft_vh_addr_at{nn}(cx, {held}, {size}, {index}, {cgen_fn::site(w)})" } else { "loft_vh_addr{nn}(cx, {held}, {size}, {index})" };
+    } else if el.report { "loft_vh_addr_at{nn}(cx, {held}, {size}, {index}, {cgen_arg::site(w)})" } else { "loft_vh_addr{nn}(cx, {held}, {size}, {index})" };
     if count == 3 {
       min = cgen_ask::literal(w, args[2], "minimum") ?? return none();
       return E { code: "({proof}, {reader}(cx, {addr}, {fld}, {c_long(min)}))", kind: kind };
@@ -1026,8 +1026,8 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     size = cgen_ask::literal(w, el.size, "element size") ?? return none();
     fld = cgen_ask::literal(w, args[1], "field") ?? return none();
     pair = [el.idx, args[2]];
-    i = as_index(w, cgen_fn::arg(x, w, pair, 0, ind));
-    value = as_bool(w, cgen_fn::arg(x, w, pair, 1, ind));
+    i = as_index(w, cgen_arg::arg(x, w, pair, 0, ind));
+    value = as_bool(w, cgen_arg::arg(x, w, pair, 1, ind));
     return E { code: "({held_proof(x, w, el.vec, held)}, {cgen_ask::access(name, held, size, fld, i, value, true)})", kind: K_VOID };
   }
   if (name == "OpSetInt" || name == "OpSetFloat" || name == "OpSetSingle" || name == "OpSetInt4Raw") && count == 3 {
@@ -1043,8 +1043,8 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     size = cgen_ask::literal(w, el.size, "element size") ?? return none();
     fld = cgen_ask::literal(w, args[1], "field") ?? return none();
     pair = [el.idx, args[2]];
-    i = as_index(w, cgen_fn::arg(x, w, pair, 0, ind));
-    value = cgen_fn::arg(x, w, pair, 1, ind);
+    i = as_index(w, cgen_arg::arg(x, w, pair, 0, ind));
+    value = cgen_arg::arg(x, w, pair, 1, ind);
     f = if name == "OpSetInt" { "loft_vh_set_int" } else if name == "OpSetInt4Raw" { "loft_vh_set_u32" } else if name == "OpSetSingle" { "loft_vh_set_single" } else { "loft_vh_set_float" };
     code = if name == "OpSetFloat" { as_float(w, value) } else if name == "OpSetSingle" { as_single(w, value) } else { as_int(w, value) };
     if vf_raw {
@@ -1065,7 +1065,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     nn = "_lt";
     index = if guard == 0 { i } else { index_arg(x, w, el.idx, i, nn) };
     if el.report {
-      return E { code: "({proof}, {f}_at{nn}(cx, {held}, {size}, {index}, {fld}, {code}, {cgen_fn::site(w)}))", kind: K_VOID };
+      return E { code: "({proof}, {f}_at{nn}(cx, {held}, {size}, {index}, {fld}, {code}, {cgen_arg::site(w)}))", kind: K_VOID };
     }
     return E { code: "({proof}, {f}{nn}(cx, {held}, {size}, {index}, {fld}, {code}))", kind: K_VOID };
   }

@@ -26,7 +26,7 @@ registered	@PLN206	The port writes no table of loop heads for a compiled routine
 registered	loft#1309	The port writes `OpCoroutineExhausted` through its ordinary operator path, which pushes the generator once; it has no special arm that could push it twice.
 registered	@FR-G-Hold	The port refuses a write through a `&iterator` link: `set_link`'s catch-all stops the writer ("not written yet: a write through a link to …"), so the displaced hold's release has no twin.
 registered	tests/trace_switches.rs	The port keeps its bind rows in memory (`lower.loft`'s `binds`) and writes no trace file, so the arming convention that test checks has no twin.
-registered	@FR-H-FreeNull	The port writes the kept free against the null sentinel as a plain free and its reset in its C reference writer and buffer guards.	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-H-FreeNull	The port writes the kept free against the null sentinel as a plain free and its reset in its C reference writer and buffer guards.	lib/loft_cgen/src/cgen_refop.loft
 registered	@PLN114	a debug-build assert that a tuple call argument lands at its packed offsets; the port needs no twin
 registered	loft#1178	an internal-consistency stop comparing a call's argument slots with the callee's attributes, reached only on a compiler defect; the port needs no twin
 registered	loft#1188	an internal-consistency stop comparing a call's argument slots with the callee's attributes, reached only on a compiler defect; the port needs no twin

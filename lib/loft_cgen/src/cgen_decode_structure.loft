@@ -22,10 +22,8 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen_fn;
 use cgen_names;
 use cgen_types;
-use cgen_text;
 use cgen_parallel;
 use loop_shape;
 use opt_names;
@@ -35,8 +33,9 @@ use opt_decode_structure;
 use opt_decode_structure_scan::(Consumer, R_NONE, R_T, R_D);
 use opt_decode_structure_scan;
 use cgen_decode_view;
-use cgen_unit;
 use cgen_ask;
+use cgen_arg;
+use cgen_epilogue;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -359,7 +358,7 @@ fn position_args(x: Cx, w: W, p: Producer, args: vector<ir::Node>, ind: integer)
         rust = p.param_rust[pv#index]!;
       }
     }
-    e = cgen_fn::expr(x, w, a, ind);
+    e = x.up.expr(x, w, a, ind);
     out += [as_shape(w, e, param_ctype(rust))];
   }
   out.join(", ")
@@ -376,15 +375,15 @@ fn shape_return(x: Cx, w: W, p: Producer, ops: vector<ir::Node>, ind: integer) {
   x0 = "INT64_C(0)";
   x1 = "INT64_C(0)";
   if form.slot == SLOT_NUM {
-    num = cgen_fn::expr(x, w, form.num, ind);
+    num = x.up.expr(x, w, form.num, ind);
     x0 = if num.kind == K_BOOL || num.kind == K_COND { "(int64_t) {as_bool(w, num)}" } else { as_shape(w, num, "int") };
   } else if form.slot == SLOT_TEXT {
-    test = as_cond(w, cgen_fn::expr(x, w, form.guard, ind));
+    test = as_cond(w, x.up.expr(x, w, form.guard, ind));
     lo_t = temp(w, "int");
     hi_t = temp(w, "int");
     line(w, ind, "if ({bare(test)}) {{");
-    lo = as_shape(w, cgen_fn::expr(x, w, form.lo, ind + 1), "int");
-    hi = as_shape(w, cgen_fn::expr(x, w, form.hi, ind + 1), "int");
+    lo = as_shape(w, x.up.expr(x, w, form.lo, ind + 1), "int");
+    hi = as_shape(w, x.up.expr(x, w, form.hi, ind + 1), "int");
     line(w, ind + 1, "{lo_t} = {lo};");
     line(w, ind + 1, "{hi_t} = {hi};");
     line(w, ind, "}} else {{");
@@ -405,7 +404,7 @@ fn shape_return(x: Cx, w: W, p: Producer, ops: vector<ir::Node>, ind: integer) {
       }
     }
     if at >= 0 {
-      field = cgen_fn::expr(x, w, form.sc_val[at]!, ind);
+      field = x.up.expr(x, w, form.sc_val[at]!, ind);
       members += [as_shape(w, field, param_ctype(sc.rust))];
     } else {
       members += ["0"];
@@ -480,7 +479,7 @@ fn consumer_if(x: Cx, w: W, v: ir::Node, cond: ir::Node, then_v: ir::Node, else_
     return false;
   }
   for item in tp.prelude {
-    cgen_fn::stmt(x, w, item, ind);
+    x.up.stmt(x, w, item, ind);
     if w.why != "" {
       return true;
     }
@@ -495,16 +494,16 @@ fn consumer_if(x: Cx, w: W, v: ir::Node, cond: ir::Node, then_v: ir::Node, else_
   }
   if len(tp.prelude) == 0 {
     w.ps.bypass = true;
-    cgen_fn::stmt(x, w, v, ind);
+    x.up.stmt(x, w, v, ind);
     w.ps.bypass = false;
   } else {
-    guard = as_cond(w, cgen_fn::expr(x, w, tp.tail, ind));
+    guard = as_cond(w, x.up.expr(x, w, tp.tail, ind));
     if w.why == "" {
       line(w, ind, "if ({bare(guard)}) {{");
-      cgen_fn::stmt(x, w, then_v, ind + 1);
+      x.up.stmt(x, w, then_v, ind + 1);
       if w.why == "" && !(loop_shape::unspan(else_v) is NdNull) {
         line(w, ind, "}} else {{");
-        cgen_fn::stmt(x, w, else_v, ind + 1);
+        x.up.stmt(x, w, else_v, ind + 1);
       }
       if w.why == "" {
         line(w, ind, "}}");
@@ -548,7 +547,7 @@ fn return_expr(x: Cx, w: W, p: Producer, c: Consumer, r: ir::Node, ind: integer)
       tp = opt_decode_structure_scan::tag_test_with_prelude(x.b, cond);
       if tp.ok && is_rep_expr(x, w, c, tp.subject) {
         for item in tp.prelude {
-          cgen_fn::stmt(x, w, item, ind);
+          x.up.stmt(x, w, item, ind);
           if w.why != "" {
             return;
           }
@@ -560,7 +559,7 @@ fn return_expr(x: Cx, w: W, p: Producer, c: Consumer, r: ir::Node, ind: integer)
           w.ps.shape_x += [ir::NdVar { n: tp.alias }];
           w.ps.shape_s += [s];
         }
-        guard = as_cond(w, cgen_fn::expr(x, w, tp.tail, ind));
+        guard = as_cond(w, x.up.expr(x, w, tp.tail, ind));
         if w.why != "" {
           if tp.alias >= 0 {
             w.ps.shape_x.remove(len(w.ps.shape_x) - 1);
@@ -586,7 +585,7 @@ fn return_expr(x: Cx, w: W, p: Producer, c: Consumer, r: ir::Node, ind: integer)
         line(w, ind, "}}");
         return;
       }
-      guard = as_cond(w, cgen_fn::expr(x, w, cond, ind));
+      guard = as_cond(w, x.up.expr(x, w, cond, ind));
       if w.why != "" {
         return;
       }
@@ -609,7 +608,7 @@ fn return_expr(x: Cx, w: W, p: Producer, c: Consumer, r: ir::Node, ind: integer)
         }
         for o in ops {
           if o#index < len(ops) - 1 {
-            cgen_fn::stmt(x, w, o, ind);
+            x.up.stmt(x, w, o, ind);
             if w.why != "" {
               return;
             }
@@ -851,7 +850,7 @@ fn set(x: Cx, w: W, p: Producer, c: Consumer, v: integer, rhs: ir::Node, ind: in
         }
       }
       if at >= 0 {
-        e = cgen_fn::expr(x, w, vals[at]!, ind);
+        e = x.up.expr(x, w, vals[at]!, ind);
         members += [as_shape(w, e, param_ctype(sc.rust))];
       } else {
         members += ["0"];
@@ -887,11 +886,11 @@ fn twin_call(x: Cx, w: W, p: Producer, c: Consumer, g: integer, args: vector<ir:
     if !(cgen_types::base(ptype) is TyRefVar) {
       continue;
     }
-    pa = cgen_fn::place_arg(x, w, a, ptype, ind);
+    pa = cgen_arg::place_arg(x, w, a, ptype, ind);
     if w.why != "" {
       return "";
     }
-    xs[i] = if pa != "" { pa } else { cgen_fn::link_arg(x, w, a, shapes[i]!, true, ind) };
+    xs[i] = if pa != "" { pa } else { cgen_arg::link_arg(x, w, a, shapes[i]!, true, ind) };
   }
   for a in args {
     i = a#index;
@@ -905,7 +904,7 @@ fn twin_call(x: Cx, w: W, p: Producer, c: Consumer, g: integer, args: vector<ir:
     } else if opt_decode_structure_scan::rep_of_var(gc!, v) != R_NONE {
       xs[i] = rep_value(x, w, p, c, a, ind);
     } else {
-      e = cgen_fn::expr(x, w, a, ind);
+      e = x.up.expr(x, w, a, ind);
       xs[i] = as_shape(w, e, shapes[i]!);
     }
   }
@@ -1076,7 +1075,7 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
     if o#index < wk.body_from || (loop_shape::unspan(o) is NdLine) {
       continue;
     }
-    cgen_fn::stmt(x, w, o, 1);
+    x.up.stmt(x, w, o, 1);
     if w.why != "" {
       break;
     }
@@ -1200,67 +1199,13 @@ pub fn closure_functions(w: W, prologue: text) -> vector<text> {
     }
     inner = "{c.text}    {PSC_OUT}\n    {EPILOGUE_MARK}\n    return 0;\n";
     inner = inner.replace(PSC_OUT, out_lines);
-    bodies += cgen_text::expand_epilogues_in(w, inner);
+    bodies += cgen_epilogue::expand_epilogues_in(w, inner);
     bodies += "}}\n";
   }
   [decls, bodies]
 }
 
 // ---- the positional functions of the unit ----------------------------------------------------
-
-// `ps_functions`: the producers' shape, walk and slow-text twins and the consumers' twins,
-// written before the program's.  Their frame wrappers' prototypes and bodies go to `protos` and
-// `bodies`, their `__fr` bodies to the unit's; "" or why one of them cannot be written.
-pub fn functions(x: Cx, protos: &text, bodies: &text) -> text {
-  cgen_decode_view::plans(x);
-  p = x.ps;
-  producers: vector<integer> = [for pr in p.producers { pr.d }];
-  producers.sort();
-  for pd in producers {
-    pr = opt_decode_structure::producer_of(p, pd)!;
-    why = function(x, pd, PS_SHAPE, 0, 0, protos, bodies);
-    if why != "" {
-      return why;
-    }
-    for k in p.walks {
-      if k.pd == pd {
-        why = function(x, pd, PS_WALK, k.off, k.vtp, protos, bodies);
-        if why != "" {
-          return why;
-        }
-      }
-    }
-    slow_text(x, pr, protos, bodies);
-  }
-  consumers: vector<integer> = [];
-  for c in p.consumers {
-    if twin(x, c.d) {
-      consumers += [c.d];
-    }
-  }
-  consumers.sort();
-  for d in consumers {
-    why = function(x, d, PS_CONSUMER, 0, 0, protos, bodies);
-    if why != "" {
-      return why;
-    }
-  }
-  ""
-}
-
-// One positional twin (`ps_function`): its prototype and its framed body (`framed_plain`), the
-// body's own declaration and definition with the unit's bodies.
-fn function(x: Cx, d: integer, mode: integer, off: integer, vtp: integer, protos: &text, bodies: &text) -> text {
-  wr = cgen_fn::write_positional(x, d, mode, off, vtp);
-  if wr.refused != "" {
-    return "{wr.name}: {wr.refused}";
-  }
-  x.gen_decls += ["static {wr.ret} {wr.name}__fr({wr.list});\n"];
-  x.gen_bodies += ["\n{wr.text}"];
-  protos += "static {wr.ret} {wr.name}({wr.list});\n";
-  bodies += "\nstatic {wr.ret} {wr.name}({wr.list}) {{\n{cgen_unit::wrapper(x, d, wr, "")}}}\n";
-  ""
-}
 
 // The result shape of a positional twin of `d` in `mode`: its shape struct, whether a walk
 // stopped, a consumer's position or its own result; "" for a result of no shape.

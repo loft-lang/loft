@@ -1,0 +1,291 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// An argument as C, the answer a function holds until its releases have run, and the line a site is told by.
+// A part of the C generator in loft, `@I68`.
+
+use cgen_ask;
+use cgen_names;
+use ir;
+use loop_shape;
+use cgen_cx::*;
+use cgen_w::*;
+
+// Where a fault on the current statement is reported (`site`): the two trailing arguments of
+// an `_at` helper.
+pub fn site(w: W) -> text {
+  if w.span_file != "" {
+    return "{w.span_file}, {w.span_line}";
+  }
+  at = if w.cur_line == 0 { w.line } else { w.cur_line };
+  "{c_string(w.file)}, {at}"
+}
+
+// Operand `i` of `args`, evaluated in order (`arg`): an operand is read before a later one
+// writes it (`@FR-E-Left`), so a value a later operand may change is held in a temporary.
+pub fn arg(x: Cx, w: W, args: vector<ir::Node>, i: integer, ind: integer) -> E {
+  operand = args[i]!;
+  bare_operand = loop_shape::unspan(operand);
+  later_writes = false;
+  for j in i + 1..len(args) {
+    hit = match bare_operand {
+      NdVar { n } => cgen_ask::may_write_var(x.b, w, args[j]!, n),
+      _ => cgen_ask::may_write(x.b, args[j]!),
+    };
+    if hit {
+      later_writes = true;
+    }
+  }
+  arg_with(x, w, operand, later_writes, ind)
+}
+
+// Operand `operand`, evaluated as `arg` does (`arg_with`); `later_writes` says whether an
+// operand after it may write.
+fn arg_with(x: Cx, w: W, operand: ir::Node, later_writes: boolean, ind: integer) -> E {
+  bare_operand = loop_shape::unspan(operand);
+  value = x.up.expr(x, w, operand, ind);
+  if w.why != "" {
+    return value;
+  }
+  // A text block's tail view reads a local, as a variable operand does.
+  reads_local = match bare_operand {
+    NdVar { n: _ } => true,
+    NdBlock { block: _ } => value.kind == K_VIEW && pending_text_temp(w, value.code) == "",
+    _ => false,
+  };
+  if later_writes && reads_local && value.kind == K_VIEW {
+    held = temp(w, "text");
+    line(w, ind, "loft_text_set(cx, &{held}, {value.code});");
+    return held_value(w, held, "text");
+  }
+  simple = match bare_operand {
+    NdVar { n: _ } => !later_writes,
+    NdInt { n: _ } => true,
+    NdLong { n: _ } => true,
+    NdBoolean { b: _ } => true,
+    NdText { s: _ } => true,
+    _ => false,
+  };
+  if simple || value.kind == K_VIEW || value.kind == K_VOID || is_temp(w, value.code) {
+    return value;
+  }
+  shape = shape_of_kind(value.kind);
+  if value.kind == K_TUP || value.kind == K_PTR {
+    held_tuple = temp(w, value.tup);
+    if (bare_operand is NdVar) && tuple_has_text(value.tup) {
+      // The variable keeps its texts; the temporary owns copies, which it frees.
+      copy_tuple_members(w, held_tuple, value.code, value.tup, ind);
+    } else {
+      line(w, ind, "{held_tuple} = {value.code};");
+    }
+    return E { code: held_tuple, kind: value.kind, tup: value.tup };
+  }
+  code = if shape == "bool" { as_bool(w, value) } else { value.code };
+  t = temp(w, shape);
+  line(w, ind, "{t} = {code};");
+  E { code: t, kind: kind_of(shape) }
+}
+
+// The tuple `from` copied into `to`, member by member, its texts as copies of their own.
+fn copy_tuple_members(w: W, to: text, from: text, shape: text, ind: integer) {
+  for m in tuple_members(shape) {
+    at = "{to}.f{m#index}";
+    read = "{from}.f{m#index}";
+    if m == "text" {
+      line(w, ind, "loft_text_set(cx, &{at}, loft_view(cx, &{read}));");
+    } else if is_tuple(m) {
+      copy_tuple_members(w, at, read, m, ind);
+    } else {
+      line(w, ind, "{at} = {read};");
+    }
+  }
+}
+
+// `place_arg`: a `&` argument that names a store place — a field (`OpGetField`), an element
+// (`OpGetVector`), a store link the caller holds — as the `loft_ref` of the place, for a
+// parameter of a kind a store link carries; "" for a variable.
+fn place_arg(x: Cx, w: W, a: ir::Node, param: ir::TypeT, ind: integer) -> text {
+  if !cgen_ask::link_kind(param) {
+    return "";
+  }
+  match loop_shape::unspan(a) {
+    NdVar { n } => if w.store_links[n] ?? false { return w.raw[n]!; },
+    NdCall { def_nr, args } => {
+      name = cgen_ask::def_name(x.b, def_nr);
+      if name == "OpGetField" || name == "OpGetVector" || name == "OpVarRef" || cgen_ask::call_returns_store_place_in(x.b, def_nr, args, w.store_links) {
+        e = x.up.expr(x, w, a, ind);
+        t = temp(w, "ref");
+        line(w, ind, "{t} = {as_ref(w, e)};");
+        return t;
+      }
+    },
+    _ => {},
+  }
+  ""
+}
+
+// The variable a link argument names (`link_arg`), as its address.  `first`: the outermost
+// call, which also refuses a store place (`place_arg`).
+fn link_arg(x: Cx, w: W, a: ir::Node, shape: text, first: boolean, ind: integer) -> text {
+  v = -1;
+  match loop_shape::unspan(a) {
+    // A text result's buffer: `{ __work = ""; OpCreateStack(__work) }`.
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 0 {
+        refuse(w, "a link block with no operators");
+        return "";
+      }
+      outer = w.pending;
+      w.pending = [];
+      for o in ops {
+        if o#index < len(ops) - 1 {
+          x.up.stmt(x, w, o, ind);
+        }
+      }
+      inner = w.pending;
+      w.pending = outer;
+      for t in inner {
+        w.pending += [t];
+      }
+      return link_arg(x, w, ops[len(ops) - 1], shape, false, ind);
+    },
+    NdCall { def_nr, args } => {
+      name = cgen_ask::def_name(x.b, def_nr);
+      if name != "OpCreateStack" {
+        // A field, an element or another link's place goes to a twin that takes a place.
+        refuse(w, if first && (name == "OpGetField" || name == "OpGetVector" || name == "OpVarRef") { "a store place handed to a & parameter" } else { "a link made by {name}" });
+        return "";
+      }
+      if len(args) == 1 {
+        // A tuple member is a place a link names (`@FR-B-Ref-Lvalue`): its address, when the
+        // member has the parameter's shape.
+        match loop_shape::unspan(args[0]) {
+          NdTupleGet { var: tv, idx } => {
+            tshape = w.shapes[tv] ?? "";
+            if !is_tuple(tshape) {
+              refuse(w, "a link to a member of no tuple");
+              return "";
+            }
+            members = tuple_members(tshape);
+            if idx >= len(members) || members[idx]! != shape {
+              refuse(w, "a link to a member of another shape");
+              return "";
+            }
+            target = cgen_ask::stack_target(x.b, w, a);
+            if target == "" {
+              refuse(w, "a link to a tuple member it cannot name");
+            }
+            return target;
+          },
+          _ => {},
+        }
+        v = loop_shape::var_of(loop_shape::unspan(args[0]));
+      }
+      if v < 0 {
+        refuse(w, "a link to a computed place");
+        return "";
+      }
+    },
+    NdVar { n } => {
+      if !(w.links[n] ?? false) {
+        refuse(w, "a link to the value NdVar");
+        return "";
+      }
+      v = n;
+    },
+    _ => {
+      refuse(w, "a link to the value {cgen_ask::construct(loop_shape::unspan(a))}");
+      return "";
+    },
+  }
+  if (w.shapes[v] ?? "") != shape || (shape == "text" && !text_held(w, v)) {
+    refuse(w, "a link to a variable of another shape");
+    return "";
+  }
+  var_addr(w, v)
+}
+
+// `crate::c::frame_push`: pushes the frame every form of a call of `d` keeps (`@FR-F-Rec`).
+pub fn frame_push(x: Cx, d: integer) -> text {
+  def = x.b.data.definitions[d]!;
+  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else if def.name.starts_with("t_") || def.name.starts_with("i_") { ir::reader_name_of_key(def.name) } else { def.name };
+  "    loft_frame_push(cx, {c_string(frame_name)}, {c_string(source_name(x, def.position.file))}, {def.position.line});\n"
+}
+
+// One member, or a whole tuple, copied from `from` to `to` (`copy_member`): a text into the
+// target's own buffer.
+fn copy_member(w: W, from: text, to: text, shape: text, ind: integer) {
+  if shape == "text" {
+    line(w, ind, "loft_text_set(cx, &{to}, loft_view(cx, &{from}));");
+  } else if is_tuple(shape) {
+    for m in tuple_members(shape) {
+      copy_member(w, "{from}.f{m#index}", "{to}.f{m#index}", m, ind);
+    }
+  } else {
+    line(w, ind, "{to} = {from};");
+  }
+}
+
+// `target = null` for a value of `shape` (`null_into`).
+fn null_into(w: W, target: text, shape: text, ind: integer) {
+  if is_tuple(shape) {
+    for m in tuple_members(shape) {
+      null_into(w, "{target}.f{m#index}", m, ind);
+    }
+    return;
+  }
+  if shape == "int" {
+    line(w, ind, "{target} = LOFT_NULL;");
+  } else if shape == "int32" {
+    line(w, ind, "{target} = LOFT_NULL32;");
+  } else if shape == "bool" {
+    line(w, ind, "{target} = LOFT_BOOL_NULL;");
+  } else if shape == "enum" {
+    line(w, ind, "{target} = 255;");
+  } else if shape == "float" {
+    line(w, ind, "{target} = (double) NAN;");
+  } else if shape == "single" {
+    line(w, ind, "{target} = (float) NAN;");
+  } else if shape == "char" {
+    line(w, ind, "{target} = 0;");
+  } else if shape == "text" {
+    line(w, ind, "loft_text_set(cx, &{target}, loft_null_text(cx));");
+  } else if shape == "ref" {
+    line(w, ind, "{target} = loft_ref_null(cx);");
+  } else if shape == "fn" {
+    line(w, ind, "{target} = loft_fn_of(cx, LOFT_NULL);");
+  } else if cgen_ask::is_tr_shape(shape) || is_ptr(shape) {
+    line(w, ind, "{target} = 0;");
+  } else if shape != "void" {
+    refuse(w, "a null of shape {shape}");
+  }
+}
+
+// Return the value temporary `r` already holds (`ret_held`): a text result's buffer moves out
+// before the epilogue frees every text the function holds.
+fn ret_held(w: W, r: text, ind: integer) {
+  if is_tuple(w.ret) {
+    moved: vector<text> = [];
+    tuple_text_leaves(r, w.ret, moved);
+    if len(moved) > 0 {
+      line(w, ind, "{held(w.ret)} {r}_out = {r};");
+      for m in moved {
+        line(w, ind, "{m}.p = 0;");
+      }
+      epilogue(w, ind);
+      line(w, ind, "return {r}_out;");
+      return;
+    }
+  }
+  if w.ret == "text" {
+    line(w, ind, "loft_text {r}_out = {r};");
+    line(w, ind, "{r}.p = 0;");
+    epilogue(w, ind);
+    line(w, ind, "return {r}_out;");
+    return;
+  }
+  epilogue(w, ind);
+  line(w, ind, "return {r};");
+}

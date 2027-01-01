@@ -7,8 +7,8 @@
 // checked and the comparing macros, the float operators and conversions, and the character ones.
 use ir;
 use cgen_gen;
-use cgen_fn;
 use cgen_ask;
+use cgen_arg;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -71,7 +71,7 @@ fn one(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
     refuse(w, "{name} without one operand");
     return none();
   }
-  cgen_fn::arg(x, w, args, 0, ind)
+  cgen_arg::arg(x, w, args, 0, ind)
 }
 
 // The conversions and the enum operators (`scalar_operator`).
@@ -85,8 +85,8 @@ pub fn scalar_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: int
     lo = cgen_ask::literal(w, args[1], "range bound");
     hi = cgen_ask::literal(w, args[2], "range bound");
     dflt = cgen_ask::literal(w, args[3], "range default");
-    v = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_range_default_at(cx, {as_int(w, v)}, {c_long(lo)}, {c_long(hi)}, {c_long(dflt)}, {cgen_fn::site(w)})", kind: K_INT };
+    v = x.up.expr(x, w, args[0], ind);
+    return E { code: "loft_range_default_at(cx, {as_int(w, v)}, {c_long(lo)}, {c_long(hi)}, {c_long(dflt)}, {cgen_arg::site(w)})", kind: K_INT };
   }
   if name == "OpConvEnumFromNull" {
     return E { code: "(uint8_t) 255", kind: K_ENUM };
@@ -96,7 +96,7 @@ pub fn scalar_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: int
       refuse(w, "OpConstEnum without a value");
       return none();
     }
-    return cgen_fn::expr(x, w, args[0], ind);
+    return x.up.expr(x, w, args[0], ind);
   }
   if name == "OpConvIntFromEnum" {
     a = as_enum(w, one(x, w, name, args, ind));
@@ -135,9 +135,9 @@ fn float_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
     ""
   };
   if div != "" {
-    a = cgen_fn::arg(x, w, args, 0, ind);
-    b = cgen_fn::arg(x, w, args, 1, ind);
-    return E { code: "{div}(cx, {as_fp(w, a, single)}, {as_fp(w, b, single)}, {cgen_fn::site(w)})", kind: k };
+    a = cgen_arg::arg(x, w, args, 0, ind);
+    b = cgen_arg::arg(x, w, args, 1, ind);
+    return E { code: "{div}(cx, {as_fp(w, a, single)}, {as_fp(w, b, single)}, {cgen_arg::site(w)})", kind: k };
   }
   infix = if name == "OpAddFloat" || name == "OpAddSingle" {
     "+"
@@ -151,8 +151,8 @@ fn float_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
     ""
   };
   if infix != "" {
-    a = cgen_fn::arg(x, w, args, 0, ind);
-    b = cgen_fn::arg(x, w, args, 1, ind);
+    a = cgen_arg::arg(x, w, args, 0, ind);
+    b = cgen_arg::arg(x, w, args, 1, ind);
     return E { code: "({as_fp(w, a, single)} {infix} {as_fp(w, b, single)})", kind: k };
   }
   call2 = if name == "OpRemFloatNullable" {
@@ -167,8 +167,8 @@ fn float_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
     ""
   };
   if call2 != "" {
-    a = cgen_fn::arg(x, w, args, 0, ind);
-    b = cgen_fn::arg(x, w, args, 1, ind);
+    a = cgen_arg::arg(x, w, args, 0, ind);
+    b = cgen_arg::arg(x, w, args, 1, ind);
     return E { code: "{call2}({as_fp(w, a, single)}, {as_fp(w, b, single)})", kind: k };
   }
   // @PLN217 — two singles compare in single precision (`loft_feq32` …): the double forms would
@@ -193,8 +193,8 @@ fn float_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
     ""
   };
   if cmp != "" {
-    a = cgen_fn::arg(x, w, args, 0, ind);
-    b = cgen_fn::arg(x, w, args, 1, ind);
+    a = cgen_arg::arg(x, w, args, 0, ind);
+    b = cgen_arg::arg(x, w, args, 1, ind);
     return E { code: "{cmp}(cx, {as_fp(w, a, single)}, {as_fp(w, b, single)})", kind: K_COND };
   }
   unary = if name == "OpMinSingleFloat" || name == "OpMinSingleSingle" {
@@ -243,11 +243,11 @@ fn float_conversion(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
   }
   if name == "OpCastIntFromFloat" && count == 1 {
     a = as_float(w, one(x, w, name, args, ind));
-    return E { code: "loft_f2i_at(cx, {a}, {cgen_fn::site(w)})", kind: K_INT };
+    return E { code: "loft_f2i_at(cx, {a}, {cgen_arg::site(w)})", kind: K_INT };
   }
   if name == "OpCastIntFromSingle" && count == 1 {
     a = as_single(w, one(x, w, name, args, ind));
-    return E { code: "loft_f2i_at(cx, (double) {a}, {cgen_fn::site(w)})", kind: K_INT };
+    return E { code: "loft_f2i_at(cx, (double) {a}, {cgen_arg::site(w)})", kind: K_INT };
   }
   if name == "OpConvBoolFromFloat" && count == 1 {
     return E { code: "(!isnan({as_float(w, one(x, w, name, args, ind))}))", kind: K_COND };
@@ -270,7 +270,7 @@ fn float_conversion(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
   }
   if (name == "OpMathFuncFloat" || name == "OpMathFuncSingle") && count == 2 {
     id = cgen_ask::literal(w, args[0], "math function") ?? 0;
-    a = cgen_fn::expr(x, w, args[1], ind);
+    a = x.up.expr(x, w, args[1], ind);
     if name.ends_with("Single") {
       return E { code: "loft_math1s(cx, {id}, {as_single(w, a)})", kind: K_SINGLE };
     }
@@ -279,8 +279,8 @@ fn float_conversion(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
   if (name == "OpMathFunc2Float" || name == "OpMathFunc2Single") && count == 3 {
     id = cgen_ask::literal(w, args[0], "math function") ?? 0;
     pair = [args[1], args[2]];
-    a = cgen_fn::arg(x, w, pair, 0, ind);
-    b = cgen_fn::arg(x, w, pair, 1, ind);
+    a = cgen_arg::arg(x, w, pair, 0, ind);
+    b = cgen_arg::arg(x, w, pair, 1, ind);
     if name.ends_with("Single") {
       return E { code: "loft_math2s(cx, {id}, {as_single(w, a)}, {as_single(w, b)})", kind: K_SINGLE };
     }
@@ -300,19 +300,19 @@ fn char_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) 
     }
   }
   if name == "OpConvCharacterFromInt" && count == 1 {
-    v = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_char_of_at(cx, {as_int(w, v)}, {cgen_fn::site(w)})", kind: K_CHAR };
+    v = x.up.expr(x, w, args[0], ind);
+    return E { code: "loft_char_of_at(cx, {as_int(w, v)}, {cgen_arg::site(w)})", kind: K_CHAR };
   }
   if name == "OpConvIntFromCharacter" && count == 1 {
-    v = cgen_fn::expr(x, w, args[0], ind);
+    v = x.up.expr(x, w, args[0], ind);
     return E { code: "loft_char_int(cx, {as_char(w, v)})", kind: K_INT };
   }
   if name == "OpConvBoolFromCharacter" && count == 1 {
-    v = cgen_fn::expr(x, w, args[0], ind);
+    v = x.up.expr(x, w, args[0], ind);
     return E { code: "({as_char(w, v)} != 0)", kind: K_COND };
   }
   if name == "OpLengthCharacter" && count == 1 {
-    v = cgen_fn::expr(x, w, args[0], ind);
+    v = x.up.expr(x, w, args[0], ind);
     return E { code: "loft_char_len(cx, {as_char(w, v)})", kind: K_INT };
   }
   refuse(w, "operator {name}");

@@ -1484,3 +1484,54 @@ done
 --- lacks said1
 [bound-append]
 --- same out out1
+=== a_literal_taken_into_a_dead_vectors_store_is_named_and_one_kept_says_why
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_PLACE=1 --no-warnings --interpret <loft>/tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft >out 2>said
+--- counts said
+11 [literal-host]
+--- has said
+[literal-host] fn=n_c1 v=cur: ADMITTED — built in `__ref_1`'s store, `t` moved
+[literal-host] fn=n_c3 v=cur: ADMITTED — built in `__ref_1`'s store, `t` moved
+[literal-host] fn=n_c5 v=two: ADMITTED — built in `__ref_1`'s store, `x` moved
+[literal-host] fn=n_c7 v=b: ADMITTED — built in `__ref_1`'s store, `t` moved
+[literal-host] fn=n_c6 v=sz: DECLINED — the vector or its store's owner is named after the move
+[literal-host] fn=n_d1 v=cur: DECLINED — the vector or its store's owner is named after the move
+[literal-host] fn=n_d2 v=cur: DECLINED — a view of the vector is named after the move
+[literal-host] fn=n_d5 v=cur: DECLINED — the literal is aliased, returned or dropped bare
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_PLACE=1 LOFT_NO_LITERAL_HOST=1 --no-warnings --interpret <loft>/tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft >out1 2>said1
+--- lacks said1
+[literal-host]
+--- same out out1
+=== an_element_claimed_before_its_lists_are_built_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_IR_ELEM_FIRST=1 --no-warnings --interpret <loft>/tests/scripts/elem-first-a-paired-temp-lives-in-its-elements-store.loft >out 2>said
+--- counts said
+3 [ir-elem-first]
+2 [ir-elem-first] fn=n_build pair local
+1 [ir-elem-first] fn=n_build_int pair local
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_IR_ELEM_FIRST=1 LOFT_NO_ELEMENT_FIRST=1 --no-warnings --interpret <loft>/tests/scripts/elem-first-a-paired-temp-lives-in-its-elements-store.loft >out1 2>said1
+--- lacks said1
+[ir-elem-first]
+--- same out out1
+=== no_comparison_falls_back_to_identity
+--- file census.loft
+struct P { x: integer }
+value struct V { x: integer }
+enum S { Circle { r: integer }, Square { s: integer } }
+struct E { k: integer, v: integer }
+fn main() {
+  a = P { x: 1 };
+  b = P { x: 1 };
+  n: P? = null;
+  m = P { x: 2 };
+  v = V { x: 1 };
+  w = V { x: 1 };
+  c = Circle { r: 1 };
+  d = Circle { r: 1 };
+  h: hash<E[k]> = [];
+  g: hash<E[k]> = [];
+  print("{a == b} {a != b} {n == null} {m == null} {v == w} {1 == 1} {c == d} {h == g}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_EQ_IDENTITY=1 --interpret census.loft >out 2>said
+--- has out
+true false true false true true true true
+--- lacks said
+[eq-identity]

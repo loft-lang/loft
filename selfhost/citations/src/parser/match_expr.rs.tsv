@@ -11,7 +11,7 @@ registered	@FR-N-Opt	The port keeps the rule in this file.	selfhost/src/el_conve
 registered	@FR-O-Deps	The port keeps the rule in this file.	selfhost/src/el_ex_assign.loft
 registered	@FR-O-Proxy	The port keeps the rule in this file.	selfhost/src/scope_capture_adoption.loft
 registered	@FR-R-CopyView	The port keeps the rule in this file.	selfhost/src/ir_gen_inline.loft
-registered	@FR-Slice-Value	The port keeps the rule in this file.	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-Slice-Value	The port keeps the rule in this file.	lib/loft_cgen/src/cgen_refop.loft
 registered	@PLN187	A plan tag, which the port does not write.
 registered	@PLN85	A plan tag; the port names the plan in this file.	lib/loft_bgen/src/bgen.loft
 registered	LOFT_DECLARATIONS.md	A page the comment points at.

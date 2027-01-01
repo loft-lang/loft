@@ -38,7 +38,7 @@ registered	@FR-L-Upgrade-Null	Store runtime code (claims, frees, copies and walk
 registered	@FR-R-Apart	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-R-Cold	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-R-FieldAppend	Stores::zero_default's answer, which the port gives in ptypes.loft's zero_default for the C runtime's type rows.	lib/loft_ir/src/ptypes.loft
-registered	@FR-R-FlatCopy	The port asks whether a record is flat inline in the C generator's flat copy, over types::owns_heap, and cites the rule there.	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-R-FlatCopy	The port asks whether a record is flat inline in the C generator's flat copy, over types::owns_heap, and cites the rule there.	lib/loft_cgen/src/cgen_refop.loft
 registered	@FR-R-HandOver	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-R-Place	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-R-Reuse	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
