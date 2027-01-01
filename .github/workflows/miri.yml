@@ -1712,9 +1712,9 @@ jobs:
   attic:
     # @windows-exempt: platform-free — loft programs on the interpreter and the C backend
     # @nightly-class: report — the attic holds programs no rule claims yet: a red is a lead for a rule, not the language broken
-    name: Language suite with its attic (interpreter + C)
+    name: The attic of the language suite (interpreter + C)
     # The attic (loft-suite/attic/: programs read and found to describe no rule) is still tested,
-    # nightly, and gates nothing; the per-PR suite runs only the rule cells.  A program leaves it
+    # nightly, and gates nothing; the suite of ci.yml runs the rule cells.  A program leaves it
     # only when a rule claims it (TESTING.md § Curating the suite).
     if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' && !contains(inputs.kept, 'rest') }}
     needs: pr-ci-started
@@ -1729,12 +1729,12 @@ jobs:
         run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold
       - name: Build the release loft
         run: cargo build --release --bin loft
-      - name: The suite and its attic, interpreter and C
+      - name: The attic, interpreter and C
         # Two attic programs test loft's own libraries (`use parser;`, `use lexer;` from lib/),
         # which they found from loft's tree before they moved; the suite runs from its own root.
         env:
           LOFT_LIB: ${{ github.workspace }}/lib
-        run: python3 "$LOFT_SUITE_DIR/loft-suite" run --attic --mode both-c --loft "$PWD/target/release/loft"
+        run: python3 "$LOFT_SUITE_DIR/loft-suite" run --attic-only --mode both-c --loft "$PWD/target/release/loft"
 
   toolchain-matrix:
     # @windows-exempt: varies the Rust toolchain, not the platform
