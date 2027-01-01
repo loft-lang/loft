@@ -601,6 +601,8 @@ case past it (QUALITY-history.md B8i).
 
 - **Order + length (`I-For` / `I-Map`)** — `[1,2,3,4,5,6].map(|x| x*2)` is `[2,4,6,8,10,12]` in
   that order, length 6, on both backends; `filter(|x| x%2==0)` is `[2,4,6]`, relative order kept.
+  A `for` directly over either reads an item that is a tuple as a value, whatever it holds:
+  `loft-suite/rules/iteration/I-Filter/3688-a-walk-over-a-filter-or-map-of-tuples-reads-each-item.loft`.
 - **Left fold (`I-Reduce`)** — `[1,2,3,4].reduce(0, |a,x| a+x)` is `10`; a non-commutative `g`
   (e.g. subtraction) exposes the fold direction and must match.
 - **Text codepoints + byte cursor (`I-Text`)** — `for c in "1😊8"` visits 3 codepoints whose
