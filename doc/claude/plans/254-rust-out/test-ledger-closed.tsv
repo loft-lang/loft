@@ -4289,9 +4289,9 @@ pooled_buffer_release.rs	a_reused_buffer_of_a_heap_owning_record_releases_before
 pooled_buffer_release.rs	a_buffer_of_scalars_takes_no_release	closed: selfhost/tests/pooled_buffer_test.loft::test_a_record_of_numbers_is_released_nowhere
 pooled_buffer_release.rs	a_struct_enum_buffer_is_released_through_its_parent_type	closed: selfhost/tests/pooled_buffer_test.loft::test_a_variant_is_released_by_the_type_of_its_enum
 store_swap.rs	the_switch_keeps_every_copy	output: waits for row 45 of PORT_WORK (NO_STORE_SWAP)
-pooled_buffer_release.rs	a_buffer_minted_at_entry_releases_before_each_use	output: waits for row 45 of PORT_WORK (NO_LAZY_BUFFER)
-adopt_buffer_reuse.rs	the_switch_restores_b1	output: waits for row 45 of PORT_WORK (NO_ADOPT_BUFFER_REUSE)
-lazy_buffer.rs	the_values_hold_on_both_backends_in_both_switch_states	output: waits for row 45 of PORT_WORK (NO_LAZY_BUFFER)
+pooled_buffer_release.rs	a_buffer_minted_at_entry_releases_before_each_use	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+adopt_buffer_reuse.rs	the_switch_restores_b1	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+lazy_buffer.rs	the_values_hold_on_both_backends_in_both_switch_states	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 branch_join.rs	a_split_ownership_join_names_what_it_can_alias	output: waits for row 45 of PORT_WORK (VAR_TABLE)
 branch_join.rs	a_join_of_two_owned_arms_stays_owned	output: waits for row 45 of PORT_WORK (VAR_TABLE)
 branch_join.rs	a_vector_local_is_backed_by_its_own_element_type	output: waits for row 45 of PORT_WORK (VAR_TABLE)
@@ -4306,10 +4306,10 @@ loop_record.rs	a_record_in_a_nest_is_kept_across_the_outermost_loop	output: wait
 loop_record.rs	a_literal_temporary_in_a_loop_keeps_its_store	output: waits for row 45 of PORT_WORK (TRACE_IR_LOOP_RECORD)
 work_buffer.rs	a_handed_down_buffer_climbs_to_the_frame_that_loops	output: waits for row 45 of PORT_WORK (TRACE_WORK_BUFFER; the parameters it names are held by `called_buffers_test.loft`)
 work_buffer.rs	a_caller_takes_a_callees_buffers_once_it_is_final	output: waits for row 45 of PORT_WORK (TRACE_WORK_BUFFER)
-work_buffer.rs	the_switch_keeps_every_local	output: waits for row 45 of PORT_WORK (NO_WORK_BUFFER)
-work_buffer.rs	the_null_road_answers_the_same_and_leaks_nothing	output: waits for row 45 of PORT_WORK (WORK_BUFFER_NULL)
-work_buffer.rs	the_result_switch_keeps_every_mint	output: waits for row 45 of PORT_WORK (NO_RESULT_BUFFER)
-work_buffer.rs	a_reader_handed_no_buffer_answers_the_same_and_leaks_nothing	output: waits for row 45 of PORT_WORK (WORK_BUFFER_NULL)
+work_buffer.rs	the_switch_keeps_every_local	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+work_buffer.rs	the_null_road_answers_the_same_and_leaks_nothing	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+work_buffer.rs	the_result_switch_keeps_every_mint	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+work_buffer.rs	a_reader_handed_no_buffer_answers_the_same_and_leaks_nothing	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 loop_record.rs	the_switch_restores_the_per_pass_free_and_fresh_store	leaves: it asks that a mark of the Rust writer is absent, and the C never has the mark, so it can no longer fail; the answers in both states of the switch are `the_cells_hold_on_both_backends_in_both_switch_states_under_the_falsifiers`
 callee_disturb.rs	the_switch_restores_the_defect_the_guard_catches	closed: selfhost/tests/called_disturb_test.loft::test_what_is_copied_out_of_a_container_that_changes (the case `the_switch_restores_the_defect_the_guard_catches`)
 callee_disturb.rs	the_advice_is_given_where_a_write_follows_the_disturbance	closed: selfhost/tests/called_disturb_test.loft::test_what_is_copied_out_of_a_container_that_changes (the case `the_advice_is_given_where_a_write_follows_the_disturbance`)
@@ -4318,7 +4318,7 @@ callee_disturb.rs	a_view_read_only_into_an_argument_is_not_live_across_the_calle
 callee_disturb.rs	a_view_read_only_into_an_argument_is_not_live_across_the_callee_native_c	closed: selfhost/tests/called_disturb_test.loft::test_what_is_copied_out_of_a_container_that_changes (the case `a_view_read_only_into_an_argument_is_not_live_across_the_callee_native_c`)
 callee_disturb.rs	a_bind_copies_only_where_a_write_reaches_a_later_read_interpret	closed: selfhost/tests/called_disturb_test.loft::test_what_is_copied_out_of_a_container_that_changes (the case `a_bind_copies_only_where_a_write_reaches_a_later_read_interpret`)
 callee_disturb.rs	a_bind_copies_only_where_a_write_reaches_a_later_read_native_c	closed: selfhost/tests/called_disturb_test.loft::test_what_is_copied_out_of_a_container_that_changes (the case `a_bind_copies_only_where_a_write_reaches_a_later_read_native_c`)
-callee_disturb.rs	each_switch_restores_the_copies_its_part_spares	output: waits for row 45 of PORT_WORK (NO_WRITE_ROOT_INDEX, NO_WRITE_CALL_ORDER); the case is in `selfhost/tests/said/owed.txt`
+callee_disturb.rs	each_switch_restores_the_copies_its_part_spares	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 callee_disturb.rs	a_bind_written_back_into_its_place_keeps_the_view_interpret	closed: selfhost/tests/called_disturb_test.loft::test_what_is_copied_out_of_a_container_that_changes (the case `a_bind_written_back_into_its_place_keeps_the_view_interpret`)
 callee_disturb.rs	a_bind_written_back_into_its_place_keeps_the_view_native_c	closed: selfhost/tests/called_disturb_test.loft::test_what_is_copied_out_of_a_container_that_changes (the case `a_bind_written_back_into_its_place_keeps_the_view_native_c`)
 callee_disturb.rs	the_write_back_switch_restores_the_copies	closed: selfhost/tests/called_disturb_test.loft::test_what_is_copied_out_of_a_container_that_changes (the case `the_write_back_switch_restores_the_copies`)
@@ -4353,7 +4353,7 @@ answer_guards.rs	a_local_bound_from_a_call_moves_its_store_when_dead_after	close
 answer_guards.rs	a_bound_join_copies_the_parameter_the_callee_answers	closed: selfhost/tests/called_guards_test.loft::test_which_release_asks_whose_store_it_holds (the case `a_bound_join_copies_the_parameter_the_callee_answers`)
 answer_guards.rs	a_variant_leaves_a_rebind_and_a_loop_record	closed: selfhost/tests/called_guards_test.loft::test_which_release_asks_whose_store_it_holds (the case `a_variant_leaves_a_rebind_and_a_loop_record`)
 answer_guards.rs	a_bracketed_bind_takes_the_copy_variant	closed: selfhost/tests/called_guards_test.loft::test_which_release_asks_whose_store_it_holds (the case `a_bracketed_bind_takes_the_copy_variant`)
-answer_guards.rs	an_eagerly_minted_vector_buffer_keeps_its_guard	output: waits for row 45 of PORT_WORK (NO_LAZY_BUFFER)
+answer_guards.rs	an_eagerly_minted_vector_buffer_keeps_its_guard	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 use_analysis.rs	move_elide_record_drops_the_copy_but_keeps_the_survivor_copy	closed: selfhost/tests/called_uses_test.loft::test_whose_store_an_answer_lies_in (the case `move_elide_record_drops_the_copy_but_keeps_the_survivor_copy`)
 use_analysis.rs	join_own_match_return_strips_the_borrow	closed: selfhost/tests/called_uses_test.loft::test_whose_store_an_answer_lies_in (the case `join_own_match_return_strips_the_borrow`)
 use_analysis.rs	local_source_leaks_without_join_own	closed: selfhost/tests/called_uses_test.loft::test_whose_store_an_answer_lies_in (the case `local_source_leaks_without_join_own`)
@@ -4397,14 +4397,14 @@ ir_schema_roundtrip.rs	tests_scripts_round_trip_0	leaves: the Rust writes what i
 ir_schema_roundtrip.rs	tests_scripts_round_trip_1	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
 ir_schema_roundtrip.rs	tests_scripts_round_trip_2	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
 ir_schema_roundtrip.rs	tests_scripts_round_trip_3	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
-adopt_first_bind.rs	the_buffer_guard_pass_drops_a_guard_over_a_buffer_never_minted	output: waits for row 45 of PORT_WORK (NO_ADOPT_BUFFER_REUSE)
-adopt_first_bind.rs	the_interpreter_binds_by_put_ref	output: waits for row 45 of PORT_WORK (NO_ADOPT_BUFFER_REUSE)
+adopt_first_bind.rs	the_buffer_guard_pass_drops_a_guard_over_a_buffer_never_minted	output: waits for row 45 of PORT_WORK (NO_ADOPT_FIRST_BIND: loft in loft reads it in one place of the two)
+adopt_first_bind.rs	the_interpreter_binds_by_put_ref	output: waits for row 45 of PORT_WORK (NO_ADOPT_FIRST_BIND: loft in loft reads it in one place of the two)
 apart_headers.rs	a_vector_only_read_keeps_its_header_and_a_reachable_one_does_not	output: waits for row 45 of PORT_WORK (TRACE_HOIST_DECLINE)
 apart_headers.rs	the_switch_keeps_no_header_apart	output: waits for row 45 of PORT_WORK (TRACE_HOIST_DECLINE)
 apart_param.rs	the_switch_keeps_no_parameter_header	output: waits for row 45 of PORT_WORK (TRACE_HOIST_DECLINE)
 bound_append.rs	only_the_admitted_body_moves_its_append	output: waits for row 45 of PORT_WORK (TRACE_BOUND_APPEND)
-bound_append.rs	the_cells_answer_the_same_on_both_backends_either_way	output: waits for row 45 of PORT_WORK (NO_BOUND_APPEND)
-bounded_sum.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_BOUNDED_SUM, NO_VECTOR_BASE)
+bound_append.rs	the_cells_answer_the_same_on_both_backends_either_way	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+bounded_sum.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 bounded_sum.rs	the_switch_restores_the_checked_loop_alone	output: waits for row 45 of PORT_WORK (NO_BOUNDED_SUM, NO_VECTOR_BASE)
 c_emit.rs	a_declined_writer_attempt_leaves_no_bind_trace_rows	output: waits for row 45 of PORT_WORK (TRACE_BIND_C)
 c_split.rs	a_body_with_conditionals_splits_and_answers_with_them_off_and_on	output: waits for row 45 of PORT_WORK (TRACE_C_SPLIT)
@@ -4422,38 +4422,38 @@ ctor_literal.rs	a_constructor_call_is_its_literal_where_the_cells_say_and_nowher
 ctor_literal.rs	the_cells_hold_in_every_mode_under_every_switch_and_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_VADD_FITS)
 ctor_literal.rs	the_refill_clause_keeps_the_designed_loop_records	output: waits for row 45 of PORT_WORK (NO_VADD_FITS, TRACE_LOOP_RECORD)
 element_first.rs	the_switch_restores_the_temp_store_build	output: waits for row 45 of PORT_WORK (TRACE_IR_ELEM_FIRST)
-enum_record.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_MINT_WINDOW)
-format_append.rs	the_switch_keeps_every_buffer	output: waits for row 45 of PORT_WORK (NO_FORMAT_APPEND)
+enum_record.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+format_append.rs	the_switch_keeps_every_buffer	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 fused_append.rs	the_switch_restores_the_four_op_form	output: waits for row 45 of PORT_WORK (NO_FUSED_APPEND)
-group_push.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_REBOUND_MOVER)
-in_place_literal.rs	an_element_destination_writes_into_the_slot	output: waits for row 45 of PORT_WORK (NO_ELEMENT_IN_PLACE)
+group_push.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+in_place_literal.rs	an_element_destination_writes_into_the_slot	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 in_range.rs	only_the_in_range_record_reads_drop_their_discharge	output: waits for row 45 of PORT_WORK (TRACE_IN_RANGE)
-iteration_base.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_BASE_RECPTR, NO_NN_FAST, NO_VECTOR_BASE)
-join_read.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_ELEM_FUSE, NO_JOIN_READ, NO_VECTOR_BASE)
-join_witness.rs	the_switch_pairs_nothing	output: waits for row 45 of PORT_WORK (NO_JOIN_BUFFER_WITNESS)
-leaving_free.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_BASE_RECPTR)
+iteration_base.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+join_read.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+join_witness.rs	the_switch_pairs_nothing	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+leaving_free.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 lift_reuse.rs	a_straight_line_builder_holds_one_variable_per_role	output: waits for row 45 of PORT_WORK (TRACE_LIFT_REUSE)
 lift_reuse.rs	the_cells_share_by_live_range	output: waits for row 45 of PORT_WORK (TRACE_LIFT_REUSE)
 lift_reuse.rs	the_switch_keeps_a_variable_per_lift	output: waits for row 45 of PORT_WORK (TRACE_LIFT_REUSE)
 literal_hoist.rs	the_switch_restores_the_per_iteration_build	output: waits for row 45 of PORT_WORK (NO_LITERAL_HOIST)
 literal_text_borrow.rs	a_literal_local_beside_a_store_writing_callee_text_borrows	output: waits for row 45 of PORT_WORK (TRACE_TEXT_BORROW)
-loop_layout.rs	a_rotated_loop_carries_one_jump_fewer	output: waits for row 45 of PORT_WORK (NO_LOOP_ROTATE)
-loop_layout.rs	both_cell_files_hold_under_every_switch_state	output: waits for row 45 of PORT_WORK (NO_LOOP_ROTATE, NO_LOOP_VAR_ALIAS)
+loop_layout.rs	a_rotated_loop_carries_one_jump_fewer	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+loop_layout.rs	both_cell_files_hold_under_every_switch_state	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 loop_layout.rs	which_loop_variables_share_their_index_slot	output: waits for row 45 of PORT_WORK (TRACE_LOOP_VAR_ALIAS)
 match_once.rs	the_copying_lowering_is_what_the_count_catches	output: waits for row 45 of PORT_WORK (NO_GUARD_ARM)
-match_once.rs	the_unfused_test_is_what_the_count_catches	output: waits for row 45 of PORT_WORK (NO_TAG_JUMP)
-mint_window.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_MINT_WINDOW)
-nested_field.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_BASE_RECPTR)
-nested_in_place.rs	the_nested_fields_are_written_through_the_place	output: waits for row 45 of PORT_WORK (NO_NESTED_IN_PLACE)
-nested_in_place.rs	the_values_hold_on_both_backends_in_both_switch_states	output: waits for row 45 of PORT_WORK (NO_NESTED_IN_PLACE)
+match_once.rs	the_unfused_test_is_what_the_count_catches	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+mint_window.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+nested_field.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+nested_in_place.rs	the_nested_fields_are_written_through_the_place	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+nested_in_place.rs	the_values_hold_on_both_backends_in_both_switch_states	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 ownership_oracle.rs	the_a1b_wrong_plan_fails_at_run_time	output: waits for row 45 of PORT_WORK (NO_A1B, NO_P2_OBJECT_WORKREF, NO_WORKREF_STEPOVER)
 place_result.rs	the_copy_notice_is_silent_on_a_relocated_field_and_back_under_the_switch	output: waits for row 45 of PORT_WORK (TRACE_COPY_ADVICE)
-prealloc_elide.rs	the_ir_and_the_native_rust_do_not_change	output: waits for row 45 of PORT_WORK (NO_PREALLOC_ELIDE)
-prealloc_elide.rs	the_switch_keeps_every_reservation	output: waits for row 45 of PORT_WORK (NO_PREALLOC_ELIDE)
+prealloc_elide.rs	the_ir_and_the_native_rust_do_not_change	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
+prealloc_elide.rs	the_switch_keeps_every_reservation	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 pure_reuse.rs	the_reusing_bodies_are_the_admitted_shapes	output: waits for row 45 of PORT_WORK (TRACE_PURE_REUSE)
 pure_reuse.rs	the_sharing_bodies_are_the_admitted_shapes	output: waits for row 45 of PORT_WORK (TRACE_PURE_REUSE)
-push_window.rs	every_window_opened_is_closed_exactly_once	output: waits for row 45 of PORT_WORK (NO_VECTOR_BASE)
-push_window.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_VECTOR_BASE)
+push_window.rs	every_window_opened_is_closed_exactly_once	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
+push_window.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 repeat_fill.rs	the_values_hold_on_both_backends_under_both_switches_and_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_BLOCK_REPEAT)
 reset_capacity.rs	a_buffer_is_cleared_where_its_callee_filled_it	output: waits for row 45 of PORT_WORK (TRACE_CLEAR)
 reset_capacity.rs	a_reset_buffer_keeps_the_capacity_it_reached	output: waits for row 45 of PORT_WORK (NO_RESET_CAPACITY, TRACE_CLEAR)
