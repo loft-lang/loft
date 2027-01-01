@@ -794,10 +794,10 @@ fn rewrite_adopted_stubs(e: el::El) {
   for td0 in 0..len(e.b.data.definitions) {
     td0_pos = ir::Position { ..e.b.data.definitions[td0]!.position };
     td0_ret = el_ir::clone_type(e.b.data.definitions[td0]!.returned[0] ?? ir::TyVoid);
-    el_ex_closure::ensure_tuple_defs(e, td0_ret, td0_pos);
+    el_types::inner_tuple_defs(e, td0_ret, td0_pos);
     for ta0_i in 0..len(e.b.data.definitions[td0]!.attributes) {
       td0_at = el_ir::clone_type(e.b.data.definitions[td0]!.attributes[ta0_i]!.typedef[0] ?? ir::TyVoid);
-      el_ex_closure::ensure_tuple_defs(e, td0_at, td0_pos);
+      el_types::inner_tuple_defs(e, td0_at, td0_pos);
     }
   }
 }

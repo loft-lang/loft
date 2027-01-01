@@ -10,6 +10,18 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Two keys are compared where a followed place is corrected (loft#3690)
+
+`(E-Place)`, both halves.  `place_follow::meet` followed a place past a keyed read only where both keys were the same
+literal; any other pair counted as unknown, and the write went to the old position.  A pair that is not known while
+compiling is a condition on the two values now (`Cond::Key`), beside the one for a position that exists: it guards the
+correction, so no list or record is compared.  The form of a function that makes the move takes each such key by value
+behind the positions (`_x` in the form's name, its type the declared key's).  A key that is no literal goes to a local
+where the place is written, so a value that changes the variable does not change the place, and a computed key of the move
+is worked out once, where it stood.  A function of another file whose move lies behind a key has no list form in its
+header, so such a program is built whole.  Port: `el_place_follow`, `el_place_fixup`.  `LOFT_NO_PLACE_FOLLOW=1` is the
+bisect step.
+
 ### A tuple's members are written to one element (loft#3684)
 
 `(E-Place)`, both halves.  `parser::place_follow` followed the place of each member's write by itself, so a member written

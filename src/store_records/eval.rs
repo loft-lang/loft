@@ -1347,6 +1347,7 @@ impl Run<'_> {
             self.bind(&mut s, *k, value);
         }
         self.mirror_takes_over(&mut s, x, val);
+        self.advanced_members(x, val, &mut s);
         Some((s, out))
     }
 
@@ -1395,6 +1396,64 @@ impl Run<'_> {
                 && c.remove(&k)
             {
                 c.insert(x);
+            }
+        }
+    }
+
+    /// `p = g#next` takes its tuple through a local of the block that asks for the end
+    /// (`_next_val_1`): each member of `p` names what that local's member does, or null.
+    fn handed_members(&mut self, x: u16, ops: &[Value], st: &mut State) {
+        for op in ops {
+            let Value::Set(step, _) = op.unspan() else {
+                continue;
+            };
+            for i in 0..16 {
+                if self.member_is_heap(x, i)
+                    && let (Some(k), Some(from)) = (member_key(x, i), member_key(*step, i))
+                    && st.vars.contains_key(&from)
+                {
+                    let mut value = Self::read(st, from);
+                    value.pts.insert(Pt::Null);
+                    self.bind(st, k, &value);
+                }
+            }
+        }
+    }
+
+    /// `@FR-G-Own`, `@FR-T-Record` — an advance that answers a tuple hands the consumer each store
+    /// its members hold, fresh, or null once the cursor is exhausted: the member is released by
+    /// whoever took the tuple.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as no store.
+    fn advanced_members(&mut self, x: u16, val: &Value, st: &mut State) {
+        if let Value::Block(b) = val.unspan()
+            && b.name == "next_tuple"
+        {
+            self.handed_members(x, &b.operators, st);
+            return;
+        }
+        let Value::Call(d, args) = val.unspan() else {
+            return;
+        };
+        let function = &self.data.body(self.d_nr).variables;
+        let crate::data::Type::Tuple(elems) = function.tp(x).base() else {
+            return;
+        };
+        if self.data.def(*d).name() != "OpCoroutineNext"
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ADVANCE_MINT").is_some())
+        {
+            return;
+        }
+        // A key of its own per member, beside the advance's: the node's address and up.
+        let node = std::ptr::from_ref(val.unspan()) as usize;
+        for (i, tp) in (0u16..).zip(elems) {
+            if let Some(k) = member_key(x, i).filter(|_| crate::data::is_dbref(tp.base())) {
+                let site = self.site_at(node + 1 + usize::from(i), Origin::Call(*d));
+                self.sites[site as usize].advances = Self::first_var(args, 0);
+                let store = Self::fresh(st, site);
+                let value = Val {
+                    pts: [Pt::Store(store), Pt::Null].into(),
+                    corr: [store].into(),
+                };
+                self.bind(st, k, &value);
             }
         }
     }
@@ -3331,6 +3390,19 @@ impl Run<'_> {
                         | crate::data::Type::Character))
     }
 
+    /// The heap members of this generator's tuple locals, released at a stop or not: a frame with
+    /// one is judged at each yield, so that a member the release passes over is a leak there.
+    fn held_members(&self) -> Vec<u16> {
+        let function = &self.data.body(self.d_nr).variables;
+        (0..function.count())
+            .filter(|&v| {
+                !function.is_argument(v)
+                    && matches!(function.tp(v).base(), crate::data::Type::Tuple(elems)
+                        if elems.iter().any(crate::data::holds_dbref))
+            })
+            .collect()
+    }
+
     /// `@FR-H-FreeTwice` — the consumer may stop the generator at this yield, and its frame
     /// then releases what its locals hold (`gen_facts::stopped_frame_release`, the one answer
     /// the code generator's release reads).  That release runs here over a copy of the state,
@@ -3355,7 +3427,8 @@ impl Run<'_> {
             !function.is_argument(v)
                 && matches!(function.tp(v).base(), crate::data::Type::Function(..))
         });
-        if release.is_empty() && !holds_a_closure {
+        let members = self.held_members();
+        if release.is_empty() && members.is_empty() && !holds_a_closure {
             return;
         }
         let before: BTreeSet<Finding> = self.findings.keys().cloned().collect();
@@ -3381,6 +3454,21 @@ impl Run<'_> {
                 ),
                 None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
             };
+        }
+        // `@FR-T-Record` — the stores the members of a tuple local hold.
+        for (v, i) in crate::gen_facts::stopped_members(self.data, self.data.body(self.d_nr)) {
+            let member = Value::TupleGet(v, i);
+            if let Some(d) = crate::gen_facts::stopped_member_cascade(
+                self.data,
+                self.data.body(self.d_nr),
+                (v, i),
+            ) {
+                let keep = stop.clone();
+                stop = self
+                    .eval(&Value::Call(d, vec![member.clone()]), stop)
+                    .map_or(keep, |(s, _)| s);
+            }
+            stop = self.free_op(self.ops.free_ref, &[member], stop);
         }
         // `@FR-G-Call` — the closure a fn local holds, its captures with it.
         let drop_fn = self.data.def_nr("OpDropFnRef");

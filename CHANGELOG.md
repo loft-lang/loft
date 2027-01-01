@@ -1276,7 +1276,9 @@ fifth to the load, where it added up to half again; a small file is unchanged.
 `fn kids(t: Tree) -> vector<Tree> { t.kids }`, the loop `for c in kids(t) { … }` copied the whole list,
 and everything below it, at every node.  Where the caller only reads the answer, and nothing it runs
 meanwhile can change what the list holds, the list is now read where it lies.  A function that builds its
-answer (`[l, r]`) still hands over a list of its own (loft#3171).
+answer of parts of its argument (`Bin { l, r } => [l, r]`, a comprehension, `a + b`) hands over a list
+that says where each part lies, and nothing below a part is copied.  An item made in the function is
+still a copy, and so is every item beside it (loft#3171).
 
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
@@ -1304,6 +1306,11 @@ the element behind the new one, and a second `insert` stopped the program (#3696
 A closure that ends in the name of a list a call filled no longer loses a list at every call.  `fn() -> vector<integer> {
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
+
+A write to an element of a list behind a key goes to the element it named, whatever form the key has.
+`g.nums[4]!.items[0]!.n = num(g, 4)`, where `num` inserts at `g.nums[i]!.items`, wrote to the element that had arrived at
+0 unless both keys were the same literal.  It holds for a key in a variable, a computed one, a text, an enum or any other
+key type, a compound key, and keys at two levels; a move of the list under another key changes nothing (#3690).
 
 A tuple written into a list goes whole to the element its index named, also where making one of its members moves that
 list.  `v.pairs[0] = (add_in_front(v), 7)` wrote both members to the element that had arrived at 0, or one member there
@@ -1348,6 +1355,14 @@ later one is a variable of its own, as it was already for a name bound without a
 `fn second(h: H) -> &integer { h.l[1]! }`, `second(h) = 9` wrote into another field of `h`; it writes the element now, as
 without the `!`.  The same holds for a text, a float, a field of `h.r[i]!` and `h.o!` (loft#3580).
 
+**A `for` directly over a `filter` or `map` reads items that are tuples.**  `for t in v.filter(|y| { y.1 > 0 })` over
+a list of tuples stopped in a panic or gave garbage, with `--native` the program was refused, and the same held for a
+`map` that answers a tuple, for the two behind one another and in a comprehension.  A tuple that holds a tuple with a
+text, a list or a record can now be an item of a generator as well (loft#3688).
+
+**A generator left early releases what its tuples hold.**  When a walk stops before the generator has ended, a record or
+a list inside a tuple the generator had at that moment stayed in memory, and its `operator drop` did not run.
+
 **A list built from a slice of itself in a loop keeps its items.**  `v = [for t in v[0..len(v) - 1] { t }]` inside a
 loop gave an empty list from the second round on, with any form of slice, and said nothing (loft#3665).
 
@@ -1363,6 +1378,10 @@ can say no for `Blue`, which then has no arm.  The match compiled and answered n
 variant only.  It is given now for a number, text, character, boolean, decimal or `null` an earlier arm already
 takes, a value or range inside an earlier range, and the same in a tuple, a record or a variant's fields.  The
 message names the pattern: `an earlier arm already takes `2..=4`` (loft#3669).
+
+**The answer of `f(x) is A | B` can be stored.**  A test for several variants was right in a condition, and
+wrong where its answer was bound or stored while the value tested was a call or an item: `ok = false;
+ok = f(x) is A | B` stayed `false`, a list got `null`, and a new local stopped the compiler (loft#3691).
 
 **A list taken out of a field and cut to a part leaves the field alone.**  After
 `cut = way.steps`, the line `cut = cut[1..2]` also shortened `way.steps`, and

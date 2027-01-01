@@ -161,7 +161,9 @@ a record before `front` ran, and names the new one afterwards. The element lies 
 A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes, so no address of it
 stands. There the position moves with the element, as a walk's `x#index` does ((I-Index), iteration.md): the
 compiler keeps it in a local and writes its change beside the insert or the removal. A function that makes the
-move runs in a form that is handed the position and moves it (`parser::place_follow`). Where it calls a function
+move runs in a form that is handed the position and moves it (`parser::place_follow`). Behind a key,
+`g.nums[k]!.items[0]!.n = num(g, j)`, the two keys say whether it is the same list: `k` is kept as it was where the place
+is written, and the position moves where the key of the move is equal to it. Where it calls a function
 it was handed (`run(e, front)`), the call says which one that is, and the form is one for that function. For a function of another
 file that form is in the file's header, one for each list in plain fields of a parameter that the function's own body
 moves (`parser::place_follow::list_forms`); for any other the program is built whole. A write whose operands
