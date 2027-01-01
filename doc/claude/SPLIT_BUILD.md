@@ -180,6 +180,7 @@ names agree with every other unit's.
   | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
   | a closure record beside a fn field | the file that assigns the lambda | refused: the program is built whole (`c::layout_from_another_file`) |
   | the body a call through a value hands a closure to | the file of the function the value names | that file always writes the version that owns them, its header names it, and the dispatcher in the link unit calls it (`Definition::is_owning_version`) |
+  | the body a function value calls, where the function answers a part of its parameter | the file that takes the value | made from the function's body, or, where its file is placed, as a call of it and a copy (`variants::record_forwarder`); the file's header names it (`Definition::is_value_body`) |
   | the record behind an untyped `reference` that is stored or loaded | the caller, in any file | the link unit tells the store's sidecar by its type (`c::sidecar_chooser`) |
   | type numbers, function values, dispatchers | the program | constants the link unit defines (`src/c/link.rs`) |
   | a function no one file owns | the files that reach it | copies compared (`check_copies`) |

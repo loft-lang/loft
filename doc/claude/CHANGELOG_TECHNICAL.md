@@ -16,6 +16,16 @@ A switch for measuring what a program needs its `const` for, both halves.  Every
 `Parser::has_const`, which answers no in a file the list names (`const_off`); the loft half takes the marks out of the
 tree before it is read.  The files are part of every cache key.  Home: BOTH_BACKEND_SWITCHES.md.
 
+### A function value of a placed file's function answers a copy (loft#3733)
+
+`(F-Return)`, `(O-Opaque)`, both halves.  A function value of a function that answers a part of its parameter calls a second
+body, `__vb_<name>`, that copies.  For a record that body was made from the function's own, so it was left out where the
+function's file had been compiled before and is placed from its header: after any edit of the program the value was the
+function itself, and the caller's record was released.  There the second body now calls the function and copies its answer
+(`variants::record_forwarder`), as it did for a list.  A function that only sometimes answers its parameter has its own new
+record copied once more there.  The header of a file also names the second bodies the file made
+(`Definition::is_value_body`): a program placing a file that takes its own function as a value did not link.
+
 ### The functions a program takes as a value include those without captures (loft#3725, loft#3716)
 
 `(C-Arms)`, `(O-Opaque)`, both halves.  `functions_taken_as_values` collected each `FnRef`.  A function without captures is

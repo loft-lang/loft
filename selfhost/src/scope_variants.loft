@@ -3193,6 +3193,10 @@ pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
       continue;
     }
     if of < from {
+      record_forwarder(b, t, of);
+      if rep {
+        eprintln("value body {def_name(b, of)}: forwards a record");
+      }
       continue;
     }
     fill_record_value_body(b, ops, t, of);
@@ -3350,6 +3354,58 @@ fn vector_forwarder(b: ir::Bundle, f: integer, callee: integer) {
   ];
   // (The body's result names the buffer by its VARIABLE; the return, by its attribute.)
   bl = ir_pass_tree::block("vector_value_body", ops, ir_pass_tree::with_deps(returned, [w]), scope);
+  b.data.bodies[f].code = [ir::NdBlock { block: [bl] }];
+  b.data.definitions[f].returned = [returned];
+}
+
+// The value body of a function another load compiled, which answers a record: `f` calls `callee` with a
+// buffer of its own and copies the answer into the return buffer, as `vector_forwarder` does for a vector
+// (`@FR-O-Opaque`, `@FR-F-Return`).  Its header says that the answer may be a parameter's, and nothing of its
+// body is read.
+fn record_forwarder(b: ir::Bundle, f: integer, callee: integer) {
+  w = retbuf_var(b, f);
+  buf = ir_vr_shape::hidden_return_buffer_attr(b.data.definitions[f]!);
+  td = copied_record(b.data.definitions[f]!.returned[0] ?? ir::TyVoid);
+  if w < 0 || buf < 0 || td < 0 {
+    return;
+  }
+  kt = ir::NdInt { n: b.data.definitions[td]!.known_type };
+  dense = !((b.data.definitions[f]!.returned[0] ?? ir::TyVoid) is TyOptional);
+  scope = NONE;
+  match body_of(b, f) {
+    NdBlock { block } => { scope = block[0]!.scope; },
+    _ => {}
+  }
+  vt = ir_pass_tree::without_deps(tp(b.data.bodies[f]!.variables, w));
+  own_v = ir_pass_tree::add_unique(b.data.bodies[f].variables, "vown", vt, scope);
+  args: vector<ir::Node> = [];
+  given: vector<integer> = [];
+  for a in b.data.definitions[f]!.attributes {
+    if a#index == buf {
+      args += [ir::NdVar { n: own_v }];
+    } else {
+      av = scope_fn::var(b.data.bodies[f]!.variables, a.name);
+      args += [ir::NdVar { n: av }];
+      if !a.hidden {
+        given += [av];
+      }
+    }
+  }
+  given += [own_v];
+  copy = scope_fn::def_nr(b, "OpCopyRecord");
+  is_null_op = scope_fn::def_nr(b, "OpRefIsNull");
+  present = ir::NdIf { cond: call(is_null_op, [ir::NdVar { n: w }]), t: ir::NdBoolean { b: false }, f: call(scope_fn::def_nr(b, "OpConvBoolFromRef"), [ir::NdVar { n: w }]) };
+  made = ir::NdIf { cond: present, t: ir::NdNull, f: call(scope_fn::def_nr(b, "OpDatabase"), [ir::NdVar { n: w }, kt]) };
+  ls: vector<ir::Node> = [scope_fn::v_set(own_v, ir::NdNull)];
+  if dense {
+    ls += [made, call(copy, [call(callee, args), ir::NdVar { n: w }, kt]), ir::NdReturn { inner: ir::NdVar { n: w } }];
+  } else {
+    r = ir_pass_tree::add_unique(b.data.bodies[f].variables, "vans", ir_pass_tree::with_deps(vt, given), scope);
+    copied = ir::NdBlock { block: [ir_pass_tree::block("materialized_view_return", [made, call(copy, [ir::NdVar { n: r }, ir::NdVar { n: w }, kt]), ir::NdVar { n: w }], ir::TyReference { n: td, dep: [w] }, NONE)] };
+    ls += [scope_fn::v_set(r, call(callee, args)), ir::NdReturn { inner: ir::NdIf { cond: call(is_null_op, [ir::NdVar { n: r }]), t: call(scope_fn::def_nr(b, "OpNullRefSentinel"), []), f: copied } }];
+  }
+  returned = ir_pass_tree::with_deps(b.data.definitions[f]!.returned[0] ?? ir::TyVoid, [buf]);
+  bl = ir_pass_tree::block("record_value_body", ls, ir_pass_tree::with_deps(returned, [w]), scope);
   b.data.bodies[f].code = [ir::NdBlock { block: [bl] }];
   b.data.definitions[f].returned = [returned];
 }
