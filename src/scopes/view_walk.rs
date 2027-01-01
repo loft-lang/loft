@@ -473,6 +473,9 @@ pub(super) fn copy_rule_locals(
         crate::use_analysis::links_reach_their_places(function, &mut w);
         identity_compared_locals(code, data, &mut w);
         w.extend(kept_plain_captures(code, function, data));
+        // `@FR-H-RefSet` — a local whose record a stored reference names is that record's name:
+        // what is written or compared through the reference, now or later, is the local's own.
+        w.extend((0..function.count()).filter(|&v| function.is_ref_home(v)));
         w
     })
 }

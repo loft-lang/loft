@@ -310,7 +310,10 @@ do not veto (`Run::copy_shared`) — the copy the copy rule refuses (`LOFT_NO_SE
 cell `H-View-Drop/2879-a-copy-of-a-struct-whose-closure-captured-a-store-is-refused`;
 `LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning its own store only).  A copy of a call's answer whose source is freed takes over what the answer held (`Run::move_held`; `LOFT_RECORDS_NO_COPY_MOVES_HELD=1` leaves it).  An
 ended store a named record's slot holds stays in the state, a record or not, so the second end
-is seen (`LOFT_RECORDS_NO_SLOT_STORE_KEPT=1` keeps only the record ones).
+is seen (`LOFT_RECORDS_NO_SLOT_STORE_KEPT=1` keeps only the record ones).  So does one a holder's
+stored reference names, past the join with a path that never made it, and a later read through the
+holder is a read after its end (`LOFT_RECORDS_NO_POINTED_STORE_KEPT=1` drops it at the join; cell
+`H-RefHome/3722-a-copy-that-a-stored-reference-names-goes-with-its-holder`).
 A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple, copied where
 the copy is observed (`@FR-B-Copy`); with that cure off (`LOFT_NO_TUPLE_MEMBER_PLACE=1`, cell
 `B-Copy/2880-a-bind-of-a-tuple-member-copies-like-a-bind-of-a-field`) the binding aliases the

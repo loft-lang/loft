@@ -1260,6 +1260,15 @@ pub fn normalize_state(r: Run, st: State) {
       }
     }
   }
+  // A store a holder's stored reference names is read through that holder later
+  // (`@FR-H-RefHome`, `use_points`), also past the join of a path that made no such store.
+  if !env_on("LOFT_RECORDS_NO_POINTED_STORE_KEPT") {
+    for pe in st.points {
+      for sk in stores_of(pe.pts) {
+        named = iset_add(named, sk);
+      }
+    }
+  }
   queue = [for sk in named { sk }];
   qi = 0;
   #ends "each record enters queue once (named marks it), and qi steps through queue"
