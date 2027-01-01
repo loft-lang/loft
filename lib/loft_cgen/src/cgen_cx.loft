@@ -1,0 +1,904 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What every function of the C writer is written under: the program's context `Cx`, the function's state `W`
+// with the records it holds, the unit's type tables, and the names that the context gives a type, a constant and
+// a source file.  The lowest file of the writer: it uses none of the others but the shared names.
+// A part of the C generator in loft, `@I68`.
+
+use cgen_link;
+use cgen_names;
+use char_walk;
+use ir;
+use lib_ids;
+use opt_apart_records;
+use opt_apart_value;
+use opt_apart_vector;
+use opt_append_twin;
+use opt_decode_structure;
+use opt_decode_view;
+use opt_destination;
+use opt_facts;
+use opt_frame_calls;
+use opt_lazy_split;
+use opt_non_sentinel;
+use opt_range;
+use opt_ranged_call;
+use opt_split_table;
+use opt_store_text_borrow;
+use opt_transient;
+use opt_version;
+use opt_vr_facts;
+use opt_vr_layout;
+use opt_writes;
+use own;
+use per_file;
+
+// What the bodies registered (`Cx::copy_types`, `described`, `names_types`, `defaults`,
+// `enum_names`, `key_types`): per type number whether it is in the set.
+pub struct Tables {
+  pub copy: vector<boolean>,
+  pub described: vector<boolean>,
+  pub names: boolean,
+  pub defaults: vector<boolean>,
+  // The default of no type (`u16::MAX`: a value-record element an insert fills), its own table.
+  pub default_none: boolean,
+  pub enums: vector<boolean>,
+  pub keys: vector<boolean>,
+  // The types a parse reaches (`Cx::parse_types`), each a row of `loft_ptypes`.
+  pub parse: vector<boolean>,
+}
+
+pub fn new_tables(b: ir::Bundle) -> Tables {
+  n = len(b.types);
+  Tables { copy: [for _ in 0..n { false }], described: [for _ in 0..n { false }], names: false, defaults: [for _ in 0..n { false }], default_none: false, enums: [for _ in 0..n { false }], keys: [for _ in 0..n { false }], parse: [for _ in 0..n { false }] }
+}
+
+// The line a stack overflow prints after its message (`runtime_error::STACK_OVERFLOW_HELP`),
+// stated in the unit so the runtime holds no copy of it.
+pub STACK_OVERFLOW_HELP = "help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it";
+
+// `s` as a C string literal (`body::c_string`): a quote, a backslash and a question mark
+// escaped (no trigraph), every byte outside printable ASCII in octal.
+pub fn c_string(s: text) -> text {
+  out = "\"";
+  for i in 0..s.size() {
+    b = s.byte_at(i);
+    if b == 34 {
+      out += "\\\"";
+    } else if b == 92 {
+      out += "\\\\";
+    } else if b == 63 {
+      out += "\\?";
+    } else if b >= 32 && b <= 126 {
+      out += s[i..i + 1];
+    } else {
+      out += "\\{b / 64}{b / 8 % 8}{b % 8}";
+    }
+  }
+  out + "\""
+}
+
+pub fn is_lazy_native(name: text) -> boolean {
+  name == "n_store_bind_lazy" || name == "n_store_lazy_query" || name == "n_store_lazy_range"
+    || name == "n_store_lazy_error" || name == "n_store_lazy_faults"
+    || name == "n_store_lazy_clear" || name == "n_store_lazy_fail"
+}
+
+// A source file and the name a unit gives it (`source_name`).
+struct FileName { file: text, name: text }
+
+// What every function of a unit is written under (`Cx`): the program, the program-wide
+// parameter proof and the call memo of the range analysis.
+pub struct Cx {
+  pub b: ir::Bundle,
+  pub p: opt_non_sentinel::Proof,
+  pub c: opt_range::Calls,
+  // Per definition: is its name one two functions share (`duplicate_fn_names`)?
+  pub dups: vector<boolean>,
+  // `@FR-R-RangedCall`'s gain verdicts.
+  pub gains: opt_ranged_call::Gains,
+  // The twins a call site asked for, in the order they were first asked (`Cx::twins`).
+  pub twins: vector<cgen_names::Twin>,
+  // `@FR-R-BufferReturn`'s `__wr` twins per definition: 0 not asked, 1 declined, 2 written, 3
+  // not carried by this writer (`why_work` says why).
+  pub work_twins: vector<integer>,
+  pub why_work: text,
+  // The memo of the store-write question (`Cx::hoist_memo.stores_written`): the unit's one
+  // answer per callee, which every rewrite reads (`@FR-Fact-One`).
+  pub writes: opt_writes::Writes,
+  // The operators the ownership oracle reads by number (`own::Ops`).
+  pub ops: own::Ops,
+  // The signatures the unit calls function values through, in the order they were first
+  // used (`Cx::fn_sigs`): `loft_call_<code>`.
+  pub sigs: vector<text>,
+  // The signatures a kept binding calls with its store as the target's record buffer
+  // (`Cx::fn_sigs_buf`): each takes a `loft_call_<code>b` variant beside its dispatcher.
+  pub sigs_buf: vector<integer>,
+  // `Cx::ap_windows`: per definition, its append twin's window size (-1 not asked, 0 none).
+  pub ap_windows: vector<integer>,
+  // `Cx::loop_callees`: per definition, whether a loop that calls an `__inv` twin calls it too —
+  // a root of the hot helpers as much as the twin is.
+  pub loop_callees: vector<boolean>,
+  // `@FR-R-Base`'s guard clause: per definition, whether its guarded index slots are marked in
+  // its code yet (`opt_below_len::mark`).
+  pub guards_marked: vector<boolean>,
+  // `@FR-R-Version`: per definition its plan's state (0 unasked, 1 a leaf, 2 none, 3 being
+  // asked), the plan, the part a calling leaf registered, whether its `__vp` is written and
+  // whether its calls of leaves are numbered (`cgen_version`).
+  pub v_state: vector<integer>,
+  pub v_leaves: vector<opt_version::Leaf>,
+  pub v_parts: vector<opt_version::Leaf>,
+  pub v_pres: vector<boolean>,
+  pub v_sites: vector<boolean>,
+  // `@FR-R-DeferredCopy`: per definition, whether its statements are numbered yet.
+  pub dc_numbered: vector<boolean>,
+  // `@FR-R-Apart` instance 4: the program's plan, asked once (`Cx::apr_plan`).
+  pub apr: opt_apart_records::Plan,
+  // `@FR-R-Apart` instance 2: the program's plan, asked once (`Cx::ap2_plan`).
+  pub ap2: opt_apart_value::ApPlan,
+  // `@FR-R-Transient`: the unit's transient twins and the structs they use (`Cx::tr`).
+  pub tr: opt_transient::TrState,
+  // `@FR-R-ValueRecord`: the plan the C writes from (`Cx::value_records`), asked once, and per
+  // definition whether its code carries the plan's marks.
+  pub vr: opt_vr_layout::ValueRecords,
+  pub vr_marked: vector<boolean>,
+  // `Cx::dest_memo`: the destination shapes asked so far.
+  pub dest_memo: opt_destination::Memo,
+  // The tuple structs the unit names, in the order they were first used (`Cx::tuples`).
+  pub tuples: vector<text>,
+  pub tuple_casts: vector<integer>,
+  // Does the unit bind a lazy store (`Cx::lazy`)?  -1 not asked yet, else 0 or 1.
+  pub lazy: integer,
+  // The bodies' declarations and the bodies (`Cx::gen_decls`, `Cx::gen_bodies`), in the order
+  // they were written: a `__wr` twin lands in them while its caller is being written.  A list
+  // of parts, joined once at the end: a text this long that is a field takes a new record for
+  // every part added to it.
+  pub gen_decls: vector<text>,
+  pub gen_bodies: vector<text>,
+  // The unit's type tables, as the bodies registered them (`Cx::copy_types` …).
+  pub tables: Tables,
+  // The functions the unit uses as values (`Cx::fn_values`): each an arm of its signature's
+  // dispatcher, per definition number.
+  pub fn_values: vector<boolean>,
+  // The types the unit renders (`Cx::show_types`), per type number: one `loft_show{tp}` each.
+  pub shows: vector<boolean>,
+  // The world types a `swap_world` call names: each gets the JSON render the runtime hands it over with.
+  pub swap_worlds: vector<boolean>,
+  // The Unicode tables the unit carries (`Cx::unicode`), in name order: `lower`, `upper`.
+  pub unicode: vector<text>,
+  // The constants the unit's bodies read (`Cx::consts`), per definition number.
+  pub consts: vector<boolean>,
+  // The types the unit compares by content (`Cx::eq_types`), per type number.
+  pub eqs: vector<boolean>,
+  // Does a `par` site run on threads (`Cx::threads`), and how many sites were written
+  // (`Cx::par_sites`, each its context and body)?
+  pub threads: boolean,
+  pub par_sites: integer,
+  // The types the unit writes to or reads from a file (`Cx::ser_types`), per type number.
+  pub sers: vector<boolean>,
+  // The roots whose sidecar a persist or load names (`Cx::sidecars`), and those of them a load
+  // converts from another layout (`Cx::upgrades`), per type number.
+  pub sidecars: vector<boolean>,
+  // The roots a store named only by an untyped `reference` is persisted or loaded as: its own
+  // type picks the sidecar at run time (`Cx::open_sidecars`, `loft_sidecar_open`).
+  pub open_sidecars: vector<boolean>,
+  pub open_named: boolean,
+  pub upgrades: vector<boolean>,
+  // `@PLN129`'s lazy bindings: the fetch adapters written so far (`Cx::lazy_fetchers`) and the
+  // collection types whose SQL plan the unit declares (`Cx::sql_plans`).
+  pub lazy_fetchers: integer,
+  pub sql_plans: vector<boolean>,
+  // The types a `deliver` walks (`Cx::deliver_types`), per type number: one `loft_dlv{tp}`.
+  pub delivers: vector<boolean>,
+  // A page's deliveries (`Cx::deliver_descs`, `deliver_flats`), per type number: the descriptor
+  // JSON ("" none), and whether the type has a flatten walker with its body.
+  pub dlv_descs: vector<text>,
+  pub dlv_flat: vector<boolean>,
+  pub dlv_flats: vector<text>,
+  // The roots a fault site, a frame and a line mark name a source from (`Cx::source_roots`,
+  // `Data::source_roots`): the program's directory and the standard library's.
+  pub main_dir: text,
+  pub std_dir: text,
+  // The names `source_name` gave so far: a name asks the disk where its package begins, and
+  // every line mark needs one.
+  file_names: hash<FileName[file]>,
+  // Each type's part of a C name (`Cx::type_ident`), by type number.
+  pub tids: vector<text>,
+  // Each constant's part of a C name (`Cx::const_ident`), by definition number.
+  pub cids: vector<text>,
+  // Per definition: is it on a call cycle (`Cx::on_cycle`)?  0 not asked, 1 no, 2 yes.
+  pub cycles: vector<integer>,
+  // `@FR-R-DecodeView`: the view clause's plan and the structure clause's (`Cx::dv_plan`,
+  // `Cx::ps_plan`), asked once.
+  pub dv: opt_decode_view::DvPlan,
+  pub ps: opt_decode_structure::PsPlan,
+  // `@PLN229` / `@PLN249`: split-unit and per-file compilation state.
+  pub split_units: boolean,
+  pub whole: boolean,
+  pub per_file: boolean,
+  pub placed: per_file::PlacedState,
+  pub tp_ids: vector<integer>,
+  // The types a split build's bodies name as a parse's target (`Cx::parse_number`).
+  pub parse_ids: vector<integer>,
+  pub fn_ids: vector<integer>,
+  pub seed: cgen_link::LinkSeed,
+}
+
+// The place twin `t` is called: it is written with the unit (`request_twin`), once for equal
+// keys (`@FR-Fact-Twin`).
+fn request_twin(x: Cx, t: cgen_names::Twin) {
+  for known in x.twins {
+    if cgen_names::same_twin(known, t) {
+      return;
+    }
+  }
+  x.twins += [t];
+}
+
+// `on_call_cycle`: whether `d`'s calls reach `d` again.  Such a body keeps its wrapper's hint
+// and no more: forced inline, its own call through the wrapper is a cycle of forced inlining,
+// which gcc 16 at -O3 compiled wrong on Windows.
+pub fn on_call_cycle(x: Cx, d: integer) -> boolean {
+  known = x.cycles[d] ?? 0;
+  if known == 0 {
+    known = if opt_frame_calls::reaches_itself(x.b, x.placed, d) { 2 } else { 1 };
+    x.cycles[d] = known;
+  }
+  known == 2
+}
+
+// The part of a C name that stands for constant `d` (`Cx::const_ident`).
+pub fn const_ident(x: Cx, d: integer) -> text {
+  c = x.cids[d] ?? "";
+  if c == "" { "{d}" } else { c }
+}
+
+// The part of a C name that stands for type `tp` (`Cx::type_ident`).
+pub fn type_ident(x: Cx, tp: integer) -> text {
+  x.tids[tp] ?? "{tp}"
+}
+
+// `@PLN249` A7 (`Cx::type_number`): in a split build, code names `loft_tp_<ident>` defined by the
+// shared unit so a file's cached object is independent of other files' type numbers.
+pub fn type_number(x: Cx, tp: integer) -> text {
+  if !x.split_units {
+    return "{tp}";
+  }
+  if tp >= 0 && !x.tp_ids.contains(tp) {
+    x.tp_ids += [tp];
+  }
+  "loft_tp_{type_ident(x, tp)}"
+}
+
+// `Cx::parse_number`: `type_number` of a type a body parses into; its constant says too that the
+// link's parse table needs the type's row (`LinkSeed.parses`).
+pub fn parse_number(x: Cx, tp: integer) -> text {
+  if !x.split_units {
+    return "{tp}";
+  }
+  if tp >= 0 && !x.parse_ids.contains(tp) {
+    x.parse_ids += [tp];
+  }
+  "loft_ptp_{type_ident(x, tp)}"
+}
+
+// `@PLN249` B10a (`Cx::table_suffix`): per-type helper/sidecar suffix (`__<ident>` for user types
+// in a split build, `<tp>` otherwise).
+pub fn table_suffix(x: Cx, tp: integer) -> text {
+  if x.split_units && tp >= lib_ids::BASE_TYPES {
+    "__{type_ident(x, tp)}"
+  } else {
+    "{tp}"
+  }
+}
+
+// `@PLN249` B10 (`Cx::table_order`): registered type indices in deterministic helper emission order.
+pub fn table_order(x: Cx, flags: vector<boolean>) -> vector<integer> {
+  out: vector<integer> = [for on in flags if on { on#index }];
+  if x.split_units {
+    i = 1;
+    #decreases len(out) - i
+    while i < len(out) {
+      cur = out[i]!;
+      cur_k = table_suffix(x, cur);
+      j = i;
+      #decreases j
+      while j > 0 && table_suffix(x, out[j - 1]!) > cur_k {
+        out[j] = out[j - 1]!;
+        j -= 1;
+      }
+      out[j] = cur;
+      i += 1;
+    }
+  }
+  out
+}
+
+// The name a fault site, a frame and a line mark give source `file` (`source_name::name`):
+// from its root, never from where the unit was built, so a unit is the same text wherever it
+// is built.  The standard library's files under `default/`, the program's from its directory,
+// a package's from the directory that holds the package, anything else by its file name.
+pub fn source_name(x: Cx, file: text) -> text {
+  held = x.file_names[file];
+  if held != null {
+    return held.name;
+  }
+  name = cgen_names::name_from(file, x.main_dir, x.std_dir);
+  x.file_names += [FileName { file: file, name: name }];
+  name
+}
+
+// The comment that ends a function's run of `#line` markers in a unit that marks its loft lines
+// (`PlacedState.source_lines`): `resolve_line_resets` turns each into a `#line` back to the C file.
+LINE_RESET = "/*@loft-c-line*/";
+
+// Per variable: its kind (0 none, 1 a record of group `g`, 2 a vector of records of group `g`), a
+// dead buffer (handed to a producer twin: never minted, never read), a root (its arena mark is the
+// frame's `loft_tmf`), nullable (an element read past the end), owned (a record this twin builds
+// itself), and a text lift (a local served by another text: a copied argument, or a work-buffer
+// call's result).
+pub struct TrFn {
+  pub any: boolean,
+  pub kind: vector<integer>,
+  pub g: vector<integer>,
+  pub dead: vector<boolean>,
+  pub roots: vector<boolean>,
+  pub nullable: vector<boolean>,
+  pub owned: vector<boolean>,
+  // A twin builds its transient values; a site only reads them.
+  pub builds: boolean,
+  // The return buffer a result twin answers instead of taking, -1 none; the twin's result shape.
+  pub phantom: integer,
+  pub ret: text,
+  // Set while a producer call is evaluated for a transient local.
+  pub want_result: boolean,
+  pub lifts_done: boolean,
+  pub lift_has: vector<boolean>,
+  pub lift_src: vector<ir::Node>,
+  pub lift_copy: vector<boolean>,
+}
+
+// Does the body hold a root (a site)?
+pub fn has_roots(tf: TrFn) -> boolean {
+  for r in tf.roots {
+    if r {
+      return true;
+    }
+  }
+  false
+}
+
+// A C expression and the shape of its value (`E`).
+struct E {
+  code: text,
+  kind: integer,
+  // A tuple value's shape (`K::Tup`'s struct), "" for any other kind.
+  tup: text = "",
+}
+
+// A temporary and its shape; `verify`: only a `LOFT_VERIFY` proof reads it.
+// One `parallel` arm's function (`parallel::ArmFn`): its C name, its statements as the writer
+// wrote them, and what it copies in at its start.
+pub struct ArmFn {
+  name: text,
+  text: text,
+  copies: vector<ArmCopy>,
+}
+
+// A copy an arm makes at its start: the C name, its index in the site's address array, and for a
+// parameter its declaration ("" for a local, whose is the enclosing function's own).
+pub struct ArmCopy {
+  name: text,
+  at: integer,
+  decl: text,
+}
+
+struct Temp {
+  name: text,
+  shape: text,
+  verify: boolean,
+}
+
+// `@FR-R-GenStep` — the step and the end test that open a `for` over a cursor: the loop's first
+// statement `x = OpCoroutineNext(g, …)` and its second `if OpCoroutineExhausted(g) { … }`, and
+// the flag the step leaves for the test ("" until the step is written).
+pub struct StepPair {
+  first: ir::Node,
+  second: ir::Node,
+  flag: text,
+}
+
+// `@FR-R-StickySum`: a sum an enclosing loop took, with its loop's flag; and a temp a sum is
+// staged through (`t = acc ± e; …; acc = t`).
+struct Sum {
+  var: integer,
+  flag: text,
+}
+
+struct Staged {
+  temp: integer,
+  sum: integer,
+}
+
+// `@FR-R-Invariant`: a chain a loop memoises — the memo's local, the chain its first use
+// evaluates and whether the loop's prelude evaluated it — and one loop's memos.
+struct Memo {
+  name: text,
+  chain: ir::Node,
+  hoisted: boolean,
+}
+
+struct MemoFrame {
+  memos: vector<Memo>,
+}
+
+// `@FR-R-GuardedChain`: a guarded loop's admission, asked of each operator its body writes —
+// the loop's depth, its guard ("" in the plain copy, where every admitted operator is plain)
+// and the leaves a chain may be built from, per variable of function `d`.
+struct ChainFrame {
+  d: integer,
+  depth: integer,
+  guard: text,
+  own: vector<boolean>,
+  nested: vector<integer>,
+  written: vector<boolean>,
+  escaped: vector<boolean>,
+}
+
+// `@FR-R-Cold`'s loft clause: an early exit written as a helper — its arm, the literal it
+// answers, the helper's name, whether the body wrote its call, the variables it owns.
+struct ColdArm {
+  arm: ir::Node,
+  answer: ir::Node,
+  name: text,
+  called: boolean,
+  own: vector<integer>,
+}
+
+// `@FR-R-Header`: a vector header a loop holds — the vector's path, the header's local, and
+// whether it carries the record's base (`frame` 1) or must derive it at each use (0).
+struct Header {
+  path: text,
+  name: text,
+  frame: integer,
+}
+
+// `@FR-R-Push`: a push header a loop holds — the path, the header's local, the element size
+// and whether it writes through the record address it holds.
+// A push window open for a path: its name, the vector's held reference and the element size.
+struct Window {
+  path: text,
+  name: text,
+  pv: text,
+  size: integer,
+}
+
+// `@FR-R-PushFill`'s text clause: a text a loop pushes characters into through a window —
+// the text variable, its C place and the window's name.
+struct TextWindow {
+  var: integer,
+  place: text,
+  name: text,
+}
+
+// `@FR-R-AppendTwin`'s loop clause: a window a loop opened over an append site's buffer.
+struct LoopWindow {
+  var: integer,
+  name: text,
+}
+
+// A record scalar a loop holds in a local: the record variable, the field, the local, its
+// shape.
+struct HeldScalar {
+  root: integer,
+  fld: integer,
+  name: text,
+  shape: text,
+}
+
+// `@FR-R-Base`'s grid clause: a variable and what it is known to be below (a fact), or the
+// expression it was bound to (a bind, a range end).
+struct GridFact {
+  var: integer,
+  node: ir::Node,
+}
+
+// `@FR-R-FileHold`: a file a loop reads through a held cursor — the file variable, the
+// cursor's name, and how many loops enclosed the one that holds it.
+struct FileHold {
+  file: integer,
+  name: text,
+  depth: integer,
+}
+
+struct PushHead {
+  path: text,
+  name: text,
+  size: integer,
+  based: boolean,
+}
+
+// `@FR-R-Base`'s counter clause: a range end known to be the length of a vector — the end
+// variable, the vector, and the local the end was copied from (-1 for none).
+struct RangeLen {
+  end: integer,
+  vec: ir::Node,
+  via: integer,
+}
+
+// A variable known to stay inside (a counter) or to be the length of (a length) the vector a
+// header describes, for the loop being written.
+struct InRange {
+  var: integer,
+  header: text,
+}
+
+// `@FR-R-RecPtr`: a record view whose address is held — the variable, the address local and
+// the lock-flag local.
+struct RecPtr {
+  var: integer,
+  pa: text,
+  pl: text,
+  // The text clause: the address also serves the view's text field reads.
+  texts: boolean,
+}
+
+// `@FR-R-Peel`: a constant the statements just before a loop gave one of its counters.
+struct Seed {
+  var: integer,
+  value: integer,
+}
+
+// `@FR-R-DecodeView`'s structure clause: one walk's closure (`Closure`), written once the
+// enclosing body's declarations are known — its name, its statements, the C names it copies in
+// and back (each at its index in the site's array; a parameter's declaration, "" for a local),
+// the element's C type and the element variable.
+pub struct PsClosure {
+  name: text,
+  text: text,
+  copies: vector<text>,
+  decls: vector<text>,
+  elem_c: text,
+  elem: text,
+}
+
+// What a body of the structure clause holds (`PsBody`): its mode (`PS_NONE`, `PS_SHAPE`,
+// `PS_WALK`, `PS_CONSUMER`), the producer (a twin of it) or the consumer it writes, a walk twin's
+// field, the shapes the enclosing tag-tested arms computed (each value and the local holding its
+// shape), how deep in walk closures the writer is, the statement being written as itself, and
+// the closures written so far.
+pub struct PsIndexedWalk {
+  vv: integer,
+  at: integer,
+  vtp: integer,
+  cname: text,
+}
+
+pub struct PsBody {
+  mode: integer,
+  d: integer,
+  off: integer,
+  vtp: integer,
+  shape_x: vector<ir::Node>,
+  shape_s: vector<text>,
+  indexed_walks: vector<PsIndexedWalk>,
+  walk: integer,
+  bypass: boolean,
+  closures: vector<PsClosure>,
+}
+
+// One function's writer (`FnWriter`): what it has written and where a fault reports.
+pub struct W {
+  // The function's definition number and name.
+  index: integer,
+  name: text,
+  // Per variable: its C name, and whether it is a parameter.
+  names: vector<text>,
+  params: vector<boolean>,
+  // Each parameter's declaration by variable ("" for a local), for a `parallel` arm that reads
+  // one; the arms' functions written so far (`FnWriter::arm_fns`), each `parallel` arm a
+  // function of its own that the site runs on threads at once (`@FR-C-Arms`).
+  param_decls: vector<text>,
+  arm_fns: vector<ArmFn>,
+  // The function's facts as `opt_range` reads them.
+  nn: vector<boolean>,
+  rv: opt_range::Ranges,
+  file: text,
+  line: integer,
+  shapes: vector<text>,
+  ret: text,
+  lines: vector<text>,
+  // How many `lines`, and how many `temps`, have had their tuple structs numbered
+  // (`number_pending`).
+  numbered: integer,
+  numbered_temps: integer,
+  // The line count and temporaries at the first refusal (`refuse`).
+  why_body: integer,
+  why_temps: integer,
+  temps: vector<Temp>,
+  // The first construct this writer does not carry; "" while everything was.
+  why: text,
+  cur_line: integer,
+  // The loft line the statements being written belong to in a unit that marks them (`#line`), 0
+  // before the first and in every other unit; its file as a C string.
+  marked_line: integer = 0,
+  marked_file: text = "",
+  // The site a located value reports at (`span_site`): its file as a C string, "" for none.
+  span_file: text,
+  span_line: integer,
+  // The label number of each enclosing loop, innermost last, and the labels handed out.
+  loops: vector<integer>,
+  labels: integer,
+  // Declarations beside the temporaries.
+  decls: vector<text>,
+  sticky: vector<Sum>,
+  sticky_temps: vector<Staged>,
+  // One frame per loop being written, innermost last; a chain evaluated for its memo reads
+  // none (`no_memo`).
+  memos: vector<MemoFrame>,
+  no_memo: integer,
+  chains: vector<ChainFrame>,
+  chain_guards: integer,
+  // The loop about to be written has its iterator next (`iter_pending`); the statement being
+  // written is a loop's iterator (`in_iter`).
+  iter_pending: boolean,
+  in_iter: integer,
+  // `@FR-R-RangedCall`'s guarded copy and a loop body's narrowed facts: the facts the code
+  // being written runs under, innermost last, read before the function's own.
+  over: vector<opt_range::Ranges>,
+  in_range_copy: boolean,
+  peel_seeds: vector<Seed>,
+  // The scopes of this function's character walks.
+  walk_scopes: vector<integer>,
+  // `@FR-R-CharWalk`: the function's character walks (`char_walks`), by loop scope.
+  char_walks: vector<char_walk::CharWalk>,
+  // `@FR-R-TextBorrow`: the text locals held as a `loft_str` view, and the ones every bind of
+  // which is a literal.
+  borrowed: vector<boolean>,
+  literal_views: vector<boolean>,
+  // The owned text temporaries the current statement made, freed at its end (`flush`).
+  pending: vector<text>,
+  // A formatted value's work text written straight into the text it is appended to
+  // (`format_into_dest`): the work variable (-1: none) and the destination's C name.
+  work_alias: integer,
+  work_dest: text,
+  // Per variable: its own C name (`names` spells a link as what it points at, `(*name)`),
+  // whether it is a `&` link, and whether a statement written so far has bound it.
+  raw: vector<text>,
+  links: vector<boolean>,
+  // `store_links`: the `&` locals (and place-twin parameters) that link a store place — a
+  // `loft_ref` read and written through the place's own get and set (`link_access`).
+  store_links: vector<boolean>,
+  bound: vector<boolean>,
+  // `@FR-R-BufferReturn`'s bind clause: the work buffers a `__wr` call of the current
+  // statement filled that were made for that call alone.
+  pending_work: vector<text>,
+  // A `__wr` twin: the `&text` parameter it answers, -1 for any other body.
+  work_ret: integer,
+  // The next text field read is a view of the field in place (`field_view`).
+  field_view: boolean,
+  // The function's definitions, as the ownership oracle reads them (`use_analysis::Defs`).
+  defs: own::Defs,
+  // Per variable: the wrapper type its vector's room was minted with (`room_minted`), -1
+  // for none — the write of the vector's empty handle that follows is then nothing.
+  room_minted: vector<integer>,
+  // The element type the last `vector_place` found, and the keyed collection's type where
+  // the place is one (-1 for a plain vector).
+  elem: integer,
+  keyed: integer,
+  // Where the last `vector_place` was a member of a linked group (`@FR-Col-Group`): the
+  // temporary the parent was read into ("" outside a group) and each member's byte position
+  // and type, in pairs, the place's own member first.
+  group: text,
+  group_members: vector<integer>,
+  // A generator's element shape ("" outside one, `gen_elem`), and the yields written so far.
+  gen_elem: text,
+  yields: integer,
+  // In a generator: the temporaries written and read with no `yield` between, which the frame
+  // does not hold (`@FR-R-GenFrame`).
+  scratch: vector<text>,
+  // `@FR-R-GenStep`: the function's step pairs, found on first use (`step_found`); the pair whose
+  // step, and whose test, the statement being written is (-1 for none); the statements written
+  // so far, line markers aside; and the pair whose step the last of them made, with its number.
+  step_pairs: vector<StepPair>,
+  step_found: boolean,
+  step_first: integer,
+  step_second: integer,
+  stmt_seq: integer,
+  step_at: integer,
+  step_at_seq: integer,
+  // `@FR-R-SameRead`'s filed clause: the hash type the previous statement filed a record
+  // into (-1 for none), and the one a lookup's binding may read it from.
+  filed: integer,
+  filed_next: integer,
+  // The place (`opt_push::vector_path`'s key) the previous statement filed into, and the one
+  // this statement may read (`filed_next`'s path).
+  filed_path: text,
+  filed_next_path: text,
+  // `@FR-R-Cold`: the outlined arms, and per variable whether the body leaves it to one of
+  // them (or, in a helper, to the function) — it is then neither declared nor bound here.
+  cold: vector<ColdArm>,
+  undeclared: vector<boolean>,
+  // Each variable's rank among the variables C writes, -1 for one it never writes (`c_ranks`).
+  ranks: vector<integer>,
+  // The bind being written is of a local that owns its tuple's texts (`frees_old_tuple`).
+  frees_old_tuple: boolean,
+  // `@FR-R-RecPtr`: the record views whose address is held, innermost last.
+  rec_ptrs: vector<RecPtr>,
+  // `@FR-R-Header`: the headers the enclosing loops hold, innermost last.
+  headers: vector<Header>,
+  // `@FR-R-Push`: the push headers the enclosing loops hold, innermost last.
+  push_heads: vector<PushHead>,
+  windows: vector<Window>,
+  text_windows: vector<TextWindow>,
+  file_holds: vector<FileHold>,
+  // The function's length locals, `[n0, v0, …]` — the locals `@FR-N-Index` trusts as a
+  // vector's length, shared with `@FR-R-InRange`, which `@FR-R-Base`'s counter clause reads —
+  // and whether they were asked yet.
+  length_locals: vector<integer>,
+  length_asked: boolean,
+  grid_facts: vector<GridFact>,
+  grid_binds: vector<GridFact>,
+  range_ends: vector<GridFact>,
+  // The variables the function sets in more than one place; empty until first asked.
+  set_many: vector<boolean>,
+  // `@FR-R-TableHandle`: the places that take a handle, and the handles declared so far.
+  table_places: vector<text>,
+  table_paths: vector<text>,
+  table_names: vector<text>,
+  // `@FR-R-RetAdopt`: the adopted result local (`adopt_v` -1 for none) and how deep the
+  // writer is in its exit delivery.
+  adopt_v: integer,
+  adopt_vdb: integer,
+  adopt_buf: integer,
+  adopt_tp: integer,
+  in_delivery: integer,
+  scalars: vector<HeldScalar>,
+  // The function's store-apartness facts (`StoreFacts`).
+  facts: opt_facts::Facts,
+  // `@FR-R-Base`'s counter clause: what the statements before the loop being written say of
+  // its range end, the `n = len(v)` bind before the enclosing `for` block (`alias_var` -1 for
+  // none), and the counters and lengths the enclosing loops proved in range.
+  range_lens: vector<RangeLen>,
+  alias_var: integer,
+  alias_vec: ir::Node,
+  in_range: vector<InRange>,
+  in_range_lens: vector<InRange>,
+  // The C expressions a rewrite names as `NdRawExpr` operands, and each one's shape (`raw`).
+  raw_exprs: vector<text>,
+  raw_shapes: vector<text>,
+  // `@FR-R-HandOver`: a `__nk` twin's keep statement, which the body skips (empty for none),
+  // and the callee whose next call takes its `__nk` twin (-1 for none).
+  nk_skip: vector<ir::Node>,
+  nk_call: integer,
+  // `@FR-R-SliceArg`: the wrappers of the slice values the call being written hands to `const`
+  // parameters — their `OpDatabase` takes a pooled carrier (`loft_slice_take`).
+  slice_carriers: vector<integer>,
+  // `@FR-R-Header`'s growth half: the held headers derived again after each growth statement
+  // (`grown_headers`), and the ones the statement being written handed a callee's `__kh` twin,
+  // which keeps them current itself (`kh_passed`).
+  grown_headers: vector<text>,
+  kh_passed: vector<text>,
+  // `@FR-R-FnRefBuffer`: per variable, the scope of the loop a kept record is held across (-1
+  // for none); the kept binding the next call through a function value hands its target as
+  // its record buffer ("" for none); the statement being written stands in a statement list.
+  lr_recs: vector<integer>,
+  callref_buf: text,
+  list_stmt: boolean,
+  // `@FR-R-AppendTwin`: an `__ap` twin's buffer (-1 for none) and its views; the element size
+  // of the caller's window it writes through (`apw`, 0 for none); the windows the enclosing
+  // loops opened over an append site's buffer; the eligibility memo; the callee whose next
+  // call is the statement-level site's own (-1 for none); and per local window copy, the window
+  // it was taken from (`window_parents`, `[copy, parent, …]`).
+  ap_buf: integer,
+  ap_views: vector<boolean>,
+  apw: integer,
+  ap_loop_windows: vector<LoopWindow>,
+  ap_memo: opt_append_twin::Memo,
+  ap_site: integer,
+  window_parents: vector<text>,
+  window_flags: vector<text>,
+  // `@FR-R-Destination`: a `__d` twin's shape (`rb` -1 elsewhere), and the callee whose next
+  // call is the caller half's rewritten call (-1 for none).
+  ds: opt_destination::Shape,
+  ds_site: integer,
+  // `@FR-R-LazySplit` and `@FR-R-SplitTable`: the function's lazy loops and bound split
+  // tables, and per walk alias of a table, the table's local (`[alias, table, …]`).
+  lazy: vector<opt_lazy_split::LazySplit>,
+  split_tabs: vector<opt_split_table::SplitTable>,
+  tab_alias: vector<integer>,
+  // `@FR-R-TextBorrow`'s tested clause: the borrows a bind tests, with their root parameters.
+  tested: vector<opt_store_text_borrow::Tested>,
+  // Per open loop, the functions its body calls (`loop_calls`), flattened: each loop's start in
+  // `loop_call_at`, innermost last.
+  loop_calls: vector<integer>,
+  loop_call_at: vector<integer>,
+  // Per open loop, the variables whose `??` is written as a mask select there (`select_vars`),
+  // flattened the same way: each loop's start in `select_at`, innermost last.
+  select_vars: vector<integer>,
+  select_at: vector<integer>,
+  // `@FR-R-Version`: a fast twin is being written (`vf`); the marker kind and site number of
+  // the call `expr` is writing; the sites the enclosing loops' preludes decided (`v_site`),
+  // each one's flag and the held inputs it read; the flags a plain copy holds true.
+  vf: boolean,
+  call_kind: integer,
+  call_site: integer,
+  v_site: vector<integer>,
+  v_flag: vector<text>,
+  v_reads: vector<text>,
+  v_hold: vector<text>,
+  // `@FR-R-DeferredCopy`: the deferred locals, the references null at every mention, and the DC
+  // ID of the span `stmt` is unwrapping, for the statement inside it.
+  dc: vector<DcVar>,
+  dc_null_only: vector<boolean>,
+  dc_pending: integer,
+  dc_ctx: vector<integer>,
+  // `@FR-R-Apart` instance 3: the body's apart vectors and their companions.
+  apv: opt_apart_vector::VecRoles,
+  // `@FR-R-Apart` instance 4: the body's apart records, push groups' elements, or its `__apr`
+  // twin's parameter.
+  apr: opt_apart_records::Roles,
+  // `@FR-R-Apart` instance 2: the body's apart and dead variables, whether it is an `__apv`
+  // twin, and its return buffer variable (-1 none).
+  av: opt_apart_value::ApRoles,
+  av_twin: boolean,
+  av_rb: integer,
+  // `@FR-R-Transient`: the body's transient facts — a twin's or a site's (`any` false: none).
+  tr: TrFn,
+  // `@FR-R-Transient`'s work clause: the callee of the lifted bind being written (-1 none, -2
+  // taken by its call, which has not written it yet).
+  wr_call: integer,
+  // `@FR-R-ValueRecord`'s facts for this body (`value::VrFn`; `any` false: none).
+  vr: opt_vr_facts::VrFn,
+  // The buffer of the forward call `expr` is writing (`vr_forward_target`), -1 none.
+  vr_fwd: integer,
+  // `@FR-R-DecodeView`: this body takes the view plan (a `__dv` twin, or a root's own body),
+  // whether it is a twin, and the lazy holder being written as itself (its mark, -1 none).
+  dv_on: boolean,
+  dv_twin: boolean,
+  dv_bypass: integer,
+  // `@FR-R-DecodeView`'s structure clause: this body's positional mode and state.
+  ps: PsBody,
+}
+
+// A function's body as C, or why it was not written (`refused` is "" for a written one).
+pub struct Written {
+  pub text: text,
+  pub refused: text,
+  // What the unit's assembly writes around a written body (`function`): the C name, the
+  // C result type, the parameter list and the storage of the frame wrapper (`static`,
+  // `static inline`, or the hot-helper marker `static /*loft_hot:<d>*/`).
+  pub name: text,
+  pub ret: text,
+  pub list: text,
+  pub storage: text,
+  // `@FR-R-CSplit`: the body is over its budget — written whole, its MSVC parts not carried.
+  pub split: boolean,
+  // `@FR-R-Transient`: the body without its frame wrapper, which a transient twin is.
+  pub inner: text,
+  // A generator (`write_gen`): `text` is its creator's body; the frame struct and the
+  // prototypes, written before the unit's functions, and the resume and release, after them.
+  pub generator: boolean,
+  pub gen_decls: text,
+  pub gen_bodies: text,
+  // `@FR-R-CTail`: `text` before its shared release tails were merged, which is what the body
+  // trace shows (`trace_body`); "" where nothing was merged.
+  pub traced: text,
+}
+
+// One deferred local.
+pub struct DcVar {
+  pub x: integer,
+  pub own: integer,
+  pub derived: vector<integer>,
+  pub tp: integer,
+  pub sources: vector<integer>,
+  pub binds: vector<integer>,
+  pub dead: vector<integer>,
+  // The top-level statements ahead of the first deferred bind: everything inside them is dead.
+  pub early: vector<integer>,
+  pub elem_v: integer,
+  pub elem_size: integer,
+}

@@ -884,7 +884,7 @@ impl Parser {
     pub(super) fn materialize_view_return(&mut self, td: u32, tail: &mut Value) -> u16 {
         let td = self.return_copy_type(td);
         let ref_tp = Type::Reference(td, Deps::none());
-        let w = self.vars.work_refs(&ref_tp, &mut self.lexer);
+        let w = self.vars.delivery_work_ref(&ref_tp, &mut self.lexer);
         // A join whose arms copy a type that declares `OpCopy` is copied per arm as well: a fresh
         // arm copied WHOLE into `w` would be a second structure the rules never asked for, and the
         // lease would run on a value nothing copied (`(H-Copy-Lease)`).

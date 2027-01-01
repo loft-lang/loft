@@ -608,7 +608,7 @@ fn yielded_var(b: ir::Bundle, yielded: ir::Node) -> integer {
 // a loft body is taken to write: every fallback here keeps the copy.  So is one handed a value
 // that can carry a function: calling it is no write through the parameter, and its captures are
 // written.  And so is one that hands the argument to a function value, or to a closure of its own
-// that writes it.
+// that writes it, or that can tell it from a copy of it.
 fn reads_argument(b: ir::Bundle, p: Pass, f: integer, i: integer) -> boolean {
   def = b.data.definitions[f]!;
   def_body = b.data.bodies[f]!;
@@ -627,6 +627,7 @@ fn reads_argument(b: ir::Bundle, p: Pass, f: integer, i: integer) -> boolean {
   // A parameter past the mask's width is taken to be written.
   pv < 60 && ((scope_call_writes::callee_written_mask(b, f, p.cw_done, p.cw_mask, []) >> pv) & 1) == 0
     && !scope_call_writes::hands_on(b, f, pv, p.cw_done, p.cw_mask)
+    && !scope_call_writes::tells(b, f, pv, p.cw_done, p.cw_mask)
 }
 
 // The variable whose value expression `e` is: itself, or a block of that one expression (a
@@ -887,27 +888,13 @@ fn apart_of(b: ir::Bundle, d: integer, sources: vector<integer>, names: vector<i
   Apart { on: true, d: d, barred: barred, result_buffers: result_buffers }
 }
 
-// The local an operand names a record through: itself, or the root of a field read, a child
-// read or a linked tagged child's payload read (`@C182`) rooted at it; -1 for anything else.
-fn operand_root(b: ir::Bundle, a: ir::Node) -> integer {
-  match scope_fn::unspan(a) {
-    NdVar { n } => n,
-    NdCall { def_nr, args } => {
-      nm = ir_pass_tree::def_name(b, def_nr);
-      if (nm == "OpGetField" || nm == "OpRefFromChildRec") && len(args) > 0 { operand_root(b, args[0]!) } else { -1 }
-    },
-    NdIf { cond, t, f } => if binds::tag_read_payload(b, cond, t, f) { operand_root(b, t) } else { -1 },
-    _ => -1
-  }
-}
-
 // Is operand `a` a place in a store the walked vector is not in: a local, or a field read
 // rooted at one, whose every chain of dependencies ends at an owner local of this frame or
 // at its result buffer, none at a source, the item or any other parameter?  The fallback is
 // no: an operand that names no local, and a local one of whose roots this cannot place, is
 // judged by its type.
 fn holds(b: ir::Bundle, ap: Apart, a: ir::Node) -> boolean {
-  v = operand_root(b, a);
+  v = walk_view::operand_root(b, a);
   if v < 0 {
     return false;
   }

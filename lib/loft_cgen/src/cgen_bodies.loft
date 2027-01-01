@@ -15,7 +15,7 @@ use cgen;
 use cgen_names;
 use cgen_tidy;
 use cgen_unit;
-use cgen_w;
+use cgen_w::*;
 
 SLOT_INT = 0;
 SLOT_FLOAT = 1;
@@ -223,7 +223,7 @@ fn entry_c(k: integer, body: text, args: vector<integer>, ret: integer) -> text 
     off += slot_bytes(s);
   }
   if ret == SLOT_TEXT {
-    e += "    loft_text r = {body}({cgen_w::cx_args(call_args)});\n";
+    e += "    loft_text r = {body}({cx_args(call_args)});\n";
     e += "    if (r.len > 0 || loft_text_is_null(cx, &r)) loft_text_concat(cx, dest, loft_view(cx, &r));\n    loft_text_free(cx, &r);\n";
     for i in 0..len(args) {
       if args[i]! == SLOT_WORK {
@@ -233,7 +233,7 @@ fn entry_c(k: integer, body: text, args: vector<integer>, ret: integer) -> text 
     e += "    if (!plain) return base;\n    loft_str v = loft_view(cx, dest);\n    memcpy(loft_crt_slot_at(cx, stk, base), &v, sizeof v);\n    return base + 16;\n}}\n";
     return e;
   }
-  e += "    {slot_c_type(ret)} r = {body}({cgen_w::cx_args(call_args)});\n";
+  e += "    {slot_c_type(ret)} r = {body}({cx_args(call_args)});\n";
   if ret == SLOT_REF {
     e += "    uint32_t q[4] = {{ r.store_nr, r.rec, r.pos, 0 }};\n    memcpy(loft_crt_slot_at(cx, stk, base), q, sizeof q);\n    return base + 16;\n}}\n";
     return e;

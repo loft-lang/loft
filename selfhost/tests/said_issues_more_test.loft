@@ -14,4 +14,4 @@ fn test_issues_enhancements() { said::holds("issues_enhancements", 90); }
 
 fn test_issues_fields_and_lambdas() { said::holds("issues_fields_and_lambdas", 69); }
 
-fn test_issues_inconsistencies() { said::holds("issues_inconsistencies", 64); }
+fn test_issues_inconsistencies() { said::holds("issues_inconsistencies", 66); }

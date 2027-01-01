@@ -82,6 +82,9 @@ pub(super) fn tail_has_tuple_leaf(value: &Value, vars: &crate::variables::Functi
         // both need boxing; recognising only the literal left the two arms disagreeing at
         // the join — a DbRef on one side, three floats on the other.
         Value::Var(v) => matches!(vars.tp(*v).base(), Type::Tuple(_)),
+        // `@FR-T-Proj` — a tuple that is a member of another one (`t.0`) is on the stack too.
+        Value::TupleGet(v, i) => matches!(vars.tp(*v).base(), Type::Tuple(members)
+            if members.get(*i as usize).is_some_and(|m| matches!(m.base(), Type::Tuple(_)))),
         Value::If(_, then_branch, else_branch) => {
             tail_has_tuple_leaf(then_branch, vars) || tail_has_tuple_leaf(else_branch, vars)
         }

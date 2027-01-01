@@ -1139,7 +1139,7 @@ class UnitTimes(unittest.TestCase):
 class Publish(unittest.TestCase):
     """The upload, with a stand-in for `gh` and `git`."""
 
-    def test_a_state_replaced_now_is_not_pruned_as_old(self):
+    def test_a_state_is_replaced_and_what_is_old_is_removed_apart(self):
         sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
         import json
         from unittest import mock
@@ -1150,7 +1150,7 @@ class Publish(unittest.TestCase):
             write(packed, "state")
             objects = os.path.join(tmp, "objects-lil_vm")
             write(objects, "objects")
-            assets = {"state-lil_vm": old, "gone": old}
+            assets = {"state-lil_vm": old, "gone": old, "stays": old}
 
             def gh(args, **_):
                 if "view" in args:
@@ -1158,6 +1158,8 @@ class Publish(unittest.TestCase):
                 if "upload" in args:
                     assets[os.path.basename(args[4])] = new
                 if "delete-asset" in args:
+                    if args[4] == "stays":
+                        raise publish.Refused("HTTP 502")
                     del assets[args[4]]
                 return "" if "status" in args else "0123456789abcdef"
 
@@ -1165,14 +1167,19 @@ class Publish(unittest.TestCase):
                     mock.patch.object(publish, "state_file", lambda name: packed if name == "lil_vm" else tmp + "/none"), \
                     mock.patch.object(publish, "objects_file", lambda name: objects if name == "lil_vm" else tmp + "/none"), \
                     mock.patch.object(publish, "oldest_system", lambda: ("24.04", "24.04")), \
-                    mock.patch.object(sys, "argv", ["publish", "--prune", "14"]):
+                    mock.patch.object(sys, "argv", ["publish"]):
                 self.assertFalse(publish.main())
                 before = dict(assets)
                 with mock.patch.object(publish, "oldest_system", lambda: ("24.04", "26.10")), \
                         self.assertRaisesRegex(SystemExit, "offered from Ubuntu 24.04"):
                     publish.main()
-        self.assertEqual(assets, {"state-lil_vm": new, "objects-lil_vm": new})
-        self.assertEqual(assets, before)
+                self.assertEqual(assets, before)
+                self.assertEqual(assets, {"state-lil_vm": new, "objects-lil_vm": new, "gone": old, "stays": old})
+                for argv in (["publish", "--prune", "4", "--dry-run"], ["publish", "--prune", "4"]):
+                    self.assertEqual(assets, before)
+                    with mock.patch.object(sys, "argv", argv):
+                        self.assertFalse(publish.main())
+        self.assertEqual(assets, {"state-lil_vm": new, "objects-lil_vm": new, "stays": old})
 
     def test_every_tool_has_a_readme_and_tests(self):
         import scratch

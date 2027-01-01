@@ -8,13 +8,14 @@
 // declaration and its free at every exit).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use loop_shape;
 use char_walk;
 use opt_lazy_split;
 use opt_split_table;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
 
 // The table whose local is `v` (a table's own, or a walk's alias of one); -1 for none.
 pub fn table_of(w: W, v: integer) -> integer {
@@ -76,7 +77,7 @@ pub fn free_tables(w: W, ind: integer) {
 fn lazy_vector(x: Cx, w: W, v: ir::Node, reader: text) -> integer {
   match loop_shape::unspan(v) {
     NdCall { def_nr, args } => {
-      if cgen_fn::def_name(x.b, def_nr) != reader || len(args) == 0 {
+      if cgen_ask::def_name(x.b, def_nr) != reader || len(args) == 0 {
         return -1;
       }
       vec = loop_shape::var_of(loop_shape::unspan(args[0]!));
@@ -161,7 +162,7 @@ pub fn table_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
   if name == "OpGetText" && len(args) == 2 {
     match loop_shape::unspan(args[0]!) {
       NdCall { def_nr, args: inner } => {
-        reader = cgen_fn::def_name(x.b, def_nr);
+        reader = cgen_ask::def_name(x.b, def_nr);
         if (reader != "OpGetVector" && reader != "OpGetVectorNullable") || len(inner) < 3 {
           return none();
         }

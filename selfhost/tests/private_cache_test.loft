@@ -6,7 +6,8 @@
 //
 // CHANNEL: what the program prints and what `loft` says; the owner's rights on the files, by a shell.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib selfhost/src --no-warnings
-use kept_files::(told, on_windows);
+use kept_files::(told);
+use shell;
 
 fn has(lines: const vector<text>, part: text) -> boolean {
   for l in lines { if l.contains(part) { return true; } }
@@ -14,7 +15,7 @@ fn has(lines: const vector<text>, part: text) -> boolean {
 }
 
 fn test_a_kept_binary_is_closed_to_others_and_used_again() {
-  if on_windows() { return; }
+  if shell::left_out_on_windows("the rights of owner, group and others are a POSIX matter") { return; }
   l = told(`"$loft" --native p.loft; b=$(ls .loft/cache/native-*); mode .loft/cache; for f in .loft/cache/*; do mode "$f"; done
 LOFT_TIMING=1 "$loft" --native p.loft 2>&1; [ "$b" = "$(ls .loft/cache/native-*)" ] && echo same
 LOFT_NATIVE_KEEP_SYMBOLS=1 "$loft" --native p.loft; [ "$b" = "$(ls .loft/cache/native-*)" ] && echo same
@@ -24,7 +25,7 @@ case "$(head -c 4 "$b" | tail -c 3)" in ELF) grep -q .symtab "$b" && echo named;
 }
 
 fn test_a_kept_binary_another_could_have_written_is_not_run() {
-  if on_windows() { return; }
+  if shell::left_out_on_windows("the rights of owner, group and others are a POSIX matter") { return; }
   l = told(`"$loft" --native p.loft; b=$(ls .loft/cache/native-*)
 printf '#!/bin/sh\necho planted\n' > "$b"; chmod 777 "$b"; "$loft" --native p.loft 2>&1
 printf '#!/bin/sh\necho planted\n' > other; chmod 700 other; rm "$b"; ln -s ../../other "$b"; "$loft" --native p.loft 2>&1`, []);

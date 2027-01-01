@@ -447,17 +447,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       built += [true];
       continue;
     }
-    // (`tuple_hint_type`: a tuple literal reads the declared element as its expected type, so an
-    // empty or a keyed `[…]` member knows what it builds, as an item of a plain vector does.)
-    keep_ten = vars.expect_node;
-    keep_tex = ex(ir::NdNull, vars.expect);
-    if el_types::base(inner) is TyTuple && e.p.nodes[it] is STupleLit {
-      vars.expect_node = it;
-      vars.expect = el_types::base(inner);
-    }
-    x = el_ex_assign::expression(e, vars, it);
-    vars.expect_node = keep_ten;
-    vars.expect = keep_tex.tp;
+    x = el_ex_tuple::item_for(e, vars, it, inner);
     if !e.first_pass && (el_types::base(inner) is TyTuple) && (x.tp is TyTuple) && !el_types::is_equal(e, el_types::adopted(e, inner), x.tp) {
       declared_x = el_ex_closure::tuple_declared(e, vars, x, match el_types::base(inner) { TyTuple { elems: dte } => dte, _ => [] });
       if declared_x != null {

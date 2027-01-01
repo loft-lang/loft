@@ -1878,7 +1878,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     size = literal(l, args[1]!);
     value(l, b, args[2]!, KInt);
     emit(l, VecGet, KRef, size, 0);
-  } else if name == "OpPreAllocVector" && args[0]! is NdVar && first_claim_count(args[1]!, args[2]!) {
+  } else if name == "OpPreAllocVector" && args[0]! is NdVar && env_variable("LOFT_NO_PREALLOC_ELIDE") == null && first_claim_count(args[1]!, args[2]!) {
     // `@FR-R-FirstClaim` (`prealloc_elide_enabled`, on): a reservation into a variable that is
     // exactly the append's own first claim is not emitted (`gen_call`).
   } else if name == "OpPreAllocVector" {
@@ -4367,9 +4367,9 @@ fn statement(l: Lowering, b: ir::Bundle, n: ir::Node) {
         l.walks += [w!];
       }
       if len(ops) > 0 {
-        r = rotation(ops[0]!);
+        r = if env_variable("LOFT_NO_LOOP_ROTATE") == null { rotation(ops[0]!) } else { null };
         if r != null {
-          s = start_step(r);
+          s = if env_variable("LOFT_NO_START_STEP") == null { start_step(r) } else { null };
           if s != null && start_step_holds(b, l.def_nr, ops, s!) {
             rotated_loop(l, b, ops, s!);
           } else {

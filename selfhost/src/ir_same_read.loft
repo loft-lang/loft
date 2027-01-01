@@ -385,7 +385,8 @@ fn evaluates(v: ir::Node, e: ir::Node) -> boolean {
   }
 }
 
-struct Count { n: integer }
+// (`d`: the function a trace line names.)
+struct Count { n: integer, d: integer }
 
 // `v` with each plain read the same as `e` replaced by local `t`, counted in `c`.
 fn replace_expr(v: ir::Node, e: ir::Node, t: integer, c: Count) -> ir::Node {
@@ -484,7 +485,7 @@ fn bind_guards(b: ir::Bundle, f: ir::Function, scope: integer, ops: vector<ir::N
         continue;
       }
       t = ir_pass_tree::add_unique(f, "same_read", tp, scope);
-      c = Count { n: 0 };
+      c = Count { n: 0, d: -1 };
       guard = replace_in_cond(guard, e, t, c);
       last = len(after) - 1;
       after[last] = replace_in_set(after[last]!, e, t, c);
@@ -591,7 +592,7 @@ fn with_last(v: ir::Node, stmt: ir::Node) -> ir::Node {
 fn with_guard(g: ir::Node, read: ir::Node, bv: integer, arm: ir::Node) -> ir::Node {
   match g {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: with_guard(inner, read, bv, arm) },
-    NdIf { cond, f } => ir::NdIf { cond: replace_expr(cond, read, bv, Count { n: 0 }), t: arm, f: f },
+    NdIf { cond, f } => ir::NdIf { cond: replace_expr(cond, read, bv, Count { n: 0, d: -1 }), t: arm, f: f },
     _ => g,
   }
 }
@@ -924,7 +925,7 @@ fn bind_sequences(b: ir::Bundle, f: ir::Function, scope: integer, ops_in: vector
         continue;
       }
       t = ir_pass_tree::add_unique(f, "same_read", tp, scope);
-      c = Count { n: 0 };
+      c = Count { n: 0, d: -1 };
       ops[i] = replace_in_step(ops[i]!, cand, t, c);
       for j in users {
         ops[i + 1 + j] = replace_in_step(ops[i + 1 + j]!, cand, t, c);
@@ -1390,6 +1391,13 @@ fn rewrite_in(b: ir::Bundle, f: ir::Function, n: ir::Node, c: Count) {
   }
 }
 
+// `LOFT_TRACE_SAME_READ=1`: what function `c.d` binds, where it binds anything.
+fn tell(b: ir::Bundle, c: Count, n: integer, what: text) {
+  if n > 0 && (env_variable("LOFT_TRACE_SAME_READ") ?? "0") != "0" {
+    eprintln("same-read: {b.data.definitions[c.d]!.name} binds {n} {what}");
+  }
+}
+
 // The statements of one block, whose children are settled.
 fn settle(b: ir::Bundle, f: ir::Function, bl: ir::Block, c: Count) {
   found = c.n;
@@ -1397,22 +1405,27 @@ fn settle(b: ir::Bundle, f: ir::Function, bl: ir::Block, c: Count) {
   for stmt in bl.operators {
     r = bind_statement(b, f, bl.scope, stmt);
     c.n += r.n;
+    tell(b, c, r.n, "read(s) of one statement");
     out += r.before;
     out += [r.stmt];
   }
   g = bind_guards(b, f, bl.scope, out);
   c.n += g.n;
+  tell(b, c, g.n, "computation(s) a guard shares with its next statement");
   gi = bind_get_or_insert(b, g.ops);
   c.n += gi.n;
+  tell(b, c, gi.n, "get-or-insert lookup(s)");
   ops = gi.ops;
   if (env_variable("LOFT_NO_SEQUENCE_READ") ?? "0") == "0" {
     sq = bind_sequences(b, f, bl.scope, ops);
     c.n += sq.n;
+    tell(b, c, sq.n, "computation(s) a sequence of statements repeats");
     ops = sq.ops;
   }
   nb = ir_pass_tree::with_operators(bl, ops);
   m = bind_match_reads(b, f, nb);
   c.n += m.n;
+  tell(b, c, m.n, "read(s) a slice match's patterns share");
   if c.n > found {
     bl.operators = m.ops;
   }
@@ -1480,7 +1493,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if f == null {
       continue;
     }
-    c = Count { n: 0 };
+    c = Count { n: 0, d: d#index };
     code = d_body.code[0]!;
     rewrite_in(b, f, code, c);
     if c.n > 0 {

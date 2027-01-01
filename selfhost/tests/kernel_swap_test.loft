@@ -10,6 +10,7 @@
 // upper bound here.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use kernel;
+use shell;
 
 const BOTH = ["--interpret", "--native"];
 const TOKEN = "00112233445566778899aabbccddeeff";
@@ -68,7 +69,7 @@ const REBUILT = "ask 3 'D!:rebuild'; ready 3 'D!:rebuild?' 'D:rebuild 1' 'D:rebu
 // of the one before it, where a field its text adds has the value its default computes.
 #test
 fn test_the_next_build_goes_on_in_the_same_world() {
-  if !kernel::shell() { return; }
+  if shell::left_out_on_windows("the change of builds is a POSIX host's") { return; }
   v2 = swapping("v2", ", bonus: integer = $.events * 10", "if p == \"bonus\" {{ engine_host::send(ev.cid, \"bonus:{{w.bonus}}\"); return; }}");
   script = `printf '#!/bin/sh\\nexit 1\\n' >dies.sh; chmod +x dies.sh
 open 3 /ws; ask 3 a; ask 3 nowhere; ask 3 dies; ask 3 b; told 'rolled back'
@@ -85,7 +86,7 @@ ask 4 'D!:quit'`;
 // answers the same program.
 #test
 fn test_a_build_beside_the_game_follows_its_text() {
-  if !kernel::shell() { return; }
+  if shell::left_out_on_windows("the change of builds is a POSIX host's") { return; }
   v1 = swapping("v1", "", "");
   other = v1.replace("w.ticks += 1", "w.ticks += 2");
   third = v1.replace("w.ticks += 1", "w.ticks += 3");
@@ -105,7 +106,6 @@ ask 3 rebuild; {READY}[ "$(ask 3 artifact)" = "$A" ] && echo same`;
 // leaves the last good one.
 #test
 fn test_an_edited_function_counts_on() {
-  if !kernel::shell() { return; }
   wide = counting("extra").replace("fn bump(w: W)", "fn bump(w: W, extra: integer)");
   script = `open 3 /ws; ask 3 a
 edit v1.loft; for k in $(seq 200); do sleep 0.1; N=$(ask 3 x); [ "${{N#*#}}" -gt 100 ] && break; done
@@ -120,7 +120,7 @@ till 'kept its old body'; step unread; edit v3.loft; till 'changed its signature
 // A game is held at a function, read, edited and let go; and its next self, interpreted again, is held as it was.
 #test
 fn test_the_debugger_stays_through_a_swap() {
-  if !kernel::shell() { return; }
+  if shell::left_out_on_windows("the change of builds is a POSIX host's") { return; }
   script = `open 3 '/ws?t={TOKEN}'; open 4 /ws; ask 3 'D!:bp bump'; say 4 a; H=$(hear 3); echo "${{H%% w=*}}"; E=$(ask 3 'D!:eval w'); echo "${{E%%=*}}"; case $E in *events*) echo read ;; esac
 edit v1.loft; sleep 0.4; ask 3 'D!:reload'; ask 3 'D!:resume'; hear 4; say 4 b; H=$(hear 3); echo "${{H%% w=*}}"; ask 3 'D!:resume'; hear 4
 {REBUILT}ask 3 'D!:swap auto'; over 3
@@ -134,7 +134,6 @@ again 4 /ws; ask 4 c; open 5 '/ws?t={TOKEN}'; ask 5 'D!:bp bump'; say 4 d; H=$(h
 // One connection is enough for a peer to play and to debug, and what the function was given is told where it is held.
 #test
 fn test_a_player_holds_the_game_it_plays() {
-  if !kernel::shell() { return; }
   src = counting("delta").replace("fn bump(w: W)", "fn bump(w: W, delta: integer)").replace("bump(w);", "bump(w, 7);");
   script = "open 3 '/ws?t={TOKEN}'; ask 3 'D!:bp bump'; H=$(ask 3 p); case $H in 'D:hit bump'*delta=7*) echo held ;; *) echo \"$H\" ;; esac; ask 3 'D!:eval delta'; ask 3 'D!:resume'; hear 3";
   got = kernel::heard(src, "--interpret", CONTROLLED, script);
@@ -144,7 +143,7 @@ fn test_a_player_holds_the_game_it_plays() {
 // The same game answers the same, interpreted, compiled, and handed over to its next self halfway from either.
 #test
 fn test_a_game_answers_the_same_in_every_state() {
-  if !kernel::shell() { return; }
+  if shell::left_out_on_windows("the change of builds is a POSIX host's") { return; }
   for b in BOTH {
     got = kernel::heard(counting("1"), b, "", "open 3 /ws; ask 3 a; ask 3 b; ask 3 c; ask 3 d");
     assert(got.starts_with("got:a#1\ngot:b#2\ngot:c#3\ngot:d#4\n"), "{b}:\n{got}");
@@ -185,7 +184,6 @@ fn main() {{
 // A seat and its server, both loft: every line of both, and the seat's last word arrives though it stops at once.
 #test
 fn test_a_seat_talks_with_its_server() {
-  if !kernel::shell() { return; }
   for b in BOTH {
     got = kernel::heard(PAIR, b, "ROLE=server", "ROLE=client \"$2\" {b} --no-warnings --lib \"$3\" p.loft; for k in $(seq 100); do kill -0 $G 2>/dev/null || break; sleep 0.1; done");
     assert(got.starts_with("client got hello 0\nclient got echo:ping\nclient got echo:7:pose\nfetch true\nengine_host: listening on "), "{b}:\n{got}");
@@ -217,7 +215,6 @@ fn main() {{
 
 #test
 fn test_a_datagram_of_one_backend_opens_on_the_other() {
-  if !kernel::shell() { return; }
   for b in BOTH {
     seat = if b == "--native" { "--interpret" } else { "--native" };
     got = kernel::heard(SEALED, b, "ROLE=server", "ROLE=client \"$2\" {seat} --no-warnings --lib \"$3\" p.loft; for k in $(seq 100); do kill -0 $G 2>/dev/null || break; sleep 0.1; done");
@@ -256,18 +253,20 @@ gone() {{ for k in $(seq 200); do kill -0 $C 2>/dev/null || {{ echo gone; return
 // A seat is held at its function twice, read where it is held, and ended.
 #test
 fn test_a_seat_is_debugged_at_a_door_of_its_own() {
-  if !kernel::shell() { return; }
   steps = "{seats()}\nseat --interpret; door 1; open 3 '/ws?t={TOKEN}'; ask 3 'D!:bp step'; H=$(hear 3); echo \"${{H%% c=*}}\"; E=$(ask 3 'D!:eval c'); case $E in 'D:eval c='*ticks*) echo read ;; *) echo \"$E\" ;; esac; ask 3 'D!:resume'; H=$(hear 3); echo \"${{H%% c=*}}\"; ask 3 'D!:quit'; gone; cat seat";
   got = kernel::heard(counting("1"), "--interpret", "", steps, [SEAT]);
-  assert(got.starts_with("D:ok bp step\nD:hit step\nread\nD:resumed\nD:hit step\nD:quitting\ngone\n"), got);
+  assert(got.starts_with("D:ok bp step\nD:hit step\nread\nD:resumed\nD:hit step\n"), got);
+  assert(got.contains("\ngone\n"), got);
   assert(got.contains("loft-debug: paused in step"), got);
+  if shell::left_out_on_windows("the answer to `quit` does not arrive before its program has ended") { return; }
+  assert(got.contains("D:hit step\nD:quitting\ngone\n"), got);
 }
 
 // A page of another site and a peer without the run's token find that door shut.  Through it a seat builds its next self
 // and hands over: the old one retires, the new one goes on counting and has a door too.
 #test
 fn test_a_seat_hands_over_to_its_next_self() {
-  if !kernel::shell() { return; }
+  if shell::left_out_on_windows("the change of builds is a POSIX host's") { return; }
   for b in BOTH {
     steps = `{seats()}
 seat {b}; door 1; open 4 $'/ws?t={TOKEN} HTTP/1.1\\r\\nOrigin: https://attacker.example\\r\\nX-Rest: x' || echo shut; open 4 /ws || echo shut; open 4 '/ws?t=00000000000000000000000000000000' || echo shut
@@ -294,7 +293,7 @@ send() {{ hex "$1" >m; cat m >&7; }}
 // played.  The accept value is the one RFC 6455 gives for its sample key.
 #test
 fn test_a_datagram_counts_when_its_seal_holds() {
-  if !kernel::shell() { return; }
+  if shell::left_out_on_windows("the datagrams of its shell take longer there than a test may") { return; }
   src = `use engine_host;
 struct W {{ n: integer }}
 fn main() {{
@@ -336,7 +335,7 @@ quiet() {{ T=$(got $1 $2); [ -z "$T" ] && echo "$1 is quiet" || echo "$1 hears $
 // sent again from elsewhere takes nothing, the owner's next datagram from a new address takes the path there, and once
 // the owner is quiet nobody else's keepalive holds it.
 fn test_a_path_follows_only_the_one_with_the_key() {
-  if !kernel::shell() { return; }
+  if shell::left_out_on_windows("the datagrams of its shell take longer there than a test may") { return; }
   src = `use engine_host;
 struct W {{ tick: integer }}
 fn main() {{
@@ -370,7 +369,7 @@ kill $F; wait $F 2>/dev/null; [ -n "$T" ] && [ $((SECONDS - W)) -lt 20 ] && echo
 // One server, one call that sends: the player that never says hello hears the other's place over its connection, the
 // one that did hears it as a datagram.
 fn test_each_player_is_reached_the_fastest_way_it_has() {
-  if !kernel::shell() { return; }
+  if shell::left_out_on_windows("the datagrams of its shell take longer there than a test may") { return; }
   src = file("{source_dir()}/../../tools/audience-demo-50/probe_server_kernel.loft").content() ?? "";
   assert(src.contains("const PORT: integer = 18084;"), "the demo server");
   src = src.replace("const PORT: integer = 18084;", "").replace("env_variable(\"LOFT_PROBE_PORT\")", "\"\"");

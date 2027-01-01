@@ -20,6 +20,7 @@ use lil_exit;
 use file_name;
 use lex;
 use syntax;
+use const_off;
 use el;
 use el_rows;
 use el_definitions;
@@ -372,6 +373,7 @@ fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base
   if tree == null {
     return null;
   }
+  const_off::take_out(p, base_file);
   pool = el::new_pool();
   e = el::new_el_in(pool, p, base_file, false);
   e.registry = lil_auto_install::registry();
@@ -664,6 +666,7 @@ pub fn compile_bundle_with_placed(
       final_round_clean = false;
       break;
     }
+    const_off::take_out(p, f);
 
     pool.files = [];
     e = if seeded != null {
@@ -2144,6 +2147,7 @@ fn finish_read_in_memory(
     e.diags = pdg;
     return;
   }
+  const_off::take_out(e.p, f);
   upto = el::std_count(std);
   types_upto = el::type_count(std);
   ann = lil_test_ann::parse_annotations(raw_src);

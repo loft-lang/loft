@@ -1,0 +1,1486 @@
+=== verdict_of_a_copy_per_shape
+--- file m.loft
+struct Sim { tiles: vector<integer> not null, walls: vector<integer> not null }
+fn tile_at(s: Sim, i: integer) -> integer {
+  t = s.tiles;
+  if i < len(t) { t[i] ?? 1 } else { 1 }
+}
+fn edge_at(s: Sim, i: integer) -> integer {
+  w = s.walls;
+  if i < len(w) { w[i] ?? 0 } else { 0 }
+}
+fn mutate(s: Sim, i: integer) -> integer {
+  t = s.tiles;
+  t[0] = 9;
+  t[i] ?? 0
+}
+fn local_src(i: integer) -> integer {
+  tmp = Sim { tiles: [4, 5, 6], walls: [0] };
+  u = tmp.tiles;
+  u[i] ?? 0
+}
+fn sink(x: vector<integer>) -> integer { len(x) }
+fn to_user(s: Sim) -> integer {
+  w = s.tiles;
+  sink(w)
+}
+fn peek(s: Sim) -> integer { len(s.tiles) }
+fn via_peek(s: Sim, i: integer) -> integer {
+  u = s.tiles;
+  d = peek(s);
+  u[i] ?? d
+}
+fn poke(s: Sim) { s.tiles[0] = 1; }
+fn via_poke(s: Sim, i: integer) -> integer {
+  u = s.tiles;
+  poke(s);
+  u[i] ?? 0
+}
+fn main() {
+  s = Sim { tiles: [1, 2, 3], walls: [0, 0, 0] };
+  print(
+    "{tile_at(s, 1)} {edge_at(s, 1)} {mutate(s, 1)} {local_src(1)} {to_user(s)} {via_peek(s, 1)} {via_poke(s, 1)}\n"
+  );
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_tile_at v=2(t) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_tile_at return=Owned
+MAT fn=n_edge_at v=2(w) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_edge_at return=Owned
+MAT fn=n_mutate v=2(t) src=0 verdict=Copy bucket=forced [local mutated or escapes]
+OWN fn=n_mutate return=Owned
+MAT fn=n_local_src v=4(u) src=1 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_local_src return=Owned
+OWN fn=n_sink return=Owned
+MAT fn=n_to_user v=1(w) src=0 verdict=Copy bucket=forced [local mutated or escapes]
+OWN fn=n_to_user return=Owned
+OWN fn=n_peek return=Owned
+MAT fn=n_via_peek v=2(u) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_via_peek return=Owned
+OWN fn=n_poke return=Owned
+MAT fn=n_via_poke v=2(u) src=0 verdict=Copy bucket=forced [source mutated]
+OWN fn=n_via_poke return=Owned
+=== verdict_of_a_copy_from_a_local
+--- file m.loft
+struct G { c: vector<integer> not null }
+fn bump(g: &G) { g.c[0] = 99; }
+fn ro_local() -> integer { x = G { c: [10,20,30] }; v = x.c; v[1] ?? -1 }
+fn d2_mut_src() -> integer { x = G { c: [10,20,30] }; v = x.c; x.c[0] = 99; v[0] ?? -1 }
+fn callee_mut() -> integer { x = G { c: [10,20,30] }; v = x.c; bump(x); v[0] ?? -1 }
+fn rebind() -> integer { x = G { c: [10,20,30] }; v = x.c; x = G { c: [7,8,9] }; v[0] ?? -1 }
+fn in_loop() -> integer {
+  acc = 0;
+  for i in 0..3 { x = G { c: [10,20,30] }; v = x.c; acc += v[0] ?? 0; }
+  acc
+}
+fn main() { print("{ro_local()} {d2_mut_src()} {callee_mut()} {rebind()} {in_loop()}\n"); }
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_bump return=Owned
+MAT fn=n_ro_local v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_ro_local return=Owned
+MAT fn=n_d2_mut_src v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_d2_mut_src return=Owned
+MAT fn=n_callee_mut v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_callee_mut return=Owned
+MAT fn=n_rebind v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_rebind return=Owned
+MAT fn=n_in_loop v=5(v) src=3 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_in_loop return=Owned
+=== verdict_of_a_copy_from_a_local_tier_one
+--- file m.loft
+struct G { c: vector<integer> not null }
+fn bump(g: &G) { g.c[0] = 99; }
+fn ro_local() -> integer { x = G { c: [10,20,30] }; v = x.c; v[1] ?? -1 }
+fn d2_mut_src() -> integer { x = G { c: [10,20,30] }; v = x.c; x.c[0] = 99; v[0] ?? -1 }
+fn callee_mut() -> integer { x = G { c: [10,20,30] }; v = x.c; bump(x); v[0] ?? -1 }
+fn rebind() -> integer { x = G { c: [10,20,30] }; v = x.c; x = G { c: [7,8,9] }; v[0] ?? -1 }
+fn in_loop() -> integer {
+  acc = 0;
+  for i in 0..3 { x = G { c: [10,20,30] }; v = x.c; acc += v[0] ?? 0; }
+  acc
+}
+fn main() { print("{ro_local()} {d2_mut_src()} {callee_mut()} {rebind()} {in_loop()}\n"); }
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 LOFT_ELIDE_T1=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_bump return=Owned
+MAT fn=n_ro_local v=2(v) src=0 verdict=Borrow bucket=eliminated [tier1: read-only local, ordering-proven read-only local source]
+OWN fn=n_ro_local return=Owned
+MAT fn=n_d2_mut_src v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_d2_mut_src return=Owned
+MAT fn=n_callee_mut v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_callee_mut return=Owned
+MAT fn=n_rebind v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_rebind return=Owned
+MAT fn=n_in_loop v=5(v) src=3 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_in_loop return=Owned
+=== verdict_of_a_copy_per_shape_tier_one
+--- file m.loft
+struct Sim { tiles: vector<integer> not null, walls: vector<integer> not null }
+fn tile_at(s: Sim, i: integer) -> integer {
+  t = s.tiles;
+  if i < len(t) { t[i] ?? 1 } else { 1 }
+}
+fn edge_at(s: Sim, i: integer) -> integer {
+  w = s.walls;
+  if i < len(w) { w[i] ?? 0 } else { 0 }
+}
+fn mutate(s: Sim, i: integer) -> integer {
+  t = s.tiles;
+  t[0] = 9;
+  t[i] ?? 0
+}
+fn local_src(i: integer) -> integer {
+  tmp = Sim { tiles: [4, 5, 6], walls: [0] };
+  u = tmp.tiles;
+  u[i] ?? 0
+}
+fn sink(x: vector<integer>) -> integer { len(x) }
+fn to_user(s: Sim) -> integer {
+  w = s.tiles;
+  sink(w)
+}
+fn peek(s: Sim) -> integer { len(s.tiles) }
+fn via_peek(s: Sim, i: integer) -> integer {
+  u = s.tiles;
+  d = peek(s);
+  u[i] ?? d
+}
+fn poke(s: Sim) { s.tiles[0] = 1; }
+fn via_poke(s: Sim, i: integer) -> integer {
+  u = s.tiles;
+  poke(s);
+  u[i] ?? 0
+}
+fn main() {
+  s = Sim { tiles: [1, 2, 3], walls: [0, 0, 0] };
+  print(
+    "{tile_at(s, 1)} {edge_at(s, 1)} {mutate(s, 1)} {local_src(1)} {to_user(s)} {via_peek(s, 1)} {via_poke(s, 1)}\n"
+  );
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 LOFT_ELIDE_T1=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_tile_at v=2(t) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_tile_at return=Owned
+MAT fn=n_edge_at v=2(w) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_edge_at return=Owned
+MAT fn=n_mutate v=2(t) src=0 verdict=Copy bucket=forced [local mutated or escapes]
+OWN fn=n_mutate return=Owned
+MAT fn=n_local_src v=4(u) src=1 verdict=Borrow bucket=eliminated [tier1: read-only local, ordering-proven read-only local source]
+OWN fn=n_local_src return=Owned
+OWN fn=n_sink return=Owned
+MAT fn=n_to_user v=1(w) src=0 verdict=Copy bucket=forced [local mutated or escapes]
+OWN fn=n_to_user return=Owned
+OWN fn=n_peek return=Owned
+MAT fn=n_via_peek v=2(u) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_via_peek return=Owned
+OWN fn=n_poke return=Owned
+MAT fn=n_via_poke v=2(u) src=0 verdict=Copy bucket=forced [source mutated]
+OWN fn=n_via_poke return=Owned
+=== whose_store_each_answer_is
+--- file m.loft
+struct M { hp: integer not null, name: text }
+fn dflt() -> M { M{hp:0, name:""} }
+fn pick(t: vector<M>, i: integer) -> M { t[i] ?? dflt() }
+fn collect(t: vector<M>) -> vector<M> { out: vector<M> = []; for i in 0..len(t) { out += [pick(t, i)]; } out }
+fn relay(t: vector<M>) -> M { c = dflt(); c = pick(t, 0); c }
+fn pick_cond(t: vector<M>, salt: integer) -> M {
+  pool: vector<M> = []; for p in 0..len(t) { pool += [t[p] ?? dflt()]; }
+  chosen = dflt();
+  np = len(pool);
+  for wj in 0..np { if salt % np == wj { chosen = pool[wj] ?? dflt(); } }
+  chosen
+}
+fn pick_uncond(t: vector<M>, idx: integer) -> M {
+  pool: vector<M> = []; for p in 0..len(t) { pool += [t[p] ?? dflt()]; }
+  chosen = pool[idx] ?? dflt();
+  chosen
+}
+struct E { hp: integer not null, name: text }
+enum Cell { Empty, Filled { items: vector<E> } }
+fn deliver(e: Cell) -> vector<E> { match e { Filled { items } => { items }, _ => { [] } } }
+struct Box { items: vector<integer> }
+fn getf(b: Box) -> vector<integer> { b.items }
+fn whole(v: vector<integer>) -> vector<integer> { v }
+struct Inner { rows: vector<E> }
+struct Outer { inner: Inner }
+fn nested(o: Outer) -> vector<E> { o.inner.rows }
+fn nested_row(o: Outer, i: integer) -> E { o.inner.rows[i] ?? E{hp:0, name:""} }
+fn main() {
+  t: vector<M> = []; for k in 0..3 { t += [M{hp:k, name:"m"}]; }
+  a = pick(t, 0); b = pick_cond(t, 1); c = pick_uncond(t, 0); cc = collect(t);
+  cell = Filled { items: [] }; d = deliver(cell);
+  bx = Box{ items: [1, 2, 3] }; r = getf(bx); w = whole([4, 5]);
+  oo = Outer{ inner: Inner{ rows: [] } }; nn = nested(oo); nr = nested_row(oo, 0);
+  print("{a.hp} {b.hp} {c.hp} {len(cc)} {len(d)} {len(r)} {len(w)} {len(nn)} {nr.hp}\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_dflt return=Owned
+OWN fn=n_pick return=Join(base=t)
+OWN fn=n_collect return=Borrowed(base=out)
+MAT fn=n_relay v=1(__retbuf) src=2 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_relay return=Owned
+OWN fn=n_relay reassign v=2(c) prior=Owned rhs=Join(base=t)
+MAT fn=n_pick_cond v=7(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+MAT fn=n_pick_cond v=18(__ref_4) src=10 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_pick_cond return=Owned
+OWN fn=n_pick_cond reassign v=10(chosen) prior=Owned rhs=Join(base=pool)
+MAT fn=n_pick_uncond v=7(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+MAT fn=n_pick_uncond v=13(__ref_3) src=10 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_pick_uncond return=Owned
+MAT fn=n_deliver v=2(_mv_items_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_deliver return=Join(base=e)
+OWN fn=n_deliver free kind=ParamDeliver slot=2(_mv_items_1) class=Borrowed base=e
+MAT fn=n_getf v=1(__retbuf) src=0 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_getf return=Borrowed(base=__retbuf)
+MAT fn=n_whole v=1(__retbuf) src=0 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_whole return=Borrowed(base=__retbuf)
+MAT fn=n_nested v=1(__retbuf) src=65535 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_nested return=Borrowed(base=__retbuf)
+OWN fn=n_nested_row return=Join(base=o)
+--- lacks said
+OWN fn=n_collect reassign 
+OWN fn=n_collect free 
+OWN fn=n_deliver reassign 
+OWN fn=n_dflt reassign 
+OWN fn=n_dflt free 
+OWN fn=n_getf reassign 
+OWN fn=n_getf free 
+OWN fn=n_nested reassign 
+OWN fn=n_nested free 
+OWN fn=n_nested_row reassign 
+OWN fn=n_nested_row free 
+OWN fn=n_pick reassign 
+OWN fn=n_pick free 
+OWN fn=n_pick_cond free 
+OWN fn=n_pick_uncond reassign 
+OWN fn=n_pick_uncond free 
+OWN fn=n_relay free 
+OWN fn=n_whole reassign 
+OWN fn=n_whole free 
+--- counts said
+1 MAT fn=n_collect v=2(out) src=%% verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+1 MAT fn=n_collect v=%%(_elm_%%) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+=== whose_store_an_answer_of_a_match_is
+--- file m.loft
+struct E { hp: integer not null, name: text }
+fn e_default() -> E { E{hp:0, name:""} }
+enum Cell { Empty, Filled { items: vector<E> } }
+fn deliver(e: Cell) -> vector<E> { match e { Filled { items } => { items }, _ => { [] } } }
+enum Two { A { xs: vector<E> }, B { ys: vector<E> } }
+fn deliver2(e: Two) -> vector<E> { match e { A { xs } => { xs }, B { ys } => { ys } } }
+fn deliver3(e: Cell) -> vector<E> {
+  match e { Filled { items } => { o: vector<E> = []; for x in 0..len(items) { o += [items[x] ?? e_default()]; } o }, _ => { [] } }
+}
+fn main() {
+  c = Filled { items: [] }; r = deliver(c);
+  t = A { xs: [] }; r2 = deliver2(t);
+  r3 = deliver3(c);
+  print("{len(r)} {len(r2)} {len(r3)}\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_e_default return=Owned
+MAT fn=n_deliver v=2(_mv_items_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_deliver return=Join(base=e)
+OWN fn=n_deliver free kind=ParamDeliver slot=2(_mv_items_1) class=Borrowed base=e
+MAT fn=n_deliver2 v=2(_mv_xs_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_deliver2 return=Join(base=e)
+OWN fn=n_deliver2 free kind=ParamDeliver slot=2(_mv_xs_1) class=Borrowed base=e
+MAT fn=n_deliver3 v=3(o) src=10 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+MAT fn=n_deliver3 v=7(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_deliver3 return=Borrowed(base=o)
+--- lacks said
+OWN fn=n_deliver reassign 
+OWN fn=n_deliver2 reassign 
+OWN fn=n_deliver3 reassign 
+OWN fn=n_deliver3 free 
+OWN fn=n_e_default reassign 
+OWN fn=n_e_default free 
+=== whose_store_a_filled_answer_is
+--- file m.loft
+struct Fe { hp: integer }
+enum FCell { FEmpty, FFilled { items: vector<Fe> } }
+enum ICell { IEmpty, IFilled { items: vector<integer> } }
+fn filled_or_borrowed(e: FCell) -> vector<Fe> {
+  match e { FFilled { items } => { items }, _ => { [] } }
+}
+fn filled_or_borrowed_int(e: ICell) -> vector<integer> {
+  match e { IFilled { items } => { items }, _ => { [] } }
+}
+fn fill_only(v: vector<integer>) -> vector<integer> { o: vector<integer> = []; o += v; o }
+fn both_owned(c: boolean) -> vector<integer> { if c { [1, 2] } else { [] } }
+fn main() {
+  c = FFilled { items: [Fe { hp: 1 }] };  a = filled_or_borrowed(c);
+  i = IFilled { items: [7] };             b = filled_or_borrowed_int(i);
+  d = fill_only([5, 6]);
+  e = both_owned(true);
+  print("{len(a)} {len(b)} {len(d)} {len(e)}\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_filled_or_borrowed v=2(_mv_items_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_filled_or_borrowed return=Join(base=e)
+OWN fn=n_filled_or_borrowed free kind=ParamDeliver slot=2(_mv_items_1) class=Borrowed base=e
+MAT fn=n_filled_or_borrowed_int v=2(_mv_items_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_filled_or_borrowed_int return=Join(base=e)
+OWN fn=n_filled_or_borrowed_int free kind=ParamDeliver slot=2(_mv_items_1) class=Borrowed base=e
+MAT fn=n_fill_only v=2(o) src=0 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_fill_only return=Borrowed(base=o)
+OWN fn=n_both_owned return=Borrowed(base=__retbuf)
+--- lacks said
+OWN fn=n_both_owned reassign 
+OWN fn=n_both_owned free 
+OWN fn=n_fill_only reassign 
+OWN fn=n_fill_only free 
+OWN fn=n_filled_or_borrowed reassign 
+OWN fn=n_filled_or_borrowed_int reassign 
+=== copy_of_a_construction
+--- file m.loft
+struct E { hp: integer not null, name: text }
+struct Box { rows: vector<E> }
+fn make_box(s: vector<E>) -> Box { Box { rows: s } }
+fn main() {
+  s: vector<E> = []; for k in 0..3 { s += [E{hp:k, name:"s"}]; }
+  b = make_box(s);
+  assert(len(b.rows) == 3, "rows");
+  print("construct ok\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_make_box v=1(__retbuf) src=0 verdict=Copy bucket=implicit [struct/enum field owns its data (construction/field-append copy)]
+OWN fn=n_make_box return=Owned
+=== copy_of_a_returned_field
+--- file m.loft
+struct E { hp: integer not null, name: text }
+struct Box { rows: vector<E> }
+fn field_ret(b: Box) -> vector<E> { b.rows }
+fn main() {
+  s: vector<E> = []; for k in 0..3 { s += [E{hp:k, name:"s"}]; }
+  bx = Box { rows: s };
+  r = field_ret(bx);
+  assert(len(r) == 3, "rows");
+  print("field-return ok\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_field_ret v=1(__retbuf) src=0 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_field_ret return=Borrowed(base=__retbuf)
+=== copy_of_a_record
+--- file m.loft
+struct E { hp: integer not null, name: text }
+fn set_one(v: vector<E>, e: E) -> integer { v[1] = e; return v[1].hp; }
+fn main() {
+  v: vector<E> = []; for k in 0..3 { v += [E{hp:k, name:"v"}]; }
+  e = E{hp:99, name:"z"};
+  r = set_one(v, e);
+  assert(r == 99, "set");
+  print("record-copy ok\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_set_one v=65535(<record>) src=1 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_set_one return=Owned
+=== copies_by_the_fate_of_their_source
+--- file m.loft
+struct Wrap { data: vector<integer> }
+fn mk(n: integer) -> Wrap { Wrap { data: [n] } }
+fn cmove() { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; print("{s.data[0]}\n"); }
+fn csurv() { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; print("{inner[0]} {s.data[0]}\n"); }
+fn cmut()  { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; inner += [4]; print("{s.data[0]} {inner[3]}\n"); }
+fn loop_outside() {
+    x = mk(9);
+    v: vector<Wrap> = [mk(0), mk(0), mk(0)];
+    for i in 0..3 { v[i] = x; }
+    print("{v[0].data[0]}\n");
+}
+fn loop_local() {
+    v: vector<Wrap> = [mk(0), mk(0), mk(0)];
+    for i in 0..3 { y = mk(i); v[i] = y; }
+    print("{v[1].data[0]}\n");
+}
+fn recset() {
+    v: vector<Wrap> = [Wrap { data: [0] }];
+    e = Wrap { data: [1, 2, 3] };
+    v[0] = e;
+    print("{v[0].data[0]}\n");
+}
+fn main() { cmove(); csurv(); cmut(); loop_outside(); loop_local(); recset(); }
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 LOFT_COPY_SURVIVAL=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_mk return=Owned
+MAT fn=n_cmove v=2(s) src=0 verdict=Copy bucket=implicit [move: source consumed at the copy — its single backing transfers] at :3:0
+OWN fn=n_cmove return=Owned
+MAT fn=n_csurv v=2(s) src=0 verdict=Copy bucket=AVOIDABLE [unbound: source survives read-only — a borrow/move would avoid this copy] at :4:0
+OWN fn=n_csurv return=Owned
+MAT fn=n_cmut v=2(s) src=0 verdict=Copy bucket=forced [unbound: source survives AND is written after — an independent copy is required] at :5:0
+OWN fn=n_cmut return=Owned
+MAT fn=n_loop_outside v=3(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:8:28
+MAT fn=n_loop_outside v=3(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:8:35
+MAT fn=n_loop_outside v=3(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:8:42
+MAT fn=n_loop_outside v=65535(<record>) src=0 verdict=Copy bucket=AVOIDABLE [in-loop copy of a value defined outside the loop — duplicated every iteration; a borrow would avoid it] at 
+m.loft:9:23
+OWN fn=n_loop_outside return=Owned
+OWN fn=n_loop_outside reassign v=3(_elm_1) prior=Owned rhs=Owned
+MAT fn=n_loop_local v=1(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:13:28
+MAT fn=n_loop_local v=1(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:13:35
+MAT fn=n_loop_local v=1(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:13:42
+MAT fn=n_loop_local v=65535(<record>) src=7 verdict=Copy bucket=implicit [move: source consumed at the copy — its single backing transfers] at 
+m.loft:14:34
+OWN fn=n_loop_local return=Owned
+OWN fn=n_loop_local reassign v=1(_elm_1) prior=Owned rhs=Owned
+MAT fn=n_recset v=65535(<record>) src=3 verdict=Copy bucket=implicit [move: source consumed at the copy — its single backing transfers] at 
+m.loft:20:7
+OWN fn=n_recset return=Owned
+=== copies_without_the_fate_of_their_source
+--- file m.loft
+struct Wrap { data: vector<integer> }
+fn mk(n: integer) -> Wrap { Wrap { data: [n] } }
+fn cmove() { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; print("{s.data[0]}\n"); }
+fn csurv() { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; print("{inner[0]} {s.data[0]}\n"); }
+fn cmut()  { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; inner += [4]; print("{s.data[0]} {inner[3]}\n"); }
+fn loop_outside() {
+    x = mk(9);
+    v: vector<Wrap> = [mk(0), mk(0), mk(0)];
+    for i in 0..3 { v[i] = x; }
+    print("{v[0].data[0]}\n");
+}
+fn loop_local() {
+    v: vector<Wrap> = [mk(0), mk(0), mk(0)];
+    for i in 0..3 { y = mk(i); v[i] = y; }
+    print("{v[1].data[0]}\n");
+}
+fn recset() {
+    v: vector<Wrap> = [Wrap { data: [0] }];
+    e = Wrap { data: [1, 2, 3] };
+    v[0] = e;
+    print("{v[0].data[0]}\n");
+}
+fn main() { cmove(); csurv(); cmut(); loop_outside(); loop_local(); recset(); }
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_mk return=Owned
+MAT fn=n_cmove v=2(s) src=0 verdict=Copy bucket=implicit [struct/enum field owns its data (construction/field-append copy)]
+OWN fn=n_cmove return=Owned
+MAT fn=n_csurv v=2(s) src=0 verdict=Copy bucket=implicit [struct/enum field owns its data (construction/field-append copy)]
+OWN fn=n_csurv return=Owned
+MAT fn=n_cmut v=2(s) src=0 verdict=Copy bucket=implicit [struct/enum field owns its data (construction/field-append copy)]
+OWN fn=n_cmut return=Owned
+MAT fn=n_loop_outside v=3(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+MAT fn=n_loop_outside v=65535(<record>) src=0 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_loop_outside return=Owned
+OWN fn=n_loop_outside reassign v=3(_elm_1) prior=Owned rhs=Owned
+MAT fn=n_loop_local v=1(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+MAT fn=n_loop_local v=65535(<record>) src=7 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_loop_local return=Owned
+OWN fn=n_loop_local reassign v=1(_elm_1) prior=Owned rhs=Owned
+MAT fn=n_recset v=65535(<record>) src=3 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_recset return=Owned
+--- lacks said
+] at 
+=== the_dump_is_told_only_where_it_is_asked
+--- file m.loft
+fn main() { a = [1, 2]; b = a; b += [3]; print("{len(a)} {len(b)}"); }
+--- loft 0 --interpret m.loft >out 2>said
+--- has out
+2 3
+--- lacks said
+MAT
+OWN fn=
+=== the_split_of_members_is_told
+--- loft 0 LOFT_NO_CACHE=1 LOFT_C_SPLIT=4 LOFT_TRACE_C_SPLIT=1 LOFT_NATIVE_LEAK_CHECK=1 --native --no-warnings <loft>/tests/c_split/members.loft >out 2>said
+--- has out
+members ok
+--- counts said
+1 [c-split] n_main%%__fr: 209 sites into 44 parts (
+--- lacks said
+stores not freed
+=== the_split_of_liveness_is_told
+--- loft 0 LOFT_NO_CACHE=1 LOFT_C_SPLIT=4 LOFT_TRACE_C_SPLIT=1 LOFT_NATIVE_LEAK_CHECK=1 --native --no-warnings <loft>/tests/c_split/liveness.loft >out 2>said
+--- has out
+liveness ok
+--- counts said
+1 [c-split] n_main%%__fr: 158 sites into 30 parts (
+--- lacks said
+stores not freed
+=== the_split_of_stores_is_told
+--- loft 0 LOFT_NO_CACHE=1 LOFT_C_SPLIT=4 LOFT_TRACE_C_SPLIT=1 LOFT_NATIVE_LEAK_CHECK=1 --native --no-warnings <loft>/tests/c_split/stores.loft >out 2>said
+--- has out
+stores ok
+--- counts said
+1 [c-split] n_main%%__fr: 124 sites into 24 parts (
+1 [c-split] n_grow%%__fr: 30 sites into 9 parts (
+1 [c-split] n_build%%__fr: 39 sites into 9 parts (
+--- lacks said
+stores not freed
+=== the_split_of_control_is_told
+--- loft 0 LOFT_NO_CACHE=1 LOFT_C_SPLIT=4 LOFT_TRACE_C_SPLIT=1 LOFT_NATIVE_LEAK_CHECK=1 --native --no-warnings <loft>/tests/c_split/control.loft >out 2>said
+--- has out
+control ok
+--- counts said
+1 [c-split] n_main%%__fr: 82 sites into 19 parts (
+1 [c-split] n_looped%%__fr: 15 sites into 4 parts (
+1 [c-split] n_chosen%%__fr: 18 sites into 3 parts (
+--- lacks said
+stores not freed
+=== the_split_of_boundary_is_told
+--- loft 0 LOFT_NO_CACHE=1 LOFT_C_SPLIT=4 LOFT_TRACE_C_SPLIT=1 LOFT_NATIVE_LEAK_CHECK=1 --native --no-warnings <loft>/tests/c_split/boundary.loft >out 2>said
+--- has out
+boundary ok
+--- counts said
+1 [c-split] n_main%%__fr: 81 sites into 15 parts (
+1 [c-split] n_tail%%__fr: 49 sites into 13 parts (
+1 [c-split] n_early%%__fr: 48 sites into 12 parts (
+--- lacks said
+stores not freed
+=== the_split_of_verify_is_told
+--- loft 0 LOFT_NO_CACHE=1 LOFT_C_SPLIT=4 LOFT_TRACE_C_SPLIT=1 LOFT_NATIVE_LEAK_CHECK=1 --native --no-warnings <loft>/tests/c_split/verify.loft >out 2>said
+--- has out
+verify ok
+--- counts said
+1 [c-split] n_main%%__fr: 40 sites into 8 parts (
+--- lacks said
+stores not freed
+=== a_function_kept_whole_says_why
+--- file m.loft
+fn main() { println("one {1 + 1}"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_C_SPLIT=4 LOFT_TRACE_C_SPLIT=1 --native m.loft >out 2>said
+--- has said
+[c-split] n_println__fr: 12 sites, kept whole: an inline function
+=== a_local_of_a_split_choice_names_what_it_may_view
+--- file m.loft
+struct Y978 { name: text, limbs: vector<float> }
+struct B978 { items: hash<Y978[name]> }
+fn y978_read(b: B978, fresh: boolean) -> integer {
+  it = if fresh { Y978 { name: "f", limbs: [] } } else { b.items["one"] ?? Y978 { name: "", limbs: [] } };
+  len(it.limbs)
+}
+fn main() {
+  b = B978 { items: [] };
+  one = Y978 { name: "one", limbs: [] };
+  one.limbs += [1.0];
+  b.items += [one];
+  println("{y978_read(b, false)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=y978_read --interpret m.loft >out 2>said
+--- counts said
+1 [vartable] n_y978_read — returned Integer(-2147483647, 2147483647, false)
+1 [vartable]   0   b                  ref(%%)       scope=0    arg %%OWNS 
+1 [vartable]   1   fresh              bool           scope=0    arg %%OWNS 
+1 [vartable]   2   it                 ref(%%)       scope=1    %%deps=[b(0)]
+1 [vartable]   3   __ncc_1            ref(%%)       scope=1    skipfree deps=[b(0)]
+1 [vartable]   4   __ref_p2_1         ref(%%)       scope=1    OWNS 
+1 [vartable]   5   __ref_p2_2         ref(%%)       scope=1    OWNS 
+1 [vartable]   6   __ret_1            int            scope=1    OWNS 
+=== a_local_of_two_fresh_arms_owns
+--- file m.loft
+struct Y978 { name: text, limbs: vector<float> }
+struct B978 { items: hash<Y978[name]> }
+fn y978_read(b: B978, fresh: boolean) -> integer {
+  n = len(b.items);
+  it = if fresh { Y978 { name: "a", limbs: [] } } else { Y978 { name: "b", limbs: [] } };
+  len(it.limbs) + n - n
+}
+fn main() {
+  b = B978 { items: [] };
+  println("{y978_read(b, false)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=y978_read --interpret m.loft >out 2>said
+--- counts said
+1 [vartable] n_y978_read — returned Integer(-2147483647, 2147483647, false)
+1 [vartable]   0   b                  ref(%%)       scope=0    arg %%OWNS 
+1 [vartable]   1   fresh              bool           scope=0    arg %%OWNS 
+1 [vartable]   2   n                  int            scope=1    %%OWNS 
+1 [vartable]   3   it                 ref(%%)       scope=1    %%OWNS 
+1 [vartable]   4   __ref_p2_1         ref(%%)       scope=1    OWNS 
+1 [vartable]   5   __ref_p2_2         ref(%%)       scope=1    OWNS 
+1 [vartable]   6   __ret_1            int            scope=1    OWNS 
+=== locals_of_a_taken_apart_tuple_have_one_backing_type
+--- file m.loft
+fn pair(n: integer) -> (vector<integer>, vector<integer>) { ([n, n + 1], [n * 2]) }
+fn main() {
+  (xa, xb) = pair(3);
+  ys: vector<integer> = [];
+  ys += [1];
+  println("{len(xa)} {len(xb)} {len(ys)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_main --interpret m.loft >out 2>said
+--- counts said
+1 [vartable] n_main — returned Void
+1 [vartable]   0   xa                 vec<int>       scope=1    %%deps=[__vdb_1(7)]
+1 [vartable]   1   xb                 vec<int>       scope=1    %%deps=[__vdb_2(8)]
+1 [vartable]   2   __ref_1            ref(%%)       scope=1    OWNS 
+1 [vartable]   3   __ref_2            ref(%%)       scope=1    OWNS 
+1 [vartable]   4   ys                 vec<int>       scope=1    %%deps=[__vdb_3(9)]
+1 [vartable]   5   _elm_1             ref(0)         scope=-    inlineref deps=[ys(4)]
+1 [vartable]   6   __work_1           text           scope=1    OWNS 
+1 [vartable]   7   __vdb_1            ref(%%)%%scope=1    OWNS 
+1 [vartable]   8   __vdb_2            ref(%%)%%scope=1    OWNS 
+1 [vartable]   9   __vdb_3            ref(%%)%%scope=1    OWNS 
+=== a_local_names_each_value_it_views
+--- file m.loft
+enum Ty2628 { TInt { lo: integer }, TBool, TVec { inner: integer } }
+struct Ex2628 { tp: Ty2628, code: integer }
+fn mk2628(n: integer) -> Ex2628 { Ex2628 { tp: Ty2628::TInt { lo: n }, code: n } }
+fn fresh2628() -> Ty2628 { Ty2628::TBool }
+fn body2628(never: boolean, also: boolean) -> Ty2628 {
+  t = Ty2628::TVec { inner: 0 };
+  x = mk2628(10);
+  m = mk2628(99);
+  for s in 1..4 { if s > 2 { t = x.tp; } }
+  if never { t = m.tp; }
+  if also { t = fresh2628(); }
+  t
+}
+fn main() { r = body2628(false, false); assert(r is TInt, "int"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_body2628 --interpret m.loft >out 2>said
+--- counts said
+1 [vartable] n_body2628 — returned Enum(%%, true, Deps { items: [2] })
+1 [vartable]   0   never              bool           scope=0    arg %%OWNS 
+1 [vartable]   1   also               bool           scope=0    arg %%OWNS 
+1 [vartable]   2   __retbuf           enum(%%)      scope=0    arg %%OWNS 
+1 [vartable]   3   t                  enum(%%)      scope=1    %%skipfree deps=[x(4), m(6)]
+1 [vartable]   4   x                  ref(%%)       scope=1    %%OWNS 
+1 [vartable]   5   __ref_1            ref(%%)       scope=1    OWNS 
+1 [vartable]   6   m                  ref(%%)       scope=1    %%OWNS 
+1 [vartable]   7   __ref_2            ref(%%)       scope=1    OWNS 
+1 [vartable]   8   s#index            int            scope=3    %%OWNS 
+1 [vartable]   9   s                  int            scope=4    %%OWNS 
+1 [vartable]   10  __ref_3            enum(%%)      scope=1    OWNS 
+1 [vartable]   11  __ref_4            ref(%%)       scope=-    skipfree 
+1 [vartable]   12  __ref_p2_1         enum(%%)      scope=1    OWNS 
+1 [vartable]   13  __own_t            ref(%%)       scope=0    deps=[__own_t(13)]
+=== a_local_of_values_that_end_sooner_owns_its_copy
+--- file m.loft
+enum Ty2628 { TInt { lo: integer }, TBool, TVec { inner: integer } }
+struct Ex2628 { tp: Ty2628, code: integer }
+fn mk2628(n: integer) -> Ex2628 { Ex2628 { tp: Ty2628::TInt { lo: n }, code: n } }
+fn fresh2628() -> Ty2628 { Ty2628::TBool }
+fn body2628(never: boolean, also: boolean) -> Ty2628 {
+  t = Ty2628::TVec { inner: 0 };
+  for s in 1..4 { x = mk2628(s * 10); t = x.tp; }
+  if never { m = mk2628(99); t = m.tp; }
+  if also { t = fresh2628(); }
+  t
+}
+fn main() { r = body2628(false, false); assert(r is TInt, "int"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_body2628 --interpret m.loft >out 2>said
+--- counts said
+1 [vartable] n_body2628 — returned Enum(%%, true, Deps { items: [2] })
+1 [vartable]   0   never              bool           scope=0    arg %%OWNS 
+1 [vartable]   1   also               bool           scope=0    arg %%OWNS 
+1 [vartable]   2   __retbuf           enum(%%)      scope=0    arg %%OWNS 
+1 [vartable]   3   t                  enum(%%)      scope=1    %%OWNS 
+1 [vartable]   4   s#index            int            scope=2    %%OWNS 
+1 [vartable]   5   s                  int            scope=3    %%OWNS 
+1 [vartable]   6   x                  ref(%%)       scope=5    %%OWNS 
+1 [vartable]   7   __ref_1            ref(%%)       scope=1    OWNS 
+1 [vartable]   8   m                  ref(%%)       scope=6    %%OWNS 
+1 [vartable]   9   __ref_2            ref(%%)       scope=1    OWNS 
+1 [vartable]   10  __ref_3            enum(%%)      scope=1    OWNS 
+1 [vartable]   11  __ref_4            ref(%%)       scope=-    skipfree 
+1 [vartable]   12  __ref_p2_1         enum(%%)      scope=1    OWNS 
+=== a_name_of_two_blocks_is_two_variables
+--- file m.loft
+struct Blk2627b { name: text, ops: vector<integer> }
+enum Nd2627b { NBlock { block: vector<Blk2627b> }, NInt { n: integer } }
+struct Ex2627b { code: Nd2627b, tp: text }
+fn f2627b(b: Ex2627b, code: Nd2627b) -> integer {
+  r = 0;
+  match b.code { NBlock { block } => { bl = block[0]; r += len(bl.ops); }, _ => {} }
+  match code { NBlock { block } => { bl = block[0]; r += len(bl.ops) * 10; }, _ => {} }
+  r
+}
+fn main() {
+  e = Ex2627b { code: Nd2627b::NBlock { block: [Blk2627b { name: "a", ops: [1, 2] }] }, tp: "t" };
+  assert(f2627b(e, Nd2627b::NBlock { block: [Blk2627b { name: "b", ops: [3] }] }) == 12, "twelve");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_f2627b --interpret m.loft >out 2>said
+--- counts said
+1 [vartable] n_f2627b — returned Integer(-2147483647, 2147483647, false)
+1 [vartable]   0   b                  ref(%%)       scope=0    arg %%OWNS 
+1 [vartable]   1   code               enum(%%)      scope=0    arg %%OWNS 
+1 [vartable]   2   r                  int            scope=1    %%OWNS 
+1 [vartable]   3   _mv_block_1        vec<ref(%%)>  scope=1    %%skipfree deps=[b(0)]
+1 [vartable]   4   bl                 ref(%%)       scope=3    %%deps=[_mv_block_1(3)]
+1 [vartable]   5   _mv_block_2        vec<ref(%%)>  scope=1    %%skipfree deps=[code(1)]
+1 [vartable]   6   bl#700052          ref(%%)       scope=6    %%deps=[_mv_block_2(5)]
+=== the_copy_of_a_borrowed_arm_has_the_backing_of_its_type
+--- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_g1 --interpret <loft>/tests/scripts/508-empty-arm-real-empty-vector.loft >out 2>said
+--- counts said
+1 [vartable] n_g1 — returned Vector(Integer(-2147483647, 2147483647, false), Deps { items: [1] })
+1 [vartable]   0   e                  enum(%%)      scope=0    arg %%OWNS 
+1 [vartable]   1   __retbuf           vec<int>       scope=0    arg %%OWNS 
+1 [vartable]   2   _mv_items_1        vec<int>       scope=1    %%skipfree deps=[e(0)]
+1 [vartable]   3   _mvcopy_1          vec<int>       scope=-    %%deps=[__vdb_1(6)]
+1 [vartable]   4   _vec_1             vec<int>       scope=5    deps=[__vdb_2(7)]
+1 [vartable]   5   _elm_1             ref(0)         scope=-    inlineref deps=[_vec_1(4)]
+1 [vartable]   6   __vdb_1            ref(%%)%%scope=-    skipfree 
+1 [vartable]   7   __vdb_2            ref(%%)%%scope=5    OWNS 
+=== the_body_stands_below_its_variables
+--- file m.loft
+fn y978_ir(b: vector<integer>) -> integer { it = b; it += [4]; len(it) }
+fn main() { println("{y978_ir([1])}"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=y978_ir LOFT_VAR_TABLE_IR=1 --interpret m.loft >out 2>said
+--- counts said
+1 [vartable] n_y978_ir — returned Integer(-2147483647, 2147483647, false)
+1 [vartable]   0   b                  vec<int>       scope=0    arg %%OWNS 
+1 [vartable]   1   it                 vec<int>       scope=0    arg %%deps=[__vdb_1(3)]
+1 [vartable]   2   _elm_1             ref(0)         scope=-    inlineref deps=[__vdb_1(3)]
+1 [vartable]   3   __vdb_1            ref(%%)%%scope=1    skipfree inlineref 
+1 [vartable]   4   _elm_2             ref(0)         scope=-    inlineref deps=[it(1)]
+1 [vartable]   5   __ref_1            vec<int>       scope=1    skipfree inlineref deps=[__vdb_1(3)]
+1 [vartable]   6   __ret_1            int            scope=1    OWNS 
+--- order said
+[ir] n_y978_ir {#block(1):integer
+[ir] n_y978_ir   __vdb_1(1):ref(main_vector<integer>) = null;
+[ir] n_y978_ir   __ref_1(1):vector<integer>["__vdb_1"] = null;
+[ir] n_y978_ir   OpPutRef(__ref_1(1), it(0));
+[ir] n_y978_ir   [1] if OpRefIsNull(it(0)) { !! INSERT
+[ir] n_y978_ir     OpFreeRefIfDistinct(it(0), __ref_1(1))
+[ir] n_y978_ir     OpDatabase(__vdb_1(1), 
+[ir] n_y978_ir     it(0):vector<integer>["__vdb_1"] = OpGetField(__vdb_1(1), 0i32, 
+[ir] n_y978_ir     OpSetInt4(__vdb_1(1), 0i32, 0i32)
+[ir] n_y978_ir   } else { !! INSERT
+[ir] n_y978_ir     OpClearVector(it(0))
+[ir] n_y978_ir   };
+[ir] n_y978_ir   OpAppendVector(it(0), b(0), 0i32);
+[ir] n_y978_ir   [1] OpPreAllocVector(it(0), 1i32, 8i32);
+[ir] n_y978_ir   OpPushInt(it(0), 4i32);
+[ir] n_y978_ir   [1] __ret_1(1):integer = OpLengthVector(it(0));
+[ir] n_y978_ir   OpFreeRefIfDistinct(it(0), __ref_1(1));
+[ir] n_y978_ir   return __ret_1(1);
+[ir] n_y978_ir }#block(1):integer
+=== a_cleared_buffer_keeps_the_room_it_reached
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 LOFT_TRACE_CLEAR=1 --interpret <loft>/tests/scripts/157-reset-capacity.loft >out0 2>said0
+--- has out0
+reset-capacity ok
+--- counts said0
+211 [clear] reset
+2 [clear] reset store=%% size=16 cap=26
+153 [clear] reset store=%% size=8 cap=1
+2 [clear] reset store=%% size=8 cap=102
+13 [clear] reset store=%% size=8 cap=11
+1 [clear] reset store=%% size=8 cap=24
+55 [clear] reset store=%% size=8 cap=50
+121 [clear] store=%% rec=1 pos=8 kt=%% (a mint keeping the room)
+90 [clear] store=%% rec=1 pos=8 kt=%% elem=%% owns_heap=true fields(pos,tp)=[]
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 LOFT_TRACE_CLEAR=1 LOFT_NO_RESET_CAPACITY=1 --interpret <loft>/tests/scripts/157-reset-capacity.loft >out1 2>said1
+--- has out1
+reset-capacity ok
+--- counts said1
+211 [clear] reset
+2 [clear] reset store=%% size=16 cap=5
+209 [clear] reset store=%% size=8 cap=11
+121 [clear] store=%% rec=1 pos=8 kt=%% (a mint keeping the room)
+90 [clear] store=%% rec=1 pos=8 kt=%% elem=%% owns_heap=true fields(pos,tp)=[]
+=== a_clear_of_an_empty_vector_resets_nothing
+--- file m.loft
+struct Leg { a: integer, name: text }
+
+fn legs(n: integer) -> vector<Leg> {
+  out: vector<Leg> = [];
+  for i in 0..n {
+    out += [Leg { a: i, name: "l{i}" }];
+  }
+  out
+}
+
+fn main() {
+  t = 0;
+  for k in 1..4 {
+    v = legs(k);
+    t += len(v) * 10 + (v[k - 1].a ?? 0);
+  }
+  assert(t == 63, "t = {t}");
+  println("empty-clear ok");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 LOFT_TRACE_CLEAR=1 --interpret m.loft >out0 2>said0
+--- has out0
+empty-clear ok
+--- counts said0
+2 [clear] reset
+1 [clear] reset store=%% size=16 cap=1
+1 [clear] reset store=%% size=16 cap=5
+2 [clear] store=%% rec=1 pos=8 kt=%% elem=%% owns_heap=true fields(pos,tp)=[]
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 LOFT_TRACE_CLEAR=1 LOFT_NO_EMPTY_CLEAR_SKIP=1 --interpret m.loft >out1 2>said1
+--- has out1
+empty-clear ok
+--- counts said1
+6 [clear] reset
+2 [clear] reset store=%% size=16 cap=0
+4 [clear] reset store=%% size=16 cap=5
+6 [clear] store=%% rec=1 pos=8 kt=%% elem=%% owns_heap=true fields(pos,tp)=[]
+=== a_buffer_is_cleared_where_its_callee_filled_it
+--- file m.loft
+struct Leg { a: integer, name: text }
+
+fn legs(n: integer, seed: integer) -> vector<Leg> {
+  out: vector<Leg> = [];
+  for i in 0..n {
+    out += [Leg { a: seed + i, name: "l{seed + i}" }];
+  }
+  return out;
+}
+
+fn main() {
+  t = 0;
+  for k in 1..5 {
+    v = legs(k, k * 10);
+    t += len(v) * 100 + (v[k - 1].a ?? 0);
+  }
+  assert(t == 1106, "t = {t}");
+  println("one-position ok");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 LOFT_TRACE_CLEAR=1 --interpret m.loft >out0 2>said0
+--- has out0
+one-position ok
+--- counts said0
+3 [clear] reset
+1 [clear] reset store=%% size=16 cap=1
+2 [clear] reset store=%% size=16 cap=5
+3 [clear] store=%% rec=1 pos=8 kt=%% (a mint keeping the room)
+=== an_empty_buffer_resets_no_store
+--- file m.loft
+struct Heavy { hv: vector<float> }
+fn make(k: integer) -> vector<Heavy> {
+  mk_out: vector<Heavy> = [];
+  for i in 0..k { mk_out += [Heavy { hv: [i as float] }]; }
+  mk_out
+}
+fn main() {
+  n = 0;
+  for _ in 0..3 { r = make(0); n += len(r); }
+  r = make(2);
+  println("{n} {len(r)} {r[1].hv[0]}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 LOFT_TRACE_CLEAR=1 --interpret m.loft >out0 2>said0
+--- has out0
+0 2 1
+--- counts said0
+0 [clear] reset
+=== a_cleared_field_names_its_element_type
+--- file m.loft
+struct Inner { v: vector<integer> }
+struct T { es: vector<Inner>, n: integer }
+fn main() {
+  t = T { es: [], n: 0 };
+  for i in 0..3 { t.es += [Inner { v: [i, i + 1] }]; }
+  keep: vector<Inner> = [];
+  keep += [t.es[0]?];
+  t.es = keep;
+  println("{len(t.es)} {t.es[0]?.v}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 LOFT_TRACE_CLEAR=1 --interpret m.loft >out0 2>said0
+--- has out0
+1 [0,1]
+--- counts said0
+0 [clear] reset
+1 [clear] store=%% rec=1 pos=16 kt=%% elem=%% owns_heap=true fields(pos,tp)=[(8, %%), (0, %%)]
+=== a_rebind_tells_what_it_admits
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_REBIND=1 introspect <loft>/tests/scripts/a-builder-rebinds-into-its-own-return-buffer.loft >out0 2>said0
+--- counts said0
+1 [rebind]   oracle for a: Join { base: 65535 } by Derived
+1 [rebind]   oracle for b9: Owned by Derived
+3 [rebind]   oracle for d: Join { base: 0 } by Derived
+5 [rebind]   oracle for d: Join { base: 1 } by Derived
+5 [rebind]   oracle for d: Join { base: 2 } by Derived
+1 [rebind]   oracle for d: Owned by Derived
+1 [rebind] fn=n_build x=d callee=n_step ADMITTED: the local's record is the buffer
+1 [rebind] fn=n_from x=d callee=n_bump ADMITTED: the local's record is the buffer
+1 [rebind] fn=n_from x=d callee=n_step ADMITTED: the local's record is the buffer
+1 [rebind] fn=n_grow_all x=d callee=n_bump ADMITTED: the local's record is the buffer
+1 [rebind] fn=n_grow_all x=d callee=n_step ADMITTED: the local's record is the buffer
+1 [rebind] fn=n_held x=d callee=n_shift ADMITTED: the local's record is the buffer
+1 [rebind] fn=n_main x=a callee=n_grow_all DECLINED: an exit answers neither the parameter nor the buffer
+1 [rebind] fn=n_twice x=d callee=n_merge DECLINED: the local is handed in twice
+1 [rebind] fn=n_twice x=d callee=n_step ADMITTED: the local's record is the buffer
+2 [rebind] fn=n_viewed x=d callee=n_step ADMITTED: the local's record is the buffer
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_REBIND=1 LOFT_NO_REBIND_OWN_BUFFER=1 introspect <loft>/tests/scripts/a-builder-rebinds-into-its-own-return-buffer.loft >out1 2>said1
+--- counts said1
+1 [rebind]   oracle for a: Join { base: 65535 } by Derived
+1 [rebind]   oracle for b9: Owned by Derived
+3 [rebind]   oracle for d: Join { base: 0 } by Derived
+2 [rebind]   oracle for d: Join { base: 2 } by Derived
+1 [rebind] fn=n_build x=d callee=n_step DECLINED: the local is a parameter or a compiler temp
+1 [rebind] fn=n_from x=d callee=n_bump DECLINED: the local is a parameter or a compiler temp
+1 [rebind] fn=n_from x=d callee=n_step DECLINED: the local is a parameter or a compiler temp
+1 [rebind] fn=n_grow_all x=d callee=n_bump ADMITTED: the local's record is the buffer
+1 [rebind] fn=n_grow_all x=d callee=n_step ADMITTED: the local's record is the buffer
+1 [rebind] fn=n_held x=d callee=n_shift DECLINED: the local is a parameter or a compiler temp
+1 [rebind] fn=n_main x=a callee=n_grow_all DECLINED: an exit answers neither the parameter nor the buffer
+1 [rebind] fn=n_twice x=d callee=n_merge DECLINED: the local is a parameter or a compiler temp
+1 [rebind] fn=n_twice x=d callee=n_step DECLINED: the local is a parameter or a compiler temp
+2 [rebind] fn=n_viewed x=d callee=n_step ADMITTED: the local's record is the buffer
+=== a_view_read_across_the_call_declines_a_rebind
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_REBIND=1 LOFT_NO_WALK_REPLACE_COPY=1 introspect <loft>/tests/fixtures/rebind-view-across-call.loft >out0 2>said0
+--- counts said0
+1 [rebind]   oracle for d: Owned by Derived
+1 [rebind] fn=n_plain x=d callee=n_shift DECLINED: a view of the local is read across the call
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_REBIND=1 introspect <loft>/tests/fixtures/rebind-view-across-call.loft >out1 2>said1
+--- counts said1
+1 [rebind]   oracle for d: Owned by Derived
+1 [rebind] fn=n_plain x=d callee=n_shift ADMITTED: the local's record is the buffer
+--- loft 0 LOFT_POISON=1 LOFT_LEAK_CHECK=1 --no-warnings --interpret <loft>/tests/fixtures/rebind-view-across-call.loft >ran
+--- has ran
+420012003
+=== a_call_text_tells_its_borrow
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_TEXT_BORROW=1 --native-emit on.c <loft>/tests/scripts/a-call-text-is-borrowed-from-its-work-buffer.loft >out0 2>said0
+--- has said0
+[text-borrow] n_main: `pad` declined — handed to a call outside a text-value position
+[text-borrow] n_main: `w1` borrows a format's or a call's work text
+[text-borrow] n_main: `w2` borrows a format's or a call's work text
+[text-borrow] n_main: `w3` borrows a format's or a call's work text
+[text-borrow] n_runs: `s` borrows a format's or a call's work text
+[text-borrow] n_tagged: `s` declined — rebound in the body
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_TEXT_BORROW=1 LOFT_NO_CALL_TEXT_BORROW=1 --native-emit off.c <loft>/tests/scripts/a-call-text-is-borrowed-from-its-work-buffer.loft >out1 2>said1
+--- has said1
+[text-borrow] n_main: `w1` declined — rebound in the body
+[text-borrow] n_main: `w3` declined — rebound in the body
+[text-borrow] n_runs: `s` declined — rebound in the body
+--- lacks said1
+[text-borrow] n_main: `w1` borrows a format's or a call's work text
+[text-borrow] n_main: `w3` borrows a format's or a call's work text
+[text-borrow] n_runs: `s` borrows a format's or a call's work text
+=== a_literal_local_tells_its_borrow
+--- file p.loft
+struct Doc { parts: vector<text> }
+fn fill(d: Doc, k: integer) { for i in 0..k { d.parts += ["p{i}"]; } }
+fn op(name: text, d: Doc) -> integer { fill(d, 3); len(name) + len(d.parts) }
+fn run() -> integer {
+  p0 = "first/path.hxf";
+  p1 = "second.hxf";
+  d = Doc { parts: [] };
+  t = 0;
+  for r in 0..4 { if (r & 1) == 0 { t += op(p0, d); } else { t += op(p1, d); } }
+  t
+}
+fn main() {
+  // Each call adds three parts first: 14 + 3, 10 + 6, 14 + 9, 10 + 12.
+  assert_eq(run(), 78, "the names and the parts");
+  println("ok");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_TEXT_BORROW=1 --native-emit on.c p.loft >out0 2>said0
+--- has said0
+[text-borrow] n_run: `p0` borrows a parameter's text
+[text-borrow] n_run: `p1` borrows a parameter's text
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_TEXT_BORROW=1 LOFT_NO_SLICE_BORROW=1 --native-emit off.c p.loft >out1 2>said1
+--- has said1
+[text-borrow] n_run: `p0` declined — a callee that writes a store in its scope
+[text-borrow] n_run: `p1` declined — a callee that writes a store in its scope
+--- lacks said1
+[text-borrow] n_run: `p0` borrows a parameter's text
+[text-borrow] n_run: `p1` borrows a parameter's text
+=== a_tested_borrow_is_told_with_its_test
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_TEXT_BORROW=1 --native-emit on.c <loft>/tests/scripts/a-match-binding-borrows-its-text-while-the-stores-differ.loft >out0 2>said0
+--- has said0
+[text-borrow] n_enc: `_mv_s_1` borrows a parameter's text while its store is not the return buffer's
+[text-borrow] n_main: `long` declined — handed to a call outside a text-value position
+[text-borrow] n_main: `p` declined — handed to a call outside a text-value position
+[text-borrow] n_main: `t1` borrows a format's or a call's work text
+[text-borrow] n_main: `t3` borrows a format's or a call's work text
+[text-borrow] n_main: `w` declined — rebound in the body
+[text-borrow] n_main: `w` declined — the body may write a store
+[text-borrow] n_tagged: `_mv_s_1` declined — a writer to a store the frame did not mint in its scope
+[text-borrow] n_tagged: `_mv_s_1` not tested either — a writer to a store the frame did not mint in its scope (over block)
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_TEXT_BORROW=1 LOFT_NO_TESTED_BORROW=1 --native-emit off.c <loft>/tests/scripts/a-match-binding-borrows-its-text-while-the-stores-differ.loft >out1 2>said1
+--- has said1
+[text-borrow] n_enc: `_mv_s_1` declined — a callee that writes a store in its scope
+--- lacks said1
+[text-borrow] n_enc: `_mv_s_1` borrows a parameter's text while its store is not the return buffer's
+[text-borrow] n_tagged: `_mv_s_1` not tested either — a writer to a store the frame did not mint in its scope (over block)
+=== a_versioned_walk_tells_whose_store_it_tests
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_TEXT_BORROW=1 --native-emit on.c <loft>/tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft >out0 2>said0
+--- has said0
+[text-borrow] n_known: `n` borrows its element
+[text-borrow] n_lex: `arg` borrows its element while `argv`'s store is not the buffer's
+[text-borrow] n_lex: `arg` declined — the body may write a store
+[text-borrow] n_logged: `w` declined — rebound in the body
+[text-borrow] n_logged: `w` declined — the body may write a store
+[text-borrow] n_logged: `w` no versioned borrow — a writer to a store the frame did not mint in its scope
+[text-borrow] n_main: `v1` borrows a format's or a call's work text
+[text-borrow] n_measure: `a` borrows its element while `argv`'s store is not the buffer's
+[text-borrow] n_measure: `a` declined — the body may write a store
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_TEXT_BORROW=1 LOFT_NO_DISTINCT_VERSION=1 --native-emit off.c <loft>/tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft >out1 2>said1
+--- has said1
+[text-borrow] n_lex: `arg` declined — rebound in the body
+[text-borrow] n_measure: `a` declined — rebound in the body
+--- lacks said1
+[text-borrow] n_lex: `arg` borrows its element while `argv`'s store is not the buffer's
+[text-borrow] n_logged: `w` no versioned borrow — a writer to a store the frame did not mint in its scope
+[text-borrow] n_measure: `a` borrows its element while `argv`'s store is not the buffer's
+=== a_declined_loop_tells_what_it_keeps_apart
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_HOIST_DECLINE=1 --native-emit on.c <loft>/tests/scripts/a-vector-only-read-keeps-its-header-beside-a-writer.loft >out0 2>said0
+--- has said0
+hoist: n_c1 loop 7 declined at line 45 by
+hoist: n_c1 loop 7 growth clause keeps []
+hoist: n_c1 loop 7 keeps 1 header(s) apart from what declined it: ["v"]
+hoist: n_c10 loop 3 declined at line 0 by
+hoist: n_c11 loop 11 growth clause keeps []
+hoist: n_c11 loop 7 declined at line 186 by
+hoist: n_c11 loop 7 growth clause keeps []
+hoist: n_c11 loop 7 keeps 2 header(s) apart from what declined it: ["a", "b"]
+hoist: n_c11 loop 7 rebound g: rebound by more than navigation
+hoist: n_c12 loop 7 declined at line 201 by
+hoist: n_c12 loop 7 growth clause keeps []
+hoist: n_c12 loop 7 rebound g: rebound by more than navigation
+hoist: n_c13 loop 7 declined at line 215 by
+hoist: n_c13 loop 7 growth clause keeps []
+hoist: n_c13 loop 7 keeps 1 header(s) apart from what declined it: ["v"]
+hoist: n_c14 loop 7 declined at line 228 by
+hoist: n_c14 loop 7 growth clause keeps []
+hoist: n_c14 loop 7 keeps 1 header(s) apart from what declined it: ["v"]
+hoist: n_c2 loop 8 declined at line 65 by
+hoist: n_c2 loop 8 growth clause keeps []
+hoist: n_c2 loop 8 keeps 1 header(s) apart from what declined it: ["names"]
+hoist: n_c3 loop 8 declined at line 78 by
+hoist: n_c3 loop 8 growth clause keeps []
+hoist: n_c3 loop 8 keeps 1 header(s) apart from what declined it: ["items"]
+hoist: n_c3 loop 8 rebound g: rebound by more than navigation
+hoist: n_c4 loop 3 declined at line 0 by
+hoist: n_c4w loop 7 declined at line 90 by
+hoist: n_c4w loop 7 growth clause keeps []
+hoist: n_c4w loop 7 keeps 1 header(s) apart from what declined it: ["v"]
+hoist: n_c4w loop 7 rebound g: rebound by more than navigation
+hoist: n_c5 loop 3 declined at line 108 by
+hoist: n_c5 loop 3 growth clause keeps []
+hoist: n_c6 loop 4 declined at line 120 by
+hoist: n_c6 loop 4 growth clause keeps []
+hoist: n_c7 loop 7 declined at line 133 by
+hoist: n_c7 loop 7 growth clause keeps []
+hoist: n_c8 loop 3 declined at line 144 by
+hoist: n_c8 loop 3 growth clause keeps ["v"]
+hoist: n_c8 loop 3 rebound g: rebound by more than navigation
+hoist: n_c9 loop 11 growth clause keeps []
+hoist: n_c9 loop 3 declined at line 155 by
+hoist: n_c9 loop 3 rebind clause keeps []
+hoist: n_c9 loop 3 rebound g: rebound by more than navigation
+hoist: n_c9 loop 3 rebound v: a candidate
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_HOIST_DECLINE=1 LOFT_NO_APART_HEADERS=1 --native-emit off0.c <loft>/tests/scripts/a-vector-only-read-keeps-its-header-beside-a-writer.loft >out1 2>said1
+--- lacks said1
+hoist: n_c1 loop 7 growth clause keeps []
+hoist: n_c1 loop 7 keeps 1 header(s) apart from what declined it: ["v"]
+hoist: n_c11 loop 11 growth clause keeps []
+hoist: n_c11 loop 7 growth clause keeps []
+hoist: n_c11 loop 7 keeps 2 header(s) apart from what declined it: ["a", "b"]
+hoist: n_c11 loop 7 rebound g: rebound by more than navigation
+hoist: n_c12 loop 7 growth clause keeps []
+hoist: n_c12 loop 7 rebound g: rebound by more than navigation
+hoist: n_c13 loop 7 growth clause keeps []
+hoist: n_c13 loop 7 keeps 1 header(s) apart from what declined it: ["v"]
+hoist: n_c14 loop 7 growth clause keeps []
+hoist: n_c14 loop 7 keeps 1 header(s) apart from what declined it: ["v"]
+hoist: n_c2 loop 8 growth clause keeps []
+hoist: n_c2 loop 8 keeps 1 header(s) apart from what declined it: ["names"]
+hoist: n_c3 loop 8 growth clause keeps []
+hoist: n_c3 loop 8 keeps 1 header(s) apart from what declined it: ["items"]
+hoist: n_c3 loop 8 rebound g: rebound by more than navigation
+hoist: n_c4w loop 7 growth clause keeps []
+hoist: n_c4w loop 7 keeps 1 header(s) apart from what declined it: ["v"]
+hoist: n_c4w loop 7 rebound g: rebound by more than navigation
+hoist: n_c5 loop 3 growth clause keeps []
+hoist: n_c6 loop 4 growth clause keeps []
+hoist: n_c7 loop 7 growth clause keeps []
+hoist: n_c8 loop 3 growth clause keeps ["v"]
+hoist: n_c8 loop 3 rebound g: rebound by more than navigation
+hoist: n_c9 loop 11 growth clause keeps []
+hoist: n_c9 loop 3 rebind clause keeps []
+hoist: n_c9 loop 3 rebound g: rebound by more than navigation
+hoist: n_c9 loop 3 rebound v: a candidate
+=== a_parameter_only_read_keeps_its_header_apart
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_HOIST_DECLINE=1 --native-emit on.c <loft>/tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.loft >out0 2>said0
+--- has said0
+hoist: n_chars_of loop 6 growth clause keeps []
+hoist: n_drain loop 3 declined at line 73 by
+hoist: n_main loop 18 growth clause keeps []
+hoist: n_summary loop 3 growth clause keeps []
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_HOIST_DECLINE=1 LOFT_NO_APART_PARAM=1 --native-emit off0.c <loft>/tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.loft >out1 2>said1
+--- lacks said1
+apart from what declined it
+=== a_text_write_beside_a_push_declines_the_loop
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_HOIST_DECLINE=1 --native-emit on.c <loft>/tests/scripts/a-loop-holds-its-header-across-a-text-write.loft >out0 2>said0
+--- has said0
+hoist: n_grow loop 3 declined: it writes a text and also pushes, mints or reserves
+hoist: n_grow loop 3 growth clause keeps []
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_HOIST_DECLINE=1 LOFT_NO_TEXT_SET_HEADER=1 --native-emit off0.c <loft>/tests/scripts/a-loop-holds-its-header-across-a-text-write.loft >out1 2>said1
+--- has said1
+hoist: n_grow loop 3 declined at line 61 by
+hoist: n_pair loop 11 declined at line 52 by
+hoist: n_pair loop 11 growth clause keeps []
+hoist: n_pair loop 11 keeps 1 header(s) apart from what declined it: ["c"]
+hoist: n_relabel loop 3 declined at line 39 by
+hoist: n_relabel loop 3 growth clause keeps []
+hoist: n_reset loop 3 declined at line 30 by
+hoist: n_shift loop 3 declined at line 0 by
+hoist: n_shift loop 3 growth clause keeps []
+hoist: n_tally loop 3 declined at line 0 by
+--- lacks said1
+hoist: n_grow loop 3 declined: it writes a text and also pushes, mints or reserves
+=== a_fresh_element_text_keeps_the_hold
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_HOIST_DECLINE=1 --native-emit on.c <loft>/tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft >out0 2>said0
+--- has said0
+hoist: n_names_len loop 3 growth clause keeps []
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_HOIST_DECLINE=1 LOFT_NO_FRESH_TEXT_SET=1 --native-emit off0.c <loft>/tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft >out1 2>said1
+--- has said1
+hoist: n_build loop 3 declined: it writes a text and also pushes, mints or reserves
+hoist: n_build loop 3 growth clause keeps []
+hoist: n_build loop 3 keeps 1 header(s) apart from what declined it: ["_vector_1"]
+hoist: n_main loop 14 declined: it writes a text and also pushes, mints or reserves
+hoist: n_main loop 14 growth clause keeps []
+hoist: n_main loop 23 declined: it writes a text and also pushes, mints or reserves
+hoist: n_main loop 23 growth clause keeps []
+hoist: n_main loop 23 keeps 1 header(s) apart from what declined it: ["_vector_2"]
+hoist: n_main loop 7 declined: it writes a text and also pushes, mints or reserves
+=== lifts_whose_lives_do_not_overlap_share_a_variable
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LIFT_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/lifted-values-whose-lives-do-not-overlap-share-one-variable.loft >out0 2>said0
+--- has said0
+[lift-reuse] fn=n_c1 6 lift(s) share 2 variable(s)
+[lift-reuse] fn=n_c3 4 lift(s) share 2 variable(s)
+[lift-reuse] fn=n_c4 3 lift(s) share 1 variable(s)
+[lift-reuse] fn=n_c5 6 lift(s) share 2 variable(s)
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LIFT_REUSE=1 LOFT_NO_LIFT_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/lifted-values-whose-lives-do-not-overlap-share-one-variable.loft >out1 2>said1
+--- lacks said1
+[lift-reuse]
+--- same out0 out1
+=== a_straight_line_builder_holds_a_variable_per_role
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LIFT_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft >out0 2>said0
+--- has said0
+[lift-reuse] fn=n_build 512 lift(s) share 4 variable(s)
+=== a_list_delivered_into_its_own_buffer_is_not_copied
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SELF_REPLACE=1 --no-warnings --interpret <loft>/tests/scripts/a-vector-delivered-into-its-own-buffer-is-not-copied.loft >out0 2>said0
+--- has said0
+self-replace: n_build drops 2
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SELF_REPLACE=1 LOFT_NO_SELF_REPLACE=1 --no-warnings --interpret <loft>/tests/scripts/a-vector-delivered-into-its-own-buffer-is-not-copied.loft >out1 2>said1
+--- lacks said1
+self-replace:
+--- same out0 out1
+=== a_read_a_statement_repeats_is_bound
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-read-a-statement-spells-twice-is-read-once.loft >out0 2>said0
+--- has said0
+same-read: n_twice binds 1 read(s) of one statement
+same-read: n_twice_float binds 1 read(s) of one statement
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 LOFT_NO_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-read-a-statement-spells-twice-is-read-once.loft >out1 2>said1
+--- lacks said1
+same-read:
+--- same out0 out1
+=== a_get_or_insert_looks_up_once
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft >out0 2>said0
+--- has said0
+same-read: n_add binds 1 get-or-insert lookup(s)
+same-read: n_add_index binds 1 get-or-insert lookup(s)
+same-read: n_add_moved binds 1 get-or-insert lookup(s)
+same-read: n_count_absent binds 1 get-or-insert lookup(s)
+same-read: n_main binds 1 get-or-insert lookup(s)
+same-read: n_probe_none binds 1 get-or-insert lookup(s)
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 LOFT_NO_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft >out1 2>said1
+--- lacks said1
+same-read:
+--- same out0 out1
+=== a_count_a_run_of_statements_repeats_is_bound
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-count-a-run-of-statements-repeats-is-made-once.loft >out0 2>said0
+--- has said0
+same-read: n_moved binds 1 computation(s) a sequence of statements repeats
+same-read: n_place binds 1 computation(s) a sequence of statements repeats
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 LOFT_NO_SEQUENCE_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-count-a-run-of-statements-repeats-is-made-once.loft >out1 2>said1
+--- lacks said1
+same-read:
+--- same out0 out1
+=== a_computed_start_steps_one_counter
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_START_STEP=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out0 2>said0
+--- has said0
+start-step: n_ends i steps one counter
+start-step: n_first_square i steps one counter
+start-step: n_index_sum i steps one counter
+start-step: n_odd_sum i steps one counter
+start-step: n_range_sum i steps one counter
+start-step: n_rounds ___1 steps one counter
+start-step: n_triangle ___1 steps one counter
+start-step: n_triangle i steps one counter
+start-step: n_written i steps one counter
+start-step: n_written_and_index i declined — the body names a counter
+--- has out0
+done
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_START_STEP=1 LOFT_NO_START_STEP=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out1 2>said1
+--- lacks said1
+start-step:
+--- same out0 out1
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_START_STEP=1 LOFT_NO_LOOP_ROTATE=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out2 2>said2
+--- lacks said2
+start-step:
+--- same out0 out2
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_VAR_ALIAS=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out3 2>said3
+--- same out0 out3
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_VAR_ALIAS=1 LOFT_NO_START_STEP=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out4 2>said4
+--- same out0 out4
+=== a_loop_record_tells_why_it_is_not_kept
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_IR_VALUE_RECORD=1 LOFT_TRACE_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/157-loop-record.loft >out0 2>said0
+--- has said0
+[loop-record] n_lr_ret_in_loop: r declines: a native op takes it otherwise
+[loop-record] n_main: o keeps its store across iterations of loop 52
+[loop-record] n_main: o#b11 declines: a mint whose literal group the refill cannot see
+[loop-record] n_main: p keeps its store across iterations of loop 52
+[loop-record] n_main: r declines: a native op takes it otherwise
+[loop-record] n_main: r keeps its store across iterations of loop 15
+[loop-record] n_main: r keeps its store across iterations of loop 21
+[loop-record] n_main: r keeps its store across iterations of loop 27
+[loop-record] n_main: r keeps its store across iterations of loop 3
+[loop-record] n_main: r keeps its store across iterations of loop 35
+[loop-record] n_main: r keeps its store across iterations of loop 42
+[loop-record] n_main: r keeps its store across iterations of loop 9
+[loop-record] n_main: r keeps its store across iterations of loop 94
+[loop-record] n_main: r#b15 keeps its store across iterations of loop 100
+[loop-record] n_main: r#b16 declines: handed to a moved parameter
+[loop-record] n_main: r#b16 keeps its store across iterations of loop 113
+[loop-record] n_main: rv declines: handed to a callee whose return borrows it
+--- has out0
+ok
+=== a_loop_record_kept_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_IR_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/157-loop-record.loft >out0 2>said0
+--- has said0
+[ir-loop-record] fn=n_lt_kept_appended __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_lt_kept_arg __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_lt_kept_return __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_lt_kept_vector __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_lt_kept_walk __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_main o kept across the passes
+[ir-loop-record] fn=n_main p kept across the passes
+[ir-loop-record] fn=n_main r kept across the passes
+[ir-loop-record] fn=n_main r#b15 kept across the passes
+[ir-loop-record] fn=n_main r#b16 kept across the passes
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_IR_LOOP_RECORD=1 LOFT_NO_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/157-loop-record.loft >out1 2>said1
+--- lacks said1
+[ir-loop-record]
+--- same out0 out1
+=== a_loop_record_is_kept_across_its_nest
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/a-loop-record-is-kept-across-its-whole-nest.loft >out0 2>said0
+--- has said0
+[loop-record] n_n1: p keeps its store across iterations of loop 3
+[loop-record] n_n2: p keeps its store across iterations of loop 3
+[loop-record] n_n3: p keeps its store across iterations of loop 3
+[loop-record] n_n4: p keeps its store across iterations of loop 3
+[loop-record] n_n5: p keeps its store across iterations of loop 3
+[loop-record] n_n6: p keeps its store across iterations of loop 3
+[loop-record] n_n6: q keeps its store across iterations of loop 3
+[loop-record] n_n7: v keeps its store and its vectors across iterations of loop 3
+--- has out0
+done
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LOOP_RECORD=1 LOFT_NO_LOOP_RECORD_NEST=1 --no-warnings --interpret <loft>/tests/scripts/a-loop-record-is-kept-across-its-whole-nest.loft >out1 2>said1
+--- has said1
+[loop-record] n_n1: p keeps its store across iterations of loop 7
+[loop-record] n_n2: p keeps its store across iterations of loop 12
+[loop-record] n_n3: p keeps its store across iterations of loop 7
+[loop-record] n_n4: p keeps its store across iterations of loop 7
+[loop-record] n_n5: p keeps its store across iterations of loop 8
+[loop-record] n_n6: p keeps its store across iterations of loop 7
+[loop-record] n_n6: q keeps its store across iterations of loop 11
+[loop-record] n_n7: v keeps its store and its vectors across iterations of loop 7
+--- lacks said1
+[loop-record] n_n1: p keeps its store across iterations of loop 3
+[loop-record] n_n2: p keeps its store across iterations of loop 3
+[loop-record] n_n3: p keeps its store across iterations of loop 3
+[loop-record] n_n4: p keeps its store across iterations of loop 3
+[loop-record] n_n5: p keeps its store across iterations of loop 3
+[loop-record] n_n6: p keeps its store across iterations of loop 3
+[loop-record] n_n6: q keeps its store across iterations of loop 3
+[loop-record] n_n7: v keeps its store and its vectors across iterations of loop 3
+--- same out0 out1
+=== a_record_only_read_is_viewed
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_COPY_VIEW=1 --no-warnings --interpret <loft>/tests/scripts/a-read-only-record-copy-is-a-view.loft >out0 2>said0
+--- has said0
+[copy-view] fn=n_k1 local=t VIEWS its source instead of copying it
+[copy-view] fn=n_k10 local=lo VIEWS its source instead of copying it
+[copy-view] fn=n_k11 local=t keeps its copy: a parameter itself (R-ValueRecord may carry it as a tuple)
+[copy-view] fn=n_k11 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k2 local=t VIEWS its source instead of copying it
+[copy-view] fn=n_k3 local=t keeps its copy: written, returned, stored or handed on
+[copy-view] fn=n_k3 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k4 local=t keeps its copy: an operation in its live range can write a record of its type
+[copy-view] fn=n_k4 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k5 local=t keeps its copy: a call in its live range can write a record of its type
+[copy-view] fn=n_k5 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k6 local=t VIEWS its source instead of copying it
+[copy-view] fn=n_k7 local=t keeps its copy: written, returned, stored or handed on
+[copy-view] fn=n_k7 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k8 local=t keeps its copy: a source that is not a view of the caller's records
+[copy-view] fn=n_k8 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+--- has out0
+done
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_COPY_VIEW=1 LOFT_NO_COPY_VIEW=1 --no-warnings --interpret <loft>/tests/scripts/a-read-only-record-copy-is-a-view.loft >out1 2>said1
+--- lacks said1
+[copy-view] fn=n_
+--- same out0 out1
+=== a_walk_beside_a_record_of_another_owner_is_a_view
+--- file m.loft
+struct Node { v: integer, tags: vector<integer>, next: Node? }
+struct Holder { n: Node, name: text }
+fn walk_a(root: Node) -> integer {
+  h = Holder { n: Node { v: 0, tags: [], next: null }, name: "h" };
+  cur: Node? = root;
+  s = 0;
+  #ends "the list has an end"
+  while cur != null {
+    s += cur.v;
+    h.n.v = s;
+    h.n.tags += [s];
+    cur = cur.next;
+  }
+  s * 100 + len(h.n.tags) * 10 + h.n.v
+}
+fn walk_b(root: Node) -> integer {
+  h = Node { v: 0, tags: [], next: null };
+  cur: Node? = root;
+  s = 0;
+  #ends "the list has an end"
+  while cur != null {
+    s += cur.v;
+    h.v = s;
+    h.tags += [s];
+    cur = cur.next;
+  }
+  s * 100 + len(h.tags) * 10 + h.v
+}
+fn main() {
+  t = Node { v: 1, tags: [], next: Node { v: 2, tags: [], next: Node { v: 4, tags: [], next: null } } };
+  println("{walk_a(t)} {walk_b(t)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_COPY_VIEW=1 --interpret m.loft >out 2>said
+--- has out
+737 737
+--- has said
+[copy-view] fn=n_walk_a local=cur WALKS its source as a view
+[copy-view] fn=n_walk_b local=cur WALKS its source as a view
+=== a_call_computed_once_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_PURE_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/a-pure-call-made-twice-is-computed-once.loft >out 2>said
+--- counts said
+5 [pure-reuse]
+--- has said
+[pure-reuse] n_check: n_parse computed once
+[pure-reuse] n_p6: n_parse computed once
+[pure-reuse] n_check_n: n_parse computed once
+[pure-reuse] n_spanned: n_parse computed once
+[pure-reuse] n_check_s: n_parse_s computed once
+--- has out
+done
+=== a_call_two_wrappers_share_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_PURE_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/a-call-two-wrappers-share-is-made-once.loft >out 2>said
+--- counts said
+6 [pure-reuse]
+--- has said
+[pure-reuse] n_c1: n_names computed once, shared
+[pure-reuse] n_c2: n_names computed once, shared
+[pure-reuse] n_c5: n_names computed once, shared
+[pure-reuse] n_c8: n_names computed once, shared
+[pure-reuse] n_c10: n_names computed once, shared
+[pure-reuse] n_c11: n_names computed once, shared
+--- has out
+done
+=== only_an_in_range_record_read_drops_its_discharge
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_IN_RANGE=1 --no-warnings --interpret <loft>/tests/scripts/a-record-element-its-loop-proves-in-range-reads-plainly.loft >out 2>said
+--- counts said
+1 in-range: n_
+--- has said
+in-range: n_update i — 1 discharge(s) dropped
+=== a_constructor_call_written_in_place_is_named_and_one_kept_says_why
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_CTOR_LITERAL=1 --no-warnings --interpret <loft>/tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft >out 2>said
+--- counts said
+12 ctor-literal:
+1 ctor-literal: n_fm_new kept a call in n_main: the return buffer is used elsewhere
+1 ctor-literal: n_fm_new kept a call in n_make: the target is a parameter (the function's own return buffer)
+1 ctor-literal: kept a call in n_c13_loop: inside a loop, `ef` would not be a loop record
+1 ctor-literal: n_fm_new kept a call in n_c13_loop: the target is assigned more than once
+8 ctor-literal: n_fm_new written in place in n_main
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_CTOR_LITERAL=1 LOFT_NO_CTOR_LITERAL=1 --no-warnings --interpret <loft>/tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft >out1 2>said1
+--- lacks said1
+ctor-literal:
+=== a_buffer_handed_down_climbs_and_a_caller_takes_it_once
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_WORK_BUFFER=1 --no-warnings --interpret <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >out 2>said
+--- has out
+done
+--- counts said
+8 fn=n_%% PROMOTED onward
+1 [work-buffer] fn=n_c21o call of n_c21 takes its buffers:
+1 [work-buffer] fn=n_c21o call of n_c21 takes its buffers: 1 → 3 of 3
+--- has said
+[work-buffer] fn=n_c15 ref=__ref_2 PROMOTED onward
+[work-buffer] fn=n_c17 ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c17o ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c18 ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c19 ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c2 ref=__ref_2 stays a local: its callee is on a cycle with this function
+[work-buffer] fn=n_c20w ref=__ref_1 stays a local: its callee is on a cycle with this function
+[work-buffer] fn=n_c21 ref=__ref_2 PROMOTED onward
+[work-buffer] fn=n_c21o ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c21o ref=__ref_2 PROMOTED onward
+[work-buffer] fn=n_c1 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c12 local=out PROMOTED to a caller buffer
+[work-buffer] fn=n_c13 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c15 local=acc PROMOTED to a caller buffer
+[work-buffer] fn=n_c16 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c17leaf local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c2 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c20c local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c21 local=w PROMOTED to a caller buffer
+[work-buffer] fn=n_c3 local=ks PROMOTED to a caller buffer
+[work-buffer] fn=n_c3 local=xs PROMOTED to a caller buffer
+[work-buffer] fn=n_c5 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c6 local=t PROMOTED to a caller buffer
+[work-buffer] fn=n_c7 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c7b local=v PROMOTED to a caller buffer
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_WORK_BUFFER=1 LOFT_NO_WORK_BUFFER=1 --no-warnings --interpret <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >out1 2>said1
+--- lacks said1
+fn=n_c1 local=
+PROMOTED onward
+=== a_loop_variable_that_shares_its_index_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LOOP_VAR_ALIAS=1 --no-warnings --interpret <loft>/tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft >out 2>said
+--- has said
+loop-var-alias: n_inner k shares k#index
+loop-var-alias: n_path_inside i shares i#index
+loop-var-alias: n_squares i shares i#index
+loop-var-alias: n_test_break_continue i shares i#index
+loop-var-alias: n_test_callee_between_reads i shares i#index
+loop-var-alias: n_test_closure i shares i#index
+loop-var-alias: n_test_generator _ig_i_9 shares _ig_i#index_8
+loop-var-alias: n_test_inclusive i shares i#index
+loop-var-alias: n_test_nested i shares i#index
+loop-var-alias: n_test_nested j shares j#index
+loop-var-alias: n_test_parameter_start i shares i#index
+loop-var-alias: n_test_plain i shares i#index
+loop-var-alias: n_test_same_name_twice i shares i#index
+loop-var-alias: n_test_same_name_twice i#1 shares i#1#index
+loop-var-alias: n_test_variable_start i shares i#index
+loop-var-alias: n_test_written_in_body j declined — the loop variable is written, or its address taken
+--- lacks said
+loop-var-alias: n_test_reversed
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LOOP_VAR_ALIAS=1 LOFT_NO_LOOP_VAR_ALIAS=1 --no-warnings --interpret <loft>/tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft >out1 2>said1
+--- lacks said1
+loop-var-alias:
+=== an_append_made_where_it_goes_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_BOUND_APPEND=1 --no-warnings --interpret <loft>/tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft >out 2>said
+--- has out
+done
+--- counts said
+1 [bound-append]
+--- has said
+[bound-append] n_c1: n_piece appended where it is made
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_BOUND_APPEND=1 LOFT_NO_BOUND_APPEND=1 --no-warnings --interpret <loft>/tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft >out1 2>said1
+--- lacks said1
+[bound-append]
+--- same out out1

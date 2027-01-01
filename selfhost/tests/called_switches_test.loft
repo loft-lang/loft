@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — the off switch of a rewrite (`LOFT_NO_…`) gives back what the compiler does without it: each case reads the
+// listing of one program with the switch off and on, and both answers are held.
+// The cases are `said/calls_switches.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: how many lines of one function hold a step of the rewrite, in each of the two listings.
+// WITNESS: a number that differs is printed with the line it counts.
+// HOLDS: every number of every case; a switch nobody reads leaves the first number in the second listing.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_a_switch_gives_back_what_the_rewrite_changed() { called::holds("calls_switches", 14); }
+
+// Each rewrite's own cells, interpreted and compiled, with the freed stores marked and the stores counted at the end.
+fn test_a_switch_changes_no_answer() { called::holds("calls_switch_states", 16); }

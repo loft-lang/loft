@@ -12,16 +12,17 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
 use binds;
 use loop_shape;
 use opt_non_sentinel;
 use cgen_fn;
 use cgen_names;
-use cgen_w::*;
-
 use cgen_value;
 use cgen_vr;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
+
 // What `cold_finish` answers when the body named a variable the plan gave to an arm: the
 // function is then written again with the clause off.
 COLD_ESCAPED = "a cold exit's variable named outside its arm";
@@ -47,24 +48,11 @@ fn mentions(v: ir::Node, count: integer) -> vector<integer> {
   out
 }
 
-// The variable `n` releases with `OpFreeText`, -1 for any other node (`text_free`).
-pub fn text_free(b: ir::Bundle, n: ir::Node) -> integer {
-  match loop_shape::unspan(n) {
-    NdCall { def_nr, args } => {
-      if cgen_fn::def_name(b, def_nr) == "OpFreeText" && len(args) == 1 {
-        return loop_shape::var_of(loop_shape::unspan(args[0]));
-      }
-      -1
-    },
-    _ => -1,
-  }
-}
-
 // How often each variable is released with `OpFreeText` in `v` (`text_frees`).
 fn text_frees(b: ir::Bundle, v: ir::Node, count: integer) -> vector<integer> {
   out: vector<integer> = [for _ in 0..count { 0 }];
   opt_non_sentinel::walk(v, fn(n: ir::Node) {
-    w = text_free(b, n);
+    w = cgen_ask::text_free(b, n);
     if w >= 0 && w < count {
       out[w] = out[w]! + 1;
     }

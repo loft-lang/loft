@@ -119,7 +119,7 @@ pub fn merge_arm_params(e: el::El, vars: el_vars::Vars, n: ir::Node) {
 // return is the buffer.  Null where no candidate is such a borrow.
 pub fn jo_arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT, ba: integer) -> ir::Node? {
   bl = match code { NdBlock { block } => block[0], _ => return null };
-  if len(bl.operators) == 0 || !(el_types::base(result) is TyVector) || result is TyOptional {
+  if len(bl.operators) == 0 || !(el_types::base(result) is TyVector) || result is TyOptional || len(env_variable("LOFT_NO_JOIN_OWN")) > 0 {
     return null;
   }
   borrowed = false;
@@ -1536,4 +1536,10 @@ pub fn sets_in_arm(n: ir::Node, v: integer) -> boolean {
     NdIf { cond: _, t, f } => sets_in_arm(t, v) && sets_in_arm(f, v),
     _ => false
   }
+}
+
+// `LOFT_NO_JOIN_OWN` asks for the borrow of an arm as it was written: the local the buffer was renamed onto is
+// bound to a part of the parameter, and no call fills it.
+pub fn views_as_written() -> boolean {
+  env_variable("LOFT_NO_JOIN_OWN") != null
 }

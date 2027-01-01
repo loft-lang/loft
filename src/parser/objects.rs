@@ -2013,7 +2013,8 @@ impl Parser {
                             "`{name}` is a method on `{on}`, and a method is not a function \
                              VALUE — there is nothing to bind here. Wrap it: `|x| {{ x.{name}(…) \
                              }}`, or declare the function with a plain first-parameter name \
-                             (not `self`), which makes it a free function and a usable fn-ref"
+                             (not `self` / `both`), which makes it a free function and a usable \
+                             fn-ref"
                         );
                     } else if let Some(msg) =
                         self.data
@@ -2069,10 +2070,10 @@ impl Parser {
                         // so there the name is being passed; anywhere else it is being bound.
                         // A `self` method reaches this branch too since it registers its bare
                         // name (@C123), and the argument site's wording is the one it had.
-                        let verb = if matches!(self.expected.base(), Type::Function(..)) {
-                            "pass"
+                        let (verb, plain) = if matches!(self.expected.base(), Type::Function(..)) {
+                            ("pass", "`self`")
                         } else {
-                            "bind"
+                            ("bind", "`self` / `both`")
                         };
                         diagnostic_at!(
                             self.lexer,
@@ -2081,7 +2082,7 @@ impl Parser {
                             "`{name}` is a method on `{on}`, and a method is not a function \
                              VALUE — there is nothing to {verb} here. Wrap it: `|x| {{ \
                              x.{name}(…) }}`, or declare the function with a plain \
-                             first-parameter name (not `self`), which makes it a free function \
+                             first-parameter name (not {plain}), which makes it a free function \
                              and a usable fn-ref"
                         );
                     }
@@ -2387,8 +2388,8 @@ impl Parser {
                                 "`{name}` is a method on `{on}`, and a method is not a function \
                                  VALUE — there is nothing to bind here. Wrap it: \
                                  `|x| {{ x.{name}(…) }}`, or declare the function with a plain \
-                                 first-parameter name (not `self`), which makes it a free \
-                                 function and a usable fn-ref"
+                                 first-parameter name (not `self` / `both`), which makes it a \
+                                 free function and a usable fn-ref"
                             );
                         }
                     }

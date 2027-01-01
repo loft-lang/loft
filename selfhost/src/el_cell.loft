@@ -24,6 +24,7 @@ use el_ex_object;
 use el_ex_place;
 use el_ex_vector;
 use el_place_write;
+use el_self;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain
@@ -381,6 +382,10 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
     return ex(ir::NdNull, ir::TyVoid);
   }
   vt = value_of(e, c.cd);
+  // (A tuple is read member by member here: no place that the two sides share.)
+  if !first && !(vt is TyTuple) {
+    el_self::given_itself(e, c.place, vt);
+  }
   // A tuple cell written whole is its field written member by member (`emit_tuple_set_ops`).
   if vt is TyTuple {
     if op != "=" {

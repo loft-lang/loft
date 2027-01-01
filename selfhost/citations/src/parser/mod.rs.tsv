@@ -62,7 +62,6 @@ registered	@PLN119	A library placed in a worker process is started and routed to
 registered	loft#714	The port elaborates a library whole and puts the importing file's state back after it (`load_library`), so no dependency waits for a lexer to return to the file that named it.
 registered	@C165	A package's `[c] shim` sources are built by the Rust driver's C step; the port's front end builds no shim.
 registered	@FR-C-Own	The port reports no manifest errors: it reads a manifest's few keys where a `use` resolves (`program_lib_dirs`) and keeps no per-parse error list for the rule to place.
-registered	@FR-R-WorkBuffer	The work-buffer promotion and its per-frame pool are the port's buffers module.	selfhost/src/el_buffers.loft
 registered	@PLN104	The text-return promotion is the port's `__tret` module, which cites the plan.	selfhost/src/el_tret.loft
 registered	@PLN167	The store-kind `&text` parameter twinning is the port's store-text module, which cites the plan.	selfhost/src/el_store_text.loft
 registered	loft#918	The text-return promotion runs once both passes are done in the port's `promote_text_returns`, beside the issue.	selfhost/src/el_tret.loft

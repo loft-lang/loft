@@ -140,6 +140,9 @@ static void loft_crt_show_chain(void);
 static int loft_crt_keyed_verify_on = -1;
 static int loft_crt_no_one_probe_on = -1;
 static int loft_crt_no_typed_keyed_on = -1;
+static int loft_crt_clear_bits = -1;
+static unsigned loft_crt_clear_ask(void);
+#define LOFT_CLEAR_BITS (loft_crt_clear_bits < 0 ? loft_crt_clear_ask() : (unsigned) loft_crt_clear_bits)
 static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
 #define loft_store_freed(cx, nr) (loft_store_freed(cx, nr), loft_crt_on_store_freed(cx, nr))
 #include "loft_rt.h"
@@ -277,6 +280,21 @@ void loft_crt_test_arm(int64_t on) {
     loft_main_cx.in_test = 0;
     loft_main_cx.fail_msg.len = 0;
     if (loft_crt_strict_on < 0) loft_crt_refresh_env();
+}
+
+/* The switches of a vector's clear (`LOFT_CLEAR_BITS`): three are set by being there at all, two
+ * by a value other than 0, as the Rust reads each. */
+static unsigned loft_crt_clear_ask(void) {
+    const char *all = getenv("LOFT_NO_CLEAR_RELEASE");
+    const char *array = getenv("LOFT_NO_ARRAY_CLEAR_RELEASE");
+    unsigned bits = (getenv("LOFT_NO_EMPTY_CLEAR_SKIP") ? LOFT_CLEAR_NO_SKIP : 0u)
+                  | (getenv("LOFT_NO_RESET_CAPACITY") ? LOFT_CLEAR_START_ROOM : 0u)
+                  | (getenv("LOFT_NO_STORE_RESET_CLEAR") ? LOFT_CLEAR_WALK : 0u)
+                  | (array && strcmp(array, "0") != 0 ? LOFT_CLEAR_NO_ARRAY : 0u)
+                  | (all && strcmp(all, "0") != 0 ? LOFT_CLEAR_LENGTH : 0u)
+                  | (getenv("LOFT_TRACE_CLEAR") ? LOFT_CLEAR_TELL : 0u);
+    loft_crt_clear_bits = (int) bits;
+    return bits;
 }
 
 static void loft_crt_refresh_env(void) {
@@ -3124,7 +3142,7 @@ int64_t loft_crt_database_wrapper(int64_t *io, int64_t n, int64_t bytes, int64_t
         LOFT_SET_KNOWN(cx->stores[r.store_nr], (uint16_t) tp);
         loft_set_u32(cx, &cx->stores[r.store_nr], r.rec, 4, loft_tp_out(cx, (uint16_t) tp));
     } else {
-        loft_database_wrapper(cx, (const struct loft_tdesc_s *) loft_crt_types, &r, (uint32_t) bytes, (uint16_t) tp);
+        loft_database_room(cx, (const struct loft_tdesc_s *) loft_crt_types, loft_crt_ntypes, &r, (uint32_t) bytes, (uint16_t) tp);
         loft_crt_note_pc(r.store_nr, loft_crt_cur_pc);
     }
     loft_crt_check_store_limit(cx, r.store_nr);
@@ -6213,6 +6231,7 @@ void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t v
     loft_crt_keyed_verify_on = -1;
     loft_crt_no_one_probe_on = -1;
     loft_crt_no_typed_keyed_on = -1;
+    loft_crt_clear_bits = -1;
 }
 
 /* What this process starts for itself is no part of the program it runs: see `loft_rec_dir`. */
@@ -6243,6 +6262,7 @@ void loft_crt_unset_env(const char *name, int64_t nlen) {
     loft_crt_keyed_verify_on = -1;
     loft_crt_no_one_probe_on = -1;
     loft_crt_no_typed_keyed_on = -1;
+    loft_crt_clear_bits = -1;
 }
 
 #if defined(_WIN32)
