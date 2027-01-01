@@ -1158,6 +1158,7 @@ impl Run<'_> {
         self.record_emptied(d, args, &st);
         self.written_over(d, args, &mut st);
         self.buffer_held(d, args, &mut st);
+        self.pointer_overwritten(d, args);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
         // wrapper is freed bare after it.  An adoption is the same move, of a returned answer into

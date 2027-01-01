@@ -162,7 +162,7 @@ One walk over the control-flow graph `src/ownership_cfg.rs` already builds:
 
 | Fault | Reported when |
 |---|---|
-| **leak** | a path from a store's origin reaches the function's exit with no end |
+| **leak** | a path from a store's origin reaches the function's exit with no end, or a number is written over the pointer a closure's release frees it by |
 | **double end** | a path passes two unguarded ends of one store |
 | **re-free** | a double end whose second end is a free the runtime refuses (`@FR-H-FreeTwice`) |
 | **use after end** | a use of a store is reachable from one of its ends |

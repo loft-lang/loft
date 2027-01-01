@@ -1913,6 +1913,13 @@ impl Definition {
         mask != 0 && self.name.matches('@').count() == 1 && mask & !self.closures_taken() == 0
     }
 
+    /// Is this the body a function value of another function calls (`Parser::value_body`)?  The
+    /// file that takes the value makes it, whichever programs use that file: each finds it there.
+    #[must_use]
+    pub fn is_value_body(&self) -> bool {
+        self.name.starts_with("__vb_") && !self.name.contains('@')
+    }
+
     /// Is this the place a `-> &T` function answers, written with those positions and keys as
     /// parameters (`<key>@At`, `parser/place_links.rs`)?  Its body is that one place, which a
     /// caller writes where it stands: no code is made of it.

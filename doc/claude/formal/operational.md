@@ -234,10 +234,13 @@ hands every such element over in place
   (E-Index)  ⟨e[i], σ⟩ and ⟨e[a..b], σ⟩ over a text
                               reduce e first, then the index or the bounds left to right,
                               each once (E-Left); then read the character or the slice.
-  (E-Is)     ⟨e is [not] [Qual::]V₁ [{ f̄ }] | … | [Qual::]Vₖ [{ f̄ }], σ⟩
+  (E-Is)     ⟨e is [not] [Qual::]V₁ [{ f̄, ḡ: p̄ }] | … | [Qual::]Vₖ [{ f̄, ḡ: p̄ }], σ⟩
                               reduce e once; the answer is whether its variant is in {V₁ … Vₖ}
-                              (inverted under contextual `not`; `Qual::` may name the declaring
-                              library or enum).  Every arm in a capturing `|` alternation binds the
+                              and each pattern p̄ beside that variant matches its field
+                              (matching.md (P-Position)), asked after the variant and in the order
+                              written (inverted under contextual `not`; `Qual::` may name the
+                              declaring library or enum).  A field named alone is bound; a pattern
+                              p̄ binds nothing, and a name in one is refused.  Every arm in a capturing `|` alternation binds the
                               same field set `{ f̄ }` with compatible types (including out-of-line
                               recursive children, binding.md (B-OutOfLine), and closures capturing a
                               narrowed binding, closures.md (L-CapOwn)): in `then` for `if e is …`,

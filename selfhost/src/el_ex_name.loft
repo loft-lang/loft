@@ -59,6 +59,8 @@ use el_ex_substitute;
 use el_ex_slot;
 use diagnostics;
 use el_ex_report;
+use el_ex_is_fields;
+use el_ex_subpattern;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -525,6 +527,7 @@ struct IsArmInfo {
   vd: integer,
   ord: integer,
   caps: vector<text>,
+  tests: vector<integer>,
   has_caps: boolean
 }
 
@@ -567,6 +570,12 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   ex(read!, ft)
 }
 
+// Does a body, or a condition it cannot be combined with, follow the last arm of an `is`?
+fn follows_captures(e: el::El, arm: integer) -> boolean {
+  next = e.p.src[el::past_node(e, arm)];
+  next is LBrace | AndAnd | KwAnd | OrOr | KwOr
+}
+
 // `Parser::parse_is_variant`: `x is [not] V1 [{ f }] | V2 [{ f }] …`, the variant test of
 // `@FR-E-Is`; its captures are bound forward, and a negated test whose failing side cannot
 // continue binds them for the rest of the block (`@FR-N-Guard`).
@@ -582,19 +591,22 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   arm_names: vector<text> = [];
   arm_caps_list: vector<vector<text>> = [];
   arm_hc: vector<boolean> = [];
+  arm_tests: vector<vector<integer>> = [];
   if len(arms) == 0 {
     arm_quals += [""];
     arm_names += [variant];
     arm_caps_list += [caps];
     arm_hc += [has_caps || len(caps) > 0];
+    arm_tests += [[]];
   } else {
     for ai in arms {
       match e.p.nodes[ai] {
-        SIsArm { enum_name: aen, variant: avn, caps: acs, has_caps: ahc } => {
+        SIsArm { enum_name: aen, variant: avn, caps: acs, has_caps: ahc, tests: ats } => {
           arm_quals += [aen];
           arm_names += [avn];
           arm_caps_list += [acs];
           arm_hc += [ahc || len(acs) > 0];
+          arm_tests += [ats];
         },
         _ => {}
       }
@@ -634,7 +646,12 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   stp = el_types::peel_link(x.tp);
   sd = el_ex_match::struct_enum_of(e, stp);
   en = if sd >= 0 { sd } else if el_convert::plain_enum(stp) { match stp { TyEnum { n } => n, _ => -1 } } else { -1 };
-  if captures && sd >= 0 && !capture_ok && len(arm_names) > 0 && len(first_caps) > 0 {
+  if captures && !e.first_pass && len(arms) > 0 && len(arm_tests[-1]!) > 0 && len(arm_caps_list[-1]!) > 0 && !follows_captures(e, arms[-1]!) {
+    bvn = arm_names[-1]!;
+    bcaps = arm_caps_list[-1]!.join(", ");
+    b_kw = if negated { "is not" } else { "is" };
+    el::diag_error(e, el::past_node(e, arms[-1]!), "`{{ {bcaps} }}` after `{b_kw} {bvn}` is the field-capture list, not the body — a block has to follow it. Write `{b_kw} {bvn} {{ {bcaps} }} {{ … }}`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression");
+  } else if captures && sd >= 0 && !capture_ok && len(arm_names) > 0 && len(first_caps) > 0 {
     if e.first_pass || sd > e.context {
       lvn = arm_names[-1]!;
       raw_last = arm_caps_list[-1]!;
@@ -694,20 +711,22 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
         norm_caps += [raw_c];
       }
     }
-    resolved += [IsArmInfo { vd: vd, ord: ord, caps: norm_caps, has_caps: arm_hc[avn2#index]! }];
+    resolved += [IsArmInfo { vd: vd, ord: ord, caps: norm_caps, tests: arm_tests[avn2#index]!, has_caps: arm_hc[avn2#index]! }];
   }
   vars.last_is_vd = if len(resolved) > 0 { resolved[-1]!.vd } else { -1 };
   cond: vector<ir::Node> = [];
   raw_subj = el_ir::unspan(x.code);
   rep = repeatable_place(e, raw_subj);
   stable = raw_subj;
-  if (captures || len(resolved) > 1) && !rep {
+  tested = len([for rt in resolved if len(rt.tests) > 0 { 1 }]) > 0;
+  if (captures || tested || len(resolved) > 1) && !rep {
     tmp = el_vars::create_unique(vars, "is_subj", stp);
     el_vars::set_defined(vars, tmp);
     cond += [el_ir::v_set(tmp, x.code)];
     stable = ir::NdVar { n: tmp };
   }
   test_subj = if rep { x.code } else { stable };
+  asked: vector<ir::Node> = [for rt2 in resolved { el_ex_is_fields::field_tests(e, vars, rt2.vd, rt2.tests, rt2.caps, stable) ?? ir::NdNull }];
   pos_check = ir::NdNull;
   for ri in rev(0..len(resolved)) {
     ra = resolved[ri]!;
@@ -718,6 +737,9 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
       d_expr = el_ex_report::silence_all(e, d_expr);
     }
     eq = el::cl(e, "OpEqInt", [d_expr, ir::NdInt { n: ra.ord }]);
+    if !(asked[ri]! is NdNull) {
+      eq = el_ex_subpattern::and_test(eq, asked[ri]!);
+    }
     pos_check = if pos_check is NdNull { eq } else { el_ir::v_if(eq, ir::NdBoolean { b: true }, pos_check) };
   }
   test = if negated { el::cl(e, "OpNot", [pos_check]) } else { pos_check };

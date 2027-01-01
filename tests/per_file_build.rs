@@ -8309,3 +8309,61 @@ fn a_default_that_makes_a_list_leaves_the_callers_unit_as_it_was() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// loft#3733 (`@FR-F-Return`, `@FR-O-Opaque`): a function value of a library's function answers a
+/// copy whether the library is compiled with the program or placed from its header, which is what
+/// every build after an edit of the program does.
+#[test]
+fn a_function_value_of_a_placed_file_answers_a_copy() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("values");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/k.loft"),
+        r#"pub struct P { pub n: integer, pub l: vector<integer> }
+pub struct H { pub p: P, pub q: P? }
+pub fn mk(n: integer) -> P { P { n: n, l: [n] } }
+pub fn elem(v: vector<P>) -> P { v[0]! }
+pub fn mixed(v: vector<P>) -> P { if v[0]!.n > 50 { return mk(1); } v[0]! }
+pub fn link(v: &vector<P>) -> P { v[0]!.n += 1; v[0]! }
+pub fn maybe(h: H) -> P? { h.q }
+pub fn whole(p: P) -> P { p }
+pub fn own(v: vector<P>) -> P { f = elem; f(v) }
+"#,
+    )
+    .expect("write the library");
+    fa::write(
+        dir.join("main.loft"),
+        r#"use k;
+fn by(v: vector<k::P>, f: fn(vector<k::P>) -> k::P) -> integer { a = f(v); a.n += 9; a.l += [1]; a.n + len(a.l) }
+fn linked(v: &vector<k::P>, f: fn(&vector<k::P>) -> k::P) -> integer { a = f(v); a.n += 9; a.n }
+fn opt(h: k::H, f: fn(k::H) -> k::P?) -> integer { a = f(h) ?? return -1; a.n += 9; a.n }
+fn main() {
+  v = [k::mk(50)];
+  t = "";
+  for i in 0..2 { t += "{by(v, k::elem)} {by(v, k::mixed)} {by(v, k::own)} "; }
+  w = [k::mk(60)];
+  t += "{by(w, k::mixed)} {linked(w, k::link)} ";
+  h = k::H { p: k::mk(3), q: null };
+  t += "{opt(h, k::maybe)} ";
+  h.q = k::mk(4);
+  t += "{opt(h, k::maybe)} ";
+  m = map(v, k::whole);
+  m[0]!.n = 7;
+  println("{t}{m[0]!.n} {v[0]!.n} {len(v[0]!.l)} {w[0]!.n} {h.q!.n}");
+}
+"#,
+    )
+    .expect("write the program");
+    let want = "61 61 61 61 61 61 12 70 -1 13 7 50 1 61 4";
+    assert_eq!(build(loft, &dir).answer, want, "the whole build");
+    edit(&dir, "main.loft", "t = \"\";", "t = \"e \";");
+    let after = build(loft, &dir);
+    assert_eq!(after.answer, format!("e {want}"), "the library placed");
+    assert!(
+        !after.compiled.iter().any(|u| u == "lib/k.loft"),
+        "the library's unit is the one from before: {:?}",
+        after.compiled
+    );
+}

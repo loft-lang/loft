@@ -31,6 +31,7 @@ use scope_backings;
 use ir_fill_loop;
 use scope_place_result;
 use scope_place_turn;
+use scope_exit_lifts;
 use held;
 use scope_displaced_closure;
 use ir_pass_tree;
@@ -1875,9 +1876,9 @@ fn operand_raw_type(b: ir::Bundle, operand: ir::Node, f: ir::Function) -> ir::Ty
 fn new_value_lift(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> integer {
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", tp);
-  // `@FR-H-Free` — a text lift is homed at the function body, where its init is: a break inside
-  // a later operand leaves the block without the block's free (`Scopes::new_value_lift`).
-  scope_scan::set_scope_of(s, tmp, if scope_fn::base(tp) is TyText { 1 } else { s.scope });
+  // `@FR-H-Free` — it lives in the block it is taken in, and an exit inside a later operand
+  // releases it (`release_lifts_on_exits`).
+  scope_scan::set_scope_of(s, tmp, s.scope);
   s.var_order += [tmp];
   if scope_fn::base(tp) is TyText {
     s.lift_texts += [tmp];
@@ -2638,6 +2639,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     hoisted_from += [len(preamble)];
   }
   // (`@FR-E-Asgn`: a record copy whose place starts at a call has its place's code ahead of its value's.)
+  late_lifts = len(s.var_order);
   copies = outer_call >= 0 && len(ls) == len(args) && def_name(b, outer_call) == "OpCopyRecord";
   if !(copies && scope_place_turn::turn_copied_place(s, b, args[1]!, hoisted_from, preamble, ls, f)) && len(preamble) > 0 && len(ls) == len(args) {
     keep_operand_order(s, b, outer_call, preamble, hoisted_from, ls, f);
@@ -2668,6 +2670,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   if len(ls) == len(args) {
     lift_moved_places(s, b, preamble, ls, f);
   }
+  scope_exit_lifts::release_lifts_on_exits(s, b, late_lifts, preamble, ls, f);
   // loft#2319 — a lift whose store this call consumes is read back as null after it.
   if len(s.consumed_lifts) > consumed_from {
     for tmp in s.consumed_lifts[consumed_from..] {
@@ -2923,7 +2926,8 @@ fn writes_var(b: ir::Bundle, v: ir::Node, x: integer) -> boolean {
     NdCallRef => { return true; },
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
-      if d != null {
+      // The release of `x` on a way out is no write: nothing reads `x` after it.
+      if d != null && d!.name != "OpFreeText" {
         for a in args {
           match scope_fn::unspan(a) {
             NdVar { n } => if n == x {
