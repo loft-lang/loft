@@ -1,0 +1,89 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: the fields an `is` tests (`@FR-E-Is`, `@F29`).  Between the braces
+// of `e is V { f, g: p }` a name alone binds its field and `field: pattern` tests it, with the
+// patterns an arm of a `match` takes at that position (`@FR-P-Position`).  What a pattern below the
+// field would bind is refused: the one name an `is` gives a field is the field's own.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_diag;
+use el_ex_match;
+use el_ex_pattern;
+use el_ex_subpattern;
+
+// The tests `tests` ask of the variant `vd` the subject `stable` holds, and-ed; null where none can
+// say no.  (A mistake among them is reported, and its field tests nothing.)
+pub fn field_tests(e: el::El, vars: el_vars::Vars, vd: integer, tests: vector<integer>, alone: vector<text>, stable: ir::Node) -> ir::Node? {
+  res: ir::Node? = null;
+  seen: vector<text> = [];
+  for t in tests {
+    match e.p.nodes[t] {
+      PFieldPat { at, name, pat } => {
+        if (seen.contains(name) || alone.contains(name)) && !e.first_pass {
+          el::error_past(e, at, "duplicate field binding '{name}' in is-capture");
+        }
+        seen += [name];
+        fa = attr_nr(el::def(e, vd), name);
+        if fa < 1 {
+          if !e.first_pass {
+            el::error_past(e, at, "variant {el::def(e, vd).name} has no field '{name}'");
+          }
+          continue;
+        }
+        _ = el_diag::check_visibility(e, "pattern-field", vd, fa, at);
+        res = field_test(e, vars, vd, fa, name, pat ?? t, stable, res);
+      },
+      _ => {}
+    }
+  }
+  res
+}
+
+// `before` and the test the pattern `pat` asks of the field `fa` (`is_field_test`).
+fn field_test(e: el::El, vars: el_vars::Vars, vd: integer, fa: integer, name: text, pat: integer, stable: ir::Node, before: ir::Node?) -> ir::Node? {
+  ft = el_ex_pattern::forward_field_type(e, el_types::stored_ref_read(e, el::def(e, vd).attributes[fa]!.typedef[0]));
+  read = field_get(e, vd, fa, stable);
+  if read == null {
+    return before;
+  }
+  np = el_ex_subpattern::named_pattern(e, pat, ft);
+  if np.name != "" {
+    refuse_name(e, vd, name, np.name, pat);
+  }
+  src = el_ex_match::match_borrow_source(e, vars, read!);
+  sub = el_ex_subpattern::sub_pattern(e, vars, np.pat, read!, el_types::without_deps(ft), src);
+  if sub == null {
+    return before;
+  }
+  for sn in rev(sub!.names) {
+    refuse_name(e, vd, name, sn.name, pat);
+    el_vars::restore_name(vars, sn.name, sn.nr);
+  }
+  test: ir::Node? = null;
+  for c in sub!.conds {
+    test = el_ex_subpattern::and_test(test, c);
+  }
+  if sub!.test != null {
+    test = el_ex_subpattern::and_test(test, sub!.test!);
+  }
+  if test == null {
+    return before;
+  }
+  if len(sub!.binds) > 0 {
+    test = el_ir::v_block(sub!.binds + [test!], ir::TyBoolean, "is_field");
+  }
+  el_ex_subpattern::and_test(before, test!)
+}
+
+fn refuse_name(e: el::El, vd: integer, field: text, name: text, pat: integer) {
+  if !e.first_pass {
+    variant = el::def(e, vd).name;
+    el::error_past(e, el::past_node(e, pat) - 1, "an `is` tests a field and binds none of what is inside it: `{name}` is a name in the pattern of `{field}` — write `_` for it, or use `match`: `{variant} {{ {field}: … }} => …`");
+  }
+}

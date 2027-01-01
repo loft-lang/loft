@@ -1640,6 +1640,20 @@ pub fn heap_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: inte
   ex(el::cl(e, "OpCopyRecord", [src_code, place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
 }
 
+// `v = rhs` of a captured list: a literal in `rhs`, and the one a `+` chain starts with, takes the
+// type the list has (`@FR-N-Decl`, loft#3327), as it does at a local and a field.
+fn read_for_capture(e: el::El, vars: el_vars::Vars, rhs: integer, cap_tp: ir::TypeT) -> Ex {
+  lit = chain_literal(e, rhs, cap_tp);
+  outer_en = vars.expect_node;
+  outer_ex = ex(ir::NdNull, vars.expect);
+  vars.expect_node = if lit >= 0 { lit } else { rhs };
+  vars.expect = el_types::without_deps(el_types::base(cap_tp));
+  x = el_ex_assign::expression(e, vars, rhs);
+  vars.expect_node = outer_en;
+  vars.expect = outer_ex.tp;
+  x
+}
+
 pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex? {
   name = match e.p.nodes[target] { SName { name: tn, member: tm } => if tm == "" { tn } else { "" }, _ => "" };
   if name == "" || el_vars::var(vars, name) >= 0 || len([for c in e.captures if c.name == name { 1 }]) == 0 {
@@ -1657,7 +1671,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
       _ = el_ex_vector::keyed_items(e, vars, e.closure_var, rhs, ktype: p1_base, dest: ir::NdBoolean { b: false });
       return ex(ir::NdNull, ir::TyVoid);
     }
-    x = el_ex_assign::expression(e, vars, rhs);
+    _ = if p1_base is TyVector { read_for_capture(e, vars, rhs, cur.tp) } else { el_ex_assign::expression(e, vars, rhs) };
     return ex(ir::NdNull, ir::TyVoid);
   }
   if e.closure_var < 0 || e.closure_rec < 0 {
@@ -1709,13 +1723,15 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
       }
       return ex(el::cl(e, "OpClearVector", [place]), ir::TyVoid);
     }
-    x = el_ex_assign::expression(e, vars, rhs);
+    x = read_for_capture(e, vars, rhs, cap_tp);
     velm = match cap_base { TyVector { inner: vei } => vei, _ => ir::TyVoid };
     vrec = el_ex_vector::append_row(e, velm);
     if vrec >= 0 {
       el_vars::in_use(vars, e.closure_var, true);
       place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
       el_walk_replace::record_write(e, vars, place, op, cap_tp);
+      // (A null is marked in the list's own word, which the pointer names, and never over the
+      // pointer the closure's record keeps: `@FR-L-CapWrite`, loft#3328.)
       if (cap_tp is TyOptional) && (x.tp is TyNull) {
         return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [place]), el::cl(e, "OpSetInt4", [place, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }])] }, ir::TyVoid);
       }

@@ -219,6 +219,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 fact; (O-NoDiverge) holds over facts kept that way, so a wrong join
                 diverges from the program on both backends at once, where the value channel
                 sees nothing.
+                A way out INSIDE an operand is a path too: a `return`, a `break` or a
+                `continue` there releases what an earlier operand of the same line holds
+                (loft#3324).
   (O-ViewField) A FIELD OF A RETURNED RECORD MAY BE A VIEW.  Where a heap field of a
                 function's result is assigned from a value that has an OWNING
                 destination in a store the frame does not own — a parameter's store,

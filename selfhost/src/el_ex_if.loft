@@ -215,8 +215,8 @@ pub fn capture_list_took_body(e: el::El, last_vd: integer, cond: integer, then: 
       }
       is_neg = negated;
       match e.p.nodes[arms[-1]!] {
-        SIsArm { enum_name, variant, has_caps: acaps } => {
-          if acaps {
+        SIsArm { enum_name, variant, has_caps: acaps, tests } => {
+          if acaps || len(tests) > 0 {
             return false;
           }
           ien = enum_name;

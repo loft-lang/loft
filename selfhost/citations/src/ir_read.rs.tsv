@@ -16,3 +16,4 @@ registered	loft#2012	The port reads the image's records in place (`lib/loft_ir/s
 registered	@FR-L-Sound	A test that the bundle the Rust writes carries the layout `ir.loft` declares; the port's `load.loft` is the reader it holds the Rust to, and has no reader of its own to test.
 registered	@FR-S-Pair	A test that the bundle the Rust writes carries the layout `ir.loft` declares; the port's `load.loft` is the reader it holds the Rust to, and has no reader of its own to test.
 registered	loft#653	A test of the Rust parser's generic instantiation kept in this file, not of the reader; the port's image reader has nothing of it.
+registered	@FR-O-Oracle	The Rust rebuilds its tables from the image and has to take the settled classes along; the port reads the image store in place.	lib/loft_ir/src/load.loft

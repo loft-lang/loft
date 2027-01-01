@@ -1212,6 +1212,11 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**`is` tests a field.**  `a is Val { v: 3 }` asks for the variant and the value in it, with any pattern a `match` takes
+for a field: a range, `1 | 2`, `null`, a variant, a record, a list.  A field named alone is still bound, so
+`if s is Rect { width, height: 3.0..9.0 } { … }` binds the width where the height is in the range.  Without a field
+named alone the test is a `boolean` like any other, beside `and`, `or` and `!`.
+
 **A tuple prints the way you write it.**  `"{t}"` gives `(1,"a")`, also inside a list, a struct and another tuple, and
 where it was refused before.  `"{t:j}"` still writes the object `{"_0":1,"_1":"a"}`.  The text reads back:
 `s as (integer, text)`, `s as vector<(integer, text)>`, and a struct with a tuple field (#3320).
@@ -1404,6 +1409,14 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A closure that writes a captured list whole writes the whole value.**  In `v = [9] + w` only the `[9]` was kept,
+`v += [9] + v` added it twice, and `v = [3, 4].map(…)` left the list empty.  `v = w[1..]` was refused (#3327).  And `v = null` changed the closure's own
+copy only; the function's `v` is null now too (#3328).
+
+**A `return` inside the right side of a line leaves nothing behind.**  In `t += if stop { return 7 } else { f(t) }` and
+`v == (if stop { return 7 } else { push(v) })` the copy of the old `t` or `v` stayed in memory; so it did for a
+`break` and a `continue` there (#3324).
 
 **A block that ends in the variable it is assigned to keeps its value.**  With `v = { v = D { id: 2 }; v }` the
 `drop` of the new record ran at once and again at the end, a list was released while `v` still named it, and a

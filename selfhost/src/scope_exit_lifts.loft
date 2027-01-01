@@ -1,0 +1,116 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// port: `exit_lifts`, `@FR-O-Complete` — a temp a call takes for one of its operands after all of
+// them were scanned (`t += if stop { return 7 } else { f(t) }` holds the old `t`) is released on
+// every way out of the operands that run after it: the `return`, `break` or `continue` was written
+// out before the temp was made, so its releases do not name it (loft#3324).  Part of the scope and
+// dependency/lifetime tracker (@I60).
+
+use ir;
+use binds;
+use scope_fn;
+use scope_scan;
+use scope_free_vars;
+use scope_get_free_vars;
+use ir_pass_tree;
+
+// port: release_lifts_on_exits — release the temps `var_order` holds from `from` on at each exit of
+// the operands that run after the bind of the temp, in `preamble` and in `ls`.
+// `LOFT_NO_EXIT_LIFT_RELEASE=1` leaves every exit as it is.
+pub fn release_lifts_on_exits(s: scope_scan::Scopes, b: ir::Bundle, from: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
+  if from >= len(s.var_order) || env_variable("LOFT_NO_EXIT_LIFT_RELEASE") != null || !(any_leaves(preamble, 0) || any_leaves(ls, 0)) {
+    return;
+  }
+  order: vector<integer> = [for v in s.var_order { v }];
+  for lift in order[from..] {
+    if scope_scan::get(s.var_scope, lift) != s.scope {
+      continue;
+    }
+    bound = -1;
+    for op in preamble {
+      if binds_or_reads(op, lift) {
+        bound = op#index;
+        break;
+      }
+    }
+    if bound < 0 {
+      continue;
+    }
+    // The sweep of the scope the temp lives in, asked of this temp alone.
+    s.var_order.clear();
+    s.var_order += [lift];
+    frees = scope_get_free_vars::get_free_vars(s, b, f, s.scope, ir::TyVoid, scope_fn::NONE, scope_free_vars::no_delivery());
+    s.var_order.clear();
+    s.var_order += order;
+    if len(frees) == 0 {
+      continue;
+    }
+    for i in bound + 1..len(preamble) {
+      if leaves(preamble[i], 0) {
+        preamble[i] = ahead_of_exits(preamble[i], frees, 0);
+      }
+    }
+    for i in 0..len(ls) {
+      if leaves(ls[i], 0) {
+        ls[i] = ahead_of_exits(ls[i], frees, 0);
+      }
+    }
+  }
+}
+
+fn binds_or_reads(op: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdSet { var } => var == v || scope_fn::reads_var(op, v),
+    _ => scope_fn::reads_var(op, v)
+  }
+}
+
+// port: is_exit — is `op` itself an exit of the operand it stands in, `depth` loops into it?
+fn is_exit(op: ir::Node, depth: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdReturn => true,
+    NdBreak { n } => n >= depth,
+    NdContinue { n } => n >= depth,
+    _ => false
+  }
+}
+
+// port: leaves — does `op` hold an exit that leaves it?
+fn leaves(op: ir::Node, depth: integer) -> boolean {
+  is_exit(op, depth) || any_leaves(scope_fn::children(op), if op is NdLoop { depth + 1 } else { depth })
+}
+
+fn any_leaves(ops: vector<ir::Node>, depth: integer) -> boolean {
+  for op in ops {
+    if leaves(op, depth) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: release_ahead_of_exits — `op` with `frees` ahead of each exit it holds.  The value of a
+// `return` was scanned before the temp was made, so it never reads it, and nothing in it runs ahead
+// of the releases.
+fn ahead_of_exits(op: ir::Node, frees: vector<ir::Node>, depth: integer) -> ir::Node {
+  if is_exit(op, depth) {
+    return ir::NdInsert { items: frees + [op] };
+  }
+  kids = scope_fn::children(op);
+  inner = if op is NdLoop { depth + 1 } else { depth };
+  if !any_leaves(kids, inner) {
+    return op;
+  }
+  listed = op is NdBlock | NdLoop | NdInsert;
+  out: vector<ir::Node> = [];
+  for k in kids {
+    if listed && is_exit(k, inner) {
+      out += frees;
+      out += [k];
+    } else {
+      out += [ahead_of_exits(k, frees, inner)];
+    }
+  }
+  ir_pass_tree::with_children(op, out)
+}

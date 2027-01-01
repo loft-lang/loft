@@ -1444,7 +1444,9 @@ impl Parser {
             // so `b: vector<u8> = [1, 2, 3][1..]` builds a `vector<u8>` — unseeded, the literal
             // inferred `vector<integer>` and the store was refused as a retype.
             use crate::lexer::LiteralSubscript as Ls;
-            let is_field = orig_lhs.is_none() && self.is_field(val);
+            // A list a closure captured is a place too, and has no rename either (loft#3327).
+            let is_field =
+                orig_lhs.is_none() && (self.is_field(val) || self.is_captured_dbref(val));
             let follow = if orig_lhs.is_some() || is_field {
                 self.lexer.peek_literal_subscript()
             } else {
@@ -6868,6 +6870,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if !self.first_pass
             && !keyed_dest
             && ((is_field && self.chain_gives_to_a_call())
+                // `@FR-L-CapWrite`: at the head of a `+` chain the literal is not the value the
+                // captured list receives, and the chain is a value of its own (loft#3327).
+                || (!is_field
+                    && !is_var
+                    && self.is_captured_dbref(val)
+                    && self.lexer.peek_chain_of_lists())
                 || (is_field
                     && !crate::data::is_scalar(&in_t)
                     && !matches!(in_t.base(), Type::Text(_))
