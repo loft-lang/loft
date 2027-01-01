@@ -175,7 +175,13 @@ Each of these brings back one owner too many, or one too few, for a value that a
   and the function that builds it runs them (`Parser::cascade_element_for`, `type_placeholder_element`).  Guard:
   `rules/heap/H-Drop/3703-…`.
 - **`LOFT_NO_TUPLE_COLLECT_MOVE=1`** (`@FR-H-Move`) — `[for t in g() { t }]` over tuples copies each member out of a tuple
-  that keeps it, which is refused where a member owns a resource (`Parser::collected_tuple`).
+  that keeps it, which is refused where a member owns a resource (`Parser::collected_local`).  So do `l += [t]`,
+  `H { p: t }` and `h.p = t` (`parser::members::tuple_write_name`).  Guard: `rules/heap/H-Move/3705-…`.
+- **`LOFT_NO_YIELD_LIST_BUFFER=1`** (`@FR-G-Own`, `@FR-H-FreeTwice`) — the generator keeps the buffer that a call filled for a
+  yielded list, and releases what the consumer holds (`coroutine_layout::handed_temps`, `scopes::lazy_buffer_mints`).
+  Guard: `rules/coroutines/G-Own/3705-…`.
+- **`LOFT_NO_STEP_LIST_HOOK=1`** (`@FR-G-Own`, `@FR-H-Drop`) — the items of a list that a step answers, by itself or in a
+  tuple, run no drop hook (`scopes::arm_binds::makes_own_list`, `tuple_members::tuple_owned_elem_frees`).  Guard: the same.
 - **`LOFT_NO_BLOCK_LOCAL_BIND=1`** (`@FR-H-Drop`) — `[for x in g() { x }]` runs the hook of each item when its turn ends
   and again with the list (`scopes::scan_set::block_hands_local`).
 - **`LOFT_NO_BLOCK_BIND_DECLARED=1`** (`@FR-B-Scope`) — the record a comprehension's body builds belongs to the body's

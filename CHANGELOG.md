@@ -1371,6 +1371,18 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 
+**A generator may yield the list a call answers.**  `yield numbers(1)`, with `numbers` answering a list of any type,
+stopped the program with "a store was freed twice", or the walk read a list that was released already.  Each step has a
+list of its own now (loft#3705).
+
+**The list a generator yields runs the drop hooks of its items.**  They never ran, for a list by itself or in a tuple; each
+runs once now, where the consumer's name for the list ends.  A list with such items that stands already, as in
+`a = mk(1); yield a;`, is refused, as a record is: make the list at the `yield` (loft#3705).
+
+**A tuple with a drop hook moves into a list or a field.**  `l += [t]`, `l = [t]`, `H { p: t }` and `h.p = t` were refused for a
+tuple that holds a record with such a hook.  The tuple is handed on now, so reading `t` after it is refused; for a tuple with
+a list of such records, where the hooks ran twice, that refusal is new (loft#3705).
+
 **A generator left in an inner block runs the drop hooks of what it holds there.**  With `{ s = D { n: 1 }; yield s.n; }
 yield 5;`, leaving the walk at the first `yield` released `s` without its hook; so did a walk inside the generator.  And
 the interpreter now releases a text that such a generator holds in a tuple (loft#3713, loft#3714).

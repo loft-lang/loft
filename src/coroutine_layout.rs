@@ -390,7 +390,7 @@ pub fn yield_handed_over(tp: &Type) -> bool {
 ///
 /// A yielded record reaches a temp two ways: a record built in place — a literal, or the copy
 /// the parser makes of an existing value — ends in that temp, and a call fills the temp handed
-/// to its hidden return buffer (`__retbuf`).  Any other temp argument of that call is the
+/// to its hidden return buffer (`Definition::hidden_return_buffer_attr`).  Any other temp argument of that call is the
 /// generator's own and stays with it.  A tuple hands over what each of its members does, and a
 /// temp that views another temp's store hands over that owner too.  One home, asked by the interpreter's bytecode compiler
 /// and by the native state machine, so the two cannot forget different temps.
@@ -561,14 +561,17 @@ fn handed_temps(data: &Data, val: &Value, temp: &impl Fn(u16) -> bool, out: &mut
         Value::Var(v) if temp(*v) => out.push(*v),
         // The fn-ref spelling: its second field is the closure record's work var.
         Value::FnRef(_, w, _) if *w != u16::MAX && temp(*w) => out.push(*w),
+        // By position, not by name: a function that builds a list names the buffer after it.
+        // `LOFT_NO_YIELD_LIST_BUFFER=1` hands over the buffers called `__retbuf` alone.
         Value::Call(d, args) => {
-            for (a, arg) in data.def(*d).attributes().iter().zip(args) {
-                if let Value::Var(v) = arg.unspan()
-                    && a.label().starts_with("__retbuf")
-                    && temp(*v)
-                {
-                    out.push(*v);
-                }
+            let def = data.def(*d);
+            if let Some(at) = def.hidden_return_buffer_attr()
+                && let Some(Value::Var(v)) = args.get(at).map(Value::unspan)
+                && temp(*v)
+                && (def.attributes()[at].label().starts_with("__retbuf")
+                    || !crate::env_once!(std::env::var_os("LOFT_NO_YIELD_LIST_BUFFER").is_some()))
+            {
+                out.push(*v);
             }
         }
         Value::Tuple(items) => {

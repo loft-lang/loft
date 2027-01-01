@@ -693,6 +693,9 @@ struct Scopes<'s> {
     /// the source's release (which then skips the hook the move took) and reset by a rebind or
     /// a member write, after which the tuple holds a value of its own again.
     tuple_moved: HashMap<(u16, u16), u16>,
+    /// The tuple members the `return` being scanned copies into its record (`@FR-H-Move`): the
+    /// exit frees them without their hook.
+    tuple_returned: HashSet<(u16, u16)>,
     /// The loop depth a tuple local was first bound at: a move of it under a deeper loop moves
     /// it once per pass, which `@FR-H-Spent` refuses, and takes no per-path flag.
     tuple_depth: HashMap<u16, usize>,
