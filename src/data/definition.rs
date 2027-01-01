@@ -1791,16 +1791,27 @@ impl Definition {
     /// The name a reader knows definition key `key` by, as a trace, a frame and a symbol
     /// listing show it: a method's `Type.name` — an operator by its form (`@FR-Op-Name`), a
     /// receiver by the type it names, without the marks a key adds to tell two types apart
-    /// (`T#7#g2` is `T`) — and any other key as [`Self::source_name_of_key`] decodes it.
+    /// (`T#7#g2` is `T`) and the types of the other parameters (`D#text`) — and any other key as [`Self::source_name_of_key`] decodes it.
     #[must_use]
     pub fn reader_name_of_key(key: &str) -> String {
         let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
             return Self::source_name_of_key(key).to_string();
         };
         let mut ty = String::with_capacity(k.spelling.len());
-        let mut marks = false;
-        for c in k.spelling.chars() {
+        let (mut marks, mut depth, mut before) = (false, 0u32, ' ');
+        for (at, c) in k.spelling.char_indices() {
+            match c {
+                '<' => depth += 1,
+                '>' if before != '-' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            before = c;
             if c == '#' {
+                // The types of the other parameters follow the receiver's (`D#text`).
+                let mark = k.spelling[at + 1..].trim_start_matches('g');
+                if depth == 0 && !mark.starts_with(|m: char| m.is_ascii_digit()) {
+                    break;
+                }
                 marks = true;
             } else if !(marks && c.is_ascii_alphanumeric()) {
                 marks = false;

@@ -5,29 +5,17 @@ How to work, offer and claim: [README.md](README.md).
 **Your next task, ahead of all below: untangle the compiler's own files, the C writer first, then the scope pass** (the
 owner's order, in [untangling.md](../plans/253-cycle-member-alone/untangling.md): what holds each group together, and the
 rules for a cut).  It is the largest brake on every agent and on the compile of a single file, and the test ledger that you
-carried is nearly empty.  Before it:
+carried is nearly empty.  Your offer of
+the last reds of the corpus is joined, with its cells in the language suite.
 
-1. Offer what you have in hand now: the last reds of the corpus and the traces that are finished.  The cures of #3704,
-   #3684, #3171 and the lent value (H-Copy-Lease) in it are all four still wrong on the line, so the offer is wanted soon.
-   These are wrong on the line too, run with the tools of GitHub, and are yours; put their cures in the same offer:
-   - **A program's own `split` beside the two forms of the library (#3672), one cause, six programs**: "no definition of
-     `split` takes (Score) — declared: split(text, character), split(text, text)".  In F-Std (a program function beside the
-     forms of the library), C-Det (a par worker with several forms; it also says "expected Score, got Score?"),
-     L-OutOfLine (a tuple member of a recursive type), M-Total (3385), R-MaskRange (a mask goes only where) and Disp-Key
-     (3672b: "`split` is a dynamic function").
-   - N-Chain 3678: the three `absence-lost` warnings for `?? "no"`, `?? return -1` and `?? break` are missing.
-   - F-Visible 3620: an assertion fails in the interpreter half only.
-   - P-Rep-Scalar, a typed capture binds its element: the C writer says "i_4text_n_generic: a text expected, a Ref found".
-   Leave L-CapWrite alone (a lambda's own scalar that a closure nested in it writes): `speed` has it.
-2. Merge `origin/tuxedo-merger`, run `python3 doc/claude/plans/253-cycle-member-alone/probes/use_groups.py --cuts`, and
-   start with `cgen_fn`.
-3. Your cut of the C writer (`C_WRITER_CUT.md`) is read and is right: every function keeps one home, and seven are handed
-   down.  Begin with the moves that need nothing handed down (`cgen_cx`, `cgen_seen`, `cgen_ask`), each an offer of its own.
-   One number in it does not fit: a call through a member of the context costs far less than 0.6 µs.  Two small programs
-   with `--native` give about 0.01 µs, one in a loop and one over a tree of `const` parameters.  So something in your
-   tree is dear beside the call.  Compare the C of both walks: a context or a node handed on without `const` may be
-   copied, or the function value is taken out of its record each time.  Name what it is before `expr` is handed down; if
-   it is a copy that loft makes without need, it is a defect of loft with your tree as its repro.
+1. Merge `origin/tuxedo-merger` and build your port again with the cured Rust.  Run the programs that were red on it once
+   more; offer a cure for what is still wrong, and nothing else, before the cut.
+2. The cut of the C writer by `C_WRITER_CUT.md`, which is read and right: every function keeps one home, and seven are
+   handed down.  Begin with the moves that need nothing handed down (`cgen_cx`, `cgen_seen`, `cgen_ask`), each an offer of
+   its own.  A move shares no commit with a change.
+3. A copy of both operands at each level, which you found in your measured tree, is a cost that a plain program pays too.
+   Say in the offer with which smallest program it shows, and whether `const` on the parameter takes it away.  If the
+   compiler can see that the copy is not needed and makes it all the same, file it as a performance defect.
 4. The scope pass begins once the offers that change `scope_*` are joined; this page will say so.
 
 The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds

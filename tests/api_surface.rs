@@ -93,6 +93,35 @@ fn an_overload_set_keeps_its_dispatcher_member() {
     );
 }
 
+/// loft#3765 — a library with several forms of an operator, a method and a function is a drop-in
+/// for itself, and one form that changes or goes is named by its types.
+#[test]
+fn a_library_of_several_forms_is_a_drop_in_for_itself() {
+    const LIB: &str = "pub struct At { pub ms: integer }\npub struct Span { pub ms: integer }\n\
+        pub operator minus(self: At, other: At) -> Span { Span { ms: self.ms - other.ms } }\n\
+        pub operator minus(self: At, by: Span) -> At { At { ms: self.ms - by.ms } }\n\
+        pub fn show(self: At, width: integer) -> text { \"{self.ms}{width}\" }\n\
+        pub fn show(self: At, pads: vector<integer>) -> integer { len(pads) + self.ms }\n\
+        pub fn pick(a: integer, b: integer) -> integer { a + b }\n\
+        pub fn pick(a: text, b: integer) -> text { \"{a}{b}\" }\n";
+    let (out, code) = api_diff_cli(LIB, LIB, false);
+    assert!(code == 0 && out.contains("drop-in"), "itself:\n{out}");
+    let (out, _) = emit_and_check(LIB, LIB);
+    assert!(out.contains("drop-in"), "its own baseline:\n{out}");
+    let at = LIB.find("pub operator minus(self: At, by").unwrap();
+    let to = at + LIB[at..].find('\n').unwrap() + 1;
+    let (out, code) = api_diff_cli(LIB, &format!("{}{}", &LIB[..at], &LIB[to..]), false);
+    assert!(
+        code == 1
+            && out.contains("1 symbol")
+            && out.contains("removed operator `At.minus(At, Span)`"),
+        "a form that is gone:\n{out}"
+    );
+    let first = "pub fn pick(a: integer, b: integer) -> integer { a + b }\n";
+    let (out, code) = api_diff_cli(first, LIB, false);
+    assert_eq!(code, 0, "a function that gains a form:\n{out}");
+}
+
 /// End to end: the rename C123 prescribes must diff as a superset, not a break.
 #[test]
 fn renaming_a_both_receiver_to_self_is_not_a_break() {
