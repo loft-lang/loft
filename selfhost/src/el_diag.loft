@@ -3081,10 +3081,10 @@ fn check_number_separators(e: el::El) {
     }
     ln = e.p.line[ti] ?? 0;
     cl = e.p.col[ti] ?? 0;
-    if ln <= 0 || ln > len(e.lines) || cl <= 0 {
+    if ln <= 0 || ln > e.cur_lines_len() || cl <= 0 {
       continue;
     }
-    s = e.lines[ln - 1]!;
+    s = e.cur_line_at(ln - 1);
     n = s.size();
     pos = char_col_to_byte(s, cl);
     if pos >= n {

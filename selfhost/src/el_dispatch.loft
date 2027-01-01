@@ -1054,7 +1054,8 @@ pub fn file_has_pending_fn(e: el::El, name: text) -> boolean {
     e.fn_words_file = e.file;
     e.fn_words = [];
     after_fn = false;
-    for ln in e.lines {
+    for li in 0..e.cur_lines_len() {
+      ln = e.cur_line_at(li);
       w = "";
       in_str = false;
       in_bt = false;

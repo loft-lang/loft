@@ -380,9 +380,8 @@ pub fn elab_file(e: el::El, file: integer) {
 // `use` names it may not have bound yet this pass (`el_walk::lend_uses`) — and this file's
 // state back after.
 fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: integer) {
-  keep_p = syntax::Syntax { ..e.p };
+  keep_parsed = e.cur_parsed;
   keep_file = e.file;
-  keep_lines = [for l in e.lines { l }];
   keep_source = e.source;
   keep_line = e.line;
   keep_decl_line = e.decl_line;
@@ -397,9 +396,8 @@ fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: i
         cur_src = -1;
         continue;
       }
-      e.p = syntax::Syntax { ..e.walk_files[w]!.p };
-      e.file = e.walk_files[w]!.file;
-      e.lines = [for l in e.walk_files[w]!.lines { l }];
+      wf = &e.walk_files[w]!;
+      el::switch_parsed(e, wf.parsed_idx, wf.file);
       e.source = source;
       cur_src = source;
       _ = per_file::work_on(e.placed, e.file);
@@ -416,9 +414,7 @@ fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: i
     el_walk::take_back_uses(e);
   }
   _ = per_file::work_on(e.placed, keep_file);
-  e.p = keep_p;
-  e.file = keep_file;
-  e.lines = keep_lines;
+  el::switch_parsed(e, keep_parsed, keep_file);
   e.source = keep_source;
   e.line = keep_line;
   e.decl_line = keep_decl_line;

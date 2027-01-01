@@ -383,6 +383,7 @@ pub struct BuiltBinary {
 // What the front end of `placed`'s program spent on each file, for the build's table of costs.
 pub fn front_costs(times: lil_build_times::Report, placed: per_file::PlacedState) {
   times.front = [for c in placed.file_costs { lil_build_times::FrontCost { file: c.file, ms: c.us / 1000 } }];
+  times.parses = [for fp in placed.file_parses { lil_build_times::FileParse { file: cgen_names::name_from(fp.file, times.main_dir, times.std_dir), parses: fp.parses } }];
 }
 
 // Compile `c_path` (monolithic or `/*@LOFT_UNIT` split units) into a cached native executable.  One to be

@@ -430,29 +430,36 @@ fn written_as(e: el::El, d: integer) -> integer {
 fn enter_file(e: el::El, d: integer) -> boolean {
   w = el_rows::file_at(e, el::def(e, d).source);
   if w >= 0 {
-    e.p = Syntax { ..e.walk_files[w]!.p };
-    e.file = e.walk_files[w]!.file;
-    e.lines = [for l in e.walk_files[w]!.lines { l }];
+    wf = &e.walk_files[w]!;
+    el::switch_parsed(e, wf.parsed_idx, wf.file);
     return true;
   }
   path = el::def(e, d).position.file;
-  src = el::source_text(e, path) ?? return false;
-  p = syntax::prepare(lex::lex(src));
-  if syntax::parse_file(p) == null {
+  if path == "" {
     return false;
   }
-  const_off::take_out(p, path);
-  e.p = p;
-  e.file = path;
-  e.lines = src.split('\n');
+  canon = el::place(path);
+  pf_idx = el::find_parsed_file(e, canon);
+  if pf_idx < 0 {
+    src = el::source_text(e, path) ?? return false;
+    p = syntax::prepare(lex::lex(src));
+    tree = syntax::parse_file(p);
+    if tree == null {
+      return false;
+    }
+    const_off::take_out(p, path);
+    pf_idx = el::register_parsed_file(e, canon, path, p, src.split('\n'), tree!, el::def(e, d).source != el::STD_SOURCE);
+  } else if e.pool.files[pf_idx]!.tree < 0 {
+    return false;
+  }
+  el::switch_parsed(e, pf_idx, path);
   true
 }
 
 // Function `d` is read again, from the file of `written`, through the two passes a function takes.
 fn read_as_version(e: el::El, d: integer, written: integer, name: text, handed: const vector<Handed>, home: integer, call: ir::Position) -> integer {
-  keep_p = Syntax { ..e.p };
+  keep_parsed = e.cur_parsed;
   keep_file = e.file;
-  keep_lines = [for l in e.lines { l }];
   keep_source = e.source;
   keep_line = e.line;
   keep_ctx = e.context;
@@ -470,9 +477,7 @@ fn read_as_version(e: el::El, d: integer, written: integer, name: text, handed: 
     el::diag_error_pos(e, call.file, call.line, call.pos, "`{said}` cannot be handed this collection: its text is not at hand");
   }
   _ = per_file::work_on(e.placed, keep_file);
-  e.p = keep_p;
-  e.file = keep_file;
-  e.lines = keep_lines;
+  el::switch_parsed(e, keep_parsed, keep_file);
   e.source = keep_source;
   e.line = keep_line;
   e.context = keep_ctx;

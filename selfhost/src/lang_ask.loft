@@ -22,7 +22,7 @@ fn asked(args: const vector<text>) -> Asked {
   Asked { json: args.contains("--json"), words: [for a in args if !a.starts_with("-") { a }] }
 }
 
-fn read_of(r: Reader, source: text, path: text) -> el::El { lil_test_run::read_in_memory(r.std, source, path, r.libs, r.project, telling: true) }
+fn read_of(pool: el::SyntaxPool, r: Reader, source: text, path: text) -> el::El { lil_test_run::read_in_memory_in(pool, r.std, source, path, r.libs, r.project, telling: true) }
 
 fn number(n: integer) -> JsonValue { json_number(n as float) }
 
@@ -51,7 +51,8 @@ pub fn symbols(r: Reader, args: const vector<text>) -> integer {
   path = q.words[0]!;
   source = file(path).content();
   if source == null { eprintln("loft symbols: cannot read {path}"); return 1; }
-  all = lang_buffer::outline(read_of(r, source!, path));
+  pool = el::new_pool();
+  all = lang_buffer::outline(read_of(pool, r, source!, path));
   if q.json {
     println(json_array([for s in all { json_object([
       JsonField { name: "name", value: json_string(s.name) },
@@ -72,7 +73,8 @@ pub fn def(r: Reader, args: const vector<text>) -> integer {
   path = q.words[1] ?? "query.loft";
   source = if len(q.words) > 1 { file(path).content() } else { "" };
   if source == null { eprintln("loft def: cannot read {path}"); return 1; }
-  all = lang_buffer::every(read_of(r, source!, path), source!.split('\n'), r.root, name);
+  pool = el::new_pool();
+  all = lang_buffer::every(read_of(pool, r, source!, path), source!.split('\n'), r.root, name);
   if q.json {
     println(json_array([for c in all { card_json(c, path) }]).to_json());
     return 0;
@@ -91,7 +93,8 @@ pub fn hover(r: Reader, args: const vector<text>) -> integer {
   if line < 0 || col < 0 { eprintln("loft hover: line and col must be positive integers"); return 2; }
   source = file(path).content();
   if source == null { eprintln("loft hover: cannot read {path}"); return 1; }
-  e = read_of(r, source!, path);
+  pool = el::new_pool();
+  e = read_of(pool, r, source!, path);
   c = lang_buffer::under(e, lang_names::all(e), source!.split('\n'), r.root, line, col);
   if c == null {
     if q.json { println("null"); return 0; }

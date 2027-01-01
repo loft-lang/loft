@@ -2228,10 +2228,10 @@ pub fn source_between(e: el::El, from: integer, to: integer) -> text {
   l2 = e.p.line[to] ?? 0;
   c1 = e.p.col[from] ?? 0;
   c2 = e.p.col[to] ?? 0;
-  if l1 != l2 || l1 < 1 || c1 < 1 || c2 < c1 || l1 > len(e.lines) {
+  if l1 != l2 || l1 < 1 || c1 < 1 || c2 < c1 || l1 > e.cur_lines_len() {
     return "a value";
   }
-  ln = e.lines[l1 - 1];
+  ln = e.cur_line_at(l1 - 1);
   if c2 - 1 > len(ln) {
     return "a value";
   }
