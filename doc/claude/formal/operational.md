@@ -376,10 +376,10 @@ by the compiler: that two operands are one record answers `true` at once, and a 
 because a pair already under comparison counts as equal.  A program that asks whether two names
 are ONE record says so, `&a == &b`.  There is no `===`.  `!=` answers the complement of whatever
 `==` answers, a type's own `OpEq` included — at a concrete site as inside a `<T: Equatable>` body
-(loft#1581).  One place on both sides (`p.y == p.y`) has one answer whatever it holds, so the
-comparison is warned (`self-compare`), and so is an order that is not the type's own.  (E-Eq-Key) keeps a keyed collection from disagreeing with `==`: a `hash` that held
-`0.0` and `-0.0` as two entries while `0.0 == -0.0` answered true would be two answers to one
-question.
+(issue #1581).  One place on both sides (`p.y == p.y`) has one answer whatever it holds, so the
+comparison is warned (`self-compare`), and so is an order that is not the type's own.
+(E-Eq-Key) keeps a keyed collection from disagreeing with `==`: a `hash` that held `0.0` and
+`-0.0` as two entries while `0.0 == -0.0` answered true would be two answers to one question.
 
 **`boolean` has equality but no ordering, and the ordering clause used to claim it anyway.**
 `null == null`, `null == false` and `!=` all answer per the rule on a `boolean?`, but `<` on two
