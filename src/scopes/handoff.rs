@@ -338,6 +338,10 @@ fn collection_copy_handoff(
     let staged = crate::keys::link_displace()
         && super::drops::is_droppable_link(*dst, function, data)
         && function.label(*src).starts_with("__refvec_rhs_");
+    // So is one held ahead of its write, where the statement can be left (`@FR-E-Left`).
+    let staged = staged
+        || function.label(*src).starts_with("_value_")
+            && !crate::env_once!(std::env::var_os("LOFT_NO_HELD_VALUE_MOVE").is_some());
     if dst == src || function.is_argument(*src) || (function.is_compiler_generated(*src) && !staged)
     {
         return None;

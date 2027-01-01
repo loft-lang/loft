@@ -1384,6 +1384,14 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A block that ends in the variable it is assigned to keeps its value.**  With `v = { v = D { id: 2 }; v }` the
+`drop` of the new record ran at once and again at the end, a list was released while `v` still named it, and a
+record that may be null stopped the interpreter.  Each value is released once (#3732).
+
+**A list whose value may leave the statement runs each `drop` once.**  In `v = { if stop { return; } w }` and
+`v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
+that took it.  The item now moves to the list (#3739, #3741).
+
 **A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
 uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold
 nulls, two functions of one name on the variants of an enum, `&` to a tuple, `c#break` in a function the loop

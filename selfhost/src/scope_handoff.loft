@@ -291,6 +291,10 @@ fn collection_copy_handoff(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, 
   src = ends % 65536;
   // A value staged for a write through a `&` variable is placed there whole (loft#3004).
   staged = scope_fn::fn_label(f, src).starts_with("__refvec_rhs_") && scope_drops::is_droppable_link(s, b, f, dst);
+  // So is one held ahead of its write, where the statement can be left (`@FR-E-Left`).
+  if scope_fn::fn_label(f, src).starts_with("_value_") && env_variable("LOFT_NO_HELD_VALUE_MOVE") == null {
+    staged = true;
+  }
   if dst == src || scope_fn::is_argument(f, src) || (scope_fn::is_compiler_generated(f, src) && !staged) {
     return -1;
   }

@@ -819,7 +819,8 @@ pub fn write_arms(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
 // The write of the value `x` to the local `v` (typed `prev_tp` before it), with what has to follow it: a text payload's mirror,
 // the null slot of a collection a link is taken of, and what the variable's calls join later.
 pub fn written_local(e: el::El, vars: el_vars::Vars, at: integer, op: text, v: integer, rhs: integer?, x: Ex, prev_tp: ir::TypeT, re_point: boolean, declaring: boolean, ended_bind: integer) -> Ex {
-  if !declaring && !e.first_pass && op == "=" {
+  // A tuple literal alone: any other value has its members in stores of their own.
+  if !declaring && !e.first_pass && op == "=" && (el_ir::unspan(x.code) is NdTuple) {
     tsnap = el_ex_tuple::snapshot_tuple_self_read(e, vars, v, prev_tp, x.code);
     if tsnap != null {
       return ex(tsnap!, ir::TyVoid);

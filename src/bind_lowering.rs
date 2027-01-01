@@ -1278,6 +1278,17 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     {
         rb.free = DisplacedFree::None;
     }
+    // `@FR-H-FreeTwice` — a block that ends in `v` itself (`v = { clear(v); append(v, l); v }`)
+    // answers the store `v` holds there, and a bind of `v` inside it released what that bind
+    // displaced.  So this bind displaces nothing, on every run.  `LOFT_OWN_ANSWER_STASH=1`
+    // keeps the store aside and compares it.
+    if rb.free == DisplacedFree::Stash
+        && rb.arm == ReArm::Plain
+        && matches!(delivered_tail(value), Value::Var(x) if *x == v)
+        && !crate::keys::env_set("LOFT_OWN_ANSWER_STASH")
+    {
+        rb.free = DisplacedFree::None;
+    }
     rb.stash_distinct = rb.free == DisplacedFree::Stash
         && rb.arm == ReArm::Plain
         && !rb.exchange

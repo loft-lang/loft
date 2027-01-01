@@ -691,7 +691,9 @@ reads as a use after end.  A call handed the local as its return buffer, whose c
 that buffer on every exit (`use_analysis::answers_its_buffer`, which is the reuse summary
 `opt::buffer_guards::answers_live_buffer`: the buffer found by the attribute's name, a result
 local renamed onto it included), gives the local back its own store or one minted into its
-null: there is no stashed free (`LOFT_NO_S1_STASH=1`).  A wrong answer there is a leak the
+null: there is no stashed free (`LOFT_NO_S1_STASH=1`).  Nor is there one where the value is a block
+that ends in the local itself (`v = { clear(v); append(v, l); v }`): what a bind inside it displaced,
+that bind released (`LOFT_OWN_ANSWER_STASH=1`).  A wrong answer there is a leak the
 records cannot prove, since the value may still name the old store; the run's leak check is its
 guard.
 A call rebind whose free goes first with the call's hidden return buffer as its witness
