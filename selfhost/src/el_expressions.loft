@@ -1130,6 +1130,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       lam_done = true;
     }
   }
+  // (The buffer took the name of the local the body ends in, `r = f(3); r`: the calls bound to that local fill it.)
+  if lambda && !tmpl_lam && !lam_done && !e.first_pass && rb < 0 && el_types::base(result) is TyVector {
+    code = el_ex_deliver_lambda::named_list_calls(e, vars, code);
+  }
   if lambda && !tmpl_lam && !lam_done && !e.first_pass && rb >= 0 && el_types::base(result) is TyVector {
     exits = el_ex_deliver_lambda::lambda_exits(e, vars, code, rb, result);
     code = exits.code;
