@@ -2863,6 +2863,7 @@ mod held_defaults;
 mod hints;
 mod if_expr;
 mod imports;
+mod is_fields;
 mod late_borrows;
 mod left_values;
 pub(crate) mod length_locals;

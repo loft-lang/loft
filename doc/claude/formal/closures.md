@@ -127,6 +127,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  then, as for any local ((H-Drop)), and the call of a closure that writes a place
                  is a write of that place to a view or a bind held across it ((B-Copy),
                  (B-Disturb)).
+                 A captured LIST a closure writes whole takes the whole value, its absence
+                 included, in the store (L-CapHeap) says is shared.
   (L-CapBox)     a captured scalar the closure REASSIGNS keeps its declared type exactly.
                  Its WIDTH, its RANGE and its reserved null sentinel are what the declaration
                  says, whatever storage the write is routed through — so a narrow capture

@@ -64,9 +64,9 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C30 loop while a pattern matches | **PASS** | `while cur is Cell { v, rest } { … }` | `floor` | [LOFT_CONTROL.md § `is`](../LOFT_CONTROL.md#is-variant-check) |
 | C31 a binding test in a guard | FAIL | refused: *"`{ v }` after `is Val` is the field-capture list, not the body — a block has to follow it"*; a guard takes a test that binds nothing | `low` | — |
 | C32 an integer range covered | FAIL | refused, *"missing: any value the arms do not name"*: two ranges that are every `u8` are not seen to be; `_` as the last arm in place of the second range works | `low` | `(M-Total)` |
-| C33 a literal test in `is` | FAIL | `if a is Val { v: 3 }` is *"Expect token ;"*; `is` takes names to bind and no test | `low` | — |
+| C33 a literal test in `is` | **PASS** | `a is Val { v: 3 }` tests the field with any pattern an arm takes there, and is a `boolean` anywhere; a name inside the pattern is refused, naming `match` | `shipped` | `(E-Is)`, `(P-Position)` |
 
-**Score (C9–C33, capability, both backends):** 19 pass · 2 partial · 8 fail, of
+**Score (C9–C33, capability, both backends):** 20 pass · 2 partial · 7 fail, of
 29 probes.
 
 ### Open defects
@@ -82,7 +82,7 @@ None: every defect these probes found is closed, and what is left is a missing f
   from its cells.
 - **A hole is refused over an enum and advised over a tuple or a struct**, where Rust refuses
   both and OCaml warns of both (C16).
-- **Writable today, each with a guard, a nested test or a line in the body**: two tests in one condition (C21b, C31), a literal test in `is` (C33), a record
+- **Writable today, each with a guard, a nested test or a line in the body**: two tests in one condition (C21b, C31), a record
   or a nested tuple taken apart in a bind or a parameter (C22b, C29).
 - **Coverage is not counted over a scalar's ranges** (C32), nor over arms that cover a nested
   value or a vector's lengths together (C17, C6): `([], _)` and `([a, ..], _)` are advised of a hole.
