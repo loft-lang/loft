@@ -225,7 +225,7 @@ pub fn shape_eq(a: ir::TypeT, b: ir::TypeT) -> boolean {
   if xr >= 0 || yr >= 0 {
     return xr == yr;
   }
-  type_kind(a) == type_kind(b)
+  el_types::type_kind(a) == el_types::type_kind(b)
 }
 
 // The definition a record or a struct enum value is of, or -1.

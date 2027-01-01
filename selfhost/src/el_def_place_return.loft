@@ -345,7 +345,7 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
         bl.operators[-1] = el_ex_link::lower_slot_return_leaf(e, vars, bl.operators[-1]!, upd);
       }
       code = ir::NdBlock { block: [bl] };
-    } else if !el_ex_base::is_nullable_wrapper(e, upd) {
+    } else if !el_types::is_nullable_wrapper(e, upd) {
       saw_ool = false;
       ok_ool = el_ex_link::returns_all_ool(e, code, saw_ool);
       if ok_ool && len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {

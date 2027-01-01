@@ -88,7 +88,7 @@ pub fn takes_slot(e: el::El, n: integer) -> boolean {
 // Does an expected type say how an arm's own literal is built?  A vector and a keyed collection do, and a
 // type a template builds (`interpolation_target`).
 pub fn reads_arms(e: el::El, expected: ir::TypeT) -> boolean {
-  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_types::base(expected) is TyFunction || el_ex_format::interpolation_target(e, expected) >= 0 || is_nullable_wrapper(e, expected)
+  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_types::base(expected) is TyFunction || el_ex_format::interpolation_target(e, expected) >= 0 || el_types::is_nullable_wrapper(e, expected)
 }
 
 // An arm whose tail is a literal of records, under an expected plain vector of records: the
@@ -96,7 +96,7 @@ pub fn reads_arms(e: el::El, expected: ir::TypeT) -> boolean {
 // element temp typed by its content).  The caller restores `expect_node` / `expect`.
 pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::TypeT) {
   // (`@FR-L-Null-Tag`: where the place is a tagged slot, the arm's literal is built as its `Some`.)
-  if is_nullable_wrapper(e, expected) {
+  if el_types::is_nullable_wrapper(e, expected) {
     slot_t = if e.p.nodes[arm] is SBlock { el_ex_deliver_syntax::tail_syntax(e, arm) } else { arm };
     if slot_t >= 0 && takes_slot(e, slot_t) {
       vars.expect_node = slot_t;
@@ -395,7 +395,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   if !(e.first_pass && el_ex_substitute::generic_holder(e, c.tp) >= 0) {
     cc = el_ex_pattern::condition(e, vars, c, "`if`", el_ex_null::node_start(e, cond));
     if cc == null {
-      el::refuse(e, "an `if` condition that is not a boolean: {type_kind(c.tp)}");
+      el::refuse(e, "an `if` condition that is not a boolean: {el_types::type_kind(c.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     c = cc!;
@@ -620,7 +620,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   if null_then && el_types::base(expected) is TyVector && el_ex_literal::syntax_tail_empty(e, other!) {
     f = el_ex_literal::empty_arm(e, vars, f, expected, ir::TyVoid, syn: other!);
   }
-  if null_then && is_nullable_wrapper(e, f.tp) {
+  if null_then && el_types::is_nullable_wrapper(e, f.tp) {
     tslot = f.tp;
     tpt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(tslot)), dep: el_types::deps(tslot) } };
     if e.first_pass {
@@ -730,7 +730,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // `@FR-L-Null-Which` (loft#2572): a tagged `__nullable<S>` arm beside a `null` arm is read
   // through its tag at its leaves, and the join is the POINTER `S?` — the payload projected
   // after the join read an absent slot as a record.  The `null` arm answers the sentinel.
-  if (f.tp is TyNull && is_nullable_wrapper(e, t.tp)) || (t.tp is TyNull && is_nullable_wrapper(e, f.tp)) {
+  if (f.tp is TyNull && el_types::is_nullable_wrapper(e, t.tp)) || (t.tp is TyNull && el_types::is_nullable_wrapper(e, f.tp)) {
     slot_t = if f.tp is TyNull { t.tp } else { f.tp };
     pt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(slot_t)), dep: el_types::deps(slot_t) } };
     if e.first_pass {
@@ -750,9 +750,9 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // `@FR-L-Null-Which` along a chain (`if … { h.a } else if … { h.b } else { null }`): a tagged
   // slot arm beside an arm already the POINTER `S?` of the same payload (an inner join of a slot
   // and `null`) is read through its tag at its leaves too, and the join is that pointer.
-  if is_nullable_wrapper(e, t.tp) != is_nullable_wrapper(e, f.tp) {
-    slot_c = if is_nullable_wrapper(e, t.tp) { t } else { f };
-    ptr_c = if is_nullable_wrapper(e, t.tp) { f } else { t };
+  if el_types::is_nullable_wrapper(e, t.tp) != el_types::is_nullable_wrapper(e, f.tp) {
+    slot_c = if el_types::is_nullable_wrapper(e, t.tp) { t } else { f };
+    ptr_c = if el_types::is_nullable_wrapper(e, t.tp) { f } else { t };
     payload = el_ex_into::nullable_payload(e, el_types::struct_enum_def(slot_c.tp));
     same_payload = struct_ref(e, el_types::base(ptr_c.tp)) == payload;
     if same_payload {
@@ -771,7 +771,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
           }
         }
         cjt = ir::TyOptional { inner: ir::TyReference { n: payload, dep: cjd } };
-        cjoined = if is_nullable_wrapper(e, t.tp) { el_ir::v_if(c.code, csl!, f.code) } else { el_ir::v_if(c.code, t.code, csl!) };
+        cjoined = if el_types::is_nullable_wrapper(e, t.tp) { el_ir::v_if(c.code, csl!, f.code) } else { el_ir::v_if(c.code, t.code, csl!) };
         return ex(if len(cjd) > 0 { own_join_arm(e, vars, cjoined, cjt) } else { cjoined }, cjt);
       }
     }
@@ -790,7 +790,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   vre = match vrt { TyUnknown { n: vun } => vun, _ => el_types::struct_enum_def(vrt) };
   variant_lift = variant_null && body_tail_if && vre >= 0 && vre == el_types::variant_parent(e, t.tp);
   // A struct enum held at its enum beside a `null` arm joins as a record does (`@FR-N-Join`).
-  enum_rec_null = f.tp is TyNull && !(t.tp is TyOptional) && el_types::struct_enum_def(t.tp) >= 0 && !is_nullable_wrapper(e, t.tp);
+  enum_rec_null = f.tp is TyNull && !(t.tp is TyOptional) && el_types::struct_enum_def(t.tp) >= 0 && !el_types::is_nullable_wrapper(e, t.tp);
   record_null = vector_null || variant_null || enum_rec_null || (f.tp is TyNull && !(t.tp is TyOptional) && struct_ref(e, el_types::base(t.tp)) >= 0);
   // A plain enum's null is `OpConvEnumFromNull` of its store type (`null_of`).
   enum_null = match t.tp { TyEnum { is_ref } => !is_ref, _ => false };
@@ -809,7 +809,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   // An arm already a record or collection `τ?` beside a `null` one: the null arm answers the
   // reference sentinel, typed as that arm (`null_value`), and the join is that `τ?`.
-  if f.tp is TyNull && t.tp is TyOptional && (struct_ref(e, el_types::base(t.tp)) >= 0 || el_types::base(t.tp) is TyVector || keyed_kind(el_types::base(t.tp)) || (el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && !is_nullable_wrapper(e, el_types::base(t.tp)))) {
+  if f.tp is TyNull && t.tp is TyOptional && (struct_ref(e, el_types::base(t.tp)) >= 0 || el_types::base(t.tp) is TyVector || keyed_kind(el_types::base(t.tp)) || (el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && !el_types::is_nullable_wrapper(e, el_types::base(t.tp)))) {
     if e.first_pass {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
@@ -959,7 +959,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // `@FR-N-Join` for a record: `S?` beside `S` joins to `S?`, borrowing what either arm does — a
   // literal arm's dep on the store it mints is no borrow (`arm_join_type`); each arm keeps its
   // own type.  (A struct enum the same: `E?` beside `E` is `E?`.)
-  same_enum = el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(el_types::base(f.tp)) && !is_nullable_wrapper(e, el_types::base(t.tp)) && !is_nullable_wrapper(e, el_types::base(f.tp)) && el_types::base(t.tp) is TyEnum && el_types::base(f.tp) is TyEnum;
+  same_enum = el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(el_types::base(f.tp)) && !el_types::is_nullable_wrapper(e, el_types::base(t.tp)) && !el_types::is_nullable_wrapper(e, el_types::base(f.tp)) && el_types::base(t.tp) is TyEnum && el_types::base(f.tp) is TyEnum;
   same_vec = el_types::base(t.tp) is TyVector && el_types::base(f.tp) is TyVector && el_types::is_equal(e, el_types::without_deps(el_types::base(t.tp)), el_types::without_deps(el_types::base(f.tp)));
   if (t.tp is TyOptional) != (f.tp is TyOptional) && ((struct_ref(e, el_types::base(t.tp)) >= 0 && struct_ref(e, el_types::base(t.tp)) == struct_ref(e, el_types::base(f.tp))) || same_enum || same_vec) {
     td_o = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
@@ -1015,7 +1015,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // (`match_arm_types_unify` strips `RefVar` the same way).
   text_pair = el_types::base(match t.tp { TyRefVar { inner } => inner, _ => t.tp }) is TyText && el_types::base(match f.tp { TyRefVar { inner } => inner, _ => f.tp }) is TyText;
   if !e.first_pass && !el_types::is_equal(e, t.tp, f.tp) && !text_pair {
-    el::refuse(e, "`if` arms of different types: {type_kind(t.tp)}, {type_kind(f.tp)}");
+    el::refuse(e, "`if` arms of different types: {el_types::type_kind(t.tp)}, {el_types::type_kind(f.tp)}");
   }
   // `merge_dependencies` on the first pass: the join borrows what either arm's text is typed as
   // borrowing, the then arm's first (`joined_deps`); the second pass reads the arms below.
@@ -1514,7 +1514,7 @@ pub fn join_tuple_arms(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
   out: vector<ir::TypeT> = [];
   for x0 in ea {
     y0 = eb[x0#index]!;
-    has_slot = is_nullable_wrapper(e, x0) || is_nullable_wrapper(e, y0);
+    has_slot = el_types::is_nullable_wrapper(e, x0) || el_types::is_nullable_wrapper(e, y0);
     x = if has_slot { el_ex_tuple::untag_nullable_member(e, x0, keep_deps: true) } else { x0 };
     y = if has_slot { el_ex_tuple::untag_nullable_member(e, y0, keep_deps: true) } else { y0 };
     xn = el_types::base(x) is TyNull;

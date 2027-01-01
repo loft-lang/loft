@@ -60,7 +60,7 @@ pub fn or_test(a: ir::Node?, b: ir::Node) -> ir::Node {
 // `Parser::pattern_variant_enum` with a payload: the struct enum a pattern over `t` names variants
 // of, or -1.  A `S?` in its tagged slot is a record, never an enum.
 pub fn payload_enum(e: el::El, t: ir::TypeT) -> integer {
-  if is_nullable_wrapper(e, t) {
+  if el_types::is_nullable_wrapper(e, t) {
     return -1;
   }
   sd = el_types::struct_enum_def(t);
@@ -70,7 +70,7 @@ pub fn payload_enum(e: el::El, t: ir::TypeT) -> integer {
 // The struct a record position's pattern names, or -1; on the first pass a struct declared below
 // its use counts, so both passes read the pattern the same way.
 fn record_def(e: el::El, t: ir::TypeT) -> integer {
-  if is_nullable_wrapper(e, t) {
+  if el_types::is_nullable_wrapper(e, t) {
     return el_ex_into::nullable_payload(e, el_types::struct_enum_def(t));
   }
   sr = struct_ref(e, el_types::base(t));
@@ -173,7 +173,7 @@ pub fn sub_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, 
     return nested_sequences(e, vars, pn, read, ft, src);
   }
   sd = payload_enum(e, ft);
-  plain = sd < 0 && !is_nullable_wrapper(e, ft) && el_convert::plain_enum(el_types::base(ft));
+  plain = sd < 0 && !el_types::is_nullable_wrapper(e, ft) && el_convert::plain_enum(el_types::base(ft));
   rd = if sd < 0 && !plain { record_def(e, ft) } else { -1 };
   if sd >= 0 || plain || rd >= 0 {
     members = grouped(e, pn);
@@ -205,7 +205,7 @@ pub fn sub_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, 
   // A number, a text, a boolean or a character: one read of it, tested against each alternative
   // in turn (`@FR-P-Alt`).
   if !el_convert::plain_scalar(el_types::base(ft)) && !(el_types::base(ft) is TyText) && !plain && !(e.first_pass && el_types::is_unknown(el_types::base(ft))) {
-    el::refuse(e, "a pattern of this form over a value of this type: {syn_kind(e, pn)} over {type_kind(ft)}");
+    el::refuse(e, "a pattern of this form over a value of this type: {syn_kind(e, pn)} over {el_types::type_kind(ft)}");
     return null;
   }
   tmp = el_vars::create_unique(vars, "fp_subj", ft);
@@ -286,7 +286,7 @@ fn alternatives(e: el::El, pn: integer) -> vector<integer> {
 // The record at a position of type `ft`, read through its tag where it may be absent.
 fn record_read(e: el::El, vars: el_vars::Vars, read: ir::Node, ft: ir::TypeT, src: integer) -> Ex? {
   borrows: vector<integer> = if src >= 0 { [src] } else { [] };
-  if is_nullable_wrapper(e, ft) {
+  if el_types::is_nullable_wrapper(e, ft) {
     el_ex_slot::read_through_tag(e, vars, ex(read, ir::TyEnum { n: el_types::struct_enum_def(ft), is_ref: true, dep: borrows }))
   } else {
     ex(read, el_types::with_deps(ft, borrows))
@@ -295,7 +295,7 @@ fn record_read(e: el::El, vars: el_vars::Vars, read: ir::Node, ft: ir::TypeT, sr
 
 // Is the record there, asked where the position may hold none (`S?`); null where it always does.
 fn record_present(e: el::El, x: Ex, ft: ir::TypeT) -> ir::Node? {
-  if x.tp is TyOptional || is_nullable_wrapper(e, ft) {
+  if x.tp is TyOptional || el_types::is_nullable_wrapper(e, ft) {
     el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [x.code])])
   } else {
     null
@@ -494,7 +494,7 @@ pub fn refuse_capital_name(e: el::El, pn: integer, t: ir::TypeT, what: text) {
     return;
   }
   name = el_ex_pattern::capital_name(e, pn);
-  en = match el_types::base(t) { TyEnum { n } => if is_nullable_wrapper(e, t) { -1 } else { n }, _ => -1 };
+  en = match el_types::base(t) { TyEnum { n } => if el_types::is_nullable_wrapper(e, t) { -1 } else { n }, _ => -1 };
   if en < 0 && el_ex_pattern::struct_over_value(e, pn, t) {
     return;
   }

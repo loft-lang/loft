@@ -353,7 +353,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
         narrow = match el_types::base(cvi) { TyInteger { spec: cvs } => el_types::narrow_width(cvs) > 0 || el_types::int4(cvs) || el_types::uint4(cvs), _ => false };
         cnm = el_types::elem_name(e, cvi);
         if cnm == "" {
-          el::refuse(e, "a text cast to a vector of this element: {type_kind(cvi)}");
+          el::refuse(e, "a text cast to a vector of this element: {el_types::type_kind(cvi)}");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
         ctp_at = el::pos_at(e, type_end(e, tn!) + 1);
@@ -376,7 +376,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           ckt = el_schema::text_list_type(e, cvi, cnm, ckt, ctp_at);
         }
         if ckt == el_schema::NO_TYPE {
-          el::refuse(e, "a text cast to a vector of this element: {type_kind(cvi)}");
+          el::refuse(e, "a text cast to a vector of this element: {el_types::type_kind(cvi)}");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
         unfilled_cast(e, cvt, coalesced, cast_at);

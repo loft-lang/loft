@@ -69,7 +69,7 @@ pub fn nullable_record(e: el::El, t: ir::TypeT) -> boolean {
 // `record_cell_value`: does a cell hold this `value` as a nullable record — in its declared
 // spelling, or as the tagged `__nullable<S>` its field became?
 fn record_value(e: el::El, vt: ir::TypeT) -> boolean {
-  nullable_record(e, vt) || is_nullable_wrapper(e, vt)
+  nullable_record(e, vt) || el_types::is_nullable_wrapper(e, vt)
 }
 
 // Is `t` a closure's hold on a record cell?
@@ -398,7 +398,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     if tset == null {
-      refuse_known(e, x.tp, "a value of another type written to a tuple cell: {type_kind(x.tp)}");
+      refuse_known(e, x.tp, "a value of another type written to a tuple cell: {el_types::type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     if c.v >= 0 && (first || !el_vars::was_defined(vars, c.v)) {
@@ -475,7 +475,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
   }
   if conv == null {
     if len(e.diags.entries) == diag_before {
-      refuse_known(e, x.tp, "a value of another type written to a cell: {type_kind(x.tp)}");
+      refuse_known(e, x.tp, "a value of another type written to a cell: {el_types::type_kind(x.tp)}");
     }
     return ex(ir::NdNull, ir::TyVoid);
   }

@@ -123,7 +123,7 @@ fn variant_holders(e: el::El, vars: el_vars::Vars, read: ir::Node, base: ir::Nod
   content = match el_ir::unspan(args[2] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
   btp = el_types::base(el_types::peel_link(el_ex_place_type::place_type(e, vars, base)));
   en = el_types::struct_enum_def(btp);
-  if en < 0 || off < 0 || is_nullable_wrapper(e, btp) {
+  if en < 0 || off < 0 || el_types::is_nullable_wrapper(e, btp) {
     return [];
   }
   held = tags;

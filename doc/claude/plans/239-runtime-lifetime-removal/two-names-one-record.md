@@ -88,6 +88,9 @@ By hand in loft, each expected line worked out first, both backends:
 | an index the caller hands on (`g.es[i].ds`) | 2 of 2 right | not run |
 | the callee searches the record itself, or moves the list of every record | 3 of 3 right, in shape 2 only | a callee that picks the record itself: the item of the walk is written one place off, and nothing is said |
 
+**Not tried:** a callee that gets no place and compares the item's own place with its list's where it moves the
+list.  It adds an operation and saves one hidden value.
+
 ## What it costs
 
 **The functions that get the hidden values**, followed over the calls from the functions that walk or write a

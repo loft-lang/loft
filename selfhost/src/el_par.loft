@@ -485,7 +485,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   ln = lane(ret);
   es = element_size(e, elem);
   if !e.first_pass && !defer && !worker_invalid && d >= 0 && (ln.queue == "" || es < 0) {
-    el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_ex_base::type_kind(ret)}" } else { "a `par` loop over this element: {el_ex_base::type_kind(elem)}" });
+    el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_types::type_kind(ret)}" } else { "a `par` loop over this element: {el_types::type_kind(elem)}" });
     worker_invalid = true;
   }
   // Only a worker with no queue lane gets a `par_results` slot (plan 06's PRIORITY.md, spine
@@ -668,7 +668,7 @@ fn par_row_to_local(e: el::El, vars: el_vars::Vars, v: integer, row: integer) ->
     TyVector { inner } => {
       rows = el_ex_base::vector_rows(e, inner, 0, true);
       if rows == null {
-        el::refuse(e, "a `par` result of this vector type given another value: {el_ex_base::type_kind(inner)}");
+        el::refuse(e, "a `par` result of this vector type given another value: {el_types::type_kind(inner)}");
         return [];
       }
       copy = if el_vars::tp(vars, v) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
@@ -1904,7 +1904,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     ln = lane(ret);
     es = element_size(e, elem);
     if ln.queue == "" || es < 0 {
-      el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_ex_base::type_kind(ret)}" } else { "a `par` loop over this element: {el_ex_base::type_kind(elem)}" });
+      el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_types::type_kind(ret)}" } else { "a `par` loop over this element: {el_types::type_kind(elem)}" });
       return;
     }
     body_node = s.args[1]!;
