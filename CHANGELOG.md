@@ -45,6 +45,11 @@ keeps were taken without a word.  Each has a `dropped-result` warning now, and w
 message gives it: `x = 2`, `x += 1`.  A statement with a call in it stays as it was.  A write to a constant says that
 it is a constant, where it said "Not implemented operation = for type integer" (loft#3671).
 
+**A value compared with itself, or assigned to itself, is told.**  `p.y == p.y` beside `p.y == q.y` was taken without a
+word, and answers the same whatever `p.y` holds: a null equals a null, and a NaN is one.  It has a `self-compare` warning
+now, which names `p.y != null` as the way to ask whether a value is there; `p.x = p.x;` has a `self-assign` warning.  A
+side with a call in it stays quiet, and so does an order the type gives itself (loft#3675).
+
 **A record literal gives each field once.**  `P { a: 1, a: 2 }` kept the last value, and a list field given twice held
 both lists joined, without a word.  The second one is refused now, also in an update (`P { a: 1, a: 2, ..p }`).  A JSON
 text with a key twice is read as before: its last value counts (loft#3674).

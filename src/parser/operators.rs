@@ -3048,8 +3048,11 @@ impl Parser {
         let operand_pos = *self.lexer.peek_pos();
         let assigned = self.first_operand();
         let mut current_type = self.parse_primary(var_tp, code, parent_tp);
-        if assigned && let Some((_, next)) = self.peek_binary_operator() {
-            self.opens_with_place(code, next);
+        if assigned {
+            match self.peek_binary_operator() {
+                Some((_, next)) => self.opens_with_place(code, next),
+                None => self.warn_given_itself(code, &current_type, &operand_pos),
+            }
         }
         let mut ceiling = OPERATORS.len();
         loop {
@@ -3761,6 +3764,7 @@ impl Parser {
                 );
                 let right_fact = std::mem::take(&mut self.operand_fact);
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
+                self.warn_compared_with_itself(operator, code);
                 if let Some((left, right_start)) = divided {
                     self.refuse_defaulted_divisor(operator, left, &right_start, false);
                 }
@@ -7987,6 +7991,7 @@ impl Parser {
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
             self.warn_ordering_of_a_nullable(operator, ctp, &second_type, op_pos);
+            self.note_compared_twice(code, &second_code, &second_pos);
             let right_amp = self.amp_identity.take().and_then(|amp| {
                 let end = self.lexer.peek_pos();
                 if amp.start == (second_pos.line, second_pos.pos) && amp.end == (end.line, end.pos)

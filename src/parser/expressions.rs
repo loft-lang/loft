@@ -6319,8 +6319,12 @@ use a separate collection or add after the loop"
                     .is_some_and(|d| crate::lease::leases_whole(&self.data, d)))
         {
             let link = self.lexer.link();
+            let rhs_at = *self.lexer.peek_pos();
             self.lexer.cont();
             if self.lexer.peek_token(";") {
+                if !self.first_pass {
+                    self.warn_self_assign(&rhs_at);
+                }
                 // Nothing is left for the copy census to find, so tell it here (@PLN163).
                 if !self.first_pass {
                     crate::copy_manifest::note_self_bind(
@@ -13263,7 +13267,12 @@ use a separate collection or add after the loop"
                 rhs = Value::Var(name);
                 tp
             } else {
-                self.open_assign(&Value::Null, "=");
+                let place = if lhs.chain.is_empty() {
+                    Value::TupleGet(lhs.root, lhs.leaf_idx)
+                } else {
+                    Value::Null
+                };
+                self.open_assign(&place, "=");
                 let tp = self.expression(&mut rhs);
                 self.close_assign(&rhs, "=", &rhs_at);
                 tp

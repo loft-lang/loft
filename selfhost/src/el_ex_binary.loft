@@ -58,6 +58,7 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
+use el_self;
 use el_ex_deliver_syntax;
 use el_ex_report;
 
@@ -166,7 +167,11 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if !e.first_pass && (op == "/" || op == "%") && (el_ir::unspan(b.code) == ir::NdInt { n: 0 } || el_ir::unspan(b.code) == ir::NdLong { n: 0 }) {
     el::diag_past(e, diagnostics::DG_WARNING, "divide-by-constant-zero", el::past_node(e, r), "{if op == "/" { "Division" } else { "Modulo" }} by constant zero — result is always null");
   }
+  twice = is_comparison(op) && op != "<=>" && !e.first_pass && el_self::of_variable(a.code) && el_self::same_named(e, l, r);
   x = el_ex_operator::builtin_op(e, vars, op, a, b);
+  if twice {
+    el_self::compared_with_itself(e, op, r, x.code);
+  }
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
   if !e.first_pass && (op == "<<" || op == ">>") {

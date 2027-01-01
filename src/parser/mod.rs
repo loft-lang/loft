@@ -2455,6 +2455,9 @@ pub struct Parser {
     /// The outermost binary operator read last: its text, where it stands, and where its left
     /// operand starts ([`Parser::statement_without_effect`]).
     pub(crate) last_operator: Option<(&'static str, Position, Position)>,
+    /// The comparison just parsed has one place on both sides: how it is written, and where the
+    /// second stands (`Parser::warn_compared_with_itself`).
+    pub(super) compared_twice: Option<(String, Position)>,
     /// The call lowered in place of a call read last (`v.map(…)`): the name it was called by and
     /// what it became, for `@FR-F-Unread` to know the statement that is nothing else.
     pub(crate) lowered_call: Option<(String, Value)>,
@@ -3492,6 +3495,7 @@ impl Parser {
             defaulted: None,
             divided_place: String::new(),
             last_operator: None,
+            compared_twice: None,
             lowered_call: None,
             pass2_bodies: std::collections::HashSet::new(),
             param_writes_final: crate::fxhash::FxHashMap::default(),

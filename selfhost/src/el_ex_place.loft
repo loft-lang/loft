@@ -51,6 +51,7 @@ use el_ex_link;
 use scope_nested_refs;
 use scope_pure;
 use el_ex_tuple;
+use el_self;
 use el_walk_replace;
 use diagnostics;
 use el_ex_frame_release;
@@ -360,6 +361,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     return ex(ir::NdNull, ir::TyVoid);
   }
   el_ex_compound::assigned_place(e, p.code);
+  el_self::given_itself(e, p.code, p.tp);
   el_ex_loop::check_loop_source_write(e, vars, vars.past, p.code, op, p.tp);
   el_diag::check_iter_safety(e, vars, e.at, p.code, p.tp, op);
   el_ex_place_write::validate_place_write(e, vars, e.at, target, place_host, p.code, op);

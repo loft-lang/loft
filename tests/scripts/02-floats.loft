@@ -19,6 +19,8 @@
 // @FR-E-Uncomp: `1.0 / 0.0` and `log(0.0, b)` keep IEEE's infinity (not null); `0.0 / 0.0`, `inf -
 //   inf` and `inf * 0.0` are the NaN null.
 // @FR-E-NullArg: a null float equals null, differs from every real value and orders at the low
+// @EXPECT_WARNING: `bad` is compared with itself, so the answer is always the same — write `bad != null` to test that a value is there
+// @EXPECT_WARNING: `nan_cmp` is compared with itself, so the answer is always the same
 //   extreme.
 #long "inherited"
 fn main() {

@@ -461,7 +461,9 @@ pub struct OpenAssign {
   pub root: integer,
   pub steps: vector<integer>,
   pub compound: boolean,
-  pub written: boolean
+  pub written: boolean,
+  // The right side is the place again: its node, else -1.
+  pub same: integer = -1
 }
 
 // `Parser::answer_flows`: how a body's answer comes about.  Step 0 is the return, and each edge
