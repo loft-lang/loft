@@ -73,6 +73,9 @@ def cuts(uses, group):
 
 
 def main():
+    if "--help" in sys.argv[1:]:
+        print(__doc__)
+        return
     sys.setrecursionlimit(20000)
     uses, lines = read()
     found = groups(uses)
