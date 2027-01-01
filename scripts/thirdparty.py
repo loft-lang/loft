@@ -51,6 +51,7 @@ library repository's `main`.  Network answers are cached for a day under
 Usage:
     scripts/thirdparty.py                 # loft + every published library: inventory and status
     scripts/thirdparty.py --check         # silent unless something needs action (exit 1)
+    scripts/thirdparty.py --check --only newer   # only the versions and upstream changes to read
     scripts/thirdparty.py --no-libs       # loft only
     scripts/thirdparty.py --repo DIR      # one local tree instead (a library checkout)
     scripts/thirdparty.py --repo DIR --main FILE   # … with the loft.toml of its repository's main
@@ -132,6 +133,7 @@ CLONE_LIT = re.compile(r'git clone[^"]*?(https://[^\s"]+?)(?:\.git)?[\s"]')
 REFRESH = False
 OFFLINE = False
 GATE = False
+ONLY = None      # `--only`: "advisories" leaves out what is merely newer, "newer" the rest
 BINARY = None
 
 
@@ -483,10 +485,15 @@ def in_range(version, rng):
 class Audit:
     def __init__(self):
         self.action = []   # (where, what)
+        self.newer = []    # those of `action` that say a newer version is there to read
         self.lines = []    # the inventory, printed unless --check
 
     def need(self, where, what):
         self.action.append((where, what))
+
+    def need_newer(self, where, what):
+        self.need(where, what)
+        self.newer.append((where, what))
 
     def say(self, s):
         self.lines.append(s)
@@ -926,7 +933,7 @@ def audit_tree(tree, a, offline):
 
 def advisories_for(x, where, n, a, offline):
     """Ask each register the declaration names; returns {id: (date, text)} or None when offline."""
-    if offline:
+    if offline or ONLY == "newer":
         return None
     found = {}
     for reg in split_list(x.get("advisories")):
@@ -1049,7 +1056,9 @@ def check_vendored(tree, d, n, x, where, a, offline, main):
             fork_note = check_fork(clone, head, ours_paths, n, x, where, a, main)
             counts = ", ".join(f"{len(v)} {k}" for k, v in kinds.items() if v)
             if changed:
-                a.need(where, f"{n}: upstream changed {len(changed)} of our files since "
+                # A fix of a security class to a file that ships is an advisory nobody filed.
+                need = a.need if kinds["security"] else a.need_newer
+                need(where, f"{n}: upstream changed {len(changed)} of our files since "
                        f"{since[:9]} ({', '.join(changed[:6])}{' …' if len(changed) > 6 else ''}; "
                        f"{counts or 'no commit subjects'}) — read the commits, then update or set "
                        f"`upstream-reviewed = \"{head}\"`" + (" on its main" if main else ""))
@@ -1108,7 +1117,8 @@ def check_fork(clone, head, ours_paths, n, x, where, a, main):
     own = run(["git", "-C", clone, "rev-list", "--count", f"refs/fork-of/head..{head}", "--", *ours_paths]).stdout.strip()
     if missing:
         tip = run(["git", "-C", clone, "rev-parse", "refs/fork-of/head"]).stdout.strip()
-        a.need(where, f"{n}: the original {orig} has {len(missing)} commit(s) to our files the fork does not "
+        need = a.need if classify([m.split(' ', 1)[1] for m in missing])["security"] else a.need_newer
+        need(where, f"{n}: the original {orig} has {len(missing)} commit(s) to our files the fork does not "
                f"carry ({'; '.join(m.split(' ', 1)[1] for m in missing[:3])}) — take them, ask the fork, or set "
                f"`fork-of-reviewed = \"{tip}\"`")
     return f"{own} fork commits of its own to our files"
@@ -1193,7 +1203,7 @@ def check_sdk(tree, n, x, where, a, offline):
                     parts.append(f"newest {newest}")
                 fresh = ", ".join(parts) if parts else "current"
                 if series and vkey(series[-1]) > vkey(ver):
-                    a.need(where, f"{n}: {series[-1]} is out (bugfixes in our {'.'.join(map(str, vkey(ver)[:2]))} "
+                    a.need_newer(where, f"{n}: {series[-1]} is out (bugfixes in our {'.'.join(map(str, vkey(ver)[:2]))} "
                            f"series); we pin {ver}")
         except (urllib.error.URLError, RuntimeError, OSError, ValueError) as e:
             a.need(where, f"{n}: the source {src} could not be asked for versions ({e})")
@@ -1342,6 +1352,8 @@ def cargo_native_check(toml, x, n, where, a, named):
 def cargo_audit(root, rel, n, x, where, a, offline, named=frozenset()):
     """RustSec over one lockfile: a vulnerability, and an unmaintained, unsound or yanked crate,
     each needs a verdict in the `cargo` entry's `reviewed` table, exactly as an advisory does."""
+    if ONLY == "newer":
+        return
     lock = os.path.join(root, rel)
     if GATE:   # the gate asks what is linked, not what the advisory database says
         d = {}
@@ -1409,6 +1421,9 @@ def main():
     ap.add_argument("--gate", action="store_true",
                     help="the CI and publish gate: --offline, --check, and no advisory database — "
                          "fails on anything undeclared, never on what the registers say")
+    ap.add_argument("--only", choices=("advisories", "newer"),
+                    help="of what needs action: `newer` the versions and upstream changes still to be read, "
+                         "without asking a register; `advisories` everything else")
     ap.add_argument("--refresh", action="store_true", help="ignore the day-long cache")
     ap.add_argument("--release", action="store_true",
                     help="the release question: a tier 1 or 2 update not yet taken needs action too")
@@ -1418,8 +1433,8 @@ def main():
         args.offline = args.check = True
         args.no_libs = args.no_libs or not args.repo
     REFRESH, OFFLINE = args.refresh, args.offline
-    global GATE, BINARY
-    GATE, BINARY = args.gate, (os.path.abspath(args.binary) if args.binary else None)
+    global GATE, ONLY, BINARY
+    GATE, ONLY, BINARY = args.gate, args.only, (os.path.abspath(args.binary) if args.binary else None)
     a = Audit()
     if args.repo:
         main_of = (lambda: read_manifest(args.main).get("thirdparty") or {}) if args.main else None
@@ -1442,6 +1457,8 @@ def main():
             continue
         t = Tree(label, r, is_loft=is_loft_tree(r), main=main)
         audit_tree(t, a, args.offline)
+    if ONLY:
+        a.action = [x for x in a.action if (x in a.newer) == (ONLY == "newer")]
     if args.release:
         for k, (t, why) in sorted(TIERS.items()):
             if t in (1, 2):
