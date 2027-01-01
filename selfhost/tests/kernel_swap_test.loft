@@ -255,8 +255,11 @@ gone() {{ for k in $(seq 200); do kill -0 $C 2>/dev/null || {{ echo gone; return
 fn test_a_seat_is_debugged_at_a_door_of_its_own() {
   steps = "{seats()}\nseat --interpret; door 1; open 3 '/ws?t={TOKEN}'; ask 3 'D!:bp step'; H=$(hear 3); echo \"${{H%% c=*}}\"; E=$(ask 3 'D!:eval c'); case $E in 'D:eval c='*ticks*) echo read ;; *) echo \"$E\" ;; esac; ask 3 'D!:resume'; H=$(hear 3); echo \"${{H%% c=*}}\"; ask 3 'D!:quit'; gone; cat seat";
   got = kernel::heard(counting("1"), "--interpret", "", steps, [SEAT]);
-  assert(got.starts_with("D:ok bp step\nD:hit step\nread\nD:resumed\nD:hit step\nD:quitting\ngone\n"), got);
+  assert(got.starts_with("D:ok bp step\nD:hit step\nread\nD:resumed\nD:hit step\n"), got);
+  assert(got.contains("\ngone\n"), got);
   assert(got.contains("loft-debug: paused in step"), got);
+  if shell::left_out_on_windows("the answer to `quit` does not arrive before its program has ended") { return; }
+  assert(got.contains("D:hit step\nD:quitting\ngone\n"), got);
 }
 
 // A page of another site and a peer without the run's token find that door shut.  Through it a seat builds its next self
