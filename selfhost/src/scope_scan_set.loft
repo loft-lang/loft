@@ -3225,7 +3225,9 @@ fn move_discharged_literals(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov
   buffers = scope_inline_returns::discharged_literals(value, f, temps);
   if env_variable("LOFT_NO_DISCHARGED_LITERAL_MOVE") == null {
     copied = if scope_fn::fn_label(f, v).starts_with("__ref_") {
-      binds::join_base_c(b, s.own_ops, scope_scan::defs(s, b), s.d_nr, f, scanned, v) ?? -1
+      // Asked of the value as it is lowered: the scan took the copy out that the body's own text
+      // still makes of a call's answer in an arm.
+      binds::join_base_c(b, s.own_ops, own::defs_of(b, [scanned], f, s.own_ops), s.d_nr, f, scanned, v) ?? -1
     } else { -1 };
     discharged_answers(s, b, scanned, f, Discharged { temps, copied, direct: discharge_tail(scanned) }, buffers);
   }
