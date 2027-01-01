@@ -69,8 +69,8 @@ struct Pass<'a> {
     early: bool,
     /// The function whose sites are rewritten.
     current: u32,
-    /// The parameter that is the function's hidden VECTOR result buffer, where it has one.
-    result_buffer: Option<u16>,
+    /// The parameters that are the function's hidden result buffers ([`result_buffers`]).
+    result_buffers: Vec<u16>,
 }
 
 /// A function parameter called directly: the function, and the variable that holds the
@@ -586,13 +586,13 @@ fn received(data: &Data, recv: &Recv) -> Value {
 
 /// The consumer's places that hold a store the walked vector is not in: its owner locals
 /// (`@FR-R-CopyView`'s walk clause: two owners an activation holds never share a store), and
-/// its hidden result buffer (`@FR-O-Buffer`, `@FR-R-AppendTwin`: a caller never hands a
+/// its hidden result buffers (`@FR-O-Buffer`, `@FR-R-AppendTwin`: a caller never hands a
 /// buffer one of its other arguments reaches).
 struct Apart<'a> {
     vars: &'a Function,
     /// The walk's sources with everything they depend on, and the item's names.
     barred: Vec<u16>,
-    result_buffer: Option<u16>,
+    result_buffers: &'a [u16],
 }
 
 impl Apart<'_> {
@@ -600,7 +600,7 @@ impl Apart<'_> {
         vars: &'a Function,
         sources: &[u16],
         names: &[u16],
-        result_buffer: Option<u16>,
+        result_buffers: &'a [u16],
     ) -> Apart<'a> {
         let mut barred = names.to_vec();
         let mut stack = sources.to_vec();
@@ -613,7 +613,7 @@ impl Apart<'_> {
         Apart {
             vars,
             barred,
-            result_buffer,
+            result_buffers,
         }
     }
 
@@ -629,7 +629,7 @@ impl Apart<'_> {
         let mut stack = vec![v];
         while let Some(x) = stack.pop() {
             if self.barred.contains(&x)
-                || (self.vars.is_argument(x) && self.result_buffer != Some(x))
+                || (self.vars.is_argument(x) && !self.result_buffers.contains(&x))
             {
                 return false;
             }
@@ -665,7 +665,7 @@ fn undisturbed(
                 r.vars,
                 src,
                 &item_names(&code, r.x),
-                pass.result_buffer,
+                &pass.result_buffers,
             )),
             _ => None,
         };
@@ -703,6 +703,11 @@ fn undisturbed(
                 Value::Yield(_) | Value::Parallel(_) => {
                     why = Some("the turn suspends or forks while the item is held");
                 }
+                // The caller's own text, which a turn adds to, is a field of no record.
+                Value::Set(x, _)
+                    if apart
+                        .as_ref()
+                        .is_some_and(|ap| ap.result_buffers.contains(x)) => {}
                 _ if crate::copy_view::writes_through_link(n, r.vars, &reach) => {
                     why = Some("the turn can write a record of the item's type");
                 }
@@ -1873,6 +1878,21 @@ pub fn rewrite_program_early(data: &mut Data) -> usize {
     rewrite_program_at(data, true)
 }
 
+/// The hidden parameters `def` delivers a list or a text into.  None for a record, whose buffer
+/// may be the record a by-value parameter names (`@FR-H-CopySelf`, `x = f(x)`).
+fn result_buffers(def: &crate::data::Definition, vars: &Function) -> Vec<u16> {
+    let list = def
+        .hidden_return_buffer_attr()
+        .filter(|&i| matches!(def.attributes()[i].typedef.base(), Type::Vector(..)));
+    def.attributes()
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| Some(*i) == list || a.is_text_buffer())
+        .map(|(_, a)| vars.var(a.var_name()))
+        .filter(|&v| v != u16::MAX)
+        .collect()
+}
+
 fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
     // A run that counts the functions it enters (`loft test`'s coverage) keeps a generator a
     // generator: an inlined one would never be entered.
@@ -1905,13 +1925,7 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
             continue;
         }
         let fname = def.name.clone();
-        // A VECTOR buffer only: a record buffer may be the record a by-value parameter names
-        // (`@FR-H-CopySelf`, `x = f(x)`).
-        let result_buffer = def.hidden_return_buffer_attr().and_then(|i| {
-            let a = &def.attributes()[i];
-            let v = def_body.variables.var(a.var_name());
-            (v != u16::MAX && matches!(a.typedef.base(), Type::Vector(..))).then_some(v)
-        });
+        let result_buffers = result_buffers(def, &def_body.variables);
         // The body stays where it is while its sites are judged: what a turn can write is
         // asked of every function it reaches, this one too (a helper that calls back).
         let mut code = def_body.code().clone();
@@ -1943,7 +1957,7 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
             fname: &fname,
             early,
             current: d,
-            result_buffer,
+            result_buffers,
         };
         let n = rewrite_in(&pass, &mut vars, &root_counts, &mut code);
         if n > 0 {
