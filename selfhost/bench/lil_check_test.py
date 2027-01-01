@@ -84,7 +84,9 @@ class SlowPrograms(unittest.TestCase):
                 lil_check.RUN_TOOLS["LOFT_LIL_CGEN"] = "the-writer"
                 self.assertEqual(run()[:2], (0, "the-writer\n"))
                 self.assertTrue(os.path.exists(os.path.join(d, "kept.zp")))
-        kept = {"a": {"v": "differ silent-pass (oracle exit -9)"}, "b": {"fr": "oracle-fail exit 1"},
+        self.assertEqual([lil_check._of_oracle_exit(-9, True), lil_check._of_oracle_exit(1, True), lil_check._of_oracle_exit(1, False)],
+                         ["not measured (the Rust loft was stopped: timeout or out of memory)", "differ silent-pass (oracle exit 1)", "oracle-fail exit 1"])
+        kept = {"a": {"v": "not measured (the Rust loft was stopped: timeout or out of memory)"}, "b": {"fr": "oracle-fail exit 1"},
                 "c": {"v": "agree"}, "d": {"fr": "fault exit 2"}, "e": {"co": "pass"},
                 "f": {"co": "nobuild cc error"}, "g": {"stop": "exit 2"}, "h": {"stop": ""},
                 "i": {"v": "refused a form"}, "j": {"v": "refused (exit 2)"}}

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""The walk census: fail when a program leaves a loop on the walk table that it did not before.
+"""The walk census: fail when this compiler leaves a loop on the walk table that an earlier one stepped plainly.
 
-    scripts/walk_census.py              # census the self-hosted compiler's entry programs
-    scripts/walk_census.py --changed REF    # …only the programs that a file changed since REF reaches
-    scripts/walk_census.py --bless      # …and write what it counted as the new baseline
-    LOFT_BIN=<loft> scripts/walk_census.py   # census another build (default target/release/loft)
+    scripts/walk_census.py              # against the loft of the commit of main this tree stands on
+    scripts/walk_census.py --base REF   # ...of REF instead
+    scripts/walk_census.py --base-loft LOFT  # ...a build at hand, which finds its standard library itself
+    LOFT_BIN=<loft> scripts/walk_census.py   # judge another build than target/release/loft
 
 Why
 ---
@@ -18,49 +18,60 @@ leave no walk on the table with or without such a change (@PLN241 open question 
 
 How
 ---
-The body is the self-hosted compiler's entry programs: every `selfhost/` file with a `fn main`,
-outside `front/cells/`.  They hold the walks real code leaves on the table.  Each is compiled
-once by the C writer, without compiling the C (`--native-emit /dev/null`), with every library in
-the program (`LOFT_NO_NATIVE_LIBS=1`) and no cache, under `LOFT_WALK_LOUD`, which names each walk
-the compiler leaves on the table: its reason, file, function and loop variable.  The standard
-library's walks (`default/`) are left out: they are one per instance of a generic, counted by
-the suite.  A walk is keyed without its line, so an edit above it moves nothing.
+The programs are held fixed and two compilers read them, each with its own standard library: a
+walk that only this tree's leaves on the table fails, named by program, reason, file, function and
+loop variable.  A loop somebody writes that no compiler proves is in both, and is no finding.
 
-The baseline is `bench/portal/walk_census.tsv`, a row per walk of each program.  A walk the
-baseline does not hold fails, named by program, reason, file, function and loop variable.  A
-walk that left the table, a new program and a removed one are printed and pass; `--bless`
-records them, in the same commit, so the change is visible in its review.  A program the
-baseline marks `skip` is not compiled (its reason says why); one that fails to compile
-otherwise fails the census, and `--bless` records it as a `skip` with its last error line.
+The programs are the self-hosted compiler's entry programs as they are in this tree: every
+`selfhost/` file with a `fn main`, outside `front/cells/`, except those too large for this check (`TOO_LARGE`).
+They hold the walks real code leaves on the table.  Each is compiled by the C writer, without compiling the C (`--native-emit /dev/null`),
+with every library in the program (`LOFT_NO_NATIVE_LIBS=1`) and no cache, under `LOFT_WALK_LOUD`,
+which names each walk the compiler leaves on the table.  The standard library's walks are left out:
+they are one per instance of a generic, counted by the suite.  A library's own C is not compiled
+either, so the C of this tree need not fit the older compiler's headers; the programs are read from a
+copy, which keeps the empty objects that leaves out of the tree.
 
-`--changed` is what a branch runs before it is offered (`scripts/integration.py check`).  It reads
-the `.loft` files a program reaches through `use`; a change of the compiler itself reaches every
-program, and is counted on GitHub.  It also says which program reaches many more files than at REF.
+A function the older compiler refuses, where the sources use a newer rule, is named as NOT COMPARED
+with its reason, and the walks of the rest of that program are compared: a compiler names the walks of
+every function it could read.  A program it names no walk of is not compared at all, and so is one that
+neither finishes in time; where that is most of them the census fails, since it says nothing then.
+One that only this tree's compiler refuses fails.  Where no source of the compiler changed since the
+older commit there is nothing to compare, and it says so.
+
+The older loft is taken from GitHub (`scripts/lil_tools_fetch.py loft`), in a worktree of its own under
+`target/walk-census`; where its commit has none, one of the five commits before it serves.
 """
 
+import argparse
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASELINE = ROOT / "bench" / "portal" / "walk_census.tsv"
-# A program's compile is bounded, to name a hang rather than to time it: the largest
-# (`selfhost/compare/scoped.loft`, the whole self-hosted front end) takes over two minutes on
-# the debug build alone, and CI compiles four at once on four cores, so the bound is twice that.
+sys.path.insert(0, str(ROOT / "selfhost" / "bench"))
+import scratch  # noqa: E402
+KEPT = ROOT / "target" / "walk-census"
+# What a compiler is built from.
+COMPILER = ("src", "default", "build.rs", "Cargo.toml", "Cargo.lock", "loft-ffi")
+# A program's compile is bounded, to name a hang rather than to time it: CI compiles four at once on
+# four cores, and the whole self-hosted front end is the largest.
 BOUND_SECS = 600
-HEADER = (
-    "# The walk census baseline (scripts/walk_census.py): per program, each walk it leaves on the\n"
-    "# walk table — reason, file, function, loop variable — or `-` for none, or `skip` and why.\n"
-    "# Written by `scripts/walk_census.py --bless`; a rise fails the census.\n"
-)
+# A program that holds the whole of one of the largest parts of the compiler: some minutes to a quarter of
+# an hour for one compile.  What it shares with the programs below is read there; the walks of the
+# elaborator's own files (`selfhost/src/el_*.loft`) are read nowhere here.
+TOO_LARGE = {
+    "selfhost/bench/lil_elab.loft", "selfhost/bench/lil_middle.loft", "selfhost/bench/lil_vm.loft",
+    "selfhost/bench/run_front.loft", "selfhost/bench/run_tests.loft", "selfhost/compare/passed.loft",
+    "selfhost/front/create.loft", "selfhost/front/elab.loft", "selfhost/front/loft.loft",
+}
 
 
 def programs():
@@ -71,7 +82,7 @@ def programs():
                              capture_output=True, text=True, check=True).stdout.split()
     for rel in sorted(tracked):
         path = ROOT / rel
-        if rel.startswith("selfhost/front/cells/") or not path.is_file():
+        if rel.startswith("selfhost/front/cells/") or rel in TOO_LARGE or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if any(re.match(r"fn main\s*\(", line) for line in text.splitlines()):
@@ -82,8 +93,6 @@ def programs():
 def grown(progs, since):
     """`(program, files then, files now)` where a program that was there at `since` now reaches
     many more files: a `use` of one small function can bring in a whole front end."""
-    sys.path.insert(0, str(ROOT / "selfhost" / "bench"))
-    import scratch
     out = []
     with tempfile.TemporaryDirectory() as tmp:
         packed = subprocess.run(["git", "-C", str(ROOT), "archive", since, "selfhost", "lib"], capture_output=True, check=True)
@@ -100,8 +109,6 @@ def grown(progs, since):
 def reached(progs, since):
     """Those of `progs` with a file changed since `since` among their sources, or a `use` of one
     that is gone."""
-    sys.path.insert(0, str(ROOT / "selfhost" / "bench"))
-    import scratch
     names = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", since, "--", "*.loft"],
                            capture_output=True, text=True, check=True).stdout.splitlines()
     changed = {str(ROOT / n) for n in names}
@@ -116,148 +123,205 @@ def reached(progs, since):
     return out
 
 
-def read_baseline():
-    """program -> ("skip", reason) or ("walks", Counter of walk keys)."""
-    base = {}
-    if not BASELINE.exists():
-        return base
-    for line in BASELINE.read_text(encoding="utf-8").splitlines():
-        if not line or line.startswith("#"):
-            continue
-        cols = line.split("\t")
-        prog, rest = cols[0], cols[1:]
-        if rest and rest[0] == "skip":
-            base[prog] = ("skip", rest[1] if len(rest) > 1 else "")
-            continue
-        kind, walks = base.setdefault(prog, ("walks", Counter()))
-        if rest and rest[0] != "-":
-            walks[tuple(rest)] += 1
-    return base
-
-
 def lib_args(prog):
-    """The `--lib` directories the program's `// @ARGS:` header names, as its own test passes them."""
+    """The `--lib` directories the program's `// @ARGS:` header names, as its own test passes them, and
+    behind them those a build of the self-hosted tools passes."""
     text = (ROOT / prog).read_text(encoding="utf-8", errors="replace")
     words = [w for line in re.findall(r"(?m)^// @ARGS:(.*)$", text) for w in line.split()]
-    return [a for flag, value in zip(words, words[1:]) if flag == "--lib" for a in (flag, value)]
+    named = [value for flag, value in zip(words, words[1:]) if flag == "--lib"]
+    tools = [Path(d).relative_to(ROOT).as_posix() for d in scratch.selfhost_lib_dirs(ROOT)]
+    return [a for value in named + tools for a in ("--lib", value)]
 
 
-def census(loft, prog):
-    """(prog, Counter of walk keys) or (prog, None, the last error line)."""
+def git(*args, **kw):
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, encoding="utf-8", **kw)
+
+
+def base_commit(name):
+    """The commit whose compiler is the older one: `name`, or the commit of `main` this tree stands on,
+    and on `main` itself the one before."""
+    if name is None:
+        head = git("rev-parse", "HEAD").stdout.strip()
+        name = git("merge-base", "HEAD", "origin/main").stdout.strip()
+        if name == head:
+            name = "HEAD^1"
+    sha = git("rev-parse", "--verify", "--quiet", f"{name}^{{commit}}").stdout.strip()
+    if not sha:
+        sys.exit(f"walk census: there is no commit {name or 'of origin/main'} here: fetch it, or name one with --base")
+    return sha
+
+
+def loft_of(sha):
+    """The loft GitHub built of `sha`, or of one of the five commits before it, and that commit."""
+    said = ""
+    for at in git("rev-list", "--first-parent", "-n", "6", sha).stdout.split():
+        there = KEPT / at[:12]
+        loft = there / "target" / "release" / ("loft.exe" if os.name == "nt" else "loft")
+        if not loft.exists():
+            for old in KEPT.iterdir() if KEPT.is_dir() else ():
+                git("worktree", "remove", "--force", str(old))
+            git("worktree", "add", "--force", "--detach", str(there), at, check=True)
+            got = subprocess.run([sys.executable, str(there / "scripts" / "lil_tools_fetch.py"), "loft"],
+                                 cwd=there, capture_output=True, text=True, encoding="utf-8")
+            said = said or (got.stdout + got.stderr).strip()
+        if loft.exists():
+            return str(loft), at
+    sys.exit(f"walk census: no loft of {sha[:10]} or of the five commits before it to compare with: {said}\n"
+             "Build one there and name it with --base-loft")
+
+
+def copy_of_programs(to):
+    """The tracked `.loft` programs and their libraries, as they are in this tree, below `to`."""
+    for rel in git("ls-files", "-z", "selfhost", "lib", check=True).stdout.split("\0"):
+        if rel and (ROOT / rel).is_file():
+            (to / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, to / rel)
+
+
+def no_c(tmp):
+    """A C compiler that writes what it is asked for, empty."""
+    cc = Path(tmp) / "no-c"
+    cc.write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done\n', encoding="utf-8", newline="\n")
+    cc.chmod(0o755)
+    return str(cc)
+
+
+class Said:
+    """What one compiler said of one program: the walks on the table by file, line and loop variable, each with
+    its reason, and, where it refused the program, its first error and the lines of all of them."""
+
+    def __init__(self, walks=None, refused=None, at=()):
+        self.walks, self.refused, self.at = walks or {}, refused, at
+
+
+def census(loft, prog, tree, cc):
+    """What `loft` says of `prog` in `tree`."""
     with tempfile.TemporaryDirectory() as tmp:
         loud = Path(tmp) / "loud.tsv"
-        env = {**os.environ, "LOFT_NO_NATIVE_LIBS": "1", "LOFT_NO_CACHE": "1",
+        env = {**os.environ, "LOFT_NO_NATIVE_LIBS": "1", "LOFT_NO_CACHE": "1", "CC": cc,
                "LOFT_WALK_LOUD": str(loud), "LOFT_TIMEOUT": str(BOUND_SECS)}
         started = time.monotonic()
+        late = Said(refused=f"did not finish compiling in {BOUND_SECS} s")
         try:
-            proc = subprocess.run([loft, *lib_args(prog), "--native-emit", "/dev/null", prog], cwd=ROOT, env=env,
-                                  capture_output=True, text=True, timeout=BOUND_SECS + 30)
+            proc = subprocess.run([loft, *lib_args(prog), "--native-emit", os.devnull, prog], cwd=tree, env=env,
+                                  capture_output=True, text=True, encoding="utf-8", timeout=BOUND_SECS + 30)
         except subprocess.TimeoutExpired:
-            return prog, None, f"did not finish compiling in {BOUND_SECS} s"
+            return late
         if proc.returncode != 0 and time.monotonic() - started >= BOUND_SECS:
-            return prog, None, f"did not finish compiling in {BOUND_SECS} s"
-        if proc.returncode != 0:
-            last = [l for l in proc.stderr.splitlines() if l.strip()][-1:] or ["no output"]
-            return prog, None, f"exit {proc.returncode}: {last[0][:160]}"
-        seen = set()
-        if loud.exists():
-            for line in loud.read_text(encoding="utf-8").splitlines():
-                cols = line.split("\t")
-                if len(cols) < 4:
-                    continue
+            return late
+        walks = {}
+        for line in loud.read_text(encoding="utf-8").splitlines() if loud.exists() else ():
+            cols = line.split("\t")
+            if len(cols) >= 4:
                 reason, at, function, var = cols[:4]
-                file = at.rsplit(":", 1)[0]
-                try:
-                    file = Path(file).resolve().relative_to(ROOT).as_posix()
-                except ValueError:
-                    pass
-                if file.startswith("default/"):
-                    continue
-                seen.add(((reason, file, function, var), at))
-        # A walk names itself once per compile of its function: a key counts the distinct
-        # lines, so two loops of one function with one variable name stay two.
-        return prog, Counter(key for key, _ in seen), None
+                file, line_nr = place(tree, at)
+                # The compiler's own standard library lies outside the tree.
+                if file and not file.startswith("default/"):
+                    # The line and the name in the source: a number behind the name, and the name of
+                    # an instance, are the compiler's own.  A walk names itself once per compile of
+                    # its function, so what stands there is a set.
+                    walks.setdefault((file, line_nr, var.split("#")[0]), {})[function, var] = reason
+        if proc.returncode == 0:
+            return Said(walks)
+        errors = re.findall(r"^error[^\n]*\n\s*--> (.+?:\d+):\d+$", proc.stderr, re.M)
+        said = [l.strip() for l in proc.stderr.splitlines() if l.strip()]
+        first = next((l for l in said if l.startswith("error")), said[-1] if said else "no output")
+        return Said(walks, f"exit {proc.returncode}: {first[:160].strip()}", [place(tree, at) for at in errors])
 
 
-def write_baseline(results, base):
-    rows = []
-    for prog in sorted(results):
-        walks, err = results[prog]
-        if walks is None:
-            old = base.get(prog)
-            reason = old[1] if old and old[0] == "skip" else err
-            rows.append(f"{prog}\tskip\t{reason}")
-        elif not walks:
-            rows.append(f"{prog}\t-")
-        else:
-            for key in sorted(walks.elements()):
-                rows.append("\t".join((prog, *key)))
-    BASELINE.write_text(HEADER + "\n".join(rows) + "\n", encoding="utf-8")
+def place(tree, at):
+    """`file:line` as the file below `tree`, or None, and the line."""
+    file, line = at.rsplit(":", 1)
+    try:
+        return (Path(tree) / file).resolve().relative_to(tree).as_posix(), int(line)
+    except ValueError:
+        return None, int(line)
+
+
+def function_at(tree, file, line):
+    """The function that line `line` of `file` stands in, as its name and where it begins."""
+    lines = (Path(tree) / file).read_text(encoding="utf-8").splitlines()[:line]
+    for nr in range(len(lines), 0, -1):
+        if m := re.match(r"(?:pub\s+)?fn\s+(\w+)", lines[nr - 1]):
+            return file, m[1], nr
+    return file, "", 0
+
+
+def judge(results, tree):
+    """`results`: program -> (older, newer), each a `Said`.  The findings, what is not compared, how many
+    programs that leaves out whole, and how many walks left the table."""
+    findings, apart, whole, gone = [], [], 0, 0
+    lost, unread_in = {}, {}  # A file that many programs hold is named once, with those programs.
+    for prog, (was, now) in sorted(results.items()):
+        if was.refused and not (was.walks and was.at and all(f for f, _ in was.at)):
+            apart.append(f"  {prog}: the older loft: {was.refused}" + (f"; this one: {now.refused}" if now.refused else ""))
+            whole += 1
+            continue
+        if now.refused:
+            findings.append(f"  {prog}: {now.refused}, where the older loft compiles " + ("the most of it" if was.refused else "it"))
+            continue
+        unread = {function_at(tree, *at) for at in was.at}
+        for file, name, _ in unread:
+            unread_in.setdefault((file, name or "the top level", was.refused), []).append(prog)
+        for key in sorted(now.walks):
+            file, line, var = key
+            at = function_at(tree, file, line)
+            more = 0 if at in unread else len(now.walks[key]) - len(was.walks.get(key, ()))
+            why = " or ".join(sorted(set(now.walks[key].values())))
+            if more > 0:
+                lost.setdefault(f"  {why} — {file}:{line}, {at[1]}, loop variable {var}", []).append(prog)
+        gone += sum(max(0, len(at) - len(now.walks.get(key, ()))) for key, at in was.walks.items())
+    apart += [f"  {name} in {file}, reached by {named(at)}: the older loft: {why}" for (file, name, why), at in sorted(unread_in.items())]
+    findings += [f"{loop}: in {named(at)}" for loop, at in lost.items()]
+    return findings, apart, whole, gone
+
+
+def named(progs):
+    return progs[0] + (f" and {len(progs) - 1} more" if len(progs) > 1 else "")
 
 
 def main():
-    if {"-h", "--help"} & set(sys.argv[1:]):
-        print(__doc__.split("\n\nWhy")[0])
-        return 0
-    args = sys.argv[1:]
-    bless = "--bless" in args
-    since = args[args.index("--changed") + 1] if "--changed" in args[:-1] else None
-    if "--changed" in args and (bless or since is None):
-        print("walk_census: --changed takes a commit, and a baseline is written from the whole census", file=sys.stderr)
-        return 2
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--base", metavar="REF")
+    ap.add_argument("--base-loft", metavar="LOFT")
+    o = ap.parse_args()
     loft = os.path.abspath(os.environ.get("LOFT_BIN") or str(ROOT / "target" / "release" / "loft"))
-    if not Path(loft).exists():
-        print(f"walk_census: no loft at {loft}: build it, or name one with LOFT_BIN=<loft>.",
-              file=sys.stderr)
-        return 2
-    base = read_baseline()
+    for exe in filter(None, (loft, o.base_loft)):
+        if not Path(exe).exists():
+            print(f"walk census: no loft at {exe}: build it, or name one with LOFT_BIN=<loft>.", file=sys.stderr)
+            return 2
+    base = base_commit(o.base)
     progs = programs()
-    todo = [p for p in progs if base.get(p, ("walks",))[0] != "skip"]
-    if since:
-        todo = reached(todo, since)
-        for p, then, now in grown(todo, since):
-            print(f"walk census: {p} now reaches {now} files, {then} at {since[:10]}: is that meant?  A small "
-                  f"function it needs may belong in a file of its own")
-        print(f"walk census: {len(todo)} of {len(progs)} selfhost programs reach a changed file" + "".join(f"\n  {p}" for p in todo), flush=True)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        done = list(pool.map(lambda p: census(loft, p), todo))
-    results = {prog: (walks, err) for prog, walks, err in done}
-    for p in progs:
-        if p not in results and p in base:
-            results[p] = (None, base[p][1])
-
-    rises, notes = [], []
-    for prog, walks, err in done:
-        old = base.get(prog)
-        if walks is None:
-            rises.append(f"  {prog}: {err} — the census cannot count it; `--bless` records it "
-                         f"as skipped, with this reason")
-            continue
-        if old is None:
-            notes.append(f"  new program {prog}: {sum(walks.values())} walk(s) on the table")
-            continue
-        for key in sorted((walks - old[1]).elements()):
-            rises.append(f"  {prog}: {key[0]} — {key[1]}, {key[2]}, loop variable {key[3]}")
-        gone = sum((old[1] - walks).values())
-        if gone:
-            notes.append(f"  {prog}: {gone} walk(s) left the table")
-    for prog in sorted(set(base) - set(progs)):
-        notes.append(f"  {prog}: no longer an entry program")
-
-    if bless:
-        write_baseline(results, base)
-        print(f"walk census: wrote {BASELINE.relative_to(ROOT)} ({len(progs)} programs)")
+    for p, then, now in grown(reached(progs, base), base):
+        print(f"walk census: {p} now reaches {now} files, {then} at {base[:10]}: is that meant?  A small "
+              f"function it needs may belong in a file of its own")
+    if not o.base_loft and git("diff", "--quiet", base, "--", *COMPILER).returncode == 0:
+        print(f"walk census: nothing to compare: the compiler is that of {base[:10]}")
         return 0
-    if notes:
-        print("walk census: changes that pass; record them with `make walk-census-bless`:")
-        print("\n".join(notes))
-    if rises:
-        print("walk census: walks the baseline does not hold — a change proves less than before, "
-              "and these loops now step on the run-time table (R-WalkPlain):", file=sys.stderr)
-        print("\n".join(rises), file=sys.stderr)
+    older, at = (os.path.abspath(o.base_loft), o.base_loft) if o.base_loft else loft_of(base)
+    with tempfile.TemporaryDirectory(prefix="loft-walk-census-") as tmp:
+        tree = (Path(tmp) / "tree").resolve()
+        tree.mkdir()
+        copy_of_programs(tree)
+        cc = no_c(tmp)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            asked = {p: [pool.submit(census, exe, p, tree, cc) for exe in (older, loft)] for p in progs}
+            results = {p: tuple(f.result() for f in two) for p, two in asked.items()}
+        findings, apart, whole, gone = judge(results, tree)
+    print(f"walk census: {len(progs) - whole} of {len(progs)} selfhost programs compared with the loft of "
+          f"{at[:10] if not o.base_loft else at}" + (f"; {gone} walk(s) left the table" if gone else ""))
+    print(f"walk census: too large for this check: {', '.join(sorted(TOO_LARGE))}")
+    if apart:
+        print("NOT COMPARED:\n" + "\n".join(apart))
+    if findings:
+        print("walk census: this compiler proves less than the older one of the same programs; these loops "
+              "now step on the run-time table (R-WalkPlain):", file=sys.stderr)
+        print("\n".join(findings), file=sys.stderr)
         print("Find what stopped proving them with `LOFT_WALK_LOUD=1 loft --native-emit /dev/null "
-              "<program>`; if the loss is deliberate, `make walk-census-bless` in the same commit.",
-              file=sys.stderr)
+              "<program>`, with both compilers.", file=sys.stderr)
+        return 1
+    if whole * 2 > len(progs):
+        print("walk census: most programs could not be compared, so this says nothing about the compiler", file=sys.stderr)
         return 1
     return 0
 

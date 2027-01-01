@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: reads the Rust writer's overflow memo — its `--native` runs as `--native-rust`.
 //! @PLN157 § V-ao (`@FR-R-Invariant`) — the EMISSION pins.  An integer chain a loop cannot
 //! change (`+ - * neg & | ^` over literals and variables the loop neither rebinds nor lets
 //! escape) is evaluated at its first use and answered from a memo after; the memo is

@@ -174,6 +174,8 @@ slower than the compiled program on the same code. So:
   looking. A copy or allocation still in the compiled code is usually a rule that declined it
   for a nameable reason; ask the rules (their traces) before accepting any cost as the price of
   the language. `make decline-census` lists those declines per rule.
+- **A walk in loft whose state holds the program.** A record literal copies what it is given, so
+  every walk that starts copies every definition. Give the program beside the state, as a parameter.
 - **Small steps on a routine still a factor off.** Five or ten percent at a time on a routine
   several times slower than its twin means the work is going into the wrong part. First see
   where the gap actually lives (`make c-profile`: where the routine's time goes in the C

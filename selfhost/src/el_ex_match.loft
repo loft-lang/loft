@@ -723,7 +723,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   null_pattern_arm = false;
   last_unguarded = true;
   tuple_joined = false;
-  // `@FR-M-Total`: what each unguarded arm over a scalar takes.
+  // `@FR-M-Total`, `@FR-M-Match`: what each unguarded pattern takes.
   covers: vector<el_ex_cover::Cover> = [];
   any_wild = false;
   hoisted_caps: vector<ir::Node> = [];
@@ -892,11 +892,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         if guard == null && !wild {
           for cvn in arm_cov {
-            if covered.contains(cvn) {
-              if !e.first_pass {
-                el::diag_warn(e, "unreachable-match-arm", e.p.nodes[an].at, "unreachable arm: {cvn} already matched");
-              }
-            } else {
+            if !covered.contains(cvn) {
               covered += [cvn];
             }
           }
@@ -934,8 +930,13 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         if last_unguarded && len([for p0 in pats if pat_is_null(e, p0) { 1 }]) > 0 {
           null_pattern_arm = true;
         }
-        if scalar_subject && last_unguarded {
-          covers += [for cp in pats { el_ex_cover::cover_of(e, cp, st) }];
+        if scalar_subject || !e.first_pass {
+          en_cov = if sd >= 0 { sd } else { match st { TyEnum { n: een } => een, _ => -1 } };
+          arm_covers = [for cp in pats { if en_cov >= 0 { el_ex_cover::variant_cover(e, cp, en_cov, st) } else { el_ex_cover::cover_of(e, cp, st) } }];
+          el_ex_cover::warn_unreachable(e, covers, arm_covers, e.p.nodes[an].at);
+          if last_unguarded {
+            covers += arm_covers;
+          }
         }
         was_unsettled = unsettled(result);
         expected = next_arm_expects(e, result);
@@ -1632,10 +1633,12 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         // `tuple-arm ::= tuple-pattern [ guard ] '=>' expression`: the guard read after the
         // pattern, its bindings in scope; the bindings then stay apart from the body, for the
         // chain to run them ahead of the guard (`chain_pattern_arms`).
+        arm_covers = [for rp in [pat0] + pats[1..] { if rp < 0 { el_ex_cover::CvEvery } else { el_ex_cover::cover_of(e, rp, ir::TyTuple { elems: elems }) } }];
+        if !after_total {
+          el_ex_cover::warn_unreachable(e, covers, arm_covers, e.p.nodes[an].at);
+        }
         if guard == null {
-          for rp in [pat0] + pats[1..] {
-            covers += [if rp < 0 { el_ex_cover::CvEvery } else { el_ex_cover::cover_of(e, rp, ir::TyTuple { elems: elems }) }];
-          }
+          covers += arm_covers;
         }
         tg: ir::Node? = null;
         if guard != null {
@@ -2117,6 +2120,8 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
   out: vector<SMArm> = [];
   // `@FR-M-Total`: the unguarded patterns, and whether one of them takes every record.
   open_pats: vector<integer> = [];
+  // The same patterns, as `el_ex_cover::warn_unreachable` compares them.
+  covers: vector<el_ex_cover::Cover> = [];
   total = false;
   for an in arms {
     match e.p.nodes[an] {
@@ -2182,8 +2187,13 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
             alts = patched;
           }
         }
+        arm_covers = [for sp in spats { el_ex_cover::whole_cover(e, sp, pd) }];
+        if !any_wild {
+          el_ex_cover::warn_unreachable(e, covers, arm_covers, e.p.nodes[an].at);
+        }
         if guard == null {
           open_pats += spats;
+          covers += arm_covers;
         }
         ug: ir::Node? = null;
         if guard != null {

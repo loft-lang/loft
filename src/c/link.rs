@@ -12,7 +12,7 @@
 //! type table, each function value's number and dispatcher arm, each dispatcher.  A name no unit
 //! of the link defines fails the link, loudly, never as a wrong number.
 
-use super::{Cx, c_ident, c_name};
+use super::{Cx, FnDupsScope, c_ident, c_name};
 use crate::data::{Data, DefType};
 use crate::database::{BASE_TYPES, NumberRange, Parts, Stores};
 use crate::per_file::{RECIPE_OPEN, from_c_ident};
@@ -185,6 +185,8 @@ pub(crate) fn seeded_functions(data: &Data, stores: &Stores) -> Vec<u32> {
     if s.fns.is_empty() {
         return out;
     }
+    // One duplicate-name table for every function named, not one per name.
+    let _fn_dups = FnDupsScope::enter(data);
     let by_name: HashMap<String, u32> = (0..data.definitions())
         .filter(|&d| matches!(data.def(d).def_type(), DefType::Function))
         .map(|d| (c_name(data, d), d))

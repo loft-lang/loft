@@ -135,6 +135,21 @@ comparing:
 | `lil_elab` (`selfhost/bench/lil_elab.loft`) | `557.7 s` / `3,677 MiB` / `~99 MB` | **Reached `6,144 MiB` RSS cap** in stage `lil_elab` at `126.5 s` (`6,145 MiB`). | **Reached `6,144 MiB` RSS cap** in stage `cgen` at `569.3 s` (`6,144 MiB`, 0 construct refusals before cap; production builds compile `lil_elab` per-file). |
 | `loft` (`selfhost/front/loft.loft`) | superset of all four stages (`lil_cli` imports `el`, `scope*`, `loft_vm`, `loft_cgen`) | Supersets `lil_elab` + `lil_middle` + `lil_vm` + `cgen` whole-program closures; bounded by the same `6,144 MiB` whole-program RSS cap until per-file compilation and `fill_hand_ons` / definition-copying reductions land. | Same whole-program cap as `lil_middle` / `lil_elab`. |
 
+#### L3 self-compile and `C(S2) = C(S1)` verification (2026-12-31, base `6ad7f5d8ad` / `59641ec2f5`)
+
+With the four P0 `cgen` front-end blockers and the C-writer `loft_tup_` / comprehension / `OpGetDbRef`
+defects cured, `selfhost/front/cgen.loft` builds end-to-end through loft-in-loft (`S1` → `cc` →
+`cgen_self`, `S2`) and reaches the byte-for-byte fixpoint `C(S2) = C(S1)`:
+
+| Stage / Check | Command / Corpus | Time | Peak RSS | Verdict |
+|---|---|---|---|---|
+| `S1` front end (`lil_elab`) | `lil_elab --emit-raw --mode pure --no-warnings` over 5-lib `selfhost/front/cgen.loft` (`cgen.raw.store`, `88 MB`) | `1,126.2 s` (`461 s` with `--ship`) | `4,222.6 MiB` (`2,919 MiB` with `--ship`) | **0 errors, 0 refusals (`rc=0`)** |
+| `S1` middle end (`lil_middle`) | `lil_middle --close cgen.raw.store cgen.closed.store std.store` | `923.8 s` | `8,893.6 MiB` (`snap_codes` × 38 in `close_program_live`) | **0 refusals (`rc=0`)** |
+| `S1` C writer (`cgen`) | `LOFT_C_UNITS=1 cgen cgen.closed.store cgen_self_split.c src/c` (`148` split C units) | `446.6 s` | `4,290.6 MiB` | **0 refusals (`rc=0`)** |
+| Host C11 build (`cc`) | `cc -O1 -std=c11` across `148` split units (20 workers) + link (`crt.c`) → `cgen_self` | `45.4 s` | `< 300 MiB/worker` | **0 C errors (`rc=0`, working `cgen_self`)** |
+| `S2` corpus parity (`cgen_self` vs Rust-built `cgen`, plus `cc` + run) | 10 programs (`01-integers`, `05-enums`, `06-structs`, `09-lambdas`, `11-vectors`, `1001-any-all-count-if-closure-predicate`, `1026-generic-discharged-null-return`, `Slice-Value`, `H-Stride`, `F-Ret`) | `~68 s` total | `< 200 MiB` | **10 / 10 byte-for-byte identical (`0` differing bytes), all 10 compile & run (`rc=0`)** |
+| **`C(S2) = C(S1)` self-emit fixpoint** | `cgen_self --ship cgen.closed.store` (`507.5 s`, `3,460.4 MiB`) vs Rust-built `cgen --ship cgen.closed.store` (`376.3 s`, `3,407.4 MiB`) | `507.5 s` vs `376.3 s` | `3,460.4 MiB` vs `3,407.4 MiB` | **Byte-for-byte identical: `1,065,196` lines, `51,967,851` bytes (`0` differing bytes)** |
+
 ### P1 — `make seed --tools`: the whole toolchain as C (S)
 
 Extend the runner seed to the toolchain.  Nothing of the runner seed changes; `--tools` adds

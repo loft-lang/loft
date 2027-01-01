@@ -5,8 +5,7 @@ name: Release gate
 #
 # Why a dispatch and not the schedule.  The nightlies answer "is main healthy?" on a
 # clock nobody controls: GitHub queues scheduled runs behind everything else, and the
-# 03:00 UTC daily has STARTED anywhere between 03:34 and 14:45 (measured over
-# 2026-08-16..09-04).  They also test whatever `main` is at that moment, never the
+# nightly run starts hours late.  They also test whatever `main` is at that moment, never the
 # commit about to be tagged.  And a PR's CI is deliberately narrower than the
 # nightly — its macOS and Windows legs are placeholders, the differential oracle is
 # off its path, and seven jobs are advisory (visible, never required) — so a change
@@ -58,12 +57,8 @@ on:
   workflow_dispatch:
   push:
     branches: [release-gate-probe]
-  # The weekly run is the STABILITY METER's (STABILITY_ROADMAP.md § The owner's directive:
-  # "release gate green"), not release evidence — a release still dispatches the gate on its
-  # own candidate.  Without it the meter had no timeline at all: three runs in six weeks, none
-  # green, and eighteen days with no run to read.  Monday, after the daily's window.
-  schedule:
-    - cron: '20 16 * * 1'
+  # The weekly answer of the STABILITY METER (STABILITY_ROADMAP.md § The owner's directive: "release
+  # gate green") is the weekly night of nightly.yml, whose parts are these legs.
 
 # Two dispatches on the same ref queue; a release run is never cancelled by a newer
 # one.  A cancelled gate proves nothing and a re-run costs an hour.
@@ -122,14 +117,14 @@ jobs:
     uses: ./.github/workflows/repro-build.yml
     secrets: inherit
 
-  # Every optimisation both backends run, on against off.  The weekly run asks those that were
-  # added or changed since the last one; a release asks all of them.  This is the comparison's only
-  # run on a clock, so `advisory-failures.yml` reads this leg's reds out of the gate's run.
+  # Every optimisation both backends run, on against off.  A release asks all of them; the
+  # weekly night of nightly.yml those that were added or changed.  `advisory-failures.yml` reads
+  # this leg's reds out of the gate's run.
   switches:
     name: switch-ab.yml
     uses: ./.github/workflows/switch-ab.yml
     with:
-      what: ${{ github.event_name == 'schedule' && 'changed' || 'all' }}
+      what: all
 
   # A consumer's red is either loft moving under it or the consumer's own tip; which one
   # is read from its job, and a red that is the consumer's own is waived on the record

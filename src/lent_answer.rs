@@ -44,13 +44,16 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
         if sites.is_empty() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
+        // Made while this body is still in place: a function may walk an answer of its own.
         for site in &sites {
-            let twin = *callees
+            callees
                 .twins
                 .entry(site.callee)
                 .or_insert_with(|| lent_body(data, site.callee, &callees.masks[&site.callee]));
-            retarget(&mut code, site, twin);
+        }
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
+        for site in &sites {
+            retarget(&mut code, site, callees.twins[&site.callee]);
             if let Some(v) = site.answer {
                 let vars = &mut data.bodies[d_nr as usize].variables;
                 let tp = with_roots(vars.tp(v), &site.roots);
@@ -553,7 +556,7 @@ fn lendable(data: &Data, f: u32) -> Result<Vec<usize>, &'static str> {
     let buf = vars.var(def.attributes()[buf_at].var_name());
     let mut masked: Vec<usize> = Vec::new();
     let mut code = data.body(f).code().clone();
-    lend_exits(&mut code, &Exits::new(data, f, buf), &mut masked);
+    lend_exits(&mut code, true, &Exits::new(data, f, buf), &mut masked);
     if masked.is_empty() {
         return Err("no exit answers a place in a parameter");
     }
@@ -687,16 +690,33 @@ fn home_of(
 }
 
 /// Every exit that empties the buffer, copies a place into it and answers it, answers the place.
-fn lend_exits(n: &mut Value, e: &Exits, masked: &mut Vec<usize>) {
-    if let Value::Block(b) = n.unspan_mut() {
-        lend_list(&mut b.operators, e, masked);
-    } else if let Value::Insert(items) = n.unspan_mut() {
-        lend_list(items, e, masked);
+///
+/// `answers`: the value of `n` is the function's answer.  A body that releases a local of its own
+/// at its end runs its arms as a statement and then answers the buffer, and an arm there that
+/// left the buffer empty would answer nothing.
+fn lend_exits(n: &mut Value, answers: bool, e: &Exits, masked: &mut Vec<usize>) {
+    match n.unspan_mut() {
+        Value::Block(b) => lend_list(&mut b.operators, answers, e, masked),
+        Value::Insert(items) => lend_list(items, answers, e, masked),
+        Value::If(test, then, otherwise) => {
+            lend_exits(test, false, e, masked);
+            lend_exits(then, answers, e, masked);
+            lend_exits(otherwise, answers, e, masked);
+        }
+        Value::Return(inner) => lend_exits(inner, true, e, masked),
+        other => other.for_each_child_mut(&mut |c| lend_exits(c, false, e, masked)),
     }
-    n.for_each_child_mut(&mut |c| lend_exits(c, e, masked));
 }
 
-fn lend_list(ops: &mut Vec<Value>, e: &Exits, masked: &mut Vec<usize>) {
+fn lend_list(ops: &mut Vec<Value>, answers: bool, e: &Exits, masked: &mut Vec<usize>) {
+    lend_copy(ops, answers, e, masked);
+    let last = ops.len().wrapping_sub(1);
+    for (i, o) in ops.iter_mut().enumerate() {
+        lend_exits(o, answers && i == last, e, masked);
+    }
+}
+
+fn lend_copy(ops: &mut Vec<Value>, answers: bool, e: &Exits, masked: &mut Vec<usize>) {
     let Some(k) = ops
         .iter()
         .rposition(|o| e.on_buffer(o, e.append) || e.on_buffer(o, e.replace))
@@ -717,7 +737,7 @@ fn lend_list(ops: &mut Vec<Value>, e: &Exits, masked: &mut Vec<usize>) {
         return;
     }
     let (_, after) = ops.split_at_mut(k + 1);
-    if !answers_after(after, e, &place) {
+    if !answers_after(after, answers, e, &place) {
         return;
     }
     ops.drain(if clears { k } else { k - 1 }..=k);
@@ -729,7 +749,7 @@ fn lend_list(ops: &mut Vec<Value>, e: &Exits, masked: &mut Vec<usize>) {
 }
 
 /// `after` releases what the body made and answers the buffer: it answers `place` instead.
-fn answers_after(after: &mut [Value], e: &Exits, place: &Value) -> bool {
+fn answers_after(after: &mut [Value], answers: bool, e: &Exits, place: &Value) -> bool {
     let Some((last, frees)) = after.split_last_mut() else {
         return false;
     };
@@ -742,12 +762,12 @@ fn answers_after(after: &mut [Value], e: &Exits, place: &Value) -> bool {
         return false;
     }
     match last.unspan_mut() {
-        Value::Insert(items) => answers_after(items, e, place),
+        Value::Insert(items) => answers_after(items, answers, e, place),
         Value::Return(inner) if var_of(inner) == Some(e.buf) => {
             **inner = place.clone();
             true
         }
-        Value::Var(x) if *x == e.buf => {
+        Value::Var(x) if answers && *x == e.buf => {
             *last = place.clone();
             true
         }
@@ -777,7 +797,7 @@ fn lent_body(data: &mut Data, f: u32, mask: &Result<Vec<usize>, &'static str>) -
         .map(|&p| vars.var(data.def(t).attributes()[p].var_name()))
         .collect();
     let mut code = std::mem::replace(&mut data.bodies[t as usize].code, Value::Null);
-    lend_exits(&mut code, &Exits::new(data, f, buf), &mut Vec::new());
+    lend_exits(&mut code, true, &Exits::new(data, f, buf), &mut Vec::new());
     name_parameters(&mut code, buf, &params);
     data.bodies[t as usize].code = code;
     let def = &mut data.definitions[t as usize];

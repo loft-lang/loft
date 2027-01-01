@@ -11,7 +11,7 @@
 # (R-Switch)'s both-backend clause (doc/claude/formal/rewrites.md).
 #
 # Which switches: `scripts/switch_kinds.py` reads them, there is no list here.
-#   - Every week, on one machine, as a leg of `release-gate.yml`'s weekly run (`what: changed`):
+#   - Every week, on one machine, in the weekly night of `nightly.yml` (`what: changed`):
 #     the optimisations added or changed in the last ten days, since a scheduled run may start
 #     most of a day late.  A week without any builds nothing and ends green.
 #   - For a release, as a leg of the gate that is started by hand (`what: all`): every optimisation,

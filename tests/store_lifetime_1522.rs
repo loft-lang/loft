@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: LOFT_NO_BUFFER_VETO is a switch of the Rust writer — its `--native` runs as `--native-rust` until then.
 
 //! loft#1522 — a rebind released the store its construction work-ref still named.
 //!

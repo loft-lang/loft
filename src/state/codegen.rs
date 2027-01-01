@@ -562,7 +562,7 @@ impl State {
     pub(super) fn generate_node(&mut self, node: IrNode, stack: &mut Stack, top: bool) -> Type {
         self.generate_depth += 1;
         assert!(
-            self.generate_depth <= 1000,
+            self.generate_depth <= crate::limits::TREE_DEPTH,
             "expression nesting limit exceeded at depth {}",
             self.generate_depth
         );

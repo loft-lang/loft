@@ -387,6 +387,9 @@ jobs:
       - name: When weekly work is overdue, and that it opens one issue
         if: always()
         run: python3 scripts/weekly_test.py
+      - name: The nightly run by its parts, and its one result
+        if: always()
+        run: python3 scripts/nightly_test.py
       - name: What a combined test must keep, and what counts as a duplicate
         if: always()
         run: python3 scripts/suite_curate_test.py
@@ -441,6 +444,7 @@ jobs:
     timeout-minutes: 30
     env:
       LOFT_BIN: ./target/release/loft
+      GH_TOKEN: ${{ github.token }}   # reads the loft of main that the walk census compares with
     strategy:
       fail-fast: false
       matrix:
@@ -566,7 +570,7 @@ jobs:
       # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
       # where a CI run builds its own.
       CI: ''
-      PACKAGES: ca-certificates gcc git libc6-dev make python3
+      PACKAGES: ca-certificates gcc git jq libc6-dev make python3
     steps:
       # The mirror gives these 96 MB in two seconds or in seven minutes.  They are kept under the
       # list of files apt asks for, so a newer version of one is fetched and kept anew.

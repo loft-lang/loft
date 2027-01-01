@@ -722,14 +722,19 @@ pub fn check_worker_carriers(e: el::El) {
   e.carriers = [];
   // (`runs`: each function asked, flattened with the parameters it hands to a worker.)
   ks = Keeps { fn_nr: [] };
+  // A queue read by a cursor: which functions are asked does not hang on the order, and a pop
+  // would copy every one still waiting.
   queue: vector<integer> = [for r in records if r.callee >= 0 { r.callee }];
+  asked: vector<boolean> = [for _ in e.b.data.definitions { false }];
+  at = 0;
   #ends "each callee is asked once"
-  while len(queue) > 0 {
-    fq = queue[len(queue) - 1]!;
-    queue = [for q in queue if q#index < len(queue) - 1 { q }];
-    if ks.fn_nr.contains(fq) || fq < 0 || fq >= len(e.b.data.definitions) {
+  while at < len(queue) {
+    fq = queue[at]!;
+    at += 1;
+    if fq < 0 || fq >= len(asked) || asked[fq]! {
       continue;
     }
+    asked[fq] = true;
     ks.fn_nr += [fq];
     start = len(ks.fw_callee);
     for p in worker_params_here(e, fq, ks) {

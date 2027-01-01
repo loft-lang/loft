@@ -29,8 +29,8 @@
 name: Advisory failures
 
 on:
-  # The nightly hands its run over by id (its `red-steps-digest` job): `workflow_run` never fires
-  # for a reusable workflow, and `miri.yml` is one.
+  # A start of `miri.yml` by hand hands its run over by id (its `red-steps-digest` job): `workflow_run`
+  # never fires for a reusable workflow, and `miri.yml` is one.
   workflow_dispatch:
     inputs:
       run_id:
@@ -40,11 +40,10 @@ on:
     # consumer-main-health is the stability meter's gate (STABILITY_ROADMAP.md § The owner's
     # directive), and it was red for 25 nights with nothing on the tracker — a meter failing
     # silently.  Its reds now go into the same combined issue, grouped under its own workflow.
-    # switch-ab, the falsifier of every rewrite's switch, is the same kind of meter.  Its weekly run
-    # is a leg of "Release gate", and that leg is all the script reads of a gate run: the other legs
-    # are the nightlies', which report their own.  And "Weekly work", which watches the rest: nothing
-    # else would say it broke.
-    workflows: ["CI", "Nightly checks (UB sanitizers + toolchain matrix)", "consumer-main-health", "Release gate", "Weekly work"]
+    # "Nightly" holds the checks of `main` as its parts, and the script reports each under its own
+    # workflow; those of the libraries are left to the page of that run.  Of a "Release gate" by hand
+    # it reads the switch-ab leg, which nothing else reports.
+    workflows: ["CI", "Nightly checks (UB sanitizers + toolchain matrix)", "consumer-main-health", "Release gate", "Weekly work", "Nightly"]
     types: [completed]
 
 permissions:

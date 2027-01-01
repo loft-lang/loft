@@ -56,7 +56,6 @@ struct Pair { from: integer, to: integer }
 
 // What one body does with its closures and with the places that hold one.
 struct Places {
-  b: ir::Bundle,
   f: ir::Function,
   asked: vector<integer>,
   set_slot: integer,
@@ -118,7 +117,6 @@ fn places_of(b: ir::Bundle, d_nr: integer, asked: vector<integer>) -> Places {
   def = b.data.definitions[d_nr]!;
   def_body = b.data.bodies[d_nr]!;
   p = Places {
-    b: b,
     f: def_body.variables,
     asked: asked,
     set_slot: scope_fn::def_nr(b, "OpSetDbRef"),
@@ -126,7 +124,7 @@ fn places_of(b: ir::Bundle, d_nr: integer, asked: vector<integer>) -> Places {
     copy: scope_fn::def_nr(b, "OpCopyRecord"),
     line: def.position.line
   };
-  walk(p, def_body.code[0]!, -1);
+  walk(b, p, def_body.code[0]!, -1);
   p
 }
 
@@ -135,13 +133,13 @@ fn leave(p: Places) {
 }
 
 // Read `n`, whose value is assigned to `to`.
-fn walk(p: Places, n: ir::Node, to: integer) {
+fn walk(b: ir::Bundle, p: Places, n: ir::Node, to: integer) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var, inner } => {
       p.sets += [Bind { var: var, rhs: inner, path: p.path }];
-      note_set(p, var, inner);
-      walk(p, inner, var);
+      note_set(b, p, var, inner);
+      walk(b, p, inner, var);
     },
     NdBlock { block } => {
       // A block the compiler made of a value is no scope of the text.
@@ -152,7 +150,7 @@ fn walk(p: Places, n: ir::Node, to: integer) {
         p.blocks += 1;
         p.path += [Around { nr: p.blocks, looped: false }];
       }
-      list(p, scope_fn::children(u), to);
+      list(b, p, scope_fn::children(u), to);
       if scope {
         leave(p);
       }
@@ -161,34 +159,34 @@ fn walk(p: Places, n: ir::Node, to: integer) {
     NdLoop => {
       p.blocks += 1;
       p.path += [Around { nr: p.blocks, looped: true }];
-      list(p, scope_fn::children(u), -1);
+      list(b, p, scope_fn::children(u), -1);
       leave(p);
     },
-    NdInsert => list(p, scope_fn::children(u), to),
+    NdInsert => list(b, p, scope_fn::children(u), to),
     NdIf { cond, t, f } => {
-      walk(p, cond, -1);
-      walk(p, t, to);
-      walk(p, f, to);
+      walk(b, p, cond, -1);
+      walk(b, p, t, to);
+      walk(b, p, f, to);
     },
     NdCall { def_nr, args } => {
-      note_call(p, def_nr, args, to);
+      note_call(b, p, def_nr, args, to);
       for a in args {
-        walk(p, a, -1);
+        walk(b, p, a, -1);
       }
     },
     _ => for c in scope_fn::children(u) {
-      walk(p, c, -1);
+      walk(b, p, c, -1);
     }
   }
 }
 
-fn list(p: Places, ops: vector<ir::Node>, to: integer) {
+fn list(b: ir::Bundle, p: Places, ops: vector<ir::Node>, to: integer) {
   for o in ops {
     match scope_fn::unspan(o) {
       NdLine { n: l } => { p.line = l; },
       _ => {}
     }
-    walk(p, o, if o#index + 1 == len(ops) { to } else { -1 });
+    walk(b, p, o, if o#index + 1 == len(ops) { to } else { -1 });
   }
 }
 
@@ -197,20 +195,20 @@ fn put(p: Places, closure: Source, holder: integer, itself: boolean, by: integer
 }
 
 // A closure given to a `&` parameter: the one a parameter holds, or one that calls it.
-fn note_set(p: Places, t: integer, rhs: ir::Node) {
+fn note_set(b: ir::Bundle, p: Places, t: integer, rhs: ir::Node) {
   linked = match scope_fn::tp(p.f, t) { TyRefVar { inner } => is_closure(inner), _ => false };
   if !linked {
     return;
   }
   match scope_fn::unspan(rhs) {
-    NdCall { def_nr, args } => for q in scope_wrapped_builds::wrapped_params(p.b, def_nr) {
-      c = source(args[q] ?? ir::NdNull, p.b);
+    NdCall { def_nr, args } => for q in scope_wrapped_builds::wrapped_params(b, def_nr) {
+      c = source(args[q] ?? ir::NdNull, b);
       if c.kind != 0 {
         put(p, c, t, false, -1);
       }
     },
     _ => {
-      c = source(rhs, p.b);
+      c = source(rhs, b);
       if c.kind != 0 {
         put(p, c, t, c.kind == NAME, -1);
       }
@@ -219,18 +217,18 @@ fn note_set(p: Places, t: integer, rhs: ir::Node) {
 }
 
 // The local a struct copy reads: named, or the buffer of the call that answers it.
-fn copied(p: Places, n: ir::Node) -> integer {
+fn copied(b: ir::Bundle, p: Places, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
-    NdBlock { block } => if len(block[0]!.operators) == 0 { -1 } else { copied(p, block[0]!.operators[-1]!) },
+    NdBlock { block } => if len(block[0]!.operators) == 0 { -1 } else { copied(b, p, block[0]!.operators[-1]!) },
     NdCall { def_nr, args } => {
-      at = binds::hidden_return_buffer_attr(p.b.data.definitions[def_nr]!) ?? -1;
+      at = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!) ?? -1;
       if at < 0 { base(n) } else { base(args[at] ?? ir::NdNull) }
     },
     _ => base(n)
   }
 }
 
-fn note_call(p: Places, g: integer, args: vector<ir::Node>, to: integer) {
+fn note_call(b: ir::Bundle, p: Places, g: integer, args: vector<ir::Node>, to: integer) {
   if g == p.set_slot && len(args) > 2 && scope_fn::is_var(args[0]!) {
     x = match scope_fn::unspan(args[2]!) {
       NdCall { def_nr, args: of } if def_nr == p.closure_of && len(of) > 0 => match scope_fn::unspan(of[0]!) { NdVar { n: y } => y, _ => -1 },
@@ -242,24 +240,24 @@ fn note_call(p: Places, g: integer, args: vector<ir::Node>, to: integer) {
     }
   }
   if g == p.copy && len(args) > 1 {
-    from = copied(p, args[0]!);
+    from = copied(b, p, args[0]!);
     place = base(args[1]!);
     if from >= 0 && place >= 0 {
       p.copies += [Pair { from: from, to: place }];
       return;
     }
   }
-  if len([for a in args if hands_a_closure(p, a) { 1 }]) == 0 {
+  if len([for a in args if hands_a_closure(b, p, a) { 1 }]) == 0 {
     return;
   }
-  for h in held_through(p.b, g, p.asked) {
-    c = source(args[h.closure] ?? ir::NdNull, p.b);
+  for h in held_through(b, g, p.asked) {
+    c = source(args[h.closure] ?? ir::NdNull, b);
     if c.kind == 0 {
       continue;
     }
     lent = base(args[h.holder] ?? ir::NdNull);
     holders: vector<integer> = [];
-    if p.b.data.definitions[g]!.attributes[h.holder]!.hidden && to >= 0 {
+    if b.data.definitions[g]!.attributes[h.holder]!.hidden && to >= 0 {
       holders += [to];
       if lent >= 0 && scope_fn::is_argument(p.f, lent) {
         holders += [lent];
@@ -276,8 +274,8 @@ fn note_call(p: Places, g: integer, args: vector<ir::Node>, to: integer) {
   }
 }
 
-fn hands_a_closure(p: Places, a: ir::Node) -> boolean {
-  c = source(a, p.b);
+fn hands_a_closure(b: ir::Bundle, p: Places, a: ir::Node) -> boolean {
+  c = source(a, b);
   c.kind == RECORD || c.kind == MADE || (c.kind == NAME && is_closure(scope_fn::tp(p.f, c.v)))
 }
 
@@ -416,7 +414,7 @@ fn pass(q: Put, deep: integer) -> integer {
 }
 
 // How deep in the blocks around `q` its closure ends; -1 for one this function does not release.
-fn ends_at(p: Places, q: Put) -> integer {
+fn ends_at(b: ir::Bundle, p: Places, q: Put) -> integer {
   if q.closure.kind == RECORD {
     return pass(q, len(q.path));
   }
@@ -434,7 +432,7 @@ fn ends_at(p: Places, q: Put) -> integer {
   out = -1;
   for s in p.sets {
     if s#index < q.after && s.var == first {
-      c = source(s.rhs, p.b);
+      c = source(s.rhs, b);
       if c.kind == MADE {
         out = max(out, deep);
       } else if c.kind == RECORD {
@@ -512,7 +510,7 @@ fn refuse_in(b: ir::Bundle, d_nr: integer, def: ir::Definition, def_body: ir::Bo
   p = places_of(b, d_nr, []);
   told: vector<Pair> = [];
   for q in p.puts {
-    ends = if q.by < 0 { -1 } else { ends_at(p, q) };
+    ends = if q.by < 0 { -1 } else { ends_at(b, p, q) };
     if ends < 0 {
       continue;
     }

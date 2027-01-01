@@ -5,13 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Daily FULL run (03:00 UTC, clear of the 04:00 miri nightly).  Windows and macOS do
-  # not run per PR: they cost much and almost never regress independently of the Linux leg
-  # that does.  push-to-main and this schedule run the WHOLE matrix on every OS (see the
+  # Windows and macOS do not run per PR: they cost much and almost never regress independently
+  # of the Linux leg that does.  push-to-main and the nightly run (nightly.yml) take the WHOLE matrix on every OS (see the
   # `os` matrix in `changes`); a red there gets an agent the same day (CI_BUDGET.md
   # § The rule that decides placement).
-  schedule:
-    - cron: '0 3 * * *'
   # Run the FULL matrix — macOS and Windows included — on any branch, on demand:
   #
   #   gh workflow run ci.yml --ref <branch> -f os=macos-latest
@@ -49,6 +46,21 @@ on:
         description: 'Which runners: all, or one of ubuntu-latest / macos-latest / windows-latest'
         required: false
         default: 'all'
+        type: string
+      parallel:
+        description: 'at most this many of its test legs at once'
+        type: number
+      # What the night leaves out because this commit has its answer (scripts/nightly_plan.py): `ci`, the
+      # jobs a push to main runs too, and `link`, the static link.  `legs` and `shards` are the test legs
+      # and the sweep's shards among them that got no answer, as JSON lists, and run all the same.
+      kept:
+        description: 'the groups of jobs that this commit has an answer of: ci, link'
+        type: string
+      legs:
+        description: 'with ci in kept: the test legs to run, [{"os": …, "shard": …}]'
+        type: string
+      shards:
+        description: 'with ci in kept: the shards of the C sweep to run'
         type: string
 
 # A new push to the same PR/branch obsoletes the running matrix — cancel it
@@ -136,6 +148,8 @@ jobs:
       # the `test` job's matrix consumes it via fromJSON.
       - id: osmatrix
         shell: bash
+        env:
+          ONLY_LEGS: ${{ inputs.legs }}
         run: |
           # @CI_BUDGET — a PR runs the full suite on UBUNTU ONLY.
           #
@@ -170,7 +184,9 @@ jobs:
           # (the last branch below); the PR's required contexts are the placeholders.
           # `inputs.os` is set by a dispatch or by the release gate's call and is
           # empty on every other event, so the test needs no event name.
-          if [ -n "${{ inputs.os }}" ] && [ "${{ inputs.os }}" != "all" ]; then
+          if [ -n "$ONLY_LEGS" ]; then
+            echo "legs=$ONLY_LEGS" >> "$GITHUB_OUTPUT"
+          elif [ -n "${{ inputs.os }}" ] && [ "${{ inputs.os }}" != "all" ]; then
             # A DISPATCH IS AN INTERACTIVE RUN AND SHARDS LIKE A PR.  CLAUDE.md sends every
             # agent here when the local gate is unreliable ("Run the SAME gate on GitHub,
             # no PR needed"), so this is the path the day actually runs on: of the last ten
@@ -368,7 +384,7 @@ jobs:
     # @windows-leg: the legs come from changes.outputs.legs: windows-latest on push to main and daily
     name: Test (${{ matrix.os }})${{ matrix.shard && format(' [{0}]', matrix.shard) || '' }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && (!contains(inputs.kept, 'ci') || inputs.legs)
     runs-on: ${{ matrix.os }}
     # THE 20-MINUTE BUDGET IS ENFORCED LOCALLY, NOT HERE.  A sharded leg used to carry
     # `timeout-minutes: 20`, so a run that went long was cancelled and the PR went red.  That
@@ -450,6 +466,7 @@ jobs:
       # Legs come from `changes.legs`: two ubuntu shards per-PR (macOS + Windows are
       # daily + push-to-main, with placeholder contexts on PRs), all three unsharded
       # otherwise.  A leg with no `shard` key runs the whole suite.
+      max-parallel: ${{ inputs.parallel || 256 }}
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.legs) }}
 
@@ -667,13 +684,25 @@ jobs:
           python3 scripts/rewrite_census.py
 
       # A loop the compiler stopped proving plain steps on the run-time walk table: every answer
-      # stays right, so no test fails, and only this census notices (`(R-WalkPlain)`).  The
-      # self-hosted compiler's 58 entry programs, four at a time: about two minutes.
+      # stays right, so no test fails, and only this census notices (`(R-WalkPlain)`).  `main`'s
+      # loft and this one read the self-hosted compiler's entry programs, four at a time; without a
+      # change of the compiler there is nothing to compare.
       - name: Walk census
         if: ${{ runner.os == 'Linux' && (matrix.shard == 'corpus' || matrix.shard == '' || matrix.shard == null) }}
         env:
           LOFT_BIN: ./target/debug/loft
-        run: python3 scripts/walk_census.py
+          GH_TOKEN: ${{ github.token }}   # reads main's loft where the daily build is another commit's
+        run: |
+          # The commit to compare with: the one before on `main`, else `main`; five more, for one
+          # whose loft is not built yet.
+          if [ "${{ github.ref }}" = refs/heads/main ]; then
+            git fetch --no-tags --depth=7 origin "${{ github.sha }}"
+            base="${{ github.sha }}^1"
+          else
+            git fetch --no-tags --depth=6 origin "${{ github.base_ref || 'main' }}"
+            base=FETCH_HEAD
+          fi
+          python3 scripts/walk_census.py --base "$base"
 
       # A bench routine that calls the OS heap on every op where it did not, or leaves more
       # blocks behind: every answer stays right and a timing on a shared runner cannot be
@@ -1094,7 +1123,7 @@ jobs:
     # @windows-exempt: a platform-independent invariant sweep (stack alignment); the corpus runs on windows-latest daily
     name: stack_align_guard sweep (ubuntu)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && !contains(inputs.kept, 'ci')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1179,9 +1208,10 @@ jobs:
     needs: changes
     # The nightly only (the schedule, and release-gate / a dispatch that call this workflow):
     # never on a pull request, nor on every push to main.
-    if: needs.changes.outputs.code == 'true' && inputs.os != 'windows-latest' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: needs.changes.outputs.code == 'true' && inputs.os != 'windows-latest' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !contains(inputs.kept, 'link')
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.parallel && 1 || 256 }}
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || (inputs.os == 'ubuntu-latest' && '["ubuntu-latest"]') || (inputs.os == 'macos-latest' && '["macos-latest"]') || '["ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
@@ -1238,11 +1268,11 @@ jobs:
   # checks.  Extracted from the per-platform `Test` job because it is whole-repo
   # and platform-independent.  ADVISORY: like `guard`/`asan` it is NOT in the
   # required-status-checks list, so it runs and is visible on every PR (red when
-  # a doc ref/link breaks) but never blocks the merge.  The authoritative daily
-  # catch runs nightly (miri.yml).
+  # a doc ref/link breaks) but never blocks the merge.
   index-hygiene:
     # @windows-exempt: platform-free — checks the tracker index text
     name: doc index hygiene (ubuntu, advisory)
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1311,6 +1341,7 @@ jobs:
   language-suite:
     # @windows-exempt: one platform's reading of the rules; the corpus runs on windows-latest daily through the in-repo chunks
     name: Language suite (ubuntu-latest)
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # @PLN203 — the suite's native cells compile through the C backend, as the `test` job's do.
@@ -1365,7 +1396,7 @@ jobs:
     # @windows-exempt: the binary of the Linux sweep below
     name: C backend sweep (loft)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && (!contains(inputs.kept, 'ci') || inputs.shards)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1408,13 +1439,14 @@ jobs:
     # @windows-exempt: the Linux leg of C8; MinGW and MSVC sweeps are C8's Windows half
     name: C backend sweep (${{ matrix.shard }}/6)
     needs: [changes, sweep-loft]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && (!contains(inputs.kept, 'ci') || inputs.shards)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.parallel && 2 || 256 }}
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: ${{ fromJSON(inputs.shards || '[0, 1, 2, 3, 4, 5]') }}
     steps:
       - uses: actions/checkout@v5
 
@@ -1463,8 +1495,9 @@ jobs:
           LOFT_CSWEEP_CACHE: ${{ runner.temp }}/csweep
           LOFT_CSWEEP_PRUNE: '1'
         run: python3 scripts/c_sweep.py --shard ${{ matrix.shard }}/6
+      # A pull request's next run reads them again; a night of another branch leaves nothing in the store.
       - name: Save this shard's C results
-        if: always()
+        if: always() && (github.ref == 'refs/heads/main' || !inputs.parallel)
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/csweep
@@ -1484,6 +1517,7 @@ jobs:
   leak-scan:
     # @windows-exempt: a platform-independent invariant sweep (store lifetimes); the corpus runs on windows-latest daily
     name: store lifetime scan (ubuntu)
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1531,6 +1565,7 @@ jobs:
   frontend-pins:
     # @windows-exempt: a per-platform allocation pin; rows for other platforms report unpinned by design
     name: front-end allocation pins (ubuntu, advisory)
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1602,6 +1637,7 @@ jobs:
   wasm-bridge:
     # @windows-exempt: platform-free — runs the wasm bundle under node
     name: wasm node bridge (ubuntu, advisory)
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1637,6 +1673,7 @@ jobs:
   bundle-fresh:
     # @windows-exempt: platform-free — compares a stamp
     name: browser bundle freshness (ubuntu, advisory)
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1662,6 +1699,7 @@ jobs:
   viewer-smoke:
     # @windows-exempt: platform-free — the markdown viewer renders HTML
     name: markdown viewer smoke (ubuntu, advisory)
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1757,6 +1795,7 @@ jobs:
   comment-quality:
     # @windows-exempt: platform-free — lints comment text
     name: comment quality vs baseline (ubuntu, advisory)
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1801,7 +1840,7 @@ jobs:
     # @windows-exempt: a Linux-only tool (AddressSanitizer); the defect class is platform-independent memory safety
     name: ASan UAF/OOB gate (ubuntu)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && !contains(inputs.kept, 'ci')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1891,6 +1930,7 @@ jobs:
   clippy:
     # @windows-leg: the cross-target Windows clippy step (x86_64-pc-windows-msvc) in this job
     name: Clippy
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -1949,6 +1989,7 @@ jobs:
   fmt:
     # @windows-exempt: platform-free — formatting is text
     name: Format
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -2013,7 +2054,7 @@ jobs:
     # @windows-exempt: platform-free — builds and probes the browser bundle
     name: Browser build + probe
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && !contains(inputs.kept, 'ci')
     runs-on: ubuntu-latest
 
     steps:
@@ -2209,6 +2250,7 @@ jobs:
   doc-check:
     # @windows-exempt: platform-free — checks documentation text
     name: Doc hygiene
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -2270,6 +2312,7 @@ jobs:
   feature-catalogue:
     # @windows-exempt: platform-free — checks the catalogue text
     name: Feature catalogue
+    if: ${{ !contains(inputs.kept, 'ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

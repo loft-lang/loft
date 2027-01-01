@@ -86,6 +86,21 @@ itself ran and never faulted: a site in an untaken branch keeps its check, and t
 exactly as safe as the testing's coverage.  Recommended: the strict form, now that its
 counts cost nothing extra.  The choice is the owner's.
 
+## Open — the releases of a very large program
+
+A whole `--ship` unit writes the releases of a function's locals at each of its exits.  In
+`lil_elab` (240 MB of C, 31787 functions) they are 64 MB, 26.7 %; 56.3 MB of it stands at exits,
+and 46.7 MB repeats a statement that an earlier exit of the same function has.  39 functions
+hold 37.8 MB of the 56.3.  With the parts and the release tables (`LOFT_C_SPLIT_SHIP=1`, which
+the builds of the check tools use) the repeated part is 3.6 %, so there is nothing to gain there.
+
+The form that would share it is the release table (`loft_release_run`), switched on in a shipped
+unit for those few functions alone.  Measure a hot function first: the table walks data where the
+C now has plain calls, and it takes the names' addresses, which can keep them out of registers.
+One shared tail in reverse order needs more: an exit often leaves out a name that has a value by
+then, so each such name would have to read as empty there; hooks would run in the tail's order;
+and the answer has to be taken out first.
+
 ## Cross-arc dependencies
 
 @PLN200 builds a second code generator (ANSI C).  The tier is defined on the IR, so it holds

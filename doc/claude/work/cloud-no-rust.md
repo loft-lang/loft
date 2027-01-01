@@ -23,6 +23,28 @@ division that goes into a float gets a warning), issue #3677 (`lost-write` for a
 tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
 time; one offer for each.
 
+**A test of yours that is red in the corpus**: `unwritable_place_test.loft`, both tests, with the Rust loft as with yours:
+"no such file: …/p.loft".  The corpus runs as an administrator in a folder that is private to it, and the user that `START`
+becomes cannot go through that folder.  `START` asks only whether that user reaches `loft`; let it ask the same of `$W`, and
+choose a folder it can reach where there is one, so that the test is held there and not only passed over.
+
+**Four more of yours are red in the corpus**, each by what the machine has or has not:
+- `ssh_client_test.loft`: `cc -std=c11` over BearSSL is refused by gcc 14 and later (`getentropy` is not declared under strict
+  C).  The Rust compiles those files without `-std`; do the same.
+- `kernel_client_test.loft`: the libraries `server` and `web` are not installed there.  Let it say what it needs and hold
+  there, as your other tests do, and tell which job does have them, so that it is held somewhere.
+- `called_built_test.loft`: one of its 15, the thread sanitizer's: it exits 0 as it should and what it says differs.
+- `called_layouts_test.loft`, `called_ends_test.loft`: over the 300 s (your cut of the slow tests may cure it).
+
+**A test that is not steady**: `https_waits_test.loft` (`test_pages_that_do_not_wait_for_one_another_are_asked_for_together`)
+failed once in the Rust tests of `integration-ready` and was right in the second try: `depth=19` for 41 requests where 14 is
+asked, on a busy machine.  Hold what the server decides and not what the clock does: let it answer only when the requests
+that may stand beside one another have come in.  The bound is not raised.
+
+**Joined beside your work**: `called_compiled_test.loft` builds the C library that `lcabi` binds before it runs, and
+`host_call_test.loft` says when its host program was stopped after 180 s; the writer of that program is now built once
+instead of interpreted.  Merge `origin/tuxedo-merger` before you touch either.
+
 **Before those eight, two tests to cut**: `called_compiled_test.loft` and `called_programs_test.loft` need more than the
 600 s that the corpus job gives a program.  Cut each into files of their own; every case stays tested and the bound is not raised.
 
@@ -30,7 +52,10 @@ time; one offer for each.
 the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  The same loft test,
 `host_call_test.loft`, is red in the corpus job of `integration-ready`: with the Rust loft
 `test_c_host_program_loads_and_calls_compiled_loft_units` ends with `host_call_live failed (-2)`, and loft in loft passes.
-The file takes 411 s there, so look first whether that call met a time bound of its own.  After them, the rows that wait for
+The file takes 411 s there, so look first whether that call met a time bound of its own.  Two more
+of your loft tests are red in that job, in the half the Rust loft runs: `called_c_test.loft` (one of its 56 programs differs,
+`native_c_builds_caches_and_runs_the_program_under_the_run_bounds`) and `called_emitted_test.loft` and
+`called_ends_test.loft` (both over the time bound).  After them, the rows that wait for
 something: go through them once and close each whose reason is gone.
 
 **Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
