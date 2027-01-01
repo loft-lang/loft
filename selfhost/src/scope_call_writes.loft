@@ -16,6 +16,7 @@ use own;
 use scope_args;
 use scope_fn;
 use scope_value_struct;
+use tells_copy;
 
 // `Function::loop_step_views` (`register_loop_step_view`): a loop's step
 // variable `__cur_x#@l:c` with a container place it reads its element out of, one row per place.
@@ -118,6 +119,13 @@ fn handed(b: ir::Bundle, f: ir::Function, links: Links, arg: ir::Node) -> vector
   [for v in names if scope_fn::is_argument(f, v) { v }]
 }
 
+// The function values a call gives its callee (`use_analysis::Runs`): a parameter of the calling
+// body, or those written out at the call.
+struct Given {
+  own_parameter: boolean,
+  written_out: vector<integer>,
+}
+
 // The links of a body with the variables each is bound into, pairwise.
 struct Links {
   link: vector<integer>,
@@ -145,8 +153,9 @@ fn bound_links(b: ir::Bundle, f: ir::Function, n: ir::Node, links: Links, writte
 }
 
 // What the calls of a program do with what they are handed, asked per callee once: `[callee]`
-// answers `callee_written_mask` and `[definitions + callee]` `hands_on`, so half its length is the
-// number of definitions it was made for.  The first question fills it for the whole program.
+// answers `callee_written_mask`, `[definitions + callee]` `hands_on`, `[2 * definitions + callee]`
+// the parameters handed to another function value than one `callee` takes as a parameter and
+// `[3 * definitions + callee]` those it tells from a copy (`tells_copy`), so a fourth of its length is the number of definitions it was made for.  The first question fills it for the whole program.
 //
 // A memo is handed on as the parameter it came in as: a plain bind of it is a copy (`@FR-B-Copy`),
 // and what is filled in there is walked again by the next question.
@@ -155,7 +164,7 @@ pub fn memo_done(b: ir::Bundle) -> vector<boolean> {
 }
 
 pub fn memo_mask(b: ir::Bundle) -> vector<integer> {
-  [for _ in 0..2 * len(b.data.definitions) { 0 }]
+  [for _ in 0..4 * len(b.data.definitions) { 0 }]
 }
 
 // The variables `arg` is a place of, or, for a lambda whose closure is `cp` (-1: none), the
@@ -309,12 +318,13 @@ pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boole
   vis: vector<integer> = [for x in visiting { x }];
   vis += [callee];
   onward: vector<integer> = [];
-  collect_onward_calls(b, def.variables, links_of(b, def.variables, def.code[0]!), def.code[0]!, onward);
+  given: vector<Given> = [];
+  collect_onward_calls(b, def.variables, links_of(b, def.variables, def.code[0]!), def.code[0]!, onward, given);
   mask = own_written_mask(b, def.variables, def.code[0]!, onward);
-  for k in 0..len(onward) / 3 {
-    i = onward[k * 3 + 1]!;
-    v = onward[k * 3 + 2]!;
-    if i < 60 && v < 60 && ((callee_written_mask(b, onward[k * 3]!, cw_done, cw_mask, vis) >> i) & 1) != 0 {
+  for k in 0..len(onward) / 4 {
+    i = onward[k * 4 + 1]!;
+    v = onward[k * 4 + 2]!;
+    if i < 60 && v < 60 && ((callee_written_mask(b, onward[k * 4]!, cw_done, cw_mask, vis) >> i) & 1) != 0 {
       mask = mask | (1 << v);
     }
   }
@@ -323,7 +333,12 @@ pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boole
 
 // What the header of a function placed from it says it writes, or null for any other.
 fn placed_mask(b: ir::Bundle, callee: integer) -> integer? {
-  placed = own::placed_numbers(b, callee, "writes");
+  placed_params(b, callee, "writes")
+}
+
+// The parameters fact `name` of a function placed from its header names, or null for any other.
+fn placed_params(b: ir::Bundle, callee: integer, name: text) -> integer? {
+  placed = own::placed_numbers(b, callee, name);
   if placed == null {
     return null;
   }
@@ -337,14 +352,14 @@ fn placed_mask(b: ir::Bundle, callee: integer) -> integer? {
 }
 
 // The parameters a body writes itself, or by handing them to what writes unread (`writes_unread`);
-// `onward` holds its hand-ons as callee, position and parameter.
+// `onward` holds its hand-ons as `collect_onward_calls` left them.
 fn own_written_mask(b: ir::Bundle, func: ir::Function, code: ir::Node, onward: vector<integer>) -> integer {
   written: vector<integer> = [];
   scope_value_struct::find_field_written_vars(b, code, written);
   names_reach_their_places(b, func, code, written);
-  for k in 0..len(onward) / 3 {
-    if writes_unread(b, onward[k * 3]!, onward[k * 3 + 1]!) {
-      written += [onward[k * 3 + 2]!];
+  for k in 0..len(onward) / 4 {
+    if writes_unread(b, onward[k * 4]!, onward[k * 4 + 1]!) {
+      written += [onward[k * 4 + 2]!];
     }
   }
   mask = 0;
@@ -370,33 +385,75 @@ pub fn writes_unread(b: ir::Bundle, c: integer, i: integer) -> boolean {
   !def.attributes[i]!.constant && (scope_fn::base(def.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar)
 }
 
-fn collect_onward_calls(b: ir::Bundle, func: ir::Function, links: Links, n: ir::Node, onward: vector<integer>) {
+// The function values the call of `c` gives it, or null where it takes none or one is neither a
+// parameter of `func` nor written out at the call.
+fn runs_given(b: ir::Bundle, func: ir::Function, c: integer, args: vector<ir::Node>) -> Given? {
+  given = Given { own_parameter: false, written_out: [] };
+  for at in b.data.definitions[c]!.attributes {
+    if at#index >= len(args) || !((at.typedef[0] ?? ir::TyVoid) is TyFunction) {
+      continue;
+    }
+    arg = args[at#index]!;
+    v = match scope_fn::unspan(arg) { NdVar { n } => n, _ => -1 };
+    if v >= 0 && is_function_parameter(func, v) {
+      given.own_parameter = true;
+      continue;
+    }
+    // One that captures nothing is its number.
+    f = match scope_fn::unspan(arg) { NdFnRef { def_nr } => def_nr, NdInt { n } => n, _ => tells_copy::built_lambda(arg, len(b.data.definitions)) };
+    if f < 0 {
+      return null;
+    }
+    given.written_out += [f];
+  }
+  if given.own_parameter || len(given.written_out) > 0 { given } else { null }
+}
+
+// Is `f` a parameter that holds a function value?  A parameter is not assigned, so it is the one
+// the caller gave.
+fn is_function_parameter(func: ir::Function, f: integer) -> boolean {
+  scope_fn::is_argument(func, f) && (scope_fn::tp(func, f) is TyFunction)
+}
+
+// Adds to `onward`, for each parameter a call in `n` hands on, the callee, the position, the
+// parameter and the row of `given` with what the call gives its callee to run (-1: not known).
+fn collect_onward_calls(b: ir::Bundle, func: ir::Function, links: Links, n: ir::Node, onward: vector<integer>, given: vector<Given>) {
   match n {
-    NdSpan { inner } => collect_onward_calls(b, func, links, inner, onward),
+    NdSpan { inner } => collect_onward_calls(b, func, links, inner, onward, given),
     NdCall { def_nr: c, args } => {
       if c >= 0 && c < len(b.data.definitions) && !b.data.definitions[c]!.name.starts_with("Op") {
+        from = len(onward);
         for arg in args {
           i = arg#index;
           for v in handed(b, func, links, arg) {
-            onward += [c, i, v];
+            onward += [c, i, v, -1];
+          }
+        }
+        if len(onward) > from {
+          runs = runs_given(b, func, c, args);
+          if runs != null {
+            for k in from / 4..len(onward) / 4 {
+              onward[k * 4 + 3] = len(given);
+            }
+            given += [runs!];
           }
         }
       }
-      for ch in args { collect_onward_calls(b, func, links, ch, onward); }
+      for ch in args { collect_onward_calls(b, func, links, ch, onward, given); }
     },
-    NdCallRef { args } => { for ch in args { collect_onward_calls(b, func, links, ch, onward); } },
-    NdBlock { block } => if len(block) > 0 { for ch in block[0]!.operators { collect_onward_calls(b, func, links, ch, onward); } },
-    NdLoop { block } => if len(block) > 0 { for ch in block[0]!.operators { collect_onward_calls(b, func, links, ch, onward); } },
-    NdInsert { items } => { for ch in items { collect_onward_calls(b, func, links, ch, onward); } },
-    NdTuple { items } => { for ch in items { collect_onward_calls(b, func, links, ch, onward); } },
-    NdParallel { arms } => { for ch in arms { collect_onward_calls(b, func, links, ch, onward); } },
-    NdSet { inner } => collect_onward_calls(b, func, links, inner, onward),
-    NdReturn { inner } => collect_onward_calls(b, func, links, inner, onward),
-    NdDrop { inner } => collect_onward_calls(b, func, links, inner, onward),
-    NdYield { inner } => collect_onward_calls(b, func, links, inner, onward),
-    NdTuplePut { inner } => collect_onward_calls(b, func, links, inner, onward),
-    NdIf { cond, t, f } => { collect_onward_calls(b, func, links, cond, onward); collect_onward_calls(b, func, links, t, onward); collect_onward_calls(b, func, links, f, onward); },
-    NdIter { create, next, init } => { collect_onward_calls(b, func, links, create, onward); collect_onward_calls(b, func, links, next, onward); collect_onward_calls(b, func, links, init, onward); },
+    NdCallRef { args } => { for ch in args { collect_onward_calls(b, func, links, ch, onward, given); } },
+    NdBlock { block } => if len(block) > 0 { for ch in block[0]!.operators { collect_onward_calls(b, func, links, ch, onward, given); } },
+    NdLoop { block } => if len(block) > 0 { for ch in block[0]!.operators { collect_onward_calls(b, func, links, ch, onward, given); } },
+    NdInsert { items } => { for ch in items { collect_onward_calls(b, func, links, ch, onward, given); } },
+    NdTuple { items } => { for ch in items { collect_onward_calls(b, func, links, ch, onward, given); } },
+    NdParallel { arms } => { for ch in arms { collect_onward_calls(b, func, links, ch, onward, given); } },
+    NdSet { inner } => collect_onward_calls(b, func, links, inner, onward, given),
+    NdReturn { inner } => collect_onward_calls(b, func, links, inner, onward, given),
+    NdDrop { inner } => collect_onward_calls(b, func, links, inner, onward, given),
+    NdYield { inner } => collect_onward_calls(b, func, links, inner, onward, given),
+    NdTuplePut { inner } => collect_onward_calls(b, func, links, inner, onward, given),
+    NdIf { cond, t, f } => { collect_onward_calls(b, func, links, cond, onward, given); collect_onward_calls(b, func, links, t, onward, given); collect_onward_calls(b, func, links, f, onward, given); },
+    NdIter { create, next, init } => { collect_onward_calls(b, func, links, create, onward, given); collect_onward_calls(b, func, links, next, onward, given); collect_onward_calls(b, func, links, init, onward, given); },
     _ => {}
   }
 }
@@ -479,7 +536,7 @@ fn value_call_takes(b: ir::Bundle, func: ir::Function, links: Links, n: ir::Node
 // the parameters a body hands to a value call, closed over the calls it hands them on to.  A body
 // made after the memo, or a parameter past its width, is walked.
 pub fn hands_on(b: ir::Bundle, callee: integer, i: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
-  nd = len(cw_mask) / 2;
+  nd = len(cw_mask) / 4;
   if callee >= nd || i >= 60 {
     return hands_to_a_value_call(b, callee, i, []);
   }
@@ -487,49 +544,68 @@ pub fn hands_on(b: ir::Bundle, callee: integer, i: integer, cw_done: vector<bool
   ((cw_mask[nd + callee]! >> i) & 1) != 0
 }
 
+// Can `callee` tell the value it is handed at position `i` from a copy of it (`tells_copy`)?
+pub fn tells(b: ir::Bundle, callee: integer, i: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
+  memo_ready(b, cw_done, cw_mask);
+  bits = if callee < len(cw_mask) / 4 { cw_mask[3 * (len(cw_mask) / 4) + callee]! } else { tells_copy::made_since(b, callee) };
+  bits != 0 && (i >= 60 || ((bits >> i) & 1) != 0)
+}
+
+// The parameters `callee` tells from a copy.
+pub fn told_params(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  [for i in 0..len(b.data.definitions[callee]!.attributes) if tells(b, callee, i, cw_done, cw_mask) { i }]
+}
+
+// The locals of `code` that name a place, and that it can tell from a copy of it with nothing
+// written, here or in a function it calls.
+pub fn told_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  memo_ready(b, cw_done, cw_mask);
+  tells_copy::told_locals(b, code, f, cw_mask, 3 * (len(cw_mask) / 4))
+}
+
 // Fills a memo that is not filled yet: what each function writes and hands to value calls, closed
 // over the calls of the program.  Asked before a memo is copied into a walk's own record, so that
 // no walk fills it again.
 pub fn memo_ready(b: ir::Bundle, cw_done: vector<boolean>, cw_mask: vector<integer>) {
-  nd = len(cw_mask) / 2;
+  nd = len(cw_mask) / 4;
   if nd > 0 && !cw_done[nd]! {
     onward: vector<integer> = [];
-    fill_own(b, nd, cw_done, cw_mask, onward);
+    given: vector<Given> = [];
+    fill_own(b, nd, cw_done, cw_mask, onward, given);
     by = handed_by(nd, onward);
-    close_masks(nd, 0, cw_mask, onward, by, [for c in 0..nd if cw_mask[c]! != 0 { c }]);
-    close_masks(nd, nd, cw_mask, onward, by, [for c in 0..nd if cw_mask[nd + c]! != 0 { c }]);
+    close_masks(nd, cw_mask, onward, by);
+    tells_copy::fill(b, cw_mask, 3 * nd);
+    close_hand_ons(b, nd, cw_mask, onward, given, by, [for c in 0..nd if cw_mask[nd + c]! != 0 { c }]);
     cw_done[nd] = true;
-    hand_to_closures(b, nd, cw_done, cw_mask, onward, by);
+    hand_to_closures(b, nd, cw_done, cw_mask, onward, given, by);
   }
 }
 
-// The answer a header gives for `callee`, whose body is not here.
-pub fn seed_hand_on(cw_mask: vector<integer>, callee: integer, p: integer) {
-  at = len(cw_mask) / 2 + callee;
-  if p < 60 {
-    cw_mask[at] = cw_mask[at]! | (1 << p);
-  }
-}
-
-// What each function does itself.  Each hand-on goes to `onward` as its caller, callee, position
-// and parameter.
-fn fill_own(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, onward: vector<integer>) {
+// What each function does itself.  Each hand-on goes to `onward` as its caller and what
+// `collect_onward_calls` says of it.
+fn fill_own(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, onward: vector<integer>, given: vector<Given>) {
   for d in 0..nd {
     def = &b.data.bodies[d]!;
     placed = placed_mask(b, d);
     if placed != null {
       cw_mask[d] = placed!;
+      // Which function value takes what the function hands on, a header does not say.
+      cw_mask[nd + d] = placed_params(b, d, "hands_on") ?? 0;
+      cw_mask[2 * nd + d] = cw_mask[nd + d]!;
       cw_done[d] = true;
     } else if len(def.code) > 0 && !(def.code[0]! is NdNull) {
       links = links_of(b, def.variables, def.code[0]!);
-      cw_mask[nd + d] = value_call_params(b, def.variables, links, def.code[0]!);
+      cw_mask[nd + d] = value_call_params(b, def.variables, links, def.code[0]!, true);
+      if cw_mask[nd + d]! != 0 {
+        cw_mask[2 * nd + d] = value_call_params(b, def.variables, links, def.code[0]!, false);
+      }
       own_calls: vector<integer> = [];
-      collect_onward_calls(b, def.variables, links, def.code[0]!, own_calls);
+      collect_onward_calls(b, def.variables, links, def.code[0]!, own_calls, given);
       cw_mask[d] = own_written_mask(b, def.variables, def.code[0]!, own_calls);
       cw_done[d] = true;
-      for k in 0..len(own_calls) / 3 {
-        if own_calls[k * 3 + 1]! < 60 && own_calls[k * 3 + 2]! < 60 && own_calls[k * 3]! < nd {
-          onward += [d, own_calls[k * 3]!, own_calls[k * 3 + 1]!, own_calls[k * 3 + 2]!];
+      for k in 0..len(own_calls) / 4 {
+        if own_calls[k * 4 + 1]! < 60 && own_calls[k * 4 + 2]! < 60 && own_calls[k * 4]! < nd {
+          onward += [d, own_calls[k * 4]!, own_calls[k * 4 + 1]!, own_calls[k * 4 + 2]!, own_calls[k * 4 + 3]!];
         }
       }
     }
@@ -544,26 +620,26 @@ struct HandedBy {
 }
 
 fn handed_by(nd: integer, onward: vector<integer>) -> HandedBy {
-  calls = len(onward) / 4;
+  calls = len(onward) / 5;
   by = HandedBy { start: [for _ in 0..nd + 2 { 0 }], at: [for _ in 0..calls { 0 }] };
   for k in 0..calls {
-    by.start[onward[k * 4 + 1]! + 2] += 1;
+    by.start[onward[k * 5 + 1]! + 2] += 1;
   }
   for c in 2..nd + 2 {
     by.start[c] += by.start[c - 1]!;
   }
   for k in 0..calls {
-    c = onward[k * 4 + 1]! + 1;
+    c = onward[k * 5 + 1]! + 1;
     by.at[by.start[c]!] = k;
     by.start[c] += 1;
   }
   by
 }
 
-// Closes the masks from `from` on over the calls: what a function writes, or hands to a value
-// call, of a parameter, its callers do with what they hand it.  `work` holds the functions whose
-// mask is not told to their callers yet.
-fn close_masks(nd: integer, from: integer, cw_mask: vector<integer>, onward: vector<integer>, by: HandedBy, work: vector<integer>) {
+// Closes what each function writes over the calls: what it writes of a parameter, its callers do
+// with what they hand it.  `work` holds the functions whose mask is not told to their callers yet.
+fn close_masks(nd: integer, cw_mask: vector<integer>, onward: vector<integer>, by: HandedBy) {
+  work = [for c in 0..nd if cw_mask[c]! != 0 { c }];
   waits: vector<boolean> = [for _ in 0..nd { false }];
   for c in work {
     waits[c] = true;
@@ -574,13 +650,13 @@ fn close_masks(nd: integer, from: integer, cw_mask: vector<integer>, onward: vec
     c = work[next]!;
     next += 1;
     waits[c] = false;
-    bits = cw_mask[from + c]!;
+    bits = cw_mask[c]!;
     for r in by.start[c]!..by.start[c + 1]! {
-      k = by.at[r]! * 4;
+      k = by.at[r]! * 5;
       caller = onward[k]!;
       bit = 1 << onward[k + 3]!;
-      if ((bits >> onward[k + 2]!) & 1) != 0 && (cw_mask[from + caller]! & bit) == 0 {
-        cw_mask[from + caller] = cw_mask[from + caller]! | bit;
+      if ((bits >> onward[k + 2]!) & 1) != 0 && (cw_mask[caller]! & bit) == 0 {
+        cw_mask[caller] = cw_mask[caller]! | bit;
         if !waits[caller]! {
           waits[caller] = true;
           work += [caller];
@@ -590,11 +666,81 @@ fn close_masks(nd: integer, from: integer, cw_mask: vector<integer>, onward: vec
   }
 }
 
+// Closes what each function hands to a function value over the calls, from the functions `first` on:
+// a parameter handed on to a position the callee hands to a function value is in the caller's mask,
+// unless the callee hands it only to the functions the call gives it and each of those is written
+// out there and writes nothing it is given (`walk(s.list, |x| { n += x.k })`).
+fn close_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>, onward: vector<integer>, given: vector<Given>, by: HandedBy, first: vector<integer>) {
+  // What a function written out at a call writes may turn up when the callers are done, so those
+  // calls are asked again until none of them says more.
+  asked = [for k in 0..len(onward) / 5 if onward[k * 5 + 4]! >= 0 && len(given[onward[k * 5 + 4]!]!.written_out) > 0 { k }];
+  work = [for c in first { c }];
+  next = 0;
+  #ends "a function comes into the work only with a bit more in one of its masks, and none is cleared"
+  while next < len(work) {
+    c = work[next]!;
+    next += 1;
+    for r in by.start[c]!..by.start[c + 1]! {
+      if hands_it_on(b, nd, cw_mask, onward, given, by.at[r]!) {
+        work += [onward[by.at[r]! * 5]!];
+      }
+    }
+    if next == len(work) {
+      for k in asked {
+        if hands_it_on(b, nd, cw_mask, onward, given, k) {
+          work += [onward[k * 5]!];
+        }
+      }
+    }
+  }
+}
+
+// Tells row `k` of `onward` to its caller's masks: did one of them grow?
+fn hands_it_on(b: ir::Bundle, nd: integer, cw_mask: vector<integer>, onward: vector<integer>, given: vector<Given>, k: integer) -> boolean {
+  caller = onward[k * 5]!;
+  callee = onward[k * 5 + 1]!;
+  at = onward[k * 5 + 2]!;
+  bit = 1 << onward[k * 5 + 3]!;
+  if ((cw_mask[nd + callee]! >> at) & 1) == 0 || (cw_mask[2 * nd + caller]! & bit) != 0 {
+    return false;
+  }
+  g = onward[k * 5 + 4]!;
+  unknown = g < 0 || ((cw_mask[2 * nd + callee]! >> at) & 1) != 0 || writes_a_parameter(b, nd, cw_mask, given[g]!.written_out);
+  if unknown {
+    cw_mask[2 * nd + caller] = cw_mask[2 * nd + caller]! | bit;
+  }
+  if (unknown || given[g]!.own_parameter) && (cw_mask[nd + caller]! & bit) == 0 {
+    cw_mask[nd + caller] = cw_mask[nd + caller]! | bit;
+    return true;
+  }
+  unknown
+}
+
+// May one of `functions` write a value a call through it gives it, itself or through what it hands
+// it on to?  What it does to its captures is the building body's to answer (`hand_to_closures`).
+fn writes_a_parameter(b: ir::Bundle, nd: integer, cw_mask: vector<integer>, functions: vector<integer>) -> boolean {
+  for f in functions {
+    if f >= nd || ((len(b.data.bodies[f]!.code) == 0 || (b.data.bodies[f]!.code[0]! is NdNull)) && placed_mask(b, f) == null) {
+      return true;
+    }
+    if cw_mask[3 * nd + f]! != 0 {
+      return true;
+    }
+    for at in b.data.definitions[f]!.attributes {
+      i = at#index;
+      if !at.name.starts_with("__") && (i >= 60 || (((cw_mask[f]! | cw_mask[nd + f]!) >> i) & 1) != 0 || writes_unread(b, f, i)) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 // `@FR-L-CapWrite` — a parameter that a closure built in the body captured, and writes, counts as
 // handed to the closure: `fn f(s: S) { h = fn() { s.n = 1; }; h(); }` writes `s` where the closure
 // runs, in the body or in a drop hook at the end of a block; one captured by a link into it is that
 // parameter.  What a closure writes may hang on what the functions it calls do with theirs, so the masks are read and closed until none grows.
-fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, onward: vector<integer>, by: HandedBy) {
+fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, onward: vector<integer>, given: vector<Given>, by: HandedBy) {
   builders: vector<integer> = [];
   for d in 0..nd {
     def = &b.data.bodies[d]!;
@@ -614,8 +760,9 @@ fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mas
         through_links(def.variables, links_of(b, def.variables, def.code[0]!), by_closure);
       }
       for v in by_closure {
-        if v < 60 && scope_fn::is_argument(def.variables, v) && ((cw_mask[nd + d]! >> v) & 1) == 0 {
+        if v < 60 && scope_fn::is_argument(def.variables, v) && ((cw_mask[2 * nd + d]! >> v) & 1) == 0 {
           cw_mask[nd + d] = cw_mask[nd + d]! | (1 << v);
+          cw_mask[2 * nd + d] = cw_mask[2 * nd + d]! | (1 << v);
           if !scope_fn::has(more, d) {
             more += [d];
           }
@@ -624,13 +771,13 @@ fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mas
     }
     grew = len(more) > 0;
     if grew {
-      close_masks(nd, nd, cw_mask, onward, by, more);
+      close_hand_ons(b, nd, cw_mask, onward, given, by, more);
     }
   }
 }
 
 fn builds_a_closure(n: ir::Node, nd: integer) -> boolean {
-  if closure_build_lambda(n, nd) >= 0 {
+  if tells_copy::built_lambda(n, nd) >= 0 {
     return true;
   }
   for c in scope_fn::children(n) {
@@ -641,11 +788,15 @@ fn builds_a_closure(n: ir::Node, nd: integer) -> boolean {
   false
 }
 
-// The parameters of `func` a call through a function value in `n` takes, as bits.
-fn value_call_params(b: ir::Bundle, func: ir::Function, links: Links, n: ir::Node) -> integer {
+// The parameters of `func` a call through a function value in `n` takes, as bits; without `own`,
+// those a function value the caller gave takes are left out.
+fn value_call_params(b: ir::Bundle, func: ir::Function, links: Links, n: ir::Node, own: boolean) -> integer {
   match n {
-    NdCallRef { args } => {
-      mask = value_call_params_in(b, func, links, args);
+    NdCallRef { var: f, args } => {
+      mask = value_call_params_in(b, func, links, args, own);
+      if !own && is_function_parameter(func, f) {
+        return mask;
+      }
       for arg in args {
         for v in handed(b, func, links, arg) {
           if v < 60 {
@@ -655,27 +806,27 @@ fn value_call_params(b: ir::Bundle, func: ir::Function, links: Links, n: ir::Nod
       }
       mask
     },
-    NdSpan { inner } => value_call_params(b, func, links, inner),
-    NdCall { args } => value_call_params_in(b, func, links, args),
-    NdBlock { block } => if len(block) > 0 { value_call_params_in(b, func, links, block[0]!.operators) } else { 0 },
-    NdLoop { block } => if len(block) > 0 { value_call_params_in(b, func, links, block[0]!.operators) } else { 0 },
-    NdInsert { items } => value_call_params_in(b, func, links, items),
-    NdTuple { items } => value_call_params_in(b, func, links, items),
-    NdParallel { arms } => value_call_params_in(b, func, links, arms),
-    NdSet { inner } => value_call_params(b, func, links, inner),
-    NdReturn { inner } => value_call_params(b, func, links, inner),
-    NdDrop { inner } => value_call_params(b, func, links, inner),
-    NdYield { inner } => value_call_params(b, func, links, inner),
-    NdTuplePut { inner } => value_call_params(b, func, links, inner),
-    NdIf { cond, t, f } => value_call_params(b, func, links, cond) | value_call_params(b, func, links, t) | value_call_params(b, func, links, f),
-    NdIter { create, next, init } => value_call_params(b, func, links, create) | value_call_params(b, func, links, next) | value_call_params(b, func, links, init),
+    NdSpan { inner } => value_call_params(b, func, links, inner, own),
+    NdCall { args } => value_call_params_in(b, func, links, args, own),
+    NdBlock { block } => if len(block) > 0 { value_call_params_in(b, func, links, block[0]!.operators, own) } else { 0 },
+    NdLoop { block } => if len(block) > 0 { value_call_params_in(b, func, links, block[0]!.operators, own) } else { 0 },
+    NdInsert { items } => value_call_params_in(b, func, links, items, own),
+    NdTuple { items } => value_call_params_in(b, func, links, items, own),
+    NdParallel { arms } => value_call_params_in(b, func, links, arms, own),
+    NdSet { inner } => value_call_params(b, func, links, inner, own),
+    NdReturn { inner } => value_call_params(b, func, links, inner, own),
+    NdDrop { inner } => value_call_params(b, func, links, inner, own),
+    NdYield { inner } => value_call_params(b, func, links, inner, own),
+    NdTuplePut { inner } => value_call_params(b, func, links, inner, own),
+    NdIf { cond, t, f } => value_call_params(b, func, links, cond, own) | value_call_params(b, func, links, t, own) | value_call_params(b, func, links, f, own),
+    NdIter { create, next, init } => value_call_params(b, func, links, create, own) | value_call_params(b, func, links, next, own) | value_call_params(b, func, links, init, own),
     _ => 0
   }
 }
 
-fn value_call_params_in(b: ir::Bundle, func: ir::Function, links: Links, nodes: vector<ir::Node>) -> integer {
+fn value_call_params_in(b: ir::Bundle, func: ir::Function, links: Links, nodes: vector<ir::Node>, own: boolean) -> integer {
   mask = 0;
-  for n in nodes { mask = mask | value_call_params(b, func, links, n); }
+  for n in nodes { mask = mask | value_call_params(b, func, links, n, own); }
   mask
 }
 
@@ -845,36 +996,6 @@ fn walk_written_calls(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_m
   }
 }
 
-// The lambda `n` builds a closure of, -1 for any other node.
-pub fn closure_build_lambda(n: ir::Node, nd: integer) -> integer {
-  match scope_fn::unspan(n) {
-    NdBlock { block } => {
-      bl = block[0]!;
-      if len(bl.operators) == 0 {
-        return -1;
-      }
-      // Built in place in a function field: the last statement writes the lambda's number.
-      if bl.name == "fn_ref_field_set" || bl.name == "fn_ref_field_replace" {
-        return match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
-          NdBlock { block: number } => match scope_fn::unspan(number[0]!.operators[0] ?? ir::NdNull) {
-            NdSet { inner } => match scope_fn::unspan(inner) { NdInt { n: d } => if d >= 0 && d < nd { d } else { -1 }, _ => -1 },
-            _ => -1
-          },
-          _ => -1
-        };
-      }
-      if bl.name != "fn_ref_with_closure" {
-        return -1;
-      }
-      match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
-        NdFnRef { def_nr: d_nr } => if d_nr >= 0 && d_nr < nd { d_nr } else { -1 },
-        _ => -1
-      }
-    },
-    _ => -1
-  }
-}
-
 fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, answered: boolean, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>, written: vector<integer>) {
   match n {
     NdSpan { inner } => walk_lambda_written(b, inner, cp, answered, cw_done, cw_mask, visiting, written),
@@ -921,7 +1042,7 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, answered: boolea
       walk_lambda_written(b, inner, cp, answered, cw_done, cw_mask, visiting, written);
     },
     NdBlock { block } => {
-      inner_d = closure_build_lambda(n, len(b.data.definitions));
+      inner_d = tells_copy::built_lambda(n, len(b.data.definitions));
       if inner_d >= 0 {
         inner_fields = lambda_written_fields(b, inner_d, answered, cw_done, cw_mask, visiting);
         for op in block[0]!.operators {
@@ -1093,7 +1214,7 @@ fn closure_written_captures_in(b: ir::Bundle, n: ir::Node, cw_done: vector<boole
   match n {
     NdSpan { inner } => closure_written_captures_in(b, inner, cw_done, cw_mask, written),
     NdBlock { block } => {
-      d_nr = closure_build_lambda(n, len(b.data.definitions));
+      d_nr = tells_copy::built_lambda(n, len(b.data.definitions));
       if d_nr >= 0 {
         fields = lambda_written_fields(b, d_nr, true, cw_done, cw_mask, []);
         if len(fields) > 0 {

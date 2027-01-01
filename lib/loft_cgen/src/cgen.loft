@@ -18,7 +18,6 @@ use ir;
 use binds;
 use own;
 use opt_ranged_call;
-use opt_frame_calls;
 use load;
 use cgen_tidy;
 use cgen_split;
@@ -33,24 +32,22 @@ use cgen_texts;
 use opt_text_borrow;
 use opt_writes;
 use opt_split_table;
-use cgen_w;
 use cgen_names;
 use cgen_unit;
 use cgen_clibs;
 use cgen_page;
 use cgen_device;
-use cgen_tables;
 use opt_destination;
-use opt_version;
 use opt_decode_view;
 use opt_decode_structure;
 use per_file;
-use lib_ids;
 use cgen_units;
 use cgen_link;
 use cgen_wide_ledger;
-use cgen_ref;
 use lower;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
 
 // A unit, or why it was not written (`refused` is empty for a written unit).
 pub struct Unit {
@@ -73,10 +70,6 @@ fn refuse(why: text) -> Unit {
 
 // The call-depth cap both other backends enforce (`limits::MAX_CALL_DEPTH`).
 MAX_CALL_DEPTH = 10000;
-
-// The line a stack overflow prints after its message (`runtime_error::STACK_OVERFLOW_HELP`),
-// stated in the unit so the runtime holds no copy of it.
-pub STACK_OVERFLOW_HELP = "help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it";
 
 // Where a unit's runtime starts: gcc and clang are told not to report an unused helper of the
 // runtime, a library every unit carries whole, nor a helper that takes the store context first
@@ -108,27 +101,6 @@ pub fn runtime(dir: text, missing: &text) -> text? {
   "{out}#ifdef LOFT_FFI\n{ffi}{host}#endif\n"
 }
 
-// `s` as a C string literal (`body::c_string`): a quote, a backslash and a question mark
-// escaped (no trigraph), every byte outside printable ASCII in octal.
-pub fn c_string(s: text) -> text {
-  out = "\"";
-  for i in 0..s.size() {
-    b = s.byte_at(i);
-    if b == 34 {
-      out += "\\\"";
-    } else if b == 92 {
-      out += "\\\\";
-    } else if b == 63 {
-      out += "\\?";
-    } else if b >= 32 && b <= 126 {
-      out += s[i..i + 1];
-    } else {
-      out += "\\{b / 64}{b / 8 % 8}{b % 8}";
-    }
-  }
-  out + "\""
-}
-
 // The name a function's author wrote (`Definition::original_name`): `n_<name>` without its
 // prefix.  A method's key (`t_<LEN><type>_<name>`) is not decoded here yet.
 fn original_name(d: ir::Definition) -> text {
@@ -136,153 +108,6 @@ fn original_name(d: ir::Definition) -> text {
     return d.name[2..d.name.size()];
   }
   d.name
-}
-
-pub fn is_lazy_native(name: text) -> boolean {
-  name == "n_store_bind_lazy" || name == "n_store_lazy_query" || name == "n_store_lazy_range"
-    || name == "n_store_lazy_error" || name == "n_store_lazy_faults"
-    || name == "n_store_lazy_clear" || name == "n_store_lazy_fail"
-}
-
-// A source file and the name a unit gives it (`source_name`).
-struct FileName { file: text, name: text }
-
-// Is `code` (a definition's body, a box of one) a block with no statement?
-// What every function of a unit is written under (`Cx`): the program, the program-wide
-// parameter proof and the call memo of the range analysis.
-pub struct Cx {
-  pub b: ir::Bundle,
-  pub p: opt_non_sentinel::Proof,
-  pub c: opt_range::Calls,
-  // Per definition: is its name one two functions share (`duplicate_fn_names`)?
-  pub dups: vector<boolean>,
-  // `@FR-R-RangedCall`'s gain verdicts.
-  pub gains: opt_ranged_call::Gains,
-  // The twins a call site asked for, in the order they were first asked (`Cx::twins`).
-  pub twins: vector<cgen_names::Twin>,
-  // `@FR-R-BufferReturn`'s `__wr` twins per definition: 0 not asked, 1 declined, 2 written, 3
-  // not carried by this writer (`why_work` says why).
-  pub work_twins: vector<integer>,
-  pub why_work: text,
-  // The memo of the store-write question (`Cx::hoist_memo.stores_written`): the unit's one
-  // answer per callee, which every rewrite reads (`@FR-Fact-One`).
-  pub writes: opt_writes::Writes,
-  // The operators the ownership oracle reads by number (`own::Ops`).
-  pub ops: own::Ops,
-  // The signatures the unit calls function values through, in the order they were first
-  // used (`Cx::fn_sigs`): `loft_call_<code>`.
-  pub sigs: vector<text>,
-  // The signatures a kept binding calls with its store as the target's record buffer
-  // (`Cx::fn_sigs_buf`): each takes a `loft_call_<code>b` variant beside its dispatcher.
-  pub sigs_buf: vector<integer>,
-  // `Cx::ap_windows`: per definition, its append twin's window size (-1 not asked, 0 none).
-  pub ap_windows: vector<integer>,
-  // `Cx::loop_callees`: per definition, whether a loop that calls an `__inv` twin calls it too —
-  // a root of the hot helpers as much as the twin is.
-  pub loop_callees: vector<boolean>,
-  // `@FR-R-Base`'s guard clause: per definition, whether its guarded index slots are marked in
-  // its code yet (`opt_below_len::mark`).
-  pub guards_marked: vector<boolean>,
-  // `@FR-R-Version`: per definition its plan's state (0 unasked, 1 a leaf, 2 none, 3 being
-  // asked), the plan, the part a calling leaf registered, whether its `__vp` is written and
-  // whether its calls of leaves are numbered (`cgen_version`).
-  pub v_state: vector<integer>,
-  pub v_leaves: vector<opt_version::Leaf>,
-  pub v_parts: vector<opt_version::Leaf>,
-  pub v_pres: vector<boolean>,
-  pub v_sites: vector<boolean>,
-  // `@FR-R-DeferredCopy`: per definition, whether its statements are numbered yet.
-  pub dc_numbered: vector<boolean>,
-  // `@FR-R-Apart` instance 4: the program's plan, asked once (`Cx::apr_plan`).
-  pub apr: opt_apart_records::Plan,
-  // `@FR-R-Apart` instance 2: the program's plan, asked once (`Cx::ap2_plan`).
-  pub ap2: opt_apart_value::ApPlan,
-  // `@FR-R-Transient`: the unit's transient twins and the structs they use (`Cx::tr`).
-  pub tr: opt_transient::TrState,
-  // `@FR-R-ValueRecord`: the plan the C writes from (`Cx::value_records`), asked once, and per
-  // definition whether its code carries the plan's marks.
-  pub vr: opt_vr_layout::ValueRecords,
-  pub vr_marked: vector<boolean>,
-  // `Cx::dest_memo`: the destination shapes asked so far.
-  pub dest_memo: opt_destination::Memo,
-  // The tuple structs the unit names, in the order they were first used (`Cx::tuples`).
-  pub tuples: vector<text>,
-  pub tuple_casts: vector<integer>,
-  // Does the unit bind a lazy store (`Cx::lazy`)?  -1 not asked yet, else 0 or 1.
-  pub lazy: integer,
-  // The bodies' declarations and the bodies (`Cx::gen_decls`, `Cx::gen_bodies`), in the order
-  // they were written: a `__wr` twin lands in them while its caller is being written.  A list
-  // of parts, joined once at the end: a text this long that is a field takes a new record for
-  // every part added to it.
-  pub gen_decls: vector<text>,
-  pub gen_bodies: vector<text>,
-  // The unit's type tables, as the bodies registered them (`Cx::copy_types` …).
-  pub tables: cgen_tables::Tables,
-  // The functions the unit uses as values (`Cx::fn_values`): each an arm of its signature's
-  // dispatcher, per definition number.
-  pub fn_values: vector<boolean>,
-  // The types the unit renders (`Cx::show_types`), per type number: one `loft_show{tp}` each.
-  pub shows: vector<boolean>,
-  // The world types a `swap_world` call names: each gets the JSON render the runtime hands it over with.
-  pub swap_worlds: vector<boolean>,
-  // The Unicode tables the unit carries (`Cx::unicode`), in name order: `lower`, `upper`.
-  pub unicode: vector<text>,
-  // The constants the unit's bodies read (`Cx::consts`), per definition number.
-  pub consts: vector<boolean>,
-  // The types the unit compares by content (`Cx::eq_types`), per type number.
-  pub eqs: vector<boolean>,
-  // Does a `par` site run on threads (`Cx::threads`), and how many sites were written
-  // (`Cx::par_sites`, each its context and body)?
-  pub threads: boolean,
-  pub par_sites: integer,
-  // The types the unit writes to or reads from a file (`Cx::ser_types`), per type number.
-  pub sers: vector<boolean>,
-  // The roots whose sidecar a persist or load names (`Cx::sidecars`), and those of them a load
-  // converts from another layout (`Cx::upgrades`), per type number.
-  pub sidecars: vector<boolean>,
-  // The roots a store named only by an untyped `reference` is persisted or loaded as: its own
-  // type picks the sidecar at run time (`Cx::open_sidecars`, `loft_sidecar_open`).
-  pub open_sidecars: vector<boolean>,
-  pub open_named: boolean,
-  pub upgrades: vector<boolean>,
-  // `@PLN129`'s lazy bindings: the fetch adapters written so far (`Cx::lazy_fetchers`) and the
-  // collection types whose SQL plan the unit declares (`Cx::sql_plans`).
-  pub lazy_fetchers: integer,
-  pub sql_plans: vector<boolean>,
-  // The types a `deliver` walks (`Cx::deliver_types`), per type number: one `loft_dlv{tp}`.
-  pub delivers: vector<boolean>,
-  // A page's deliveries (`Cx::deliver_descs`, `deliver_flats`), per type number: the descriptor
-  // JSON ("" none), and whether the type has a flatten walker with its body.
-  pub dlv_descs: vector<text>,
-  pub dlv_flat: vector<boolean>,
-  pub dlv_flats: vector<text>,
-  // The roots a fault site, a frame and a line mark name a source from (`Cx::source_roots`,
-  // `Data::source_roots`): the program's directory and the standard library's.
-  pub main_dir: text,
-  pub std_dir: text,
-  // The names `source_name` gave so far: a name asks the disk where its package begins, and
-  // every line mark needs one.
-  file_names: hash<FileName[file]>,
-  // Each type's part of a C name (`Cx::type_ident`), by type number.
-  pub tids: vector<text>,
-  // Each constant's part of a C name (`Cx::const_ident`), by definition number.
-  pub cids: vector<text>,
-  // Per definition: is it on a call cycle (`Cx::on_cycle`)?  0 not asked, 1 no, 2 yes.
-  pub cycles: vector<integer>,
-  // `@FR-R-DecodeView`: the view clause's plan and the structure clause's (`Cx::dv_plan`,
-  // `Cx::ps_plan`), asked once.
-  pub dv: opt_decode_view::DvPlan,
-  pub ps: opt_decode_structure::PsPlan,
-  // `@PLN229` / `@PLN249`: split-unit and per-file compilation state.
-  pub split_units: boolean,
-  pub whole: boolean,
-  pub per_file: boolean,
-  pub placed: per_file::PlacedState,
-  pub tp_ids: vector<integer>,
-  // The types a split build's bodies name as a parse's target (`Cx::parse_number`).
-  pub parse_ids: vector<integer>,
-  pub fn_ids: vector<integer>,
-  pub seed: cgen_link::LinkSeed,
 }
 
 pub fn new_cx(b: ir::Bundle) -> Cx {
@@ -323,7 +148,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     lazy: -1,
     gen_decls: [],
     gen_bodies: [],
-    tables: cgen_tables::new_tables(b),
+    tables: new_tables(b),
     fn_values: [for _ in 0..len(b.data.definitions) { false }],
     shows: [for _ in 0..len(b.types) { false }],
     swap_worlds: [for _ in 0..len(b.types) { false }],
@@ -363,17 +188,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
   }
 }
 
-// The place twin `t` is called: it is written with the unit (`request_twin`), once for equal
-// keys (`@FR-Fact-Twin`).
-fn request_twin(x: Cx, t: cgen_names::Twin) {
-  for known in x.twins {
-    if cgen_names::same_twin(known, t) {
-      return;
-    }
-  }
-  x.twins += [t];
-}
-
+// Is `code` (a definition's body, a box of one) a block with no statement?
 fn empty_body(code: vector<ir::Node>) -> boolean {
   if len(code) != 1 {
     return false;
@@ -419,112 +234,6 @@ fn empty_function(b: ir::Bundle, d: ir::Definition, decls: &text, bodies: &text)
   decls += "LOFT_HOT_INLINE void {name}__fr(loft_cx *cx);\nstatic inline void {name}(loft_cx *cx);\n";
   bodies += "\nLOFT_HOT_INLINE void {name}__fr(loft_cx *cx) {{\n}}\n";
   bodies += "\nstatic inline void {name}(loft_cx *cx) {{\n    loft_frame_push(cx, {c_string(original_name(d))}, {c_string(file)}, {d.position.line});\n    LOFT_HOLD_MARK(hm);\n    {name}__fr(cx);\n    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n}}\n";
-}
-
-// `on_call_cycle`: whether `d`'s calls reach `d` again.  Such a body keeps its wrapper's hint
-// and no more: forced inline, its own call through the wrapper is a cycle of forced inlining,
-// which gcc 16 at -O3 compiled wrong on Windows.
-pub fn on_call_cycle(x: Cx, d: integer) -> boolean {
-  known = x.cycles[d] ?? 0;
-  if known == 0 {
-    known = if opt_frame_calls::reaches_itself(x.b, x.placed, d) { 2 } else { 1 };
-    x.cycles[d] = known;
-  }
-  known == 2
-}
-
-// The part of a C name that stands for constant `d` (`Cx::const_ident`).
-pub fn const_ident(x: Cx, d: integer) -> text {
-  c = x.cids[d] ?? "";
-  if c == "" { "{d}" } else { c }
-}
-
-// The part of a C name that stands for type `tp` (`Cx::type_ident`).
-pub fn type_ident(x: Cx, tp: integer) -> text {
-  x.tids[tp] ?? "{tp}"
-}
-
-// Does the unit that writes function `site` see `target`'s body (`Cx::body_seen`)?  Always, but in
-// a split build, whose units are compiled apart: there only a callee of the same file.  A twin or
-// a rewrite that reads what the callee's body does is taken only where this holds, so a unit's
-// text never depends on another file's bodies (`@PLN249` B8).  A function each unit holds a copy
-// of (`cgen_unit::copied`), such as a generic's instance, stands in units that have no body of its
-// own file's functions: it sees only the bodies copied along with it.
-pub fn body_seen(x: Cx, site: integer, target: integer) -> boolean {
-  if !x.split_units {
-    return true;
-  }
-  x.b.data.definitions[site]!.position.file == x.b.data.definitions[target]!.position.file && (!cgen_unit::copied(x, site) || cgen_unit::copied(x, target))
-}
-
-// `@PLN249` A7 (`Cx::type_number`): in a split build, code names `loft_tp_<ident>` defined by the
-// shared unit so a file's cached object is independent of other files' type numbers.
-pub fn type_number(x: Cx, tp: integer) -> text {
-  if !x.split_units {
-    return "{tp}";
-  }
-  if tp >= 0 && !x.tp_ids.contains(tp) {
-    x.tp_ids += [tp];
-  }
-  "loft_tp_{type_ident(x, tp)}"
-}
-
-// `Cx::parse_number`: `type_number` of a type a body parses into; its constant says too that the
-// link's parse table needs the type's row (`LinkSeed.parses`).
-pub fn parse_number(x: Cx, tp: integer) -> text {
-  if !x.split_units {
-    return "{tp}";
-  }
-  if tp >= 0 && !x.parse_ids.contains(tp) {
-    x.parse_ids += [tp];
-  }
-  "loft_ptp_{type_ident(x, tp)}"
-}
-
-// `@PLN249` B10a (`Cx::table_suffix`): per-type helper/sidecar suffix (`__<ident>` for user types
-// in a split build, `<tp>` otherwise).
-pub fn table_suffix(x: Cx, tp: integer) -> text {
-  if x.split_units && tp >= lib_ids::BASE_TYPES {
-    "__{type_ident(x, tp)}"
-  } else {
-    "{tp}"
-  }
-}
-
-// `@PLN249` B10 (`Cx::table_order`): registered type indices in deterministic helper emission order.
-pub fn table_order(x: Cx, flags: vector<boolean>) -> vector<integer> {
-  out: vector<integer> = [for on in flags if on { on#index }];
-  if x.split_units {
-    i = 1;
-    #decreases len(out) - i
-    while i < len(out) {
-      cur = out[i]!;
-      cur_k = table_suffix(x, cur);
-      j = i;
-      #decreases j
-      while j > 0 && table_suffix(x, out[j - 1]!) > cur_k {
-        out[j] = out[j - 1]!;
-        j -= 1;
-      }
-      out[j] = cur;
-      i += 1;
-    }
-  }
-  out
-}
-
-// The name a fault site, a frame and a line mark give source `file` (`source_name::name`):
-// from its root, never from where the unit was built, so a unit is the same text wherever it
-// is built.  The standard library's files under `default/`, the program's from its directory,
-// a package's from the directory that holds the package, anything else by its file name.
-pub fn source_name(x: Cx, file: text) -> text {
-  held = x.file_names[file];
-  if held != null {
-    return held.name;
-  }
-  name = cgen_names::name_from(file, x.main_dir, x.std_dir);
-  x.file_names += [FileName { file: file, name: name }];
-  name
 }
 
 // The number of the definition named `name`, -1 for none.
@@ -595,15 +304,11 @@ fn entry(target: integer, anchor: integer, call: text, runs: boolean) -> text {
   "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n{if runs { "    loft_heap_limit = 0;\n" } else { "" }}    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n"
 }
 
-// The comment that ends a function's run of `#line` markers in a unit that marks its loft lines
-// (`PlacedState.source_lines`): `resolve_line_resets` turns each into a `#line` back to the C file.
-LINE_RESET = "/*@loft-c-line*/";
-
 // The unit `c` with each `LINE_RESET` turned into `#line <the next line> "<c_path>"`: the code
 // between the loft functions belongs to the C file it is written in, not to the last loft line
 // before it.
 pub fn resolve_line_resets(c: text, c_path: text) -> text {
-  path = cgen_w::c_string(c_path);
+  path = c_string(c_path);
   out: vector<text> = [];
   lines = c.split('\n');
   for l in lines {
@@ -657,7 +362,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
             args += ["loft_ref_null(cx)"];
           } else {
             buf = "loft_main_ret{a#index}";
-            pre += "loft_ref {buf} = loft_ref_null(cx); loft_database_typed(cx, &{buf}, {cgen_ref::enum_parent_size(b, tp)}, {tp}); ";
+            pre += "loft_ref {buf} = loft_ref_null(cx); loft_database_typed(cx, &{buf}, {cgen_ask::enum_parent_size(b, tp)}, {tp}); ";
             args += [buf];
             post += "loft_free_ref(cx, {buf}); ";
           }
@@ -686,7 +391,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     post += "loft_free_ref(cx, loft_main_args); ";
   }
   if answer != "" { post += "loft_free_ref(cx, loft_main_answer); "; }
-  call = "{{ {pre}{answer}{main_c}({cgen_w::cx_args(args)}); {post}}}";
+  call = "{{ {pre}{answer}{main_c}({cx_args(args)}); {post}}}";
   if split || !empty_body(main_body.code) {
     keep: vector<text> = [];
     a = if st.per_file && split {

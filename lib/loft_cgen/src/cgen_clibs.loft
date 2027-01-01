@@ -16,12 +16,12 @@ use binds;
 use opt_names;
 use per_file;
 use c_signature;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_types;
 use cgen_names;
 use opt_native_refusal;
 use cgen_page;
+use cgen_cx::*;
+use cgen_w::*;
 
 // What a refusal starts with that is no gap of this writer: the program asks for what the target has
 // not, and the sentence behind it is the whole message.

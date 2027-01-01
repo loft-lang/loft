@@ -918,23 +918,17 @@ fn build_cursor_lambda(e: el::El, vars: el_vars::Vars, snippet: text, snip_tps: 
   if lam_node < 0 {
     return -1;
   }
-  keep_p = Syntax { ..e.p };
   keep_file = e.file;
-  keep_lines = e.lines;
   keep_line = e.line;
   keep_at = e.at;
   keep_snip = e.cursor_snippet;
-  e.p = p;
-  e.file = "<cursor>";
-  e.lines = [wrapped];
+  prev_parsed = el::push_temp_syntax(e, p, "<cursor>", [wrapped]);
   e.line = 1;
   e.at = 0;
   e.cursor_snippet = snip_tps;
   made = el_ex_closure::lambda_expr(e, vars, lam_node);
   e.cursor_snippet = keep_snip;
-  e.p = keep_p;
-  e.file = keep_file;
-  e.lines = keep_lines;
+  el::pop_temp_syntax(e, prev_parsed, keep_file);
   e.line = keep_line;
   e.at = keep_at;
   d = match el_ir::unspan(made.code) {

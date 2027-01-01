@@ -29,6 +29,7 @@ use scope_args;
 use scope_call_writes;
 use scope_par_writes;
 use scope_value_struct;
+use tells_copy;
 use written_params;
 
 // A function's code with every capture read as a variable: the one at `captures[i]` of the
@@ -548,7 +549,7 @@ fn add_shared_captures(e: el::El, fr: Frame, written: vector<integer>) {
 }
 
 fn builds_in(e: el::El, n: ir::Node, lambda: integer, out: vector<ir::Node>) {
-  if scope_call_writes::closure_build_lambda(n, len(e.b.data.definitions)) == lambda {
+  if tells_copy::built_lambda(n, len(e.b.data.definitions)) == lambda {
     out += [el_ir::unspan(n)];
     return;
   }

@@ -25,18 +25,16 @@ use cgen_types;
 use el_ir;
 use binds;
 use types;
-use cgen;
-use cgen::(Cx, type_ident);
 use opt_transient;
-use cgen_tables;
-use cgen_ref;
 use cgen_names;
 use cgen_fn;
-use cgen_w::*;
 use cgen_vr;
 use opt_vr_shape;
 use opt_vr_facts;
-use cgen_scalar;
+use cgen_seen;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `LOFT_NO_TRANSIENT=1` keeps every value in the store.
 pub fn enabled() -> boolean {
@@ -269,7 +267,7 @@ pub fn typedefs(x: Cx) -> text {
 // `tr_zero_default`: does a new record of `tp` read as the arena's fresh struct?  (Registers its
 // default image for the unit, as `default_image` does.)
 pub fn zero_default(x: Cx, tp: integer) -> boolean {
-  cgen_ref::default_is_zero_registered(x, tp)
+  cgen_ask::default_is_zero_registered(x, tp)
 }
 
 // How a variable of type `t` is held transient (`tr_var`): its kind (0 none, 1 a record, 2 a
@@ -404,32 +402,6 @@ pub fn in_groups(x: Cx, kind: integer, g: integer, groups: vector<boolean>) -> b
 }
 
 // --- One function's transient facts (`TrFn`) ---------------------------------------------------
-
-// Per variable: its kind (0 none, 1 a record of group `g`, 2 a vector of records of group `g`), a
-// dead buffer (handed to a producer twin: never minted, never read), a root (its arena mark is the
-// frame's `loft_tmf`), nullable (an element read past the end), owned (a record this twin builds
-// itself), and a text lift (a local served by another text: a copied argument, or a work-buffer
-// call's result).
-pub struct TrFn {
-  pub any: boolean,
-  pub kind: vector<integer>,
-  pub g: vector<integer>,
-  pub dead: vector<boolean>,
-  pub roots: vector<boolean>,
-  pub nullable: vector<boolean>,
-  pub owned: vector<boolean>,
-  // A twin builds its transient values; a site only reads them.
-  pub builds: boolean,
-  // The return buffer a result twin answers instead of taking, -1 none; the twin's result shape.
-  pub phantom: integer,
-  pub ret: text,
-  // Set while a producer call is evaluated for a transient local.
-  pub want_result: boolean,
-  pub lifts_done: boolean,
-  pub lift_has: vector<boolean>,
-  pub lift_src: vector<ir::Node>,
-  pub lift_copy: vector<boolean>,
-}
 
 pub fn no_fn() -> TrFn {
   TrFn { any: false, kind: [], g: [], dead: [], roots: [], nullable: [], owned: [], builds: false, phantom: -1, ret: "", want_result: false, lifts_done: false, lift_has: [], lift_src: [], lift_copy: [] }
@@ -624,7 +596,7 @@ fn derives(x: Cx, v: ir::Node, tf: TrFn) -> boolean {
 // -1 for none.  A callee whose body the caller's unit does not see is no producer.
 fn producer_buffer(x: Cx, caller: integer, f: integer, args: vector<ir::Node>) -> integer {
   b = x.b;
-  if f < 0 || f >= len(b.data.definitions) || !cgen::body_seen(x, caller, f) {
+  if f < 0 || f >= len(b.data.definitions) || !cgen_seen::body_seen(x, caller, f) {
     return -1;
   }
   def = b.data.definitions[f]!;
@@ -1241,7 +1213,7 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   // halt (`LOFT_HOLD`) gives them back on its way out.
   inner_name = "{name}__in";
   names: vector<text> = [];
-  ranks = cgen_fn::c_ranks(x, d);
+  ranks = cgen_ask::c_ranks(x, d);
   for a in args {
     if a != tf.phantom {
       names += [var_name(def_body.variables.variables[a]!.name, a, ranks[a]!)];
@@ -1257,27 +1229,6 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   out.inner = "static {rtype} {inner_name}({written.list})";
   out.body = "{wrapper}}}\n\n{out.inner} {{\n{body}";
   out
-}
-
-// Does the body hold a root (a site)?
-pub fn has_roots(tf: TrFn) -> boolean {
-  for r in tf.roots {
-    if r {
-      return true;
-    }
-  }
-  false
-}
-
-// `lean`: a twin or a site, which the store-plan rewrites leave alone — and a producer or
-// consumer twin of `@FR-R-DecodeView`'s structure clause (`ps_lean`), whose loops build nothing.
-pub fn lean(w: W) -> boolean {
-  w.tr.any || w.ps.mode != PS_NONE
-}
-
-// Is shape `s` a transient one (`CType::Tr`, `CType::TrVec`)?
-pub fn is_tr_shape(s: text) -> boolean {
-  s == "trvec" || (s.starts_with("tr") && s.size() > 2)
 }
 
 // --- The writer (`FnWriter`'s transient arms) --------------------------------------------------
@@ -1321,7 +1272,7 @@ fn vname(x: Cx, w: W, v: integer) -> text {
 // Does `link` name the variable of a transient value?  Such a value is a plain struct pointer, which
 // no store link can name: the body is refused, and written with stores.
 pub fn refuses_link(b: ir::Bundle, w: W, link: ir::Node) -> boolean {
-  named = cgen_ref::stack_var(b, link);
+  named = cgen_ask::stack_var(b, link);
   if named < 0 || !tr_is(w, named) {
     return false;
   }
@@ -1911,7 +1862,7 @@ pub fn tr_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       refuse(w, "a transient vector sliced");
       return none();
     }
-    tp = cgen_scalar::literal(w, args[4]!, "element type");
+    tp = cgen_ask::literal(w, args[4]!, "element type");
     if tp == null {
       return none();
     }
@@ -2309,7 +2260,7 @@ fn find_lifts(x: Cx, w: W) {
       } else if bu is NdCall {
         callee = match bu { NdCall { def_nr, args: _ } => def_nr, _ => -1 };
         bargs: vector<ir::Node> = match bu { NdCall { def_nr: _, args } => args, _ => [] };
-        pos = cgen_fn::answers_work(x.b, callee, false);
+        pos = cgen_ask::answers_work(x.b, callee, false);
         if pos < 0 || pos >= len(bargs) {
           continue;
         }
@@ -2392,7 +2343,7 @@ pub fn call_args(x: Cx, w: W, d: integer, args: vector<ir::Node>, xs: vector<tex
   }
   // A twin is written from its function's body, which a unit has for its own file's functions
   // alone (`cgen::body_seen`).
-  if !cgen::body_seen(x, w.index, d) {
+  if !cgen_seen::body_seen(x, w.index, d) {
     refuse(w, "a transient twin of {def_name(x.b, d)}, in another file's unit");
     return out;
   }

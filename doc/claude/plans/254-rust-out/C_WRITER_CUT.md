@@ -27,10 +27,28 @@ call the function itself.
 | `write_transient_body` | `cgen_fn` | 1 |
 | `plain_call` | `cgen_fn` | 1 |
 
-What it costs: a call through the member takes about 0.6 µs more than a direct one in a compiled program, measured on a
-tree of 65536 leaves, walked both ways, in both halves.  A million such calls are 0.6 s.
+What it costs: the call itself is as cheap as a direct one.  What can cost is a part of the tree that gets a name before
+it is handed on.  Measured on a tree of 65536 leaves, compiled, the whole walk:
+
+| How the part is handed to the member | Time |
+|---|---|
+| `x.up.expr(x, w, args[0]!, ind)`, the place as it stands | 10 ms (16 ms by a direct call) |
+| a loop variable: `for a in args { x.up.expr(x, w, a, ind) }` | 100 ms |
+| a capture that is a node itself: `Add { l, r } => x.up.expr(x, w, l, ind)` | 130 ms |
+
+The named part is a copy of itself and of all below it, at each level.  That is by rule (`@FR-B-View`): a name is its own
+value, and the copy is left out only where nothing may write the original meanwhile.  A function value may have captured
+the tree, so `const` in its type does not say that it leaves the tree alone.
+
+In the C of `cgen` with all seven handed down, 30 functions make such a copy that they did not make before, some of a
+plan of the whole program.  Each gets the place itself in the call, or a `&` link, before `expr` is handed down.
 
 The other way, moving the callers up, was looked at first: 27 files call `expr`, so they would all have to become one.
+
+## In what order
+
+`cgen_cx`, `cgen_seen` and `cgen_ask` (with `cgen_typedefs`, which keeps `cgen_tables` below it) need nothing handed
+down and go first, each in an offer of its own.  The rest goes with the seven.
 
 ## Which functions go to which file
 

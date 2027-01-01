@@ -14,12 +14,7 @@
 // ID of the span it unwraps to the statement inside it (`W.dc_pending`).
 // Part of the native C generator (`@I68`).
 
-use cgen_transient;
 use ir;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
-use cgen_fn;
 use loop_shape;
 use el_ir;
 use own;
@@ -31,21 +26,9 @@ use opt_hoist;
 use opt_lease;
 use opt_writes;
 use opt_non_sentinel;
-
-// One deferred local.
-pub struct DcVar {
-  pub x: integer,
-  pub own: integer,
-  pub derived: vector<integer>,
-  pub tp: integer,
-  pub sources: vector<integer>,
-  pub binds: vector<integer>,
-  pub dead: vector<integer>,
-  // The top-level statements ahead of the first deferred bind: everything inside them is dead.
-  pub early: vector<integer>,
-  pub elem_v: integer,
-  pub elem_size: integer,
-}
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_DEFERRED_COPY") ?? "0") == "0"
@@ -53,15 +36,6 @@ fn enabled() -> boolean {
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
-}
-
-fn has_int(v: vector<integer>, x: integer) -> boolean {
-  for y in v {
-    if y == x {
-      return true;
-    }
-  }
-  false
 }
 
 fn var_of(v: ir::Node) -> integer {
@@ -216,7 +190,7 @@ fn why(x: Cx, w: W, v: integer, what: text) {
 
 // The deferred locals of this function and the null-only references, set on `w`.
 pub fn plan(x: Cx, w: W) {
-  if !enabled() || w.gen_elem != "" || cgen_transient::lean(w) || !opt_facts::enabled() {
+  if !enabled() || w.gen_elem != "" || cgen_ask::lean(w) || !opt_facts::enabled() {
     return;
   }
   d = x.b.data.bodies[w.index]!;
@@ -307,10 +281,10 @@ fn candidate(x: Cx, w: W, d: ir::Body, code: ir::Node, v: integer) {
             t = opt_facts::terminal(x.b, w.facts, src);
             if t >= 0 && view {
               bind_ids += [n.id];
-              if !has_int(sources, t) {
+              if !cgen_ask::has_int(sources, t) {
                 sources += [t];
               }
-              if !has_int(srcs, src) {
+              if !cgen_ask::has_int(srcs, src) {
                 srcs += [src];
               }
             } else {
@@ -400,7 +374,7 @@ fn candidate(x: Cx, w: W, d: ir::Body, code: ir::Node, v: integer) {
 
 // `remappable`: every record a value of type `tp` reaches is laid out as `loft_dc_remap` follows.
 fn remappable(b: ir::Bundle, tp: integer, seen: vector<integer>) -> boolean {
-  if tp < 0 || tp >= len(b.types) || has_int(seen, tp) {
+  if tp < 0 || tp >= len(b.types) || cgen_ask::has_int(seen, tp) {
     return true;
   }
   seen += [tp];
@@ -613,11 +587,11 @@ fn dead_after(code: ir::Node, refs: vector<boolean>, binds: vector<integer>, ear
           ids: vector<IdNode> = [];
           id_nodes(o, opt_lease::dc_id(o), ids);
           for i in ids {
-            if has_int(binds, i.id) && (i.node is NdSet) {
+            if cgen_ask::has_int(binds, i.id) && (i.node is NdSet) {
               first = o#index;
             }
           }
-          if has_int(binds, opt_lease::dc_id(o)) {
+          if cgen_ask::has_int(binds, opt_lease::dc_id(o)) {
             first = o#index;
           }
         }
@@ -641,7 +615,7 @@ fn all_ids(v: ir::Node, out: vector<integer>) {
   match v {
     NdSpan { pos: _, inner } => {
       i = opt_lease::dc_id(v);
-      if i > 0 && !has_int(out, i) {
+      if i > 0 && !cgen_ask::has_int(out, i) {
         out += [i];
       }
       all_ids(inner, out);
@@ -689,7 +663,7 @@ fn dead_ops(ops: vector<ir::Node>, refs: vector<boolean>, ends: boolean, out: ve
     }
     if dead {
       id = opt_lease::dc_id(op);
-      if id > 0 && !has_int(out, id) {
+      if id > 0 && !cgen_ask::has_int(out, id) {
         out += [id];
       }
     }
@@ -920,7 +894,7 @@ fn reaches_pointer(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolea
       if !is_ref {
         return false;
       }
-      if has_int(seen, n) {
+      if cgen_ask::has_int(seen, n) {
         return false;
       }
       seen += [n];
@@ -952,7 +926,7 @@ fn reaches_pointer(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolea
 }
 
 fn record_reaches(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
-  if has_int(seen, d) {
+  if cgen_ask::has_int(seen, d) {
     return false;
   }
   seen += [d];
@@ -972,7 +946,7 @@ fn record_reaches(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
 }
 
 fn pointer_marker(dep: vector<integer>) -> boolean {
-  has_int(dep, 65535)
+  cgen_ask::has_int(dep, 65535)
 }
 
 // `path_root`: the variable a compiler temporary is a place in, when every bind of it is null
@@ -1048,7 +1022,7 @@ fn own_here(b: ir::Bundle, w: W, v: integer) -> boolean {
 
 // `dc_apart`: is `v` apart from every source of `dv`?
 fn apart(x: Cx, w: W, f: ir::Function, code: ir::Node, v: integer, dv: DcVar, owns: vector<integer>) -> boolean {
-  if has_int(owns, v) || (w.dc_null_only[v] ?? false) || v < 0 || v >= len(f.variables) {
+  if cgen_ask::has_int(owns, v) || (w.dc_null_only[v] ?? false) || v < 0 || v >= len(f.variables) {
     return true;
   }
   t0 = tp_of(f, v);
@@ -1225,13 +1199,13 @@ pub fn before(x: Cx, w: W, s: ir::Node, id: integer, ind: integer) {
   due_ks: vector<vector<ir::Node>> = [];
   due_flag: vector<boolean> = [];
   for dv in w.dc {
-    if id > 0 && has_int(dv.dead, id) {
+    if id > 0 && cgen_ask::has_int(dv.dead, id) {
       continue;
     }
     // Inside a top-level statement ahead of the first deferred bind, every node is dead.
     inside_early = false;
     for c in w.dc_ctx {
-      if has_int(dv.early, c) {
+      if cgen_ask::has_int(dv.early, c) {
         inside_early = true;
       }
     }
@@ -1323,10 +1297,10 @@ fn materialise(x: Cx, w: W, dv: DcVar, ind: integer, ks: vector<ir::Node>, index
   }
   line(w, ind, "if ({cond}) {{");
   line(w, ind + 1, "loft_ref loft_dcc = loft_ref_null(cx);");
-  line(w, ind + 1, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, dv.tp)}, &loft_dcc, {name});");
+  line(w, ind + 1, "loft_bind_copy(cx, loft_types, {type_number(x, dv.tp)}, &loft_dcc, {name});");
   for dd in moved {
     dn = w.names[dd]!;
-    line(w, ind + 1, "{dn} = loft_dc_remap(cx, loft_types, {cgen::type_number(x, dv.tp)}, {name}, loft_dcc, {dn});");
+    line(w, ind + 1, "{dn} = loft_dc_remap(cx, loft_types, {type_number(x, dv.tp)}, {name}, loft_dcc, {dn});");
   }
   line(w, ind + 1, "{name} = loft_dcc;");
   line(w, ind + 1, "{own} = loft_dcc;");
@@ -1334,7 +1308,7 @@ fn materialise(x: Cx, w: W, dv: DcVar, ind: integer, ks: vector<ir::Node>, index
   // An address held for the local or a view derived from it is taken again from the copy
   // (`@FR-R-RecPtr`).
   for r in w.rec_ptrs {
-    if r.var == dv.x || has_int(dv.derived, r.var) {
+    if r.var == dv.x || cgen_ask::has_int(dv.derived, r.var) {
       line(w, ind + 1, "{r.pa} = loft_rec_ptr(cx, {w.names[r.var]!});");
     }
   }
@@ -1350,7 +1324,7 @@ pub fn set(x: Cx, w: W, id: integer, var: integer, rhs: ir::Node, ind: integer) 
   def = &x.b.data.bodies[w.index]!;
   f = &def.variables;
   for dv in w.dc {
-    if dv.x == var && id > 0 && has_int(dv.binds, id) {
+    if dv.x == var && id > 0 && cgen_ask::has_int(dv.binds, id) {
       tp = 0;
       src = whole_value_bind(x, f, var, rhs, tp);
       if src < 0 {
@@ -1373,20 +1347,10 @@ pub fn set(x: Cx, w: W, id: integer, var: integer, rhs: ir::Node, ind: integer) 
 // `dc_after`: after any other bind of a deferred local, it is a copy or a view in its own right.
 pub fn after(w: W, id: integer, var: integer, ind: integer) {
   for dv in w.dc {
-    if dv.x == var && !(id > 0 && has_int(dv.binds, id)) {
+    if dv.x == var && !(id > 0 && cgen_ask::has_int(dv.binds, id)) {
       line(w, ind, "loft_dcv{var} = 0;");
     }
   }
-}
-
-// `dc_root`: is `v` a deferred local or a view derived from one?
-pub fn root(w: W, v: integer) -> boolean {
-  for dv in w.dc {
-    if dv.x == v || has_int(dv.derived, v) {
-      return true;
-    }
-  }
-  false
 }
 
 // The flags' declarations, in variable order (`FnWriter::write`).

@@ -13,19 +13,17 @@ use ir;
 use binds;
 use own;
 use lower;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_types;
 use cgen_names;
 use cgen_tables;
-use cgen_ref;
 use cgen_fn;
 use cgen_value;
 use cgen_gen;
 use narrow;
 use loop_shape;
-use cgen_scalar;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn stored_value(x: Cx, at: text, tp: ir::TypeT) -> text {
   bt = binds::base(tp);
@@ -215,7 +213,7 @@ fn par_packed(x: Cx, name: text, shape: text, d: integer) -> text {
     return "";
   }
   cgen_tables::describe_type(x, kt);
-  "loft_par_pack(cx, loft_types, {cgen::type_number(x, kt)}, {cgen_ref::enum_parent_size(x.b, kt)}, loft_r, &loft_pack, &loft_b[loft_i]);"
+  "loft_par_pack(cx, loft_types, {type_number(x, kt)}, {cgen_ask::enum_parent_size(x.b, kt)}, loft_r, &loft_pack, &loft_b[loft_i]);"
 }
 
 // `par_discard`'s row: the worker's result dropped with what it owns (a record only where it is
@@ -305,8 +303,8 @@ pub fn par_native(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
 // `par_queue(input, esz, _, threads, func, extras…, count)`.
 #long "inherited"
 fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
-  esz = cgen_scalar::literal(w, args[1], "element size") ?? return none();
-  d = cgen_scalar::literal(w, args[4], "worker") ?? return none();
+  esz = cgen_ask::literal(w, args[1], "element size") ?? return none();
+  d = cgen_ask::literal(w, args[4], "worker") ?? return none();
   if d < 0 || d >= len(x.b.data.definitions) {
     refuse(w, "a worker out of range");
     return none();
@@ -364,7 +362,7 @@ fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
     if r >= 0 {
       k = x.b.data.definitions[r]!.known_type;
       if k != 65535 {
-        s = cgen_ref::enum_parent_size(x.b, k);
+        s = cgen_ask::enum_parent_size(x.b, k);
         if s > 0 {
           kt = k;
           size = s;
@@ -490,7 +488,7 @@ fn threaded_site(x: Cx, w: W, name: text, input: text, esz: integer, threads: ir
     cgen_tables::describe_type(x, kt);
     // A worker's record answer is moved into the caller's stores by the runtime
     // (`loft_par_move_rows`, `loft_par_move.h`).
-    body += "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    loft_par_move_rows(cx, loft_types, loft_ntypes, {if packed == "" { cgen::type_number(x, kt) } else { "0xFFFF" }}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n";
+    body += "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    loft_par_move_rows(cx, loft_types, loft_ntypes, {if packed == "" { type_number(x, kt) } else { "0xFFFF" }}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n";
   }
   worker_body = resolve_tuples(x, body);
   x.gen_bodies += [worker_body];
@@ -531,7 +529,7 @@ fn fold(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
       },
     }
   }
-  d = cgen_scalar::literal(w, args[2], "fold") ?? return none();
+  d = cgen_ask::literal(w, args[2], "fold") ?? return none();
   def = x.b.data.definitions[d]!;
   ret = if len(def.returned) == 0 { "" } else { cgen_types::ctype(def.returned[0]!) ?? "" };
   if len(def.attributes) != 2 || ret != "int" {

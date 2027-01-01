@@ -42,6 +42,7 @@ struct Line {
 
 pub struct Prompt {
   std: reference<ir::Bundle>,
+  pool: el::SyntaxPool,
   lib_dirs: vector<text>,
   project: text,
   defs: vector<text>,
@@ -55,7 +56,7 @@ pub struct Prompt {
 pub struct Stop { pub word: text, pub rest: text }
 
 pub fn begin(std: ir::Bundle, lib_dirs: vector<text>, project: text) -> Prompt {
-  Prompt { std: std, lib_dirs: lib_dirs, project: project, defs: [], lines: [], breaks: [], record: "" }
+  Prompt { std: std, pool: el::new_pool(), lib_dirs: lib_dirs, project: project, defs: [], lines: [], breaks: [], record: "" }
 }
 
 pub fn reset(p: Prompt) {
@@ -516,7 +517,7 @@ fn whole(p: Prompt) -> lil_debug::Session? {
 }
 
 // The session as the front end reads it, for what a name in it is.
-pub fn reading(p: Prompt) -> el::El { lil_test_run::read_in_memory(p.std, program(p, "", typed_ones(p)).source, NAME, p.lib_dirs, p.project, telling: false) }
+pub fn reading(p: Prompt) -> el::El { lil_test_run::read_in_memory_in(p.pool, p.std, program(p, "", typed_ones(p)).source, NAME, p.lib_dirs, p.project, telling: false) }
 
 // Another session of the same loft, which has `source` and nothing else.
 pub fn aside(p: Prompt, source: text) -> Prompt {

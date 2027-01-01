@@ -11,11 +11,11 @@
 
 use ir;
 use loop_shape;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_cold;
 use cgen_hoist;
+use cgen_cx::*;
+use cgen_w::*;
 
 // A chain shorter than this keeps its nested `if`: so short a chain stays far under `cl`'s
 // limit, and its C stays what every compiler already reads.
