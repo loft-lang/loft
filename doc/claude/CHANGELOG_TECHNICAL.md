@@ -10,6 +10,11 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The records leave a keyed member of a yielded tuple with its generator (loft#3688)
+
+`(G-Own)`, both halves.  A tuple with a keyed collection is not handed over by the yield; `advanced_members` gave each such
+member a fresh store of the consumer's and reported it as a leak.
+
 ### A field behind an optional field roots a returned place (loft#3697)
 
 `(B-RefType-Return)`.  `resolve_place_leaf_root` met the two-armed read of an optional field (`if <present> { payload }
