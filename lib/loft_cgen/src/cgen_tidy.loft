@@ -532,7 +532,7 @@ fn tidy_once(params: vector<text>, body: text) -> text {
 // The parameters of the signature `l` between its parentheses at `open` and `close`, as
 // `"T name"` each; `void` and a function pointer are none.
 fn params_of(l: text, open: integer, close: integer) -> vector<text> {
-  [for p in l[open + 1..close].split_text(", ") if p != "void" && p != "" && !p.contains("(") { p }]
+  [for p in l[open + 1..close].split(", ") if p != "void" && p != "" && !p.contains("(") { p }]
 }
 
 // The line after `from` that is `}` alone, or null.
@@ -604,7 +604,7 @@ fn ref_params_copied(sig: text, open: integer, close: integer, params: vector<te
     return "{sig}\n{body}";
   }
   list: vector<text> = [];
-  for p in sig[open + 1..close].split_text(", ") {
+  for p in sig[open + 1..close].split(", ") {
     n = strip_prefix(p, "loft_ref ");
     if n != null && copied.contains(n) {
       list += ["loft_ref {n}__in"];

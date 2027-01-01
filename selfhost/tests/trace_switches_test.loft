@@ -45,7 +45,7 @@ fn names_in(dir: text, names: &vector<text>) {
     at = "{dir}/{name}";
     if is_dir(at) { names_in(at, names); continue; }
     if !name.ends_with(".loft") && !name.ends_with(".rs") { continue; }
-    for part in (file(at).content() ?? "").split_text("\"LOFT_TRACE_") {
+    for part in (file(at).content() ?? "").split("\"LOFT_TRACE_") {
       if part#index == 0 { continue; }
       end = part.find("\"") ?? 0;
       word = part[0..end];

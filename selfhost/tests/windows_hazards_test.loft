@@ -52,7 +52,7 @@ fn part_of_a_word(c: character) -> boolean { (c >= 'a' && c <= 'z') || (c >= 'A'
 // Does `what` stand in `code` where the text before it does not end in a letter, a digit, `_` or one of
 // `others`, and, for a word, the text behind it does not go on so either?
 fn stands(code: text, what: text, others: text, word: boolean) -> boolean {
-  pieces = code.split_text(what);
+  pieces = code.split(what);
   for i in 1..len(pieces) {
     last = ' ';
     for c in pieces[i - 1]! { last = c; }

@@ -265,7 +265,7 @@ fn test_what_ended_a_run_that_failed() {
   if !shell() { return; }
   for line in [2, 4] {
     out = wire("fn main() {{\n  n = 4;\n  assert(n > 5, \"too few\");\n  print(\"{{n}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":{line}}}"), RUN, GO]);
-    assert(len(out.split_text("too few")) == 2, "line {line}: {out}");
+    assert(len(out.split("too few")) == 2, "line {line}: {out}");
     holds(out, "\"event\":\"terminated\",\"error\":\"assertion failed: too few at ");
     holds(out, ":3:1\"");
   }
@@ -311,7 +311,7 @@ fn editor(source: text, start: vector<text>, then: vector<text>) -> vector<text>
   script += "done < in | HOME=\"$1\" {runs} 2> err > out; cat out";
   r = bash(script, d);
   out: vector<text> = [];
-  for part in r.stdout.split_text("Content-Length: ") {
+  for part in r.stdout.split("Content-Length: ") {
     head = part.find("\r\n\r\n") ?? continue;
     size = part[0..head].trim() as integer ?? 0;
     body = part[head + 4..part.size()];

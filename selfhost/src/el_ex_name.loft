@@ -2614,5 +2614,6 @@ fn receiver_of(key: text) -> text {
   #decreases key.size() - i
   while i < key.size() && (key[i] ?? 'x').is_numeric() { i += 1; }
   n = key[2..i] as integer? ?? 0;
-  key[i..i + n]
+  // (A form of an overload set spells its other parameters behind a `#`.)
+  key[i..i + n].split('#')[0] ?? ""
 }

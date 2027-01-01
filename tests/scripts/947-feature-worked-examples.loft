@@ -1174,7 +1174,7 @@ fn test_lockfile_pins_an_artifact_and_never_the_loft_that_reads_it() {
   source947 = "";
   for line947 in raw947 {
     if line947 == "[[package]]" { blocks947 += 1; in_pkg947 = true }
-    parts947 = split_text(line947, " = ");
+    parts947 = split(line947, " = ");
     if len(parts947) == 2 {
       key947 = parts947[0];
       val947 = replace(parts947[1], quote947, "");

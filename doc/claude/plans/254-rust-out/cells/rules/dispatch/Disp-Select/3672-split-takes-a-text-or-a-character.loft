@@ -1,0 +1,45 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Disp-Select` (loft#3672): `split` has two definitions, and the type of the separator picks one.  A text of one
+// character, a longer one and a character give the same parts where they say the same; the empty text has no parts, a
+// separator at an end leaves an empty part, and an empty separator gives the whole text.  The older name `split_text` answers
+// as `split` with a text does, and is advised against.
+//
+// @EXPECT_WARNING: `split_text` is superseded
+// @falsified-at: 6fb5a3828c
+//   CHANNEL: the compile, in both compilers
+//   WITNESS: "expected character, got text on argument 2 of call to split".
+//   HOLDS: every line with a character, and `split_text`.
+fn between(k: integer) -> text { if k == 0 { ", " } else { "" } }
+
+fn said(v: vector<text>) -> text {
+  t = "{len(v)}:";
+  for p in v { t += "[{p}]"; }
+  t
+}
+
+fn same(a: text, b: text) { assert(a == b, "{a}, not {b}"); }
+
+fn main() {
+  same(said("a,b,c".split(',')), "3:[a][b][c]");
+  same(said("a,b,c".split(",")), "3:[a][b][c]");
+  same(said("a, b, c".split(", ")), "3:[a][b][c]");
+  same(said(split("a--b", "--")), "2:[a][b]");
+  same(said(split("a-b", '-')), "2:[a][b]");
+  same(said("a, b".split(between(0))), "2:[a][b]");
+  same(said("ab".split(between(1))), "1:[ab]");
+  same(said("".split(", ")), "0:");
+  same(said("a, ".split(", ")), "2:[a][]");
+  same(said(", a".split(", ")), "2:[][a]");
+  same(said("aaa".split("aa")), "2:[][a]");
+  same(said("ab".split("x")), "1:[ab]");
+  same(said("héé→b→".split("→")), "3:[héé][b][]");
+  c = ',';
+  same(said("1,2".split(c)), "2:[1][2]");
+  same(said("1,2".split("{c}")), "2:[1][2]");
+  t = "";
+  for p in "x::y::z".split("::") { t += "<{p}>"; }
+  same(t, "<x><y><z>");
+  same(said("a, b".split_text(", ")), said("a, b".split(", ")));
+}

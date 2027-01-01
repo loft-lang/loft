@@ -619,3 +619,4 @@ t_9character_is_numeric
 t_9character_is_uppercase
 t_9character_is_whitespace
 t_9character_len
+t_9text#text_split
