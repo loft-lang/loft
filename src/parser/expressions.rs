@@ -11210,9 +11210,12 @@ use a separate collection or add after the loop"
         })
     }
 
+    /// Does working `v` out do more than read: a call, a bind, a block that writes, or a removal
+    /// that answers (`w[if v.remove(0) { 1 } else { 0 }]`, loft#3685)?
     pub(crate) fn addressing_has_effects(&self, v: &Value) -> bool {
         self.ir_has_user_call(v)
             || v.any_node(&mut |n| match n {
+                Value::Call(d, _) => (self.data.def(*d).name()).starts_with("OpRemove"),
                 Value::Block(bl) => bl.operators.iter().any(|op| self.writes(op)),
                 Value::Insert(ops) => ops.iter().any(|op| self.writes(op)),
                 _ => false,

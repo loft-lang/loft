@@ -51,6 +51,11 @@ pub(crate) fn reads_only(name: &str) -> bool {
         "OpLogical",
         "OpMathFunc",
     ];
+    // Names that begin as one of these and write: a removal (`OpRem` is the remainder), and the
+    // readings of the file system that fill what they are given.
+    if name.starts_with("OpRemove") || matches!(name, "OpGetFile" | "OpGetFileText" | "OpGetDir") {
+        return false;
+    }
     PREFIXES.iter().any(|p| name.starts_with(p))
         || crate::shared_call::comparison(name)
         || ARITH.iter().any(|p| name.starts_with(p))
