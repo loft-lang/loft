@@ -17,6 +17,7 @@ use el_ex_base;
 use el_ex_call;
 use el_ex_closure;
 use el_ex_tuple;
+use el_fraction;
 use scope_fn;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either
@@ -854,6 +855,9 @@ fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT,
           },
           _ => {}
         }
+      }
+      if !explicit {
+        el_fraction::lost(e, def.name, code);
       }
       return ir::NdCall { def_nr: d, args: [code] };
     }

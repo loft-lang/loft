@@ -205,6 +205,11 @@ const CODES: &[(&str, &str)] = &[
         "ordering-of-a-nullable",
         "fn get() -> integer? { null } fn main() { x = get(); print(\"{x < 3}\"); }",
     ),
+    // `@FR-C-Num` — the answer of a whole division becomes a float by itself.
+    (
+        "fraction-lost",
+        "fn main() { h: float = 7 / 2; print(\"{h}\"); }",
+    ),
     (
         "default-as-divisor",
         "fn get() -> integer? { null } fn main() { b = get(); x = 6 / b?; print(\"{x}\"); }",

@@ -85,6 +85,13 @@ person with no age and `p.age >= 18` is false.  Say which answer a missing value
 - **The null-first order is the point** (a sort): spell it, as the standard library's sorts
   do — `if a == null { b != null } else if b == null { false } else { a < b }`.
 
+### A whole division that becomes a float
+
+`fraction-lost`: `7 / 2` is 3, and a float that takes it gets 3.0.
+
+- **The fraction belongs to the answer:** `s as float / len(v)` — one side a float is enough, and `7.0 / 2` for a literal.
+- **The whole number is meant:** `(s / len(v)) as float`, or `as float?` where the divisor may be 0.
+
 ### The null comes from a field of a nullable read
 
 `v[nr].name` warns about the `.name` because `v[nr]` was `τ?`.  Fix the read, not the field:

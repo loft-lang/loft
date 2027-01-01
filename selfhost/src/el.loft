@@ -466,6 +466,20 @@ pub struct OpenAssign {
   pub same: integer = -1
 }
 
+// `Parser::whole_divisions`: a division of whole numbers as the function wrote it (`el_fraction`).
+pub struct WholeDivision {
+  // The place its code carries, and the token of its `/`.
+  pub at: ir::Position,
+  pub sign: integer,
+  // The text on each side of it, "a value" where a side is not on its line.
+  pub left: text,
+  pub right: text,
+  pub nullable: boolean,
+  // The type a conversion gives its answer: "" while none does.
+  pub becomes: text = "",
+  pub told: boolean = false
+}
+
 // `Parser::answer_flows`: how a body's answer comes about.  Step 0 is the return, and each edge
 // leads to a value it may be or look into; `params` are the steps that are a parameter.
 pub struct AnswerFlow {
@@ -1085,6 +1099,9 @@ pub struct El {
   pub guard_checks: vector<GuardCheck> = [],
   pub par_body_checks: vector<ParBodyCheck> = [],
   pub open_assigns: vector<OpenAssign> = [],
+  pub whole_divisions: vector<WholeDivision> = [],
+  // A candidate of an operator is being tried (`el_fraction::tried`).
+  pub trying_operator: boolean = false,
   pub compound_checks: vector<CompoundCheck> = [],
   pub key_write_checks: vector<KeyWriteCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],

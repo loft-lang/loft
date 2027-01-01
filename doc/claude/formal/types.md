@@ -94,8 +94,8 @@ eliminate it; indexing (`(N-Index)`) is one of the fallible operations that synt
 that never returns is a jump there, by name until a never-returning type is spellable; it
 fits anywhere); tuples element-by-element; a struct used as one
 of an enum's variants (and the nullable/tag duals); and an integer into a *wider* integer.
-`(C-Num)` is the numeric table in [LOFT.md § Type-conversion rules](../LOFT.md) — it was
-promised there and implemented at four of the five store sites before it was written here.
+`(C-Num)` is the numeric table in [LOFT.md § Type-conversion rules](../LOFT.md).  The answer of a
+whole `/` has lost its fraction before it widens, so a program that leaves it to `⤳` is told (`fraction-lost`).
 `(C-Int)` means **width lives inside `⤳`**: an integer flows into another integer iff its
 range fits. There is no separate width authority. `is_equal` answers only the *width-free*
 base-type question ("is this `integer`?" — correctly *yes* for every width); `convert` and

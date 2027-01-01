@@ -1,0 +1,72 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-C-Num` (loft#3676): a whole number becomes a float by itself, and where that number is the answer of a `/` of whole
+// numbers the fraction is gone first.  Each such `/` is told: at a declared name, a field in a literal and one that is
+// written, an argument, a return, an element, a tuple's member, an arm, behind `!` and `??`, and beside a float in an
+// operator.  The warning changes no answer.  The forms it leaves alone are `3676b-a-whole-division-that-is-meant.loft`.
+//
+// @EXPECT_WARNING: write `7 as float / 2` to keep it, or `(7 / 2) as float` when the whole number is meant
+// @EXPECT_WARNING: write `s as float / len(v)` to keep it, or `(s / len(v)) as float?` when the whole number is meant
+// @EXPECT_WARNING: write `a1 as float / 2` to keep it
+// @EXPECT_WARNING: write `a2 as float / 2` to keep it
+// @EXPECT_WARNING: write `a3 as single / 2` to keep it, or `(a3 / 2) as single` when the whole number is meant
+// @EXPECT_WARNING: write `a4 as float / 2` to keep it
+// @EXPECT_WARNING: write `a5 as float / 2` to keep it
+// @EXPECT_WARNING: write `a6 as float / 2` to keep it
+// @EXPECT_WARNING: write `a7 as float / 2` to keep it
+// @EXPECT_WARNING: write `a8 as float / 2` to keep it
+// @EXPECT_WARNING: write `a9 as float / b` to keep it
+// @EXPECT_WARNING: write `b1 as float / 2` to keep it
+// @EXPECT_WARNING: write `b2 as float / 2` to keep it
+// @EXPECT_WARNING: write `b3 as float / 2` to keep it
+// @falsified-at: 8cc91b4f7c
+//   CHANNEL: the compile, in the Rust, on both backends
+//   WITNESS: none of these divisions was told.
+//   HOLDS: every answer: the program ran as it does now.
+struct R { f: float, s: single }
+
+fn take(x: float) -> float { x }
+
+fn given(b3: integer) -> float { b3 / 2 }
+
+fn same(a: float?, b: float) { assert(a == b, "{a}, not {b}"); }
+
+fn main() {
+  v = [1, 2];
+  s = 3;
+  b = 2;
+  half: float = 7 / 2;
+  same(half, 3.0);
+  avg: float = (s / len(v))!;
+  same(avg, 1.0);
+  a1 = 7;
+  same(a1 / 2 * 1.0, 3.0);
+  a2 = 7;
+  a3 = 5;
+  r = R { f: a2 / 2, s: a3 / 2 };
+  same(r.f, 3.0);
+  assert(r.s == 2.0f, "{r.s}");
+  a4 = 9;
+  r.f = a4 / 2;
+  same(r.f, 4.0);
+  a5 = 11;
+  same(take(a5 / 2), 5.0);
+  a6 = 13;
+  l: vector<float> = [a6 / 2, 1.5];
+  same(l[0], 6.0);
+  a7 = 15;
+  t: (float, integer) = (a7 / 2, 1);
+  same(t.0, 7.0);
+  a8 = 17;
+  w: float = if b == 2 { a8 / 2 } else { 0.5 };
+  same(w, 8.0);
+  a9 = 19;
+  q: float = a9 / b ?? 0;
+  same(q, 9.0);
+  b1 = 21;
+  same(1.5 + b1 / 2, 11.5);
+  b2 = 23;
+  assert(b2 / 2 < 11.5, "compared");
+  same(given(25), 12.0);
+}
