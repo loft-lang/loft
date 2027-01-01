@@ -1,0 +1,76 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `null` MAY STAND AMONG THE ALTERNATIVES OF AN ARM (`@FR-P-Alt`, `@FR-M-Absent`): `1 | null`,
+// `null | R`, `(P { x: 1 } | null)`, and behind a name, `w: null`.  It takes the absent value and
+// binds nothing, so a name that another alternative binds may be null in the arm, and so may the
+// name of the whole.
+//
+// @falsified-at: eae5f7867a — refused on both backends, every function here but `flag_by_arm`.  On a
+//   build whose null test of such an arm answers false, all four tests fail on both backends.
+//   CHANNEL: assertion, on both backends.
+//   WITNESS: for each kind of value the absent one, the listed one and another one.
+
+enum C { R, G, B }
+enum S { A { v: integer }, D { v: integer, w: text }, E }
+struct P { x: integer, y: integer }
+
+fn number(x: integer?) -> integer { match x { 1 | null => 1, _ => 2 } }
+fn word(s: text?) -> integer { match s { "x" | null => 1, _ => 2 } }
+fn decimal(x: float?) -> integer { match x { (1.5 | null) => 1, _ => 2 } }
+fn letter(c: character?) -> integer { match c { 'x' | null | 'y' => 1, _ => 2 } }
+fn flag(b: boolean?) -> integer { match b { true | null => 1, false => 2 } }
+fn flag_by_arm(b: boolean?) -> integer { match b { null => 1, true => 3, false => 2 } }
+fn variant(c: C?) -> integer { match c { R | null => 1, _ => 2 } }
+fn variant_first(c: C?) -> integer { match c { null | R => 1, _ => 2 } }
+fn with_commas(c: C?) -> integer { match c { R, null => 1, G, B => 2 } }
+
+fn test_the_absent_value_is_one_of_the_values() {
+  assert("{number(null)}{number(1)}{number(2)}" == "112", "a number");
+  assert("{word(null)}{word("x")}{word("")}" == "112", "a text");
+  assert("{decimal(null)}{decimal(1.5)}{decimal(0.0)}" == "112", "a decimal");
+  assert("{letter(null)}{letter('x')}{letter('y')}{letter('z')}" == "1112", "a character");
+  assert("{flag(null)}{flag(true)}{flag(false)}" == "112", "a boolean, and the arms take every value");
+  assert("{flag_by_arm(null)}{flag_by_arm(true)}{flag_by_arm(false)}" == "132", "an arm of its own");
+  assert("{variant(null)}{variant(R)}{variant(G)}" == "112", "a variant");
+  assert("{variant_first(null)}{variant_first(R)}{variant_first(B)}" == "112", "`null` first");
+  assert("{with_commas(null)}{with_commas(R)}{with_commas(B)}" == "112", "commas");
+}
+
+fn whole_number(x: integer?) -> integer { match x { w: 1 | null => w ?? -1, w => 10 * w } }
+fn only_null(x: integer?) -> integer { match x { w: null => w ?? -1, w => 10 * w } }
+fn whole_variant(c: C?) -> text { match c { w: R | null => "{w ?? B}", w: _ => "x{w}" } }
+fn whole_record(p: P?) -> integer {
+  match p { w: null | P { x: 1 } => if w == null { -1 } else { w!.y }, P { y } => 10 * y }
+}
+
+fn test_the_name_of_the_whole_may_be_null_in_that_arm() {
+  assert("{whole_number(null)} {whole_number(1)} {whole_number(3)}" == "-1 1 30", "a number");
+  assert("{only_null(null)} {only_null(3)}" == "-1 30", "`w: null`");
+  assert("{whole_variant(null)} {whole_variant(R)} {whole_variant(G)}" == "B R xG", "a variant");
+  assert("{whole_record(null)} {whole_record(P { x: 1, y: 6 })} {whole_record(P { x: 2, y: 7 })}" == "-1 6 70", "a record");
+}
+
+fn one_binds(s: S?) -> text { match s { A { v } | null => "{v ?? -1}", D { v, w } => "{v}{w}", E => "e" } }
+fn null_first(s: S?) -> text { match s { null | D { v, w } => "{v ?? -1}{w ?? "-"}", _ => "o" } }
+fn records(p: P?) -> integer {
+  match p { null | P { x: 1, y } => y ?? -1, P { x: 2, y } | P { x: y, y: 2 } => 10 * y, _ => 100 }
+}
+fn lists(l: vector<integer>?) -> integer { match l { [a] | null => a ?? -1, [] => 0, [_, ..] => 7 } }
+
+fn test_a_name_that_another_alternative_binds_may_be_null() {
+  assert("{one_binds(null)} {one_binds(A { v: 4 })} {one_binds(D { v: 5, w: "q" })} {one_binds(E)}" == "-1 4 5q e", "a variant");
+  assert("{null_first(null)} {null_first(D { v: 5, w: "q" })} {null_first(E)}" == "-1- 5q o", "`null` first");
+  assert("{records(null)} {records(P { x: 1, y: 6 })} {records(P { x: 2, y: 7 })} {records(P { x: 3, y: 2 })} {records(P { x: 3, y: 3 })}" == "-1 6 70 30 100", "records");
+  assert("{lists(null)} {lists([4])} {lists([])} {lists([1, 2])}" == "-1 4 0 7", "lists");
+}
+
+fn guarded_null(c: C?, k: integer) -> integer { match c { null if k == 1 => 1, R | null => 2, G if k == 1 => 5, _ => 3 } }
+fn guarded_variant(s: S?, k: integer) -> integer { match s { (A { v } | null) if k > (v ?? 0) => k, null => 50, _ => 60 } }
+fn guarded_record(p: P?, k: integer) -> integer { match p { (P { x, y: 1 } | null) if k > (x ?? 0) => k, null => 50, _ => 60 } }
+
+fn test_a_guard_may_refuse_the_absent_value_too() {
+  assert("{guarded_null(null, 1)}{guarded_null(null, 2)}{guarded_null(R, 1)}{guarded_null(G, 1)}{guarded_null(G, 2)}" == "12253", "an arm of `null` alone");
+  assert("{guarded_variant(null, 1)} {guarded_variant(null, 0)} {guarded_variant(A { v: 3 }, 4)} {guarded_variant(A { v: 3 }, 3)} {guarded_variant(E, 9)}" == "1 50 4 60 60", "a variant");
+  assert("{guarded_record(null, 1)} {guarded_record(null, 0)} {guarded_record(P { x: 3, y: 1 }, 4)} {guarded_record(P { x: 3, y: 1 }, 3)} {guarded_record(P { x: 3, y: 2 }, 9)}" == "1 50 4 60 60", "a record");
+}
