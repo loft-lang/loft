@@ -95,7 +95,7 @@ Three places hold what one function may know of another:
 
 | Part | Holds | Written by | In the header |
 |---|---|---|---|
-| **Declared** | the signature as the source has it; for a generic, its source text | the declaration sweep | yes |
+| **Declared** | the signature as the source has it; for a generic, its template as the parse left it | the declaration sweep | yes |
 | **Facts** | per fact: the answer | the compile of this function, from its body and its callees' headers | yes, as fields |
 | **Body** | `code`, `variables` | the parser and the passes | no |
 
@@ -177,9 +177,9 @@ road:
 
 | What | Why it travels | The road |
 |---|---|---|
-| a generic's template | the user's file makes the instance | its SOURCE travels, and the user's file reads it as its own text; the instance is then a function of that file |
+| a generic's template | the user's file makes the instance | its IR travels, as the parse left it ([below](#a-template-is-the-one-body-that-travels)); the instance is a function of the file that makes it, and its IR goes like any other's |
 | a function its caller makes a version of (a `&text` or a group member handed over) | the version is the caller's | the same, or the version is asked for: the caller's rows name it, and the function's own file writes it |
-| a lambda of a generic's instance | the instance names it | goes with the template's source |
+| a lambda of a generic's instance | the instance names it | goes with the template |
 | a default that may be a constant | the caller wants the value | the value is an answer in the row |
 
 The standard library is no exception: a body every unit has is read as that unit's own text, or not
@@ -270,7 +270,7 @@ a result: send the case.
 | 9 | the reader reaches every site | make `code` and `variables` private in a scratch copy and count the errors by kind: own body, another's body, a carried body | the count is the size of the work |
 | 10 | no IR has to be held for another file | on the elaborator: the peak of a whole build today, the share of `code` and `variables` in it, and the largest single file; then that file's visits with its IR kept, packed and parsed again | the visit that needs another file's body: name it |
 | 11 | nothing needs a body after its C or bytecode is written | list every reader after that point: the debugger, `introspect`, live reload, the prompt, `loft test`, the store checker | that reader gets a row of its own, or that mode keeps its bodies |
-| 12 | a template can travel as its source | instances of the suite's and the libraries' generics made from the header's source text against today's, the same C; with names, constants and private functions of its own file in it | the row carries what the text cannot say, or the template's file writes the instance on request |
+| 12 | a template can travel as the parse left it | instances of the suite's and the libraries' generics made from the header against those of a whole build, the same C; with names, constants and private functions of its own file in it | the row carries what the template lacks |
 | 13 | loft copies nothing across files that a program needs for its speed | the rewrites that copy a body (`body_seen`, `(R-InlineLeaf)`, the frame-result and store twins), each with "same file" as its condition, in a `--ship` build: the benches before and after | the routine and its loss go to the owner |
 | 14 | no program needs a copy for its answer | one run of the suite with all switches of § Inlining set at once; afterwards the copying rules' own cells | that program is a defect of its own, cured before the copy across files goes |
 
@@ -528,12 +528,34 @@ body that calls another in a header adds to that.  A changed large body rebuilds
 **Limits.**  One program.  The callers' C was written with the whole program in view, so it is not shown that the facts
 they use can come from rows.  The edits are by hand.  Each unit carries the whole runtime: five take 34 s to compile, the one 18 s.
 
-### A template as source text
+### A template is the one body that travels
 
-A body's names mean what they mean in its own file.  Read as the user's own text, `helper(x)` finds the
-user's `helper` where both files have one, and says nothing; a private function or constant, or a name
-the file took with `use`, is not found at all.  So the text needs its file's scope beside it: its `use` lines and the
-declarations of the private names it mentions.  Not probed.
+> **"All those passes: libraries and C code should be done with the headers and IR only."**
+>
+> **"Generics should work from IR, and we can keep those functions around."**
+
+(Owner.)  A library is read from its header, and its source is not opened.  A generic's template travels in the header
+as the parse left it (step 5h), its names already bound to what they mean in its own file, so the user's file finds the
+template's `helper` and not its own, and a private function or constant as well.  It stands apart in the header's image,
+and only a file that makes an instance reads it.
+
+The flag that removes a function's IR after its texts are written passes over a template, and over nothing else.
+
+### The ways back to a library's source
+
+Each is a reason a used file is parsed (`Parser::place_at`, `place_file`, `reachable_headers`; `el_headers::try_place_library`
+and `unfit`). Once nothing falls back (step 5s), each gets what it needs from a header, or stops and says why.
+
+| When | What the header lacks |
+|---|---|
+| the program is under a `[sandbox]` policy | what admission reads in a body: the designation, and what the function reaches |
+| there is no header, or it is older than the file, or another loft wrote it | nothing: the file's own job writes it first. One that is still missing stops the build |
+| the library uses a file that this process parses | nothing in a program: only the job of files that use each other parses a partner. Such a job is step 6 and 7's to end |
+| a member of a circle of calls is built alone (`refuse_lone_cycles`) | facts that hold for the whole circle (§ Circles) |
+| a header names something the program does not find | nothing: a fault of the build, which stops with the name |
+
+To know whether a header is fresh, the source is read as bytes and hashed, and not parsed. **Not looked at yet:** the
+standard library, which has no header of this kind.
 
 ## What it replaces of steps 6a, 6b, 7 and 8b
 
