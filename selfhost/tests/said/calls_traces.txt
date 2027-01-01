@@ -1224,6 +1224,10 @@ start-step:
 --- lacks said2
 start-step:
 --- same out0 out2
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_VAR_ALIAS=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out3 2>said3
+--- same out0 out3
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_VAR_ALIAS=1 LOFT_NO_START_STEP=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out4 2>said4
+--- same out0 out4
 === a_loop_record_tells_why_it_is_not_kept
 --- loft 0 LOFT_NO_CACHE=1 LOFT_NO_IR_VALUE_RECORD=1 LOFT_TRACE_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/157-loop-record.loft >out0 2>said0
 --- has said0
@@ -1444,3 +1448,39 @@ done
 --- lacks said1
 fn=n_c1 local=
 PROMOTED onward
+=== a_loop_variable_that_shares_its_index_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LOOP_VAR_ALIAS=1 --no-warnings --interpret <loft>/tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft >out 2>said
+--- has said
+loop-var-alias: n_inner k shares k#index
+loop-var-alias: n_path_inside i shares i#index
+loop-var-alias: n_squares i shares i#index
+loop-var-alias: n_test_break_continue i shares i#index
+loop-var-alias: n_test_callee_between_reads i shares i#index
+loop-var-alias: n_test_closure i shares i#index
+loop-var-alias: n_test_generator _ig_i_9 shares _ig_i#index_8
+loop-var-alias: n_test_inclusive i shares i#index
+loop-var-alias: n_test_nested i shares i#index
+loop-var-alias: n_test_nested j shares j#index
+loop-var-alias: n_test_parameter_start i shares i#index
+loop-var-alias: n_test_plain i shares i#index
+loop-var-alias: n_test_same_name_twice i shares i#index
+loop-var-alias: n_test_same_name_twice i#1 shares i#1#index
+loop-var-alias: n_test_variable_start i shares i#index
+loop-var-alias: n_test_written_in_body j declined — the loop variable is written, or its address taken
+--- lacks said
+loop-var-alias: n_test_reversed
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LOOP_VAR_ALIAS=1 LOFT_NO_LOOP_VAR_ALIAS=1 --no-warnings --interpret <loft>/tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft >out1 2>said1
+--- lacks said1
+loop-var-alias:
+=== an_append_made_where_it_goes_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_BOUND_APPEND=1 --no-warnings --interpret <loft>/tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft >out 2>said
+--- has out
+done
+--- counts said
+1 [bound-append]
+--- has said
+[bound-append] n_c1: n_piece appended where it is made
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_BOUND_APPEND=1 LOFT_NO_BOUND_APPEND=1 --no-warnings --interpret <loft>/tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft >out1 2>said1
+--- lacks said1
+[bound-append]
+--- same out out1

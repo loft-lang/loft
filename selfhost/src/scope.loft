@@ -67,7 +67,7 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
     code = scope_wrapper::rewrite(b, code);
     b.data.bodies[d#index].code = [code];
     iv = intervals(code, d_body.variables, ops);
-    assign_slots(d_body.variables, iv, range_aliases(code, d_body.variables, ops), local_start(d_body.variables), b.open_world, gen_facts::stopped_slots(b.data, d#index));
+    assign_slots(d_body.variables, iv, range_aliases(code, d_body.variables, ops, d.name), local_start(d_body.variables), b.open_world, gen_facts::stopped_slots(b.data, d#index));
     b.data.bodies[d#index].code = [zero_var_size(code)];
   }
   refused
@@ -804,8 +804,9 @@ fn breaks(n: ir::Node) -> boolean {
 
 // `slot_alias::range_slot_aliases`: a range loop's variable shares its index's slot where both
 // are one kind, the variable is set only by the iterator and the index is written by no body
-// statement — and neither has its address taken.  `LOFT_NO_LOOP_VAR_ALIAS=1` keeps every copy.
-pub fn range_aliases(code: ir::Node, f: ir::Function, ops: Ops) -> vector<Alias> {
+// statement — and neither has its address taken.  `LOFT_NO_LOOP_VAR_ALIAS=1` keeps every copy;
+// `LOFT_TRACE_LOOP_VAR_ALIAS=1` names each pair, and each loop that keeps its copy with the reason.
+pub fn range_aliases(code: ir::Node, f: ir::Function, ops: Ops, fname: text) -> vector<Alias> {
   if env_variable("LOFT_NO_LOOP_VAR_ALIAS") != null {
     return [];
   }
@@ -821,39 +822,47 @@ pub fn range_aliases(code: ir::Node, f: ir::Function, ops: Ops) -> vector<Alias>
     ix = rc!.ix;
     vl = f.variables[lv];
     vi = f.variables[ix];
-    if lv == ix || vl == null || vi == null || vl!.argument || vi!.argument || "{vl!.type_def[0] ?? ir::TyVoid}" != "{vi!.type_def[0] ?? ir::TyVoid}" {
-      continue;
+    why = alias_declined(code, lp, lv, ix, vl, vi, out, ops);
+    if env_variable("LOFT_TRACE_LOOP_VAR_ALIAS") != null {
+      said = if why == "" { "shares {name_or_number(f, ix)}" } else { "declined — {why}" };
+      eprintln("loop-var-alias: {fname} {name_or_number(f, lv)} {said}");
     }
-    taken = false;
-    for a in out {
-      if a.lv == lv || a.ix == lv || a.lv == ix {
-        taken = true;
-      }
-    }
-    if taken {
-      continue;
-    }
-    c = Census { sets: 0, other: false };
-    census(code, lv, false, ops, c);
-    if c.sets != 1 || c.other {
-      continue;
-    }
-    ci = Census { sets: 0, other: false };
-    census(code, ix, false, ops, ci);
-    if ci.other {
-      continue;
-    }
-    body_sets = false;
-    for st in lp.operators[1..] {
-      if sets_var(st, ix) {
-        body_sets = true;
-      }
-    }
-    if !body_sets {
+    if why == "" {
       out += [Alias { lv: lv, ix: ix }];
     }
   }
   out
+}
+
+fn name_or_number(f: ir::Function, v: integer) -> text {
+  x = f.variables[v];
+  if x == null { "{v}" } else { x!.name }
+}
+
+// Why a counted loop's variable keeps a slot of its own; empty where it shares its index's.
+fn alias_declined(code: ir::Node, lp: ir::Block, lv: integer, ix: integer, vl: ir::Variable?, vi: ir::Variable?, out: vector<Alias>, ops: Ops) -> text {
+  if lv == ix || vl == null || vi == null || vl!.argument || vi!.argument || "{vl!.type_def[0] ?? ir::TyVoid}" != "{vi!.type_def[0] ?? ir::TyVoid}" {
+    return "the variable and the index differ in kind";
+  }
+  for a in out {
+    if a.lv == lv || a.ix == lv || a.lv == ix {
+      return "one of the two already shares a slot";
+    }
+  }
+  c = Census { sets: 0, other: false };
+  census(code, lv, false, ops, c);
+  if c.sets != 1 || c.other {
+    return "the loop variable is written, or its address taken";
+  }
+  ci = Census { sets: 0, other: false };
+  census(code, ix, false, ops, ci);
+  kept = !ci.other;
+  for st in lp.operators[1..] {
+    if sets_var(st, ix) {
+      kept = false;
+    }
+  }
+  if kept { "" } else { "the index is written in the body, or its address taken" }
 }
 
 fn collect_loops(n: ir::Node, out: &vector<ir::Block>) {
