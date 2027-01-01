@@ -14,13 +14,37 @@ Three things the join changed, for the next time:
   `python3 scripts/pr_checks.py doc-lint` and `doc-timeline` tell both.
 - A later base holds the cure of issue #3636 in `selfhost/src/scope_call_writes.loft` and `scope_lent_answer.loft`.
 
+**Your `split` with a text (issue #3672), the told division (issue #3676), the index of a list and the report of `lil_check` are
+joined too**, with their cells.
+
+**Ahead of everything: the red Rust tests that are left, and the next pull request needs them green.**
+Your commit with issue #3677, the refused statements and `split` is joined, its three cells stand in the suite.  Thank you for finding
+`split` yourself.  Merge `tuxedo-merger` first, then:
+
+1. `tests/selfhost.rs`, part 4/6: ten tests hold the same programs as texts (`said_parse`, `said_parse_more`, `said_issues`,
+   `said_issues_more`, `said_json`, `said_json_reading`, `said_json_reading_more`, `said_json_values`, `said_lifetimes`, `said_lints`) and
+   `said_two_wordings`.  They follow the tests of `tests/issues` and `tests/parse_errors.rs` that you changed.  `said_drop_gate_more` and
+   `repository_test` are cured.
+2. `every_selfhost_test_file_has_its_test`: `host_live.loft` stands in `selfhost/tests` and in no list.
+3. `scripts`, `site`, and of the round over the corpus `replaced_loft_test` (`test_the_installer_puts_down_the_whole_bundle`, the loft in
+   Rust fails there as well), `called_programs_test` (`silent-pass`) and `called_libraries_test` (`test_what_a_library_shows`).
+
+The debugger's `repl_at_frame_evaluates_struct_frame` is taken by another agent, `coroutine_view` is cured.  Your ten open rows of the
+ledger come after this.
+
+**Then one gap of loft in loft with eight red programs: a function with two forms that come from different files.**  The Rust is right
+for all of them, and you have just been in that place (`el_dispatch::scope_set`).  Look first which your cure of `split` covers already:
+`calls/F-Hide/f_hide_join_lib`, `calls/F-Hide/3637-an-own-function-beside-an-overload-set`, in `dispatch/Disp-Key`
+`a-second-definition-of-one-parameter-key-is-a-redefinition-refused`, `a-qualified-call-reaches-only-the-librarys-own-definitions`,
+`three-consumer-members-of-other-spellings-join-a-library-set` and `one-consumer-member-of-another-spelling-joins-a-library-set`, and in
+`tests/scripts` `a-library-exports-an-overload-set` and `a-consumer-definition-of-a-carried-signature-is-a-redefinition`.  Beside them one
+refusal: `binding/B-Ref-Lvalue/3333-a-place-in-a-constant-handed-to-a-link-parameter-is-refused`.  One offer for the set.
+
 **First: what the next round finds in this offer.**  Issue #3689 and the three late cures for #3693 and #3694 have only been
 type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
 on `integration-ready`, and cure what is red of yours ahead of the rest.
 
-**Then the other small ones of the parser, each decided or settled by a rule:** issue #3672 (`split` accepts a text), issue
-#3676 (a whole-number division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a tuple
-parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning), and a captured number assigned to itself in a
+**Then the other small ones of the parser, each decided or settled by a rule:** issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning), and a captured number assigned to itself in a
 closure (`n = n`), which the Rust tells and loft in loft does not.  You left that last one to `tuxedo-porter`, who is at the
 self-compile: it is yours.  Both halves each time; one offer for each.
 

@@ -133,8 +133,8 @@ fn test_the_hot_function_and_its_line() {
   assert(len([for l in rows(out, "── hottest paths") if l.ends_with(" main → hot") { l }]) == 1, out);
   // A short operator is left to the samples: the few that were timed are those the machine held up (none, and the
   // report has no line of them).
-  n = (out.split_text("loft CPU profile — ")[1] ?? "").split(' ')[0]! as integer ?? 0;
-  timed = (out.split_text(" ════\n  ")[1] ?? "0").split(' ')[0]! as integer ?? 0;
+  n = (out.split("loft CPU profile — ")[1] ?? "").split(' ')[0]! as integer ?? 0;
+  timed = (out.split(" ════\n  ")[1] ?? "0").split(' ')[0]! as integer ?? 0;
   assert(n > 1000 && timed < n / 4, "{timed} operators timed beside {n} samples: {out}");
   // Off, it says nothing.
   quiet = told("quiet", TWO, "");
@@ -150,7 +150,7 @@ fn test_a_long_operation_is_its_own_lines() {
   assert(len([for l in rows(out, "── by line") if l.contains("p.loft:2") && l.ends_with(" sorter") { l }]) == 1, out);
   has(out, " timed to ");
   // No time is counted twice: what the functions were given together is no more than the run took.
-  took = micros((out.split_text(" samples over ")[1] ?? "").split_text(" ════")[0]!);
+  took = micros((out.split(" samples over ")[1] ?? "").split(" ════")[0]!);
   given = 0.0;
   for r in by_fn { given += micros(r.split('%')[1] ?? ""); }
   assert(took > 0.0 && given > 0.0 && given <= took * 1.02, "{given} of {took}: {out}");
@@ -168,7 +168,7 @@ fn test_a_program_of_frames() {
   if !shell() { return; }
   out = told("frames", "fn work(n: integer) -> integer {{\n  t = 0;\n  for i in 0..n {{ t += i % 7; }}\n  t\n}}\nfn main() {{\n  total = 0;\n  for _f in 0..30 {{\n    total += work(20000);\n    yield_frame();\n  }}\n  println(\"{{total}}\");\n}}\n", "LOFT_PROFILE=1");
   has(out, "1799910");
-  n = (out.split_text("loft CPU profile — ")[1] ?? "").split(' ')[0]! as integer ?? 0;
+  n = (out.split("loft CPU profile — ")[1] ?? "").split(' ')[0]! as integer ?? 0;
   assert(n > 1000, "{n} samples, which is the first frame alone: {out}");
   has(rows(out, "── by function")[0] ?? "", " work");
 }
@@ -365,7 +365,7 @@ const ENDLESS = "fn grind(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n
 fn test_a_program_without_an_end() {
   if !shell() { return; }
   out = told("endless", ENDLESS, "LOFT_PROFILE=1 LOFT_PROFILE_EVERY=1 LOFT_TIMEOUT=8");
-  assert(len(out.split_text("loft CPU profile")) >= 3, out);
+  assert(len(out.split("loft CPU profile")) >= 3, out);
   lacks(out, "never reached");
   has(rows(out, "── by function")[0] ?? "", "grind");
 }
@@ -379,5 +379,5 @@ fn test_a_signal_asks_for_the_report() {
   r = c.run(timeout: 120000);
   away(dir);
   has(r.stdout, "code 143");
-  assert(len(r.stdout.split_text("loft CPU profile")) >= 3, r.stdout);
+  assert(len(r.stdout.split("loft CPU profile")) >= 3, r.stdout);
 }

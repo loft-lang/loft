@@ -19,6 +19,7 @@ use el_ex_vector;
 use el_ex_object;
 use el_ex_loop;
 use ir_pass_tree;
+use yield_hand;
 
 // A bare function number yielded into a fn element is the whole fn value — its definition and
 // the null closure half — so the channel carries what `OpCoroutineNext` reads for the element
@@ -350,4 +351,84 @@ fn copy_looks(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, peek:
       copy
     }
   }
+}
+
+// The member of a call's record that takes the record's store along, and how many heap members the
+// walk has met.
+struct Apart {
+  keeps: integer,
+  met: integer
+}
+
+// `Parser::yield_members_apart` (`@FR-G-Own`, `@FR-H-FreeTwice`): the members of the record a call
+// answered, for a consumer that releases each of them: one heap member takes the record's store
+// along, and every other is moved into a store of its own, since members of one record cannot be
+// released apart.  The bytes that stay behind go with the record's store and their hook is not
+// run.  A nullable member may hold nothing to release, so it never takes the store along; where
+// every heap member is nullable the generator keeps the record and releases it
+// (`yield_hand::emptied_by_yield`).
+pub fn members_apart(e: el::El, vars: el_vars::Vars, v: ir::Node, elems: vector<ir::TypeT>) -> ir::Node {
+  match el_ir::unspan(v) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      match el_ir::unspan(bl.operators[-1]!) {
+        NdTuple { items } => {
+          st = Apart { keeps: -1, met: 0 };
+          keeper(items, elems, st);
+          st.met = 0;
+          bl.operators[-1] = ir::NdTuple { items: each_apart(e, vars, items, elems, st) };
+          return ir::NdBlock { block: [bl] };
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  v
+}
+
+// Sets `st.keeps` to the first heap member that is always there, counted through nested tuples.
+fn keeper(items: vector<ir::Node>, elems: vector<ir::TypeT>, st: Apart) {
+  for it in items {
+    tp = elems[it#index] ?? ir::TyVoid;
+    inner: vector<ir::Node> = match el_ir::unspan(it) { NdTuple { items: its } => its, _ => [] };
+    tps: vector<ir::TypeT> = match el_types::base(tp) { TyTuple { elems: te } => te, _ => [] };
+    if len(inner) > 0 && len(tps) > 0 {
+      keeper(inner, tps, st);
+    } else if yield_hand::holds_dbref(tp) {
+      if st.keeps < 0 && !(tp is TyOptional) {
+        st.keeps = st.met;
+      }
+      st.met += 1;
+    }
+  }
+}
+
+fn each_apart(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>, elems: vector<ir::TypeT>, st: Apart) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for it in items {
+    tp = elems[it#index] ?? ir::TyVoid;
+    inner: vector<ir::Node> = match el_ir::unspan(it) { NdTuple { items: its } => its, _ => [] };
+    tps: vector<ir::TypeT> = match el_types::base(tp) { TyTuple { elems: te } => te, _ => [] };
+    if len(inner) > 0 && len(tps) > 0 {
+      out += [ir::NdTuple { items: each_apart(e, vars, inner, tps, st) }];
+      continue;
+    }
+    made = it;
+    if yield_hand::holds_dbref(tp) {
+      if st.met != st.keeps {
+        step = el_types::base(tp);
+        made = if step is TyVector {
+          el_ex_loop::yield_vector_copy(e, vars, it, tp, step) ?? it
+        } else if step is TyReference || el_types::struct_enum_def(step) >= 0 {
+          el_ex_loop::yield_record_copy(e, vars, it, tp, step, "OpMoveField")
+        } else {
+          it
+        };
+      }
+      st.met += 1;
+    }
+    out += [made];
+  }
+  out
 }

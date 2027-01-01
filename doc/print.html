@@ -2082,7 +2082,7 @@ elapsed_ms  = elapsed_us / 1000
 </section>
 <section class="print-section" id="23-safety">
 <h1>Safety</h1>
-<p>@EXPECT_WARNING: the left operand of this <code>&lt;</code> may be null Loft catches most mistakes at compile time. The ones that get through are surprises rather than crashes: a value that reads as null, a count in the wrong unit, a write that lands somewhere else than you meant. This page collects the ones that catch people out, and most sections prove themselves with a live example you can run. Helper used in the <code>??</code> double-evaluation example below. Increments the call counter and returns the given value unchanged.</p>
+<p>@EXPECT_WARNING: the left operand of this <code>&lt;</code> may be null @EXPECT_WARNING: <code>bad</code> is compared with itself, so the answer is always the same — write <code>bad != null</code> to test that a value is there Loft catches most mistakes at compile time. The ones that get through are surprises rather than crashes: a value that reads as null, a count in the wrong unit, a write that lands somewhere else than you meant. This page collects the ones that catch people out, and most sections prove themselves with a live example you can run. Helper used in the <code>??</code> double-evaluation example below. Increments the call counter and returns the given value unchanged.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">counted_call</span>(calls: &amp;<span class="ty"><a href="stdlib-types.html">integer</a></span>, value: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   calls += <span class="nm">1</span>;
   value
@@ -3222,6 +3222,13 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
     _        =&gt; <span class="st">"lower"</span>,
   };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(grade == <span class="st">"A"</span>, <span class="st">"range pattern: {grade}"</span>);</code></pre>
+<p>Leave one end out for everything on that side: <code>100..</code> is 100 and more, <code>..0</code> is below zero.</p>
+<pre><code>  side = match -<span class="nm">3</span> {
+    ..<span class="nm">0</span>   =&gt; <span class="st">"below zero"</span>,
+    <span class="nm">100..</span> =&gt; <span class="st">"a lot"</span>,
+    _     =&gt; <span class="st">"some"</span>,
+  };
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(side == <span class="st">"below zero"</span>, <span class="st">"open range: {side}"</span>);</code></pre>
 <h2 id="null-patterns">Null patterns</h2>
 <p>When the subject is nullable, a <code>null</code> arm handles the absent case explicitly. With null-flow this is the idiomatic way to branch on a <code>T?</code> inside a match.</p>
 <pre><code>  maybe: <span class="ty"><a href="stdlib-types.html">integer</a></span>? = <span class="kw">null</span>;
@@ -4685,8 +4692,12 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Splits self on every occurrence of separator and returns the parts as a vector. Use to parse CSV lines or space-separated tokens. Every separator ends a part, so a trailing separator leaves an empty last part (&quot;a,&quot;.split(',') is [&quot;a&quot;, &quot;&quot;]); an empty text has no parts at all.</p>
 </div>
 <div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">split</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, separator: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;</code></pre>
+<p>Splits self on every occurrence of a text: <code>&quot;a, b, c&quot;.split(&quot;, &quot;)</code> returns <code>[&quot;a&quot;, &quot;b&quot;, &quot;c&quot;]</code>. An empty text has no parts at all, and an empty separator gives the whole text as one part. A separator at the start or the end leaves an empty part there, as the <code>character</code> form does.</p>
+</div>
+<div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">split_text</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, separator: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;</code></pre>
-<p>Split on a multi-character text separator.  <code>&quot;a, b, c&quot;.split_text(&quot;, &quot;)</code> returns <code>[&quot;a&quot;, &quot;b&quot;, &quot;c&quot;]</code>.  Edge cases: - empty self → empty result - empty separator → returns <code>[self]</code> unchanged (no infinite-split) - separator never matches → returns <code>[self]</code> - separator at start / end → produces empty boundary entries</p>
+<p>The older name of <code>split</code> with a text; it keeps working.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">starts_with_at</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, pos: <span class="ty"><a href="stdlib-types.html">integer</a></span>, prefix: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>

@@ -81,7 +81,7 @@ fn lacks(whole: text, part: text) { assert(!whole.contains(part), "`{part}` is i
 
 // The arguments tool `name` was called with, its directory first; "" when it was not.
 fn call(dir: text, name: text) -> text {
-  for part in read("{dir}/log").split_text("== ") {
+  for part in read("{dir}/log").split("== ") {
     if part.starts_with("{name} in ") { return part[name.size() + 4..part.size()]; }
   }
   ""

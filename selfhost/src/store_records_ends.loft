@@ -377,7 +377,9 @@ fn report_param_ends(r: Run, v: integer, how: text, report: boolean, has_only: b
     add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` may be the caller's store, and {how} releases it");
   }
   if report && len(params) == 1 && how != "OpFreeText" && params[0]!.kind == PT_PARAM {
-    add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` is freed by {how}, but its store is the caller's");
+    // A closure an advance keeps names its cursor (`advanced_members`).
+    whose = if r.params.contains(params[0]!.param) { "the caller's" } else { "its generator's" };
+    add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` is freed by {how}, but its store is {whose}");
   }
 }
 
@@ -1301,7 +1303,7 @@ pub fn normalize_state(r: Run, st: State) {
 pub fn value_answer(r: Run, pts: vector<Pt>) {
   def = r.b.data.definitions[r.d_nr]!;
   def_body = r.b.data.bodies[r.d_nr]!;
-  reached = def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !per_file::is_copied_body(def));
+  reached = reached_by_value(def);
   // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an answer
   // only where the compiler says it is the queue's (`@FR-O-Opaque`).
   queue_only = def.name.starts_with("__vb___par_destructure_w_") && !binds::worker_answers_its_own(r.b, r.d_nr);
@@ -1377,6 +1379,34 @@ pub fn parameter_answer(r: Run, pts: vector<Pt>) {
           return;
         }
       }
+    }
+  }
+}
+
+// `Run::reached_by_value`: is this body one a call through a function value reaches: a lambda, or a function's value
+// body `__vb_…`?
+fn reached_by_value(def: ir::Definition) -> boolean {
+  def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !per_file::is_copied_body(def))
+}
+
+// `Run::list_beside_buffer` (`@FR-O-Buffer`): a body a call through a value reaches answers its vector in the buffer the
+// call hands it, or null — the caller holds one list, and a list of the body's own beside it is released by nobody.
+// `LOFT_RECORDS_NO_LIST_BESIDE_BUFFER=1` stays silent.
+pub fn list_beside_buffer(r: Run, pts: vector<Pt>) {
+  def = r.b.data.definitions[r.d_nr]!;
+  if !reached_by_value(def) || def.returned_ref || binds::hidden_return_buffer_attr(def) == null || !(binds::base(def.returned[0] ?? ir::TyVoid) is TyVector) || env_variable("LOFT_RECORDS_NO_LIST_BESIDE_BUFFER") != null {
+    return;
+  }
+  for p in pts {
+    if p.kind != PT_STORE {
+      continue;
+    }
+    site = skey_site(p.sk);
+    if site < 0 || site >= len(r.sites) || r.sites[site]!.origin_kind != OR_MINT_INTO {
+      detail = "a call through a function value reaches this body, and it answers a list of its own beside the buffer the call handed it: one of the two is never released";
+      r.caller_contract_found += [Finding { kind: "leak", site: site, detail: detail, line: r.line }];
+      add_finding(r, "leak", site, detail);
+      return;
     }
   }
 }

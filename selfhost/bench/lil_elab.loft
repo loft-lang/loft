@@ -54,7 +54,7 @@ use lil_test_diag;
 use lil_stage_wire;
 use per_file;
 use el_headers;
-use el_place_fixup;
+use el_place_captures;
 
 struct TestBaseSlot {
   key: text,
@@ -197,7 +197,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_chain_settle::run(e, observes_entries: observes);
   el_walk_position::register_moved_vector_walks(e);
-  el_place_fixup::follow_written_places(e);
+  el_place_captures::follow_written_places(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
@@ -407,7 +407,7 @@ fn elaborate_one_spec(
       b_for_lint.open_world = true;
     }
     front_bundle::built_apart(b_for_lint, e.placed);
-    post_scope_lints::bind_and_lint_apart(e, b_for_lint, tree ?? 0, upto);
+    post_scope_lints::bind_and_lint(e, b_for_lint, tree ?? 0, upto);
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;
       sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
@@ -612,7 +612,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_walk_replace::isolate_replaced_walk_sources(e);
     el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
-    el_place_fixup::follow_written_places(e);
+    el_place_captures::follow_written_places(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     el_refhome::check_stored_reference_homes(e);
     el_closure_flow::check_closure_keeps(e);

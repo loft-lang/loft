@@ -2697,17 +2697,6 @@ pub fn bind_and_lint(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) 
   run_post_scope_lints(e, front_bundle::lint_snapshot(b), tree);
 }
 
-// `bind_and_lint` when `b` is already an independent bundle apart from `e.b`: skips the extra
-// `lint_snapshot(b)` bundle copy while reading `b` with `scoped = true`.
-pub fn bind_and_lint_apart(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
-  scope_written_answers::bind_written(b, std_end);
-  scope_written_releases::release_written(b, std_end);
-  was_scoped = b.scoped;
-  b.scoped = true;
-  run_post_scope_lints(e, b, tree);
-  b.scoped = was_scoped;
-}
-
 fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if tree < 0 || tree >= len(e.p.nodes) {
     return;

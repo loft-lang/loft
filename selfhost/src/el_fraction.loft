@@ -1,0 +1,106 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F37 — Operators, part: a division of whole numbers whose answer becomes a float without the program asking
+// (`@FR-C-Num`, loft#3676).  The fraction is gone before the number is a float.
+use diagnostics;
+use ir;
+use el;
+use el_ir;
+use el_types;
+use el_ex_base;
+use el_ex_null;
+use el_convert;
+
+// `Parser::note_whole_division`: the operator at token `at` divided the values of `l` and `r`, and the division became
+// `x`.  Two constants that divide without a remainder lose nothing.
+pub fn note_division(e: el::El, at: integer, l: integer, r: integer, x: el_ex_base::Ex) {
+  if e.first_pass { return; }
+  // A 32-bit file keeps the answer of an operation in 32 bits.
+  divided = match el_ir::unspan(x.code) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpNarrow32" { el_ir::unspan(args[0]!) } else { el_ir::unspan(x.code) },
+    _ => return
+  };
+  sides = match divided {
+    NdCall { def_nr: d, args: a } => {
+      nm = el::def(e, d).name;
+      if (nm == "OpDivInt" || nm == "OpDivIntNullable") && len(a) == 2 { a } else { return; }
+    },
+    _ => return
+  };
+  over = el_convert::const_int(e, sides[0]!);
+  by = el_convert::const_int(e, sides[1]!);
+  if over != null && by != null && by! != 0 && (over! % by!)! == 0 { return; }
+  e.whole_divisions += [el::WholeDivision {
+    at: el::pos_at(e, at),
+    sign: at,
+    left: el_ex_null::source_between(e, el_ex_null::node_start(e, l), at),
+    right: el_ex_null::source_between(e, el_ex_null::node_start(e, r), el::after_node(e, r)),
+    nullable: x.tp is TyOptional
+  }];
+}
+
+// `Parser::fraction_lost`: `code` is converted by `conversion` without the program asking.
+pub fn lost(e: el::El, conversion: text, code: ir::Node) {
+  if e.first_pass || len(e.whole_divisions) == 0 { return; }
+  to = match conversion { "OpConvFloatFromInt" => "float", "OpConvSingleFromInt" => "single", _ => return };
+  answered(e, code, to);
+  if !e.trying_operator { tell(e); }
+}
+
+// `Parser::divisions_answered`: the divisions whose own answer is the value of `code` — through a block, a choice and a
+// discharge (`!`, `?`, `??`), and not through an operator, which makes another number of it.
+fn answered(e: el::El, code: ir::Node, to: text) {
+  match code {
+    NdSpan { pos, inner } => {
+      for i in rev(0..len(e.whole_divisions)) {
+        if e.whole_divisions[i]!.at == pos {
+          e.whole_divisions[i].becomes = to;
+          return;
+        }
+      }
+      answered(e, inner, to);
+    },
+    NdIf { cond: _, t: yes, f: no } => {
+      answered(e, yes, to);
+      answered(e, no, to);
+    },
+    NdBlock { block } => {
+      body = block[0]!;
+      // A discharge keeps the value it tests in a name of the compiler's.
+      if (body.name == "ncc" || body.name == "ncr") && len(body.operators) > 0 {
+        match el_ir::unspan(body.operators[0]!) { NdSet { var: _, inner: kept } => answered(e, kept, to), _ => {} }
+      }
+      if len(body.operators) > 0 { answered(e, body.operators[-1]!, to); }
+    },
+    NdInsert { items } => if len(items) > 0 { answered(e, items[-1]!, to); },
+    _ => {}
+  }
+}
+
+// While an operator's candidate is tried its conversions are only noted: told where it is taken, dropped where not.
+pub fn tried(e: el::El, taken: boolean) {
+  e.trying_operator = false;
+  if taken {
+    tell(e);
+  } else {
+    for i in 0..len(e.whole_divisions) { e.whole_divisions[i].becomes = ""; }
+  }
+}
+
+// `Parser::tell_whole_divisions`.
+fn tell(e: el::El) {
+  for i in 0..len(e.whole_divisions) {
+    d = e.whole_divisions[i]!;
+    to = d.becomes;
+    e.whole_divisions[i].becomes = "";
+    if to == "" || d.told { continue; }
+    e.whole_divisions[i].told = true;
+    known = d.left != "a value" && d.right != "a value";
+    keep = if known { "`{d.left} as {to} / {d.right}`" } else { "`as {to}` before the `/`" };
+    whole = if known { "`({d.left} / {d.right}) as {to}{if d.nullable { "?" } else { "" }}`" } else { "the division in parentheses and `as {to}` behind it" };
+    el::diag_warn(e, "fraction-lost", d.sign, "This `/` divides whole numbers and its answer becomes a {to}, so the fraction is gone — write {keep} to keep it, or {whole} when the whole number is meant");
+    diagnostics::fix_last(e.diags, "write {keep}", "the fraction belongs to the answer", "operators · @F37");
+    diagnostics::fix_last(e.diags, "write {whole}", "the whole number is the answer", "operators · @F37");
+  }
+}

@@ -75,13 +75,15 @@ fn note_absent_subject_match(e: el::El, at_tok: integer) {
   e.absent_subject_matches += [pos];
 }
 
-fn pat_is_null(e: el::El, pn: integer) -> boolean {
+// Does the pattern `pn` take the absent value: `null`, or a name or a group over it?
+pub fn pat_is_null(e: el::El, pn: integer) -> boolean {
   if pn < 0 {
     return false;
   }
   match e.p.nodes[pn] {
     PNull => true,
     PCap { pat } => pat != null && pat_is_null(e, pat!),
+    PGroup { at: _ } => len([for g in el_ex_subpattern::grouped(e, pn) if pat_is_null(e, g) { 1 }]) > 0,
     _ => false
   }
 }
@@ -96,15 +98,40 @@ fn capture_of(e: el::El, pn: integer) -> integer {
   }
 }
 
-// `Parser::subject_binding` (`@FR-N-Match`): the type a match's subject has under the name that
-// pattern `pn` gives it (-1 for a bare name).  `absent` says that the subject may be null and that no
-// arm before this one took the null: the name of a catch-all then holds a `τ?`, and behind a `null`
-// arm a `τ`.
-fn held_type(e: el::El, tp: ir::TypeT, pn: integer, absent: boolean) -> ir::TypeT {
-  if !absent || tp is TyOptional || !(pn < 0 || (e.p.nodes[pn] is PWild)) {
+// `Parser::subject_binding` (`@FR-N-Match`): the type a match's subject has under the name that an
+// arm of the patterns `pats` gives it (none for a bare name).  `absent` says that the subject may be
+// null and that no arm before this one took the null: the name of a catch-all, and of an arm that
+// lists `null`, then holds a `τ?`, and behind a `null` arm a `τ`.
+fn held_type(e: el::El, tp: ir::TypeT, pats: vector<integer>, absent: boolean) -> ir::TypeT {
+  if !absent || tp is TyOptional {
     return tp;
   }
-  ir::TyOptional { inner: tp }
+  if len(pats) == 0 || binds_any(e, pats[0]!) || lists_null(e, pats) { ir::TyOptional { inner: tp } } else { tp }
+}
+
+// Is `pn` the pattern `_`, or a name of it?
+fn binds_any(e: el::El, pn: integer) -> boolean {
+  match e.p.nodes[pn] {
+    PWild => true,
+    PCap { pat } => pat == null || binds_any(e, pat!),
+    _ => false
+  }
+}
+
+// `Parser::peek_null_alternatives`: does one of an arm's patterns take the absent subject
+// (`@FR-M-Absent`, `@FR-P-Alt`)?
+fn lists_null(e: el::El, pats: vector<integer>) -> boolean {
+  len([for p in pats if pat_is_null(e, p) { 1 }]) > 0
+}
+
+// The patterns an arm lists, each group's alternatives among them (`@FR-G-Pat-Group`).
+fn arm_patterns(e: el::El, pats: vector<integer>) -> vector<integer> {
+  listed: vector<integer> = [];
+  for p in pats {
+    members = el_ex_subpattern::grouped(e, p);
+    listed += if len(members) > 0 { members } else { [p] };
+  }
+  listed
 }
 
 // `Parser::takes_absent`: does an arm take the absent subject, so that a later catch-all's name is a
@@ -113,7 +140,7 @@ fn held_type(e: el::El, tp: ir::TypeT, pn: integer, absent: boolean) -> ir::Type
 // refuse the null.
 fn takes_absent(e: el::El, vars: el_vars::Vars, pats: vector<integer>, whole: integer, guard: ir::Node?) -> boolean {
   if guard == null {
-    return len([for p in pats if pat_is_null(e, p) { 1 }]) > 0;
+    return lists_null(e, pats);
   }
   whole >= 0 && el_vars::tp(vars, whole) is TyOptional && len([for t in el_ex_proof::presence_proofs(e, vars, guard!) if t.v == whole && !t.then { 1 }]) > 0
 }
@@ -354,10 +381,8 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
 fn takes_null(e: el::El, arms: vector<integer>) -> boolean {
   for an in arms {
     if e.p.nodes[an] is SArm { pats } {
-      for pn in pats {
-        if pat_is_null(e, pn) || len([for g in el_ex_subpattern::grouped(e, pn) if pat_is_null(e, g) { 1 }]) > 0 {
-          return true;
-        }
+      if lists_null(e, pats) {
+        return true;
       }
     }
   }
@@ -802,7 +827,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
                   bt = el_types::base(st);
                   msrc = match_borrow_source(e, vars, x.code);
                   src: vector<integer> = if msrc >= 0 { [msrc] } else { [] };
-                  cv = pattern_bind(vars, cn, held_type(e, el_types::with_deps(el_types::without_deps(bt), src), cp!, absent_left), cap_names);
+                  cv = pattern_bind(vars, cn, held_type(e, el_types::with_deps(el_types::without_deps(bt), src), pats, absent_left), cap_names);
                   whole = cv;
                   el_vars::set_skip_free(vars, cv, "bind_root_capture");
                   ckt = match bt { TyReference { n: rn } => el::def(e, rn).known_type, _ => el::def(e, sd).known_type };
@@ -867,7 +892,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           // A bare name that names nothing (`n => n * 2`) binds the subject and matches anything
           // (`binding_arm`: `n#N = _match_subj_N`, then the body).
           bnames: vector<el_vars::VarName> = [];
-          bvar = pattern_bind(vars, el_ex_pattern::binding_name(e, pats[0]!), held_type(e, st, -1, absent_left), bnames);
+          bvar = pattern_bind(vars, el_ex_pattern::binding_name(e, pats[0]!), held_type(e, st, [], absent_left), bnames);
           whole = bvar;
           binds = [el_ir::v_set(bvar, ir::NdVar { n: v })];
           aliases = bnames;
@@ -902,7 +927,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           }
           if held >= 0 {
             bnames: vector<el_vars::VarName> = [];
-            bvar = pattern_bind(vars, match e.p.nodes[pats[0]!] { PCap { name: cpn } => cpn, _ => "" }, held_type(e, st, held, absent_left), bnames);
+            bvar = pattern_bind(vars, match e.p.nodes[pats[0]!] { PCap { name: cpn } => cpn, _ => "" }, held_type(e, st, pats, absent_left), bnames);
             whole = bvar;
             if enum_subject {
               hoisted_caps += [el_ir::v_set(bvar, ir::NdVar { n: v })];
@@ -953,7 +978,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           any_wild = true;
         }
         last_unguarded = guard == null;
-        if last_unguarded && len([for p0 in pats if pat_is_null(e, p0) { 1 }]) > 0 {
+        if last_unguarded && lists_null(e, pats) {
           null_pattern_arm = true;
         }
         absent_left = absent_left && !takes_absent(e, vars, pats, whole, ug);
@@ -1477,13 +1502,25 @@ fn binds_only(e: el::El, pn: integer) -> boolean {
   }
 }
 
+// The pattern `pn` is none an arm over a vector may have.
+fn refuse_vector_arm(e: el::El, pn: integer) {
+  match e.p.nodes[pn] {
+    PCap { name } => {
+      if !e.first_pass {
+        el::diag_error(e, e.p.nodes[pn].at, "a vector match arm captures the whole subject as `{name}: _`; a slice pattern binds its parts by name inside `[…]`");
+      }
+    },
+    _ => el::mistake(e, e.p.nodes[pn].at, "expected slice pattern '[...]', 'null' or '_' in vector match arm")
+  }
+}
+
 // A slice-match arm's pattern that an absent subject selects: `null`, `_`, a bare name, `x: _`.
 fn takes_absence(e: el::El, pn: integer) -> boolean {
   match e.p.nodes[pn] {
     PNull => true,
     PWild => true,
-    PCap { pat: pcp, at_sign: pcat } => !pcat && pcp != null && (e.p.nodes[pcp!] is PWild),
-    _ => el_ex_pattern::rename_of(e, pn) != ""
+    PCap { pat: pcp, at_sign: pcat } => !pcat && pcp != null && (e.p.nodes[pcp!] is PWild | PNull),
+    _ => pat_is_null(e, pn) || el_ex_pattern::rename_of(e, pn) != ""
   }
 }
 
@@ -2159,22 +2196,24 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         arm_names: vector<el_vars::VarName> = [];
         spats = pats;
         whole = -1;
-        if len(spats) == 1 {
+        if len(spats) > 0 {
           match e.p.nodes[spats[0]!] {
             PCap { name: cn, pat: cp, at_sign } => {
               if !at_sign && cp != null {
                 msrc = match_borrow_source(e, vars, x.code);
                 src: vector<integer> = if msrc >= 0 { [msrc] } else { [] };
-                cv = pattern_bind(vars, cn, held_type(e, el_types::with_deps(el_types::without_deps(el_types::base(x.tp)), src), cp!, absent_left), arm_names);
+                cv = pattern_bind(vars, cn, held_type(e, el_types::with_deps(el_types::without_deps(el_types::base(x.tp)), src), pats, absent_left), arm_names);
                 whole = cv;
                 el_vars::set_skip_free(vars, cv, "bind_root_capture");
                 hoisted += [el_ir::v_set(cv, el::cl(e, "OpGetField", [x.code, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, pd).known_type }]))];
                 spats = [cp!];
+                spats += pats[1..];
               }
             },
             _ => {}
           }
         }
+        spats = arm_patterns(e, spats);
         if len(spats) > 0 && (e.p.nodes[spats[0]!] is PSlice) {
           if !e.first_pass && pd >= 0 && el::def(e, pd).def_type == el::DT_STRUCT {
             why = cursor_defect(e, pd);
@@ -2253,7 +2292,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         result = join_int_arm(e, vars, result, b, body);
         result = el_ex_tuple::joined_tuple_arms(ex(ir::NdNull, result), b);
         wild = e.p.nodes[spats[0]!] is PWild;
-        is_null_pat = len([for sp0 in spats if pat_is_null(e, sp0) { 1 }]) > 0;
+        is_null_pat = lists_null(e, spats);
         if guard == null && wild {
           any_wild = true;
         }
@@ -2267,7 +2306,8 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
             break;
           }
           cs: vector<ir::Node> = [];
-          if subject_nullable && !(e.p.nodes[spats[al#index] ?? spats[0]!] is PWild) && !pat_is_null(e, spats[al#index] ?? spats[0]!) && !e.first_pass {
+          takes_absent_one = pat_is_null(e, spats[al#index] ?? spats[0]!);
+          if subject_nullable && !(e.p.nodes[spats[al#index] ?? spats[0]!] is PWild) && !takes_absent_one && !e.first_pass {
             cs += [el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [x.code])])];
           }
           cs += al.conds;
@@ -2278,7 +2318,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           for c in cs {
             test = if test == null { c } else { el_ir::v_if(test!, c, ir::NdBoolean { b: false }) };
           }
-          plain_on_nullable = subject_nullable && !wild && !is_null_pat;
+          plain_on_nullable = subject_nullable && !wild && !takes_absent_one;
           done = test == null && !plain_on_nullable;
           if len(alts) == 1 {
             // One pattern: its bindings ahead of the arms; `_` answers its code as it is.
@@ -2743,6 +2783,14 @@ fn plain_name(e: el::El, pn: integer) -> text {
   }
 }
 
+// Is the name `pn` a value of the element's type: a variant of its plain enum, or a constant?
+fn names_a_value(e: el::El, pn: integer, element: ir::TypeT) -> boolean {
+  match el_types::base(element) {
+    TyEnum { n } => el::variant_of(e, n, plain_name(e, pn)) >= 0,
+    _ => el_ex_pattern::constant_pattern(e, pn, element)
+  }
+}
+
 // A typed rest (`xs: integer*`) or capture (`x: integer`) over elements that are no struct enum names the element's
 // own type (`@FR-P-Rep-Scalar`); one that names another is refused.
 fn names_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) {
@@ -2967,9 +3015,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   after_rest = false;
   for an in arms {
     match e.p.nodes[an] {
-      SArm { pats, guard: arm_guard, body } => {
+      SArm { pats: arm_pats, guard: arm_guard, body } => {
         guard = arm_guard;
-        if after_rest && !e.first_pass && !(subject_nullable && !null_arm_unguarded && len(pats) == 1 && takes_absence(e, pats[0]!)) {
+        if after_rest && !e.first_pass && !(subject_nullable && !null_arm_unguarded && len([for ap in arm_pats if takes_absence(e, ap) { 1 }]) > 0) {
           el::diag_error(e, e.p.nodes[an].at, "a rest-only slice arm matches every vector, so this arm can never be selected — move it to the end");
         }
         if guard != null && len(vars.cursor) > 0 {
@@ -2981,14 +3029,23 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         // `[9, ..] | [1, ..] => …` (or `,`): each alternative its own arm, tested in turn; the
         // first binds the arm's names, a later one binds its own and links each into the
         // first's (`a#1 = a#2`); the guard and the body are read once, against the first's.
+        pats = arm_patterns(e, arm_pats);
         if len(pats) > 1 {
           arm_names: vector<el_vars::VarName> = [];
           shared: vector<SharedCap> = [];
           alts: vector<SliceArmAlt> = [];
           pat_names: vector<vector<text>> = [];
           for apn in pats {
+            // `@FR-M-Absent`: `null` among the alternatives takes the absent subject and binds
+            // nothing.
+            if e.p.nodes[apn] is PNull {
+              pat_names += [[""]];
+              alts += [SliceArmAlt { cond: if e.first_pass { ir::NdBoolean { b: false } } else { el::cl(e, "OpVectorIsNull", [ir::NdVar { n: sv }]) }, binds: [] }];
+              null_arm_unguarded = null_arm_unguarded || guard == null;
+              continue;
+            }
             if !(e.p.nodes[apn] is PSlice) {
-              el::refuse(e, "a vector match arm with alternatives or a guard");
+              refuse_vector_arm(e, apn);
               return void;
             }
             aelems = match e.p.nodes[apn] { PSlice { elems: ae } => ae, _ => [] };
@@ -2999,26 +3056,18 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             }
             abinds = asa!.binds;
             pns: vector<text> = [for fnm in an_names { fnm.name }];
-            if apn#index == 0 {
-              arm_names = an_names;
-              for fnm in an_names {
-                sv0 = el_vars::var(vars, fnm.name);
-                shared += [SharedCap { name: fnm.name, slot: sv0, tp: el_vars::tp(vars, sv0) }];
-              }
-            } else {
-              for anm in an_names {
-                own_v = el_vars::var(vars, anm.name);
-                slot = shared_slot_of(shared, anm.name);
-                if slot >= 0 {
-                  if own_v >= 0 {
-                    el_vars::in_use(vars, own_v, true);
-                  }
-                  abinds += [el_ir::v_set(slot, ir::NdVar { n: own_v })];
-                  el_vars::set_name(vars, anm.name, slot);
-                } else {
-                  shared += [SharedCap { name: anm.name, slot: own_v, tp: el_vars::tp(vars, own_v) }];
-                  arm_names += [anm];
+            for anm in an_names {
+              own_v = el_vars::var(vars, anm.name);
+              slot = shared_slot_of(shared, anm.name);
+              if slot >= 0 {
+                if own_v >= 0 {
+                  el_vars::in_use(vars, own_v, true);
                 }
+                abinds += [el_ir::v_set(slot, ir::NdVar { n: own_v })];
+                el_vars::set_name(vars, anm.name, slot);
+              } else {
+                shared += [SharedCap { name: anm.name, slot: own_v, tp: el_vars::tp(vars, own_v) }];
+                arm_names += [anm];
               }
             }
             pat_names += [pns];
@@ -3059,6 +3108,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             ag = agx.code;
             el_ex_match_checks::record_guard(e, guard!, agx.code);
           }
+          absent_left = absent_left && !takes_absent(e, vars, pats, -1, ag);
           aexpected = next_arm_expects(e, result);
           // (The body is read outside cursor mode, `outside_cursor_mode`: a match it holds is
           // its own.)
@@ -3164,17 +3214,13 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             prechain += sa!.pre;
           },
           _ => {
-            if bn == "" {
-              if e.p.nodes[pn] is PCap {
-                if !e.first_pass {
-                  el::diag_error(e, e.p.nodes[pn].at, "a vector match arm captures the whole subject as `{cap_nm}: _`; a slice pattern binds its parts by name inside `[…]`");
-                }
-                return void;
-              }
-              el::mistake(e, e.p.nodes[pn].at, "expected slice pattern '[...]', 'null' or '_' in vector match arm");
+            // (`x: null` binds the absent subject.)
+            null_named = match e.p.nodes[pn] { PCap { pat: pcp } => pcp != null && (e.p.nodes[pcp!] is PNull), _ => false };
+            if bn == "" && !null_named {
+              refuse_vector_arm(e, pn);
               return void;
             }
-            bv = pattern_bind(vars, bn, held_type(e, x.tp, -1, absent_left), names);
+            bv = pattern_bind(vars, if null_named { cap_nm } else { bn }, held_type(e, x.tp, if null_named { pats } else { [] }, absent_left), names);
             whole = bv;
             el_constant_place::mark_view(vars, bv, vars.constants.matched);
             if is_vec_subj {
@@ -3185,7 +3231,16 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               // null-init mints a store the view then overwrites (loft#2427).
               prechain += [el_ir::v_set(bv, ir::NdVar { n: sv })];
             }
-            total = true;
+            total = !null_named;
+            if null_named {
+              if !e.first_pass {
+                cond = el::cl(e, "OpVectorIsNull", [ir::NdVar { n: sv }]);
+              }
+              if guard == null {
+                null_arm_unguarded = true;
+                shapes += [SliceShape { min: -1, exact: true }];
+              }
+            }
           }
         }
         // A guard is tested after the pattern, the arm's bindings made in its own block
@@ -4232,8 +4287,9 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       binds += [cap_set!];
     }
     pn = np.pat;
-    // `p: Pt` names the element's type, not a pattern of it: the capture alone.
-    typed = sed < 0 && np.name != "" && !is_nullable_wrapper(e, elm) && plain_name(e, pn) != "";
+    // `p: Pt` names the element's type, not a pattern of it: the capture alone.  A variant of a plain
+    // enum and a constant are patterns (`@FR-P-Position`).
+    typed = sed < 0 && np.name != "" && !is_nullable_wrapper(e, elm) && plain_name(e, pn) != "" && !names_a_value(e, pn, elm);
     if typed && !e.first_pass {
       names_the_element(e, el0, elm, sed);
     }

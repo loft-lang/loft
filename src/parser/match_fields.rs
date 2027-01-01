@@ -407,6 +407,8 @@ impl Parser {
         // `([a, b], _)` in a tuple, `[(x, y), ..]` and `[[1, ..], _]` in a slice.
         if self.lexer.peek_token("[")
             || (self.lexer.peek_token("(") && matches!(field_type.base(), Type::Tuple(_)))
+            || ((self.lexer.peek_token("(") || self.lexer.peek_token("null"))
+                && matches!(field_type.peel_link().base(), Type::Vector(..)))
         {
             return self.parse_nested_sequences(&field_val, field_type, arm_stmts);
         }
@@ -617,14 +619,16 @@ impl Parser {
                 // alternation, without a tag to ask.
                 StructPattern::Alternation => {
                     let src = self.match_borrow_source(&field_val);
-                    self.parse_slice_alternation_element(
+                    if self.parse_slice_alternation_element(
                         s_nr,
                         &rec_val,
                         src,
                         arm_stmts,
                         field_conditions,
                         false,
-                    );
+                    ) {
+                        return None; // `null` is among them: each of the others asks for a record
+                    }
                 }
                 StructPattern::Named(name) if name == self.data.def(s_nr).name() => {
                     self.has_pattern_name();
@@ -754,7 +758,7 @@ impl Parser {
 
     /// `@FR-M-Absent` — is the value a `null` pattern stands for absent?  `x == null`'s own
     /// answer for a value of type `tp`, so the two cannot disagree.
-    fn null_pattern_test(&mut self, value: Value, tp: &Type) -> Value {
+    pub(super) fn null_pattern_test(&mut self, value: Value, tp: &Type) -> Value {
         // An element of a template's `vector<T?>` was read as the `T?` it holds.
         let tp = &self.element_type(tp.clone());
         if tp.base().is_unknown() {
@@ -768,6 +772,26 @@ impl Parser {
         let mut test = Value::Null;
         self.call_op(&mut test, "==", &[value, null], &[base.clone(), base]);
         test
+    }
+
+    /// A `null` pattern over the scalar in `v`, as a block the chain builder takes for a test.  `!`
+    /// is the null test of every scalar but one: on a boolean it is the negation, so a `null`
+    /// pattern took `false` too.  A boolean's absence is its own value, asked for by `==`
+    /// (`@FR-M-Absent`, @C210, P7-D1).
+    fn null_scalar_test(&mut self, tp: &Type, v: u16) -> Value {
+        let mut test = Value::Null;
+        if *tp.base() == Type::Boolean {
+            let null = self.null_value(&Type::Boolean);
+            self.call_op(
+                &mut test,
+                "==",
+                &[Value::Var(v), null],
+                &[Type::Boolean, Type::Boolean],
+            );
+        } else {
+            self.call_op(&mut test, "!", &[Value::Var(v)], std::slice::from_ref(tp));
+        }
+        v_block(vec![test], Type::Boolean, "null_pattern")
     }
 
     /// One alternative of a scalar field pattern, tested against the field's value in `tmp`: a
@@ -830,6 +854,13 @@ impl Parser {
     /// Parse a match pattern literal (integer, float, text, boolean) and optionally
     /// a range suffix `..` or `..=`. Returns the pattern Value and its type.
     fn parse_match_pattern(&mut self, subject_type: &Type, subject_var: u16) -> (Value, Type) {
+        // `@FR-M-Absent` among alternatives, in a group and after a name.
+        if self.lexer.has_token("null") {
+            return (
+                self.null_scalar_test(subject_type, subject_var),
+                Type::Boolean,
+            );
+        }
         // `@FR-P-Range` — `..hi` and `..=hi`: every value up to the end, an absent one not among
         // them (a null orders below every value).
         let at = self.lexer.peek().clone();
@@ -1119,7 +1150,8 @@ impl Parser {
         while self.arm_follows(&mut arm_at) {
             let arm_pos = *self.lexer.peek_pos();
             let cover = self.peek_scalar_cover(subject_type);
-            let null_head = self.lexer.peek_token("null");
+            let takes_null = cover.takes_null();
+            self.match_takes_null |= takes_null;
 
             // Parse pattern: literal, `true`, `false`, `_`, `name @ pattern`, or string.
             let mut pattern_val: Option<Value> = None;
@@ -1127,31 +1159,7 @@ impl Parser {
             let mut arm_bindings: Vec<Value> = Vec::new();
             let mut whole = None;
 
-            // null pattern — matches when subject is null.  `!` is the null test of every
-            // scalar but one: on a boolean it is the negation, so a `null` arm took `false`
-            // too.  A boolean's absence is its own value, asked for by `==` (`@FR-M-Absent`, @C210, P7-D1).
-            if self.lexer.has_token("null") {
-                self.match_takes_null = true;
-                let mut null_cond = Value::Null;
-                if *subject_type == Type::Boolean {
-                    let null = self.null_value(&Type::Boolean);
-                    self.call_op(
-                        &mut null_cond,
-                        "==",
-                        &[Value::Var(v), null],
-                        &[Type::Boolean, Type::Boolean],
-                    );
-                } else {
-                    self.call_op(
-                        &mut null_cond,
-                        "!",
-                        &[Value::Var(v)],
-                        std::slice::from_ref(subject_type),
-                    );
-                }
-                // Wrap as a Block so build_scalar_chain recognizes it as a pre-built condition.
-                pattern_val = Some(v_block(vec![null_cond], Type::Boolean, "null_pattern"));
-            } else if let Some(id) = self.peek_capital_name() {
+            if let Some(id) = self.peek_capital_name() {
                 // `@FR-P-Position` — a capitalised name never binds: a constant is a value the
                 // subject is compared with, and any other name is refused.
                 pattern_val = Some(if self.peek_constant_pattern(subject_type) {
@@ -1169,7 +1177,7 @@ impl Parser {
                     // @FR-P-Cap at the arm root — `name: pattern` (and the older `name @ pattern`)
                     // binds the subject and the sub-pattern still tests it; `name: _` is the
                     // catch-all that binds it.
-                    let absent = absent_left && self.at_wildcard();
+                    let absent = absent_left && (self.at_wildcard() || takes_null);
                     let bind_nr = self.subject_binding(&id, subject_type, absent);
                     whole = absent.then_some(bind_nr);
                     self.vars.defined(bind_nr);
@@ -1219,7 +1227,7 @@ impl Parser {
             if guard_opt.is_none() {
                 covers.push(cover);
             }
-            absent_left &= !self.takes_absent(null_head, whole, guard_opt.as_ref());
+            absent_left &= !self.takes_absent(takes_null, whole, guard_opt.as_ref());
 
             self.expect_match_arm_arrow();
             let mut arm_code = Value::Null;
@@ -1294,6 +1302,8 @@ impl Parser {
         }
         self.lexer.token("}");
 
+        // (What the covers hold is what the unguarded arms take.)
+        let null_arm = covers.iter().any(Cover::takes_null);
         // `@FR-M-Total`: every value has an arm or there is a catch-all.  A boolean is the one
         // scalar whose values the arms can name in full; any other constant takes only itself.
         if !has_wildcard && let Some(value) = self.subject_hole(covers, subject_type) {
@@ -1303,9 +1313,6 @@ impl Parser {
         // or `false` arm takes, so its absent subject reaches the last arm only where a `null` arm
         // with no guard has taken it (P7-D1).  The null arm tests `== null` wherever it stands
         // (`@FR-M-Absent`).
-        let null_arm = arms.iter().any(|(pat, _, _, guard)| {
-            guard.is_none() && matches!(pat, Some(Value::Block(bl)) if bl.name == "null_pattern")
-        });
         // The last arm of a boolean's is what is left once the others have failed: it becomes the
         // fallback, as a trailing `_` would, and the chain has no null of its own (loft#1343).
         let bool_exhaustive = *subject_type == Type::Boolean
@@ -2148,6 +2155,7 @@ impl Parser {
         // `@FR-E-Place` — the form of each write to a linked group, now that what moves a list is known.
         crate::scopes::choose_group_writes(&mut self.data, &self.database);
         // And what a written place names after such a move.
+        self.place_captured_writes();
         self.follow_written_places();
         // `@FR-L-CapOwn` — a closure a call writes to its `&` parameter is a bind here: what is
         // refused below, and the scope pass, read whose closure each name holds.

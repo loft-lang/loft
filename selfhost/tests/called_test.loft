@@ -17,7 +17,7 @@ fn test_what_a_test_file_expects() { called::holds("calls_expected", 9); }
 fn test_what_is_logged() { called::holds("calls_logging", 10); }
 
 // A name no file declares: which package has it, by the index that is kept.
-fn test_a_missing_name_and_its_package() { called::holds("calls_missing_names", 11); }
+fn test_a_missing_name_and_its_package() { called::holds("calls_missing_names", 14); }
 
 // Which functions of a file are its tests, and what a test that leaves a store is told.
 fn test_which_functions_are_tests() { called::holds("calls_discovery", 15); }
@@ -39,10 +39,10 @@ fn test_what_is_said_of_a_name_of_another_file() { called::holds("calls_names", 
 fn test_a_write_that_is_lost_is_told() { called::holds("calls_lost_writes", 32); }
 
 // One program for each code that a diagnostic carries: what is said with `--explain`, and the rewrites `loft fix` offers.
-fn test_what_each_code_says_and_offers() { called::part_holds("calls_codes", 92, 0, 2); }
-fn test_what_each_code_says_and_offers_too() { called::part_holds("calls_codes", 92, 1, 2); }
+fn test_what_each_code_says_and_offers() { called::part_holds("calls_codes", 95, 0, 2); }
+fn test_what_each_code_says_and_offers_too() { called::part_holds("calls_codes", 95, 1, 2); }
 // The codes that take a package, a registry, a second file or an earlier release to be said.
-fn test_what_a_code_of_several_files_says() { called::holds("calls_more_codes", 9); }
+fn test_what_a_code_of_several_files_says() { called::holds("calls_more_codes", 10); }
 
 // Which of two copies of one value could have been a move.
 fn test_which_copy_is_named() { called::holds("calls_copies", 13); }

@@ -184,7 +184,7 @@ below is one of those events ruled out over the binding's live range.
 |---|---|---|---|
 | `(B-View)` (binding.md) | a plain PROJECTION bind (`c = o.inner`, `e = v[i]`, a place return, a value branch's arm) | nothing writes through the binding, nothing writes its place, and its container is not disturbed while it is in use (the view walk, `scopes::view_walk`) | `LOFT_NO_WRITE_ROOT_INDEX` (an index's locals count as written: `stack[base + op.a] = x` writes `op`), `LOFT_NO_WRITE_CALL_ORDER` (a binding read into a scalar argument counts as read after the call's write); `LOFT_NO_COPY_RULE=1` drops the two write events and is the falsifier of the rule's guards |
 | `(R-CopyView)` | the copy of a record VIEW bound once into a local (`t = a`, a join of such views) | `t` is only read, every source closes over parameters, and nothing in `t`'s live range can change, move or free the record | `LOFT_NO_COPY_VIEW_WALK` |
-| `(R-LentAnswer)` | the copy a function answers of a list inside its argument (`(F-Ret)`) | the caller only reads the answer, and nothing it runs up to the last of those reads can write, move or free a record the answer holds, or write a part of one, through a `&` link or another name | `LOFT_NO_LENT_ANSWER` |
+| `(R-LentAnswer)` | the copy a function answers of a list inside its argument (`(F-Ret)`) | the caller only reads the answer, and nothing it runs up to the last of those reads can write, move or free a record the answer holds, or write a part of one, through a `&` link or another name; and no hook, file position or identity test can tell the place from a copy | `LOFT_NO_LENT_ANSWER` |
 | `(R-DeferredCopy)` | a whole-value bind from a variable that is itself a view, read only | until a statement that may write the source's store: a guard takes the copy before it | `LOFT_NO_DEFERRED_COPY` |
 | `(R-WriteBack)` | a plain bind written through and then written back whole into its own place (`e = v[i]?; …; v[i] = e`) | no exit skips the write-back, no variable of the place changes, no other route reads a field the binding wrote or writes the place | `LOFT_NO_WRITE_BACK_VIEW` |
 | `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST`; `LOFT_NO_LITERAL_HOST_BINDS` and `LOFT_NO_MOVE_ONE_BUILD` admit a local bound more than once (`@FR-H-DropOnce`) |
@@ -6142,6 +6142,14 @@ answered here rather than decided in the code.
                  parameters.  A place whose holder is absent reads as the empty list its copy
                  was.  Decided after every body is settled, on the final IR
                  (`lent_answer::rewrite_program`).
+                 THE COPY THAT CAN BE TOLD: the answer stays a copy where a program can tell it
+                 from its place without a write.  Its records have a copy or a drop hook, or
+                 hold one that has (H-Copy-Lease); they hold a file, which is read from the
+                 position its record keeps (H-Handle); or an identity test (`&a == &b`, not
+                 against null) compares such a record anywhere in the program.  In a per-file
+                 build the last is read off the caller's file: its own tests, and each record it
+                 hands to a function of another file or to a function value, since the test may
+                 come into that file later.
                  THE LIST OF PARTS: an exit that builds its answer out of PLACES inside its
                  parameters (`Bin { l, r } => [l, r]`, `[for k in kids if … { k }]`, `a + b`)
                  has no place to answer.  A body every exit of which builds such a list, or
@@ -6163,7 +6171,8 @@ answered here rather than decided in the code.
                  `…/3171-a-list-of-parts-the-caller-could-see-change-stays-a-copy.loft`,
                  `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`,
                  `…/3171-a-part-written-under-another-name-while-the-list-lives.loft`,
-                 `…/3171-a-value-of-the-reader-is-no-part-of-the-answer.loft`.
+                 `…/3171-a-value-of-the-reader-is-no-part-of-the-answer.loft`,
+                 `…/3171-an-answer-whose-copy-can-be-told-is-copied.loft`.
   (R-ValueLocal) a plain local bound from a call R-ValueRecord admits — the result a
                  no-heap record of at most eight scalars, nested or flat — carries the
                  record's fields as its TUPLE in the binding frame too, where every use
@@ -7781,7 +7790,9 @@ fused and kept.
                  a caller never hands a buffer one of the call's other arguments
                  reaches (`(O-Buffer)`), so a chain that IS the function's result
                  (`fn odd(v: vector<P>) -> vector<P> { v.filter(p) }`) reads `v` in
-                 place as well.  A record buffer is not: it may be the record a
+                 place as well.  So is the text buffer the function answers into (`out
+                 += s`), and a `&text` parameter of the program's is not: it may name a
+                 text of the item.  A record buffer is not: it may be the record a
                  by-value parameter names (`(H-CopySelf)`).  (2) is asked for a
                  vector of records whatever the generator yields: its own walk views
                  each element.  A site that fails keeps its copy, and with it the

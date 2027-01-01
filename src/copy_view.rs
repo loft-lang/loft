@@ -31,6 +31,8 @@ use std::collections::HashSet;
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::variables::Function;
 
+pub(crate) mod told_copies;
+
 /// Rewrite every admitted copy in `d_nr`; a no-op under the switch.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
     if !crate::keys::copy_view_enabled() || data.def_type(d_nr) != DefType::Function {

@@ -105,7 +105,7 @@ fn number_at(tag: text) -> integer {
 }
 
 fn first_paragraph(body: text) -> text {
-  for p in body.split_text("\n\n") {
+  for p in body.split("\n\n") {
     t = p.trim();
     if t != "" && !t.starts_with("#") && !t.starts_with("```") { return t.replace("\n", " "); }
   }

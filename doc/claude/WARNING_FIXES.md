@@ -87,10 +87,24 @@ person with no age and `p.age >= 18` is false.  Say which answer a missing value
 - **The null-first order is the point** (a sort): spell it, as the standard library's sorts
   do — `if a == null { b != null } else if b == null { false } else { a < b }`.
 
+### A whole division that becomes a float
+
+`fraction-lost`: `7 / 2` is 3, and a float that takes it gets 3.0.
+
+- **The fraction belongs to the answer:** `s as float / len(v)` — one side a float is enough, and `7.0 / 2` for a literal.
+- **The whole number is meant:** `(s / len(v)) as float`, or `as float?` where the divisor may be 0.
+
 ### The null comes from a field of a nullable read
 
 `v[nr].name` warns about the `.name` because `v[nr]` was `τ?`.  Fix the read, not the field:
 one of the index constructions above, or `v[nr]!.name`.
+
+### A parameter that is written and never read
+
+`lost-write`: `fn log(out: text, line: text) { out += line; }` changes nothing for its caller.
+
+- **The caller's value is meant:** declare the parameter `&`: `out: &text`, `t: &(integer, integer)`.
+- **The function makes a new value:** answer it, `fn log(out: text, line: text) -> text { out += line; out }`.
 
 ## The other warnings in an ordinary build
 

@@ -121,6 +121,21 @@ fn f(n: integer) -> integer {
 fn main() { println("{f(1)}"); }
 ```
 
+### A parameter that is written and never read
+
+- says: **A by-value text, tuple or value struct that is written and never read warns** (`lost-write`)
+- warns: lost-write
+- answers: a
+
+```loft-claim
+fn log(out: text) { out += "x"; }
+fn main() {
+  o = "a";
+  log(o);
+  println(o);
+}
+```
+
 ### A text parameter is not reassigned
 
 - says: A `text` parameter is not reassigned, like any other
@@ -262,6 +277,19 @@ struct P { age: integer? }
 fn main() {
   p = P { age: null };
   println("{p.age < 18}");
+}
+```
+
+### A whole division that becomes a float
+
+- says: **A whole division that becomes a float warns** (`fraction-lost`)
+- warns: fraction-lost
+- answers: 3
+
+```loft-claim
+fn main() {
+  half: float = 7 / 2;
+  println("{half}");
 }
 ```
 

@@ -828,8 +828,7 @@ sweeps end with a fault made on purpose, which they have to report (`scripts/che
 
 **The same subject in `ci.yml` and `miri.yml`, and why both stay.**  ASan on ubuntu: a pinned compiler there,
 the newest nightly compiler here.  The C sweeps: plain C on Linux there; under ASan, under poison and by
-other compilers here.  The language suite: its rule cells there; here once more with the attic, as the suite
-has no way to run the attic alone.
+other compilers here.  The language suite: its rule cells there, its attic here.
 
 **The bound.**  About twelve jobs at once, and fifteen in the weekly night, so that a pull request opened in
 the evening finds machines; in the first ten minutes the short jobs of `ci.yml` pass it.  A new part goes to

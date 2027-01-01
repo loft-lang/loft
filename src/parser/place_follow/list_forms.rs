@@ -11,8 +11,8 @@
 //! file is then built with the file it calls ([`super::OTHER_FILE`]).
 
 use super::{
-    Body, DefType, Effect, Follow, Handed, HashSet, Kinds, Level, Ops, Parser, PlaceStep, Stopped,
-    Value, enabled, spelled, written_params,
+    Body, DefType, Effect, Follow, Given, Handed, HashSet, Kinds, Level, Ops, Parser, PlaceStep,
+    Stopped, Value, enabled, spelled, written_params,
 };
 use crate::scopes::{FACT_LIST_FORM, FACT_WALK_EFFECTS, placed_fact};
 
@@ -54,7 +54,7 @@ impl Parser {
                 && self.moves_no_other_list(d, h, &list))
             .then_some(list);
         }
-        let none = vec![None; def.attributes().len()];
+        let none = Given::nothing(def.attributes().len());
         let of = |h: &Handed| {
             let below = Handed {
                 conds: Vec::new(),
@@ -118,6 +118,7 @@ impl Parser {
             moves: true,
             ends: has('e'),
             takes: at.is_some() && at == written,
+            by_handed: false,
             shifts: if has('2') { 2 } else { 1 },
             kinds: Kinds {
                 insert: has('i'),
@@ -154,22 +155,22 @@ impl Parser {
         .collect();
         let def = self.data.def(d);
         let def_body = self.data.body(d);
-        let none = vec![None; def.attributes().len()];
-        let takes = |at: i32, numbers: &[Option<i32>]| {
+        let none = Given::nothing(def.attributes().len());
+        let takes = |at: i32, given: &Given| {
             let mut h = Handed {
                 below: list.below.clone(),
                 conds: Vec::new(),
                 ..*list
             };
             h.below.levels[0].written = Some(at);
-            self.callee_effect(d, numbers, &[h], &mut HashSet::new())
+            self.callee_effect(d, given, &[h], &mut HashSet::new())
                 .is_ok_and(|e| e.takes)
         };
         let mut at = String::new();
         // A number no program is likely to write stands for the argument.
         for p in 0..written_params(def) {
             let mut given = none.clone();
-            given[p] = Some(i32::MAX - 1);
+            given.numbers[p] = Some(i32::MAX - 1);
             if at.is_empty() && takes(i32::MAX - 1, &given) {
                 at = format!(" @{p}");
             }
@@ -227,6 +228,7 @@ impl Parser {
                         pos,
                         index: Some(u16::MAX - 1),
                         keys: Vec::new(),
+                        row: u16::MAX,
                         written: None,
                     }],
                 },
@@ -262,7 +264,7 @@ impl Parser {
                 continue;
             }
             let body = self.body_facts(&def_body.variables, &def_body.code);
-            let none = vec![None; def.attributes().len()];
+            let none = Given::nothing(def.attributes().len());
             self.make_link_forms(d, ops);
             for list in self.own_moved_lists(d, &body) {
                 let of = std::slice::from_ref(&list);
@@ -279,6 +281,13 @@ impl Parser {
     /// The form of `d` that follows an element of `list`, made where it is not there yet.
     pub(super) fn list_form(&mut self, d: u32, list: &Handed, ops: Ops) -> u32 {
         let name = self.list_form_name(d, list);
-        self.form_named(d, &name, std::slice::from_ref(list), &list.below, 0, ops)
+        self.form_named(
+            d,
+            &name,
+            std::slice::from_ref(list),
+            &list.below,
+            (0, &[]),
+            ops,
+        )
     }
 }

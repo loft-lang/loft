@@ -479,7 +479,7 @@ fn cascade_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
     }
     match el_types::base(a.typedef[0] ?? ir::TyVoid) {
       TyVector { inner } => {
-        if element_def(e, inner) >= 0 && el_types::type_owns_hook(e, inner, h.own, []) && el_schema::field_position(e, el::def(e, t).known_type, a.name) != el::NO_TYPE {
+        if element_def(e, inner, h) >= 0 && el_types::type_owns_hook(e, inner, h.own, []) && el_schema::field_position(e, el::def(e, t).known_type, a.name) != el::NO_TYPE {
           r += [a#index];
         }
       },
@@ -514,7 +514,7 @@ fn cascade_shared_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
       continue;
     }
     inner = vector_element(st!);
-    if element_def(e, inner) >= 0 && el_types::type_owns_hook(e, inner, h.own, []) && el_schema::field_position(e, d.known_type, a.name) != el::NO_TYPE {
+    if element_def(e, inner, h) >= 0 && el_types::type_owns_hook(e, inner, h.own, []) && el_schema::field_position(e, d.known_type, a.name) != el::NO_TYPE {
       r += [a#index];
     }
   }
@@ -522,9 +522,12 @@ fn cascade_shared_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
 }
 
 // `cascade_element`: the definition a vector element of type `t` drops through — a record's, or
-// a nested vector's `vector<…>` definition; -1 for any other element.
-fn element_def(e: el::El, t: ir::TypeT) -> integer {
+// a nested vector's `vector<…>` definition; -1 for any other element.  A tuple is the record of its
+// members, and releases what they own through that record's cascade; no copy walks one.
+// `LOFT_NO_TUPLE_ELEMENT_CASCADE=1` releases no tuple.
+fn element_def(e: el::El, t: ir::TypeT, h: Hook) -> integer {
   match el_types::base(t) {
+    TyTuple { elems } => if h.forward || env_variable("LOFT_NO_TUPLE_ELEMENT_CASCADE") != null { -1 } else { el_types::tuple_def_of(e, elems) },
     TyReference { n } => n,
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
     TyIterator { step: _ } => el::source_nr(e, el::STD_SOURCE, "iterator"),
@@ -546,7 +549,7 @@ fn element_def(e: el::El, t: ir::TypeT) -> integer {
 // `collection_elem_cascade`: the element definition a vector type walks, or -1.
 fn collection_element(e: el::El, t: integer, h: Hook) -> integer {
   match el::def(e, t).returned[0] ?? ir::TyVoid {
-    TyVector { inner } => if el_types::type_owns_hook(e, inner, h.own, []) { element_def(e, inner) } else { -1 },
+    TyVector { inner } => if el_types::type_owns_hook(e, inner, h.own, []) { element_def(e, inner, h) } else { -1 },
     _ => -1
   }
 }
@@ -668,7 +671,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
     n = if h.forward { k } else { len(vs) - 1 - k };
     a = vs[n]!;
     inner = vector_element(el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid);
-    tg = target(e, element_def(e, inner), h);
+    tg = target(e, element_def(e, inner, h), h);
     if tg < 0 {
       continue;
     }
@@ -687,7 +690,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
       n = len(svs) - 1 - k;
       a = svs[n]!;
       inner = vector_element(shared_vector(e, t, el::def(e, t).attributes[a]!.name) ?? ir::TyVoid);
-      tg = target(e, element_def(e, inner), h);
+      tg = target(e, element_def(e, inner, h), h);
       if tg < 0 {
         continue;
       }
@@ -913,12 +916,12 @@ fn skip_member(e: el::El, skip_v: integer, depth_v: integer, off: integer, relea
 // present (`__dc_i<idx>`, `__dc_e<idx>`, the element a view that frees nothing).
 fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, elem: ir::TypeT, tg: integer, start: ir::Node = ir::NdInt { n: 0 }, at_var: integer = -1) -> ir::Node {
   iv = el_vars::add_variable(vars, "__dc_i{idx}", el::def(e, el::def_nr(e, "integer")).returned[0] ?? ir::TyVoid, el_vars::Made);
-  ev_tp = if el_types::base(elem) is TyIterator { ir::TyReference { n: el::source_nr(e, el::STD_SOURCE, "iterator"), dep: [] } } else { el_types::without_deps(elem) };
+  ed = element_def(e, elem, drop_hook());
+  ev_tp = if (el_types::base(elem) is TyIterator) || (el_types::base(elem) is TyTuple) { ir::TyReference { n: ed, dep: [] } } else { el_types::without_deps(elem) };
   ev = el_vars::add_variable(vars, "__dc_e{idx}", ev_tp, el_vars::Made);
   el_vars::set_skip_free(vars, ev, "elements_loop_from");
   i = ir::NdVar { n: iv };
   past_end = el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [field]), i]);
-  ed = element_def(e, elem);
   linked = ed >= 0 && el::def(e, ed).known_type != el::NO_TYPE && el::def(e, ed).known_type < len(e.b.types) && e.b.types[el::def(e, ed).known_type]!.linked;
   read = if linked { el::cl(e, "OpVectorRefNullable", [field, i]) } else { el::cl(e, "OpGetVectorNullable", [field, ir::NdInt { n: el_ex_substitute::element_stride(e, elem) }, i]) };
   rel = ir::NdCall { def_nr: tg, args: [ir::NdVar { n: ev }] };

@@ -1307,6 +1307,10 @@ impl Parser {
     /// `parens` is false for a TUPLE element (`(Circle { r } | Square { r }, k)`, @PLN186 step
     /// 4): the alternatives stand bare between the element separators.  In both forms each name
     /// joins the arm's pending names, so the arm's end restores what it meant before.
+    ///
+    /// `null` among the alternatives (`@FR-M-Absent`) takes the absent value, and every other one
+    /// of a struct then asks that the value is there, as a variant's tag does by itself.  Answers
+    /// whether it is.
     #[expect(
         clippy::too_many_lines,
         reason = "one tag disjunction: each alternative's condition and its conditional-offset captures are built from the same branch list"
@@ -1319,7 +1323,7 @@ impl Parser {
         bindings: &mut Vec<Value>,
         elem_conds: &mut Vec<Value>,
         parens: bool,
-    ) {
+    ) -> bool {
         if parens {
             self.lexer.token("(");
         }
@@ -1333,6 +1337,12 @@ impl Parser {
         } else {
             Type::Enum(e_nr, true, crate::data::Deps::none())
         };
+        let is_absent = if plain {
+            self.cl("OpRefIsNull", std::slice::from_ref(elem))
+        } else {
+            self.null_pattern_test(elem.clone(), &elem_tp)
+        };
+        let mut takes_absent = false;
         loop {
             // `(G-Pat-Prec)` — `a:V | b:W` is `(a:V) | (b:W)`: a branch may capture the element
             // it matched.  Read as a variant name, `a` then `:` was a parse error.
@@ -1340,6 +1350,19 @@ impl Parser {
             if branch_capture.is_some() {
                 self.lexer.has_identifier();
                 self.lexer.token(":");
+            }
+            if self.lexer.has_token("null") {
+                takes_absent = true;
+                let whole: Vec<(String, usize, Type)> = branch_capture
+                    .map(|name| (name, usize::MAX, elem_tp.clone()))
+                    .into_iter()
+                    .collect();
+                self.note_branch_names(std::iter::empty(), &whole);
+                alts.push((NO_TAG, e_nr, whole, vec![is_absent.clone()]));
+                if !self.lexer.has_token("|") {
+                    break;
+                }
+                continue;
             }
             let Some(vname) = self.has_pattern_name() else {
                 if !self.first_pass {
@@ -1421,7 +1444,7 @@ impl Parser {
                         if !whole
                             && !self.alternation_field_test(elem, vdef, attr.as_ref(), &mut tests)
                         {
-                            return;
+                            return takes_absent;
                         }
                     }
                     match attr {
@@ -1461,7 +1484,20 @@ impl Parser {
             self.lexer.token(")");
         }
         if alts.is_empty() {
-            return;
+            return takes_absent;
+        }
+        if takes_absent {
+            let there = self.cl("OpNot", std::slice::from_ref(&is_absent));
+            for (_, _, fields, tests) in &mut alts {
+                for (_, at, tp) in fields.iter_mut() {
+                    if *at == usize::MAX {
+                        *tp = Type::optional(tp.clone());
+                    }
+                }
+                if plain && tests.first() != Some(&is_absent) {
+                    tests.insert(0, there.clone());
+                }
+            }
         }
 
         // `@FR-P-Cap` — `w: A | B`: a name before the FIRST alternative, where no other one has
@@ -1567,6 +1603,7 @@ impl Parser {
                 self.vars.set_type(v_nr, bound_tp);
             }
         }
+        takes_absent
     }
 
     /// Does the element take this branch of an alternation: its tag, and its fields' tests?

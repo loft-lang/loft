@@ -427,9 +427,9 @@ fn written_as(e: el::El, d: integer) -> integer {
 fn enter_file(e: el::El, d: integer) -> boolean {
   w = el_rows::file_at(e, el::def(e, d).source);
   if w >= 0 {
-    e.p = e.walk_files[w]!.p;
+    e.p = Syntax { ..e.walk_files[w]!.p };
     e.file = e.walk_files[w]!.file;
-    e.lines = e.walk_files[w]!.lines;
+    e.lines = [for l in e.walk_files[w]!.lines { l }];
     return true;
   }
   path = el::def(e, d).position.file;

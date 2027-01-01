@@ -104,6 +104,10 @@ pub(crate) use capture_keep::{
     TEXT_CELL, after_keep, enabled as keeps_captures, kept_capture,
     rewrite_program as keep_captures,
 };
+pub(crate) use capture_writes::{
+    WRITE_TO_PLACE, Write as CaptureWrite, given_back, moving_writes, names_a_matched_place,
+    root_of as capture_root,
+};
 mod closure_keep;
 mod confinement;
 mod construct_elide;
@@ -134,7 +138,9 @@ mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
 mod acting_links;
-pub(crate) use acting_links::{GROUP_ELEM_WRITE, GROUP_WRITE, choose_group_writes};
+pub(crate) use acting_links::{
+    GROUP_ELEM_WRITE, GROUP_WRITE, HELD as CALLED_RECORD, choose_group_writes,
+};
 mod held_answer;
 mod held_places;
 mod link_keep;
@@ -1152,7 +1158,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
-        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
+        tuple_fn_mirror::name_yielded_answers(d_nr, &mut orig_code, &mut orig_vars, data);
+        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars, data);
         delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
         replaced_builds::let_go_where_kept(&mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);

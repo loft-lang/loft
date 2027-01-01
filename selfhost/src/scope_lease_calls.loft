@@ -159,7 +159,7 @@ pub fn lease_calls(b: ir::Bundle, from: integer, settled: vector<boolean>) {
 
 // Does a copy of a value of type `t` owe the program anything: a droppable it owns, or a type
 // declaring `OpCopy` inside it (`@FR-H-Copy-Lease`, loft#2442)?
-fn copy_observed(b: ir::Bundle, t: ir::TypeT) -> boolean {
+pub fn copy_observed(b: ir::Bundle, t: ir::TypeT) -> boolean {
   type_hooks::owns_droppable(b, t) || type_hooks::copy_reach(b, t).leases
 }
 
@@ -561,6 +561,12 @@ fn whole_tuple_source(f: ir::Function, rhs: ir::Node) -> integer {
   }
 }
 
+// `lease::moved_tuple`: the tuple the member writes of `block` read; -1 when they read none.
+pub fn moved_tuple(block: ir::Node) -> integer {
+  mr = member_read(block);
+  if mr >= 0 { mr / 65536 } else { -1 }
+}
+
 fn member_read(n: ir::Node) -> integer {
   u = scope_fn::unspan(n);
   match u {
@@ -878,6 +884,14 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
     },
     NdTuple => {
       base = whole_tuple_source(cx.fr.f, node);
+      if base >= 0 {
+        whole = resolve_view(cx.fr, base).root;
+      }
+    },
+    // A tuple collected whole into an element (`[for t in g() { t }]`) is written there member by
+    // member, and moves as `u = t` does.
+    NdBlock { block } => if block[0]!.name == "tuple_member_move" && (block[0]!.result[0] ?? ir::TyVoid) is TyVoid {
+      base = moved_tuple(node);
       if base >= 0 {
         whole = resolve_view(cx.fr, base).root;
       }

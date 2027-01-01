@@ -66,7 +66,7 @@ pub fn asked(d: text, backends: vector<text>, program: text, mode: text, wants: 
     list = join([for w in wants { "{w.image}.store" }], " ");
     r = loft(d, ["IMG={list}", "MODE={mode}", "LOFT_TIMEOUT=140", beside(), backend, "--no-warnings", program]);
     lines = r.stdout.split('\n');
-    whys = r.stderr.split_text("@");
+    whys = r.stderr.split("@");
     for w in wants {
       got = lines[w#index] ?? "";
       why = whys[w#index + 1] ?? "";

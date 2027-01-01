@@ -11,10 +11,10 @@ use ir;
 use type_hooks;
 use scope_fn;
 use scope_scan;
-use scope_args;
 use scope_backings;
 use binds;
 use own;
+use yield_hand;
 
 // What the scan knows about a tuple's members when
 // it releases them; all empty is `MemberFacts::NONE`, the bare release.
@@ -215,54 +215,6 @@ pub fn tuple_claimants_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vec
   out
 }
 
-// Does a value of type `t` reach a store, directly or through a tuple element?
-fn holds_dbref(t: ir::TypeT) -> boolean {
-  bt = scope_fn::base(t);
-  if scope_fn::is_dbref(bt) {
-    return true;
-  }
-  match bt {
-    TyTuple { elems } => {
-      for e in elems {
-        if holds_dbref(e) {
-          return true;
-        }
-      }
-      false
-    },
-    _ => false
-  }
-}
-
-// Is a yield of `t` handed to the consumer (`@FR-G-Own`): a record, a struct enum or a vector, or a
-// tuple whose store-backed members are all such values.  The consumer that binds it owns it.
-fn yield_handed_over(t: ir::TypeT) -> boolean {
-  match scope_fn::base(t) {
-    TyTuple { elems } => {
-      any = false;
-      for e in elems {
-        if holds_dbref(e) {
-          any = true;
-          if !handed_member(e) {
-            return false;
-          }
-        }
-      }
-      any
-    },
-    _ => handed_member(t)
-  }
-}
-
-fn handed_member(e: ir::TypeT) -> boolean {
-  match scope_fn::base(e) {
-    TyReference => true,
-    TyEnum { is_ref } => is_ref,
-    TyVector => true,
-    _ => false
-  }
-}
-
 // port: literal_members — the tuple literal `rhs` is, or ends in as a block: `r = { x = 1; (L { n: x },
 // 5) }` hands its record over as `r = (L { n: 1 }, 5)` does (`@FR-H-FreeTwice`).
 // `LOFT_NO_BLOCK_TUPLE_MINT=1` reads the bare literal alone.
@@ -371,7 +323,7 @@ pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_
       if g >= 0 {
         match scope_fn::base(scope_fn::tp(f, g)) {
           TyIterator { step } => match scope_fn::base(step) {
-            TyTuple { elems } => if yield_handed_over(step) {
+            TyTuple { elems } => if yield_hand::handed_over(step) {
               return scope_scan::TMap { t: 0, keys: [for e in elems { e#index }], vals: [for e in elems { -1 }] };
             },
             _ => {}
@@ -379,6 +331,22 @@ pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_
           _ => {}
         }
       }
+    },
+    // `t = g#next` holds the advance's answer in a pass-through temp, and binds that or nulls.
+    // `LOFT_NO_NEXT_TUPLE_MINT=1` reads no mint there: the members' hooks never ran.
+    NdBlock { block } => if block[0]!.name == "next_tuple" && env_variable("LOFT_NO_NEXT_TUPLE_MINT") == null {
+      for op in block[0]!.operators {
+        match scope_fn::unspan(op) {
+          NdSet { inner: advance } => {
+            got = tuple_call_mints(b, advance, f);
+            if got != null {
+              return got;
+            }
+          },
+          _ => {}
+        }
+      }
+      return null;
     },
     _ => {}
   }

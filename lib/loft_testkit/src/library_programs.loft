@@ -69,7 +69,7 @@ pub fn say_what_is_held(runs: boolean, how: text, part: integer = 0, parts: inte
   wrong = "";
   at = 0;
   seen = 0;
-  for block in list.split_text("\n\n") {
+  for block in list.split("\n\n") {
     if !block.starts_with("= ") { continue; }
     first = block.find("\n") ?? 0;
     program = block[2..first];
@@ -85,7 +85,7 @@ pub fn say_what_is_held(runs: boolean, how: text, part: integer = 0, parts: inte
     left = 0;
     for held_line in want.split('\n') {
       w = if held_line.starts_with("? ") { held_line[2..] } else { held_line };
-      ends = w.split_text("%");
+      ends = w.split("%");
       ok = len([for l in lines if l == w || (len(ends) == 2 && l.starts_with(ends[0]!) && l.ends_with(ends[1]!)) { 1 }]) > 0;
       if !ok && w != held_line {
         left += 1;

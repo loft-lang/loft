@@ -139,6 +139,7 @@ const SEARCH_INDEX=[
 {name:"operator",kind:"const",url:"stdlib-text.html"},
 {name:"reference",kind:"type",url:"stdlib-text.html"},
 {name:"split",kind:"fn",url:"stdlib-text.html"},
+{name:"split",kind:"fn",url:"stdlib-text.html"},
 {name:"split_text",kind:"fn",url:"stdlib-text.html"},
 {name:"starts_with_at",kind:"fn",url:"stdlib-text.html"},
 {name:"char_slice",kind:"fn",url:"stdlib-text.html"},
