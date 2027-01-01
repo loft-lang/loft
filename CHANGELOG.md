@@ -1436,6 +1436,9 @@ record that may be null stopped the interpreter.  Each value is released once (#
 `v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
 that took it.  The item now moves to the list (#3739, #3741).
 
+**On Windows a debugger hears the answer to `quit`.**  The program wrote `D:quitting` and ended, and Windows took the
+answer away with the connection.  The program now waits, for a second at most, until the other side has read it (#3774).
+
 **`loft compat` holds each form of a name against its own twin.**  A library with two operators of one name on one
 type, as `DateTime - DateTime` and `DateTime - Duration`, was told that it had broken what it had not touched; two
 methods of one name had the same, and a function that gained a second form read as gone.  A form that is gone or

@@ -60,7 +60,6 @@ fn test_it_stands_still_as_a_function_is_entered() {
   holds(got, "loft-debug: breakpoint at bump");
   holds(got, "loft-debug: paused in bump");
   holds(got, "loft-debug: resumed");
-  if shell::left_out_on_windows("the answer to `quit` does not arrive before its program has ended") { return; }
   holds(got, "got:b#2\nD:quitting\nended 0\n");
 }
 
