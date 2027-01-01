@@ -1,0 +1,88 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Order` — the library of `3709-a-function-answers-the-same-in-a-used-file.loft`: nothing in
+// here but what it gives out is known in the program's own file.
+
+// A list whose items may be absent, which fills a keyed field.
+struct Item { n: integer }
+struct Shelf { all: vector<Item?>, by: hash<Item[n]> }
+
+pub fn shelf() -> text {
+  v: vector<Item?> = [Item { n: 4 }, null, Item { n: 3 }];
+  s = Shelf { all: v };
+  "{len(s.all)} {len(s.by)} {s.by[3]}"
+}
+
+// Two functions of one name on two variants, which take their second argument in two ways.
+struct Sum { v: integer }
+enum Kind { Near { n: integer }, Far { m: integer } }
+
+fn mixed(a: Near, p: Sum) -> integer { p.v + a.n }
+
+fn mixed(b: Far, p: &Sum) -> integer {
+  p.v += b.m * 10;
+  p.v
+}
+
+pub fn picked() -> text {
+  far: Kind = Far { m: 2 };
+  near: Kind = Near { n: 5 };
+  p = Sum { v: 1 };
+  "{mixed(far, p)} {p.v} {mixed(near, p)} {p.v}"
+}
+
+// A tuple handed to a parameter that writes it, whose function is declared below.
+pub fn linked() -> text {
+  t = ("a", 1);
+  put(t, "b");
+  u = (2.5, 1);
+  either(u, 7);
+  "{t.0} {t.1} {u.0} {u.1}"
+}
+
+fn put<T>(r: &(T, integer), v: T) { r = (v, 2); }
+
+fn either(r: &(float, integer), n: integer) { r = (r.0, n); }
+
+fn either(r: &(float, integer), s: text) { r = (r.0, s.size()); }
+
+// A function that ends the loop it is called in by calling another.
+struct Down { n: integer }
+
+operator next(self: Down) -> integer? {
+  if self.n <= 0 { return null; }
+  v = self.n;
+  self.n = v - 1;
+  v
+}
+
+fn hop(c: Down, x: integer) -> integer { tag(c, x) }
+
+fn tag(c: Down, x: integer) -> integer {
+  if x == 3 { c#break; }
+  9
+}
+
+pub fn ended() -> text {
+  w = [Sum { v: 0 }];
+  d = Down { n: 5 };
+  #ends "next counts d.n down from 5; tag, which hop calls, ends it at 3"
+  for x in d { w[0] = Sum { v: x * 10 + hop(d, x) }; }
+  "{w[0].v} {d.n}"
+}
+
+// An interface declared above the one it extends, and a bound on its companion type.
+fn both<T: Counted>(a: T) -> text { "{a.label()}:{a.size()}" }
+
+interface Counted: Labelled { fn size(self: Self) -> integer; }
+
+interface Labelled { fn label(self: Self) -> text; }
+
+struct Crate { n: integer }
+
+fn label(self: Crate) -> text { "c{self.n}" }
+
+fn size(self: Crate) -> integer { self.n * 2 }
+
+pub fn bounded() -> text { both(Crate { n: 3 }) }

@@ -1,0 +1,43 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A FUNCTION ANSWERS THE SAME WHEREVER ITS FILE STANDS (`@FR-F-Order`, loft#3709): a program may
+// mean nothing else because its functions stand in a file it uses.  The steps that run over every
+// file at once, between the two passes, look a name up as the file that wrote it does.
+//
+// VARIED: what such a step looks up — the wrapper type of an item that may be absent, the functions
+// of one name on the variants of an enum, the function a tuple is handed to (one, and one of two of
+// that name), the function a loop's cursor is handed on to, the interface another one extends.
+// HELD: the library is used whole, by `use`, and everything but the five answers is its own.
+// Values hand-computed; each is what the same text answers in the program's own file.
+//
+// @ARGS: --lib rules/calls/F-Order
+// @falsified-at: eae5f7867a — `shelf` answers `3 1 null`, and the other four are refused.
+//   CHANNEL: the assert on `shelf`; the refusals at compile, on both backends.
+//   WITNESS: the text of each answer.
+use f_order_answers_lib as part;
+
+#test
+fn a_keyed_field_filled_from_a_list_with_absent_items() {
+  assert_eq(part::shelf(), "3 2 {{n:3}}", "both items that are there, by their key");
+}
+
+#test
+fn a_function_chosen_by_variant() {
+  assert_eq(part::picked(), "21 21 26 21", "each variant's own, the second argument written");
+}
+
+#test
+fn a_tuple_handed_to_a_parameter_that_writes_it() {
+  assert_eq(part::linked(), "b 2 2.5 7", "the tuple of the caller");
+}
+
+#test
+fn a_loop_ended_by_a_function_it_calls() {
+  assert_eq(part::ended(), "49 2", "the last item written before it ended");
+}
+
+#test
+fn an_interface_above_the_one_it_extends() {
+  assert_eq(part::bounded(), "c3:6", "a member of each");
+}
