@@ -1,0 +1,79 @@
+// @FR-T-Cons @FR-F-Ret — `return (f(), b).1;` is `{ f(); return b; }`: the member asked for is answered,
+// whatever its type, and the store of each other member is released.  So is `return { f(); b };`.
+//
+// @falsified-at: e16cbc7ee — the interpreter of the Rust leaves a store behind per call of `kind`; at 556d5f832 loft
+//   in loft refuses the returned list, record, kind and keyed list by name.
+//   CHANNEL: the asserts under the leak gate (`LOFT_LEAK_CHECK=1`), and a refusal at compile time.
+//   WITNESS: "test_a_kind — 3 store(s) not freed at exit: kt=111 A×3"; loft in loft: "refused: a `return` with a
+//     value of this type: TyVector".
+//   HOLDS: the texts, and every value of the Rust.
+struct P { n: integer, why: text }
+enum E { A { l: vector<integer> }, B }
+struct K { k: integer, v: text }
+
+fn li(n: integer) -> vector<integer> { [n, n + 1] }
+fn pr(n: integer) -> P { P { n: n, why: "w{n}" } }
+fn en(n: integer) -> E { A { l: [n] } }
+fn ks(n: integer) -> hash<K[k]> { r: hash<K[k]> = [K { k: n, v: "v{n}" }]; r }
+fn tx(n: integer) -> text { "x{n}" }
+
+fn second() -> vector<integer> { return (li(1), li(2)).1; }
+fn first() -> vector<integer> { return (li(3), li(4)).0; }
+fn record() -> P { return (li(1), pr(2)).1; }
+fn held() -> P { return (pr(5), li(4)).0; }
+fn kind() -> E { return (li(1), en(2)).1; }
+fn keyed() -> hash<K[k]> { return (li(1), ks(2)).1; }
+fn words() -> text { return (tx(7), li(2)).0; }
+fn lent(q: P) -> P { return (li(1), q).1; }
+fn maybe(v: vector<integer>) -> vector<integer>? { if len(v) > 5 { return (li(1), v).1; } return (li(1), li(6)).1; }
+
+fn block_list() -> vector<integer> { return { li(1); li(2) }; }
+fn block_record() -> P { return { li(1); pr(2) }; }
+fn block_kind() -> E { return { li(1); en(2) }; }
+fn block_keyed() -> hash<K[k]> { return { li(1); ks(2) }; }
+fn block_local() -> P { return { m = pr(5); li(4); m }; }
+fn call_keyed() -> hash<K[k]> { return ks(3); }
+
+fn test_a_list() {
+  for _ in 0..3 {
+    a = second();
+    b = first();
+    c = block_list();
+    assert("{a} {b} {c}" == "[2,3] [3,4] [2,3]", "each list, and one of a block");
+  }
+}
+
+fn test_a_record() {
+  for _ in 0..3 {
+    a = record();
+    b = held();
+    c = block_record();
+    d = block_local();
+    assert("{a.n}{a.why} {b.n}{b.why} {c.n}{c.why} {d.n}{d.why}" == "2w2 5w5 2w2 5w5", "each record, and two of a block");
+  }
+}
+
+fn test_a_kind() {
+  for _ in 0..3 {
+    a = kind();
+    b = block_kind();
+    assert("{a} {b}" == "A {{l:[2]}} A {{l:[2]}}", "each kind");
+  }
+}
+
+fn test_a_keyed_list() {
+  for _ in 0..3 {
+    assert("{keyed()[2]?.v ?? "-"} {block_keyed()[2]?.v ?? "-"} {call_keyed()[3]?.v ?? "-"}" == "v2 v2 v3", "each keyed list");
+  }
+}
+
+fn test_a_text() { assert(words() == "x7", "the text before the list"); }
+
+fn test_what_was_lent_stays() {
+  q = P { n: 4, why: "q" };
+  r = lent(q);
+  r.n = 7;
+  assert("{q.n} {r.n}" == "4 7", "a copy of what was lent");
+  v = [8, 9];
+  assert("{maybe(v)}" == "[6,7]", "the short list takes the second way out");
+}
