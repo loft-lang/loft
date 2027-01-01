@@ -738,6 +738,14 @@ impl Parser {
         }
     }
 
+    /// What is followed from here on are the walks: of the standard library first, then of the
+    /// program, whose written places come after both.
+    pub(in crate::parser) fn follow_walks_from_here(&mut self) {
+        let forms = self.forms.get_mut();
+        forms.writes = false;
+        forms.known.clear();
+    }
+
     /// The walks are decided: makes the forms they asked for.  What is followed from here on are
     /// the written places.  `false` where a file built apart has still to answer.
     pub(in crate::parser) fn follow_writes_from_here(&mut self) -> bool {

@@ -2527,6 +2527,26 @@ fn captured_by_slot(e: el::El, lam: integer, slot: text) -> text {
   if slot.starts_with(by_frame) { slot[size(by_frame)..] } else { slot }
 }
 
+// Does another closure of `lambda`'s own file, read before this, go into the fn field that `lambda` goes
+// into?  Their record is a union, which a file built on its own makes only between the passes
+// (`el_field_fills::settle`).
+fn fills_a_shared_field(e: el::El, lambda: integer) -> boolean {
+  if !e.placed.per_file {
+    return false;
+  }
+  source = el::def(e, lambda).source;
+  for own in e.deferred_lambda_fields {
+    if own.lambda == lambda {
+      for other in e.deferred_lambda_fields {
+        if other.stub == own.stub && other.field == own.field && other.lambda != lambda && el::def(e, other.lambda).source == source {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
 // `add_capture_owner_slots` (`@FR-L-CapOwn`, `@FR-O-Witness`), at a function's pass-1 body end:
 // each closure record of a lambda it made gets, beside every record capture of a LOCAL, a hidden
 // owner slot `<name>__own` of the same shared record type — what the scope pass hands the
@@ -2541,6 +2561,9 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
     // static adoption, and the lambda's own record is no longer the one it builds.
     lam = el::made_nr(e, "n___lambda_{rec_nm[10..]}");
     if lam >= 0 && el::def(e, lam).closure_record >= 0 && el::def(e, lam).closure_record != el::NONE && starts_with(ir::def_label(el::def(e, el::def(e, lam).closure_record)), "__closure_0u_") {
+      continue;
+    }
+    if lam >= 0 && fills_a_shared_field(e, lam) {
       continue;
     }
     slots: vector<el::Capture> = [];

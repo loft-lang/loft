@@ -273,6 +273,7 @@ impl Parser {
         if self.data.per_file {
             self.data.walk_effects = self.effect_texts(op_ids, &fn_values, &opaque_callers);
         }
+        self.follow_walks_from_here();
         self.declare_asked_forms();
         let walk_tp = self.data.def(op_ids.begin).returned.clone();
 

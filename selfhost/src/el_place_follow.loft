@@ -1567,7 +1567,7 @@ fn answer_of_body(e: el::El, d: integer, place: text) -> text {
   if e.forms.open.contains(k) {
     // Reached before: what it moves counts, and may be made once more.
     e.forms.rests = true;
-    return e.forms.assumed[k]?.answer ?? "{STAYS}a";
+    return e.forms.assumed[k].answer ?? "{STAYS}a";
   }
   found = e.forms.found[k];
   if found != null {

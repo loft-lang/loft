@@ -129,6 +129,11 @@ const PLACES: &[(&str, &str)] = &[
         "z [500,10,61]",
     ),
     (
+        "h = deep(); for r in h.rows { if r.n == 11 { _ = low::push(h); r.n = 70; } } \
+         println(\"w {show(h.rows)}\");",
+        "w [500,10,70]",
+    ),
+    (
         "h = deep(); h.halls[0]!.halls[0]!.rows[0]!.n = ring::down(h, 2) + 50; \
          println(\"i {show(h.halls[0]!.halls[0]!.rows)}\");",
         "i [600,57,31]",
@@ -215,6 +220,14 @@ fn a_form_is_asked_of_the_file_that_owns_the_function() {
     let cut = stored(&dir);
     assert!(
         cut["program.asks"].contains("ask low\tn_push\t"),
+        "{}",
+        cut["program.asks"]
+    );
+    // The walk of the program's own file is asked for as a walk.
+    assert!(
+        cut["program.asks"]
+            .lines()
+            .any(|l| l.starts_with("ask low\tn_push\t") && l.contains("\twalk\t")),
         "{}",
         cut["program.asks"]
     );

@@ -4411,6 +4411,25 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         true
     }
 
+    /// Does another closure of `lambda`'s own file, read before this, go into the fn field that
+    /// `lambda` goes into?  Their record is a union, which a file built on its own makes only
+    /// between the passes (`settle_field_fills`).
+    fn fills_a_shared_field(&self, lambda: u32) -> bool {
+        if !self.data.per_file {
+            return false;
+        }
+        let fills = &self.deferred_lambda_fields;
+        let source = self.data.def(lambda).source;
+        fills
+            .iter()
+            .filter(|(.., l)| *l == lambda)
+            .any(|(d, f, _)| {
+                fills.iter().any(|(other, field, l)| {
+                    other == d && field == f && *l != lambda && self.data.def(*l).source == source
+                })
+            })
+    }
+
     /// `@FR-L-CapOwn`, `@FR-O-Witness` — give each record-typed capture
     /// of a LOCAL an OWNER slot beside it, `<name>__own`, hidden.
     ///
@@ -4440,7 +4459,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         for lam in lambdas {
             let rec = self.data.def(lam).closure_record();
-            if rec == u32::MAX || self.data.def(rec).is_union_record() {
+            if rec == u32::MAX
+                || self.data.def(rec).is_union_record()
+                || self.fills_a_shared_field(lam)
+            {
                 continue;
             }
             let mut slots: Vec<(String, u32)> = Vec::new();
