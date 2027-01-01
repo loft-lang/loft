@@ -134,6 +134,12 @@ jobs:
       kept: ${{ needs.which.outputs.kept }}
     secrets: inherit
 
+  self-compile:
+    name: self-compile.yml
+    needs: [which, rest]
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/self-compile.yml
+
   # ── beside them, a few jobs at a time ──
   windows-scripts:
     name: windows-scripts.yml
@@ -250,7 +256,7 @@ jobs:
     # The name says what was left out and which runs hold the answers: scripts/night.py reads it there.
     name: "report${{ needs.which.outputs.said && format(' (not repeated: {0})', needs.which.outputs.said) }}"
     permissions: { contents: read, actions: read, issues: write }
-    needs: [which, ci, sanitizers, sweeps, rest, windows-scripts, browser-threads, registry-validation, revalidate-libs,
+    needs: [which, ci, sanitizers, sweeps, rest, self-compile, windows-scripts, browser-threads, registry-validation, revalidate-libs,
             consumers, lib-main-health, lib-branch-report, weekly-work, repro-build, switch-ab, ship-compare, registry-lines]
     if: ${{ always() }}
     runs-on: ubuntu-latest
