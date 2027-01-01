@@ -15,7 +15,6 @@ use scope_fn;
 use scope_survival;
 use opt_length;
 use opt_lease;
-use cgen_deferred;
 use diagnostics;
 
 fn author_var_name(f: ir::Function, v: integer) -> text {
@@ -329,7 +328,7 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
-    body = cgen_deferred::numbered(body);
+    body = opt_lease::numbered(body);
     scope_survival::walk_body(b, w, def, def_body, body, def_file);
 
     if len(w.cands) == 0 {

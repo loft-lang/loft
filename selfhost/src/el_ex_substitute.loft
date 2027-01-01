@@ -569,7 +569,7 @@ pub fn bind_holders(e: el::El, t: ir::TypeT, holders: vector<integer>, bounds: v
       r = substitute(r, h, bounds[h#index] ?? ir::TyVoid);
     }
   }
-  el_types::close_open(e, r, [for b in holders { el_types::TypeBinding { holder: b, bound: bounds[b#index] ?? ir::TyVoid } }])
+  el_schema::close_open(e, r, [for b in holders { el_types::TypeBinding { holder: b, bound: bounds[b#index] ?? ir::TyVoid } }])
 }
 
 pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {

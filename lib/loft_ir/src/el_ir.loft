@@ -573,3 +573,7 @@ fn names_no_var(n: ir::Node) -> boolean {
   vars_walk(o, n, false, []);
   len(o.vars) == 0
 }
+
+pub fn projection_op(nm: text) -> boolean {
+  nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpRefFromChildRec"
+}

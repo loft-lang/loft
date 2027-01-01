@@ -5,6 +5,7 @@ port	selfhost/src/el.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_ex_link.loft
 port	selfhost/src/el_types.loft
+port	selfhost/src/el_schema.loft
 port	selfhost/src/el_late_borrows.loft
 registered	@C202	The port keeps the decision in this file.	lib/loft_cgen/src/cgen_fn.loft
 registered	@FR-E-Assert	The port keeps the rule in this file.	selfhost/src/el_ship_assertions.loft
@@ -33,7 +34,6 @@ registered	@PLN131	A plan tag; the port names the plan in this file.	selfhost/sr
 registered	@PLN162	A plan tag; the port names the plan in this file.	selfhost/src/el_dispatch.loft
 registered	@PLN196	A plan tag; the port names the plan in this file.	lib/loft_cgen/src/cgen_store.loft
 registered	@PLN233	A plan tag on the repeat of the second pass; the port repeats it by the same facts and names no plan.
-registered	@PLN25	A plan tag; the port names the plan in this file.	selfhost/src/el_ex_place.loft
 registered	@PLN86	A plan tag; the port names the plan in this file.	lib/loft_ir/src/ir.loft
 registered	@PLN98	A plan tag, which the port does not write.
 registered	DEBUG_STORES.md	A page the comment points at.
@@ -52,7 +52,6 @@ registered	loft#1761	The port names the case in this file.	selfhost/src/el_auto_
 registered	loft#1801	A binary with no `default/` beside it; the port has no such binary yet (@PLN254 PORT_WORK Part 10, row 41).
 registered	loft#1802	The port answers as the Rust does, on both backends: `rules/binding/B-Scope/1802-a-par-loop-variable-ends-with-its-loop.loft`.
 registered	loft#2478	The port answers as the Rust does, on both backends: `rules/types/N-Join/2478-an-inferred-local-bound-from-a-function-declared-below-joins-its-null.loft`.
-registered	loft#2547	The port names the case in this file.	selfhost/src/el_schema.loft
 registered	loft#2660	The port names the case in this file.	selfhost/src/el_ex_into.loft
 registered	loft#2763	The port names the case in this file.	selfhost/src/el_ex_into.loft
 registered	loft#3144	The port names the case in this file.	selfhost/src/scope_free_vars.loft

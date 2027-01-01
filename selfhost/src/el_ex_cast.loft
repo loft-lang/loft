@@ -194,7 +194,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     },
     _ => {}
   }
-  t = el_types::variant_or_type(e, tn!);
+  t = el_schema::variant_or_type(e, tn!);
   if t == null {
     _ = el_ex_assign::expression(e, vars, ae!);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

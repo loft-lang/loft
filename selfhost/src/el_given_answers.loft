@@ -13,13 +13,13 @@
 // Part of the parser (`@I58`).
 use diagnostics;
 use el;
-use el_closure_flow;
 use el_convert;
 use el_dispatch;
 use el_types;
 use ir;
 use own;
 use scope_closure_copy;
+use scope_closure_keeps;
 use scope_made_closures;
 use scope_fn;
 
@@ -172,7 +172,7 @@ fn takes_a_function(e: el::El, d: integer) -> boolean {
 fn refuse_keepers(e: el::El, values: vector<integer>, ats: vector<ir::Position>) {
   told: vector<integer> = [];
   for d in values {
-    p = el_closure_flow::first_kept(e.b, d);
+    p = scope_closure_keeps::first_kept(e.b, d);
     if p < 0 || told.contains(d) {
       continue;
     }

@@ -1,6 +1,7 @@
 uncarried	0
 port	selfhost/src/el_convert.loft
 port	selfhost/src/el_types.loft
+port	selfhost/src/el_schema.loft
 port	selfhost/src/el_ex_call.loft
 registered	@C118	A null collection local handed by `&` is given its slot in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@C130	A condition that answers nothing has no truth in the port's `condition`, and the `if` or `while` refuses it by name.	selfhost/src/el_ex_pattern.loft
@@ -19,7 +20,6 @@ registered	@PLN167	A narrow local handed to a `&` parameter keeps its field enco
 registered	@PLN219	The out-of-line field's slot cell is the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@PLN99	A user conversion, `operator to_<t>`, is dispatched in the port's cast elaboration.	selfhost/src/el_ex_cast.loft
 registered	COMPILER.md	The carrier's second-pass-only `skip_free` is the port's `link_argument`.	selfhost/src/el_ex_link.loft
-registered	LOFT.md	The condition's coercion LOFT.md promises is the port's `condition`.	selfhost/src/el_ex_pattern.loft
 registered	STORE_RECORDS.md	The doc names the `LOFT_NO_SLICE_LEAF_BORROWS` switch, which the port does not have.
 registered	loft#1016	The port refuses a `null` into a type variable's slot: `convert_store` answers null for it, which its caller refuses by name.
 registered	loft#1020	The port refuses a `null` into a type variable's slot: `convert_store` answers null for it, which its caller refuses by name.

@@ -19,7 +19,7 @@ const COPY_MOVED = 32768;
 pub struct Passed { file: text, line: integer, col: integer }
 
 pub struct CopyCand {
-  // The number of the innermost statement the copy stands in (`cgen_deferred::numbered`).
+  // The number of the innermost statement the copy stands in (`opt_lease::numbered`).
   stmt: integer,
   // The base of the place the copy goes to and of what is copied, -1 for none.
   dest: integer,
