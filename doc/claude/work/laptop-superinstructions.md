@@ -3,6 +3,16 @@
 How to work, offer and claim: [README.md](README.md).
 
 Merge `origin/tuxedo-merger` before you go on.
+
+**Two things for the January release, as soon as what you have open now (issues #3335, #3771, #3768, #3769, #3770) is
+offered:**
+
+1. `make reference-review`: the chapters that owe a read, held against the language as it answers now.  Run what a chapter
+   claims; cure the chapter, and report a wrong answer of the language instead of describing it.
+2. `make skills-review`: the same for the skills in `.claude/skills/`, by `doc/claude/SKILLS_REVIEW.md`.
+
+Offer them in parts: a few chapters each are joined the same evening.  A chapter you did not finish stays unticked.
+What blocks a release stands in `doc/claude/RELEASE.md` § What a release must hold.
 A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`.
 
 Run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too.  A new `LOFT_NO_` switch

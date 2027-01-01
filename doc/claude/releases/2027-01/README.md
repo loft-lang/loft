@@ -1,0 +1,42 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# `2027-01` — release state (opened 2027-01-01)
+
+> The record of ONE release cycle.  The process every cycle follows is
+> [RELEASE.md](../../RELEASE.md); the index of cycles is [releases/README.md](../README.md).
+
+`2026.12.0` shipped on 2026-12-03.  This cycle ships `2027.1.0`, the first release under
+[the five criteria](../../RELEASE.md#what-a-release-must-hold).  The work on
+[the list before the Rust can go](../../plans/254-rust-out/README.md#the-list-before-the-rust-can-go) goes on beside it and is not
+held up by it.
+
+## The five criteria now
+
+| # | State on 2027-01-01 | What ends it |
+|---|---|---|
+| 1. Nothing got worse | Five open regressions: #3441, #3710, #3749, #3756, #3757.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The five cured (#3756 is, on a branch); the examples of the open issues run on `2026.12.0` |
+| 2. Every check is green | The nightly on `main` has red jobs, and `integration-ready` too; each has a holder | The release gate on the candidate |
+| 3. An old bug in the three cases | Cures are being checked | They are in the release |
+| 4. The known bugs are told | Not begun | The release text, last |
+| 5. The list is fixed at the start | Not started: the start is the merge of the next pull request | Its commit is written here |
+
+## The order
+
+1. The next pull request: what is cured on the line, from a green `integration-ready`.
+2. The start.  From there only cures of a regression, of criterion 3 or of a red step join.
+3. The rows that are read, side by side, since none waits for a cure: below.
+4. The release-day branch: version, changelog, reference PDF, release text.  Then the release gate, once and to its end.
+5. The one pull request of release day, the tag, and the checks after publishing.
+
+## Who has which row
+
+| Row of the checklist | By |
+|---|---|
+| The regressions | `fixer`; #3756 and #3757 with `projects` |
+| The examples of the open issues on `2026.12.0`; the reds of the nightly | `tester` |
+| The lifetime scan and the comparison as legs of the gate | `tools` |
+| `A-reference-review` (16 chapters), `A-skills-review` (12 skills) | `laptop-superinstructions` |
+| `A-thirdparty`, `A-docs-lint`, `A-deviations`, `M-file-split`, the reports, the release text, the gate, the tag | the merger |
