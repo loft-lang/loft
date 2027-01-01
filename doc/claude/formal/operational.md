@@ -179,8 +179,8 @@ answered it. A write there, `pick(e, 0).l[grow(e, 1)] = 9`, would go to that cop
 writes a second form of `pick`, which does all `pick` does and hands out the position it found (`0`), and the
 write goes to `e.ds[i].l[…]` by its path (`parser::place_links`). A `pick` that answers one of several places has
 no such path; there the write is refused, and the key is taken first, `k = grow(e, 1);`. A key that only reads, or moves another list, leaves
-the record where it is, and the write lands. One that sorts or reverses the list moves no room: the write
-lands in the position it names, as it does through a link.
+the record where it is, and the write lands. A link is another thing than a written place: `r = &v[0]!` names
+a room, and a sort puts other contents there.
 
 A record filed under a key is searched for in its collection after the value is made, and an element of a
 list that shares its records with a hash is filed there too, so for these the value counts as well:
@@ -761,9 +761,10 @@ drift apart; verified both backends —
 - **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
   the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
   `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
-  called, is a closure that captured the list, or is a closure handed on that moves the list it is given
+  called, is a closure handed on that captured the list, or one handed on that moves the list it is given
   (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); and where the operand moves the list a member of a linked
-  group is itself written in.  A `-> &τ` call with an effect of its own that answers no one path is refused there.
+  group is itself written in; and where the operand reaches the list by another name than the place does, and that
+  name or the place's stands for an element (`d = &h[0]!; d.l[1]!.n = front(h[0]!.l)`).  A `-> &τ` call with an effect of its own that answers no one path is refused there.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

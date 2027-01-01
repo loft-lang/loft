@@ -105,8 +105,10 @@ impl Follow {
 /// What a local names.
 #[derive(Clone, Debug)]
 enum Alias {
-    /// A record or list of its own, or one the body just made.
+    /// A record or list of its own.
     Own,
+    /// A record the body just made, which no name leads to yet.
+    Made,
     Place(ReplacePlace),
     Unknown,
 }
@@ -130,6 +132,26 @@ pub(super) struct Body {
 /// In the place of a function's number: one of several, none of which can reach the followed
 /// place, as they take plain values alone.
 const REACHES_NOTHING: u32 = u32::MAX;
+
+/// `v` is the room a call answers in or a literal is built in, which no name of the program reaches
+/// by itself.
+fn is_room(vars: &Function, v: u16) -> bool {
+    let label = vars.label(v);
+    !vars.is_argument(v)
+        && ["__ref_", "__rref_", "__vdb_"]
+            .iter()
+            .any(|room| label.starts_with(room))
+}
+
+/// What `v` holds stands in room made for it.  `a ?? b` keeps its left side in a name of the
+/// compiler, which says the same of that side.
+fn names_nothing_else(vars: &Function, v: u16) -> bool {
+    vars.tp(v).depend().iter().all(|&d| {
+        d == v
+            || is_room(vars, d)
+            || vars.label(d).starts_with("__ncc_") && names_nothing_else(vars, d)
+    })
+}
 
 /// Where a list or a record lies against a followed place.
 enum Meet {
@@ -535,12 +557,12 @@ impl Parser {
                 Value::Call(d, _)
                     if matches!(self.op_name(*d), "OpNewRecord" | "OpInsertVector") =>
                 {
-                    Alias::Own
+                    Alias::Made
                 }
                 _ => match self.replace_place_in(vars, rhs) {
-                    Some(p) if p.root != *v => Alias::Place(p),
+                    Some(p) if p.root != *v && !is_room(vars, p.root) => Alias::Place(p),
                     // @FR-O-Proxy asks copy: a list that names nothing else is the name's own.
-                    _ if vars.tp(*v).depend().is_empty()
+                    _ if names_nothing_else(vars, *v)
                         && !matches!(vars.tp(*v).base(), Type::RefVar(_)) =>
                     {
                         Alias::Own
@@ -552,7 +574,7 @@ impl Parser {
                 .entry(*v)
                 .and_modify(|old| {
                     let same = match (&*old, &named) {
-                        (Alias::Own, Alias::Own) => true,
+                        (Alias::Own, Alias::Own) | (Alias::Made, Alias::Made) => true,
                         (Alias::Place(a), Alias::Place(b)) => a == b,
                         _ => false,
                     };
@@ -587,14 +609,35 @@ impl Parser {
                     cur = base.with_suffix(&cur.steps);
                 }
                 Some(Alias::Unknown) => return None,
-                Some(Alias::Own) | None => return Some((cur, past)),
+                Some(Alias::Own | Alias::Made) | None => return Some((cur, past)),
             }
         }
         None
     }
 
+    /// Is the list `v` leads to not known: one of several, or one in an element a name keeps?
+    fn hides_a_list(v: u16, body: &Body) -> bool {
+        let alone = ReplacePlace {
+            root: v,
+            steps: Vec::new(),
+            binds_link: false,
+        };
+        !matches!(Self::past_names(&alone, body), Some((_, false)))
+    }
+
     fn meet(&self, p: &Place, follow: &Follow, body: &Body) -> Meet {
-        let Some((place, past)) = Self::past_names(&p.place, body) else {
+        let (place, past) = if Self::hides_a_list(follow.root, body) {
+            // Only the name itself is sure to lead to the list it stands for.
+            if p.place.root != follow.root {
+                return match body.aliases.get(&p.place.root) {
+                    Some(Alias::Made) => Meet::Apart,
+                    _ => Meet::Unknown,
+                };
+            }
+            (p.place.clone(), false)
+        } else if let Some(named) = Self::past_names(&p.place, body) {
+            named
+        } else {
             return Meet::Unknown;
         };
         // What lies at the followed element or below it holds none of the lists it stands in.
@@ -753,6 +796,9 @@ impl Parser {
                 // A plain parameter keeps its record; one by link can be given another.
                 _ if *v == follow.root && matches!(vars.tp(*v).base(), Type::RefVar(_)) => {
                     Event::Unknown("another record behind a link")
+                }
+                _ if *v == follow.root && Self::hides_a_list(*v, body) => {
+                    Event::Unknown("another list under the same name")
                 }
                 _ => Event::None,
             },
@@ -1891,20 +1937,18 @@ impl Parser {
     }
 
     /// The followed place `place` names, its indices not yet in variables; `None` where no
-    /// element of it is read by position, or a name on the way is not known.
+    /// element of it is read by position.  A name whose list is not known stands for itself.
     fn follow_of(&self, vars: &Function, place: &Value, body: &Body) -> Option<Follow> {
         let p = self.place_with_indices(vars, place)?;
-        let (named, _) = Self::past_names(&p.place, body)?;
-        let hidden = named.steps.len() - p.place.steps.len();
+        let named = match Self::past_names(&p.place, body) {
+            Some((named, false)) => named,
+            _ => p.place.clone(),
+        };
         let mut at = p.at.iter();
         let mut levels = Vec::new();
         for (k, s) in named.steps.iter().enumerate() {
             if !matches!(s, PlaceStep::Element) {
                 continue;
-            }
-            if k < hidden {
-                // An element a name was bound to: the name keeps it.
-                return None;
             }
             levels.push(match at.next()? {
                 At::Index(_, x) => Level {
