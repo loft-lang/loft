@@ -2424,17 +2424,20 @@ impl Scopes<'_> {
         // where it does, the lift frees that store and the local lets go of it (a bare `Null`,
         // which displaces nothing it owns).  Either way the local holds the sentinel when the
         // code generator's own displaced free runs, so that free has nothing left to release.
-        let lifts: Vec<u16> = if crate::keys::lift_view_guard() {
-            self.lift_viewers
-                .get(&v)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|&l| l != v)
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // A tuple names no store of its own: the release of each member asks that member's
+        // claimants.
+        let lifts: Vec<u16> =
+            if crate::keys::lift_view_guard() && !matches!(function.tp(v).base(), Type::Tuple(_)) {
+                self.lift_viewers
+                    .get(&v)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&l| l != v)
+                    .collect()
+            } else {
+                Vec::new()
+            };
         if transition_free.is_none()
             && was_in_scope
             && !lifts.is_empty()

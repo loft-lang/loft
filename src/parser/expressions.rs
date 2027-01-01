@@ -13394,7 +13394,13 @@ use a separate collection or add after the loop"
                 fill = Some(pre.clone());
                 rhs = Value::Var(*w);
             }
-            self.hold_unowned_members(&mut rhs, &rhs_tp, !lhs.chain.is_empty());
+            // `@FR-H-Free` — a member that is a view of its owner's record (a branch bound to a
+            // local first) releases nothing, so what a call writes there gets an owner too.
+            let owned_apart = member_for_null
+                .as_ref()
+                // @FR-O-Proxy asks free — the member names the local that releases it.
+                .is_some_and(|m| !m.depend().is_empty());
+            self.hold_unowned_members(&mut rhs, &rhs_tp, owned_apart || !lhs.chain.is_empty());
             self.member_names_its_list(&lhs, &rhs, &rhs_tp);
             let write = build_nested_tuple_assign(code, &lhs, rhs);
             let mut ops: Vec<Value> = value_bind.into_iter().collect();

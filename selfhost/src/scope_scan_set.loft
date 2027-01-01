@@ -1100,7 +1100,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     }
   }
   prefix: vector<ir::Node> = [];
-  lifts = [for l in scope_scan::list_of(s.lift_viewers, v) if l != v { l }];
+  // A tuple names no store of its own: the release of each member asks that member's claimants.
+  lifts = [for l in scope_scan::list_of(s.lift_viewers, v) if l != v && !(scope_fn::base(t) is TyTuple) { l }];
   // @PLN239 P3 S5 — a never-free local takes no displaced free, so it lets go of no lift's store
   // (`LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets go regardless).  No free of its own: where `v` names a
   // lift's store it lets go of it, and anywhere else the code generator's displaced free stays
