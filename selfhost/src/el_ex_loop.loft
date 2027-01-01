@@ -2304,7 +2304,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   vars.constants.walked = el_constant_place::constant_walked(e, vars, x.code);
   lv = loop_var(vars, src_id, if src_id == "_" { "_" } else { id }, if ctd >= 0 { ir::TyReference { n: ctd, dep: [vec] } } else if ranged || sliced || keyed || snap || texted || gen || user_next { elem } else { el_types::element_type(e, el_types::with_deps(elem, [vec])) });
   // (The cursor's own variable comes after the walk's, as the statement's does.)
-  if gen && gheld < 0 {
+  // (And as the statement's on the second pass alone: the type of a source can be known there only, so the numbers of
+  // the passes name different walks, and a walk took the type of another.)
+  if gen && gheld < 0 && !e.first_pass {
     gvar = el_vars::create_unique(vars, "__gen", el_types::without_deps(x.tp));
   }
   ttv = -1;

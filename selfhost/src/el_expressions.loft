@@ -161,7 +161,7 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
       }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.  A tuple match's arm is its bindings ahead of the arm's answer.)
-      if !(ab.name == "block" || ab.name == "tuple_return_unbox" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "vector_match" || ab.name == "slice_binding" || ab.name == "tuple_unbox" || ab.name == "tuple_member_copy" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "tuple_return_unbox" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "vector_match" || ab.name == "slice_binding" || ab.name == "tuple_unbox" || ab.name == "tuple_member_copy" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call" || ab.name == "tuple_tmp") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);
@@ -631,12 +631,25 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     vars.expect = el_types::without_deps(result);
   }
   b = el_ex_assign::parse_block(e, vars, body, "return from block", result);
+  // `@FR-H-FreeTwice` — what the delivery mints stands past the body, at no call's site: a copy
+  // booked at the tail call's own site left that call the caller's buffer on the second pass.
+  vars.mint_site = body;
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
   // (What the body itself answers, before any delivery: a short lambda with no declared
   // result takes it, loft#945.)
   vars.tail_tp = [b.tp];
-  b = el_materialize::leases_copied(e, vars, b, result) ?? b;
+  leased = el_materialize::leases_copied(e, vars, b, result);
+  if leased != null {
+    // `@FR-H-Copy-Lease`: the copies borrow nothing, so neither does the answer.  Typed as the join
+    // it was (`merge_join_params`), a `f(a)!` of it kept a view nobody releases.  A buffer
+    // another arm builds its own value in is no borrow either, and is left out: named alone, it was
+    // taken for the caller's.
+    b = leased!;
+    if len([for ld in el_types::deps(b.tp) if ld < 0 || ld >= len(vars.vars) || !starts_with(el_vars::label(vars, ld), "__") { ld }]) == 0 {
+      vars.tail_tp = [el_types::without_deps(b.tp)];
+    }
+  }
   el_variant_answers::note_answer(e, b.tp);
   // `block_result`'s conversion of a `null` tail to the declared result: the type's own null
   // (`Parser::null_value`) — the sentinel of a record or a vector, a scalar's or a text's
@@ -1116,6 +1129,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       e.b.data.definitions[e.context].returned = [lnew];
       lam_done = true;
     }
+  }
+  // (The buffer took the name of the local the body ends in, `r = f(3); r`: the calls bound to that local fill it.)
+  if lambda && !tmpl_lam && !lam_done && !e.first_pass && rb < 0 && el_types::base(result) is TyVector {
+    code = el_ex_deliver_lambda::named_list_calls(e, vars, code);
   }
   if lambda && !tmpl_lam && !lam_done && !e.first_pass && rb >= 0 && el_types::base(result) is TyVector {
     exits = el_ex_deliver_lambda::lambda_exits(e, vars, code, rb, result);

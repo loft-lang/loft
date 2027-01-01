@@ -32,7 +32,6 @@ use scope_capture_writes;
 use scope_staying_closures;
 use scope_closure_keep;
 use scope_view_walk;
-use scope_told_copies;
 use scope_const_fn;
 use scope_store_flow;
 use ir_pass_tree;
@@ -155,7 +154,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     views_to_materialise: [],
     materialise_buffers: [],
     arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
-    read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars), cw_done: ops.cw_done, cw_mask: ops.cw_mask),
+    read_only_locals: read_and_never_told(b, orig_code, orig_vars, ops.cw_done, ops.cw_mask),
     written_through: scope_copy_events::frame_writes(b, ops.ev, orig_code, orig_vars, ops.cw_done, ops.cw_mask),
     store_flow: scope_store_flow::sources(flow),
     flow_edges: flow.edges,
@@ -211,10 +210,6 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
 #long "inherited"
 pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::VWCache, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node, standing: vector<integer> = []) -> Phase {
   s = new_scopes(b, ops, d_nr, orig_code, orig_vars, stale, confined, late, sunk, def_code);
-  // A file is read from a position of its own in a copy, so a bind of one is no value only read.
-  for v in scope_told_copies::file_binds(b, vw.told, orig_code, orig_vars) {
-    s.read_only_locals[v] = false;
-  }
   s.standing_places = standing;
   // @PLN85 `local_source` — read before any dep strip below.  A right-hand side the oracle
   // classified reads a refused callee's summary through the stale-callee guard.
@@ -1907,4 +1902,15 @@ fn mentions_among(items: vector<ir::Node>, v: integer) -> integer {
     k += mentions_of(c, v);
   }
   k
+}
+
+// The record locals that are only read, and whose copy nothing tells from its place.
+fn read_and_never_told(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<boolean> {
+  only = scope_const_fn::read_only_record_locals(b, code, scope_fn::count(f), cw_done: cw_done, cw_mask: cw_mask);
+  for v in scope_call_writes::told_locals(b, code, f, cw_done, cw_mask) {
+    if v < len(only) {
+      only[v] = false;
+    }
+  }
+  only
 }

@@ -2000,6 +2000,14 @@ impl Parser {
             } else {
                 self.expression(&mut v)
             };
+            // A member read off a tuple literal is a block (`@FR-T-Cons`) behind its position: it is
+            // returned as a written block is.  Taken for a value of its own, the exit dropped it,
+            // put `return null` behind it and left its buffer unreleased.
+            if let Value::Span(at) = &mut v
+                && matches!(at.1, Value::Block(_))
+            {
+                v = std::mem::replace(&mut at.1, Value::Null);
+            }
             self.ret_site_reads(ret_at, ret_mark);
             self.note_lambda_answer(&t);
             self.check_returned("return");

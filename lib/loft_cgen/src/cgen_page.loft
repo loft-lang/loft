@@ -15,8 +15,7 @@ use cgen_types;
 use cgen_names;
 use cgen_natives;
 use opt_native_refusal;
-use cgen_clibs;
-use cgen::(Cx);
+use cgen_cx::*;
 use cgen_w::*;
 
 // The runtime's function for a native of the web library in a page; "" for any other.

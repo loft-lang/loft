@@ -6,11 +6,11 @@
 // `cgen_fn` writes a function and asks here for the operators whose operands are plain values: the
 // checked and the comparing macros, the float operators and conversions, and the character ones.
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_gen;
-use loop_shape;
 use cgen_fn;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
 
 // The checked helper of an integer operator, "" for any other operator.  `@FR-E-Report`: the
 // undefended forms report an overflow under `--dev-soft-halt` (`loft_add_r` …); the `Nullable`
@@ -65,28 +65,6 @@ pub fn comparison(name: text) -> text {
   }
 }
 
-// An integer literal operand of an operator (`literal`): a field offset, a size, a type
-// number; null where it is computed.
-pub fn literal(w: W, v: ir::Node, what: text) -> integer? {
-  match loop_shape::unspan(v) {
-    NdInt { n } => n,
-    NdLong { n } => n,
-    _ => {
-      refuse(w, "a computed {what}");
-      null
-    },
-  }
-}
-
-// An integer literal operand, null for a computed one.
-fn int_literal(v: ir::Node) -> integer? {
-  match loop_shape::unspan(v) {
-    NdInt { n } => n,
-    NdLong { n } => n,
-    _ => null,
-  }
-}
-
 // The one operand of a unary operator, evaluated (`one`).
 fn one(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   if len(args) != 1 {
@@ -104,9 +82,9 @@ pub fn scalar_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: int
       refuse(w, "OpRangeDefault with an unexpected operand list");
       return none();
     }
-    lo = literal(w, args[1], "range bound");
-    hi = literal(w, args[2], "range bound");
-    dflt = literal(w, args[3], "range default");
+    lo = cgen_ask::literal(w, args[1], "range bound");
+    hi = cgen_ask::literal(w, args[2], "range bound");
+    dflt = cgen_ask::literal(w, args[3], "range default");
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_range_default_at(cx, {as_int(w, v)}, {c_long(lo)}, {c_long(hi)}, {c_long(dflt)}, {cgen_fn::site(w)})", kind: K_INT };
   }
@@ -291,7 +269,7 @@ fn float_conversion(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
     return E { code: "2.718281828459045", kind: K_FLOAT };
   }
   if (name == "OpMathFuncFloat" || name == "OpMathFuncSingle") && count == 2 {
-    id = literal(w, args[0], "math function") ?? 0;
+    id = cgen_ask::literal(w, args[0], "math function") ?? 0;
     a = cgen_fn::expr(x, w, args[1], ind);
     if name.ends_with("Single") {
       return E { code: "loft_math1s(cx, {id}, {as_single(w, a)})", kind: K_SINGLE };
@@ -299,7 +277,7 @@ fn float_conversion(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
     return E { code: "loft_math1(cx, {id}, {as_float(w, a)})", kind: K_FLOAT };
   }
   if (name == "OpMathFunc2Float" || name == "OpMathFunc2Single") && count == 3 {
-    id = literal(w, args[0], "math function") ?? 0;
+    id = cgen_ask::literal(w, args[0], "math function") ?? 0;
     pair = [args[1], args[2]];
     a = cgen_fn::arg(x, w, pair, 0, ind);
     b = cgen_fn::arg(x, w, pair, 1, ind);
@@ -339,29 +317,4 @@ fn char_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) 
   }
   refuse(w, "operator {name}");
   none()
-}
-
-// The C shape an operator's value is held in (`op_shape`), for the operators carried; "" for
-// any other.
-pub fn op_shape(name: text) -> text {
-  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeScalar", "OpSizeHash", "OpLengthHash", "OpLengthIndex", "OpLengthSpatial", "OpLengthTrie", "OpSizeIndex", "OpSizeSpatial", "OpSizeTrie", "OpSizeVector", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
-  bools = ["OpEqInt", "OpEqLong", "OpNeInt", "OpNeLong", "OpLtInt", "OpLtLong", "OpLeInt", "OpLeLong", "OpEqBool", "OpNeBool", "OpNot", "OpEqText", "OpNeText", "OpRefIsNull", "OpConvBoolFromInt", "OpConvBoolFromLong", "OpConvBoolFromEnum", "OpConvBoolFromRef", "OpGetBoolean", "OpVectorIsNull", "OpDistinctStore", "OpConvBoolFromText", "OpConvBoolFromCharacter", "OpConvBoolFromNull", "OpRemoveVector", "OpStoreLive", "OpEqContent", "OpNeContent", "OpEqRef", "OpNeRef", "OpEqFloat", "OpNeFloat", "OpLtFloat", "OpLeFloat", "OpEqSingle", "OpNeSingle", "OpLtSingle", "OpLeSingle", "OpConvBoolFromFloat", "OpConvBoolFromSingle", "OpWalkIsLast", "OpWalkLast"];
-  refs = ["OpPlaceRecord", "OpConstRef", "OpGetDbRef", "OpGetRef", "OpGetField", "OpGetVector", "OpGetVectorNullable", "OpNullRefSentinel", "OpInsertVector", "OpRefFromChildRec", "OpSlotTag", "OpGetStackRef", "OpStoreBuf", "OpStoreBufOnly", "OpChildRecInPlace", "OpChildRec", "OpCoroutineRetain", "OpCoroutineAdopt", "OpWalkVec", "OpStepKey", "OpCursorKeepCount"];
-  enums = ["OpGetEnum", "OpCastEnumFromInt", "OpConvEnumFromNull", "OpConstEnum"];
-  texts = ["OpGetText", "OpCastTextFromEnum", "OpCastEnumFromText", "OpCastVectorFromText", "OpConvTextFromNull", "OpCastTextFromBool", "OpGetTextSub"];
-  floats = ["OpFloatFromBits", "OpAddFloat", "OpMinFloat", "OpMulFloat", "OpDivFloat", "OpDivFloatNullable", "OpRemFloat", "OpRemFloatNullable", "OpPowFloat", "OpMinSingleFloat", "OpAbsFloat", "OpConvFloatFromNull", "OpConvFloatFromInt", "OpConvFloatFromLong", "OpConvFloatFromSingle", "OpMathPiFloat", "OpMathEFloat", "OpMathFuncFloat", "OpMathFunc2Float", "OpGetFloat"];
-  singles = ["OpSingleFromBits", "OpAddSingle", "OpMinSingle", "OpMulSingle", "OpDivSingle", "OpDivSingleNullable", "OpRemSingle", "OpRemSingleNullable", "OpPowSingle", "OpMinSingleSingle", "OpAbsSingle", "OpConvSingleFromNull", "OpConvSingleFromInt", "OpCastSingleFromFloat", "OpMathFuncSingle", "OpMathFunc2Single", "OpGetSingle"];
-  chars = ["OpConvCharacterFromInt", "OpConvCharacterFromNull", "OpTextCharacter", "OpTextCharacterNullable", "OpGetCharacter"];
-  if name == "OpNarrow32" {
-    return "int32";
-  }
-  for n in ints { if n == name { return "int"; } }
-  for n in bools { if n == name { return "bool"; } }
-  for n in refs { if n == name { return "ref"; } }
-  for n in enums { if n == name { return "enum"; } }
-  for n in texts { if n == name { return "text"; } }
-  for n in floats { if n == name { return "float"; } }
-  for n in singles { if n == name { return "single"; } }
-  for n in chars { if n == name { return "char"; } }
-  ""
 }

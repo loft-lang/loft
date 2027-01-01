@@ -11298,3 +11298,37 @@ fn a_resolved_paths_scratch_and_block_answer_as_the_heap_did() {
         assert_eq!(out, want, "{name}");
     }
 }
+
+/// `@FR-B-View` — a list bound plainly is read in place beside a call that gives a part of its
+/// record to a lambda written out there and only reading it, also round a recursion; beside one
+/// that writes its parameter the bind takes its copy.
+#[test]
+fn a_bind_beside_a_reading_lambda_is_a_view() {
+    let src = r#"struct Item { k: integer, t: text }
+struct Box { l: vector<Item> }
+struct Outer { b: Box }
+fn give(i: Item, depth: integer, f: fn(Item)) { f(i); if depth > 0 { give(i, depth - 1, f); } }
+fn reads(b: Box) { n = [0]; give(b.l[0]!, 2, |x| { n += [x.k]; }); print("{n}"); }
+fn writes(b: Box) { give(b.l[0]!, 2, |x| { x.k = 9; }); }
+fn beside_reads(o: Outer) -> integer { l = o.b.l; reads(o.b); l[0]!.k + len(l) }
+fn beside_writes(o: Outer) -> integer { l = o.b.l; writes(o.b); l[0]!.k + len(l) }
+fn main() {
+  o = Outer { b: Box { l: [Item { k: 1, t: "a" }, Item { k: 2, t: "b" }] } };
+  println(" {beside_reads(o)} {beside_writes(o)} {o.b.l[0]!.k}");
+}
+"#;
+    let c = both_answer("reading-lambda", src, "[0,1,1,1] 3 3 9\n");
+    let body = |name: &str| {
+        let from = definition_of(&c, &reached_body(&c, name)).expect("the function is written");
+        let to = from + c[from..].find("\n}").expect("its end");
+        &c[from..to]
+    };
+    assert!(
+        !body("n_beside_reads").contains("loft_vec_replace"),
+        "a copy beside a lambda that reads"
+    );
+    assert!(
+        body("n_beside_writes").contains("loft_vec_replace"),
+        "no copy beside a lambda that writes"
+    );
+}

@@ -17,11 +17,11 @@
 use ir;
 use loop_shape;
 use opt_non_sentinel;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_text;
 use cgen_apart;
+use cgen_cx::*;
+use cgen_w::*;
 
 // Is `c` a character of a C identifier?
 fn ident_char(c: character) -> boolean {

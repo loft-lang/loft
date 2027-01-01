@@ -10,8 +10,8 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx, c_string);
 use cgen_tables;
+use cgen_cx::*;
 
 // `Stores::layout_closure`: every type the types of `roots` reach, per type number.
 fn closure(b: ir::Bundle, root: integer) -> vector<boolean> {

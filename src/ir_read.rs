@@ -37,6 +37,7 @@ use crate::database::{Field as SchemaField, Parts, Stores, Type as SchemaType};
 use crate::keys::{Content, DbRef, Key, Str};
 use crate::lexer::Position;
 use crate::variables::{Function, PlaceLiteral, RestoredVar};
+#[cfg(any(feature = "mmap", test))]
 use std::collections::HashMap;
 use std::num::NonZeroU8;
 

@@ -92,7 +92,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "literal_host", "live_buffer", "loop_kernel_rewrite", "ownership_cfg", "par_facts",
         "parser", "place_result", "program_asks", "program_fills", "program_layouts", "pure_reuse", "rebind_place", "same_read", "scope_check", "scopes",
         "shared_call",
-        "single_use", "slice_into", "spent", "store_records", "tail_frame", "typedef",
+        "single_use", "slice_into", "spent", "store_records", "tail_frame", "tells_copy", "typedef",
         "unseen_code", "use_analysis", "lost_parameter", "variants", "answer_copies", "closure_copy", "closure_depth",
     ]),
     ("opt", [

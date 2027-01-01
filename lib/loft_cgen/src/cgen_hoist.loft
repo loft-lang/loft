@@ -7,18 +7,14 @@
 // clause — a loop that writes no store holds the header of each vector it indexes, and the
 // element reads, the length and the scalar element writes go through it.
 
-use cgen_transient;
 use ir;
 use cgen_tables;
-use cgen::(Cx);
 use loop_shape;
 use opt_hoist;
 use opt_apart;
 use cgen_lazy;
 use opt_below_len;
 use opt_version;
-use cgen_version;
-use cgen_deferred;
 use cgen_apart;
 use opt_length;
 use opt_facts;
@@ -26,10 +22,10 @@ use opt_push;
 use opt_range;
 use opt_non_sentinel;
 use cgen_fn;
-use cgen_ref;
 use cgen_names;
+use cgen_ask;
+use cgen_cx::*;
 use cgen_w::*;
-use cgen_scalar;
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_VECTOR_HOIST") ?? "0") == "0"
@@ -86,7 +82,7 @@ pub fn held_vector(x: Cx, w: W, v: ir::Node) -> text {
 pub fn hold_vectors(x: Cx, w: W, lp: ir::Block, ind: integer) -> opt_hoist::LoopHoist {
   // Not in a generator, whose locals live in its frame between resumes (`verdict`), nor in a
   // transient body or an instance-2 one.
-  if !enabled() || w.gen_elem != "" || cgen_transient::lean(w) || cgen_apart::av_any(w) {
+  if !enabled() || w.gen_elem != "" || cgen_ask::lean(w) || cgen_apart::av_any(w) {
     return opt_hoist::LoopHoist { vectors: [], pushes: [], mint_pushes: [], growth_free: false, sole_push: false, movers: [], scalars: [], declined: true };
   }
   verdict = opt_hoist::hoistable(x.b, x.writes, w.facts, w.index, lp);
@@ -129,21 +125,21 @@ pub fn hold_vectors(x: Cx, w: W, lp: ir::Block, ind: integer) -> opt_hoist::Loop
   if len(w.dc) > 0 {
     kept_v: vector<opt_hoist::Held> = [];
     for h in verdict.vectors {
-      if !cgen_deferred::root(w, h.root) {
+      if !cgen_ask::root(w, h.root) {
         kept_v += [h];
       }
     }
     verdict.vectors = kept_v;
     kept_p: vector<opt_hoist::Held> = [];
     for h in verdict.pushes {
-      if !cgen_deferred::root(w, h.root) {
+      if !cgen_ask::root(w, h.root) {
         kept_p += [h];
       }
     }
     verdict.pushes = kept_p;
     kept_m: vector<opt_hoist::Held> = [];
     for h in verdict.mint_pushes {
-      if !cgen_deferred::root(w, h.root) {
+      if !cgen_ask::root(w, h.root) {
         kept_m += [h];
       }
     }
@@ -160,7 +156,7 @@ pub fn hold_vectors(x: Cx, w: W, lp: ir::Block, ind: integer) -> opt_hoist::Loop
     if known {
       continue;
     }
-    c = cgen_fn::shape_of(x.b, w, sc.call);
+    c = cgen_ask::shape_of(x.b, w, sc.call);
     if !(c == "int" || c == "float" || c == "single" || c == "bool" || c == "enum" || c == "char") {
       continue;
     }
@@ -322,7 +318,7 @@ fn push_bits(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, put:
     put = "loft_ph_put1";
     return "(uint8_t) {as_enum(w, val)}";
   }
-  min = cgen_scalar::literal(w, args[1], "byte minimum") ?? return "";
+  min = cgen_ask::literal(w, args[1], "byte minimum") ?? return "";
   put = "loft_ph_put1";
   "loft_byte_raw(cx, {min}, {as_int(w, val)})"
 }
@@ -331,7 +327,7 @@ fn push_bits(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, put:
 // pushes onto a path a push header is held for is one call — one room test for the run.
 // Answers the statement after the run, -1 where statement `at` starts none.
 pub fn held_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: integer, ind: integer) -> integer {
-  if w.gen_elem != "" || cgen_transient::lean(w) || cgen_apart::av_any(w) || (env_variable("LOFT_NO_HELD_PUSH_RUN") ?? "0") != "0" {
+  if w.gen_elem != "" || cgen_ask::lean(w) || cgen_apart::av_any(w) || (env_variable("LOFT_NO_HELD_PUSH_RUN") ?? "0") != "0" {
     return -1;
   }
   if at < 0 || at >= end || !opt_push::may_push(x.b, ops[at]!) {
@@ -343,7 +339,7 @@ pub fn held_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: integ
     return -1;
   }
   head = push_head(x, w, first.vector);
-  if head < 0 || w.push_heads[head].size != first.size || windowed_path(w, first.path) || cgen_apart::holds(w, first.root) || cgen_deferred::root(w, first.root) {
+  if head < 0 || w.push_heads[head].size != first.size || windowed_path(w, first.path) || cgen_apart::holds(w, first.root) || cgen_ask::root(w, first.root) {
     return -1;
   }
   run: vector<opt_push::Push> = [first];
@@ -411,8 +407,8 @@ pub fn pushed_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, 
       refuse(w, "OpPreAllocVector without its count and size");
       return none();
     }
-    n = cgen_scalar::literal(w, args[1], "count") ?? return none();
-    size = cgen_scalar::literal(w, args[2], "element size") ?? return none();
+    n = cgen_ask::literal(w, args[1], "count") ?? return none();
+    size = cgen_ask::literal(w, args[2], "element size") ?? return none();
     return E { code: "loft_ph_prealloc(cx, &{w.push_heads[at].name}, {n}, {size})", kind: K_VOID };
   }
   path = "";
@@ -447,11 +443,11 @@ pub fn pushed_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, 
       PtVector { content } => content,
       _ => -1,
     };
-    ptp = cgen_scalar::literal(w, args[1], "type") ?? return none();
+    ptp = cgen_ask::literal(w, args[1], "type") ?? return none();
     msite = "{cgen_names::original_name(x.b.data.definitions[w.index]!)}:{mh}";
     made = temp(w, "ref");
     line(w, ind, "{made} = (LOFT_PROVED(loft_ph_same(cx, {mh}, {w.push_heads[minting].size}), {c_string(msite)}), loft_ph_new(cx, &{mh}, {w.push_heads[minting].size}));");
-    if !(name == "OpNewRecordNP" || cgen_ref::mint_complete(x.b, w, ptp)) && elem >= 0 {
+    if !(name == "OpNewRecordNP" || cgen_ask::mint_complete(x.b, w, ptp)) && elem >= 0 {
       line(w, ind, "loft_fill(cx, {made}, {cgen_tables::default_name(x, elem)}, {x.b.types[elem].size});");
     }
     return E { code: made, kind: K_REF };
@@ -478,7 +474,7 @@ pub fn pushed_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, 
 // the block indexes and never rebinds, hold its header — a copy of the header its source is
 // held under, or one taken from the view itself.  The frame closes with the block.
 pub fn bind_view_header(x: Cx, w: W, ops: vector<ir::Node>, at: integer, ind: integer) {
-  if w.gen_elem != "" || cgen_transient::lean(w) || !enabled() || (env_variable("LOFT_NO_VIEW_HOIST") ?? "0") != "0" {
+  if w.gen_elem != "" || cgen_ask::lean(w) || !enabled() || (env_variable("LOFT_NO_VIEW_HOIST") ?? "0") != "0" {
     return;
   }
   d = opt_hoist::view_def_header(x.b, x.writes, w.index, ops, at, (env_variable("LOFT_NO_WRITE_HOIST") ?? "0") == "0");
@@ -532,7 +528,7 @@ fn len_bind(x: Cx, op: ir::Node, var: &integer) -> ir::Node {
     NdSet { var: v, inner } => {
       match loop_shape::unspan(inner) {
         NdCall { def_nr, args } => {
-          name = cgen_fn::def_name(x.b, def_nr);
+          name = cgen_ask::def_name(x.b, def_nr);
           if len(args) == 1 && (name == "t_6vector_len" || name == "OpLengthVector") {
             var = v;
             return args[0];
@@ -736,7 +732,7 @@ pub fn counter_index(x: Cx, w: W, idx: ir::Node, held: text) -> text {
   // `@FR-R-Base`'s counter clause.
   match loop_shape::unspan(idx) {
     NdCall { def_nr, args } => {
-      name = cgen_fn::def_name(x.b, def_nr);
+      name = cgen_ask::def_name(x.b, def_nr);
       if len(args) != 2 || !(name == "OpRemInt" || name == "OpRemIntNullable") {
         return "";
       }
@@ -746,7 +742,7 @@ pub fn counter_index(x: Cx, w: W, idx: ir::Node, held: text) -> text {
       if c < 0 {
         match loop_shape::unspan(args[0]) {
           NdCall { def_nr: add, args: sum } => {
-            if len(sum) != 2 || cgen_fn::def_name(x.b, add) != "OpAddInt" {
+            if len(sum) != 2 || cgen_ask::def_name(x.b, add) != "OpAddInt" {
               return "";
             }
             c = match sum[0] { NdVar { n: v } => v, _ => -1 };
@@ -780,7 +776,7 @@ fn place_of(x: Cx, w: W, v: ir::Node) -> text {
   match loop_shape::unspan(v) {
     NdVar { n } => if (w.shapes[n] ?? "") == "ref" { w.names[n]! } else { "" },
     NdCall { def_nr, args } => {
-      if len(args) != 3 || cgen_fn::def_name(x.b, def_nr) != "OpGetField" {
+      if len(args) != 3 || cgen_ask::def_name(x.b, def_nr) != "OpGetField" {
         return "";
       }
       fld = match loop_shape::unspan(args[1]) {
@@ -852,7 +848,7 @@ struct Elem {
 fn elem_of(x: Cx, v: ir::Node) -> Elem {
   match loop_shape::unspan(v) {
     NdCall { def_nr, args } => {
-      name = cgen_fn::def_name(x.b, def_nr);
+      name = cgen_ask::def_name(x.b, def_nr);
       if len(args) == 3 && (name == "OpGetVector" || name == "OpGetVectorNullable") {
         return Elem { vec: args[0], size: args[1], idx: args[2], report: name == "OpGetVector", found: true };
       }
@@ -908,7 +904,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_scalar::literal(w, args[1], "element size") ?? return none();
+    size = cgen_ask::literal(w, args[1], "element size") ?? return none();
     counted = counter_index(x, w, args[2], h);
     if counted != "" {
       return E { code: "({held_proof(x, w, args[0], h)}, loft_vh_at_ref(cx, {h}, {size}, {counted}))", kind: K_REF };
@@ -944,8 +940,8 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
-    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    size = cgen_ask::literal(w, el.size, "element size") ?? return none();
+    fld = cgen_ask::literal(w, args[1], "field") ?? return none();
     k = if name == "OpGetInt" { K_INT } else { K_FLOAT };
     counted = if vf_raw { "" } else { counter_index(x, w, el.idx, held) };
     if counted != "" {
@@ -953,7 +949,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     }
     i = as_index(w, cgen_fn::expr(x, w, el.idx, ind));
     if vf_raw {
-      return E { code: cgen_version::access(name, held, size, fld, i, "", false), kind: k };
+      return E { code: cgen_ask::access(name, held, size, fld, i, "", false), kind: k };
     }
     guard = guard_index(x, w, el.idx);
     if guard == 1 {
@@ -994,8 +990,8 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
-    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    size = cgen_ask::literal(w, el.size, "element size") ?? return none();
+    fld = cgen_ask::literal(w, args[1], "field") ?? return none();
     proof = held_proof(x, w, el.vec, held);
     counted = counter_index(x, w, el.idx, held);
     i = if counted != "" { "" } else { as_index(w, cgen_fn::expr(x, w, el.idx, ind)) };
@@ -1010,7 +1006,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       "loft_vh_at_addr(cx, {held}, {size}, {index})"
     } else if el.report { "loft_vh_addr_at{nn}(cx, {held}, {size}, {index}, {cgen_fn::site(w)})" } else { "loft_vh_addr{nn}(cx, {held}, {size}, {index})" };
     if count == 3 {
-      min = cgen_scalar::literal(w, args[2], "minimum") ?? return none();
+      min = cgen_ask::literal(w, args[2], "minimum") ?? return none();
       return E { code: "({proof}, {reader}(cx, {addr}, {fld}, {c_long(min)}))", kind: kind };
     }
     return E { code: "({proof}, {reader}(cx, {addr}, {fld}))", kind: kind };
@@ -1027,12 +1023,12 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
-    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    size = cgen_ask::literal(w, el.size, "element size") ?? return none();
+    fld = cgen_ask::literal(w, args[1], "field") ?? return none();
     pair = [el.idx, args[2]];
     i = as_index(w, cgen_fn::arg(x, w, pair, 0, ind));
     value = as_bool(w, cgen_fn::arg(x, w, pair, 1, ind));
-    return E { code: "({held_proof(x, w, el.vec, held)}, {cgen_version::access(name, held, size, fld, i, value, true)})", kind: K_VOID };
+    return E { code: "({held_proof(x, w, el.vec, held)}, {cgen_ask::access(name, held, size, fld, i, value, true)})", kind: K_VOID };
   }
   if (name == "OpSetInt" || name == "OpSetFloat" || name == "OpSetSingle" || name == "OpSetInt4Raw") && count == 3 {
     el = elem_of(x, args[0]);
@@ -1044,15 +1040,15 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
       return none();
     }
     done = true;
-    size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
-    fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
+    size = cgen_ask::literal(w, el.size, "element size") ?? return none();
+    fld = cgen_ask::literal(w, args[1], "field") ?? return none();
     pair = [el.idx, args[2]];
     i = as_index(w, cgen_fn::arg(x, w, pair, 0, ind));
     value = cgen_fn::arg(x, w, pair, 1, ind);
     f = if name == "OpSetInt" { "loft_vh_set_int" } else if name == "OpSetInt4Raw" { "loft_vh_set_u32" } else if name == "OpSetSingle" { "loft_vh_set_single" } else { "loft_vh_set_float" };
     code = if name == "OpSetFloat" { as_float(w, value) } else if name == "OpSetSingle" { as_single(w, value) } else { as_int(w, value) };
     if vf_raw {
-      return E { code: cgen_version::access(name, held, size, fld, i, code, true), kind: K_VOID };
+      return E { code: cgen_ask::access(name, held, size, fld, i, code, true), kind: K_VOID };
     }
     put = if name == "OpSetInt" { "loft_vh_put_int" } else if name == "OpSetInt4Raw" { "loft_vh_put_u32" } else if name == "OpSetSingle" { "loft_vh_put_single" } else { "loft_vh_put_float" };
     // `@FR-R-Base`'s counter clause for a WRITE (@C178): a counter of a range over the held
@@ -1310,7 +1306,7 @@ fn grid_index(x: Cx, w: W, idx: ir::Node, held: text) -> text {
   }
   terms: vector<ir::Node> = match e {
     NdCall { def_nr, args } => {
-      name = cgen_fn::def_name(x.b, def_nr);
+      name = cgen_ask::def_name(x.b, def_nr);
       if (name == "OpAddInt" || name == "OpAddIntNullable") && len(args) == 2 { args } else { [] }
     },
     _ => [],
@@ -1323,7 +1319,7 @@ fn grid_index(x: Cx, w: W, idx: ir::Node, held: text) -> text {
     other = terms[1 - side]!;
     factors: vector<ir::Node> = match loop_shape::unspan(prod) {
       NdCall { def_nr, args } => {
-        name = cgen_fn::def_name(x.b, def_nr);
+        name = cgen_ask::def_name(x.b, def_nr);
         if (name == "OpMulInt" || name == "OpMulIntNullable") && len(args) == 2 { args } else { [] }
       },
       _ => [],
@@ -1410,7 +1406,7 @@ pub fn kept_header_arg(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> text 
 // admitted as its own writes are (`@FR-R-Callee`).
 pub fn verdict(x: Cx, w: W, lp: ir::Block, ok: &boolean) -> opt_hoist::LoopHoist {
   // A twin and a region body (`@FR-R-Apart` instance 2) are written with the hoists off.
-  ok = enabled() && w.gen_elem == "" && !cgen_transient::lean(w) && !cgen_apart::av_any(w);
+  ok = enabled() && w.gen_elem == "" && !cgen_ask::lean(w) && !cgen_apart::av_any(w);
   v = opt_hoist::hoistable(x.b, x.writes, w.facts, w.index, lp);
   if !ok {
     return v;

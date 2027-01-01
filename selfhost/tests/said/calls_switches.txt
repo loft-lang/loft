@@ -1,0 +1,470 @@
+=== a_kept_buffer_is_taken_again_by_the_next_call
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft >on 2>said
+--- counts on n_r9:ir
+1 OpRefIsNull(__ref_1(1))
+--- loft 0 LOFT_NO_ADOPT_BUFFER_REUSE=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft >off 2>said
+--- counts off n_r9:ir
+0 OpRefIsNull(__ref_1(1))
+=== a_buffer_made_at_entry_keeps_its_guard
+--- loft 0 introspect <loft>/tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft >on 2>said
+--- counts on n_c1:ir
+1 OpFreeRefIfDistinct(cur(1), __ref_1(1));
+0 OpFreeRef(cur(1));
+1 if OpRefIsNull(__ref_1(1))
+0 OpDatabase(__ref_1(1), 
+--- loft 0 LOFT_NO_LAZY_BUFFER=1 introspect <loft>/tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft >off 2>said
+--- counts off n_c1:ir
+1 OpFreeRefIfDistinct(cur(1), __ref_1(1));
+0 OpFreeRef(cur(1));
+0 if OpRefIsNull(__ref_1(1))
+0 OpDatabase(__ref_1(1), 
+=== a_format_is_written_into_the_text_it_is_appended_to
+--- loft 0 introspect <loft>/tests/scripts/a-format-appended-to-a-text-is-written-into-it.loft >on 2>said
+--- counts on n_fa1:ir
+1 Text(%%{#Formatted string
+--- counts on n_fa2:ir
+1 Text(%%{#Formatted string
+--- counts on n_add:ir
+0 Text(%%{#Formatted string
+--- counts on n_esc:ir
+0 Text(%%{#Formatted string
+--- counts on n_fa5:ir
+3 Text(%%{#Formatted string
+--- counts on n_fa6:ir
+1 Text(%%{#Formatted string
+--- counts on n_fa7:ir
+3 Text(%%{#Formatted string
+--- counts on n_fa8:ir
+1 Text(%%{#Formatted string
+--- counts on n_fa9:ir
+1 Text(%%{#Formatted string
+--- counts on n_fa10:ir
+3 Text(%%{#Formatted string
+--- counts on n_fa11:ir
+2 Text(%%{#Formatted string
+--- counts on n_fa12:ir
+2 Text(%%{#Formatted string
+--- loft 0 LOFT_NO_FORMAT_APPEND=1 introspect <loft>/tests/scripts/a-format-appended-to-a-text-is-written-into-it.loft >off 2>said
+--- counts off n_fa1:ir
+2 Text(%%{#Formatted string
+--- counts off n_fa2:ir
+5 Text(%%{#Formatted string
+--- counts off n_add:ir
+1 Text(%%{#Formatted string
+--- counts off n_esc:ir
+1 Text(%%{#Formatted string
+--- counts off n_fa5:ir
+3 Text(%%{#Formatted string
+--- counts off n_fa6:ir
+3 Text(%%{#Formatted string
+--- counts off n_fa7:ir
+3 Text(%%{#Formatted string
+--- counts off n_fa8:ir
+2 Text(%%{#Formatted string
+--- counts off n_fa9:ir
+2 Text(%%{#Formatted string
+--- counts off n_fa10:ir
+3 Text(%%{#Formatted string
+--- counts off n_fa11:ir
+6 Text(%%{#Formatted string
+--- counts off n_fa12:ir
+5 Text(%%{#Formatted string
+=== a_literal_for_an_element_is_built_in_its_slot
+--- loft 0 introspect <loft>/tests/scripts/164-in-place-literal.loft >on 2>said
+--- counts on n_e_partial:ir
+0 OpDatabase(
+0 OpCopyRecord
+--- loft 0 LOFT_NO_ELEMENT_IN_PLACE=1 introspect <loft>/tests/scripts/164-in-place-literal.loft >off 2>said
+--- counts off n_e_partial:ir
+1 OpDatabase(
+1 OpCopyRecord
+=== a_join_of_two_calls_pairs_the_buffers
+--- loft 0 introspect <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-af-join-witness-cells.loft >on 2>said
+--- counts on n_j1:ir
+1 if OpDistinctStore(
+--- counts on n_j2:ir
+1 if OpDistinctStore(
+--- counts on n_j3:ir
+1 if OpDistinctStore(
+--- counts on n_j4:ir
+1 if OpDistinctStore(
+--- counts on n_j5:ir
+0 if OpDistinctStore(
+--- counts on n_j6:ir
+1 if OpDistinctStore(
+--- counts on n_j7:ir
+0 if OpDistinctStore(
+--- counts on n_j8:ir
+1 if OpDistinctStore(
+--- counts on n_j9:ir
+1 if OpDistinctStore(
+--- counts on n_j10:ir
+2 if OpDistinctStore(
+--- counts on n_j11:ir
+1 if OpDistinctStore(
+--- counts on n_j12:ir
+1 if OpDistinctStore(
+--- loft 0 LOFT_NO_JOIN_BUFFER_WITNESS=1 introspect <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-af-join-witness-cells.loft >off 2>said
+--- counts off n_j1:ir
+0 if OpDistinctStore(
+--- counts off n_j2:ir
+0 if OpDistinctStore(
+--- counts off n_j3:ir
+0 if OpDistinctStore(
+--- counts off n_j4:ir
+0 if OpDistinctStore(
+--- counts off n_j5:ir
+0 if OpDistinctStore(
+--- counts off n_j6:ir
+0 if OpDistinctStore(
+--- counts off n_j7:ir
+0 if OpDistinctStore(
+--- counts off n_j8:ir
+0 if OpDistinctStore(
+--- counts off n_j9:ir
+0 if OpDistinctStore(
+--- counts off n_j10:ir
+0 if OpDistinctStore(
+--- counts off n_j11:ir
+0 if OpDistinctStore(
+--- counts off n_j12:ir
+0 if OpDistinctStore(
+=== a_loop_tests_at_its_end
+--- loft 0 introspect <loft>/tests/scripts/a-loop-tests-at-its-bottom.loft >on 2>said
+--- counts on n_first_over
+1 GotoWord(
+--- counts on n_from
+1 GotoWord(
+--- counts on n_test_while
+3 GotoWord(
+--- counts on n_test_zero_rounds
+7 GotoWord(
+--- counts on n_test_continue_while
+4 GotoWord(
+--- counts on n_test_inner_continue_and_break
+8 GotoWord(
+--- counts on n_test_inclusive_variable_end
+4 GotoWord(
+--- counts on n_test_comprehension
+5 GotoWord(
+--- counts on n_test_filtered
+5 GotoWord(
+--- counts on n_test_condition_count
+3 GotoWord(
+--- loft 0 LOFT_NO_LOOP_ROTATE=1 introspect <loft>/tests/scripts/a-loop-tests-at-its-bottom.loft >off 2>said
+--- counts off n_first_over
+2 GotoWord(
+--- counts off n_from
+2 GotoWord(
+--- counts off n_test_while
+4 GotoWord(
+--- counts off n_test_zero_rounds
+12 GotoWord(
+--- counts off n_test_continue_while
+5 GotoWord(
+--- counts off n_test_inner_continue_and_break
+12 GotoWord(
+--- counts off n_test_inclusive_variable_end
+5 GotoWord(
+--- counts off n_test_comprehension
+6 GotoWord(
+--- counts off n_test_filtered
+6 GotoWord(
+--- counts off n_test_condition_count
+4 GotoWord(
+=== a_tag_of_a_plain_enum_is_tested_in_its_jump
+--- file tags.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 => 0,
+    V1 => 1,
+    V2 => 2,
+    V3 => 3,
+    V4 => 4,
+    V5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- loft 0 introspect <d>/tags.loft >on 2>said
+--- counts on n_f
+1 ConvIntFromEnum(
+8 TagVCJump(
+--- loft 0 LOFT_NO_TAG_JUMP=1 introspect <d>/tags.loft >off 2>said
+--- counts off n_f
+9 ConvIntFromEnum(
+0 TagVCJump(
+=== a_tag_of_a_record_enum_is_tested_in_its_jump
+--- file tags.loft
+enum S { V0 { a: integer }, V1 { a: integer }, V2 { a: integer }, V3 { a: integer }, V4 { a: integer }, V5 { a: integer }, V6 { a: integer }, V7 { a: integer } }
+
+fn f(s: S) -> integer {
+  match s {
+    V0 { a } => a, V1 { a } => a + 1, V2 { a } => a + 2, V3 { a } => a + 3,
+    V4 { a } => a + 4, V5 { a } => a + 5, V6 { a } => a + 6, V7 { a } => a + 7,
+  }
+}
+
+fn main() { println("{f(V7 { a: 1 })}"); }
+--- loft 0 introspect <d>/tags.loft >on 2>said
+--- counts on n_f
+8 ConvIntFromEnum(
+8 TagVCJump(
+--- loft 0 LOFT_NO_TAG_JUMP=1 introspect <d>/tags.loft >off 2>said
+--- counts off n_f
+16 ConvIntFromEnum(
+0 TagVCJump(
+=== a_nested_literal_is_written_through_its_place
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/C6-nested-literal-cells.loft >on 2>said
+--- counts on n_n1:ir
+3 OpSetInt(OpGetField(_elm_
+0 OpCopyRecord(
+--- counts on n_n7:ir
+1 OpSetText(OpGetField(__ref_p2_
+1 = {#Object(
+--- loft 0 LOFT_NO_NESTED_IN_PLACE=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/C6-nested-literal-cells.loft >off 2>said
+--- counts off n_n1:ir
+0 OpSetInt(OpGetField(_elm_
+1 OpCopyRecord(
+--- counts off n_n7:ir
+0 OpSetText(OpGetField(__ref_p2_
+1 = {#Object(
+=== a_pooled_buffer_is_made_at_entry_or_at_its_first_use
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/1549-pooled-buffer-release-cells.loft >on 2>said
+--- counts on n_c1:ir
+1 OpDatabase(__ref_1(1), 
+1 if OpRefIsNull(__ref_1
+1 OpClear(__ref_1(1), 
+--- loft 0 LOFT_NO_LAZY_BUFFER=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/1549-pooled-buffer-release-cells.loft >off 2>said
+--- counts off n_c1:ir
+1 OpDatabase(__ref_1(1), 
+0 if OpRefIsNull(__ref_1
+1 OpClear(__ref_1(1), 
+=== a_first_reservation_is_left_to_the_append
+--- loft 0 introspect <loft>/tests/scripts/a-literal-append-claims-its-vector-once.loft >on 2>said
+--- counts on n_ints
+2 PreAllocVector(
+--- counts on n_test_narrow_bytes
+2 PreAllocVector(
+--- counts on n_test_records
+2 PreAllocVector(
+--- counts on n_test_nested
+4 PreAllocVector(
+--- counts on n_test_text
+2 PreAllocVector(
+--- counts on n_test_eleven_and_twelve
+7 PreAllocVector(
+--- counts on n_test_cleared_refill
+4 PreAllocVector(
+--- counts on n_test_array
+2 PreAllocVector(
+--- counts on n_test_field
+0 PreAllocVector(
+--- counts on n_test_eleven_and_twelve:ir
+4 PreAllocVector(
+--- loft 0 LOFT_NO_PREALLOC_ELIDE=1 introspect <loft>/tests/scripts/a-literal-append-claims-its-vector-once.loft >off 2>said
+--- counts off n_ints
+2 PreAllocVector(
+--- counts off n_test_narrow_bytes
+2 PreAllocVector(
+--- counts off n_test_records
+2 PreAllocVector(
+--- counts off n_test_nested
+4 PreAllocVector(
+--- counts off n_test_text
+2 PreAllocVector(
+--- counts off n_test_eleven_and_twelve
+8 PreAllocVector(
+--- counts off n_test_cleared_refill
+4 PreAllocVector(
+--- counts off n_test_array
+2 PreAllocVector(
+--- counts off n_test_field
+0 PreAllocVector(
+--- counts off n_test_eleven_and_twelve:ir
+4 PreAllocVector(
+=== a_local_that_stays_is_a_buffer_of_the_caller
+--- loft 0 introspect <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >on 2>said
+--- counts on n_c1:ir
+1 fn n_c1(%%v:
+--- counts on n_c2:ir
+1 fn n_c2(%%v:
+--- counts on n_c3:ir
+1 fn n_c3(%%xs:
+1 fn n_c3(%%ks:
+--- counts on n_c5:ir
+1 fn n_c5(%%v:
+--- counts on n_c7:ir
+1 fn n_c7(%%v:
+--- counts on n_c7b:ir
+1 fn n_c7b(%%v:
+--- counts on n_c12:ir
+1 fn n_c12(%%out:
+--- counts on n_c13:ir
+1 fn n_c13(%%v:
+--- counts on n_c15:ir
+1 fn n_c15(%%acc:
+--- counts on n_c16:ir
+1 fn n_c16(%%v:
+--- counts on n_c17leaf:ir
+1 fn n_c17leaf(%%v:
+--- counts on n_c20c:ir
+1 fn n_c20c(%%v:
+--- counts on n_c21:ir
+1 fn n_c21(%%w:
+--- loft 0 LOFT_NO_WORK_BUFFER=1 introspect <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >off 2>said
+--- counts off n_c1:ir
+0 fn n_c1(%%v:
+--- counts off n_c2:ir
+0 fn n_c2(%%v:
+--- counts off n_c3:ir
+0 fn n_c3(%%xs:
+0 fn n_c3(%%ks:
+--- counts off n_c5:ir
+0 fn n_c5(%%v:
+--- counts off n_c7:ir
+0 fn n_c7(%%v:
+--- counts off n_c7b:ir
+0 fn n_c7b(%%v:
+--- counts off n_c12:ir
+0 fn n_c12(%%out:
+--- counts off n_c13:ir
+0 fn n_c13(%%v:
+--- counts off n_c15:ir
+0 fn n_c15(%%acc:
+--- counts off n_c16:ir
+0 fn n_c16(%%v:
+--- counts off n_c17leaf:ir
+0 fn n_c17leaf(%%v:
+--- counts off n_c20c:ir
+0 fn n_c20c(%%v:
+--- counts off n_c21:ir
+0 fn n_c21(%%w:
+=== a_result_read_in_place_is_a_buffer_of_the_caller
+--- loft 0 introspect <loft>/tests/scripts/a-result-read-in-place-is-a-caller-buffer.loft >on 2>said
+--- counts on n_weigh:ir
+1 fn n_weigh(%%__ref_1:
+--- counts on n_weigh_q:ir
+1 fn n_weigh_q(%%__ref_1:
+--- counts on n_sizes:ir
+1 fn n_sizes(%%__ref_1:
+--- counts on n_heavy:ir
+1 fn n_heavy(%%__ref_1:
+--- counts on n_sum_evens:ir
+1 fn n_sum_evens(%%__ref_1:
+--- counts on n_cross:ir
+1 fn n_cross(%%__ref_1:
+1 fn n_cross(%%__ref_2:
+--- counts on n_styles:ir
+1 fn n_styles(%%__ref_1:
+--- counts on n_first_word:ir
+1 fn n_first_word(%%__ref_1:
+--- counts on n_note:ir
+1 fn n_note(%%__ref_1:
+--- counts on n_deep:ir
+1 fn n_deep(%%__ref_1:
+--- counts on n_guarded:ir
+1 fn n_guarded(%%__ref_1:
+--- counts on n_mix:ir
+1 fn n_mix(%%__ref_1:
+--- loft 0 LOFT_NO_RESULT_BUFFER=1 introspect <loft>/tests/scripts/a-result-read-in-place-is-a-caller-buffer.loft >off 2>said
+--- counts off n_weigh:ir
+0 fn n_weigh(%%__ref_1:
+--- counts off n_weigh_q:ir
+0 fn n_weigh_q(%%__ref_1:
+--- counts off n_sizes:ir
+0 fn n_sizes(%%__ref_1:
+--- counts off n_heavy:ir
+0 fn n_heavy(%%__ref_1:
+--- counts off n_sum_evens:ir
+0 fn n_sum_evens(%%__ref_1:
+--- counts off n_cross:ir
+0 fn n_cross(%%__ref_1:
+0 fn n_cross(%%__ref_2:
+--- counts off n_styles:ir
+0 fn n_styles(%%__ref_1:
+--- counts off n_first_word:ir
+0 fn n_first_word(%%__ref_1:
+--- counts off n_note:ir
+0 fn n_note(%%__ref_1:
+--- counts off n_deep:ir
+0 fn n_deep(%%__ref_1:
+--- counts off n_guarded:ir
+0 fn n_guarded(%%__ref_1:
+--- counts off n_mix:ir
+0 fn n_mix(%%__ref_1:
+=== a_copy_is_spared_by_what_a_call_writes_and_when
+--- file spared.loft
+struct Op { code: integer, a: integer }
+struct It { n: integer }
+struct In { items: vector<It>, k: integer }
+struct O { inner: In }
+struct K { key: integer, n: integer }
+struct Ed { a: integer, b: integer }
+struct W { bd: vector<Ed> }
+fn m1(ops: vector<Op>) -> integer {
+  stack: vector<integer> = [0, 0, 0, 0];
+  base = 1;
+  for pc in 0..len(ops) { op = ops[pc]!; stack[base + op.a] = op.code; }
+  stack[1] * 1000 + stack[2] * 100 + stack[3] * 10 + ops[0]!.a
+}
+fn m2(w: vector<In>) -> integer {
+  v = [It { n: 1 }, It { n: 2 }, It { n: 3 }];
+  e = w[0]!;
+  v[e.k].n = 5;
+  v[0].n * 100 + v[1].n * 10 + v[2].n + w[0]!.k * 1000
+}
+fn m3(o: O) -> integer {
+  e = o.inner;
+  e.items[1].n = 3;
+  e.items[1].n * 10 + o.inner.items[1].n
+}
+fn m4(src: vector<K>) -> integer {
+  h: hash<K[key]> = [K { key: 1, n: 10 }, K { key: 2, n: 20 }];
+  e = src[0]!;
+  h[e.key].n = 2;
+  h[1].n * 100 + h[2].n + e.n * 1000
+}
+fn mk() -> W { W { bd: [Ed { a: 1, b: 2 }] } }
+fn bump(w: W, a: integer) { w.bd[0].a = 99 + a; }
+fn bump2(w: W, a: integer) -> integer { w.bd[0].a += 10; a }
+fn bumpr(w: W, x: Ed) -> integer { w.bd[0].a = 50; x.a }
+fn ca(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); e.a }
+fn cb(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); w.bd[0]!.a }
+fn cc(w: W) -> integer { e = w.bd[0]!; t = bump2(w, e.a) + bump2(w, e.a); t }
+fn cd(w: W) -> integer { e = w.bd[0]!; bumpr(w, e) }
+fn ce(w: W) -> integer { e = w.bd[0]!; s = 0; for _k in 0..2 { s += bump2(w, e.a); } s }
+fn cf(w: W) -> integer { e = &w.bd[0]; bump(w, e.a); e.a }
+fn main() {
+  ops = [Op { code: 7, a: 0 }, Op { code: 8, a: 1 }];
+  w = [In { items: [], k: 2 }];
+  o = O { inner: In { items: [It { n: 0 }, It { n: 9 }], k: 0 } };
+  src = [K { key: 2, n: 4 }];
+  print("{m1(ops)} {m2(w)} {m3(o)} {m4(src)}");
+  a = mk(); b = mk(); c = mk(); d = mk(); x = mk(); f = mk();
+  print(" {ca(a)} {a.bd[0]!.a} {cb(b)} {cc(c)} {c.bd[0]!.a} {cd(d)} {d.bd[0]!.a}");
+  print(" {ce(x)} {x.bd[0]!.a} {cf(f)}\n");
+}
+--- loft 0 LOFT_TRACE_DISTURB=1 --interpret spared.loft >out 2>said
+--- counts said
+0 [materialise] m1
+0 [materialise] m2
+0 [materialise] m4
+0 [materialise] cb
+--- loft 0 LOFT_TRACE_DISTURB=1 LOFT_NO_WRITE_ROOT_INDEX=1 --interpret spared.loft >out 2>said
+--- counts said
+1 [materialise] m1
+1 [materialise] m2
+1 [materialise] m4
+0 [materialise] cb
+--- loft 0 LOFT_TRACE_DISTURB=1 LOFT_NO_WRITE_CALL_ORDER=1 --interpret spared.loft >out 2>said
+--- counts said
+0 [materialise] m1
+0 [materialise] m2
+0 [materialise] m4
+1 [materialise] cb

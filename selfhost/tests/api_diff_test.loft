@@ -84,3 +84,36 @@ fn test_a_sealed_type_is_its_shape() {
   own = [open("fn", "f", "() -> N"), sealed("N", "{{ next: N }}")];
   same(lil_api_diff::breaks(own, own).join(" | "), "");
 }
+
+// The items of `lines`, each `<name> <kind> <signature>`.
+fn items(lines: vector<text>) -> vector<lil_api_diff::Member> {
+  [for l in lines {
+    name = l[0..l.find(" ") ?? 0];
+    rest = l[size(name) + 1..size(l)];
+    kind = rest[0..rest.find(" ") ?? 0];
+    open(kind, name, rest[size(kind) + 1..size(rest)])
+  }]
+}
+
+fn forms(old: vector<text>, new: vector<text>, want: text) { same(lil_api_diff::breaks(items(old), items(new)).join(" | "), want); }
+
+// Each form of a name is held against its own twin, by the types of all its parameters (loft#3765).
+#test
+fn test_each_form_of_a_name_has_its_own_twin() {
+  by = "D.minus operator (self: D, by: S) -> D";
+  other = "D.minus operator (self: D, other: D) -> S";
+  forms([by, other], [other, by], "");
+  forms([by, other], [by], "removed operator `D.minus(D, D)`");
+  forms([by, other], [by, "D.minus operator (self: D, other: D) -> D"], "changed operator `D.minus(D, D)` — return type `S` became `D`");
+  forms([by, other], [by, "D.minus operator (self: D, other: text) -> S"], "changed operator `D.minus(D, D)` — parameter 2 `other: D` became `other: text`");
+  forms([by], [other, by], "");
+  // What an older loft wrote: the types of a form in its name, and an operator as a method.
+  forms(["D#S.#minus method (self: D, by: S) -> D", "D.#minus method (self: D, other: D) -> S"], [by, other], "");
+  forms(["D#vector<text>.show method (self: D, v: vector<text>) -> text", "D.show method (self: D, n: integer) -> text"], ["D.show method (self: D, n: integer) -> text", "D.show method (self: D, v: vector<text>) -> text"], "");
+  forms(["vector<K>.up method (self: vector<K>) -> text", "vector.up method (self: vector<D>) -> text"], ["vector.up method (self: vector<K>) -> text"], "removed method `vector.up(vector<D>)`");
+  // A function that gains a second form keeps the first.
+  set = ["pick fn () -> unknown", "f_12text#integer_pick fn (a: text, b: integer) -> text", "f_7integer_pick fn (a: integer) -> text"];
+  forms(["pick fn (a: text, b: integer) -> text"], set, "");
+  forms(set, ["pick fn (a: text, b: integer) -> text"], "removed fn `pick(integer)`");
+  forms(["pick fn (a: text) -> text"], ["pick fn () -> unknown", "f_12text#integer_pick fn (a: text, b: integer = default) -> text", "f_7integer_pick fn (a: integer) -> text"], "");
+}

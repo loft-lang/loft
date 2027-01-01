@@ -476,7 +476,11 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
           return "";
         }
       }
-      return member_key(full_chk, name);
+      // A set of the standard library is in every scope without being bound here: a function of the program stands
+      // beside it under its own name (`library_set`).
+      if el::def(e, lib_set).source != el::STD_SOURCE {
+        return member_key(full_chk, name);
+      }
     }
   }
   incumbent = el::source_nr(e, e.source, key);
@@ -1054,7 +1058,8 @@ pub fn file_has_pending_fn(e: el::El, name: text) -> boolean {
     e.fn_words_file = e.file;
     e.fn_words = [];
     after_fn = false;
-    for ln in e.lines {
+    for li in 0..e.cur_lines_len() {
+      ln = e.cur_line_at(li);
       w = "";
       in_str = false;
       in_bt = false;

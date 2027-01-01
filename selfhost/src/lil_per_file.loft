@@ -162,6 +162,7 @@ fn header_file(hdr_dir: text, label: text) -> text {
 fn remove_header(hdr_dir: text, label: text) {
   h = header_file(hdr_dir, label);
   _ = delete("{h}.keys");
+  _ = delete("{h}.stat");
   _ = delete("{h}.dschema");
   _ = delete("{h}.diag");
   _ = delete(program_layouts::layouts_file(h));
@@ -193,10 +194,7 @@ fn fresh(hdr_dir: text, lib: Lib) -> boolean {
   if !exists(h) || !exists(lib.path) {
     return false;
   }
-  // The text itself, not its modification time: a state copied from another checkout has none
-  // that says anything.
-  source = file(lib.path).content();
-  source != null && source!.size() == lib.keys.source_len && per_file::content_hash(source!) == lib.keys.source_hash
+  per_file::source_unchanged(h, lib.path, lib.keys.source_len, lib.keys.source_hash)
 }
 
 // The state directory of program `abs_file` (`held_state`): the headers and the units lie below it.
@@ -287,6 +285,7 @@ fn forget_unknown_headers(hdr_dir: text, libs: vector<Lib>) {
     full = "{hdr_dir}/{name}";
     if name.ends_with(".hdr") && !known.contains(full) {
       _ = delete("{full}.keys");
+      _ = delete("{full}.stat");
       _ = delete("{full}.dschema");
       _ = delete("{full}.diag");
       _ = delete(program_layouts::layouts_file(full));

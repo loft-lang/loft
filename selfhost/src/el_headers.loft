@@ -557,8 +557,10 @@ fn unfit(e: el::El, hdir: text, hp: text, f: text, lone: boolean, seen: &vector<
   if build != (env_variable("LOFT_BUILD_SIG") ?? "selfhost-v1") {
     return "{hp}: written by another build";
   }
-  raw = file(f).content();
-  if raw == null || source != "{raw!.size()} {per_file::content_hash(raw!)}" {
+  stamp = source.split(' ');
+  slen = (stamp[0]! as integer?) ?? -1;
+  shash = if len(stamp) > 1 { stamp[1]! } else { "" };
+  if !per_file::source_unchanged(hp, el::absolute(f), slen, shash) {
     return "{hp}: older than {f}";
   }
   for u in uses {
@@ -879,6 +881,7 @@ pub fn try_place_library(
   // Already placed on an earlier `use` or pass: bind `id` / `alias` immediately without recursing.
   for sf in e.source_files {
     if el::place(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+      per_file::note_placed(e.placed, f);
       rebind_placed(e, sf.source, canon, load_dep);
       el::use_alias(e, id, sf.source);
       if alias != "" {
@@ -907,9 +910,8 @@ pub fn try_place_library(
     return parsed_for(id, "no header {hp}");
   }
   hdr = h!;
-  // Freshness check (`@source <len> <content hash>`).
-  src_raw = file(f).content();
-  if src_raw == null || src_raw!.size() != hdr.source_len || per_file::content_hash(src_raw!) != hdr.source_hash {
+  // Freshness check (`@source <len> <content hash>`) when not already verified by `unfit`.
+  if len(e.placing_files) > 0 && !per_file::source_unchanged(hp, el::absolute(f), hdr.source_len, hdr.source_hash) {
     return parsed_for(id, "{hp}: older than {f}");
   }
   // Unless `LOFT_LONE_MEMBER=1`, a header that uses a file this run parses cannot be placed:
@@ -1026,6 +1028,7 @@ pub fn try_place_library(
   el::key_source(e, placed_src, eff_label);
   per_file::set_source_label(e.placed, placed_src, eff_label);
   per_file::set_source_path(e.placed, placed_src, canon);
+  per_file::note_placed(e.placed, f);
   el_def_package::register_package_c_libraries(e, canon);
   if !e.placed.placed_sources.contains(placed_src) {
     e.placed.placed_sources += [placed_src];

@@ -263,6 +263,7 @@ pub struct PlacedState {
   // How long the front end was at work on each file, in microseconds, where a build's times are asked
   // for (`work_on`); no header and no sidecar holds it.
   pub file_costs: vector<FileCost>,
+  pub file_parses: vector<FileParses> = [],
   cost_file: text,
   cost_since: integer,
   pub late_text: vector<LateText>,
@@ -277,6 +278,77 @@ pub struct PlacedState {
 pub struct FileCost {
   pub file: text,
   pub us: integer
+}
+
+pub struct FileParses {
+  pub file: text,
+  pub parses: integer
+}
+
+pub fn note_parsed(st: PlacedState, file: text) {
+  if file == "" {
+    return;
+  }
+  for fp in st.file_parses {
+    if fp.file == file {
+      fp.parses += 1;
+      return;
+    }
+  }
+  st.file_parses += [FileParses { file: file, parses: 1 }];
+}
+
+pub fn note_placed(st: PlacedState, file: text) {
+  if file == "" {
+    return;
+  }
+  for fp in st.file_parses {
+    if fp.file == file {
+      return;
+    }
+  }
+  st.file_parses += [FileParses { file: file, parses: 0 }];
+}
+
+pub fn format_parse_lines(parses: const vector<FileParses>) -> vector<text> {
+  if len(parses) == 0 {
+    return [];
+  }
+  parsed_n = len([for fp in parses if fp.parses > 0 { 1 }]);
+  placed_n = len(parses) - parsed_n;
+  out: vector<text> = ["  file parses ({parsed_n} parsed, {placed_n} from headers):"];
+  for fp in parses {
+    out += ["    {fp.parses}  {fp.file}"];
+  }
+  out
+}
+
+pub fn write_source_stat(hdr_path: text, src_file: text, source_len: integer, source_hash: text) {
+  mt = mtime(src_file);
+  if mt <= 0 || now() / 1000 - mt <= 2 {
+    return;
+  }
+  stamp = "{src_file}\t{mt}\t{source_len}\t{source_hash}";
+  _ = file("{hdr_path}.stat").write(stamp);
+}
+
+pub fn source_unchanged(hdr_path: text, src_file: text, source_len: integer, source_hash: text) -> boolean {
+  if source_len < 0 || !exists(src_file) || file(src_file).size != source_len {
+    return false;
+  }
+  mt = mtime(src_file);
+  stamp = "{src_file}\t{mt}\t{source_len}\t{source_hash}";
+  if mt > 0 && (file("{hdr_path}.stat").content() ?? "") == stamp {
+    return true;
+  }
+  raw = file(src_file).content();
+  if raw == null || raw!.size() != source_len || content_hash(raw!) != source_hash {
+    return false;
+  }
+  if mt > 0 && now() / 1000 - mt > 2 {
+    _ = file("{hdr_path}.stat").write(stamp);
+  }
+  true
 }
 
 // The front end turns to `file` ("" for none), and the time since the last turn is the one before it.
@@ -469,6 +541,7 @@ pub fn empty_placed_state() -> PlacedState {
     marks: [],
     declared: [],
     file_costs: [],
+    file_parses: [],
     cost_file: "",
     cost_since: 0,
     late_text: [],

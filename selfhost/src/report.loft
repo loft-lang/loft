@@ -304,7 +304,7 @@ fn one_debug(ts: vector<ir::TypeT>) -> text {
 
 // The derived `Debug for Type`, with `IntegerSpec`'s own form (`min, max, not_null`, then
 // `, size(n)`).
-fn type_debug(t: ir::TypeT) -> text {
+pub fn type_debug(t: ir::TypeT) -> text {
   match t {
     TyUnknown { n } => "Unknown({n})",
     TyNull => "Null",
@@ -619,6 +619,16 @@ pub fn fn_ir_block(b: ir::Bundle, d: ir::Definition, d_body: ir::Body) -> text {
     show_code(b, d_body.variables, code, 0, false, r);
   }
   r + "\n\n"
+}
+
+// The body alone, as `LOFT_VAR_TABLE_IR` writes it.
+pub fn fn_ir_text(b: ir::Bundle, d_body: ir::Body) -> text {
+  r = "";
+  code = d_body.code[0];
+  if code != null {
+    show_code(b, d_body.variables, code, 0, true, r);
+  }
+  r
 }
 
 // Single-function variable slot table (`variables::dump_variables` for one definition `d`).

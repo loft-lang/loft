@@ -133,24 +133,17 @@ struct FactWalk {
 }
 
 fn fact_walk(b: ir::Bundle, st: per_file::PlacedState) -> FactWalk {
-  walk = FactWalk {
+  FactWalk {
     program: scope_placed_facts::program_facts(b, st),
     proof: opt_non_sentinel::new_proof(b),
     cw_done: scope_call_writes::memo_done(b),
     cw_mask: scope_call_writes::memo_mask(b),
-  };
-  // What a function placed from its header hands on is what the header says.
-  for d in b.data.definitions {
-    for p in scope_placed_facts::placed_params(st, d#index, scope_placed_facts::FACT_HANDS_ON) ?? [] {
-      scope_call_writes::seed_hand_on(walk.cw_mask, d#index, p);
-    }
   }
-  walk
 }
 
 // The facts of function `d` as its body stands.
 fn facts_at(b: ir::Bundle, walk: FactWalk, d: integer) -> vector<scope_placed_facts::FactPair> {
-  scope_placed_facts::facts_of_fn(b, walk.program, walk.proof, scope_call_writes::hand_ons(b, d, walk.cw_done, walk.cw_mask), d)
+  scope_placed_facts::facts_of_fn(b, walk.program, walk.proof, scope_call_writes::hand_ons(b, d, walk.cw_done, walk.cw_mask), scope_call_writes::told_params(b, d, walk.cw_done, walk.cw_mask), d)
 }
 
 // The bodies of `b` a header carries, taken before the scope pass changes them.
@@ -1389,7 +1382,11 @@ fn write_header_for_source(
   klines += type_keys;
 
   kf = file("{hdr_path}.keys");
-  kf.write("{klines.join("\n")}\n").ok()
+  if !kf.write("{klines.join("\n")}\n").ok() {
+    return false;
+  }
+  per_file::write_source_stat(hdr_path, src_file, src_len, per_file::content_hash(src_content));
+  true
 }
 
 // `headers::written_sources`: the files whose headers this run writes, each one it parsed.

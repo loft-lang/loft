@@ -7,27 +7,12 @@
 // CHANNEL: the protocols themselves, their messages in a pipe and their answers read back whole.
 //
 // The test stops at its first line where there is no shell.
-// @ARGS: --lib lib/process/src
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
+use shell;
 
 // Git for Windows' `bash.exe` when present (avoiding `C:\Windows\System32\bash.exe`, the WSL
 // launcher `CreateProcessW` finds first on Windows even when Git Bash is on `PATH`).
-fn bash_bin() -> text {
-  for p in [
-    "C:/Program Files/Git/bin/bash.exe",
-    "C:/Program Files/Git/usr/bin/bash.exe",
-    "C:/Program Files (x86)/Git/bin/bash.exe"
-  ] {
-    if exists(p) { return p; }
-  }
-  "bash"
-}
-
-fn shell() -> boolean {
-  c: process::Command = "{process::path(bash_bin())} {process::flag("--version")}";
-  c.run().ok
-}
-
 // The loft beside this program, or the one that is installed.
 fn beside(name: text) -> text {
   given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
@@ -59,7 +44,7 @@ fn scratch() -> text {
 }
 
 fn bash(script: text, dir: text) -> process::Run {
-  sh = bash_bin();
+  sh = shell::bash();
   c: process::Command = "{process::path(sh)} {process::flag("-c")} {process::args([script, "sh", dir])}";
   r = c.run(timeout: 280000);
   away: process::Command = "{process::path(sh)} {process::flag("-c")} {process::args(["rm -rf \"$1\"", "sh", dir])}";
@@ -112,10 +97,6 @@ fn break_at(lines: text) -> text { "\"setBreakpoints\",\"file\":\"FILE\",\"break
 fn asks(e: text) -> text { "\"eval\",\"expr\":{quoted(e)}" }
 
 fn test_a_program_stops_is_asked_and_goes_on() {
-  if !shell() {
-    assert((env_variable("CI") ?? "") == "", "CI runner must have a working bash shell");
-    return;
-  }
   out = wire("fn helper(n: integer) -> integer {{\n  n * 2\n}}\nfn main() {{\n  a = helper(21);\n  print(\"a={{a}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":2}}"), RUN, asks("n"), GO, END]);
   holds(out, "\"id\":1,\"ok\":true");
   assert("{stops(out)}" == "[\"helper:2\"]", out);
@@ -125,7 +106,6 @@ fn test_a_program_stops_is_asked_and_goes_on() {
 }
 
 fn test_a_frame_that_holds_a_vector_is_asked_and_changed() {
-  if !shell() { return; }
   out = wire("fn main() {{\n  v: vector<integer> = [10, 20, 30];\n  x = 5;\n  print(\"len={{len(v)}} x={{x}}\")\n}}\n", [
     LAUNCH,
     break_at("{{\"line\":4}}"),
@@ -145,7 +125,6 @@ fn test_a_frame_that_holds_a_vector_is_asked_and_changed() {
 }
 
 fn test_a_frame_that_holds_a_keyed_collection_is_asked() {
-  if !shell() { return; }
   out = wire("struct HRec {{ name: text, v: integer }}\nfn main() {{\n  h: hash<HRec[name]> = [];\n  h += [HRec{{name: \"a\", v: 7}}];\n  h += [HRec{{name: \"b\", v: 9}}];\n  x = 5;\n  r = h[\"a\"].v;\n  print(\"r={{r}} x={{x}}\")\n}}\n", [
     LAUNCH,
     break_at("{{\"line\":7}}"),
@@ -168,7 +147,6 @@ fn test_a_frame_that_holds_a_keyed_collection_is_asked() {
 }
 
 fn test_a_break_on_a_condition_and_values_as_json() {
-  if !shell() { return; }
   out = wire("struct Point {{ x: integer, y: integer }}\nfn use_pt(p: Point) -> integer {{\n  p.x + p.y\n}}\nfn main() {{\n  ps = [Point {{ x: 1, y: 2 }}, Point {{ x: 9, y: 2 }}];\n  nums = [10, 20, 30];\n  use_pt(ps[0]);\n  use_pt(ps[1]);\n  print(\"{{len(nums)}}\")\n}}\n", [
     LAUNCH,
     break_at("{{\"line\":3,\"condition\":\"p.x == 9\"}},{{\"line\":10}}"),
@@ -192,7 +170,6 @@ fn test_a_break_on_a_condition_and_values_as_json() {
 const COUNTS = "fn main() {{\n  a = 1;\n  a = a + 1;\n  a = a + 2;\n  print(\"a={{a}}\")\n}}\n";
 
 fn test_a_step_is_taken_back() {
-  if !shell() { return; }
   start = [LAUNCH, break_at("{{\"line\":3}}"), "\"setReverse\",\"on\":true", RUN, "\"stepOver\"", "\"stepBack\""];
   out = wire(COUNTS, start + [END]);
   assert("{stops(out)}" == "[\"main:3\",\"main:4\",\"main:3\"]", out);
@@ -207,7 +184,6 @@ fn test_a_step_is_taken_back() {
 }
 
 fn test_the_functions_a_program_is_in() {
-  if !shell() { return; }
   out = wire("fn inner(z: integer) -> integer {{\n  z * 2\n}}\nfn middle(y: integer) -> integer {{\n  inner(y + 1)\n}}\nfn main() {{\n  r = middle(10);\n  print(\"r={{r}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":2}}"), RUN, "\"stackTrace\"", END]);
   holds(out, "\"frame\":{{\"function\":\"inner\"");
   held = "";
@@ -218,7 +194,6 @@ fn test_the_functions_a_program_is_in() {
 }
 
 fn test_a_watched_local() {
-  if !shell() { return; }
   out = wire("fn main() {{\n  x = 1;\n  x = 2;\n  x = 3;\n  print(\"x={{x}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":3}}"), RUN, "\"setWatch\",\"expr\":\"x\"", GO, END]);
   holds(out, "\"id\":4,\"ok\":true");
   holds(out, "\"event\":\"stopped\",\"reason\":\"watch\"");
@@ -231,14 +206,12 @@ fn test_a_watched_local() {
 }
 
 fn test_breaks_say_whether_they_are_there() {
-  if !shell() { return; }
   out = wire("fn main() {{\n  a = 1;\n  print(\"a={{a}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":2}},{{\"line\":99}}"), "\"setBreakpoints\",\"file\":\"/no/such/dir/other.loft\",\"breakpoints\":[{{\"line\":2}}]", END]);
   holds(out, "\"id\":2,\"ok\":true,\"breakpoints\":[{{\"line\":2,\"verified\":true}},{{\"line\":99,\"verified\":false}}]");
   holds(out, "\"id\":3,\"ok\":true,\"breakpoints\":[{{\"line\":2,\"verified\":false}}]");
 }
 
 fn test_a_break_that_tells_and_goes_on() {
-  if !shell() { return; }
   out = wire("fn main() {{\n  a = 10;\n  for n in 0..3 {{\n    a += n;\n    print(\"n={{n}}\")\n  }}\n}}\n", [LAUNCH, break_at("{{\"line\":5,\"log\":\"n\",\"stop\":false}}"), RUN, END]);
   holds(out, "\"category\":\"trace\",\"text\":\"n = 0\"");
   holds(out, "\"category\":\"trace\",\"text\":\"n = 2\"");
@@ -247,7 +220,6 @@ fn test_a_break_that_tells_and_goes_on() {
 }
 
 fn test_what_is_wrong_with_a_program_or_a_line() {
-  if !shell() { return; }
   out = wire("fn main() {{\n  X = 5;\n  print(\"{{X}}\")\n}}\n", ["\"compile\",\"file\":\"FILE\"", END]);
   holds(out, "\"id\":1,\"ok\":true");
   holds(out, "\"event\":\"diagnostics\"");
@@ -262,7 +234,6 @@ fn test_what_is_wrong_with_a_program_or_a_line() {
 }
 
 fn test_what_ended_a_run_that_failed() {
-  if !shell() { return; }
   for line in [2, 4] {
     out = wire("fn main() {{\n  n = 4;\n  assert(n > 5, \"too few\");\n  print(\"{{n}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":{line}}}"), RUN, GO]);
     assert(len(out.split("too few")) == 2, "line {line}: {out}");
@@ -276,7 +247,6 @@ fn test_what_ended_a_run_that_failed() {
 }
 
 fn test_a_library_is_stopped_in_and_stepped_into() {
-  if !shell() { return; }
   d = scratch();
   assert(mkdir_all("{d}/plain/src").ok(), d);
   _ = file("{d}/plain/loft.toml").write("[package]\nname = \"plain\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/plain.loft\"\n");
@@ -375,7 +345,6 @@ const SCOPES = "scopes {{\"frameId\":1000}}";
 fn look(name: text) -> text { "variables {{\"variablesReference\":@{name}@}}" }
 
 fn test_an_editor_is_told_what_can_be_done_and_a_program_runs() {
-  if !shell() { return; }
   all = editor("fn main() {{\n  print(\"hello-dap\")\n}}\n", ["bogusRequest {{}}", OPEN], []);
   can = json_parse(answers(all, "initialize")[0]!);
   for k in ["supportsConfigurationDoneRequest", "supportsConditionalBreakpoints", "supportsDataBreakpoints", "supportsStepBack"] { assert(can.field(k).as_bool() ?? false, "{k} in {can}"); }
@@ -387,7 +356,6 @@ fn test_an_editor_is_told_what_can_be_done_and_a_program_runs() {
 }
 
 fn test_an_editor_is_told_that_a_program_failed() {
-  if !shell() { return; }
   all = editor("fn main() {{\n  assert(1 > 2, \"too few\");\n}}\n", [OPEN], []);
   assert(events(all, "output", "category") == "stderr", "{all}");
   assert(events(all, "output", "output").starts_with("assertion failed: too few at "), "{all}");
@@ -396,7 +364,6 @@ fn test_an_editor_is_told_that_a_program_failed() {
 }
 
 fn test_an_editor_stops_at_the_entry_and_at_breaks() {
-  if !shell() { return; }
   all = editor("fn main() {{\n  a = 1;\n  print(\"a={{a}}\")\n}}\n", ["launch {{\"program\":\"FILE\",\"stopOnEntry\":true}}"], ["pause {{\"threadId\":1}}", ON]);
   // (And a pause while it stands still is answered, and stops nothing.)
   assert(events(all, "stopped", "reason") == "entry", "{all}");
@@ -409,7 +376,6 @@ fn test_an_editor_stops_at_the_entry_and_at_breaks() {
 }
 
 fn test_an_editor_reads_steps_and_changes_locals() {
-  if !shell() { return; }
   all = editor("fn main() {{\n  a = 21;\n  b = a + 1;\n  print(\"b={{b}}\")\n}}\n", [OPEN, marks("{{\"line\":3}}")], [
     "threads {{}}",
     STACK,
@@ -438,7 +404,6 @@ fn test_an_editor_reads_steps_and_changes_locals() {
 }
 
 fn test_an_editor_opens_what_a_value_is_made_of() {
-  if !shell() { return; }
   all = editor("struct Point {{ x: integer, y: integer }}\nstruct Squad {{ members: vector<integer>, lead: Point }}\nfn main() {{\n  n = 7;\n  sq = Squad {{ members: [10, 20, 30], lead: Point {{ x: 9, y: 2 }} }};\n  total = n + sq.lead.x;\n  print(\"total={{total}}\")\n}}\n", [OPEN, marks("{{\"line\":6}}")], [STACK, SCOPES, look("Locals"), look("sq"), look("members"), look("lead"), ON, look("sq")]);
   seen = [for b in answers(all, "variables") { values(b) }];
   holds(seen[0]!, "n=7");
@@ -452,7 +417,6 @@ fn test_an_editor_opens_what_a_value_is_made_of() {
 }
 
 fn test_an_editor_reads_the_callers_too() {
-  if !shell() { return; }
   all = editor("fn inner(z: integer) -> integer {{\n  w = z * 2;\n  w\n}}\nfn middle(y: integer) -> integer {{\n  m = inner(y + 1);\n  m\n}}\nfn main() {{\n  a = 10;\n  r = middle(a);\n  print(\"r={{r}}\")\n}}\n", [OPEN, marks("{{\"line\":2}}")], [STACK, SCOPES, look("Locals"), "scopes {{\"frameId\":1001}}", look("Locals")]);
   assert(frames(answers(all, "stackTrace")[0]!) == "inner:2 middle:6 main:11", "{all}");
   seen = answers(all, "variables");
@@ -461,7 +425,6 @@ fn test_an_editor_reads_the_callers_too() {
 }
 
 fn test_an_editor_watches_a_local() {
-  if !shell() { return; }
   all = editor("fn main() {{\n  x = 1;\n  x = 2;\n  x = 3;\n  print(\"x={{x}}\")\n}}\n", [OPEN, marks("{{\"line\":3}}")], [
     STACK,
     SCOPES,
@@ -478,7 +441,6 @@ fn test_an_editor_watches_a_local() {
 }
 
 fn test_an_editor_steps_back() {
-  if !shell() { return; }
   seen_at = [STACK, SCOPES, look("Locals")];
   all = editor(COUNTS, [OPEN, marks("{{\"line\":3}}")], [NEXT] + seen_at + ["!stepBack {{\"threadId\":1}}"] + seen_at + [NEXT, NEXT] + seen_at + ["!reverseContinue {{\"threadId\":1}}"] + seen_at);
   at = [for b in answers(all, "stackTrace") { frames(b) }].join(" ");
@@ -489,7 +451,6 @@ fn test_an_editor_steps_back() {
 }
 
 fn test_an_editor_pauses_a_program_that_runs() {
-  if !shell() { return; }
   source = "fn main() {{\n  n = 0;\n  for i in 0..4000000 {{ n += i % 7; }}\n  println(\"done {{n}}\");\n}}\n";
   d = editor_paused(source);
   said = [for m in d if m.contains("\"command\":\"pause\"") || m.contains("\"event\":\"stopped\"") { if m.contains("\"event\"") { "stopped" } else { "answered" } }];

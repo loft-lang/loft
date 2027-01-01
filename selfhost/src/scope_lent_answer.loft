@@ -537,6 +537,7 @@ fn reads_parameter_now(b: ir::Bundle, k: Known, f: integer, i: integer) -> boole
   }
   ((scope_call_writes::callee_written_mask(b, of, k.cw_done, k.cw_mask, []) >> i) & 1) == 0
     && !scope_call_writes::hands_on(b, of, i, k.cw_done, k.cw_mask)
+    && !scope_call_writes::tells(b, of, i, k.cw_done, k.cw_mask)
 }
 
 // The statements from the bind of `v` to the last mention of a view, in the innermost list of

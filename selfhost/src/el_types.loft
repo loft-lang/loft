@@ -2370,13 +2370,13 @@ pub fn tuple_def_of(e: el::El, elems: vector<ir::TypeT>) -> integer {
 }
 
 // An iterator element this port carries: a scalar, an enum, a text, a record, a collection, a
-// function, or a tuple of those but the function, tuples inside it included.
+// function, or a tuple of those, tuples inside it included.  (A closure in such a tuple stays the
+// generator's, `scope_tuple_fn_mirror`.)
 pub fn carried_step(t: ir::TypeT) -> boolean {
   match t {
     TyTuple { elems } => {
-      // (A function inside the tuple is not carried: its closure would need an owner of its own.)
       for m in elems {
-        if (base(m) is TyFunction) || !carried_step(m) {
+        if !carried_step(m) {
           return false;
         }
       }

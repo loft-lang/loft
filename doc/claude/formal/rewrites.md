@@ -6106,7 +6106,8 @@ answered here rather than decided in the code.
                  `LOFT_NO_COPY_VIEW_WALK=1`; guards
                  `loft-suite/rules/rewrites/R-CopyView/a-cursor-that-only-walks-is-a-view.loft`,
                  `…/a-walk-over-a-list-is-a-view-of-the-list-it-was-bound-to.loft`.
-                 HELD VALUE CLAUSE: a local that owns a record or a struct-enum, bound once,
+                 HELD VALUE CLAUSE: a local that owns a record or a struct-enum, nullable or not (an
+                 absent value is absent where it lies too), bound once,
                  by `t = a` of a whole value (a parameter and an owned local too) or by
                  `t = f(a)` where what `f` answers is on every path a place in an argument,
                  is a view of that place where (R-LentAnswer)'s

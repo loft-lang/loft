@@ -1,0 +1,49 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Which body does a call site see: one of its own unit, a copy, or none because another file holds it?
+// A part of the C generator in loft, `@I68`.
+
+use cgen_clibs;
+use cgen_units;
+use ir;
+use opt_names;
+use per_file;
+use cgen_cx::*;
+
+// Does the unit that writes function `site` see `target`'s body (`Cx::body_seen`)?  Always, but in
+// a split build, whose units are compiled apart: there only a callee of the same file.  A twin or
+// a rewrite that reads what the callee's body does is taken only where this holds, so a unit's
+// text never depends on another file's bodies (`@PLN249` B8).  A function each unit holds a copy
+// of (`cgen_unit::copied`), such as a generic's instance, stands in units that have no body of its
+// own file's functions: it sees only the bodies copied along with it.
+pub fn body_seen(x: Cx, site: integer, target: integer) -> boolean {
+  if !x.split_units {
+    return true;
+  }
+  x.b.data.definitions[site]!.position.file == x.b.data.definitions[target]!.position.file && (!copied(x, site) || copied(x, target))
+}
+
+fn from_declaration(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
+  has_code = len(def_body.code) > 0 && !(def_body.code[0]! is NdNull);
+  def.c_sig != "" || cgen_clibs::is_forwarded(b, d) || (!has_code && def.native != "")
+}
+
+fn split_file(x: Cx, d: integer) -> text? {
+  def = x.b.data.definitions[d]!;
+  if x.per_file && (def.name == "n___upgrade_drain" || def.name == "n___upgrade_register" || per_file::is_cascade_of_program_record(x.b, d)) {
+    return null;
+  }
+  if x.per_file && (opt_names::is_stdlib(def) || per_file::is_made_for_calls(def) || per_file::is_cascade_of_spelled_type(x.b, d) || from_declaration(x.b, d)) {
+    return cgen_units::SPLIT_COPY;
+  }
+  def.position.file
+}
+
+// Does each unit that calls `d` hold a copy of it (`split_file` answers `SPLIT_COPY`)?
+pub fn copied(x: Cx, d: integer) -> boolean {
+  split_file(x, d) == cgen_units::SPLIT_COPY
+}

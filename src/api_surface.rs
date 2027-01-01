@@ -181,7 +181,8 @@ pub fn surface(data: &Data, lib_file: &str) -> Vec<Member> {
         }
     }
 
-    members.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.kind.cmp(b.kind)));
+    // (Two forms of one name are told apart by their signatures.)
+    members.sort_by(|a, b| (&a.name, a.kind, &a.signature).cmp(&(&b.name, b.kind, &b.signature)));
     members
 }
 
