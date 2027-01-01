@@ -9304,7 +9304,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         res: &mut Vec<Value>,
     ) -> Option<Type> {
         let around = self.stands_in(IN_ITEMS);
+        // `(E-Asgn)` — the count says where the clear of the assignment's own literal goes: a
+        // literal inside an element stages for the list it is itself, which no clear follows.
+        let lead = self.build_snapshot_len;
         let ended = self.parse_item_inner(elm, in_t, declared, open, res);
+        self.build_snapshot_len = lead;
         self.stands_again(around);
         ended
     }
