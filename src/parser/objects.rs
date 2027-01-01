@@ -2005,7 +2005,8 @@ impl Parser {
                             "`{name}` is a method on `{on}`, and a method is not a function \
                              VALUE — there is nothing to bind here. Wrap it: `|x| {{ x.{name}(…) \
                              }}`, or declare the function with a plain first-parameter name \
-                             (not `self`), which makes it a free function and a usable fn-ref"
+                             (not `self` / `both`), which makes it a free function and a usable \
+                             fn-ref"
                         );
                     } else if let Some(msg) =
                         self.data

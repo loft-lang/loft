@@ -276,17 +276,21 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       continue;
     }
     mint = ir::NdCall { def_nr: s.ops.database, args: [ir::NdVar { n: av }, ir::NdInt { n: known }] };
-    if !lazy {
-      // (At the entry, behind the buffer's null.)
-      at = null_init_at(ops, av);
-      ops = ops[0..at + 1] + [mint] + ops[at + 1..];
-      continue;
-    }
     release = if releases_what_it_held(b, scope_fn::tp(f, av)) {
       ir::NdCall { def_nr: scope_fn::def_nr(b, "OpClear"), args: [ir::NdVar { n: av }, ir::NdInt { n: known + 32768 }] }
     } else {
       ir::NdNull
     };
+    if !lazy {
+      // (At the entry, behind the buffer's null.  Every call releases what the buffer held, the
+      // first one a record just made; those go in ahead of the mint, which names the buffer too.)
+      if !(release is NdNull) {
+        insert_before_uses(ops, av, release, frees);
+      }
+      at = null_init_at(ops, av);
+      ops = ops[0..at + 1] + [mint] + ops[at + 1..];
+      continue;
+    }
     f.variables[av].lazy_buffer = true;
     lazy_av += [av];
     lazy_guard += [ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpRefIsNull"), args: [ir::NdVar { n: av }] }, t: ir::NdInsert { items: [mint] }, f: release }];

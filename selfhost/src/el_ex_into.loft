@@ -2391,7 +2391,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               fc = ir::NdVar { n: llw };
               vars.lit_notes += ["{fname}:staged"];
             }
-          } else if (el_ex_call::scalar(el_types::base(at)) || el_types::base(at) is TyText) && literal_place_read(e, vars, fc!, lroot0, lplace0) {
+          } else if (el_ex_call::scalar(el_types::base(at)) || el_types::base(at) is TyText || (!(at is TyOptional) && struct_ref(e, at) >= 0 && !el_types::is_pointer(at) && !(el_ir::unspan(fc!) is NdVar) && !el_ex_copy::record_read(e, el_ir::unspan(fc!)))) && literal_place_read(e, vars, fc!, lroot0, lplace0) {
+            // (A record the value MAKES — a nested literal, a call, a choice between them — is bound
+            // as it is: `t.mid = Mid { m: 7, leaf: Leaf { v: t.mid.m } }` reads the `m` that was.)
             lw = el_vars::work_ref(vars, x.tp);
             _ = el_vars::change_var_type(e, vars, lw, x.tp);
             vars.lit_stage += [el_ir::v_set(lw, fc!)];
