@@ -79,7 +79,7 @@ struct Compared { home: text, records: vector<integer> }
 
 // What this pass knows of the program: what each function writes through its parameters, whether a
 // type has a drop hook (-1: not asked), the functions asked about, and the twins made.
-struct Known {
+pub struct Known {
   // `scope_call_writes`' memo, filled by the first question.
   cw_done: vector<boolean>,
   cw_mask: vector<integer>,
@@ -316,19 +316,19 @@ fn only_read(b: ir::Bundle, f: ir::Function, code: ir::Node, c: Found, k: Known,
 // What the statements between an answer and its last read are judged by: the record type it answers,
 // the locals that view the answer, the ones it lies in, and the function's own buffers among its
 // parameters.
-struct Ground {
-  rd: integer,
-  views: vector<integer>,
-  kept: vector<integer>,
-  buffers: vector<integer>
+pub struct Ground {
+  pub rd: integer,
+  pub views: vector<integer>,
+  pub kept: vector<integer>,
+  pub buffers: vector<integer>
 }
 
-fn hidden_parameters(b: ir::Bundle, d_nr: integer, f: ir::Function) -> vector<integer> {
+pub fn hidden_parameters(b: ir::Bundle, d_nr: integer, f: ir::Function) -> vector<integer> {
   [for a in b.data.definitions[d_nr]!.attributes if a.hidden { scope_fn::var(f, a.name) }]
 }
 
 // How many calls are handed `buffer`.
-fn calls_handed(code: ir::Node, buffer: integer) -> integer {
+pub fn calls_handed(code: ir::Node, buffer: integer) -> integer {
   hits: vector<integer> = [];
   _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
     match n {
@@ -351,7 +351,7 @@ fn hands(args: vector<ir::Node>, v: integer) -> boolean {
 
 // The local `a` is a place in, -1 for none: itself, or what a chain of projections starts from.
 // An index in the chain is read when the call is made.
-fn place_root(b: ir::Bundle, a: ir::Node) -> integer {
+pub fn place_root(b: ir::Bundle, a: ir::Node) -> integer {
   match a {
     NdSpan { inner } => place_root(b, inner),
     NdVar { n: x } => x,
@@ -362,7 +362,7 @@ fn place_root(b: ir::Bundle, a: ir::Node) -> integer {
 
 // Add to `views` the locals that borrow one of them, at any depth.  One that is no local record or
 // list, or that a closure holds, would outlive what the reads below are asked of: why, "" for none.
-fn views_of(f: ir::Function, views: vector<integer>) -> text {
+pub fn views_of(f: ir::Function, views: vector<integer>) -> text {
   grew = true;
   #ends "a round that adds no local is the last"
   while grew {
@@ -402,7 +402,7 @@ fn borrows_one(f: ir::Function, x: integer, views: vector<integer>) -> boolean {
 
 // The roots, and everything they borrow: a new value for one of these ends the record the answer
 // lies in.
-fn kept_by(f: ir::Function, roots: vector<integer>) -> vector<integer> {
+pub fn kept_by(f: ir::Function, roots: vector<integer>) -> vector<integer> {
   kept = [for r in roots { r }];
   i = 0;
   #ends "each round reads one more of `kept`, which holds a local once"
@@ -419,7 +419,7 @@ fn kept_by(f: ir::Function, roots: vector<integer>) -> vector<integer> {
 
 // Is every mention of the answer and its views in `n` a read?  `read`: what stands around `n`
 // reads the value `n` answers, or binds it to a view.
-fn reads(b: ir::Bundle, k: Known, views: vector<integer>, n: ir::Node, read: boolean) -> boolean {
+pub fn reads(b: ir::Bundle, k: Known, views: vector<integer>, n: ir::Node, read: boolean) -> boolean {
   match n {
     NdSpan { inner } => reads(b, k, views, inner, read),
     NdVar { n: x } => read || !scope_fn::has(views, x),
@@ -522,7 +522,7 @@ fn reads_parameter_now(b: ir::Bundle, k: Known, f: integer, i: integer) -> boole
 // The statements from the bind of `v` to the last mention of a view, in the innermost list of
 // statements that holds them all and answers none of them; the one that holds the bind is there
 // too, unless it is the bind.  False where there is no such list.
-fn live_range(b: ir::Bundle, k: Known, code: ir::Node, views: vector<integer>, v: integer, out: vector<ir::Node>) -> boolean {
+pub fn live_range(b: ir::Bundle, k: Known, code: ir::Node, views: vector<integer>, v: integer, out: vector<ir::Node>) -> boolean {
   ops: vector<ir::Node> = [];
   if !innermost(b, k, code, views, mentions(code, views), ops) {
     return false;
@@ -645,7 +645,7 @@ fn innermost_here(b: ir::Bundle, k: Known, ops: vector<ir::Node>, views: vector<
 
 // Can statement `s` write, move or free a record that holds one of type `rd`, or end one of
 // `kept`?  Why, "" for no.
-fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, at: Ground, buffer: integer) -> text {
+pub fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, at: Ground, buffer: integer) -> text {
   whys: vector<text> = [];
   _ = scope_lent_exits::any_node(s, fn(n: ir::Node) -> boolean {
     why = match n {
@@ -992,7 +992,7 @@ fn record_named(f: ir::Function, x: ir::Node) -> integer {
 
 // Is there a type with a drop hook whose values reach a record of type `rd`?  Its hook runs where a
 // value is let go, which no statement shows.
-fn hook_reaches(b: ir::Bundle, k: Known, rd: integer) -> boolean {
+pub fn hook_reaches(b: ir::Bundle, k: Known, rd: integer) -> boolean {
   if !k.hooks_known {
     k.hooks_known = true;
     some = false;

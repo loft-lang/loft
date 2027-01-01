@@ -203,7 +203,7 @@ pub(crate) fn var_of(v: &Value) -> Option<u16> {
 }
 
 /// The attribute position of `f`'s hidden return buffer.
-fn buffer_at(data: &Data, f: u32) -> Option<usize> {
+pub(crate) fn buffer_at(data: &Data, f: u32) -> Option<usize> {
     let vars = data.body(f).variables();
     let buf = crate::scopes::hidden_return_buffer_var(f, vars, data)?;
     data.def(f)
@@ -389,7 +389,7 @@ fn admit_from(
 }
 
 /// How many calls are handed `buffer`.
-fn calls_handed(code: &Value, buffer: u16) -> usize {
+pub(crate) fn calls_handed(code: &Value, buffer: u16) -> usize {
     let mut n = 0;
     code.walk(&mut |c| {
         if let Value::Call(_, args) = c {
@@ -401,7 +401,7 @@ fn calls_handed(code: &Value, buffer: u16) -> usize {
 
 /// The local `a` is a place in: itself, or what a chain of projections starts from.  An index
 /// in the chain is read when the call is made.
-fn place_root(a: &Value, data: &Data) -> Option<u16> {
+pub(crate) fn place_root(a: &Value, data: &Data) -> Option<u16> {
     match a.unspan() {
         Value::Var(x) => Some(*x),
         Value::Call(op, args) if names_a_place(data, *op) => place_root(args.first()?, data),
@@ -411,7 +411,7 @@ fn place_root(a: &Value, data: &Data) -> Option<u16> {
 
 /// `v` and the locals that borrow it, at any depth.  One that is no local record or list, or
 /// that a closure holds, would outlive what the reads below are asked of.
-fn views_of(vars: &Function, v: u16) -> Result<HashSet<u16>, &'static str> {
+pub(crate) fn views_of(vars: &Function, v: u16) -> Result<HashSet<u16>, &'static str> {
     let mut views = HashSet::from([v]);
     loop {
         let more: Vec<u16> = (0..vars.count())
@@ -440,7 +440,7 @@ fn views_of(vars: &Function, v: u16) -> Result<HashSet<u16>, &'static str> {
 
 /// The roots, and everything they borrow: a new value for one of these ends the record the
 /// answer lies in.
-fn kept_by(vars: &Function, roots: &[u16]) -> HashSet<u16> {
+pub(crate) fn kept_by(vars: &Function, roots: &[u16]) -> HashSet<u16> {
     let mut kept: HashSet<u16> = roots.iter().copied().collect();
     let mut open: Vec<u16> = roots.to_vec();
     while let Some(x) = open.pop() {
@@ -454,14 +454,14 @@ fn kept_by(vars: &Function, roots: &[u16]) -> HashSet<u16> {
 }
 
 /// Is every mention of the answer and its views a read?
-struct Uses<'a> {
-    data: &'a Data,
-    views: &'a HashSet<u16>,
+pub(crate) struct Uses<'a> {
+    pub(crate) data: &'a Data,
+    pub(crate) views: &'a HashSet<u16>,
 }
 
 impl Uses<'_> {
     /// `read`: what stands around `n` reads the value `n` answers, or binds it to a view.
-    fn reads(&self, n: &Value, read: bool) -> bool {
+    pub(crate) fn reads(&self, n: &Value, read: bool) -> bool {
         match n.unspan() {
             Value::Var(x) => read || !self.views.contains(x),
             Value::Set(x, rhs) => self.reads(rhs, self.views.contains(x)),
@@ -532,7 +532,7 @@ fn reads_parameter(data: &Data, f: u32, i: usize) -> bool {
 /// The statements from the bind of `v` to the last mention of a view, in the innermost list of
 /// statements that holds them all and answers none of them; the one that holds the bind is
 /// there too, unless it is the bind.
-fn live_range<'a>(
+pub(crate) fn live_range<'a>(
     code: &'a Value,
     views: &HashSet<u16>,
     v: u16,
@@ -598,7 +598,7 @@ fn live_range<'a>(
 }
 
 /// Can statement `s` write, move or free a record of the reach, or end one of `kept`?
-fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'static str> {
+pub(crate) fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'static str> {
     let &Ground {
         data,
         vars,
@@ -674,18 +674,18 @@ fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'static str>
 }
 
 /// What the statements between an answer and its last read are judged by.
-struct Ground<'a> {
-    data: &'a Data,
-    vars: &'a Function,
-    reach: Reach<'a>,
+pub(crate) struct Ground<'a> {
+    pub(crate) data: &'a Data,
+    pub(crate) vars: &'a Function,
+    pub(crate) reach: Reach<'a>,
     /// The locals that view the answer, and the ones it lies in.
-    views: &'a HashSet<u16>,
-    kept: &'a HashSet<u16>,
+    pub(crate) views: &'a HashSet<u16>,
+    pub(crate) kept: &'a HashSet<u16>,
     /// The function's own buffers among its parameters.
-    buffers: HashSet<u16>,
+    pub(crate) buffers: HashSet<u16>,
 }
 
-fn hidden_parameters(data: &Data, f: u32) -> HashSet<u16> {
+pub(crate) fn hidden_parameters(data: &Data, f: u32) -> HashSet<u16> {
     let vars = data.body(f).variables();
     let all = data.def(f).attributes().iter();
     all.filter(|a| a.hidden)
@@ -816,7 +816,7 @@ fn leaves_be(data: &Data, f: u32, buf_at: usize) -> Result<(), &'static str> {
 
 /// Is there a type with a drop hook whose values reach the records of `reach`?  Its hook runs
 /// where a value is let go, which no statement shows.
-fn hook_reaches(data: &Data, reach: &Reach) -> bool {
+pub(crate) fn hook_reaches(data: &Data, reach: &Reach) -> bool {
     (0..data.definitions()).any(|d| {
         let own = match data.def_type(d) {
             DefType::Struct | DefType::EnumValue => Type::Reference(d, Deps::none()),
