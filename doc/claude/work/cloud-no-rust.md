@@ -17,6 +17,18 @@ Three things the join changed, for the next time:
 **Your `split` with a text (issue #3672), the told division (issue #3676), the index of a list and the report of `lil_check` are
 joined too**, with their cells.
 
+**Ahead of everything: 40 Rust tests that are red on `integration-ready`, and the next pull request needs them green.**
+Jobs 164446096742 and 164446096709 of the ready checks, on a39102978832; `gh api repos/loft-lang/loft/actions/jobs/<id>/logs`.
+Offer them by themselves, as soon as they are right:
+1. 39 in `tests/parse_errors.rs` and under `tests/issues` get a warning more than they expect, from issues #3671 and #3675.
+   Where the same statement is refused already (`unknown_var`, `typo_var_name`, `wrong_if`, `wrong_cast`, `unknown_sizeof`, the two
+   `pln87_d_bind_7` and the like), the compiler is what changes: a statement with an error gets no advice on top, in both
+   halves.  Where the program does what the warning says (`v == v` only to use `v`, `x = x`), the test changes: use the
+   value in another way, or expect the warning.  Look in `tests/` and in the cells for more of each, not at these 39 alone.
+2. `tests/debugger.rs::repl_at_frame_evaluates_struct_frame`: seeding a frame, which runs `pt = Point{x:3,y:4}` in a session
+   made from the program's parser, binds nothing any more.  It held at 764d36f28b.  Find the change that did it; a name
+   declared a second time, or the declared type of a name, is where I would look first.
+
 **First: what the next round finds in this offer.**  Issue #3689 and the three late cures for #3693 and #3694 have only been
 type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
 on `integration-ready`, and cure what is red of yours ahead of the rest.
