@@ -18,6 +18,7 @@ use lex::*;
 use syntax::*;
 use diagnostics;
 use el_triggers;
+use use_tree;
 use el_ask_registry;
 use lex_syntax_diag;
 use el_walk_rec;
@@ -1395,6 +1396,8 @@ pub struct El {
   pub source_lines: vector<text> = [],
   // the libraries this run loads without a `use` (`el_auto_use`)
   pub auto_use: el_triggers::AutoUse = el_triggers::AutoUse {},
+  // which file of the program uses which (`el_use_tree`)
+  pub use_tree: use_tree::UseTree = use_tree::UseTree {},
   // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,
   // none placed from its header, since admission judges bodies (`@FR-Cap-Deny`).
   pub sandboxed: boolean = false,

@@ -1018,6 +1018,11 @@ pub struct Parser {
     /// `@FR-F-Lookup` — the file each `use` name of a file was found to mean, for the whole of one
     /// program's parse.
     found_libs: HashMap<(String, crate::lexer::FileName), packages::FoundLib>,
+    /// Which file of the program uses which, read before its parse (`use_tree.rs`).
+    use_tree: use_tree::UseTree,
+    /// This parser only reads the `use` lines for another one: it looks libraries up, and
+    /// registers nothing of what their packages bring beside loft code.
+    scouting: bool,
     /// The package the search of the moment answered from (`lib_path`).
     found_in: packages::FoundIn,
     /// The names already reported as taken from a `--lib` directory over a pin or a
@@ -1125,6 +1130,9 @@ pub struct Parser {
     /// must resolve the same file, and re-deciding gives them two chances not to.
     #[cfg(feature = "registry")]
     auto_installed: std::collections::HashMap<String, Option<String>>,
+    /// The names whose install failed in this run: what the network did not give is asked once.
+    #[cfg(feature = "registry")]
+    install_failed: HashSet<String>,
     /// This parse only looks at the program (`loft --check`, `loft introspect`): a library a
     /// `use` names is resolved and fetched as for a run, and no `loft.lock` is written.
     pub looks_only: bool,
@@ -2910,6 +2918,7 @@ mod text_return;
 mod truth;
 mod tuple_return;
 mod type_intrinsics;
+mod use_tree;
 mod variant_answers;
 mod variant_types;
 mod vector_return;
@@ -3322,6 +3331,8 @@ impl Parser {
             flag_lib_dirs: Vec::new(),
             package_dirs: Vec::new(),
             found_libs: HashMap::new(),
+            use_tree: use_tree::UseTree::default(),
+            scouting: false,
             found_in: packages::FoundIn::File,
             lib_override_reported: std::collections::HashSet::new(),
             own_lib: None,
@@ -3345,6 +3356,8 @@ impl Parser {
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
             auto_installed: std::collections::HashMap::new(),
+            #[cfg(feature = "registry")]
+            install_failed: HashSet::new(),
             looks_only: false,
             #[cfg(feature = "registry")]
             auto_install_run: crate::install::AutoInstallRun::default(),
@@ -4308,7 +4321,14 @@ impl Parser {
                     // loft#912 — the name is taken, but by WHICH file?  A package with
                     // its own `<id>.loft` took it above; reaching here means this file
                     // has none, so the import binds whichever package's did load.
-                    if self.data.use_exists(&id) {
+                    //
+                    // `@FR-F-Lookup` — and may this file have it?  A library that no lookup
+                    // answers for this file is not found, whichever file loaded it.
+                    let here = self.lexer.pos().file;
+                    let loaded = self.data.use_exists(&id)
+                        && (!self.use_tree.unfound(here.as_str(), &id)
+                            || file_exists(&self.lib_path(&id)));
+                    if loaded {
                         self.module_name_clash(&id);
                         // loft#1849 — this file's package is bound by its own range for
                         // `id` too, whichever `use` loaded the copy.
@@ -4320,7 +4340,7 @@ impl Parser {
                             self.loaded_copy_is_the_declared_one(&id, &cur_script, &pkg_root);
                         }
                     }
-                    if self.data.use_exists(&id) {
+                    if loaded {
                         self.bind_loaded_use(&id, lib_alias.as_ref(), spec, bare_use);
                         continue;
                     }

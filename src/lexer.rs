@@ -3093,6 +3093,12 @@ impl Lexer {
         self.restart(filename);
     }
 
+    /// Exchange the files two lexers have read, and those a page handed the module.
+    pub fn swap_read_files(&mut self, other: &mut Lexer) {
+        std::mem::swap(&mut self.parse_snapshot, &mut other.parse_snapshot);
+        std::mem::swap(&mut self.page_files, &mut other.page_files);
+    }
+
     /// The kept source `switch` and [`Self::resume_at`] read for `filename`.
     fn kept(&self, filename: &str) -> Option<&Kept> {
         self.virtual_files

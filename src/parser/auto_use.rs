@@ -22,6 +22,21 @@ pub(super) struct AutoWants {
     builders: Vec<String>,
 }
 
+impl AutoWants {
+    /// Does the file name anything a library could answer?
+    pub(super) fn any(&self) -> bool {
+        let AutoWants {
+            qualifiers,
+            methods,
+            types,
+            builders,
+        } = self;
+        [qualifiers, methods, types, builders]
+            .iter()
+            .any(|names| !names.is_empty())
+    }
+}
+
 impl Parser {
     /// Load what the file under the cursor names and no `use` of it does, before its
     /// definitions are read, as an explicit `use` would.  True when the cursor went to a
@@ -34,11 +49,7 @@ impl Parser {
         // asked for a second time, so the imports they bring are queued before the file is read.
         for _visit in 0..2 {
             let wants = self.auto_wants(file);
-            let mut to_load: Vec<String> = Vec::new();
-            self.auto_qualifiers(file, &wants.qualifiers, &mut to_load);
-            self.auto_methods(file, &wants.methods, &mut to_load);
-            self.auto_types(file, &wants.types, &mut to_load);
-            self.auto_builders(file, &wants.builders, &mut to_load);
+            let to_load = self.auto_names(file, &wants);
             let (placed, switched) = self.auto_load(file, to_load);
             if switched {
                 return true;
@@ -50,8 +61,19 @@ impl Parser {
         false
     }
 
+    /// The libraries that answer what `file` names, which are not loaded yet; for a parser that
+    /// only reads the `use` lines, all of them.
+    pub(super) fn auto_names(&mut self, file: &str, wants: &AutoWants) -> Vec<String> {
+        let mut names = Vec::new();
+        self.auto_qualifiers(file, &wants.qualifiers, &mut names);
+        self.auto_methods(file, &wants.methods, &mut names);
+        self.auto_types(file, &wants.types, &mut names);
+        self.auto_builders(file, &wants.builders, &mut names);
+        names
+    }
+
     /// What `file` names, read from its text once and kept for its later visits.
-    fn auto_wants(&mut self, file: &str) -> AutoWants {
+    pub(super) fn auto_wants(&mut self, file: &str) -> AutoWants {
         if let Some(c) = self.auto_use_scan_cache.get(file) {
             return c.clone();
         }
@@ -103,7 +125,7 @@ impl Parser {
 
     fn auto_qualifiers(&mut self, file: &str, names: &[String], to_load: &mut Vec<String>) {
         for name in names {
-            if self.data.use_exists(name) {
+            if self.data.use_exists(name) && !self.scouting {
                 // `@FR-F-Reach` — loaded for this file's qualifier (on the first pass, or by
                 // another file first): this file reaches it, where its package has it.
                 if !self.loads_by_itself(file, name) {
@@ -133,7 +155,7 @@ impl Parser {
                     .cloned()
             });
             if let Some(pkg) = pkg
-                && !self.data.use_exists(&pkg)
+                && (self.scouting || !self.data.use_exists(&pkg))
                 && !to_load.contains(&pkg)
             {
                 to_load.push(pkg);
@@ -187,7 +209,7 @@ impl Parser {
     /// the whole library.  Queued once the package is loaded: the file is then read again from
     /// its start, the same two visits an explicit `use` makes.
     fn auto_import(&mut self, file: &str, pkg: &str, name: &str, to_load: &mut Vec<String>) {
-        if !self.data.use_exists(pkg) {
+        if self.scouting || !self.data.use_exists(pkg) {
             if !to_load.iter().any(|p| p == pkg) {
                 to_load.push(pkg.to_string());
             }
@@ -254,7 +276,7 @@ impl Parser {
     /// May `file` load the library `name` without a `use`?  A file of no package, or of the
     /// program's own, may.  One of another package may only where that package has it, so that
     /// using a package never brings in a library its manifest does not say.
-    fn loads_by_itself(&mut self, file: &str, name: &str) -> bool {
+    pub(super) fn loads_by_itself(&mut self, file: &str, name: &str) -> bool {
         self.undeclared_in(file, name).is_none()
     }
 

@@ -42,6 +42,7 @@ use lil_manifest;
 use lil_integrity;
 use loft_version;
 use el_ask_registry;
+use use_tree;
 use diagnostics;
 use semver;
 
@@ -153,6 +154,27 @@ pub fn reach_by_name(e: el::El, name: text) -> boolean {
     e.applied_imports += [el::PendingImport { for_source: e.source, lib_source: lsrc, star: false, names: [], public: false }];
   }
   true
+}
+
+// The file `use id` (`use self::id` where `own`) means in the file being read, "" for none: a module
+// of its own package, else what the lookup finds.  Nothing is loaded and nothing is said.
+pub fn file_of_use(e: el::El, id: text, own: boolean) -> text {
+  root = package_root(e.file);
+  toml = "{root}/loft.toml";
+  pkg = if root == "" { "" } else { toml_unquote(toml_raw(toml, "[package]", 0, "name")) };
+  if own || (pkg != "" && id != pkg && toml_raw(toml, "[dependencies]", 0, id) == "") {
+    module = own_module_file(e, id, root);
+    if own || module != "" {
+      return module;
+    }
+  }
+  lib_path(e, id)
+}
+
+// The file the library `name` is loaded from for the file being read, which has no `use`: "" where
+// there is none, or the file's package does not have it.
+pub fn loads_by_itself(e: el::El, name: text) -> text {
+  if undeclared_in(e, e.file, name) != "" { "" } else { lib_path(e, name) }
 }
 
 // The directory of `f`'s package when that is another package than the program's and it has no
@@ -322,12 +344,15 @@ fn use_decl(e: el::El, it: integer) {
     }
   }
   // loft#912 — the name is taken, but by WHICH file?
-  if el::use_exists(e, lib) {
+  // `@FR-F-Lookup` — and may this file have it?  A library that no lookup answers for this file is
+  // not found, whichever file loaded it.
+  loaded = el::use_exists(e, lib) && !use_tree::is_unfound(e.use_tree, el::place(e.file), lib);
+  if loaded {
     module_name_clash(e, lib, root, use_at);
     loaded_copy_in_range(e, lib, use_at);
     loaded_copy_is_the_declared_one(e, lib, use_at);
   }
-  if !el::use_exists(e, lib) {
+  if !loaded {
     use_end = el::past_node(e, it) - 1;
     road = library_road(e, lib, use_end: if use_end >= use_at { use_end } else { use_at });
     if road.entry == "" {
@@ -959,6 +984,9 @@ fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
 
 // The program's own file — the outermost of the files being loaded (`Database::source_dir`'s).
 fn main_script(e: el::El) -> text {
+  if len(e.use_tree.files) > 0 {
+    return e.use_tree.files[0]!.path;
+  }
   if len(e.loading) == 0 {
     return e.file;
   }

@@ -36,6 +36,7 @@ use el_drop;
 use el_ship_assertions;
 use el_sweep_check;
 use el_upgrade;
+use el_use_tree;
 use el_walk_position;
 use el_walk_replace;
 use el_chain_settle;
@@ -327,6 +328,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.first_pass = true;
   el_rows::start_unit(e);
   e.line = 0;
+  el_use_tree::read(e);
   el_definitions::first_pass_walks(e, tree);
   el_definitions::between_passes(e);
   e.reached = !diagnostics::has_errors(e.diags);
@@ -361,6 +363,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, upto);
   el_headers::refuse_lone_cycles(e);
+  el_use_tree::advise(e);
   link_types::adopt(e);
   el_ship_assertions::strip(e);
   el_sweep_check::report(e);

@@ -738,8 +738,12 @@ header records its `use`s as its parse would (`Parser::place_header_group`).  Gu
               that a `--lib` directory of the run gives is the copy for every file.
 ```
 
-*Anchors:* `Parser::lib_path`, `search_dirs` and `loaded_copy_is_the_declared_one`
-(`src/parser/packages.rs`).  Guard: `tests/use_lookup.rs`.
+Every `use` of the program is looked up before the first file is parsed, so a name that finds
+nothing for its own file is refused also where another package loaded a library of that name.
+
+*Anchors:* `Parser::read_use_tree` (`src/parser/use_tree.rs`), `Parser::lib_path`, `search_dirs`
+and `loaded_copy_is_the_declared_one` (`src/parser/packages.rs`).  Guards: `tests/use_lookup.rs`,
+`tests/use_tree.rs`, `selfhost/tests/use_tree_test.loft`.
 
 ### A file's own name wins over one that `use lib::*` brings in
 
@@ -862,12 +866,7 @@ the process: status, output, files, hooks, every depth;
 
 ## Deviations
 
-**OPEN: 1.**  The closed record is in [calls-history.md](calls-history.md).
-
-- **D-call-39** *(loft#3751)* — (F-Lookup), a `use L` that is read when the program holds L already takes <!-- doc-lint: ok -->
-  that copy without asking whether F can find one.  So a file that reaches L only through another
-  package is accepted where that package is read first, and refused where it is not.  The pass over
-  the `use` lines (@PLN253, strict rule S1) asks for every line, before a file is parsed.
+**OPEN: 0.**  The closed record is in [calls-history.md](calls-history.md).
 
 > ⚠ **Both entries stood for three days over a fix that was already merged**, because an entry is
 > flipped by hand and nothing asked.  `rule_tags.py registers --issues` is what asks now: it reads

@@ -9,6 +9,7 @@
 use el;
 use el_def_package;
 use el_triggers;
+use lex::*;
 use lil_release;
 use lil_trigger_map;
 use loft_version;
@@ -16,12 +17,16 @@ use loft_version;
 // The names of the file being read that no definition in reach answers.  Asked once: on a later
 // pass the builder's own library has defined it.
 fn file_wants(e: el::El) -> el_triggers::Wanted {
+  wants_of(e, e.p.src)
+}
+
+fn wants_of(e: el::El, src: const vector<Tok>) -> el_triggers::Wanted {
   for f in e.auto_use.files {
     if f.path == e.file {
       return f.wants;
     }
   }
-  w = el_triggers::wanted(e.p.src);
+  w = el_triggers::wanted(src);
   w.builders = [for b in w.builders if el::named_fn(e, b) < 0 { b }];
   e.auto_use.files += [el_triggers::FileWants { path: e.file, wants: w }];
   w
@@ -182,6 +187,26 @@ pub fn reach(e: el::El) {
   for b in w.builders {
     import_named(e, el_triggers::BUILDER, b);
   }
+}
+
+// The libraries that answer what the file being read names, whose tokens are `src`; loaded or not,
+// and whether the file's package has them or not.
+pub fn names_of(e: el::El, src: const vector<Tok>) -> vector<text> {
+  w = wants_of(e, src);
+  out: vector<text> = [for l in w.libraries if el::def_nr(e, l) < 0 { l }];
+  if len(w.methods) + len(w.types) + len(w.builders) == 0 {
+    return out;
+  }
+  read_packages(e);
+  found = [for m in w.methods { chosen(e, el_triggers::METHOD, m) }];
+  found += [for t in w.types { chosen(e, el_triggers::TYPE_NAME, t) }];
+  found += [for b in w.builders { chosen(e, el_triggers::BUILDER, b) }];
+  for package in found {
+    if package != "" && !out.contains(package) {
+      out += [package];
+    }
+  }
+  out
 }
 
 fn import_named(e: el::El, kind: text, name: text) {

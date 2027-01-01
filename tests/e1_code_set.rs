@@ -526,6 +526,10 @@ const CODES: &[(&str, &str)] = &[
         "fn main() { print(\"needs a two-package dependency graph\"); }",
     ),
     (
+        "use-circle",
+        "fn main() { print(\"needs two files that use each other\"); }",
+    ),
+    (
         "undeclared-dependency",
         "fn main() { print(\"needs a project manifest and an installed registry package\"); }",
     ),
@@ -646,6 +650,11 @@ const NO_MINIMAL_TRIGGER: &[(&str, &str)] = &[
         // the two-package tree and asserts both load orders.
         "module-name-shadowed",
         "requires a two-package dependency graph",
+    ),
+    (
+        // Needs two files.  Covered by `tests/use_tree.rs`.
+        "use-circle",
+        "requires two files that use each other",
     ),
     (
         // loft#968 — needs a `loft.toml` with no `[dependencies]` AND a package resolving
@@ -791,6 +800,7 @@ const EDIT_BLOCKED: &[(&str, &str)] = &[
         "module-name-shadowed",
         "the cure renames a FILE, which is not an edit to any source span",
     ),
+    ("use-circle", "the cure moves definitions to another file"),
     (
         "undeclared-dependency",
         "the cure is running `loft install <pkg>`, which edits the manifest rather than the source",
