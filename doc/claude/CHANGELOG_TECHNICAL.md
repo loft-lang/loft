@@ -10,6 +10,20 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A closure lent to a tuple local is a view (loft#3699, loft#3704)
+
+A fn member of a tuple local has a mirror that releases the closure (`scopes::tuple_fn_mirror`).  Two kinds of closure
+are not the local's to release: one that a fn parameter stands for (`t = (f, 4)`), which the caller releases, and one in
+a tuple that a generator yields and keeps (`yield_handed_over` answers no), which the generator releases at its next
+step.  `lenders_of` follows the writes of a member, through names, other tuples and a choice, and where each of them
+gives a lent closure the mirror depends on the lenders.  A member that is lent a closure on one path and given one of
+its own on another is taken as before (loft#3374).  `LOFT_NO_LENT_MEMBER=1` is the bisect step.  In the generator a yielded
+answer (`yield mk(i)`, `yield (made(i), i)`) is bound to a local first (`name_yielded_answers`), so its closure has a name
+that lets go of it.  A generator stopped early gives back a closure local that a rebind compared with itself
+(`gen_facts::stopped_fn_locals`; `LOFT_NO_STOP_REBOUND_FN=1`).  The store records name
+the generator as the owner of such a member (`advanced_members`; `LOFT_RECORDS_NO_KEPT_ADVANCE=1`), so a release by the
+consumer is a wrong end.
+
 ### A tuple's members are written to one element (loft#3684)
 
 `(E-Place)`, both halves.  `parser::place_follow` followed the place of each member's write by itself, so a member written

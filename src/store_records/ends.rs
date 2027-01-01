@@ -396,14 +396,20 @@ impl Run<'_> {
         if report
             && params.len() == 1
             && how != "OpFreeText"
-            && matches!(params[0], Pt::Param(_))
+            && let Pt::Param(from) = params[0]
             && !held_handle
         {
             let name = self.var_name(v);
+            // A closure an advance keeps names its cursor (`advanced_members`).
+            let whose = if self.params.contains(from) {
+                "the caller's"
+            } else {
+                "its generator's"
+            };
             self.find(
                 "wrong-end",
                 u32::MAX,
-                format!("`{name}` is freed by {how}, but its store is the caller's"),
+                format!("`{name}` is freed by {how}, but its store is {whose}"),
             );
         }
     }
