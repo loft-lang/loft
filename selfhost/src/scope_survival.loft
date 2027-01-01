@@ -15,6 +15,9 @@ const DT_FUNCTION = 1;
 const DT_ENUM_VALUE = 4;
 const COPY_MOVED = 32768;
 
+// The last place the walk went by, as `LOFT_COPY_SURVIVAL` tells it: a line marker's has no column and no file.
+pub struct Passed { file: text, line: integer, col: integer }
+
 pub struct CopyCand {
   // The number of the innermost statement the copy stands in (`cgen_deferred::numbered`).
   stmt: integer,
@@ -32,7 +35,8 @@ pub struct CopyCand {
   end_pos: integer,
   file: text,
   line: integer,
-  col: integer
+  col: integer,
+  passed: Passed
 }
 
 pub struct SurvivalWalk {
@@ -45,6 +49,7 @@ pub struct SurvivalWalk {
   cur_file: text,
   cur_line: integer,
   cur_col: integer,
+  passed: Passed,
   op_append: integer,
   op_copy_record: integer,
   op_database: integer,
@@ -112,7 +117,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
       ps = w.stmt;
       if opt_lease::dc_id(node) > 0 { w.stmt = opt_lease::dc_id(node); }
       if pos.file != "" { w.cur_file = pos.file; }
-      if pos.line > 0 { w.cur_line = pos.line; w.cur_col = pos.pos; }
+      if pos.line > 0 { w.cur_line = pos.line; w.cur_col = pos.pos; w.passed = Passed { file: pos.file, line: pos.line, col: pos.pos }; }
       walk_survival(b, w, inner);
       // (A statement's number is no place: the line marker it holds is that of the statements after it.)
       if pos.line > 0 {
@@ -124,6 +129,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
       return;
     }
     NdLine { n } => {
+      w.passed = Passed { file: "", line: n, col: 0 };
       if n > 0 && n != w.cur_line {
         w.cur_line = n;
         w.cur_col = 0;
@@ -206,7 +212,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
           if is_field && len(args) > 1 {
             src = base_var(args[1]!, w.op_get_field);
             proj = !(scope_fn::unspan(args[1]!) is NdVar);
-            w.cands += [CopyCand { stmt: w.stmt, dest: tbase, src: src, record: false, moved: false, projection: proj, into_structure: true, outside_loop: outside_loop(w, src), end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
+            w.cands += [CopyCand { stmt: w.stmt, dest: tbase, src: src, record: false, moved: false, projection: proj, into_structure: true, outside_loop: outside_loop(w, src), end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col, passed: w.passed }];
           }
         }
         return;
@@ -225,7 +231,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
           walk_survival(b, w, a);
         }
         if !(dest >= 0 && dest == src) && !w.in_yield {
-          w.cands += [CopyCand { stmt: w.stmt, dest: dest, src: src, record: true, moved: moved, projection: proj, into_structure: into_struct, outside_loop: outside_loop(w, src), end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
+          w.cands += [CopyCand { stmt: w.stmt, dest: dest, src: src, record: true, moved: moved, projection: proj, into_structure: into_struct, outside_loop: outside_loop(w, src), end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col, passed: w.passed }];
         }
         return;
       }
@@ -335,7 +341,7 @@ pub fn fresh_walk(b: ir::Bundle) -> SurvivalWalk {
   }
   SurvivalWalk {
     pos: 0, stmt: 0, in_yield: false, loops: [], first_def: [],
-    cur_file: "", cur_line: 0, cur_col: 0,
+    cur_file: "", cur_line: 0, cur_col: 0, passed: Passed { file: "", line: 0, col: 0 },
     op_append: scope_fn::def_nr(b, "OpAppendVector"), op_copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
     op_database: scope_fn::def_nr(b, "OpDatabase"), op_get_field: scope_fn::def_nr(b, "OpGetField"),
     null_ops: [scope_fn::def_nr(b, "OpNullRefSentinel"), scope_fn::def_nr(b, "OpConvRefFromNull")],
@@ -356,6 +362,7 @@ pub fn walk_body(b: ir::Bundle, w: &SurvivalWalk, def: ir::Definition, def_body:
   w.cur_file = file;
   w.cur_line = def.position.line;
   w.cur_col = 0;
+  w.passed = Passed { file: "", line: 0, col: 0 };
   w.def_count = [];
   w.database_vars = [];
   w.last_use_pos = [];

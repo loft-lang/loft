@@ -142,6 +142,12 @@ fn built_apart(tail: ir::Node) -> boolean {
   }
 }
 
+// `LOFT_NO_JOIN_OWN` asks for the borrow of an arm as it was written: the local the buffer was renamed onto is
+// bound to a part of the parameter, and no call fills it.
+fn views_as_written() -> boolean {
+  env_variable("LOFT_NO_JOIN_OWN") != null
+}
+
 // The second pass of a body whose buffer the first renamed onto a leaf of its branch tail — for a
 // lambda (`rb` -1), onto the hidden parameter it grew: every arm delivered into it.  Null where the
 // tail is no such branch.
@@ -170,11 +176,11 @@ fn renamed_branch_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   if vb >= 0 && rrec >= 0 && el_ex_deliver_arms::built_arm(e, vars, rtail) && el_ex_deliver_arms::deliverable_arms(e, vars, rtail) && (!ropt || rtail is NdIf) {
     if bound_from_call(code, vb) {
       rcoll = el_ex_deliver_exit::fill_from_calls(e, vars, rbl, vb);
-      if rcoll == null {
+      if rcoll == null && !views_as_written() {
         el::refuse(e, "a vector local that takes the return buffer, bound from a call");
         return code;
       }
-      rbl = rcoll!;
+      rbl = rcoll ?? rbl;
     }
     rborrowed = [if rb >= 0 { rb } else { vb }];
     for rbp in el_ex_deliver_arms::arm_params(rtail, []) + el_ex_deliver_arms::projection_params(e, vars, rtail, []) {
@@ -733,7 +739,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           // A local renamed onto `__retbuf` that was re-pointed at a fresh `__vdb` store (e.g.
           // `v = a; v = v + [7]` in a plain function) is copied into `__retbuf` below, not refused.
           has_ren_vdb = len([for rvd0 in el_types::deps(el_vars::tp(vars, renamed)) if rvd0 >= 0 && rvd0 < len(vars.vars) && starts_with(el_vars::label(vars, rvd0), "__vdb_") { 1 }]) > 0;
-          if !has_ren_vdb {
+          if !has_ren_vdb && !views_as_written() {
             el::refuse(e, "a vector local that takes the return buffer, bound from a call");
             return code;
           }
@@ -855,11 +861,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       all_self = all_arms_var(atail, al);
       if bound_from_call(code, al) {
         acoll = el_ex_deliver_exit::fill_from_calls(e, vars, abl, al);
-        if acoll == null {
+        if acoll == null && !views_as_written() {
           el::refuse(e, "a vector local that takes the return buffer, bound from a call");
           return code;
         }
-        abl = acoll!;
+        abl = acoll ?? abl;
       }
       adeliv = el_ex_deliver_arms::deliver_arms(e, vars, atail, al, arec);
       if el_ex_copy::returns_in([adeliv]) > 0 {

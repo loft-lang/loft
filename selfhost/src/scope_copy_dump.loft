@@ -35,8 +35,7 @@ fn tell_fates(b: ir::Bundle, w: scope_survival::SurvivalWalk, tally: Tally, def:
       continue;
     }
     fate = scope_survival::copy_fate(b, w, f, c);
-    // (A place of a line marker alone has no column, and no file of its own.)
-    at = if c.line == 0 { "" } else if c.col == 0 { " at :{c.line}:0" } else { " at {c.file}:{c.line}:{c.col}" };
+    at = if c.passed.line == 0 { "" } else { " at {c.passed.file}:{c.passed.line}:{c.passed.col}" };
     name = if c.dest >= 0 { scope_fn::name(f, c.dest) } else if record { "<record>" } else { "<field>" };
     tell(tally, def.name, scope_use_analysis::shown(c.dest), name, scope_use_analysis::shown(c.src), false, fate.bucket, "{fate.reason}]{at}");
   }

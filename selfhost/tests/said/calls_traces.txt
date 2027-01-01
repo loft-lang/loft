@@ -572,12 +572,12 @@ fn main() {
 --- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=y978_read --interpret m.loft >out 2>said
 --- counts said
 1 [vartable] n_y978_read — returned Integer(-2147483647, 2147483647, false)
-1 [vartable]   0   b                  ref(929)       scope=0    arg %%OWNS 
+1 [vartable]   0   b                  ref(%%)       scope=0    arg %%OWNS 
 1 [vartable]   1   fresh              bool           scope=0    arg %%OWNS 
-1 [vartable]   2   it                 ref(928)       scope=1    %%deps=[b(0)]
-1 [vartable]   3   __ncc_1            ref(928)       scope=1    skipfree deps=[b(0)]
-1 [vartable]   4   __ref_p2_1         ref(928)       scope=1    OWNS 
-1 [vartable]   5   __ref_p2_2         ref(928)       scope=1    OWNS 
+1 [vartable]   2   it                 ref(%%)       scope=1    %%deps=[b(0)]
+1 [vartable]   3   __ncc_1            ref(%%)       scope=1    skipfree deps=[b(0)]
+1 [vartable]   4   __ref_p2_1         ref(%%)       scope=1    OWNS 
+1 [vartable]   5   __ref_p2_2         ref(%%)       scope=1    OWNS 
 1 [vartable]   6   __ret_1            int            scope=1    OWNS 
 === a_local_of_two_fresh_arms_owns
 --- file m.loft
@@ -595,12 +595,12 @@ fn main() {
 --- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=y978_read --interpret m.loft >out 2>said
 --- counts said
 1 [vartable] n_y978_read — returned Integer(-2147483647, 2147483647, false)
-1 [vartable]   0   b                  ref(929)       scope=0    arg %%OWNS 
+1 [vartable]   0   b                  ref(%%)       scope=0    arg %%OWNS 
 1 [vartable]   1   fresh              bool           scope=0    arg %%OWNS 
 1 [vartable]   2   n                  int            scope=1    %%OWNS 
-1 [vartable]   3   it                 ref(928)       scope=1    %%OWNS 
-1 [vartable]   4   __ref_p2_1         ref(928)       scope=1    OWNS 
-1 [vartable]   5   __ref_p2_2         ref(928)       scope=1    OWNS 
+1 [vartable]   3   it                 ref(%%)       scope=1    %%OWNS 
+1 [vartable]   4   __ref_p2_1         ref(%%)       scope=1    OWNS 
+1 [vartable]   5   __ref_p2_2         ref(%%)       scope=1    OWNS 
 1 [vartable]   6   __ret_1            int            scope=1    OWNS 
 === locals_of_a_taken_apart_tuple_have_one_backing_type
 --- file m.loft
@@ -616,8 +616,8 @@ fn main() {
 1 [vartable] n_main — returned Void
 1 [vartable]   0   xa                 vec<int>       scope=1    %%deps=[__vdb_1(7)]
 1 [vartable]   1   xb                 vec<int>       scope=1    %%deps=[__vdb_2(8)]
-1 [vartable]   2   __ref_1            ref(929)       scope=1    OWNS 
-1 [vartable]   3   __ref_2            ref(929)       scope=1    OWNS 
+1 [vartable]   2   __ref_1            ref(%%)       scope=1    OWNS 
+1 [vartable]   3   __ref_2            ref(%%)       scope=1    OWNS 
 1 [vartable]   4   ys                 vec<int>       scope=1    %%deps=[__vdb_3(9)]
 1 [vartable]   5   _elm_1             ref(0)         scope=-    inlineref deps=[ys(4)]
 1 [vartable]   6   __work_1           text           scope=1    OWNS 
@@ -642,21 +642,21 @@ fn body2628(never: boolean, also: boolean) -> Ty2628 {
 fn main() { r = body2628(false, false); assert(r is TInt, "int"); }
 --- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_body2628 --interpret m.loft >out 2>said
 --- counts said
-1 [vartable] n_body2628 — returned Enum(928, true, Deps { items: [2] })
+1 [vartable] n_body2628 — returned Enum(%%, true, Deps { items: [2] })
 1 [vartable]   0   never              bool           scope=0    arg %%OWNS 
 1 [vartable]   1   also               bool           scope=0    arg %%OWNS 
-1 [vartable]   2   __retbuf           enum(928)      scope=0    arg %%OWNS 
-1 [vartable]   3   t                  enum(928)      scope=1    %%skipfree deps=[x(4), m(6)]
-1 [vartable]   4   x                  ref(932)       scope=1    %%OWNS 
-1 [vartable]   5   __ref_1            ref(932)       scope=1    OWNS 
-1 [vartable]   6   m                  ref(932)       scope=1    %%OWNS 
-1 [vartable]   7   __ref_2            ref(932)       scope=1    OWNS 
+1 [vartable]   2   __retbuf           enum(%%)      scope=0    arg %%OWNS 
+1 [vartable]   3   t                  enum(%%)      scope=1    %%skipfree deps=[x(4), m(6)]
+1 [vartable]   4   x                  ref(%%)       scope=1    %%OWNS 
+1 [vartable]   5   __ref_1            ref(%%)       scope=1    OWNS 
+1 [vartable]   6   m                  ref(%%)       scope=1    %%OWNS 
+1 [vartable]   7   __ref_2            ref(%%)       scope=1    OWNS 
 1 [vartable]   8   s#index            int            scope=3    %%OWNS 
 1 [vartable]   9   s                  int            scope=4    %%OWNS 
-1 [vartable]   10  __ref_3            enum(928)      scope=1    OWNS 
-1 [vartable]   11  __ref_4            ref(928)       scope=-    skipfree 
-1 [vartable]   12  __ref_p2_1         enum(928)      scope=1    OWNS 
-1 [vartable]   13  __own_t            ref(928)       scope=0    deps=[__own_t(13)]
+1 [vartable]   10  __ref_3            enum(%%)      scope=1    OWNS 
+1 [vartable]   11  __ref_4            ref(%%)       scope=-    skipfree 
+1 [vartable]   12  __ref_p2_1         enum(%%)      scope=1    OWNS 
+1 [vartable]   13  __own_t            ref(%%)       scope=0    deps=[__own_t(13)]
 === a_local_of_values_that_end_sooner_owns_its_copy
 --- file m.loft
 enum Ty2628 { TInt { lo: integer }, TBool, TVec { inner: integer } }
@@ -673,20 +673,20 @@ fn body2628(never: boolean, also: boolean) -> Ty2628 {
 fn main() { r = body2628(false, false); assert(r is TInt, "int"); }
 --- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_body2628 --interpret m.loft >out 2>said
 --- counts said
-1 [vartable] n_body2628 — returned Enum(928, true, Deps { items: [2] })
+1 [vartable] n_body2628 — returned Enum(%%, true, Deps { items: [2] })
 1 [vartable]   0   never              bool           scope=0    arg %%OWNS 
 1 [vartable]   1   also               bool           scope=0    arg %%OWNS 
-1 [vartable]   2   __retbuf           enum(928)      scope=0    arg %%OWNS 
-1 [vartable]   3   t                  enum(928)      scope=1    %%OWNS 
+1 [vartable]   2   __retbuf           enum(%%)      scope=0    arg %%OWNS 
+1 [vartable]   3   t                  enum(%%)      scope=1    %%OWNS 
 1 [vartable]   4   s#index            int            scope=2    %%OWNS 
 1 [vartable]   5   s                  int            scope=3    %%OWNS 
-1 [vartable]   6   x                  ref(932)       scope=5    %%OWNS 
-1 [vartable]   7   __ref_1            ref(932)       scope=1    OWNS 
-1 [vartable]   8   m                  ref(932)       scope=6    %%OWNS 
-1 [vartable]   9   __ref_2            ref(932)       scope=1    OWNS 
-1 [vartable]   10  __ref_3            enum(928)      scope=1    OWNS 
-1 [vartable]   11  __ref_4            ref(928)       scope=-    skipfree 
-1 [vartable]   12  __ref_p2_1         enum(928)      scope=1    OWNS 
+1 [vartable]   6   x                  ref(%%)       scope=5    %%OWNS 
+1 [vartable]   7   __ref_1            ref(%%)       scope=1    OWNS 
+1 [vartable]   8   m                  ref(%%)       scope=6    %%OWNS 
+1 [vartable]   9   __ref_2            ref(%%)       scope=1    OWNS 
+1 [vartable]   10  __ref_3            enum(%%)      scope=1    OWNS 
+1 [vartable]   11  __ref_4            ref(%%)       scope=-    skipfree 
+1 [vartable]   12  __ref_p2_1         enum(%%)      scope=1    OWNS 
 === a_name_of_two_blocks_is_two_variables
 --- file m.loft
 struct Blk2627b { name: text, ops: vector<integer> }
@@ -705,18 +705,18 @@ fn main() {
 --- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_f2627b --interpret m.loft >out 2>said
 --- counts said
 1 [vartable] n_f2627b — returned Integer(-2147483647, 2147483647, false)
-1 [vartable]   0   b                  ref(932)       scope=0    arg %%OWNS 
-1 [vartable]   1   code               enum(929)      scope=0    arg %%OWNS 
+1 [vartable]   0   b                  ref(%%)       scope=0    arg %%OWNS 
+1 [vartable]   1   code               enum(%%)      scope=0    arg %%OWNS 
 1 [vartable]   2   r                  int            scope=1    %%OWNS 
-1 [vartable]   3   _mv_block_1        vec<ref(928)>  scope=1    %%skipfree deps=[b(0)]
-1 [vartable]   4   bl                 ref(928)       scope=3    %%deps=[_mv_block_1(3)]
-1 [vartable]   5   _mv_block_2        vec<ref(928)>  scope=1    %%skipfree deps=[code(1)]
-1 [vartable]   6   bl#700052          ref(928)       scope=6    %%deps=[_mv_block_2(5)]
+1 [vartable]   3   _mv_block_1        vec<ref(%%)>  scope=1    %%skipfree deps=[b(0)]
+1 [vartable]   4   bl                 ref(%%)       scope=3    %%deps=[_mv_block_1(3)]
+1 [vartable]   5   _mv_block_2        vec<ref(%%)>  scope=1    %%skipfree deps=[code(1)]
+1 [vartable]   6   bl#700052          ref(%%)       scope=6    %%deps=[_mv_block_2(5)]
 === the_copy_of_a_borrowed_arm_has_the_backing_of_its_type
 --- loft 0 LOFT_NO_CACHE=1 LOFT_VAR_TABLE=n_g1 --interpret <loft>/tests/scripts/508-empty-arm-real-empty-vector.loft >out 2>said
 --- counts said
 1 [vartable] n_g1 — returned Vector(Integer(-2147483647, 2147483647, false), Deps { items: [1] })
-1 [vartable]   0   e                  enum(928)      scope=0    arg %%OWNS 
+1 [vartable]   0   e                  enum(%%)      scope=0    arg %%OWNS 
 1 [vartable]   1   __retbuf           vec<int>       scope=0    arg %%OWNS 
 1 [vartable]   2   _mv_items_1        vec<int>       scope=1    %%skipfree deps=[e(0)]
 1 [vartable]   3   _mvcopy_1          vec<int>       scope=-    %%deps=[__vdb_1(6)]
@@ -745,8 +745,8 @@ fn main() { println("{y978_ir([1])}"); }
 [ir] n_y978_ir   OpPutRef(__ref_1(1), it(0));
 [ir] n_y978_ir   [1] if OpRefIsNull(it(0)) { !! INSERT
 [ir] n_y978_ir     OpFreeRefIfDistinct(it(0), __ref_1(1))
-[ir] n_y978_ir     OpDatabase(__vdb_1(1), 20i32)
-[ir] n_y978_ir     it(0):vector<integer>["__vdb_1"] = OpGetField(__vdb_1(1), 0i32, 7i32)
+[ir] n_y978_ir     OpDatabase(__vdb_1(1), 
+[ir] n_y978_ir     it(0):vector<integer>["__vdb_1"] = OpGetField(__vdb_1(1), 0i32, 
 [ir] n_y978_ir     OpSetInt4(__vdb_1(1), 0i32, 0i32)
 [ir] n_y978_ir   } else { !! INSERT
 [ir] n_y978_ir     OpClearVector(it(0))
@@ -1323,3 +1323,43 @@ done
 --- lacks said1
 [copy-view] fn=n_
 --- same out0 out1
+=== a_walk_beside_a_record_of_another_owner_is_a_view
+--- file m.loft
+struct Node { v: integer, tags: vector<integer>, next: Node? }
+struct Holder { n: Node, name: text }
+fn walk_a(root: Node) -> integer {
+  h = Holder { n: Node { v: 0, tags: [], next: null }, name: "h" };
+  cur: Node? = root;
+  s = 0;
+  #ends "the list has an end"
+  while cur != null {
+    s += cur.v;
+    h.n.v = s;
+    h.n.tags += [s];
+    cur = cur.next;
+  }
+  s * 100 + len(h.n.tags) * 10 + h.n.v
+}
+fn walk_b(root: Node) -> integer {
+  h = Node { v: 0, tags: [], next: null };
+  cur: Node? = root;
+  s = 0;
+  #ends "the list has an end"
+  while cur != null {
+    s += cur.v;
+    h.v = s;
+    h.tags += [s];
+    cur = cur.next;
+  }
+  s * 100 + len(h.tags) * 10 + h.v
+}
+fn main() {
+  t = Node { v: 1, tags: [], next: Node { v: 2, tags: [], next: Node { v: 4, tags: [], next: null } } };
+  println("{walk_a(t)} {walk_b(t)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_COPY_VIEW=1 --interpret m.loft >out 2>said
+--- has out
+737 737
+--- has said
+[copy-view] fn=n_walk_a local=cur WALKS its source as a view
+[copy-view] fn=n_walk_b local=cur WALKS its source as a view

@@ -695,6 +695,50 @@ pub fn mine(a: ir::Node, wx: WalkCx) -> boolean {
   }
 }
 
+// The local an operand names a record through: itself, or the root of a field read, a child
+// read or a linked tagged child's payload read (`@C182`) rooted at it; -1 for anything else.
+pub fn operand_root(b: ir::Bundle, a: ir::Node) -> integer {
+  match unspan(a) {
+    NdVar { n } => n,
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if (nm == "OpGetField" || nm == "OpRefFromChildRec") && len(args) > 0 { operand_root(b, args[0]!) } else { -1 }
+    },
+    NdIf { cond, t, f } => if binds::tag_read_payload(b, cond, t, f) { operand_root(b, t) } else { -1 },
+    _ => -1
+  }
+}
+
+// A local of the frame that is neither the cursor, a step nor a source, and no parameter.
+fn other_local(f: ir::Function, x: integer, wx: WalkCx, sources: vector<integer>) -> boolean {
+  x != wx.t && !own::has(wx.steps, x) && !own::has(sources, x) && !own::is_argument(f, x)
+}
+
+fn other_owner(f: ir::Function, x: integer, wx: WalkCx, sources: vector<integer>) -> boolean {
+  other_local(f, x, wx, sources) && walk_record(tp(f, x)) >= 0 && len(walk_deps(tp(f, x))) == 0
+}
+
+// Is `a` rooted at an owner of another store, or at a view whose every dep is one?  Then what the call writes lands there.
+fn foreign_owner(b: ir::Bundle, f: ir::Function, a: ir::Node, wx: WalkCx, sources: vector<integer>) -> boolean {
+  x = operand_root(b, a);
+  if x < 0 {
+    return false;
+  }
+  if other_owner(f, x, wx, sources) {
+    return true;
+  }
+  if !other_local(f, x, wx, sources) || walk_record(tp(f, x)) < 0 {
+    return false;
+  }
+  deps = walk_deps(tp(f, x));
+  for d in deps {
+    if !other_owner(f, d, wx, sources) {
+      return false;
+    }
+  }
+  len(deps) > 0
+}
+
 pub fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args: vector<ir::Node>, wx: WalkCx, sources: vector<integer>) -> text {
   def = b.data.definitions[op]!;
   nm = def.name;
@@ -711,11 +755,7 @@ pub fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, a
   if owners_only && len(reaching) > 0 {
     all = true;
     for a in reaching {
-      foreign = match unspan(a) {
-        NdVar { n: x } => x != wx.t && !own::has(wx.steps, x) && !own::has(sources, x) && !own::is_argument(f, x) && walk_record(tp(f, x)) >= 0 && len(walk_deps(tp(f, x))) == 0,
-        _ => false
-      };
-      if !foreign {
+      if !foreign_owner(b, f, a, wx, sources) {
         all = false;
       }
     }
