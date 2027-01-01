@@ -25,7 +25,7 @@ use own;
 use cgen_hoist;
 use cgen_decode_view;
 use cgen_decode_structure;
-use cgen_scalar;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -33,7 +33,7 @@ use cgen_w::*;
 // view of the field in place; anything else is evaluated as `arg_with` does.
 pub fn text_read(x: Cx, w: W, a: ir::Node, later_writes: boolean, ind: integer) -> E {
   field = match loop_shape::unspan(a) {
-    NdCall { def_nr, args } => len(args) == 2 && cgen_fn::def_name(x.b, def_nr) == "OpGetText",
+    NdCall { def_nr, args } => len(args) == 2 && cgen_ask::def_name(x.b, def_nr) == "OpGetText",
     _ => false,
   };
   if !field || later_writes || (env_variable("LOFT_NO_FIELD_VIEW") ?? "0") != "0" {
@@ -49,7 +49,7 @@ pub fn text_read(x: Cx, w: W, a: ir::Node, later_writes: boolean, ind: integer) 
 fn text_operand(x: Cx, w: W, args: vector<ir::Node>, i: integer, ind: integer) -> E {
   later_writes = false;
   for j in i + 1..len(args) {
-    if cgen_fn::may_write(x.b, args[j]!) {
+    if cgen_ask::may_write(x.b, args[j]!) {
       later_writes = true;
     }
   }
@@ -156,7 +156,7 @@ fn format_into_dest(x: Cx, w: W, dest: ir::Node, val: ir::Node, ind: integer) ->
     }
     fits = match loop_shape::unspan(op) {
       NdCall { def_nr, args } => {
-        name = cgen_fn::def_name(x.b, def_nr);
+        name = cgen_ask::def_name(x.b, def_nr);
         ok = (name.starts_with("OpFormat") || name.starts_with("OpAppend")) && len(args) > 0 && loop_shape::var_of(loop_shape::unspan(args[0])) == work;
         for a in args {
           if a#index > 0 && reads_any(a, work, dest_vars) {
@@ -202,11 +202,11 @@ fn format_long(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) ->
     return none();
   }
   dest = text_dest(w, args[0]);
-  radix = cgen_scalar::int_literal(args[2]);
-  token = cgen_scalar::int_literal(args[4]);
+  radix = cgen_ask::int_literal(args[2]);
+  token = cgen_ask::int_literal(args[4]);
   plus = bool_literal(args[5]);
   note = bool_literal(args[6]);
-  dir = cgen_scalar::int_literal(args[7]);
+  dir = cgen_ask::int_literal(args[7]);
   if radix == null || token == null || dir == null || plus < 0 || note < 0 {
     refuse(w, "{name} with a computed format");
     return none();
@@ -288,8 +288,8 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
       return none();
     }
     dest = text_dest(w, args[0]);
-    dir = cgen_scalar::int_literal(args[3]);
-    token = cgen_scalar::int_literal(args[4]);
+    dir = cgen_ask::int_literal(args[3]);
+    token = cgen_ask::int_literal(args[4]);
     if dir == null || token == null {
       refuse(w, "OpFormatText with a computed format");
       return none();
@@ -301,7 +301,7 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
   }
   if (name == "OpFormatFloat" || name == "OpFormatSingle") && count == 7 {
     dest = text_dest(w, args[0]);
-    token = cgen_scalar::int_literal(args[4]);
+    token = cgen_ask::int_literal(args[4]);
     plus = bool_literal(args[5]);
     if token == null || plus < 0 {
       refuse(w, "{name} with a computed format");
@@ -448,7 +448,7 @@ fn viewable_arm(x: Cx, w: W, arm: ir::Node, slices: boolean) -> boolean {
     NdText { s: _ } => true,
     NdVar { n } => (w.shapes[n] ?? "") == "text" && (w.borrowed[n] ?? false),
     NdCall { def_nr, args } => {
-      if !slices || cgen_fn::def_name(x.b, def_nr) != "OpGetTextSub" || len(args) != 3 {
+      if !slices || cgen_ask::def_name(x.b, def_nr) != "OpGetTextSub" || len(args) != 3 {
         return false;
       }
       match loop_shape::unspan(args[0]) {
@@ -515,7 +515,7 @@ pub fn text_tail_view(x: Cx, w: W, node: ir::Node, ind: integer, done: &boolean)
     NdBlock { block } => block[0].operators,
     _ => return none(),
   };
-  if (env_variable("LOFT_NO_C_TAIL_VIEW") ?? "0") != "0" || cgen_fn::tail_capture(x.b, w, ops) >= 0 {
+  if (env_variable("LOFT_NO_C_TAIL_VIEW") ?? "0") != "0" || cgen_ask::tail_capture(x.b, w, ops) >= 0 {
     return none();
   }
   at = -1;
@@ -596,7 +596,7 @@ pub fn borrowed_bind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
       // no store, so the bytes stay where they are for as long as the variable is read.
       // A lazy loop's piece and a split table's are their own readers' (`lazy_split_op`,
       // `split_tab_op`).
-      if cgen_fn::def_name(x.b, def_nr) == "OpGetText" && len(args) == 2 && !cgen_lazy::piece_read(x, w, args[0]!) {
+      if cgen_ask::def_name(x.b, def_nr) == "OpGetText" && len(args) == 2 && !cgen_lazy::piece_read(x, w, args[0]!) {
         // `@FR-R-DecodeView`'s structure clause: a text leaf of a position.
         if w.ps.mode != PS_NONE {
           w.field_view = true;
@@ -609,7 +609,7 @@ pub fn borrowed_bind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
           }
         }
         span = cgen_decode_view::text_spare(x, w, args[0]!, args[1]!);
-        fld = cgen_scalar::literal(w, args[1], "field") ?? return;
+        fld = cgen_ask::literal(w, args[1], "field") ?? return;
         held_before = len(w.pending);
         r = cgen_fn::expr(x, w, args[0], ind);
         if w.why != "" {
@@ -680,7 +680,7 @@ fn borrowed_assign(x: Cx, w: W, var: integer, value: ir::Node, view: text, ind: 
 // number shows through.
 fn held_texts(w: W) -> vector<text> {
   texts: vector<text> = [];
-  order = cgen_fn::c_order(w.ranks);
+  order = cgen_ask::c_order(w.ranks);
   for v in order {
     if w.shapes[v] == "text" && !w.params[v]! && !w.links[v]! && !w.borrowed[v]! && !w.undeclared[v]! {
       texts += [w.names[v]!];

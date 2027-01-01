@@ -44,8 +44,8 @@ use per_file;
 use cgen_units;
 use cgen_link;
 use cgen_wide_ledger;
-use cgen_ref;
 use lower;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -362,7 +362,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
             args += ["loft_ref_null(cx)"];
           } else {
             buf = "loft_main_ret{a#index}";
-            pre += "loft_ref {buf} = loft_ref_null(cx); loft_database_typed(cx, &{buf}, {cgen_ref::enum_parent_size(b, tp)}, {tp}); ";
+            pre += "loft_ref {buf} = loft_ref_null(cx); loft_database_typed(cx, &{buf}, {cgen_ask::enum_parent_size(b, tp)}, {tp}); ";
             args += [buf];
             post += "loft_free_ref(cx, {buf}); ";
           }

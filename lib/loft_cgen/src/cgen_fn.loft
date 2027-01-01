@@ -15,7 +15,6 @@
 // call of a function and every other shape are refused by name.
 
 use ir;
-use el_ir;
 use binds;
 use opt_apart_value;
 use cgen_transient;
@@ -45,8 +44,6 @@ use cgen_clibs;
 use cgen_par;
 use cgen_store;
 use cgen_gen;
-use lower;
-use type_names;
 use cgen_file;
 use cgen_texts;
 use cgen_natives;
@@ -86,24 +83,14 @@ use opt_apart_records;
 use opt_apart_vector;
 use cgen_scalar;
 use cgen_seen;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
-
-// Is `code` one identifier: letters, digits and underscores only?
-fn identifier(code: text) -> boolean {
-  for i in 0..code.size() {
-    b = code.byte_at(i);
-    if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95) {
-      return false;
-    }
-  }
-  true
-}
 
 // `a op b` for two integers or booleans (`compare`): a variable compared with itself has a
 // fixed answer, and C compilers reject the tautology.
 fn compared(a: text, op: text, b: text) -> E {
-  if a == b && identifier(a) {
+  if a == b && cgen_ask::identifier(a) {
     same = op == "==" || op == "<=" || op == ">=";
     return E { code: if same { "1" } else { "0" }, kind: K_COND };
   }
@@ -139,44 +126,6 @@ pub fn site(w: W) -> text {
   "{c_string(w.file)}, {at}"
 }
 
-// The name of the definition a call names, or "" out of range.
-fn def_name(b: ir::Bundle, d: integer) -> text {
-  if d < 0 || d >= len(b.data.definitions) {
-    return "";
-  }
-  b.data.definitions[d]!.name
-}
-
-// `may_write`: may evaluating `v` write a variable?  A statement, a block or a call that is
-// not a pure operator may.
-fn may_write(b: ir::Bundle, v: ir::Node) -> boolean {
-  match loop_shape::unspan(v) {
-    NdVar { n: _ } => false,
-    NdInt { n: _ } => false,
-    NdLong { n: _ } => false,
-    NdBoolean { b: _ } => false,
-    NdText { s: _ } => false,
-    NdFloat { f: _ } => false,
-    NdSingle { f: _ } => false,
-    NdEnum { ord: _, tp: _ } => false,
-    NdNull => false,
-    NdTupleGet { var: _, idx: _ } => false,
-    NdFnRef { def_nr: _, var: _, t: _ } => false,
-    NdCall { def_nr, args } => {
-      if !def_name(b, def_nr).starts_with("Op") {
-        return true;
-      }
-      for a in args {
-        if may_write(b, a) {
-          return true;
-        }
-      }
-      false
-    },
-    _ => true,
-  }
-}
-
 // The text locals of `d` nothing uses: never placed in a scope by the scope pass and never
 // named in the body (a text is named only by `NdVar` and `NdSet`; the other carriers of a
 // variable number are a tuple's, a function value's and an iterator's).  A shipped build
@@ -197,228 +146,9 @@ fn unused_texts(d: ir::Body) -> vector<boolean> {
   }]
 }
 
-// Each variable's rank among the variables of definition `d` C writes, -1 for a work text it
-// never writes (`fnref_only_texts`): the one numbering every C name of a variable takes
-// (`Cx::c_rank`, `var_name`).
-pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
-  if el_ir::renumbers_vars() {
-    return ranks_by_code(x.b, x.b.data.bodies[d]!);
-  }
-  out: vector<integer> = [];
-  next = 0;
-  for s in unwritten_vars(x.b, x.b.data.bodies[d]!) {
-    if s {
-      out += [-1];
-    } else {
-      out += [next];
-      next += 1;
-    }
-  }
-  out
-}
-
-// The variables C never writes: `fnref_only_texts`, and the empty entry a local moved past the
-// arguments leaves behind (`Function::is_moved_from`).
-fn unwritten_vars(b: ir::Bundle, d: ir::Body) -> vector<boolean> {
-  [for f in fnref_only_texts(b, d) {
-    v = d.variables.variables[f#index]!;
-    f || (v.made && own::label_of(v).starts_with("__moved_"))
-  }]
-}
-
-// `c_ranks`: the arguments, then each local where the body first uses
-// it, then those only a release or an init names, then the ones it never names.  The last two by
-// what C writes of them, their name and type: a number decides only between two that print alike.
-fn ranks_by_code(b: ir::Bundle, d: ir::Body) -> vector<integer> {
-  vs = d.variables.variables;
-  count = len(vs);
-  o = el_ir::VarOrder { seen: [for v in vs { v.argument }], vars: [for v in vs if v.argument { v#index }] };
-  code = d.code[0] ?? ir::NdNull;
-  frees: vector<integer> = [];
-  for f in b.data.definitions {
-    if f.name == "OpFreeRef" || f.name == "OpFreeRefIfDistinct" || f.name == "OpFreeRefTag" || f.name == "OpStoreTag" || f.name == "OpDistinctStore" {
-      frees += [f#index];
-    }
-  }
-  el_ir::vars_by_use(o, code, frees);
-  el_ir::vars_by_use(o, code, []);
-  order: vector<integer> = [for v in o.vars if v < count { v }];
-  used = el_ir::places_of(order, count);
-  rest: vector<text> = [];
-  for v in vs {
-    if used[v#index]! < 0 {
-      rest += ["{trimmed_name(v.name)}\x01{type_names::type_name(b, v.type_def[0] ?? ir::TyVoid)}\x01{v#index:05}"];
-    }
-  }
-  rest.sort();
-  for key in rest {
-    order += [(key[key.size() - 5..key.size()] as integer?) ?? 0];
-  }
-  skip = unwritten_vars(b, d);
-  out: vector<integer> = [for _ in vs { -1 }];
-  next = 0;
-  for v in order {
-    if !skip[v]! {
-      out[v] = next;
-      next += 1;
-    }
-  }
-  out
-}
-
-// `name` without the digits and underscores it ends in.
-fn trimmed_name(name: text) -> text {
-  end = name.size();
-  #decreases end
-  while end > 0 && (name.byte_at(end - 1) == 95 || (name.byte_at(end - 1) >= 48 && name.byte_at(end - 1) <= 57)) {
-    end -= 1;
-  }
-  name[0..end]
-}
-
-// The variables of a function in the order C declares them (`Cx::c_order`): by rank,
-// those without one last.
-pub fn c_order(ranks: vector<integer>) -> vector<integer> {
-  if !el_ir::renumbers_vars() {
-    return [for r in ranks { r#index }];
-  }
-  keys: vector<integer> = [for r in ranks { (if r < 0 { 65535 } else { r }) * 65536 + r#index }];
-  keys.sort();
-  [for k in keys { k % 65536 }]
-}
-
 // The texts either set leaves undeclared.
 fn either_texts(a: vector<boolean>, c: vector<boolean>) -> vector<boolean> {
   [for f in a { f || (c[f#index] ?? false) }]
-}
-
-// How many of a call's arguments a call through a function value of parameter types `ps` hands
-// its target: the visible parameters, then a `&boolean` flag for each one the type writes
-// `#break` (`@FR-I-Break`).  The arguments after them, the hidden `&text` work buffers the IR
-// mints for the widest function of the signature, are not written (`call_ref`).
-fn call_ref_kept(ps: vector<ir::TypeT>) -> integer {
-  n = len(ps);
-  for p in ps {
-    if (match cgen_types::base(opt_names::peel_link(p)) { TyIterator { step: _, inner: _, keeps } => (keeps & 4) != 0, _ => false }) {
-      n += 1;
-    }
-  }
-  n
-}
-
-// Count, per variable, every mention in `v` (`all`) and the inert ones: a clear to `""` and an
-// `OpFreeText` (`inert`).
-fn count_mentions(b: ir::Bundle, v: ir::Node, all: vector<integer>, inert: vector<integer>) {
-  opt_non_sentinel::walk(v, fn(n: ir::Node) {
-    match n {
-      NdVar { n: y } => { all[y] += 1; },
-      NdSet { var: y, inner } => {
-        all[y] += 1;
-        if (match loop_shape::unspan(inner) { NdText { s } => s == "", _ => false }) {
-          inert[y] += 1;
-        }
-      },
-      _ => {},
-    }
-    freed = cgen_cold::text_free(b, n);
-    if freed >= 0 {
-      inert[freed] += 1;
-    }
-  });
-}
-
-// `@FR-R-WorkBuffer`'s function-value clause, on `--native`: the work texts of `d` that exist
-// only for the hidden tail of its calls through a function value: every mention is in an argument after `call_ref_kept`, a clear to `""`, or an
-// `OpFreeText`.  The C call hands only the kept arguments, so such a text is never read and is
-// not declared, held, cleared or parked, as `unused_texts` leaves its texts.  Its count follows
-// the widest function of the signature in the whole program, so leaving it out also keeps a
-// file's C the same built alone or with the whole program (@PLN249 Q14).  A tail that holds a
-// call through a function value of its own declines the function.
-// `LOFT_NO_FNREF_TEXT_DROP=1` writes them.
-fn fnref_only_texts(b: ir::Bundle, d: ir::Body) -> vector<boolean> {
-  count = len(d.variables.variables);
-  none = [for _ in 0..count { false }];
-  if (env_variable("LOFT_NO_FNREF_TEXT_DROP") ?? "0") != "0" {
-    return none;
-  }
-  all = [for _ in 0..count { 0 }];
-  inert = [for _ in 0..count { 0 }];
-  count_mentions(b, d.code[0]!, all, inert);
-  tails: vector<ir::Node> = [];
-  opt_non_sentinel::walk(d.code[0]!, fn(n: ir::Node) {
-    match n {
-      NdCallRef { var: fv, args } => {
-        match cgen_types::base(d.variables.variables[fv]!.type_def[0] ?? ir::TyVoid) {
-          TyFunction { args: ps, result: _, dep: _, consts: _ } => {
-            kept = call_ref_kept(ps);
-            for a in args {
-              if a#index >= kept {
-                tails += [a];
-              }
-            }
-          },
-          _ => {},
-        }
-      },
-      _ => {},
-    }
-  });
-  in_tail = [for _ in 0..count { 0 }];
-  inert_in_tail = [for _ in 0..count { 0 }];
-  nested = [false];
-  for t in tails {
-    count_mentions(b, t, in_tail, inert_in_tail);
-    opt_non_sentinel::walk(t, fn(n: ir::Node) {
-      match n {
-        NdCallRef { var: _, args: _ } => { nested[0] = true; },
-        _ => {},
-      }
-    });
-  }
-  if nested[0]! {
-    return none;
-  }
-  [for v in d.variables.variables {
-    i = v#index;
-    tail = in_tail[i]!;
-    tail > 0 && !v.argument && starts_with(v.name, "__work")
-      && cgen_types::base(v.type_def[0] ?? ir::TyVoid) is TyText
-      && all[i]! == tail + inert[i]! - inert_in_tail[i]!
-  }]
-}
-
-// Does `v` name variable `x` — read it, assign it — or call through a function value?
-fn names_var(v: ir::Node, x: integer) -> boolean {
-  hit = [false];
-  opt_non_sentinel::walk(v, fn(n: ir::Node) {
-    match n {
-      NdVar { n: y } => { if y == x { hit[0] = true; } },
-      NdSet { var: y, inner: _ } => { if y == x { hit[0] = true; } },
-      NdCallRef { var: _, args: _ } => { hit[0] = true; },
-      _ => {},
-    }
-  });
-  hit[0]!
-}
-
-// `may_write_var`: may evaluating `v` write variable `x`?  A parameter may share what it names,
-// and a `&` local reads the place another name writes (@PLN236 P15-D5, `@FR-E-Left`;
-// `LOFT_NO_OPERAND_LINK_WRITE=1` reads it in place again).
-fn may_write_var(b: ir::Bundle, w: W, v: ir::Node, x: integer) -> boolean {
-  if !may_write(b, v) {
-    return false;
-  }
-  // A borrowed text is a view of bytes another name may rewrite — unless every bind of it
-  // is a literal.
-  if w.params[x]! || ((w.borrowed[x] ?? false) && !(w.literal_views[x] ?? false)) {
-    return true;
-  }
-  fv = b.data.bodies[w.index]!.variables;
-  xt = if x < len(fv.variables) { fv.variables[x]!.type_def[0] ?? ir::TyVoid } else { ir::TyVoid };
-  if env_variable("LOFT_NO_OPERAND_LINK_WRITE") == null && cgen_types::base(xt) is TyRefVar {
-    return true;
-  }
-  names_var(v, x)
 }
 
 // Every routine below takes the unit's context `x` and the function's writer `w` first.
@@ -431,8 +161,8 @@ pub fn arg(x: Cx, w: W, args: vector<ir::Node>, i: integer, ind: integer) -> E {
   later_writes = false;
   for j in i + 1..len(args) {
     hit = match bare_operand {
-      NdVar { n } => may_write_var(x.b, w, args[j]!, n),
-      _ => may_write(x.b, args[j]!),
+      NdVar { n } => cgen_ask::may_write_var(x.b, w, args[j]!, n),
+      _ => cgen_ask::may_write(x.b, args[j]!),
     };
     if hit {
       later_writes = true;
@@ -530,49 +260,6 @@ fn literal32(v: ir::Node, e: E) -> E {
   }
 }
 
-// `call_operator`: a bare `null` argument is the null of the operand's declared type, as the
-// bytecode pushes it (`OpSetDbRef(g, 0, null)`, `OpPushInt(v, null)`) — `typed_null`.
-fn typed_nulls(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> vector<ir::Node> {
-  any = false;
-  for a in args {
-    if loop_shape::unspan(a) == NdNull {
-      any = true;
-    }
-  }
-  if !any {
-    return args;
-  }
-  attrs = b.data.definitions[d]!.attributes;
-  out: vector<ir::Node> = [];
-  for a in args {
-    i = a#index;
-    op = "";
-    if loop_shape::unspan(a) == NdNull && i < len(attrs) {
-      op = match binds::base(attrs[i]!.typedef[0] ?? ir::TyVoid) {
-        TyInteger { spec: _ } => "OpConvIntFromNull",
-        TyFloat => "OpConvFloatFromNull",
-        TySingle => "OpConvSingleFromNull",
-        TyText { dep: _ } => "OpConvTextFromNull",
-        TyBoolean => "OpConvBoolFromNull",
-        TyCharacter => "OpConvCharacterFromNull",
-        TyReference { n: _, dep: _ } => "OpNullRefSentinel",
-        TyVector { inner: _, dep: _ } => "OpNullRefSentinel",
-        TySorted { n: _, keys: _, dep: _ } => "OpNullRefSentinel",
-        TyHash { n: _, names: _, dep: _ } => "OpNullRefSentinel",
-        TyIndex { n: _, keys: _, dep: _ } => "OpNullRefSentinel",
-        TyRadix { n: _, names: _, dep: _ } => "OpNullRefSentinel",
-        TyTrie { n: _, key: _, dep: _ } => "OpNullRefSentinel",
-        TyEnum { n: _, is_ref, dep: _ } => if is_ref { "OpNullRefSentinel" } else { "" },
-        TyIterator { step: _, inner: _ } => "OpNullRefSentinel",
-        _ => "",
-      };
-    }
-    nr = if op == "" { -1 } else { lower::find(b, op) ?? -1 };
-    out += [if nr >= 0 { ir::NdCall { def_nr: nr, args: [] } } else { a }];
-  }
-  out
-}
-
 // An operator call (`operator`): the plain form where the range proof holds, else the checked
 // helper; a comparison; the boolean operators.
 // WIDTH32.md — `OpNarrow32(x)`, the 32-bit regime's arithmetic (`narrow32`): `x` computed and
@@ -585,7 +272,7 @@ fn narrow32(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
   match node {
     NdInt { n } => if n != -2147483648 { return E { code: "INT32_C({n})", kind: K_INT32 }; },
     NdCall { def_nr, args } => {
-      name = def_name(x.b, def_nr);
+      name = cgen_ask::def_name(x.b, def_nr);
       if name == "OpCastIntFromSingle" && len(args) == 1 && !cgen_types::no_c_int32() {
         a = expr(x, w, args[0]!, ind);
         return E { code: "loft_s2i32_at(cx, {as_single(w, a)}, {site(w)})", kind: K_INT32 };
@@ -838,7 +525,7 @@ fn divides(b: ir::Bundle, f: integer) -> boolean {
   opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {
     match n {
       NdCall { def_nr, args } => {
-        name = def_name(b, def_nr);
+        name = cgen_ask::def_name(b, def_nr);
         if (name == "OpRemInt" || name == "OpDivInt") && len(args) > 1 {
           match loop_shape::unspan(args[1]) {
             NdInt { n: _ } => hit[0] = true,
@@ -934,7 +621,7 @@ fn null_select(x: Cx, w: W, cond: ir::Node, t: ir::Node, e: ir::Node, ind: integ
     return "";
   }
   single = [false];
-  v = null_default(x.b, cond, t, e, single);
+  v = cgen_ask::null_default(x.b, cond, t, e, single);
   if v < 0 || len(w.select_at) == 0 {
     return "";
   }
@@ -943,51 +630,6 @@ fn null_select(x: Cx, w: W, cond: ir::Node, t: ir::Node, e: ir::Node, ind: integ
   }
   d = expr(x, w, e, ind);
   if single[0]! { "loft_nn_or_f32({w.names[v]!}, {as_single(w, d)})" } else { "loft_nn_or_float({w.names[v]!}, {as_float(w, d)})" }
-}
-
-// `if x != null { x } else { d }` over a float or a single `x`
-// with `d` a literal or a variable: `x` (and in `single[0]` whether it is a single), else -1.
-pub fn null_default(b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node, single: vector<boolean>) -> integer {
-  x = -1;
-  match loop_shape::unspan(cond) {
-    NdCall { def_nr, args } => {
-      name = def_name(b, def_nr);
-      if len(args) != 1 || !(name == "OpConvBoolFromSingle" || name == "OpConvBoolFromFloat") {
-        return -1;
-      }
-      single[0] = name == "OpConvBoolFromSingle";
-      x = match loop_shape::unspan(args[0]) { NdVar { n } => n, _ => -1 };
-    },
-    _ => return -1
-  }
-  y = match loop_shape::unspan(t) { NdVar { n } => n, _ => -2 };
-  cheap = match loop_shape::unspan(e) { NdFloat => true, NdSingle => true, NdVar => true, _ => false };
-  if x >= 0 && x == y && cheap { x } else { -1 }
-}
-
-// Is `v` a number read from a vector's element at one of
-// `counters`?
-pub fn element_at_counter(b: ir::Bundle, v: ir::Node, counters: vector<integer>) -> boolean {
-  match loop_shape::unspan(v) {
-    NdCall { def_nr, args } => {
-      name = def_name(b, def_nr);
-      if !(name == "OpGetFloat" || name == "OpGetSingle") || len(args) == 0 {
-        return false;
-      }
-      match loop_shape::unspan(args[0]) {
-        NdCall { def_nr: elem, args: at } => {
-          en = def_name(b, elem);
-          if !(en == "OpGetVector" || en == "OpGetVectorNullable") || len(at) < 3 {
-            return false;
-          }
-          i = match loop_shape::unspan(at[2]) { NdVar { n } => n, _ => -1 };
-          i >= 0 && counters.contains(i)
-        },
-        _ => false
-      }
-    },
-    _ => false
-  }
 }
 
 // A call of function `d` (`call`): its arguments evaluated in order, then the function or the
@@ -1001,7 +643,7 @@ fn vr_args_after(x: Cx, args: vector<ir::Node>, vr_tps: vector<integer>) -> bool
   }
   writer = false;
   for a in args {
-    if !is_tuple_param(vr_tps, a#index) && may_write(x.b, a) {
+    if !is_tuple_param(vr_tps, a#index) && cgen_ask::may_write(x.b, a) {
       writer = true;
     }
   }
@@ -1038,7 +680,7 @@ fn only_reads(b: ir::Bundle, v: ir::Node) -> boolean {
     NdText => true,
     NdNull => true,
     NdCall { def_nr, args } => {
-      if !def_name(b, def_nr).starts_with("OpGet") {
+      if !cgen_ask::def_name(b, def_nr).starts_with("OpGet") {
         return false;
       }
       for a in args {
@@ -1161,7 +803,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   }
   // A record as JSON text (`struct_json_native`).
   if (route == "n_struct_to_json" || route == "n_struct_to_json_pretty") && len(args) == 2 {
-    tp = cgen_scalar::literal(w, args[1], "type") ?? return none();
+    tp = cgen_ask::literal(w, args[1], "type") ?? return none();
     val = expr(x, w, args[0], ind);
     json = temp(w, "text");
     line(w, ind, "loft_text_free(cx, &{json});");
@@ -1348,10 +990,10 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     // dropped argument, a bare null and a function literal are written elsewhere or not at all.
     // `defer`: an argument that may write is evaluated here, in order, never inside the call's
     // own expression — tuple arguments are read after it.
-    later_writes = defer && may_write(x.b, a);
+    later_writes = defer && cgen_ask::may_write(x.b, a);
     for j in i + 1..len(args) {
       plain_j = !linked[j]! && (trc.params >> j) & 1 == 0 && j != trc.dropped && j != vr_dropped && !is_tuple_param(vr_tps, j) && loop_shape::unspan(args[j]!) != NdNull && !(shapes[j]! == "fn" && function_literal(x.b, args[j]!) >= 0);
-      if plain_j && may_write(x.b, args[j]!) {
+      if plain_j && cgen_ask::may_write(x.b, args[j]!) {
         later_writes = true;
       }
     }
@@ -1516,7 +1158,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // `@FR-R-BufferReturn`: a callee that answers its caller's `&text` work buffer fills it
   // through its `__wr` twin, and the call's value is a view of that buffer.
   if ret == "text" && cgen_names::is_plain(t) && !tr_named && !foreign && native == "" && (env_variable("LOFT_NO_BUFFER_RETURN") ?? "0") == "0" {
-    at = answers_work(x.b, d, true);
+    at = cgen_ask::answers_work(x.b, d, true);
     if at >= 0 && at < len(xs) && plain_place(xs[at]!) {
       number_pending(x, w);
       twin = work_twin(x, d);
@@ -1552,67 +1194,18 @@ fn version_callee(x: Cx, w: W, d: integer) -> boolean {
   false
 }
 
-// `@FR-B-RefType-Return`: does argument `a` name a store `loft_ref` rather than a stack variable?
-fn arg_is_store_place_in(b: ir::Bundle, a: ir::Node, store: vector<boolean>) -> boolean {
-  match loop_shape::unspan(a) {
-    NdVar { n } => store[n] ?? false,
-    NdCall { def_nr, args } => {
-      cn = def_name(b, def_nr);
-      if cn == "OpCreateStack" {
-        false
-      } else if cn == "OpVarRef" {
-        lv = if len(args) == 1 { loop_shape::var_of(loop_shape::unspan(args[0]!)) } else { -1 };
-        lv >= 0 && (store[lv] ?? false)
-      } else if cn == "OpGetField" || cn == "OpGetVector" || cn == "OpVectorRef" {
-        true
-      } else {
-        call_returns_store_place_in(b, def_nr, args, store)
-      }
-    },
-    _ => false,
-  }
-}
-
-// `@FR-B-RefType-Return`: does a `-> &scalar` / `-> &text` call `def_nr(xs)` return a store `loft_ref`?
-fn call_returns_store_place_in(b: ir::Bundle, def_nr: integer, xs: vector<ir::Node>, store: vector<boolean>) -> boolean {
-  callee = b.data.definitions[def_nr]!;
-  callee_body = b.data.bodies[def_nr]!;
-  if !callee.returned_ref || len(callee.returned) == 0 || !(cgen_types::base(callee.returned[0]!) is TyRefVar) {
-    return false;
-  }
-  p = cgen_types::returned_ref_param_of(callee);
-  if p >= 0 && p < len(callee.attributes) {
-    match cgen_types::base(callee.attributes[p]!.typedef[0] ?? ir::TyVoid) {
-      TyRefVar { inner: pin } => {
-        pb = cgen_types::base(pin);
-        c = cgen_types::ctype(pb) ?? "";
-        stack_kind = c == "int" || c == "bool" || c == "float" || c == "single" || c == "char" || c == "enum" || c == "text" || (pb is TyTuple);
-        if stack_kind {
-          arg_vars: vector<integer> = [for v in callee_body.variables.variables if v.argument { v#index }];
-          if p < len(arg_vars) && callee_body.variables.variables[arg_vars[p]!]!.store_text_link {
-            return true;
-          }
-          return p < len(xs) && arg_is_store_place_in(b, xs[p]!, store);
-        }
-      },
-      _ => {},
-    }
-  }
-  true
-}
-
 // `place_arg`: a `&` argument that names a store place — a field (`OpGetField`), an element
 // (`OpGetVector`), a store link the caller holds — as the `loft_ref` of the place, for a
 // parameter of a kind a store link carries; "" for a variable.
 fn place_arg(x: Cx, w: W, a: ir::Node, param: ir::TypeT, ind: integer) -> text {
-  if !link_kind(param) {
+  if !cgen_ask::link_kind(param) {
     return "";
   }
   match loop_shape::unspan(a) {
     NdVar { n } => if w.store_links[n] ?? false { return w.raw[n]!; },
     NdCall { def_nr, args } => {
-      name = def_name(x.b, def_nr);
-      if name == "OpGetField" || name == "OpGetVector" || name == "OpVarRef" || call_returns_store_place_in(x.b, def_nr, args, w.store_links) {
+      name = cgen_ask::def_name(x.b, def_nr);
+      if name == "OpGetField" || name == "OpGetVector" || name == "OpVarRef" || cgen_ask::call_returns_store_place_in(x.b, def_nr, args, w.store_links) {
         e = expr(x, w, a, ind);
         t = temp(w, "ref");
         line(w, ind, "{t} = {as_ref(w, e)};");
@@ -1651,7 +1244,7 @@ fn link_arg(x: Cx, w: W, a: ir::Node, shape: text, first: boolean, ind: integer)
       return link_arg(x, w, ops[len(ops) - 1], shape, false, ind);
     },
     NdCall { def_nr, args } => {
-      name = def_name(x.b, def_nr);
+      name = cgen_ask::def_name(x.b, def_nr);
       if name != "OpCreateStack" {
         // A field, an element or another link's place goes to a twin that takes a place.
         refuse(w, if first && (name == "OpGetField" || name == "OpGetVector" || name == "OpVarRef") { "a store place handed to a & parameter" } else { "a link made by {name}" });
@@ -1672,7 +1265,7 @@ fn link_arg(x: Cx, w: W, a: ir::Node, shape: text, first: boolean, ind: integer)
               refuse(w, "a link to a member of another shape");
               return "";
             }
-            target = stack_target(x.b, w, a);
+            target = cgen_ask::stack_target(x.b, w, a);
             if target == "" {
               refuse(w, "a link to a tuple member it cannot name");
             }
@@ -1695,7 +1288,7 @@ fn link_arg(x: Cx, w: W, a: ir::Node, shape: text, first: boolean, ind: integer)
       v = n;
     },
     _ => {
-      refuse(w, "a link to the value {construct(loop_shape::unspan(a))}");
+      refuse(w, "a link to the value {cgen_ask::construct(loop_shape::unspan(a))}");
       return "";
     },
   }
@@ -1704,89 +1297,6 @@ fn link_arg(x: Cx, w: W, a: ir::Node, shape: text, first: boolean, ind: integer)
     return "";
   }
   var_addr(w, v)
-}
-
-// Is `v` the null text — `OpConvTextFromNull()`, what `return null` is in a text function?
-fn is_null_text(b: ir::Bundle, v: ir::Node) -> boolean {
-  match loop_shape::unspan(v) {
-    NdCall { def_nr, args } => len(args) == 0 && def_name(b, def_nr) == "OpConvTextFromNull",
-    _ => false,
-  }
-}
-
-// Does `v` answer the work buffer `param` (`answers`): the parameter itself, the null text,
-// or — through blocks — a block ending in one of those?
-fn answers(b: ir::Bundle, v: ir::Node, param: integer, through: boolean) -> boolean {
-  match loop_shape::unspan(v) {
-    NdVar { n } => n == param,
-    NdBlock { block } => {
-      if through && is_null_text(b, v) {
-        return true;
-      }
-      ops = block[0].operators;
-      through && len(ops) > 0 && answers(b, ops[len(ops) - 1], param, true)
-    },
-    _ => through && is_null_text(b, v),
-  }
-}
-
-// `answers_work`: the place among `d`'s parameters of the one `&text` work buffer every exit of it
-// answers; -1 for any other function.  `through` also where an exit is a block whose last value
-// names the buffer (a format or a concatenation written into it, `@FR-R-BufferReturn`).
-fn answers_work(b: ir::Bundle, d: integer, through: boolean) -> integer {
-  if d < 0 || d >= len(b.data.definitions) {
-    return -1;
-  }
-  def = b.data.definitions[d]!;
-  def_body = b.data.bodies[d]!;
-  if !def.name.starts_with("n_") || !binds::has_code(def_body) || len(def.returned) == 0 || (cgen_types::ctype(def.returned[0]!) ?? "") != "text" {
-    return -1;
-  }
-  at = -1;
-  param = -1;
-  pos = 0;
-  for v in def_body.variables.variables {
-    if !v.argument {
-      continue;
-    }
-    work = match cgen_types::base(v.type_def[0]!) {
-      TyRefVar { inner } => (cgen_types::ctype(inner) ?? "") == "text",
-      _ => false,
-    };
-    if work {
-      if at >= 0 {
-        return -1;
-      }
-      at = pos;
-      param = v#index;
-    }
-    pos += 1;
-  }
-  if at < 0 {
-    return -1;
-  }
-  ok = [true];
-  opt_non_sentinel::walk(def_body.code[0]!, fn(n: ir::Node) {
-    match n {
-      NdReturn { inner } => { if !answers(b, inner, param, through) { ok[0] = false; } },
-      _ => {},
-    }
-  });
-  tail_ok = match def_body.code[0]! {
-    NdBlock { block } => {
-      ops = block[0].operators;
-      if len(ops) == 0 {
-        return -1;
-      }
-      match loop_shape::unspan(ops[len(ops) - 1]) {
-        NdReturn { inner } => answers(b, inner, param, through),
-        NdVar { n } => n == param,
-        _ => false,
-      }
-    },
-    _ => return -1,
-  };
-  if ok[0]! && tail_ok { at } else { -1 }
 }
 
 // Is `code` a C place that reads the same twice and does nothing else — `name`, `&name`,
@@ -1798,7 +1308,7 @@ fn plain_place(code: text) -> boolean {
   } else if code.starts_with("&") {
     inner = code[1..code.size()];
   }
-  inner != "" && identifier(inner)
+  inner != "" && cgen_ask::identifier(inner)
 }
 
 // Is `arg` a work buffer made for this one call — the IR's default reference
@@ -1837,7 +1347,7 @@ fn work_twin(x: Cx, d: integer) -> text {
   x.work_twins[d] = 2;
   def = &x.b.data.definitions[d]!;
   def_body = &x.b.data.bodies[d]!;
-  at = answers_work(x.b, d, true);
+  at = cgen_ask::answers_work(x.b, d, true);
   declined = at < 0;
   // `plain_params`: a signature the twin does not take — pointer-passed records, a
   // value-record result, a hidden return buffer, a store text link.
@@ -1903,7 +1413,7 @@ fn work_twin(x: Cx, d: integer) -> text {
   enter = "";
   leave = "";
   if dv_root >= 0 {
-    frame = var_name(def_body.variables.variables[dv_root]!.name, dv_root, c_ranks(x, d)[dv_root]!);
+    frame = var_name(def_body.variables.variables[dv_root]!.name, dv_root, cgen_ask::c_ranks(x, d)[dv_root]!);
     enter = "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n";
     leave = "    cx->dv_frame = dvo;\n";
   }
@@ -2115,7 +1625,7 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
     }
     later_writes = false;
     for j in i + 1..len(shapes) {
-      if !links[j]! && loop_shape::unspan(args[j]!) != NdNull && !(shapes[j]! == "fn" && function_literal(x.b, args[j]!) >= 0) && may_write(x.b, args[j]!) {
+      if !links[j]! && loop_shape::unspan(args[j]!) != NdNull && !(shapes[j]! == "fn" && function_literal(x.b, args[j]!) >= 0) && cgen_ask::may_write(x.b, args[j]!) {
         later_writes = true;
       }
     }
@@ -2205,69 +1715,6 @@ fn assign_tuple(x: Cx, w: W, vals: vector<ir::Node>, target: text, shape: text, 
   }
   for v in vals {
     assign(x, w, v, "{target}.f{v#index}", members[v#index]!, ind);
-  }
-}
-
-// The C shape a compound evaluates to (`shape_of`), for the compounds carried; "" refuses.
-pub fn shape_of(b: ir::Bundle, w: W, v: ir::Node) -> text {
-  match loop_shape::unspan(v) {
-    NdBlock { block } => {
-      if block[0].name == "place_ref_ret" {
-        return w.ret;
-      }
-      if len(block[0].result) == 0 {
-        return "";
-      }
-      if block[0].name == "place_ref_call" {
-        return cgen_types::ctype(opt_names::peel_link(block[0].result[0]!)) ?? "";
-      }
-      cgen_types::ctype(block[0].result[0]!) ?? ""
-    },
-    NdInsert { items } => if len(items) == 0 { "void" } else { shape_of(b, w, items[len(items) - 1]) },
-    NdIf { cond: _, t, f } => {
-      first = shape_of(b, w, t);
-      if first == "void" || first == "" { shape_of(b, w, f) } else { first }
-    },
-    NdInt { n: _ } => "int",
-    NdLong { n: _ } => "int",
-    NdBoolean { b: _ } => "bool",
-    NdEnum { ord: _, tp: _ } => "enum",
-    NdFloat { f: _ } => "float",
-    NdSingle { f: _ } => "single",
-    NdText { s: _ } => "text",
-    NdVar { n } => w.shapes[n] ?? "",
-    NdFnRef { def_nr: _, var: _, t: _ } => "fn",
-    NdFnRefDnr { n: _ } => "int",
-    NdTupleGet { var, idx } => {
-      members = tuple_members(w.shapes[var] ?? "");
-      if idx < len(members) { members[idx]! } else { "" }
-    },
-    NdTuple { items } => {
-      members: vector<text> = [];
-      for i in items {
-        m = shape_of(b, w, i);
-        if m == "" {
-          return "";
-        }
-        members += [m];
-      }
-      "tuple({members.join(",")})"
-    },
-    NdCallRef { var, args: _ } => {
-      match cgen_types::base(b.data.bodies[w.index]!.variables.variables[var]!.type_def[0]!) {
-        TyFunction { args: _, result, dep: _, consts: _ } => cgen_types::ctype(result) ?? "",
-        _ => "",
-      }
-    },
-    NdCall { def_nr, args: _ } => {
-      def = b.data.definitions[def_nr]!;
-      def_body = b.data.bodies[def_nr]!;
-      if def.name.starts_with("Op") {
-        return cgen_scalar::op_shape(def.name);
-      }
-      if len(def.returned) == 0 { "" } else { cgen_types::return_ctype(def, def_body, 0) ?? "" }
-    },
-    _ => "",
   }
 }
 
@@ -2390,7 +1837,7 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
       E { code: place, kind: kind_of(member), tup: if is_tuple(member) || is_ptr(member) { member } else { "" } }
     },
     NdCall { def_nr, args } => {
-      name = def_name(x.b, def_nr);
+      name = cgen_ask::def_name(x.b, def_nr);
       // `@FR-R-DecodeView`'s structure clause: a read of a position.
       if w.ps.mode != PS_NONE {
         ps_done = false;
@@ -2437,7 +1884,7 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
       w.call_kind = cgen_version::call_kind(w, v);
       w.call_site = cgen_version::site_of(v);
       w.vr_fwd = cgen_vr::forward_mark(w, v);
-      out = if !name.starts_with("Op") { call(x, w, def_nr, args, ind) } else { op_call(x, w, name, typed_nulls(x.b, def_nr, args), ind) };
+      out = if !name.starts_with("Op") { call(x, w, def_nr, args, ind) } else { op_call(x, w, name, cgen_ask::typed_nulls(x.b, def_nr, args), ind) };
       w.call_kind = saved_kind;
       w.call_site = saved_site;
       out
@@ -2466,11 +1913,11 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
           return E { code: code, kind: kind_of(shape), tup: if is_tuple(shape) || is_ptr(shape) { shape } else { "" } };
         }
       }
-      refuse(w, "the value {construct(node)}");
+      refuse(w, "the value {cgen_ask::construct(node)}");
       none()
     },
     _ => {
-      refuse(w, "the value {construct(node)}");
+      refuse(w, "the value {cgen_ask::construct(node)}");
       none()
     },
   }
@@ -2478,8 +1925,8 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
 
 // An operator or a call as the ordinary writer writes it, below the hooks of `expr_value`.
 pub fn plain_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
-  name = def_name(x.b, d);
-  if !name.starts_with("Op") { call(x, w, d, args, ind) } else { op_call(x, w, name, typed_nulls(x.b, d, args), ind) }
+  name = cgen_ask::def_name(x.b, d);
+  if !name.starts_with("Op") { call(x, w, d, args, ind) } else { op_call(x, w, name, cgen_ask::typed_nulls(x.b, d, args), ind) }
 }
 
 // A compound read as a value: held in a temporary its statements assign.
@@ -2489,7 +1936,7 @@ fn compound(x: Cx, w: W, node: ir::Node, ind: integer) -> E {
   if chosen {
     return view;
   }
-  shape = shape_of(x.b, w, node);
+  shape = cgen_ask::shape_of(x.b, w, node);
   // What the compound's own statements leave pending is this statement's (`nested`).
   outer = w.pending;
   w.pending = [];
@@ -2523,25 +1970,11 @@ fn compound_value(x: Cx, w: W, node: ir::Node, shape: text, ind: integer) -> E {
   held_value(w, t, shape)
 }
 
-// The first word of a node, for a refusal.
-fn construct(n: ir::Node) -> text {
-  shown = "{n}";
-  cut = shown.size();
-  for i in 0..shown.size() {
-    ch = shown.byte_at(i);
-    if ch == 32 || ch == 40 || ch == 123 {
-      cut = i;
-      break;
-    }
-  }
-  shown[0..cut]
-}
-
 // Is `v` a not-null test of a number (`null_test`)?  Its else is the null's path.
 fn null_test(b: ir::Bundle, v: ir::Node) -> boolean {
   match loop_shape::unspan(v) {
     NdCall { def_nr, args } => {
-      name = def_name(b, def_nr);
+      name = cgen_ask::def_name(b, def_nr);
       len(args) == 1 && (name == "OpConvBoolFromFloat" || name == "OpConvBoolFromSingle" || name == "OpConvBoolFromInt" || name == "OpConvBoolFromLong")
     },
     _ => false,
@@ -2552,7 +1985,7 @@ fn null_test(b: ir::Bundle, v: ir::Node) -> boolean {
 fn int_literal_fallback_value(b: ir::Bundle, cond: ir::Node, e: ir::Node) -> boolean {
   tested = match loop_shape::unspan(cond) {
     NdCall { def_nr, args } => {
-      name = def_name(b, def_nr);
+      name = cgen_ask::def_name(b, def_nr);
       len(args) == 1 && (name == "OpConvBoolFromInt" || name == "OpConvBoolFromLong")
     },
     _ => false,
@@ -2592,46 +2025,6 @@ fn int_literal_fallback(b: ir::Bundle, cond: ir::Node, else_arm: ir::Node) -> bo
   }
 }
 
-// Does `v` yield no value: an operator declared with none (`OpClearVector`, the release a
-// vector local's scope end ends with), or a guarded run of such statements and binds
-// (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value block's
-// value is never one, so the releases after it may be any of these.  A user call is answered
-// by its declared result too; anything else is taken as a value.
-fn yields_nothing(b: ir::Bundle, v: ir::Node) -> boolean {
-  match loop_shape::unspan(v) {
-    // A generator's step and look are declared with no result, since what they answer is the
-    // item's type: both are values.
-    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && (b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid && b.data.definitions[def_nr]!.name != "OpCoroutineNext" && b.data.definitions[def_nr]!.name != "OpCursorPeek",
-    // Either branch may be the empty one: a release guard keeps the store in the first
-    // (`if OpDistinctStore(b, t.0) null else b = null`).
-    NdIf { cond: _, t, f } => {
-      acts = if loop_shape::unspan(f) is NdNull { t } else { f };
-      (loop_shape::unspan(t) is NdNull || loop_shape::unspan(f) is NdNull) && (yields_nothing(b, acts) || loop_shape::unspan(acts) is NdSet)
-    },
-    NdInsert { items } => {
-      for i in items {
-        plain = match loop_shape::unspan(i) {
-          NdSet { var: _, inner: _ } => true,
-          NdLine { n: _ } => true,
-          _ => yields_nothing(b, i),
-        };
-        if !plain {
-          return false;
-        }
-      }
-      true
-    },
-    NdBlock => is_takeover(v),
-    _ => false,
-  }
-}
-
-// Is `v` the block that settles who releases what a returned closure captured
-// (`scope_capture_takeover`)?
-fn is_takeover(v: ir::Node) -> boolean {
-  match loop_shape::unspan(v) { NdBlock { block } => block[0]!.name == "capture takeover", _ => false }
-}
-
 // `target = null` for a value of `shape` (`null_into`).
 fn null_into(w: W, target: text, shape: text, ind: integer) {
   if is_tuple(shape) {
@@ -2660,7 +2053,7 @@ fn null_into(w: W, target: text, shape: text, ind: integer) {
     line(w, ind, "{target} = loft_ref_null(cx);");
   } else if shape == "fn" {
     line(w, ind, "{target} = loft_fn_of(cx, LOFT_NULL);");
-  } else if cgen_transient::is_tr_shape(shape) || is_ptr(shape) {
+  } else if cgen_ask::is_tr_shape(shape) || is_ptr(shape) {
     line(w, ind, "{target} = 0;");
   } else if shape != "void" {
     refuse(w, "a null of shape {shape}");
@@ -2847,7 +2240,7 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
 // an assignment, a free nor a statement that yields nothing; what follows it runs once it is
 // taken.
 fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind: integer) {
-  if tail_capture(x.b, w, ops) >= 0 {
+  if cgen_ask::tail_capture(x.b, w, ops) >= 0 {
     ops_stmt(x, w, ops, ind);
     return;
   }
@@ -2857,8 +2250,8 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
       NdLine { n: _ } => false,
       NdSet { var: _, inner: _ } => false,
       // The place of a release the take-over after it decides.
-      NdNull => o#index + 1 >= len(ops) || !is_takeover(ops[o#index + 1]!),
-      _ => !own::is_release_statement(x.b, o) && !yields_nothing(x.b, o),
+      NdNull => o#index + 1 >= len(ops) || !cgen_ask::is_takeover(ops[o#index + 1]!),
+      _ => !own::is_release_statement(x.b, o) && !cgen_ask::yields_nothing(x.b, o),
     };
     if value {
       at = o#index;
@@ -2888,60 +2281,14 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
   }
 }
 
-// The last statement of `ops` before `end` that is no line marker (and, with `value`, no
-// free); -1 for none.
-fn last_before(b: ir::Bundle, ops: vector<ir::Node>, end: integer, value: boolean) -> integer {
-  at = -1;
-  for o in ops {
-    if o#index >= end {
-      break;
-    }
-    marker = match loop_shape::unspan(o) {
-      NdLine { n: _ } => true,
-      _ => false,
-    };
-    if !marker && !(value && own::is_release_statement(b, o)) {
-      at = o#index;
-    }
-  }
-  at
-}
-
-// `tail_capture`: a value the scopes pass left for the bytecode's evaluation stack — `[value,
-// frees…, return null]`, where the return answers the value still on the stack top.  The
-// position of the value when `ops` ends that way, -1 otherwise; the return is the last
-// statement that is no line marker.
-fn tail_capture(b: ir::Bundle, w: W, ops: vector<ir::Node>) -> integer {
-  if w.ret == "void" {
-    return -1;
-  }
-  ret = last_before(b, ops, len(ops), false);
-  if ret < 0 {
-    return -1;
-  }
-  match loop_shape::unspan(ops[ret]!) {
-    NdReturn { inner } => {
-      if loop_shape::unspan(inner) != NdNull && !own::is_release_statement(b, inner) {
-        return -1;
-      }
-    },
-    _ => { return -1; },
-  }
-  at = last_before(b, ops, ret, true);
-  if at < 0 || shape_of(b, w, ops[at]!) != w.ret {
-    return -1;
-  }
-  at
-}
-
 // `ops` for their effect, returning the value a `tail_capture` names (`ops_stmt`).
 fn ops_stmt(x: Cx, w: W, ops: vector<ir::Node>, ind: integer) {
-  at = tail_capture(x.b, w, ops);
+  at = cgen_ask::tail_capture(x.b, w, ops);
   if at < 0 {
     stmts(x, w, ops, ind);
     return;
   }
-  ret = last_before(x.b, ops, len(ops), false);
+  ret = cgen_ask::last_before(x.b, ops, len(ops), false);
   stmts_upto(x, w, ops, at, ind);
   r = temp(w, w.ret);
   assign(x, w, ops[at]!, r, w.ret, ind);
@@ -3161,7 +2508,7 @@ fn label(w: W, depth: integer) -> integer {
 // Return `v`'s value, or nothing (`ret_value`).
 fn ret_value(x: Cx, w: W, v: ir::Node, ind: integer) {
   absent = loop_shape::unspan(v) == NdNull;
-  if cgen_transient::is_tr_shape(w.ret) {
+  if cgen_ask::is_tr_shape(w.ret) {
     if absent {
       refuse(w, "a transient result answered by nothing");
       return;
@@ -3173,7 +2520,7 @@ fn ret_value(x: Cx, w: W, v: ir::Node, ind: integer) {
     // A `__wr` twin answers its caller's buffer: nothing to hand back; a null answer is the
     // null text in that buffer.
     answered = w.work_ret >= 0 && loop_shape::var_of(loop_shape::unspan(v)) == w.work_ret;
-    if !absent && !answered && w.work_ret >= 0 && is_null_text(x.b, v) {
+    if !absent && !answered && w.work_ret >= 0 && cgen_ask::is_null_text(x.b, v) {
       line(w, ind, "loft_text_set(cx, &{w.names[w.work_ret]!}, loft_null_text(cx));");
     } else if !absent && !answered {
       stmt(x, w, v, ind);
@@ -3357,50 +2704,8 @@ fn link_set_repoints(b: ir::Bundle, w: W, var: integer, value: ir::Node) -> bool
 // Is `value` a field or an element — a store place a scalar link may name (`direct_place`)?
 fn store_place(b: ir::Bundle, value: ir::Node) -> boolean {
   match loop_shape::unspan(value) {
-    NdCall { def_nr, args: _ } => def_name(b, def_nr) == "OpGetVector" || def_name(b, def_nr) == "OpGetField",
+    NdCall { def_nr, args: _ } => cgen_ask::def_name(b, def_nr) == "OpGetVector" || cgen_ask::def_name(b, def_nr) == "OpGetField",
     _ => false,
-  }
-}
-
-// `stack_target`: the address a link bind names — a variable's, or what another link holds;
-// "" for any other value.
-fn stack_target(b: ir::Bundle, w: W, value: ir::Node) -> text {
-  match loop_shape::unspan(value) {
-    NdCall { def_nr, args } => {
-      if len(args) != 1 {
-        return "";
-      }
-      name = def_name(b, def_nr);
-      // A member of a tuple local is a place a link names (`@FR-B-Ref-Lvalue`); a text member
-      // of a tuple parameter is the caller's: no link writes it.
-      match args[0] {
-        NdTupleGet { var: tv, idx } => {
-          if name != "OpCreateStack" {
-            return "";
-          }
-          members = tuple_members(w.shapes[tv] ?? "");
-          text_member = idx < len(members) && members[idx]! == "text";
-          if !w.params[tv]! || w.links[tv]! || !text_member {
-            return "&{w.names[tv]!}.f{idx}";
-          }
-          return "";
-        },
-        _ => {},
-      }
-      t = match args[0] {
-        NdVar { n } => n,
-        _ => return "",
-      };
-      // A plain text parameter is the caller's view: no link writes it.
-      if name == "OpCreateStack" && !(w.params[t]! && !w.links[t]! && w.shapes[t]! == "text") {
-        return var_addr(w, t);
-      }
-      if name == "OpVarRef" && w.links[t]! && !(w.store_links[t] ?? false) {
-        return w.raw[t]!;
-      }
-      ""
-    },
-    _ => "",
   }
 }
 
@@ -3416,11 +2721,11 @@ fn room_keeps(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
     NdLine { n: _ } => true,
     NdSet { var: _, inner } => {
       match loop_shape::unspan(inner) {
-        NdCall { def_nr, args } => def_name(b, def_nr) == "OpGetField" && len(args) > 0 && of_minted(w, args[0]),
+        NdCall { def_nr, args } => cgen_ask::def_name(b, def_nr) == "OpGetField" && len(args) > 0 && of_minted(w, args[0]),
         _ => false,
       }
     },
-    NdCall { def_nr, args } => def_name(b, def_nr) == "OpSetInt4" && len(args) > 2 && of_minted(w, args[0]) && loop_shape::unspan(args[2]) == NdInt { n: 0 },
+    NdCall { def_nr, args } => cgen_ask::def_name(b, def_nr) == "OpSetInt4" && len(args) > 2 && of_minted(w, args[0]) && loop_shape::unspan(args[2]) == NdInt { n: 0 },
     _ => false,
   }
 }
@@ -3456,7 +2761,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
   // `@FR-R-Cold`: a variable only an outlined arm uses is the arm's own — its frees go with it.
   match v {
     NdCall { def_nr: _, args: _ } => {
-      freed = cgen_cold::text_free(x.b, v);
+      freed = cgen_ask::text_free(x.b, v);
       if freed >= 0 && w.undeclared[freed]! {
         return;
       }
@@ -3577,7 +2882,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       // every later read and write of it goes through.
       if w.links[var]! && (!w.params[var]! || link_set_repoints(x.b, w, var, inner)) {
         if cgen_transient::refuses_link(x.b, w, inner) { return; }
-        to = stack_target(x.b, w, inner);
+        to = cgen_ask::stack_target(x.b, w, inner);
         checked_ptr = false;
         if to == "" && cgen_types::is_link_target(shape) && ((loop_shape::unspan(inner) is NdCall) || (loop_shape::unspan(inner) is NdCallRef)) && !(w.store_links[var] ?? false) {
           checked_ptr = true;
@@ -3633,7 +2938,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
           return;
         }
         // `@FR-R-RetAdopt` — the adopted local's bind: it IS the return buffer.
-        if var == w.adopt_v && def_name(x.b, match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_nr, _ => -1 }) == "OpGetField" {
+        if var == w.adopt_v && cgen_ask::def_name(x.b, match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_nr, _ => -1 }) == "OpGetField" {
           cgen_ref::adopted_init(x, w, ind);
           return;
         }
@@ -3736,7 +3041,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
         stmt(x, w, ir::NdDrop { inner: m }, ind);
       }
     },
-    _ => refuse(w, "the construct {construct(v)}"),
+    _ => refuse(w, "the construct {cgen_ask::construct(v)}"),
   }
 }
 
@@ -3812,14 +3117,14 @@ fn store_links_of(b: ir::Bundle, w: W, d: ir::Body, seed: vector<integer>) -> ve
   while changed {
     changed = false;
     for v in 0..n {
-      if store[v]! || len(binds[v]) == 0 || !link_kind(d.variables.variables[v]!.type_def[0] ?? ir::TyVoid) {
+      if store[v]! || len(binds[v]) == 0 || !cgen_ask::link_kind(d.variables.variables[v]!.type_def[0] ?? ir::TyVoid) {
         continue;
       }
       all_places = true;
       for bx in binds[v] {
         match loop_shape::unspan(bx) {
           NdCall { def_nr, args } => {
-            cn = def_name(b, def_nr);
+            cn = cgen_ask::def_name(b, def_nr);
             if cn == "OpCreateStack" {
               all_places = false;
             } else if cn == "OpVarRef" {
@@ -3827,7 +3132,7 @@ fn store_links_of(b: ir::Bundle, w: W, d: ir::Body, seed: vector<integer>) -> ve
               if lv < 0 || !store[lv]! {
                 all_places = false;
               }
-            } else if cn != "OpGetField" && cn != "OpGetVector" && cn != "OpVectorRef" && !call_returns_store_place_in(b, def_nr, args, store) {
+            } else if cn != "OpGetField" && cn != "OpGetVector" && cn != "OpVectorRef" && !cgen_ask::call_returns_store_place_in(b, def_nr, args, store) {
               all_places = false;
             }
           },
@@ -3976,25 +3281,6 @@ fn null_ref_sentinel(b: ir::Bundle) -> ir::Node? {
     }
   }
   null
-}
-
-// `link_kind`: a kind a store link carries — the place's own get and set read and write it
-// (an integer, a character, a single, a float, a boolean, a plain enum, a text); a link to a
-// record or a collection is a link of another kind.
-fn link_kind(tp: ir::TypeT) -> boolean {
-  match cgen_types::base(tp) {
-    TyRefVar { inner } => match cgen_types::base(inner) {
-      TyInteger { spec: _ } => true,
-      TyCharacter => true,
-      TySingle => true,
-      TyFloat => true,
-      TyBoolean => true,
-      TyEnum { n: _, is_ref, dep: _ } => !is_ref,
-      TyText { dep: _ } => true,
-      _ => false,
-    },
-    _ => false,
-  }
 }
 
 pub fn write_function(x: Cx, twin: cgen_names::Twin) -> Written {
@@ -4171,7 +3457,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   // `@FR-R-Apart` instance 2: an `__apv` twin's record parameters arrive as values.
   apv_roles = if twin.apv { cgen_apart::twin_value_roles(x, index) } else { opt_apart_value::no_roles() };
   ordinal = 0;
-  ranks = c_ranks(x, index);
+  ranks = cgen_ask::c_ranks(x, index);
   for v in d_body.variables.variables {
     shape = shapes[v#index]!;
     if held(shape) == "" || shape == "void" {
@@ -4304,7 +3590,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     filed_path: "",
     filed_next_path: "",
     cold: [],
-    undeclared: either_texts(unused_texts(d_body), unwritten_vars(x.b, d_body)),
+    undeclared: either_texts(unused_texts(d_body), cgen_ask::unwritten_vars(x.b, d_body)),
     ranks: ranks,
     frees_old_tuple: false,
     rec_ptrs: [],
@@ -4583,7 +3869,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     return Written { text: "", refused: w.why };
   }
   out = "";
-  for vn in c_order(w.ranks) {
+  for vn in cgen_ask::c_order(w.ranks) {
     v = d_body.variables.variables[vn]!;
     // An apart vector and its companions are no records (`@FR-R-Apart`).
     if (!v.argument || vn == w.tr.phantom || vn == w.vr.phantom) && !w.undeclared[vn]! && !cgen_apart::holds(w, vn) {
@@ -4739,7 +4025,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
 fn direct_place(x: Cx, w: W, var: integer, inner: ir::Node, ind: integer) -> text {
   match loop_shape::unspan(inner) {
     NdCall { def_nr, args: _ } => {
-      nm = def_name(x.b, def_nr);
+      nm = cgen_ask::def_name(x.b, def_nr);
       if nm != "OpGetVector" && nm != "OpGetField" {
         return "";
       }

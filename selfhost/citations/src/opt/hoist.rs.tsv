@@ -8,7 +8,7 @@ port	lib/loft_opt/src/opt_view.loft
 port	selfhost/src/ir_elem_pairs.loft
 port	selfhost/src/ir_hoist.loft
 registered	@FR-R-GuardedChain	The C writer keeps the guarded chain, nested counted loops included (`nested_counted_loops`).	lib/loft_cgen/src/cgen_loop.loft
-registered	@FR-I-Range	The nested loop's end read through its prelude local is kept with the guarded chain (`nested_counted_loops`).	lib/loft_cgen/src/cgen_loop.loft
+registered	@FR-I-Range	The nested loop's end read through its prelude local is kept with the guarded chain (`nested_counted_loops`).	lib/loft_cgen/src/cgen_ask.loft
 registered	@FR-R-InPlace	The in-place set admission is asked by the write question (`in_place_set`), not by the hoist.	lib/loft_opt/src/opt_writes.loft
 registered	@FR-E-Report	The raising element read is told from its nullable twin where the C writer reads a held header (`elem_of`).	lib/loft_cgen/src/cgen_hoist.loft
 registered	@FR-R-Fill	The fill loop is ported on its own (`fill_loop`), its guarded clause and the shortest span with it.	lib/loft_opt/src/opt_fill.loft

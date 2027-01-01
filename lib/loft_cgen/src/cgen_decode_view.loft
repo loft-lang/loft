@@ -29,6 +29,7 @@ use opt_decode_view;
 use opt_decode_structure;
 use cgen_apart;
 use el_ir;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -191,7 +192,7 @@ fn text_read(x: Cx, w: W, rec: ir::Node, off: ir::Node, ind: integer, done: &boo
   code = as_ref(w, r);
   if field_view {
     at = code;
-    if !cgen_fn::identifier(code) {
+    if !cgen_ask::identifier(code) {
       at = temp(w, "ref");
       line(w, ind, "{at} = {code};");
     }
