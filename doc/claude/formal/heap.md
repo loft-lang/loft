@@ -548,7 +548,8 @@ through calls: what it cannot see, no `deps` can.
   `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
   after the home and admits it to `evacuate`, as `Walk::holds_a_copy` does a home that is a copy,
-  which each pass of a loop fills anew; a hold kept that way carries `evacuated_from`, also where
+  which each pass of a loop fills anew (a call's buffer is not kept from pass to pass there,
+  `(R-Reuse)`); a hold kept that way carries `evacuated_from`, also where
   the holder is a parameter, so `Walk::holds_of` judges a copy of the holder, or a reference taken
   over from it, inside the home's block by the home's life.
 - *A copy.* A local whose every bind is a plain one of a place is its record's home
@@ -562,7 +563,9 @@ through calls: what it cannot see, no `deps` can.
   free of a placed call result (callee test: `place_result::callee_keeps_an_offered_record`).
 - *The copy-out.* `scopes::insert_evacuations` puts `OpEvacuate` (`Stores::evacuate`) before
   each free of the home's owner, and of a store that owner views since the scope pass put its copy
-  there (an arm's temporary, a list's backing) or that the other arm of a choice made; `(R-Place)` and `(R-ExitVector)` leave such an owner unplaced.
+  there (an arm's temporary, a list's backing) or that the other arm of a choice made, also
+  where the free stands under a test, unless the record has a drop hook; `(R-Place)` and
+  `(R-ExitVector)` leave such an owner unplaced.
 - *The move.* The parser marks each store owner on the home's dep chain (`mark_ref_home`),
   which store confinement and last-use reclaim leave in place, and null-inits one assigned
   deeper in the holder's block (`scopes::insert_hoists`), where the scope pass then scopes it.

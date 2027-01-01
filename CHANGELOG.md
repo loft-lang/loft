@@ -55,6 +55,8 @@ said the copy was its place (#3706).
 
 **A loop that makes a value with references again stays fast.**  With `reference` fields between the records of `g`, each pass of
 `for i in 0..n { g = G { … }; fill(g); }` was slower than the one before, and so was a pass that empties such a list with `ns = []` (#3752).
+**A reference stored in a loop names the record of its own pass.**  `for i in 0..3 { p = mk(i); h.r = &p; }` with `h` a parameter left
+the first pass's record in `h.r`, and with a choice of two calls a freed one (#3740).
 
 **A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
 the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
