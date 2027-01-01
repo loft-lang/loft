@@ -460,7 +460,7 @@ fn link_children(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, n: ir::Nod
 fn link_each(b: ir::Bundle, e: scope_lent_exits::Exits, p: Parts, ops: vector<ir::Node>, answers: boolean) -> vector<ir::Node> {
   [for o in ops {
     // A value that nothing reads: an arm of a body that answers its buffer after it.
-    dropped = scope_fn::unspan(o) is NdIf | NdBlock;
+    dropped = match scope_fn::unspan(o) { NdIf | NdBlock => true, _ => false };
     link(b, e, p, o, (answers && o#index + 1 == len(ops)) || dropped)
   }]
 }
