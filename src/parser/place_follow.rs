@@ -1001,7 +1001,7 @@ impl Parser {
         crate::use_analysis::collect_yielded(value, &mut yielded);
         let mut out = Vec::new();
         for y in yielded {
-            match y {
+            match y.unspan() {
                 Value::FnRef(d, record, _) => out.push((u32::try_from(*d).ok()?, *record)),
                 Value::FnRefDnr(d) => out.push((u32::from(*d), u16::MAX)),
                 // A plain function is handed by its number.
@@ -1510,13 +1510,13 @@ impl Parser {
                 *code = Value::Insert(vec![write, ops.when(&conds, gone)]);
             }
             Event::Call(d, handed) => {
-                let given = match &*code {
+                let given = match code.unspan() {
                     Value::Call(_, args) | Value::CallRef(_, args) => args.len(),
                     _ => 0,
                 };
                 // A callee that leaves the lists as they are stays as it is.
                 let mut of = Given::nothing(given);
-                if let Value::Call(_, args) | Value::CallRef(_, args) = &*code {
+                if let Value::Call(_, args) | Value::CallRef(_, args) = code.unspan() {
                     of.functions = self.handed_functions(d, args, follow, body);
                 }
                 let by_handed = match self.callee_effect(d, &of, &handed, &mut HashSet::new()) {
