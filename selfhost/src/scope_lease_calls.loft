@@ -159,7 +159,7 @@ pub fn lease_calls(b: ir::Bundle, from: integer, settled: vector<boolean>) {
 
 // Does a copy of a value of type `t` owe the program anything: a droppable it owns, or a type
 // declaring `OpCopy` inside it (`@FR-H-Copy-Lease`, loft#2442)?
-fn copy_observed(b: ir::Bundle, t: ir::TypeT) -> boolean {
+pub fn copy_observed(b: ir::Bundle, t: ir::TypeT) -> boolean {
   type_hooks::owns_droppable(b, t) || type_hooks::copy_reach(b, t).leases
 }
 
