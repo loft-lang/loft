@@ -20,6 +20,7 @@ use lil_test_ann;
 use lil_test_leaks;
 use lil_stage_wire;
 use lil_components;
+use lil_fault;
 use lil_placement_rt;
 
 STD_SOURCE = 0;
@@ -285,6 +286,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   }
   tl_printed = false;
   has_log_conf = (env_variable("LOFT_LOG_CONF") ?? "") != "";
+  frame_root = lil_fault::program_root(lil_stage_wire::canonical_path(f));
   for d in test_defs {
     def = b.data.definitions[d]!;
     fn_name = def.name[2..def.name.size()];
@@ -297,6 +299,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     crt::strict_reset();
     s = state::new_state(img, 1 << 16);
     s.log_faults = has_log_conf;
+    lil_fault::name_frames(s, img, b, frame_root);
     if ebase != 0 {
       s.ebase = ebase;
       s.elen = ndefs;
@@ -656,6 +659,7 @@ fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) 
   crt::strict_reset();
   s = state::new_state(img, 1 << 16);
   s.log_faults = true;
+  lil_fault::name_frames(s, img, b!, lil_fault::program_root(lil_stage_wire::canonical_path(prog_path)));
   mark = crt::serial_now();
   live_before = crt::live_stores();
   texts_before = crt::live_texts();
