@@ -508,6 +508,12 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
     NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: value(b, t, pos, epi, depth, cx), f: value(b, f, pos, epi, depth, cx) },
     NdBlock { block } => {
       bl = block[0]!;
+      // The parser's own block around the bare call: what it does with the answer is the next pass's
+      // to do.
+      wrapped = ir_tail_frame::wrapped_self_call(v, cx.d);
+      if wrapped != null {
+        return value(b, wrapped!, pos, epi, depth, cx);
+      }
       // In `Return` position a block that ends in releases keeps its value in place and is
       // returned whole, so the path that does not jump runs them too (`value_block`).
       if pos == P_RETURN && value_before_releases(b, bl.operators, b.data.bodies[cx.dv]!.variables) >= 0 {

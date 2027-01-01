@@ -1816,3 +1816,55 @@ fn a_checked_build_after_a_shipped_one_keeps_its_assertions() {
     }
     let _ = fa::remove_dir_all(&tree);
 }
+
+/// `LOFT_NO_CONST=<list>` (`@FR-Const-Value`): in a file the list names, `const` counts as not
+/// written, and only there.  The list's lines are part of the cache key, so an edited list is not
+/// answered from what the list before it stored, and a list that cannot be used stops the run.
+#[test]
+fn a_list_of_files_without_const_is_read_by_its_lines() {
+    let tmp = std::env::temp_dir().join(format!("loft_no_const_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    fa::create_dir_all(&tmp).expect("make the directory");
+    let (script, list) = (tmp.join("main.loft"), tmp.join("list.txt"));
+    fa::write(
+        tmp.join("other.loft"),
+        "pub struct P { pub n: integer }\npub fn grow(p: const P) -> integer { p.n + 10 }\n",
+    )
+    .expect("write other.loft");
+    fa::write(
+        &script,
+        "use other;\nfn set(p: const other::P) { p.n = 5; }\n\
+         fn main() { p = other::P { n: 1 }; set(p); print(\"{p.n} {other::grow(p)}\"); }\n",
+    )
+    .expect("write main.loft");
+    let run = |lines: &str| {
+        fa::write(&list, lines).expect("write the list");
+        let out = loft::platform::process::harness_command(loft_bin())
+            .arg("--interpret")
+            .arg(&script)
+            .current_dir(workspace_root())
+            .env_remove("LOFT_STDLIB_CACHE")
+            .env_remove("LOFT_NO_CACHE")
+            .env("XDG_CACHE_HOME", tmp.join("cache"))
+            .env("LOFT_NO_CONST", &list)
+            .output()
+            .expect("run loft");
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.success(), text(&out.stdout) + &text(&out.stderr))
+    };
+    for _ in 0..2 {
+        let (ok, told) = run("# nothing\n\nother.loft\n");
+        assert!(
+            !ok && told.contains("const"),
+            "the file is not listed: {told}"
+        );
+        let (ok, told) = run("main.loft\n");
+        assert!(ok && told.contains("5 15"), "the file is listed: {told}");
+    }
+    let (ok, told) = run("main.loft\nmian.loft\n");
+    assert!(
+        !ok && told.contains("there is no file `mian.loft`"),
+        "{told}"
+    );
+    let _ = fa::remove_dir_all(&tmp);
+}

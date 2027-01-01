@@ -477,7 +477,8 @@ impl Parser {
                 Delivery::AsIs
             }
         } else if !self.first_pass
-            && ls.iter().any(|&d| self.vars.is_argument(d))
+            && (ls.iter().any(|&d| self.vars.is_argument(d))
+                || self.reads_a_linked_list(Self::written_tail(l.last().unwrap_or(&Value::Null))))
             && (self.tail_is_struct_field_read(l)
                 // The whole-arg copy (a2) fires ONLY at the function-body tail: an
                 // `if`/`match` ARM block also reaches block_result (context "if"/

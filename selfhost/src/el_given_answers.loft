@@ -19,6 +19,7 @@ use el_types;
 use ir;
 use own;
 use scope_closure_copy;
+use scope_made_closures;
 use scope_fn;
 
 // How a message says whose closure is given, and the way out.
@@ -160,6 +161,30 @@ fn refuse(e: el::El, at: ir::Position, message: text) {
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", message, at.file, at.line, at.pos);
 }
 
+// Refuse each function whose names hold on to a closure of the caller's or to one a loop makes, while the loop makes the
+// next: neither the text nor the type says when to release it.
+fn held_on_in_loops(e: el::El) {
+  for d in 0..len(e.b.data.definitions) {
+    def = el::def(e, d);
+    if def.def_type != el::DT_FUNCTION || def.source == el::STD_SOURCE {
+      continue;
+    }
+    def_body = el::body(e, d);
+    vars = def_body.variables;
+    held = scope_made_closures::held_on_in_a_loop(e.b, def_body.code[0] ?? ir::NdNull, vars);
+    if held == null {
+      continue;
+    }
+    names = [for v in held!.names { "`{vars.variables[v]!.name}`" }];
+    who = if len(names) == 0 { "a name" } else if len(names) == 1 { names[0]! } else { names[..len(names) - 1].join(", ") + " and " + names[-1]! };
+    verb = if len(names) > 1 { "hold" } else { "holds" };
+    made = if held!.line == 0 { "one this function makes" } else { "one that line {held!.line} makes" };
+    given = vars.variables[held!.given]!;
+    way_out = calls_it(e, given.name, given.type_def[0] ?? ir::TyVoid);
+    refuse(e, def.position, "{who} {verb} on to the closure in `{given.name}` or to {made}, while a loop gives them the next: no text says when to release it. In place of `{given.name}`, use what a function `own({given.name})` answers: {way_out}");
+  }
+}
+
 // Refuse each function whose answer does not say whose closure it is.
 // `LOFT_NO_GIVEN_ANSWER_REFUSAL=1` accepts them.
 pub fn check_given_answers(e: el::El) {
@@ -170,6 +195,7 @@ pub fn check_given_answers(e: el::El) {
   if scope_fn::given_answer_refusal_off() {
     return;
   }
+  held_on_in_loops(e);
   refused: vector<integer> = [];
   for d in 0..len(e.b.data.definitions) {
     def = el::def(e, d);

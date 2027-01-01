@@ -1191,6 +1191,10 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**A tuple prints the way you write it.**  `"{t}"` gives `(1,"a")`, also inside a list, a struct and another tuple, and
+where it was refused before.  `"{t:j}"` still writes the object `{"_0":1,"_1":"a"}`.  The text reads back:
+`s as (integer, text)`, `s as vector<(integer, text)>`, and a struct with a tuple field (#3320).
+
 **A range in a `match` may leave one end open**, as a slice and a loop may: `10.. => "big"`, `..0 => "minus"`,
 `..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
 takes a null, and a number still needs its `_` arm (loft#3666).
@@ -1379,6 +1383,46 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
+uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold
+nulls, two functions of one name on the variants of an enum, `&` to a tuple, `c#break` in a function the loop
+calls, an interface that extends one declared below it, and a default member that calls another member (#3709).
+
+**A nullable record read into a tuple is looked up once.**  In `t = (3, ws[at(c, 0)])`, with `ws` a list of
+records, `at` ran twice; so did a call in an `if`, a `??` or a block that stands there (#3723).
+
+**A tail call beside an early `return` of a local record no longer fills the call stack.**  Such a function
+stopped at 10 000 calls deep without a warning, also where it answers a struct enum or a tuple.  Now it
+runs as a loop, or warns `tail-call-not-jumped` where it cannot (#3302).
+
+**An arm of a `parallel` block may not write what is around it through a name that holds a function.**  After `h = push`,
+`parallel { { h(1, c); } … }` stopped the interpreter and let the arms of a compiled program write one list at the
+same time.  It is refused as `push(1, c)` is (loft#3725).
+
+**A function that answers the list behind its `&` parameter answers a copy.**  After `fn add(c: &vector<integer>,
+k: integer) -> vector<integer> { c += [k]; c }` and `s = add(list, 1)`, a write into `s` changed `list` too, in silence;
+through a function value it also stopped with a store freed twice, and so did a record.  The answer is now a value of its
+own, as it is for a parameter without `&`; a function that is to hand out the caller's own list says `-> &vector<integer>`
+(loft#3716).
+
+**A removal by key runs the path to its collection once.**  `e.ds[at(e, 0)]!.c[1] = null` called `at` twice, and where
+the second call answered another index the removal looked in one collection for a record of another; a record that holds a
+generator ran its key several times too (loft#3717).
+
+**A name may hold the caller's closure on one path and one of its own on another.**  `n = f; if c { n = made(2); }`
+released the closure the caller still had, or left the made one behind in memory; the same for a member of a tuple.  Each
+closure the function makes now ends with the function, and the caller's is left alone.  Two names that hand such closures
+on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
+
+**Functions that call each other no longer leave their answers behind in memory.**  Where `a` holds what `b` answers and
+returns it on one path only, and `b` may call `a`, each round left one record on the other path (loft#3710).
+
+**Reading one member off a tuple literal runs the other members.**  `(f(), 5).1` answered `5` without calling `f`, in
+silence.  The members are made left to right and then the one is read (loft#3317).
+
+**A closure that a call answers and nothing takes is released once.**  `a = { mk(1); 6 }` released what the closure had
+captured twice, and `(g(), mk(2)).1(3)`, which calls one on the spot, never did.
 
 **A list literal whose calls add to the same list keeps its order.**  `v += [f(b), f(b)]`, where `v` is `b.nums` and `f`
 adds to `b.nums`, put the first answer in before the second call ran, so the second saw it: `[5,100,2,100,4]` for

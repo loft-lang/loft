@@ -260,6 +260,10 @@ after the frame's releases, where a bare closure is computed ahead of them (`ret
 is given (`scopes/tuple_fn_mirror.rs`, `lenders_of`).  A closure of a parameter (`t = (f, 4)`) is then released by the
 function and by its caller, and one in a tuple that a generator keeps by the consumer and by the generator.
 
+**`LOFT_NO_MADE_OWNER=1`** (`@FR-L-CapOwn`, both backends) gives a closure that is made for a name which may hold the
+caller's no owner of its own (`scopes/made_closures.rs`).  `n = f; if c { n = made(2); }` then releases the caller's
+closure, or leaves the made one allocated.
+
 **`LOFT_NO_STOP_REBOUND_FN=1`** (`@FR-G-Hold`, run time and the C writer, both backends) leaves allocated, in a
 generator stopped early, a closure local whose rebind compares the closure it displaces with the new one
 (`gen_facts::stopped_fn_locals`).

@@ -197,11 +197,11 @@ error: call stack overflow — exceeded 10000 stack frames
   |
 1 | fn depth<T>(self: vector<T>, n: integer) -> integer { if n == 0 { 0 } else { self.depth(n - 1) + 1 } }
   | ^
-  in fn i_7integer_t_6vector_depth() ← called from
-        fn i_7integer_t_6vector_depth()
-        fn i_7integer_t_6vector_depth()
-        fn i_7integer_t_6vector_depth()
-        fn i_7integer_t_6vector_depth()
+  in fn depth() ← called from
+        fn depth()
+        fn depth()
+        fn depth()
+        fn depth()
         … (9995 more frames)
 help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
 --- file frames.loft
@@ -274,11 +274,11 @@ error: call stack overflow — exceeded 10000 stack frames
   |
 1 | fn depth<T>(a: T, n: integer) -> integer { if n == 0 { 0 } else { depth(a, n - 1) + 1 } }
   | ^
-  in fn i_7integer_n_depth() ← called from
-        fn i_7integer_n_depth()
-        fn i_7integer_n_depth()
-        fn i_7integer_n_depth()
-        fn i_7integer_n_depth()
+  in fn depth() ← called from
+        fn depth()
+        fn depth()
+        fn depth()
+        fn depth()
         … (9995 more frames)
 help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
 === the_lean_build_answers_what_the_interpreter_answers

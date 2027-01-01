@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `LOFT_NO_CONST=<list>` — the source files whose `const` counts as not written.  Part of the
+// parser (@I58).
+//
+// The list names one file on a line, from the list's own directory; an empty line and one that starts with `#` name
+// none.  The marks are taken out of the tree before anything reads it: on a parameter, a local, a field, a type inside
+// `fn(const T)` and a return type.  A constant at the top of a file is the same definition with and without the word,
+// and stays.
+use syntax::*;
+use crt_os;
+
+struct Listed { files: vector<text>, problem: text }
+
+fn listed() -> Listed {
+  out = Listed { files: [], problem: "" };
+  list = env_variable("LOFT_NO_CONST") ?? "";
+  if list == "" { return out; }
+  lines = file(list).content() ?? return Listed { files: [], problem: "LOFT_NO_CONST={list}: there is no such file" };
+  cut = list.rfind("/") ?? -1;
+  home = list[0..cut + 1];
+  for l in lines.split('\n') {
+    name = l.trim();
+    if name == "" || name.starts_with("#") { continue; }
+    full = canonical(if name.starts_with("/") { name } else { "{home}{name}" });
+    if full == "" {
+      out.problem = "LOFT_NO_CONST={list}: there is no file `{name}`";
+      return out;
+    }
+    out.files += [full];
+  }
+  out.files.sort();
+  out
+}
+
+// The one spelling of `name`, "" where there is no such file.
+fn canonical(name: text) -> text {
+  crt_os::real_path(name).replace("\\", "/")
+}
+
+// What is wrong with the list, where a run cannot use it; "" else.
+pub fn problem() -> text { listed().problem }
+
+// The files the list names, for the key of what a run stores: the switch's own value is the list's path, which stays
+// while its lines change.
+pub fn signature() -> text {
+  last = "";
+  out = "";
+  for f in listed().files {
+    if f != last { out += "{f};"; }
+    last = f;
+  }
+  out
+}
+
+// Takes the marks out of `p`, the tree of `name`, where the list names that file.
+pub fn take_out(p: Syntax, name: text) {
+  files = listed().files;
+  if len(files) == 0 || !files.contains(canonical(name)) { return; }
+  marks: vector<integer> = [];
+  for n in p.nodes {
+    match n {
+      SParam { at: _ } => { n.fixed = false; },
+      STyArg { at: _ } => { n.fixed = false; },
+      SFieldDecl { at: _ } => { n.fixed = false; },
+      SAssign { at: _ } => { n.fixed = false; },
+      SLet { at: _ } => { n.fixed = false; n.tfixed = false; },
+      SFn { at: _ } => { n.ret_const = false; },
+      SIFn { at: _ } => { n.ret_const = false; },
+      STyFn { at: _ } => { n.ret_const = false; },
+      SLambda { at: _ } => { n.ret_const = false; },
+      SFieldMod { kind } => { if kind == "const" { marks += [n#index]; } },
+      _ => {}
+    }
+  }
+  // A field's modifier is a node of its own: `not null` is the one that says nothing.
+  for m in marks { p.nodes[m] = SFieldMod { at: p.nodes[m]!.at, kind: "not null", a: null, b: null }; }
+}

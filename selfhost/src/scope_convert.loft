@@ -343,7 +343,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
     return;
   }
   if !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) || !fnref_bound(s, v) || !scope_scan::in_scope(s, v)
-    || scope_fn::is_argument(f, v) || binds::is_captured(f, v) || scope_fn::is_compiler_generated(f, v)
+    || scope_fn::is_argument(f, v) || binds::is_captured(f, v) || (scope_fn::is_compiler_generated(f, v) && !binds::is_closure_owner(f, v))
     || scope_fn::is_skip_free(f, v) {
     return;
   }
@@ -361,8 +361,9 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
       frame_records += [r];
     }
   }
+  // A name that views an owner is given its next closure by the statement that fills it.
   for u in 0..count {
-    if u != v && scope_fn::base(scope_fn::tp(f, u)) is TyFunction && scope_fn::has(scope_fn::deps(f, u), v) {
+    if u != v && !binds::is_closure_owner(f, v) && scope_fn::base(scope_fn::tp(f, u)) is TyFunction && scope_fn::has(scope_fn::deps(f, u), v) {
       return;
     }
   }

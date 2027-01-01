@@ -729,14 +729,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               diagnostics::fix_last_at(e.diags, "write `_ = ` before the {if x.code is NdIter { "slice to drop it" } else { "call to drop the result" }} on purpose", "", "functions · @F16", dr_at.line, dr_at.pos, 0, "_ = ");
             }
           }
-          match el_ir::unspan(x.code) {
-            NdIter { init: bounds } => match bounds {
-              NdInsert { items } => { l = splice(l, items); },
-              NdNull => {},
-              _ => { l += [bounds]; }
-            },
-            _ => { l += [held_discard(e, vars, x.code, t) ?? ir::NdDrop { inner: x.code }]; }
-          }
+          l = splice(l, el_ex_tuple::discarded(e, vars, x.code, t));
           // A function body whose tail was dropped — a `;`, or no declared result
           // (`@FR-F-Drop`) — answers nothing.
           if context == "return from block" {
@@ -756,7 +749,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               }
             }
           }
-          l += [x.code];
+          l += el_ex_member::closure_bound_once(e, vars, x.code);
         }
         if bracket_walk_write {
           l += [el_ir::v_block([], ir::TyVoid, "walk replace end")];
@@ -2083,7 +2076,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
       && match e.p.nodes[target] { SName { name: dn, member: dm } => dn == "_" && dm == "", _ => false } {
     match el_ir::unspan(r.code) {
       NdSet { var: dv, inner: dval } => {
-        if el_types::type_owns(e, el_vars::tp(vars, dv), []) && discards_a_fresh_value(e, dval) {
+        if el_types::type_owns(e, el_vars::tp(vars, dv), []) && el_ex_tuple::discards_a_fresh_value(e, dval) {
           el_vars::mark_user_named(vars, dv, "discard");
           r.code = el_ir::v_block([r.code], ir::TyVoid, "discard");
         }
@@ -4663,7 +4656,15 @@ fn assign_tuple_keyed_or_inner(e: el::El, vars: el_vars::Vars, tvar: integer, ti
     }
   }
   held = match el_ir::unspan(tx.code) { NdVar { n: hv } => hv, _ => el_ex_tuple::tuple_member_base(tx.code) };
-  copied = if inner && held >= 0 { el_ex_tuple::member_owned_copy(e, vars, held, tx.code, tx.tp) } else { null };
+  // (An element of a list: held once, each member then the tuple's own.)
+  element = if inner && held < 0 { el_ex_tuple::element_source(e, tx.code) } else { -1 };
+  copied = if inner && held >= 0 {
+    el_ex_tuple::member_owned_copy(e, vars, held, tx.code, tx.tp)
+  } else if element >= 0 {
+    el_ex_tuple::member_owned_copy(e, vars, element, tx.code, el_types::without_deps(mt))
+  } else {
+    null
+  };
   wc = el_ex_tuple::member_write_copy(e, vars, if copied == null { tx.code } else { copied!.code }, mt);
   if wc == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -4706,70 +4707,6 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
   }
   put_r = ir::NdTuplePut { var: tvar, idx: tix, inner: val };
   ex(if len(pre_ops) == 0 { put_r } else { ir::NdInsert { items: pre_ops + [put_r] } }, ir::TyVoid)
-}
-
-// A discarded statement value holds a FRESH
-// value on every path (`@FR-H-Move`'s first position): a call that is no projection, a
-// construction, a variable the value's own blocks set from a fresh value, an `if` whose arms
-// are.  Any other shape answers no and keeps the plain `drop` (loft#2861).
-// `@FR-H-Drop` (loft#2861) — a fresh value no structure owns dies at the end of the statement
-// that discarded it: `n`, of type `t`, bound to a hidden local in a block of its own, marked as a
-// name the user wrote, so the bind's own release runs there (`Parser::held_discard`).  Null where
-// it is not bound.
-pub fn held_discard(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::TypeT) -> ir::Node? {
-  if !el_types::type_owns(e, t, []) || !discards_a_fresh_value(e, n) || (env_variable("LOFT_NO_DISCARD_SCOPE") ?? "") != "" {
-    return null;
-  }
-  // A construction's deps name only its own work ref, which the bind takes over.
-  construction = match el_ir::unspan(n) { NdBlock { block: cb } => len(cb) > 0 && cb[0].name == "Object", _ => false };
-  held = el_vars::create_unique(vars, "discard", if construction { el_types::without_deps(t) } else { t });
-  el_vars::mark_user_named(vars, held, "discard");
-  el_ir::v_block([el_ir::v_set(held, n)], ir::TyVoid, "discard")
-}
-
-fn discards_a_fresh_value(e: el::El, n: ir::Node) -> boolean {
-  set_fresh: vector<integer> = [];
-  fresh_on_every_path(e, n, set_fresh)
-}
-
-fn fresh_on_every_path(e: el::El, n: ir::Node, set_fresh: &vector<integer>) -> boolean {
-  match el_ir::unspan(n) {
-    NdCall { def_nr } => {
-      !own::is_projection_op(e.b, def_nr)
-    },
-    NdVar { n: v } => set_fresh.contains(v),
-    // A function value answers a store of its own (loft#2984).
-    NdCallRef => env_variable("LOFT_NO_BINDS_IN_ARMS") == null,
-    NdBlock { block } => {
-      if len(block) == 0 {
-        return false;
-      }
-      bl = block[0];
-      if bl.name == "Object" { true } else { fresh_through(e, bl.operators, set_fresh) }
-    },
-    NdInsert { items } => fresh_through(e, items, set_fresh),
-    NdIf { t, f } => fresh_on_every_path(e, t, set_fresh) && (el_ir::unspan(f) is NdNull || fresh_on_every_path(e, f, set_fresh)),
-    _ => false
-  }
-}
-
-fn fresh_through(e: el::El, ops: vector<ir::Node>, set_fresh: &vector<integer>) -> boolean {
-  if len(ops) == 0 {
-    return false;
-  }
-  for op in ops[0..len(ops) - 1] {
-    match el_ir::unspan(op) {
-      NdSet { var, inner } => {
-        if fresh_on_every_path(e, inner, set_fresh) {
-          set_fresh += [var];
-        } else {
-          set_fresh = [for y in set_fresh if y != var { y }];
-        }
-      },
-      _ => {}
-    }
-  }
-  fresh_on_every_path(e, ops[len(ops) - 1], set_fresh)
 }
 
 fn try_fresh_local_update(e: el::El, vars: el_vars::Vars, at: integer, target: integer, rhs: integer) -> Ex? {

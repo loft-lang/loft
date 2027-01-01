@@ -1351,7 +1351,7 @@ static void loft_rd_resolve(loft_cx *cx, loft_werrs *errs) {
 
 static int loft_jp_opening(loft_cx *cx, const loft_jp *p) {
     if (loft_jp_is(cx, p, '[')) return LOFT_OPEN_ARRAY;
-    if (loft_jp_is(cx, p, '{')) return LOFT_OPEN_OBJECT;
+    if (loft_jp_at_object(cx, p)) return LOFT_OPEN_OBJECT;
     if (p->pk.kind == LOFT_JT_IDENT && p->lenient) return LOFT_OPEN_WORD;
     return LOFT_OPEN_OTHER;
 }
@@ -1438,6 +1438,14 @@ static int loft_rd_refs_list(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *er
     return 1;
 }
 
+/* `names_value`: the text opens as the wrapper `{"$value": …`. */
+static int loft_rd_names_value(loft_cx *cx, const uint8_t *b, size_t len) {
+    size_t i = loft_jl_ws(cx, b, len, 0);
+    if (i >= len || b[i] != '{') return 0;
+    i = loft_jl_ws(cx, b, len, i + 1);
+    return len - i >= 8 && memcmp(b + i, "\"$value\"", 8) == 0;
+}
+
 /* `read_value_wrapper`: `{"$value": …, "$refs": […]}`, the form a value that is no object takes
  * when it brings targets along. */
 static int loft_rd_value_wrapper(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, uint16_t tp, loft_ref to, loft_jfault *f) {
@@ -1446,7 +1454,7 @@ static int loft_rd_value_wrapper(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs
     while (more) {
         loft_text name = { 0, 0, 0 };
         size_t key_at, value_at;
-        if (!loft_jp_member(cx, p, &name, &key_at, &value_at, f)) { loft_text_free(cx, &name); return 0; }
+        if (!loft_jp_member(cx, p, start, &name, &key_at, &value_at, f)) { loft_text_free(cx, &name); return 0; }
         int ok;
         if (name.len == 6 && memcmp(name.p, "$value", 6) == 0) {
             cx->rd_path.len = 0;
@@ -1675,7 +1683,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                     size_t kat, vat;
                     loft_jv skip;
                     memset(&skip, 0, sizeof skip);
-                    int okm = loft_jp_member(cx, p, &k, &kat, &vat, f) && loft_jp_value(cx, p, vat, &skip, f);
+                    int okm = loft_jp_member(cx, p, wrap_start, &k, &kat, &vat, f) && loft_jp_value(cx, p, vat, &skip, f);
                     loft_text_free(cx, &k);
                     loft_jv_free(cx, &skip);
                     r = okm ? loft_jp_next_member(cx, p, wrap_start, f) : -1;
@@ -1686,7 +1694,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
         }
         loft_text name = { 0, 0, 0 };
         size_t key_at, value_at;
-        if (!loft_jp_member(cx, p, &name, &key_at, &value_at, f)) { loft_text_free(cx, &name); ok = 0; break; }
+        if (!loft_jp_member(cx, p, fr->start, &name, &key_at, &value_at, f)) { loft_text_free(cx, &name); ok = 0; break; }
         /* `@FR-F-Read-Ref` — the document's `$refs` list, its targets built in the result. */
         if (fr->top && name.len == 5 && memcmp(name.p, "$refs", 5) == 0) {
             loft_text_free(cx, &name);
@@ -1754,7 +1762,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                     loft_text tag = { 0, 0, 0 };
                     if (loft_jp_too_deep(cx, p, f)) { loft_text_free(cx, &name); ok = 0; break; }
                     int wmore = loft_jp_open_object(cx, p, &wstart);
-                    if (!wmore || !loft_jp_member(cx, p, &tag, &wkey, &wat, f)) { loft_text_free(cx, &tag); loft_text_free(cx, &name); ok = 0; break; }
+                    if (!wmore || !loft_jp_member(cx, p, wstart, &tag, &wkey, &wat, f)) { loft_text_free(cx, &tag); loft_text_free(cx, &name); ok = 0; break; }
                     uint8_t val = loft_p_variant(cx, et, tag.p ? tag.p : "", tag.len, &body_tp);
                     loft_text_free(cx, &tag);
                     if (val == 0 || body_tp == 0xFFFF || w->P[body_tp].kind != LOFT_P_RECORD
@@ -1862,7 +1870,7 @@ static int loft_pr_into(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, s
             loft_werrs_push(cx, errs, at);
             return 1;
         }
-        if (!loft_jp_member(cx, p, &tag, &wkey, &wat, f)) { loft_text_free(cx, &tag); return 0; }
+        if (!loft_jp_member(cx, p, wstart, &tag, &wkey, &wat, f)) { loft_text_free(cx, &tag); return 0; }
         uint16_t vt;
         uint8_t val = loft_p_variant(cx, t, tag.p ? tag.p : "", tag.len, &vt);
         loft_text_free(cx, &tag);
@@ -1906,7 +1914,7 @@ static int loft_pr_into(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, s
                 size_t kat, vat;
                 loft_jv skip;
                 memset(&skip, 0, sizeof skip);
-                int okm = loft_jp_member(cx, p, &k, &kat, &vat, f) && loft_jp_value(cx, p, vat, &skip, f);
+                int okm = loft_jp_member(cx, p, wstart, &k, &kat, &vat, f) && loft_jp_value(cx, p, vat, &skip, f);
                 loft_text_free(cx, &k);
                 loft_jv_free(cx, &skip);
                 if (!okm) return 0;
@@ -2096,7 +2104,9 @@ static loft_ref loft_read_record(loft_cx *cx, const loft_ptype *P, loft_str text
      * `$value` wrapper a value that is no object takes. */
     int refs = P[tp].refs;
     if (refs) loft_rd_start(cx);
-    int read = refs && P[tp].kind != LOFT_P_RECORD && loft_jp_opening(cx, &p) == LOFT_OPEN_OBJECT
+    /* A tuple is written `(…)`, no object either, and its JSON form is one: the key tells. */
+    int record = P[tp].kind == LOFT_P_RECORD && !(P[tp].name && strncmp(P[tp].name, "__tuple<", 8) == 0 && loft_rd_names_value(cx, b, text.len));
+    int read = refs && !record && loft_jp_opening(cx, &p) == LOFT_OPEN_OBJECT
                    ? loft_rd_value_wrapper(cx, &w, &p, &errs, tp, into, &f)
                    : loft_pr_into(cx, &w, &p, &errs, value_at, tp, tp, 0xFFFF, into, 0, &f);
     if (refs) loft_rd_resolve(cx, &errs);

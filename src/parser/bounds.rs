@@ -211,8 +211,8 @@ impl Parser {
     }
 
     /// `@FR-G-Sat-Print` — does `@FR-F-Render` format `concrete_nr` out of the
-    /// box when it declares no `to_text` of its own: a concrete struct (excluding synthetic
-    /// `__tuple<…>` and uninstantiated type-variable placeholders), an enum or variant, a
+    /// box when it declares no `to_text` of its own: a concrete struct (a tuple's `__tuple<…>`
+    /// included, an uninstantiated type-variable placeholder not), an enum or variant, a
     /// `vector` or a keyed collection (the list of its records), or a generator handle (its
     /// kind)?
     pub(super) fn structurally_printable(&self, concrete_nr: u32) -> bool {
@@ -221,8 +221,7 @@ impl Parser {
         }
         let name = self.data.def(concrete_nr).name();
         match self.data.def_type(concrete_nr) {
-            DefType::Struct => !name.starts_with("__tuple<"),
-            DefType::Enum | DefType::EnumValue => true,
+            DefType::Struct | DefType::Enum | DefType::EnumValue => true,
             // A generator handle renders as its kind: the bound follows the formatter
             // (`@C177`, one predicate).
             _ => matches!(

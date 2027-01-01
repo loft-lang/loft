@@ -2216,6 +2216,10 @@ pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: 
   if el_ex_base::is_nullable_wrapper(e, cat) && el_ex_closure::inline_capture(e, rec, cslot) {
     return ex(got!, el_types::with_deps(cat, [cvar]));
   }
+  // (A tuple the program also links is held as its record, and captured as its members.)
+  if el_types::base(cat) is TyTuple {
+    return ex(got!, el_types::with_deps(cat, [cvar]));
+  }
   if el_ex_closure::record_type(e, cap_tp) || el_convert::struct_enum(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector || keyed_kind(el_types::base(cap_tp)) {
     if cap_tp is TyOptional {
       return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(cap_tp)), [cvar]));

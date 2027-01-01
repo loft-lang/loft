@@ -1412,6 +1412,19 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
       ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{cslot}__clos") }, el::cl(e, "OpFnRefClosure", [ir::NdVar { n: cv }])])];
       continue;
     }
+    // A tuple is held by its members; a local the program also links holds it as its record, which
+    // is copied in whole.
+    cte = match el_types::base(if a >= 0 { el::def(e, rd).attributes[a]!.typedef[0] ?? ir::TyVoid } else { c.tp }) { TyTuple { elems: ce0 } => ce0, _ => [] };
+    if len(cte) > 0 && cv >= 0 {
+      twr = el_ex_object::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, field_position(e, rd, cslot), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
+      if twr == null {
+        el::refuse(e, "a lambda capture written into its closure record");
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      el_vars::in_use(vars, cv, true);
+      ops += [twr!];
+      continue;
+    }
     if record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
       el_vars::in_use(vars, cv, true);
       ops += null_local_slot(e, vars, cv);
@@ -1431,17 +1444,6 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
         continue;
       }
       ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ir::NdVar { n: cv }])];
-      continue;
-    }
-    if c.tp is TyTuple && cv >= 0 {
-      cte = match c.tp { TyTuple { elems: ce0 } => ce0, _ => [] };
-      twr = el_ex_object::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, field_position(e, rd, cslot), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
-      if twr == null {
-        el::refuse(e, "a lambda capture written into its closure record");
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-      }
-      el_vars::in_use(vars, cv, true);
-      ops += [twr!];
       continue;
     }
     rd_node = field_get(e, rd, a, ir::NdVar { n: w });
@@ -2263,7 +2265,7 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
 // `d`'s body with each such exit copied (`copy_body`), or a forwarder that calls `d` and copies
 // the answer into the call's buffer, so a call through the value answers a store its caller
 // owns (`@FR-O-Opaque`, loft#2922).  `d` itself on the first pass, for a lambda (its own body is its value body), a
-// closure, a place return, a `&` parameter, and under `LOFT_NO_VALUE_BODY=1` or
+// closure, a place return, and under `LOFT_NO_VALUE_BODY=1` or
 // `LOFT_NO_VECTOR_VALUE_BODY=1`.  It is placed `at` the site that makes the value: the token
 // after the value, where the Rust parser's lexer stands when it calls `value_body`.
 pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
@@ -2286,13 +2288,13 @@ pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
       borrows = true;
     }
   }
-  if !borrows || def.name.starts_with("n___lambda") || def.closure_record != el::NONE || def.returned_ref {
+  links = len([for a in def.attributes if !a.hidden && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
+  links_off = env_variable("LOFT_NO_LINK_VALUE_BODY") != null;
+  if links && links_off {
     return d;
   }
-  for a in def.attributes {
-    if el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar {
-      return d;
-    }
+  if !borrows || def.name.starts_with("n___lambda") || def.closure_record != el::NONE || def.returned_ref {
+    return d;
   }
   nm = "__vb_{def.name}";
   known = el::def_nr(e, nm);

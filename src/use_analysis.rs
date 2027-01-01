@@ -2160,6 +2160,11 @@ struct Ownership<'a> {
     /// outer frame is mutual recursion, where an inner function's class would be memoised
     /// off a provisional answer, and that keeps the conservative one.
     frames: Vec<(u32, Own)>,
+    /// The circle of calls [`owns_beside`] asks about: a call by name of one of them answers a
+    /// record of its own.
+    partners: Option<&'a HashSet<u32>>,
+    /// A call was met whose answer nothing is known of, which a join with an owned arm hides.
+    doubt: bool,
 }
 
 /// The tail (value) expression of a function body, or `None` for a native/`#rust`
@@ -2455,6 +2460,8 @@ impl<'a> Ownership<'a> {
             visiting: HashSet::default(),
             visiting_vars: HashSet::default(),
             frames: Vec::new(),
+            partners: None,
+            doubt: false,
         }
     }
 
@@ -2954,6 +2961,11 @@ impl<'a> Ownership<'a> {
             // make; `Own::Unknown` — forcing each caller to decide rather than defaulting to
             // the permissive value — is what would make that attempt safe.
             Value::CallRef(fn_var, args) => {
+                // [`owns_beside`]: in the body it asks about, a call by value names no partner.
+                if self.partners.is_some() && self.frames.len() == 1 {
+                    self.doubt = true;
+                    return Own::Unknown;
+                }
                 let Some(d) = defs
                     .fnref_targets
                     .get(fn_var)
@@ -3015,6 +3027,12 @@ impl<'a> Ownership<'a> {
         func: &Function,
         defs: &Defs,
     ) -> Own {
+        if self
+            .partners
+            .is_some_and(|circle| circle.contains(&callee_d))
+        {
+            return Own::Owned;
+        }
         let callee_own = self.return_ownership(callee_d);
         // A self call that has delivered nothing yet stays that (see [`NOT_YET`]): it is no
         // borrow of an argument, and mapped as one it would name a witness of its own.
@@ -3026,7 +3044,10 @@ impl<'a> Ownership<'a> {
             // whose own summary is underivable does not become an owned result by being
             // called through the named spelling (@PLN155 phase 2, @FR-O-NoDiverge).
             Own::Owned => return Own::Owned,
-            Own::Unknown => return Own::Unknown,
+            Own::Unknown => {
+                self.doubt |= self.frames.len() == 1;
+                return Own::Unknown;
+            }
             Own::Borrowed { base } | Own::Join { base } => base,
         };
         // @FR-O-Oracle — loft#1550: a return that may hand back ANY of several arguments has
@@ -3528,15 +3549,97 @@ pub(crate) fn pin_return_classes(data: &mut Data, fresh: &[u32]) {
         return;
     }
     data.class_pinned = true;
-    let circles = crate::parser::work_buffer::on_file_circles(data);
+    let calls = crate::parser::work_buffer::static_calls(data);
+    let groups = crate::parser::work_buffer::callee_first_groups(&calls, data.definitions());
+    let owned = circles_that_own(data, fresh, &groups);
+    data.pinned_classes.extend(owned);
+    let circles = crate::parser::work_buffer::on_file_circles(data, &groups);
     if circles.is_empty() {
         return;
     }
+    let circles: HashSet<u32> = circles
+        .into_iter()
+        .filter(|d| !data.pinned_classes.contains_key(d))
+        .collect();
     let mut got = classes_of(data, fresh.iter().copied().filter(|d| circles.contains(d)));
     for (d, class) in &mut got {
         *class = delivered_class(data, *d, *class);
     }
     data.pinned_classes.extend(got);
+}
+
+/// `@FR-O-Owner`, `@FR-F-Ret` — the functions of `fresh` on a circle of calls that answers records
+/// of its own: each member was read once ([`owns_beside`]), and one that says no leaves its whole
+/// circle as it was.  A member placed from its header answers by the class that stands there.
+/// `LOFT_NO_CIRCLE_OWNS=1` finds none.
+fn circles_that_own(
+    data: &Data,
+    fresh: &[u32],
+    groups: &crate::frame_calls::Groups,
+) -> Vec<(u32, (u8, u16))> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_CIRCLE_OWNS").is_some()) {
+        return Vec::new();
+    }
+    let _span = ownership_memo_scope(data);
+    let asked: HashSet<u32> = fresh.iter().copied().collect();
+    let mut out = Vec::new();
+    for group in groups.iter() {
+        if group.len() < 2 || !group.iter().any(|d| asked.contains(d)) {
+            continue;
+        }
+        let circle: HashSet<u32> = group.iter().copied().collect();
+        let owns = group.iter().all(|&d| {
+            if *data.body(d).code() == Value::Null {
+                pinned_class(data, d) == Some(Own::Owned) || !answers_a_store(data, d)
+            } else {
+                owns_beside(data, d, &circle)
+            }
+        });
+        if owns {
+            let members = group.iter().copied();
+            let answering = members.filter(|d| asked.contains(d) && answers_a_store(data, *d));
+            out.extend(answering.map(|d| (d, own_code(Own::Owned))));
+        }
+    }
+    out
+}
+
+fn answers_a_store(data: &Data, d_nr: u32) -> bool {
+    data.def(d_nr).returned_ref
+        || !matches!(
+            data.def(d_nr).returned().base(),
+            Type::Void
+                | Type::Never
+                | Type::Null
+                | Type::Integer(..)
+                | Type::Boolean
+                | Type::Character
+                | Type::Float
+                | Type::Single
+                | Type::Text(_)
+                | Type::Enum(_, false, _)
+        )
+}
+
+/// Is what `d_nr` answers a record or a list of its own on every exit, if its partners in `circle`
+/// answer theirs?  A fact of its own body, which a header can hold.  A call through a function value
+/// names no partner, and an answer of another kind that holds a store (a tuple, a closure, a
+/// generator, a link) is not followed: both say no.
+fn owns_beside(data: &Data, d_nr: u32, circle: &HashSet<u32>) -> bool {
+    if !answers_a_store(data, d_nr) {
+        return true;
+    }
+    let def = data.def(d_nr);
+    let record = matches!(
+        def.returned().base(),
+        Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
+    );
+    if !record || def.returned_ref {
+        return false;
+    }
+    let mut asked = Ownership::new(data);
+    asked.partners = Some(circle);
+    asked.return_ownership_round(d_nr, Own::Owned) == Own::Owned && !asked.doubt
 }
 
 /// The class a CALLER of `d_nr` is given for `class`, read off the body as parsed.  A local's
@@ -9285,7 +9388,7 @@ pub fn warn_dead_stores(
                 || name.contains('#')
                 || func.is_argument(v)
                 || func.is_captured(v)
-                || data.def_nr(name) != u32::MAX
+                || data.def_nr_seen_by(d_nr, name) != u32::MAX
             {
                 continue;
             }

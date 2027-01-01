@@ -3468,6 +3468,7 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
     NdNull => {},
     NdLine { n: _ } => {},
     NdVar { n: _ } => {},
+    NdTupleGet => {},
     NdInt { n: _ } => {},
     NdLong { n: _ } => {},
     NdBoolean { b: _ } => {},

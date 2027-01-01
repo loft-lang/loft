@@ -132,7 +132,9 @@ against.
                                     or trie in its tree's order; the same as a struct's field of
                                     that type, and under every spec a vector takes (`:j`, `:#`)
                 struct              "{field:value,…}"  (compact loft form; the `:j` spec → JSON)
-              A text or character held INSIDE a vector, a collection or a struct renders
+                tuple               "(v₀,v₁,…)"  — as it is written, its members in order; the
+                                    `:j` spec writes the object `{"_0":v₀,"_1":v₁,…}`
+              A text or character held INSIDE a vector, a collection, a struct or a tuple renders
               quoted — `"bb"`, `'b'` — so `["a","b"]` and `["a,b"]` read apart; the quotes only
               delimit, and nothing inside them is escaped (the `:j` form escapes).  At the top
               of a hole it renders as-is, by the rows above.
@@ -168,28 +170,14 @@ stored or sent to be read again; for a type with no `to_text` of its own (and no
 two forms are the same text.  Inside a record or a vector a null of every type is the word
 `null` — a null character too, since an empty spelling there would not read back.
 
-> **A TUPLE has no row here, and its absence is a DECISION rather than a gap.**
-> `"{t}"` on a `(integer, integer)` is `error: Cannot format type (integer, integer)`, and
-> [TUPLES.md § Non-goals](../TUPLES.md) declares whole-tuple formatting a compile error, with
-> the cure named: a named struct, or element-by-element access. The row is stated as absent
-> because a reader checking `(F-Render)` against the compiler finds a refusal the rules do not
-> mention and reads it as an unruled edge — which is a report, not a defect. Its neighbour
-> `(T-Absent)` gives the reason a tuple is the type that keeps meeting this: *"a tuple has no
-> faithful document form anyway"*, which is the same argument one level down. A tuple's
-> MEMBERS render by their own rows, so `"{t.0}"` is the supported spelling.
->
-> **The refusal reaches a tuple through an AGGREGATE too (2026-09-22).** It used to be asked
-> of the formatted type alone, so `"{v}"` over a `vector<(integer, text)>`, and a struct with
-> a tuple FIELD, took the record walker instead and rendered the synthetic `__tuple`'s member
-> names: `[{_0:1,_1:"a"}]`, an internal spelling the language does not have. A rendering that
-> reaches a tuple at any depth is refused, naming the tuple and the cure.
->
-> ⚠ **`:j` is the exception, and it is one the documentation makes**: the JSON chapter states
-> that *"a tuple is an object with `_0`, `_1` … keys, not a JSON array"* and pins it
-> (`tests/docs/24-json.loft`). There `_0` is a key in a serialisation rather than a name shown
-> to a reader, so it stays. That leaves this row's *"no faithful document form"* in tension
-> with a documented document form — recorded as INCONSISTENCIES.md § 28 for the owner rather
-> than settled by the code.
+**A tuple prints the way it is written**, `(1,"a")`, at every depth: on its own, as an element of a
+list (`[(1,"a"),(2,"b")]`), as a field of a record (`{t:(1,"a"),n:2}`) and as a member of another
+tuple.  The names `_0` and `_1` are its keys under `:j`, where a document has no other way to name a
+place.  Both texts read back: `text as (integer, text)`, `text as vector<(integer, text)>` and a
+record with a tuple field each take `(1,"a")` and the object.  A tuple that is absent (`T-Absent`:
+an index past the end of a list) prints `null`, as an absent record does; one that is there prints
+its members, `(null,null)` too.  A member the text leaves out takes its type's default, and a member
+too many is a misfit, as for the fields of a struct.
 
 ### An out-of-line child renders as its value
 

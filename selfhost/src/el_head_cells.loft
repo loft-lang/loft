@@ -1231,7 +1231,7 @@ pub fn close_cursor_breaks(e: el::El) {
   for _ in 0..32 {
     grown = false;
     for ed in edges {
-      callee = el::def_nr(e, ed.callee_name);
+      callee = el::def_nr_seen_by(e, ed.caller, ed.callee_name);
       if callee < 0 || ed.param_idx < 0 || ed.param_idx >= len(el::def(e, callee).attributes) {
         continue;
       }
@@ -1260,7 +1260,7 @@ pub fn close_cursor_breaks(e: el::El) {
     }
   }
   for c in e.cursor_calls {
-    callee = el::def_nr(e, c.callee_name);
+    callee = el::def_nr_seen_by(e, c.caller, c.callee_name);
     if callee >= 0 && c.param_idx < len(el::def(e, callee).attributes) && def_has_brk_attr(el::def(e, callee), el::def(e, callee).attributes[c.param_idx]!.name) {
       e.breaking_calls += [c];
     }

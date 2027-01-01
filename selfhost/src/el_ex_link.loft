@@ -922,11 +922,11 @@ pub fn record_forward_ref_tuple_links(e: el::El) {
   pending = e.pending_tuple_args;
   e.pending_tuple_args = [];
   for p in pending {
-    d = el::def_nr(e, p.callee);
+    d = el::def_nr_seen_by(e, p.d, p.callee);
     if d < 0 {
       // (A name with several definitions: one that links the argument is enough, since the choice
       // between them may be made at run time, loft#3259.)
-      d = linking_member(e, el::def_nr(e, p.callee[2..]), p.index);
+      d = linking_member(e, el::def_nr_seen_by(e, p.d, p.callee[2..]), p.index);
     }
     if d < 0 || p.index >= len(el::def(e, d).attributes) {
       continue;

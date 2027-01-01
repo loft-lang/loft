@@ -1077,7 +1077,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       match e.p.nodes[lts] {
         SName { name: ln, member: lm } => {
           lv = el_vars::var(vars, ln);
-          if lm == "" && lv >= 0 && vars.vars[lv]!.argument && !hidden_param(e, vars, lv) && (el_vars::tp(vars, lv) is TyVector) {
+          if lm == "" && lv >= 0 && vars.vars[lv]!.argument && !hidden_param(e, vars, lv) && !(el_vars::tp(vars, lv) is TyOptional) && el_ex_base::stands_for_a_list(e, vars, lv) {
             lam_param = lv;
           }
         },
