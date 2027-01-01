@@ -27,6 +27,7 @@ mod tuple_writes;
 
 use super::{Data, DefType, Parser, Type, Value, v_block, v_if, v_set};
 use crate::data::I32;
+use crate::database::Parts;
 use crate::fxhash::FxHashMap;
 use crate::variables::Function;
 use crate::variables::walk_replace::{PlaceStep, ReplacePlace};
@@ -54,8 +55,9 @@ pub(crate) const FOLLOWED: &str = "_follow_at_";
 enum At {
     /// By position, in the list this expression names.
     Index(Value, Value),
-    /// By key, in the collection this expression names: the same element wherever that stands.
-    Keys(Value, Vec<Value>),
+    /// By key, in the collection this expression names, of that row: the same element wherever
+    /// that stands.
+    Keys(Value, u16, Vec<Value>),
 }
 
 /// A place with what each of its element reads is found by, the one nearest the root first.
@@ -72,6 +74,8 @@ pub(crate) struct Level {
     pos: usize,
     index: Option<u16>,
     keys: Vec<Value>,
+    /// The row of the keyed collection, which has the types of `keys`.
+    row: u16,
     /// The position the program wrote, where it is a number.
     written: Option<i32>,
 }
@@ -139,12 +143,20 @@ enum Meet {
     },
 }
 
-/// `at` (counted from the end of `list` where negative) names the element `index` follows.
+/// What must hold at run time for a move to meet the followed place.
 #[derive(Clone, Debug)]
-struct Cond {
-    list: Value,
-    at: Value,
-    index: u16,
+enum Cond {
+    /// `at` (counted from the end of `list` where negative) names the element `index` follows.
+    At { list: Value, at: Value, index: u16 },
+    /// The key of the moved list's collection is the one the place was found by.
+    Key { here: Value, named: Value, tp: Type },
+}
+
+impl Cond {
+    /// Is it a key that has to be worked out first ([`Parser::hoist_keys`])?
+    fn is_open(&self) -> bool {
+        matches!(self, Cond::Key { here, .. } if !simple(here))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,6 +302,12 @@ pub(super) struct Ops {
     lt: u32,
     le: u32,
     eq: u32,
+    eq_text: u32,
+    eq_float: u32,
+    eq_single: u32,
+    eq_bool: u32,
+    of_character: u32,
+    of_enum: u32,
     add: u32,
     min: u32,
     not: u32,
@@ -309,6 +327,12 @@ impl Ops {
             lt: data.def_nr("OpLtInt"),
             le: data.def_nr("OpLeInt"),
             eq: data.def_nr("OpEqInt"),
+            eq_text: data.def_nr("OpEqText"),
+            eq_float: data.def_nr("OpEqFloat"),
+            eq_single: data.def_nr("OpEqSingle"),
+            eq_bool: data.def_nr("OpEqBool"),
+            of_character: data.def_nr("OpConvIntFromCharacter"),
+            of_enum: data.def_nr("OpConvIntFromEnum"),
             add: data.def_nr("OpAddInt"),
             min: data.def_nr("OpMinInt"),
             not: data.def_nr("OpNot"),
@@ -325,6 +349,12 @@ impl Ops {
             ops.lt,
             ops.le,
             ops.eq,
+            ops.eq_text,
+            ops.eq_float,
+            ops.eq_single,
+            ops.eq_bool,
+            ops.of_character,
+            ops.of_enum,
             ops.add,
             ops.min,
             ops.not,
@@ -359,10 +389,29 @@ impl Ops {
     }
 
     fn cond(&self, c: &Cond) -> Value {
-        Value::Call(
-            self.eq,
-            vec![self.position(&c.at, &c.list, 0), Value::Var(c.index)],
-        )
+        let (here, named, tp) = match c {
+            Cond::At { list, at, index } => {
+                return Value::Call(
+                    self.eq,
+                    vec![self.position(at, list, 0), Value::Var(*index)],
+                );
+            }
+            Cond::Key { here, named, tp } => (here.clone(), named.clone(), tp),
+        };
+        let number = |of: u32| {
+            let number = |v: Value| Value::Call(of, vec![v]);
+            Value::Call(self.eq, vec![number(here.clone()), number(named.clone())])
+        };
+        let eq = match tp {
+            Type::Text(_) => self.eq_text,
+            Type::Float => self.eq_float,
+            Type::Single => self.eq_single,
+            Type::Boolean => self.eq_bool,
+            Type::Character => return number(self.of_character),
+            Type::Enum(..) => return number(self.of_enum),
+            _ => self.eq,
+        };
+        Value::Call(eq, vec![here, named])
     }
 
     /// `then`, where every condition holds.
@@ -382,6 +431,14 @@ impl Ops {
 /// An operand that answers the same wherever it is read: a literal or a variable.
 pub(super) fn simple(v: &Value) -> bool {
     matches!(v.unspan(), Value::Var(_)) || literal(v)
+}
+
+/// The row of the collection a keyed read `args` looks in.
+fn row_of(args: &[Value]) -> u16 {
+    match args.get(1).map(Value::unspan) {
+        Some(Value::Int(row)) => u16::try_from(*row).unwrap_or(u16::MAX),
+        _ => u16::MAX,
+    }
 }
 
 /// A key known here that a form's name can spell ([`spelled_key`]).
@@ -454,6 +511,7 @@ impl Parser {
                     }
                     "OpGetRecord" => out.push(At::Keys(
                         args[0].clone(),
+                        row_of(args),
                         args[3.min(args.len())..]
                             .iter()
                             .map(|k| k.unspan().clone())
@@ -563,22 +621,31 @@ impl Parser {
                     match (at, level.index) {
                         (Some(At::Index(list, at)), Some(index)) if simple(at) => {
                             if !matches!(at, Value::Var(v) if *v == index) {
-                                conds.push(Cond {
+                                conds.push(Cond::At {
                                     list: list.clone(),
                                     at: at.clone(),
                                     index,
                                 });
                             }
                         }
-                        (Some(At::Keys(_, keys)), None) => {
-                            let known = keys.iter().chain(&level.keys).all(known_key);
-                            if keys != &level.keys {
-                                if known {
-                                    return Meet::Apart;
+                        (Some(At::Keys(_, row, keys)), None) if keys.len() == level.keys.len() => {
+                            let mut types = None;
+                            for (n, (here, named)) in keys.iter().zip(&level.keys).enumerate() {
+                                if known_key(here) && known_key(named) {
+                                    if here != named {
+                                        return Meet::Apart;
+                                    }
+                                    continue;
                                 }
-                                unsure = true;
-                            } else if !known {
-                                unsure = true;
+                                // Which of them is the same is asked beside the move.
+                                match types.get_or_insert_with(|| self.key_types(*row)).get(n) {
+                                    Some(tp) => conds.push(Cond::Key {
+                                        here: here.clone(),
+                                        named: named.clone(),
+                                        tp: tp.clone(),
+                                    }),
+                                    None => unsure = true,
+                                }
                             }
                         }
                         _ => unsure = true,
@@ -796,6 +863,9 @@ impl Parser {
             }) {
                 Event::None => {}
                 Event::Move(_, steps, conds) => {
+                    if conds.iter().any(Cond::is_open) && !args[..i].iter().all(simple) {
+                        return Event::Unknown("a key behind another argument");
+                    }
                     handed.extend(below(follow, param, steps, &[], conds));
                 }
                 _ => return Event::Unknown("an argument by an unknown name"),
@@ -1066,9 +1136,14 @@ impl Parser {
         };
         // The conditions under which a move meets the place hold for the numbers written.
         let same = |conds: &[Cond]| {
-            conds.iter().all(|c| {
-                let level = follow.levels.iter().find(|l| l.index == Some(c.index));
-                number(&c.at).is_some_and(|at| level.is_some_and(|l| l.written == Some(at)))
+            conds.iter().all(|c| match c {
+                Cond::At { at, index, .. } => {
+                    let level = follow.levels.iter().find(|l| l.index == Some(*index));
+                    number(at).is_some_and(|at| level.is_some_and(|l| l.written == Some(at)))
+                }
+                Cond::Key { here, named, .. } => {
+                    number(here).is_some_and(|k| number(named) == Some(k))
+                }
             })
         };
         code.walk(&mut |n| {
@@ -1161,8 +1236,16 @@ impl Parser {
         for h in handed {
             let mut below = h.below.clone();
             for (k, l) in below.levels.iter_mut().enumerate() {
+                let level = u16::try_from(k).unwrap_or(0);
                 if l.index.is_some() {
-                    l.index = Some(u16::MAX - 1 - u16::try_from(k).unwrap_or(0));
+                    l.index = Some(u16::MAX - 1 - level);
+                }
+                // A key its name does not spell arrives in a parameter too.
+                for (n, key) in l.keys.iter_mut().enumerate() {
+                    if !known_key(key) {
+                        let key_nr = u16::try_from(n).unwrap_or(0);
+                        *key = Value::Var(u16::MAX - 1000 - 50 * level - key_nr);
+                    }
                 }
             }
             if !seen.insert(format!(
@@ -1245,7 +1328,159 @@ impl Parser {
         if matches!(code, Value::Span(_)) {
             return;
         }
-        match self.event(vars, code, follow, body) {
+        let event = self.event(vars, code, follow, body);
+        let open = |conds: &[Cond]| conds.iter().any(Cond::is_open);
+        let answer = match &event {
+            Event::Move(how, _, conds) if open(conds) => match how {
+                Move::Remove => Type::Boolean,
+                Move::Insert | Move::Reverse => Type::Void,
+            },
+            Event::Renew(conds) if open(conds) => Type::Void,
+            Event::Call(d, handed) if handed.iter().any(|h| open(&h.conds)) => {
+                self.data.def(*d).returned.clone()
+            }
+            _ => return self.fix_up_event(vars, code, event, follow, body, ops),
+        };
+        // Each key of the moved list's place is worked out once, where it stands.
+        let mut front = Vec::new();
+        self.hoist_keys(vars, code, &mut front);
+        let event = self.event(vars, code, follow, body);
+        self.fix_up_event(vars, code, event, follow, body, ops);
+        front.push(std::mem::replace(code, Value::Null));
+        *code = if matches!(answer, Type::Void) {
+            Value::Insert(front)
+        } else {
+            v_block(front, answer, "place follow")
+        };
+    }
+
+    /// Puts each key that is no literal and no variable in a variable on `front`, in every place
+    /// `node` is handed.
+    fn hoist_keys(&self, vars: &mut Function, node: &mut Value, front: &mut Vec<Value>) {
+        match node {
+            Value::Set(_, call) => self.hoist_keys(vars, call, front),
+            Value::Span(b) => self.hoist_keys(vars, &mut b.1, front),
+            Value::Call(_, args) | Value::CallRef(_, args) => {
+                for a in args {
+                    self.hoist_place_keys(vars, a, front);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// [`Self::hoist_keys`] of one place, the element reads nearest its root first.
+    fn hoist_place_keys(&self, vars: &mut Function, place: &mut Value, front: &mut Vec<Value>) {
+        if let Value::Span(b) = place {
+            return self.hoist_place_keys(vars, &mut b.1, front);
+        }
+        let wrapped = unwrapped(place).is_some();
+        match place {
+            Value::Block(b) if wrapped => {
+                if let Value::Set(_, read) = &mut b.operators[0] {
+                    self.hoist_place_keys(vars, read, front);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(Value::Set(_, read)) = ops.first_mut() {
+                    self.hoist_place_keys(vars, read, front);
+                }
+            }
+            Value::Call(d, args) if !args.is_empty() => {
+                let keyed = self.op_name(*d) == "OpGetRecord";
+                if !keyed && !self.op_name(*d).starts_with("Op") {
+                    return;
+                }
+                self.hoist_place_keys(vars, &mut args[0], front);
+                if !keyed {
+                    return;
+                }
+                let types = self.key_types(row_of(args));
+                for (key, tp) in args.iter_mut().skip(3).zip(&types) {
+                    if !simple(key) {
+                        let k = vars.add_unique("follow_key", tp, u16::MAX);
+                        vars.defined(k);
+                        front.push(v_set(k, std::mem::replace(key, Value::Var(k))));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The types of the keys of the collection of row `row`, as a variable holds them; empty
+    /// where its records are not a struct's.
+    fn key_types(&self, row: u16) -> Vec<Type> {
+        let Some(of) = self.database.types.get(usize::from(row)) else {
+            return Vec::new();
+        };
+        let (content, fields): (u16, Vec<u16>) = match &of.parts {
+            Parts::Sorted(c, k) | Parts::Ordered(c, k) | Parts::Index(c, k) => {
+                (*c, k.iter().map(|(f, _)| *f).collect())
+            }
+            Parts::Hash(c, k) => (*c, k.clone()),
+            Parts::Trie(c, f) => (*c, vec![*f]),
+            _ => return Vec::new(),
+        };
+        let Parts::Struct(members) = &self.database.types[usize::from(content)].parts else {
+            return Vec::new();
+        };
+        let Some(d) = (0..self.data.definitions()).find(|&d| {
+            let def = self.data.def(d);
+            matches!(def.def_type, DefType::Struct) && def.known_type() == content
+        }) else {
+            return Vec::new();
+        };
+        let found: Option<Vec<Type>> = fields
+            .iter()
+            .map(|&f| {
+                let name = &members.get(usize::from(f))?.name;
+                let def = self.data.def(d);
+                let field = def.attributes().iter().find(|a| &*a.name == &**name)?;
+                Some(match field.typedef.base() {
+                    Type::Integer(_) => Type::Integer(crate::data::IntegerSpec::wide()),
+                    Type::Text(_) => Type::Text(crate::data::Deps::none()),
+                    tp @ (Type::Float
+                    | Type::Single
+                    | Type::Boolean
+                    | Type::Character
+                    | Type::Enum(_, false, _)) => tp.clone(),
+                    _ => return None,
+                })
+            })
+            .collect();
+        found.unwrap_or_default()
+    }
+
+    /// The keys of `levels` that a form's name does not spell, each with its level, its number
+    /// there and its type: they arrive behind the indices.
+    fn open_keys(&self, levels: &[Level]) -> Vec<(usize, usize, Value, Type)> {
+        let mut out = Vec::new();
+        for (k, l) in levels.iter().enumerate() {
+            if l.keys.iter().all(known_key) {
+                continue;
+            }
+            let types = self.key_types(l.row);
+            for (n, (key, tp)) in l.keys.iter().zip(types).enumerate() {
+                if !known_key(key) {
+                    out.push((k, n, key.clone(), tp));
+                }
+            }
+        }
+        out
+    }
+
+    /// Writes the fix-up of `event`, which is what `code` does ([`Self::fix_up`]).
+    fn fix_up_event(
+        &mut self,
+        vars: &mut Function,
+        code: &mut Value,
+        event: Event,
+        follow: &Follow,
+        body: &Body,
+        ops: Ops,
+    ) {
+        match event {
             Event::None => {}
             Event::Unknown(why) => note_unwritten(vars, why),
             Event::Move(how, level, conds) => {
@@ -1304,11 +1539,15 @@ impl Parser {
                     .iter()
                     .filter_map(|l| l.index)
                     .collect();
+                let mut keys: Vec<Value> = (self.open_keys(&follow.levels[from..]).into_iter())
+                    .map(|(_, _, key, _)| key)
+                    .collect();
                 let behind = written_params(self.data.def(d));
                 let hidden = args.split_off(behind);
                 let form = if let Some(list) = self.list_form_serves(d, &handed) {
                     // Where the element is gone, what lay in it is not found behind it.
                     given.truncate(1);
+                    keys.clear();
                     self.list_form(d, &list, ops)
                 } else {
                     self.followed_form(d, &handed, follow, (from, by_handed), &of.functions, ops)
@@ -1317,7 +1556,7 @@ impl Parser {
                     let of = self.data.def(form);
                     eprintln!("[place follow] {} of {}", of.name(), of.position.file);
                 }
-                *code = self.call_form(vars, form, (args, hidden), &given, &conds, ops);
+                *code = self.call_form(vars, form, (args, hidden), (&given, keys), &conds, ops);
             }
         }
     }
@@ -1329,7 +1568,7 @@ impl Parser {
         vars: &mut Function,
         form: u32,
         (mut args, hidden): (Vec<Value>, Vec<Value>),
-        given: &[u16],
+        (given, keys): (&[u16], Vec<Value>),
         conds: &[Cond],
         ops: Ops,
     ) -> Value {
@@ -1342,6 +1581,7 @@ impl Parser {
         };
         if conds.is_empty() {
             args.extend(given.iter().map(|&v| by_ref(vars, v)));
+            args.extend(keys);
             args.extend(hidden);
             return Value::Call(form, args);
         }
@@ -1368,6 +1608,7 @@ impl Parser {
             args.push(Value::Call(ops.create_stack, vec![Value::Var(copy)]));
             back.push(v_set(v, Value::Var(copy)));
         }
+        args.extend(keys);
         args.extend(hidden);
         let result = self.data.def(form).returned.clone();
         let answer = (!matches!(result.base(), Type::Void)).then(|| local(&result));
@@ -1450,6 +1691,13 @@ impl Parser {
                 })
             })
             .collect();
+        let keys: Vec<(usize, usize, u16)> = (self.open_keys(&follow.levels[from..]).into_iter())
+            .map(|(k, n, _, tp)| {
+                at += 1;
+                let param = crate::shared_call::insert_param(&mut self.data, form, at - 1, &tp);
+                (k, n, param)
+            })
+            .collect();
         let mut vars = self.data.body(form).variables.clone();
         let mut code = self.data.body(form).code.clone();
         let mut body = self.body_facts(&vars, &code);
@@ -1462,6 +1710,9 @@ impl Parser {
             }
             for (k, l) in below.levels.iter_mut().enumerate() {
                 l.index = given[h.from - from + k];
+                for &(_, n, param) in keys.iter().filter(|(of, ..)| *of == h.from - from + k) {
+                    l.keys[n] = Value::Var(param);
+                }
             }
             self.fix_up(&mut vars, &mut code, &below, &body, ops);
         }
@@ -1657,12 +1908,14 @@ impl Parser {
                     pos: k,
                     index: Some(u16::MAX - 1 - u16::try_from(levels.len()).ok()?),
                     keys: Vec::new(),
+                    row: u16::MAX,
                 },
-                At::Keys(_, keys) => Level {
+                At::Keys(_, row, keys) => Level {
                     written: None,
                     pos: k,
                     index: None,
                     keys: keys.clone(),
+                    row: *row,
                 },
             });
         }
@@ -1692,7 +1945,7 @@ impl Parser {
         for at in p.at.iter().skip(1) {
             let (list, operands) = match at {
                 At::Index(list, x) => (list, std::slice::from_ref(x)),
-                At::Keys(list, keys) => (list, keys.as_slice()),
+                At::Keys(list, _, keys) => (list, keys.as_slice()),
             };
             if operands.iter().all(simple) {
                 continue;
@@ -1817,9 +2070,7 @@ impl Parser {
                     given.push(Some(i));
                     return Ok(());
                 }
-                for key in args.iter_mut().skip(3) {
-                    self.settle_key(vars, key, follow.as_ref(), front, body, ops)?;
-                }
+                self.settle_keys(vars, args, follow.as_ref(), front, body, ops)?;
                 given.push(None);
                 Ok(())
             }
@@ -1827,35 +2078,42 @@ impl Parser {
         }
     }
 
-    /// Puts `key` in a variable on `front`, the moves in it followed.
-    fn settle_key(
+    /// Puts each key of the keyed read `args` in a variable on `front`, the moves in it followed:
+    /// one the value changes, or works out anew, is the key the place was found by.
+    fn settle_keys(
         &mut self,
         vars: &mut Function,
-        key: &mut Value,
+        args: &mut [Value],
         follow: Option<&Follow>,
         front: &mut Vec<Value>,
         body: &Body,
         ops: Ops,
     ) -> Result<(), Stopped> {
-        if simple(key) {
-            return Ok(());
+        let mut types = None;
+        let row = row_of(args);
+        for (n, key) in args.iter_mut().skip(3).enumerate() {
+            if literal(key) {
+                continue;
+            }
+            let known = types
+                .get_or_insert_with(|| self.key_types(row))
+                .get(n)
+                .cloned();
+            let Some(tp) = known else {
+                if simple(key) {
+                    continue;
+                }
+                return Err("a key of another shape");
+            };
+            let mut made = std::mem::replace(key, Value::Null);
+            if let Some(f) = follow {
+                self.fix_up(vars, &mut made, f, body, ops);
+            }
+            let k = vars.add_unique("follow_key", &tp, u16::MAX);
+            vars.defined(k);
+            front.push(v_set(k, made));
+            *key = Value::Var(k);
         }
-        let tp = match key.unspan() {
-            Value::Call(d, _) => self.data.def(*d).returned.clone(),
-            Value::Block(b) => b.result.clone(),
-            _ => return Err("a key of another shape"),
-        };
-        if !crate::data::is_scalar(&tp) {
-            return Err("a key that is no number");
-        }
-        let mut made = std::mem::replace(key, Value::Null);
-        if let Some(f) = follow {
-            self.fix_up(vars, &mut made, f, body, ops);
-        }
-        let k = vars.add_unique("follow_key", &tp, u16::MAX);
-        vars.defined(k);
-        front.push(v_set(k, made));
-        *key = Value::Var(k);
         Ok(())
     }
 
@@ -2666,7 +2924,7 @@ impl Parser {
             && !self.place_with_indices(vars, &path).is_some_and(|p| {
                 p.at.iter().all(|a| match a {
                     At::Index(_, x) => simple(x),
-                    At::Keys(_, k) => k.iter().all(simple),
+                    At::Keys(_, _, k) => k.iter().all(simple),
                 })
             })
         {
@@ -2683,9 +2941,7 @@ impl Parser {
             let Some(look) = self.unlinked_record(&mut new) else {
                 return Err("a place of another shape");
             };
-            for key in look.iter_mut().skip(3) {
-                self.settle_key(vars, key, Some(&f), &mut front, &w.body, w.ops)?;
-            }
+            self.settle_keys(vars, look, Some(&f), &mut front, &w.body, w.ops)?;
             look[0] = path.clone();
         } else {
             for (k, x) in operands_mut(&mut new).into_iter().enumerate() {
@@ -2873,7 +3129,7 @@ fn spelled(h: &Handed) -> String {
     out
 }
 
-/// A key in a form's name; one whose value is not known here is `x`, as no move is judged by it.
+/// A key in a form's name; one whose value is not known here is `x`, and arrives in a parameter.
 fn spelled_key(key: &Value, out: &mut String) -> std::fmt::Result {
     use std::fmt::Write as _;
     match key.unspan() {
