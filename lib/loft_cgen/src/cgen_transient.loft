@@ -1106,7 +1106,8 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   }
   // `@FR-R-ValueRecord` holds a record result as a struct already, and the twin's body is the
   // ordinary writer's: its value-record locals and pointer parameters keep their shapes.
-  vr = cgen_vr::plan(x);
+  cgen_vr::ask_plan(x);
+  vr = &x.vr;
   if opt_vr_shape::at(vr.fns, d) >= 0 {
     why = "a value-record result";
     return out;

@@ -35,17 +35,17 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 }
 
 // `Cx::value_records`: the plan the C writes from, asked once.
-pub fn plan(x: Cx) -> opt_vr_layout::ValueRecords {
+pub fn ask_plan(x: Cx) {
   if !x.vr.asked {
     x.vr = opt_vr::c_plan(x.b, x.writes, x.ops);
     x.vr_marked = [for _ in x.b.data.definitions { false }];
   }
-  x.vr
 }
 
 // `Cx::vr_ctype`: the C shape of layout `key` — a tuple of its fields, the presence after them.
 pub fn ctype(x: Cx, key: integer) -> text {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   at = opt_vr_layout::type_at(vr, key);
   if at < 0 {
     return "";
@@ -62,13 +62,15 @@ pub fn ctype(x: Cx, key: integer) -> text {
 }
 
 fn layout(x: Cx, key: integer) -> opt_vr_layout::VTuple {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   vr.types[opt_vr_layout::type_at(vr, key)]!
 }
 
 // `d`'s code marked with the plan's node-keyed facts, once, before any body of it is written.
 pub fn mark(x: Cx, d: integer) {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   if !opt_vr_facts::has_any(vr) || x.vr_marked[d]! || len(x.b.data.bodies[d]!.code) == 0 {
     return;
   }
@@ -79,7 +81,8 @@ pub fn mark(x: Cx, d: integer) {
 
 // `FnWriter::new`'s `VrFn::of`: the facts of `d` for its writer.
 pub fn setup(x: Cx, w: W, d: integer) {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   if !opt_vr_facts::has_any(vr) {
     return;
   }
@@ -88,7 +91,8 @@ pub fn setup(x: Cx, w: W, d: integer) {
 
 // `value_local_shapes`: the struct shapes of `d`'s value locals and tuple parameters.
 pub fn local_shapes(x: Cx, d: integer, shapes: vector<text>) {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   if !opt_vr_facts::has_any(vr) {
     return;
   }
@@ -107,7 +111,8 @@ pub fn local_shapes(x: Cx, d: integer, shapes: vector<text>) {
 // drops (-1 none).
 pub fn callee(x: Cx, d: integer, dropped: &integer) -> integer {
   dropped = -1;
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   key = opt_vr_shape::at(vr.fns, d);
   if key >= 0 {
     dropped = opt_vr_shape::ret_buffer_attr(x.b.data.definitions[d]!);
@@ -117,7 +122,8 @@ pub fn callee(x: Cx, d: integer, dropped: &integer) -> integer {
 
 // The tuple parameters of `d` in argument order, as `[idx, key, …]`.
 pub fn tuple_params(x: Cx, d: integer) -> vector<integer> {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   idxs: vector<integer> = [];
   for p in vr.params {
     if p.d == d {
@@ -152,7 +158,8 @@ fn member(x: Cx, w: W, v: integer, off: integer, shape: &text, key: &integer) ->
   if key < 0 {
     return "";
   }
-  idx = opt_vr_layout::index_of(plan(x), key, off);
+  ask_plan(x);
+  idx = opt_vr_layout::index_of(x.vr, key, off);
   if idx < 0 {
     return "";
   }
@@ -692,7 +699,8 @@ fn object(x: Cx, w: W, bl: ir::Block, exit: integer, target: text, c: text, ind:
       parts[sw.idx] = tv;
     }
   }
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   for i in 0..n {
     if !opt_vr_layout::is_view_part(t.rts[i]!) {
       continue;
@@ -807,7 +815,8 @@ struct SlotWrite {
 // calls a function writes none either, so the block is no leaf rather than calling it once per
 // field.  False after a refusal.
 fn slot_writes(x: Cx, w: W, op: ir::Node, key: integer, t: opt_vr_layout::VTuple, buf: integer, out: vector<SlotWrite>) -> boolean {
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   u = loop_shape::unspan(op);
   d = match u { NdCall { def_nr, args: _ } => def_nr, _ => return true };
   args: vector<ir::Node> = match u { NdCall { def_nr: _, args } => args, _ => [] };
@@ -1044,7 +1053,8 @@ pub fn arg(x: Cx, w: W, a: ir::Node, key: integer, ind: integer) -> text {
       return t;
     }
   }
-  vr = plan(x);
+  ask_plan(x);
+  vr = &x.vr;
   sctx = opt_vr_shape::Ctx { ops: x.ops, d: w.index, admitted: vr.fns, params: vr.params, locals: w.vr.locals, own: if opt_vr_shape::at(vr.fns, w.index) >= 0 { w.index } else { -1 }, sites: vr.sites, sp: vr.sp, binds: opt_vr_shape::binds_of_body(x.b, w.index) };
   form = opt_vr_sites::tuple_arg_form(x.b, sctx, a, key);
   t2 = temp(w, c);

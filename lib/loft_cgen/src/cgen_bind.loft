@@ -176,6 +176,7 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
     line(w, ind, "{r} = loft_ref_null(cx);");
   } else {
     e = cgen_fn::expr(x, w, value, ind);
+    f = &b.data.bodies[w.index]!.variables;
     line(w, ind, "{r} = {as_ref(w, e)};");
   }
   // @PLN219 `@FR-F-ParamRef` — a slot cell: the field write when it names a field (an owned
@@ -333,9 +334,11 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     }
   }
   // The binds a rewrite writes itself: a split table's or a lazy loop's (`rewritten_bind`).
-  if cgen_lazy::rewritten_bind(x, w, var, value, ind) {
+  rewritten = cgen_lazy::rewritten_bind(x, w, var, value, ind);
+  if rewritten {
     return;
   }
+  f = &b.data.bodies[w.index]!.variables;
   match bare_value {
     NdTupleGet { var: _, idx: _ } => {
       // `@FR-B-Copy` — a tuple member bound first (`(ca, cb) = (mk(1), mk(2))` lowers to
@@ -351,6 +354,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         bytes = b.data.definitions[member]!.known_type;
         cgen_tables::copy_type(x, bytes);
         e = cgen_fn::expr(x, w, value, ind);
+        f = &b.data.bodies[w.index]!.variables;
         r = temp(w, "ref");
         line(w, ind, "{r} = {as_ref(w, e)};");
         fresh_unless_owned(x, w, f, var, value, first, name, ind);
@@ -395,6 +399,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     }
     bytes = b.data.definitions[record]!.known_type;
     e = cgen_fn::expr(x, w, value, ind);
+    f = &b.data.bodies[w.index]!.variables;
     r = temp(w, "ref");
     old = temp(w, "ref");
     witness = w.names[join_base]!;
@@ -456,6 +461,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       w.callref_buf = name;
     }
     e = cgen_fn::expr(x, w, value, ind);
+    f = &b.data.bodies[w.index]!.variables;
     w.callref_buf = "";
     line(w, ind, "{src_held} = {as_ref(w, e)};");
     if in_place {
@@ -506,6 +512,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     bytes = b.data.definitions[record]!.known_type;
     frees = call_copy_frees;
     e = cgen_fn::expr(x, w, value, ind);
+    f = &b.data.bodies[w.index]!.variables;
     r = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");
     held = name;
@@ -567,6 +574,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   if decided_copy && hd != null {
     bytes = b.data.definitions[hd!]!.known_type;
     e = cgen_fn::expr(x, w, value, ind);
+    f = &b.data.bodies[w.index]!.variables;
     r = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");
     // (`x = k.sub[0]` with `k` an element of `x`: the source lies in the store displaced.)
@@ -628,6 +636,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       old = temp(w, "ref");
       line(w, ind, "{old} = {name};");
       cgen_fn::assign(x, w, value, name, "ref", ind);
+      f = &b.data.bodies[w.index]!.variables;
       keep = "{old}.store_nr != {name}.store_nr";
       if v_arg && entry != null {
         keep += " && {old}.store_nr != {w.names[entry!]!}.store_nr";

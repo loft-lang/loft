@@ -41,7 +41,8 @@ pub fn plans(x: Cx) {
     return;
   }
   x.dv = if x.b.open_world { opt_decode_view::no_plan() } else { opt_decode_view::plan(x.b) };
-  ap2 = cgen_apart::value_plan(x);
+  cgen_apart::ask_value_plan(x);
+  ap2 = &x.ap2;
   twin_of_twin = false;
   for f in x.dv.fns {
     if f.region && f.d < len(ap2.twin_rec) && ap2.twin_rec[f.d]! >= 0 {

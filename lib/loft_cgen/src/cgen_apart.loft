@@ -231,21 +231,22 @@ fn elem_owner(w: W, v: integer) -> integer {
 }
 
 // The program's plan (`Cx::apr_plan`), asked once.
-fn plan(x: Cx) -> opt_apart_records::Plan {
+fn ask_plan(x: Cx) {
   if !x.apr.asked {
     x.apr = opt_apart_records::plan(x.b);
   }
-  x.apr
 }
 
 // `FnWriter::apart`: the roles of definition `d`'s body, or — for its twin — the parameter.
 pub fn record_roles(x: Cx, d: integer, twin: boolean) -> opt_apart_records::Roles {
-  opt_apart_records::roles(x.b, plan(x), d, twin)
+  ask_plan(x);
+  opt_apart_records::roles(x.b, x.apr, d, twin)
 }
 
 // The argument index an `__apr` twin of `d` takes its apart parameter at, -1 for none.
 pub fn twin_at(x: Cx, d: integer) -> integer {
-  at(plan(x).twin_at, d)
+  ask_plan(x);
+  at(x.apr.twin_at, d)
 }
 
 // `apr_buf`: the buffer array of apart value `v` — the twin's parameter, or the owner's local;
@@ -263,7 +264,8 @@ pub fn twin_call(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> boolean {
   if !w.apr.any {
     return false;
   }
-  p = plan(x);
+  ask_plan(x);
+  p = &x.apr;
   a = at(p.twin_at, d);
   if a < 0 || a >= len(args) {
     return false;
@@ -275,7 +277,8 @@ pub fn twin_call(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> boolean {
 }
 
 fn layout_of(x: Cx, w: W, v: integer) -> opt_apart_records::Layout {
-  opt_apart_records::layout(plan(x), rec(w, v))
+  ask_plan(x);
+  opt_apart_records::layout(x.apr, rec(w, v))
 }
 
 // `apr_field`: the field of apart value `base` at byte offset `off` — its variable, and the field
@@ -467,29 +470,31 @@ pub fn rotate(x: Cx, w: W, src: ir::Node, vec: text, size: integer, k: integer, 
 // hoists off.
 
 // `Cx::ap2_plan`, asked once.
-pub fn value_plan(x: Cx) -> opt_apart_value::ApPlan {
+pub fn ask_value_plan(x: Cx) {
   if !x.ap2.asked {
     x.ap2 = opt_apart_value::plan(x.b);
   }
-  x.ap2
 }
 
 // The roles an `__apv` twin of `d` takes (`any` false: none).
 pub fn twin_value_roles(x: Cx, d: integer) -> opt_apart_value::ApRoles {
-  p = value_plan(x);
+  ask_value_plan(x);
+  p = &x.ap2;
   r = at(p.twin_role, d);
   if r < 0 { opt_apart_value::no_roles() } else { p.roles[r]! }
 }
 
 // The C struct of `d`'s twin's record, "" for none.
 pub fn twin_value_ctype(x: Cx, d: integer) -> text {
-  p = value_plan(x);
+  ask_value_plan(x);
+  p = &x.ap2;
   opt_apart_value::ctype(p, at(p.twin_rec, d))
 }
 
 // `FnWriter::apart_value`: take the plan's roles for this body — its twin's, or its region's.
 pub fn value_setup(x: Cx, w: W, d: integer, twin: boolean) {
-  p = value_plan(x);
+  ask_value_plan(x);
+  p = &x.ap2;
   r = if twin { at(p.twin_role, d) } else { at(p.region_role, d) };
   if r < 0 {
     return;
@@ -519,7 +524,8 @@ pub fn av_holds(w: W, v: integer) -> boolean {
 }
 
 fn av_layout(x: Cx, w: W, v: integer) -> opt_apart_value::ApLayout {
-  p = value_plan(x);
+  ask_value_plan(x);
+  p = &x.ap2;
   p.layouts[p.layout_of[av_rec(w, v)]!]!
 }
 
@@ -546,7 +552,8 @@ pub fn av_decls(x: Cx, w: W) {
   if !w.av.any {
     return;
   }
-  p = value_plan(x);
+  ask_value_plan(x);
+  p = &x.ap2;
   for r in w.av.apart {
     if r >= 0 && !av_param(w, r#index) {
       t = opt_apart_value::ctype(p, r);
@@ -588,7 +595,8 @@ pub fn av_construction(x: Cx, w: W, ops: vector<ir::Node>, i: integer, end: inte
 
 // Build construction `c` in a temporary and assign it to `target`.
 fn av_construct(x: Cx, w: W, c: opt_apart_value::Construction, target: text, ind: integer) {
-  t = opt_apart_value::ctype(value_plan(x), av_rec(w, c.v));
+  ask_value_plan(x);
+  t = opt_apart_value::ctype(x.ap2, av_rec(w, c.v));
   tmp = "loft_apc{len(w.decls)}";
   w.decls += ["{t} {tmp};"];
   line(w, ind, "memset(&{tmp}, 0, sizeof {tmp});");
@@ -643,7 +651,7 @@ fn av_twin_call(x: Cx, w: W, g: integer, args: vector<ir::Node>, dest: text, ind
       xs += [av_ptr(w, u)];
       continue;
     }
-    shape = cgen_types::ctype(peel_link(gdef.attributes[a#index]!.typedef[0] ?? ir::TyVoid)) ?? "";
+    shape = cgen_types::ctype(peel_link(x.b.data.definitions[g]!.attributes[a#index]!.typedef[0] ?? ir::TyVoid)) ?? "";
     if shape == "" {
       refuse(w, "a twin's argument of no C shape");
       return;
@@ -742,7 +750,8 @@ fn av_set(x: Cx, w: W, var: integer, inner: ir::Node, ind: integer) -> boolean {
     return true;
   }
   callee = match u { NdCall { def_nr, args: _ } => def_nr, _ => -1 };
-  if at(value_plan(x).twin_rec, callee) >= 0 {
+  ask_value_plan(x);
+  if at(x.ap2.twin_rec, callee) >= 0 {
     av_twin_call(x, w, callee, call_args(u), av_ptr(w, var), ind);
     return true;
   }
@@ -769,7 +778,8 @@ pub fn av_return(x: Cx, w: W, inner: ir::Node, ind: integer) -> boolean {
   if !av_any(w) {
     return false;
   }
-  p = value_plan(x);
+  ask_value_plan(x);
+  p = &x.ap2;
   u = loop_shape::unspan(inner);
   uv = match u { NdVar { n } => n, _ => -1 };
   callee = match u { NdCall { def_nr, args: _ } => def_nr, _ => -1 };
