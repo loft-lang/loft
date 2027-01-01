@@ -24,7 +24,7 @@ directory is named.  **S3, S6 and S7 are built in loft only**, for they change n
 | S9 | the test runner goes on without a word, and builds a program under a policy whole | `test_runner.rs` | `lil_native_tests.loft` |
 | S10 | nothing known | | |
 | S11 | the compiler's own files use each other (278 of the 509 of the elaborator, in 11 groups); a program may do the same | nothing refuses it | the same |
-| S11 | a program's own file that its library uses has two names, `main` and its own; the second run of such a pair can fail (loft#3757) | `headers.rs`: `files_of` | `header_write.loft` |
+| S11 | a program's own file that its library uses has two names, `main` and its own; the second run of such a pair can fail (loft#3757, whose pair becomes a cell of the refusal) | `headers.rs`: `files_of` | `header_write.loft` |
 | S12 | a type's layout follows from the program that uses it, and a library is then built again for it | `Stores::finish`, `Layouts::Moved`, `program_layouts.rs` | `lil_per_file.loft`: `layouts_moved`; `program_layouts.loft` |
 | S12 | a function field gets its layout from the closures every file writes into it (`program.fills`) | `program_fills.rs`, `parser/field_fills.rs` | `program_fills.loft`, `el_field_fills.loft` |
 | S12 | a second form decides an answer | the table below | the same forms |

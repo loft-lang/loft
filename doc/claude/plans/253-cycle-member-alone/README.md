@@ -46,6 +46,8 @@ The parser's group of step 5 is not moved before the trials of step 3 are shown 
 1. The sum of the closures that several files put in one field, and the written places, as they are being finished.
 2. [The inventory](inventory.md): for each strict rule, every place that breaks it, in both halves; and each second form of a
    function, as made for speed or for the answer ([strict-rules.md](strict-rules.md) § Under S12).
+   The first form that becomes one body with a hidden value (S12) is the item handed with its list: it is the one
+   that refuses a program on its second run (loft#3755).
 3. Two trials.  One small group of the compiler's own files untangled: the work it takes, and what a function handed
    down as a value costs while the program runs.  And the list of [kept-references.md](kept-references.md) § To show
    before it is built.
@@ -57,12 +59,15 @@ The parser's group of step 5 is not moved before the trials of step 3 are shown 
    `expr`, which are handed down from above.  The limit of 5000 lines stays.
 6. The same for the other programs, then the advice becomes an error.  None of the library repositories has such a
    group; dryopea has two in `src`, and the suite holds cells that ask for it today.
+   The pair of loft#3757 becomes a cell of that error.
 7. The fallback goes (S9), and the programs that need it are cured with it.
 8. Libraries from their headers, each file parsed once (S2 to S4), the first build included; then the IR of generics
    and of sandboxed functions from a mapped image.
 9. Circles of calls inside one file by one flat sum of the fields they change (S8), which is measured and not built; the walks and the lists of calls go (S5).
 10. The IR goes with its function (S6), and the memory is measured again.  The plan closes when every file, in any
     order the tree allows, gives the same C.
+   With it the weekly gate runs each suite program that uses another file three times without a change, in a folder of
+   its own, and compares the answers (104 programs, about a minute).
 
 ### What is open
 
