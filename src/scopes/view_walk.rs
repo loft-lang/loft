@@ -3356,6 +3356,23 @@ impl ViewWalk<'_> {
         self.note_tuple_name(v, rhs);
     }
 
+    /// The places that `v` views once it is bound to `rhs`.
+    fn bound_places(&self, v: u16, rhs: &Value) -> Vec<(ParamPlace, u8)> {
+        let mut places = value_view_places_depth(rhs, self.data, self.function);
+        let keeps = self.keeps.is_some();
+        if places.is_empty() && self.function.text_payload_views.contains(&v) {
+            places.extend(text_payload_place(rhs, self.data, self.function, keeps));
+        }
+        // `@FR-P-Cap-View`, `@FR-L-CapHeap` — in a closure a `match` reads a captured variable
+        // into its subject's temp, and a `&` parameter is handed one: that temp is the variable,
+        // so what it reads and what is written through it lie there.
+        if places.is_empty() && keeps && self.function.is_hidden_container(v) {
+            let place = crate::use_analysis::captured_place(self.data, rhs);
+            places.extend(place.map(|place| (place, 0)));
+        }
+        places
+    }
+
     fn record_target_at(&mut self, stmt: &Value) {
         let relink = self.link_relink(stmt);
         if let Value::Set(v, rhs) = stmt.unspan() {
@@ -3530,25 +3547,7 @@ impl ViewWalk<'_> {
                 {
                     self.whole_container.insert(*v, place);
                 }
-                let mut places = value_view_places_depth(rhs, self.data, self.function);
-                if places.is_empty() && self.function.text_payload_views.contains(v) {
-                    places.extend(text_payload_place(
-                        rhs,
-                        self.data,
-                        self.function,
-                        self.keeps.is_some(),
-                    ));
-                }
-                // `@FR-P-Cap-View`, `@FR-L-CapHeap` — in a closure a `match` reads a captured
-                // variable into its subject's temp, and a `&` parameter is handed one: that temp
-                // is the variable, so what it reads and what is written through it lie there.
-                if places.is_empty()
-                    && self.keeps.is_some()
-                    && self.function.is_hidden_container(*v)
-                    && let Some(place) = crate::use_analysis::captured_place(self.data, rhs)
-                {
-                    places.push((place, 0));
-                }
+                let places = self.bound_places(*v, rhs);
                 if places.is_empty() {
                     self.inherit_linked_view(*v, idx, rhs);
                     self.open_const_view(*v, idx);

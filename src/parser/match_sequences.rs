@@ -1980,7 +1980,7 @@ impl Parser {
             let guard_opt = if self.lexer.has_token("if") {
                 let at = *self.lexer.pos();
                 let mut g = Value::Null;
-                let gt = self.in_guard(&mut g, |p, g| p.expression(g));
+                let gt = self.in_guard(&mut g, Self::expression);
                 self.record_guard(&g, at);
                 if !self.first_pass && gt != Type::Boolean {
                     diagnostic!(

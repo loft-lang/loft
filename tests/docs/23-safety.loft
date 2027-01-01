@@ -241,7 +241,7 @@ fn main() {
   // and write `[]` for the others. That `[]` declares an index; it does not
   // declare an empty collection to be filled separately. Hand rows to two members
   // and the table gets both sets, so a vector you wrote two rows into holds four.
-  // loft advises on that literal (`advice[linked-group-double-fill]`).
+  // loft warns about that literal (`warning[linked-group-double-fill]`).
   cat = Catalogue { all: [Item{key:"zebra", count:1}, Item{key:"apple", count:5}], by_key: [] };
   insertion = "";
   for e in cat.all { insertion += "{e.key} "; }

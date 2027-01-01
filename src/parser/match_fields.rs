@@ -356,7 +356,7 @@ impl Parser {
         if self.lexer.has_token("if") {
             let at = *self.lexer.pos();
             let mut guard_code = Value::Null;
-            let guard_type = self.in_guard(&mut guard_code, |p, g| p.expression(g));
+            let guard_type = self.in_guard(&mut guard_code, Self::expression);
             self.record_guard(&guard_code, at);
             if !self.first_pass && guard_type != Type::Boolean {
                 diagnostic!(
