@@ -41,6 +41,9 @@ function answers or adds to, in a tuple, and for two holders of one copy.  To na
 parameters left `s.r` on `p`'s record, which ends with the function.  A second field of `rt` names the record where it goes; another
 holder is refused, also by way of a function, a list or the answer (#3722).
 
+**A loop that makes a value with references again stays fast.**  With `reference` fields between the records of `g`, each pass of
+`for i in 0..n { g = G { … }; fill(g); }` was slower than the one before, and so was a pass that empties such a list with `ns = []` (#3752).
+
 **A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
 the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
 `v[i]?.n ?? return`.  They are told now (`absence-lost`).  Leave the `?` out: the plain `.` carries the absence, so
