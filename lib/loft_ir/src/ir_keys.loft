@@ -150,7 +150,7 @@ pub fn is_link_form(def: ir::Definition) -> boolean {
   def.def_type == 1 && def.name.ends_with("@pl")
 }
 
-// `by_value::is_owning_version`: the version of a function that owns the closures it takes
+// `Definition::is_owning_version`: the version of a function that owns the closures it takes
 // (`<key>@mv<mask>`, every bit of the mask a closure parameter of a function that answers one),
 // which its file declares beside the function: a call through a value, in any file, may hand those
 // closures over.

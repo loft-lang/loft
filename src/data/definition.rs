@@ -815,6 +815,17 @@ pub struct Definition {
     pub synthetic: Option<&'static str>,
 }
 
+/// The closures a function of `params` takes, as a mask, where it answers one.
+pub(crate) fn closures_taken<'a>(params: impl Iterator<Item = &'a Type>, answer: &Type) -> u64 {
+    let closure = |tp: &Type| matches!(tp.base(), Type::Function(..));
+    if !closure(answer) {
+        return 0;
+    }
+    (params.take(64).enumerate())
+        .filter(|(_, tp)| closure(tp))
+        .fold(0, |mask, (i, _)| mask | (1 << i))
+}
+
 impl Definition {
     /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), an arm of a
     /// `parallel` block (`__arm_*`), or a
@@ -1868,6 +1879,22 @@ impl Definition {
     #[must_use]
     pub fn is_link_form(&self) -> bool {
         self.def_type == DefType::Function && self.name.ends_with("@pl")
+    }
+
+    /// The closures this function takes, as a mask, where it answers one ([`closures_taken`]).
+    #[must_use]
+    pub fn closures_taken(&self) -> u64 {
+        let shown = (self.attributes().iter()).filter(|a| !a.hidden && a.name != "__closure");
+        closures_taken(shown.map(|a| &a.typedef), self.returned())
+    }
+
+    /// Is this the owning version of a function, of closures it takes (`variants::by_value`)?
+    /// Its file declares it beside the function: a call through a value, in any file, may hand
+    /// those closures over.
+    #[must_use]
+    pub fn is_owning_version(&self) -> bool {
+        let mask = self.moved_params();
+        mask != 0 && self.name.matches('@').count() == 1 && mask & !self.closures_taken() == 0
     }
 
     /// Is this the place a `-> &T` function answers, written with those positions and keys as

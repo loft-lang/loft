@@ -716,7 +716,7 @@ impl Data {
             || self.dispatches_callable(d)
             || def.is_list_form()
             || def.is_link_form()
-            || crate::variants::by_value::is_owning_version(self, d)
+            || def.is_owning_version()
     }
 
     /// Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants'

@@ -551,7 +551,7 @@ fn per_program(data: &Data, d: u32) -> bool {
             && !(def.is_list_form()
                 || def.is_link_form()
                 || def.is_link_place()
-                || crate::variants::by_value::is_owning_version(data, d)))
+                || def.is_owning_version()))
         // A variant of such an enum (`Null` of `__nullable<LoopVar>`) is made with it.
         || (def.parent < data.definitions() && def.parent != d && per_program(data, def.parent))
 }
