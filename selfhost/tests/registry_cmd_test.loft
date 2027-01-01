@@ -22,7 +22,6 @@ use lil_advisory;
 use lil_auto_install;
 use el_ask_registry;
 use lil_release;
-use lil_bash;
 use process;
 
 fn clear(d: text) {
