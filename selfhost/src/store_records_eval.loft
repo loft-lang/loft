@@ -2386,6 +2386,7 @@ fn run_loop(r: Run, body: vector<ir::Node>, body_nids: vector<integer>, st: Stat
   exits: State? = null;
   from = st;
   head: State? = null;
+  held = store_records_shapes::shapes_operands(st);
   dummy = clone_state(st);
   for _ in 0..peeled_passes() {
     r.loops += [LoopFrame { has_brk: false, brk: clone_state(dummy), has_cont: false, cont: clone_state(dummy) }];
@@ -2394,6 +2395,8 @@ fn run_loop(r: Run, body: vector<ir::Node>, body_nids: vector<integer>, st: Stat
     brk_st: State? = if r.loops[top_i]!.has_brk { clone_state(r.loops[top_i]!.brk) } else { null };
     cont_st: State? = if r.loops[top_i]!.has_cont { clone_state(r.loops[top_i]!.cont) } else { null };
     r.loops = r.loops[0..top_i];
+    if brk_st != null { store_records_shapes::shapes_operands_left(r, brk_st!, held); }
+    if cont_st != null { store_records_shapes::shapes_operands_left(r, cont_st!, held); }
     out_st: State? = if out != null { clone_state(out!.st) } else { null };
     exits = join_opt_state(r, exits, brk_st);
     head = join_opt_state(r, out_st, cont_st);
@@ -2415,6 +2418,8 @@ fn run_loop(r: Run, body: vector<ir::Node>, body_nids: vector<integer>, st: Stat
     brk_st: State? = if r.loops[top_i]!.has_brk { clone_state(r.loops[top_i]!.brk) } else { null };
     cont_st: State? = if r.loops[top_i]!.has_cont { clone_state(r.loops[top_i]!.cont) } else { null };
     r.loops = r.loops[0..top_i];
+    if brk_st != null { store_records_shapes::shapes_operands_left(r, brk_st!, held); }
+    if cont_st != null { store_records_shapes::shapes_operands_left(r, cont_st!, held); }
     out_st: State? = if out != null { clone_state(out!.st) } else { null };
     exits = join_opt_state(r, exits, brk_st);
     again = join_with_opt(r, join_with_opt(r, hd, out_st), cont_st);

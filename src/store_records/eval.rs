@@ -2847,6 +2847,7 @@ impl Run<'_> {
         // the loop, never meet the state of a later pass at the head (a lazy buffer's mint, a
         // store rebound away, a closure built per pass).  Their exits — the zero-pass one
         // included — join the others.
+        let held = Self::shapes_operands(&st);
         let mut exits: Option<State> = None;
         let mut from = st;
         let mut head = None;
@@ -2854,7 +2855,10 @@ impl Run<'_> {
             self.loops.push((None, None));
             from.hooked_this_pass.clear();
             let out = self.seq(body, from);
-            let (brk, cont) = self.loops.pop().unwrap_or_default();
+            let (mut brk, mut cont) = self.loops.pop().unwrap_or_default();
+            for left in [&mut brk, &mut cont].into_iter().flatten() {
+                self.shapes_operands_left(left, &held);
+            }
             exits = join_opt(exits, brk);
             head = join_opt(out.map(|(s, _)| s), cont);
             let Some(h) = &head else {
@@ -2872,7 +2876,10 @@ impl Run<'_> {
             let mut pass_in = head.clone();
             pass_in.hooked_this_pass.clear();
             let out = self.seq(body, pass_in);
-            let (brk, cont) = self.loops.pop().unwrap_or_default();
+            let (mut brk, mut cont) = self.loops.pop().unwrap_or_default();
+            for left in [&mut brk, &mut cont].into_iter().flatten() {
+                self.shapes_operands_left(left, &held);
+            }
             exits = join_opt(exits, brk);
             let again = join_opt(join_opt(Some(head.clone()), out.map(|(s, _)| s)), cont)
                 .expect("the head state is a path");

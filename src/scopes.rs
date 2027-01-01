@@ -128,6 +128,7 @@ pub(crate) use written_answers::bind_written;
 pub(crate) use written_releases::release_written;
 mod disturbance;
 mod drops;
+mod exit_lifts;
 mod fn_param_targets;
 mod free_vars;
 mod get_free_vars;
