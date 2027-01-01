@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Declare` (@C221, loft#3668): `q: T = e` declares a `q` of type `T`, whatever the type of `e` and whatever an earlier
+// `q`, whose scope has ended, was.  Each scope that can end a name, each after each: comprehensions in `compr`, `for`
+// statements in `loops`, blocks and the arms of an `if` in `blocks`, lambdas in `lambdas`, and the four behind one another in
+// `mixed`.  The declared type is one the value does not have by itself: `float` and `single` from a number, a narrow
+// integer, `T?` from a `T`, a list and a tuple with such members, a list of a narrower integer, an enum from its case.
+// The same type twice, and another one after it, a width apart too.
+//
+// @falsified-at: 4295db52b7
+//   CHANNEL: the compile in the Rust: "Variable 'q#b1' cannot change type from integer to float"; the answer in loft in loft
+//   WITNESS: the second of two scopes with `q: float = i`; in loft in loft the `q: integer = i + 900` after a `q: u8`, which
+//     gave `[0,0]`.
+//   HOLDS: the first scope, and an undeclared `q`.
+struct Rec { a: integer }
+enum Sh { Sq { s: integer }, Ci { r: float } }
+fn compr() -> text {
+  out = "";
+  a = [for i in 0..2 { q: float = i; q / 2 }]; out += "{a}";
+  b = [for i in 0..2 { q: float = i; q / 2 }]; out += "{b}";
+  c = [for i in 0..2 { q: u8 = i; q }]; out += "{c}";
+  d = [for i in 0..2 { q: integer = i + 900; q }]; out += "{d}";
+  e = [for i in 0..2 { q: integer? = i; if i == 1 { q = null; } q ?? 7 }]; out += "{e}";
+  f = [for i in 0..2 { q: float? = i; (q ?? 3.0) / 2 }]; out += "{f}";
+  g = [for i in 0..2 { q: vector<float> = [i, 1]; q[1]! / 2 }]; out += "{g}";
+  h = [for i in 0..2 { q: vector<float> = [i, 1]; q[1]! / 2 }]; out += "{h}";
+  k = [for i in 0..2 { q: (float, text) = (i, "x"); q.0 / 2 }]; out += "{k}";
+  l = [for i in 0..2 { q: (float, text) = (i, "x"); q.0 / 2 }]; out += "{l}";
+  out
+}
+fn loops() -> text {
+  out = "";
+  for i in 0..2 { q: float = i; out += "{q / 2} "; }
+  for i in 0..2 { q: float = i; out += "{q / 2} "; }
+  for i in 0..2 { q: u8 = i; out += "{q} "; }
+  for i in 0..2 { q: integer = i + 900; out += "{q} "; }
+  for i in 0..2 { q: integer? = i; if i == 1 { q = null; } out += "{q} "; }
+  for i in 0..2 { q: integer = i; out += "{q + 1} "; }
+  for i in 0..2 { q: vector<u8> = [i]; out += "{q} "; }
+  for i in 0..2 { q: vector<integer> = [i + 900]; out += "{q} "; }
+  for i in 0..2 { q: vector<float> = [i]; out += "{q[0]! / 2} "; }
+  for i in 0..2 { q = i; out += "{q / 2} "; }
+  for i in 0..2 { q: float = i; out += "{q / 2} "; }
+  for i in 0..2 { q = "t{i}"; out += "{q} "; }
+  out
+}
+fn blocks() -> text {
+  out = "";
+  { q: float = 1; out += "{q / 2} "; }
+  { q: float = 1; out += "{q / 2} "; }
+  { q: u8 = 1; out += "{q} "; }
+  { q: integer = 900; out += "{q} "; }
+  { q: i32 = 70000; out += "{q} "; }
+  { q: single = 1; out += "{q / 2} "; }
+  { q: integer? = 3; q = null; out += "{q} "; }
+  { q: integer = 3; out += "{q + 1} "; }
+  { q: Rec? = Rec { a: 1 }; q = null; out += "{q} "; }
+  { q: Rec = Rec { a: 2 }; out += "{q.a} "; }
+  { q: Sh = Sq { s: 3 }; q = Ci { r: 1.5 }; out += "{q} "; }
+  { q: Sh = Sq { s: 3 }; out += "{q} "; }
+  if out != "" { q: float = 3; out += "{q / 2} "; } else { q: float = 5; out += "{q / 2} "; }
+  q: float = 7; out += "{q / 2}";
+  out
+}
+fn lambdas() -> text {
+  f = fn() -> float { t: float = 1; t / 2 };
+  g = fn() -> float { t: float = 1; t / 2 };
+  h = fn() -> integer { t: integer = 900; t / 2 };
+  u = [1, 2].map(|x| { t: float = x; t / 2 });
+  w = [1, 2].map(|x| { t: float = x; t / 2 });
+  "{f()} {g()} {h()} {u} {w}"
+}
+fn mixed() -> text {
+  out = "";
+  for i in 0..2 { z: float = i; out += "{z / 2} "; }
+  a = [for i in 0..2 { z: float = i; z / 2 }]; out += "{a} ";
+  { z: float = 3; out += "{z / 2} "; }
+  f = fn() -> float { z: float = 1; z / 2 };
+  out + "{f()}"
+}
+
+fn main() {
+  assert(compr() == "[0,0.5][0,0.5][0,1][900,901][0,7][0,0.5][0.5,0.5][0.5,0.5][0,0.5][0,0.5]", compr());
+  assert(loops() == "0 0.5 0 0.5 0 1 900 901 0 null 1 2 [0] [1] [900] [901] 0 0.5 0 0 0 0.5 t0 t1 ", loops());
+  assert(blocks() == "0.5 0.5 1 900 70000 0.5 null 4 null 2 Ci {{r:1.5}} Sq {{s:3}} 1.5 3.5", blocks());
+  assert(lambdas() == "0.5 0.5 450 [0.5,1] [0.5,1]", lambdas());
+  assert(mixed() == "0 0.5 [0,0.5] 1.5 0.5", mixed());
+}

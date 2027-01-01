@@ -4022,7 +4022,7 @@ fn user_next_syn_def(e: el::El, vars: el_vars::Vars, sr: integer) -> integer {
     },
     SCall { f: cf } => {
       cn = match e.p.nodes[cf ?? 0] { SName { name: fnm, member: fm } => if fm == "" && cf != null { fnm } else { "" }, _ => "" };
-      fd = if cn == "" { -1 } else { el::def_nr(e, "n_{cn}") };
+      fd = if cn == "" { -1 } else { el::named_fn(e, cn) };
       if fd >= 0 && el::def(e, fd).def_type == el::DT_FUNCTION {
         user_next_def_of_type(e, el::def(e, fd).returned[0] ?? ir::TyVoid)
       } else { -1 }
@@ -4120,7 +4120,7 @@ fn vector_call_source(e: el::El, n: integer) -> boolean {
     SComprehension { at: _ } => true,
     SCall { f: cf } => {
       cn = match e.p.nodes[cf ?? 0] { SName { name: fnm, member: fm } => if fm == "" && cf != null { fnm } else { "" }, _ => "" };
-      d = if cn == "" { -1 } else { el::def_nr(e, "n_{cn}") };
+      d = if cn == "" { -1 } else { el::named_fn(e, cn) };
       // (An ordered keyed answer too — `sorted`, `index` — held and walked as a keyed local is;
       // a `hash` answer is sorted straight into `_hash_scratch_N`.)
       rb = el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid);

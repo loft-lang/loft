@@ -3630,7 +3630,7 @@ pub fn subrule_of(e: el::El, el0: integer) -> integer {
       if rule == "" {
         return -1;
       }
-      d = el::def_nr(e, "n_{rule}");
+      d = el::named_fn(e, rule);
       // (A rule declared below is not known on the first pass: a placeholder, -2.)
       if d < 0 && e.first_pass && rule >= "a" && rule <= "zzzz" && el::def_nr(e, rule) < 0 {
         return -2;

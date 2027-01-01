@@ -454,6 +454,33 @@ impl Display for Diagnostics {
     }
 }
 
+/// A message with every name as the program wrote it: a second binding of one name is a variable
+/// of its own, which the compiler numbers (`q#b1`, `q#600022`), and no written name holds a `#`
+/// before a digit.  Said here, where every message passes, and not at each place that prints a
+/// name.  What stands between double quotes is a text of the program, and is left alone.
+fn as_written(message: &str) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find('#') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let number = after.strip_prefix('b').unwrap_or(after);
+        let end = number.trim_start_matches(|c: char| c.is_ascii_digit());
+        if end.len() < number.len()
+            && !end.starts_with(word)
+            && out.ends_with(word)
+            && out.matches('"').count() % 2 == 0
+        {
+            rest = end;
+        } else {
+            out.push('#');
+            rest = after;
+        }
+    }
+    out + rest
+}
+
 impl Diagnostics {
     /// T0.2 — rewrite line numbers for `file` through a desugar line map, so a
     /// beginner script's diagnostics are reported in the USER's coordinates
@@ -564,7 +591,7 @@ impl Diagnostics {
         self.walk_keys.push(self.walk_key);
         self.entries.push(DiagEntry {
             level,
-            message: message.to_string(),
+            message: as_written(message),
             file: String::new(),
             line: 0,
             col: 0,
@@ -603,7 +630,7 @@ impl Diagnostics {
         self.walk_keys.push(self.walk_key);
         self.entries.push(DiagEntry {
             level,
-            message: message.to_string(),
+            message: as_written(message),
             file: file.to_string(),
             line,
             col,
@@ -648,7 +675,7 @@ impl Diagnostics {
     /// A `Conditional` fix carrying no condition is dropped rather than shown: the
     /// condition is the thing a clicking author affirms, so one that cannot state it is
     /// malformed, and showing it would let a click affirm nothing.
-    pub fn fix_last(&mut self, fix: Fix) {
+    pub fn fix_last(&mut self, mut fix: Fix) {
         if fix.kind == FixKind::Conditional && fix.condition.is_none() {
             debug_assert!(false, "a conditional fix must state its condition");
             return;
@@ -657,6 +684,8 @@ impl Diagnostics {
             return;
         }
         if let Some(last) = self.entries.last_mut() {
+            fix.title = as_written(&fix.title);
+            fix.condition = fix.condition.map(|c| as_written(&c));
             last.fixes.push(fix);
         }
     }

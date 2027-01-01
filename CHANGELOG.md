@@ -61,6 +61,11 @@ keeps were taken without a word.  Each has a `dropped-result` warning now, and w
 message gives it: `x = 2`, `x += 1`.  A statement with a call in it stays as it was.  A write to a constant says that
 it is a constant, where it said "Not implemented operation = for type integer" (loft#3671).
 
+**A value compared with itself, or assigned to itself, is told.**  `p.y == p.y` beside `p.y == q.y` was taken without a
+word, and answers the same whatever `p.y` holds: a null equals a null, and a NaN is one.  It has a `self-compare` warning
+now, which names `p.y != null` as the way to ask whether a value is there; `p.x = p.x;` has a `self-assign` warning.  A
+side with a call in it stays quiet, and so does an order the type gives itself (loft#3675).
+
 **A record literal gives each field once.**  `P { a: 1, a: 2 }` kept the last value, and a list field given twice held
 both lists joined, without a word.  The second one is refused now, also in an update (`P { a: 1, a: 2, ..p }`).  A JSON
 text with a key twice is read as before: its last value counts (loft#3674).
@@ -76,6 +81,15 @@ new variable and changed the outer one; with another type it changed that variab
 without a word.  It is refused now: *"`total` is declared already and still exists here"*.  Write `total = 9` to change
 the variable that is there, or give the new one a name of its own.  After the block that declared it a name is free
 again, and two arms of an `if` or a `match` may each declare it (loft#3668).
+
+**`&` and `const` end with the block of their name.**  After `{ l = &r.v; … }` a later `l = r.v` copies the list; it
+stayed the link, and what was added to the copy landed in `r`.  A name that was `const` in an ended block may be bound
+again; it was refused (loft#3693, loft#3694).
+
+**A function of yours may have the name of one the standard library keeps for itself.**  The name is not in your
+program, so it is free, but several places read the library's function there: a list literal or a lambda given to yours
+was refused, two functions of that name were, and a generic `null_first_less` was the library's, in silence.  Your own
+`map(1, more: "k")` with an argument by name was taken for the list's `map` (loft#3689).
 
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.

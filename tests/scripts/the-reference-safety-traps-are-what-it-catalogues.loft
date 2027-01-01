@@ -44,6 +44,7 @@
 //   `tests/parse_errors.rs::enum_variant_limit_refuses_the_255th`; this file holds the half
 //   that must keep working, so the two together say where the top of the domain is.
 //
+// @EXPECT_WARNING: `sf_float` is compared with itself, so the answer is always the same — write `sf_float != null` to test that a value is there
 // @PLN9: cwd-relative paths — the UTF-8 cell creates and reads a scratch file in the cwd.
 #cwd
 

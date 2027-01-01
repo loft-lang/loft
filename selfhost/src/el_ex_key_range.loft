@@ -206,7 +206,7 @@ fn declared_answer(e: el::El, n: integer) -> ir::TypeT {
 // The answer the called program function `f` declares, `void` where `f` names none.
 fn called_answer(e: el::El, f: integer?) -> ir::TypeT {
   cn = match e.p.nodes[f ?? 0] { SName { name: fnm, member: fm } => if fm == "" && f != null { fnm } else { "" }, _ => "" };
-  d = if cn == "" { -1 } else { el::def_nr(e, "n_{cn}") };
+  d = if cn == "" { -1 } else { el::named_fn(e, cn) };
   if d >= 0 && el::def(e, d).def_type == el::DT_FUNCTION { el::def(e, d).returned[0] ?? ir::TyVoid } else { ir::TyVoid }
 }
 

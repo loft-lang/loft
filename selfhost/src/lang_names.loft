@@ -165,7 +165,7 @@ fn look(e: el::El, w: Walk, n: integer) {
       if member == "" && t != null && t!.nr >= 0 {
         see(w, e, at, name, LOCAL, t!.owner, t!.nr);
       } else if member == "" {
-        d = el::def_nr(e, "n_{name}");
+        d = el::named_fn(e, name);
         if d >= 0 { see(w, e, at, name, GLOBAL, d, 0); }
       } else if via == "" {
         lib = el::get_source(e, name);
