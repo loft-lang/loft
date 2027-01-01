@@ -857,7 +857,7 @@ fn settle_late_supers(e: el::El) {
   for ls in e.late_supers {
     resolved: vector<integer> = [];
     for sname in ls.names {
-      sd = el::def_nr(e, sname);
+      sd = el::def_nr_seen_by(e, ls.iface, sname);
       if sd >= 0 && el::def(e, sd).def_type == el::DT_INTERFACE && !el::interface_extends(e, sd, ls.iface) && !resolved.contains(sd) {
         resolved += [sd];
       }
@@ -910,7 +910,7 @@ fn lay_out_deferred(e: el::El) {
       }
     }
     if ok_b && len(el::def(e, fh).bounds) > 0 {
-      _ = bound_stubs(e, fh, ir::Position { ..el::def(e, fh).position });
+      _ = late_bound_stubs(e, fh);
     }
   }
   e.forward_bound_holders = [];
@@ -918,7 +918,7 @@ fn lay_out_deferred(e: el::El) {
   sh_end = len(e.b.data.definitions);
   while sh < sh_end {
     if el::def(e, sh).def_type == el::DT_STRUCT && el::def(e, sh).name.starts_with("Self#") && len(el::def(e, sh).bounds) > 0 {
-      _ = bound_stubs(e, sh, ir::Position { ..el::def(e, sh).position });
+      _ = late_bound_stubs(e, sh);
     }
     sh += 1;
   }
@@ -2858,6 +2858,16 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
     }
   }
   true
+}
+
+// `bound_stubs` once every file is read: a stub belongs to the file of its holder, where the second
+// pass looks for it.
+fn late_bound_stubs(e: el::El, holder: integer) -> boolean {
+  here = e.source;
+  e.source = el::def(e, holder).source;
+  made = bound_stubs(e, holder, ir::Position { ..el::def(e, holder).position });
+  e.source = here;
+  made
 }
 
 fn fill_bound_stub_sig(e: el::El, sd: integer, child_nr: integer, holder: integer) {

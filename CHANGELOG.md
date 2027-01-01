@@ -1384,6 +1384,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
+uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold
+nulls, two functions of one name on the variants of an enum, `&` to a tuple, `c#break` in a function the loop
+calls, an interface that extends one declared below it, and a default member that calls another member (#3709).
+
 **A nullable record read into a tuple is looked up once.**  In `t = (3, ws[at(c, 0)])`, with `ws` a list of
 records, `at` ran twice; so did a call in an `if`, a `??` or a block that stands there (#3723).
 
