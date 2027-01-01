@@ -19,7 +19,7 @@
   <pre><code>x = <span class="nm">42</span>;          <span class="cm">// integer — fixed at first assignment</span>
 x += <span class="nm">1</span>;
 name = <span class="st">"Bob"</span>;    <span class="cm">// text — a different variable, not a rebind</span>
-<span class="cm">// x = "oops";   // compile error: cannot assign text to integer</span></code></pre>
+<span class="cm">// x = "oops";   // compile error: x cannot change type from integer to text</span></code></pre>
 </div>
 <div>
   <p class="lang-label python-label">Python</p>
@@ -74,8 +74,8 @@ u.age = <span class="kw">None</span>  <span class="cm"># allowed at runtime; myp
   <pre><code><span class="kw">struct</span> <span class="en">Point</span> { x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span> }
 p = <span class="en">Point</span> { x: <span class="nm">1.0</span>, y: <span class="nm">2.0</span> };
 p.x += <span class="nm">0.5</span>;
-<span class="cm">// p.z;          // compile error: no field z on Point</span>
-<span class="cm">// p.x = "hi";   // compile error: cannot assign text to float</span>
+<span class="cm">// p.z;          // compile error: Unknown field Point.z</span>
+<span class="cm">// p.x = "hi";   // compile error: Cannot assign text to a field of type float</span>
 
 <span class="kw">fn</span> <span class="fn-call">distance</span>(self: <span class="kw">const</span> <span class="en">Point</span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> {
     <span class="bi"><a href="stdlib-math.html">sqrt</a></span>(self.x * self.x + self.y * self.y) ?? <span class="nm">0.0</span>
@@ -216,7 +216,7 @@ scores: <span class="ty"><a href="10-sorted.html">sorted</a></span>&lt;<span cla
 scores += [<span class="en">Score</span> { user: <span class="st">"ann"</span>, points: <span class="nm">95</span> }];  <span class="cm">// keyed insert: binary search, kept in key order</span>
 
 <span class="cm">// Element type is enforced at compile time:</span>
-<span class="cm">// nums += ["x"];  // compile error: expected integer</span></code></pre>
+<span class="cm">// nums += ["x"];  // compile error: cannot store text elements in a vector&lt;integer&gt;</span></code></pre>
 </div>
 <div>
   <p class="lang-label python-label">Python</p>
@@ -529,7 +529,7 @@ pairs = zip(names, ages)         <span class="cm"># also chain, islice, takewhil
 </div>
 </div>
 <div class="verdict">
-<p class="up"><strong>Upside</strong> A generator is written as in Python: <code>yield</code> hands out one value and <code>yield from</code> forwards another generator's values. <code>g#next</code> takes one item, and a <code>for</code> over the same generator goes on where that step stopped. Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>, and the item type is checked at compile time. <code>map</code> and <code>filter</code> over a generator are lazy, as in Python; over a vector they give a vector. Three things Python needs a library for are built in: <code>peek(it)</code> looks one item ahead, <code>it#count</code> says how many items were taken, and <code>x#remove</code> removes the current element while the loop runs. Adding to a vector inside the loop that walks it is a compile error, where Python goes on and visits the new elements.</p>
+<p class="up"><strong>Upside</strong> A generator is written as in Python: <code>yield</code> hands out one value and <code>yield from</code> forwards another generator's values. <code>g#next</code> takes one item, and a <code>for</code> over the same generator goes on where that step stopped. Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>, and the item type is checked at compile time. <code>map</code> and <code>filter</code> over a generator are lazy, as in Python; over a vector they give a vector. Three things Python needs a library for are built in: <code>peek(it)</code> looks one item ahead, <code>it#count</code> says how many items were taken (of a cursor made <code>as iterator&lt;integer[#count]&gt;</code>), and <code>x#remove</code> removes the current element while the loop runs. Adding to a vector inside the loop that walks it is a compile error, where Python goes on and visits the new elements.</p>
 <p class="down"><strong>Downside</strong> The standard library has no <code>zip</code>, <code>chain</code>, <code>islice</code> or <code>takewhile</code>; each is a generator of a few lines, and the registry's <code>iter</code> package has <code>zip</code>, <code>take</code> and more. A generator has no <code>return</code> value and no <code>send()</code>: a value goes in through a record the generator and its consumer share. There is no <code>for … else</code>, and a generator cannot be copied for a second pass, as <code>itertools.tee</code> does. <code>next(g)</code> is refused: the step is written <code>g#next</code>.</p>
 </div>
 
