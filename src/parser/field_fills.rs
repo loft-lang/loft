@@ -258,10 +258,10 @@ impl Parser {
         let def = &mut self.data.definitions[lambda as usize];
         def.closure_record = record;
         for a in &mut def.attributes {
-            if let Type::Reference(held, _) = &mut a.typedef
+            if let Type::Reference(held, deps) = a.typedef.base()
                 && *held == own
             {
-                *held = record;
+                a.typedef = Type::Reference(record, deps.clone());
             }
         }
     }

@@ -10,7 +10,7 @@ use super::capture_builds::{CaptureBuilds, capture_build_backings};
 use super::insert_free::expr_ends_in_return;
 use super::returns::{collect_return_sources, last_non_free_result};
 use super::tuple_fn_mirror::{given_to, is_mirror, mirror_read, mirrors_of};
-use crate::data::{Data, DefType, Type, Value, v_if, v_set};
+use crate::data::{Data, DefType, Deps, Type, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
@@ -204,8 +204,7 @@ fn placed_borrowed_slots(
         for (_, slot) in &f.slots {
             let a = data.attr(f.record, slot);
             let marked = a != usize::MAX
-                && matches!(data.attr_type(f.record, a), Type::Reference(_, deps)
-                    if deps.is_borrowed_share());
+                && (data.attr_type(f.record, a).deps_ref()).is_some_and(Deps::is_borrowed_share);
             if !marked || borrowed.contains(&(f.record, a)) {
                 continue;
             }

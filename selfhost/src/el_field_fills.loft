@@ -278,7 +278,7 @@ fn own_slots(e: el::El, own: integer) -> vector<ir::Attribute> {
 fn take_program_record(e: el::El, lambda: integer, own: integer, record: integer) {
   e.b.data.definitions[lambda].closure_record = record;
   for i in 0..len(el::def(e, lambda).attributes) {
-    match el::def(e, lambda).attributes[i]!.typedef[0] ?? ir::TyVoid {
+    match binds::base(el::def(e, lambda).attributes[i]!.typedef[0] ?? ir::TyVoid) {
       TyReference { n, dep } => if n == own {
         e.b.data.definitions[lambda].attributes[i].typedef = [ir::TyReference { n: record, dep: dep }];
       },

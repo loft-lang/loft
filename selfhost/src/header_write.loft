@@ -6,6 +6,7 @@
 // `#package` (`@FR-F-Package`), `#width 32` (WIDTH32.md), `@guard_free` (`@FR-R-GuardFree`), `@FR-Disp-Trigger`, and `@FR-N-Shape`
 
 use ir;
+use ir_pass_tree;
 use load;
 use lib_ids;
 use per_file;
@@ -383,12 +384,8 @@ fn fills_apart(b: ir::Bundle, st: per_file::PlacedState, d: integer, decl: ir::D
         }
         for i in 0..len(decl.attributes) {
           if decl.attributes[i]!.name == s.own {
-            match decl.attributes[i]!.typedef[0] ?? ir::TyVoid {
-              TyReference { n, dep: _ } => {
-                decl.attributes[i].typedef = [ir::TyReference { n: n, dep: program_fills::borrowed_dep() }];
-              },
-              _ => {}
-            }
+            held = decl.attributes[i]!.typedef[0] ?? ir::TyVoid;
+            decl.attributes[i].typedef = [ir_pass_tree::with_deps(held, program_fills::borrowed_dep())];
           }
         }
       }

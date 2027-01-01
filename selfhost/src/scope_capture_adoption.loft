@@ -17,6 +17,7 @@
 use scope_arm_release;
 use ir;
 use per_file;
+use program_fills;
 use type_hooks;
 use scope_fn;
 use opt_names;
@@ -349,11 +350,7 @@ fn placed_borrowed_slots(b: ir::Bundle, borrowed: vector<integer>, owned_by_take
     }
     for a in d.attributes {
       p = d#index * 65536 + a#index;
-      marked = match a.typedef[0] ?? ir::TyVoid {
-        TyReference { n: _, dep } => len(dep) == 2 && dep[0]! == scope_fn::NONE && dep[1]! == scope_fn::NONE,
-        _ => false
-      };
-      if !marked || scope_fn::has(borrowed, p) {
+      if !program_fills::is_borrowed(a.typedef[0] ?? ir::TyVoid) || scope_fn::has(borrowed, p) {
         continue;
       }
       borrowed += [p];

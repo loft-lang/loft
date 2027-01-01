@@ -17,7 +17,7 @@
 //! read by a program that numbers differently can show it: [`check_all`] writes headers in
 //! one run (`LOFT_WRITE_HEADERS=<dir>`) and compares them in another (`LOFT_CHECK_HEADERS`).
 
-use crate::data::{Body, Data, Definition, Type, Value};
+use crate::data::{Body, Data, Definition, Deps, Type, Value};
 use crate::database::{BASE_TYPES, Stores};
 use crate::lib_ids::TypeNames;
 use std::collections::{HashMap, HashSet};
@@ -1134,11 +1134,10 @@ fn fills_apart(data: &Data, d: u32, decl: &mut Definition) {
                 continue;
             };
             if at != usize::MAX
-                && let Type::Reference(_, held) = data.attr_type(f.record, at)
-                && held.is_borrowed_share()
-                && let Type::Reference(_, deps) = &mut decl.attributes[i].typedef
+                && (data.attr_type(f.record, at).deps_ref()).is_some_and(Deps::is_borrowed_share)
             {
-                *deps = crate::data::Deps::borrowed_share_sentinel();
+                let slot = &mut decl.attributes[i].typedef;
+                *slot = slot.with_deps(&Deps::borrowed_share_sentinel());
             }
         }
     }
