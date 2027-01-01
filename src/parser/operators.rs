@@ -4604,11 +4604,9 @@ impl Parser {
                         let mut call = Value::CallRef(fn_work, converted);
                         self.wrap_arg_write_backs(&mut call, &ret_type, pres, posts);
                         let orig = std::mem::replace(code, Value::Null);
-                        *code = v_block(
-                            vec![v_set(fn_work, orig), call],
-                            *ret_type.clone(),
-                            "fn_call_tmp",
-                        );
+                        let mut ops = Self::bound_callee(fn_work, orig);
+                        ops.push(call);
+                        *code = v_block(ops, *ret_type.clone(), "fn_call_tmp");
                     }
                     t = *ret_type;
                 } else {

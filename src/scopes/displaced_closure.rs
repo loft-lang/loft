@@ -199,7 +199,7 @@ pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
                 && b.name == "fn_call_tmp"
                 && let Some(Value::Set(v, call)) = b.operators.first().map(bound_last)
                 && vars.is_skip_free(*v)
-                && released_here(answered_last(call), vars, data)
+                && released_here(call, vars, data)
             {
                 found.push(*v);
             }
@@ -212,29 +212,6 @@ pub(super) fn release_unnamed_answers(data: &mut Data, fresh: &[u32]) {
 
 /// The bind of the answer in the block's first statement: the last of a list, where the closures a
 /// call made for it were given names ahead of it (`held_answer`).
-/// What a block answers, where that is the value of its tail or of the local its tail names:
-/// `{ g(); mk() }` and `{ m = mk(); g(); m }` answer what `mk()` does.  A local that stands anywhere
-/// else in the block as well may have a second holder, and the block itself is answered.
-fn answered_last(n: &Value) -> &Value {
-    let Value::Block(b) = n.unspan() else {
-        return n;
-    };
-    let Some(tail) = b.operators.last() else {
-        return n;
-    };
-    let Value::Var(m) = tail.unspan() else {
-        return answered_last(tail);
-    };
-    let mut named = b
-        .operators
-        .iter()
-        .filter(|op| op.any_node(&mut |n| crate::ir_shape::names_var(n, *m)));
-    match (named.next().map(Value::unspan), named.next(), named.next()) {
-        (Some(Value::Set(v, made)), Some(_), None) if v == m => answered_last(made),
-        _ => n,
-    }
-}
-
 fn bound_last(n: &Value) -> &Value {
     match n.unspan() {
         Value::Insert(ops) => ops.last().map_or(n, bound_last),

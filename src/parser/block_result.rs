@@ -60,6 +60,56 @@ impl Parser {
         crate::data::v_block(statements, t.clone(), "block")
     }
 
+    /// `@FR-L-CapOwn` — the statements that bind the function value `callee` to the temporary `tmp`
+    /// it is called through.  Of a block that only runs something beside the value, the value is
+    /// bound itself: `{ g(); m = mk(); h(); m }(3)` is `g(); tmp = mk(); h(); tmp(3)`, so the
+    /// closure has one name, which releases it.  The bind and what runs ahead of it are one list.
+    /// A block that binds another local is kept whole: that local ends before the call.
+    pub(super) fn bound_callee(tmp: u16, callee: Value) -> Vec<Value> {
+        let whole = |callee| vec![crate::data::v_set(tmp, callee)];
+        let Value::Block(b) = callee.unspan() else {
+            return whole(callee);
+        };
+        let Some((tail, ahead)) = b.operators.split_last() else {
+            return whole(callee);
+        };
+        let held = match tail.unspan() {
+            _ if b.name != "block" => return whole(callee),
+            Value::Var(m) => ahead
+                .iter()
+                .position(|op| matches!(op.unspan(), Value::Set(v, _) if v == m))
+                .map(|at| (*m, at)),
+            Value::Call(..) => None,
+            _ => return whole(callee),
+        };
+        let runs_only = |op: &Value| match op.unspan() {
+            Value::Drop(_) | Value::Line(_) => true,
+            Value::Block(d) => d.name == "discard",
+            _ => false,
+        };
+        let names = |op: &Value| {
+            held.is_some_and(|(m, _)| op.any_node(&mut |n| crate::ir_shape::names_var(n, m)))
+        };
+        if matches!(tail.unspan(), Value::Var(_)) != held.is_some()
+            || ahead
+                .iter()
+                .enumerate()
+                .any(|(i, op)| held.is_none_or(|(_, at)| i != at) && (!runs_only(op) || names(op)))
+        {
+            return whole(callee);
+        }
+        let (at, value) = match held.map(|(_, at)| (at, ahead[at].unspan())) {
+            Some((at, Value::Set(_, made))) => (at, (**made).clone()),
+            _ => (ahead.len(), tail.clone()),
+        };
+        let mut first = ahead[..at].to_vec();
+        first.push(crate::data::v_set(tmp, value));
+        let behind = ahead.get(at + 1..).unwrap_or_default();
+        let mut ops = vec![Value::Insert(first)];
+        ops.extend(behind.iter().cloned());
+        ops
+    }
+
     /// A tuple's member as it is without the tuple.  A closure a call answers is bound to a local
     /// of its own for the tuple (`tuple_member_fn_local`): the call alone is the value.
     pub(super) fn out_of_the_tuple(member: Value, tp: &Type) -> (Value, Type) {
