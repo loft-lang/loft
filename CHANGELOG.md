@@ -1384,6 +1384,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A closure that writes a captured list whole writes the whole value.**  In `v = [9] + w` only the `[9]` was kept,
+`v += [9] + v` added it twice, and `v = [3, 4].map(…)` left the list empty.  `v = w[1..]` was refused (#3327).
+
+**A `return` inside the right side of a line leaves nothing behind.**  In `t += if stop { return 7 } else { f(t) }` and
+`v == (if stop { return 7 } else { push(v) })` the copy of the old `t` or `v` stayed in memory; so it did for a
+`break` and a `continue` there (#3324).
+
 **A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
 uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold
 nulls, two functions of one name on the variants of an enum, `&` to a tuple, `c#break` in a function the loop

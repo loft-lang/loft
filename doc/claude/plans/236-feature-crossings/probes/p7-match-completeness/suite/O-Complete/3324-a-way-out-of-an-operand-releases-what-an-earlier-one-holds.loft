@@ -1,0 +1,117 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A WAY OUT OF AN OPERAND RELEASES WHAT AN EARLIER OPERAND HOLDS (`@FR-O-Complete`, loft#3324): in
+// `t += if stop { return 7 } else { f(t) }` the old `t` is kept until `f` has run, as `f` writes it, and
+// in `v == (if stop { return 7 } else { push(v) })` the old `v` is.  A `return`, a `break` or a
+// `continue` in the later operand releases that copy, as the end of the line does.
+//
+// VARIED: what is held (a text, a list, a record), where it stands (a local, a field, an element, the
+// left side of `+` and `==`, an argument), the way out (`return` in an arm, in a block, in a `match`
+// arm, after `??`; `break`; `continue`; a `return` earlier in the loop), and the way taken.
+// HELD: one way out per line.  Values hand-computed.
+//
+// @falsified-at: eae5f7867a — each list and the record held at a way out stays behind (3 stores); a
+//   held text stays behind too, which only loft in loft counts.
+//   CHANNEL: the leak check at the end of the run, on both backends.
+//   WITNESS: "3 stores not freed".
+struct Doc { out: text, lines: vector<text> }
+struct Rec { n: integer }
+
+fn same(got: integer, want: integer, what: text) { assert_eq(got, want, what); }
+
+// Each writes what it is handed, so the operand before the call is taken into a copy.
+fn grow(t: &text) -> text { t += "!"; "g" }
+fn push(v: &vector<integer>) -> vector<integer> { v += [1]; [1] }
+fn bump(r: Rec) -> Rec { r.n += 1; Rec { n: 1 } }
+
+fn lens(a: text, b: text) -> integer { len(a) * 10 + len(b) }
+
+fn text_local(s: text, stop: boolean) -> integer { t = s; t += if stop { return 7 } else { "go" }; len(t) }
+fn text_field(s: text, stop: boolean) -> integer { d = Doc { out: s }; d.out += if stop { return 7 } else { "go" }; len(d.out) }
+fn text_element(s: text, stop: boolean) -> integer { d = Doc { lines: [s] }; d.lines[0] += if stop { return 7 } else { "go" }; len(d.lines[0]) }
+fn text_spelled(s: text, stop: boolean) -> integer { d = Doc { out: s }; d.out = d.out + if stop { return 7 } else { "go" }; len(d.out) }
+fn text_block(s: text, stop: boolean) -> integer { t = s; t += { if stop { return 7; } "go" }; len(t) }
+fn text_match(s: text, n: integer) -> integer { t = s; t += match n { 1 => return 7, _ => "go" }; len(t) }
+fn text_absent(s: text, more: text?) -> integer { t = s; t += more ?? return 7; len(t) }
+
+fn text_written(s: text, stop: boolean) -> integer { f = grow; t = s; t += if stop { return 7 } else { f(t) }; len(t) }
+fn text_argument(s: text, stop: boolean) -> integer { t = s; lens(t, if stop { return 7 } else { grow(t) }) }
+fn text_plus(s: text, stop: boolean) -> integer { t = s; u = t + if stop { return 7 } else { grow(t) }; len(u) }
+fn text_compared(s: text, stop: boolean) -> integer { t = s; if t == (if stop { return 7 } else { grow(t) }) { 1 } else { 0 } }
+
+fn text_break(s: text) -> integer {
+  f = grow;
+  t = s;
+  for i in 0..4 { t += if i == 2 { break } else { f(t) }; }
+  len(t)
+}
+
+fn text_earlier(s: text) -> integer {
+  f = grow;
+  t = s;
+  for i in 0..4 {
+    if i == 2 { return 7; }
+    t += f(t);
+  }
+  len(t)
+}
+
+fn list_compared(stop: boolean) -> integer { v = [1]; if v == (if stop { return 7 } else { push(v) }) { 1 } else { 0 } }
+fn record_compared(stop: boolean) -> integer { r = Rec { n: 1 }; if r == (if stop { return 7 } else { bump(r) }) { 1 } else { 0 } }
+
+fn list_break() -> integer {
+  v = [1];
+  n = 0;
+  for i in 0..4 { if v == (if i == 2 { break } else { push(v) }) { n += 1; } }
+  n
+}
+
+fn list_continue() -> integer {
+  v = [1];
+  n = 0;
+  for i in 0..4 { if v == (if i == 1 { continue } else { push(v) }) { n += 1; } }
+  n * 10 + len(v)
+}
+
+#test
+fn the_right_side_of_an_append() {
+  same(text_local("x", true), 7, "a local");
+  same(text_local("x", false), 3, "a local, appended to");
+  same(text_field("x", true), 7, "a field");
+  same(text_field("x", false), 3, "a field, appended to");
+  same(text_element("x", true), 7, "an element");
+  same(text_element("x", false), 3, "an element, appended to");
+  same(text_spelled("x", true), 7, "a field written as `d.out + …`");
+  same(text_spelled("x", false), 3, "a field written as `d.out + …`, appended to");
+  same(text_block("x", true), 7, "a `return` in a block");
+  same(text_block("x", false), 3, "a block, appended");
+  same(text_match("x", 1), 7, "a `return` in a `match` arm");
+  same(text_match("x", 2), 3, "the other arm");
+  same(text_absent("x", null), 7, "a `return` after `??`");
+  same(text_absent("x", "go"), 3, "a text that is there");
+}
+
+#test
+fn a_text_the_later_operand_writes() {
+  same(text_written("x", true), 7, "`+=`");
+  same(text_written("x", false), 2, "`+=` of the text as it was");
+  same(text_argument("x", true), 7, "an argument");
+  same(text_argument("x", false), 11, "an argument as it was");
+  same(text_plus("x", true), 7, "the left side of `+`");
+  same(text_plus("x", false), 2, "the left side of `+` as it was");
+  same(text_compared("x", true), 7, "the left side of `==`");
+  same(text_compared("g", false), 1, "the left side of `==` as it was");
+  same(text_break("x"), 3, "a `break` on the third pass");
+  same(text_earlier("x"), 7, "a `return` above the line, on the third pass");
+}
+
+#test
+fn a_list_or_record_the_later_operand_writes() {
+  same(list_compared(true), 7, "a list");
+  same(list_compared(false), 1, "a list as it was");
+  same(record_compared(true), 7, "a record");
+  same(record_compared(false), 1, "a record as it was");
+  same(list_break(), 1, "a `break` on the third pass");
+  same(list_continue(), 14, "a `continue` on the second pass");
+}
