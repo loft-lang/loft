@@ -20,6 +20,10 @@ Three things the join changed, for the next time:
 type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
 on `integration-ready`, and cure what is red of yours ahead of the rest.
 
+With it, a small one in `selfhost/bench/lil_check.py`: its report prints each line of a failure once (`dict.fromkeys` in
+`lines()`), so a log of releases reads as if the second release were gone.  Under a `== ` case keep the repeated lines, and
+say so when the text is cut.
+
 **Then the other small ones of the parser, each decided or settled by a rule:** issue
 #3676 (a whole-number division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a tuple
 parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning), and a captured number assigned to itself in a
