@@ -156,6 +156,22 @@ fn test_the_baseline_in_the_repository_still_holds() {
   assert(s.code == 0, s.out);
 }
 
+// loft#3765 — a library with several forms of an operator, a method and a function is a drop-in for itself, and one
+// form that goes is named by its types.
+fn test_each_form_of_a_name_is_held_against_its_own_twin() {
+  first = "pub fn pick(a: integer, b: integer) -> integer {{ a + b }}\n";
+  types = "pub struct At {{ pub ms: integer }}\npub struct Span {{ pub ms: integer }}\npub operator minus(self: At, other: At) -> Span {{ Span {{ ms: self.ms - other.ms }} }}\n";
+  goes = "pub operator minus(self: At, by: Span) -> At {{ At {{ ms: self.ms - by.ms }} }}\n";
+  rest = "pub fn show(self: At, width: integer) -> text {{ \"{{self.ms}}{{width}}\" }}\npub fn show(self: At, pads: vector<integer>) -> integer {{ len(pads) + self.ms }}\n{first}pub fn pick(a: text, b: integer) -> text {{ \"{{a}}{{b}}\" }}\n";
+  all = "{types}{goes}{rest}";
+  r = diff(all, all);
+  assert(r.code == 0 && r.out.contains("drop-in"), r.out);
+  r = diff(all, "{types}{rest}");
+  assert(r.code == 1 && r.out.contains("1 symbol") && r.out.contains("removed operator `At.minus(At, Span)`"), r.out);
+  r = diff(first, all);
+  assert(r.code == 0, r.out);
+}
+
 fn test_a_source_that_does_not_compile_has_no_surface() {
   s = over(["pub fn f() -> nothing {{ 1 }}\n"], []);
   assert(s.code == 2 && s.out.contains("did not parse cleanly"), s.out);

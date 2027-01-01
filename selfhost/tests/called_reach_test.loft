@@ -1,0 +1,13 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — which library a `use` and a name without one reach: what stands under `[dependencies]`, by its path, for that package alone (@FR-F-Lookup, @FR-F-Reach, @FR-Disp-Trigger).
+// The cases are `said/calls_reach.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: what the program prints and its exit code, and the refusal with the way out, on both backends.
+// WITNESS: a program that runs with the other copy of a library prints another number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_which_file_a_name_reaches() { called::holds("calls_reach", 8); }
