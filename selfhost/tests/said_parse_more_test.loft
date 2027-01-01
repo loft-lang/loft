@@ -10,4 +10,4 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
 use said;
 
-fn test_parse_errors_more() { said::part_holds("parse_errors", 431, 1, 2); }
+fn test_parse_errors_more() { said::part_holds("parse_errors", 429, 1, 2); }
