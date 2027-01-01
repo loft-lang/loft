@@ -3,6 +3,7 @@ port	selfhost/src/el_constant_place.loft
 port	selfhost/src/el_binder_refusal.loft
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_buffer_exits.loft
+port	selfhost/src/scope_buffer_exits.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_assign_link.loft
 port	selfhost/src/el_ex_base.loft
@@ -16,6 +17,7 @@ port	selfhost/src/el_fn_sources.loft
 port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_keyed_assign.loft
 port	selfhost/src/el_refhome.loft
+port	selfhost/src/scope_refhome.loft
 port	selfhost/src/el_ex_frame_release.loft
 port	selfhost/src/el_diag.loft
 port	selfhost/src/el_ex_place_write.loft
