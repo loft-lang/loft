@@ -2540,7 +2540,8 @@ impl Parser {
             // arithmetic that costs nothing to repeat.
             let (dest, mut ops) = self.hoist_index_arg(dest);
             ops.extend(self.tuple_place_write(&dest, 0, &elems, val.clone()));
-            return v_block(ops, Type::Void, "tuple_elem_index_set");
+            let name = self.tuple_write_name(val, "tuple_elem_index_set");
+            return v_block(ops, Type::Void, name);
         }
         // `@FR-L-Escape` — `h.f = inc` on a fn-typed struct FIELD, and `v[0] = inc` on a
         // fn-typed vector ELEMENT.

@@ -907,7 +907,7 @@ pub fn type_placeholder_element(e: el::El, vars: el_vars::Vars, elm: integer, in
     TyVector { inner } => ir::TyVector { inner: inner, dep: pd },
     // (A tuple is stored as the record of its members.)
     TyTuple { elems } => {
-      record = el_types::tuple_def_of(e, elems);
+      record = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
       if record < 0 || env_variable("LOFT_NO_TUPLE_ELEMENT_CASCADE") != null {
         return;
       }

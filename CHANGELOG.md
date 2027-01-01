@@ -320,14 +320,23 @@ value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> inte
 **A write follows its element when the right side moves the list.**  In `v[1].n = f(v)`, with `f` inserting a record
 in front, the write landed in the record that stood at position 1 afterwards; it goes to the record that
 stood there when the line began.  `v[1] = f(v)`, `v[1].n += f(v)` and `v[1].l.insert(0, f(v))` go the same way,
-for a removal, a reverse and an insert, in the line itself or in the functions it calls.  It does not
+for a removal, a reverse, an insert and a sort, in the line itself or in the functions it calls.  It does not
 matter how the function got the list: a parameter, a local a call filled, the name of a `for`, a link.  Where the right side
 removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
 an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
+Beside a sort, `v[0].n = f(v)` with `f` sorting `v`, the element's new position is counted before the sort, so an
+`operator compare` runs more often there.
 A function that is handed a function and calls it, `v[1].n = g(v, one)`, is followed where the call names that function.
-Not covered: a function value the program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
+Not covered: a literal of plain values written over a whole element (`v[1] = D { n: f(v) }`), a function value the
+program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
 the list and is handed on.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
+
+**A function that calls itself in a write to an element compiles again.**  With `fn wr(e: E, k: integer) -> integer`
+that inserts into `e.ds` where `k` is 0 and else runs `e.ds[k - 1]!.n = wr(e, k - 1)`, the compiler did not end, also where
+the function reaches itself through others, in other files too.  The write follows its element at the outermost such
+level.  At the levels below it the write still lands in the record that stands at the old position afterwards: take
+the value first, `x = wr(e, k - 1)`, and find the record again (loft#3726).
 
 **A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
 with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
@@ -1347,6 +1356,14 @@ answer of parts of its argument (`Bin { l, r } => [l, r]`, a comprehension, `a +
 that says where each part lies, and nothing below a part is copied.  An item made in the function is
 still a copy, and so is every item beside it (loft#3171).
 
+**A second name for a record costs nothing where it is only read.**  `q = p` of a parameter or a local, and
+`q = first(p)` of a function that answers a part of what it is given, copied the record and all it holds.
+Where `q` is only read, and nothing that runs meanwhile can change what it was bound to, the record is now
+read where it lies.  Everywhere else `q` is its own copy, as before (loft#3683).
+
+**A file read out of a field has its own position.**  After `g = h.f`, a read through `h.f` moved `g` along, so the next read
+of `g` skipped what the other had read.  Each copy of a file reads on from where it stands itself (loft#3707).
+
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
 element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
@@ -1376,6 +1393,18 @@ runs as a loop, or warns `tail-call-not-jumped` where it cannot (#3302).
 
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
+
+**A generator may yield the list a call answers.**  `yield numbers(1)`, with `numbers` answering a list of any type,
+stopped the program with "a store was freed twice", or the walk read a list that was released already.  Each step has a
+list of its own now (loft#3705).
+
+**The list a generator yields runs the drop hooks of its items.**  They never ran, for a list by itself or in a tuple; each
+runs once now, where the consumer's name for the list ends.  A list with such items that stands already, as in
+`a = mk(1); yield a;`, is refused, as a record is: make the list at the `yield` (loft#3705).
+
+**A tuple with a drop hook moves into a list or a field.**  `l += [t]`, `l = [t]`, `H { p: t }` and `h.p = t` were refused for a
+tuple that holds a record with such a hook.  The tuple is handed on now, so reading `t` after it is refused; for a tuple with
+a list of such records, where the hooks ran twice, that refusal is new (loft#3705).
 
 **A generator left in an inner block runs the drop hooks of what it holds there.**  With `{ s = D { n: 1 }; yield s.n; }
 yield 5;`, leaving the walk at the first `yield` released `s` without its hook; so did a walk inside the generator.  And

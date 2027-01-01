@@ -238,7 +238,9 @@ into a parameter's records (not the parameter itself, which `@FR-R-ValueRecord` 
 a tuple), and no operation in t's live range can write a record of that type (asked of the
 operands' TYPES: a push into a `vector<integer>` cannot reach a record), binds t as a view —
 `t = OpGetField(a, 0)`, or the join's arms answering their sources — so no store is minted,
-copied or freed.  It is the first bisect step for a record local that reads a value its
+copied or freed.  The same holds for a record or a struct-enum that is a parameter, a local of
+the function, or what a call answered out of an argument (`t = f(a)`), decided after every body
+is settled (`src/copy_view/held_by_another.rs`).  It is the first bisect step for a record local that reads a value its
 source took after the bind, or a store released under it.  `LOFT_TRACE_COPY_VIEW=1` names
 each local made a view and each candidate declined with the reason; both backends share the
 rewrite, so the switch A/B and the cells' hand-computed values

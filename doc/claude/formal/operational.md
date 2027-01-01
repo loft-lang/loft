@@ -120,12 +120,16 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
                  2. the other operands of the form are reduced, by (E-Left);
                  3. the ADDRESS of `p` is taken over the values of step 1 and read or written.
              A position of step 1 names the ELEMENT that stood there.  Where step 2 moves that element
-             in its list (an insert, a removal, a reverse), a write to `p`, or to an element of the
+             in its list (an insert, a removal, a reverse, a sort), a write to `p`, or to an element of the
              list as a whole, goes to the element at its new position:
                  `v[1] = f(v)`, `v[1].n = f(v)`, f puts one in front   ⟹   v[2] is written
              Where step 2 removes it, or puts another record in its place that `p` goes deeper into,
              the write goes nowhere, and the author is told where the program names that element.
              A list that is given new contents as a whole keeps the position.
+             Beside a sort the new position is counted before an element is moved, by the comparison the
+             sort makes: an `operator compare` runs more often there.  Of equal elements, the one that
+             stood in front stays in front.  Where the key function of a `sort_by` itself moves a list on
+             the way to `p`, the write goes nowhere, and the author is told.
              Where step 2 inserts into, removes from or reorders a list, and changes only lists that
              lie outside the one the element of `p` stands in, the address is taken in the store as
              step 1 left it.  In every other case it is taken in the store as step 2 left it.
@@ -758,11 +762,14 @@ drift apart; verified both backends —
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
 
-- **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
+- **D-op-29** *(loft#3532, loft#3724)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
   the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
-  `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
+  `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort_by` whose key function is not known where it is called; where
+  a literal whose fields are all plain values is written over a whole element (`v[1] = D { n: f(v) }`); beside a call through a function value whose function is not known where it is
   called, is a closure handed on that captured the list, or one handed on that moves the list it is given
-  (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); and where the operand moves the list a member of a linked
+  (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); in a function that calls itself, or is reached again
+  through others, where more than one level holds such a write: the outermost follows, those below it do not
+  (`e.ds[k - 1]!.n = wr(e, k - 1)` in `wr`); where the operand moves the list a member of a linked
   group is itself written in; and where the operand reaches the list by another name than the place does, and that
   name or the place's stands for an element (`d = &h[0]!; d.l[1]!.n = front(h[0]!.l)`).  A `-> &τ` call with an effect of its own that answers no one path is refused there.
 

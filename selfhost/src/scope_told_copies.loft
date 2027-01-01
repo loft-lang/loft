@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// scope_told_copies — can a program tell a copy of a record from the place it was made from, where
+// neither is written?  A file is read from the position its record holds, and a read moves it
+// (`@FR-H-Handle`), so a copy reads on from a position of its own.  The other two ways, a hook and an
+// identity test, are asked where a value is taken for its copy (`scope_lent_answer::told_by_value`,
+// `told_by_identity`).  Part of the scope and lifetime tracker (`@I60`).
+
+use binds;
+use ir;
+use own;
+use scope_fn;
+use scope_lent_exits;
+use type_hooks;
+use walk_view;
+
+// The file's record, and the variants of each enum read so far.
+pub struct Told {
+  file: integer,
+  variants: vector<integer>
+}
+
+pub fn nothing_told(b: ir::Bundle) -> Told {
+  Told { file: own::def_nr(b, "File"), variants: [] }
+}
+
+pub fn holds_a_file(b: ir::Bundle, k: Told, rd: integer) -> boolean {
+  walk_view::holds(b, k.variants, ir::TyReference { n: rd, dep: [] }, k.file)
+}
+
+struct Asked { v: integer, holds: boolean }
+
+// `@FR-B-View`, `@FR-H-Handle-Copy` — the plain binds of a place in `code` that take their copy though
+// nothing writes one: a file in it is read, here or in a function it is handed to, from a position that
+// is the copy's own.
+pub fn file_binds(b: ir::Bundle, k: Told, code: ir::Node, f: ir::Function) -> vector<integer> {
+  asked: vector<Asked> = [];
+  _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
+    match n {
+      NdSet { var, inner } => note_bind(b, k, f, var, inner, asked),
+      _ => {}
+    }
+    false
+  });
+  out: vector<integer> = [];
+  for c in asked {
+    if c.holds {
+      views = viewers(f, c.v);
+      if names_a_file(k, f, views) || handed_on(b, code, views) {
+        out += [c.v];
+      }
+    }
+  }
+  out
+}
+
+fn note_bind(b: ir::Bundle, k: Told, f: ir::Function, v: integer, value: ir::Node, asked: vector<Asked>) {
+  if scope_lent_exits::is_null(value) || len(scope_fn::depend(scope_fn::tp(f, v))) == 0 || !scope_fn::is_plain_bind(f, v, value) {
+    return;
+  }
+  for c in asked {
+    if c.v == v {
+      return;
+    }
+  }
+  held: vector<integer> = [];
+  records_in(scope_fn::tp(f, v), held);
+  holds = len(held) > 0 && holds_a_file(b, k, held[0]!) && !type_hooks::owns_droppable(b, scope_fn::tp(f, v));
+  asked += [Asked { v: v, holds: holds }];
+}
+
+fn names_a_file(k: Told, f: ir::Function, views: vector<integer>) -> boolean {
+  for x in views {
+    if binds::base(scope_fn::tp(f, x)) is TyReference { n } {
+      if n == k.file {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// `v` and the locals that borrow it, at any depth.
+fn viewers(f: ir::Function, v: integer) -> vector<integer> {
+  views = [v];
+  at = 0;
+  #ends "each round reads one more of `views`, which holds a local once"
+  while at < len(views) {
+    for x in 0..scope_fn::count(f) {
+      if !scope_fn::has(views, x) && scope_fn::has(scope_fn::depend(scope_fn::tp(f, x)), views[at]!) {
+        views += [x];
+      }
+    }
+    at += 1;
+  }
+  views
+}
+
+// How often `n` names one of `views`.
+pub fn mentions(n: ir::Node, views: vector<integer>) -> integer {
+  hits: vector<integer> = [];
+  _ = scope_lent_exits::any_node(n, fn(c: ir::Node) -> boolean {
+    match c {
+      NdVar { n: x } => if scope_fn::has(views, x) { hits += [x]; },
+      NdSet { var, inner } => if scope_fn::has(views, var) && !scope_lent_exits::is_null(inner) { hits += [var]; },
+      _ => {}
+    }
+    false
+  });
+  len(hits)
+}
+
+// Is a record that `views` name handed to a function, which may ask who it is?
+pub fn handed_on(b: ir::Bundle, code: ir::Node, views: vector<integer>) -> boolean {
+  scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
+    match n {
+      NdCallRef { args } => names_one(args, views),
+      NdCall { def_nr, args } => !b.data.definitions[def_nr]!.name.starts_with("Op") && b.data.definitions[def_nr]!.name != "t_6vector_len" && takes_one(b, def_nr, args, views),
+      _ => false
+    }
+  })
+}
+
+fn names_one(args: vector<ir::Node>, views: vector<integer>) -> boolean {
+  for a in args {
+    if mentions(a, views) > 0 {
+      return true;
+    }
+  }
+  false
+}
+
+fn takes_one(b: ir::Bundle, callee: integer, args: vector<ir::Node>, views: vector<integer>) -> boolean {
+  params = &b.data.definitions[callee]!.attributes;
+  for a in args {
+    taken: vector<integer> = [];
+    if a#index < len(params) {
+      records_in(params[a#index]!.typedef[0] ?? ir::TyVoid, taken);
+    }
+    if len(taken) > 0 && names_one([a], views) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn add_record(record: integer, out: vector<integer>) {
+  if !scope_fn::has(out, record) {
+    out += [record];
+  }
+}
+
+// Add to `out` the records that a value of type `t` names.
+pub fn records_in(t: ir::TypeT, out: vector<integer>) {
+  match binds::base(t) {
+    TyReference { n } => add_record(n, out),
+    TyEnum { n, is_ref } => if is_ref { add_record(n, out); },
+    TySorted { n } => add_record(n, out),
+    TyIndex { n } => add_record(n, out),
+    TyHash { n } => add_record(n, out),
+    TyRadix { n } => add_record(n, out),
+    TyTrie { n } => add_record(n, out),
+    TyVector { inner } => records_in(inner, out),
+    TyRefVar { inner } => records_in(inner, out),
+    TyTuple { elems } => for m in elems {
+      records_in(m, out);
+    },
+    _ => {}
+  }
+}

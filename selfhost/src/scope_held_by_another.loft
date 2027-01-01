@@ -1,0 +1,327 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-CopyView`'s clause for a value another name holds: `t = f(a)` where what `f` answers lies
+// in `a`, and `t = a` of a record or a struct-enum.
+//
+// Both COPY (`@FR-B-Copy`, `@FR-O-Move`).  Where `t` is only read, and nothing from the bind to its
+// last read writes, moves or releases a record it could lie in, the copy cannot be told from the
+// place itself, and `t` names the place.  The two questions are `@FR-R-LentAnswer`'s, asked by its
+// functions: what reads `t` (at any depth, a list walked and a payload bound included), and what
+// disturbs a record of its type.
+//
+// Where the answer of a call lies is a fact of the callee (`binds::never_mints`, in its header for a
+// function of another file): on every path a place in an argument.  A function that on some path
+// answers a store it made keeps the copy, since its caller must release that one and not the other,
+// and so does one whose answer nothing names.
+//
+// Run by `scope_check` after `scope_lent_answer`, on the settled bodies, with the releases in place:
+// those of `t` go with the copy.  `LOFT_NO_COPY_VIEW=1` keeps every copy; `LOFT_TRACE_COPY_VIEW=1`
+// names each bind asked about.  Part of the scope and lifetime tracker (`@I60`).
+
+use binds;
+use ir;
+use ir_pass_tree;
+use own;
+use scope_copy_view;
+use scope_fn;
+use scope_lent_answer;
+use scope_lent_exits;
+use walk_view;
+
+// One admitted bind: `t`, the record it holds, and the locals whose records it may lie in.
+struct Held {
+  why: text,
+  t: integer,
+  record: integer,
+  roots: vector<integer>
+}
+
+// What a bind copies out of: the locals its value may lie in, and the buffer its call is handed (-1:
+// none).
+struct Places {
+  why: text,
+  roots: vector<integer>,
+  buffer: integer
+}
+
+struct Bind {
+  t: integer,
+  value: ir::Node
+}
+
+// Make every admitted bind of the settled functions from `from` on a view.
+pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) {
+  if env_variable("LOFT_NO_COPY_VIEW") != null {
+    return;
+  }
+  cx = walk_view::new_cx(b);
+  ops = own::ops_of(b);
+  k = scope_lent_answer::nothing_known(b);
+  for d_nr in from..len(b.data.definitions) {
+    if !(settled[d_nr] ?? false) || b.data.definitions[d_nr]!.def_type != 1 || len(b.data.bodies[d_nr]!.code) == 0 {
+      continue;
+    }
+    // A view taken out of `t` is asked first: `t` is only read once it is one.
+    said: vector<integer> = [];
+    #ends "each round makes one more local a view, and a view is asked no more"
+    while next_view(b, cx, ops, k, d_nr, said) {
+    }
+  }
+}
+
+fn tracing() -> boolean { (env_variable("LOFT_TRACE_COPY_VIEW") ?? "0") != "0" }
+
+// The refusal of a bind that is not of this rule's shape, which no log names.
+const NO_MATCH = "no match";
+
+// Make the last bind of `d_nr` that may be a view one; false where there is none.  `said`: the
+// locals whose refusal is told.
+fn next_view(b: ir::Bundle, cx: walk_view::Cx, ops: own::Ops, k: scope_lent_answer::Known, d_nr: integer, said: vector<integer>) -> boolean {
+  f = b.data.bodies[d_nr]!.variables;
+  binds_found: vector<Bind> = [];
+  find_binds(b.data.bodies[d_nr]!.code[0]!, f, binds_found);
+  told = tracing();
+  for c in rev(binds_found) {
+    if times_bound(binds_found, c.t) > 1 || !is_held(c.value) {
+      continue;
+    }
+    held = admit(b, cx, ops, k, d_nr, c);
+    if held.why == "" {
+      if told {
+        eprintln("[copy-view] fn={b.data.definitions[d_nr]!.name} local={scope_fn::name(f, c.t)} VIEWS what another name holds");
+      }
+      name_the_place(b, cx, d_nr, held);
+      return true;
+    }
+    if told && held.why != NO_MATCH && !scope_fn::has(said, c.t) {
+      said += [c.t];
+      eprintln("[copy-view] fn={b.data.definitions[d_nr]!.name} local={scope_fn::name(f, c.t)} keeps its copy of a held value: {held.why}");
+    }
+  }
+  false
+}
+
+// Each bind of a local that owns its record, in walk order.
+fn find_binds(n: ir::Node, f: ir::Function, out: vector<Bind>) {
+  match n {
+    NdSet { var, inner } => if !scope_fn::is_null(inner) && owned_value(f, var) >= 0 {
+      out += [Bind { t: var, value: inner }];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    find_binds(c, f, out);
+  }
+}
+
+fn times_bound(found: vector<Bind>, t: integer) -> integer {
+  n = 0;
+  for c in found {
+    if c.t == t {
+      n += 1;
+    }
+  }
+  n
+}
+
+fn is_held(value: ir::Node) -> boolean {
+  match value {
+    NdSpan { inner } => is_held(inner),
+    NdVar => true,
+    NdCall => true,
+    _ => false
+  }
+}
+
+// The record or struct-enum a local owns: no dep, so its store is its own.  -1 for none.
+fn owned_value(f: ir::Function, v: integer) -> integer {
+  d = value_of(scope_fn::tp(f, v));
+  if d >= 0 && len(scope_fn::depend(scope_fn::tp(f, v))) == 0 && !scope_fn::is_argument(f, v) && !scope_fn::is_captured(f, v) { d } else { -1 }
+}
+
+// The definition of a plain record or struct-enum type; -1 for any other, a nullable one included.
+fn value_of(t: ir::TypeT) -> integer {
+  match t {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  }
+}
+
+fn keeps(why: text) -> Held {
+  Held { why: why, t: -1, record: -1, roots: [] }
+}
+
+fn nowhere(why: text) -> Places {
+  Places { why: why, roots: [], buffer: -1 }
+}
+
+fn admit(b: ir::Bundle, cx: walk_view::Cx, ops: own::Ops, k: scope_lent_answer::Known, d_nr: integer, c: Bind) -> Held {
+  f = b.data.bodies[d_nr]!.variables;
+  t = c.t;
+  rd = owned_value(f, t);
+  // A stored reference leads to a record in a store no root names.
+  if own::type_holds_stored_ref(b, scope_fn::tp(f, t)) {
+    return keeps("a stored reference may lead to it");
+  }
+  at = match scope_fn::unspan(c.value) {
+    NdVar { n: a } => same_value(b, f, rd, a),
+    _ => places_of(b, ops, d_nr, rd, c.value)
+  };
+  if at.why != "" {
+    return keeps(at.why);
+  }
+  for r in at.roots {
+    if own::type_holds_stored_ref(b, scope_fn::tp(f, r)) {
+      return keeps("a stored reference may lead to it");
+    }
+  }
+  if scope_lent_answer::hook_reaches(b, k, rd) {
+    return keeps("a drop hook may write it");
+  }
+  why = scope_lent_answer::told_by_value(b, k, scope_fn::tp(f, t), rd);
+  if why != "" {
+    return keeps(why);
+  }
+  code = scope_copy_view::strip(b, f, cx, b.data.bodies[d_nr]!.code[0]!, [t]);
+  views: vector<integer> = [t];
+  why = scope_lent_answer::views_of(f, views);
+  if why != "" {
+    return keeps(why);
+  }
+  if !scope_lent_answer::reads(b, k, views, code, false) {
+    return keeps("used other than by reading");
+  }
+  why = scope_lent_answer::told_by_identity(b, k, d_nr, views, rd);
+  if why != "" {
+    return keeps(why);
+  }
+  range: vector<ir::Node> = [];
+  if !scope_lent_answer::live_range(b, k, code, views, t, range) {
+    return keeps("read outside the block of its bind");
+  }
+  ground = scope_lent_answer::Ground { d_nr: d_nr, rd: rd, views: views, kept: scope_lent_answer::kept_by(f, at.roots), buffers: scope_lent_answer::hidden_parameters(b, d_nr, f) };
+  for s in range {
+    why = scope_lent_answer::disturbs(b, f, k, s, ground, at.buffer);
+    if why != "" {
+      return keeps(why);
+    }
+  }
+  Held { why: "", t: t, record: rd, roots: at.roots }
+}
+
+// The most fields a record crosses a call with as a tuple (`@FR-R-ValueRecord`).
+const TUPLE_FIELDS = 8;
+
+// May record `rd` cross a call as at most `left` values: numbers and booleans, its own lists (`top`),
+// and the same of the records inside it?  What is left of `left`, or -1 for no.  A question of cost
+// alone: a yes where the parameter keeps its store leaves one copy.
+fn fields_left(b: ir::Bundle, rd: integer, top: boolean, left: integer) -> integer {
+  n = left;
+  for a in b.data.definitions[rd]!.attributes {
+    of: ir::TypeT = a.typedef[0] ?? ir::TyVoid;
+    n = match binds::base(of) {
+      TyInteger => n - 1,
+      TyFloat => n - 1,
+      TySingle => n - 1,
+      TyBoolean => n - 1,
+      TyVector => if top { n - 1 } else { -1 },
+      // A record inside it is no value of the tuple, its fields are.
+      _ => match of { TyReference { n: sub } => fields_left(b, sub, false, n), _ => -1 }
+    };
+    if n < 0 {
+      return -1;
+    }
+  }
+  n
+}
+
+// `t = a`: the name whose value is copied.
+fn same_value(b: ir::Bundle, f: ir::Function, rd: integer, a: integer) -> Places {
+  if value_of(scope_fn::tp(f, a)) != rd {
+    return nowhere("its source is no plain value of its type");
+  }
+  if own::is_loop_step_view(f, a) {
+    return nowhere("its source is the step of a walk");
+  }
+  // A small record parameter may cross the call as its fields (`@FR-R-ValueRecord`), and a copy of it
+  // is free there; a view would need the store that saves.
+  if scope_fn::is_argument(f, a) && fields_left(b, rd, true, TUPLE_FIELDS) >= 0 {
+    return nowhere("its source may travel as a tuple (R-ValueRecord)");
+  }
+  Places { why: "", roots: [a], buffer: -1 }
+}
+
+// `t = f(…)`: the locals whose records the answer may lie in, and the buffer the call is handed.
+fn places_of(b: ir::Bundle, ops: own::Ops, d_nr: integer, rd: integer, call: ir::Node) -> Places {
+  match scope_fn::unspan(call) {
+    NdCall { def_nr: callee, args } => answer_places(b, ops, d_nr, rd, callee, args),
+    _ => nowhere(NO_MATCH)
+  }
+}
+
+fn answer_places(b: ir::Bundle, ops: own::Ops, d_nr: integer, rd: integer, callee: integer, args: vector<ir::Node>) -> Places {
+  f = b.data.bodies[d_nr]!.variables;
+  def = &b.data.definitions[callee]!;
+  if !binds::loft_defined(b, callee) || ir_pass_tree::is_operator(def) || def.returned_ref {
+    return nowhere(NO_MATCH);
+  }
+  if value_of(def.returned[0] ?? ir::TyVoid) != rd {
+    return nowhere("the answer is no plain value of its type");
+  }
+  // Not the return type's deps: a callee that hands on what another function answered of a part
+  // (`same(part(h))`) names `h` there, and answers a copy it made.
+  if !binds::never_mints(b, ops, callee) {
+    return nowhere("the call may answer a value it made");
+  }
+  at = scope_lent_exits::buffer_at(b, callee);
+  buffer = if at >= 0 && at < len(args) { scope_lent_exits::var_of(args[at]!) } else { -1 };
+  if at >= 0 && at < len(args) && (buffer < 0 || scope_fn::is_argument(f, buffer)) {
+    return nowhere("the answer goes into another value");
+  }
+  if buffer >= 0 && scope_lent_answer::calls_handed(b.data.bodies[d_nr]!.code[0]!, buffer) != 1 {
+    return nowhere("the buffer is handed to more than one call");
+  }
+  roots: vector<integer> = [];
+  for p in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
+    root = if p == at { buffer } else if p < len(args) { scope_lent_answer::place_root(b, args[p]!) } else { -1 };
+    if root < 0 {
+      return nowhere("an argument is a value made for the call");
+    }
+    if scope_fn::base(scope_fn::tp(f, root)) is TyRefVar {
+      return nowhere("an argument is reached through a `&` parameter");
+    }
+    if !scope_fn::has(roots, root) {
+      roots += [root];
+    }
+  }
+  if len(roots) == 0 {
+    return nowhere("nothing says where the answer lies");
+  }
+  Places { why: "", roots: roots, buffer: buffer }
+}
+
+// `held`'s local names the place: its bind projects it, its releases go and its deps say where.
+fn name_the_place(b: ir::Bundle, cx: walk_view::Cx, d_nr: integer, held: Held) {
+  f = b.data.bodies[d_nr]!.variables;
+  tp_nr = b.data.definitions[held.record]!.known_type;
+  code = project(b.data.bodies[d_nr]!.code[0]!, held.t, cx.get_field, tp_nr);
+  b.data.bodies[d_nr].code = [scope_copy_view::strip(b, f, cx, code, [held.t])];
+  b.data.bodies[d_nr].variables.variables[held.t].type_def = [ir_pass_tree::with_deps(scope_fn::tp(f, held.t), held.roots)];
+}
+
+fn project(n: ir::Node, t: integer, get_field: integer, tp_nr: integer) -> ir::Node {
+  match n {
+    NdSet { var, inner } => if var == t && !scope_fn::is_null(inner) {
+      return ir::NdSet { var: var, inner: ir::NdCall { def_nr: get_field, args: [inner, ir::NdInt { n: 0 }, ir::NdInt { n: tp_nr }] } };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { project(c, t, get_field, tp_nr) }])
+}

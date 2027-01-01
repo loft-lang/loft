@@ -69,8 +69,11 @@ Each with a program that has to be refused and one that has to work.
 3. The types of a library that only a program keeps today: `ir::Bundle` in loft in loft, and `gpu::Texture` in the
    graphics library, if that is another library than the one that declares it.
 4. `array<T>` and `ordered<T[k]>` as written types, in both halves.
-5. A function that answers `reference<Item>` from `v[i]!` gives a copy, where `-> &Item` gives the link: a defect, or
-   a rule that has to be written.
+5. Settled (owner): a function that answers `reference<Item>` gives a fresh value, as every function does
+   (`@FR-F-Ret`); `-> &Item` is the way to answer the item itself.  What is stored in a `reference` field from
+   such an answer, or from a plain variable, names that copy, with a warning for the first (loft#3730,
+   loft#3731).  Where the caller only reads, the copy is left out by the caller, from a fact in the callee's
+   header and with one body of the callee (loft#3171).
 
 The libraries change first, in the order of the tree.  Then each known program is checked against them and changed
 where it needs it: this is a change of the language, and S10 does not speak about it.
