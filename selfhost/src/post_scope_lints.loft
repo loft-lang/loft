@@ -106,7 +106,7 @@ fn checked_value(p: syntax::Syntax, idx: integer) -> integer {
 
 // The function that the file being read calls by the bare `name`; -1 for none.  (Another file may have one of the name.)
 fn called_fn(cx: el::El, name: text) -> integer {
-  d = el::def_nr(cx, "n_{name}");
+  d = el::named_fn(cx, name);
   if d >= 0 && el::def(cx, d).def_type == el::DT_FUNCTION { d } else { -1 }
 }
 

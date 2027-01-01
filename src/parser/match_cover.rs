@@ -56,8 +56,11 @@ impl Cover {
                 format!("{lo}..{}{hi}", if last { "=" } else { "" })
             }
         };
-        let letter = |c: i64| {
-            let c = u32::try_from(c).ok().and_then(char::from_u32);
+        let one = |chars: bool, n: i64| {
+            if !chars {
+                return n.to_string();
+            }
+            let c = u32::try_from(n).ok().and_then(char::from_u32);
             format!("'{}'", c.unwrap_or('?'))
         };
         let all = |of: &[Cover], sep: &str| {
@@ -67,8 +70,13 @@ impl Cover {
         match self {
             Cover::Every => "_".to_string(),
             Cover::Part => "…".to_string(),
-            Cover::Span(true, lo, hi) => to(letter(*lo), letter(*hi), true),
-            Cover::Span(false, lo, hi) => to(lo.to_string(), hi.to_string(), true),
+            Cover::Span(chars, LEAST, hi) => format!("..={}", one(*chars, *hi)),
+            Cover::Span(chars, lo, MOST) => format!("{}..", one(*chars, *lo)),
+            Cover::Decimals(f64::MIN, hi, last) => {
+                format!("..{}{hi}", if *last { "=" } else { "" })
+            }
+            Cover::Decimals(lo, f64::MAX, _) => format!("{lo}.."),
+            Cover::Span(chars, lo, hi) => to(one(*chars, *lo), one(*chars, *hi), true),
             Cover::Decimals(lo, hi, last) => to(lo.to_string(), hi.to_string(), *last),
             Cover::Text(s) => format!("\"{s}\""),
             Cover::Any(of) => all(of, " | "),
@@ -116,6 +124,11 @@ impl Cover {
         }
     }
 }
+
+/// The ends of a range pattern that leaves one open (`@FR-P-Range`): `i64::MIN` is the null, which
+/// no range takes.
+const LEAST: i64 = i64::MIN + 1;
+const MOST: i64 = i64::MAX;
 
 /// The fields a record's pattern names, with what each takes.
 pub(super) type StructRow = Vec<(String, Cover)>;
@@ -259,7 +272,7 @@ impl Parser {
         // A slice pattern of nothing but its rest takes every vector that is there; any other one
         // asks for a length.
         if self.lexer.has_token("[") {
-            let mut every = self.lexer.has_token("..");
+            let mut every = !self.peek_open_start() && self.lexer.has_token("..");
             if every {
                 self.lexer.has_identifier();
                 every = self.lexer.peek_token("]");
@@ -313,11 +326,28 @@ impl Parser {
 
     /// What the literal at the cursor takes, or the range it opens; `None` where no literal stands.
     fn read_literal_cover(&mut self) -> Option<Cover> {
+        if self.lexer.has_token("..") {
+            let last_too = self.lexer.has_token("=");
+            return Some(match self.read_literal_value() {
+                Some(Cover::Span(a, hi, _)) => {
+                    Cover::Span(a, LEAST, if last_too { hi } else { hi.saturating_sub(1) })
+                }
+                Some(Cover::Decimals(hi, _, _)) => Cover::Decimals(f64::MIN, hi, last_too),
+                _ => Cover::Part,
+            });
+        }
         let first = self.read_literal_value()?;
         if !self.lexer.has_token("..") {
             return Some(first);
         }
         let last_too = self.lexer.has_token("=");
+        if self.at_range_end() {
+            return Some(match first {
+                Cover::Span(a, lo, _) => Cover::Span(a, lo, MOST),
+                Cover::Decimals(lo, _, _) => Cover::Decimals(lo, f64::MAX, true),
+                _ => Cover::Part,
+            });
+        }
         Some(match (first, self.read_literal_value()) {
             (Cover::Span(a, lo, _), Some(Cover::Span(b, hi, _))) if a == b => {
                 let last = if last_too { hi } else { hi.saturating_sub(1) };

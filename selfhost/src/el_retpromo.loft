@@ -974,7 +974,7 @@ fn vector_callee(e: el::El, call: integer) -> integer {
           if member != "" {
             return -1;
           }
-          d = el::def_nr(e, "n_{fname}");
+          d = el::named_fn(e, fname);
           if (d >= 0 && el::def(e, d).def_type == el::DT_FUNCTION && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector) { d } else { -1 }
         },
         _ => -1
@@ -1753,7 +1753,7 @@ pub fn syn_bound_from_fresh_call(e: el::El, n: integer, name: text) -> boolean {
         if f != null {
           match e.p.nodes[f!] {
             SName { name: cn, member } => {
-              d = el::def_nr(e, "n_{cn}");
+              d = el::named_fn(e, cn);
               if member == "" && d >= 0 && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector && (len([for a in el::def(e, d).attributes if a.hidden { 1 }]) == 0 || el_ex_text_return::forwards_foreign_store(e, d, 0)) {
                 return true;
               }
@@ -1974,7 +1974,7 @@ fn syn_may_be_absent(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
     SIndex { e: _ } => true,
     SMember { e: me, call } => !call && me != null && syn_may_be_absent(e, vars, me!),
     SCall { f } => f != null && match e.p.nodes[f!] {
-      SName { name: cn, member } => member == "" && el::def_nr(e, "n_{cn}") >= 0 && el_ex_base::heap_def(el::def(e, el::def_nr(e, "n_{cn}")).returned[0] ?? ir::TyVoid) >= 0,
+      SName { name: cn, member } => member == "" && el::named_fn(e, cn) >= 0 && el_ex_base::heap_def(el::def(e, el::named_fn(e, cn)).returned[0] ?? ir::TyVoid) >= 0,
       _ => false
     },
     SName { name: vn, member } => {

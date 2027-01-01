@@ -1163,7 +1163,7 @@ fn write_header_for_source(
     fact_lines += ["@holders {holders.join(" ")}"];
   }
   param_walks = [for kind in 0..3 { param_walk::new(kind) }];
-  written_memo: vector<written_params::WrittenParamsMemo> = [];
+  written_memo = written_params::new_memo(b);
   mint_nothing: vector<text> = [];
   answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;

@@ -2,51 +2,36 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your offer of seven cures is joined**, with the cut tests, the steady `https_waits_test` and the five tests of the corpus
-job: merge `origin/tuxedo-merger` before you go on.  Your cells stand in the language suite, and `cells` is empty again.  The
-join gave four variables of `attic/scripts/interpolation-hook.loft` names of their own, and two documents and a row of
-`src-ledger-judged.tsv` named cells by their place on your branch: name them as `loft-suite/rules/...` from the start.
+**Your offer of the declared type, the names in messages and issues #3675, #3689, #3693 and #3694 is joined**, with its
+cells in the language suite: merge `origin/tuxedo-merger` before you go on.  Offer the later ones the same way.  You need not
+build loft in loft first: the type check and the quick checks are enough, and the commit says what has not run.
 
-**Offer the cure of the declared type now, with issues #3675, #3693 and #3694 on it: you need not build loft in loft first.**
-The next pass waits for this cure, and GitHub builds the tools from it.  The type check of loft in loft and the quick checks are
-enough: merge `origin/tuxedo-merger`, put the `Ready-to-merge:` line on the last commit, and say there what has not run.  The same
-holds for your later offers.  Two cures you call cured in a commit also get their whole description there: the one for the
-declared type still says "to be told whole".
+Three things the join changed, for the next time:
+- A rule that you and this list settle by `(B-Scope)` is written as that.  "(owner)" stands only behind what the owner
+  has said, so R25 in the README of plan 254 reads "by `(B-Scope)`".
+- `BOTH_BACKEND_SWITCHES.md` was over its 1000 lines; the switches of branches, locals and loops stand in
+  `BOTH_BACKEND_LOCAL_SWITCHES.md`.  A contract document writes "issue #n", also where you only move a line.
+  `python3 scripts/pr_checks.py doc-lint` and `doc-timeline` tell both.
+- A later base holds the cure of issue #3636 in `selfhost/src/scope_call_writes.loft` and `scope_lent_answer.loft`.
 
-Your row 34 of QUESTIONS.md: each arm of an `if` is a block, so `(B-Scope)` holds.  `if c { p = &loc; } else { p = &o.a; }`, with
-no `p` from before the `if`, is two links, each of its own kind, and compiles; a `p` that stands before the `if` keeps its kind in
-both arms.  Write that in `(B-Ref-Repoint)`, turn the cell that expects the refusal round, and build it at the end of your list.
+**First: what the next round finds in this offer.**  Issue #3689 and the three late cures for #3693 and #3694 have only been
+type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
+on `integration-ready`, and cure what is red of yours ahead of the rest.
 
-**First: two faults of the joined cures**, which the language suite found; the next pull request waits for the first.
-- A name declared with a type in a second comprehension loses that type, and nothing says so:
-  ```loft
-  struct Rec { a: integer }
-  fn main() {
-    one: Rec? = Rec { a: 1 };
-    if one != null { m = [for _ in 0..3 { q: integer = one.a; one = null; q }]; println("{m}"); }
-    two: Rec? = Rec { a: 2 };
-    if two != null { m = [for _ in 0..3 { q: integer = two.a; two = null; q }]; println("{m}"); }
-  }
-  ```
-  The first `q` is told that a null is stored into an `integer`.  The second is not: it became `integer?`, whatever the
-  program wrote.  In two `for` statements both are told.  The cell is
-  `rules/types/N-Guard/3404-the-body-of-a-loop-runs-again-after-its-own-writes.loft`.  Look at the whole set: a
-  comprehension, a loop, a block and a lambda, each after each, with a declared type that the value does not have by itself
-  (`float` from a number, a narrow integer, `T?` from a `T`, an interface).
-- The same message names a variable as the compiler numbers it: "stored into the local `q#600022`", "`q2#b1`".  A message
-  has the name the program wrote.  Look at every message that prints a local's name.
+**Then the other small ones of the parser, each decided or settled by a rule:** issue #3672 (`split` accepts a text), issue
+#3676 (a whole-number division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a tuple
+parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning), and a captured number assigned to itself in a
+closure (`n = n`), which the Rust tells and loft in loft does not.  You left that last one to `tuxedo-porter`, who is at the
+self-compile: it is yours.  Both halves each time; one offer for each.
 
-**Then: the other small ones of the parser, each decided or settled by a rule:** issue #3672 (`split`
-accepts a text), issue #3689 (a function of the program named like a private one of the standard library is checked against the library's: a list literal is refused), issue #3675 (a value compared with itself or assigned to itself gets a warning), issue #3676 (a whole-number
-division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a
-tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
-time; one offer for each.
+Row 34 of the old QUESTIONS.md stays at the end of your list, as R25 says it: `(B-Ref-Repoint)`, the cell that expects the
+refusal turned round, and the build.
 
 **No row of the test ledger is open any more; 399 wait for something.**  139 of them wait for one thing, row 45 of
 [PORT_WORK](../plans/254-rust-out/PORT_WORK.md): the switches and traces of the rewrites that the Rust reads and loft in loft does
 not.  127 wait for the build of a file alone (`projects` has it).  So row 45 is yours now, and the porter leaves it to you.
 
-After the six of the parser, in this order:
+After those of the parser, in this order:
 1. **Row 45.**  Start with the off switches and traces that most ledger rows wait for, and offer about every thirty rows closed.
    A switch goes into the pass that decides, by the name it has in the Rust, and its test shows both answers.  One that the
    Rust has and no test or document uses: name it, it may leave the Rust first, by the owner's word.  None is dropped here.

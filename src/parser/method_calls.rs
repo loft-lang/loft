@@ -91,7 +91,7 @@ impl Parser {
     /// first argument's type, the candidate the dot spelling parses under (`Disp-Hint`).
     /// `u32::MAX` when neither names one definition.
     pub(crate) fn free_call_hint(&self, source: u16, name: &str, types: &[Type]) -> u32 {
-        let free = self.data.source_nr(source, &format!("n_{name}"));
+        let free = self.called_def(source, name);
         if free != u32::MAX {
             return free;
         }

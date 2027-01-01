@@ -349,6 +349,8 @@ const CODES: &[(&str, &str)] = &[
         "stale-loop-mark",
         "fn main() { n = 0;\n#ends \"three rounds\"\nfor i in 0..3 { n += i; }\nprint(\"{n}\"); }",
     ),
+    ("self-compare", "fn main() { n = 3; print(\"{n == n}\"); }"),
+    ("self-assign", "fn main() { n = 3; n = n; print(\"{n}\"); }"),
     (
         "dropped-result",
         "fn f() -> integer { 3 }\nfn main() { f(); }",

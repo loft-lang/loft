@@ -353,7 +353,6 @@ fn admit_from(
     let Some(v) = answer else {
         return Ok(site);
     };
-    let reach = Reach::new(data, rd);
     let views = views_of(vars, v)?;
     let uses = Uses {
         data,
@@ -367,8 +366,16 @@ fn admit_from(
     }
     let range = live_range(code, &views, v, &uses).ok_or("a read of it lies outside the block")?;
     let kept = kept_by(vars, &site.roots);
+    let ground = Ground {
+        data,
+        vars,
+        reach: Reach::new(data, rd),
+        views: &views,
+        kept: &kept,
+        buffers: hidden_parameters(data, d_nr),
+    };
     for s in range {
-        disturbs(s, vars, data, &reach, &views, &kept, buffer)?;
+        disturbs(s, &ground, buffer)?;
     }
     Ok(site)
 }
@@ -503,10 +510,13 @@ fn reads_parameter(data: &Data, f: u32, i: usize) -> bool {
         && !def.is_operator()
         && !data.bodied_elsewhere.contains(&f)
         && !def.name().contains("@mv")
-        && def
-            .attributes()
-            .get(i)
-            .is_some_and(|a| !a.hidden && !carries_a_function(data, &a.typedef))
+        && def.attributes().get(i).is_some_and(|a| {
+            // `@FR-F-ParamRef` — what a function writes through a `&` parameter stands in no
+            // row of its own: the type says that it may.
+            !a.hidden
+                && (a.constant || !matches!(a.typedef.base(), Type::RefVar(_)))
+                && !carries_a_function(data, &a.typedef)
+        })
         && !crate::use_analysis::params_written_through(data, f).contains(&at)
         && !crate::use_analysis::hands_to_a_value_call(data, f, at, &mut Vec::new())
 }
@@ -580,15 +590,15 @@ fn live_range<'a>(
 }
 
 /// Can statement `s` write, move or free a record of the reach, or end one of `kept`?
-fn disturbs(
-    s: &Value,
-    vars: &Function,
-    data: &Data,
-    reach: &Reach,
-    views: &HashSet<u16>,
-    kept: &HashSet<u16>,
-    buffer: u16,
-) -> Result<(), &'static str> {
+fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'static str> {
+    let &Ground {
+        data,
+        vars,
+        ref reach,
+        views,
+        kept,
+        ..
+    } = ground;
     let mut why = Ok(());
     s.walk(&mut |n| {
         if why.is_err() {
@@ -619,6 +629,7 @@ fn disturbs(
                     if operand_reaches(a, vars, data, reach)
                         && !(loft_fn && reads_parameter(data, *op, i))
                         && !(loft_fn && hidden && apart(a))
+                        && !ground.own_place(a)
                     {
                         why = Err(if loft_fn {
                             "a call before its last read can write a record of its type"
@@ -640,14 +651,84 @@ fn disturbs(
                         // it held, and the call then keeps its copy.
                         || !matches!(rhs.unspan(), Value::Null)
                             && vars.tp(*x).depend().is_empty()
-                            && reach.reaches(vars.tp(*x))) =>
+                            && reach.reaches(vars.tp(*x))
+                            && !ground.own_part(*x)) =>
             {
                 why = Err("a record of its type is given a new value before its last read");
+            }
+            _ if crate::copy_view::writes_through_link(n, vars, reach) => {
+                why = Err("a link that may name its record is written before its last read");
             }
             _ => {}
         }
     });
     why
+}
+
+/// What the statements between an answer and its last read are judged by.
+struct Ground<'a> {
+    data: &'a Data,
+    vars: &'a Function,
+    reach: Reach<'a>,
+    /// The locals that view the answer, and the ones it lies in.
+    views: &'a HashSet<u16>,
+    kept: &'a HashSet<u16>,
+    /// The function's own buffers among its parameters.
+    buffers: HashSet<u16>,
+}
+
+fn hidden_parameters(data: &Data, f: u32) -> HashSet<u16> {
+    let vars = data.body(f).variables();
+    let all = data.def(f).attributes().iter();
+    all.filter(|a| a.hidden)
+        .map(|a| vars.var(a.var_name()))
+        .collect()
+}
+
+impl Ground<'_> {
+    /// Is `a` a place in an [own part](Self::own_part)?
+    fn own_place(&self, a: &Value) -> bool {
+        let root = match a.unspan() {
+            Value::Call(op, args) if self.data.def(*op).name() == "OpCreateStack" => {
+                args.first().and_then(var_of)
+            }
+            _ => place_root(a, self.data),
+        };
+        root.is_some_and(|x| self.own_part(x))
+    }
+
+    /// Is local `x` a value of its own of a type that holds no record of the answer, as a number or
+    /// a list that the function builds?  Such a type may be that of a part (`@FR-R-LentAnswer`), and
+    /// a local that borrows from nothing else is none.
+    fn own_part(&self, x: u16) -> bool {
+        !self.reach.holds(self.vars.tp(x))
+            && !carries_a_function(self.data, self.vars.tp(x))
+            && self.own(x)
+    }
+
+    /// Is what `x` names its own, and no place in a value that another name holds?
+    fn own(&self, x: u16) -> bool {
+        let mut seen = HashSet::from([x]);
+        let mut open = vec![x];
+        while let Some(x) = open.pop() {
+            if self.buffers.contains(&x) {
+                continue;
+            }
+            let tp = self.vars.tp(x);
+            if matches!(tp.base(), Type::RefVar(_)) {
+                return false;
+            }
+            // A number, a text and the tag of an enum lie in the local.
+            if tp.heap_dep().is_none() && !self.reach.reaches(tp) {
+                continue;
+            }
+            if self.vars.is_argument(x) || self.kept.contains(&x) || self.views.contains(&x) {
+                return false;
+            }
+            open.extend(tp.depend().into_iter().filter(|d| seen.insert(*d)));
+        }
+        true
+    }
 }
 
 /// The parameters a body can lend from: those with a place that some exit copies into the
