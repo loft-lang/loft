@@ -4038,8 +4038,7 @@ pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
   #ends "each source is pushed once, when it is first seen"
   while len(todo) > 0 {
     s = todo[len(todo) - 1]!;
-    // loft#3665: slice assignment while Rust builds stage 0; el_ex_loop carries the comprehension cure.
-    todo = todo[0..len(todo) - 1];
+    todo = [for t in todo[0..len(todo) - 1] { t }];
     for pi in e.applied_imports {
       lib = pi.lib_source;
       if pi.for_source == s && lib >= 0 && lib != el::STD_SOURCE && lib != pi.for_source && !seen.contains(lib) {

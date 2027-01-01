@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// BEHIND AN ARM THAT TOOK THE NULL, A NAME IS PRESENT (`@FR-N-Match`, `@FR-N-Guard`): a `null` arm
+// takes the null, and so does `x if x == null`.  The name of the whole subject is a `τ` after it, so
+// it is ordered, stored and handed on without a word.  A guard that asks `x != null` first proves the
+// same for what stands behind it, and a name beside a pattern is present in its own arm.
+//
+// RECEIPT: with every whole name nullable whatever arm came before, the run under
+//   `LOFT_DENY_WARNINGS=1` is refused on both backends; on main @ eae5f7867a `x if !x` is refused.
+// WITNESS: no warning, and the value of each form for a null, a small and a larger subject.
+
+enum Color { Red, Green }
+enum Shape { Dot { at: integer }, Line }
+struct Pair { a: integer }
+
+fn number(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn color(k: integer) -> Color? { if k > 0 { Green } else { null } }
+fn pair(k: integer) -> Pair? { if k > 0 { Pair { a: k } } else { null } }
+fn shape(k: integer) -> Shape? { if k == 1 { Dot { at: k } } else if k > 1 { Line } else { null } }
+fn list(k: integer) -> vector<integer>? { if k > 0 { [for i in 0..k { i }] } else { null } }
+fn first(p: Pair) -> integer { p.a }
+
+fn by_null(k: integer) -> integer { match number(k) { null => -1, x if x < 2 => 1, x => x } }
+fn by_a_test(k: integer) -> integer { match number(k) { x if x == null => -1, x => x } }
+fn by_a_short_test(k: integer) -> integer { match number(k) { x if !x => -1, x: _ => x } }
+fn asked_first(k: integer) -> integer { match number(k) { x if x != null && x < 2 => x, _ => -1 } }
+fn beside(k: integer) -> integer { match number(k) { x: 1 | 2 => x, x: 5..9 => x + 1, _ => -1 } }
+
+fn of_a_color(k: integer) -> boolean { match color(k) { c: _ if c == null => false, c: _ => c > Red } }
+fn of_a_pair(k: integer) -> integer { match pair(k) { null => -1, p: _ => first(p) } }
+fn of_a_tested_pair(k: integer) -> integer { match pair(k) { p: _ if p == null => -1, p: _ => first(p) } }
+fn beside_a_pair(k: integer) -> integer { match pair(k) { p: Pair { a } => first(p) + a, _ => -1 } }
+fn of_a_shape(k: integer) -> Shape { match shape(k) { null => Dot { at: -1 }, s: _ => s } }
+fn of_a_list(k: integer) -> integer { match list(k) { null => -1, l => len(l) } }
+fn of_a_tested_list(k: integer) -> integer { match list(k) { l if l == null => -1, l: _ => len(l) } }
+
+fn test_a_number_is_present_behind_the_arm() {
+  assert("{by_null(0)} {by_null(1)} {by_null(6)}" == "-1 1 6", "a null arm");
+  assert("{by_a_test(0)} {by_a_test(1)} {by_a_test(6)}" == "-1 1 6", "a test for null");
+  assert("{by_a_short_test(0)} {by_a_short_test(1)} {by_a_short_test(6)}" == "-1 1 6", "`!x`");
+  assert("{asked_first(0)} {asked_first(1)} {asked_first(6)}" == "-1 1 -1", "asked in the guard");
+  assert("{beside(0)} {beside(1)} {beside(6)}" == "-1 1 7", "beside a pattern");
+}
+
+fn test_any_other_subject_is_present_behind_the_arm() {
+  assert("{of_a_color(0)} {of_a_color(1)}" == "false true", "an enum");
+  assert("{of_a_pair(0)} {of_a_pair(6)}" == "-1 6", "a record");
+  assert("{of_a_tested_pair(0)} {of_a_tested_pair(6)}" == "-1 6", "a record asked for null");
+  assert("{beside_a_pair(0)} {beside_a_pair(6)}" == "-1 12", "a record beside its pattern");
+  assert("{of_a_shape(0)} {of_a_shape(1)} {of_a_shape(2)}" == "Dot {{at:-1}} Dot {{at:1}} Line {{}}", "a struct enum: {of_a_shape(0)} {of_a_shape(1)} {of_a_shape(2)}");
+  assert("{of_a_list(0)} {of_a_list(6)}" == "-1 6", "a list");
+  assert("{of_a_tested_list(0)} {of_a_tested_list(6)}" == "-1 6", "a list asked for null");
+}

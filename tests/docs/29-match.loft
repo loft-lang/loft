@@ -153,6 +153,13 @@ fn main() {
     _        => "lower",
   };
   assert(grade == "A", "range pattern: {grade}");
+  // Leave one end out for everything on that side: `100..` is 100 and more, `..0` is below zero.
+  side = match -3 {
+    ..0   => "below zero",
+    100.. => "a lot",
+    _     => "some",
+  };
+  assert(side == "below zero", "open range: {side}");
   // ## Null patterns
   // When the subject is nullable, a `null` arm handles the absent case explicitly.
   // With null-flow this is the idiomatic way to branch on a `T?` inside a match.

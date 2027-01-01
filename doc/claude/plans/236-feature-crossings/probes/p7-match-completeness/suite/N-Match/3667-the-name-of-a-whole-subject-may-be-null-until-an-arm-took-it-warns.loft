@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// THE NAME OF A WHOLE SUBJECT HOLDS WHAT THE SUBJECT HOLDS (`@FR-N-Match`, `@FR-E-NullArg`,
+// `@FR-N-Store`): over a subject that may be null, a name that takes every value is a `τ?` as long
+// as no arm before it took the null.  Ordering it warns, in the guard and in the arm, and so does
+// storing it where a `τ` goes.  It was a `τ`, so a function typed `integer` answered a null and
+// nothing said so.
+//
+// RECEIPT: on main @ eae5f7867a none of these warnings is given, on either backend.
+// WITNESS: a warning for each kind of subject, and the null each answer holds.
+// HOLDS: the output on both trees.
+// @EXPECT_WARNING: the left operand of this `<` may be null (`integer?`)
+// @EXPECT_WARNING: the left operand of this `<` may be null (`text?`)
+// @EXPECT_WARNING: the left operand of this `<` may be null (`Color?`)
+// @EXPECT_WARNING: a nullable `integer?` is stored into the return value of the non-null type `integer`
+// @EXPECT_WARNING: a nullable `Pair?` is stored into parameter 1 of `first` of the non-null type `Pair`
+// @EXPECT_WARNING: a nullable `vector<integer>?` is stored into parameter 1 of `len` of the non-null type `vector`
+
+enum Color { Red, Green }
+struct Pair { a: integer }
+
+fn number(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn word(k: integer) -> text? { if k > 0 { "w{k}" } else { null } }
+fn color(k: integer) -> Color? { if k > 0 { Green } else { null } }
+fn pair(k: integer) -> Pair? { if k > 0 { Pair { a: k } } else { null } }
+fn list(k: integer) -> vector<integer>? { if k > 0 { [k, k] } else { null } }
+fn first(p: Pair) -> integer { p.a }
+
+fn in_a_guard(k: integer) -> text { match number(k) { 7 => "seven", x if x < 10 => "under", _ => "rest" } }
+fn behind_a_guard(k: integer) -> text { match word(k) { null if k < -5 => "low", w if w < "w5" => "under", _ => "rest" } }
+fn in_an_arm(k: integer) -> boolean { match color(k) { c: _ => c < Green } }
+fn answered(k: integer) -> integer { match number(k) { 1 => 11, x => x } }
+fn handed_on(k: integer) -> integer { match pair(k) { Pair { a: 1 } => 11, p: _ => first(p) } }
+fn measured(k: integer) -> integer { match list(k) { [1, ..] => 11, l => len(l) } }
+
+fn main() {
+  println("{in_a_guard(0)} {in_a_guard(7)} {in_a_guard(12)}");
+  println("{behind_a_guard(0)} {behind_a_guard(-9)} {behind_a_guard(6)}");
+  println("{in_an_arm(0)} {in_an_arm(1)}");
+  println("{answered(0)} {answered(1)} {answered(2)}");
+  println("{handed_on(1)} {handed_on(2)} {measured(1)} {measured(2)}");
+}

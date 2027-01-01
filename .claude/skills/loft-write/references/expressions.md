@@ -92,6 +92,10 @@ match (a, b) {
 }
 ```
 
+**A range may leave one end open** — `10.. =>`, `..0 =>`, `..=0 =>`, in a field, a tuple and a slice
+element too.  No range takes a null, and a number still needs its `_` arm.  In a slice, `..` with a
+value behind it is a range of ONE element (`[..3, x]`); `[..rest, 3]` and `[.., 3]` are the rest.
+
 **Slice arms that together cover every length need no `_`** — `[]` with `[x, ..rest]` is the
 list recursion; `[x, ..rest]` alone, or a set that leaves a length out, is refused (*"a slice
 pattern can fail"*), while `[..rest]` takes every length:
