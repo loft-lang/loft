@@ -4836,7 +4836,7 @@ log_info("Done in {(ticks() - start) / 1000} ms")
 
 = Safety
 
-\@EXPECT\_WARNING: the left operand of this `\<` may be null Loft catches most mistakes at compile time. The ones that get through are surprises rather than crashes: a value that reads as null, a count in the wrong unit, a write that lands somewhere else than you meant. This page collects the ones that catch people out, and most sections prove themselves with a live example you can run. Helper used in the '??' double-evaluation example below. Increments the call counter and returns the given value unchanged.
+\@EXPECT\_WARNING: the left operand of this `\<` may be null \@EXPECT\_WARNING: `bad` is compared with itself, so the answer is always the same — write `bad != null` to test that a value is there Loft catches most mistakes at compile time. The ones that get through are surprises rather than crashes: a value that reads as null, a count in the wrong unit, a write that lands somewhere else than you meant. This page collects the ones that catch people out, and most sections prove themselves with a live example you can run. Helper used in the '??' double-evaluation example below. Increments the call counter and returns the given value unchanged.
 
 ```rust
 fn counted_call(calls: &integer, value: integer) -> integer {
@@ -6759,6 +6759,17 @@ A numeric arm can match a whole inclusive range with `low..=high` — handy for 
     _        => "lower",
   };
   assert(grade == "A", "range pattern: {grade}");
+```
+
+Leave one end out for everything on that side: `100..` is 100 and more, `..0` is below zero.
+
+```rust
+  side = match -3 {
+    ..0   => "below zero",
+    100.. => "a lot",
+    _     => "some",
+  };
+  assert(side == "below zero", "open range: {side}");
 ```
 
 === Null patterns
@@ -8873,10 +8884,16 @@ pub fn split(self: text, separator: character) -> vector<text>
 Splits self on every occurrence of separator and returns the parts as a vector. Use to parse CSV lines or space-separated tokens. Every separator ends a part, so a trailing separator leaves an empty last part ("a,".split(',') is \["a", ""\]); an empty text has no parts at all.
 
 ```rust
+pub fn split(self: text, separator: text) -> vector<text>
+```
+
+Splits self on every occurrence of a text: `"a, b, c".split(", ")` returns `\["a", "b", "c"\]`. An empty text has no parts at all, and an empty separator gives the whole text as one part. A separator at the start or the end leaves an empty part there, as the `character` form does.
+
+```rust
 pub fn split_text(self: text, separator: text) -> vector<text>
 ```
 
-Split on a multi-character text separator.  `"a, b, c".split\_text(", ")` returns `\["a", "b", "c"\]`.  Edge cases: - empty self → empty result - empty separator → returns `\[self\]` unchanged (no infinite-split) - separator never matches → returns `\[self\]` - separator at start / end → produces empty boundary entries
+The older name of `split` with a text; it keeps working.
 
 ```rust
 pub fn starts_with_at(self: text, pos: integer, prefix: text) -> boolean

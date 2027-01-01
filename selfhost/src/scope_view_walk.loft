@@ -190,7 +190,7 @@ struct VW {
   // `@C191` — the re-aim mode.
   reaim: scope_link_reaim::Reaim,
   // `@FR-P-Cap-View` — on while the walk looks for the statements that end a capture
-  // (`rewrite_capture_keeps`); and the captures that rewrite moved to a copy, which no event
+  // (`walk_captures`); and the captures that rewrite moved to a copy, which no event
   // reaches the bind of.
   keeps: scope_capture_keep::Keeps,
   kept: vector<boolean>,
@@ -198,6 +198,9 @@ struct VW {
   captures: boolean,
   through: vector<integer>,
   by_subject: vector<boolean>,
+  // The captures an append to a linked group goes through (`Function::group_write_views`).
+  grouped: vector<integer>,
+  beside: scope_capture_writes::Beside,
   wb: scope_write_back::WBState,
   rem_keys: vector<RemKey>,
   // `view-written-back`: per variable, the line of the first write into the place it views since
@@ -543,7 +546,7 @@ fn blank_vw(f: ir::Function) -> VW {
     steps: [], defs: own::new_defs(), fn_defs_on: false,
     proven: scope_index_proof::empty_proven(),
     alias_p: [], alias_q: [], alias_moved: [],
-    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], captures: false, through: [], by_subject: [], wb: scope_write_back::empty_wb(),
+    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], captures: false, through: [], by_subject: [], grouped: [], beside: scope_capture_writes::no_beside(), wb: scope_write_back::empty_wb(),
     rem_keys: [], written: [], temp_names: [], write_backs: [],
     judge_dead: true, deferred: []
   }
@@ -714,6 +717,10 @@ fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Nod
   w.alias_moved = alias_moved;
   w.kept = scope_capture_keep::kept(code, f);
   w.by_subject = scope_capture_writes::by_subject(b, f, code);
+  w.grouped = [];
+  if w.captures {
+    scope_capture_keep::group_captures(b, f, code, w.grouped);
+  }
   w.judge_dead = true;
 }
 
@@ -909,9 +916,11 @@ fn walk_root_id(w: VW, cache: VWCache, b: ir::Bundle, s: ir::Node, kid: scope_li
 fn walk_block_ids(w: VW, cache: VWCache, b: ir::Bundle, stmts: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
   outer_tail = w.wb.in_set_tail;
   own = len(w.through);
+  own_writes = scope_capture_writes::depth(w.beside);
   for s in stmts {
     if w.captures {
       scope_capture_writes::enter(w.through, own, b, w.f, stmts, s#index);
+      scope_capture_writes::enter_marked(w.beside, own_writes, s);
     }
     match scope_fn::unspan(s) {
       NdLine { n } => {
@@ -930,6 +939,7 @@ fn walk_block_ids(w: VW, cache: VWCache, b: ir::Bundle, stmts: vector<ir::Node>,
   }
   w.wb.in_set_tail = outer_tail;
   scope_capture_writes::leave(w.through, own);
+  scope_capture_writes::leave_marked(w.beside, own_writes);
 }
 
 // A nested block in its own frame.
@@ -2093,11 +2103,17 @@ fn slot_self_var(b: ir::Bundle, f: ir::Function, stmt: ir::Node) -> integer {
   if state[1]! != 0 { -1 } else { state[0]! }
 }
 
+// Has `v` ended for what follows by a move the write through it that the walk is in makes itself?
+fn ends_write(w: VW, v: integer) -> boolean {
+  w.beside.on && w.shaken[v]! >= 0 && scope_capture_writes::moves(w.beside, v, w.dists[w.shaken_by[v]!]!.cause == GROWN, w.keeps)
+}
+
 // Every disturbance anywhere in `stmt`.
 fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   // @C190 — a move the walk followed moves nothing its loop variables name: they keep the
   // state they had across the inline producers (`disturb_reshaped`, `disturb_grown`).
   spared = scope_index_proof::spared(b, w.proven, stmt);
+  by_proof = len(spared);
   if len(w.by_subject) > 0 {
     for v in scope_capture_writes::written_in(w.through, b, w.f, w.by_subject, stmt) {
       spared += [v];
@@ -2167,6 +2183,9 @@ fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   for v in spared {
     if in_range(w, v) {
       k = v#index;
+      if k >= by_proof && kept_shaken[k]! < 0 && ends_write(w, v) {
+        continue;
+      }
       w.shaken[v] = kept_shaken[k]!;
       w.shaken_by[v] = kept_by[k]!;
       w.out[v] = kept_out[k]!;
@@ -2783,6 +2802,9 @@ fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<i
     w.via = -1;
     w.opaque = false;
     for vw in saved_v {
+      if ends_write(w, vw) && saved_sh[vw#index]! < 0 {
+        continue;
+      }
       w.shaken[vw] = saved_sh[vw#index]!;
       w.shaken_by[vw] = saved_by[vw#index]!;
     }
@@ -2968,13 +2990,16 @@ fn via_calls_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
 
 fn via_calls_in_turn(w: VW, cache: VWCache, b: ir::Bundle, ops: vector<ir::Node>) {
   own = len(w.through);
+  own_writes = scope_capture_writes::depth(w.beside);
   for c in ops {
     if w.captures {
       scope_capture_writes::enter(w.through, own, b, w.f, ops, c#index);
+      scope_capture_writes::enter_marked(w.beside, own_writes, c);
     }
     via_calls_walk(w, cache, b, c);
   }
   scope_capture_writes::leave(w.through, own);
+  scope_capture_writes::leave_marked(w.beside, own_writes);
 }
 
 fn callees_established_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
@@ -3688,8 +3713,8 @@ pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir
 }
 
 // A shaken view read or written by `stmt` is condemned; a
-// captured one at once.  The element a write to a linked group builds (loft#1664,
-// `group_write_views`, not in the image) is read as every vector its type names; any other local
+// captured one at once.  The element a write to a linked group builds (loft#1664) is read as the
+// capture it is added through, and any element as the author's vector its type names; any other local
 // is read as itself, so `cur` beside a capture of it (`match cur { C { args: a } => … }`) is no
 // read of `a`.
 fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
@@ -3740,7 +3765,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
       continue;
     }
     for d in scope_fn::deps(w.f, x) {
-      if scope_fn::base(scope_fn::tp(w.f, d)) is TyVector {
+      if scope_fn::base(scope_fn::tp(w.f, d)) is TyVector && (w.grouped.contains(d) || !scope_capture_keep::views_a_place(w.f, d)) {
         extra += [d];
       }
     }
@@ -4891,52 +4916,21 @@ fn covers(span: integer, lo: integer, at: integer, size: integer) -> boolean {
   span < 0 || (at >= lo && at + size <= lo + span)
 }
 
-// rewrite_program (`@FR-P-Cap-View`): every capture a later statement reads after its place got a
-// new value moves to a copy in front of that value (`scope_capture_keep`).
-pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
-  if !scope_capture_keep::enabled() {
-    return;
+// Walks the body `code` of `d`, numbered `idt`, for the statements that end a capture (`scope_capture_ends`).
+pub fn walk_captures(b: ir::Bundle, cache: VWCache, d: integer, code: ir::Node, idt: scope_link_reaim::IdTree, beside: scope_capture_writes::Beside) -> scope_capture_keep::Keeps {
+  f = b.data.bodies[d]!.variables;
+  walker = blank_vw(f);
+  reset_walk(walker, cache, b, d, code, f, true, true);
+  walker.line = b.data.definitions[d]!.position.line;
+  walker.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
+  walker.beside = beside;
+  if beside.on {
+    // The writes are what is asked for, whatever pattern the capture is of.
+    walker.by_subject = [for _ in 0..scope_fn::count(f) { true }];
   }
-  todo: vector<integer> = [];
-  for d_nr in std_end..len(b.data.definitions) {
-    def = &b.data.definitions[d_nr]!;
-    def_body = &b.data.bodies[d_nr]!;
-    if def.def_type != 1 || len(def_body.code) == 0 || (scope_fn::is_null(def_body.code[0]!)) {
-      continue;
-    }
-    for x in def_body.variables.variables {
-      if scope_capture_keep::ends_with_its_place(def_body.variables, x#index) {
-        todo += [d_nr];
-        break;
-      }
-    }
-  }
-  if len(todo) == 0 {
-    return;
-  }
-  cache = new_walker(b, opt_vr_disturb::callee_places(b, std_end, nulls: true));
-  for d_nr in todo {
-    code = b.data.bodies[d_nr]!.code[0]!;
-    f = b.data.bodies[d_nr]!.variables;
-    idt = scope_capture_keep::number(code);
-    walker = blank_vw(f);
-    reset_walk(walker, cache, b, d_nr, code, f, true, true);
-    walker.line = b.data.definitions[d_nr]!.position.line;
-    walker.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
-    walk_root_id(walker, cache, b, code, idt);
-    plan = scope_capture_keep::write_through_places(b, d_nr, idt, walker.keeps);
-    if len(walker.keeps.past) > 0 {
-      placed = b.data.bodies[d_nr]!.code[0]!;
-      b.data.bodies[d_nr].code = [scope_capture_keep::drop_write_backs(placed, idt, walker.keeps.past)];
-    }
-    if len(walker.keeps.grouped) > 0 {
-      appended = b.data.bodies[d_nr]!.code[0]!;
-      b.data.bodies[d_nr].code = [scope_capture_keep::respell_appends(b, f, appended, idt, walker.keeps.grouped)];
-    }
-    if len(walker.keeps.confirmed) > 0 || len(plan.stmts) > 0 {
-      scope_capture_keep::write_keeps(b, d_nr, idt, walker.keeps.confirmed, plan);
-    }
-  }
+  walk_root_id(walker, cache, b, code, idt);
+  beside.writes = walker.beside.writes;
+  walker.keeps
 }
 
 // rewrite_program (`@FR-B-Ref-Reshape`, @C191)

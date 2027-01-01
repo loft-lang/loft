@@ -853,12 +853,19 @@ pub fn install_slots(b: ir::Bundle, img: ir::RunImage, prog_path: text, run_cwd:
       if spec.carries_compound {
         here = signature_layout(b, d);
         there = crt::pl_layout(w, spec.orig_name);
-        if there == null {
-          eprintln("Warning: '{lib.name}::{spec.orig_name}' is not placed — its worker could not report a layout ({crt::pl_last_error()}); the call runs in-process");
-          continue;
-        }
-        if there! != here {
-          eprintln("Warning: '{lib.name}::{spec.orig_name}' is not placed — this program and its worker lay its struct/vector types out differently ({here} vs {there!}); the call runs in-process");
+        if there == null || there! != here {
+          differs = if there == null {
+            "its worker could not report a layout ({crt::pl_last_error()})"
+          } else {
+            "this program and its worker lay its struct/vector types out differently ({here} vs {there!})"
+          };
+          why = "'{lib.name}::{spec.orig_name}' is not placed — {differs}";
+          if require_placement_on() {
+            s0.free_state();
+            crt::pl_reset();
+            return "LOFT_REQUIRE_PLACEMENT is set, but {why}";
+          }
+          eprintln("Warning: {why}; the call runs in-process");
           continue;
         }
       }

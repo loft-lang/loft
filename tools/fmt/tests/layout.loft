@@ -5,7 +5,7 @@
 struct Pair { left: integer,
 right: integer }
 
-fn sum(p: Pair) -> integer {
+fn add(p: Pair) -> integer {
       // a comment stays where it is
    if p.left>0 { return p.left+p.right; }
  for n in 0..3 { if n == p.right { println("{n}   {p.left}"); break; } }
@@ -15,7 +15,7 @@ fn sum(p: Pair) -> integer {
 
 
 fn main() {
-  sums = [sum(Pair { left: 1111111111, right: 2222222222 }), sum(Pair { left: 3333333333, right: 4444444444 })];
+  sums = [add(Pair { left: 1111111111, right: 2222222222 }), add(Pair { left: 3333333333, right: 4444444444 })];
   names = ["a","b" , "c"];   
   println("{sums} {names}");
 }

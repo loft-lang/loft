@@ -2557,6 +2557,7 @@ impl Parser {
                     *code = Value::Int(*cp);
                     return true;
                 }
+                self.fraction_lost(dnr, code);
                 // Stdlib primitive conversions (attributes() == 1) keep the direct Call.
                 *code = Value::Call(dnr, vec![code.clone()]);
                 return true;

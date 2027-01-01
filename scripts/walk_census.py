@@ -22,9 +22,9 @@ The programs are held fixed and two compilers read them, each with its own stand
 walk that only this tree's leaves on the table fails, named by program, reason, file, function and
 loop variable.  A loop somebody writes that no compiler proves is in both, and is no finding.
 
-The programs are the self-hosted compiler's entry programs as they are in this tree: every
-`selfhost/` file with a `fn main`, outside `front/cells/`, except those too large for this check (`TOO_LARGE`).
-They hold the walks real code leaves on the table.  Each is compiled by the C writer, without compiling the C (`--native-emit /dev/null`),
+The programs are the self-hosted compiler's entry programs and loft's own tools as they are in this tree: every
+`selfhost/` and `tools/` file with a `fn main`, outside `front/cells/` and a tool's own `tests/` (the input it is
+tested on), except those too large for this check (`TOO_LARGE`).  They hold the walks real code leaves on the table.  Each is compiled by the C writer, without compiling the C (`--native-emit /dev/null`),
 with every library in the program (`LOFT_NO_NATIVE_LIBS=1`) and no cache, under `LOFT_WALK_LOUD`,
 which names each walk the compiler leaves on the table.  The standard library's walks are left out:
 they are one per instance of a generic, counted by the suite.  A library's own C is not compiled
@@ -35,8 +35,10 @@ A function the older compiler refuses, where the sources use a newer rule, is na
 with its reason, and the walks of the rest of that program are compared: a compiler names the walks of
 every function it could read.  A program it names no walk of is not compared at all, and so is one that
 neither finishes in time; where that is most of them the census fails, since it says nothing then.
-One that only this tree's compiler refuses fails.  Where no source of the compiler changed since the
-older commit there is nothing to compare, and it says so.
+One that this tree's compiler refuses fails, whatever the older one says: a file they share has changed,
+and nothing else here may compile it.  A tool that uses a library from the registry, which is not installed
+here, is NOT COMPARED.  Where no source of the compiler changed since the older commit there is nothing to
+compare, and the programs are only compiled.
 
 The older loft is taken from GitHub (`scripts/lil_tools_fetch.py loft`), in a worktree of its own under
 `target/walk-census`; where its commit has none, one of the five commits before it serves.
@@ -67,22 +69,27 @@ BOUND_SECS = 600
 # A program that holds the whole of one of the largest parts of the compiler: some minutes to a quarter of
 # an hour for one compile.  What it shares with the programs below is read there; the walks of the
 # elaborator's own files (`selfhost/src/el_*.loft`) are read nowhere here.
+# The words say what else compiles the program.
+TOOLS, NOTHING = "built by the tools build", "compiled by no check"
 TOO_LARGE = {
-    "selfhost/bench/lil_elab.loft", "selfhost/bench/lil_middle.loft", "selfhost/bench/lil_vm.loft",
-    "selfhost/bench/run_front.loft", "selfhost/bench/run_tests.loft", "selfhost/compare/passed.loft",
-    "selfhost/front/create.loft", "selfhost/front/elab.loft", "selfhost/front/loft.loft",
+    "selfhost/bench/lil_elab.loft": TOOLS, "selfhost/bench/lil_middle.loft": TOOLS, "selfhost/bench/lil_vm.loft": TOOLS,
+    "selfhost/front/loft.loft": "its types are checked by `port-command`",
+    "selfhost/front/elab.loft": "built by the workflow elab-gate.yml, which is started by hand",
+    "selfhost/front/create.loft": NOTHING, "selfhost/bench/run_front.loft": NOTHING,
+    "selfhost/bench/run_tests.loft": NOTHING, "selfhost/compare/passed.loft": NOTHING,
 }
 
 
 def programs():
-    """Every `selfhost/` file with a `fn main`, outside `front/cells/`, largest first so the
-    longest compiles start at once."""
+    """Every `selfhost/` and `tools/` file with a `fn main`, outside `front/cells/` and a tool's tests,
+    largest first so the longest compiles start at once."""
     found = []
-    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "selfhost/*.loft"],
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "selfhost/*.loft", "tools/*.loft"],
                              capture_output=True, text=True, check=True).stdout.split()
     for rel in sorted(tracked):
         path = ROOT / rel
-        if rel.startswith("selfhost/front/cells/") or rel in TOO_LARGE or not path.is_file():
+        apart = rel.startswith("selfhost/front/cells/") or re.match(r"tools/[^/]+/tests/", rel)
+        if apart or rel in TOO_LARGE or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if any(re.match(r"fn main\s*\(", line) for line in text.splitlines()):
@@ -95,7 +102,7 @@ def grown(progs, since):
     many more files: a `use` of one small function can bring in a whole front end."""
     out = []
     with tempfile.TemporaryDirectory() as tmp:
-        packed = subprocess.run(["git", "-C", str(ROOT), "archive", since, "selfhost", "lib"], capture_output=True, check=True)
+        packed = subprocess.run(["git", "-C", str(ROOT), "archive", since, "selfhost", "lib", "tools"], capture_output=True, check=True)
         with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
             tar.extractall(tmp, filter="data")
         for p in progs:
@@ -175,7 +182,7 @@ def loft_of(sha):
 
 def copy_of_programs(to):
     """The tracked `.loft` programs and their libraries, as they are in this tree, below `to`."""
-    for rel in git("ls-files", "-z", "selfhost", "lib", check=True).stdout.split("\0"):
+    for rel in git("ls-files", "-z", "selfhost", "lib", "tools", check=True).stdout.split("\0"):
         if rel and (ROOT / rel).is_file():
             (to / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, to / rel)
@@ -187,6 +194,11 @@ def no_c(tmp):
     cc.write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done\n', encoding="utf-8", newline="\n")
     cc.chmod(0o755)
     return str(cc)
+
+
+LATE = "did not finish compiling"
+# A library of the registry, which is not installed here.
+ABSENT = re.compile(r"Library '\w+' not found")
 
 
 class Said:
@@ -204,7 +216,7 @@ def census(loft, prog, tree, cc):
         env = {**os.environ, "LOFT_NO_NATIVE_LIBS": "1", "LOFT_NO_CACHE": "1", "CC": cc,
                "LOFT_WALK_LOUD": str(loud), "LOFT_TIMEOUT": str(BOUND_SECS)}
         started = time.monotonic()
-        late = Said(refused=f"did not finish compiling in {BOUND_SECS} s")
+        late = Said(refused=f"{LATE} in {BOUND_SECS} s")
         try:
             proc = subprocess.run([loft, *lib_args(prog), "--native-emit", os.devnull, prog], cwd=tree, env=env,
                                   capture_output=True, text=True, encoding="utf-8", timeout=BOUND_SECS + 30)
@@ -251,17 +263,20 @@ def function_at(tree, file, line):
 
 
 def judge(results, tree):
-    """`results`: program -> (older, newer), each a `Said`.  The findings, what is not compared, how many
-    programs that leaves out whole, and how many walks left the table."""
-    findings, apart, whole, gone = [], [], 0, 0
+    """`results`: program -> (older, newer), each a `Said`.  The walks it lost, the programs this
+    tree's compiler refuses, what is not compared, how many programs that leaves out whole, and how many walks left the table."""
+    findings, broken, apart, whole, gone = [], [], [], 0, 0
     lost, unread_in = {}, {}  # A file that many programs hold is named once, with those programs.
     for prog, (was, now) in sorted(results.items()):
+        if was.refused and now.refused and not (now.refused.startswith(LATE) or ABSENT.search(now.refused)):
+            broken.append(f"  {prog}: {now.refused}")
+            continue
         if was.refused and not (was.walks and was.at and all(f for f, _ in was.at)):
             apart.append(f"  {prog}: the older loft: {was.refused}" + (f"; this one: {now.refused}" if now.refused else ""))
             whole += 1
             continue
         if now.refused:
-            findings.append(f"  {prog}: {now.refused}, where the older loft compiles " + ("the most of it" if was.refused else "it"))
+            broken.append(f"  {prog}: {now.refused}, where the older loft compiles " + ("the most of it" if was.refused else "it"))
             continue
         unread = {function_at(tree, *at) for at in was.at}
         for file, name, _ in unread:
@@ -276,7 +291,7 @@ def judge(results, tree):
         gone += sum(max(0, len(at) - len(now.walks.get(key, ()))) for key, at in was.walks.items())
     apart += [f"  {name} in {file}, reached by {named(at)}: the older loft: {why}" for (file, name, why), at in sorted(unread_in.items())]
     findings += [f"{loop}: in {named(at)}" for loop, at in lost.items()]
-    return findings, apart, whole, gone
+    return findings, broken, apart, whole, gone
 
 
 def named(progs):
@@ -298,30 +313,35 @@ def main():
     for p, then, now in grown(reached(progs, base), base):
         print(f"walk census: {p} now reaches {now} files, {then} at {base[:10]}: is that meant?  A small "
               f"function it needs may belong in a file of its own")
-    if not o.base_loft and git("diff", "--quiet", base, "--", *COMPILER).returncode == 0:
-        print(f"walk census: nothing to compare: the compiler is that of {base[:10]}")
-        return 0
-    older, at = (os.path.abspath(o.base_loft), o.base_loft) if o.base_loft else loft_of(base)
+    same = not o.base_loft and git("diff", "--quiet", base, "--", *COMPILER).returncode == 0
+    older, at = (loft, base) if same else (os.path.abspath(o.base_loft), o.base_loft) if o.base_loft else loft_of(base)
     with tempfile.TemporaryDirectory(prefix="loft-walk-census-") as tmp:
         tree = (Path(tmp) / "tree").resolve()
         tree.mkdir()
         copy_of_programs(tree)
         cc = no_c(tmp)
         with ThreadPoolExecutor(max_workers=4) as pool:
-            asked = {p: [pool.submit(census, exe, p, tree, cc) for exe in (older, loft)] for p in progs}
-            results = {p: tuple(f.result() for f in two) for p, two in asked.items()}
-        findings, apart, whole, gone = judge(results, tree)
-    print(f"walk census: {len(progs) - whole} of {len(progs)} selfhost programs compared with the loft of "
-          f"{at[:10] if not o.base_loft else at}" + (f"; {gone} walk(s) left the table" if gone else ""))
-    print(f"walk census: too large for this check: {', '.join(sorted(TOO_LARGE))}")
+            asked = {p: [pool.submit(census, exe, p, tree, cc) for exe in ([loft] if same else [older, loft])] for p in progs}
+            results = {p: (two[0].result(), two[-1].result()) for p, two in asked.items()}
+        findings, broken, apart, whole, gone = judge(results, tree)
+    if same:
+        print(f"walk census: nothing to compare: the compiler is that of {base[:10]}; {len(progs)} programs compiled")
+    else:
+        print(f"walk census: {len(progs) - whole - len(broken)} of {len(progs)} programs compared with the loft of "
+              f"{at[:10] if not o.base_loft else at}" + (f"; {gone} walk(s) left the table" if gone else ""))
+    print("NOT COMPARED, too large for this check:\n"
+          + "\n".join(f"  {prog}: {built}" for prog, built in sorted(TOO_LARGE.items())))
     if apart:
         print("NOT COMPARED:\n" + "\n".join(apart))
+    if broken:
+        print("walk census: these programs do not compile:\n" + "\n".join(broken), file=sys.stderr)
     if findings:
         print("walk census: this compiler proves less than the older one of the same programs; these loops "
               "now step on the run-time table (R-WalkPlain):", file=sys.stderr)
         print("\n".join(findings), file=sys.stderr)
         print("Find what stopped proving them with `LOFT_WALK_LOUD=1 loft --native-emit /dev/null "
               "<program>`, with both compilers.", file=sys.stderr)
+    if findings or broken:
         return 1
     if whole * 2 > len(progs):
         print("walk census: most programs could not be compared, so this says nothing about the compiler", file=sys.stderr)

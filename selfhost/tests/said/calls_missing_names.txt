@@ -1108,3 +1108,33 @@ fn main() {
 --- loft 3 --interpret --errors=compact <d>/prog.loft
 Error[unknown-function]: Unknown function nope — did you mean 'move'? at prog.loft:2:%%
 Warning[dead-assignment]: Dead assignment — 'x' is overwritten before being read at prog.loft:3:%%
+=== a_whole_division_that_is_meant
+--- file e.loft
+fn take(x: float) -> float { x }
+
+fn pick(n: integer) -> text { "whole {n}" }
+
+fn pick(f: float) -> text { "float {f}" }
+
+fn same(a: float?, b: float) { assert(a == b, "{a}, not {b}"); }
+
+fn main() {
+  s = 7;
+  same(s as float / 2, 3.5);
+  kept: float = (s / 2) as float;
+  same(kept, 3.0);
+  exact: float = 8 / 2;
+  same(exact, 4.0);
+  n = s / 2;
+  held: float = n;
+  same(held, 3.0);
+  more: float = s / 2 + 1;
+  same(more, 4.0);
+  assert(s / 2 * 2 == 6, "whole numbers only");
+  assert(pick(s / 2) == "whole 3", "{pick(s / 2)}");
+  same(take(s / 2.0), 3.5);
+  z: float = 7.0 / 2;
+  same(z, 3.5);
+}
+--- loft 0 --interpret --check --explain e.loft
+ok

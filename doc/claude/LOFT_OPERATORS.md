@@ -85,7 +85,9 @@ Assignment operators: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
 **dividend** (`-7 % 2 == -1`, `7 % -2 == 1`) — the C/Rust convention, so `a == (a / b) * b + a % b`
 holds. When you want a remainder that wraps into `[0, n)` (the sign of the *divisor*, for
 circular indexing), use `floor_mod`: `(-1).floor_mod(3) == 2`. Division or `%` by zero is a
-**null**, never a fault (@C80) — discharge it with `?? default`.
+**null**, never a fault (@C80) — discharge it with `?? default`.  An integer division whose answer becomes a float by
+itself has lost its fraction first, so `half: float = 7 / 2` is 3 and warns (`fraction-lost`): write `7 as float / 2`
+for 3.5, or `(7 / 2) as float` where the whole number is meant.
 
 ## Operators on your own type — `operator compare`, `plus`, `minus`, `times`, …
 

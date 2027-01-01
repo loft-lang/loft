@@ -41,6 +41,7 @@ use diagnostics;
 use el_ex_substitute;
 use types;
 use el_ex_slot;
+use el_ex_compound;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail
@@ -370,10 +371,24 @@ pub fn is_amp_place(e: el::El, n: ir::Node) -> boolean {
         return len([for a in args if is_amp_place(e, a) { 1 }]) > 0;
       }
       nm = el::def(e, def_nr).name;
-      listed = nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord" || nm == "OpGetRef" || nm == "OpGetDbRef" || nm == "OpGetVectorNullable" || nm == "OpRefFromChildRec" || nm == "OpSlotTag" || nm == "OpGetText" || nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpGetStackRef" || nm == "OpGetSlotRef";
-      (listed || scalar_read(e, n)) && len(args) > 0 && is_amp_place(e, args[0])
+      listed = nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpGetRef" || nm == "OpGetDbRef" || nm == "OpGetVectorNullable" || nm == "OpRefFromChildRec" || nm == "OpSlotTag" || nm == "OpGetText" || nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpGetStackRef" || nm == "OpGetSlotRef";
+      (listed || scalar_read(e, n)) && len(args) > 0 && is_amp_receiver(e, args[0]!)
     },
     _ => false
+  }
+}
+
+// `is_amp_receiver`: is `n` a place to read below (`@FR-N-Present`), also one asserted present, as the
+// element in `&e.ds[0]!.n`?  The assertion answers the record it tested, so what lies below is a place of
+// that record.
+fn is_amp_receiver(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if block[0]!.name == "ncr" {
+      len([for op in block[0]!.operators if match el_ir::unspan(op) { NdSet { inner: read } => is_amp_receiver(e, read), _ => false } { 1 }]) > 0
+    } else {
+      is_amp_place(e, n)
+    },
+    _ => is_amp_place(e, n)
   }
 }
 
@@ -1533,7 +1548,10 @@ pub fn lower_refvar_return_leaves(e: el::El, vars: el_vars::Vars, expr: ir::Node
           _ => {}
         }
       }
-      if bl.name != "ncr" && len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+      if bl.name == "ncr" {
+        return asserted_return(e, vars, bl, expected);
+      }
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
         bl.operators[-1] = lower_refvar_return_leaves(e, vars, bl.operators[-1]!, expected);
         if !(el_types::base(bl.result[0] ?? ir::TyVoid) is TyVoid) && !(el_types::base(bl.result[0] ?? ir::TyVoid) is TyNever) {
           bl.result = [expected];
@@ -1582,6 +1600,124 @@ pub fn lower_refvar_return_leaves(e: el::El, vars: el_vars::Vars, expr: ir::Node
       expr
     }
   }
+}
+
+// `lower_asserted_return`: `h.l[i]!` answered as a place (`@FR-B-RefType-Return`, `@FR-N-Present`).
+// The value is read and tested first, and then the place it was read from is the answer.  The
+// place is found twice, so an index or key a second reading could answer otherwise (a call) is
+// read once, into a name of its own.
+fn asserted_return(e: el::El, vars: el_vars::Vars, block: ir::Block, expected: ir::TypeT) -> ir::Node {
+  bl = block;
+  at = -1;
+  tmp = -1;
+  read = ir::NdNull;
+  for op in bl.operators {
+    if at < 0 {
+      match el_ir::unspan(op) {
+        NdSet { var: sv, inner: from } => { at = op#index; tmp = sv; read = from; },
+        _ => {}
+      }
+    }
+  }
+  if len(bl.operators) == 0 {
+    return ir::NdBlock { block: [bl] };
+  }
+  if at < 0 {
+    // A link asserted present (`r!`) is tested and answered as itself.
+    bl.operators[-1] = lower_refvar_return_leaves(e, vars, bl.operators[-1]!, expected);
+    bl.result = [expected];
+    return ir::NdBlock { block: [bl] };
+  }
+  if !match el_ir::unspan(bl.operators[-1]!) { NdVar { n: last } => last == tmp, _ => false } {
+    return ir::NdBlock { block: [bl] };
+  }
+  held: vector<ir::Node> = [];
+  place = ir::NdNull;
+  link = -1;
+  match el_ir::unspan(read) {
+    NdBlock { block: calls } => {
+      call = calls[0];
+      if call.name == "place_ref_call" && len(call.operators) >= 2 {
+        match el_ir::unspan(call.operators[-2]!) { NdSet { var: lv } => { link = lv; }, _ => {} }
+        if link >= 0 {
+          held = call.operators[0..len(call.operators) - 1];
+          read = call.operators[-1]!;
+        }
+      }
+    },
+    _ => {}
+  }
+  if link >= 0 {
+    place = el::cl(e, "OpVarRef", [ir::NdVar { n: link }]);
+  } else {
+    if !is_amp_receiver(e, read) {
+      return ir::NdBlock { block: [bl] };
+    }
+    read = hold_picks(e, vars, read, held);
+    place = lower_refvar_return_leaves(e, vars, read, expected);
+  }
+  held += [ir::NdSet { var: tmp, inner: read }];
+  bl.operators = bl.operators[0..at] + held + bl.operators[at + 1..len(bl.operators) - 1] + [place];
+  bl.result = [expected];
+  ir::NdBlock { block: [bl] }
+}
+
+// `hold_picks`: each argument of the steps of `place` that a second reading could answer
+// otherwise is held in a name set in `held`; the receiver chain itself stays in place.
+fn hold_picks(e: el::El, vars: el_vars::Vars, place: ir::Node, held: &vector<ir::Node>) -> ir::Node {
+  match place {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: hold_picks(e, vars, inner, held) },
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return place;
+      }
+      base = args[0]!;
+      // A record asserted present on the way (`h.r[i]!.o!`) is held as it is.
+      match el_ir::unspan(base) {
+        NdBlock { block } => {
+          if block[0].name == "ncr" && len(block[0].operators) > 0 {
+            held += block[0].operators[0..len(block[0].operators) - 1];
+            base = block[0].operators[-1]!;
+          }
+        },
+        _ => {}
+      }
+      out = [hold_picks(e, vars, base, held)];
+      for pick in args {
+        if pick#index > 0 {
+          if address_repeatable(e, pick) {
+            out += [pick];
+          } else {
+            t = el_vars::create_unique(vars, "__place_ix", el_ex_compound::value_type(e, vars, pick));
+            held += [ir::NdSet { var: t, inner: pick }];
+            out += [ir::NdVar { n: t }];
+          }
+        }
+      }
+      ir::NdCall { def_nr: def_nr, args: out }
+    },
+    _ => place
+  }
+}
+
+// `address_repeatable`: can `n` be evaluated twice with one answer and no effect — built-in
+// operators over locals and constants only?
+fn address_repeatable(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr } => { if !starts_with(el::def(e, def_nr).name, "Op") { return false; } },
+    NdCallRef { var: _ } => return false,
+    NdSet { var: _ } => return false,
+    NdBlock { block: _ } => return false,
+    NdLoop { block: _ } => return false,
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if !address_repeatable(e, c) {
+      return false;
+    }
+  }
+  true
 }
 
 pub fn prepare_place_return_expr(e: el::El, vars: el_vars::Vars, expr: ir::Node, t: ir::TypeT, expected: ir::TypeT) -> Ex? {

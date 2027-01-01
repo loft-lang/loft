@@ -2155,6 +2155,7 @@ impl Parser {
         // `@FR-E-Place` — the form of each write to a linked group, now that what moves a list is known.
         crate::scopes::choose_group_writes(&mut self.data, &self.database);
         // And what a written place names after such a move.
+        self.place_captured_writes();
         self.follow_written_places();
         // `@FR-L-CapOwn` — a closure a call writes to its `&` parameter is a bind here: what is
         // refused below, and the scope pass, read whose closure each name holds.

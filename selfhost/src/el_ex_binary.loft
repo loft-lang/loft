@@ -59,6 +59,7 @@ use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
 use el_self;
+use el_fraction;
 use el_ex_deliver_syntax;
 use el_ex_report;
 
@@ -177,7 +178,11 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if !e.first_pass && (op == "<<" || op == ">>") {
     shift_in_range(e, b.code, el::past_node(e, r));
   }
-  el_ex_operator::arithmetic_span(e, at, op, x)
+  x = el_ex_operator::arithmetic_span(e, at, op, x);
+  if op == "/" {
+    el_fraction::note_division(e, at, l, r, x);
+  }
+  x
 }
 
 // An operator that no expression starts with: after a call that answers nothing it is that call's,

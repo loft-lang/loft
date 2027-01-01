@@ -9,7 +9,7 @@
 //
 //   __keep_capture_1 = k;  k = __keep_capture_1;  b.k = mk(50)
 //
-// The view walk finds the statements (`scope_view_walk::rewrite_capture_keeps`): the ones that
+// The view walk finds the statements (`scope_capture_ends::rewrite_capture_keeps`): the ones that
 // end a capture a later statement reads.  An arm that gives the place no new value, or reads the
 // capture no more, gets nothing.
 //
@@ -337,6 +337,11 @@ pub fn end(k: Keeps, v: integer) {
   }
 }
 
+// The statements that ended `v` on a path to this point.
+pub fn enders(k: Keeps, v: integer) -> vector<integer> {
+  if k.on { k.ended[v]!.at } else { [] }
+}
+
 // A bind of `v` starts it anew.
 pub fn begin(k: Keeps, v: integer, inner: integer) {
   k.ended[v] = Ended { at: [], always: false };
@@ -480,7 +485,7 @@ pub fn group_append(b: ir::Bundle, f: ir::Function, n: ir::Node) -> GroupAppend 
       } else if nm == "OpFinishRecord" && len(args) == 4 {
         made = named_var(args[1]!);
       }
-      if made < 0 {
+      if made < 0 || !names_a_member(args) {
         return none;
       }
       for v in scope_fn::deps(f, made) {
@@ -491,6 +496,23 @@ pub fn group_append(b: ir::Bundle, f: ir::Function, n: ir::Node) -> GroupAppend 
       none
     },
     _ => none
+  }
+}
+
+// Does the append `args` belong to name the member of a group the element goes to?  One to a list by its own
+// place names none: the capture, or the place a write through it is given (`el_place_captures`).
+fn names_a_member(args: vector<ir::Node>) -> boolean {
+  match scope_fn::unspan(args[len(args) - 1]!) { NdInt { n: member } => member != 65535, _ => true }
+}
+
+// The captures `n` appends to a linked group through (`Function::group_write_views`, which the image does not hold).
+pub fn group_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<integer>) {
+  a = group_append(b, f, n);
+  if a.v >= 0 && !out.contains(a.v) {
+    out += [a.v];
+  }
+  for c in scope_fn::children(n) {
+    group_captures(b, f, c, out);
   }
 }
 
@@ -713,7 +735,7 @@ fn write_back_to(n: ir::Node, idt: scope_link_reaim::IdTree, v: integer, place: 
 }
 
 // The capture a `text_mirror` block writes back, -1 for another node.
-fn mirrored(n: ir::Node) -> integer {
+pub fn mirrored(n: ir::Node) -> integer {
   match n {
     NdBlock { block } => if len(block[0]!.operators) == 1 {
       match block[0]!.operators[0]! {
