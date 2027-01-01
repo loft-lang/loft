@@ -1363,3 +1363,46 @@ fn main() {
 --- has said
 [copy-view] fn=n_walk_a local=cur WALKS its source as a view
 [copy-view] fn=n_walk_b local=cur WALKS its source as a view
+=== a_call_computed_once_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_PURE_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/a-pure-call-made-twice-is-computed-once.loft >out 2>said
+--- counts said
+5 [pure-reuse]
+--- has said
+[pure-reuse] n_check: n_parse computed once
+[pure-reuse] n_p6: n_parse computed once
+[pure-reuse] n_check_n: n_parse computed once
+[pure-reuse] n_spanned: n_parse computed once
+[pure-reuse] n_check_s: n_parse_s computed once
+--- has out
+done
+=== a_call_two_wrappers_share_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_PURE_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/a-call-two-wrappers-share-is-made-once.loft >out 2>said
+--- counts said
+6 [pure-reuse]
+--- has said
+[pure-reuse] n_c1: n_names computed once, shared
+[pure-reuse] n_c2: n_names computed once, shared
+[pure-reuse] n_c5: n_names computed once, shared
+[pure-reuse] n_c8: n_names computed once, shared
+[pure-reuse] n_c10: n_names computed once, shared
+[pure-reuse] n_c11: n_names computed once, shared
+--- has out
+done
+=== only_an_in_range_record_read_drops_its_discharge
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_IN_RANGE=1 --no-warnings --interpret <loft>/tests/scripts/a-record-element-its-loop-proves-in-range-reads-plainly.loft >out 2>said
+--- counts said
+1 in-range: n_
+--- has said
+in-range: n_update i — 1 discharge(s) dropped
+=== a_constructor_call_written_in_place_is_named_and_one_kept_says_why
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_CTOR_LITERAL=1 --no-warnings --interpret <loft>/tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft >out 2>said
+--- counts said
+12 ctor-literal:
+1 ctor-literal: n_fm_new kept a call in n_main: the return buffer is used elsewhere
+1 ctor-literal: n_fm_new kept a call in n_make: the target is a parameter (the function's own return buffer)
+1 ctor-literal: kept a call in n_c13_loop: inside a loop, `ef` would not be a loop record
+1 ctor-literal: n_fm_new kept a call in n_c13_loop: the target is assigned more than once
+8 ctor-literal: n_fm_new written in place in n_main
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_CTOR_LITERAL=1 LOFT_NO_CTOR_LITERAL=1 --no-warnings --interpret <loft>/tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft >out1 2>said1
+--- lacks said1
+ctor-literal:

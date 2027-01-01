@@ -4292,18 +4292,18 @@ store_swap.rs	the_switch_keeps_every_copy	output: waits for row 45 of PORT_WORK 
 pooled_buffer_release.rs	a_buffer_minted_at_entry_releases_before_each_use	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 adopt_buffer_reuse.rs	the_switch_restores_b1	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 lazy_buffer.rs	the_values_hold_on_both_backends_in_both_switch_states	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
-branch_join.rs	a_split_ownership_join_names_what_it_can_alias	output: waits for row 45 of PORT_WORK (VAR_TABLE)
-branch_join.rs	a_join_of_two_owned_arms_stays_owned	output: waits for row 45 of PORT_WORK (VAR_TABLE)
-branch_join.rs	a_vector_local_is_backed_by_its_own_element_type	output: waits for row 45 of PORT_WORK (VAR_TABLE)
-branch_join.rs	a_witnessed_local_keeps_every_base_it_views	output: waits for row 45 of PORT_WORK (VAR_TABLE)
-branch_join.rs	a_name_bound_in_two_sibling_blocks_to_two_bases_is_two_bindings	output: waits for row 45 of PORT_WORK (VAR_TABLE)
-rebind_own_buffer.rs	a_builder_hands_its_own_buffer_to_the_step_it_rebinds_from	output: waits for row 45 of PORT_WORK (TRACE_REBIND)
-rebind_own_buffer.rs	the_switch_keeps_the_own_buffer_copied	output: waits for row 45 of PORT_WORK (TRACE_REBIND)
-rebind_own_buffer.rs	a_view_of_the_local_read_across_the_call_declines	output: waits for row 45 of PORT_WORK (TRACE_REBIND)
-rebind_own_buffer.rs	walk_replace_isolates_the_walk_so_rebind_admits_and_runs_cleanly	output: waits for row 45 of PORT_WORK (TRACE_REBIND)
-loop_record.rs	the_declines_are_the_designed_ones	output: waits for row 45 of PORT_WORK (TRACE_LOOP_RECORD)
-loop_record.rs	a_record_in_a_nest_is_kept_across_the_outermost_loop	output: waits for row 45 of PORT_WORK (TRACE_IR_LOOP_RECORD)
-loop_record.rs	a_literal_temporary_in_a_loop_keeps_its_store	output: waits for row 45 of PORT_WORK (TRACE_IR_LOOP_RECORD)
+branch_join.rs	a_split_ownership_join_names_what_it_can_alias	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+branch_join.rs	a_join_of_two_owned_arms_stays_owned	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+branch_join.rs	a_vector_local_is_backed_by_its_own_element_type	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+branch_join.rs	a_witnessed_local_keeps_every_base_it_views	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+branch_join.rs	a_name_bound_in_two_sibling_blocks_to_two_bases_is_two_bindings	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+rebind_own_buffer.rs	a_builder_hands_its_own_buffer_to_the_step_it_rebinds_from	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+rebind_own_buffer.rs	the_switch_keeps_the_own_buffer_copied	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+rebind_own_buffer.rs	a_view_of_the_local_read_across_the_call_declines	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+rebind_own_buffer.rs	walk_replace_isolates_the_walk_so_rebind_admits_and_runs_cleanly	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+loop_record.rs	the_declines_are_the_designed_ones	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+loop_record.rs	a_record_in_a_nest_is_kept_across_the_outermost_loop	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+loop_record.rs	a_literal_temporary_in_a_loop_keeps_its_store	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 work_buffer.rs	a_handed_down_buffer_climbs_to_the_frame_that_loops	output: waits for row 45 of PORT_WORK (TRACE_WORK_BUFFER; the parameters it names are held by `called_buffers_test.loft`)
 work_buffer.rs	a_caller_takes_a_callees_buffers_once_it_is_final	output: waits for row 45 of PORT_WORK (TRACE_WORK_BUFFER)
 work_buffer.rs	the_switch_keeps_every_local	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
@@ -4358,18 +4358,18 @@ use_analysis.rs	move_elide_record_drops_the_copy_but_keeps_the_survivor_copy	clo
 use_analysis.rs	join_own_match_return_strips_the_borrow	closed: selfhost/tests/called_uses_test.loft::test_whose_store_an_answer_lies_in (the case `join_own_match_return_strips_the_borrow`)
 use_analysis.rs	local_source_leaks_without_join_own	closed: selfhost/tests/called_uses_test.loft::test_whose_store_an_answer_lies_in (the case `local_source_leaks_without_join_own`)
 use_analysis.rs	report_copies_is_user_facing_and_prints_once	closed: selfhost/tests/called_uses_test.loft::test_whose_store_an_answer_lies_in (the case `report_copies_is_user_facing_and_prints_once`)
-use_analysis.rs	verdicts_per_boundary_cell	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	tier1_gate_flips_only_readonly_local_source	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	tier1_flips_existing_local_src_cell	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	ownership_classifies_the_over_free_shapes	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	ownership_surfaces_free_sites	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	ownership_resolves_the_borrow_base	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	ownership_pins_match_return_resisting_cases	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	ownership_counts_an_in_place_fill_as_an_owned_alternative	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	construction_copy_is_covered_by_the_verdict	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	field_return_copy_is_covered_by_the_verdict	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	record_copy_is_covered_by_the_verdict	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP)
-use_analysis.rs	survival_split_bound_vs_unbound_and_internal	output: waits for row 45 of PORT_WORK (MATERIALIZE_DUMP, COPY_SURVIVAL)
+use_analysis.rs	verdicts_per_boundary_cell	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	tier1_gate_flips_only_readonly_local_source	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	tier1_flips_existing_local_src_cell	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	ownership_classifies_the_over_free_shapes	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	ownership_surfaces_free_sites	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	ownership_resolves_the_borrow_base	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	ownership_pins_match_return_resisting_cases	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	ownership_counts_an_in_place_fill_as_an_owned_alternative	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	construction_copy_is_covered_by_the_verdict	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	field_return_copy_is_covered_by_the_verdict	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	record_copy_is_covered_by_the_verdict	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+use_analysis.rs	survival_split_bound_vs_unbound_and_internal	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	output: waits for row 45 of PORT_WORK (TRACE_PLACE)
 log_config.rs	preset_phase_properties	closed: selfhost/tests/debug_log_test.loft::test_each_setting_shows_its_parts (`full`)
 log_config.rs	preset_static_only_properties	closed: selfhost/tests/debug_log_test.loft::test_each_setting_shows_its_parts (`static`)
@@ -4399,25 +4399,25 @@ ir_schema_roundtrip.rs	tests_scripts_round_trip_2	leaves: the Rust writes what i
 ir_schema_roundtrip.rs	tests_scripts_round_trip_3	leaves: the Rust writes what it parsed as JSON and reads it back; the port loads it as a store (selfhost/tests/kept_image_test.loft)
 adopt_first_bind.rs	the_buffer_guard_pass_drops_a_guard_over_a_buffer_never_minted	output: waits for row 45 of PORT_WORK (NO_ADOPT_FIRST_BIND: loft in loft reads it in one place of the two)
 adopt_first_bind.rs	the_interpreter_binds_by_put_ref	output: waits for row 45 of PORT_WORK (NO_ADOPT_FIRST_BIND: loft in loft reads it in one place of the two)
-apart_headers.rs	a_vector_only_read_keeps_its_header_and_a_reachable_one_does_not	output: waits for row 45 of PORT_WORK (TRACE_HOIST_DECLINE)
-apart_headers.rs	the_switch_keeps_no_header_apart	output: waits for row 45 of PORT_WORK (TRACE_HOIST_DECLINE)
-apart_param.rs	the_switch_keeps_no_parameter_header	output: waits for row 45 of PORT_WORK (TRACE_HOIST_DECLINE)
+apart_headers.rs	a_vector_only_read_keeps_its_header_and_a_reachable_one_does_not	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+apart_headers.rs	the_switch_keeps_no_header_apart	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+apart_param.rs	the_switch_keeps_no_parameter_header	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 bound_append.rs	only_the_admitted_body_moves_its_append	output: waits for row 45 of PORT_WORK (TRACE_BOUND_APPEND)
 bound_append.rs	the_cells_answer_the_same_on_both_backends_either_way	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 bounded_sum.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 bounded_sum.rs	the_switch_restores_the_checked_loop_alone	output: waits for row 45 of PORT_WORK (NO_BOUNDED_SUM, NO_VECTOR_BASE)
 c_emit.rs	a_declined_writer_attempt_leaves_no_bind_trace_rows	output: waits for row 45 of PORT_WORK (TRACE_BIND_C)
-c_split.rs	a_body_with_conditionals_splits_and_answers_with_them_off_and_on	output: waits for row 45 of PORT_WORK (TRACE_C_SPLIT)
-c_split.rs	a_loop_match_block_value_return_and_generator_answer_as_whole	output: waits for row 45 of PORT_WORK (TRACE_C_SPLIT)
-c_split.rs	a_split_before_the_tail_value_and_around_an_early_return	output: waits for row 45 of PORT_WORK (TRACE_C_SPLIT)
-c_split.rs	a_view_written_through_in_a_later_part_writes_its_slot	output: waits for row 45 of PORT_WORK (TRACE_C_SPLIT)
-c_split.rs	every_member_shape_crosses_from_part_to_part	output: waits for row 45 of PORT_WORK (TRACE_C_SPLIT)
-c_split.rs	stores_made_in_one_part_are_freed_in_another	output: waits for row 45 of PORT_WORK (TRACE_C_SPLIT)
-call_text_borrow.rs	a_call_answering_its_work_text_is_borrowed_and_one_that_may_answer_a_parameter_is_not	output: waits for row 45 of PORT_WORK (TRACE_TEXT_BORROW)
-clear_release.rs	clearing_an_empty_vector_resets_no_store	output: waits for row 45 of PORT_WORK (TRACE_CLEAR)
-clear_release_field.rs	a_vector_field_clear_names_its_element_type_on_the_interpreter	output: waits for row 45 of PORT_WORK (TRACE_CLEAR)
-copy_view.rs	a_read_only_copy_of_an_undisturbed_record_is_a_view_and_nothing_else_is	output: waits for row 45 of PORT_WORK (TRACE_COPY_VIEW)
-copy_view.rs	the_switch_keeps_every_copy	output: waits for row 45 of PORT_WORK (TRACE_COPY_VIEW)
+c_split.rs	a_body_with_conditionals_splits_and_answers_with_them_off_and_on	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+c_split.rs	a_loop_match_block_value_return_and_generator_answer_as_whole	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+c_split.rs	a_split_before_the_tail_value_and_around_an_early_return	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+c_split.rs	a_view_written_through_in_a_later_part_writes_its_slot	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+c_split.rs	every_member_shape_crosses_from_part_to_part	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+c_split.rs	stores_made_in_one_part_are_freed_in_another	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+call_text_borrow.rs	a_call_answering_its_work_text_is_borrowed_and_one_that_may_answer_a_parameter_is_not	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+clear_release.rs	clearing_an_empty_vector_resets_no_store	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+clear_release_field.rs	a_vector_field_clear_names_its_element_type_on_the_interpreter	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+copy_view.rs	a_read_only_copy_of_an_undisturbed_record_is_a_view_and_nothing_else_is	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+copy_view.rs	the_switch_keeps_every_copy	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 ctor_literal.rs	a_constructor_call_is_its_literal_where_the_cells_say_and_nowhere_else	output: waits for row 45 of PORT_WORK (NO_VADD_FITS, TRACE_CTOR_LITERAL)
 ctor_literal.rs	the_cells_hold_in_every_mode_under_every_switch_and_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_VADD_FITS)
 ctor_literal.rs	the_refill_clause_keeps_the_designed_loop_records	output: waits for row 45 of PORT_WORK (NO_VADD_FITS, TRACE_LOOP_RECORD)
@@ -4432,11 +4432,11 @@ iteration_base.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_t
 join_read.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 join_witness.rs	the_switch_pairs_nothing	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 leaving_free.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
-lift_reuse.rs	a_straight_line_builder_holds_one_variable_per_role	output: waits for row 45 of PORT_WORK (TRACE_LIFT_REUSE)
-lift_reuse.rs	the_cells_share_by_live_range	output: waits for row 45 of PORT_WORK (TRACE_LIFT_REUSE)
-lift_reuse.rs	the_switch_keeps_a_variable_per_lift	output: waits for row 45 of PORT_WORK (TRACE_LIFT_REUSE)
+lift_reuse.rs	a_straight_line_builder_holds_one_variable_per_role	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+lift_reuse.rs	the_cells_share_by_live_range	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+lift_reuse.rs	the_switch_keeps_a_variable_per_lift	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 literal_hoist.rs	the_switch_restores_the_per_iteration_build	output: waits for row 45 of PORT_WORK (NO_LITERAL_HOIST)
-literal_text_borrow.rs	a_literal_local_beside_a_store_writing_callee_text_borrows	output: waits for row 45 of PORT_WORK (TRACE_TEXT_BORROW)
+literal_text_borrow.rs	a_literal_local_beside_a_store_writing_callee_text_borrows	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 loop_layout.rs	a_rotated_loop_carries_one_jump_fewer	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 loop_layout.rs	both_cell_files_hold_under_every_switch_state	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 loop_layout.rs	which_loop_variables_share_their_index_slot	output: waits for row 45 of PORT_WORK (TRACE_LOOP_VAR_ALIAS)
@@ -4455,21 +4455,21 @@ pure_reuse.rs	the_sharing_bodies_are_the_admitted_shapes	output: waits for row 4
 push_window.rs	every_window_opened_is_closed_exactly_once	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 push_window.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 repeat_fill.rs	the_values_hold_on_both_backends_under_both_switches_and_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_BLOCK_REPEAT)
-reset_capacity.rs	a_buffer_is_cleared_where_its_callee_filled_it	output: waits for row 45 of PORT_WORK (TRACE_CLEAR)
-reset_capacity.rs	a_reset_buffer_keeps_the_capacity_it_reached	output: waits for row 45 of PORT_WORK (NO_RESET_CAPACITY, TRACE_CLEAR)
-reset_capacity.rs	an_empty_vector_clears_without_a_store_reset	output: waits for row 45 of PORT_WORK (NO_EMPTY_CLEAR_SKIP, TRACE_CLEAR)
-same_read.rs	a_count_a_run_of_statements_repeats_is_made_once	output: waits for row 45 of PORT_WORK (TRACE_SAME_READ)
-same_read.rs	a_get_or_insert_binds_its_lookup_once	output: waits for row 45 of PORT_WORK (TRACE_SAME_READ)
-same_read.rs	only_the_reads_nothing_can_change_are_bound	output: waits for row 45 of PORT_WORK (TRACE_SAME_READ)
-self_replace.rs	only_the_buffer_s_own_view_drops_its_deliveries	output: waits for row 45 of PORT_WORK (TRACE_SELF_REPLACE)
+reset_capacity.rs	a_buffer_is_cleared_where_its_callee_filled_it	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+reset_capacity.rs	a_reset_buffer_keeps_the_capacity_it_reached	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+reset_capacity.rs	an_empty_vector_clears_without_a_store_reset	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+same_read.rs	a_count_a_run_of_statements_repeats_is_made_once	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+same_read.rs	a_get_or_insert_binds_its_lookup_once	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+same_read.rs	only_the_reads_nothing_can_change_are_bound	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+self_replace.rs	only_the_buffer_s_own_view_drops_its_deliveries	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 slice_copy.rs	the_switch_keeps_the_loop_everywhere	output: waits for row 45 of PORT_WORK (NO_SLICE_COPY)
 start_step.rs	the_cells_answer_the_same_under_every_switch	output: waits for row 45 of PORT_WORK (NO_LOOP_ROTATE, NO_LOOP_VAR_ALIAS, NO_START_STEP, TRACE_START_STEP)
 start_step.rs	the_cells_step_one_counter_where_the_rule_admits	output: waits for row 45 of PORT_WORK (NO_LOOP_ROTATE, NO_LOOP_VAR_ALIAS, NO_START_STEP, TRACE_START_STEP)
 start_step.rs	the_switch_and_a_rotation_off_take_no_loop	output: waits for row 45 of PORT_WORK (NO_LOOP_ROTATE, NO_LOOP_VAR_ALIAS, NO_START_STEP, TRACE_START_STEP)
 store_content_eq.rs	the_census_names_no_comparison_by_identity	output: waits for row 45 of PORT_WORK (TRACE_EQ_IDENTITY)
-tested_text_borrow.rs	an_arm_writing_only_the_result_borrows_and_one_writing_its_parameter_copies	output: waits for row 45 of PORT_WORK (TRACE_TEXT_BORROW)
-text_set_header.rs	a_loop_that_writes_texts_holds_and_one_that_also_pushes_declines	output: waits for row 45 of PORT_WORK (TRACE_HOIST_DECLINE)
-versioned_text_walk.rs	a_walk_that_writes_only_the_result_borrows_and_one_that_writes_its_parameter_does_not	output: waits for row 45 of PORT_WORK (TRACE_TEXT_BORROW)
+tested_text_borrow.rs	an_arm_writing_only_the_result_borrows_and_one_writing_its_parameter_copies	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+text_set_header.rs	a_loop_that_writes_texts_holds_and_one_that_also_pushes_declines	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
+versioned_text_walk.rs	a_walk_that_writes_only_the_result_borrows_and_one_that_writes_its_parameter_does_not	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 per_file_layouts.rs	a_keyed_collection_added_over_a_librarys_type_moves_its_units	closed: selfhost/tests/called_kept_test.loft::test_what_a_kept_program_answers (the case `a_keyed_collection_added_over_a_librarys_type_moves_its_units`); which file is compiled again is @PLN253's, and which cache answered is row 49 of PORT_WORK
 per_file_layouts.rs	a_stored_reference_added_over_a_librarys_type_moves_its_units	closed: selfhost/tests/called_kept_test.loft::test_what_a_kept_program_answers (the case `a_stored_reference_added_over_a_librarys_type_moves_its_units`); which file is compiled again is @PLN253's, and which cache answered is row 49 of PORT_WORK
 per_file_layouts.rs	a_keyed_collection_added_without_a_cached_library_moves_its_units	closed: selfhost/tests/called_kept_test.loft::test_what_a_kept_program_answers (the case `a_keyed_collection_added_without_a_cached_library_moves_its_units`)

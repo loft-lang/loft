@@ -1537,3 +1537,9 @@ pub fn sets_in_arm(n: ir::Node, v: integer) -> boolean {
     _ => false
   }
 }
+
+// `LOFT_NO_JOIN_OWN` asks for the borrow of an arm as it was written: the local the buffer was renamed onto is
+// bound to a part of the parameter, and no call fills it.
+pub fn views_as_written() -> boolean {
+  env_variable("LOFT_NO_JOIN_OWN") != null
+}
