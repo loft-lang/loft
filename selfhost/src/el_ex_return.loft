@@ -1599,6 +1599,14 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // Rust's rename admits more locals (one bound from an `if`, 2194's `m12`), so which of
   // `Rename` and `Bind` it takes is not decided here yet.
   if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && !chain && w >= 0 && !el_vars::was_built(vars, w) && !el_vars::was_adopted(vars, w) && !vars.vars[w].argument && !el_ex_copy::views_local(vars, w) && el_length::bound_from_if(e, vars.body, el_vars::name_of(vars, w)) {
+    if el::unresolved_bind(e, w) {
+      ra = attr_nr(el::def(e, d), "__retbuf");
+      if ra >= 0 {
+        borrow_attrs(e, [ra]);
+      }
+      el_trace::retpromo(e, vars, w, "Bind");
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
     el::refuse(e, "a `return` of a local Rust's rename may take");
     return ex(ir::NdNull, ir::TyNever);
   }

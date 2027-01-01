@@ -7,6 +7,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
+**[The strict rules](../253-cycle-member-alone/strict-rules.md) of @PLN253 bind this plan, and its § The order of the work is the
+one order for the plans 249, 250, 251 and 253.**  Files that `use` each other are not accepted any more once the
+compiler's own are untangled (S11), so the group job of B7 goes then.  The whole build as a silent way out goes too (S9).
+
 Active — a program builds and links per file (`LOFT_PER_FILE=1`,
 [SPLIT_BUILD.md](../../SPLIT_BUILD.md) § The per-file build).  Built: the split build's
 quick path up to A7, and Part B through B10d — a file's identity and its header (B1, B2), a

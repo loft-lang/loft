@@ -541,7 +541,9 @@ drop the unused runtime at no cost.  The cost that did take programs past the co
 huge function, is closed by `(R-CSplit)`.
 **Revisit when.** The runtime's share of a compiler's time on a small program passes the
 program's own on a compiler a PR gate runs, or a sweep shard nears its limit with no function
-over the split budget.  Decided 2026-11-19 — [record](DESIGN_DECISIONS-history.md#c169--a-c-unit-carries-its-whole-runtime-no-build-compiles-the-runtime-apart).
+over the split budget.  Reopened by the owner for one change: the hot
+runtime becomes a header that the units of a build share (loft#3597).  This entry changes with the code
+that does it; until then it holds as written.  Decided 2026-11-19 — [record](DESIGN_DECISIONS-history.md#c169--a-c-unit-carries-its-whole-runtime-no-build-compiles-the-runtime-apart).
 **Holds at:** `@C169` — `src/c/mod.rs` (`RUNTIME`, written at the head of every unit);
 `src/c/units.rs` (`split_runtime`, the split build's exception; guard
 `the_cold_runtime_is_one_unit_and_the_hot_part_stays_in_every_unit`);
