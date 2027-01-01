@@ -2416,12 +2416,12 @@ fn protect_store_frees(r: reference);
 #pure
 fn unprotect_store_frees(r: reference);
 #pure
-/// Ends the current frame and hands control back to the host's frame loop: in the browser
-/// the next animation frame, under the interpreter the loop that resumes the program.  A
-/// frame-driven program — an animation, a game loop — calls it once per frame, so it runs
-/// and is tested without a graphics backend; `gl_swap_buffers` ends a frame the same way.
-/// A `--native` build has no host loop to return to: there the call returns at once and the
-/// program runs straight through.
+/// Ends the current frame and hands control back to the loop that runs the program under the
+/// interpreter; in a page that runs the interpreter, that is the next animation frame.  A
+/// frame-driven program — an animation, a game loop — calls it once per frame, so it runs and
+/// is tested without a graphics backend; `gl_swap_buffers` ends a frame the same way.
+/// A compiled program (`--native`, `--html`) has no such loop: there the call returns at once
+/// and the program runs straight through, so a page that draws ends its frame with a swap.
 pub fn yield_frame();
 #rust"()"
 // The empty `#rust` body is the native meaning, spelled out because a void built-in with no

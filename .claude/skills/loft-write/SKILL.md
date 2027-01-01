@@ -537,6 +537,9 @@ alternations (`s is Circle | Rect`, `if s is not Ball { r } | Orb { r } { return
 `::`-qualified variant names (`Shape::Circle`, `lib::Ping`) — never `.` (`Shape.Circle` is a value
 expression, not an `is` pattern).
 
+A bound field is there wherever the test held: in the rest of an `and` and in the guard of a
+`match` arm (`if s is Circle { radius } and radius > 2 { … }`).  After `or` it is refused.
+
 ---
 
 ## String / text literals
