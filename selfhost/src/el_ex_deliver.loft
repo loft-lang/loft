@@ -167,6 +167,11 @@ fn renamed_branch_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   if vb >= 0 && el_ex_deliver_arms::literal_in_buffer(rtail, vb) {
     return null;
   }
+  // (A closure's `{ r = f(3); r }` is no branch: the block answers the buffer, which the call filled
+  // (`named_list_calls`).)
+  if rb < 0 && vb >= 0 && rtail is NdBlock && el_ex_deliver_exit::ends_in(rbl, vb) {
+    return null;
+  }
   if vb >= 0 && rrec >= 0 && el_ex_deliver_arms::built_arm(e, vars, rtail) && el_ex_deliver_arms::deliverable_arms(e, vars, rtail) && (!ropt || rtail is NdIf) {
     if bound_from_call(code, vb) {
       rcoll = el_ex_deliver_exit::fill_from_calls(e, vars, rbl, vb);

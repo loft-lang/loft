@@ -5,16 +5,16 @@
 // signature itself is held to RFC 8032 in `integrity_test.loft`.
 //
 // CHANNEL: the exit code and the files.
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_syntax/src --lib lib/process/src
-use crt;
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_syntax/src --lib lib/process/src --lib lib/loft_testkit/src
 use lil_integrity;
 use lil_keygen;
 use lil_registry_cache;
 use process;
+use shell;
 
 fn test_a_key_signs_and_its_signature_holds() {
   // (Windows has no file mode that keeps others out: no key is made there.)
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("no file mode keeps others out, so no key is made there") { return; }
   d = "{temp_dir() ?? "."}/loft-keygen-{now()}-{ticks()}";
   _ = mkdir_all(d);
   assert(lil_keygen::generate("{d}/", ["--hlep"]) == 2 && len(list_dir(d) ?? []) == 0, "a mistyped option makes nothing");

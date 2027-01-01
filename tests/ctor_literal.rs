@@ -191,3 +191,57 @@ fn the_cells_hold_in_every_mode_under_every_switch_and_the_falsifiers() {
         run_ok(&["--ship"], file, &[("LOFT_NATIVE_LEAK_CHECK", "1")]);
     }
 }
+
+/// `@FR-O-Complete` — the record a constructor's literal writes in place has no holder but its
+/// name, so every way out of that name's block releases it: the end of a bare block, of an arm,
+/// a loop or a value block, a `return`, a `break` and a `continue`.
+#[test]
+fn a_record_written_in_place_is_released_on_every_way_out_of_its_block() {
+    const PROGRAM: &str = "\
+struct W { ints: vector<integer> }
+fn start() -> W { W { ints: [] } }
+fn show(w: W) { w.ints += [1]; println(\"{w.ints}\"); }
+fn block() { { w = start(); show(w); } }
+fn nested() { { { w = start(); show(w); } } }
+fn arm(c: boolean) { if c { w = start(); show(w); } else { w = start(); show(w); show(w); } }
+fn matched(n: integer) { match n { 1 => { w = start(); show(w); }, _ => {} } }
+fn value() { x = { w = start(); show(w); len(w.ints) }; println(\"{x}\"); }
+fn returns(c: boolean) { { w = start(); if c { return; } show(w); } }
+fn loops(stop: integer) { for i in 0..4 { w = start(); if i == 1 { continue; } if i == stop { break; } show(w); } }
+fn leaves() { for i in 0..4 { w = start(); show(w); if i == 2 { return; } } }
+fn main() {
+  for z in 0..2 {
+    block(); nested(); arm(true); arm(false); matched(1); value(); returns(true); returns(false);
+    loops(3); loops(9); leaves();
+    if z == 5 { break; }
+  }
+  println(\"ok\");
+}
+";
+    let file = std::env::temp_dir().join(format!("loft_ctor_exits_{}.loft", std::process::id()));
+    loft::file_access::write(&file, PROGRAM).expect("the program");
+    let path = file.to_str().expect("a path of text");
+    for (mode, check) in [
+        ("--interpret", "LOFT_LEAK_CHECK"),
+        ("--native", "LOFT_NATIVE_LEAK_CHECK"),
+        ("--ship", "LOFT_NATIVE_LEAK_CHECK"),
+    ] {
+        let out = loft(&[mode], path, &[(check, "1"), ("LOFT_STRICT_STORES", "1")]);
+        let (said, err) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert!(
+            out.status.success() && said.trim_end().ends_with("ok"),
+            "{mode}: {said}{err}"
+        );
+        assert!(!err.contains("not freed"), "{mode}: {err}");
+    }
+    let traced = loft(&["--interpret"], path, &[("LOFT_TRACE_CTOR_LITERAL", "1")]);
+    let _ = loft::file_access::remove_file(&file);
+    let placed: usize = trace(&traced, "ctor-literal: n_start written in place")
+        .iter()
+        .map(|(_, n)| n)
+        .sum();
+    assert!(placed >= 8, "{placed} calls were written in place");
+}

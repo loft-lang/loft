@@ -7,20 +7,20 @@
 // CHANNEL: how the script ends and what it says.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --no-warnings
 // Needs Python; the shell scripts end at their first line on Windows.
-use crt;
 use process;
 use said;
 use by_script::*;
+use shell;
 
 fn test_every_citation_names_a_rule_that_is_there() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   holds("python3", "scripts/rule_tags.py", "check");
   holds("python3", "scripts/rule_tags.py", "selftest");
 }
 
 // A new language test is a cell of the suite, so a program of `tests/scripts` that nothing names is one too many.
 fn test_every_script_is_named() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   holds("python3", "scripts/scripts_named.py", "check");
 }
 
@@ -30,13 +30,13 @@ changed_paths() {{ printf '%s\n' $list; }}
 changed_filter HEAD`;
 
 fn chosen(paths: const vector<text>) -> process::Run {
-  c: process::Command = "bash -c {CHOSEN} bash {process::path(top())}";
+  c: process::Command = "{process::path(shell::bash())} -c {CHOSEN} bash {process::path(top())}";
   c.argv += paths;
   c.run(timeout: 60000)
 }
 
 fn test_a_changed_file_chooses_what_is_run() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   r = chosen(["src/parser/mod.rs"]);
   assert(r.code == 0 && r.stderr.contains("subjects parser") && r.stdout.contains("binary(parse_errors)"), "the parser: {r.code} {r.stdout}{r.stderr}");
   r = chosen(["selfhost/src/el.loft"]);
@@ -99,44 +99,44 @@ fn real(path: text) -> text {
 }
 
 fn test_the_examples_of_the_pages_are_those_of_the_repository() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   made_again("scripts/build-playground-examples.loft", "examples.js");
   made_again("scripts/build-gallery-examples.loft", "gallery-examples.js");
 }
 
 fn test_every_link_between_documents_resolves() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   holds("python3", "tools/indexer/fix_broken_links.py", "--self-test");
   r = told("python3", "tools/indexer/fix_broken_links.py", "");
   assert(r.code == 0 && !r.stdout.contains("  fix "), "`make doc-fix` writes each `fix`; a `flag` wants a person:\n{r.stdout}{r.stderr}");
 }
 
 fn test_the_programs_reviewed_for_a_consumer_are_registered() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   holds("python3", "scripts/consumer_review.py", "--guard");
 }
 
 // The harness that makes programs up finds a leak and a second release with the cures off, and none with them on.
 fn test_the_made_up_programs_find_what_is_planted() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   harness = "doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py";
   r = told("env", "LOFT={said::beside()}", "python3 {harness} --self-test");
   assert(r.code == 0 && r.stdout.contains("SELF-TEST PASS"), "the harness ends with {r.code}:\n{r.stdout}{r.stderr}");
 }
 
 fn test_the_comparison_of_allocations_holds_its_verdicts() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   holds("python3", "scripts/c_alloc_diff.py", "--self-test");
 }
 
 fn test_every_form_of_expression_has_its_slot() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   holds("python3", "scripts/slot_matrix.py", "check");
   holds("python3", "scripts/slot_matrix.py", "selftest");
 }
 
 fn test_a_sweep_removes_what_its_rules_allow() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   for r in [told("bash", "scripts/sweep_ignored.sh", "--self-test"), told("python3", "scripts/sweep_target.py", "--self-test")] {
     assert(r.code == 0 && r.stdout.contains("self-test ok"), "{r.code}: {r.stdout}{r.stderr}");
   }
@@ -174,19 +174,19 @@ is 'what a stopped build left' "$(left)" "$(printf '%s\\n' loft_fresh loft_html_
 echo held`;
 
 fn test_the_sweep_of_temporary_files_keeps_what_runs_and_stops_at_its_bound() {
-  if crt::windows() { return; }
-  c: process::Command = "bash {process::flag("-c")} {process::args([SWEPT])} bash {process::path(top())}";
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args([SWEPT])} bash {process::path(top())}";
   r = c.run(timeout: 120000);
   assert(r.code == 0 && r.stdout.contains("held"), "{r.code}: {r.stdout}{r.stderr}");
 }
 
 fn test_the_judge_of_a_guard_reads_each_channel() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   holds("bash", "scripts/falsify.sh", "--self-test");
 }
 
 fn test_the_report_of_outliers_counts_as_a_hand_did() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   r = told("python3", "bench/portal/outliers.py", "tests/fixtures/portal/2026-10-02-arm64-darwin.tsv --routines tests/fixtures/portal/2026-10-02-routines.tsv");
   assert(r.code == 0 && r.stdout.contains("182 routines, 85 over the bar: 62 systemic, 23 outliers"), "{r.stdout}{r.stderr}");
   systemic: vector<text> = [];
@@ -219,7 +219,7 @@ fn test_every_guard_says_what_turned_it_red() {
 
 // The programs of the pages a user reads, with the loft beside this program.
 fn test_every_program_a_user_reads_runs_clean() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   dir = program_directory();
   own = if exists("{dir}/loft") { "{dir}/loft" } else { "{dir}/../../release/loft" };
   holds("python3", "scripts/user_docs_check.py", "--loft {own} --root . --strict-baseline");
