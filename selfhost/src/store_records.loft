@@ -1192,6 +1192,7 @@ fn run_fn(
     value_answer(r, value.pts);
     buffer_answer(r);
     parameter_answer(r, value.pts);
+    list_beside_buffer(r, value.pts);
     check_leaving(r, s, value, tail_var(body));
     hand_on(s, value);
     check_exit(r, s, "the end of the function");

@@ -1157,6 +1157,51 @@ impl Run<'_> {
         self.value_answer(pts);
         self.buffer_answer();
         self.parameter_answer(pts);
+        self.list_beside_buffer(pts);
+    }
+
+    /// Is this body one a call through a function value reaches: a lambda, or a function's value
+    /// body `__vb_…`?
+    fn reached_by_value(&self) -> bool {
+        let def = self.data.def(self.d_nr);
+        def.name.starts_with("__vb_") || def.name.starts_with("n___lambda") && !def.is_copied_body()
+    }
+
+    /// `@FR-O-Buffer` — a body a call through a value reaches answers its vector in the buffer
+    /// the call hands it, or null: the caller holds one list, and a list of the body's own beside
+    /// it is released by nobody.  `LOFT_RECORDS_NO_LIST_BESIDE_BUFFER=1` stays silent.
+    fn list_beside_buffer(&mut self, pts: &Pts) {
+        let def = self.data.def(self.d_nr);
+        if !self.reached_by_value()
+            || def.returned_ref
+            || def.hidden_return_buffer_attr().is_none()
+            || !matches!(def.returned.base(), crate::data::Type::Vector(..))
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_LIST_BESIDE_BUFFER").is_some())
+        {
+            return;
+        }
+        let Some(site) = pts.iter().find_map(|p| match p {
+            Pt::Store(k)
+                if !matches!(
+                    self.sites[k.site as usize].origin,
+                    Some(super::Origin::MintInto(_))
+                ) =>
+            {
+                Some(k.site)
+            }
+            _ => None,
+        }) else {
+            return;
+        };
+        let detail = "a call through a function value reaches this body, and it answers a list of \
+                      its own beside the buffer the call handed it: one of the two is never released"
+            .to_string();
+        self.caller_contract_found.insert(super::Finding {
+            kind: "leak",
+            site,
+            detail: detail.clone(),
+        });
+        self.find("leak", site, detail);
     }
 
     /// `@FR-F-Ret`, `@FR-O-Buffer` — a function that delivers its vector into the caller's buffer
@@ -1247,8 +1292,7 @@ impl Run<'_> {
     fn value_answer(&mut self, pts: &Pts) {
         let def = self.data.def(self.d_nr);
         let def_body = self.data.body(self.d_nr);
-        let reached = def.name.starts_with("__vb_")
-            || def.name.starts_with("n___lambda") && !def.is_copied_body();
+        let reached = self.reached_by_value();
         // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an
         // answer only where the compiler says it is the queue's (`@FR-O-Opaque`).
         let queue_only = def.name.starts_with("__vb___par_destructure_w_")
