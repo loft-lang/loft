@@ -54,7 +54,8 @@ use crate::data::{Data, DefType, Type, Value, v_block, v_loop, v_set};
 use crate::lexer::Position;
 use crate::tail_frame::{
     Pos, admit_frame_clause, declared_params, delivery, held_copies, is_release, last_value, off,
-    ret_pattern, tail_calls, two_step, void_tail, writes_place,
+    ret_pattern, tail_calls, two_step, void_tail, wrapped_self_call,
+    writes_place,
 };
 use crate::variables::Function;
 
@@ -792,6 +793,12 @@ fn value(v: Value, pos: Pos, epi: &[Value], depth: usize, cx: &mut Cx) -> Value 
             Box::new(value(*then, pos, epi, depth, cx)),
             Box::new(value(*otherwise, pos, epi, depth, cx)),
         ),
+        // The parser's own block around the bare call: what it does with the answer is the next
+        // pass's to do.
+        Value::Block(_) if wrapped_self_call(&v, cx.d).is_some() => {
+            let call = wrapped_self_call(&v, cx.d).cloned();
+            value(call.unwrap_or(Value::Null), pos, epi, depth, cx)
+        }
         Value::Block(mut b) => {
             let ops = std::mem::take(&mut b.operators);
             let (ops, yields) = value_block(ops, pos, epi, depth, cx);
