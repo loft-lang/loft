@@ -130,8 +130,8 @@ struct Pass {
   early: boolean,
   // The definitions before this one have their walks decided.
   upto: integer,
-  // The parameter that is the function's hidden VECTOR result buffer, -1 for none.
-  result_buffer: integer,
+  // The parameters that are the function's hidden result buffers (`result_buffers`).
+  result_buffers: vector<integer>,
   recvs: vector<Recv>,
   // What each function writes through its parameters, asked once a function.
   cw_done: vector<boolean>,
@@ -859,17 +859,17 @@ fn received(b: ir::Bundle, r: Recv) -> ir::Node {
 
 // The consumer's places that hold a store the walked vector is not in: its owner locals
 // (`@FR-R-CopyView`'s walk clause: two owners an activation holds never share a store), and
-// its hidden result buffer (`@FR-O-Buffer`, `@FR-R-AppendTwin`: a caller never hands a buffer
+// its hidden result buffers (`@FR-O-Buffer`, `@FR-R-AppendTwin`: a caller never hands a buffer
 // one of its other arguments reaches).  `barred` holds the walk's sources with everything
 // they depend on, and the item's names; `on` is false where the question is not asked.
 struct Apart {
   on: boolean,
   d: integer,
   barred: vector<integer>,
-  result_buffer: integer
+  result_buffers: vector<integer>
 }
 
-fn apart_of(b: ir::Bundle, d: integer, sources: vector<integer>, names: vector<integer>, result_buffer: integer) -> Apart {
+fn apart_of(b: ir::Bundle, d: integer, sources: vector<integer>, names: vector<integer>, result_buffers: vector<integer>) -> Apart {
   barred: vector<integer> = [for n in names { n }];
   stack: vector<integer> = [for s in sources { s }];
   i = 0;
@@ -884,7 +884,7 @@ fn apart_of(b: ir::Bundle, d: integer, sources: vector<integer>, names: vector<i
       }
     }
   }
-  Apart { on: true, d: d, barred: barred, result_buffer: result_buffer }
+  Apart { on: true, d: d, barred: barred, result_buffers: result_buffers }
 }
 
 // The local an operand names a record through: itself, or the root of a field read, a child
@@ -918,7 +918,7 @@ fn holds(b: ir::Bundle, ap: Apart, a: ir::Node) -> boolean {
   while i < len(stack) {
     x = stack[i]!;
     i += 1;
-    if ap.barred.contains(x) || (scope_fn::is_argument(b.data.bodies[ap.d]!.variables, x) && ap.result_buffer != x) {
+    if ap.barred.contains(x) || (scope_fn::is_argument(b.data.bodies[ap.d]!.variables, x) && !ap.result_buffers.contains(x)) {
       return false;
     }
     if !seen.contains(x) {
@@ -961,6 +961,8 @@ fn disturbed_in(b: ir::Bundle, p: Pass, d: integer, n: ir::Node, rd: integer, ap
     NdCallRef => return WHY_CALLS,
     NdYield => return WHY_FORKS,
     NdParallel => return WHY_FORKS,
+    // The caller's own text, which a turn adds to, is a field of no record.
+    NdSet { var } if ap.on && ap.result_buffers.contains(var) => {},
     _ => if walk_view::writes_through_link(b, b.data.bodies[d]!.variables, p.variants, u, rd) { return WHY_WRITES; }
   }
   for c in scope_fn::children(u) {
@@ -984,9 +986,9 @@ fn undisturbed(b: ir::Bundle, p: Pass, rd: integer, ri: integer, sources: vector
   #ends "each round moves to the receiver around this one, and the chain of receivers ends"
   while at >= 0 {
     code = received(b, p.recvs[at]!);
-    ap = Apart { on: false, d: p.recvs[at]!.d, barred: [], result_buffer: -1 };
+    ap = Apart { on: false, d: p.recvs[at]!.d, barred: [], result_buffers: [] };
     if p.recvs[at]!.outer < 0 && known {
-      ap = apart_of(b, p.recvs[at]!.d, sources, item_names(code, p.recvs[at]!.x), p.result_buffer);
+      ap = apart_of(b, p.recvs[at]!.d, sources, item_names(code, p.recvs[at]!.x), p.result_buffers);
     }
     why = disturbed_in(b, p, p.recvs[at]!.d, code, rd, ap);
     if why != "" {
@@ -2165,20 +2167,20 @@ fn rewrite_in(b: ir::Bundle, p: Pass, f: ir::Function, rc: Roots, v: ir::Node, c
   }
 }
 
-// The parameter that is the hidden VECTOR result buffer of definition `d`, -1 for none.  A
-// vector buffer only: a record buffer may be the record a by-value parameter names
-// (`@FR-H-CopySelf`, `x = f(x)`).
-fn result_buffer(d: ir::Definition, d_body: ir::Body) -> integer {
-  idx = binds::hidden_return_buffer_attr(d);
-  if idx == null {
-    return -1;
+// The hidden parameters `d` delivers a list or a text into.  None for a record, whose buffer may be
+// the record a by-value parameter names (`@FR-H-CopySelf`, `x = f(x)`).
+fn result_buffers(d: ir::Definition, d_body: ir::Body) -> vector<integer> {
+  idx = binds::hidden_return_buffer_attr(d) ?? -1;
+  out: vector<integer> = [];
+  for a in d.attributes {
+    if (a#index == idx && (scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyVector)) || is_text_buffer(a) {
+      v = binds::var_named(d_body.variables, a.name);
+      if v != own::MAX {
+        out += [v];
+      }
+    }
   }
-  a = d.attributes[idx!];
-  if a == null || !(scope_fn::base(a!.typedef[0] ?? ir::TyVoid) is TyVector) {
-    return -1;
-  }
-  v = binds::var_named(d_body.variables, a!.name);
-  if v == own::MAX { -1 } else { v }
+  out
 }
 
 fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_entries: boolean) -> integer {
@@ -2214,7 +2216,7 @@ fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_ent
       fname: d.name,
       early: early,
       upto: upto,
-      result_buffer: result_buffer(d, d_body),
+      result_buffers: result_buffers(d, d_body),
       recvs: [],
       cw_done: scope_call_writes::memo_done(b),
       cw_mask: scope_call_writes::memo_mask(b),

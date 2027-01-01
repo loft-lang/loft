@@ -173,7 +173,7 @@ pub fn collect_guard_captures(f: ir::Function, node: ir::Node, out: &vector<ir::
   }
 }
 
-fn is_null_node(b: ir::Bundle, x: ir::Node) -> boolean {
+pub fn is_null_node(b: ir::Bundle, x: ir::Node) -> boolean {
   match scope_fn::unspan(x) {
     NdNull => true,
     NdCall { def_nr, args } => len(args) == 0 && scope_args::def_name(b, def_nr) == "OpNullRefSentinel",
