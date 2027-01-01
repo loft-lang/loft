@@ -130,6 +130,13 @@
     _        =&gt; <span class="st">"lower"</span>,
   };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(grade == <span class="st">"A"</span>, <span class="st">"range pattern: {grade}"</span>);</code></pre>
+<p>Leave one end out for everything on that side: <code>100..</code> is 100 and more, <code>..0</code> is below zero.</p>
+<pre><code>  side = match -<span class="nm">3</span> {
+    ..<span class="nm">0</span>   =&gt; <span class="st">"below zero"</span>,
+    <span class="nm">100..</span> =&gt; <span class="st">"a lot"</span>,
+    _     =&gt; <span class="st">"some"</span>,
+  };
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(side == <span class="st">"below zero"</span>, <span class="st">"open range: {side}"</span>);</code></pre>
 <h2 id="null-patterns">Null patterns</h2>
 <p>When the subject is nullable, a <code>null</code> arm handles the absent case explicitly. With null-flow this is the idiomatic way to branch on a <code>T?</code> inside a match.</p>
 <pre><code>  maybe: <span class="ty"><a href="stdlib-types.html">integer</a></span>? = <span class="kw">null</span>;
@@ -372,6 +379,13 @@ fn main() {
     _        =&gt; "lower",
   };
   assert(grade == "A", "range pattern: {grade}");
+  // Leave one end out for everything on that side: `100..` is 100 and more, `..0` is below zero.
+  side = match -3 {
+    ..0   =&gt; "below zero",
+    100.. =&gt; "a lot",
+    _     =&gt; "some",
+  };
+  assert(side == "below zero", "open range: {side}");
   // ## Null patterns
   // When the subject is nullable, a `null` arm handles the absent case explicitly.
   // With null-flow this is the idiomatic way to branch on a `T?` inside a match.
