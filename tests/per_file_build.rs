@@ -3642,6 +3642,79 @@ fn a_place_behind_a_running_key_is_followed_through_a_function_of_another_file()
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-Visible` — the type of a slot that may be absent is the compiler's own, so it has no
+/// visibility: a program builds into a `vector<Rec?>` of a library on its second run, when the
+/// library comes from its header, as on its first.  A type the library keeps to itself stays
+/// refused there, and one its functions made may be put in.
+#[test]
+fn a_slot_that_may_be_absent_takes_a_librarys_record_on_every_run() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("absent_slots");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/low.loft",
+            r#"pub struct Rec { pub n: integer }
+struct Hid { n: integer }
+pub struct Parts { pub news: vector<Rec?>, pub hids: vector<Hid?> }
+pub fn made(k: integer) -> Hid { Hid { n: k } }
+pub fn show(p: Parts) -> text {
+  "{[for r in p.news { r?.n ?? 0 }]} {[for h in p.hids { h?.n ?? 0 }]}"
+}
+"#,
+        ),
+        (
+            "right.loft",
+            r#"use low;
+fn main() {
+  p = low::Parts { news: [low::Rec { n: 7 }, null], hids: [low::made(3), null] };
+  p.news += [low::Rec { n: 8 }];
+  p.news[1] = low::Rec { n: 9 };
+  p.hids += [low::made(4)];
+  v: vector<low::Rec?> = [low::Rec { n: 5 }];
+  println("{low::show(p)} {v[0]!.n}");
+}
+"#,
+        ),
+        (
+            "wrong.loft",
+            r#"use low;
+fn main() {
+  p = low::Parts { news: [], hids: [low::Hid { n: 3 }] };
+  println("{low::show(p)}");
+}
+"#,
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = |program: &str| {
+        loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .args(["--native", "--lib", "lib", program])
+            .output()
+            .expect("run loft")
+    };
+    for round in ["first", "second", "third"] {
+        let out = run("right.loft");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "[7,9,8] [3,0,4] 5",
+            "the {round} run: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let refused = run("wrong.loft");
+        let said = String::from_utf8_lossy(&refused.stderr).into_owned()
+            + &String::from_utf8_lossy(&refused.stdout);
+        assert!(
+            said.contains("`Hid` is not `pub` in `low`") && !said.contains("__nullable"),
+            "the {round} run: {said}"
+        );
+    }
+}
+
 /// `@FR-E-Place` — a function of another file that calls itself in a write to one list, called
 /// beside a write to another: both writes go to the element their index named, in a file built
 /// alone too.  By hand: `three` inserts twice in `xs` and `ys` and once in `ds`, and 5 lands in the

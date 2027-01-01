@@ -562,7 +562,9 @@ pub(crate) fn name_only_defs(data: &Data) -> HashSet<u32> {
                 && classify(data, r).is_some()
                 && seen.insert(r)
             {
-                if !data.def(r).pub_visible {
+                // The type of a slot that may be absent (`__nullable<Rec>`) is the compiler's: no
+                // one builds it, and what is built into the slot answers for itself (loft#3756).
+                if !data.def(r).pub_visible && !data.def(r).name().starts_with("__") {
                     out.insert(r);
                 }
                 work.push(r);
