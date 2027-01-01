@@ -112,6 +112,10 @@ impl Server {
 
 /// Run `consumer` with the library at `mode`. `address` is set only for remote.
 fn run(root: &Path, consumer: &Path, address: Option<&str>) -> Run {
+    run_with(root, consumer, address, false)
+}
+
+fn run_with(root: &Path, consumer: &Path, address: Option<&str>, required: bool) -> Run {
     let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
     cmd.arg("--interpret")
         .arg("--lib")
@@ -121,6 +125,9 @@ fn run(root: &Path, consumer: &Path, address: Option<&str>) -> Run {
         .env("LOFT_NO_NATIVE_LIBS", "1");
     if let Some(a) = address {
         cmd.env("LOFT_REMOTE_SVC", a);
+    }
+    if required {
+        cmd.env("LOFT_REQUIRE_PLACEMENT", "1");
     }
     let out = cmd.output().expect("failed to invoke loft");
     Run {
@@ -324,6 +331,65 @@ fn a_remote_library_with_no_address_refuses_and_says_which_variable() {
     assert!(
         out.stderr.contains("LOFT_REMOTE_SVC") && out.stderr.contains("svc"),
         "the refusal must name the library and the variable to set: {}",
+        out.stderr
+    );
+}
+
+/// A server that holds another layout of a type than the program was compiled with.
+///
+/// The warning says that the call runs in-process, and it does: `take` answers by the program's
+/// own body, while `upto`, which the two sides agree about, still crosses.  With
+/// `LOFT_REQUIRE_PLACEMENT` nothing may run in-process, so the run is refused.
+///
+/// @falsified-at: f28e90b33d — both programs ended in a panic, "native function
+///   `loft_placed_n_take` not loaded".
+#[test]
+fn a_function_with_another_layout_on_the_server_runs_in_process() {
+    let served = scratch("otherserver");
+    write_library(
+        &served,
+        "remote",
+        "pub struct P { pub b: u8, pub c: u8, pub a: integer }\n\
+         pub fn take(p: P) -> integer { p.a * 1000 + p.b }\n\
+         pub fn upto(n: integer) -> integer { t = 100; for i in 0..n { t += i; } t }\n",
+    );
+    let root = scratch("other");
+    write_library(
+        &root,
+        "remote",
+        "pub struct P { pub a: integer, pub b: u8 }\n\
+         pub fn take(p: P) -> integer { p.a * 10 + p.b }\n\
+         pub fn upto(n: integer) -> integer { t = 0; for i in 0..n { t += i; } t }\n",
+    );
+    let consumer_path = root.join("consumer.loft");
+    fa::write(
+        &consumer_path,
+        "use svc::*;\n\
+         fn main() { f = take; println(\"{take(P { a: 1, b: 2 })} {f(P { a: 3, b: 4 })} {upto(4)}\"); }\n",
+    )
+    .expect("write consumer");
+    let server = Server::start(&served);
+    // Twice: the second run may take the program from the cache.
+    for _ in 0..2 {
+        let out = run(&root, &consumer_path, Some(&server.address));
+        assert_eq!(
+            (out.stdout.as_str(), out.code),
+            ("12 34 106\n", 0),
+            "{}",
+            out.stderr
+        );
+        assert!(
+            out.stderr.contains("'svc::take' is not placed") && !out.stderr.contains("svc::upto"),
+            "{}",
+            out.stderr
+        );
+    }
+    let out = run_with(&root, &consumer_path, Some(&server.address), true);
+    assert_eq!((out.stdout.as_str(), out.code), ("", 1), "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("LOFT_REQUIRE_PLACEMENT is set, but 'svc::take' is not placed"),
+        "{}",
         out.stderr
     );
 }

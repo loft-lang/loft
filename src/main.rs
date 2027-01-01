@@ -10718,6 +10718,49 @@ fn main() {
     if ships_live_tier {
         p.data.open_world = true;
     }
+    // A fault this run renders names its file from the program's roots, as the generated
+    // binary's does (`source_name`, @PLN229) — named before a placed library's worker starts,
+    // which is handed them (`lib_placement::wire::serve`).  A per-file build's library process
+    // keeps the roots it was handed: its root file is not the program's.
+    if loft::source_name::program_roots().is_none() {
+        loft::source_name::set_program_roots(p.data.source_roots(None));
+    }
+    // Start a worker for each process-placed library, before `byte_code`: a function that the
+    // worker lays out otherwise loses its mark here, and its calls then compile to its own body.
+    // Only where marking happened, since a worker with nothing routed to it idles for the run.
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
+    #[cfg(unix)]
+    let placed_workers = (!placed_libs.is_empty() && !native_requested && emit_run_image.is_none())
+        .then(|| {
+            let stdlib = std::path::PathBuf::from(&default_str);
+            // The directory the program will RUN in, which is not the one this
+            // process is in yet: relative file access is anchored at `source_dir`
+            // and the chdir for it happens much later (search `set_current_dir`).
+            // A worker started now would inherit the INVOCATION directory instead,
+            // and then every relative path a placed library touched would resolve
+            // somewhere else than the same library in-process.
+            let run_cwd =
+                if state.database.program_relative && !state.database.source_dir.is_empty() {
+                    std::path::PathBuf::from(&state.database.source_dir)
+                } else {
+                    std::path::PathBuf::new()
+                };
+            // A placed library that will not start is fatal rather than a quiet
+            // fall back to in-process: the declaration exists to get isolation,
+            // and withdrawing it silently would leave no trace in any output.
+            loft::lib_placement::dispatch::start(
+                &mut state.database,
+                &mut p.data,
+                &placed_libs,
+                &stdlib,
+                &run_cwd,
+                std::env::var("LOFT_REQUIRE_PLACEMENT").is_ok_and(|v| v == "1" || v == "true"),
+            )
+            .unwrap_or_else(|why| {
+                eprintln!("loft: {why}");
+                std::process::exit(1);
+            })
+        });
     let t_byte_code = std::time::Instant::now();
     // A compiled run reads no bytecode: it is generated only where the run falls back to the
     // interpreter below.  What listens to the generator itself, or takes its code or the slots it
@@ -10775,48 +10818,12 @@ fn main() {
         );
         std::process::exit(1);
     }
-    // Start a worker for each process-placed library and point its marked
-    // functions at it. After `byte_code`, because the stubs this replaces are
-    // what `byte_code` registered — and only where marking happened, since a
-    // worker with nothing routed to it is a process that idles for the run.
+    // Point each placed library's marked functions at its worker: after `byte_code`, because the
+    // stubs this replaces are what `byte_code` registered.
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
-    // A fault this run renders names its file from the program's roots, as the generated
-    // binary's does (`source_name`, @PLN229) — named before a placed library's worker starts,
-    // which is handed them (`lib_placement::wire::serve`).  A per-file build's library process
-    // keeps the roots it was handed: its root file is not the program's.
-    if loft::source_name::program_roots().is_none() {
-        loft::source_name::set_program_roots(p.data.source_roots(None));
-    }
     #[cfg(unix)]
-    if !placed_libs.is_empty() && !native_requested {
-        let stdlib = std::path::PathBuf::from(&default_str);
-        // The directory the program will RUN in, which is not the one this
-        // process is in yet: relative file access is anchored at `source_dir`
-        // and the chdir for it happens much later (search `set_current_dir`).
-        // A worker started now would inherit the INVOCATION directory instead,
-        // and then every relative path a placed library touched would resolve
-        // somewhere else than the same library in-process.
-        let run_cwd = if state.database.program_relative && !state.database.source_dir.is_empty() {
-            std::path::PathBuf::from(&state.database.source_dir)
-        } else {
-            std::path::PathBuf::new()
-        };
-        match loft::lib_placement::dispatch::install(
-            &mut state,
-            &p.data,
-            &placed_libs,
-            &stdlib,
-            &run_cwd,
-        ) {
-            Ok(_) => {}
-            // A placed library that will not start is fatal rather than a quiet
-            // fall back to in-process: the declaration exists to get isolation,
-            // and withdrawing it silently would leave no trace in any output.
-            Err(why) => {
-                eprintln!("loft: {why}");
-                std::process::exit(1);
-            }
-        }
+    if let Some(workers) = placed_workers {
+        loft::lib_placement::dispatch::install(&mut state, &p.data, &placed_libs, workers);
     }
     // load native extension shared libraries registered during parsing.
     // Also include any native libs discovered via loft.toml auto-detection.
