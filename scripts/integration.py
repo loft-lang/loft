@@ -22,9 +22,9 @@ other conflict it stops with the list; solve those, `git add` them and run `upda
 finishes the merge.  A tool's per-file state is fetched by the first build of that tool.
 
 `check` runs `scripts/after.py join` against the merge base with integration-ready.  With `--all`
-also the suite's rules whose cells changed, the walk census of the selfhost programs that a changed
-file reaches, which compiles them, and `selfhost/bench/lil_check.py --changed`: the queue runs the
-last of these for every offer.
+also the suite's rules whose cells changed, the walk census against the compiler of the merge base,
+which has nothing to do where the compiler did not change, and `selfhost/bench/lil_check.py --changed`:
+the queue runs the last of these for every offer.
 
 An offer is a commit under `refs/offers/<branch>` on GitHub, outside the branches: its message
 names the loft commit, the suite commit, the issues and what was run, and its parent is the loft
@@ -279,7 +279,7 @@ def check(o):
         if rules:
             steps.append(ran("the changed suite rules", [sys.executable, os.path.join(d, "loft-suite"), "run", "--loft",
                                                          loft, "--mode", "both-c", "--exact", *rules], env))
-        steps.append(ran("the selfhost programs that a changed file reaches", script("scripts", "walk_census.py") + ["--changed", base],
+        steps.append(ran("the walks the compiler proves", script("scripts", "walk_census.py") + ["--base", base],
                          {**env, "LOFT_BIN": loft}))
         steps.append(ran("loft in loft", script("selfhost", "bench", "lil_check.py") + ["--loft", loft, "--changed", base], env))
         tools = compiled_by(steps[-1][1])

@@ -31,14 +31,20 @@
 name: lib-main-health
 
 on:
-  schedule:
-    - cron: '45 5 * * *'   # after miri (04:00) and registry-validation (04:30)
   workflow_dispatch:
     inputs:
       repos:
         description: 'Space-separated repo names to check (default: every loft-libs-*)'
         required: false
         type: string
+  workflow_call:
+    inputs:
+      parallel:
+        description: 'at most this many legs at once'
+        type: number
+      report_only:
+        description: 'Set by nightly.yml: a red job is reported and does not make the run red'
+        type: boolean
 
 permissions:
   contents: read
@@ -51,6 +57,7 @@ env:
 jobs:
   discover:
     # @windows-exempt: platform-free — lists libraries
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     outputs:
       repos: ${{ steps.list.outputs.repos }}
@@ -80,6 +87,7 @@ jobs:
   # claiming a decision is held by a file that is gone.  A commit that moves no guard passes.
   guards:
     # @windows-exempt: platform-free — fetches library guards
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,9 +99,11 @@ jobs:
   check:
     # @windows-exempt: a library's platforms are its own CI's choice
     needs: discover
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false   # one rotten library must not hide the state of the others
+      max-parallel: ${{ inputs.parallel || 256 }}
       matrix:
         repo: ${{ fromJson(needs.discover.outputs.repos) }}
     steps:

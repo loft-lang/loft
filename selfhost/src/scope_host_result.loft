@@ -626,8 +626,8 @@ fn admit_shape(b: ir::Bundle, d_nr: integer, ops: Ops) -> Shape? {
   if stray_mint(code, ops, minted, buf) {
     return null;
   }
-  cx = Check { b: b, d_nr: d_nr, ops: ops, tracked: tracked, minted: minted, buf: buf, entry: entry };
-  if !valid(cx, code) {
+  cx = Check { d_nr: d_nr, ops: ops, tracked: tracked, minted: minted, buf: buf, entry: entry };
+  if !valid(b, cx, code) {
     return null;
   }
   Shape { buf: buf, buf_at: ba!, results: st.results, minted: minted, entry: entry, tp: kt }
@@ -839,7 +839,6 @@ fn adopt_and_release(v: ir::Node, shape: Shape, ops: Ops, tp: integer) -> ir::No
 }
 
 struct Check {
-  b: ir::Bundle,
   d_nr: integer,
   ops: Ops,
   tracked: vector<integer>,
@@ -855,7 +854,7 @@ fn is_tracked(cx: Check, v: ir::Node) -> boolean {
 
 // Is every mention of a result (or the buffer) one the
 // rewrite knows?
-fn valid(cx: Check, v: ir::Node) -> boolean {
+fn valid(b: ir::Bundle, cx: Check, v: ir::Node) -> boolean {
   u = scope_fn::unspan(v);
   ops = cx.ops;
   match u {
@@ -864,7 +863,7 @@ fn valid(cx: Check, v: ir::Node) -> boolean {
       if scope_fn::has(cx.tracked, x) {
         return match scope_fn::unspan(inner) {
           NdNull => true,
-          NdCall { def_nr, args } => def_nr == cx.d_nr && valid_all(cx, args),
+          NdCall { def_nr, args } => def_nr == cx.d_nr && valid_all(b, cx, args),
           _ => false
         };
       }
@@ -879,7 +878,7 @@ fn valid(cx: Check, v: ir::Node) -> boolean {
     NdCall { def_nr, args } => {
       if def_nr == ops.free_distinct {
         for a in args {
-          if var_of(a) < 0 && !valid(cx, a) {
+          if var_of(a) < 0 && !valid(b, cx, a) {
             return false;
           }
         }
@@ -893,17 +892,17 @@ fn valid(cx: Check, v: ir::Node) -> boolean {
       }
       if def_nr == ops.get_enum && len(args) > 0 && is_tracked(cx, args[0]!) {
         for a in args {
-          if a#index >= 1 && !valid(cx, a) {
+          if a#index >= 1 && !valid(b, cx, a) {
             return false;
           }
         }
         return true;
       }
       if def_nr != cx.d_nr {
-        g = cx.b.data.definitions[def_nr]!;
-        if g.def_type == 1 && binds::loft_defined(cx.b, def_nr) && plain_return(g.returned[0] ?? ir::TyVoid) {
+        g = b.data.definitions[def_nr]!;
+        if g.def_type == 1 && binds::loft_defined(b, def_nr) && plain_return(g.returned[0] ?? ir::TyVoid) {
           for a in args {
-            if !is_tracked(cx, a) && !valid(cx, a) {
+            if !is_tracked(cx, a) && !valid(b, cx, a) {
               return false;
             }
           }
@@ -919,12 +918,12 @@ fn valid(cx: Check, v: ir::Node) -> boolean {
     },
     _ => {}
   }
-  valid_all(cx, scope_fn::children(u))
+  valid_all(b, cx, scope_fn::children(u))
 }
 
-fn valid_all(cx: Check, kids: vector<ir::Node>) -> boolean {
+fn valid_all(b: ir::Bundle, cx: Check, kids: vector<ir::Node>) -> boolean {
   for c in kids {
-    if !valid(cx, c) {
+    if !valid(b, cx, c) {
       return false;
     }
   }

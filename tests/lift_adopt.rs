@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: counts the Rust writer's mints — its `--native` runs as `--native-rust` until then.
 //! `@FR-O-Move` at a LIFT — a `__lift_N` temp bound from a callee that returns its promoted
 //! local adopts the minted store as a named bind does (`Scopes::lift_set`).  The guard
 //! `tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft` says the values hold on

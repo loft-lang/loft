@@ -1285,6 +1285,25 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `v = "a"` in a later block was refused with *"Variable 'v' cannot change type"*, and so was a list of another kind.  The
 later one is a variable of its own, as it was already for a name bound without a type (loft#3661).
 
+**A list built from a slice of itself in a loop keeps its items.**  `v = [for t in v[0..len(v) - 1] { t }]` inside a
+loop gave an empty list from the second round on, with any form of slice, and said nothing (loft#3665).
+
+**A list joined with itself in an arm or a block in a loop keeps its items.**  `g = if c { [8] } else { g + [i] }` left
+only the items joined last from the second round on, and so did the same in a `match` arm, in `{ g + [i] }`, with
+the list last and with a slice of it.  The plain `g = g + [i]` was right (loft#3679).
+
+**A guarded arm covers none of its variants.**  In `match c { Red | Blue if x => 1, Red => 2, Green => 3 }` the guard
+can say no for `Blue`, which then has no arm.  The match compiled and answered null; it is refused now, with
+`missing: Blue`, as it always was for `Red`.  Add an arm for the variant, or `_ =>` (loft#3680).
+
+**An arm that can never run is reported for every kind of value.**  `unreachable-match-arm` was given for a repeated
+variant only.  It is given now for a number, text, character, boolean, decimal or `null` an earlier arm already
+takes, a value or range inside an earlier range, and the same in a tuple, a record or a variant's fields.  The
+message names the pattern: `an earlier arm already takes `2..=4`` (loft#3669).
+
+**A long chain of `else if` runs interpreted as it does compiled.**  From 1,000 arms on the interpreter
+stopped with an internal error; the compiler refuses such a chain past 1,200.
+
 **A function that answers a list inside a member of its argument answers a copy.**  Where two structs
 contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, up: Bx? }`),
 `fn f(b: Bx) -> vector<integer> { b.inn.ps }` handed up the list of `b` itself, and an append to the answer

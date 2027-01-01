@@ -17,7 +17,6 @@ fn loft() -> Command {
         .env("LOFT_NATIVE_NO_CACHE", "1")
         .env_remove("LOFT_NO_FILE_HOLD")
         .env_remove("LOFT_NO_INLINE_READER")
-        .env_remove("LOFT_NO_TYPED_READ")
         .env_remove("LOFT_HOIST_VERIFY");
     cmd
 }

@@ -171,6 +171,7 @@ scripts/chain_times.py	--help
 scripts/chain_times_test.py	--help
 scripts/check-registry-heartbeat.py	--help
 scripts/check-release-published.py	--help
+scripts/checker_control.py	--help
 scripts/ci_shards.py	--help
 scripts/ci_test_leg.sh	--help
 scripts/claim.py	--help
@@ -227,6 +228,10 @@ scripts/loop_marks.py	--help
 scripts/manifest_names.py	check
 scripts/misuse_census.py	--help
 scripts/native_cache_prune.py	--help
+scripts/night.py	--help
+scripts/nightly_plan.py	--help
+scripts/nightly_report.py	--help
+scripts/nightly_test.py	--help
 scripts/null_text_matrix.py	--help
 scripts/nullable_road.py	--help
 scripts/offer_queue.py	--help

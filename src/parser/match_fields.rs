@@ -1075,6 +1075,7 @@ impl Parser {
 
         let mut arm_at = None;
         while self.arm_follows(&mut arm_at) {
+            let arm_pos = *self.lexer.peek_pos();
             let cover = self.peek_scalar_cover(subject_type);
 
             // Parse pattern: literal, `true`, `false`, `_`, `name @ pattern`, or string.
@@ -1168,6 +1169,7 @@ impl Parser {
             if is_wildcard && guard_opt.is_none() {
                 has_wildcard = true;
             }
+            self.warn_unreachable(&covers, std::slice::from_ref(&cover), &arm_pos);
             if guard_opt.is_none() {
                 covers.push(cover);
             }

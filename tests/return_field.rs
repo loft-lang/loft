@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: counts the Rust writer's return-field censuses — its `--native` runs as `--native-rust` until then.
 //! `(R-ReturnField)` (`@FR-R-ReturnField`) — the returned field of an owned local is the
 //! local's store handed over at the field's position.  The guard
 //! `tests/scripts/a-returned-field-of-an-owned-local-hands-its-store-over.loft` says the

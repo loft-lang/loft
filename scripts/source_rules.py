@@ -7,7 +7,7 @@
     scripts/source_rules.py RULE…      # these
     scripts/source_rules.py --list     # the rules, and the Rust test that also holds each
 
-A Rust test holds every one of them, and is the authority: it also re-pins a count that fell.
+A Rust test holds all but `library-files`, and is the authority: it also re-pins a count that fell.
 But a Rust test is reached after the compiler and an hour of queue, so a broken rule shows here
 first.  The lists of words are read out of the Rust tests, and source_rules_test.py asks this
 file the examples that the Rust tests ask theirs.
@@ -24,7 +24,7 @@ RULES = {}
 
 
 def rule(name, test):
-    """Register a rule, with the Rust test that holds the same."""
+    """Register a rule, with the Rust test that holds the same, or the test of this file."""
     def keep(fn):
         RULES[name] = (fn, test)
         return fn
@@ -337,6 +337,44 @@ def ci_windows():
     """A new job runs on Windows, or says `# @windows-exempt: <why>` under its name."""
     now = {f: len(uncovered_jobs(text(f))) for f in files(".github/workflows", ends=(".yml",))}
     return moved({f: n for f, n in now.items() if n}, "src/platform_census_ci.baseline", BLESS_CENSUS)
+
+
+def uses(path):
+    """The files and packages the loft file `path` names with `use`."""
+    return set(re.findall(r"(?m)^(?:pub\s+)?use\s+(\w+)", text(path)))
+
+
+def named_from(start, own):
+    """What `start` reaches by `use`: its package's files (`own`), and the other names on the way."""
+    seen, others, todo = set(), set(), [start]
+    while todo:
+        name = todo.pop()
+        if name in own and name not in seen:
+            seen.add(name)
+            todo += uses(own[name])
+        elif name not in own:
+            others.add(name)
+    return seen, others
+
+
+@rule("library-files", "scripts/source_rules_test.py: test_each_rule_can_fail")
+def library_files():
+    """A file of a library in lib/ is named from the library's entry file, by `use`, itself or by
+    way of another: a program that takes the library by its name finds no other file."""
+    out = []
+    for toml in files("lib", ends=("/loft.toml",)):
+        home = toml.removesuffix("/loft.toml")
+        entry = re.search(r'(?m)^entry\s*=\s*"(.*?)"', text(toml))
+        entry = f"{home}/{entry[1]}" if entry else f"{home}/src/{Path(home).name}.loft"
+        own = {Path(f).stem: f for f in files(f"{home}/src", ends=(".loft",))}
+        found, given = named_from(Path(entry).stem, own)
+        for name, at in re.findall(r'(?m)^(\w+)\s*=\s*\{\s*path\s*=\s*"(.*?)"', text(toml)):
+            given |= {name} | {f.stem for f in (ROOT / home / at / "src").glob("*.loft")}
+        for name in sorted(set(own) - found):
+            # One that needs a package the library does not have is taken by its path (`--lib <dir>/src`).
+            if named_from(name, own)[1] <= given:
+                out.append(f"{own[name]}: {entry} does not name it, add `use {name};` there")
+    return out
 
 
 def main(argv=None):

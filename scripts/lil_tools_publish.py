@@ -36,8 +36,11 @@ with the loft of that source stamp (`selfhost/bench/tool_state.py`).  With it a 
 edited the tool builds the edited files alone.
 
 And `objects-<tool>-linux-x86_64.tar.gz`: the objects the newest build of the tool linked.  A
-build in the workflow starts with those of all tools, so C that did not change, or that another
-tool came to before, is not compiled again.  These two are the names whose content is replaced.
+build in the workflow starts with those of all tools, and takes over those of a build beside it as
+soon as they are offered, so C that did not change, or that another tool came to before, is not
+compiled again.  They are offered before the tool is tested: an object is found by the C it was
+made from, so it holds whether the tool does or not.  These two are the names whose content is
+replaced.
 
 Refused: a checkout with uncommitted changes, a commit that is not pushed, a compiler built from
 other sources, and a file that names the home directory it was built in.
@@ -54,6 +57,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -61,12 +65,13 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lil_tools_fetch  # noqa: E402
 from lil_tools_fetch import (ROOT, REPO, Refused, _no_start, _out, asset_of, download, get_loft,  # noqa: E402
-                             objects_asset, scratch, state_asset)
+                             objects_asset, scratch, state_asset, version_of)
 import tool_state  # noqa: E402
 import tool_tests  # noqa: E402
 
 TAG = "tools"
 ENV = {"LOFT_NO_WARNINGS": "1"}
+LOOK_AGAIN_SECONDS = 20  # between two looks for the objects of a build beside this one
 
 
 def is_offered(key):
@@ -135,11 +140,11 @@ def build(name, loft):
     if is_offered(key) and (opts["ship"] or is_there(os.path.basename(state_file(name)))):
         print(f"{key}: offered already, not built")
         return
-    if os.environ.get("CI") and not opts["ship"]:
-        take_objects(name)
     begin = time.monotonic()
-    exe = scratch.cached_tool(ROOT, loft, src, {**env, "LOFT_BUILD_TIMES": "1"}, timeout=3600, **opts)
-    seconds = time.monotonic() - begin
+    with objects_of_others(name) if os.environ.get("CI") and not opts["ship"] else contextlib.nullcontext():
+        begin = time.monotonic()
+        exe = scratch.cached_tool(ROOT, loft, src, {**env, "LOFT_BUILD_TIMES": "1"}, timeout=3600, **opts)
+        seconds = time.monotonic() - begin
     if os.path.basename(os.path.dirname(exe)) != key:
         sys.exit(f"{exe} was built under another key than {key}")
     print(f"{key}: built")
@@ -167,21 +172,46 @@ def objects_file(name):
     return os.path.join(ROOT, "target", "tool-state", objects_asset(name))
 
 
-def take_objects(name):
-    """Lay the objects of every tool's newest build where the build of `name` looks for its own."""
+def take_objects(name, tools, seen):
+    """Lay the offered objects of `tools` where the build of `name` looks for its own, before each
+    compile; `seen` says for each tool which file was taken already."""
     with tempfile.TemporaryDirectory() as tmp:
-        for tool, row in scratch.tools().items():
-            if row["tier"] == "ship":
-                continue  # built as one program: it leaves no objects per file
+        for tool in tools:
             packed = os.path.join(tmp, tool)
             try:
-                if download(objects_asset(tool), packed, replaced=True):
+                version = version_of(objects_asset(tool))
+                if tool in seen and version == seen[tool]:
+                    continue
+                if version is not None and download(objects_asset(tool), packed, replaced=True):
                     count = tool_state.place_objects(ROOT, scratch.tools()[name]["source"], packed)
-                    print(f"{name}: {count} objects more from the last build of {tool}")
+                    print(f"{name}: {count} objects more from the last build of {tool}", flush=True)
                 else:
-                    print(f"{name}: no objects of {tool} are offered")
-            except (Refused, tool_state.Unfit) as e:  # they are compiled here
-                print(f"{name}: no objects of {tool}: {e}")
+                    print(f"{name}: no objects of {tool} are offered", flush=True)
+                seen[tool] = version
+            except (Refused, tool_state.Unfit, OSError) as e:  # they are compiled here
+                print(f"{name}: no objects of {tool}: {e}", flush=True)
+
+
+@contextlib.contextmanager
+def objects_of_others(name):
+    """The objects of every tool's newest build, and while the block runs those each other build
+    offers meanwhile: the tools share most of their files, and are built at the same time."""
+    # One built as one program leaves no objects per file.
+    tools = [tool for tool, row in scratch.tools().items() if row["tier"] != "ship"]
+    seen, done = {}, threading.Event()
+    take_objects(name, tools, seen)
+
+    def watch():
+        while not done.wait(LOOK_AGAIN_SECONDS):
+            take_objects(name, [tool for tool in tools if tool != name], seen)
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        done.set()
+        watcher.join()
 
 
 def keep_objects(name):
@@ -314,6 +344,21 @@ def candidates(loft, only):
             yield from ((key, exe) for key, exe in scratch.local_builds(ROOT, loft, name) if os.path.isfile(exe))
 
 
+def replace(name, packed, o, head):
+    """Upload the file `packed` of the tool `name`, where there is one, in the place of the one before."""
+    if o.only not in (None, name) or not os.path.isfile(packed):
+        return
+    said = f"{os.path.basename(packed)}: {os.path.getsize(packed) >> 20} MB"
+    if o.dry_run:
+        print(f"{said}, would be uploaded")
+        return
+    try:
+        out_of(["gh", "release", "upload", TAG, packed, "-R", REPO, "--clobber"])
+        print(f"{said}, uploaded for {head[:10]}", flush=True)
+    except Refused as e:  # the tool itself is offered: no failed build
+        print(f"{said}, not uploaded: {e}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
@@ -343,6 +388,8 @@ def main():
         sys.exit(f"a build is offered from Ubuntu {oldest}, the oldest system it has to run on, where it is tested")
     there = json.loads(out_of(["gh", "release", "view", TAG, "-R", REPO, "--json", "assets"]))["assets"]
     names = {a["name"] for a in there}
+    for name in scratch.tools():
+        replace(name, objects_file(name), o, head)  # first: a build beside this one waits for none
     refused, held = 0, set()
     with tempfile.TemporaryDirectory() as tmp:
         for key, exe in candidates(os.path.abspath(o.loft), o.only):
@@ -375,17 +422,9 @@ def main():
                     print(f"{key}: its times uploaded")
                 except Refused as e:  # a figure lost is no failed build
                     print(f"{key}: its times were not uploaded: {e}")
-    for name, packed in ((n, f(n)) for n in scratch.tools() for f in (state_file, objects_file)):
-        if o.only in (None, name) and name not in held and os.path.isfile(packed):
-            said = f"{os.path.basename(packed)}: {os.path.getsize(packed) >> 20} MB"
-            if o.dry_run:
-                print(f"{said}, would be uploaded")
-                continue
-            try:
-                out_of(["gh", "release", "upload", TAG, packed, "-R", REPO, "--clobber"])
-                print(f"{said}, uploaded for {head[:10]}")
-            except Refused as e:  # the tool itself is offered: no failed build
-                print(f"{said}, not uploaded: {e}")
+    for name in scratch.tools():
+        if name not in held:
+            replace(name, state_file(name), o, head)
     if o.prune:
         # Listed again: a state that was replaced just now is new.
         there = json.loads(out_of(["gh", "release", "view", TAG, "-R", REPO, "--json", "assets"]))["assets"]

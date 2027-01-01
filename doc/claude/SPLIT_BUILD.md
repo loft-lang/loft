@@ -6,8 +6,8 @@
 Two ways a development build of a native program spends less of its time in the C compiler: the
 split build writes one C unit per source file and compiles only the units whose C changed; the
 per-file build also runs the compiler's front end per file, so an edit to one library file parses
-that file alone.  Both are for the edit–build–test loop.  `--ship`, a hosted unit, a page and a
-wasm module always build one unit.  The C backend itself: [C_BACKEND.md](C_BACKEND.md).
+that file alone.  Both are for the edit–build–test loop.  A hosted unit, a page and a wasm module
+always build one unit, and so does `--ship` unless it is asked for a number of them.  The C backend itself: [C_BACKEND.md](C_BACKEND.md).
 
 ## The split build: one unit per source file
 
@@ -16,8 +16,8 @@ change.  `LOFT_C_UNITS=1` writes one C unit per `.loft` file, plus a shared unit
 the cold runtime.  The C driver compiles each unit to an object and links the objects
 (`src/c/units.rs`, `c_driver::split_build`).  It is for DEVELOPMENT passes.  It gives up
 inlining between files and whole-program optimisation (`-flto`), so a program built this way
-can run somewhat slower.  `--ship`, a hosted unit, a page and a wasm module always build one
-unit, whatever the switch says.
+can run somewhat slower.  `--ship`, a hosted unit, a page and a wasm module build one unit with
+`LOFT_C_UNITS=1` too.
 
 - **What a unit holds:** its file's functions, and only the head items it names: types,
   tables, constants and prototypes, and what those name in turn.  Every unit carries the hot
@@ -60,7 +60,8 @@ unit, whatever the switch says.
   scope pass, its lints, its headers, the program closed (the whole-program rewrites, the types
   its bodies mint, its constants), the writing of its C, the C compiles and the link.  A run that
   listens to the bytecode generator (`compile::generation_is_observed`) generates the bytecode
-  too, and its line says `bytecode` instead.  Each part of the program begins where the one before it ended, so the lines together
+  too, and its line says `bytecode` instead.  So does one with a function whose
+  frame could pass 64 KiB, inside `program closed`: the generator measures it (@C149).  Each part of the program begins where the one before it ended, so the lines together
   are the total.  Each gives the phase's wall time, how many processes it ran and how many at
   once, the sum of their wall times (its ratio to the phase's is what running them side by side gained),
   their processor time, the largest peak resident size and the slowest process, and what was
@@ -68,6 +69,11 @@ unit, whatever the switch says.
   the whole build's wall time and the loft process's own processor time and peak.  On a first
   per-file build the library line says none ran: one front end reads every file.  Compare
   widths with `LOFT_C_UNITS_JOBS` (`src/build_times.rs`).
+- **A shipped program too large for the machine:** the C compiler's memory follows the size of
+  its unit, about 130 MB for each MB of C at `-O3`.  `--ship` with `LOFT_C_UNITS=<n>`, 2 or more,
+  divides the files over `n` units of about one size (`units::in_parts`).  Each is compiled as
+  `--ship` compiles, and nothing is inlined between them.  `scripts/ship_compare.py` builds
+  `lil_elab` so, and its table names the units.
 - **Switches:** `LOFT_C_UNITS=1` turns it on.  `LOFT_C_UNITS_JOBS=<n>` sets how many units
   compile at once (default 4, largest first); a single large build sets it to its cores.
 - **Guards:** `units::tests` (the cut, the linkage, the state check),

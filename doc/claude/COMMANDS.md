@@ -84,9 +84,8 @@ make suite ARGS="@FR-B-Copy --mode both-c" # the LANGUAGE SUITE (loft-lang/loft-
                                          #   tests/common/corpus.rs — the one list
 make release-gate                        # every nightly against THIS commit in ONE CI run, one
                                          #   verdict — the release evidence (`release-checklist`
-                                         #   reads it by HEAD's sha).  The 03:00 daily starts
-                                         #   03:34–14:45 UTC on whatever main was; this does not
-                                         #   excuse a red nightly — fix those the day they appear
+                                         #   reads it by HEAD's sha).  This does not excuse a red
+                                         #   nightly run (`nightly.yml`, 20:00 UTC) — fix it the same day
 scripts/weekly.py                        # the work that is due every week: what is overdue, and its command
 scripts/integration.py update            # merge integration-ready and the suite commit it pins,
                                          #   then fetch its loft and check tools; `check` checks
@@ -165,11 +164,11 @@ make alloc-census                        # what each bench routine asks of the O
                                          #   with the loft line that calls; 20 s, in `make ci` and on
                                          #   the PR.  ARGS="--libs" adds the library benches;
                                          #   `-bless` rewrites the table (PERFORMANCE.md)
-make walk-census                         # which LOOPS still step plainly: each selfhost entry
-                                         #   program's walks left on the run-time table against
-                                         #   `bench/portal/walk_census.tsv` — a new one fails (a change
-                                         #   proves less; R-WalkPlain); two minutes, on the PR.
-                                         #   `-bless` records a deliberate loss
+make walk-census                         # which LOOPS still step plainly: main's compiler and this one
+                                         #   read the same selfhost entry programs, and a walk only
+                                         #   this one leaves on the run-time table fails (a change
+                                         #   proves less; R-WalkPlain); on the PR, and nothing to do
+                                         #   without a change of the compiler.  ARGS="--base <ref>"
 scripts/return_matrix.py run --backend both # THE RETURN MATRIX (@PLN236): each way of returning with
                                          #   each kind of `T?` result, the answer from a model;
                                          #   `cell <kind.origin.way>` one cell alone, `gate` against

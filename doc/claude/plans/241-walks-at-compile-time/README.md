@@ -23,8 +23,8 @@ off it.
 - `doc/claude/DESIGN_DECISIONS_COLLECTIONS.md` `@C195` — the table serves only what the compiler
   cannot prove.
 - `doc/claude/BOTH_BACKEND_WALK_SWITCHES.md` — every `LOFT_NO_WALK_*` switch.
-- The walk census (`scripts/walk_census.py`, `make walk-census`, baseline
-  `bench/portal/walk_census.tsv`) holds the count of table walks on every PR.
+- The walk census (`scripts/walk_census.py`, `make walk-census`) compares the table walks of the same
+  programs with those of `main`'s compiler on every PR.
 
 This file is a closure record only.
 

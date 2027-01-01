@@ -38,8 +38,6 @@
 name: consumer-main-health
 
 on:
-  schedule:
-    - cron: '15 6 * * *'   # after lib-main-health (05:45)
   workflow_dispatch:
     inputs:
       consumers:
@@ -58,6 +56,9 @@ on:
       parallel:
         description: 'at most this many consumers at once'
         type: number
+      report_only:
+        description: 'Set by nightly.yml: a red job is reported and does not make the run red'
+        type: boolean
     secrets:
       CONSUMER_TOKEN:
         description: 'read access to the private consumer; absent = that consumer is skipped with a notice'
@@ -78,6 +79,7 @@ jobs:
     # read the job as `consumer-main-health.yml / dryopea` instead of the matrix's five
     # values run together.
     name: ${{ matrix.name }}
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     timeout-minutes: 120   # dryopea's suite alone runs past ten minutes
     strategy:

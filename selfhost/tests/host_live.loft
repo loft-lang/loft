@@ -107,5 +107,6 @@ pub fn holds(part: text) {
   _ = delete(out_bin);
   _ = rmdir(d);
 
+  assert(!rr.timed_out, "the part `{part}` of host_call_live was stopped after its 180 s, so nothing is known of its calls:\n{rr.stdout}\n{rr.stderr}");
   assert(rr.ok && rr.stdout.contains("host_call_live:"), "the part `{part}` of host_call_live failed ({rr.code}):\n{rr.stdout}\n{rr.stderr}");
 }

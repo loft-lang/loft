@@ -9,10 +9,17 @@
 // HOLDS: every call of every case; a file that lost its cases fails its count.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
 use called;
+use process;
 
 // C libraries and shims bound with `#c`, on both backends: what crosses, what a declaration is refused for, and the
 // databases behind one interface.
-fn test_what_a_c_binding_carries() { called::holds("calls_bindings", 35); }
+fn test_what_a_c_binding_carries() {
+  // The library that `lcabi` binds is not in the repository.
+  make: process::Command = "make {process::flag("-C")} {process::path("{source_dir()}/../../tests/fixtures/c_abi")}";
+  built = make.run(timeout: 60000);
+  assert(built.ok, "the C library of tests/fixtures/c_abi does not build:\n{built.stderr}");
+  called::holds("calls_bindings", 35);
+}
 
 // A package with C of its own: its tests on both backends, and a program that carries that C in its one file.
 fn test_a_package_brings_its_own_c() { called::holds("calls_of_c", 2); }

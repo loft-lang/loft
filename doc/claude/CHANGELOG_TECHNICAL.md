@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The walk census compares two compilers, not today's sources with a table (@PLN241)
+
+`scripts/walk_census.py` gives the self-hosted compiler's entry programs, as they are in the tree, to the loft of the
+commit of `main` the tree stands on and to the tree's own.  A walk that only the second leaves on the run-time table fails
+(`@FR-R-WalkPlain`); a loop nobody proves is in both, so new code turns nothing red.  A function the older loft does not
+read, because the source uses a newer rule, is printed as not compared.  Without a change of the compiler there is nothing
+to run.  `bench/portal/walk_census.tsv`, `--bless` and `make walk-census-bless` are gone.
+
 ### A closure is handed over through a function value (loft#3441)
 
 `a = w(f)` with `a` outliving `f` (`@FR-L-CapOwn`), both halves.  A function that takes and answers closures and is made a

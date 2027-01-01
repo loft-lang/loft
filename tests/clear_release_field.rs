@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: reads the Rust runtime's [clear] trace line — its `--native` runs as `--native-rust` until then.
 //! `@FR-H-ClearRelease` — clearing a vector FIELD of a multi-field record releases what its
 //! elements own, on both backends.
 //!
