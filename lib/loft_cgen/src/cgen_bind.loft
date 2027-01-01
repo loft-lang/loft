@@ -16,7 +16,6 @@ use binds;
 use bgen_set;
 use lower;
 use loop_shape;
-use cgen_fn;
 use cgen_lazy;
 use cgen_tables;
 use cgen_ask;
@@ -175,7 +174,7 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
   if loop_shape::unspan(value) == NdNull {
     line(w, ind, "{r} = loft_ref_null(cx);");
   } else {
-    e = cgen_fn::expr(x, w, value, ind);
+    e = x.up.expr(x, w, value, ind);
     f = &b.data.bodies[w.index]!.variables;
     line(w, ind, "{r} = {as_ref(w, e)};");
   }
@@ -190,7 +189,7 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
     src = if releases { slot_self_step(b, value, var) } else { null };
     stp_c = type_number(x, stp);
     if src != null {
-      moved = cgen_fn::expr(x, w, src!, ind);
+      moved = x.up.expr(x, w, src!, ind);
       line(w, ind, "loft_slot_move(cx, loft_types, {stp_c}, {cell}, {as_ref(w, moved)});");
       flush(w, ind);
       return;
@@ -353,7 +352,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       if first && member >= 0 && len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null && (env_variable("LOFT_C_OWN_TUPLE_MEMBER_BIND") ?? "") == "" {
         bytes = b.data.definitions[member]!.known_type;
         cgen_tables::copy_type(x, bytes);
-        e = cgen_fn::expr(x, w, value, ind);
+        e = x.up.expr(x, w, value, ind);
         f = &b.data.bodies[w.index]!.variables;
         r = temp(w, "ref");
         line(w, ind, "{r} = {as_ref(w, e)};");
@@ -398,7 +397,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       return;
     }
     bytes = b.data.definitions[record]!.known_type;
-    e = cgen_fn::expr(x, w, value, ind);
+    e = x.up.expr(x, w, value, ind);
     f = &b.data.bodies[w.index]!.variables;
     r = temp(w, "ref");
     old = temp(w, "ref");
@@ -460,7 +459,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     if in_place {
       w.callref_buf = name;
     }
-    e = cgen_fn::expr(x, w, value, ind);
+    e = x.up.expr(x, w, value, ind);
     f = &b.data.bodies[w.index]!.variables;
     w.callref_buf = "";
     line(w, ind, "{src_held} = {as_ref(w, e)};");
@@ -511,7 +510,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   if call_copy_ok {
     bytes = b.data.definitions[record]!.known_type;
     frees = call_copy_frees;
-    e = cgen_fn::expr(x, w, value, ind);
+    e = x.up.expr(x, w, value, ind);
     f = &b.data.bodies[w.index]!.variables;
     r = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");
@@ -573,7 +572,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   decided_copy = if first { tuple_elem_copy || binds::first_bind_copies_projection(b, f, var, value) } else { arm == "R2d" && binds::is_copyable_projection(b, value) };
   if decided_copy && hd != null {
     bytes = b.data.definitions[hd!]!.known_type;
-    e = cgen_fn::expr(x, w, value, ind);
+    e = x.up.expr(x, w, value, ind);
     f = &b.data.bodies[w.index]!.variables;
     r = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");
@@ -591,7 +590,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
   // (`@FR-H-FreeTwice`).
   if !first && hd != null && binds::reads_var(value, var) && binds::owns_displaced_store(b, f, var, value) && binds::answers_a_view_to_copy(b, x.ops, d, f, value) {
     bytes = b.data.definitions[hd!]!.known_type;
-    e = cgen_fn::expr(x, w, value, ind);
+    e = x.up.expr(x, w, value, ind);
     r = temp(w, "ref");
     old = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");
@@ -635,7 +634,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     if !(v_arg && entry == null) && compound && binds::owns_displaced_store(b, f, var, value) && rb_free != "none" {
       old = temp(w, "ref");
       line(w, ind, "{old} = {name};");
-      cgen_fn::assign(x, w, value, name, "ref", ind);
+      x.up.assign(x, w, value, name, "ref", ind);
       f = &b.data.bodies[w.index]!.variables;
       keep = "{old}.store_nr != {name}.store_nr";
       if v_arg && entry != null {
@@ -650,6 +649,6 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       return;
     }
   }
-  cgen_fn::assign(x, w, value, name, "ref", ind);
+  x.up.assign(x, w, value, name, "ref", ind);
   flush(w, ind);
 }

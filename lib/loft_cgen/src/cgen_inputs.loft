@@ -7,7 +7,6 @@
 // (`twin_inputs`), and its ranged variant's seeds (`twin_seeds`, `scalar_inputs_ranged`).
 
 use ir;
-use cgen_fn;
 use cgen_hoist;
 use cgen_types;
 use loop_shape;
@@ -145,7 +144,7 @@ pub fn twin_inputs(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer
     };
     kept = w.pending;
     w.pending = [];
-    e = cgen_fn::expr(x, w, over, ind);
+    e = x.up.expr(x, w, over, ind);
     inner = w.pending;
     w.pending = kept;
     for t in inner {

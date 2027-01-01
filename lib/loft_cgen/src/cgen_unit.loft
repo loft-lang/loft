@@ -14,8 +14,8 @@
 use cgen_transient;
 use ir;
 use component_rows;
-use cgen;
 use cgen_fn;
+use cgen_refop;
 use cgen_clibs;
 use cgen_names;
 use cgen_natives;
@@ -42,6 +42,16 @@ use cgen_link;
 use cgen_seen;
 use cgen_ask;
 use cgen_typedefs;
+use opt_apart_records;
+use opt_apart_value;
+use opt_decode_view;
+use opt_destination;
+use opt_range;
+use opt_ranged_call;
+use opt_transient;
+use opt_vr_layout;
+use opt_writes;
+use own;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -65,59 +75,6 @@ pub struct LeftOut {
 
 fn not_carried(why: text) -> Assembled {
   Assembled { defines: "", written: "", refused: why, fns: [] }
-}
-
-// `always_inline_body`: the storage of a frame wrapper's body.
-fn body_storage(storage: text) -> text {
-  if storage == "static inline" {
-    return "LOFT_HOT_INLINE";
-  }
-  if storage.starts_with("static /*loft_hot:") && storage.ends_with("*/") {
-    d = storage["static /*loft_hot:".size()..storage.size() - 2];
-    return "static /*loft_hot_body:{d}*/";
-  }
-  storage
-}
-
-// A parameter list's names, in order (`framed`'s `args`).
-fn arg_names(list: text) -> vector<text> {
-  out: vector<text> = [];
-  if list == "void" {
-    return out;
-  }
-  for raw in list.split(',') {
-    p = raw.trim();
-    at = 0;
-    for c in p {
-      if c == ' ' || c == '*' {
-        at = c#index + 1;
-      }
-    }
-    out += [p[at..p.size()]];
-  }
-  out
-}
-
-
-// `framed`'s wrapper body: the frame pushed, the texts' hold mark, the call of the body.
-// `dv_frame`: the frame a `@FR-R-DecodeView` root names for the length of its call ("" none).
-pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
-  push = cgen_fn::frame_push(x, d) + "    LOFT_HOLD_MARK(hm);\n";
-  release = "";
-  // A frame that registers a walk raises the depth, so a callee's walk never ends its
-  // caller's walks (`@FR-I-Position`).
-  if wr.text.contains("loft_walk_begin(") {
-    push += "    uint32_t wm = ++cx->walk_depth;\n";
-    release += "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n";
-  }
-  call = "{wr.name}__fr({arg_names(wr.list).join(", ")})";
-  // `@FR-R-DecodeView`: the frame a root's spans read, named for the call and given back after.
-  dv_enter = if dv_frame == "" { "" } else { "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {dv_frame};\n" };
-  dv_leave = if dv_frame == "" { "" } else { "    cx->dv_frame = dvo;\n" };
-  if wr.ret == "void" {
-    return "{push}{dv_enter}    {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n";
-  }
-  "{push}{dv_enter}    {wr.ret} r = {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n    return r;\n"
 }
 
 // `resolve_hot_helpers`: the helper markers resolved — `static inline` / `LOFT_HOT_INLINE` for a
@@ -585,13 +542,13 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   }
   // A split body keeps the wrapper's storage: its parts are not one unit with it.
   // A split body, and one on a call cycle, keep the wrapper's storage (`on_call_cycle`).
-  storage = if wr.split || on_call_cycle(x, t.d) { wr.storage } else { body_storage(wr.storage) };
+  storage = if wr.split || on_call_cycle(x, t.d) { wr.storage } else { cgen_fn::body_storage(wr.storage) };
   x.gen_decls += ["{storage} {wr.ret} {wr.name}__fr({wr.list});\n"];
   p.protos += ["{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n"];
   x.gen_bodies += [if sfile != null { wrap_split_fn(sfile, wr.text) } else { "\n{wr.text}" }];
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };
   dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.bodies[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_ask::c_ranks(x, t.d)[dv_root]!) };
-  wbody = "{wr.storage} {wr.ret} {wr.name}({wr.list}) {{\n{wrapper(x, t.d, wr, dv_frame)}}}\n";
+  wbody = "{wr.storage} {wr.ret} {wr.name}({wr.list}) {{\n{cgen_fn::wrapper(x, t.d, wr, dv_frame)}}}\n";
   p.bodies += [if sfile != null { wrap_split_fn(sfile, wbody) } else { "\n{wbody}" }];
   ""
 }
@@ -785,7 +742,7 @@ fn reads_data(b: ir::Bundle, reached: vector<boolean>) -> boolean {
 }
 
 pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: boolean, roots_in: vector<integer>, head: text, names: text, max_depth: integer) -> Assembled {
-  x = cgen::new_cx_with_placed(b, st, split);
+  x = new_cx_with_placed(b, st, split);
   if max_depth <= 0 {
     x.whole = true;
   }
@@ -830,7 +787,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     marks_bodies = len(x.gen_bodies);
     ps_protos = "";
     ps_bodies = "";
-    ps_why = cgen_decode_structure::functions(x, ps_protos, ps_bodies);
+    ps_why = cgen_fn::functions(x, ps_protos, ps_bodies);
     if ps_why == "" {
       pieces.protos = [ps_protos];
       pieces.bodies = [ps_bodies];
@@ -1257,4 +1214,91 @@ fn nests_to(ts: vector<ir::DbType>, tp: integer, target: integer, seen: vector<i
     }
   }
   false
+}
+
+pub fn new_cx(b: ir::Bundle) -> Cx {
+  new_cx_with_placed(b, per_file::empty_placed_state(), false)
+}
+
+pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: boolean) -> Cx {
+  Cx {
+    b: b,
+    p: opt_non_sentinel::new_proof(b),
+    c: opt_range::new_calls(),
+    dups: cgen_names::duplicate_fn_names(b),
+    gains: opt_ranged_call::new_gains(b),
+    twins: [],
+    work_twins: [for _ in 0..len(b.data.definitions) { 0 }],
+    why_work: "",
+    writes: opt_writes::new_writes(b),
+    ops: own::ops_of(b),
+    sigs: [],
+    sigs_buf: [],
+    ap_windows: [for _ in 0..len(b.data.definitions) { -1 }],
+    loop_callees: [for _ in 0..len(b.data.definitions) { false }],
+    guards_marked: [for _ in 0..len(b.data.definitions) { false }],
+    v_state: [],
+    v_leaves: [],
+    v_parts: [],
+    v_pres: [],
+    v_sites: [],
+    dc_numbered: [for _ in 0..len(b.data.definitions) { false }],
+    apr: opt_apart_records::no_plan(),
+    ap2: opt_apart_value::no_plan(),
+    tr: opt_transient::no_state(),
+    vr: opt_vr_layout::no_records(),
+    vr_marked: [],
+    dest_memo: opt_destination::new_memo(),
+    tuples: [],
+    tuple_casts: [],
+    lazy: -1,
+    gen_decls: [],
+    gen_bodies: [],
+    tables: new_tables(b),
+    fn_values: [for _ in 0..len(b.data.definitions) { false }],
+    shows: [for _ in 0..len(b.types) { false }],
+    swap_worlds: [for _ in 0..len(b.types) { false }],
+    unicode: [],
+    consts: [for _ in 0..len(b.data.definitions) { false }],
+    eqs: [for _ in 0..len(b.types) { false }],
+    threads: false,
+    par_sites: 0,
+    sers: [for _ in 0..len(b.types) { false }],
+    sidecars: [for _ in 0..len(b.types) { false }],
+    open_sidecars: [for _ in 0..len(b.types) { false }],
+    open_named: false,
+    upgrades: [for _ in 0..len(b.types) { false }],
+    lazy_fetchers: 0,
+    sql_plans: [for _ in 0..len(b.types) { false }],
+    delivers: [for _ in 0..len(b.types) { false }],
+    dlv_descs: [for _ in 0..len(b.types) { "" }],
+    dlv_flat: [for _ in 0..len(b.types) { false }],
+    dlv_flats: [for _ in 0..len(b.types) { "" }],
+    main_dir: opt_names::main_dir(b),
+    std_dir: cgen_names::std_dir(b),
+    file_names: [],
+    tids: cgen_names::type_idents_for(b, placed),
+    cycles: [for _ in 0..len(b.data.definitions) { 0 }],
+    cids: cgen_names::const_idents(b, placed),
+    dv: opt_decode_view::no_plan(),
+    ps: opt_decode_structure::no_plan(),
+    split_units: split,
+    // An app is shipped, whatever it was asked with.
+    whole: ir::shipped_units() || b.target == ir::DEVICE,
+    per_file: placed.per_file,
+    placed: placed,
+    tp_ids: [],
+    parse_ids: [],
+    fn_ids: [],
+    seed: if split { cgen_link::read_seed() } else { cgen_link::empty_seed() },
+    up: Writers {
+      expr: cgen_fn::expr,
+      stmt: cgen_fn::stmt,
+      assign: cgen_fn::assign,
+      op_call: cgen_fn::op_call,
+      plain_call: cgen_fn::plain_call,
+      write_transient_body: cgen_fn::write_transient_body,
+      ref_operator: cgen_refop::ref_operator,
+    },
+  }
 }

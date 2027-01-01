@@ -7,7 +7,6 @@
 
 use ir;
 use cgen_tables;
-use cgen_fn;
 use cgen_apart;
 use cgen_names;
 use cgen_hoist;
@@ -90,10 +89,10 @@ pub fn open_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
   pv = "pv{n}";
   w.decls += ["loft_win {win} = {{ 0, 0, 0, 0, 0xFFFF }};"];
   w.decls += ["loft_ref {pv} = {{ 0xFFFF, 0, 0, 0 }};"];
-  vector = as_ref(w, cgen_fn::expr(x, w, p.vector, ind));
+  vector = as_ref(w, x.up.expr(x, w, p.vector, ind));
   line(w, ind, "{pv} = {vector};");
   // The trip count: the range's end less its start, plus one for an inclusive range.
-  hi = as_int(w, cgen_fn::expr(x, w, p.hi, ind));
+  hi = as_int(w, x.up.expr(x, w, p.hi, ind));
   lo = if p.next_var >= 0 { w.names[p.next_var]! } else { "loft_add(cx, {w.names[p.index_var]!}, INT64_C(1))" };
   flush(w, ind);
   line(w, ind, "loft_vec_reserve_more(cx, {pv}, loft_mul(cx, loft_add(cx, loft_sub(cx, {hi}, {lo}), INT64_C({if p.inclusive { 1 } else { 0 }})), INT64_C({p.pushes})), {p.size});");
@@ -151,7 +150,7 @@ fn deep_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
   pv = "pv{n}";
   w.decls += ["loft_win {win} = {{ 0, 0, 0, 0, 0xFFFF }};"];
   w.decls += ["loft_ref {pv} = {{ 0xFFFF, 0, 0, 0 }};"];
-  vector = as_ref(w, cgen_fn::expr(x, w, vectors[0], ind));
+  vector = as_ref(w, x.up.expr(x, w, vectors[0], ind));
   line(w, ind, "{pv} = {vector};");
   flush(w, ind);
   line(w, ind, "{win} = loft_win_of(cx, {pv}, {sizes[0]});");
@@ -258,7 +257,7 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
   done = true;
   win = w.windows[held].name;
   pv = w.windows[held].pv;
-  val = cgen_fn::expr(x, w, args[len(args) - 1], ind);
+  val = x.up.expr(x, w, args[len(args) - 1], ind);
   put = "loft_win_put1";
   bits = "";
   if name == "OpPushInt" {
@@ -313,13 +312,13 @@ pub fn fill_head(x: Cx, w: W, lp: ir::Block, ind: integer) -> text {
   if hdr == "" {
     return "";
   }
-  lo = if f.next_var >= 0 { w.names[f.next_var]! } else { as_int(w, cgen_fn::expr(x, w, counter_step(x, f.index_var), ind)) };
-  base = if f.has_base { as_int(w, cgen_fn::expr(x, w, f.nodes[3]!, ind)) } else { "(int64_t) 0" };
-  hi = as_int(w, cgen_fn::expr(x, w, f.nodes[1]!, ind));
-  value = cgen_fn::expr(x, w, f.nodes[2]!, ind);
+  lo = if f.next_var >= 0 { w.names[f.next_var]! } else { as_int(w, x.up.expr(x, w, counter_step(x, f.index_var), ind)) };
+  base = if f.has_base { as_int(w, x.up.expr(x, w, f.nodes[3]!, ind)) } else { "(int64_t) 0" };
+  hi = as_int(w, x.up.expr(x, w, f.nodes[1]!, ind));
+  value = x.up.expr(x, w, f.nodes[2]!, ind);
   func = "loft_vh_fill_{f.kind}";
   val = if f.kind == "f64" { as_float(w, value) } else if f.kind == "f32" { as_single(w, value) } else { as_int(w, value) };
-  bound = if f.has_bound { as_int(w, cgen_fn::expr(x, w, f.nodes[len(f.nodes) - 1]!, ind)) } else { "" };
+  bound = if f.has_bound { as_int(w, x.up.expr(x, w, f.nodes[len(f.nodes) - 1]!, ind)) } else { "" };
   if w.why != "" {
     return "";
   }
@@ -339,13 +338,13 @@ pub fn fill_head(x: Cx, w: W, lp: ir::Block, ind: integer) -> text {
 // inclusive range's step past `hi` is the loop's own (`@FR-I-RangeIncl`).
 pub fn fill_tail(x: Cx, w: W, lp: ir::Block, ind: integer) {
   f = opt_fill::fill_loop(x.b, lp) ?? return;
-  hi = as_int(w, cgen_fn::expr(x, w, f.nodes[1]!, ind + 1));
+  hi = as_int(w, x.up.expr(x, w, f.nodes[1]!, ind + 1));
   last = if f.inclusive { "({hi})" } else { "(({hi}) - 1)" };
   line(w, ind, "}} else {{");
   flush(w, ind + 1);
   idx = w.names[f.index_var]!;
   line(w, ind + 1, "{idx} = {last};");
-  past = as_int(w, cgen_fn::expr(x, w, counter_step(x, f.index_var), ind + 1));
+  past = as_int(w, x.up.expr(x, w, counter_step(x, f.index_var), ind + 1));
   flush(w, ind + 1);
   stepped = if f.next_var >= 0 { w.names[f.next_var]! } else { idx };
   line(w, ind + 1, "{stepped} = {past};");

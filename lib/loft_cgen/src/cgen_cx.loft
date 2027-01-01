@@ -89,6 +89,18 @@ pub fn is_lazy_native(name: text) -> boolean {
 // A source file and the name a unit gives it (`source_name`).
 struct FileName { file: text, name: text }
 
+// The writers that the files below call: an expression, a statement and the few that go with them.  They are written
+// above every file that needs one, so the context hands them down (`new_cx_with_placed` fills them in).
+pub struct Writers {
+  pub expr: fn(Cx, W, ir::Node, integer) -> E,
+  pub stmt: fn(Cx, W, ir::Node, integer),
+  pub assign: fn(Cx, W, ir::Node, text, text, integer),
+  pub op_call: fn(Cx, W, text, vector<ir::Node>, integer) -> E,
+  pub plain_call: fn(Cx, W, integer, vector<ir::Node>, integer) -> E,
+  pub write_transient_body: fn(Cx, integer, TrFn) -> Written,
+  pub ref_operator: fn(Cx, W, text, vector<ir::Node>, integer, &boolean) -> E,
+}
+
 // What every function of a unit is written under (`Cx`): the program, the program-wide
 // parameter proof and the call memo of the range analysis.
 pub struct Cx {
@@ -224,6 +236,8 @@ pub struct Cx {
   pub parse_ids: vector<integer>,
   pub fn_ids: vector<integer>,
   pub seed: cgen_link::LinkSeed,
+  // The writers above, for the files below them.
+  pub up: Writers,
 }
 
 // The place twin `t` is called: it is written with the unit (`request_twin`), once for equal
