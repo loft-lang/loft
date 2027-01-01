@@ -80,7 +80,8 @@ pub fn rebind_after_block(e: el::El, vars: el_vars::Vars, old: integer, t: ir::T
 // `@FR-B-Scope`, loft#1700: does this bind, after `old`'s block ended, start a binding of its own
 // — a loop's variable at any type; a known type its old binding refuses, that the first pass
 // could not type it against yet (`rebind_split_unforced`), or (an undeclared bind only) that
-// differs from it only in absence or views another base (`views_another_base`)?  The new binding (`rebind_after_block`, named by the token
+// differs from it only in absence or views another base (`views_another_base`), or (a declared one only) a type written
+// otherwise?  The new binding (`rebind_after_block`, named by the token
 // `tok` ends at), or `old`.  The plain bind and the declared one both ask (Rust's two sites).
 pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer, plain: boolean, amp: boolean = false) -> integer {
   // `body_local_binding` (loft#1145): a body local another loop bound, bound again in this loop
@@ -95,15 +96,17 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
     }
     return rebind_after_block(e, vars, old, t, tok);
   }
+  // (A width is part of a written type: a `u8` is no `integer`.)
+  other_width = !plain && !amp && !el_types::is_unknown(t) && el_convert::source_type_name(e, el_vars::tp(vars, old)) != el_convert::source_type_name(e, t);
   if old == vars.loop_split.old {
     vars.loop_split.old = -1;
-    if !el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || loop_split_unforced(e, vars, old)) {
+    if !el_types::is_unknown(t) && (other_width || el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || loop_split_unforced(e, vars, old)) {
       return loop_rebind(e, vars, old, t);
     }
     note_rebound(e, vars, old);
     return old;
   }
-  if link_changes || el_vars::was_loop_var(vars, old) || rebind_split_unforced(e, vars, old, t, tok) || (!el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || (plain && el_ex_closure::views_another_base(e, vars, old, t)))) {
+  if link_changes || el_vars::was_loop_var(vars, old) || rebind_split_unforced(e, vars, old, t, tok) || other_width || (!el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || (plain && el_ex_closure::views_another_base(e, vars, old, t)))) {
     return rebind_after_block(e, vars, old, t, tok);
   }
   note_rebound(e, vars, old);

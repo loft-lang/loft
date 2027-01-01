@@ -537,6 +537,9 @@ pub struct Parser {
     /// bind sets the value and is not a write `const` forbids (`@FR-Const-ConstructExempt`).
     /// `u16::MAX` outside one.
     pub(crate) declaring_const: u16,
+    /// The variable the statement being parsed declares with a type (`x: T = …`), `u16::MAX`
+    /// outside one: its type is `T`, whatever the value's is (`@FR-B-Declare`).
+    pub(crate) declaring_typed: u16,
     /// True while parsing a `const x = …` statement.
     pub(crate) in_const_decl: bool,
     /// @PLN86 — the host-supplied sandbox policy (profiles + designations).
@@ -3032,6 +3035,7 @@ impl Parser {
             update_staged_next: false,
             update_place: None,
             declaring_const: u16::MAX,
+            declaring_typed: u16::MAX,
             in_const_decl: false,
             sandbox: crate::sandbox::SandboxConfig::default(),
             def_sandbox: HashMap::new(),

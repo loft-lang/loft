@@ -6660,6 +6660,7 @@ use a separate collection or add after the loop"
         let (to, f_type, ended_bind, ended_any) = if op == "="
             && var_nr != u16::MAX
             && ended_any == Some(var_nr)
+            && self.declaring_typed != var_nr
             && !self.vars.was_loop_var(var_nr)
             && crate::parser::vectors::is_collection(self.vars.tp(var_nr).base())
             && self.lexer.peek_token("[")
@@ -7008,6 +7009,8 @@ use a separate collection or add after the loop"
                 && !self.amp_pending
                 && var_nr != u16::MAX
                 && ended_bind == Some(var_nr)
+                // (A declared type is the binding's, whatever the value's is: `x: float = 1`.)
+                && self.declaring_typed != var_nr
                 && (ended_loop_var
                     || (!s_type.is_unknown()
                         && (self
@@ -8990,6 +8993,7 @@ use a separate collection or add after the loop"
             // TInt { min: 50 } }`) became a binding of that block, and the read after the
             // block was refused as out of scope.
             && ended_any == Some(var_nr)
+            && self.declaring_typed != var_nr
             && (self
                 .vars
                 .retype_would_be_refused(var_nr, &s_type, &self.data)
@@ -12714,6 +12718,8 @@ use a separate collection or add after the loop"
                     && (self.vars.was_loop_var(v_nr)
                         || self.vars.retype_would_be_refused(v_nr, &tp, &self.data)
                         || self.vars.rebind_differs_in_absence(v_nr, &tp)
+                        // (A width is part of a written type: a `u8` is no `integer`.)
+                        || self.vars.tp(v_nr).source_name(&self.data) != tp.source_name(&self.data)
                         || self.rebind_split_unforced(v_nr, &tp))
                 {
                     self.bind_after_end = None;
@@ -12755,6 +12761,7 @@ use a separate collection or add after the loop"
                 if !head_cell {
                     self.vars.set_annotated(v_nr);
                 }
+                self.declaring_typed = v_nr;
                 if is_value_const {
                     self.vars.set_value_const(v_nr);
                     // `@FR-Const-ConstructExempt` — the declaration's own initialising bind
@@ -13948,6 +13955,7 @@ use a separate collection or add after the loop"
                     ));
                 }
                 self.declaring_const = u16::MAX;
+                self.declaring_typed = u16::MAX;
                 if first_bind.is_some() {
                     self.first_bind_targets.pop();
                 }
@@ -14105,6 +14113,7 @@ use a separate collection or add after the loop"
             }
         }
         self.declaring_const = u16::MAX;
+        self.declaring_typed = u16::MAX;
         // @PLN87 D-bind-7 — a statement that BEGAN with `&` whose `&` was not
         // consumed by an assignment: a bare `&a;` statement or a block-final
         // `{ &a }`.  Both are non-binding positions the VITAL rule (binding.md
