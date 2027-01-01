@@ -63,7 +63,7 @@ struct Walk {
 
 // Is `v` a name the author wrote?
 fn authored(f: ir::Function, v: integer) -> boolean {
-  !scope_fn::fn_label(f, v).starts_with("_") && !scope_fn::name(f, v).contains("#")
+  !scope_fn::fn_label(f, v).starts_with("_") && !scope_fn::written_name(f, v).contains("#")
 }
 
 // A record the caller owns: a parameter, or a local that holds the caller's record on every path.

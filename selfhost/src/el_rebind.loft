@@ -45,7 +45,7 @@ pub fn rebind_split_unforced(e: el::El, vars: el_vars::Vars, old: integer, t: ir
   if took_part_in_a_closure(e, vars, old) {
     return true;
   }
-  if el_types::is_unknown(t) || vars.vars[old].argument || vars.annotated.contains(old) {
+  if el_types::is_unknown(t) || vars.vars[old].argument {
     return false;
   }
   if e.first_pass {
@@ -103,7 +103,7 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
     note_rebound(e, vars, old);
     return old;
   }
-  if link_changes || el_vars::was_loop_var(vars, old) || rebind_split_unforced(e, vars, old, t, tok) || (!el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || (plain && el_ex_closure::differs_in_absence(e, vars, old, t)) || (plain && el_ex_closure::views_another_base(e, vars, old, t)))) {
+  if link_changes || el_vars::was_loop_var(vars, old) || rebind_split_unforced(e, vars, old, t, tok) || (!el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || (plain && el_ex_closure::views_another_base(e, vars, old, t)))) {
     return rebind_after_block(e, vars, old, t, tok);
   }
   note_rebound(e, vars, old);
@@ -112,16 +112,17 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
 
 // The variable a list written out is built in where its name's binding `old` has ended: `old`, or one
 // of its own.  A list does not go into the text or record of an ended block (`@FR-B-Scope`,
-// loft#3410), nor into a list a closure holds (loft#3017).
+// loft#3410), nor into a list a closure holds (loft#3017), nor into another list, whose elements may be
+// of another type (loft#3661).
 //
 // Where another loop bound it, the one of its own is this loop's (`loop_rebind`).
 pub fn split_for_list(e: el::El, vars: el_vars::Vars, old: integer, tok: integer) -> integer {
   held = el_vars::tp(vars, old);
-  if old == vars.loop_split.old && ((!el_types::is_unknown(held) && !el_types::is_collection(el_types::base(held))) || loop_split_unforced(e, vars, old)) {
+  if old == vars.loop_split.old && (!el_types::is_unknown(held) || loop_split_unforced(e, vars, old)) {
     vars.loop_split.old = -1;
     return loop_rebind(e, vars, old, ir::TyUnknown { n: 0 });
   }
-  if el_vars::was_loop_var(vars, old) || (!el_types::is_collection(el_types::base(held)) && !el_types::is_unknown(held)) || took_part_in_a_closure(e, vars, old) {
+  if el_vars::was_loop_var(vars, old) || !el_types::is_unknown(held) || took_part_in_a_closure(e, vars, old) {
     return rebind_after_block(e, vars, old, ir::TyUnknown { n: 0 }, tok);
   }
   note_rebound(e, vars, old);
@@ -133,7 +134,7 @@ pub fn split_for_list(e: el::El, vars: el_vars::Vars, old: integer, tok: integer
 // answer, since `start_loop` hands each loop the binding the first pass gave it.  One a closure
 // captured, or that held a closure, is split whatever its type (loft#3017).
 fn loop_split_unforced(e: el::El, vars: el_vars::Vars, old: integer) -> boolean {
-  took_part_in_a_closure(e, vars, old) || e.first_pass && !vars.vars[old].argument && !vars.annotated.contains(old) && el_types::is_unknown(el_vars::tp(vars, old))
+  took_part_in_a_closure(e, vars, old) || e.first_pass && !vars.vars[old].argument && el_types::is_unknown(el_vars::tp(vars, old))
 }
 
 // `Function::body_local_binding`: this loop's binding of `old`'s spelling — the one pass 1 made

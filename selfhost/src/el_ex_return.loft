@@ -1304,14 +1304,14 @@ fn keep_position(code: ir::Node, r: Ex) -> Ex {
     return r;
   }
   match r.code {
-    NdReturn { inner } => if inner is NdSpan || inner is NdNull || copied_whole(code, inner) { r } else { ex(ir::NdReturn { inner: el_ir::respan(code, inner) }, r.tp) },
+    NdReturn { inner } => if inner is NdSpan || inner is NdNull || answer_is_copied(code, inner) { r } else { ex(ir::NdReturn { inner: el_ir::respan(code, inner) }, r.tp) },
     _ => r
   }
 }
 
 // Is `inner` one copy of the whole value `code`, bare, behind its test, or read once into a handle
 // first (`return_source`)?  A branch copied arm by arm is not.
-fn copied_whole(code: ir::Node, inner: ir::Node) -> boolean {
+fn answer_is_copied(code: ir::Node, inner: ir::Node) -> boolean {
   match inner {
     NdBlock { block } => block[0].name == "return_source" || block[0].name == "materialized_view_return",
     NdIf { f } => {

@@ -1304,6 +1304,15 @@ impl Parser {
             return self.data.fewer_parameters_cure(from, to);
         }
         let from = from.peel_link();
+        match (from, to.peel_link()) {
+            (Type::Character, Type::Integer(_)) => {
+                return " — write `as integer` for the character's number".to_string();
+            }
+            (Type::Integer(_), Type::Character) => {
+                return " — write `as character` for the character of that number".to_string();
+            }
+            _ => {}
+        }
         if !matches!(from.base(), Type::Enum(_, false, _))
             || !matches!(to.base(), Type::Integer(..) | Type::Float | Type::Single)
         {
@@ -1411,6 +1420,17 @@ impl Parser {
             && !self.first_pass
             && matches!(is_type.base(), Type::Enum(_, false, _))
             && matches!(should.base(), Type::Integer(..))
+        {
+            return false;
+        }
+        // `@FR-C-Only` — a number is a character, and a character a number, only by an `as`.
+        if !self.first_pass
+            && !self.character_number_asked
+            && !self.in_explicit_cast
+            && matches!(
+                (is_type.peel_link(), should.peel_link()),
+                (Type::Character, Type::Integer(_)) | (Type::Integer(_), Type::Character)
+            )
         {
             return false;
         }

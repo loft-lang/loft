@@ -920,7 +920,8 @@ one program answers the same on every backend and every processor
 
 ```
   (C-Only)    ⤳ is the only implicit coercion.  Every other type change is an explicit
-              op or cast and appears in the syntax.
+              op or cast in the syntax: a `character` and a number are each other's only by an
+              `as`, wherever a value is given or stored; `'a' + 1` and `c < 128` are (E-Concat)'s.
 ```
 
 ### Recursive types
@@ -968,9 +969,8 @@ and nullable-join `(N-Join)` that already run the integer / nullability model ab
 alternatives bind the same name, the two types are joined (`integer` and `u8` → `integer`; no join
 ⟹ a compile error, exactly like an incompatible integer join). A name only *some* branches bind, or
 a capture inside an optional, becomes nullable (`τ?`) — the same optional-join `(N-Join)` an
-inferred `a = null; a = 5` uses. A repetition or `..rest` collects into a `vector<τ>`. So PEG
-capture typing is a new *source* of the types loft already has; `match` also stays a `τ?` eliminator
-(`(N-Match)` is unchanged — a `null` / `x` arm still discharges an optional).
+inferred `a = null; a = 5` uses. A repetition or `..rest` collects into a `vector<τ>`. `match` stays
+a `τ?` eliminator: a `null` / `x` arm discharges an optional (`(N-Match)`).
 
 ---
 

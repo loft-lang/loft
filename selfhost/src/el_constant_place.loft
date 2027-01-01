@@ -207,12 +207,29 @@ pub fn refuse_past(e: el::El, name: text, peek: integer) {
   el::mistake_past(e, peek, message(name));
 }
 
+// `Parser::refuse_scalar_constant_write`: the constant `target` names whose value stands in its place (a number,
+// a character, a boolean, an enum value).  A text has the refusal of a text assignment.
+fn scalar(e: el::El, vars: el_vars::Vars, target: integer) -> text {
+  match e.p.nodes[target] {
+    SName { name, member } => {
+      d = if member != "" || el_vars::var(vars, name) >= 0 { -1 } else { el::def_nr(e, name) };
+      if d < 0 || el::def(e, d).def_type != el::DT_CONSTANT {
+        return "";
+      }
+      tp = el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid);
+      if tp is TyText || tp is TyVector { "" } else { name }
+    },
+    _ => ""
+  }
+}
+
 // A write whose place `target` is inside a constant is refused when the program is built.  The bare
 // variable of a loop is a name of its own, so writing IT is no write to the constant.  Answers whether
 // it refused.
 pub fn refuse_write(e: el::El, vars: el_vars::Vars, target: integer, peek: integer) -> boolean {
   bare = match e.p.nodes[target] { SName { name, made } => el_vars::var(vars, name, el_vars::node_kind(made)) >= 0, _ => false };
-  name = if bare { "" } else { of_place(e, vars, target) };
+  held = if bare { "" } else { of_place(e, vars, target) };
+  name = if held != "" { held } else { scalar(e, vars, target) };
   if name == "" {
     return false;
   }

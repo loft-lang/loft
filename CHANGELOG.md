@@ -48,6 +48,35 @@ the program stays accepted, and so it does where the reference is written anew f
 is refused for a function value too, as it was for a function called by its name; one copied into a field (`o.b = f(i)`)
 is accepted for both where it is read in the same pass only (loft#3603).
 
+**A number is not taken where a `character` belongs, nor the other way round.**  `f(65)` for a `character` parameter
+answered with `A`, `f(-5)` with no character at all, and `"a1b2".split(1)` split nowhere, all without a word.  An argument,
+a field, an element, a key, an index, a default and an answer refuse it now, as a declared name did, and the message
+writes the cast: `65 as character`, `c as integer`.  `'a' + 1` and `c < 128` stay as they are (loft#3673).
+
+**An index that removes an element is worked out once in a compound write.**  `counts[if queue.remove(0) { 1 } else
+{ 0 }] += 1` took two elements out of `queue`, without a word (loft#3685).
+
+**A statement that does nothing is told.**  `x == 2;` beside `x = 2;`, `p.a;`, `a + b;` and a comprehension nobody
+keeps were taken without a word.  Each has a `dropped-result` warning now, and where a write was probably meant the
+message gives it: `x = 2`, `x += 1`.  A statement with a call in it stays as it was.  A write to a constant says that
+it is a constant, where it said "Not implemented operation = for type integer" (loft#3671).
+
+**A record literal gives each field once.**  `P { a: 1, a: 2 }` kept the last value, and a list field given twice held
+both lists joined, without a word.  The second one is refused now, also in an update (`P { a: 1, a: 2, ..p }`).  A JSON
+text with a key twice is read as before: its last value counts (loft#3674).
+
+**Your own name wins over the one `use lib::*` brings in.**  A function, a type or a constant that a file declares hides
+the library's of that name in that file, and an advice says so; it was refused, or accepted when the files happened to be
+read in another order.  Write `lib::name` for the library's.  An own function with exactly the parameters of one of the
+library's overloads hides that whole name.  A name you import by itself, `use lib::(name)`, is still not declared again
+(loft#3637).
+
+**A name that still exists is not declared again.**  `total: integer = 9` in a block, with a `total` around it, read as a
+new variable and changed the outer one; with another type it changed that variable's type, so a `u8` could hold 900
+without a word.  It is refused now: *"`total` is declared already and still exists here"*.  Write `total = 9` to change
+the variable that is there, or give the new one a name of its own.  After the block that declared it a name is free
+again, and two arms of an `if` or a `match` may each declare it (loft#3668).
+
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
 With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
@@ -1275,6 +1304,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 **A function that answers a place read with `!` answers that place.**  With
 `fn second(h: H) -> &integer { h.l[1]! }`, `second(h) = 9` wrote into another field of `h`; it writes the element now, as
 without the `!`.  The same holds for a text, a float, a field of `h.r[i]!` and `h.o!` (loft#3580).
+
+**A name whose block ended takes any type again, also when it was written with one.**  After `{ v: integer = 1; }` a
+`v = "a"` in a later block was refused with *"Variable 'v' cannot change type"*, and so was a list of another kind.  The
+later one is a variable of its own, as it was already for a name bound without a type (loft#3661).
 
 **A list built from a slice of itself in a loop keeps its items.**  `v = [for t in v[0..len(v) - 1] { t }]` inside a
 loop gave an empty list from the second round on, with any form of slice, and said nothing (loft#3665).

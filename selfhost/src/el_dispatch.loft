@@ -472,7 +472,9 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
   }
   incumbent = el::source_nr(e, e.source, key);
   // `incumbent_joins`: a function or a template (`@FR-D-Rank`'s generic member).
-  joins = incumbent >= 0 && (el::def(e, incumbent).def_type == el::DT_FUNCTION || el::def(e, incumbent).def_type == el::DT_GENERIC);
+  // One that `use lib::(name)` brought in is the library's: this definition is refused against it.
+  imported = incumbent >= 0 && el::def(e, incumbent).source != e.source;
+  joins = incumbent >= 0 && !imported && (el::def(e, incumbent).def_type == el::DT_FUNCTION || el::def(e, incumbent).def_type == el::DT_GENERIC);
   // `@PLN165 B4` (`@FR-G-Select`): a free generic beside a same-named `self`/`both` method of this
   // source forms one overload set in either declaration order.
   if set < 0 && !joins && len(e.type_vars) > 0 {
@@ -1485,6 +1487,7 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
     // `@FR-E-Truthy`: only a value with a `?` becomes a `boolean` by itself.
     return -1;
   } else if el_convert::converts(e, a, p) || el_types::base(p) is TyBoolean && (a is TyReference || a is TyVector || el_ex_base::keyed_kind(a) || el_convert::struct_enum(a)) {
+    // (`@FR-C-Only`: a character and a number are no such pair.)
     CONVERTED
   } else {
     return -1;

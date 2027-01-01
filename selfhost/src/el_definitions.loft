@@ -47,6 +47,7 @@ use consts;
 use el_ex_assign;
 use el_ex_into;
 use el_dispatch;
+use el_own_names;
 use el_op_def;
 use el_schema;
 use el_cell;
@@ -299,6 +300,7 @@ pub fn elab_file(e: el::El, file: integer) {
           e.placed.package_sources += [e.source];
         }
       }
+      el_own_names::claim(e, items);
       claim_declared_type_names(e, items);
       el_def_package::use_region(e, items);
       el_ex_place_literal::name_aliased_literals(e);
@@ -578,6 +580,7 @@ pub fn finish_deferred_imports(e: el::El) {
   // is whole: each elaboration's sequence ends its second pass here (`Parser::after_pass2`).
   if !e.first_pass {
     el_diag::check_qualifier_reach(e);
+    el_own_names::advise(e);
   }
 }
 
@@ -1642,6 +1645,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   } else if !std_op {
     // (A made function's key is its own: Rust's `add_made_fn` finds no incumbent to overload.)
     if !made && !builtin_left {
+      if !is_op && !(len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both")) {
+        el_own_names::hide_overload_set(e, name, [for a in arguments { a.typedef }]);
+      }
       key = el_dispatch::definition_key(e, key, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
     }
   }

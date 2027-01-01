@@ -2435,17 +2435,18 @@ pub fn closure_fn_type(e: el::El, d: integer) -> ir::TypeT {
 }
 
 // `Function::retype_would_be_refused`: would binding `t` to the inferred `nr` be refused as a
-// type change?  An annotated local and a parameter are no candidates; an unknown or null type on
-// either side, two collection shapes, and a `τ?` slot given its `τ` are accepted.
+// type change?  A parameter is no candidate; an unknown or null type on either side, two collection
+// shapes of which one is not known whole, and a `τ?` slot given its `τ` are accepted.
 pub fn retype_refused(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   cur = el_vars::tp(vars, nr);
   if el_types::is_unknown(cur) || el_types::is_unknown(t) || cur is TyNull || t is TyNull {
     return false;
   }
-  if shaped(cur) && shaped(t) {
+  // (Two collections whose parts are all known are told apart below, loft#3661.)
+  if shaped(cur) && shaped(t) && (cur is TyIterator || t is TyIterator || el_types::type_has_unresolved(cur) || el_types::type_has_unresolved(t)) {
     return false;
   }
   if el_types::is_equal(e, cur, t) {
@@ -2463,7 +2464,7 @@ fn shaped(t: ir::TypeT) -> boolean {
 // `Function::rebind_differs_in_absence`: does `t` differ from the inferred `nr`'s type only in
 // absence — one `τ?`, the other `τ`?
 pub fn differs_in_absence(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   cur = el_vars::tp(vars, nr);
@@ -2483,7 +2484,7 @@ pub fn differs_in_absence(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::Ty
 // block ended VIEW a different value than the ended binding did — both name a base in their
 // deps, and the two dep sets share none?  Then it is another binding, of its own type.
 pub fn views_another_base(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   old = el_types::deps(el_vars::tp(vars, nr));

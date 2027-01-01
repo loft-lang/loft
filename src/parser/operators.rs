@@ -3321,6 +3321,9 @@ impl Parser {
     ) -> Type {
         // The levels the run's operators took (`enter_depth`) end with the run.
         let depth = self.parse_depth;
+        let sign = self
+            .peek_binary_operator()
+            .map(|(_, op)| (op, *self.lexer.peek_pos(), operand_pos));
         let t = self.level_run_inner(
             var_tp,
             code,
@@ -3331,6 +3334,7 @@ impl Parser {
             orig_dest,
             operand_pos,
         );
+        self.last_operator = sign;
         self.parse_depth = depth;
         t
     }

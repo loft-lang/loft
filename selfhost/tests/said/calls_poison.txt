@@ -32,3 +32,18 @@
 --- copy <loft>/tests/scripts/1511-a-call-result-in-a-tuple-member-releases-once.loft p.loft
 --- loft 0 LOFT_POISON=1 --interpret <d>/p.loft
 --- loft 0 LOFT_POISON=1 --native <d>/p.loft
+=== the_first_values_of_a_record_are_right_where_freed_memory_is_poisoned
+--- root 0 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native doc/claude/plans/164-activation-arena/bytecode-comparisons/C4-prefill-image-cells.loft
+c1 5 -1
+c2 44850 300
+c3 14 26 780
+c4 3 1250
+c5 900 10
+c6 9 -1 4
+c7 49000
+c8 0 1
+c9 7 null
+c10 300
+c11 405
+c12 435
+ok
