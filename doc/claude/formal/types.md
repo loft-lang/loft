@@ -629,7 +629,7 @@ old auto-`τ?` reading. Design record:
             There is deliberately no null-SAFE navigation spelling.  `a?.b?.c?` parses, but each
             `?` is (N-Default) at that link — "replace THIS structure with an empty one" — so
             the chain answers the default (0) instead of reporting the absence, and the trailing
-            `?? d` is then flagged redundant.  Per-link is the wrong question: a chain is one
+            `?? d` is never reached (`absence-lost`).  Per-link is the wrong question: a chain is one
             projection with one absence, and `a.b.c?` is the spelling that asks it.
 
 (N-Chain-Place)  a chain in PLACE position takes NO discharge and is TOTAL.  An assignment

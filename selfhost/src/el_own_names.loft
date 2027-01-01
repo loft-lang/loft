@@ -80,8 +80,9 @@ fn wildcard_of(e: el::El, name: text, k: text, d: integer) -> integer {
 }
 
 // `Data::hide_overload_set`: an own function `name` with parameters `types` meets the overload set a
-// wildcard brought in: with a member of the same parameters the whole set is hidden in this file.
-pub fn hide_overload_set(e: el::El, name: text, types: vector<ir::TypeT>) {
+// wildcard brought in: with a member of the same parameters the whole set is hidden in this file, and the file's own
+// definitions that had joined it get a set of their own.
+pub fn hide_overload_set(e: el::El, name: text, types: vector<ir::TypeT>, pos: ir::Position) {
   if e.source == el::STD_SOURCE {
     return;
   }
@@ -89,7 +90,9 @@ pub fn hide_overload_set(e: el::El, name: text, types: vector<ir::TypeT>) {
   if set < 0 || el::def(e, set).source == e.source {
     return;
   }
-  members = [for m in el_dispatch::set_members(e, set) if !el::def(e, m).name.starts_with("t_") { m }];
+  free = [for m in el_dispatch::set_members(e, set) if !el::def(e, m).name.starts_with("t_") { m }];
+  // (A second pass asks this again, when the file's own definitions have joined.)
+  members = [for m in free if el::def(e, m).source != e.source { m }];
   full = el_dispatch::full_spelling(e, types);
   if len([for m in members if el_dispatch::full_spelling(e, [for a in el::def(e, m).attributes if !a.hidden { a.typedef[0] ?? ir::TyVoid }]) == full { 1 }]) == 0 {
     return;
@@ -105,6 +108,9 @@ pub fn hide_overload_set(e: el::El, name: text, types: vector<ir::TypeT>) {
     }
   }
   el::note_hidden(e, e.source, name, lib);
+  for m in free {
+    if el::def(e, m).source == e.source { el_dispatch::admit_overload_set(e, name, m, pos); }
+  }
 }
 
 // `Parser::advise_hidden_imports`: one advice for each name of a file that hides what a wildcard brings

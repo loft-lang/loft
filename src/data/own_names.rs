@@ -174,25 +174,29 @@ impl Data {
 
     /// An own function `name` whose parameters are `full` meets the library's overload set under
     /// that name: with a member of the same parameters the whole set is hidden in this file.
-    /// True when it was.
-    pub(super) fn hide_overload_set(&mut self, name: &str, full: &str) -> bool {
+    /// Answers the file's own definitions that had joined it: they want a set of their own.
+    pub(super) fn hide_overload_set(&mut self, name: &str, full: &str) -> Vec<u32> {
         let into = self.source;
         let Some(set) = self.def_names.get(name, into) else {
-            return false;
+            return Vec::new();
         };
         let def = &self.definitions[set as usize];
         if def.def_type != DefType::Dynamic
             || def.source == into
-            || !self
-                .free_members(set)
-                .any(|m| self.def_full_spelling(m).as_deref() == Some(full))
+            || !self.free_members(set).any(|m| {
+                self.definitions[m as usize].source != into
+                    && self.def_full_spelling(m).as_deref() == Some(full)
+            })
         {
-            return false;
+            return Vec::new();
         }
         let Some(lib) = self.wildcard_of(into, name, name, set) else {
-            return false;
+            return Vec::new();
         };
-        let members: HashSet<u32> = self.free_members(set).collect();
+        let (own, members): (Vec<u32>, Vec<u32>) = self
+            .free_members(set)
+            .partition(|&m| self.definitions[m as usize].source == into);
+        let members: HashSet<u32> = members.into_iter().collect();
         let keys: Vec<String> = self
             .def_names
             .iter()
@@ -206,7 +210,7 @@ impl Data {
             }
         }
         self.note_hidden(into, name, lib);
-        true
+        own
     }
 
     fn note_hidden(&mut self, into_source: u16, name: &str, lib_source: u16) {

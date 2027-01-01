@@ -307,8 +307,8 @@ fn int_elem_type(ts: vector<ir::DbType>, spec: ir::IntegerSpec) -> integer {
 
 fn vector_elem_db_type(b: ir::Bundle, elem: ir::TypeT) -> integer {
   match elem {
-    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
-    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]?.known_type ?? 65535 } else { type_named(b.types, "byte") },
+    TyReference { n, dep: _ } => b.data.definitions[n].known_type ?? 65535,
+    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n].known_type ?? 65535 } else { type_named(b.types, "byte") },
     TyText { dep: _ } => type_named(b.types, "text"),
     TyBoolean => type_named(b.types, "boolean"),
     TySingle => type_named(b.types, "single"),
@@ -322,7 +322,7 @@ fn vector_elem_db_type(b: ir::Bundle, elem: ir::TypeT) -> integer {
 
 pub fn db_type_of(b: ir::Bundle, ty: ir::TypeT) -> integer {
   match ty {
-    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyReference { n, dep: _ } => b.data.definitions[n].known_type ?? 65535,
     TyVector { inner, dep: _ } => {
       mv = lower::main_vector_of(b, [ty]);
       if mv != null && mv! >= 0 && mv! < len(b.types) {

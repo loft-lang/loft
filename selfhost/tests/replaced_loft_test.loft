@@ -138,6 +138,11 @@ fn test_an_update_that_would_not_run_is_refused_or_forced() {
 // A release as `make-release.sh` lays it out and the releases page serves it.
 fn test_the_installer_puts_down_the_whole_bundle() {
   if crt::windows() { return; }
+  has: process::Command = "sh -c {"command -v unzip && {{ command -v curl || command -v wget; }}"}";
+  if !has.run().ok {
+    println("not run: the installer needs unzip, and curl or wget");
+    return;
+  }
   base = scratch::place("installer");
   told: process::Command = "{process::path(said::beside())} --version";
   version = ((told.run().stdout.split('\n')[0] ?? "").trim().split(' ')[1] ?? "").replace("v", "");

@@ -197,8 +197,8 @@ fn push_member(g: bgen::Gen, e: ir::TypeT, abs: integer, own: boolean, sl: narro
     return;
   }
   ref_tp = match bgen::base(e) {
-    TyReference { n } => g.b.data.definitions[n]?.known_type ?? 65535,
-    TyEnum { n, is_ref } => if is_ref { g.b.data.definitions[n]?.known_type ?? 65535 } else { 65535 },
+    TyReference { n } => g.b.data.definitions[n].known_type ?? 65535,
+    TyEnum { n, is_ref } => if is_ref { g.b.data.definitions[n].known_type ?? 65535 } else { 65535 },
     _ => 65535,
   };
   pos = g.position - abs;

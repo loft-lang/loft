@@ -455,6 +455,8 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     vars.field_place_host = d;
   }
   _ = el_diag::check_visibility(e, "field", d, a, at);
+  e.read_record = d;
+  e.read_member = a;
   // A computed field (`constant`) reads its expression with the receiver in `$`'s place
   // (`replace_record_ref`), typed as the field with the receiver's deps.
   if def.attributes[a]!.constant {
@@ -576,6 +578,8 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   }
   fa = attr_nr(el::def(e, found), name);
   _ = el_diag::check_visibility(e, "field", found, fa, e.at);
+  e.read_record = found;
+  e.read_member = fa;
   t = el::def(e, found).attributes[fa]!.typedef[0];
   for on in el_types::deps(x.tp) {
     t = el_types::with_deps(t, [on]);
