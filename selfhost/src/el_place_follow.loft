@@ -1102,6 +1102,9 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
       }
     }
   }
+  if len(handed) == 0 {
+    return nothing();
+  }
   no_body = el_ir::unspan(body_of(e, d)) is NdNull;
   if no_body && native {
     return stops("a native function");
@@ -1539,7 +1542,8 @@ fn told(e: el::El, d: integer, place: text) -> text {
       e.forms.told += [el_walk_rec::FormAnswer { key: "{def.source}\t{g.ask}", answer: g.answer }];
     }
   }
-  e.forms.told["{def.source}\t{program_asks::ask_text(def.name, place, e.forms.writes)}"]?.answer ?? program_asks::UNANSWERED
+  said = e.forms.told["{def.source}\t{program_asks::ask_text(def.name, place, e.forms.writes)}"];
+  if said == null { program_asks::UNANSWERED } else { said.answer }
 }
 
 // The answer the body of `d` gives: a letter for each kind of move, `e` where the element may be gone, `h` where

@@ -307,9 +307,9 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
   }
   match node {
     NdCallRef { var } => {
-      record = el_walk_places::lookup_fnref_targets(body.targets, var)[0]?.clos_var ?? 65535;
-      if record != 65535 {
-        args += [node_var(record)];
+      to = el_walk_places::lookup_fnref_targets(body.targets, var);
+      if len(to) > 0 && to[0]!.clos_var != 65535 {
+        args += [node_var(to[0]!.clos_var)];
       }
     },
     _ => {}

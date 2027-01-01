@@ -105,7 +105,8 @@ fn moved(tp: integer, to: hash<RowTo[old]>) -> integer {
   if !is_own(tp) {
     return tp;
   }
-  to[tp]?.to ?? NO_ROW
+  row = to[tp];
+  if row == null { NO_ROW } else { row.to }
 }
 
 // `n` with each type number replaced by the one `to` gives.
