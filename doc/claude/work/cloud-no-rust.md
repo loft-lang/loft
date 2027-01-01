@@ -24,6 +24,12 @@ pass builds the tools from it, and a red of it is yours first.  The scope pass w
 one of `projects` and the generics of `fixer`.  Until this page says that both are in: read the scope group by the rules of
 the cut and write its list, as you did in `C_WRITER_CUT.md`, and change no file of `scope_*` yet.
 
+**The list of the scope cut, `SCOPE_CUT.md`, is joined.**  While the cut waits, three issues that touch no `scope_*` file, in this
+order, both halves each, offered together: issue #3780 (`:j` writes an enum value without fields as a bare name, which
+is no JSON), issue #3781 (`:j` in a generic bounded by `Printable` is refused), issue #3345 (a refused constant
+gives a second, untrue error at each use).  Claim each before you begin.  The scope cut goes before them the moment this page
+says that it may start.
+
 The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
 of a pass that are yours come in between.
 
