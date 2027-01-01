@@ -24,6 +24,15 @@ program, that program is brought to the owner; the code gets no second road for 
 `--ship` and `--production` build the program whole, so S5 and S6 save them nothing; S1, S3, S7,
 S11 and S12 bind them too.
 
+**Open under S12: the second forms of a function.**  The compiler makes specialised copies of a function
+(`src/twins.rs`, `@FR-Fact-Twin`).  Those made for speed stay inside their file
+([function-rows.md](function-rows.md) row 13), so a user of a library never needs its body for one.  Those
+made for the answer (an item handed as its index, a walk or a written place that is followed) are asked for
+by a call in another file, whose compile has no body of the library (S4, S6).  Each is either made with the
+library for every call that can ask for it, or becomes the one body with a test of what is there
+([two-names-one-record.md](../239-runtime-lifetime-removal/two-names-one-record.md)).  The inventory lists
+them with the rule each breaks.
+
 S11 and S12 change the language.  Each gets its entry in [the decision register](../../DESIGN_DECISIONS.md) with the
 step that builds it and its guard; with S11 `(F-Order)` and @C168 lose the `use` cycle they promise today.
 

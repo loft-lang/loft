@@ -33,7 +33,8 @@ Each step is made in both halves, gives the same C as before or has each differe
 check into the nightly run or the gate.
 
 1. The sum for a circle and the written places, as they are being finished.
-2. The inventory: for each strict rule, every place that breaks it, in both halves.
+2. The inventory: for each strict rule, every place that breaks it, in both halves; and each second form of a
+   function, as made for speed or for the answer ([strict-rules.md](strict-rules.md) § Open under S12).
 3. Two trials.  One small group of the compiler's own files untangled: the work it takes, and what a function handed
    down as a value costs while the program runs.  And the list of [kept-references.md](kept-references.md) § To show
    before it is built.

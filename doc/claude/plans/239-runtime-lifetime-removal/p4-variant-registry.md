@@ -23,6 +23,11 @@ a call's modes are chosen together.  To check before S4 builds: whether a key of
 assumption can carry a mode for each of several parameters, and whether a twin's own calls
 are keyed again (closure under calls).
 
+**Open against the strict rules.**  A body compiled once per use is more than the one compiled version that
+[S12](../253-cycle-member-alone/strict-rules.md) allows across files, and the mode *by index, followed* has a
+form with one body ([two-names-one-record.md](two-names-one-record.md)).  No further mode is built before
+the owner has chosen there.
+
 ## The invariant
 
 **A call site names one compiled body, chosen at compile time from the source definition and
