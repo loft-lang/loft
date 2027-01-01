@@ -5125,3 +5125,9 @@ host_call.rs	narrow_integers_keep_their_sign_across_a_host_call	closed: selfhost
 host_call.rs	arg_count_mismatch	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
 host_call.rs	arg_type_mismatch	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
 host_call.rs	runtime_error_surfaces	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+doc_hygiene.rs	only_the_nightly_run_starts_on_a_clock	closed: selfhost/tests/documents_test.loft::test_two_workflows_start_on_a_clock
+limits.rs	a_chain_of_else_if_the_parser_takes_runs_on_both_backends	closed: selfhost/tests/called_stops_test.loft::test_what_ends_a_program_that_goes_too_deep
+nstore_caret.rs	every_nullable_store_points_at_its_value	closed: selfhost/tests/called_test.loft::test_where_a_message_stands
+nullable_ret_buffer.rs	every_dense_and_nullable_pair_takes_one_road	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to
+per_file_build.rs	a_lent_answer_is_asked_for_in_its_functions_own_unit_alone	output: waits for @PLN253 (the build of a file alone)
+prefill_image.rs	the_cells_run_clean_on_native	closed: selfhost/tests/called_whole_test.loft::test_a_release_reads_no_freed_memory

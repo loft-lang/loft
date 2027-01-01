@@ -347,3 +347,14 @@ warning[dead-assignment]: Dead assignment — 'k' is overwritten before being re
   |                   ^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_chain_of_else_if_runs_to_the_length_the_parser_takes
+--- needs node
+--- file chain.mjs
+import {writeFileSync} from 'node:fs';
+const arms = Array.from({length: 1150}, (_, i) => `if x == ${i + 10} { ${i} }`).join(' else ');
+writeFileSync(new URL('chain.loft', import.meta.url), `fn main() {\n  x = 1159;\n  y = ${arms} else { 7 };\n  println("{y}");\n}\n`);
+--- node 0 <d>/chain.mjs
+--- loft 0 --no-warnings --interpret chain.loft
+1149
+--- loft 0 --no-warnings --native chain.loft
+1149

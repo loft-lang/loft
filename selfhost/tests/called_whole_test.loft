@@ -20,7 +20,7 @@ fn test_what_a_fault_writes_to_the_log() { called::holds("calls_fault_log", 10);
 
 // What a tuple, a rebound answer and a projection of an answer release, over memory that is overwritten when it is freed
 // (loft#1506, loft#1511, loft#1512, loft#1513).
-fn test_a_release_reads_no_freed_memory() { called::holds("calls_poison", 4); }
+fn test_a_release_reads_no_freed_memory() { called::holds("calls_poison", 5); }
 
 // What the store records say of programs that are right, and of a release left out or made on purpose.
 fn test_the_store_records_can_speak() { called::holds("calls_store_records", 10); }

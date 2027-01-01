@@ -295,9 +295,10 @@ impl Parser {
     /// Does the code of a statement only work a value out: no call of a routine, and no write but to
     /// the variables of its own and the stores it makes?  Anything not known to be so answers `false`.
     ///
-    /// `tp` is the value's type: one whose release runs an `OpDrop` hook is made to be released.
+    /// `tp` is the value's type: one whose release runs an `OpDrop` hook is made to be released, and a
+    /// statement that is refused already has none.
     pub(super) fn has_no_effect(&self, code: &Value, tp: &Type) -> bool {
-        if self.data.type_owns_droppable_anywhere(tp) {
+        if tp.is_unknown() || self.data.type_owns_droppable_anywhere(tp) {
             return false;
         }
         let own = |v: u16| {

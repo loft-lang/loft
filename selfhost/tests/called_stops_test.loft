@@ -14,7 +14,7 @@ use called;
 fn test_what_a_time_bound_stops() { called::holds("calls_timeouts", 3); }
 
 // What ends a program that recurses or nests too deep, faults inside a loop, or overflows without a word.
-fn test_what_ends_a_program_that_goes_too_deep() { called::holds("calls_depths", 11); }
+fn test_what_ends_a_program_that_goes_too_deep() { called::holds("calls_depths", 12); }
 
 // A test that crosses the ceiling of the heap fails alone, and is told what filled it.
 fn test_the_ceiling_of_the_heap() { called::holds("calls_ceiling", 2); }

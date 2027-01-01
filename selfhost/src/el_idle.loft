@@ -17,9 +17,9 @@ use diagnostics;
 
 // `Parser::has_no_effect`: does the code of a statement of type `t` only work a value out, with no call of a routine
 // and no write but to variables of its own and the stores it makes?  A value whose release runs an `OpDrop` hook is
-// made to be released.  Anything not known to be so is no.
+// made to be released, and a statement that is refused already has no type.  Anything not known to be so is no.
 pub fn has_no_effect(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir::TypeT) -> boolean {
-  if el_types::type_owns(e, t, []) { return false; }
+  if el_types::is_unknown(t) || el_types::type_owns(e, t, []) { return false; }
   made: vector<integer> = [];
   elsewhere: vector<integer> = [];
   made_within(e, vars, code, made, elsewhere);
