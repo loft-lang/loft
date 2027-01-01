@@ -1275,7 +1275,9 @@ fifth to the load, where it added up to half again; a small file is unchanged.
 `fn kids(t: Tree) -> vector<Tree> { t.kids }`, the loop `for c in kids(t) { … }` copied the whole list,
 and everything below it, at every node.  Where the caller only reads the answer, and nothing it runs
 meanwhile can change what the list holds, the list is now read where it lies.  A function that builds its
-answer (`[l, r]`) still hands over a list of its own (loft#3171).
+answer of parts of its argument (`Bin { l, r } => [l, r]`, a comprehension, `a + b`) hands over a list
+that says where each part lies, and nothing below a part is copied.  An item made in the function is
+still a copy, and so is every item beside it (loft#3171).
 
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the

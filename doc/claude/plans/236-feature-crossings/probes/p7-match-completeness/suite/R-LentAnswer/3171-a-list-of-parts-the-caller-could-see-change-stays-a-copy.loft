@@ -11,6 +11,9 @@
 //
 // HOLDS: every read answers the value of the moment of the call, and no write reaches the argument.
 // CHANNEL: the asserts, on both backends and through both halves of loft in loft.
+// RECEIPT: the values are the same without the links; what the cell catches is a wrong rewrite.  With
+// the question of what runs before the last read left out, two of the four tests fail on both
+// backends: a write is seen, and a freed part is read.
 
 struct P { x: integer, name: text }
 struct Box { p: P, q: P, rest: vector<P>, o: P? }

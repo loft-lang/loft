@@ -11,6 +11,8 @@
 //
 // HOLDS: the items, their order and their number are those of the copies.
 // CHANNEL: the asserts, on both backends and through both halves of loft in loft.
+// RECEIPT: the values are the same without the links; what the cell catches is a wrong rewrite.  With
+// every link made to the first item of a list handed up, all three tests fail on both backends.
 
 enum T { Leaf { v: integer }, Bin { l: T, r: T }, Node { kids: vector<T>, first: T }, Two { a: vector<T>, b: vector<T> } }
 struct P { x: integer, name: text }

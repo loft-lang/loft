@@ -11,6 +11,8 @@
 //
 // HOLDS: every value is the program's own, with its own fields.
 // CHANNEL: the asserts, on both backends and through both halves of loft in loft.
+// RECEIPT: refused on 9c0fbb306, where the library had these types and a declaration asked for them
+// by the lookup of the compiler: "struct 'LentPart' conflicts with a struct of the same name".
 
 struct LentPart { name: text, weight: integer }
 enum LentWhole { None, Some { part: LentPart } }
