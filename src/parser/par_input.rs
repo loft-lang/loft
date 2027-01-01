@@ -58,6 +58,43 @@ struct Ran {
     unknown: bool,
 }
 
+/// The functions a function value may be, and whether it may be one that nothing here names: a
+/// parameter, an element of a list, the answer of a call.
+#[derive(Clone, Default)]
+struct Functions {
+    known: Vec<u32>,
+    unknown: bool,
+}
+
+impl Functions {
+    fn one(d_nr: i32) -> Functions {
+        u32::try_from(d_nr).map_or_else(
+            |_| Functions::default(),
+            |d| Functions {
+                known: vec![d],
+                unknown: false,
+            },
+        )
+    }
+
+    fn not_known() -> Functions {
+        Functions {
+            known: Vec::new(),
+            unknown: true,
+        }
+    }
+
+    fn join(mut self, other: Functions) -> Functions {
+        for d in other.known {
+            if !self.known.contains(&d) {
+                self.known.push(d);
+            }
+        }
+        self.unknown |= other.unknown;
+        self
+    }
+}
+
 impl Run {
     fn collect(&mut self, code: &Value, vars: &Function, data: &Data) {
         code.walk(&mut |n| match n {
@@ -104,16 +141,20 @@ fn names_a_function(given: &Value, vars: &Function) -> bool {
     })
 }
 
-/// Does `build` put a closure into the function field at `off` of `place`?
-fn fills_field(build: &Value, place: &Value, off: i32, data: &Data) -> bool {
-    build.any_node(&mut |n| {
-        matches!(n, Value::Call(set, args)
-            if data.def(*set).name() == "OpSetInt4"
-                && matches!(args.as_slice(), [p, o, v]
-                    if p.unspan() == place
-                        && matches!(o.unspan(), Value::Int(o) if *o == off)
-                        && matches!(v.unspan(), Value::FnRefDnr(_))))
-    })
+/// The function value `n` writes the number of into the field at `off` of `place`, or `None`
+/// where it is no such write.
+fn function_put<'v>(n: &'v Value, place: &Value, off: i32, data: &Data) -> Option<&'v Value> {
+    let Value::Call(set, args) = n else {
+        return None;
+    };
+    let [p, o, v] = args.as_slice() else {
+        return None;
+    };
+    (data.def(*set).name() == "OpSetInt4"
+        && p.unspan() == place
+        && matches!(o.unspan(), Value::Int(o) if *o == off)
+        && matches!(v.unspan(), Value::FnRefDnr(_)))
+    .then_some(v)
 }
 
 impl<'a> Frame<'a> {
@@ -169,6 +210,27 @@ impl<'a> Frame<'a> {
             };
         });
         out
+    }
+
+    fn names_a_capture(&self, place: &Value) -> bool {
+        place.any_node(&mut |n| matches!(n, Value::Var(v) if *v >= self.vars.count()))
+    }
+
+    /// `place` by the names it has in the function that filled the closure's record with `fills`.
+    fn place_around(&self, place: &Value, fills: &[(i32, Value)]) -> Value {
+        let count = self.vars.count();
+        let mut there = place.clone();
+        there.map_nodes(&mut |n| {
+            if let Value::Var(v) = n
+                && *v >= count
+                && let Some((_, v)) = fills
+                    .iter()
+                    .find(|(at, _)| *at == self.captures[usize::from(*v - count)])
+            {
+                *n = v.unspan().clone();
+            }
+        });
+        there
     }
 
     fn capture(&self, off: i32) -> Option<u16> {
@@ -282,12 +344,14 @@ impl<'a> Frame<'a> {
                         .into_iter()
                         .collect()
                 };
-                (0..args.len())
+                let mut out: Vec<u16> = (0..args.len())
                     .filter(|&i| {
                         params.contains(&(i as u16)) || linked(attrs.get(i).map(|a| &a.typedef))
                     })
                     .flat_map(|i| roots(args.get(i)))
-                    .collect()
+                    .collect();
+                out.extend(self.written_by_given(n, &[], data, &mut Vec::new()));
+                out
             }
             Value::CallRef(f, args) => {
                 let params: &[Type] =
@@ -295,13 +359,181 @@ impl<'a> Frame<'a> {
                         Some(Type::Function(params, ..)) => params,
                         _ => &[],
                     };
-                (0..args.len())
+                let mut out: Vec<u16> = (0..args.len())
                     .filter(|&i| linked(params.get(i)))
                     .flat_map(|i| roots(args.get(i)))
-                    .collect()
+                    .collect();
+                out.extend(self.written_by_given(n, &[], data, &mut Vec::new()));
+                out
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The places the call `n` writes through a function value: one it calls (`add(bag)`), or one
+    /// it gives the function it calls (`apply(add, bag)`).  `given` holds what this function's own
+    /// parameters are given, and `visiting` the functions being asked, so a circle of calls ends.
+    fn written_by_given(
+        &self,
+        n: &Value,
+        given: &[(u16, Functions)],
+        data: &Data,
+        visiting: &mut Vec<u32>,
+    ) -> Vec<u16> {
+        let (params, args) = match n {
+            Value::CallRef(f, args) => {
+                let mut params = FxHashSet::default();
+                for d in self.named_functions(*f, given, data, &mut Vec::new()).known {
+                    params.extend(written_params_given(d, &[], data, visiting));
+                }
+                (params, args)
+            }
+            Value::Call(callee, args) if !data.def(*callee).name().starts_with("Op") => {
+                let takes: Vec<(u16, Functions)> = data
+                    .def(*callee)
+                    .attributes()
+                    .iter()
+                    .zip(args)
+                    .enumerate()
+                    .filter(|(_, (a, _))| matches!(a.typedef.base(), Type::Function(..)))
+                    .map(|(i, (_, v))| (i as u16, self.functions(v, given, data, &mut Vec::new())))
+                    .collect();
+                if takes.iter().all(|(_, f)| f.known.is_empty()) {
+                    return Vec::new();
+                }
+                (written_params_given(*callee, &takes, data, visiting), args)
+            }
+            _ => return Vec::new(),
+        };
+        (0..args.len())
+            .filter(|&i| params.contains(&(i as u16)))
+            .flat_map(|i| crate::use_analysis::arg_roots(data, &args[i]))
+            .collect()
+    }
+
+    /// The functions the value `of` may be.
+    fn functions(
+        &self,
+        of: &Value,
+        given: &[(u16, Functions)],
+        data: &Data,
+        seen: &mut Vec<(u32, u16)>,
+    ) -> Functions {
+        match of.unspan() {
+            Value::Null => Functions::default(),
+            // One that captures nothing is its number.
+            Value::Int(d) | Value::FnRef(d, _, _) => Functions::one(*d),
+            Value::Var(f) | Value::FnRefDnr(f) => self.named_functions(*f, given, data, seen),
+            Value::If(_, t, e) => self
+                .functions(t, given, data, seen)
+                .join(self.functions(e, given, data, seen)),
+            Value::Insert(ops) => ops.last().map_or_else(Functions::not_known, |last| {
+                self.functions(last, given, data, seen)
+            }),
+            Value::Block(b) => {
+                if let Some((d, _)) = crate::use_analysis::closure_build(of, data) {
+                    return Functions::one(d as i32);
+                }
+                if b.name == "fn_ref_field_read" {
+                    let mut run = Run::default();
+                    run.collect(of, self.vars, data);
+                    return run
+                        .fields
+                        .first()
+                        .map_or_else(Functions::not_known, |(place, off)| {
+                            self.field_functions(place, *off, data, seen)
+                        });
+                }
+                b.operators
+                    .last()
+                    .map_or_else(Functions::not_known, |last| {
+                        self.functions(last, given, data, seen)
+                    })
+            }
+            Value::Call(get, args) if data.def(*get).name() == "OpGetInt4" => {
+                let mut run = Run::default();
+                run.number(args);
+                run.fields
+                    .first()
+                    .map_or_else(Functions::not_known, |(place, off)| {
+                        self.field_functions(place, *off, data, seen)
+                    })
+            }
+            _ => Functions::not_known(),
+        }
+    }
+
+    /// The functions the variable `f` may be: what the caller gave for a parameter, else every
+    /// value the function binds to it.
+    fn named_functions(
+        &self,
+        f: u16,
+        given: &[(u16, Functions)],
+        data: &Data,
+        seen: &mut Vec<(u32, u16)>,
+    ) -> Functions {
+        if f >= self.vars.count() || self.vars.is_argument(f) {
+            return given
+                .iter()
+                .find(|(p, _)| *p == f)
+                .map_or_else(Functions::not_known, |(_, g)| g.clone());
+        }
+        if seen.contains(&(self.def_nr, f)) {
+            return Functions::default();
+        }
+        seen.push((self.def_nr, f));
+        let bound = values_assigned(&self.code, f);
+        if bound.is_empty() {
+            return Functions::not_known();
+        }
+        bound.into_iter().fold(Functions::default(), |all, rhs| {
+            all.join(self.functions(rhs, given, data, seen))
+        })
+    }
+
+    /// The functions the field at `off` of `place` may hold: what this function puts there, or,
+    /// for a capture, what the function that built the closure put into the closure's record.
+    fn field_functions(
+        &self,
+        place: &Value,
+        off: i32,
+        data: &Data,
+        seen: &mut Vec<(u32, u16)>,
+    ) -> Functions {
+        let mut all = Functions::default();
+        let mut put = false;
+        self.code.walk(&mut |n| {
+            if let Some(v) = function_put(n, place, off, data) {
+                put = true;
+                let held = self.functions(v, &[], data, seen);
+                all = std::mem::take(&mut all).join(held);
+            }
+        });
+        let whole = self.closure.is_some_and(|c| *place == Value::Var(c));
+        // The mark of a question asked of the functions around: one on its way ends here.
+        let asked = (self.def_nr, u16::MAX);
+        if (whole || self.names_a_capture(place)) && !seen.contains(&asked) {
+            seen.push(asked);
+            for (around, builds) in builders(self.def_nr, data) {
+                for fills in &builds {
+                    put = true;
+                    let held = if whole {
+                        fills
+                            .iter()
+                            .find(|(at, _)| *at == off)
+                            .map_or_else(Functions::not_known, |(_, v)| {
+                                around.functions(v, &[], data, seen)
+                            })
+                    } else {
+                        let there = self.place_around(place, fills);
+                        around.field_functions(&there, off, data, seen)
+                    };
+                    all = all.join(held);
+                }
+            }
+            seen.retain(|s| *s != asked);
+        }
+        if put { all } else { Functions::not_known() }
     }
 
     /// The places `body` writes itself: a name it binds, and what it writes through, by the name
@@ -355,7 +587,7 @@ impl<'a> Frame<'a> {
                     if let Value::Block(b) = n
                         && (b.name == "fn_ref_field_set"
                             || b.name == crate::parser::FN_FIELD_REPLACE)
-                        && fills_field(n, &place, off, data)
+                        && n.any_node(&mut |w| function_put(w, &place, off, data).is_some())
                     {
                         ran.written
                             .extend(crate::use_analysis::closure_written_captures(n, data));
@@ -385,10 +617,7 @@ impl<'a> Frame<'a> {
             return;
         };
         let whole = matches!(place, Value::Var(v) if *v == closure);
-        let count = self.vars.count();
-        if (!whole && !place.any_node(&mut |n| matches!(n, Value::Var(v) if *v >= count)))
-            || inner.contains(&self.def_nr)
-        {
+        if (!whole && !self.names_a_capture(place)) || inner.contains(&self.def_nr) {
             return;
         }
         inner.push(self.def_nr);
@@ -401,16 +630,7 @@ impl<'a> Frame<'a> {
                         run.collect(v, around.vars, data);
                     }
                 } else {
-                    let mut there = place.clone();
-                    there.map_nodes(&mut |n| {
-                        if let Value::Var(v) = n
-                            && *v >= count
-                            && let Some(v) = given(self.captures[usize::from(*v - count)])
-                        {
-                            *n = v.unspan().clone();
-                        }
-                    });
-                    run.fields.push((there, off));
+                    run.fields.push((self.place_around(place, fills), off));
                 }
                 let outer = around.written_by_closures(run, data, inner);
                 ran.unknown |= outer.unknown;
@@ -458,6 +678,39 @@ impl<'a> Frame<'a> {
             }
         }
     }
+}
+
+/// The parameters `d_nr` writes through, its calls included, where its function parameters are
+/// `given`.
+fn written_params_given(
+    d_nr: u32,
+    given: &[(u16, Functions)],
+    data: &Data,
+    visiting: &mut Vec<u32>,
+) -> FxHashSet<u16> {
+    if data.is_native_callee(d_nr) {
+        return FxHashSet::default();
+    }
+    let mut out: FxHashSet<u16> = crate::use_analysis::params_written_through(data, d_nr)
+        .into_iter()
+        .collect();
+    if visiting.contains(&d_nr) || *data.body(d_nr).code() == Value::Null {
+        return out;
+    }
+    visiting.push(d_nr);
+    let frame = Frame::of(data, d_nr);
+    let mut written = Vec::new();
+    frame
+        .code
+        .walk(&mut |n| written.extend(frame.written_by_given(n, given, data, visiting)));
+    visiting.pop();
+    out.extend(
+        frame
+            .with_places(written, data)
+            .into_iter()
+            .filter(|v| *v < frame.vars.count() && frame.vars.is_argument(*v)),
+    );
+    out
 }
 
 /// Every function that builds the closure of lambda `d_nr`, with what each of its builds puts into
