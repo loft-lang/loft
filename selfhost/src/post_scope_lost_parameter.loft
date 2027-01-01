@@ -1,0 +1,191 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I64 — the analyses every backend asks.
+//
+// `@FR-F-ParamText`, `@FR-F-ParamTuple` (loft#3677): a write into a `text` or a tuple parameter that nothing in the function
+// reads is lost, for the parameter is the argument's value.
+//
+// A text that is written has an entry copy (`__tp_<name>`), and so has a tuple with a text or a record of its own in it; any
+// other tuple is written where the caller laid it.  The question is asked of the name the body writes.  A read that
+// only feeds the same write (`t.0 += 1`) is no read.
+use ir;
+use scope_fn;
+use scope_const_fn;
+
+// A parameter that is written and never read, and the word a message calls it by.
+pub struct LostParameter {
+  pub param: integer,
+  pub kind: text,
+}
+
+// `lost_parameter::lost_writes`.
+pub fn lost_writes(b: ir::Bundle, body: ir::Node, f: ir::Function) -> vector<LostParameter> {
+  lost: vector<LostParameter> = [];
+  n = scope_fn::count(f);
+  for param in 0..n {
+    if !scope_fn::is_argument(f, param) { continue; }
+    tp = scope_fn::tp(f, param);
+    bare = match tp {
+      TyOptional { inner } => inner, _ => tp
+    };
+    kind = match bare { TyText => "text", TyTuple => "tuple", _ => continue };
+    // C23-R12 — a `_` name is unused on purpose.
+    if f.variables[param]!.name.starts_with("_") { continue; }
+    holder = param;
+    for v in 0..n {
+      if scope_fn::promoted_from(f, v) == param {
+        holder = v; break;
+      }
+    }
+    u = Uses { holder: holder, param: param };
+    visit(b, u, body, -1);
+    if u.written && !u.read { lost += [
+      LostParameter { param: param, kind: kind },
+    ]; }
+  }
+  lost
+}
+
+struct Uses {
+  // The name the body uses: the entry copy, or the parameter itself.
+  holder: integer,
+  param: integer,
+  read: boolean = false,
+  written: boolean = false,
+}
+
+fn is_var(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => x == v, _ => false
+  }
+}
+
+// The member of the holder that `n` reads, else -1.
+fn member_of(u: Uses, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdTupleGet { var, idx } => if var == u.holder { idx } else { -1 }, _ => -1
+  }
+}
+
+fn writes_text(name: text) -> boolean {
+  name.starts_with("OpAppend") || name.starts_with("OpFormat") || name == "OpClearText"
+}
+
+fn name_of(b: ir::Bundle, d: integer) -> text {
+  b.data.definitions[d]!.name
+}
+
+// Note how `code` uses the holder.  `member` is the one being given a new value made by operators alone (-1 for none):
+// reading it there only feeds that write.
+fn visit(b: ir::Bundle, u: Uses, code: ir::Node, member: integer) {
+  if u.read { return; }
+  match scope_fn::unspan(code) {
+    NdVar { n } => if n == u.holder { u.read = true; },
+    NdTupleGet { var, idx } => if var == u.holder && idx != member { u.read = true; },
+    NdSet { var, inner } => if var == u.holder {
+      // The entry copy takes the argument; no program assigns a parameter (F-ParamNoAssign).
+      if u.holder == u.param { u.read = true; }
+    } else { visit(b, u, inner, -1); },
+    NdTuplePut { var, idx, inner } => if var == u.holder {
+      u.written = true;
+      visit(b, u, inner, idx);
+    } else { visit(b, u, inner, -1); },
+    NdIf { cond, t, f } => {
+      // `out += c`: a null text stays null, so the append asks for it first.
+      asked = f is NdNull && match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => name_of(b, def_nr) == "OpConvBoolFromText" && is_var(
+          args[0]!,
+          u.holder
+        ),
+        _ => false
+      };
+      if !asked { visit(b, u, cond, -1); }
+      visit(b, u, t, -1);
+      visit(b, u, f, -1);
+    },
+    NdCall { def_nr, args } => visit_call(b, u, name_of(b, def_nr), args, member),
+    NdBlock { block } => visit_steps(b, u, block[0]!.operators),
+    NdInsert { items } => visit_steps(b, u, items),
+    _ => {
+      for c in scope_fn::children(scope_fn::unspan(code)) { visit(b, u, c, -1); }
+    }
+  }
+}
+
+fn visit_call(b: ir::Bundle, u: Uses, name: text, args: vector<ir::Node>, member: integer) {
+  from = 0;
+  if len(args) > 0 {
+    whole = is_var(args[0]!, u.holder);
+    part = member_of(u, args[0]!) >= 0;
+    if name.starts_with("OpFree") && (whole || part) { return; }
+    // A text grows in place, and a record a tuple holds is written through its member.
+    if whole && writes_text(name) || part && scope_const_fn::is_first_arg_write_name(name) {
+      u.written = true;
+      from = 1;
+    }
+  }
+  kept = if name.starts_with("Op") { member } else { -1 };
+  for i in from..len(args) { visit(b, u, args[i]!, kept); }
+}
+
+// Statements in their order: a member that is taken out, changed and put back is written.
+fn visit_steps(b: ir::Bundle, u: Uses, steps: vector<ir::Node>) {
+  for k in 0..len(steps) {
+    // A tuple in a tuple: `inner = t.1; inner.0 = …; t.1 = inner`.  A text in one: `work = ""; work += t.1; …; t.1 = work`.
+    taken = match scope_fn::unspan(steps[k]!) {
+      NdSet { var, inner } => put_back(b, u, steps, k + 1, var, member_of(u, inner)),
+      NdCall { def_nr, args } => if name_of(b, def_nr) == "OpAppendText" {
+        match scope_fn::unspan(args[0]!) {
+          NdVar { n } => put_back(b, u, steps, k + 1, n, member_of(u, args[1]!)), _ => false
+        }
+      } else { false },
+      _ => false
+    };
+    if !taken { visit(b, u, steps[k]!, -1); }
+  }
+}
+
+fn names(n: ir::Node, v: integer) -> boolean {
+  x = scope_fn::unspan(n);
+  here = match x {
+    NdVar { n: a } => a == v, NdTupleGet { var: a } => a == v, NdTuplePut { var: a } => a == v, _ => false
+  };
+  if here { return true; }
+  for c in scope_fn::children(x) {
+    if names(c, v) { return true; }
+  }
+  false
+}
+
+// Do the `steps` from `start` only write `held` until it is put in member `i` of the holder?
+fn put_back(
+  b: ir::Bundle,
+  u: Uses,
+  steps: vector<ir::Node>,
+  start: integer,
+  held: integer,
+  i: integer
+) -> boolean {
+  if i < 0 { return false; }
+  for k in start..len(steps) {
+    step = scope_fn::unspan(steps[k]!);
+    writes_it = false;
+    match step {
+      NdTuplePut { var, idx, inner } => {
+        if var == u.holder && idx == i { return is_var(inner, held); }
+        writes_it = var == held && !names(inner, held);
+      },
+      NdCall { def_nr, args } => {
+        if writes_text(name_of(b, def_nr)) && is_var(args[0]!, held) {
+          writes_it = true;
+          for j in 1..len(args) {
+            if names(args[j]!, held) { writes_it = false; }
+          }
+        }
+      },
+      _ => {}
+    }
+    if !writes_it && names(step, held) { return false; }
+  }
+  false
+}
