@@ -1841,6 +1841,24 @@ mod key_decoder_tests {
     /// A key whose spelling is 100 characters or more decodes like a short one — the free
     /// overload of @PLN165 probe a1 is 121 characters, and the two-digit reader answered
     /// part of its spelling for the name.
+    /// A method is shown on the type of its receiver: the types of a form's other parameters
+    /// and the marks of a type variable are the key's alone.
+    #[test]
+    fn a_method_is_shown_on_its_receiver() {
+        for (key, shown) in [
+            ("t_6D#text_show", "D.show"),
+            ("t_17D#vector<integer>_#minus", "D.minus"),
+            ("t_6T#7#g2_show", "T.show"),
+            ("t_9vector<K>_show", "vector<K>.show"),
+        ] {
+            assert_eq!(
+                crate::data::Definition::reader_name_of_key(key),
+                shown,
+                "{key}"
+            );
+        }
+    }
+
     #[test]
     fn a_key_over_ninety_nine_characters_decodes_to_its_name() {
         let spelling = [

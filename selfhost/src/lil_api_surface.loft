@@ -424,10 +424,11 @@ pub fn surface(b: const ir::Bundle, entry: text) -> vector<lil_api_diff::Member>
   out
 }
 
+// (Two forms of one name are told apart by their signatures.)
 fn place(all: &vector<lil_api_diff::Member>, m: lil_api_diff::Member) {
   at = len(all);
   for o in all {
-    if m.name < o.name || m.name == o.name && m.kind < o.kind {
+    if m.name < o.name || m.name == o.name && (m.kind < o.kind || m.kind == o.kind && m.signature < o.signature) {
       at = o#index;
       break;
     }

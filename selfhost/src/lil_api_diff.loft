@@ -14,6 +14,8 @@
 // A sealed type — one a caller reads but cannot name — is its shape, not its name: the shape is put
 // into each public signature that mentions it, and only public items are compared.
 
+use binds;
+
 pub struct Member {
   pub name: text,
   pub kind: text,
@@ -55,26 +57,123 @@ pub fn from_line(t: text) -> Member? {
   Member { name: p[0]!, kind: p[1]!, sealed: p[2]! == "sealed", signature: rest }
 }
 
+// The name and the kind a caller knows a member by.  A surface may hold the key of a form instead:
+// `f_12text#integer_pick` for a function of several forms, and in one an older loft wrote
+// `D#text.show` for a method and `D.#minus`, a method, for an operator.  Null: the entry a set of
+// functions is chosen through, which is no form of its own.
+fn known_by(m: const Member) -> Member? {
+  name = m.name;
+  kind = m.kind;
+  if kind == "fn" {
+    if m.signature == "() -> unknown" {
+      return null;
+    }
+    if name.starts_with("f_") {
+      name = binds::split_key_rest(name);
+      if name == "" { name = m.name; }
+    }
+  } else if kind == "method" || kind == "operator" {
+    at = name.rfind(".") ?? -1;
+    if at >= 0 {
+      form = name[at + 1..size(name)];
+      // (The receiver's whole type is the first parameter's.)
+      owner = name[0..at];
+      for mark in ["#", "<", "?"] { owner = owner[0..owner.find(mark) ?? size(owner)]; }
+      if form.starts_with("#") {
+        kind = "operator";
+        form = form[1..size(form)];
+      }
+      name = "{owner}.{form}";
+    }
+  }
+  Member { name: name, kind: kind, sealed: m.sealed, signature: m.signature }
+}
+
+fn known(all: const vector<Member>) -> vector<Member> {
+  out: vector<Member> = [];
+  for m in all {
+    k = if m.sealed { m } else { known_by(m) };
+    if k != null { out += [k!]; }
+  }
+  out
+}
+
+// The types of a function's parameters, none for an item that is no function.
+fn parameter_types(sig: text) -> vector<text> {
+  s = signature_parts(sig);
+  if s == null {
+    return [];
+  }
+  [for p in s!.params {
+    at = p.find(":") ?? -1;
+    tp = p[at + 1..size(p)];
+    if tp.ends_with(FALLS_BACK) { tp = tp[0..size(tp) - size(FALLS_BACK)]; }
+    tp.trim()
+  }]
+}
+
+// The place in `new` each item of `old` is held against, -1 for one that is gone.  A function, a
+// method and an operator may have several forms of one name, told apart by the types of their
+// parameters (`@FR-Op-Name`, `@FR-Disp-Trigger`): a form's twin is the one of the same types, else
+// one that every call of it still reaches, else the only one left of its name.
+fn twins(old: const vector<Member>, was: const vector<text>, new: const vector<Member>, now_is: const vector<text>) -> vector<integer> {
+  twin = [for _ in old { -1 }];
+  taken = [for m in new { m.sealed }];
+  for round in 0..3 {
+    for o in old {
+      if o.sealed || twin[o#index]! >= 0 {
+        continue;
+      }
+      left = [for n in new if !taken[n#index]! && n.name == o.name && n.kind == o.kind { n#index }];
+      if round == 2 {
+        waits = len([for x in old if !x.sealed && twin[x#index]! < 0 && x.name == o.name && x.kind == o.kind { x#index }]);
+        if waits != 1 || len(left) != 1 { continue; }
+      }
+      for n in left {
+        alike = match round {
+          0 => parameter_types(was[o#index]!) == parameter_types(now_is[n]!),
+          1 => signature_break(was[o#index]!, now_is[n]!) == "",
+          _ => true
+        };
+        if alike {
+          twin[o#index] = n;
+          taken[n] = true;
+          break;
+        }
+      }
+    }
+  }
+  twin
+}
+
 // How `new` breaks what used `old`, one line for each; none for a drop-in.
-pub fn breaks(old: const vector<Member>, new: const vector<Member>) -> vector<text> {
+pub fn breaks(old_surface: const vector<Member>, new_surface: const vector<Member>) -> vector<text> {
+  old = known(old_surface);
+  new = known(new_surface);
   // A type the old surface sealed and the new one publishes is compared by its shape on both sides:
   // the old signatures have the shape in them.
   was_sealed = [for m in old if m.sealed { m.name }];
   published = [for m in new if !m.sealed && was_sealed.contains(m.name) { m.name }];
   before = shapes(old, []);
   after = shapes(new, published);
+  old_sigs = [for m in old { if m.sealed { "" } else { inlined(m.signature, before, 0) } }];
+  new_sigs = [for m in new { if m.sealed { "" } else { inlined(m.signature, after, 0) } }];
+  twin = twins(old, old_sigs, new, new_sigs);
   out: vector<text> = [];
   for m in old {
     if m.sealed {
       continue;
     }
-    i = index_of(new, m.name, m.kind);
+    // One of several forms is named by the types that tell it from the others.
+    forms = [for x in old if !x.sealed && x.name == m.name && x.kind == m.kind { x#index }];
+    shown = if len(forms) > 1 { "{m.name}({parameter_types(old_sigs[m#index]!).join(", ")})" } else { m.name };
+    i = twin[m#index]!;
     if i < 0 {
-      out += ["removed {m.kind} `{m.name}`"];
+      out += ["removed {m.kind} `{shown}`"];
       continue;
     }
-    was = without_pub(inlined(m.signature, before, 0));
-    now_is = without_pub(inlined(new[i]!.signature, after, 0));
+    was = without_pub(old_sigs[m#index]!);
+    now_is = without_pub(new_sigs[i]!);
     left = [for f in now_is.open { f }];
     for f in was.open {
       at = -1;
@@ -87,26 +186,17 @@ pub fn breaks(old: const vector<Member>, new: const vector<Member>) -> vector<te
       if at >= 0 {
         left[at] = "";
       } else if now_is.sig.contains("{f}:") {
-        out += ["changed {m.kind} `{m.name}` — `{f}` is no longer `pub`"];
+        out += ["changed {m.kind} `{shown}` — `{f}` is no longer `pub`"];
       }
     }
     if now_is.sig != was.sig {
       why = if ["fn", "method", "operator"].contains(m.kind) { signature_break(was.sig, now_is.sig) } else { aggregate_break(was.sig, now_is.sig) };
       if why != "" {
-        out += ["changed {m.kind} `{m.name}` — {why}"];
+        out += ["changed {m.kind} `{shown}` — {why}"];
       }
     }
   }
   out
-}
-
-fn index_of(all: const vector<Member>, name: text, kind: text) -> integer {
-  for m in all {
-    if !m.sealed && m.name == name && m.kind == kind {
-      return m#index;
-    }
-  }
-  -1
 }
 
 // The types whose shape stands for their name.
