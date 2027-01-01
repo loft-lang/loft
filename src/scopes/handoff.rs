@@ -970,6 +970,7 @@ pub(super) fn drop_handoff_node(
                     out.insert(stopped);
                 }
             }
+            Value::Yield(val) => out.extend(crate::coroutine_layout::emptied_by_yield(data, val)),
             // A CONSTRUCTION block delivers its work-ref's record to the binding rather than
             // copying it, so the two then name ONE record and only the binding owns it.
             // Without this both released it: a struct-enum literal always takes the work-ref

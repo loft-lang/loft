@@ -1397,10 +1397,11 @@ impl Parser {
 
     /// @PLN35 slice 1 — is the upcoming slice element a scalar type-annotated capture
     /// `name : Type` (optionally with a `*` / `+` repetition postfix)?  Returns
-    /// `Some(is_repetition)` when the shape matches, else `None`.  ONE save/revert look-ahead —
+    /// `Some(is_repetition)` when the shape matches, else `None`, also for a constant behind the
+    /// name (`w: LOW`), a pattern of its own (`@FR-P-Position`).  ONE save/revert look-ahead —
     /// robust to the `peek_named_arg` that follows it now the `cont()` replay-buffer duplicate
     /// is fixed (see `lexer::test::link_revert_repeatable_same_region`).
-    pub(super) fn peek_scalar_type_capture(&mut self) -> Option<bool> {
+    pub(super) fn peek_scalar_type_capture(&mut self, elm_tp: &Type) -> Option<bool> {
         if !matches!(self.lexer.peek().has, LexItem::Identifier(_)) {
             return None;
         }
@@ -1411,7 +1412,9 @@ impl Parser {
             self.lexer.cont(); // `:`
             // A `_` after `:` is the wildcard sub-pattern (`name:_`), not a type — leave it to
             // the `name:pat` path.  A real type name identifies the scalar capture.
-            if matches!(&self.lexer.peek().has, LexItem::Identifier(id) if id != "_") {
+            if matches!(&self.lexer.peek().has, LexItem::Identifier(id) if id != "_")
+                && !self.peek_constant_pattern(elm_tp)
+            {
                 self.lexer.cont(); // Type
                 // A `{` after the name opens a plain-struct PATTERN (`p: Pt { x: 3 }`): that is
                 // `name: pattern`, not a type annotation.

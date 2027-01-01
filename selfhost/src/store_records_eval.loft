@@ -21,6 +21,7 @@ use store_records_hosted;
 use store_records_decide;
 use store_records_join::*;
 use store_records_call;
+use yield_hand;
 
 struct ShadowItem {
   body: ir::Node,
@@ -429,152 +430,6 @@ fn is_dbref_type(tp: ir::TypeT) -> boolean {
   }
 }
 
-fn sr_holds_dbref(tp: ir::TypeT) -> boolean {
-  if is_dbref_type(tp) {
-    return true;
-  }
-  match binds::base(tp) {
-    TyTuple { elems } => {
-      for e in elems {
-        if sr_holds_dbref(e) { return true; }
-      }
-      false
-    }
-    _ => false,
-  }
-}
-
-fn sr_handed_member(e: ir::TypeT) -> boolean {
-  match binds::base(e) {
-    TyReference { n: _, dep: _ } => true,
-    TyEnum { n: _, is_ref, dep: _ } => is_ref,
-    TyVector { inner: _, dep: _ } => true,
-    _ => false,
-  }
-}
-
-fn sr_yield_handed_over(tp: ir::TypeT) -> boolean {
-  match binds::base(tp) {
-    TyTuple { elems } => {
-      any_ref = false;
-      for e in elems {
-        if sr_holds_dbref(e) {
-          any_ref = true;
-          if !sr_handed_member(e) {
-            return false;
-          }
-        }
-      }
-      any_ref
-    }
-    _ => sr_handed_member(tp),
-  }
-}
-
-fn sr_handed_temp(f: ir::Function, v: integer) -> boolean {
-  if v < 0 || v >= len(f.variables) {
-    return false;
-  }
-  vr = f.variables[v]!;
-  if vr.argument || !binds::is_compiler_generated(f, v) {
-    return false;
-  }
-  t = binds::base(vr.type_def[0] ?? ir::TyVoid);
-  is_dbref_type(t) || (t is TyFunction)
-}
-
-fn sr_collect_handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<integer>) -> vector<integer> {
-  res = out;
-  bare = binds::unspan_node(value);
-  match bare {
-    NdBlock { block } => {
-      bl = block[0]!;
-      ops = bl.operators;
-      if bl.name == "fn_ref_with_closure" && len(ops) > 0 {
-        match binds::unspan_node(ops[len(ops) - 1]!) {
-          NdFnRef { def_nr: _, var: wv, t: _ } => {
-            for op in ops {
-              match binds::unspan_node(op) {
-                NdCall { def_nr, args } => {
-                  if def_nr >= 0 && def_nr < len(b.data.definitions)
-                      && b.data.definitions[def_nr]!.name == "OpSetDbRef"
-                      && len(args) > 2
-                      && (first_var(args, 0) ?? -1) == wv {
-                    cv = first_var(args, 2) ?? -1;
-                    if cv >= 0 && sr_handed_temp(f, cv) {
-                      res = iset_add(res, cv);
-                    }
-                  }
-                }
-                _ => {}
-              }
-            }
-          }
-          _ => {}
-        }
-      }
-      if bl.name == "tuple_unbox" && len(ops) > 0 && !env_on("LOFT_NO_UNBOX_YIELD_HANDOVER") {
-        match binds::unspan_node(ops[0]!) {
-          NdSet { var: wv, inner } => {
-            if (binds::unspan_node(inner) is NdCall) && sr_handed_temp(f, wv) {
-              res = iset_add(res, wv);
-            }
-          }
-          _ => {}
-        }
-      }
-    }
-    _ => {}
-  }
-  tail = bare;
-  climbing = true;
-  #ends "tail steps into the last operator of its block each round; the IR is a finite tree"
-  while climbing && (tail is NdBlock) {
-    match tail {
-      NdBlock { block } => {
-        ops = block[0]!.operators;
-        if len(ops) == 0 {
-          return res;
-        }
-        tail = binds::unspan_node(ops[len(ops) - 1]!);
-      }
-      _ => { climbing = false; }
-    }
-  }
-  match tail {
-    NdVar { n } => {
-      if sr_handed_temp(f, n) {
-        res = iset_add(res, n);
-      }
-    }
-    NdFnRef { def_nr: _, var: wv, t: _ } => {
-      if wv != VMAX && sr_handed_temp(f, wv) {
-        res = iset_add(res, wv);
-      }
-    }
-    NdCall { def_nr, args } => {
-      if def_nr >= 0 && def_nr < len(b.data.definitions) {
-        attrs = b.data.definitions[def_nr]!.attributes;
-        for a in args {
-          if a#index < len(attrs) && own::attr_label(attrs[a#index]!).starts_with("__retbuf") {
-            vv = first_var([a], 0) ?? -1;
-            if vv >= 0 && sr_handed_temp(f, vv) {
-              res = iset_add(res, vv);
-            }
-          }
-        }
-      }
-    }
-    NdTuple { items } => {
-      for it in items {
-        res = sr_collect_handed_temps(b, f, it, res);
-      }
-    }
-    _ => {}
-  }
-  res
-}
-
 // `@FR-G-Own` — a yielded fn value naming what a parameter brought in (`yield p`) hands the
 // consumer the closure record the CALLER built: each advance answers it, and the consumer
 // releases it (`Run::yields_params`, loft#2909).  Only a generator of fn values: a yielded record
@@ -610,6 +465,23 @@ fn yield_is_call(n: ir::Node) -> boolean {
   }
 }
 
+// The record of an answered tuple that a yield takes apart (`yield_hand`).  Two members that view it
+// are a double end (`@FR-H-FreeTwice`): the consumer releases each member by itself.  One that no
+// member views has given its hooks away with its members (`@FR-H-DropOnce`), so the generator's
+// plain release of it loses none.
+fn yielded_record(r: Run, st: State, yielded: ir::Node) {
+  shared = yield_hand::shared_by_members(r.b, yielded);
+  if shared >= 0 {
+    add_finding(r, "double-end", UMAX, "the yield hands over `{var_name(r, shared)}` once for each member that views it: the consumer releases one store more than once");
+  }
+  emptied = yield_hand::emptied_by_yield(r.b, yielded);
+  if emptied >= 0 {
+    for sk in stores_of(read_var(st, emptied).pts) {
+      st.dropped = iset_add(st.dropped, sk);
+    }
+  }
+}
+
 // `@FR-G-Own` — what a yielded CALL of fn type hands the consumer (`Run::fn_yield_stores`): the
 // closure record it answers, never a store only another local holds (`mk(v, i)` names `v`'s
 // store, but the lambda captured a copy).
@@ -631,37 +503,6 @@ fn fn_yield_stores(r: Run, st: State, value: Val, handed: vector<integer>) -> Va
     if other {
       out.pts = pts_rem(out.pts, pt_store(k));
       out.corr = iset_rem(out.corr, k);
-    }
-  }
-  out
-}
-
-fn sr_yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<integer> {
-  def = b.data.definitions[d]!;
-  def_body = b.data.bodies[d]!;
-  if len(def.returned) == 0 {
-    return [];
-  }
-  ok = match binds::base(def.returned[0]!) {
-    TyIterator { step } => sr_yield_handed_over(step) || (binds::base(step) is TyFunction),
-    _ => false,
-  };
-  if !ok {
-    return [];
-  }
-  f = def_body.variables;
-  out = sr_collect_handed_temps(b, f, value, []);
-  queue = out;
-  qi = 0;
-  #ends "each handed temporary enters queue once (out marks it), and qi steps through queue"
-  while qi < len(queue) {
-    cur = queue[qi]!;
-    qi += 1;
-    for dep in own::tp_depend(f, cur) {
-      if sr_handed_temp(f, dep) && !iset_has(out, dep) {
-        out = iset_add(out, dep);
-        queue += [dep];
-      }
     }
   }
   out
@@ -744,18 +585,22 @@ fn advanced_members(r: Run, x: integer, val: ir::Node, nid: integer, st: State) 
         return;
       }
       count = match binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => len(elems), _ => 0 };
-      // A closure in a tuple the yield does not hand over stays the generator's: the member names the cursor's own.
+      // What a tuple that the yield does not hand over holds (one with a closure or a keyed collection) stays the
+      // generator's: the member names the cursor's own.  `LOFT_RECORDS_NO_KEPT_ADVANCE=1` reads it as no store.
       cursor = first_var(args, 0);
-      if cursor != null && !env_on("LOFT_RECORDS_NO_KEPT_ADVANCE") {
+      if cursor != null {
         kept = match binds::base(f.variables[cursor!]!.type_def[0] ?? ir::TyVoid) {
-          TyIterator { step } => !sr_yield_handed_over(step),
+          TyIterator { step } => !yield_hand::handed_over(step),
           _ => false
         };
-        for i in 0..count {
-          k = member_key(x, i);
-          if kept && k != null && member_is_fn(r, x, i) {
-            bind_var(r, st, k!, Val { pts: [pt_param(cursor!)], corr: [] });
+        if kept {
+          for i in 0..count {
+            k = member_key(x, i);
+            if k != null && !env_on("LOFT_RECORDS_NO_KEPT_ADVANCE") && (member_is_fn(r, x, i) || member_is_heap(r, x, i)) {
+              bind_var(r, st, k!, Val { pts: [pt_param(cursor!)], corr: [] });
+            }
           }
+          return;
         }
       }
       for i in 0..count {
@@ -3225,9 +3070,9 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdYield { inner: y } => {
       ret_tp = binds::base(r.b.data.definitions[r.d_nr]!.returned[0] ?? ir::TyVoid);
       // A fn value hands over the closure record it holds (loft#2909), as the temps
-      // `sr_yield_handed_temps` names read it.
+      // `yield_hand::handed_temps` names read it.
       handed_yield = match ret_tp {
-        TyIterator { step } => sr_yield_handed_over(step) || (binds::base(step) is TyFunction && !env_on("LOFT_RECORDS_NO_FN_YIELD")),
+        TyIterator { step } => yield_hand::handed_over(step) || (binds::base(step) is TyFunction && !env_on("LOFT_RECORDS_NO_FN_YIELD")),
         _ => false,
       };
       if handed_yield {
@@ -3236,12 +3081,16 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
           return null;
         }
         s = ev!.st;
-        handed = sr_yield_handed_temps(r.b, r.d_nr, y);
+        handed: vector<integer> = [];
+        for t in yield_hand::handed_temps(r.b, r.d_nr, y) {
+          handed = iset_add(handed, t);
+        }
         hval = ev!.val;
         if yield_is_call(y) && match ret_tp { TyIterator { step } => binds::base(step) is TyFunction, _ => false } {
           hval = fn_yield_stores(r, s, hval, handed);
         }
         yields_params(r, hval);
+        yielded_record(r, s, y);
         hand_on(s, hval);
         store_records_shapes::shapes_forget(r, s, handed);
         for w in handed {

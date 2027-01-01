@@ -89,7 +89,9 @@ question now).
                the match answers null, its type is `τ?`, and `(N-Store)` reports it at the slot
                it reaches.  A `null` arm tests absence and nothing else.  Below the arm `null`
                says the same of the value at its position (a field, a tuple element, a slice
-               element), alone or as one alternative.
+               element).  Everywhere it may stand alone, in a group or as one alternative
+               (`1 | null`, P-Alt), where it binds none of the names the others bind, and behind
+               a name, which is `τ?` where its pattern lists `null`: `w: null`, `w: R | null`.
 ```
 
 **In words.**  Absence is a value of its own, as `==` already says (`null == false` is

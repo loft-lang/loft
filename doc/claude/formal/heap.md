@@ -432,7 +432,9 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 record is judged apart.  A field, an element or
                 a list takes no answer over: it copies one that ends at its own statement.  A call through a function value answers what its function does;
                 where any function may be meant, it is taken to keep a reference to every
-                argument one could name.  A
+                argument one could name.  Whether the answer of a function handed to a
+                parameter refers to a record in itself is judged where that function is
+                named: if the callee copies the answer, the call is refused.  A
                 record reached through a parameter has its home in the caller.  A local
                 collection a stored reference names into is emptied in place when reassigned.
                 A named local whose own record a stored reference names is reassigned in place,

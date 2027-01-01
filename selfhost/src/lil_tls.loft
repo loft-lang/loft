@@ -3,8 +3,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I68 — Native C99 driver: Rust-free BearSSL + TLS/SSH static archive builder (@PLN203 C5)
 
-use loft_ir;
-use loft_cgen;
 use ir;
 use cgen_tls;
 use process;

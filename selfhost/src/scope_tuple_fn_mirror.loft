@@ -15,7 +15,7 @@ use ir;
 use binds;
 use scope_fn;
 use ir_pass_tree;
-use scope_tuple_members;
+use yield_hand;
 
 // One mirror: tuple local `t`, member `i`, the mirror local `m`.
 struct Mirror { t: integer, i: integer, m: integer }
@@ -211,7 +211,7 @@ pub fn name_yielded_answers(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir:
     },
     _ => false
   };
-  if !holds_fn || scope_tuple_members::yield_handed_over(item) {
+  if !holds_fn || yield_hand::handed_over(item) {
     return code;
   }
   name_yielded(code, ir_pass_tree::without_deps(item), f)
@@ -378,7 +378,7 @@ fn lenders_of(b: ir::Bundle, f: ir::Function, code: ir::Node, t: integer, i: int
           _ => return none
         };
         kept = match scope_fn::base(scope_fn::tp(f, cursor)) {
-          TyIterator { step } => !scope_tuple_members::yield_handed_over(step),
+          TyIterator { step } => !yield_hand::handed_over(step),
           _ => false
         };
         if !kept {

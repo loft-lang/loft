@@ -25,6 +25,7 @@ use gen_facts;
 use cgen_gen_live;
 use held;
 use cgen_scalar;
+use yield_hand;
 
 // The element shape of a function returning `iterator<T>`, "" for any other function and
 // "void" for a generator of nothing.
@@ -73,7 +74,7 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
   f = x.b.data.bodies[w.index]!.variables;
   inner_scopes: vector<integer> = [];
   block_scopes(value, inner_scopes);
-  for t in yield_handed_temps(x.b, w.index, value) {
+  for t in yield_hand::handed_temps(x.b, w.index, value) {
     inside = false;
     for sc in inner_scopes {
       if sc == f.variables[t]!.scope {
@@ -135,199 +136,6 @@ fn block_scopes(n: ir::Node, out: vector<integer>) {
     NdInsert { items } => {
       for a in items {
         block_scopes(a, out);
-      }
-    },
-    _ => {},
-  }
-}
-
-// `coroutine_layout::yield_handed_over`: does a yield of `tp` hand its records to the consumer?
-fn handed_over(tp: ir::TypeT) -> boolean {
-  match cgen_types::base(tp) {
-    TyTuple { elems } => {
-      any = false;
-      for e in elems {
-        if holds_dbref(e) {
-          any = true;
-          if !member_handed(e) {
-            return false;
-          }
-        }
-      }
-      any
-    },
-    _ => member_handed(tp),
-  }
-}
-
-fn member_handed(e: ir::TypeT) -> boolean {
-  match cgen_types::base(e) {
-    TyReference { n: _, dep: _ } => true,
-    TyEnum { n: _, is_ref, dep: _ } => is_ref,
-    TyVector { inner: _, dep: _ } => true,
-    _ => false,
-  }
-}
-
-// `data::holds_dbref`: a heap value, or a tuple holding one at any depth.
-fn holds_dbref(t: ir::TypeT) -> boolean {
-  b = cgen_types::base(t);
-  match b {
-    TyTuple { elems } => {
-      for e in elems {
-        if holds_dbref(e) {
-          return true;
-        }
-      }
-      false
-    },
-    _ => own::is_dbref(b),
-  }
-}
-
-// `coroutine_layout::yield_handed_temps`: the compiler temps a yield of `value` hands to the
-// consumer — the value's tail, each member of a tuple, a call's `__retbuf` arguments, a
-// yielded lambda's closure record and its adopted copies, an unboxed tuple's work-ref — with
-// each one's owner where it is a view of another temp.
-fn yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<integer> {
-  def = b.data.definitions[d]!;
-  def_body = b.data.bodies[d]!;
-  out: vector<integer> = [];
-  if len(def.returned) == 0 {
-    return out;
-  }
-  ok = match cgen_types::base(def.returned[0]!) {
-    TyIterator { step, inner: _ } => handed_over(step) || (cgen_types::base(step) is TyFunction),
-    _ => false,
-  };
-  if !ok {
-    return out;
-  }
-  f = def_body.variables;
-  handed_temps(b, f, value, out);
-  i = 0;
-  #ends "a closure: out gains only handed temps of f not already in it, and i advances once per round"
-  while i < len(out) {
-    for dep in own::tp_depend(f, out[i]!) {
-      if handed_temp(f, dep) {
-        known = false;
-        for o in out {
-          if o == dep {
-            known = true;
-          }
-        }
-        if !known {
-          out += [dep];
-        }
-      }
-    }
-    i += 1;
-  }
-  out
-}
-
-// A compiler temp of a heap or function type: one a yield can hand over.
-fn handed_temp(f: ir::Function, v: integer) -> boolean {
-  if v < 0 || v >= len(f.variables) {
-    return false;
-  }
-  var = f.variables[v]!;
-  if var.argument || !binds::is_compiler_generated(f, v) {
-    return false;
-  }
-  t = cgen_types::base(var.type_def[0] ?? ir::TyVoid);
-  own::is_dbref(t) || (t is TyFunction)
-}
-
-fn contains(out: vector<integer>, v: integer) -> boolean {
-  for o in out {
-    if o == v {
-      return true;
-    }
-  }
-  false
-}
-
-fn handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<integer>) {
-  bare = loop_shape::unspan(value);
-  match bare {
-    NdBlock { block } => {
-      bl = block[0]!;
-      ops = bl.operators;
-      // A yielded lambda's closure build: the record hands over the copies it adopted too.
-      if bl.name == "fn_ref_with_closure" && len(ops) > 0 {
-        match loop_shape::unspan(ops[len(ops) - 1]!) {
-          NdFnRef { def_nr: _, var: wv, t: _ } => {
-            for op in ops {
-              match loop_shape::unspan(op) {
-                NdCall { def_nr, args } => {
-                  if b.data.definitions[def_nr]!.name == "OpSetDbRef" && len(args) > 2 && loop_shape::var_of(loop_shape::unspan(args[0]!)) == wv {
-                    c = loop_shape::var_of(loop_shape::unspan(args[2]!));
-                    if c >= 0 && handed_temp(f, c) && !contains(out, c) {
-                      out += [c];
-                    }
-                  }
-                },
-                _ => {},
-              }
-            }
-          },
-          _ => {},
-        }
-      }
-      // A tuple unboxed from a call's record: the work-ref holding it is handed over.
-      if bl.name == "tuple_unbox" && len(ops) > 0 && (env_variable("LOFT_NO_UNBOX_YIELD_HANDOVER") ?? "") == "" {
-        match loop_shape::unspan(ops[0]!) {
-          NdSet { var: wv, inner } => {
-            if loop_shape::unspan(inner) is NdCall && handed_temp(f, wv) && !contains(out, wv) {
-              out += [wv];
-            }
-          },
-          _ => {},
-        }
-      }
-    },
-    _ => {},
-  }
-  tail = bare;
-  #ends "each round descends one block into its last operator; the IR is a finite tree"
-  while tail is NdBlock {
-    tail = match tail {
-      NdBlock { block } => {
-        ops = block[0]!.operators;
-        if len(ops) == 0 {
-          return;
-        }
-        loop_shape::unspan(ops[len(ops) - 1]!)
-      },
-      _ => tail,
-    };
-  }
-  match tail {
-    NdVar { n } => {
-      if handed_temp(f, n) {
-        out += [n];
-      }
-    },
-    NdFnRef { def_nr: _, var: wv, t: _ } => {
-      if wv != 65535 && handed_temp(f, wv) {
-        out += [wv];
-      }
-    },
-    NdCall { def_nr, args } => {
-      attrs = b.data.definitions[def_nr]!.attributes;
-      for a in args {
-        if a#index < len(attrs) && own::attr_label(attrs[a#index]!).starts_with("__retbuf") {
-          v = loop_shape::var_of(loop_shape::unspan(a));
-          if v >= 0 && handed_temp(f, v) {
-            out += [v];
-          }
-        }
-      }
-    },
-    NdTuple { items } => {
-      for it in items {
-        handed_temps(b, f, it, out);
       }
     },
     _ => {},
