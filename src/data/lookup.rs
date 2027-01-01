@@ -223,18 +223,6 @@ impl Data {
                 if written { "made" } else { "written" },
                 std::panic::Location::caller()
             );
-        } else if let Some((home, _)) = self
-            .definitions
-            .iter()
-            .enumerate()
-            .find(|(_, d)| d.name == name && d.made != written && d.source != self.source)
-            .map(|(i, d)| (d.source, i))
-        {
-            eprintln!(
-                "[name-home] `{name}` asked from file {} is in file {home} at {}",
-                self.source,
-                std::panic::Location::caller()
-            );
         }
         u32::MAX
     }
