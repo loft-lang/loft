@@ -5142,3 +5142,4 @@ issues/inconsistencies.rs	inc31_open_end_range_matches	closed: selfhost/tests/sa
 issues/inconsistencies.rs	inc31_open_start_range_matches	closed: selfhost/tests/said_issues_more_test.loft::test_issues_inconsistencies
 issues/inconsistencies.rs	inc31_a_range_without_bounds_is_rejected	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings
 issues/inconsistencies.rs	inc31_a_closed_range_without_an_end_is_rejected	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings
+arc_e_program_cache.rs	a_list_of_files_without_const_is_read_by_its_lines	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer

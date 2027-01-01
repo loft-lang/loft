@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// (G-Mono), (L-Null): the `null` an arm of a generic answers for a `T?` is the null of the type each
+// instance has for `T`, whatever the arms select on, as the `null` of an `if` is.
+//
+// @falsified-at: 556d5f832 — loft in loft; the Rust answers every line.
+//   CHANNEL: assert; compiled by loft in loft the program is refused.
+//   WITNESS: the line of texts ends the run out of memory; without it, "integer: by_number present by_list
+//     present …", an absent answer told as present.
+//   HOLDS: by_if, and every form at a character, an enum, a record, a variant and a list.
+// @FR-G-Mono, @FR-L-Null.  Axes this file MOVES: what the arms select on, the type bound to `T`, and
+// whether the answer is there.  Held fixed: no tuple is bound.
+
+struct P { n: integer }
+enum E { A { n: integer }, B }
+enum C { Red, Green }
+fn by_if<T>(v: vector<T>) -> T? { if len(v) > 1 { v[1] } else { null } }
+fn by_number<T>(v: vector<T>) -> T? { match len(v) { 2 => v[1], _ => null } }
+fn by_list<T>(v: vector<T>) -> T? { match v { [_, x, ..] => x, _ => null } }
+fn by_block<T>(v: vector<T>) -> T? { match v { [_, x: T] => { x }, _ => { null } } }
+fn by_enum<T>(v: vector<T>, k: C) -> T? { match k { Red => v[0], Green => null } }
+fn by_variant<T>(v: vector<T>, k: E) -> T? { match k { A { n } if n > 1 => v[0], _ => null } }
+fn by_tuple<T>(v: vector<T>, k: (integer, boolean)) -> T? { match k { (1, true) => v[0], _ => null } }
+fn by_record<T>(v: vector<T>, k: P) -> T? { match k { P { n: 1 } => v[0], _ => null } }
+fn by_local<T>(v: vector<T>) -> T? { x = match len(v) { 2 => v[1], _ => null }; x }
+fn all<T>(one: vector<T>, two: vector<T>) -> text {
+  s = "";
+  s += if by_if(one) == null { "" } else { "by_if present " }; s += if by_if(two) == null { "by_if absent " } else { "" };
+  s += if by_number(one) == null { "" } else { "by_number present " }; s += if by_number(two) == null { "by_number absent " } else { "" };
+  s += if by_list(one) == null { "" } else { "by_list present " }; s += if by_list(two) == null { "by_list absent " } else { "" };
+  s += if by_block(one) == null { "" } else { "by_block present " }; s += if by_block(two) == null { "by_block absent " } else { "" };
+  s += if by_enum(one, Green) == null { "" } else { "by_enum present " }; s += if by_enum(two, Red) == null { "by_enum absent " } else { "" };
+  s += if by_variant(one, A { n: 1 }) == null { "" } else { "by_variant present " }; s += if by_variant(two, A { n: 2 }) == null { "by_variant absent " } else { "" };
+  s += if by_tuple(one, (2, true)) == null { "" } else { "by_tuple present " }; s += if by_tuple(two, (1, true)) == null { "by_tuple absent " } else { "" };
+  s += if by_record(one, P { n: 2 }) == null { "" } else { "by_record present " }; s += if by_record(two, P { n: 1 }) == null { "by_record absent " } else { "" };
+  s += if by_local(one) == null { "" } else { "by_local present " }; s += if by_local(two) == null { "by_local absent " } else { "" };
+  s
+}
+fn told(what: text, wrong: text) { assert(wrong == "", "{what}: {wrong}"); }
+
+fn main() {
+  told("text", all(["x"], ["x", "y"]));
+  told("integer", all([1], [1, 2]));
+  told("float", all([1.5], [1.5, 2.5]));
+  told("boolean", all([true], [true, true]));
+  told("character", all(['a'], ['a', 'b']));
+  told("u8", all([1 as u8], [1 as u8, 2 as u8]));
+  told("enum", all([Red], [Red, Green]));
+  told("record", all([P { n: 1 }], [P { n: 1 }, P { n: 2 }]));
+  told("variant", all([A { n: 1 }], [A { n: 1 }, B]));
+  told("list", all([[1]], [[1], [2]]));
+}

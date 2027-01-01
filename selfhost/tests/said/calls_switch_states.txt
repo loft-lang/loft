@@ -501,3 +501,33 @@ done
 leak
 not freed
 double free
+=== a_list_of_files_without_const_is_read_by_its_lines
+--- file other.loft
+pub struct P { pub n: integer }
+pub fn grow(p: const P) -> integer { p.n + 10 }
+--- file main.loft
+use other;
+fn set(p: const other::P) { p.n = 5; }
+fn main() { p = other::P { n: 1 }; set(p); print("{p.n} {other::grow(p)}"); }
+--- file none.txt
+# nothing
+
+other.loft
+--- file this.txt
+main.loft
+--- file wrong.txt
+main.loft
+mian.loft
+--- loft 3 LOFT_NO_CONST=<d>/none.txt --interpret <d>/main.loft >o1 2>s1
+--- has s1
+Cannot modify const parameter 'p'; remove 'const' or use a local copy
+--- loft 0 LOFT_NO_CONST=<d>/this.txt --interpret <d>/main.loft
+5 15
+--- loft 3 LOFT_NO_CONST=<d>/none.txt --interpret <d>/main.loft >o2 2>s2
+--- has s2
+Cannot modify const parameter 'p'; remove 'const' or use a local copy
+--- loft 0 LOFT_NO_CONST=<d>/this.txt --interpret <d>/main.loft
+5 15
+--- loft 1 LOFT_NO_CONST=<d>/wrong.txt --interpret <d>/main.loft >o3 2>s3
+--- has s3
+there is no file `mian.loft`

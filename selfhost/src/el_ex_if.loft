@@ -357,6 +357,16 @@ fn open_null(e: el::El, t: ir::TypeT, stamp: text) -> ir::Node? {
   el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(t), stamp)
 }
 
+// The null an arm of type `t` answers: of a type variable, what each instance says it is.
+pub fn arm_null(e: el::El, t: ir::TypeT) -> ir::Node? {
+  open_null(e, t, "tvnull") ?? el_convert::null_of(e, t)
+}
+
+// The same where any other type is one whose null is the record sentinel.
+pub fn record_arm_null(e: el::El, t: ir::TypeT) -> ir::Node {
+  open_null(e, t, "tvnull") ?? el::cl(e, "OpNullRefSentinel", [])
+}
+
 #long "inherited"
 fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, other: integer?, expected: ir::TypeT, chain_expected: ir::TypeT) -> Ex {
   vars.capture_ok = true;
