@@ -766,7 +766,7 @@ pub fn out_of_home(b: ir::Bundle, home: text, d: integer) -> boolean {
 // Can another file's unit call function `d` (`Data::callable_elsewhere`), in a per-file build?
 pub fn callable_elsewhere(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || is_list_form(def) || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
+  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || is_list_form(def) || ir_keys::is_link_form(def) || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
 }
 
 // Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants' own can be

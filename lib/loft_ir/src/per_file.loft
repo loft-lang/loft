@@ -616,9 +616,10 @@ pub fn body_travels(b: ir::Bundle, d: integer) -> boolean {
 
 // `Data::body_carried`: does a header carry `d`'s body — one a caller copies, or a lambda of a
 // generic's instance?  A function value names that lambda, and the dispatcher that calls it is the
-// link unit's, so the program that places the file writes a copy of its own.
+// link unit's, so the program that places the file writes a copy of its own.  So too the place a link
+// answers.
 pub fn body_carried(b: ir::Bundle, d: integer) -> boolean {
-  body_travels(b, d) || b.data.definitions[d]!.synthetic == "lambda_instance"
+  body_travels(b, d) || b.data.definitions[d]!.synthetic == "lambda_instance" || ir_keys::is_link_place(b.data.definitions[d]!)
 }
 
 // `Definition::is_instance`: a generic function's instance, asked of the key's shape (`D-Key`).
@@ -828,7 +829,7 @@ pub fn callable_elsewhere(b: ir::Bundle, st: PlacedState, d: integer) -> boolean
     return false;
   }
   def = b.data.definitions[d]!;
-  def.pub_visible || def.operator_form || def.name.starts_with("Op") || ir_keys::is_list_form(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
+  def.pub_visible || def.operator_form || def.name.starts_with("Op") || ir_keys::is_list_form(def) || ir_keys::is_link_form(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
 }
 
 // `binds::callable_elsewhere`'s case of a dispatcher, asked of the placed state.

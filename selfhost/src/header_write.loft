@@ -13,6 +13,7 @@ use opt_names;
 use own;
 use param_walk;
 use binds;
+use ir_keys;
 use call_groups;
 use scope_placed_facts;
 use scope_closure_keep;
@@ -184,7 +185,7 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
     }
     // Skip what the program makes for its own calls — spelled types, their variants and cascades,
     // a generic's instance, a copy for one call shape — and DT_VECTOR (6) and DT_UNKNOWN (0).
-    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || (per_file::is_call_twin(d) && !binds::is_list_form(d)) || per_file::is_cascade_of_spelled_type(b, d#index) || per_file::is_vector_cascade(b, d#index) || d.def_type == 6 || d.def_type == 0 {
+    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || (per_file::is_call_twin(d) && !(binds::is_list_form(d) || ir_keys::is_link_form(d) || ir_keys::is_link_place(d))) || per_file::is_cascade_of_spelled_type(b, d#index) || per_file::is_vector_cascade(b, d#index) || d.def_type == 6 || d.def_type == 0 {
       continue;
     }
     out += [d#index];

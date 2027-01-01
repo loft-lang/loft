@@ -1862,6 +1862,22 @@ impl Definition {
         self.def_type == DefType::Function && self.name.contains("@pl_")
     }
 
+    /// Is this the form of a `-> &T` function that hands out the positions and keys its answer
+    /// was found by (`<key>@pl`, `parser/place_links.rs`)?  Its file declares it beside the
+    /// function.
+    #[must_use]
+    pub fn is_link_form(&self) -> bool {
+        self.def_type == DefType::Function && self.name.ends_with("@pl")
+    }
+
+    /// Is this the place a `-> &T` function answers, written with those positions and keys as
+    /// parameters (`<key>@at`, `parser/place_links.rs`)?  Its body is that one place, which a
+    /// caller writes where it stands: no code is made of it.
+    #[must_use]
+    pub fn is_link_place(&self) -> bool {
+        self.def_type == DefType::Function && self.name.ends_with("@at")
+    }
+
     /// Is this a copy of another function's body, whose calls are those of the function it was
     /// made from?  A group version is read from the text again, and no copy.
     #[must_use]

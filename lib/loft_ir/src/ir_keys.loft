@@ -143,3 +143,16 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 pub fn is_list_form(def: ir::Definition) -> boolean {
   def.def_type == 1 && def.name.contains("@pl_")
 }
+
+// `Definition::is_link_form`: the form of a `-> &T` function that hands out the positions and keys
+// its answer was found by (`<key>@pl`), which its file declares beside the function.
+pub fn is_link_form(def: ir::Definition) -> boolean {
+  def.def_type == 1 && def.name.ends_with("@pl")
+}
+
+// `Definition::is_link_place`: the place a `-> &T` function answers, written with those positions
+// and keys as parameters (`<key>@at`).  Its body is that one place, which a caller writes where it
+// stands: no code is made of it.
+pub fn is_link_place(def: ir::Definition) -> boolean {
+  def.def_type == 1 && def.name.ends_with("@at")
+}
