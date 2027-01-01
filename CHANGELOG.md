@@ -1406,6 +1406,22 @@ copy only; the function's `v` is null now too (#3328).
 `v == (if stop { return 7 } else { push(v) })` the copy of the old `t` or `v` stayed in memory; so it did for a
 `break` and a `continue` there (#3324).
 
+**A block that ends in the variable it is assigned to keeps its value.**  With `v = { v = D { id: 2 }; v }` the
+`drop` of the new record ran at once and again at the end, a list was released while `v` still named it, and a
+record that may be null stopped the interpreter.  Each value is released once (#3732).
+
+**A list whose value may leave the statement runs each `drop` once.**  In `v = { if stop { return; } w }` and
+`v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
+that took it.  The item now moves to the list (#3739, #3741).
+
+**A used file without a `use` loads the library it names.**  A program without a `use` could write
+`regex::…` or `line.matches(p)` and have the library loaded; the same lines in a file the program uses were
+refused.  Both load now.  In a library package that holds for its own modules and for what its `loft.toml`
+declares; another library is refused, and the message says to declare it.
+
+**A library that loads by itself may start with a `use`.**  It was refused with "use statements must appear
+before all definitions", so a program had to write the `use` itself.
+
 **A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
 uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold
 nulls, two functions of one name on the variants of an enum, `&` to a tuple, `c#break` in a function the loop

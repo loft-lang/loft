@@ -1130,6 +1130,19 @@ fn add_loop_refills(p: syntax::Syntax, body: integer?, loop_defined: &vector<tex
   }
 }
 
+// `loop_defined` with the names that the statements of a value's block rebind: its tail stands behind
+// them, so it reads the value of this pass whatever jump leaves the block (`@FR-H-Spent`).
+fn with_block_names(p: syntax::Syntax, stmts: vector<integer>, loop_defined: vector<text>) -> vector<text> {
+  names: vector<text> = [for n in loop_defined { n }];
+  for s in stmts {
+    n = refilled_name(p, s);
+    if n != "" && !names.contains(n) {
+      names += [n];
+    }
+  }
+  names
+}
+
 // The value variable `lname` is bound to (`x = …`), read on its own (binding.md D-bind-16).
 // `@FR-H-Copy-Refuse`: a MEMBER chosen by an arm of a join and bound to a variable is not a
 // copy.  An `if` or `match` arm that names one makes the variable a view of its container
@@ -1187,7 +1200,7 @@ fn check_bind_slot(
       te = block_tail_expr(p, stmts);
       if te >= 0 {
         te_at = syn_node_at(p, te);
-        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if te_at > 0 { te_at } else { at }, te, in_loop, lname, lifted, moved_vars);
+        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, with_block_names(p, stmts, loop_defined), caller_records, if te_at > 0 { te_at } else { at }, te, in_loop, lname, lifted, moved_vars);
       }
     }
     SIf { then, other } => {
@@ -1285,7 +1298,7 @@ fn check_structure_slot(
     te = block_tail_expr(p, stmts);
     if te >= 0 {
       te_at = syn_node_at(p, te);
-      check_structure_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if te_at > 0 { te_at } else { at }, te, allow_local_move, in_loop, moved_vars);
+      check_structure_slot(e, b, def, def_body, view_owners, loop_vars, with_block_names(p, stmts, loop_defined), caller_records, if te_at > 0 { te_at } else { at }, te, allow_local_move, in_loop, moved_vars);
     }
     return;
   }

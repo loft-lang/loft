@@ -4,7 +4,8 @@
 // @I87 — `@FR-Disp-Trigger` applied: a file with no `use` loads the library that provides a method
 // it calls, a type it names or a builder it calls bare (`el_triggers`).  The copy read for its
 // names is the copy a `use` would load, so the program's own package answers first, then each
-// dependency it declares, then the library directories, and last the registry's catalogue.
+// dependency it declares, then the library directories, and last the registry's catalogue.  A file
+// of another package than the program's loads only what that package has (`undeclared_in`).
 use el;
 use el_def_package;
 use el_triggers;
@@ -104,20 +105,24 @@ fn packages_in(dirs: vector<text>) -> vector<text> {
   out
 }
 
+// The providers near the file being read: its own package's, each package read once.
 fn read_packages(e: el::El) {
-  if e.auto_use.ready {
-    return;
-  }
-  e.auto_use.ready = true;
   own = el_def_package::package_root(e.file);
+  for p in e.auto_use.packages {
+    if p.root == own {
+      e.auto_use.at = p#index;
+      return;
+    }
+  }
+  near = el_triggers::Providers {};
   if own != "" {
     name = package_name(own);
-    el_triggers::add(e.auto_use.near, surface_of(own, name), name);
+    el_triggers::add(near, surface_of(own, name), name);
     for dep in el_def_package::toml_keys("{own}/loft.toml", "[dependencies]") {
       dir = dependency_root(e, own, dep);
       if dir != "" {
         found = package_name(dir);
-        el_triggers::add(e.auto_use.near, surface_of(dir, found), found);
+        el_triggers::add(near, surface_of(dir, found), found);
       }
     }
   }
@@ -128,7 +133,9 @@ fn read_packages(e: el::El) {
     names += [name];
     surfaces += [surface_of(dir, name)];
   }
-  el_triggers::add_step(e.auto_use.near, names, surfaces);
+  el_triggers::add_step(near, names, surfaces);
+  e.auto_use.at = len(e.auto_use.packages);
+  e.auto_use.packages += [el_triggers::PackageProviders { root: own, near: near }];
 }
 
 // The catalogue's names, from the small file derived beside the registry's index.
@@ -147,7 +154,7 @@ fn read_catalogue(e: el::El) {
 // The package a name is loaded from.  A type only a declared or a directory's package answers:
 // the catalogue lists none.
 fn chosen(e: el::El, kind: text, name: text) -> text {
-  near = el_triggers::provider(e.auto_use.near, kind, name);
+  near = el_triggers::provider(e.auto_use.packages[e.auto_use.at].near, kind, name);
   if near != "" || kind == el_triggers::TYPE_NAME {
     return near;
   }
@@ -196,7 +203,7 @@ pub fn unloaded_method(e: el::El, receiver: text, name: text) -> text {
   read_packages(e);
   package = chosen(e, el_triggers::METHOD, name);
   if package == "" {
-    both = el_triggers::provider(e.auto_use.near, el_triggers::CONTESTED, name);
+    both = el_triggers::provider(e.auto_use.packages[e.auto_use.at].near, el_triggers::CONTESTED, name);
     if both == "" {
       both = el_triggers::provider(e.auto_use.catalogue, el_triggers::CONTESTED, name);
     }
@@ -212,5 +219,5 @@ pub fn unloaded_method(e: el::El, receiver: text, name: text) -> text {
   if el::use_exists(e, package) {
     return "";
   }
-  "{receiver} has no method `{name}` — the library `{package}` provides a `{name}` method: write `use {package}::*;` to use it"
+  "{receiver} has no method `{name}` — the library `{package}` provides a `{name}` method: write `use {package}::*;` to use it{el_def_package::declare_too(e, e.file, package)}"
 }

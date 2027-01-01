@@ -47,7 +47,8 @@ impl Parser {
             if reached || !said.insert((pos.file.as_str(), pos.line, pos.pos)) {
                 continue;
             }
-            crate::diagnostic_at!(self.lexer, &pos, Level::Error, "{}", reach_refusal(&name));
+            let refusal = self.reach_refusal(pos.file.as_str(), &name);
+            crate::diagnostic_at!(self.lexer, &pos, Level::Error, "{refusal}");
         }
     }
 
@@ -57,16 +58,19 @@ impl Parser {
     /// it.
     pub(super) fn unknown_library(&mut self, name: &str) {
         if super::packages::file_exists(&self.lib_path(name)) {
-            diagnostic!(self.lexer, Level::Error, "{}", reach_refusal(name));
+            let file = self.lexer.pos().file;
+            let refusal = self.reach_refusal(file.as_str(), name);
+            diagnostic!(self.lexer, Level::Error, "{refusal}");
         } else {
             diagnostic!(self.lexer, Level::Error, "Unknown library '{name}'");
         }
     }
-}
 
-/// The `@FR-F-Reach` refusal of qualifier `name`, with its cure.
-fn reach_refusal(name: &str) -> String {
-    format!(
-        "`{name}::` names a library this file does not `use` — another file of the program loading it does not reach this one\n  fix: add `use {name};` to this file"
-    )
+    /// The `@FR-F-Reach` refusal of qualifier `name` in `file`, with its cure.
+    fn reach_refusal(&mut self, file: &str, name: &str) -> String {
+        let declare = self.declare_too(file, name);
+        format!(
+            "`{name}::` names a library this file does not `use` — another file of the program loading it does not reach this one\n  fix: add `use {name};` to this file{declare}"
+        )
+    }
 }
