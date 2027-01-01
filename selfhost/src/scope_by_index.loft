@@ -40,6 +40,7 @@ use own;
 use opt_vr_disturb;
 use scope_reshape_refusals;
 use scope_pure_reuse;
+use scope_capture_ends;
 use scope_view_walk;
 use scope_link_keep;
 
@@ -830,6 +831,6 @@ pub fn rewrite_with_link_reaims(b: ir::Bundle, std_end: integer) {
   scope_link_keep::rewrite_program(b, std_end);
   forms = rewrite_program(b, std_end);
   scope_view_walk::rewrite_link_reaims(b, std_end);
-  scope_view_walk::rewrite_capture_keeps(b, std_end);
+  scope_capture_ends::rewrite_capture_keeps(b, std_end);
   withdraw_refused(b, forms);
 }

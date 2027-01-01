@@ -1,0 +1,317 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — `@FR-E-Place` with `@FR-P-Cap-View` — a write through a pattern's capture, beside an operand that moves the
+// list the capture was found in.
+//
+//   if e.ds[1]!.s is Box { c } { c += [grow(e)] }
+//
+//     i = 1;  c = e.ds[i].s.c
+//     __place_7 = e.ds[i].s.c;  __place_7 += [grow(e)];  c = e.ds[i].s.c
+//
+// Such a write names its place by the path the capture was found by, so it is a written place as any other:
+// `el_place_fixup` keeps `i` with its element, and `scope_held_places` finds the place again where the list has a new
+// room.  Which writes are asked for is `scope_capture_ends::moving_writes`.  Where the operand may take the element
+// away or replace it, the statement ends the capture, which keeps the value it matched.
+
+use ir;
+use el;
+use el_ir;
+use el_place_fixup;
+use el_place_follow;
+use el_types;
+use el_walk_places;
+use ir_pass_tree;
+use scope_capture_ends;
+use scope_capture_writes;
+use scope_fn;
+use scope_held_places;
+
+const SHAPE = "a captured place of another shape";
+
+// The bind of a capture or of a subject's temp, its place written so that it can be read again.
+struct Bound {
+  v: integer,
+  // What stands in front of the bind, and the place it is given.
+  front: vector<ir::Node>,
+  place: ir::Node,
+  // The path to it from a name.
+  path: ir::Node
+}
+
+// A write, and what it becomes.
+struct Placed {
+  w: integer,
+  through: integer,
+  ends: boolean,
+  path: ir::Node,
+  // The name it holds its place in, where it names the place more than once; -1 for none.
+  held: integer,
+  // The bind of the captured text it gives back, if any.
+  texts: vector<ir::Node>
+}
+
+// Every write of the program whose operands move its element, one through a capture first: that one becomes a write
+// by a path.
+pub fn follow_written_places(e: el::El) {
+  place_captured_writes(e);
+  el_place_fixup::follow_written_places(e);
+}
+
+// Gives each write through a capture that one of its operands moves the path the capture was found by.
+fn place_captured_writes(e: el::El) {
+  if !el_place_follow::follow_enabled() {
+    return;
+  }
+  for m in scope_capture_ends::moving_writes(e.b, e.base_def_count) {
+    vars = scope_fn::copy_function(e.b.data.bodies[m.d]!.variables);
+    code = el_ir::clone_node(m.code);
+    body = el_place_follow::body_facts(e, vars, code);
+    bound: vector<Bound> = [];
+    plan: vector<Placed> = [];
+    for w in m.moving {
+      through = m.writes[w]!.through;
+      trial = scope_fn::copy_function(vars);
+      new: vector<Bound> = [for x in bound { x }];
+      why = bound_at(e, trial, code, through, body, new);
+      if why != "" {
+        el_place_fixup::note(e, vars, why);
+        continue;
+      }
+      vars = trial;
+      bound = new;
+      path = bound[at_of(bound, through)]!.path;
+      held = held_in(e, vars, code, w, m.writes[w]!, path);
+      plan += [Placed { w: w, through: through, ends: m.writes[w]!.ends, path: path, held: held, texts: text_bind(code, w) }];
+    }
+    if len(plan) > 0 {
+      new_code = scope_capture_writes::unmarked(rewritten(plan, bound, code));
+      e.b.data.bodies[m.d].variables = vars;
+      e.b.data.bodies[m.d].code = [new_code];
+    }
+  }
+}
+
+// Where `v` stands in `bound`; -1 for nowhere.
+fn at_of(bound: vector<Bound>, v: integer) -> integer {
+  for x in bound {
+    if x.v == v {
+      return x#index;
+    }
+  }
+  -1
+}
+
+// Finds the path of `v` and of each name it was found through, for `bound`; answers why there is none.
+fn bound_at(e: el::El, f: &ir::Function, code: ir::Node, v: integer, body: el_place_follow::FollowBody, bound: &vector<Bound>) -> text {
+  if at_of(bound, v) >= 0 {
+    return "";
+  }
+  binds: vector<ir::Node> = [];
+  if only_binds(code, v, false, binds) != 1 || len(binds) != 1 {
+    return SHAPE;
+  }
+  place = binds[0]!;
+  front: vector<ir::Node> = [];
+  given: vector<integer> = [];
+  if el_place_fixup::root_call(e, place).def_nr >= 0 {
+    past = el_place_fixup::past_link_call(e, f, place, true, front, 0);
+    if past.why != "" {
+      return past.why;
+    }
+    place = past.node;
+  }
+  settled = el_place_fixup::settle(e, f, place, false, front, given, body);
+  if settled.why != "" {
+    return settled.why;
+  }
+  for i in given {
+    if i >= 0 {
+      f.variables[i].name = "{el_place_fixup::HELD_INDEX}{i}";
+    }
+  }
+  path = matched(e, settled.node);
+  root = scope_capture_writes::root_of(e.b, path);
+  if root < 0 {
+    return SHAPE;
+  }
+  if scope_capture_writes::names_a_matched_place(f, root) {
+    why = bound_at(e, f, code, root, body, bound);
+    if why != "" {
+      return why;
+    }
+    path = el_ir::replace_var(path, root, bound[at_of(bound, root)]!.path);
+  } else if len(given) == 0 {
+    return "a captured place in no list";
+  }
+  bound += [Bound { v: v, front: front, place: settled.node, path: path }];
+  ""
+}
+
+// `place` with each `x!` in it as the plain read: the pattern matched, so the element was there.
+fn matched(e: el::El, place: ir::Node) -> ir::Node {
+  bare = el_ir::unspan(place);
+  if el_place_follow::is_unwrapped(place) {
+    return match bare {
+      NdBlock { block: b } => match b[0]!.operators[0]! { NdSet { inner } => matched(e, inner), _ => bare },
+      _ => bare
+    };
+  }
+  match bare {
+    NdCall { def_nr, args } => {
+      if len(args) > 0 && scope_held_places::names_a_place(e.b, def_nr) {
+        under = matched(e, args[0]!);
+        return el_place_fixup::plain_read(e, ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == 0 { under } else { a } }] });
+      }
+    },
+    _ => {}
+  }
+  bare
+}
+
+// How often `n` binds `v`, the places a statement of a block binds it to on `found`; `listed`: `n` is such a statement.
+fn only_binds(n: ir::Node, v: integer, listed: boolean, found: &vector<ir::Node>) -> integer {
+  match n {
+    NdSpan { inner } => { return only_binds(inner, v, listed, found); },
+    _ => {}
+  }
+  count = 0;
+  match n {
+    NdSet { var, inner } => if var == v && !(el_ir::unspan(inner) is NdNull) {
+      count = 1;
+      if listed {
+        found += [inner];
+      }
+    },
+    _ => {}
+  }
+  list = (n is NdBlock) || (n is NdLoop) || (n is NdInsert);
+  for c in el_ir::children(n) {
+    count += only_binds(c, v, list, found);
+  }
+  count
+}
+
+// The operators of write `w` in the marked `n`.
+fn ops_of(n: ir::Node, w: integer, out: &vector<ir::Node>) {
+  if scope_capture_writes::writes_of(n).contains(w) {
+    out += [el_ir::unspan(n)];
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    ops_of(c, w, out);
+  }
+}
+
+// The name for the place of write `w`, whose path is `path`; -1 where one operator names it once, or a name of the
+// compiler's holds a place below it already.
+fn held_in(e: el::El, f: &ir::Function, code: ir::Node, w: integer, write: scope_capture_writes::Write, path: ir::Node) -> integer {
+  host = scope_capture_writes::root_of(e.b, path);
+  tp = el_walk_places::fn_var_tp(f, write.through);
+  view = el_types::with_deps(el_types::without_deps(tp), [host]);
+  deps = scope_fn::depend(tp);
+  if !deps.contains(host) {
+    deps += [host];
+  }
+  f.variables[write.through].type_def = [el_types::with_deps(tp, deps)];
+  ops: vector<ir::Node> = [];
+  ops_of(code, w, ops);
+  if len(ops) == 1 {
+    return -1;
+  }
+  for o in ops {
+    if match o { NdSet { var } => scope_fn::is_place_temp(f, var), _ => false } {
+      return -1;
+    }
+  }
+  el_walk_places::add_unique_var(f, "_place", view, 65535)
+}
+
+// The bind of the captured text that write `w` gives back to the subject.
+fn text_bind(code: ir::Node, w: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  ops: vector<ir::Node> = [];
+  ops_of(code, w, ops);
+  for o in ops {
+    v = scope_capture_writes::given_back(o);
+    if v >= 0 {
+      binds: vector<ir::Node> = [];
+      if only_binds(code, v, false, binds) == 1 && len(binds) == 1 {
+        out += [el_ir::v_set(v, binds[0]!)];
+      }
+      break;
+    }
+  }
+  out
+}
+
+// Which of the writes `plan` the operator `op` is part of; -1 for none.
+fn part_of(plan: vector<Placed>, op: ir::Node) -> integer {
+  marks = scope_capture_writes::writes_of(op);
+  for p in plan {
+    if marks.contains(p.w) {
+      return p#index;
+    }
+  }
+  -1
+}
+
+fn rewritten(plan: vector<Placed>, bound: vector<Bound>, n: ir::Node) -> ir::Node {
+  kids = el_ir::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  if !((n is NdBlock) || (n is NdLoop) || (n is NdInsert)) {
+    return ir_pass_tree::with_children(n, [for c in kids { rewritten(plan, bound, c) }]);
+  }
+  part = [for c in kids { part_of(plan, c) }];
+  out: vector<ir::Node> = [];
+  for c in kids {
+    k = c#index;
+    op = rewritten(plan, bound, c);
+    match el_ir::unspan(op) {
+      NdSet { var, inner } => {
+        at = if el_ir::unspan(inner) is NdNull { -1 } else { at_of(bound, var) };
+        if at >= 0 {
+          out += bound[at]!.front;
+          op = el_ir::respan(op, ir::NdSet { var: var, inner: bound[at]!.place });
+        }
+      },
+      _ => {}
+    }
+    if part[k]! < 0 {
+      out += [op];
+      continue;
+    }
+    p = plan[part[k]!]!;
+    if p.held >= 0 {
+      if !part[0..k].contains(part[k]!) {
+        out += [el_ir::v_set(p.held, p.path)];
+      }
+      op = el_ir::replace_var(op, p.through, ir::NdVar { n: p.held });
+    } else {
+      op = el_ir::replace_var(op, p.through, p.path);
+    }
+    if scope_capture_writes::given_back(op) >= 0 {
+      op = el_ir::respan(op, to_place(el_ir::unspan(op)));
+    }
+    out += [op];
+    if !p.ends && !part[k + 1..len(part)].contains(part[k]!) {
+      out += [el_ir::v_set(p.through, p.path)];
+      out += p.texts;
+    }
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// The write back `op` under its name for a place that is found another way than through the capture's subject, so that
+// a capture that ended does not take it along.
+fn to_place(op: ir::Node) -> ir::Node {
+  match op {
+    NdBlock { block: b } => {
+      bl = b[0]!;
+      bl.name = "text_place";
+      ir::NdBlock { block: [bl] }
+    },
+    _ => op
+  }
+}

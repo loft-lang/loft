@@ -181,7 +181,8 @@ The two sides are different programs, and a record in the arena is read as the
 RECEIVING program's own type. At install, one round trip per placed function
 compares @PLN97's `layout_algo_hash` — which covers everything the type
 references, and the host's endianness — computed on each side. A function they
-disagree about is **not placed**, and says so.
+disagree about is **not placed**, and says so. It loses its mark before
+the bytecode is made, so its calls run its own body.
 
 ## Ownership and faults
 
@@ -242,6 +243,7 @@ library whose calls do real work, and a poor fit for a getter in a loop.
   binary, so its calls never leave the process.
 - `LOFT_REQUIRE_PLACEMENT=1` turns either of the last two from a silent fallback
   into an error naming which applied.
+  It also refuses a program of which a function is not placed for its layout.
 
 ## Adding a native to the loft binary
 

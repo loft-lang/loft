@@ -56,9 +56,12 @@ pub fn make_list_forms(e: el::El) {
 
 // What `d` does to the element `list` names, given the number `k` for parameter `p`; -1 for none.
 fn effect_with(e: el::El, d: integer, list: Handed, p: integer, k: integer) -> FollowEffect {
-  numbers: vector<integer?> = [for a in el::def(e, d).attributes { if a#index == p { k } else { null } }];
+  given = given_nothing(len(el::def(e, d).attributes));
+  if p >= 0 && p < len(given.numbers) {
+    given.numbers[p] = k;
+  }
   seen: vector<text> = [];
-  callee_effect(e, d, numbers, [list], seen)
+  callee_effect(e, d, given, [list], seen)
 }
 
 // `list`, its element named by the position `at`.
@@ -153,7 +156,7 @@ fn add_moved_list(e: el::El, f: ir::Function, list: ir::Node, body: FollowBody, 
   steps = [for s in named.place.steps { s }];
   pos = len(steps);
   steps += [el_walk_places::elem_step()];
-  level = el_walk_rec::FollowLevel { pos: pos, index: 65534, keys: [], is_written: false, written: 0 };
+  level = el_walk_rec::FollowLevel { pos: pos, index: 65534, keys: [], row: -1, is_written: false, written: 0 };
   under = el_walk_rec::FollowPlace { valid: true, root: named.place.root, steps: steps, levels: [level] };
   new = Handed { param: named.place.root, below: under, from: 0, conds: [] };
   if len([for o in out if spelled(o) == spelled(new) { 1 }]) == 0 {
