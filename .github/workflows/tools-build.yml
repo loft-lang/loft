@@ -49,6 +49,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Remove the offered files older than 4 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py --prune 4
       - name: List the tools (tools/*/scripts.toml)
         id: list
         run: |

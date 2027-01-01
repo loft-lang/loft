@@ -3,7 +3,7 @@
 
     scripts/lil_tools_publish.py              upload what this checkout has built, by its key
     scripts/lil_tools_publish.py --dry-run    say what would be uploaded
-    scripts/lil_tools_publish.py --prune 14   also remove files uploaded more than 14 days ago
+    scripts/lil_tools_publish.py --prune 4    remove the files uploaded more than 4 days ago, and no more
 
     scripts/lil_tools_publish.py --ready      say of loft, each tool and each state whether the build
                                               this commit needs is offered: exit 0 when all are, 3
@@ -359,6 +359,23 @@ def replace(name, packed, o, head):
         print(f"{said}, not uploaded: {e}", flush=True)
 
 
+def prune(days, dry_run):
+    """Remove what was uploaded more than `days` ago: GitHub holds 1,000 files in one release, and refuses
+    the next.  It runs ahead of a pass's builds, so a tool that did not change since is built again there."""
+    there = json.loads(out_of(["gh", "release", "view", TAG, "-R", REPO, "--json", "assets"]))["assets"]
+    limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+    old = [a["name"] for a in there if datetime.datetime.fromisoformat(a["createdAt"].replace("Z", "+00:00")) < limit]
+    for name in old:
+        if dry_run:
+            print(f"{name}: would be removed")
+            continue
+        try:
+            out_of(["gh", "release", "delete-asset", TAG, name, "-R", REPO, "--yes"])
+        except Refused as e:  # gone already, or left for the next pass
+            print(f"{name}: not removed: {e}", flush=True)
+    print(f"{len(there)} files offered, {len(old)} of them older than {days} days")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
@@ -378,6 +395,8 @@ def main():
         return 0 if get_loft(os.path.abspath(o.get_loft)) else sys.exit("no loft is offered for these sources")
     if o.build:
         return build(o.build, os.path.abspath(o.loft))
+    if o.prune:
+        return prune(o.prune, o.dry_run)
     if out_of(["git", "status", "--porcelain", "--untracked-files=no"]).strip():
         sys.exit("uncommitted changes: a build is offered for a pushed commit only")
     head = out_of(["git", "rev-parse", "HEAD"]).strip()
@@ -425,15 +444,6 @@ def main():
     for name in scratch.tools():
         if name not in held:
             replace(name, state_file(name), o, head)
-    if o.prune:
-        # Listed again: a state that was replaced just now is new.
-        there = json.loads(out_of(["gh", "release", "view", TAG, "-R", REPO, "--json", "assets"]))["assets"]
-        limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=o.prune)
-        for a in there:
-            if datetime.datetime.fromisoformat(a["createdAt"].replace("Z", "+00:00")) < limit:
-                print(f"{a['name']}: {'would be ' if o.dry_run else ''}removed, older than {o.prune} days")
-                if not o.dry_run:
-                    out_of(["gh", "release", "delete-asset", TAG, a["name"], "-R", REPO, "--yes"])
     return refused
 
 
