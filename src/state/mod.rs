@@ -875,6 +875,41 @@ fn keyed_type_source(tp: &crate::data::Type, data: &crate::data::Data) -> Option
     }
 }
 
+/// Does the frame slot of `v` hold a text as the 16-byte `Str` of an argument, a tuple's `text`
+/// members included, rather than as its own `String`?
+fn holds_str(vars: &crate::variables::Function, v: u16) -> bool {
+    if matches!(vars.tp(v).base(), crate::data::Type::Tuple(_)) {
+        !vars.tuple_owns_text(v)
+    } else {
+        vars.holds_str(v)
+    }
+}
+
+/// How much of a frame local a reader gets: the levels of a value, and the elements of a list.
+#[derive(Clone, Copy)]
+struct Shown {
+    levels: u16,
+    elements: u16,
+}
+
+impl Shown {
+    /// The variables panel, which a big record would flood.
+    const GLANCE: Self = Self {
+        levels: 2,
+        elements: 8,
+    };
+    /// The record of a stop the run went on from, which has to hold the value.  A list past this
+    /// stays cut, so a stop inside a loop over a big one costs no more.
+    const RECORD: Self = Self {
+        levels: 16,
+        elements: 1000,
+    };
+    const ALL: Self = Self {
+        levels: u16::MAX,
+        elements: u16::MAX,
+    };
+}
+
 /// @PLN98 P3.4 — a frame local's value read out of the paused frame, tagged by its
 /// storage width so [`State::eval_frame_reenter`] can push it back as the right
 /// argument type (heap → `DbRef`, else the inline scalar).
@@ -4968,7 +5003,7 @@ impl State {
             self.stack_cur.rec,
             at,
             vars.tp(i).clone(),
-            vars.holds_str(i),
+            holds_str(vars, i),
         ))
     }
 
@@ -5102,6 +5137,33 @@ impl State {
             self.database.show_loft(&mut out, &db, tp_known);
         }
         Some(out)
+    }
+
+    /// The type to write beside [`Self::frame_seed`]: of a generic instance
+    /// ([`Self::frame_local_generic_type`]), and of a tuple, whose literal leaves the type of an
+    /// absent or a narrow member open.
+    #[must_use]
+    pub fn frame_seed_type(&self, name: &str, data: &crate::data::Data) -> Option<String> {
+        let (_, _, tp, _) = self.frame_slot(name, data)?;
+        if matches!(tp.base(), crate::data::Type::Tuple(_)) {
+            self.frame_local_source_type(name, data)
+        } else {
+            self.frame_local_generic_type(name, data)
+        }
+    }
+
+    /// The literal that gives a session the value of frame local `name`, whole: a heap value's
+    /// ([`Self::eval_frame_heap`]) or a tuple's.  `None` where the captured literal is whole.
+    #[must_use]
+    pub fn frame_seed(&self, name: &str, data: &crate::data::Data) -> Option<String> {
+        if !self.frame_local_is_live(name, data) {
+            return None;
+        }
+        let (_, at, tp, str_slot) = self.frame_slot(name, data)?;
+        if matches!(tp.base(), crate::data::Type::Tuple(_)) {
+            return Some(self.render_frame_local(at, &tp, str_slot, data, None, Shown::ALL));
+        }
+        self.eval_frame_heap(name, false, data)
     }
 
     /// @PLN98 P1b — if frame local `name` is a live **keyed collection**
@@ -6970,6 +7032,7 @@ impl State {
                 function: "?".to_string(),
                 locals: Vec::new(),
                 unheld: Vec::new(),
+                whole: Vec::new(),
                 line: self.line_at(pc),
             };
         }
@@ -6982,6 +7045,9 @@ impl State {
         };
         let mut locals = Vec::new();
         let mut unheld = Vec::new();
+        let mut whole = Vec::new();
+        // A run that does not stop leaves only the record, so what a glance cuts is kept with it.
+        let recorded = self.debug.as_ref().is_some_and(|d| !d.stepping);
         for e in self.frame_view(d_nr, pc, data) {
             if e.state == LocalState::OutOfScope {
                 continue;
@@ -6995,8 +7061,18 @@ impl State {
                 // this; nothing else in the frame view can.
                 let narrow = data.body(d_nr).variables.linked_narrow_slot(e.var_nr);
                 // The slot's LAYOUT: a text view (`@FR-R-TextBorrow`) holds a `Str` as an argument does.
-                let str_slot = data.body(d_nr).variables.holds_str(e.var_nr);
-                self.render_frame_local(frame_base, e.slot, &e.tp, str_slot, data, narrow)
+                let str_slot = holds_str(&data.body(d_nr).variables, e.var_nr);
+                let at = self.stack_cur.pos + frame_base + u32::from(e.slot);
+                let glance =
+                    self.render_frame_local(at, &e.tp, str_slot, data, narrow, Shown::GLANCE);
+                if recorded {
+                    let all =
+                        self.render_frame_local(at, &e.tp, str_slot, data, narrow, Shown::RECORD);
+                    if all != glance {
+                        whole.push((e.name.clone(), all));
+                    }
+                }
+                glance
             };
             locals.push((e.name, rendered));
         }
@@ -7004,6 +7080,7 @@ impl State {
             function,
             locals,
             unheld,
+            whole,
             line: self.line_at(pc),
         }
     }
@@ -7051,19 +7128,18 @@ impl State {
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn render_frame_local(
         &self,
-        frame_base: u32,
-        off: u16,
+        at: u32,
         tp: &crate::data::Type,
         is_arg: bool,
         data: &crate::data::Data,
         narrow: Option<crate::data::NarrowSlot>,
+        most: Shown,
     ) -> String {
         // @FR-L-Narrow-Linked — a locals VIEW is a reader of the slot, so it decodes.  This
         // one reported `127` for an `i8` holding `-1` until @PLN167 A2; it did not fail, it
         // answered a plausible wrong number, which is the rule's stated hazard.
         use crate::data::Type;
         let rec = self.stack_cur.rec;
-        let at = self.stack_cur.pos + frame_base + u32::from(off);
         // Each scalar read takes a fresh `store` borrow (released at the end of the
         // arm) so the heap arms can re-borrow `self.database` for `show_loft`.
         match tp {
@@ -7163,11 +7239,13 @@ impl State {
                     .store(&self.stack_cur)
                     .read::<crate::keys::DbRef>(rec, at);
                 let mut out = String::new();
-                // Bounded glance for the variables panel so a big struct/vector doesn't
-                // flood it (the LOFT_DUMP_DEPTH/ELEMENTS trace defaults); the full value is
-                // one `eval` away via `eval_frame_heap`, which stays unbounded.
-                self.database
-                    .show_loft_bounded(&mut out, &db, tp_known, 2, 8);
+                self.database.show_loft_bounded(
+                    &mut out,
+                    &db,
+                    tp_known,
+                    most.levels,
+                    most.elements,
+                );
                 out
             }
             // Simple enum: an inline 1-based discriminant byte → `Enum.Variant`.
@@ -7246,7 +7324,20 @@ impl State {
                 if absent {
                     return "null".to_string();
                 }
-                self.render_frame_local(frame_base, off, inner, is_arg, data, narrow)
+                self.render_frame_local(at, inner, is_arg, data, narrow, most)
+            }
+            // `@FR-T-Cons` — the members lie in the tuple's own slot; `is_arg` says for them all
+            // whether a `text` among them is borrowed.
+            Type::Tuple(elems) => {
+                let offsets = crate::data::element_stack_offsets_in(elems, !is_arg);
+                let members: Vec<String> = elems
+                    .iter()
+                    .zip(offsets)
+                    .map(|(t, o)| {
+                        self.render_frame_local(at + o as u32, t, is_arg, data, None, most)
+                    })
+                    .collect();
+                format!("({})", members.join(","))
             }
             // Nothing above renders this kind — a keyed collection, an iterator, a fn-ref.
             // Name it the way the AUTHOR wrote it (`hash<P[a]>`), not by the schema key

@@ -110,6 +110,20 @@ fn test_a_value_of_every_kind() {
   has(o, "= false");
 }
 
+const TUPLES = "struct Pt {{ x: integer, y: integer }}\nstruct Row {{ n: integer, t: (integer, text) }}\nfn look(t: (integer, text), r: Row, v: vector<(integer, text)>) -> integer {{\n  u: (integer?, Pt, (boolean, text)) = (null, Pt {{ x: 1, y: 2 }}, (true, \"in\"));\n  z = t.0 + len(v);\n  w = u.1.y + r.n;\n  z + w\n}}\nfn main() {{\n  assert(look((5, \"r\"), Row {{ n: 9, t: (2, \"q\") }}, [(3, \"v\")]) == 17, \"sum\");\n}}\n";
+
+// `@FR-T-Cons` — a tuple is read whole and by member: a parameter's, which borrows its text, a
+// local's, and one in a field or a list.
+fn test_a_tuple_is_read_at_a_stop() {
+  o = drive(TUPLES, 7, ["t.0 + 40", "t.1", "u.1", "u.2.1", "r.n", "r.t.1", "z + w"]);
+  has(o, "t = (5,\"r\")");
+  has(o, "r = Row{{n:9,t:(2,\"q\")}}");
+  has(o, "v = [(3,\"v\")]");
+  has(o, "u = (null,Pt{{x:1,y:2}},(true,\"in\"))");
+  hasnt(o, "couldn't");
+  has(o, "\n= 45\n= \"r\"\n= Pt{{x:1,y:2}}\n= \"in\"\n= 9\n= \"q\"\n= 17\n");
+}
+
 fn test_an_edit_is_what_the_program_goes_on_with() {
   o = drive(KINDS, 21, ["n = 70", "f = 2.5", "t = \"x{{n}}\"", "h = Red", "p.x = 100", "p.inner.v = 1000", "v[1] = 21", "small = 200", "no = 6", ":next"]);
   hasnt(o, "couldn't");

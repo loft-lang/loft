@@ -369,6 +369,46 @@ fn every_local_of_the_programs_own_types_seeds() {
     }
 }
 
+/// `@FR-T-Cons` — a captured frame holds the whole of a value its text cuts short: a record with a
+/// list of records, and a tuple, a parameter's (which borrows its text) as a local's.
+#[test]
+fn a_cut_value_and_a_tuple_seed_whole() {
+    let mut p = repl();
+    let hits = run_with_breakpoint(
+        &mut p,
+        &[
+            "struct Point { x: integer, y: integer }",
+            "struct Shape { at: Point, l: vector<Point> }",
+            "fn look(s: Shape, t: (integer, text)) -> integer {\n  u = (t.0 + 1, \"u\");\n  z = u.0;\n  \
+             z + len(s.l)\n}",
+        ],
+        "look(Shape { at: Point { x: 3, y: 4 }, l: [Point { x: 5, y: 6 }] }, (7, \"r\"))",
+        "look",
+        4,
+    );
+    let hit = hits[0].clone();
+    let shown = |n: &str| {
+        hit.locals
+            .iter()
+            .find(|(l, _)| l == n)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(shown("s"), Some("Shape{at:Point{x:3,y:4},l:[Point{...}]}"));
+    assert_eq!(shown("t"), Some("(7,\"r\")"));
+    assert_eq!(shown("u"), Some("(8,\"u\")"));
+    let mut s = ReplSession::from_parser(p);
+    s.seed_frame(&hit);
+    for cond in ["s.l[0]!.y == 6", "t.1 == \"r\"", "u.0 == 8", "z == 8"] {
+        assert!(
+            matches!(
+                s.eval(&format!("assert({cond}, \"at the stop\")")),
+                Eval::Ran
+            ),
+            "{cond} at the stop: {hit:?}"
+        );
+    }
+}
+
 /// @PLN16 E — conditional / test breakpoint: a condition evaluated against each
 /// captured frame selects which hits to keep ("break when `n > 1`").
 #[test]

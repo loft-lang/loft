@@ -2313,6 +2313,11 @@ impl ShowDb<'_> {
                     // loft prefixes the type name → `TypeName{…}`, a re-parseable
                     // constructor; debug/JSON emit a bare object.
                     if self.loft {
+                        let row = &self.stores.types[self.known_type as usize];
+                        if row.declared_name().starts_with("__tuple<") {
+                            self.write_tuple(s, st, indent);
+                            return;
+                        }
                         s.push_str(self.stores.shown_name(self.known_type));
                     }
                     self.write_struct(s, st, indent);
@@ -2514,6 +2519,25 @@ impl ShowDb<'_> {
         }
         close.push('}');
         self.write_close(s, &close);
+    }
+
+    /// `@FR-T-Cons` — a stored tuple as loft writes one, `(2,"q")`: its record has no name a
+    /// program can spell.  Every member stands at its place, an absent one as `null`.
+    fn write_tuple(&self, s: &mut String, members: &[Field], indent: u16) {
+        if self.max_depth != u16::MAX && indent >= self.max_depth {
+            s.push_str("(...)");
+            return;
+        }
+        for (i, m) in members.iter().enumerate() {
+            s.push(if i == 0 { '(' } else { ',' });
+            ShowDb {
+                pos: self.pos + u32::from(m.position),
+                known_type: m.content,
+                ..*self
+            }
+            .write(s, indent.saturating_add(1));
+        }
+        self.write_close(s, ")");
     }
 
     /// `@FR-D-Function` — a stored function value is written as the name a text knows it by.  A

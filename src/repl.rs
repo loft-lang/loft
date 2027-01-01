@@ -3518,12 +3518,12 @@ impl ReplSession {
                     keyed.push((name.clone(), ty));
                 } else {
                     seed.push_str(name);
-                    if let Some(ty) = state.frame_local_generic_type(name, &self.parser.data) {
+                    if let Some(ty) = state.frame_seed_type(name, &self.parser.data) {
                         seed.push_str(": ");
                         seed.push_str(&ty);
                     }
                     seed.push_str(" = ");
-                    match state.eval_frame_heap(name, false, &self.parser.data) {
+                    match state.frame_seed(name, &self.parser.data) {
                         Some(full) => seed.push_str(&full),
                         None => seed.push_str(lit),
                     }
@@ -3750,7 +3750,11 @@ impl ReplSession {
             && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_');
         if is_bare_ident
             && let Some(state) = self.paused.as_deref()
-            && let Some(v) = state.eval_frame_heap(trimmed, json, &self.parser.data)
+            && let Some(v) = (if json {
+                state.eval_frame_heap(trimmed, true, &self.parser.data)
+            } else {
+                state.frame_seed(trimmed, &self.parser.data)
+            })
         {
             return Some(v);
         }
@@ -3789,7 +3793,7 @@ impl ReplSession {
                 let ty = if lit == "null" {
                     state.frame_local_source_type(name, &self.parser.data)
                 } else {
-                    state.frame_local_generic_type(name, &self.parser.data)
+                    state.frame_seed_type(name, &self.parser.data)
                 };
                 if let Some(ty) = ty {
                     p.push_str(": ");
@@ -3800,7 +3804,7 @@ impl ReplSession {
                 // captured bounded display literal (`[1,…,8,...]`), whose truncation
                 // tokens do not reparse for a large vector.  Scalars (`None` from the
                 // heap read) use the captured literal.
-                match state.eval_frame_heap(name, false, &self.parser.data) {
+                match state.frame_seed(name, &self.parser.data) {
                     Some(full) => p.push_str(&full),
                     None => p.push_str(lit),
                 }

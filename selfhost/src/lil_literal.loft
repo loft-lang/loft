@@ -87,7 +87,12 @@ fn write(b: ir::Bundle, tp: integer, at: crt::Pos, f: Form, level: integer, o: &
   }
   match t.parts[0]! {
     PtStruct { fields } => {
-      if !f.json { o += named(b, tp); }
+      name = named(b, tp);
+      if !f.json && name.starts_with("__tuple<") {
+        write_tuple(b, fields, at, f, level, o);
+        return;
+      }
+      if !f.json { o += name; }
       write_fields(b, fields, at, f, level, o);
     }
     PtEnumValue { value: _, fields } => {
@@ -147,6 +152,20 @@ fn write_fields(b: ir::Bundle, fields: const vector<ir::DbField>, at: crt::Pos, 
     write(b, x.content, crt::moved(at, x.position), f, level + 1, o);
   }
   o += "}}";
+}
+
+// `@FR-T-Cons` — a stored tuple as loft writes one, `(2,"q")`: its record has no name a program can
+// spell.  Every member stands at its place, an absent one as `null`.
+fn write_tuple(b: ir::Bundle, members: const vector<ir::DbField>, at: crt::Pos, f: Form, level: integer, o: &text) {
+  if f.depth >= 0 && level >= f.depth {
+    o += "(...)";
+    return;
+  }
+  for m in members {
+    o += if m#first { "(" } else { "," };
+    write(b, m.content, crt::moved(at, m.position), f, level + 1, o);
+  }
+  o += ")";
 }
 
 // An enum by its tag: the variant under its enum's name, for a bare variant does not say which enum

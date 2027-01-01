@@ -229,9 +229,7 @@ selfhost/src/lil_complete.loft	what the word under the cursor of an interactive 
 selfhost/src/lil_components.loft	the prebuilt shared libraries loft ships beside its program, a host module of the Rust
 selfhost/src/lil_dap.loft	the debug adapter (`loft dap`), a host module of the Rust
 selfhost/src/lil_esp.loft	`--native-esp`, a host module of the Rust
-selfhost/src/lil_frame.loft	a frame of a stopped program, a host module of the Rust
 selfhost/src/lil_keygen.loft	the keys the registry is trusted by, a host module of the Rust
-selfhost/src/lil_literal.loft	a value of a running program as the loft source that makes it, a host module of the Rust
 selfhost/src/lil_placement_rt.loft	out-of-process and remote library placement (`PLACEMENT.md`) caller routing, layout gate, and `LOFT_REQUIRE_PLACEMENT`, a host module of the Rust
 selfhost/src/lil_placement_serve.loft	`--lib-worker` and `--lib-server` loops for out-of-process and remote library placement (`PLACEMENT.md`), a host module of the Rust
 selfhost/src/lil_profile.loft	the profiler, a host module of the Rust

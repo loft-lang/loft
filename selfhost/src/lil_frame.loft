@@ -20,6 +20,7 @@ use natives;
 use binds;
 use lower;
 use scope;
+use scope_tuple_members;
 use lil_literal;
 
 pub const HELD = 0;
@@ -31,7 +32,7 @@ pub struct Local {
   pub name: text,
   pub var: integer,
   // Its place in the stack store, and how the slot is read: a view of a text rather than a text
-  // (`arg`), a narrow integer in its field's bytes (`linked`).
+  // (`arg`; of a tuple, its text members), a narrow integer in its field's bytes (`linked`).
   pub at: integer,
   pub view: boolean,
   pub linked: boolean,
@@ -140,7 +141,7 @@ pub fn view(b: ir::Bundle, st: const bgen_image::Stream, d: integer, args_base: 
     } else if slot == 65535 {
       continue;
     }
-    x = Local { name: v.name, var: i, at: args_base + slot, view: v.argument || (views[i] ?? false), linked: v.linked_narrow, argument: v.argument, state: HELD, by: "" };
+    x = Local { name: v.name, var: i, at: args_base + slot, view: v.argument || (views[i] ?? false) || (binds::base(t) is TyTuple && !scope_tuple_members::tuple_owns_text(def.variables, i)), linked: v.linked_narrow, argument: v.argument, state: HELD, by: "" };
     if !v.argument {
       if !open.contains(v.scope) {
         x.state = ELSEWHERE;
@@ -216,6 +217,24 @@ pub fn shown(b: ir::Bundle, s: state::State, d: integer, x: const Local, f: lil_
   shown_type(b, s, type_of(b, d, x), x, f)
 }
 
+pub struct Member {
+  pub typedef: vector<ir::TypeT>,
+  pub local: Local,
+}
+
+// `@FR-T-Cons` — the members of tuple `x` of type `t`, each where it lies in the tuple's own slot.
+pub fn members(t: ir::TypeT, x: const Local) -> vector<Member> {
+  out: vector<Member> = [];
+  if t is TyTuple { elems } {
+    at = x.at;
+    for e in elems {
+      out += [Member { typedef: [e], local: Local { name: x.name, var: -1, at: at, view: x.view, linked: false, argument: x.argument, state: HELD, by: "" } }];
+      at += frame::member_step(e, !x.view);
+    }
+  }
+  out
+}
+
 fn shown_type(b: ir::Bundle, s: state::State, declared: ir::TypeT, x: const Local, f: lil_literal::Form) -> text {
   t = binds::base(declared);
   if t is TyText {
@@ -239,7 +258,15 @@ fn shown_type(b: ir::Bundle, s: state::State, declared: ir::TypeT, x: const Loca
     }
     _ => {}
   }
-  if t is TyTuple || t is TyFunction || t is TyIterator || t is TyRoutine {
+  if t is TyTuple {
+    o = "";
+    for m in members(t, x) {
+      o += if f.json { "{if m#first { "{{" } else { "," }}\"_{m#index}\":" } else if m#first { "(" } else { "," };
+      o += shown_type(b, s, m.typedef[0] ?? ir::TyVoid, m.local, f);
+    }
+    return "{o}{if f.json { "}}" } else { ")" }}";
+  }
+  if t is TyFunction || t is TyIterator || t is TyRoutine {
     return "<{type_named(b, declared)}>";
   }
   heap = frame::width(t, false) == 12;

@@ -48,6 +48,9 @@ pub struct BreakHit {
     /// frame filters on this list ([`held_locals`](Self::held_locals)); a marker in
     /// that position would poison the parse.
     pub unheld: Vec<String>,
+    /// Of a frame the run went on from, the locals whose entry in `locals` is cut short
+    /// (`[Point{...}]`), each with more of its value: what a session is given in its place.
+    pub whole: Vec<(String, String)>,
     /// The source line this frame is parked on — the breakpoint line for the top
     /// frame, the call-site line for a caller (the multi-frame `stackTrace`).
     /// 0 when unknown.
@@ -81,6 +84,7 @@ impl BreakHit {
         self.locals
             .iter()
             .filter(|(n, _)| !self.unheld.iter().any(|u| u == n))
+            .map(|l| self.whole.iter().find(|(n, _)| *n == l.0).unwrap_or(l))
     }
 }
 

@@ -626,8 +626,22 @@ fn local(ses: Session, name: text) -> lil_frame::Local? {
   found
 }
 
+// Can a parameter carry a value of type `t`?  A tuple goes by value, so not where the body is to
+// write it (`linked`).
+fn carries(t: ir::TypeT, linked: boolean) -> boolean {
+  match binds::base(t) {
+    TyTuple { elems } => {
+      if linked { return false; }
+      for e in elems { if !carries(e, false) { return false; } }
+      true
+    }
+    TyFunction | TyIterator | TyRoutine => false,
+    _ => true,
+  }
+}
+
 // The locals `body` names that the frame holds and a parameter can carry.
-fn carried(ses: Session, body: text) -> vector<lil_frame::Local> {
+fn carried(ses: Session, body: text, linked: boolean) -> vector<lil_frame::Local> {
   d = top(ses).d_nr;
   said = names_in(body);
   out: vector<lil_frame::Local> = [];
@@ -635,11 +649,7 @@ fn carried(ses: Session, body: text) -> vector<lil_frame::Local> {
     if x.state != lil_frame::HELD || !lil_frame::written(x) || !said.contains(x.name) {
       continue;
     }
-    t = binds::base(lil_frame::type_of(ses.p.b, d, x));
-    if t is TyTuple || t is TyFunction || t is TyIterator || t is TyRoutine {
-      continue;
-    }
-    out += [x];
+    if carries(lil_frame::type_of(ses.p.b, d, x), linked) { out += [x]; }
   }
   out
 }
@@ -660,9 +670,12 @@ fn parameter(ses: Session, x: const lil_frame::Local, linked: boolean) -> text {
   "{x.name}: &{written}"
 }
 
-fn push(ses: Session, s: state::State, x: const lil_frame::Local, linked: boolean) {
-  t = lil_frame::type_of(ses.p.b, top(ses).d_nr, x);
+fn push(ses: Session, s: state::State, t: ir::TypeT, x: const lil_frame::Local, linked: boolean) {
   b = binds::base(t);
+  if b is TyTuple {
+    for m in lil_frame::members(b, x) { push(ses, s, m.typedef[0] ?? ir::TyVoid, m.local, false); }
+    return;
+  }
   if !(t is TyRefVar) && linked && !(b is TyText && x.view) {
     s.put_stack_dbref(state::DbRef { store_nr: ses.s.stk, rec: 1, pos: 8 + x.at });
     return;
@@ -733,12 +746,12 @@ fn compiled(ses: Session, params: text, body: text, why: &text) -> integer {
 
 // `body` with the locals it names as its parameters.
 fn over_locals(ses: Session, body: text, linked: boolean, why: &text) -> integer {
-  compiled(ses, [for x in carried(ses, body) { parameter(ses, x, linked) }].join(", "), body, why)
+  compiled(ses, [for x in carried(ses, body, linked) { parameter(ses, x, linked) }].join(", "), body, why)
 }
 
 fn push_locals(ses: Session, body: text, linked: boolean, s: state::State) {
-  for x in carried(ses, body) {
-    push(ses, s, x, linked);
+  for x in carried(ses, body, linked) {
+    push(ses, s, lil_frame::type_of(ses.p.b, top(ses).d_nr, x), x, linked);
   }
 }
 

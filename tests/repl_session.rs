@@ -465,6 +465,45 @@ fn repl_interactive_eval_bare_heap_live() {
     assert!(!s.debug_continue());
 }
 
+/// `@FR-T-Cons` — a tuple at a stop is read whole and by member: a parameter and a local, with a
+/// member that is absent, a record or a tuple, and a tuple in a field of a record or in a list.
+#[test]
+fn a_tuple_is_read_at_a_stop() {
+    let mut s = session();
+    for d in [
+        "struct Point { x: integer, y: integer }",
+        "struct Row { n: integer, t: (integer, text) }",
+        "fn look(t: (integer, text), r: Row, v: vector<(integer, text)>) -> integer {\n  \
+         u: (integer?, Point, (boolean, text)) = (null, Point { x: 1, y: 2 }, (true, \"in\"));\n  \
+         z = t.0 + len(v);\n  w = u.1.y + r.n;\n  z + w\n}",
+    ] {
+        assert!(matches!(s.eval(d), Eval::Ran), "def {d:?}");
+    }
+    s.debug_stepping(true);
+    s.add_breakpoint("look:5");
+    assert!(matches!(
+        s.eval("look((5, \"r\"), Row { n: 9, t: (2, \"q\") }, [(3, \"v\")])"),
+        Eval::Paused
+    ));
+    for (expr, value) in [
+        ("t", "(5,\"r\")"),
+        ("t.0", "5"),
+        ("t.1", "\"r\""),
+        ("u", "(null,Point{x:1,y:2},(true,\"in\"))"),
+        ("u.0", "null"),
+        ("u.1.y", "2"),
+        ("u.2.1", "\"in\""),
+        ("r", "Row{n:9,t:(2,\"q\")}"),
+        ("r.n", "9"),
+        ("r.t.1", "\"q\""),
+        ("v", "[(3,\"v\")]"),
+        ("z + w", "17"),
+    ] {
+        assert_eq!(s.debug_eval(expr).as_deref(), Some(value), "{expr}");
+    }
+    assert!(!s.debug_continue());
+}
+
 /// @PLN16 M1a (interactive) — **whole-value heap edit**: replace a struct local with
 /// a freshly-constructed one at the pause (`pt = Point{...}`), then resume and observe
 /// the program use the new value.  The value is built on a throwaway State above the

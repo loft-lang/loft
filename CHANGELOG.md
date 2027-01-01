@@ -1438,6 +1438,10 @@ a list of tuples stopped in a panic or gave garbage, with `--native` the program
 `map` that answers a tuple, for the two behind one another and in a comprehension.  A tuple that holds a tuple with a
 text, a list or a record can now be an item of a generator as well (loft#3688).
 
+**A tuple has its value at a debugger stop.**  A tuple showed only its type (`t = <(integer, text)>`) and nothing of it
+could be read; it shows as `t = (5,"r")`, and `t.0` answers.  A record with a tuple in a field is read as any other, where
+`r.n` was refused before (loft#3715).
+
 **A generator left early releases what its tuples hold.**  When a walk stops before the generator has ended, a record or
 a list inside a tuple the generator had at that moment stayed in memory, and its `operator drop` did not run.
 
