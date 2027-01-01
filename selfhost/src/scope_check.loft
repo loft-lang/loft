@@ -60,6 +60,7 @@ use scope_move_elide;
 use scope_compact;
 use scope_host_store;
 use scope_host_result;
+use scope_held_by_another;
 use scope_lent_answer;
 use scope_rebind_place;
 use scope_null_exit;
@@ -533,6 +534,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
     }
     relayout_host_result(b, lt, ivs_out);
   }
+  // `@FR-R-CopyView` — a value only read names the place another name holds it at: what a call
+  // answered out of an argument, or a plain name.
+  scope_held_by_another::rewrite_program(b, from, settled);
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
   // last of its names to let go, decided by store identity at each let-go point.
   scope_rebound_captures::release_rebound_captures(b, from, settled, ops);

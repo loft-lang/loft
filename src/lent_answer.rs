@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::copy_view::told_copies::ToldCopies;
+use crate::copy_view::told_copies::{ToldCopies, told_by_value};
 use crate::copy_view::{Reach, carries_a_function, operand_reaches, reads_store};
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::database::Stores;
@@ -298,9 +298,13 @@ fn admit(
             .clone()
     });
     if by_place.is_ok() || matches!(by_links, Some(Ok(_))) {
-        let answer = data.def(f).returned();
-        let rd = element_of(answer).ok_or("the answer is no list of records")?;
-        callees.tells.told(data, d_nr, answer, rd)?;
+        let returned = data.def(f).returned();
+        let rd = element_of(returned).ok_or("the answer is no list of records")?;
+        told_by_value(data, returned, rd)?;
+        if let Some(v) = answer {
+            let views = views_of(data.body(d_nr).variables(), v)?;
+            callees.tells.told_by_identity(data, d_nr, &views, rd)?;
+        }
     }
     // A body that builds a list of parts answers links to them all, the places it hands up too.
     if let Some(Ok(mask)) = &by_links
@@ -376,6 +380,7 @@ fn admit_from(
     let kept = kept_by(vars, &site.roots);
     let ground = Ground {
         data,
+        code,
         vars,
         reach: Reach::new(data, rd),
         views: &views,
@@ -655,15 +660,18 @@ pub(crate) fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'
             Value::Set(x, rhs)
                 if !views.contains(x)
                     && (kept.contains(x)
-                        // @FR-O-Proxy asks copy: a local that borrows nothing may release what
-                        // it held, and the call then keeps its copy.
+                        // @FR-O-Proxy asks copy: a local that borrows nothing and is bound more
+                        // than once may release what it held, and the call then keeps its copy.
                         || !matches!(rhs.unspan(), Value::Null)
                             && vars.tp(*x).depend().is_empty()
                             && reach.reaches(vars.tp(*x))
-                            && !ground.own_part(*x)) =>
+                            && !ground.own_part(*x)
+                            && !ground.bound_once(*x)) =>
             {
                 why = Err("a record of its type is given a new value before its last read");
             }
+            // A buffer among the parameters is the caller's, and lies in none of their records.
+            Value::Set(x, _) if ground.buffers.contains(x) => {}
             _ if crate::copy_view::writes_through_link(n, vars, reach) => {
                 why = Err("a link that may name its record is written before its last read");
             }
@@ -676,6 +684,8 @@ pub(crate) fn disturbs(s: &Value, ground: &Ground, buffer: u16) -> Result<(), &'
 /// What the statements between an answer and its last read are judged by.
 pub(crate) struct Ground<'a> {
     pub(crate) data: &'a Data,
+    /// The body the statements stand in.
+    pub(crate) code: &'a Value,
     pub(crate) vars: &'a Function,
     pub(crate) reach: Reach<'a>,
     /// The locals that view the answer, and the ones it lies in.
@@ -694,6 +704,21 @@ pub(crate) fn hidden_parameters(data: &Data, f: u32) -> HashSet<u16> {
 }
 
 impl Ground<'_> {
+    /// Is local `x` given a value at one place only?  Then it held nothing there, or the value that
+    /// the same place gave it a turn of the loop earlier, which is its own.
+    fn bound_once(&self, x: u16) -> bool {
+        let mut binds = 0;
+        self.code.walk(&mut |n| {
+            if let Value::Set(y, rhs) = n
+                && *y == x
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                binds += 1;
+            }
+        });
+        binds == 1
+    }
+
     /// Is `a` a place in an [own part](Self::own_part)?
     fn own_place(&self, a: &Value) -> bool {
         let root = match a.unspan() {
