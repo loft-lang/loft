@@ -269,9 +269,8 @@ impl Parser {
             self.build_vector_effect_maps(op_ids, &fn_values, None);
         let shared_at_calls = self.param_pairs_shared_at_calls();
         let opaque_callers = Self::opaque_callers(&fn_values);
-        if crate::per_file::write_dir().is_some()
-            || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
-        {
+        // What one file asks another's functions is answered from these, also where no header is written.
+        if self.data.per_file {
             self.data.walk_effects = self.effect_texts(op_ids, &fn_values, &opaque_callers);
         }
         self.declare_asked_forms();

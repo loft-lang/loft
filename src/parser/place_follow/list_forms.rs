@@ -19,7 +19,7 @@
 use super::{
     DefType, Effect, FOLLOWED_ELSEWHERE, Follow, Given, Handed, HashSet, I32, Kinds, Level,
     NOT_ANSWERED, OTHER_FILE, Ops, Parser, PlaceStep, REACHES_NOTHING, Stopped, Type, Value, WHY,
-    called_slot, enabled, spelled, written_params,
+    called_slot, enabled, report, spelled, written_params,
 };
 use crate::data::Ask;
 use crate::program_asks::UNANSWERED;
@@ -485,7 +485,13 @@ impl Parser {
             Ok(e) => e,
             Err(OTHER_FILE) => return Err(OTHER_FILE),
             Err(NOT_ANSWERED) => return Ok(UNANSWERED.to_string()),
-            Err(_) => return Ok(UNFOLLOWED.to_string()),
+            Err(why) => {
+                if report() {
+                    let name = self.data.def(d).name();
+                    eprintln!("[place follow] {name} does not follow `{ask}`: {why}");
+                }
+                return Ok(UNFOLLOWED.to_string());
+            }
         };
         let Kinds {
             insert,
