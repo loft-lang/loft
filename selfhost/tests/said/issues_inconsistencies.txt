@@ -544,6 +544,42 @@ pub fn test() {
 
 fn main() { test(); }
 --- run 0
+=== inc31_open_end_range_matches
+fn bucket_c(n_c: integer) -> text {
+    match n_c {
+        10.. => "ten-plus",
+        _    => "other"
+    }
+}
+
+pub fn test() {
+    test_value = {"{bucket_c(10)} {bucket_c(9)}"};
+    assert(
+        test_value == "ten-plus other",
+        "Test failed {test_value} != \"ten-plus other\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
+=== inc31_open_start_range_matches
+fn bucket_d(n_d: integer) -> text {
+    match n_d {
+        ..10 => "below-ten",
+        _    => "other"
+    }
+}
+
+pub fn test() {
+    test_value = {"{bucket_d(9)} {bucket_d(10)}"};
+    assert(
+        test_value == "below-ten other",
+        "Test failed {test_value} != \"below-ten other\""
+    );
+}
+
+fn main() { test(); }
+--- run 0
 === inc3_text_count_is_character_position
 fn run() -> integer {
     last = 0;

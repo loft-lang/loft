@@ -299,6 +299,8 @@ pub struct CoFrame {
   pub status: integer,
   pub code_pos: integer,
   pub stack_base: integer,
+  // How deep the calls stood when the frame was resumed: a function it calls stands deeper.
+  pub depth: integer,
   pub caller_return_pos: integer,
   pub bytes: vector<u8>,
   pub owned: vector<integer>,
@@ -322,7 +324,7 @@ CO_EXHAUSTED = 3;
 
 // The table's unused slot 0 and every freed slot.
 fn co_empty() -> CoFrame {
-  CoFrame { live: false, gen: -1, status: CO_EXHAUSTED, code_pos: 0, stack_base: 0, caller_return_pos: 0, bytes: [], owned: [], generation: 0, holds: 0, held: [], c_rec: 0, peeking: false, stash_state: 0, stash_packed: 0, stash: [], closures: [] }
+  CoFrame { live: false, gen: -1, status: CO_EXHAUSTED, code_pos: 0, stack_base: 0, depth: 0, caller_return_pos: 0, bytes: [], owned: [], generation: 0, holds: 0, held: [], c_rec: 0, peeking: false, stash_state: 0, stash_packed: 0, stash: [], closures: [] }
 }
 
 // A buffer a call through a reference holds until the frame at `depth` returns.
@@ -1088,13 +1090,20 @@ pub fn enter(self: State, d_nr: integer, call_pos: integer) {
   self.push_frame(d_nr, call_pos, self.stack_pos, 0);
 }
 
+// Does the running code belong to a generator's own frame, and not to a function it calls?
+fn in_generator_frame(self: State) -> boolean {
+  len(self.co_active) > 0 && self.cos[self.co_active[-1]!]!.depth == self.depth
+}
+
 // `State::reserve_frame`: the frame's locals reserved above the top, at their 8-aligned size.
 pub fn reserve_frame(self: State, size: integer) {
   step = (size + 7) / 8 * 8;
   self.ensure_stack(step);
   base_pos = self.stack_pos;
   self.stack_pos += step;
-  if step > 0 && self.poison {
+  // (A generator's frame is left as its first resume zeroed it: a stop before a slot is written
+  // reads those zeros as "nothing held", `co_free`.)
+  if step > 0 && self.poison && !self.in_generator_frame() {
     sb = crt::stack_base(self.stk);
     words = step / 4;
     for wi in 0..words {
@@ -3348,7 +3357,7 @@ pub fn coroutine_create(self: State, d_nr: integer, args_size: integer, to: inte
     }
   }
   c_rec = crt::coro_op(0, 0, 0, 0) ?? 0;
-  frame = CoFrame { live: true, gen: g, status: CO_CREATED, code_pos: to, stack_base: 0, caller_return_pos: 0, bytes: bytes, owned: owned, generation: generation, holds: 1, held: held, c_rec: c_rec, peeking: false, stash_state: 0, stash_packed: 0, stash: [], closures: [] };
+  frame = CoFrame { live: true, gen: g, status: CO_CREATED, code_pos: to, stack_base: 0, depth: 0, caller_return_pos: 0, bytes: bytes, owned: owned, generation: generation, holds: 1, held: held, c_rec: c_rec, peeking: false, stash_state: 0, stash_packed: 0, stash: [], closures: [] };
   if slot < 0 {
     slot = len(self.cos);
     self.cos += [frame];
@@ -3397,6 +3406,7 @@ pub fn coroutine_next(self: State, value_size: integer) {
   self.cos[r].peeking = false;
   self.cos[r].caller_return_pos = self.code_pos;
   self.cos[r].stack_base = self.stack_pos;
+  self.cos[r].depth = self.depth;
   self.cos[r].status = CO_RUNNING;
   n = len(self.cos[r]!.bytes);
   g = self.cos[r]!.gen;
@@ -3653,6 +3663,7 @@ pub fn cursor_peek(self: State, value_size: integer) {
   self.cos[r].stash_packed = value_size;
   self.cos[r].caller_return_pos = self.code_pos;
   self.cos[r].stack_base = self.stack_pos;
+  self.cos[r].depth = self.depth;
   self.cos[r].status = CO_RUNNING;
   n = len(self.cos[r]!.bytes);
   g = self.cos[r]!.gen;

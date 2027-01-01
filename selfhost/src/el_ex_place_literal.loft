@@ -176,7 +176,11 @@ pub fn covers_a_capture(e: el::El, vars: el_vars::Vars, rd: integer) -> boolean 
 
 // An element is built in place only where no linked group indexes it: a grouped element's
 // write is the replace that indexes it again under the key it now carries (loft#900).
+// `LOFT_NO_ELEMENT_IN_PLACE=1` builds every one apart.
 fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer) -> boolean {
+  if env_variable("LOFT_NO_ELEMENT_IN_PLACE") != null {
+    return false;
+  }
   for ra in el::def(e, rd).attributes {
     rab = el_types::base(ra.typedef[0] ?? ir::TyVoid);
     if rab is TyVector || rab is TyHash || rab is TyIndex || rab is TySorted || rab is TyRadix || rab is TyTrie {

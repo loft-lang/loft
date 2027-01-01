@@ -476,7 +476,11 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
           return "";
         }
       }
-      return member_key(full_chk, name);
+      // A set of the standard library is in every scope without being bound here: a function of the program stands
+      // beside it under its own name (`library_set`).
+      if el::def(e, lib_set).source != el::STD_SOURCE {
+        return member_key(full_chk, name);
+      }
     }
   }
   incumbent = el::source_nr(e, e.source, key);

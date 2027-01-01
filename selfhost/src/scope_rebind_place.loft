@@ -37,6 +37,28 @@ const NO_PARAM = -1;
 // The bit of a record write that gives its source up (`keys::COPY_FREE_SOURCE`).
 const COPY_FREE_SOURCE = 32768;
 
+// Why the last refused question was refused, as `LOFT_TRACE_REBIND=1` tells it.
+struct Why {
+  told: text = ""
+}
+
+fn no(why: Why, reason: text) -> boolean {
+  why.told = reason;
+  false
+}
+
+fn not_at(why: Why, reason: text) -> integer {
+  why.told = reason;
+  -1
+}
+
+// `LOFT_TRACE_REBIND=1`: each site admitted and each declined, with the reason.
+fn tell(b: ir::Bundle, d_nr: integer, said: text) {
+  if env_variable("LOFT_TRACE_REBIND") != null {
+    eprintln("[rebind] fn={b.data.definitions[d_nr]!.name} {said}");
+  }
+}
+
 struct Facts {
   d_nr: integer,
   f: ir::Function,
@@ -80,7 +102,8 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, re
 
 // Does this pass have anything to judge in the body `code` of `def`?
 pub fn has_site(b: ir::Bundle, def: ir::Definition, code: ir::Node) -> boolean {
-  has_candidate(b, code) || (binds::hidden_return_buffer_attr(def) != null && (has_call_pair(code) || has_child_write(code, scope_fn::def_nr(b, "OpSetChildRec"))))
+  // (Every body is judged where the verdicts are told.)
+  env_variable("LOFT_TRACE_REBIND") != null || has_candidate(b, code) || (binds::hidden_return_buffer_attr(def) != null && (has_call_pair(code) || has_child_write(code, scope_fn::def_nr(b, "OpSetChildRec"))))
 }
 
 // Two statements at the top of a body that each bind a call (`compose`'s pattern).
@@ -356,7 +379,12 @@ fn visit(b: ir::Bundle, n: ir::Node, fx: Facts, pos: vector<integer>) {
       call = scope_fn::unspan(inner);
       match call {
         NdCall { def_nr: g, args } => {
-          at = admit(b, fx, here, x, g, args);
+          why = Why {};
+          at = admit(b, fx, here, x, g, args, why);
+          if env_variable("LOFT_TRACE_REBIND") != null && (at >= 0 || is_handed(args, x)) {
+            said = if at >= 0 { "ADMITTED: the local's record is the buffer" } else { "DECLINED: {why.told}" };
+            tell(b, fx.d_nr, "x={scope_fn::name(fx.f, x)} callee={b.data.definitions[g]!.name} {said}");
+          }
           if at >= 0 {
             n.inner = set_arg(inner, at, ir::NdVar { n: x });
           }
@@ -386,6 +414,15 @@ fn visit(b: ir::Bundle, n: ir::Node, fx: Facts, pos: vector<integer>) {
   }
 }
 
+fn is_handed(args: vector<ir::Node>, x: integer) -> boolean {
+  for a in args {
+    if is_var(a, x) {
+      return true;
+    }
+  }
+  false
+}
+
 // `Call(f, args)` with `args[at]` replaced, through spans.
 fn set_arg(n: ir::Node, at: integer, v: ir::Node) -> ir::Node {
   match n {
@@ -401,8 +438,8 @@ fn has_body(d: ir::Body) -> boolean {
 
 // The caller's half; the hidden buffer's argument index, -1
 // for a decline.
-fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: integer, args: vector<ir::Node>) -> integer {
-  buf_idx = admit_callee(b, fx, callee_nr, args);
+fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: integer, args: vector<ir::Node>, why: Why) -> integer {
+  buf_idx = admit_callee(b, fx, callee_nr, args, why);
   if buf_idx < 0 {
     return -1;
   }
@@ -415,35 +452,38 @@ fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: int
     own_buffer = hb != null && scope_fn::var(f, me.attributes[hb!]!.name) == local;
   }
   if (scope_fn::is_argument(f, local) && !own_buffer) || scope_fn::is_compiler_generated(f, local) {
-    return -1;
+    return not_at(why, "the local is a parameter or a compiler temp");
   }
   // A nullable local is handed where the parameter receiving it is nullable too (below).
   lt = scope_fn::tp(f, local);
   td = match scope_fn::base(lt) { TyReference { n } => n, _ => -1 };
   if td < 0 {
-    return -1;
+    return not_at(why, "the local is not a dense record");
+  }
+  if env_variable("LOFT_TRACE_REBIND") != null {
+    eprintln("[rebind]   oracle for {scope_fn::name(f, local)}: {own::evidence_shown(b, fx.d_nr, fx.defs, local)}");
   }
   // The local must OWN the store the callee writes (`@FR-O-Owner`): the oracle's evidence is a
   // derived binding — a borrowed value is copied at the bind (`@FR-B-Copy`) — or a mint.
   if !own_buffer && !has_evidence(b, fx.defs, local) {
-    return -1;
+    return not_at(why, "the local has no derived binding");
   }
   if scope_fn::has(fx.projected, local) {
-    return -1;
+    return not_at(why, "a binding of the local views a place");
   }
   // A dep on another place is a view, whatever the oracle joined for the binding
   // (`@FR-O-Proxy`: alias or copy, never a free).
   if len(scope_fn::deps(f, local)) > 0 {
-    return -1;
+    return not_at(why, "the local views another place");
   }
   if f.variables[local]!.view_elided {
-    return -1;
+    return not_at(why, "the local's bind was elided to a view");
   }
   if scope_fn::var(f, "__own_{scope_fn::name(f, local)}") >= 0 {
-    return -1;
+    return not_at(why, "the local carries an owner witness");
   }
   if own::heap_def_nr(callee.attributes[buf_idx]!.typedef[0] ?? ir::TyVoid) != td {
-    return -1;
+    return not_at(why, "the buffer's record type is not the local's");
   }
   viewers = if own_buffer { own_buffer_viewers(f, local) } else { scope_fn::viewers_of(f, local, false) };
   param_idx = -1;
@@ -454,22 +494,22 @@ fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: int
     }
     if (match scope_fn::unspan(arg) { NdVar { n: x } => x == local, _ => false }) {
       if param_idx >= 0 {
-        return -1;
+        return not_at(why, "the local is handed in twice");
       }
       param_idx = i;
       continue;
     }
     if scope_fn::names_var(arg, local) {
-      return -1;
+      return not_at(why, "another argument reaches the local's store");
     }
     for w in viewers {
       if scope_fn::names_var(arg, w) {
-        return -1;
+        return not_at(why, "another argument reaches the local's store");
       }
     }
   }
   if param_idx < 0 {
-    return -1;
+    return not_at(why, "the local is not an argument of the call");
   }
   // `@FR-I-Replace` — a walk view re-pointed before this statement names the walk's copy here: no
   // view of the local.  A temp of the lowering that reaches the local only through one is read
@@ -491,20 +531,20 @@ fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: int
     viewers = kept;
   }
   if read_across(fx, site, viewers) || read_after(fx, site, later) {
-    return -1;
+    return not_at(why, "a view of the local is read across the call");
   }
   attr = callee.attributes[param_idx]!;
   at = attr.typedef[0] ?? ir::TyVoid;
   if attr.hidden || scope_fn::base(at) is TyRefVar {
-    return -1;
+    return not_at(why, "the parameter receiving the local is not by value");
   }
   if own::heap_def_nr(at) != td {
-    return -1;
+    return not_at(why, "the parameter's record type is not the local's");
   }
   // `@FR-N-Shape`: on its null path the local holds no record and hands the callee a null buffer, which every
   // literal exit mints: the callee must meet the null it would have met.
   if (lt is TyOptional) && !(at is TyOptional) {
-    return -1;
+    return not_at(why, "the local is nullable and the parameter is not");
   }
   // The callee's half reads its body as Rust has it now: settled where it was laid out before
   // this function, which this pass did not do for a function it refused.
@@ -514,7 +554,7 @@ fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: int
     }
     return -1;
   }
-  if callee_safe(b, callee_nr, param_idx, td, 0) { buf_idx } else { -1 }
+  if callee_safe(b, callee_nr, param_idx, td, 0, why) { buf_idx } else { -1 }
 }
 
 // `ownership_evidence_with`'s evidence is `Derived` or `Minted`: a binding whose right-hand
@@ -529,31 +569,37 @@ fn has_evidence(b: ir::Bundle, defs: own::Defs, v: integer) -> boolean {
 }
 
 // The buffer's argument index, -1 for a decline.
-fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::Node>) -> integer {
+fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::Node>, why: Why) -> integer {
   if callee_nr == fx.d_nr || callee_nr >= len(b.data.definitions) {
-    return -1;
+    return not_at(why, "a recursive call");
   }
   callee = b.data.definitions[callee_nr]!;
   callee_body = b.data.bodies[callee_nr]!;
   // A callee placed from its header: its answer there says its body passed these tests.
   placed = placed_with_answer(b, callee_nr);
-  if callee.def_type != 1 || (!placed && (!has_body(callee_body) || callee.rust != "" || callee.native != "")) {
-    return -1;
+  if callee.def_type != 1 {
+    return not_at(why, "the callee is not a function");
+  }
+  if !placed && (!has_body(callee_body) || callee.rust != "" || callee.native != "") {
+    return not_at(why, "the callee has no loft body");
   }
   if callee.name.contains("__lambda") {
-    return -1;
+    return not_at(why, "the callee is a lambda");
   }
   hb = binds::hidden_return_buffer_attr(callee);
-  if hb == null || (!placed && buffer_var(b, callee_nr) < 0) {
-    return -1;
+  if hb == null {
+    return not_at(why, "the callee has no hidden return buffer");
+  }
+  if !placed && buffer_var(b, callee_nr) < 0 {
+    return not_at(why, "the callee's buffer was promoted onto a local");
   }
   buf_idx = hb!;
   if len(args) <= buf_idx {
-    return -1;
+    return not_at(why, "the call carries no buffer argument");
   }
-  buf = match scope_fn::unspan(args[buf_idx]!) { NdVar { n } => n, _ => return -1 };
+  buf = match scope_fn::unspan(args[buf_idx]!) { NdVar { n } => n, _ => return not_at(why, "the buffer argument is not the caller's work-ref") };
   if !scope_fn::is_compiler_generated(fx.f, buf) || !scope_fn::fn_label(fx.f, buf).starts_with("__ref_") {
-    return -1;
+    return not_at(why, "the buffer argument is not the caller's work-ref");
   }
   buf_idx
 }
@@ -685,8 +731,14 @@ fn compose(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> ir:
     if !binds_call(ops[i]!) || !binds_call(ops[i + 1]!) {
       continue;
     }
-    fb = compose_at(b, d_nr, code, f, ops, i, buf, td!);
+    why = Why {};
+    fb = compose_at(b, d_nr, code, f, ops, i, buf, td!, why);
+    if fb < 0 && why.told != "" {
+      pair = [for c in [called_by(ops[i + 1]!), called_by(ops[i]!)] { b.data.definitions[c!.f]!.name }];
+      tell(b, d_nr, "compose {pair[0]}({pair[1]}) DECLINED: {why.told}");
+    }
     if fb >= 0 {
+      tell(b, d_nr, "COMPOSED: the inner call fills the buffer");
       out = with_statement(code, i, set_call_arg(ops[i]!, fb, ir::NdVar { n: buf }));
       b.data.bodies[d_nr].code = [out];
       return out;
@@ -744,7 +796,7 @@ fn count_named(b: ir::Bundle, n: ir::Node, v: integer, out: Named) {
 
 // `compose`'s judgement of the statements `ops[i]`, `ops[i + 1]`: the inner call's buffer argument
 // index where they are the composition and admitted, else -1.
-fn compose_at(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, ops: vector<ir::Node>, i: integer, buf: integer, td: integer) -> integer {
+fn compose_at(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, ops: vector<ir::Node>, i: integer, buf: integer, td: integer, why: Why) -> integer {
   inner_var = match scope_fn::unspan(ops[i]!) { NdSet { var } => var, _ => return -1 };
   inner = called_by(ops[i]!);
   outer = called_by(ops[i + 1]!);
@@ -775,12 +827,12 @@ fn compose_at(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, ops
   // No other argument of either call reads the buffer or the inner result.
   for a in inner!.args {
     if a#index != fb && scope_fn::names_var(a, buf) {
-      return -1;
+      return not_at(why, "an argument reads the buffer or the inner result");
     }
   }
   for a in outer!.args {
     if a#index != gb && a#index != slot && (scope_fn::names_var(a, buf) || scope_fn::names_var(a, inner_var)) {
-      return -1;
+      return not_at(why, "an argument reads the buffer or the inner result");
     }
   }
   // Nothing before the inner call names the buffer but the scope pass's alias of it.
@@ -791,7 +843,7 @@ fn compose_at(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, ops
       _ => false
     };
     if !is_alias && scope_fn::names_var(op, buf) {
-      return -1;
+      return not_at(why, "the buffer is named before the inner call");
     }
   }
   // Besides the inner call, the work-ref may be named only as what a free releases: never handed
@@ -799,9 +851,9 @@ fn compose_at(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, ops
   uses = Named {};
   count_named(b, code, work, uses);
   if uses.named - uses.freed != 1 {
-    return -1;
+    return not_at(why, "the inner call's work-ref is named elsewhere");
   }
-  if !callee_safe(b, inner!.f, NO_PARAM, td, 1) || !callee_safe(b, outer!.f, slot, td, 1) {
+  if !callee_safe(b, inner!.f, NO_PARAM, td, 1, why) || !callee_safe(b, outer!.f, slot, td, 1, why) {
     return -1;
   }
   // `@FR-O-Buffer` — an outer callee that answers a view of a parameter is copied out into a store
@@ -811,7 +863,7 @@ fn compose_at(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, ops
     for d in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
       a = def.attributes[d];
       if d != scope_fn::NONE && (a == null || !a!.hidden) {
-        return -1;
+        return not_at(why, "the outer callee answers a view of a parameter, which the caller copies");
       }
     }
   }
@@ -850,6 +902,7 @@ fn hand_children(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) 
   if len(sites) == 0 {
     return code;
   }
+  tell(b, d_nr, "HANDED {len(sites)} child field(s) to their calls");
   out = hand(code, sites, scope_fn::def_nr(b, "OpRefFromChildRec"));
   b.data.bodies[d_nr].code = [out];
   out
@@ -860,7 +913,11 @@ fn handed_sites(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, b
     NdBlock { block } => if block[0]!.name == "Object" {
       ops = block[0]!.operators;
       for i in 0..len(ops) - 1 {
-        site = hand_at(b, code, f, buf, set_child, ops[i]!, ops[i + 1]!);
+        why = Why {};
+        site = hand_at(b, code, f, buf, set_child, ops[i]!, ops[i + 1]!, why);
+        if site == null && why.told != "" {
+          tell(b, d_nr, "child hand-off to {b.data.definitions[called_by(ops[i]!)!.f]!.name} DECLINED: {why.told}");
+        }
         if site != null {
           sites += [site!];
         }
@@ -902,7 +959,7 @@ fn hand(n: ir::Node, sites: vector<Handed>, from_child: integer) -> ir::Node {
 
 // `hand_children`'s judgement of the statements `call`, `write`; null where they are no hand-off or
 // decline.
-fn hand_at(b: ir::Bundle, code: ir::Node, f: ir::Function, buf: integer, set_child: integer, call: ir::Node, write: ir::Node) -> Handed? {
+fn hand_at(b: ir::Bundle, code: ir::Node, f: ir::Function, buf: integer, set_child: integer, call: ir::Node, write: ir::Node, why: Why) -> Handed? {
   lift = match scope_fn::unspan(call) { NdSet { var } => var, _ => return null };
   called = called_by(call);
   if called == null {
@@ -926,10 +983,12 @@ fn hand_at(b: ir::Bundle, code: ir::Node, f: ir::Function, buf: integer, set_chi
   work = match scope_fn::unspan(called!.args[gb]!) { NdVar { n } => n, _ => return null };
   lab = scope_fn::fn_label(f, work);
   if !scope_fn::is_compiler_generated(f, work) || scope_fn::is_argument(f, work) || !lab.starts_with("__ref_") || lab.starts_with("__ref_p2_") {
+    why.told = "the call's buffer is not a work-ref";
     return null;
   }
   for a in called!.args {
     if a#index != gb && scope_fn::names_var(a, buf) {
+      why.told = "an argument reads the buffer";
       return null;
     }
   }
@@ -940,10 +999,15 @@ fn hand_at(b: ir::Bundle, code: ir::Node, f: ir::Function, buf: integer, set_chi
   lifts = Named {};
   count_named(b, code, lift, lifts);
   if works.named - works.freed != 1 || lifts.named != 1 {
+    why.told = "the work-ref or the result is named elsewhere";
     return null;
   }
   child_td = buffer_td(b, g);
-  if child_td == null || !callee_safe(b, g, NO_PARAM, child_td!, 1) {
+  if child_td == null {
+    why.told = "the callee's buffer is not its `__retbuf` argument";
+    return null;
+  }
+  if !callee_safe(b, g, NO_PARAM, child_td!, 1, why) {
     return null;
   }
   Handed { lift: lift, work: work, field: sargs[0]! }
@@ -985,10 +1049,11 @@ struct Cx {
 
 // The variable that receives `callee`'s parameter `k`, a record of type `td` handed by value; -1 for
 // none.
-fn param_var(callee: ir::Definition, callee_body: ir::Body, k: integer, td: integer) -> integer {
+fn param_var(callee: ir::Definition, callee_body: ir::Body, k: integer, td: integer, why: Why) -> integer {
   attr = callee.attributes[k]!;
   t = attr.typedef[0] ?? ir::TyVoid;
   if attr.hidden || scope_fn::base(t) is TyRefVar || own::heap_def_nr(t) != td {
+    why.told = "the parameter receiving the local is not by value";
     return -1;
   }
   v = scope_fn::var(callee_body.variables, attr.name);
@@ -996,24 +1061,28 @@ fn param_var(callee: ir::Definition, callee_body: ir::Body, k: integer, td: inte
   if v >= 0 && scope_fn::promoted_from(callee_body.variables, v) >= 0 {
     v = scope_fn::promoted_from(callee_body.variables, v);
   }
-  if v < 0 || !scope_fn::is_argument(callee_body.variables, v) { -1 } else { v }
+  if v < 0 || !scope_fn::is_argument(callee_body.variables, v) {
+    why.told = "the callee's parameter has no variable";
+    return -1;
+  }
+  v
 }
 
 // `callee_safe` for a callee whose body is in another file's unit: the answer its header carries.
 // A token `<k>:<n>` says the call is safe for parameter `k` (`-`: no parameter) asked up to `n`
 // callees deep.
-fn placed_safe(callee: ir::Definition, answer: text, k: integer, td: integer, depth: integer) -> boolean {
+fn placed_safe(callee: ir::Definition, answer: text, k: integer, td: integer, depth: integer, why: Why) -> boolean {
   hb = binds::hidden_return_buffer_attr(callee);
   if hb == null || own::heap_def_nr(callee.attributes[hb!]!.typedef[0] ?? ir::TyVoid) != td {
-    return false;
+    return no(why, "the buffer's record type is not the local's");
   }
   key = if k == NO_PARAM { "-:" } else { "{k}:" };
   for t in answer.split(' ') {
     if t.starts_with(key) {
-      return depth <= (t[key.size()..t.size()] as integer ?? -1);
+      return depth <= (t[key.size()..t.size()] as integer ?? -1) || no(why, "a chain of callees deeper than this pass reads");
     }
   }
-  false
+  no(why, "the callee has no loft body")
 }
 
 // The `rebind_safe` line of function `d` for its header, "" for none: for no parameter and for each
@@ -1033,12 +1102,12 @@ pub fn rebind_safe_fact(b: ir::Bundle, d: integer) -> text {
   out: vector<text> = [];
   for k in NO_PARAM..len(def.attributes) {
     // What is refused at depth 0 is refused at every depth.
-    if !callee_safe(b, d, k, td!, 0) {
+    if !callee_safe(b, d, k, td!, 0, Why {}) {
       continue;
     }
     n = MAX_CHAIN_DEPTH;
     #decreases n
-    while n > 0 && !callee_safe(b, d, k, td!, n) {
+    while n > 0 && !callee_safe(b, d, k, td!, n, Why {}) {
       n -= 1;
     }
     key = if k == NO_PARAM { "-" } else { "{k}" };
@@ -1050,25 +1119,28 @@ pub fn rebind_safe_fact(b: ir::Bundle, d: integer) -> text {
 // Every exit answers parameter `k` or a literal built into the buffer that is safe when the two are
 // one record; with `NO_PARAM`, every exit answers the buffer.  `td` the buffer's record type,
 // `depth` how many callees of a chain were followed to this one.
-fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer, depth: integer) -> boolean {
+fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer, depth: integer, why: Why) -> boolean {
   if depth > MAX_CHAIN_DEPTH {
-    return false;
+    return no(why, "a chain of callees deeper than this pass reads");
   }
   callee = &b.data.definitions[fnr]!;
   callee_body = &b.data.bodies[fnr]!;
   // A callee placed from its header answers what its body answered where it was read.
   placed = own::placed_fact(b, fnr, "rebind_safe");
   if placed != null {
-    return placed_safe(callee, placed!, k, td, depth);
+    return placed_safe(callee, placed!, k, td, depth, why);
   }
   if !has_body(callee_body) || callee.rust != "" || callee.native != "" {
-    return false;
+    return no(why, "the callee has no loft body");
   }
   buf_var = buffer_var(b, fnr);
-  if buf_var < 0 || own::heap_def_nr(scope_fn::tp(callee_body.variables, buf_var)) != td {
-    return false;
+  if buf_var < 0 {
+    return no(why, "the callee's buffer is not its `__retbuf` argument");
   }
-  p_var = if k == NO_PARAM { -1 } else { param_var(callee, callee_body, k, td) };
+  if own::heap_def_nr(scope_fn::tp(callee_body.variables, buf_var)) != td {
+    return no(why, "the buffer's record type is not the local's");
+  }
+  p_var = if k == NO_PARAM { -1 } else { param_var(callee, callee_body, k, td, why) };
   if k != NO_PARAM && p_var < 0 {
     return false;
   }
@@ -1083,23 +1155,23 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer, depth: inte
   code = callee_body.code[0]!;
   viewers: vector<integer> = if p_var < 0 { [] } else { scope_fn::param_record_readers(vars, p_var) };
   cx = Cx { f: fnr, td: td, depth: depth, slot: k, vars: vars, buf_var: buf_var, p_var: p_var, viewers: viewers, vec_offs: vec_offs, get_field: scope_fn::def_nr(b, "OpGetField") };
-  body = match scope_fn::unspan(code) { NdBlock { block } => block[0]!, _ => return false };
+  body = match scope_fn::unspan(code) { NdBlock { block } => block[0]!, _ => return no(why, "the callee's body is not a block") };
   pc = param_copy(b, callee_body, buf_var);
-  if len(pc) > 0 && !param_copy_ok(vars, body, buf_var, p_var, pc[0]!, pc[1]!) {
+  if len(pc) > 0 && !param_copy_ok(vars, body, buf_var, p_var, pc[0]!, pc[1]!, why) {
     return false;
   }
-  if !returns_ok(b, cx, code) {
+  if !returns_ok(b, cx, why, code) {
     return false;
   }
   n = len(body.operators);
   if n == 0 {
-    return false;
+    return no(why, "the callee's body is empty");
   }
   last = body.operators[n - 1]!;
-  if !(scope_fn::is_return(last)) && !exit_ok(b, cx, last) {
+  if !(scope_fn::is_return(last)) && !exit_ok(b, cx, why, last) {
     return false;
   }
-  objects_ok(b, cx, code) && (p_var < 0 || whole_writes_ok(b, cx, code))
+  objects_ok(b, cx, why, code) && (p_var < 0 || whole_writes_ok(b, cx, why, code))
 }
 
 // Handed its parameter's record as its buffer, the callee may write that record whole only inside a
@@ -1110,10 +1182,10 @@ struct Whole {
   judged: integer = 0
 }
 
-fn whole_writes_ok(b: ir::Bundle, cx: Cx, code: ir::Node) -> boolean {
+fn whole_writes_ok(b: ir::Bundle, cx: Cx, why: Why, code: ir::Node) -> boolean {
   w = Whole {};
   count_whole(b, cx, code, w);
-  w.all <= w.judged
+  w.all <= w.judged || no(why, "the buffer is written whole outside a literal that yields it")
 }
 
 fn count_whole(b: ir::Bundle, cx: Cx, n: ir::Node, w: Whole) {
@@ -1213,9 +1285,9 @@ fn mints(b: ir::Bundle, x: ir::Node, buf: integer) -> boolean {
 // The copy is of the parameter receiving the local,
 // nothing before it names the buffer (its entry alias aside), and nothing after it reads the
 // parameter or a view of it.
-fn param_copy_ok(vars: ir::Function, body: ir::Block, buf: integer, p: integer, at: integer, q: integer) -> boolean {
+fn param_copy_ok(vars: ir::Function, body: ir::Block, buf: integer, p: integer, at: integer, q: integer, why: Why) -> boolean {
   if p < 0 || q != p {
-    return false;
+    return no(why, "the buffer's bind copies another parameter than the one receiving the local");
   }
   for i in 0..at - 1 {
     s = body.operators[i]!;
@@ -1224,7 +1296,7 @@ fn param_copy_ok(vars: ir::Function, body: ir::Block, buf: integer, p: integer, 
       _ => false
     };
     if scope_fn::names_var(s, buf) && !alias {
-      return false;
+      return no(why, "the buffer is named before its bind copies the parameter into it");
     }
   }
   readers: vector<integer> = [p];
@@ -1236,7 +1308,7 @@ fn param_copy_ok(vars: ir::Function, body: ir::Block, buf: integer, p: integer, 
   for i in at + 1..len(body.operators) {
     for w in readers {
       if scope_fn::names_var(body.operators[i]!, w) {
-        return false;
+        return no(why, "the parameter is read after its copy into the buffer");
       }
     }
   }
@@ -1258,14 +1330,14 @@ fn field_position(b: ir::Bundle, tp: integer, name: text) -> integer {
 }
 
 // Every `return`, wherever it stands.
-fn returns_ok(b: ir::Bundle, cx: Cx, n: ir::Node) -> boolean {
+fn returns_ok(b: ir::Bundle, cx: Cx, why: Why, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   match u {
-    NdReturn { inner } => if !exit_ok(b, cx, inner) { return false; },
+    NdReturn { inner } => if !exit_ok(b, cx, why, inner) { return false; },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if !returns_ok(b, cx, c) {
+    if !returns_ok(b, cx, why, c) {
       return false;
     }
   }
@@ -1273,19 +1345,19 @@ fn returns_ok(b: ir::Bundle, cx: Cx, n: ir::Node) -> boolean {
 }
 
 // Every literal that yields the buffer.
-fn objects_ok(b: ir::Bundle, cx: Cx, n: ir::Node) -> boolean {
+fn objects_ok(b: ir::Bundle, cx: Cx, why: Why, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdBlock { block } => {
       bl = block[0]!;
-      if bl.name == "Object" && yields_buffer(cx, bl) && !object_ok(b, cx, bl) {
+      if bl.name == "Object" && yields_buffer(cx, bl) && !object_ok(b, cx, why, bl) {
         return false;
       }
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if !objects_ok(b, cx, c) {
+    if !objects_ok(b, cx, why, c) {
       return false;
     }
   }
@@ -1338,22 +1410,25 @@ fn yields_buffer(cx: Cx, bl: ir::Block) -> boolean {
 // An exit answers the parameter, the buffer, or a literal that yields the buffer; a chain does
 // (`chain_ok`), and a branch does where each arm does.  An arm that leaves through a `return` of its
 // own is judged at that `return`.
-fn exit_ok(b: ir::Bundle, cx: Cx, e: ir::Node) -> boolean {
+fn exit_ok(b: ir::Bundle, cx: Cx, why: Why, e: ir::Node) -> boolean {
   match scope_fn::unspan(e) {
     NdVar { n: v } => {
       if v == cx.p_var || v == cx.buf_var {
         return true;
       }
       called = top_level_call(b.data.bodies[cx.f]!.code[0]!, v);
-      called != null && chain_ok(b, cx, called!)
+      if called == null {
+        return no(why, "an exit answers neither the parameter nor the buffer");
+      }
+      chain_ok(b, cx, why, called!)
     },
-    NdReturn { inner } => exit_ok(b, cx, inner),
-    NdCall { def_nr, args } => is_loft_fn(b, def_nr) && chain_ok(b, cx, Called { f: def_nr, args: args }),
-    NdIf { t, f } => exit_ok(b, cx, t) && exit_ok(b, cx, f),
+    NdReturn { inner } => exit_ok(b, cx, why, inner),
+    NdCall { def_nr, args } => if is_loft_fn(b, def_nr) { chain_ok(b, cx, why, Called { f: def_nr, args: args }) } else { no(why, "an exit answers neither the parameter nor the buffer") },
+    NdIf { t, f } => exit_ok(b, cx, why, t) && exit_ok(b, cx, why, f),
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "Object" {
-        return yields_buffer(cx, bl);
+        return yields_buffer(cx, bl) || no(why, "an exit answers neither the parameter nor the buffer");
       }
       for op in bl.operators {
         if leaves(op) {
@@ -1361,9 +1436,12 @@ fn exit_ok(b: ir::Bundle, cx: Cx, e: ir::Node) -> boolean {
         }
       }
       n = len(bl.operators);
-      n > 0 && exit_ok(b, cx, bl.operators[n - 1]!)
+      if n == 0 {
+        return no(why, "an exit answers neither the parameter nor the buffer");
+      }
+      exit_ok(b, cx, why, bl.operators[n - 1]!)
     },
-    _ => false
+    _ => no(why, "an exit answers neither the parameter nor the buffer")
   }
 }
 
@@ -1371,10 +1449,10 @@ fn exit_ok(b: ir::Bundle, cx: Cx, e: ir::Node) -> boolean {
 // site the buffer is the parameter's record, so `g` must be safe with its parameter as its buffer
 // where it receives `a`, and `a` is that record: the parameter itself, or the result of an inner
 // call that `compose` handed the same buffer.  No other argument may read the parameter's record.
-fn chain_ok(b: ir::Bundle, cx: Cx, outer: Called) -> boolean {
+fn chain_ok(b: ir::Bundle, cx: Cx, why: Why, outer: Called) -> boolean {
   gb = buffer_index(b, outer.f, outer.args);
   if gb < 0 || !is_var(outer.args[gb]!, cx.buf_var) || outer.f == cx.f {
-    return false;
+    return no(why, "an exit answers neither the parameter nor the buffer");
   }
   slot = -1;
   inner: Called? = null;
@@ -1386,15 +1464,18 @@ fn chain_ok(b: ir::Bundle, cx: Cx, outer: Called) -> boolean {
     composed = if v < 0 || v == cx.p_var { null } else { composed_inner(b, cx, v) };
     if v >= 0 && (v == cx.p_var || composed != null) {
       if slot >= 0 {
-        return false;
+        return no(why, "a chain exit hands the record in twice");
       }
       slot = a#index;
       inner = composed;
     } else if reads_viewer(cx, a) || scope_fn::names_var(a, cx.buf_var) {
-      return false;
+      return no(why, "a chain exit's argument reads the parameter's record");
     }
   }
-  if slot < 0 || !callee_safe(b, outer.f, slot, cx.td, cx.depth + 1) {
+  if slot < 0 {
+    return no(why, "an exit answers neither the parameter nor the buffer");
+  }
+  if !callee_safe(b, outer.f, slot, cx.td, cx.depth + 1, why) {
     return false;
   }
   if inner == null {
@@ -1409,11 +1490,11 @@ fn chain_ok(b: ir::Bundle, cx: Cx, outer: Called) -> boolean {
     if cx.p_var >= 0 && is_var(a, cx.p_var) && pk == NO_PARAM {
       pk = a#index;
     } else if reads_viewer(cx, a) || scope_fn::names_var(a, cx.buf_var) {
-      return false;
+      return no(why, "a chain exit's argument reads the parameter's record");
     }
   }
   // Not handed the parameter, the inner call must answer the buffer on every exit.
-  callee_safe(b, inner!.f, pk, cx.td, cx.depth + 1)
+  callee_safe(b, inner!.f, pk, cx.td, cx.depth + 1, why)
 }
 
 // The call `a` is bound to, once at the top of the body, where `compose` handed it this frame's
@@ -1443,12 +1524,12 @@ fn child_of(b: ir::Bundle, cx: Cx, a: ir::Node, v: integer) -> integer? {
 // safe where `g` is for the slot receiving it, and a call that reads the parameter otherwise would
 // see its child rewritten under it.  Direct recursion on this frame's own slot is the question being
 // answered, assumed.
-fn handed_ok(b: ir::Bundle, cx: Cx, g: Called, gb: integer, off: integer, seen_write: boolean) -> boolean {
+fn handed_ok(b: ir::Bundle, cx: Cx, why: Why, g: Called, gb: integer, off: integer, seen_write: boolean) -> boolean {
   if cx.p_var < 0 {
     return true;
   }
   if seen_write {
-    return false;
+    return no(why, "a child hand-off after a write to the buffer");
   }
   slot = -1;
   for a in g.args {
@@ -1458,38 +1539,41 @@ fn handed_ok(b: ir::Bundle, cx: Cx, g: Called, gb: integer, off: integer, seen_w
     if slot < 0 && child_of(b, cx, a, cx.p_var) == off {
       slot = a#index;
     } else if reads_viewer(cx, a) || scope_fn::names_var(a, cx.buf_var) {
-      return false;
+      return no(why, "a child hand-off's argument reads the parameter's record");
     }
   }
   if slot < 0 || (g.f == cx.f && slot == cx.slot) {
     return true;
   }
   child_td = buffer_td(b, g.f);
-  child_td != null && callee_safe(b, g.f, slot, child_td!, cx.depth + 1)
+  if child_td == null {
+    return no(why, "the callee's buffer is not its `__retbuf` argument");
+  }
+  callee_safe(b, g.f, slot, child_td!, cx.depth + 1, why)
 }
 
 // The literal's writes are safe when the buffer IS the parameter's record: a field whose value is
 // the parameter's same field is a copy onto itself (`@FR-H-CopySelf`), and a field built in a
 // store of its own replaces the old one, its heap released (`@FR-H-ClearRelease`).
-fn object_ok(b: ir::Bundle, cx: Cx, bl: ir::Block) -> boolean {
+fn object_ok(b: ir::Bundle, cx: Cx, why: Why, bl: ir::Block) -> boolean {
   n = len(bl.operators);
   if n == 0 {
-    return false;
+    return no(why, "an empty literal");
   }
   seen_write = false;
   for op in bl.operators[0..n - 1] {
     match scope_fn::unspan(op) {
-      NdIf => if !guarded_mint(b, op, cx.buf_var) { return false; },
+      NdIf => if !guarded_mint(b, op, cx.buf_var) { return no(why, "a branch in the literal that is not the guarded mint"); },
       NdSet { var: target, inner } => {
         if scope_fn::is_argument(cx.vars, target) {
-          return false;
+          return no(why, "the literal writes an argument");
         }
         called = called_by(op);
         if called != null {
           gb = buffer_index(b, called!.f, called!.args);
           off = if gb < 0 { null } else { child_of(b, cx, called!.args[gb]!, cx.buf_var) };
           if off != null {
-            if !handed_ok(b, cx, called!, gb, off!, seen_write) {
+            if !handed_ok(b, cx, why, called!, gb, off!, seen_write) {
               return false;
             }
             seen_write = true;
@@ -1497,7 +1581,7 @@ fn object_ok(b: ir::Bundle, cx: Cx, bl: ir::Block) -> boolean {
           }
         }
         if seen_write && reads_viewer(cx, inner) {
-          return false;
+          return no(why, "a read of the parameter after a write to the buffer");
         }
       },
       NdCall { def_nr, args } => {
@@ -1508,7 +1592,7 @@ fn object_ok(b: ir::Bundle, cx: Cx, bl: ir::Block) -> boolean {
           continue;
         }
         if name == "OpDatabase" {
-          return false;
+          return no(why, "the literal mints unguarded");
         }
         if name.starts_with("OpFree") || len(args) == 0 {
           continue;
@@ -1518,7 +1602,7 @@ fn object_ok(b: ir::Bundle, cx: Cx, bl: ir::Block) -> boolean {
           if name == "OpSetInt4" && len(args) > 1 {
             off = match scope_fn::unspan(args[1]!) { NdInt { n: o } => o, _ => -1 };
             if off >= 0 && scope_fn::has(cx.vec_offs, off) {
-              return false;
+              return no(why, "a vector field keeps its zeroing default");
             }
           }
           if name == "OpReplaceVector" && len(args) == 3 {
@@ -1533,24 +1617,24 @@ fn object_ok(b: ir::Bundle, cx: Cx, bl: ir::Block) -> boolean {
           }
           for a in args {
             if a#index >= 1 && reads_viewer(cx, a) {
-              return false;
+              return no(why, "a write to the buffer consults the parameter");
             }
           }
           seen_write = true;
         } else {
           if targets(cx, first, cx.p_var) && !name.starts_with("OpGet") && !name.starts_with("OpConv") {
-            return false;
+            return no(why, "the literal writes through the parameter");
           }
           if seen_write {
             for a in args {
               if reads_viewer(cx, a) {
-                return false;
+                return no(why, "a read of the parameter after a write to the buffer");
               }
             }
           }
         }
       },
-      _ => return false
+      _ => return no(why, "a statement in the literal this pass does not read")
     }
   }
   true

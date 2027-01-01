@@ -22,6 +22,7 @@ issue #3171, an answer that is one record, goes to `speed` with its views for th
 
 | Order | Work | Done when |
 |---|---|---|
+| 7 | **#3335**: the body of a `par` loop inside a closure may write a captured value that its workers read, and nothing says so; outside a closure the same loop is refused | the loop is refused with the message it has outside a closure, also where a captured closure that the body calls writes the value; both halves |
 | waits | **#3709**, what is left: case 2, a walk over a list that another parameter shrinks (`param_aliases`). It needs `Data::fn_def_nr` to find a function in its own file, which is in the work of `projects` for #2749, and so do the captures released twice. Cases 1, 3 and 4 are cured, and a default member that calls another member with them. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart | case 2 in both halves, with a cell that has a library beside it; the cells of the issue run again as a library |
 
 ## Where new cells go

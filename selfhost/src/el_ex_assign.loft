@@ -82,6 +82,7 @@ use el_ex_parallel;
 use el_standard;
 use el_loop_walk;
 use el_ex_copy;
+use el_materialize;
 use el_ex_deliver_syntax;
 use el_expressions;
 use el_ex_slot;
@@ -1070,7 +1071,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // each arm is copied through its own temp and the function answers a fresh record.
   if !e.first_pass && context == "return from block" && len(l) > 0 && !el::def(e, e.context).returned_ref && (el_types::base(result) is TyReference || el_types::struct_enum_def(result) >= 0) && el::def(e, e.context).def_type != el::DT_GENERIC {
     ps: vector<integer> = [];
-    if el_ex_into::branch_params(vars, l[-1], ps) && len(ps) > 1 {
+    // (Not where a lent arm is copied as a fresh value of its own, `@FR-H-Copy-Lease`: bound to the local it
+    // was no copy, and the lease was taken on the record of the caller.)
+    if el_ex_into::branch_params(vars, l[-1], ps) && len(ps) > 1 && !el_materialize::takes_a_lease(e, result) {
       tmp = el_vars::create_unique(vars, "__ret_join", result);
       el_vars::set_defined(vars, tmp);
       l = l[..-1] + [el_ir::v_set(tmp, l[-1]), ir::NdVar { n: tmp }];

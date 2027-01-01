@@ -20,6 +20,7 @@ use lil_exit;
 use file_name;
 use lex;
 use syntax;
+use const_off;
 use el;
 use el_rows;
 use el_definitions;
@@ -372,6 +373,7 @@ fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base
   if tree == null {
     return null;
   }
+  const_off::take_out(p, base_file);
   e = el::new_el(p, base_file, false);
   e.registry = lil_auto_install::registry();
   e.lib_dirs = libs.lib_dirs;
@@ -664,6 +666,7 @@ pub fn compile_bundle_with_placed(
       final_round_clean = false;
       break;
     }
+    const_off::take_out(p, f);
 
     e = if seeded != null {
       el::clone_base(seeded!, p, f)
@@ -2127,6 +2130,7 @@ pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vec
     none.diags = pdg;
     return none;
   }
+  const_off::take_out(p, f);
   ann = lil_test_ann::parse_annotations(raw_src);
   libs = resolve_libs(f, cli_libs, cli_project, ann);
   e = el::new_el(p, f, false);

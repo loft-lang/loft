@@ -1,6 +1,7 @@
 uncarried	0
-port	selfhost/src/slot_check.loft
 port	selfhost/src/report.loft
+port	selfhost/src/scope_var_table.loft
+port	selfhost/src/slot_check.loft
 registered	@FR-R-LoopSlot	The port keeps the rule in this file.	lib/loft_ir/src/lower.loft
 registered	@PLN130	A plan tag; the port names the plan in this file.	selfhost/src/el_ex_place.loft
 registered	loft#2309	How wide a slot the Rust's dump and check read; the port has one width (`frame::width`).

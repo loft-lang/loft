@@ -237,6 +237,9 @@ pub struct Variable {
     kind: NameKind,
     type_def: Type,
     source: (u32, u32),
+    /// Did the delivery of a `return` mint this work ref ([`Function::delivery_work_ref`])?  It
+    /// stands where the call it delivers was read, and is another site all the same.
+    delivers: bool,
     /// The line of the first assignment that gave this variable a nullable value, or 0: what
     /// a warning about the variable being `τ?` names as the place to change (WARNING_FIXES.md).
     nullable_line: u32,
@@ -1553,6 +1556,7 @@ impl Function {
                 viewed: Vec::new(),
                 // codegen-irrelevant post-parse defaults (not stored):
                 source: (0, 0),
+                delivers: false,
                 uses_at_write: 0,
                 ref_home: false,
                 place_buffer: false,
@@ -4370,6 +4374,7 @@ impl Function {
             kind: NameKind::Made,
             type_def: type_def.clone(),
             source: (0, 0),
+            delivers: false,
             scope: u16::MAX,
             viewed: Vec::new(),
             stack_pos: u16::MAX,
@@ -4442,6 +4447,7 @@ impl Function {
             kind: self.variables[var as usize].kind,
             type_def: self.variables[var as usize].type_def.clone(),
             source: self.variables[var as usize].source,
+            delivers: self.variables[var as usize].delivers,
             scope: u16::MAX,
             viewed: Vec::new(),
             stack_pos: u16::MAX,
@@ -4525,6 +4531,7 @@ impl Function {
             kind: var_name.kind,
             type_def: type_def.clone(),
             source: lexer.at(),
+            delivers: false,
             scope: u16::MAX,
             viewed: Vec::new(),
             stack_pos: u16::MAX,
@@ -4587,6 +4594,7 @@ impl Function {
             kind: NameKind::Made,
             type_def: type_def.clone(),
             source: (0, 0),
+            delivers: false,
             scope,
             viewed: Vec::new(),
             stack_pos: u16::MAX,
@@ -6941,8 +6949,22 @@ impl Function {
     /// `Bind`/substitute leg that already serves every site whose numbering shifted.
     #[track_caller]
     pub fn work_refs(&mut self, tp: &Type, lexer: &mut Lexer) -> u16 {
+        self.mint_work_ref(tp, lexer, false)
+    }
+
+    /// The work ref a `return` copies its value into.  The reader stands at the same place for it
+    /// as for the buffer of a call the `return` ends in (`return pass(x);`), and the two are
+    /// different sites: taken for one, the second pass handed the call the caller's buffer and
+    /// the copy a store of this frame, and both released the answer (`@FR-H-FreeTwice`).
+    #[track_caller]
+    pub fn delivery_work_ref(&mut self, tp: &Type, lexer: &mut Lexer) -> u16 {
+        self.mint_work_ref(tp, lexer, true)
+    }
+
+    #[track_caller]
+    fn mint_work_ref(&mut self, tp: &Type, lexer: &mut Lexer, delivers: bool) -> u16 {
         let v = loop {
-            if let Some(nr) = self.promoted_at_this_site(tp, lexer) {
+            if let Some(nr) = self.promoted_at_this_site(tp, lexer, delivers) {
                 self.set_type(nr, tp.clone());
                 break nr;
             }
@@ -6951,7 +6973,7 @@ impl Function {
             let Some(nr) = self.find(VarName::made(&n)) else {
                 break self.add_variable(VarName::made(&n), tp, lexer);
             };
-            if self.retypes_argument(nr, tp) || self.argument_of_another_site(nr, lexer) {
+            if self.retypes_argument(nr, tp) || self.argument_of_another_site(nr, lexer, delivers) {
                 continue;
             }
             self.set_type(nr, tp.clone());
@@ -6976,6 +6998,7 @@ impl Function {
         // borrows) left that mark on the pass-2 return buffer of the same name, a nullable
         // vector one nothing then minted: the callee wrote into no store and the call
         // answered null (`b: vector<integer>? = later(k); b![1..]`, `@FR-R-WorkBuffer`).
+        self.variables[v as usize].delivers = delivers;
         self.variables[v as usize].skip_free = false;
         self.variables[v as usize].caller_hidden_buf = false;
         self.inline_ref_vars.remove(&v);
@@ -7116,7 +7139,7 @@ impl Function {
     /// site, and a callee declared below mints none on pass 1.  A build that knows the callee
     /// from its header mints it on both, so the site read as the buffer in one build and as a
     /// local bound to it in the other (@PLN253, `el_ex_cast`).
-    fn promoted_at_this_site(&self, tp: &Type, lexer: &Lexer) -> Option<u16> {
+    fn promoted_at_this_site(&self, tp: &Type, lexer: &Lexer, delivers: bool) -> Option<u16> {
         if !crate::keys::renumber_vars_enabled() || !crate::keys::work_ref_stepover_enabled() {
             return None;
         }
@@ -7125,6 +7148,7 @@ impl Function {
             let var = &self.variables[u as usize];
             self.is_argument(u)
                 && var.source == at
+                && var.delivers == delivers
                 && at != (0, 0)
                 && var.name.starts_with("__ref_")
                 && !self.work_claims.contains(&u)
@@ -7142,12 +7166,12 @@ impl Function {
     /// `return ex(…)` in the elaborator's `if_expr`).  A mint is the same site on both passes
     /// exactly when it stands at the same source position, which `source` holds from the
     /// pass-1 mint.
-    fn argument_of_another_site(&self, v: u16, lexer: &Lexer) -> bool {
-        let source = self.variables[v as usize].source;
+    fn argument_of_another_site(&self, v: u16, lexer: &Lexer, delivers: bool) -> bool {
+        let var = &self.variables[v as usize];
         crate::keys::work_ref_stepover_enabled()
             && self.is_argument(v)
-            && source != (0, 0)
-            && source != lexer.at()
+            && var.source != (0, 0)
+            && (var.source != lexer.at() || var.delivers != delivers)
     }
 
     /// Work-ref for `vector_db()` — uses a separate `__vdb_N` counter/namespace.
