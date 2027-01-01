@@ -39,6 +39,11 @@ Often one file holds two things: helpers that everybody uses, and work that uses
 `put`, `set_add` and the type `VarList` beside the scan itself, and `cgen_fn` has `def_name` and `arg` beside `expr`.
 The helpers go to a file below, under the names they have.
 
+Files of the scope pass that open work still changes, so they are cut last: for #3752 `scope_check` and the new
+`scope_fresh_passes`; for #3740 `scope_buffers` and `scope_stored_refs`; for #3706 and #3636 `scope_call_writes`,
+`scope_const_fn`, `scope_lent_answer`, `scope_phase`, `scope_placed_facts`, `scope_told_copies` and `scope_view_walk`.
+The others are free once the join that this page comes with is merged.
+
 ## Rules for each cut
 
 - **A routine has one home.**  A function that two files need goes below both.  It is never written a second time under
