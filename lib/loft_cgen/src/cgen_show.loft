@@ -16,7 +16,6 @@ use cgen_types;
 use opt_names;
 use types;
 use cgen_cx::*;
-use cgen_w::*;
 
 // `child_rec_is_value`: an out-of-line child of a type the program declared renders as its
 // content.

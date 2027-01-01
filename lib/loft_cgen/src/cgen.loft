@@ -236,19 +236,6 @@ fn empty_function(b: ir::Bundle, d: ir::Definition, decls: &text, bodies: &text)
   bodies += "\nstatic inline void {name}(loft_cx *cx) {{\n    loft_frame_push(cx, {c_string(original_name(d))}, {c_string(file)}, {d.position.line});\n    LOFT_HOLD_MARK(hm);\n    {name}__fr(cx);\n    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n}}\n";
 }
 
-// Does the unit that writes function `site` see `target`'s body (`Cx::body_seen`)?  Always, but in
-// a split build, whose units are compiled apart: there only a callee of the same file.  A twin or
-// a rewrite that reads what the callee's body does is taken only where this holds, so a unit's
-// text never depends on another file's bodies (`@PLN249` B8).  A function each unit holds a copy
-// of (`cgen_unit::copied`), such as a generic's instance, stands in units that have no body of its
-// own file's functions: it sees only the bodies copied along with it.
-pub fn body_seen(x: Cx, site: integer, target: integer) -> boolean {
-  if !x.split_units {
-    return true;
-  }
-  x.b.data.definitions[site]!.position.file == x.b.data.definitions[target]!.position.file && (!cgen_unit::copied(x, site) || cgen_unit::copied(x, target))
-}
-
 // The number of the definition named `name`, -1 for none.
 
 // `test_functions`: the program's tests, the way `loft --tests` picks them — its own

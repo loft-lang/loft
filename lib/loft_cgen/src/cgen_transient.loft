@@ -25,7 +25,6 @@ use cgen_types;
 use el_ir;
 use binds;
 use types;
-use cgen;
 use opt_transient;
 use cgen_ref;
 use cgen_names;
@@ -34,6 +33,7 @@ use cgen_vr;
 use opt_vr_shape;
 use opt_vr_facts;
 use cgen_scalar;
+use cgen_seen;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -597,7 +597,7 @@ fn derives(x: Cx, v: ir::Node, tf: TrFn) -> boolean {
 // -1 for none.  A callee whose body the caller's unit does not see is no producer.
 fn producer_buffer(x: Cx, caller: integer, f: integer, args: vector<ir::Node>) -> integer {
   b = x.b;
-  if f < 0 || f >= len(b.data.definitions) || !cgen::body_seen(x, caller, f) {
+  if f < 0 || f >= len(b.data.definitions) || !cgen_seen::body_seen(x, caller, f) {
     return -1;
   }
   def = b.data.definitions[f]!;
@@ -2355,7 +2355,7 @@ pub fn call_args(x: Cx, w: W, d: integer, args: vector<ir::Node>, xs: vector<tex
   }
   // A twin is written from its function's body, which a unit has for its own file's functions
   // alone (`cgen::body_seen`).
-  if !cgen::body_seen(x, w.index, d) {
+  if !cgen_seen::body_seen(x, w.index, d) {
     refuse(w, "a transient twin of {def_name(x.b, d)}, in another file's unit");
     return out;
   }

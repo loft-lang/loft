@@ -8,11 +8,11 @@
 
 use cgen_transient;
 use ir;
-use cgen;
 use cgen_fn;
 use cgen_tables;
 use loop_shape;
 use opt_destination;
+use cgen_seen;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -134,7 +134,7 @@ pub fn destination_site(x: Cx, w: W, ops: vector<ir::Node>, i: integer, ind: int
   }
   // Every level's callee answers through its `__d` twin, which reads its body.
   for lv in site.levels {
-    if !cgen::body_seen(x, w.index, lv.callee) {
+    if !cgen_seen::body_seen(x, w.index, lv.callee) {
       return -1;
     }
   }

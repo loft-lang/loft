@@ -16,7 +16,6 @@
 
 use ir;
 use el_ir;
-use cgen;
 use binds;
 use opt_apart_value;
 use cgen_transient;
@@ -86,6 +85,7 @@ use opt_apart;
 use opt_apart_records;
 use opt_apart_vector;
 use cgen_scalar;
+use cgen_seen;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -874,7 +874,7 @@ fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
     opt_non_sentinel::walk(x.b.data.bodies[d]!.code[0]!, fn(n: ir::Node) {
       match n {
         NdCall { def_nr, args: _ } => {
-          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.bodies[def_nr]!) && cgen::body_seen(x, d, def_nr) {
+          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.bodies[def_nr]!) && cgen_seen::body_seen(x, d, def_nr) {
             callees += [def_nr];
           }
         },
@@ -916,7 +916,7 @@ fn ranged_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, inv: boolean) ->
   if w.gen_elem != "" || len(args) > 63 || (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
     return false;
   }
-  if !(cgen_names::is_loft_defined(x.b, d) || x.placed.bodied_elsewhere.contains(d)) || !cgen::body_seen(x, w.index, d) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
+  if !(cgen_names::is_loft_defined(x.b, d) || x.placed.bodied_elsewhere.contains(d)) || !cgen_seen::body_seen(x, w.index, d) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
     return false;
   }
   facts = if len(w.over) > 0 { w.over[len(w.over) - 1]! } else { w.rv };
@@ -1394,7 +1394,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // file takes none either: what a twin assumes is read off the callee's body, which a unit
   // compiled apart from that file does not see (`cgen::body_seen`).
   tr_named = trc.name != "";
-  foreign = !cgen::body_seen(x, w.index, d);
+  foreign = !cgen_seen::body_seen(x, w.index, d);
   no_twin = tr_named || foreign;
   if places == 0 && native == "" && len(args) < 64 && !no_twin {
     kh = cgen_hoist::kept_header_arg(x, w, d, args);
