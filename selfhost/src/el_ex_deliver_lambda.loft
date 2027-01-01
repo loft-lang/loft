@@ -41,6 +41,11 @@ pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   bl = match code { NdBlock { block } => block[0], _ => return as_is };
   ba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb));
   row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  // The buffer took the name of the local the body ends in (`r = f(3); r`), which no attribute has: the calls bound to
+  // that local fill it.
+  if ba < 0 && el_ex_deliver_exit::ends_in(bl, rb) {
+    return LambdaExits { code: ir::NdBlock { block: [el_ex_deliver_exit::collapse_tail_calls(vars, bl, rb)] }, done: false };
+  }
   if len(bl.operators) == 0 || ba < 0 || row < 0 {
     return as_is;
   }

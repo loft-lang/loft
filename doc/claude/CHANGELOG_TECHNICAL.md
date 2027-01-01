@@ -19,6 +19,15 @@ the value on the element those temps name (`presence_test`), and the place is fo
 may move the list.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.  A tuple written behind a `!`
 (`v.t[i(v)]![j(v)] = (a(v), b(v))`) still makes its values first.
 
+### The call a one-line lambda opens with fills its buffer (loft#3692)
+
+`(O-Buffer)`, both halves.  The buffer's clear on entry is wrapped around the body's first statement, so where that
+statement is the call the tail's local is bound from, `nrvo_collapse_tail_set` saw no bind and the call kept a buffer
+nobody releases.  The statement is taken out of the wrapper while the collapse reads the body.  Calls that bind the local
+with other statements between them are each handed the buffer, and what an earlier exit binds is not counted as a bind that
+reaches the tail.  In the port the lambda's buffer was looked up by the name it had taken over from that local
+(`lambda_exits`), which no attribute has.  `LOFT_NO_COLLAPSE_BEHIND_CLEAR=1` is the bisect step.
+
 ### A lambda's early exit leaves the buffer to its tail (loft#3319)
 
 `(F-Ret)`.  The Rust half was cured with the buffer a lambda waits for (loft#3312) and had no guard.  In the port a

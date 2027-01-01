@@ -1247,6 +1247,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+A closure that ends in the name of a list a call filled no longer loses a list at every call.  `fn() -> vector<integer> {
+r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
+fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
+
 A record written into a place with a `!` in it finds its place before it makes its value.  `v.rows[i(v)]![j(v)] = made(v)`
 called `made` first, so a `made` that changes what an index reads had its record written to another element.  An absent
 `v.rows[i(v)]!` now stops the program before `made` runs, and the same holds for `v.o!.p = made(v)` and
