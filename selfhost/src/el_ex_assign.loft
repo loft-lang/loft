@@ -749,7 +749,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               }
             }
           }
-          l += [x.code];
+          l += el_ex_member::closure_bound_once(e, vars, x.code);
         }
         if bracket_walk_write {
           l += [el_ir::v_block([], ir::TyVoid, "walk replace end")];

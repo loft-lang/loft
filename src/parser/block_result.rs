@@ -99,7 +99,10 @@ impl Parser {
             _ => false,
         };
         let names = |op: &Value| {
-            held.is_some_and(|(m, _)| op.any_node(&mut |n| crate::ir_shape::names_var(n, m)))
+            op.any_node(&mut |n| {
+                crate::ir_shape::names_var(n, tmp)
+                    || held.is_some_and(|(m, _)| crate::ir_shape::names_var(n, m))
+            })
         };
         if matches!(tail.unspan(), Value::Var(_)) != held.is_some()
             || ahead
@@ -119,6 +122,27 @@ impl Parser {
         let mut ops = vec![Value::Insert(first)];
         ops.extend(behind.iter().cloned());
         ops
+    }
+
+    /// `f = { m = mk(); g(); m }` as `f = mk(); g()`, for a function value: the closure has one name
+    /// ([`Self::bound_callee`]).  With two, each release of either would compare the two at run time.
+    pub(super) fn closure_bound_once(&self, statement: &Value) -> Option<Vec<Value>> {
+        let Value::Set(f, value) = statement.unspan() else {
+            return None;
+        };
+        if self.first_pass
+            || !matches!(self.vars.tp(*f).base(), Type::Function(..))
+            || !matches!(value.unspan(), Value::Block(_))
+        {
+            return None;
+        }
+        let mut ops = Self::bound_callee(*f, (**value).clone());
+        let Value::Insert(first) = ops[0].unspan() else {
+            return None;
+        };
+        let first = first.clone();
+        ops.splice(0..1, first);
+        Some(ops)
     }
 
     /// A tuple's member as it is without the tuple.  A closure a call answers is bound to a local

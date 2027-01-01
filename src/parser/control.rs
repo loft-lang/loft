@@ -1272,6 +1272,8 @@ impl Parser {
                 if context == "return from block" && !self.def_infers_its_return() {
                     t = Type::Void;
                 }
+            } else if let Some(bound) = self.closure_bound_once(&n) {
+                l.extend(bound);
             } else {
                 l.push(n);
             }

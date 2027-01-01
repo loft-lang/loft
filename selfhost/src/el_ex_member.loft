@@ -3847,7 +3847,7 @@ fn bound_callee(tmp: integer, callee: ir::Node) -> vector<ir::Node> {
         NdBlock { block: db } => len(db) > 0 && db[0].name == "discard",
         _ => false
       };
-      if !runs_only || (held >= 0 && scope_fn::names_var(op, held)) {
+      if !runs_only || scope_fn::names_var(op, tmp) || (held >= 0 && scope_fn::names_var(op, held)) {
         return whole;
       }
       if i < at {
@@ -3858,6 +3858,27 @@ fn bound_callee(tmp: integer, callee: ir::Node) -> vector<ir::Node> {
     }
   }
   [ir::NdInsert { items: first }] + behind
+}
+
+// `f = { m = mk(); g(); m }` as `f = mk(); g()`, for a function value: the closure has one name (`bound_callee`).  With
+// two, each release of either would compare the two at run time (`Parser::closure_bound_once`).
+pub fn closure_bound_once(e: el::El, vars: el_vars::Vars, statement: ir::Node) -> vector<ir::Node> {
+  if e.first_pass {
+    return [statement];
+  }
+  match el_ir::unspan(statement) {
+    NdSet { var, inner } => {
+      if (el_types::base(el_vars::tp(vars, var)) is TyFunction) && (el_ir::unspan(inner) is NdBlock) {
+        ops = bound_callee(var, inner);
+        match ops[0]! {
+          NdInsert { items } => { return items + ops[1..]; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  [statement]
 }
 
 // `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
