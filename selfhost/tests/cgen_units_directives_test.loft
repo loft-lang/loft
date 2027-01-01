@@ -37,7 +37,7 @@ fn test_the_link_directives_stay_with_the_shared_unit() {
   unit = "RT\nEND\n{directives}typedef struct lt_9 lt_9;\nstatic int64_t n_a(void);\n{ss}int main(void) {{ return n_a(); }}\n{sf}one.loft*/\nstatic int64_t n_a(void) {{\n  return 1;\n}}\n{sfe}\n";
   units = cgen_units::into_units_exporting(unit, "END\n", []);
   assert(!units.contains("lt_9"), "the unnamed typedef is dropped: {units}");
-  raw_parts = units.split_text(su);
+  raw_parts = units.split(su);
   parts: vector<text> = [for p in raw_parts if p != "" { p }];
   assert(len(parts) >= 2 && parts[0]!.starts_with("shared*/"), "first unit is shared: {units}");
   for line in [
@@ -63,7 +63,7 @@ fn test_a_bodys_parts_are_copies_each_unit_carries() {
   marked = cgen_units::parts_as_copies(raw_bodies);
   unit = "RT\nEND\nstatic void n_helper_cold(void);\nstatic int64_t n_helper_s(void);\nstatic int64_t n_fa(void);\nstatic int64_t n_fb(void);\n{ss}int main(void) {{ return n_fa() + n_fb(); }}\n{marked}";
   units = cgen_units::into_units_exporting(unit, "END\n", []);
-  raw_parts = units.split_text(su);
+  raw_parts = units.split(su);
   unit_a = "";
   unit_b = "";
   for p in raw_parts {

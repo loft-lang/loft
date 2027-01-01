@@ -445,7 +445,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       lil_kept_file::folder(ucache_dir);
     }
     lil_build_times::since_mark(times, "program front end", "this process");
-    parts = c_src.split_text(mark);
+    parts = c_src.split(mark);
     // Each unit's row in the table of costs, by the file it holds, and the rows of the units to
     // compile with where each one's cost is told.
     unit_rows: vector<lil_build_times::Row> = [];

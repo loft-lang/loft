@@ -5,9 +5,10 @@
 // (`@FR-P-Position`, `@FR-P-Alt`, `@FR-G-Pat-Group`): with and without a group, over a value, a
 // variant, a record and a list.
 //
-// RECEIPT: main @ eae5f7867a refuses this program ("P { x: 1 } | null" in a field).  Of the forms it
-//   takes, `null | [1]` in a tuple answers `1 2 2` on the interpreter and is no C program, and
+// @falsified-at: eae5f7867a — refused on both backends ("P { x: 1 } | null" in a field).  Of the forms
+//   it takes, `null | [1]` in a tuple answers `1 2 2` on the interpreter and is no C program, and
 //   `l: ([1])` and `l: null | [1]` in a field free a store twice.
+// CHANNEL: the value, and the free of a store
 // WITNESS: in each place the absent value, the listed one and another one, and no store freed twice.
 
 enum C { R, G, B }

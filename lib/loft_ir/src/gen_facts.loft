@@ -304,7 +304,9 @@ fn tail(n0: ir::Node) -> ir::Node {
 // releases — those the body's own end releases plainly (`OpDropFnRef(f); OpFreeRef(f)`), by the
 // same reading as `owned_store_locals`.  One the body releases only after asking whether another
 // name holds its closure is left out: a stopped frame cannot ask, and the closure stays
-// allocated.  `LOFT_NO_STOP_FN_LOCALS=1` answers none.
+// allocated.  A rebind that compares the closure it displaces with the new one (`__fkeep_N = f;
+// f = …`) asks about `f` alone: the kept one is null again wherever the frame stops, and `f` stays
+// in.  `LOFT_NO_STOP_FN_LOCALS=1` answers none, `LOFT_NO_STOP_REBOUND_FN=1` leaves such a local out.
 pub fn stopped_fn_locals(data: ir::Data, d: integer) -> vector<integer> {
   def = data.bodies[d]!;
   out: vector<integer> = [];
@@ -315,7 +317,11 @@ pub fn stopped_fn_locals(data: ir::Data, d: integer) -> vector<integer> {
   code = def.code[0] ?? ir::NdNull;
   // 1 a plain release, 2 a question about its store, 3 both.
   seen: vector<integer> = [for _ in def.variables.variables { 0 }];
-  fn_releases(data, code, seen);
+  displaced = [for v in def.variables.variables { v#index }];
+  if (env_variable("LOFT_NO_STOP_REBOUND_FN") ?? "") == "" {
+    note_displaced(def.variables, code, displaced);
+  }
+  fn_releases(data, code, displaced, seen);
   stops: vector<integer> = [];
   _ = yields_by_scope(code, stops);
   for v in fns {
@@ -326,7 +332,23 @@ pub fn stopped_fn_locals(data: ir::Data, d: integer) -> vector<integer> {
   out
 }
 
-fn fn_releases(data: ir::Data, n: ir::Node, seen: vector<integer>) {
+// What each rebind's displaced closure was the closure of: `of[__fkeep_N] = f`.
+fn note_displaced(f: ir::Function, n: ir::Node, of: vector<integer>) {
+  match n {
+    NdSet { var: k, inner } => {
+      v = loop_shape::var_of(loop_shape::unspan(inner));
+      if v >= 0 && k >= 0 && k < len(of) && f.variables[k]!.name.starts_with("__fkeep_") {
+        of[k] = v;
+      }
+    },
+    _ => {}
+  }
+  for c in node_children(n) {
+    note_displaced(f, c, of);
+  }
+}
+
+fn fn_releases(data: ir::Data, n: ir::Node, of: vector<integer>, seen: vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
       name = data.definitions[def_nr]?.name ?? "";
@@ -336,25 +358,31 @@ fn fn_releases(data: ir::Data, n: ir::Node, seen: vector<integer>) {
           seen[v] += 1;
         }
       } else if name == "OpDistinctStore" || name == "OpFnRefDetachShared" {
+        asked: vector<integer> = [];
         for a in args {
-          asked_of(a, seen);
+          asked_of(a, of, asked);
+        }
+        if !(len(asked) == 2 && asked[0]! == asked[1]!) {
+          for v in asked {
+            if seen[v]! < 2 { seen[v] += 2; }
+          }
         }
       }
     },
     _ => {}
   }
   for c in node_children(n) {
-    fn_releases(data, c, seen);
+    fn_releases(data, c, of, seen);
   }
 }
 
-fn asked_of(n: ir::Node, seen: vector<integer>) {
+fn asked_of(n: ir::Node, of: vector<integer>, asked: vector<integer>) {
   match n {
-    NdVar { n: v } => if v >= 0 && v < len(seen) && seen[v]! < 2 { seen[v] += 2; },
+    NdVar { n: v } => if v >= 0 && v < len(of) { asked += [of[v]!]; },
     _ => {}
   }
   for c in node_children(n) {
-    asked_of(c, seen);
+    asked_of(c, of, asked);
   }
 }
 

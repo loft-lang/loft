@@ -16,6 +16,6 @@ fn main() {
   // CONTROL: the stdlib's own text surface must still resolve from the same scope —
   // a fix that reached the free function by losing the methods would pass the line
   // above and fail here.
-  m = split_text("a,b,c", ",");
+  m = split("a,b,c", ",");
   println("qualified={n} stdlib_free={len(m)} stdlib_method={"abc".starts_with("a")}");
 }

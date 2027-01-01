@@ -1169,6 +1169,9 @@ inside a field, a tuple or a list.  `w: null` and `w: Red | null` give it a name
 `null` arm may have a guard, and a group may stand around a record's or a list's pattern.  `null | [1]` in a
 tuple no longer misses `[1]`, and `l: ([1])` no longer frees a list twice (loft#3698).
 
+**`split` takes a text as its separator.**  `"a, b".split(", ")` gives `a` and `b`; a character still works as it
+did.  `split_text` is the older name of the same and keeps working (#3672).
+
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
 With `over: true` the new file takes the place of the old one by the rename of the operating system.

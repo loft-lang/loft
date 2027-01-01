@@ -6,8 +6,9 @@
 // binds nothing, so a name that another alternative binds may be null in the arm, and so may the
 // name of the whole.
 //
-// RECEIPT: on main @ eae5f7867a every function here but `flag_by_arm` is refused.  With the null
-//   test of such an arm answering false, every test fails on both backends.
+// @falsified-at: eae5f7867a — refused on both backends, every function here but `flag_by_arm`.  On a
+//   build whose null test of such an arm answers false, all four tests fail on both backends.
+// CHANNEL: the value
 // WITNESS: for each kind of value the absent one, the listed one and another one.
 
 enum C { R, G, B }
