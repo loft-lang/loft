@@ -7790,7 +7790,9 @@ fused and kept.
                  a caller never hands a buffer one of the call's other arguments
                  reaches (`(O-Buffer)`), so a chain that IS the function's result
                  (`fn odd(v: vector<P>) -> vector<P> { v.filter(p) }`) reads `v` in
-                 place as well.  A record buffer is not: it may be the record a
+                 place as well.  So is the text buffer the function answers into (`out
+                 += s`), and a `&text` parameter of the program's is not: it may name a
+                 text of the item.  A record buffer is not: it may be the record a
                  by-value parameter names (`(H-CopySelf)`).  (2) is asked for a
                  vector of records whatever the generator yields: its own walk views
                  each element.  A site that fails keeps its copy, and with it the

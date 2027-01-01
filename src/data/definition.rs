@@ -334,6 +334,12 @@ impl Attribute {
         crate::variables::VarName::new(&self.name, self.name_kind())
     }
 
+    /// Is this a hidden `&text` the function writes its text into ([`Definition::text_work_buffers`])?
+    #[must_use]
+    pub fn is_text_buffer(&self) -> bool {
+        self.hidden && matches!(&self.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
+    }
+
     /// C23-R7 — whose name this parameter's is (see [`Self::var_name`]).
     #[must_use]
     pub fn name_kind(&self) -> crate::variables::NameKind {
@@ -1111,9 +1117,7 @@ impl Definition {
     pub fn text_work_buffers(&self) -> usize {
         self.attributes
             .iter()
-            .filter(|a| {
-                a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
-            })
+            .filter(|a| a.is_text_buffer())
             .count()
     }
 
