@@ -1382,6 +1382,9 @@ released the closure the caller still had, or left the made one behind in memory
 closure the function makes now ends with the function, and the caller's is left alone.  Two names that hand such closures
 on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
 
+**Functions that call each other no longer leave their answers behind in memory.**  Where `a` holds what `b` answers and
+returns it on one path only, and `b` may call `a`, each round left one record on the other path (loft#3710).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 

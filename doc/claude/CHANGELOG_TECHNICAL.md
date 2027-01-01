@@ -45,6 +45,14 @@ place and an arm the parser named have an owner already.  A group whose closure 
 Two names that hold on across a loop's next closure are refused (`given_answers.rs`, `@C219`).  Nothing is decided at run
 time.  `LOFT_NO_MADE_OWNER=1` adds no owner.
 
+### A circle of calls that answers records of its own says so (loft#3710)
+
+`(O-Owner)`, both halves.  The class of an answer on a circle of calls was "borrows one of several", so a local bound to a
+partner's answer had no release.  `use_analysis::circles_that_own` reads each member once, with its partners taken to
+answer their own, and pins the class "owned" where every member says yes.  Members that may answer a part of a parameter keep
+the class they had.  2026.12.0 left the record behind in one order of the two functions and not in the other.
+`LOFT_NO_CIRCLE_OWNS=1` switches it off.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement

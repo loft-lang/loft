@@ -33,7 +33,7 @@ fn program(there_calls: vector<integer>) -> ir::Bundle {
   b
 }
 
-fn on_circles(b: ir::Bundle) -> text { "{call_groups::on_file_circles(b)}" }
+fn on_circles(b: ir::Bundle) -> text { "{call_groups::on_file_circles(b, call_groups::callee_first_groups(b))}" }
 
 fn test_a_circle_through_a_placed_function_is_found() {
   got = on_circles(program([0]));

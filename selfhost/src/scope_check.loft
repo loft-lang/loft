@@ -123,7 +123,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
   // rewrite of this pass, and the variants are checked with the rest (they come after `from`).
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
-  own::pin_return_classes(b, from, call_groups::on_file_circles(b));
+  groups = call_groups::callee_first_groups(b);
+  own::pin_return_classes(b, from, call_groups::on_file_circles(b, groups), call_groups::circles(groups));
   scope_variants::fill_value_bodies(b, from);
   // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
   scope_answer_copies::copy_before_releases(b, from);
