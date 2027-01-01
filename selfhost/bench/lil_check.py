@@ -409,13 +409,25 @@ class Said:
                  if x.strip() and not x.startswith("test result:")]
         at = next((k for k, x in enumerate(lines) if x.startswith("== ")), None)
         if at is not None:  # a held call that differs: the case, what was said and what was not
-            return lines[max(at - 1, 0):at + self.HELD]
+            left = len(lines) - (at + self.HELD)
+            return lines[max(at - 1, 0):at + self.HELD] + ([f"… cut here, {left} more lines"] if left > 0 else [])
         return (list(dict.fromkeys(x for x in lines if self.TELLS.search(x))) or lines[-self.LINES:])[:self.LINES]
 
     def lines(self):
-        """`who: line`, each once."""
-        runs = getattr(self.here, "runs", None) or []
-        return list(dict.fromkeys(f"{who}: {x}" for who, _, told in runs for x in told))
+        """`who: line`, each once; from the `== ` of a held call on every line as often as it was said,
+        for a log that says a thing twice is another log."""
+        out, blocks, seen = [], set(), set()
+        for who, _, told in getattr(self.here, "runs", None) or []:
+            at = next((k for k, x in enumerate(told) if x.startswith("== ")), len(told))
+            for x in told[:at]:
+                if (who, x) not in seen:
+                    seen.add((who, x))
+                    out.append(f"{who}: {x}")
+            block = (who, *told[at:])
+            if block not in blocks:  # the same run said twice
+                blocks.add(block)
+                out += [f"{who}: {x}" for x in told[at:]]
+        return out
 
 
 SAID = Said()

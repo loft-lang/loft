@@ -626,8 +626,9 @@ impl PartialEq for PathText {
 
 /// `@FR-Path-Name` — why `name` is a name some platform cannot hold, or `None`.  The union of
 /// what Windows refuses: a control character or one of `< > : " \\ | ? *`, a device name
-/// (`CON PRN AUX NUL COM1–9 LPT1–9`, any case, with or without an extension), a name ending
-/// in `.` or a space.  `.` and `..` are steps of the walk, not names.
+/// (`CON PRN AUX NUL COM1–9 LPT1–9`, and `¹ ² ³` for the digit, any case, with or without an
+/// extension, spaces before its dot not counted), a name ending in `.` or a space.  `.` and `..`
+/// are steps of the walk, not names.
 #[must_use]
 pub fn name_refusal(name: &str) -> Option<String> {
     if name.is_empty() || name == "." || name == ".." {
@@ -641,10 +642,15 @@ pub fn name_refusal(name: &str) -> Option<String> {
             "the name `{name}` holds {c:?}, which a file name cannot hold on every platform"
         ));
     }
-    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
-    let numbered = stem.len() == 4
-        && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && matches!(stem.as_bytes()[3], b'1'..=b'9');
+    let stem = name.split('.').next().unwrap_or(name);
+    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
+    let port = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    let numbered = port.is_some_and(|nr| {
+        let mut nr = nr.chars();
+        matches!(nr.next(), Some('1'..='9' | '¹' | '²' | '³')) && nr.next().is_none()
+    });
     if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered {
         return Some(format!(
             "the name `{name}` is a device name on Windows, so no platform takes it"

@@ -34,6 +34,17 @@ pub(super) fn same_named(data: &crate::data::Data, a: &Value, b: &Value) -> bool
     }
 }
 
+/// A division of whole numbers, as the function wrote it.
+pub(crate) struct WholeDivision {
+    /// The place its code carries (`Value::Span`).
+    at: crate::lexer::Position,
+    /// The text on each side of the `/`, where both stand on its line.
+    sides: Option<(String, String)>,
+    nullable: bool,
+    sign: crate::lexer::Position,
+    told: bool,
+}
+
 impl Parser {
     /// @PLN110 3a — warn on `for i in 0..len(s) { … s.byte_at(i) … }`.
     ///
@@ -300,6 +311,149 @@ impl Parser {
             .then(|| self.lexer.text_between(at, self.lexer.peek_pos()))
             .flatten()
             .map(|name| (name, *at));
+    }
+
+    /// The program divided one whole number by another at `sign`, `left` the text before it and the
+    /// text after it up to the cursor, and the division became `code`.  Where its answer is turned
+    /// into a float by itself the fraction is gone ([`Self::fraction_lost`]).  Two constants that
+    /// divide without a remainder lose nothing.
+    pub(super) fn note_whole_division(
+        &mut self,
+        code: &Value,
+        tp: &crate::data::Type,
+        left: Option<&str>,
+        sign: crate::lexer::Position,
+    ) {
+        let Value::Span(spanned) = code else {
+            return;
+        };
+        // A 32-bit file keeps the answer of an operation in 32 bits.
+        let divided = match spanned.1.unspan() {
+            Value::Call(n, a) if self.data.def(*n).name() == "OpNarrow32" => a[0].unspan(),
+            other => other,
+        };
+        let Value::Call(d, args) = divided else {
+            return;
+        };
+        if !matches!(self.data.def(*d).name(), "OpDivInt" | "OpDivIntNullable") || args.len() != 2 {
+            return;
+        }
+        if let (Some(a), Some(b)) = (self.const_int(&args[0]), self.const_int(&args[1]))
+            && a.checked_rem(b) == Some(0)
+        {
+            return;
+        }
+        let right = self
+            .lexer
+            .text_between(&sign, self.lexer.peek_pos())
+            .map(|t| t.trim_start_matches('/').trim().to_string());
+        self.whole_divisions.push(WholeDivision {
+            at: spanned.0,
+            sides: left.map(str::to_string).zip(right),
+            nullable: matches!(tp, crate::data::Type::Optional(_)),
+            sign,
+            told: false,
+        });
+    }
+
+    /// `code` is converted by `conversion`, without the program asking: does a division of whole
+    /// numbers give its answer to a float here?
+    pub(super) fn fraction_lost(&mut self, conversion: u32, code: &Value) {
+        if self.first_pass || self.in_explicit_cast || self.whole_divisions.is_empty() {
+            return;
+        }
+        let to = match self.data.def(conversion).name() {
+            "OpConvFloatFromInt" => "float",
+            "OpConvSingleFromInt" => "single",
+            _ => return,
+        };
+        let mut found = Vec::new();
+        self.divisions_answered(code, &mut found);
+        let found: Vec<_> = found.into_iter().map(|i| (i, to)).collect();
+        if let Some(trial) = &mut self.trial_divisions {
+            trial.extend(found);
+        } else {
+            self.tell_whole_divisions(found);
+        }
+    }
+
+    /// The divisions whose own answer is the value of `code`: through a block, a choice and a
+    /// discharge (`!`, `?`, `??`), and not through an operator, which makes another number of it.
+    fn divisions_answered(&self, code: &Value, found: &mut Vec<usize>) {
+        if let Value::Span(b) = code
+            && let Some(i) = self.whole_divisions.iter().rposition(|w| w.at == b.0)
+        {
+            found.push(i);
+            return;
+        }
+        match code.unspan() {
+            Value::If(_, yes, no) => {
+                self.divisions_answered(yes, found);
+                self.divisions_answered(no, found);
+            }
+            Value::Block(b) => {
+                // A discharge keeps the value it tests in a name of the compiler's.
+                if matches!(b.name, "ncc" | "ncr")
+                    && let Some(Value::Set(_, kept)) = b.operators.first().map(Value::unspan)
+                {
+                    self.divisions_answered(kept, found);
+                }
+                if let Some(last) = b.operators.last() {
+                    self.divisions_answered(last, found);
+                }
+            }
+            Value::Insert(items) => {
+                if let Some(last) = items.last() {
+                    self.divisions_answered(last, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `@FR-C-Num` (loft#3676) — warn at each of `found`: the fraction is gone before the
+    /// number became a float.
+    pub(super) fn tell_whole_divisions(&mut self, found: Vec<(usize, &'static str)>) {
+        for (i, to) in found {
+            let d = &mut self.whole_divisions[i];
+            if std::mem::replace(&mut d.told, true) {
+                continue;
+            }
+            let (sign, nullable) = (d.sign, d.nullable);
+            let (keep, whole) = match &d.sides {
+                Some((l, r)) => (
+                    format!("`{l} as {to} / {r}`"),
+                    format!("`({l} / {r}) as {to}{}`", if nullable { "?" } else { "" }),
+                ),
+                None => (
+                    format!("`as {to}` before the `/`"),
+                    format!("the division in parentheses and `as {to}` behind it"),
+                ),
+            };
+            diagnostic_at!(
+                self.lexer,
+                &sign,
+                Level::Warning,
+                code = "fraction-lost",
+                "This `/` divides whole numbers and its answer becomes a {to}, so the fraction is gone — write {keep} to keep it, or {whole} when the whole number is meant"
+            );
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title: format!("write {keep}"),
+                condition: Some("the fraction belongs to the answer".to_string()),
+                edit: None,
+                concept: "operators",
+                concept_ref: "@F37",
+            });
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title: format!("write {whole}"),
+                condition: Some("the whole number is the answer".to_string()),
+                edit: None,
+                concept: "operators",
+                concept_ref: "@F37",
+            });
+        }
     }
 
     /// `@FR-E-Eq` (loft#3675) — a value compared with itself has one answer, whatever the value

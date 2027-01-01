@@ -3495,9 +3495,8 @@ fn a_placed_callee_answers_what_it_moves_under_a_walk() {
 }
 
 /// `@FR-E-Place`, `@FR-F-Order` — a written place whose list a function of another file moves is
-/// followed from that file's header: the file made the form that follows an element, whether a
-/// caller asked for it or not, and the header names it.  `user::run` writes four places beside such a call,
-/// and walks a list one removes from.
+/// followed by a form that the caller's file asks for and the function's own file makes.
+/// `user::run` writes four places beside such a call, and walks a list one removes from.
 /// By hand, from `1,2,3`: `front` puts 9 in front and answers 5, for the element that held 1:
 /// `9,5,2,3`; `cut` removes that front and answers 6, for the element that held 2: `5,6,3`; `turn`
 /// reverses and answers 7, for the element that held 5, now last: `3,6,7`; the one the program
@@ -3557,6 +3556,82 @@ fn a_written_place_is_followed_through_a_function_of_another_file() {
         String::from_utf8_lossy(&run.stderr)
     );
     for file in ["user", "lists"] {
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-E-Place` — a place behind a key whose value is known only when the program runs follows
+/// its element through a function of a file built apart, and so does one moved by a function that
+/// is handed on.  By hand: 5 lands in the element `add` pushed to position 1, `[9,5,2]`; the
+/// insert under key 5 leaves the list of key 4 alone, and 5 lands at 0; the text and the enum
+/// key likewise; `first` pushes again and 6 lands at 1; `still` moves nothing and 7 lands at 1.
+/// @falsified-at e70a9cb6b2: `user`'s unit is refused, "a written place whose list a function of
+/// another file moves".
+#[test]
+fn a_place_behind_a_running_key_is_followed_through_a_function_of_another_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("open_keys");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/grid.loft",
+            "pub enum Co { Red, Blue }\n\
+             pub struct Row { pub n: integer }\n\
+             pub struct Line { pub id: integer, pub items: vector<Row> }\n\
+             pub struct Bag { pub name: text, pub items: vector<Row> }\n\
+             pub struct Col { pub id: Co, pub items: vector<Row> }\n\
+             pub struct Grid { pub s: sorted<Line[id]>, pub t: hash<Bag[name]>, pub c: hash<Col[id]> }\n\n\
+             pub fn rows() -> vector<Row> { [Row { n: 1 }, Row { n: 2 }] }\n\
+             pub fn add(g: Grid, i: integer) -> integer { g.s[i]!.items.insert(0, Row { n: 9 }); 5 }\n\
+             pub fn add_t(g: Grid, k: text) -> integer { g.t[k]!.items.insert(0, Row { n: 9 }); 5 }\n\
+             pub fn add_c(g: Grid, k: Co) -> integer { g.c[k]!.items.insert(0, Row { n: 9 }); 5 }\n\
+             pub fn first(g: Grid) -> integer { add(g, 4) + 1 }\n\
+             pub fn still(g: Grid) -> integer { len(g.s[4]!.items) + 3 }\n\
+             pub fn hand(g: Grid, f: fn(Grid) -> integer) -> integer { f(g) }\n",
+        ),
+        (
+            "lib/user.loft",
+            "use grid;\n\nfn shown(l: vector<grid::Row>) -> text { \"{[for x in l { x.n }]}\" }\n\n\
+             pub fn run(g: grid::Grid, k: integer, u: text, c: grid::Co) -> text {\n  \
+             g.s[k]!.items[0]!.n = grid::add(g, k);\n  out = shown(g.s[4]!.items);\n  \
+             g.s[k]!.items[0]!.n = grid::add(g, k + 1);\n  \
+             g.t[u]!.items[1]!.n = grid::add_t(g, \"{u}\");\n  \
+             g.c[c]!.items[1]!.n = grid::add_c(g, c);\n  \
+             g.s[k]!.items[0]!.n = grid::hand(g, grid::first);\n  \
+             g.s[k]!.items[1]!.n = grid::hand(g, grid::still);\n  \
+             \"{out} {shown(g.s[4]!.items)}{shown(g.s[5]!.items)}{shown(g.t[u]!.items)}{shown(g.c[c]!.items)}\"\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use user;\nuse grid;\n\nfn main() {\n  g = grid::Grid {\n    \
+             s: [grid::Line { id: 4, items: grid::rows() }, grid::Line { id: 5, items: grid::rows() }],\n    \
+             t: [grid::Bag { name: \"k\", items: grid::rows() }],\n    \
+             c: [grid::Col { id: grid::Co::Blue, items: grid::rows() }]\n  };\n  \
+             println(user::run(g, 4, \"k\", grid::Co::Blue));\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "[9,5,2] [9,7,5,2][9,1,2][9,1,5][9,1,5]",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["user", "grid"] {
         let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
         let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
         assert!(

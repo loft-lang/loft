@@ -2466,6 +2466,12 @@ pub struct Parser {
     /// The comparison just parsed has one place on both sides: how it is written, and where the
     /// second stands (`Parser::warn_compared_with_itself`).
     pub(super) compared_twice: Option<(String, Position)>,
+    /// The divisions of whole numbers in the function being parsed, in the order they were read
+    /// (`Parser::note_whole_division`).
+    pub(super) whole_divisions: Vec<advice::WholeDivision>,
+    /// While a definition is tried for a call, the whole divisions its arguments' conversions
+    /// would turn into a float: told only where the trial becomes the call.
+    pub(super) trial_divisions: Option<Vec<(usize, &'static str)>>,
     /// The call lowered in place of a call read last (`v.map(…)`): the name it was called by and
     /// what it became, for `@FR-F-Unread` to know the statement that is nothing else.
     pub(crate) lowered_call: Option<(String, Value)>,
@@ -3512,6 +3518,8 @@ impl Parser {
             divided_place: String::new(),
             last_operator: None,
             compared_twice: None,
+            whole_divisions: Vec::new(),
+            trial_divisions: None,
             lowered_call: None,
             pass2_bodies: std::collections::HashSet::new(),
             param_writes_final: crate::fxhash::FxHashMap::default(),

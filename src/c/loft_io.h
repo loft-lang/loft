@@ -215,12 +215,17 @@ static char *loft_name_refusal(loft_cx *cx, const char *p, size_t n, size_t *len
     if (!t.len) {
         size_t stem = 0;
         while (stem < n && p[stem] != '.') stem++;
+        /* Windows drops the spaces before the dot, and takes a raised 1, 2 or 3 for the digit. */
+        while (stem > 0 && p[stem - 1] == ' ') stem--;
+        if (stem == 5 && (unsigned char) p[3] == 0xC2 && strchr("\xB9\xB2\xB3", p[4])) stem = 4;
+        int raised = stem == 4 && (unsigned char) p[3] == 0xC2;
         char up[5] = { 0, 0, 0, 0, 0 };
         int device = 0;
         if (stem == 3 || stem == 4) {
             for (size_t i = 0; i < stem; i++) up[i] = (char) (p[i] >= 'a' && p[i] <= 'z' ? p[i] - 32 : p[i]);
             device = (stem == 3 && (!strcmp(up, "CON") || !strcmp(up, "PRN") || !strcmp(up, "AUX") || !strcmp(up, "NUL")))
-                || (stem == 4 && (!strncmp(up, "COM", 3) || !strncmp(up, "LPT", 3)) && up[3] >= '1' && up[3] <= '9');
+                || (stem == 4 && (!strncmp(up, "COM", 3) || !strncmp(up, "LPT", 3))
+                    && (raised || (up[3] >= '1' && up[3] <= '9')));
         }
         const char *why = device ? "` is a device name on Windows, so no platform takes it"
             : p[n - 1] == '.' || p[n - 1] == ' ' ? "` ends in a dot or a space, which Windows drops" : 0;

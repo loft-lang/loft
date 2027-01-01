@@ -17,8 +17,9 @@
 //! whichever function asked first.
 
 use super::{
-    DefType, Effect, FOLLOWED_ELSEWHERE, Follow, Handed, HashSet, Kinds, Level, NOT_ANSWERED,
-    OTHER_FILE, Ops, Parser, PlaceStep, Stopped, Value, WHY, enabled, spelled, written_params,
+    DefType, Effect, FOLLOWED_ELSEWHERE, Follow, Given, Handed, HashSet, I32, Kinds, Level,
+    NOT_ANSWERED, OTHER_FILE, Ops, Parser, PlaceStep, REACHES_NOTHING, Stopped, Type, Value, WHY,
+    called_slot, enabled, spelled, written_params,
 };
 use crate::data::Ask;
 use crate::program_asks::UNANSWERED;
@@ -65,6 +66,8 @@ impl Parser {
             && !def.is_stdlib()
             && !def.is_made_for_calls()
             && self.data.callable_elsewhere(d)
+            // A closure is followed where it is made.
+            && self.closure_param(d).is_none()
     }
 
     /// The code followed from here on is that of `d`; which it was before.
@@ -93,8 +96,9 @@ impl Parser {
 
     /// The place below the parameters `handed`, as an ask spells it: for each parameter its
     /// number, the steps, how each element is found (`i`, or its keys) and how many of the
-    /// place's elements lie before it.
-    fn ask_of(&self, handed: &[Handed]) -> String {
+    /// place's elements lie before it.  Behind them each function it was handed and calls
+    /// (`f<parameter>=<name>`, `-` for one that moves no list).
+    fn ask_of(&self, d: u32, functions: &[Option<u32>], handed: &[Handed]) -> String {
         let first = handed.iter().map(|h| h.from).min().unwrap_or(0);
         let one = |h: &Handed| {
             let levels: Vec<String> = (h.below.levels.iter())
@@ -102,7 +106,17 @@ impl Parser {
                     if l.index.is_some() {
                         return "i".to_string();
                     }
-                    let keys: Vec<String> = l.keys.iter().map(|k| self.key_text(k)).collect();
+                    let mut types = None;
+                    let key = |(n, k)| {
+                        self.key_text(k).unwrap_or_else(|| {
+                            let types = types.get_or_insert_with(|| match l.types.as_slice() {
+                                [] => self.key_types(l.row),
+                                known => known.to_vec(),
+                            });
+                            types.get(n).map_or("x".to_string(), |tp| self.open_key(tp))
+                        })
+                    };
+                    let keys: Vec<String> = l.keys.iter().enumerate().map(key).collect();
                     format!("k{}", keys.join(","))
                 })
                 .collect();
@@ -114,55 +128,125 @@ impl Parser {
                 h.from - first
             )
         };
-        let all: Vec<String> = handed.iter().map(one).collect();
+        let mut all: Vec<String> = handed.iter().map(one).collect();
+        let source = self.data.def(d).source;
+        for k in self
+            .moves_fact(d)
+            .unwrap_or_default()
+            .split(' ')
+            .filter_map(called_slot)
+        {
+            let Some(f) = functions.get(k).copied().flatten() else {
+                continue;
+            };
+            if self.is_quiet(f) {
+                all.push(format!("f{k}=-"));
+            } else if self.data.def(f).source == source && self.closure_param(f).is_none() {
+                all.push(format!("f{k}={}", self.data.def(f).name()));
+            }
+        }
         all.join(" ")
     }
 
-    /// A key as an ask spells it, its kind first; `x` where its value is not known.
-    fn key_text(&self, key: &Value) -> String {
-        match key.unspan() {
+    /// The functions `ask` says that `d` is handed, by parameter.
+    fn functions_of_ask(&self, d: u32, ask: &str) -> Vec<Option<u32>> {
+        let def = self.data.def(d);
+        let mut out = vec![None; def.attributes().len()];
+        for one in ask.split(' ') {
+            let Some((k, name)) = one.strip_prefix('f').and_then(|f| f.split_once('=')) else {
+                continue;
+            };
+            let f = if name == "-" {
+                REACHES_NOTHING
+            } else {
+                match self.data.source_nr(def.source, name) {
+                    u32::MAX => continue,
+                    f => f,
+                }
+            };
+            if let Some(at) = k.parse().ok().and_then(|k: usize| out.get_mut(k)) {
+                *at = Some(f);
+            }
+        }
+        out
+    }
+
+    /// A key as an ask spells it, its kind first; `None` where its value is not known here.
+    fn key_text(&self, key: &Value) -> Option<String> {
+        Some(match key.unspan() {
             Value::Int(k) => format!("i{k}"),
             Value::Long(k) => format!("l{k}"),
-            Value::Enum(k, tp) => match self.database.types.get(usize::from(*tp)) {
-                Some(of) if !of.name.contains([' ', ',', ';', '=']) => format!("e{k}.{}", of.name),
-                _ => "x".to_string(),
-            },
-            Value::Boolean(b) => format!("b{}", u8::from(*b)),
-            Value::Text(t) => {
-                let hex: Vec<String> = t.bytes().map(|b| format!("{b:02x}")).collect();
-                format!("t{}", hex.concat())
+            Value::Enum(k, tp) => {
+                let of = self.database.types.get(usize::from(*tp))?;
+                format!("e{k}.{}", hex(&of.name))
             }
+            Value::Boolean(b) => format!("b{}", u8::from(*b)),
+            Value::Text(t) => format!("t{}", hex(t)),
+            _ => return None,
+        })
+    }
+
+    /// A key whose value is not known, by the type it arrives in.
+    fn open_key(&self, tp: &Type) -> String {
+        match tp.base() {
+            Type::Integer(_) => "xi".to_string(),
+            Type::Text(_) => "xt".to_string(),
+            Type::Float => "xf".to_string(),
+            Type::Single => "xs".to_string(),
+            Type::Boolean => "xb".to_string(),
+            Type::Character => "xc".to_string(),
+            Type::Enum(d, ..) => format!("xe{}", hex(self.data.def(*d).name())),
             _ => "x".to_string(),
         }
     }
 
-    /// [`Self::key_text`] read back; a key that is not known is one no move is judged by.
-    fn key_of(&self, text: &str) -> Value {
+    /// [`Self::open_key`] read back for a key of `d`; `None` where that type is not known here.
+    fn open_key_type(&self, d: u32, text: &str) -> Option<Type> {
+        Some(match text {
+            "xi" => Type::Integer(crate::data::IntegerSpec::wide()),
+            "xt" => Type::Text(crate::data::Deps::none()),
+            "xf" => Type::Float,
+            "xs" => Type::Single,
+            "xb" => Type::Boolean,
+            "xc" => Type::Character,
+            _ => {
+                let name = unhex(text.strip_prefix("xe")?)?;
+                let found = (0..self.data.definitions()).filter(|&e| {
+                    matches!(self.data.def(e).def_type, DefType::Enum)
+                        && self.data.def(e).name() == name
+                });
+                // Of two enums of one name, the one the function's own file names.
+                let own = self.data.source_nr(self.data.def(d).source, &name);
+                let found: Vec<u32> = found.collect();
+                let e = match found.as_slice() {
+                    [e] => *e,
+                    _ => *found.iter().find(|&&e| e == own)?,
+                };
+                self.data.def(e).returned.clone()
+            }
+        })
+    }
+
+    /// [`Self::key_text`] read back; `None` for a key whose value is not known.
+    fn key_of(&self, text: &str) -> Option<Value> {
         let (kind, rest) = text.split_at_checked(1).unwrap_or(("x", ""));
-        let key = match kind {
+        match kind {
             "i" => rest.parse().ok().map(Value::Int),
             "l" => rest.parse().ok().map(Value::Long),
             "e" => rest.split_once('.').and_then(|(k, of)| {
-                let tp = self.database.name(of);
+                let tp = self.database.name(&unhex(of)?);
                 (tp != u16::MAX).then_some(Value::Enum(k.parse().ok()?, tp))
             }),
             "b" => Some(Value::Boolean(rest == "1")),
-            "t" => {
-                let bytes: Option<Vec<u8>> = (0..rest.len() / 2)
-                    .map(|i| u8::from_str_radix(rest.get(2 * i..2 * i + 2)?, 16).ok())
-                    .collect();
-                bytes
-                    .and_then(|b| String::from_utf8(b).ok())
-                    .map(Value::Text)
-            }
+            "t" => unhex(rest).map(Value::Text),
             _ => None,
-        };
-        key.unwrap_or(Value::Null)
+        }
     }
 
     /// [`Self::ask_of`] read back; `None` where a part of it is not known here.
-    fn handed_of(&self, ask: &str) -> Option<Vec<Handed>> {
+    fn handed_of(&self, d: u32, ask: &str) -> Option<Vec<Handed>> {
         ask.split(' ')
+            .filter(|one| !one.starts_with('f'))
             .map(|one| {
                 let mut parts = one.split('=');
                 let param = parts.next()?.parse().ok()?;
@@ -176,14 +260,24 @@ impl Parser {
                         PlaceStep::Element => {
                             let how = found.next()?;
                             let index = u16::try_from(levels.len()).ok()?;
+                            let (mut keys, mut types) = (Vec::new(), Vec::new());
+                            let texts = how.strip_prefix('k').unwrap_or_default().split(',');
+                            for (n, text) in texts.filter(|k| !k.is_empty()).enumerate() {
+                                let key = self.key_of(text);
+                                types.push(match &key {
+                                    // A key its name spells arrives in no parameter.
+                                    Some(_) => I32.clone(),
+                                    None => self.open_key_type(d, text)?,
+                                });
+                                let n = u16::try_from(n).ok()?;
+                                keys.push(key.unwrap_or(Value::Var(OPEN_KEY - 50 * index - n)));
+                            }
                             levels.push(Level {
                                 pos,
                                 index: (how == "i").then_some(u16::MAX - 1 - index),
-                                keys: (how.strip_prefix('k').into_iter())
-                                    .flat_map(|k| k.split(','))
-                                    .filter(|k| !k.is_empty())
-                                    .map(|k| self.key_of(k))
-                                    .collect(),
+                                keys,
+                                row: u16::MAX,
+                                types,
                                 written: None,
                             });
                         }
@@ -208,14 +302,14 @@ impl Parser {
     pub(super) fn shared_effect(
         &self,
         d: u32,
-        numbers: &[Option<i32>],
+        given: &Given,
         handed: &[Handed],
     ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
-        if numbers.len() != def.attributes().len() {
+        if given.numbers.len() != def.attributes().len() {
             return Err("a function called with other parameters than it has");
         }
-        let answer = self.answer(d, &self.ask_of(handed))?;
+        let answer = self.answer(d, &self.ask_of(d, &given.functions, handed))?;
         if answer == UNFOLLOWED {
             return Err(FOLLOWED_ELSEWHERE);
         }
@@ -232,7 +326,9 @@ impl Parser {
         }
         let at = match at.split_at_checked(1) {
             Some(("=", k)) => k.parse().ok(),
-            Some(("@", p)) => (p.parse().ok()).and_then(|p: usize| numbers.get(p).copied()?),
+            Some(("@", p)) => {
+                (p.parse().ok()).and_then(|p: usize| given.numbers.get(p).copied()?)
+            }
             _ => None,
         };
         if handed.len() > 1 && handed.iter().any(|h| !h.conds.is_empty()) {
@@ -243,6 +339,7 @@ impl Parser {
             moves: true,
             ends: has('e'),
             takes: at.is_some() && at == handed[0].below.levels[0].written,
+            by_handed: has('h'),
             shifts: if has('2') { 2 } else { 1 },
             kinds: Kinds {
                 insert: has('i'),
@@ -309,7 +406,8 @@ impl Parser {
     }
 
     /// The answer the body of `d` gives: a letter for each kind of move ([`Kinds`]), `e` where the
-    /// element may be gone, `2` for more than one move, and behind it which element is removed:
+    /// element may be gone, `h` where a function it was handed makes a move, `2` for more than one
+    /// move, and behind it which element is removed:
     /// `=<position>`, or `@<parameter>` that gives it.
     fn answer_of_body(&self, d: u32, ask: &str) -> Result<String, Stopped> {
         // A form moves what its function moves; its own body may not be there yet.
@@ -375,12 +473,13 @@ impl Parser {
     }
 
     fn body_answer(&self, d: u32, ask: &str) -> Result<String, Stopped> {
-        let Some(mut handed) = self.handed_of(ask) else {
+        let Some(mut handed) = self.handed_of(d, ask) else {
             return Ok(UNFOLLOWED.to_string());
         };
-        let none = vec![None; self.data.def(d).attributes().len()];
-        let effect = |numbers: &[Option<i32>], handed: &[Handed]| {
-            self.body_effect(d, numbers, handed, &mut HashSet::new())
+        let mut none = Given::nothing(self.data.def(d).attributes().len());
+        none.functions = self.functions_of_ask(d, ask);
+        let effect = |given: &Given, handed: &[Handed]| {
+            self.body_effect(d, given, handed, &mut HashSet::new())
         };
         let e = match effect(&none, &handed) {
             Ok(e) => e,
@@ -403,6 +502,7 @@ impl Parser {
             (renew, 'w'),
             (again, 'a'),
             (e.ends, 'e'),
+            (e.by_handed, 'h'),
             (again || e.shifts > 1, '2'),
         ]
         .into_iter()
@@ -413,14 +513,14 @@ impl Parser {
         if !(one && e.moves && e.ends && e.shifts == 1) || again {
             return Ok(out);
         }
-        let mut takes = |at: i32, numbers: &[Option<i32>]| {
+        let mut takes = |at: i32, given: &Given| {
             handed[0].below.levels[0].written = Some(at);
-            effect(numbers, &handed).is_ok_and(|e| e.takes)
+            effect(given, &handed).is_ok_and(|e| e.takes)
         };
         // A number no program is likely to write stands for the argument.
         for p in 0..written_params(self.data.def(d)) {
             let mut given = none.clone();
-            given[p] = Some(i32::MAX - 1);
+            given.numbers[p] = Some(i32::MAX - 1);
             if takes(i32::MAX - 1, &given) {
                 out = format!("{out} @{p}");
                 return Ok(out);
@@ -456,13 +556,31 @@ impl Parser {
     /// The form of the shared function `d` that follows the place it is `handed`: declared here
     /// where its file is read here, its body to come ([`Self::fill_forms`]).  `None` where its file is
     /// built apart and has not made it yet.
-    pub(super) fn shared_form(&mut self, d: u32, handed: &[Handed]) -> Option<u32> {
-        let ask = self.ask_of(handed);
-        let handed = self.handed_of(&ask)?;
+    pub(super) fn shared_form(
+        &mut self,
+        d: u32,
+        handed: &[Handed],
+        functions: &[Option<u32>],
+    ) -> Option<u32> {
+        let ask = self.ask_of(d, functions, handed);
+        self.asked_form(d, &ask)
+    }
+
+    /// [`Self::shared_form`] of the place `ask` spells.
+    fn asked_form(&mut self, d: u32, ask: &str) -> Option<u32> {
+        let handed = self.handed_of(d, ask)?;
+        let answer = self.answer(d, ask).ok()?;
+        let kinds = answer.split(' ').next().unwrap_or_default();
         let of = self.data.def(d);
         let mut name = format!("{}@pl", of.name());
         for h in &handed {
             name.push_str(&spelled(h));
+        }
+        if kinds.contains('h') {
+            for f in ask.split(' ').filter(|f| f.starts_with('f')) {
+                let (k, of) = f[1..].split_once('=')?;
+                name = format!("{name}_g{k}_{}", if of == "-" { "any" } else { of });
+            }
         }
         let key = crate::data::made_key(&name, of.made);
         let known = self.data.source_nr(of.source, &key);
@@ -479,15 +597,16 @@ impl Parser {
             WHY,
         );
         self.data.bodies[form as usize].code = Value::Null;
-        self.index_params(form, &whole_place(&handed).levels);
-        self.forms.get_mut().unfilled.push_back((d, form, ask));
+        self.place_params(form, &whole_place(&handed).levels);
+        let unfilled = (d, form, ask.to_string());
+        self.forms.get_mut().unfilled.push_back(unfilled);
         Some(form)
     }
 
     /// Gives each form declared so far its body.
     pub(super) fn fill_forms(&mut self, ops: Ops) {
         while let Some((d, form, ask)) = self.forms.get_mut().unfilled.pop_front() {
-            let Some(handed) = self.handed_of(&ask) else {
+            let Some(handed) = self.handed_of(d, &ask) else {
                 continue;
             };
             self.data.refill_ir_twin(
@@ -496,7 +615,9 @@ impl Parser {
                 crate::twins::Assumption::PlaceFollowed(handed[0].param),
                 WHY,
             );
-            self.fill_form(form, &handed, whole_place(&handed), 0, ops);
+            let functions = self.functions_of_ask(d, &ask);
+            let place = whole_place(&handed);
+            self.fill_form(form, &handed, place, (0, &functions), ops);
         }
     }
 
@@ -518,10 +639,8 @@ impl Parser {
                 if let Ok(known) = self.answer(d, &ask.place) {
                     answer = known;
                 }
-                if moves(&answer)
-                    && let Some(handed) = self.handed_of(&ask.place)
-                {
-                    self.shared_form(d, &handed);
+                if moves(&answer) {
+                    self.asked_form(d, &ask.place);
                 }
             }
             self.data.asks.answered.insert((of, ask), answer);
@@ -626,6 +745,22 @@ impl Parser {
         }
         out
     }
+}
+
+/// The variable that stands for the first open key of a place's first element.
+pub(super) const OPEN_KEY: u16 = u16::MAX - 1000;
+
+/// `name` in characters an ask may hold.
+fn hex(name: &str) -> String {
+    let parts: Vec<String> = name.bytes().map(|b| format!("{b:02x}")).collect();
+    parts.concat()
+}
+
+fn unhex(text: &str) -> Option<String> {
+    let bytes: Option<Vec<u8>> = (0..text.len() / 2)
+        .map(|i| u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok())
+        .collect();
+    String::from_utf8(bytes?).ok()
 }
 
 /// Does `answer` say that the place moves, in a way a form follows?

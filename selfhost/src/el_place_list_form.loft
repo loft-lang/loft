@@ -11,6 +11,7 @@
 use ir;
 use el;
 use el_ir;
+use el_place_captures;
 use el_place_fixup;
 use el_place_follow::*;
 use el_walk_effects;
@@ -94,6 +95,7 @@ pub fn follow_writes_from_here(e: el::El) -> boolean {
 
 // Every written place of the program, and the forms it asks for; what was asked is kept for the headers.
 pub fn follow_written_places(e: el::El) {
+  el_place_captures::place_captured_writes(e);
   declare_asked_forms(e);
   el_place_fixup::follow_written_places(e);
   if !e.placed.per_file || !follow_enabled() {

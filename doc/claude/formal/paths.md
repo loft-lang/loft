@@ -30,7 +30,8 @@ hold is refused everywhere; a path loft hands out is in that same form.
 
   (Path-Name)   A name that is illegal on ANY platform is refused on EVERY platform:
                 a control character or one of  < > : " \ | ? * ,  a device name CON PRN AUX NUL
-                COM1–COM9 LPT1–LPT9 (any case, with or without an extension), or a name ending
+                COM1–COM9 LPT1–LPT9, also with a raised ¹ ² ³ for the digit (any case, with or
+                without an extension, and with spaces before its dot), or a name ending
                 in `.` or a space (`.` and `..` themselves are names of the walk, not refused).
                 The one `:` allowed is a drive prefix `C:` leading an absolute path.
 
