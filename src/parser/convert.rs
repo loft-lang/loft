@@ -2660,7 +2660,7 @@ impl Parser {
             return;
         }
         if !matches!(ctp.peel_link().base(), Type::Text(_)) {
-            if !self.first_pass && !ctp.is_unknown() && !matches!(ctp, Type::Never) {
+            if !self.first_pass && !ctp.is_unknown() && !matches!(ctp.base(), Type::Never) {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -2672,7 +2672,7 @@ impl Parser {
             *ctp = target;
             return;
         }
-        let record = match &target {
+        let record = match target.base() {
             Type::Tuple(elems) => match self.data.tuple_def(&mut self.lexer, elems) {
                 u32::MAX => target.clone(),
                 d => {

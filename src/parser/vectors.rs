@@ -12016,7 +12016,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// owner an arm's call is given among them.  A source whose holder nothing names is left as it
     /// is, since a bind of it would release it.
     fn member_source_once(&mut self, src: Value, tp: &Type) -> (Option<Value>, Value) {
-        if !matches!(tp, Type::Optional(_)) || !self.addressing_has_effects(&src) {
+        if !tp.is_optional() || !self.addressing_has_effects(&src) {
             return (None, src);
         }
         let mut holders = Vec::new();
@@ -12551,12 +12551,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // A null yields null: `OpCopyRecord` alone would turn it into a default record.  The
             // test and the copy read ONE value, so what a call answers is held for them.
             let (held, mut src) = self.member_source_once(src, tp);
-            let mut hold = Vec::new();
+            let mut answers = Vec::new();
             if matches!(tp, Type::Optional(_)) && matches!(src.unspan(), Value::CallRef(..)) {
                 let item = self.create_unique("yielditem", tp);
                 if item != u16::MAX {
                     self.vars.defined(item);
-                    hold.push(v_set(item, std::mem::replace(&mut src, Value::Var(item))));
+                    answers.push(v_set(item, std::mem::replace(&mut src, Value::Var(item))));
                 }
             }
             let copy = self.cl(
@@ -12577,7 +12577,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let owned_tp = owned_create.depending(o);
             let mut ops = Vec::from_iter(held);
             ops.push(v_set(o, Value::Null));
-            ops.append(&mut hold);
+            ops.append(&mut answers);
             ops.push(fill);
             ops.push(Value::Var(o));
             *val = v_block(ops, owned_tp, "yield_copy");
