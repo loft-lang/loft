@@ -54,8 +54,8 @@ not how many programs need it.
 | `__arm_<n>` | the body of an arm of `parallel` | `arm_bodies.rs` · `scope_arm_bodies.loft` | no: an arm is a part of its function, no second form of one | 0 |
 
 **An element handed with its list to a function of another file.**  `lib::spawn(v[1], v)`, with `&Rec` and a list it
-grows, runs right on the first `--native` run and is refused on the second run of the unchanged program: the form
-can only be made while the body is there.
+grows, runs right on the first `--native` run and is refused on the second run of the unchanged program (loft#3755):
+the form can only be made while the body is there.
 
 ### Made for the release
 
