@@ -16,7 +16,17 @@ the last reds of the corpus is joined, with its cells in the language suite.
 3. A copy of both operands at each level, which you found in your measured tree, is a cost that a plain program pays too.
    Say in the offer with which smallest program it shows, and whether `const` on the parameter takes it away.  If the
    compiler can see that the copy is not needed and makes it all the same, file it as a performance defect.
-4. The scope pass begins once the offers that change `scope_*` are joined; this page will say so.
+4. The scope pass begins once the offers that change `scope_*` are joined; this page will say so.  The other agents are
+   told to offer what they have in those files now, and to leave them alone while you cut.
+
+**Offer the finished cut of the C writer now**, with the traces, the recorded answers and the stack frame's file that stand
+on top of it.  You need not build and compare a port first: the next integration pass builds the tools from it and runs the
+corpus.  Give the commit a `Ready-to-merge:` line and say in it what has not run.  While you wait, read the scope group by
+the rules of the cut and write its list, as you did in `C_WRITER_CUT.md`.
+
+The January release goes on beside this and asks nothing of you but the reds that are yours.  One has no holder yet:
+`selfhost/tests/called_prompt_test.loft` was red in the last corpus round with the Rust itself (`test_what_a_session_keeps`), so it
+may be a recorded answer that is old, like the five you cured.
 
 The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
 of a pass that are yours come in between.
