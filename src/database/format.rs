@@ -900,11 +900,13 @@ impl Stores {
         if refs {
             self.read_refs = Some(ReadRefs::default());
         }
-        let wrapped =
-            refs && !matches!(
-                self.types[tp as usize].parts,
-                Parts::Struct(_) | Parts::EnumValue(_, _)
-            ) && matches!(rd.opening(), crate::json::Opening::Object);
+        // A tuple is written `(…)`, no object either, and its JSON form is one: the key tells.
+        let record = match &self.types[tp as usize].parts {
+            Parts::Struct(_) => !(self.types[tp as usize].is_tuple() && Self::names_value(text)),
+            Parts::EnumValue(_, _) => true,
+            _ => false,
+        };
+        let wrapped = refs && !record && matches!(rd.opening(), crate::json::Opening::Object);
         let read = if wrapped {
             self.read_value_wrapper(&mut rd, &mut failed, tp, result)
         } else {
@@ -921,6 +923,13 @@ impl Stores {
         } else {
             Err(TextErr::Misfit(failed))
         }
+    }
+
+    /// Does `text` open as the wrapper `{"$value": …` ([`Self::read_value_wrapper`])?
+    fn names_value(text: &str) -> bool {
+        text.trim_start()
+            .strip_prefix('{')
+            .is_some_and(|t| t.trim_start().starts_with("\"$value\""))
     }
 
     /// `@FR-F-Render-Refs` / `@FR-F-Read-Ref` — `{"$value": …, "$refs": […]}`, the form a
@@ -2312,7 +2321,7 @@ impl ShowDb<'_> {
                 Parts::Struct(st) => {
                     // loft prefixes the type name → `TypeName{…}`, a re-parseable
                     // constructor; debug/JSON emit a bare object.
-                    if self.loft {
+                    if self.loft && !self.as_tuple() {
                         s.push_str(self.stores.shown_name(self.known_type));
                     }
                     self.write_struct(s, st, indent);
@@ -2475,13 +2484,24 @@ impl ShowDb<'_> {
         }
     }
 
+    /// `@FR-F-Render` — is this value a tuple, written the way loft writes one: `(1,"a")`?  The
+    /// JSON form keeps the object of its members, `{"_0":1,"_1":"a"}`.
+    fn as_tuple(&self) -> bool {
+        !self.json && self.stores.types[self.known_type as usize].is_tuple()
+    }
+
     fn write_struct(&self, s: &mut String, fields: &[Field], indent: u16) {
+        let (open, shut) = if self.as_tuple() {
+            ('(', ')')
+        } else {
+            ('{', '}')
+        };
         // Bounded render (the debugger's variables glance): stop descending past the depth
         // limit.  In loft mode the type name is already emitted, so this reads `TypeName{...}`.
         // Never fires for the round-tripping serializers (they pass `max_depth == u16::MAX`),
         // so `show_loft` / `to_json` output stays byte-identical.
         if self.max_depth != u16::MAX && indent >= self.max_depth {
-            s.push_str("{...}");
+            write!(s, "{open}...{shut}").unwrap();
             return;
         }
         // P54 Q3 second half — when serialising in JSON pretty mode,
@@ -2495,7 +2515,7 @@ impl ShowDb<'_> {
             self.pretty && (self.json || self.stores.types[self.known_type as usize].complex);
         let any_visible = Self::has_visible_field(fields);
         // TODO reference to an object inside a field instead of the object itself, show the key
-        s.push('{');
+        s.push(open);
         // JSON pretty mode opens the body with a newline + indent
         // (when there's something to emit).  Debug-pretty mode opens
         // with a single space (compact `{ a: 1 }` shape) to match
@@ -2512,7 +2532,7 @@ impl ShowDb<'_> {
         } else if self.pretty && !complex {
             close.push(' ');
         }
-        close.push('}');
+        close.push(shut);
         self.write_close(s, &close);
     }
 
@@ -2549,11 +2569,21 @@ impl ShowDb<'_> {
         (0..fields.len()).any(|i| Field::is_shown(fields, i))
     }
 
+    /// A member's `name:` in front of its value.
+    fn write_name(&self, s: &mut String, name: &str) {
+        let quote = if self.json { "\"" } else { "" };
+        let gap = if self.pretty { " " } else { "" };
+        write!(s, "{quote}{name}{quote}:{gap}").unwrap();
+    }
+
     fn write_fields(&self, s: &mut String, fields: &[Field], indent: u16, complex: bool) {
         let mut first = true;
         let last = (0..fields.len()).rfind(|i| Field::is_shown(fields, *i));
+        // A tuple's members go by their place, so one holding a function without a name is not
+        // left out: it is `null`, as a list's element is.
+        let tuple = self.as_tuple();
         for (f_nr, fld) in fields.iter().enumerate() {
-            if !Field::is_shown(fields, f_nr) || self.has_no_name(fld) {
+            if !Field::is_shown(fields, f_nr) || (!tuple && self.has_no_name(fld)) {
                 continue;
             }
             if first {
@@ -2562,16 +2592,8 @@ impl ShowDb<'_> {
                 s.push(',');
                 self.write_indent(complex, s, indent, true);
             }
-            if self.json {
-                s.push('"');
-            }
-            s.push_str(&fld.name);
-            if self.json {
-                s.push('"');
-            }
-            s.push(':');
-            if self.pretty {
-                s.push(' ');
+            if !tuple {
+                self.write_name(s, &fld.name);
             }
             // `@FR-F-Render-Ref` — the field's name is its segment of the path; a reference field
             // leaves a marker its target's pointer replaces once the render knows it.

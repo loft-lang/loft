@@ -2646,6 +2646,61 @@ impl Parser {
         self.conv_owned_result = Some(should.without_deps());
     }
 
+    /// `@FR-F-Render` — `t as (integer, text)`, the cursor at the `(`: a text read as the tuple it
+    /// writes, `(1,"a")`, as `t as vector<integer>` reads a list.  The answer is the record a
+    /// tuple is stored as, as a call's is.
+    pub(super) fn parse_tuple_cast(&mut self, code: &mut Value, ctp: &mut Type) {
+        let Some(target) = self.parse_type_full(u32::MAX, false) else {
+            diagnostic!(self.lexer, Level::Error, "Expect type after as");
+            return;
+        };
+        if target.any_node(&mut Type::is_unknown) {
+            // A member's type declared below is known on the second pass.
+            *ctp = target;
+            return;
+        }
+        if !matches!(ctp.peel_link().base(), Type::Text(_)) {
+            if !self.first_pass && !ctp.is_unknown() && !matches!(ctp.base(), Type::Never) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "only a text is read as a tuple: `as {}` stands after a {}",
+                    target.source_name(&self.data),
+                    ctp.source_name(&self.data),
+                );
+            }
+            *ctp = target;
+            return;
+        }
+        let record = match target.base() {
+            Type::Tuple(elems) => match self.data.tuple_def(&mut self.lexer, elems) {
+                u32::MAX => target.clone(),
+                d => {
+                    if !self.first_pass {
+                        crate::typedef::lay_out_late(&mut self.data, &mut self.database, d);
+                    }
+                    Type::Reference(d, crate::data::Deps::none())
+                }
+            },
+            other => other.clone(),
+        };
+        if !self.first_pass
+            && let Some(reason) = self.data.parse_unfillable(&record)
+        {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                code = "text-parse-may-leave-a-field-unfilled",
+                "`as {}` asserts the text fills every member, and it cannot: {reason}",
+                target.source_name(&self.data),
+            );
+        }
+        // (A null text reads as no member at all: each takes its type's default.)
+        let source = ctp.peel_link().base().clone();
+        self.cast(code, &source, &record, false);
+        *ctp = self.conv_owned_result.take().unwrap_or(record);
+    }
+
     /// Cast a type to another type when possible
     /// Returns false when impossible.  `checked` is the form that may miss, `as T?` or `as T ?? d`
     /// (`@FR-N-Cast?`).

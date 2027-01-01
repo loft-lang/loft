@@ -10,7 +10,156 @@ use super::return_promotion::RetSite;
 use super::{DefType, Level, Parser, Position, Type, Value, diagnostic_format};
 use crate::data::Deps;
 
+/// A tuple literal as it is written: of each member, whether that is a tuple literal too.  The code of
+/// one is a list of values, as that of a tuple read from a record is; there the members are places on
+/// one path, and the members beside the one that is read are not run.
+pub(crate) struct WrittenTuple(pub(super) Vec<Option<WrittenTuple>>);
+
+impl WrittenTuple {
+    pub(super) fn member(mut self, idx: usize) -> Option<WrittenTuple> {
+        self.0.get_mut(idx).and_then(Option::take)
+    }
+}
+
 impl Parser {
+    /// `@FR-T-Cons` — the members of a tuple literal are made left to right, and then member `idx`
+    /// is read: `(f(), b, g()).1` is the block `{ f(); m = b; g(); m }` a programmer would write.
+    /// A member before or after it that only reads is left out, which nothing can see, and where
+    /// none behind it runs, `b` is the block's tail itself.  `t` is the member's type, and is
+    /// answered as the local's where one holds it.
+    pub(super) fn member_after_others(
+        &mut self,
+        members: Vec<Value>,
+        elems: &[Type],
+        idx: usize,
+        t: &mut Type,
+    ) -> Value {
+        let mut statements = Vec::new();
+        let mut asked = Value::Null;
+        let last_run = members
+            .iter()
+            .enumerate()
+            .rposition(|(i, m)| i != idx && !Self::reads_only_value(&self.data, m));
+        for (i, member) in members.into_iter().enumerate() {
+            let (member, member_tp) = Self::out_of_the_tuple(member, &elems[i]);
+            if i != idx {
+                if !Self::reads_only_value(&self.data, &member) {
+                    self.push_discarded(&mut statements, member, &member_tp);
+                }
+                continue;
+            }
+            if matches!(member_tp.base(), Type::Function(..)) {
+                *t = member_tp;
+            }
+            if last_run.is_some_and(|last| last > idx) {
+                let held_tp = if matches!(member.unspan(), Value::Block(bl) if bl.name == "Object")
+                {
+                    t.without_deps()
+                } else {
+                    t.clone()
+                };
+                let held = self.create_unique("member", &held_tp);
+                self.vars.mark_user_named(held);
+                statements.push(crate::data::v_set(held, member));
+                *t = held_tp.depending(held);
+                asked = Value::Var(held);
+            } else {
+                asked = member;
+            }
+        }
+        statements.push(asked);
+        crate::data::v_block(statements, t.clone(), "block")
+    }
+
+    /// `@FR-L-CapOwn` — the statements that bind the function value `callee` to the temporary `tmp`
+    /// it is called through.  Of a block that only runs something beside the value, the value is
+    /// bound itself: `{ g(); m = mk(); h(); m }(3)` is `g(); tmp = mk(); h(); tmp(3)`, so the
+    /// closure has one name, which releases it.  The bind and what runs ahead of it are one list.
+    /// A block that binds another local is kept whole: that local ends before the call.
+    pub(super) fn bound_callee(tmp: u16, callee: Value) -> Vec<Value> {
+        let whole = |callee| vec![crate::data::v_set(tmp, callee)];
+        let Value::Block(b) = callee.unspan() else {
+            return whole(callee);
+        };
+        let Some((tail, ahead)) = b.operators.split_last() else {
+            return whole(callee);
+        };
+        let held = match tail.unspan() {
+            _ if b.name != "block" => return whole(callee),
+            Value::Var(m) => ahead
+                .iter()
+                .position(|op| matches!(op.unspan(), Value::Set(v, _) if v == m))
+                .map(|at| (*m, at)),
+            Value::Call(..) => None,
+            _ => return whole(callee),
+        };
+        let runs_only = |op: &Value| match op.unspan() {
+            Value::Drop(_) | Value::Line(_) => true,
+            Value::Block(d) => d.name == "discard",
+            _ => false,
+        };
+        let names = |op: &Value| {
+            op.any_node(&mut |n| {
+                crate::ir_shape::names_var(n, tmp)
+                    || held.is_some_and(|(m, _)| crate::ir_shape::names_var(n, m))
+            })
+        };
+        if matches!(tail.unspan(), Value::Var(_)) != held.is_some()
+            || ahead
+                .iter()
+                .enumerate()
+                .any(|(i, op)| held.is_none_or(|(_, at)| i != at) && (!runs_only(op) || names(op)))
+        {
+            return whole(callee);
+        }
+        let (at, value) = match held.map(|(_, at)| (at, ahead[at].unspan())) {
+            Some((at, Value::Set(_, made))) => (at, (**made).clone()),
+            _ => (ahead.len(), tail.clone()),
+        };
+        let mut first = ahead[..at].to_vec();
+        first.push(crate::data::v_set(tmp, value));
+        let behind = ahead.get(at + 1..).unwrap_or_default();
+        let mut ops = vec![Value::Insert(first)];
+        ops.extend(behind.iter().cloned());
+        ops
+    }
+
+    /// `f = { m = mk(); g(); m }` as `f = mk(); g()`, for a function value: the closure has one name
+    /// ([`Self::bound_callee`]).  With two, each release of either would compare the two at run time.
+    pub(super) fn closure_bound_once(&self, statement: &Value) -> Option<Vec<Value>> {
+        let Value::Set(f, value) = statement.unspan() else {
+            return None;
+        };
+        if self.first_pass
+            || !matches!(self.vars.tp(*f).base(), Type::Function(..))
+            || !matches!(value.unspan(), Value::Block(_))
+        {
+            return None;
+        }
+        let mut ops = Self::bound_callee(*f, (**value).clone());
+        let Value::Insert(first) = ops[0].unspan() else {
+            return None;
+        };
+        let first = first.clone();
+        ops.splice(0..1, first);
+        Some(ops)
+    }
+
+    /// A tuple's member as it is without the tuple.  A closure a call answers is bound to a local
+    /// of its own for the tuple (`tuple_member_fn_local`): the call alone is the value.
+    pub(super) fn out_of_the_tuple(member: Value, tp: &Type) -> (Value, Type) {
+        if matches!(tp.base(), Type::Function(..))
+            && let Value::Block(bl) = member.unspan()
+            && bl.name == "tuple_member_copy"
+            && let [bind, _] = bl.operators.as_slice()
+            && let Value::Set(_, made) = bind.unspan()
+            && matches!(made.unspan(), Value::Call(..))
+        {
+            return ((**made).clone(), tp.without_deps());
+        }
+        (member, tp.clone())
+    }
+
     /// Is this block's tail a value BRANCH handing back TWO OR MORE different parameters
     /// (loft#1368)?
     ///

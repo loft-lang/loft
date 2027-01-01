@@ -778,6 +778,9 @@ is refused at its definition; the refusal names both exits by their lines.  A fu
 back the closure it was given (`fn back(f: …) -> … { f }`) is fine called by its name, and cannot be
 used as a value; a lambda answers neither a closure it captured nor one it was given.  The cure is one
 for all three: a closure that calls the given one, `fn() -> integer { f() }`.
+The same holds for two names of one function that hold on to the given closure or to one a loop makes,
+while the loop gives them the next (`e = n; n = made(i)` after `n = f`): the function is refused, and one
+name alone is fine.
 **Why.** The caller releases a closure the function made and leaves one it was given to its owner.  Where
 the answer is one or the other by the run, nothing in the text says which, and the compiler leaked
 the made one, released the given one twice, or read it after its release.  A flag carried with the
@@ -788,7 +791,8 @@ refused with the rest.  The libraries, the games and the compiler's own sources 
 Decided 2026-12-28 (owner, loft#3031).
 **Holds at:** `@C219` — `src/parser/given_answers.rs` (`check_given_answers`); `(L-CapOwn)` in
 [formal/closures.md](formal/closures.md); switch `LOFT_NO_GIVEN_ANSWER_REFUSAL=1`; guard
-`loft-suite/rules/closures/L-CapOwn/3031-a-function-answers-a-given-closure-or-its-own-refused.loft`.
+`loft-suite/rules/closures/L-CapOwn/3031-a-function-answers-a-given-closure-or-its-own-refused.loft`
+and `3374c-two-names-that-hand-closures-on-in-a-loop-beside-the-callers-are-refused.loft` beside it.
 **Catalogue:** `formal/closures.md` `(L-CapOwn)`.
 
 ## C218 — A closure over a closure has one name, and so has the closure it calls

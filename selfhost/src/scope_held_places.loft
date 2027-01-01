@@ -654,7 +654,7 @@ pub fn runs_ahead(b: ir::Bundle, f: ir::Function, op: ir::Node) -> boolean {
 }
 
 // port: unchecked — `place` with the element itself for each `!` that was tested ahead of it.
-fn unchecked(b: ir::Bundle, place: ir::Node) -> ir::Node {
+pub fn unchecked(b: ir::Bundle, place: ir::Node) -> ir::Node {
   match scope_fn::unspan(place) {
     NdBlock { block } => if block[0]!.name == "ncr" && holds_an_element(b, block[0]!) {
       match held_bind(block[0]!) {

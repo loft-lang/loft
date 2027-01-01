@@ -641,6 +641,16 @@ header: it counts as changing every field of the circle's sum, unless its signat
 - Whether two functions are on one circle may not hang on the order the functions are written in.
 - The whole build assumes what a lone file assumes, also where the bodies are there.
 
+**One fact stands beside a circle's answers: "its own record, if its partners answer theirs".**  Each function is read once, for
+itself (`use_analysis::owns_beside`): is what it answers built here, or what a partner answers?  A partner called through a
+function value is a no, and so is an answer of which nothing is known.  The build puts the facts of one circle together in one
+flat step (`circles_that_own`): all yes, and every member answers its own; one no, and the circle stays as it is.  Nothing goes from
+call to call and nothing is repeated.  A header can hold the fact in one line, and a file compiled alone gets the same circles.
+
+What stays open: a circle with a member that may answer a part of a parameter.  78 functions of the compiler in loft
+stand on such a circle, and about 115 on one whose answer has nothing that can be named.  There a local that holds a partner's
+answer may leave it behind.  It is taken up when the circles come out, with the compiler timed before and after.
+
 ### Every callee has its header
 
 Files do not `use` each other (S11), so the files a file uses are finished before it starts, and each callee in another file

@@ -457,7 +457,55 @@ pub(crate) fn delivery(
     {
         return Some((k, j, tmp));
     }
-    is_delivery_place(*x, vars).then_some((m, j, *x))
+    (is_delivery_place(*x, vars) || chain_writes(&ops[m], *x)).then_some((m, j, *x))
+}
+
+/// The call that makes a block's value, where the parser wrote the block around the bare call the
+/// source has in value position:
+/// - `{ w = f(…, w); w }`, named `one_buffer_chain`: the call written into the function's one
+///   buffer.  `w` may be the author's own local, whose own bind (`w = f(…); w`) is no such block;
+/// - `{ r = f(…); { b.0 = r.0; …; b } }`, named `tuple_unbox` around a `synthetic_tuple_return`: a
+///   tuple answered as its record, read as its members and put in a record again, where another
+///   arm builds its tuple.
+///
+/// Answers the variable the call is written into, and the call; `None` for any other block, whose
+/// statements are the program's own.
+fn wrapped_call(v: &Value) -> Option<(u16, &Value)> {
+    let Value::Block(bl) = v.unspan() else {
+        return None;
+    };
+    let [set, then] = bl.operators.as_slice() else {
+        return None;
+    };
+    let Value::Set(w, call) = set.unspan() else {
+        return None;
+    };
+    let hands_it_on = match bl.name {
+        "one_buffer_chain" => matches!(then.unspan(), Value::Var(x) if x == w),
+        "tuple_unbox" => {
+            matches!(then.unspan(), Value::Block(b) if b.name == "synthetic_tuple_return")
+        }
+        _ => false,
+    };
+    (hands_it_on && matches!(call.unspan(), Value::Call(..))).then_some((*w, call))
+}
+
+/// [`wrapped_call`] where the call is one of function `d` to itself; `None` for any other.
+pub(crate) fn wrapped_self_call(v: &Value, d: u32) -> Option<&Value> {
+    let (_, call) = wrapped_call(v)?;
+    matches!(call.unspan(), Value::Call(c, _) if *c == d).then_some(call)
+}
+
+/// Does `v` write `x` by a `one_buffer_chain` block, itself or in an arm?
+fn chain_writes(v: &Value, x: u16) -> bool {
+    match v.unspan() {
+        Value::If(_, a, b) => chain_writes(a, x) || chain_writes(b, x),
+        Value::Block(bl) => {
+            wrapped_call(v).is_some_and(|(w, _)| w == x)
+                || bl.operators.iter().any(|op| chain_writes(op, x))
+        }
+        _ => false,
+    }
 }
 
 /// The join lowering delivers in two steps — `tmp = E; x = tmp`, `tmp` a compiler
@@ -644,7 +692,10 @@ impl Finder<'_> {
                 self.value(a, at, out);
                 self.value(b, at, out);
             }
-            Value::Block(_) => self.block(v, true, at, out),
+            Value::Block(_) => match wrapped_self_call(v, self.d) {
+                Some(call) => self.value(call, at, out),
+                None => self.block(v, true, at, out),
+            },
             // A block's second spelling: the scope pass splices a hoisted declaration in front
             // of an arm (`_mv_deeper_1 = null; if …`), and its last operator is the value.
             Value::Insert(items) => self.ops(items, true, at, out),

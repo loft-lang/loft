@@ -113,7 +113,8 @@ impl Parsed {
 /// * `Lenient` — accepts the same grammar as `Strict` *plus*
 ///   loft's bare-identifier object keys (`{val: 7}`) supported by
 ///   `vector<T>.parse(text)`, so loft-authored data literals compile
-///   through the unified parser.
+///   through the unified parser, and a tuple as loft writes one: `(1,"a")` is
+///   the object `{_0:1,_1:"a"}` (`@FR-F-Render`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Dialect {
     #[default]
@@ -358,7 +359,7 @@ fn json_string_validate(bytes: &[u8], start: usize) -> Result<usize, (String, us
 pub(crate) enum Opening {
     /// `[`
     Array,
-    /// `{`
+    /// `{`, or the `(` of a tuple (`Dialect::Lenient`)
     Object,
     /// A bare word (`Dialect::Lenient`): `null`, `true`, `false`, an enum tag, or the tag
     /// of a `Tag{…}` constructor.
@@ -399,6 +400,8 @@ pub(crate) struct JParser<'a> {
     /// read (`T.parse`, `Stores::read_text`), which gives a deep document a stack sized to
     /// it so a chain of any length reads back (`@FR-F-Render-Child`, the C backend alike).
     max_depth: u32,
+    /// For each tuple `(…)` being read, the outermost first: the number of its next member.
+    tuples: Vec<u32>,
 }
 
 impl<'a> JParser<'a> {
@@ -426,7 +429,22 @@ impl<'a> JParser<'a> {
             value_end: 0,
             depth: 0,
             max_depth: u32::MAX,
+            tuples: Vec::new(),
         }
+    }
+
+    /// Does an object start at the lexer?  In [`Dialect::Lenient`] a tuple `(a,b)` is one, whose
+    /// members are named `_0`, `_1`, … by their place.
+    fn at_object(&self) -> bool {
+        match &self.lx.peek().has {
+            LexItem::Token(t) => *t == "{" || (*t == "(" && self.dialect == Dialect::Lenient),
+            _ => false,
+        }
+    }
+
+    /// Is the object opened at `start` written as a tuple?
+    fn is_tuple(&self, start: usize) -> bool {
+        self.bytes.get(start) == Some(&b'(')
     }
 
     /// A reader at the start of `input`, and the offset its value is expected at.
@@ -462,7 +480,7 @@ impl<'a> JParser<'a> {
     pub(crate) fn opening(&self) -> Opening {
         match &self.lx.peek().has {
             LexItem::Token(t) if *t == "[" => Opening::Array,
-            LexItem::Token(t) if *t == "{" => Opening::Object,
+            LexItem::Token(_) if self.at_object() => Opening::Object,
             LexItem::Identifier(_) if self.dialect == Dialect::Lenient => Opening::Word,
             _ => Opening::Other,
         }
@@ -530,7 +548,7 @@ impl<'a> JParser<'a> {
                 self.parse_number()
             }
             LexItem::Token(t) if *t == "[" => self.nested(at, Self::parse_array),
-            LexItem::Token(t) if *t == "{" => self.nested(at, Self::parse_object),
+            LexItem::Token(_) if self.at_object() => self.nested(at, Self::parse_object),
             LexItem::CString(_) => {
                 let s = self.take_string()?;
                 Ok(Parsed::Str(s))
@@ -789,10 +807,15 @@ impl<'a> JParser<'a> {
     }
 
     /// Step into the object at the lexer's `{`: the object's own offset, and whether it
-    /// has a member — `false` for `{}`, which is then read in full.
+    /// has a member — `false` for `{}`, which is then read in full.  A tuple's `(` always has
+    /// one: `()` is no value.
     pub(crate) fn open_object(&mut self) -> (usize, bool) {
         let start = self.at_token(); // the `{`
         self.lx.cont();
+        if self.is_tuple(start) {
+            self.tuples.push(0);
+            return (start, true);
+        }
         if self.lx.peek_token("}") {
             let close = self.at_token();
             self.lx.cont();
@@ -803,8 +826,18 @@ impl<'a> JParser<'a> {
     }
 
     /// A member's key and its `:` in the object opened at `start`: the key, the key's
-    /// offset, and the offset the member's value is expected at.
+    /// offset, and the offset the member's value is expected at.  A tuple's member is named by
+    /// its place, and its key stands where its value does.
     pub(crate) fn member(&mut self, start: usize) -> Result<(String, usize, usize), Fault> {
+        if self.is_tuple(start)
+            && let Some(next) = self.tuples.last_mut()
+        {
+            let nr = *next;
+            *next += 1;
+            let before = if nr == 0 { start } else { self.after_value() };
+            let at = skip_ws(self.bytes, before + 1);
+            return Ok((format!("_{nr}"), at, at));
+        }
         let (name, key_at) = self.parse_object_key(start)?;
         let colon = self.lx.peek();
         if !matches!(&colon.has, LexItem::Token(t) if *t == ":") {
@@ -821,22 +854,34 @@ impl<'a> JParser<'a> {
     }
 
     /// After a member's value in the object opened at `start`: whether another member
-    /// follows, `false` when a `}` closed the object.  The delimiter is read at the RAW
+    /// follows, `false` when its `}` (a tuple's `)`) closed the object.  The delimiter is read at the RAW
     /// position after the value (see [`Self::next_item`]).
     pub(crate) fn next_member(&mut self, start: usize) -> Result<bool, Fault> {
         let d = self.after_value();
+        let tuple = self.is_tuple(start);
+        let (what, close) = if tuple {
+            ("tuple", b')')
+        } else {
+            ("object", b'}')
+        };
         match self.bytes.get(d).copied() {
-            None => Err(("unterminated object".to_string(), start)),
+            None => Err((format!("unterminated {what}"), start)),
             Some(b',') => {
                 self.lx.cont();
                 Ok(true)
             }
-            Some(b'}') => {
+            Some(b) if b == close => {
                 self.lx.cont();
                 self.value_end = d + 1;
+                if tuple {
+                    self.tuples.pop();
+                }
                 Ok(false)
             }
-            Some(b) => Err((format!("expected `,` or `}}` in object, got {b:#x}"), d)),
+            Some(b) => Err((
+                format!("expected `,` or `{}` in {what}, got {b:#x}", close as char),
+                d,
+            )),
         }
     }
 

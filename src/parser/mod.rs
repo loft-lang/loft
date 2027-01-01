@@ -690,6 +690,8 @@ pub struct Parser {
     /// @PLN187 — the fact a producer that is not a variable or a call (a field read, a
     /// literal, a branch's value) left for `settle_operand` to take.
     pub(crate) produced: Option<crate::data::AliasFact>,
+    /// The tuple literal the last operand is, for a `.0` right behind it (`(f(), 5).1`).
+    pub(crate) written_tuple: Option<block_result::WrittenTuple>,
     /// @PLN187 — the parameter facts the next lambda's body is seeded with: a generic's type
     /// variable an earlier argument bound (`map(v, |x| …)`).
     pub(crate) pending_lambda_facts: Vec<crate::data::AliasFact>,
@@ -3088,6 +3090,7 @@ impl Parser {
             append_dest: u16::MAX,
             trace_vars: std::collections::HashMap::new(),
             produced: None,
+            written_tuple: None,
             pending_lambda_facts: Vec::new(),
             lambda_result: crate::data::AliasFact::Plain,
             match_subject: crate::data::AliasFact::Plain,
@@ -3760,6 +3763,9 @@ impl Parser {
     /// The marker a format hole over a bound type variable carries until its instance lowers
     /// it (`append_data`, `@FR-G-Mono`).
     pub(crate) const FORMAT_PENDING: i32 = i32::MIN + 1;
+    /// Set beside the variable a marked format hole appends with, where the hole's value may be
+    /// absent: the instance's tuple says so as its twin's does (`tuple_to_render`).
+    pub(crate) const FORMAT_MAY_MISS: i32 = 1 << 16;
     /// The marker a bound `.to_text()` / `as text` call carries when its concrete type has no
     /// 1-argument `operator to_text` and lowers through `(G-Sat-Print)` / `@FR-F-Render`.
     pub(crate) const TO_TEXT_PENDING: i32 = i32::MIN + 2;

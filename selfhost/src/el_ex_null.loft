@@ -56,7 +56,7 @@ use el_ex_slot;
 use el_ex_report;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
-// enum or text link is typed as its referent, a struct link as the referent borrowing the
+// enum or text link is typed as its referent, a struct or list link as the referent borrowing the
 // link's local; the operand's `?` is kept.
 pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
   opt = x.tp is TyOptional;
@@ -68,7 +68,7 @@ pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
         return ex(x.code, lt);
       }
       lsd = struct_ref(e, lb);
-      if lsd >= 0 && el::def(e, lsd).def_type == el::DT_STRUCT {
+      if lb is TyVector || lsd >= 0 && el::def(e, lsd).def_type == el::DT_STRUCT {
         lcv = match el_ir::unspan(x.code) { NdVar { n: lv } => lv, _ => -1 };
         li_ref = if lcv >= 0 { el_types::with_deps(li, [lcv]) } else { li };
         lt2 = if opt && !(li_ref is TyOptional) { ir::TyOptional { inner: li_ref } } else { li_ref };
@@ -1408,7 +1408,7 @@ pub fn is_existing_tuple(e: el::El, tp: ir::TypeT) -> boolean {
 // vector, bare or inside the block that unboxes it; null for any other tuple.
 pub fn tuple_element_ref(e: el::El, code: ir::Node) -> ir::Node? {
   read = match el_ir::unspan(code) {
-    NdBlock { block } => if len(block[0].operators) == 2 {
+    NdBlock { block } => if block[0].name == "tuple_unbox" && len(block[0].operators) == 2 {
       match el_ir::unspan(block[0].operators[0]!) { NdSet { inner } => el_ir::unspan(inner), _ => ir::NdNull }
     } else {
       ir::NdNull
@@ -1432,7 +1432,8 @@ pub fn tuple_subject_is_held(e: el::El, code: ir::Node) -> boolean {
     NdVar => true,
     NdTuple => true,
     NdCallRef => true,
-    NdCall { def_nr } => def_nr >= 0 && !el::def(e, def_nr).operator_form && !el::def(e, def_nr).name.starts_with("Op"),
+    // (`t as (integer, text)` is a tuple whatever the text holds.)
+    NdCall { def_nr } => def_nr >= 0 && !el::def(e, def_nr).operator_form && (!el::def(e, def_nr).name.starts_with("Op") || el::def(e, def_nr).name == "OpCastVectorFromText"),
     _ => false
   }
 }
