@@ -28,6 +28,14 @@ time; one offer for each.
 becomes cannot go through that folder.  `START` asks only whether that user reaches `loft`; let it ask the same of `$W`, and
 choose a folder it can reach where there is one, so that the test is held there and not only passed over.
 
+**Four more of yours are red in the corpus**, each by what the machine has or has not:
+- `ssh_client_test.loft`: `cc -std=c11` over BearSSL is refused by gcc 14 and later (`getentropy` is not declared under strict
+  C).  The Rust compiles those files without `-std`; do the same.
+- `kernel_client_test.loft`: the libraries `server` and `web` are not installed there.  Let it say what it needs and hold
+  there, as your other tests do, and tell which job does have them, so that it is held somewhere.
+- `called_built_test.loft`: one of its 15, the thread sanitizer's: it exits 0 as it should and what it says differs.
+- `called_layouts_test.loft`, `called_ends_test.loft`: over the 300 s (your cut of the slow tests may cure it).
+
 **A test that is not steady**: `https_waits_test.loft` (`test_pages_that_do_not_wait_for_one_another_are_asked_for_together`)
 failed once in the Rust tests of `integration-ready` and was right in the second try: `depth=19` for 41 requests where 14 is
 asked, on a busy machine.  Hold what the server decides and not what the clock does: let it answer only when the requests
