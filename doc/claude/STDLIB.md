@@ -189,6 +189,7 @@ Both ends clamp, a reversed range gives `""`, and a negative bound counts from t
 | `trim_start(self: text) -> text` | Removes leading whitespace only. |
 | `trim_end(self: text) -> text` | Removes trailing whitespace only. |
 | `split(self: text, separator: character) -> vector<text>` | Splits `self` on every occurrence of `separator` and returns the parts as a vector.  An empty or absent text gives no parts. |
+| `split(self: text, separator: text) -> vector<text>` | The same with a text between the parts: `"a, b".split(", ")`.  An empty `separator` gives the whole text as one part.  (`split_text` is its older name, which keeps working.) |
 | `join(self: vector<text>, separator: text) -> text` | Concatenates all elements of `self` with `separator` between each pair. Inverse of `split`. |
 
 ### Iterating over text

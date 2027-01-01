@@ -171,7 +171,7 @@ fn line_source(l: const Line) -> text {
   if l.name == "" { "{ended(l.source)}\n" } else { "{l.name}{if l.typed == "" { "" } else { ": {l.typed}" }} = {ended(l.value)}\n" }
 }
 
-fn lines_in(t: text) -> integer { len(t.split_text("\n")) - 1 }
+fn lines_in(t: text) -> integer { len(t.split("\n")) - 1 }
 
 struct Made {
   source: text,

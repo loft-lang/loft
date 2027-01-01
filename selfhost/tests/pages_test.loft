@@ -37,7 +37,7 @@ fn digits(s: text) -> integer {
 
 // What stands behind each `mark` in `s`.
 fn after_each(s: text, mark: text) -> vector<text> {
-  parts = s.split_text(mark);
+  parts = s.split(mark);
   out: vector<text> = [];
   for i in 1..parts.len() { out += [parts[i] ?? ""]; }
   out
@@ -68,7 +68,7 @@ fn seen(html: text) -> text {
 
 // The page without the comments of the code it shows, which are the code's own words.
 fn without_comments(html: text) -> text {
-  parts = html.split_text("<span class=\"cm\">");
+  parts = html.split("<span class=\"cm\">");
   out = parts[0] ?? "";
   for i in 1..parts.len() {
     p = parts[i] ?? "";

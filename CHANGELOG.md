@@ -1149,6 +1149,9 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**`split` takes a text as its separator.**  `"a, b".split(", ")` gives `a` and `b`; a character still works as it
+did.  `split_text` is the older name of the same and keeps working (#3672).
+
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
 With `over: true` the new file takes the place of the old one by the rename of the operating system.

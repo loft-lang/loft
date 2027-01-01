@@ -200,7 +200,7 @@ pub fn comparison(html: text, other: text, shown_as: text) -> text {
   out = "";
   intro = between(html[html.find("<article>") ?? size(html)..], "<p>", "</p>") ?? "";
   if intro != "" { out += "{escaped(plain(intro).trim())}\n\n"; }
-  parts = html.split_text("<h2 ");
+  parts = html.split("<h2 ");
   for i in 1..len(parts) {
     part = parts[i]!;
     heading = between(part, ">", "</h2>") ?? "";

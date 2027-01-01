@@ -38,7 +38,7 @@ fn step_of(arms: integer) -> text {
   body
 }
 
-fn times(body: text, what: text) -> integer { len(body.split_text(what)) - 1 }
+fn times(body: text, what: text) -> integer { len(body.split(what)) - 1 }
 
 // Three hundred numbers nest no deeper than three: one `switch`, a case each, and the `_` its default.
 fn test_a_match_over_many_numbers_is_one_switch() {
