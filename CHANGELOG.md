@@ -1252,6 +1252,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A large source with many divisions compiles in less time.**  For each `/` and `%` the compiler looked up its line from
+the first line of the source on, so the time grew with the square of the length: for a file of 20,000 lines with 4,000 of
+them it takes 38 % fewer instructions now.
+
 **A long chain of `else if` runs interpreted as it does compiled.**  From 1,000 arms on the interpreter
 stopped with an internal error; the compiler refuses such a chain past 1,200.
 

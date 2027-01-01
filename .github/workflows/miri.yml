@@ -939,17 +939,19 @@ jobs:
       - uses: ./.github/actions/checkout-suite
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
-      - name: Install mold + sqlite
-        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold libsqlite3-0
+      - name: Install mold, sqlite and valgrind (the instruction counts)
+        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold libsqlite3-0 valgrind
       - name: Build the release loft binary
         run: cargo build --release --bin loft
       - name: The interpreter and the C writer name one store effect per assignment
         run: python3 scripts/bind_census.py --loft target/release/loft --suite "$LOFT_SUITE_DIR" --jobs 4 --writer c --check --examples 3
       # @PLN229 A3 — loft's own work grows linearly with a program: a call chain and a flat
-      # program of 2000 and of 4000 functions, each written to C within 2.5x of its half.
+      # program of 500, 1000 and 2000 functions, the second step within 2.2x of the first.
       - name: Compile time grows linearly with the program
         if: always()
-        run: bash scripts/scaling-guard.sh --loft target/release/loft
+        run: >-
+          bash scripts/scaling-guard.sh --loft target/release/loft
+          --count-with "valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null"
 
   slot-matrix-c:
     # @windows-exempt: the matrix generates platform-free loft; the Windows C compiler is c-sweep-platforms' question
