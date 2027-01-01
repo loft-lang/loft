@@ -51,6 +51,8 @@ const NAMES_NOTHING = 0;
 const NAMES_OWN = 1;
 const NAMES_PLACE = 2;
 const NAMES_UNKNOWN = 3;
+// A record the body just made, which no name leads to yet.
+const NAMES_MADE = 4;
 
 struct NamedPlace {
   kind: integer,
@@ -471,21 +473,42 @@ pub fn holds_now(e: el::El, f: ir::Function, body: FollowBody, v: integer, n: ir
   }
 }
 
+// `v` is the room a call answers in or a literal is built in, which no name of the program reaches by
+// itself.
+fn is_room(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) || el_walk_places::fn_is_arg(f, v) {
+    return false;
+  }
+  label = scope_fn::fn_label(f, v);
+  label.starts_with("__ref_") || label.starts_with("__rref_") || label.starts_with("__vdb_")
+}
+
+// What `v` holds stands in room made for it.  `a ?? b` keeps its left side in a name of the compiler,
+// which says the same of that side.
+fn names_nothing_else(f: ir::Function, v: integer) -> boolean {
+  for d in el_types::deps(el_walk_places::fn_var_tp(f, v)) {
+    if d != v && !is_room(f, d) && !(scope_fn::fn_label(f, d).starts_with("__ncc_") && names_nothing_else(f, d)) {
+      return false;
+    }
+  }
+  true
+}
+
 fn what_it_names(e: el::El, f: ir::Function, v: integer, rhs: ir::Node) -> NamedPlace {
   made = match el_ir::unspan(rhs) {
     NdCall { def_nr } => op_name(e, def_nr) == "OpNewRecord" || op_name(e, def_nr) == "OpInsertVector",
     _ => false
   };
   if made {
-    return NamedPlace { kind: NAMES_OWN, place: el_walk_places::no_place() };
+    return NamedPlace { kind: NAMES_MADE, place: el_walk_places::no_place() };
   }
   p = el_walk_places::replace_place_of(e, f, rhs);
-  if p.valid && p.root != v {
+  if p.valid && p.root != v && !is_room(f, p.root) {
     return NamedPlace { kind: NAMES_PLACE, place: p };
   }
   tp = el_walk_places::fn_var_tp(f, v);
   // @FR-O-Proxy asks copy: a list that names nothing else is the name's own.
-  own_list = len(el_types::deps(tp)) == 0 && !(el_types::base(tp) is TyRefVar);
+  own_list = names_nothing_else(f, v) && !(el_types::base(tp) is TyRefVar);
   NamedPlace { kind: if own_list { NAMES_OWN } else { NAMES_UNKNOWN }, place: el_walk_places::no_place() }
 }
 
@@ -515,6 +538,12 @@ pub fn past_names(place: el_walk_rec::ReplacePlace, body: FollowBody) -> PastNam
   PastNames { place: el_walk_places::no_place(), past: past }
 }
 
+// Is the list `v` leads to not known: one of several, or one in an element a name keeps?
+fn hides_a_list(body: FollowBody, v: integer) -> boolean {
+  named = past_names(el_walk_rec::ReplacePlace { valid: true, root: v, steps: [] }, body);
+  named.past || !named.place.valid
+}
+
 fn same_step(a: el_walk_rec::PlaceStep, b: el_walk_rec::PlaceStep) -> boolean {
   if a.kind != b.kind {
     return false;
@@ -534,7 +563,13 @@ fn not_known() -> Meeting {
 }
 
 fn meet(e: el::El, p: IndexedPlace, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Meeting {
-  named = past_names(p.place, body);
+  // Of a name that hides its list, only the name itself is sure to lead there.
+  hidden = hides_a_list(body, follow.root);
+  named = if hidden { PastNames { place: p.place, past: false } } else { past_names(p.place, body) };
+  if hidden && p.place.root != follow.root {
+    r = p.place.root;
+    return if r >= 0 && r < len(body.names) && body.names[r]!.kind == NAMES_MADE { apart() } else { not_known() };
+  }
   if !named.place.valid {
     return not_known();
   }
@@ -739,6 +774,8 @@ pub fn event_of(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::Fo
       // A plain parameter keeps its record; one by link can be given another.
       if var == follow.root && (el_types::base(el_walk_places::fn_var_tp(f, var)) is TyRefVar) {
         stops("another record behind a link")
+      } else if var == follow.root && hides_a_list(body, var) {
+        stops("another list under the same name")
       } else {
         nothing()
       }
@@ -1546,17 +1583,16 @@ fn answers_beside_a_move(e: el::El, d: integer, handed: vector<Handed>) -> boole
 }
 
 // The followed place `place` names, each index not yet in a variable standing as 65534 and below; not `valid`
-// where no element of it is read by position, or a name on the way is not known.
+// where no element of it is read by position.  A name whose list is not known stands for itself.
 pub fn follow_of(e: el::El, f: ir::Function, place: ir::Node, body: FollowBody) -> el_walk_rec::FollowPlace {
   p = place_with_indices(e, f, place);
   if !p.place.valid {
     return el_walk_rec::no_follow();
   }
   named = past_names(p.place, body);
-  if !named.place.valid {
-    return el_walk_rec::no_follow();
+  if !named.place.valid || named.past {
+    named = PastNames { place: p.place, past: false };
   }
-  hidden = len(named.place.steps) - len(p.place.steps);
   nth = 0;
   counted = false;
   levels: vector<el_walk_rec::FollowLevel> = [];
@@ -1564,8 +1600,7 @@ pub fn follow_of(e: el::El, f: ir::Function, place: ir::Node, body: FollowBody) 
     if s.kind != el_walk_places::STEP_ELEMENT {
       continue;
     }
-    // An element a name was bound to: the name keeps it.
-    if s#index < hidden || nth >= len(p.at) {
+    if nth >= len(p.at) {
       return el_walk_rec::no_follow();
     }
     at = p.at[nth]!;
