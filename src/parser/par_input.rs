@@ -788,7 +788,8 @@ impl Parser {
         let mut run = Run::default();
         run.collect(&body, frame.vars, data);
         let ran = frame.written_by_closures(run, data, &mut Vec::new());
-        written.extend(ran.written);
+        // A captured link stands for the place it names (`l = &bag`).
+        written.extend(frame.with_places(ran.written, data));
         frame.with_shared_captures(&mut written, data);
         // A name some closure writes is held in a cell (P17-R1): a function value the body runs
         // that nothing here names may be that closure.

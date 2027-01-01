@@ -272,23 +272,6 @@ fn known_shape(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagno
     diagnostics::add_at(d, diagnostics::DG_ERROR, "a `for` comprehension is a whole vector literal and takes no other elements beside it — build it on its own, `[for x in v {{ … }}]`, and add the others with `+=`", file, p.line[f] ?? 1, p.col[f] ?? 1);
     return true;
   }
-  if (cur is KwAnd || cur is AndAnd || cur is KwOr || cur is OrOr) && prev is RBrace {
-    open = f - 2;
-    #decreases open
-    while open > 0 && !(p.src[open]! is LBrace) { open -= 1; }
-    is_at = open - 1;
-    #decreases is_at
-    while is_at > 0 && !(p.src[is_at]! is KwIs) && !(p.src[is_at]! is Semi) { is_at -= 1; }
-    if p.src[is_at]! is KwIs {
-      subj_at = is_at - 1;
-      #decreases subj_at
-      while subj_at > 0 && !(p.src[subj_at]! is KwIf) && !(p.src[subj_at]! is Semi) { subj_at -= 1; }
-      subj = written(p, subj_at + 1, is_at);
-      shape = "{written(p, is_at + 1, open)} {{ {written(p, open + 1, f - 1)} }}";
-      after(p, f, file, d, "a field capture cannot be combined with a condition — `is {shape}` binds its fields for the body that follows it, and nowhere else.  Nest the test, `if {subj} is {shape} {{ if … {{ … }} }}`, or use a `match` guard, `match {subj} {{ {shape} if … => …, _ => … }}`");
-      return true;
-    }
-  }
   if known_pattern(p, f, file, d) { return true; }
   // An arm's pattern and its answer with nothing between them.
   if (prev is Ident || prev is Int || prev is Str) && (cur is Int || cur is Str || cur is Ident || cur is Float) && in_match(p, f) {

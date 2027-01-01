@@ -1,0 +1,82 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3770, `@FR-P-Cap-View`, `@FR-L-CapWrite` — in a closure a pattern capture keeps what the pattern
+// matched, whatever the body writes to the captured variable afterwards, as it does in a function.
+//
+// Axes this file MOVES:  the pattern (`is`, `is not`, `match`, one in another), what is captured (a list,
+//                        a text, a record), where it stands (the captured variable, a field, an element, a
+//                        member, a loop's variable, a link), who writes (an assignment, a function with a
+//                        `&` parameter), when (always, in a branch, in a later round).
+// Axes it HOLDS FIXED:   one closure, called where it was made.
+//
+// @falsified-at: 014d89304 — by hand, on both backends.
+//   CHANNEL: value.
+//   WITNESS: eleven functions, each alone.  `is_and_a_function`, `match_and_a_function` and `match_and_a_write`
+//     answer `[] Nope {}` there, `a_record_by_match` `2q`, `a_match_in_a_match` `[] 5`, `after_is_not` `[] Nope {}`.
+//   HOLDS: `3769-a-capture-out-of-a-capture-keeps-what-it-matched`, the same without a closure.
+
+enum E { Lst { l: vector<integer> }, Txt { t: text }, Rec { r: P }, Nest { e: F }, Nope }
+enum F { In { l: vector<integer>, n: integer }, Out }
+struct P { x: integer, s: text }
+struct H { e: E, v: vector<E> }
+fn mk() -> E { Lst { l: [1, 2] } }
+fn clear(e: &E) { e = Nope; }
+fn swap(e: &E) { e = Lst { l: [7, 7, 7] }; }
+fn through_a_link(a: &E) -> text { f = fn() -> text { if a is Lst { l } { a = Nope; return "{l} {a}"; } "no" }; f() }
+
+fn is_and_a_function() -> text { a = mk(); f = fn() -> text { if a is Lst { l } { clear(a); return "{l} {a}"; } "no" }; f() }
+fn is_and_a_write() -> text { a = mk(); f = fn() -> text { if a is Lst { l } { a = Nope; return "{l} {a}"; } "no" }; f() }
+fn match_and_a_function() -> text { a = mk(); f = fn() -> text { match a { Lst { l } => { clear(a); "{l} {a}" }, _ => "no" } }; f() }
+fn match_and_a_write() -> text { a = mk(); f = fn() -> text { match a { Lst { l } => { a = Nope; "{l} {a}" }, _ => "no" } }; f() }
+fn a_text_by_is() -> text { a = Txt { t: "one" }; f = fn() -> text { if a is Txt { t } { a = Txt { t: "two" }; return "{t} {a.t ?? "none"}"; } "no" }; f() }
+fn a_text_by_match() -> text { a: E = Txt { t: "one" }; f = fn() -> text { match a { Txt { t } => { clear(a); "{t} {a}" }, _ => "no" } }; f() }
+fn a_record_by_is() -> text { a: E = Rec { r: P { x: 1, s: "p" } }; f = fn() -> text { if a is Rec { r } { clear(a); return "{r.x}{r.s} {a}"; } "no" }; f() }
+fn a_record_by_match() -> text { a: E = Rec { r: P { x: 1, s: "p" } }; f = fn() -> text { match a { Rec { r } => { a = Rec { r: P { x: 2, s: "q" } }; "{r.x}{r.s}" }, _ => "no" } }; f() }
+fn a_pattern_in_a_pattern() -> text { a: E = Nest { e: In { l: [1, 2], n: 5 } }; f = fn() -> text { if a is Nest { e } { if e is In { l, n } { clear(a); return "{l} {n}"; } } "no" }; f() }
+fn a_match_in_a_match() -> text { a: E = Nest { e: In { l: [1, 2], n: 5 } }; f = fn() -> text { match a { Nest { e } => match e { In { l, n } => { a = Nope; "{l} {n}" }, _ => "no" }, _ => "no" } }; f() }
+fn grown_after_the_write() -> text { a = mk(); f = fn() -> text { if a is Lst { l } { swap(a); l += [9]; return "{l} {a}"; } "no" }; "{f()} {a}" }
+fn a_write_through_the_capture() -> text { a = mk(); f = fn() -> text { if a is Lst { l } { l += [9]; return "{l} {a}"; } "no" }; "{f()} {a}" }
+fn a_field_of_a_captured_record() -> text { h = H { e: mk(), v: [] }; f = fn() -> text { if h.e is Lst { l } { h.e = Nope; return "{l} {h.e}"; } "no" }; f() }
+fn an_element_of_a_captured_list() -> text { v = [mk(), mk()]; f = fn() -> text { if v[0]! is Lst { l } { v[0] = Nope; return "{l} {v}"; } "no" }; f() }
+fn a_loop_over_a_captured_list() -> text { v = [mk(), mk()]; f = fn() -> text { s = ""; for x in v { if x is Lst { l } { v[0] = Nope; s += "{l}"; } } s }; f() }
+fn a_member_of_a_captured_tuple() -> text { a = (mk(), 1); f = fn() -> text { if a.0 is Lst { l } { a.0 = Nope; return "{l} {a.0}"; } "no" }; f() }
+fn a_closure_in_the_closure() -> text { a = mk(); f = fn() -> text { if a is Lst { l } { g = fn() -> text { "{l}" }; a = Nope; return g(); } "no" }; f() }
+fn a_write_in_a_branch() -> text { a = mk(); f = fn(n: integer) -> text { if a is Lst { l } { if n > 0 { clear(a); } return "{l}"; } "no" }; "{f(0)} {f(1)} {f(1)}" }
+fn a_write_in_a_round() -> text { a = mk(); f = fn() -> text { s = ""; for i in 0..3 { if a is Lst { l } { if i == 1 { a = Nope; } s += "{i}{l}"; } } s }; f() }
+fn the_capture_as_the_answer() -> text { a = mk(); f = fn() -> vector<integer> { if a is Lst { l } { clear(a); return l; } [] }; "{f()} {a}" }
+fn another_captured_variable() -> text { a = mk(); b = mk(); f = fn() -> text { if a is Lst { l } { clear(b); return "{l} {a} {b}"; } "no" }; f() }
+fn after_is_not() -> text { a = mk(); f = fn() -> text { if a is not Lst { l } { return "no"; } clear(a); "{l} {a}" }; f() }
+fn a_null() -> text { a: E? = mk(); f = fn() -> text { if a is Lst { l } { a = null; return "{l} {a}"; } "no" }; "{f()} {a}" }
+fn the_field_of_a_struct() -> text { a = P { x: 1, s: "p" }; f = fn() -> text { match a { P { s } => { a = P { x: 2, s: "q" }; "{s} {a.s}" } } }; "{f()} {a.s}" }
+fn a_link_of_the_function() -> text { b = mk(); "{through_a_link(b)} {b}" }
+
+fn main() {
+  for _ in 0..3 {
+    assert_eq(is_and_a_function(), "[1,2] Nope {{}}", "is and a function");
+    assert_eq(is_and_a_write(), "[1,2] Nope {{}}", "is and a write");
+    assert_eq(match_and_a_function(), "[1,2] Nope {{}}", "match and a function");
+    assert_eq(match_and_a_write(), "[1,2] Nope {{}}", "match and a write");
+    assert_eq(a_text_by_is(), "one two", "a text by is");
+    assert_eq(a_text_by_match(), "one Nope {{}}", "a text by match");
+    assert_eq(a_record_by_is(), "1p Nope {{}}", "a record by is");
+    assert_eq(a_record_by_match(), "1p", "a record by match");
+    assert_eq(a_pattern_in_a_pattern(), "[1,2] 5", "a pattern in a pattern");
+    assert_eq(a_match_in_a_match(), "[1,2] 5", "a match in a match");
+    assert_eq(grown_after_the_write(), "[1,2,9] Lst {{l:[7,7,7]}} Lst {{l:[7,7,7]}}", "grown after the write");
+    assert_eq(a_write_through_the_capture(), "[1,2,9] Lst {{l:[1,2,9]}} Lst {{l:[1,2,9]}}", "a write through the capture");
+    assert_eq(a_field_of_a_captured_record(), "[1,2] Nope {{}}", "a field of a captured record");
+    assert_eq(an_element_of_a_captured_list(), "[1,2] [Nope {{}},Lst {{l:[1,2]}}]", "an element of a captured list");
+    assert_eq(a_loop_over_a_captured_list(), "[1,2][1,2]", "a loop over a captured list");
+    assert_eq(a_member_of_a_captured_tuple(), "[1,2] Nope {{}}", "a member of a captured tuple");
+    assert_eq(a_closure_in_the_closure(), "[1,2]", "a closure in the closure");
+    assert_eq(a_write_in_a_branch(), "[1,2] [1,2] no", "a write in a branch");
+    assert_eq(a_write_in_a_round(), "0[1,2]1[1,2]", "a write in a round");
+    assert_eq(the_capture_as_the_answer(), "[1,2] Nope {{}}", "the capture as the answer");
+    assert_eq(another_captured_variable(), "[1,2] Lst {{l:[1,2]}} Nope {{}}", "another captured variable");
+    assert_eq(after_is_not(), "[1,2] Nope {{}}", "after is not");
+    assert_eq(a_null(), "[1,2] null null", "a null");
+    assert_eq(the_field_of_a_struct(), "p q q", "the field of a struct");
+    assert_eq(a_link_of_the_function(), "[1,2] Nope {{}} Nope {{}}", "a link of the function");
+  }
+}

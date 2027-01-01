@@ -5830,19 +5830,18 @@ fn a_variant_of_another_enum_names_both_enums() {
     );
 }
 
-// A field capture followed by `and` / `or`: the capture binds for the body alone, so the fault
-// is combining it with a condition — not a missing block, which is what the message said.
+// `@FR-E-Is` — a field capture beside `or`: the body also runs where the test did not hold, so the
+// fault is the `or`, and the message names it.
 #[test]
 fn a_capture_combined_with_a_condition_names_the_nesting() {
     code!(
         "enum Shape { Circle { radius: integer }, Square { side: integer } }\n\
-         fn test() {\n  s = Circle { radius: 5 };\n  if s is Circle { radius } and radius > 3 {\n    println(\"big {radius}\");\n  }\n}"
+         fn test() {\n  s = Circle { radius: 5 };\n  if s is Circle { radius } or radius > 3 {\n    println(\"big {radius}\");\n  }\n}"
     )
     .error(
-        "a field capture cannot be combined with a condition — `is Circle { radius }` binds its \
-         fields for the body that follows it, and nowhere else.  Nest the test, `if s is Circle \
-         { radius } { if … { … } }`, or use a `match` guard, `match s { Circle { radius } if … \
-         => …, _ => … }` at a_capture_combined_with_a_condition_names_the_nesting:4:32",
+        "a field capture cannot be combined with `or` — `{ radius }` is bound only where its test \
+         holds, and what stands behind the `or` also runs where it does not.  Nest the tests, or \
+         use a `match` at a_capture_combined_with_a_condition_names_the_nesting:4:38",
     );
 }
 

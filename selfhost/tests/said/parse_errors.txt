@@ -96,12 +96,12 @@ Error: call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn ar
 enum Shape { Circle { radius: integer }, Square { side: integer } }
 fn test() {
   s = Circle { radius: 5 };
-  if s is Circle { radius } and radius > 3 {
+  if s is Circle { radius } or radius > 3 {
     println("big {radius}");
   }
 }
 --- check 3
-Error: a field capture cannot be combined with a condition — `is Circle { radius }` binds its fields for the body that follows it, and nowhere else.  Nest the test, `if s is Circle { radius } { if … { … } }`, or use a `match` guard, `match s { Circle { radius } if … => …, _ => … }` at a_capture_combined_with_a_condition_names_the_nesting.loft:4:32|6
+Error: a field capture cannot be combined with `or` — `{ radius }` is bound only where its test holds, and what stands behind the `or` also runs where it does not.  Nest the tests, or use a `match` at a_capture_combined_with_a_condition_names_the_nesting.loft:4:38
 === a_capture_in_a_later_listed_patterns_sub_pattern_is_nullable
 enum Sub { Sp { x: integer }, Sq }
 enum Rec { Ra { i: Sub, k: integer }, Rb { i: Sub, k: integer } }

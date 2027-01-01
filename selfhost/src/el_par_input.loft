@@ -819,7 +819,8 @@ fn body_refusal(e: el::El, c: el::ParBodyCheck) -> text {
   run = Run { names: [], places: [], offsets: [] };
   collect(e, f, body, run);
   ran = written_by_closures(e, fr, f, run, []);
-  add_all(written, ran.written);
+  // A captured link stands for the place it names (`l = &bag`).
+  add_all(written, with_places(e, fr, f, ran.written));
   add_shared_captures(e, fr, written);
   // A name some closure writes is held in a cell (P17-R1): a function value the body runs that
   // nothing here names may be that closure.

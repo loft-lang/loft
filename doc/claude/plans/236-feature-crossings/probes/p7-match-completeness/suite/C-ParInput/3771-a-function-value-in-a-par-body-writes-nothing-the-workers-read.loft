@@ -1,0 +1,104 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3771, `@FR-C-ParInput` — a function value that the body of a `par` loop calls writes what it is
+// handed just as a function called by its name does, so a value the workers read is handed to neither.
+// Each function below is refused, once.
+//
+// Axes this file MOVES:  what the value is (a lambda, a closure, a function by its name), where the body
+//                        finds it (a local, a record's field, one of two, an argument it hands on, made in
+//                        the body), what it is handed (the record, a list, an element, a link), whether the
+//                        loop stands in a closure.
+// Axes it HOLDS FIXED:   two workers; the value is known where the loop stands; every program is refused.
+//
+// @EXPECT_ERROR: the body of this `par` loop writes `a_bag`, which its workers read: every worker runs before the body, so none would see the write — copy it before the loop (`a_bag_start = a_bag`) and hand the workers the copy
+// @EXPECT_ERROR: the body of this `par` loop writes `b_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `c_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `d_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `e_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `f_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `g_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `h_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `i_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `j_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `k_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `l_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `m_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `n_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `o_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `p_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `q_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `r_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `s_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `t_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `u_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `v_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `w_bag`, which its workers read
+//
+// @falsified-at: 014d89304 — by hand, on the interpreter.
+//   CHANNEL: the expected errors.
+//   WITNESS: the control compiles twenty-one of the twenty-three alone; it refuses `through_a_link` and
+//     `sorted_in_place` too.
+//   HOLDS: `3771-what-a-function-value-in-a-par-body-may-do`, the programs that are right.
+
+struct P { hp: integer }
+struct Bag { n: integer, l: vector<P> }
+struct Held { f: fn(Bag) }
+
+fn bag() -> Bag { Bag { n: 1, l: [P { hp: 1 }, P { hp: 2 }] } }
+fn work(i: integer, b: Bag) -> integer { i + b.n }
+fn first(p: P, l: vector<P>) -> integer { p.hp + l[0].hp }
+fn bump(b: Bag) { b.n += 1; }
+fn apply(f: fn(Bag), b: Bag) { f(b); }
+fn again(f: fn(Bag), b: Bag, n: integer) { if n > 0 { f(b); again(f, b, n - 1); } }
+fn two(f: fn(Bag), g: fn(Bag), a: Bag, b: Bag) { f(a); g(b); }
+
+fn a_lambda() { a_bag = bag(); add = fn(x: Bag) { x.n += 1; }; for i in [1, 2] par(r = work(i, a_bag), 2) { add(a_bag); println("{r}"); } }
+fn a_closure() { b_bag = bag(); k = 1; add = fn(x: Bag) { x.n += k; }; for i in [1, 2] par(r = work(i, b_bag), 2) { add(b_bag); println("{r}"); } }
+fn a_function_by_name() { c_bag = bag(); add = bump; for i in [1, 2] par(r = work(i, c_bag), 2) { add(c_bag); println("{r}"); } }
+fn a_lambda_in_a_record() { d_bag = bag(); h = Held { f: fn(x: Bag) { x.n += 1; } }; for i in [1, 2] par(r = work(i, d_bag), 2) { h.f(d_bag); println("{r}"); } }
+fn a_closure_in_a_record() { e_bag = bag(); k = 1; h = Held { f: fn(x: Bag) { x.n += k; } }; for i in [1, 2] par(r = work(i, e_bag), 2) { h.f(e_bag); println("{r}"); } }
+fn a_function_in_a_record() { f_bag = bag(); h = Held { f: bump }; for i in [1, 2] par(r = work(i, f_bag), 2) { h.f(f_bag); println("{r}"); } }
+fn an_element_of_the_list() { g_bag = bag(); add = fn(l: vector<P>) { l[0] = P { hp: 9 }; }; for p in g_bag.l par(r = first(p, g_bag.l), 2) { add(g_bag.l); println("{r}"); } }
+fn one_of_two() { h_bag = bag(); add = if len(h_bag.l) == 2 { fn(x: Bag) { x.n += 1; } } else { fn(x: Bag) { println("{x.n}"); } }; for i in [1, 2] par(r = work(i, h_bag), 2) { add(h_bag); println("{r}"); } }
+fn a_later_value_of_the_variable() { i_bag = bag(); add = fn(x: Bag) { println("{x.n}"); }; add(bag()); add = fn(x: Bag) { x.n += 1; }; for i in [1, 2] par(r = work(i, i_bag), 2) { add(i_bag); println("{r}"); } }
+fn a_lambda_handed_on() { j_bag = bag(); for i in [1, 2] par(r = work(i, j_bag), 2) { apply(|x| { x.n += 1; }, j_bag); println("{r}"); } }
+fn a_function_handed_on() { k_bag = bag(); for i in [1, 2] par(r = work(i, k_bag), 2) { apply(bump, k_bag); println("{r}"); } }
+fn a_variable_handed_on() { l_bag = bag(); add = fn(x: Bag) { x.n += 1; }; for i in [1, 2] par(r = work(i, l_bag), 2) { apply(add, l_bag); println("{r}"); } }
+fn handed_to_a_function_that_calls_itself() { m_bag = bag(); add = fn(x: Bag) { x.n += 1; }; for i in [1, 2] par(r = work(i, m_bag), 2) { again(add, m_bag, 2); println("{r}"); } }
+fn the_first_of_two_handed_on() { n_bag = bag(); o = bag(); for i in [1, 2] par(r = work(i, n_bag), 2) { two(bump, |x| { println("{x.n}"); }, n_bag, o); println("{r}"); } }
+fn through_a_link() { o_bag = bag(); add = fn(x: Bag) { x.n += 1; }; for i in [1, 2] par(r = work(i, o_bag), 2) { l = &o_bag; add(l); println("{r}"); } }
+fn through_a_loop() { p_bag = bag(); add = fn(p: P) { p.hp += 1; }; for i in [1, 2] par(r = work(i, p_bag), 2) { for p in p_bag.l { add(p); }; println("{r}"); } }
+fn the_element_and_the_whole_list() { q_bag = bag(); add = fn(p: P) { p.hp += 1; }; for p in q_bag.l par(r = first(p, q_bag.l), 2) { add(p); println("{r}"); } }
+fn a_lambda_that_calls_a_function() { r_bag = bag(); add = fn(x: Bag) { bump(x); }; for i in [1, 2] par(r = work(i, r_bag), 2) { add(r_bag); println("{r}"); } }
+fn a_closure_that_calls_another() { s_bag = bag(); add = fn(x: Bag) { x.n += 1; }; twice = fn(x: Bag) { add(x); add(x); }; for i in [1, 2] par(r = work(i, s_bag), 2) { twice(s_bag); println("{r}"); } }
+fn made_in_the_body() { t_bag = bag(); for i in [1, 2] par(r = work(i, t_bag), 2) { add = fn(x: Bag) { x.n += 1; }; add(t_bag); println("{r}"); } }
+fn sorted_in_place() { u_bag = bag(); for i in [1, 2] par(r = work(i, u_bag), 2) { u_bag.l.sort_by(|p| { -p.hp }); println("{r}"); } }
+fn in_a_closure() { v_bag = bag(); add = fn(x: Bag) { x.n += 1; }; go = fn() { for i in [1, 2] par(r = work(i, v_bag), 2) { add(v_bag); println("{r}"); } }; go(); }
+fn in_a_closure_out_of_a_record() { w_bag = bag(); h = Held { f: fn(x: Bag) { x.n += 1; } }; go = fn() { for i in [1, 2] par(r = work(i, w_bag), 2) { h.f(w_bag); println("{r}"); } }; go(); }
+
+fn main() {
+  a_lambda();
+  a_closure();
+  a_function_by_name();
+  a_lambda_in_a_record();
+  a_closure_in_a_record();
+  a_function_in_a_record();
+  an_element_of_the_list();
+  one_of_two();
+  a_later_value_of_the_variable();
+  a_lambda_handed_on();
+  a_function_handed_on();
+  a_variable_handed_on();
+  handed_to_a_function_that_calls_itself();
+  the_first_of_two_handed_on();
+  through_a_link();
+  through_a_loop();
+  the_element_and_the_whole_list();
+  a_lambda_that_calls_a_function();
+  a_closure_that_calls_another();
+  made_in_the_body();
+  sorted_in_place();
+  in_a_closure();
+  in_a_closure_out_of_a_record();
+}
