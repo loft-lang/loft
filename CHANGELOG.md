@@ -37,6 +37,13 @@ number is a float.  Such a `/` is now told (`fraction-lost`), also as an argumen
 float.  Write `7 as float / 2` to keep the fraction, or `(7 / 2) as float` where the whole number is meant.  No answer
 changes (#3676).
 
+**A calculation with a type variable is refused in `field op= x` too.**  `fn f<T>(q: Bag<T>, x: T) { q.n += x; }` was
+accepted, and `q.n = q.n + x` was refused, because `T` may be a type without a `+`.  Both are refused now.  Write the
+bound that has the operator, `<T: Addable>`, or take the type itself: `x: integer` (loft#3664).
+
+**A Windows device name is refused in each spelling Windows takes it in.**  `prn.x` was refused as a file name on every
+platform, but `prn .x`, with a space before the dot, and `com¹.txt`, with a raised digit, were written.  Choose another name (loft#3574).
+
 **A second name for a record inside a function's answer is refused where it is read after that answer ended.**  With a `reference<T>` that
 a function's answer holds into itself, this compiled and printed `35`, the newer record, or read a released one:
 
@@ -1335,6 +1342,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A call to a library on a server that holds another layout of its types runs in the program.**  Loft warned that the
+call runs in-process, and then stopped with a panic.  `LOFT_REQUIRE_PLACEMENT=1` refuses the program (loft#3608).
+
+**A large source with many divisions compiles in less time.**  For each `/` and `%` the compiler looked up its line from
+the first line of the source on, so the time grew with the square of the length: for a file of 20,000 lines with 4,000 of
+them it takes 38 % fewer instructions now.
 
 `insert` of a tuple that holds a hash leaves the elements it moves as they are.  `d.insert(0, (2, h))` emptied the hash of
 the element behind the new one, and a second `insert` stopped the program (#3696).
