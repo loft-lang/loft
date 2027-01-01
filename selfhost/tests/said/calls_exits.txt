@@ -558,3 +558,98 @@ fn main() { print("ran fine"); }
 --- loft 0 --interpret <d>/unresolved_native.loft
 ran fine
 loft: no native library provides 1 #native function(s) of '<unknown library>' (loft_ghost_nonexistent_symbol), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+=== a_person_running_check_is_told_ok_and_nothing_else
+--- file native/hello.loft
+fn main() { println("hello, world!"); }
+--- loft 0 @native check hello.loft
+ok
+--- file interpret/hello.loft
+fn main() { println("hello, world!"); }
+--- loft 0 @interpret --interpret --check hello.loft
+ok
+=== check_with_warnings_denied_fails_on_a_warning
+--- file advice.loft
+fn g(a: integer, b: integer, c: integer, d: integer, e: integer, f: integer, h: integer, i: integer, j: integer) -> integer { a + b + c + d + e + f + h + i + j }
+fn main() { println("{g(1, 2, 3, 4, 5, 6, 7, 8, 9)}"); }
+--- file warn.loft
+fn f(a: integer) -> integer { 3 }
+fn main() { println("{f(1)}"); }
+--- loft 0 --interpret --check warn.loft
+ok
+warning[never-read]: Parameter a is never read
+  --> warn.loft:1:30
+  |
+1 | fn f(a: integer) -> integer { 3 }
+  |                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 4 LOFT_DENY_WARNINGS=1 --interpret --check warn.loft
+warning[never-read]: Parameter a is never read
+  --> warn.loft:1:30
+  |
+1 | fn f(a: integer) -> integer { 3 }
+  |                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+loft: --check failed: 1 warning(s) with warnings denied
+--- loft 0 LOFT_DENY_WARNINGS=0 --interpret --check warn.loft
+ok
+warning[never-read]: Parameter a is never read
+  --> warn.loft:1:30
+  |
+1 | fn f(a: integer) -> integer { 3 }
+  |                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 4 --interpret --deny-warnings --check warn.loft
+warning[never-read]: Parameter a is never read
+  --> warn.loft:1:30
+  |
+1 | fn f(a: integer) -> integer { 3 }
+  |                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+loft: --check failed: 1 warning(s) with warnings denied
+--- loft 4 LOFT_DENY_WARNINGS=1 check warn.loft
+warning[never-read]: Parameter a is never read
+  --> warn.loft:1:30
+  |
+1 | fn f(a: integer) -> integer { 3 }
+  |                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+loft: --check failed: 1 warning(s) with warnings denied
+--- loft 0 LOFT_DENY_WARNINGS=1 --interpret --check advice.loft
+ok
+advice[too-many-parameters]: `g` takes 9 required parameters (nudge at 8) — every caller has to get all 9 right, in order
+  --> advice.loft:1:4
+  |
+1 | fn g(a: integer, b: integer, c: integer, d: integer, e: integer, f: integer, h: integer, i: integer, j: integer) -> integer { a + b + c + d + e + f + h + i + j }
+  |    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== the_live_host_is_given_the_source_and_the_artifact
+--- file hello.loft
+fn main() { println("hello, world!"); }
+--- loft 0 LOFT_CHECK_ARTIFACT=1 --check --native hello.loft
+ok hello.loft .loft/cache/%%
+--- needs node
+--- file own.mjs
+import {readFileSync} from 'node:fs';
+import {isAbsolute} from 'node:path';
+const [ok, source, artifact] = readFileSync(new URL('ok.txt', import.meta.url), 'utf8').trim().split(' ');
+console.log(ok, isAbsolute(source), isAbsolute(artifact));
+--- loft 0 LOFT_CHECK_ARTIFACT=1 --check --native hello.loft >ok.txt
+--- node 0 <d>/own.mjs
+ok true true
+=== a_list_of_twenty_thousand_is_checked_in_time
+--- needs node
+--- file list.mjs
+import {writeFileSync} from 'node:fs';
+const all = Array.from({length: 20000}, (_, i) => (i * 7 + 3) % 97).join(',');
+writeFileSync(new URL('list.loft', import.meta.url), `pub fn big() -> vector<integer> { [${all}] }\nfn main() { v = big(); println("len={len(v)}"); }\n`);
+--- node 0 <d>/list.mjs
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TIMEOUT=30 --interpret --check list.loft
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TIMEOUT=30 --interpret list.loft
+len=20000

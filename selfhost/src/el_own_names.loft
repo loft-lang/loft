@@ -1,0 +1,185 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 @I62 — a file's own function, type or constant wins over the name that `use lib::*` brings in
+// (`@FR-F-Hide`, @C98).  The names a file declares are known before its `use`s are applied, so the
+// wildcard leaves them out wherever the file's calls stand (`el::import_all`), and the order in which files
+// are read decides nothing.
+use syntax::*;
+use ir;
+use diagnostics;
+use el;
+use el_dispatch;
+
+// `Data::claim_own_names`: what the file with these `items` declares.  A wildcard applied before (an
+// earlier line of a session) gives its binding of such a name back.
+pub fn claim(e: el::El, items: vector<integer>) {
+  if !e.first_pass || e.source == el::STD_SOURCE {
+    return;
+  }
+  for it in items {
+    name = match e.p.nodes[it] {
+      SFn { is_op, name, params } => if is_op || takes_self(e, params) { "" } else { name },
+      SStruct { name } => name,
+      SEnum { name } => name,
+      SAlias { name } => name,
+      SInterface { name } => name,
+      SConst { name } => name,
+      _ => ""
+    };
+    if name == "" {
+      continue;
+    }
+    for k in [name, "n_{name}"] {
+      d = el::source_nr(e, e.source, k);
+      // (An overload set is joined or hidden by the parameters of the own function: `hide_overload_set`.)
+      if d < 0 || el::def(e, d).source == e.source || el::def(e, d).def_type == el::DT_UNKNOWN || el::def(e, d).def_type == el::DT_DYNAMIC {
+        continue;
+      }
+      lib = wildcard_of(e, name, k, d);
+      if lib >= 0 {
+        el::unbind_name(e, e.source, k);
+        el::note_hidden(e, e.source, name, lib);
+      }
+    }
+    own = el::key(e.source, name);
+    if e.own_names[own] == null {
+      e.own_names += [el::OwnName { key: own }];
+    }
+  }
+}
+
+fn takes_self(e: el::El, params: vector<integer>) -> boolean {
+  if len(params) == 0 {
+    return false;
+  }
+  match e.p.nodes[params[0]!] {
+    SParam { name } => name == "self" || name == "both",
+    _ => false
+  }
+}
+
+// The library whose wildcard bound `k` in the current file, or -1: also where the file imports `name` by
+// itself, against which its own definition is refused.
+fn wildcard_of(e: el::El, name: text, k: text, d: integer) -> integer {
+  for pi in e.applied_imports {
+    if pi.for_source == e.source {
+      for n in pi.names {
+        if n.bind == name {
+          return -1;
+        }
+      }
+    }
+  }
+  for pi in e.applied_imports {
+    if pi.for_source == e.source && pi.star && el::source_nr(e, pi.lib_source, k) == d {
+      return pi.lib_source;
+    }
+  }
+  -1
+}
+
+// `Data::hide_overload_set`: an own function `name` with parameters `types` meets the overload set a
+// wildcard brought in: with a member of the same parameters the whole set is hidden in this file.
+pub fn hide_overload_set(e: el::El, name: text, types: vector<ir::TypeT>) {
+  if e.source == el::STD_SOURCE {
+    return;
+  }
+  set = el_dispatch::own_set(e, name);
+  if set < 0 || el::def(e, set).source == e.source {
+    return;
+  }
+  members = [for m in el_dispatch::set_members(e, set) if !el::def(e, m).name.starts_with("t_") { m }];
+  full = el_dispatch::full_spelling(e, types);
+  if len([for m in members if el_dispatch::full_spelling(e, [for a in el::def(e, m).attributes if !a.hidden { a.typedef[0] ?? ir::TyVoid }]) == full { 1 }]) == 0 {
+    return;
+  }
+  lib = wildcard_of(e, name, name, set);
+  if lib < 0 {
+    return;
+  }
+  el::unbind_name(e, e.source, name);
+  for m in members {
+    if el::source_nr(e, e.source, el::def(e, m).name) == m {
+      el::unbind_name(e, e.source, el::def(e, m).name);
+    }
+  }
+  el::note_hidden(e, e.source, name, lib);
+}
+
+// `Parser::advise_hidden_imports`: one advice for each name of a file that hides what a wildcard brings
+// in, at the file's own definition.
+pub fn advise(e: el::El) {
+  if (env_variable("LOFT_NO_HIDES_IMPORT") ?? "") != "" {
+    return;
+  }
+  told: vector<Told> = [];
+  for h in e.hidden_imports {
+    d = own_definition(e, h.into, h.name);
+    if d < 0 {
+      continue;
+    }
+    at = -1;
+    for t in told { if t.d == d { at = t#index; } }
+    if at < 0 {
+      told += [Told { d: d, name: h.name, libs: [h.lib] }];
+    } else {
+      told[at].libs += [h.lib];
+    }
+  }
+  told.sort_by(fn(t: Told) -> integer { t.d });
+  for t in told {
+    shown: vector<text> = [];
+    all_reached = true;
+    for l in t.libs {
+      label = qualifier_of(e, l);
+      cut = label.rfind("::");
+      short = if cut == null { label } else { label[cut! + 2..] };
+      if cut != null || el::get_source(e, short) != l { all_reached = false; }
+      shown += [short];
+    }
+    sort(shown);
+    uses = join([for q in shown { "`use {q}::*`" }], " and ");
+    way = if all_reached { "write {join([for q in shown { "`{q}::{t.name}`" }], " or ")} for that one" } else { "give this one another name to reach both" };
+    pos = el::def(e, t.d).position;
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "hides-import", "`{t.name}` hides the `{t.name}` that {uses} brings in: {way}", pos.file, pos.line, pos.pos);
+  }
+}
+
+struct Told {
+  d: integer,
+  name: text,
+  libs: vector<integer>
+}
+
+// The file's own definition of `name`: a set's first free member.
+fn own_definition(e: el::El, source: integer, name: text) -> integer {
+  for k in [name, "n_{name}"] {
+    d = el::source_nr(e, source, k);
+    if d >= 0 && el::def(e, d).source == source {
+      best = d;
+      if el::def(e, d).def_type == el::DT_DYNAMIC {
+        best = len(e.b.data.definitions);
+        for m in el_dispatch::set_members(e, d) { if !el::def(e, m).name.starts_with("t_") && m < best { best = m; } }
+        if best == len(e.b.data.definitions) { best = d; }
+      }
+      return best;
+    }
+  }
+  -1
+}
+
+// `Data::qualifier_of`: the `use` name a source is known by, one without a package first, then the
+// shortest.
+fn qualifier_of(e: el::El, source: integer) -> text {
+  best = "";
+  for u in e.use_names {
+    if u.source != source {
+      continue;
+    }
+    if best == "" || (best.contains("::") && !u.name.contains("::")) || (best.contains("::") == u.name.contains("::") && size(u.name) < size(best)) {
+      best = u.name;
+    }
+  }
+  if best == "" { el::source_label(e, source) } else { best }
+}

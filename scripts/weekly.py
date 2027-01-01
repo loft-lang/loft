@@ -32,6 +32,7 @@ to the issue, or a list of issues · 2 usage.
 """
 import argparse
 import datetime as dt
+import heapq
 import importlib.util
 import json
 import os
@@ -42,6 +43,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ci_failure_digest as digest  # noqa: E402 — `gh` with its retries
+import night  # noqa: E402
 import stability_read as stability  # noqa: E402 — the weekly series' one reader
 
 ROOT = os.path.dirname(HERE)
@@ -235,15 +237,25 @@ def registry():
     return when, f"no pull request can merge from {blocks:%Y-%m-%d %H:%M} UTC until `{doc}` is signed again"
 
 
-def runs(workflow, only=None):
-    """The last green run of a weekly workflow on main; the red ones since then are said."""
+def read(path):
+    return json.loads(digest.gh("api", path))
+
+
+def by_itself(workflow, only=None):
+    """The finished runs of a workflow on main that started on a clock or by hand, newest first."""
+    for r in read(f"repos/{REPO}/actions/workflows/{workflow}/runs?branch=main&status=completed&per_page=100")["workflow_runs"]:
+        if r["event"] in ("schedule", "workflow_dispatch") and (only is None or only(r)):
+            yield r
+
+
+def runs(workflow, only=None, parts=(), pick=lambda job: True):
+    """The last green run of a weekly workflow on main; the red ones since then are said.  With `parts`
+    the weekly nights count as well: those parts of the nightly run, as far as `pick` takes their jobs."""
     def ask():
         try:
-            got = json.loads(digest.gh("api", f"repos/{REPO}/actions/workflows/{workflow}/runs"
-                                              "?branch=main&status=completed&per_page=100"))
-            for r in got["workflow_runs"]:
-                if r["event"] in ("schedule", "workflow_dispatch") and (only is None or only(r)):
-                    yield moment(r["created_at"]), r["event"], r["conclusion"], r["html_url"]
+            nights = night.runs_of(read, REPO, *parts, pick=pick, count=40) if parts else ()
+            for r in heapq.merge(by_itself(workflow, only), nights, key=lambda r: r["created_at"], reverse=True):
+                yield moment(r["created_at"]), r["event"], r["conclusion"], r["html_url"]
         except (RuntimeError, OSError, ValueError, KeyError, TypeError) as e:
             raise Unreadable(f"the runs of {workflow} cannot be read: {e}") from None
 
@@ -270,11 +282,12 @@ def failed(red, dead):
 
 
 def contract_scope(run):
-    """Sunday starts two runs of registry-validation; the weekly one names versions in its jobs."""
-    if moment(run["created_at"]).weekday() not in (6, 0):
-        return False
-    jobs = json.loads(digest.gh("api", f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100"))
-    return any("@" in j["name"] for j in jobs["jobs"])
+    """Whether a run by hand asked for the newest release of each API line: its jobs name versions."""
+    return any(names_a_version(j) for j in read(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"])
+
+
+def names_a_version(job):
+    return "@" in job["name"]
 
 
 # ── the rows ──────────────────────────────────────────────────────────────────────────────
@@ -291,7 +304,7 @@ class Row:
         self.by_hand, self.may_accept, self.date_only = by_hand, may_accept, date_only
 
 
-# A workflow of the schedule may start some hours late, so its limit is a day over the week.
+# The nightly run may start some hours late, so the limit of its weekly parts is a day over the week.
 ROWS = [
     Row("registry-signature", "Re-sign the registry", 6, registry,
         "`scripts/registry-heartbeat.sh`, on the machine that holds the registry key",
@@ -303,16 +316,16 @@ ROWS = [
         lambda: recorded("fix-write-ups"),
         "do it on the day of the scan, close the issues, then `scripts/weekly.py done fix-write-ups`",
         "the pass of this week is recorded", "CI_BUDGET.md § The weekly work", by_hand=True, date_only=True),
-    Row("release-gate", "Release gate green on `main`", 8, lambda: runs("release-gate.yml"),
-        "`make release-gate`, after the red jobs are repaired", "a green run on `main`",
+    Row("release-gate", "Release gate green on `main`", 8, lambda: runs("release-gate.yml", parts=night.GATE),
+        "`make release-gate`, after the red jobs are repaired", "a green run on `main`, or a weekly night whose gate parts are green",
         "RELEASE.md § The nightlies", may_accept=True),
     Row("registry-contract", "Published packages since the contract boundary", 8,
-        lambda: runs("registry-validation.yml", contract_scope),
+        lambda: runs("registry-validation.yml", contract_scope, ("registry-validation.yml",), names_a_version),
         "`gh workflow run registry-validation.yml -f scope=contract`, after the red packages are repaired",
         "a green run on `main`", "COMPATIBILITY.md", may_accept=True),
     Row("codeql", "CodeQL over `main`", 8, lambda: runs("codeql.yml"),
         "`gh workflow run codeql.yml`", "a green run on `main`", "CI_BUDGET.md § What runs when — today", may_accept=True),
-    Row("repro-build", "Reproducible build", 8, lambda: runs("repro-build.yml"),
+    Row("repro-build", "Reproducible build", 8, lambda: runs("repro-build.yml", parts=("repro-build.yml",)),
         "`gh workflow run repro-build.yml`", "a green run on `main`", "CI_BUDGET.md § What runs when — today", may_accept=True),
     Row("stability-read", "The weekly stability read", 7, stability_row,
         '`make stability-read ARGS="--record"`, then commit `index/stability_weekly.tsv`',

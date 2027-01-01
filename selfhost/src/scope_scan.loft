@@ -1168,7 +1168,7 @@ pub fn lift_set(s: Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::
     d = b.data.definitions[fn_nr]!;
     if binds::loft_defined(b, fn_nr) && !binds::return_adopts_fresh_store(d) {
       oracle_guard(s, unspanned);
-      if binds::adopts_minted_at_bind(b, s.own_ops, f, tmp, unspanned) {
+      if binds::adopts_minted_at_bind(b, s.own_ops, f, tmp, unspanned, fn_nr) {
         f.variables[tmp].deferred_first_bind = true;
         if scope_fn::has(s.drop_transferred, tmp) || scope_fn::has(s.free_transferred, tmp) {
           return scope_fn::v_set(tmp, value);
@@ -1285,7 +1285,7 @@ fn tuple_member_backing(s: Scopes, base: integer, i: integer, f: ir::Function) -
 // Is `d` a function written in loft, with a body the compiler lowered itself, rather than a native
 // stub?  Only for one of those do the return-ownership facts mean anything.
 pub fn is_loft_defined(d: ir::Definition, d_body: ir::Body) -> boolean {
-  (d.name.starts_with("n_") || d.name.starts_with("t_") || d.name.starts_with("i_") || d.name.starts_with("f_")) && len(d_body.code) > 0 && !(d_body.code[0]! is NdNull)
+  binds::loft_named(d.name) && len(d_body.code) > 0 && !(d_body.code[0]! is NdNull)
 }
 
 // Scan one node: rewrite it for the scopes it opens and the bindings it makes.
@@ -1722,7 +1722,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_place
               if asks_minted_summary(b, inner) {
                 oracle_guard(s, inner);
               }
-              if binds::adopts_minted_at_bind(b, s.own_ops, f, ret_v, inner) {
+              if binds::adopts_minted_at_bind(b, s.own_ops, f, ret_v, inner, binds::callee_of(b, defs(s, b), inner)) {
                 adopts = true;
               }
             },
@@ -1768,7 +1768,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_place
       if asks_minted_summary(b, d.value) {
         oracle_guard(s, d.value);
       }
-      adopts = binds::adopts_minted_at_bind(b, s.own_ops, f, t, d.value);
+      adopts = binds::adopts_minted_at_bind(b, s.own_ops, f, t, d.value, binds::callee_of(b, defs(s, b), d.value));
       if in_scope(s, t) || scope_fn::is_skip_free(f, t) || !scope_fn::is_record(scope_fn::tp(f, t)) || !(len(scope_fn::deps(f, t)) == 0 || adopts) {
         continue;
       }
@@ -2009,6 +2009,7 @@ fn asks_minted_summary(b: ir::Bundle, value: ir::Node) -> boolean {
       buf = binds::hidden_return_buffer_attr(dd);
       buf != null && own::depend_of(ret) == [buf!]
     },
+    NdCallRef => true,
     _ => false
   }
 }
@@ -2597,9 +2598,10 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
       return;
     }
   }
+  // A holder a stored reference names keeps the scope `el_kept_answers` gave it (`@FR-H-RefHome`).
   holders: vector<integer> = [t];
   for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
-    if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) && !scope_fn::has(holders, h) {
+    if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) && !scope_fn::is_ref_home(f, h) && !scope_fn::has(holders, h) {
       holders += [h];
     }
   }

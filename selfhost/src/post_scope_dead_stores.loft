@@ -2016,7 +2016,7 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
 fn print_accesses(fn_name: text, f: ir::Function, acc: const vector<ReadWrite>) {
   for w in f.variables {
     v = w#index;
-    if (starts_with(w.name, "_") && !w.user_named) || w.name.contains("#") || scope_fn::is_argument(f, v) { continue; }
+    if (starts_with(w.name, "_") && !w.user_named) || scope_fn::written_name(f, v).contains("#") || scope_fn::is_argument(f, v) { continue; }
     eprintln("dead-store-dbg: fn={fn_name} var={w.name} uses={w.uses} reads={acc[v]!.reads} write_targets={acc[v]!.writes}");
   }
 }
@@ -2056,7 +2056,7 @@ fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integ
         report_lost_value_writes(e, b, def, def_body, mat, vs_copies, v, def_file, confined, apart, wm);
         continue;
       }
-      raw_name = f.variables[v]!.name;
+      raw_name = scope_fn::written_name(f, v);
       if starts_with(raw_name, "_") || raw_name.contains("#") || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || el::def_nr(e, raw_name) >= 0 {
         continue;
       }

@@ -126,3 +126,38 @@ fn main() {{ engine_host::run(PORT, 16000, |_e| {{ }}, || {{ }}); }}
 `, "", "a page cannot be connected to");
   assert(wrong == "", wrong);
 }
+
+// A page carries the pack its package names and reads it by the path the program gives, as a run on the desktop does.
+// The same page with that seed cut out reads nothing, so the seed is what put it there.
+#test
+fn test_a_page_reads_the_pack_it_carries() {
+  gone = lacks();
+  if gone != "" { println("not run: this machine has no {gone}"); return; }
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_page_pack_{ticks()}";
+  assert(mkdir_all("{d}/assets").ok(), d);
+  _ = file("{d}/loft.toml").write("[package]\nname = \"carried\"\n\n[[embed]]\npath = \"assets/page.store\"\n");
+  _ = file("{d}/page.loft").write(`struct Rec {{ key: text, n: integer }}
+fn main() {{
+  if (env_variable("MAKE_STORE") ?? "") != "" {{
+    h: hash<Rec[key]> = [];
+    h += [Rec {{ key: "a", n: 7 }}, Rec {{ key: "b", n: 41 }}];
+    println("made {{store_persist_copy(h, "assets/page.store")}}");
+    return;
+  }}
+  q: hash<Rec[key]> = [];
+  ok = store_load(q, "assets/page.store");
+  println("load={{ok}} a={{q["a"].n ?? -1}} b={{q["b"].n ?? -1}}.");
+}}
+`);
+  r = sh(`cd "$1"; export LOFT_OFFLINE=1
+MAKE_STORE=1 "$2" --interpret --no-warnings page.loft; "$2" --interpret --no-warnings page.loft
+"$2" --no-warnings --html page.html page.loft > built 2>&1 || {{ echo "no page:"; cat built; exit 1; }}
+awk '/globalThis\\.loftBaseFS=Object\\.assign\\(/ {{ cut = 1 }} !cut {{ print }} cut && /\\}}\\);$/ {{ cut = 0 }}' page.html > bare.html
+[ $(($(wc -c <page.html) - $(wc -c <bare.html))) -gt 1000 ] || echo "nothing was cut"
+look() {{ node "$3/tools/html_asyncify_check.mjs" "$1" --expect "$2" --wait-ms 30000 --port $4 >said 2>&1; c=$?; [ $c = 0 ] || [ $c = 2 ] || {{ echo "$1:"; cat said; }}; }}
+look page.html 'load=true a=7 b=41.' "$3" $4
+look bare.html 'load=false a=-1 b=-1.' "$3" $(($4 + 1))`, [d, said::beside(), top(), "{40000 + ticks() % 20000}"]);
+  said::clear_dir(d);
+  said_all = "{r.stdout}{r.stderr}";
+  assert(said_all == "made true\nload=true a=7 b=41.\n", said_all);
+}

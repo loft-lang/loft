@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what is carried over from before: a store file of an earlier release read, converted and upgraded; a library
+// met a second time by its header; and the bodies compiled into the C runtime beside the loft they are made from.
+// The cases are `said/calls_carried.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: what each call prints with its exit code, the store files it leaves, and what a compiled body answers.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_an_older_store_and_a_second_build_answer_as_before() { called::part_holds("calls_carried", 14, 0, 2); }
+
+fn test_an_older_store_and_a_second_build_answer_as_before_second() { called::part_holds("calls_carried", 14, 1, 2); }

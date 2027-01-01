@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // Where a unit's runtime ends; the program's own functions after it are reported.
-pub RUNTIME_END = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
+pub RUNTIME_END = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n#if defined(_WIN32) && defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic ignored \"-Wattributes\"\n#endif\n";
 
 // @PLN91 strand 12 — the C generator in loft: the tidy pass
 // (doc/claude/plans/91-self-host/12-c-generator.md).

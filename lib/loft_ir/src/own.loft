@@ -82,7 +82,8 @@ pub fn base_of(o: Own) -> integer? {
 // `let Own::Join { base } = own && base != u16::MAX`.
 pub fn named_join_base(o: Own) -> integer? {
   match o {
-    Join { base } => if base == MAX { null } else { base },
+    // (`LOFT_NO_JOIN_OWN`: no bind asks which arm answered, the raw path that the control of the made-up programs needs.)
+    Join { base } => if base == MAX || env_variable("LOFT_NO_JOIN_OWN") != null { null } else { base },
     _ => null,
   }
 }
@@ -542,14 +543,22 @@ pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
     if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) {
       seen += [d];
       for a in b.data.definitions[d]!.attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
-      for cd in b.data.definitions {
-        if cd.parent == d && cd.def_type == 4 {
-          for va in cd.attributes { work += [va.typedef[0] ?? ir::TyVoid]; }
+      if has_variants(b.data.definitions[d]!) {
+        for cd in b.data.definitions {
+          if cd.parent == d && cd.def_type == 4 {
+            for va in cd.attributes { work += [va.typedef[0] ?? ir::TyVoid]; }
+          }
         }
       }
     }
   }
   false
+}
+
+// Can `d` be the parent of variants?  A struct and a variant are not, and no walk of a type looks
+// for theirs in the table of all definitions.
+pub fn has_variants(d: ir::Definition) -> boolean {
+  d.def_type != 5 && d.def_type != 4
 }
 
 pub fn tp_depend(f: ir::Function, v: integer) -> vector<integer> {

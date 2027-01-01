@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a store image holds (doc/claude/DATABASE_STORES.md): the same data in whichever order it was built, and each kind
+// of loss shows.  The programs are in `tests/scripts/`, for each says what it holds;
+// `images_test.loft` has the runs that read what another wrote.
+//
+// CHANNEL: what each run prints, and the size and the bytes of the file.
+// WITNESS: the run whose answer is another, by mode.
+// HOLDS: every program, interpreted and built.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use image_files;
+use said;
+
+// What the program that adds up a store of 200 records says of it, in the line `tag`.
+fn summed(how: text, image: text, order: text, damage: text, mode: text, seed: text, tag: text) -> text {
+  r = image_files::ran(how, "{image_files::scripts()}/store_digest_b0.loft", ["LOFT_PERSIST_TEST_PATH={image}", "LOFT_PERSIST_TEST_MODE={mode}", "B0_ORDER={order}", "B0_DAMAGE={damage}", "B0_N=200", seed]);
+  for l in r.stdout.split('\n') {
+    if l.starts_with(tag) { return l[size(tag)..].trim(); }
+  }
+  assert(false, "no {tag} of {how} {order} {damage}: {r.stdout}{r.stderr}");
+  ""
+}
+
+// The data of an image is the same however its records came into it, and each kind of loss shows.
+fn test_a_loss_shows_and_an_order_does_not() {
+  for how in ["--interpret", "--native"] {
+    d = image_files::scratch();
+    base = summed(how, "{d}/0", "forward", "none", "", "LOFT_HASH_SEED=7", "persisted");
+    assert(base.contains("count 200") && base.ends_with("sound true") && !base.contains("sum 0 "), "{how}: {base}");
+    for order in ["forward", "reverse", "interleaved"] {
+      got = summed(how, "{d}/{order#index + 1}", order, "none", "", "LOFT_HASH_SEED=7", "persisted");
+      assert(got == base, "{how} {order}: {got}, not {base}");
+    }
+    assert(summed(how, "{d}/4", "forward", "none", "", "LOFT_HASH_SEED=1", "persisted") == base, "{how}: another seed");
+    images = [for i in 0..5 { image_files::print_of("{d}/{i}") }];
+    assert(images[0] == images[1], "{how}: the same run writes the same file: {images}");
+    for i in 2..5 { assert(images[i] != images[0], "{how}: {i} is another file: {images}"); }
+    for damage in ["drop", "scalar", "text", "vector", "inner"] {
+      hurt = summed(how, "{d}/hurt", "forward", damage, "", "LOFT_HASH_SEED=7", "built");
+      assert(!base.contains(hurt[..hurt.find("sound") ?? size(hurt)].trim()), "{how}: the loss of a {damage} shows: {hurt}");
+      if damage == "drop" { assert(hurt.contains("count 199"), "{how}: {hurt}"); }
+    }
+    assert(summed(how, "{d}/0", "forward", "none", "reload", "LOFT_HASH_SEED=7", "reload") == base, "{how}: it is read back");
+    said::clear_dir(d);
+  }
+}

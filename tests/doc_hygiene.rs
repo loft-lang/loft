@@ -4141,6 +4141,13 @@ fn permission_blocks(yaml: &str) -> Vec<(usize, Vec<(String, u8)>)> {
             continue;
         };
         let rest = rest.split('#').next().unwrap_or("").trim();
+        // `{ contents: read, actions: read }` on one line.
+        if let Some(map) = rest.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+            let scopes = map.split(',').filter_map(|s| s.split_once(':'));
+            let scopes = scopes.map(|(k, v)| (k.trim().to_string(), level(v.trim())));
+            out.push((indent, scopes.collect()));
+            continue;
+        }
         if !rest.is_empty() {
             let all = match rest {
                 "write-all" => 2,
@@ -4166,6 +4173,32 @@ fn permission_blocks(yaml: &str) -> Vec<(usize, Vec<(String, u8)>)> {
         out.push((indent, scopes));
     }
     out
+}
+
+/// A check that runs at night is a part of the one nightly run (CI_BUDGET.md § The nightly run):
+/// a workflow with a `schedule:` of its own is one more run nobody reads beside it.  CodeQL is
+/// GitHub's own scan and keeps its clock.
+#[test]
+fn only_the_nightly_run_starts_on_a_clock() {
+    let dir = ".github/workflows";
+    let mut clocks: Vec<String> = fa::read_dir(dir)
+        .expect("read .github/workflows")
+        .iter()
+        .filter_map(|e| fa::file_name(e.os_spelling()))
+        .filter(|n| {
+            let text = fa::read_to_string(format!("{dir}/{n}")).unwrap_or_default();
+            text.lines()
+                .map(|l| l.split('#').next().unwrap_or("").trim_start())
+                .any(|l| l.starts_with("schedule:") || l.starts_with("- cron:"))
+        })
+        .collect();
+    clocks.sort();
+    assert_eq!(
+        clocks,
+        ["codeql.yml", "nightly.yml"],
+        "only these two start on a clock: make a check that is to run at night a part of nightly.yml \
+         (CI_BUDGET.md § The nightly run)"
+    );
 }
 
 /// A workflow called with `uses: ./.github/workflows/<callee>.yml` may not ask for more than its

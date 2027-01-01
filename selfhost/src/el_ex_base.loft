@@ -1028,7 +1028,7 @@ pub fn calls_without_a_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> bo
       }
       d = el::def(e, def_nr);
       d_body = el::body(e, def_nr);
-      if !(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || (el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !starts_with(d.name, "i_")) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVector) || returns_argument_view(d) || (binds::hidden_return_buffer_attr(d) ?? -1) >= 0 {
+      if !binds::loft_named(d.name) || (el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !starts_with(d.name, "i_")) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVector) || returns_argument_view(d) || (binds::hidden_return_buffer_attr(d) ?? -1) >= 0 {
         return false;
       }
       !takes_hidden_buffer(vars, args)
@@ -4130,8 +4130,13 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
     if el_ex_call::one_plain_enum(types) {
       e.enum_number_asked = true;
     }
+    character_asked = e.character_number_asked;
+    if def.source == el::STD_SOURCE && starts_with(def.name, "Op") {
+      e.character_number_asked = true;
+    }
     c = el_convert::convert_admitting(e, vars, arg, at, pt);
     e.enum_number_asked = asked;
+    e.character_number_asked = character_asked;
     if c == null {
       return null;
     }

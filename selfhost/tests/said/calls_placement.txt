@@ -6330,3 +6330,40 @@ placement = "process"
 loft: LOFT_REQUIRE_PLACEMENT is set, but `--native` compiles a library's own body into the program binary, so its calls do not cross a process boundary, so 1 library/libraries that declared `placement = "process"` would run in-process without isolation.
 --- loft 0 --native --lib <d>/insist/libs <d>/insist/consumer.loft
 v = 5
+=== a_finding_for_the_author_does_not_stop_the_worker
+--- file oldfloor/consumer.loft
+use oldfloor::*;
+fn main() { println("{twice(21)}"); }
+--- file oldfloor/libs/oldfloor/src/oldfloor.loft
+pub fn twice(a: integer) -> integer { a * 2 }
+--- file oldfloor/libs/oldfloor/loft.toml
+[package]
+name = "oldfloor"
+version = "0.1.0"
+loft = ">=2026.6.0"
+
+[library]
+placement = "process"
+--- loft 0 --interpret --lib <d>/oldfloor/libs <d>/oldfloor/consumer.loft
+42
+--- loft 0 --native --lib <d>/oldfloor/libs <d>/oldfloor/consumer.loft
+42
+--- loft 3 --check <d>/oldfloor/libs/oldfloor/src/oldfloor.loft
+%%error[manifest-name-above-floor]%%
+%%%
+--- file oldfloor/libs/oldfloor/loft.toml
+[package]
+name = "oldfloor"
+version = "0.1.0"
+loft = ">=2026.6.0"
+
+[library]
+placement = "process"
+sped = 3
+--- loft 0 --interpret --lib <d>/oldfloor/libs <d>/oldfloor/consumer.loft
+42
+--- loft 0 --native --lib <d>/oldfloor/libs <d>/oldfloor/consumer.loft
+42
+--- loft 3 --check <d>/oldfloor/libs/oldfloor/src/oldfloor.loft
+%%error[unknown-manifest-name]%%
+%%%

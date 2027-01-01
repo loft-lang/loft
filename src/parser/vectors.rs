@@ -445,6 +445,20 @@ impl Parser {
         own
     }
 
+    /// `@FR-O-Detach` — an operand of `code + parts` that reads the local this value replaces
+    /// reads a copy taken ahead of the mint (`g = if c { [8] } else { g + [i] }` in a loop,
+    /// loft#3679).  Answers the copy's statements.
+    fn snapshot_joined(
+        &mut self,
+        elm_tp: &Type,
+        code: &mut Value,
+        parts: &mut [(Value, Type)],
+    ) -> Vec<Value> {
+        let mut reads: Vec<&mut Value> = vec![code];
+        reads.extend(parts.iter_mut().map(|(part, _)| part));
+        self.snapshot_replaced_local(elm_tp, &mut reads, false)
+    }
+
     pub(crate) fn parse_append_vector(
         &mut self,
         code: &mut Value,
@@ -465,8 +479,8 @@ impl Parser {
         if let Some(tp) = self.append_after_tuple_literal(code, tp, parts, rec_tp) {
             return tp;
         }
-        let parts_own = self.copy_out_compound_reads(code, tp, parts, orig_var, rec_tp, &mut ls);
-        let parts: &[(Value, Type)] = &parts_own;
+        let mut parts_own =
+            self.copy_out_compound_reads(code, tp, parts, orig_var, rec_tp, &mut ls);
         // Cluster I-d (@PLN85 cluster V) — the store `orig_var` ends up
         // OWNING after this concat.  For `a = <call> + …` the first-operand adopt
         // (branch below) makes `a` hold the call's `["??"]` store, but `a`'s
@@ -494,7 +508,7 @@ impl Parser {
             && let Some(dest) = dest
             && let Value::Insert(elms) = code
         {
-            *code = Value::Insert(self.append_into_field(tp, parts, dest, elms, rec_tp));
+            *code = Value::Insert(self.append_into_field(tp, &parts_own, dest, elms, rec_tp));
             return tp.clone();
         }
         let var_nr = if orig_var == u16::MAX {
@@ -506,6 +520,7 @@ impl Parser {
             // (`@FR-Col-Concat`).
             let vec = self.create_unique("vec", &tp.without_deps());
             let elm_tp = tp.content();
+            ls.extend(self.snapshot_joined(&elm_tp, code, &mut parts_own));
             let db_ops = self.vector_db(&elm_tp, vec);
             // @FR-Col-Concat — a concat in an expression is a value of its own: a fresh
             // vector the parts are appended to, read like any other block value.
@@ -595,7 +610,7 @@ impl Parser {
             ls.push(v_set(orig_var, code.clone()));
             orig_var
         };
-        for (val, part_tp) in parts {
+        for (val, part_tp) in &parts_own {
             self.refuse_mixed_elements(tp, part_tp);
             ls.push(self.cl(
                 "OpAppendVector",
@@ -5961,7 +5976,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // each iteration.  Distinct from `pre_var` too, which is text's character index —
         // a text loop's `iter_var` is a byte POSITION and cannot answer "how many
         // elements so far".
-        vector_end: Option<(Value, u16)>,
+        // Where the build reads its own destination it goes to the snapshot with the other parts:
+        // left on the destination, the end was the length of the store just emptied (loft#3665).
+        mut vector_end: Option<(Value, u16)>,
         mut fill: Value,
         mut create_iter: Value,
         mut if_step: Value,
@@ -6096,13 +6113,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     // trailing self-reference `v = a + v` in `create_vector`; one home with
                     // the literal's snapshot (`snapshot_read_destination`).
                     let mut snap = Vec::new();
-                    let mut parts = [
+                    let mut parts = vec![
                         &mut fill,
                         &mut create_iter,
                         &mut for_next,
                         &mut if_step,
                         &mut body,
                     ];
+                    parts.extend(vector_end.as_mut().map(|(src, _)| src));
                     if let Some(snapshot) = self.snapshot_read_destination(
                         vec,
                         &Value::Var(vec),
@@ -6137,13 +6155,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 &[&fill, &create_iter, &for_next, &if_step, &body],
             )
         {
-            let mut parts = [
+            let mut parts = vec![
                 &mut fill,
                 &mut create_iter,
                 &mut for_next,
                 &mut if_step,
                 &mut body,
             ];
+            parts.extend(vector_end.as_mut().map(|(src, _)| src));
             if let Some(snapshot) = self.snapshot_read_destination(
                 vec,
                 &Value::Var(vec),
@@ -6171,13 +6190,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && let Type::Vector(target_elem, _) = self.vars.tp(self.assign_target).base().clone()
         {
             let target = self.assign_target;
-            let mut parts = [
+            let mut parts = vec![
                 &mut fill,
                 &mut create_iter,
                 &mut for_next,
                 &mut if_step,
                 &mut body,
             ];
+            parts.extend(vector_end.as_mut().map(|(src, _)| src));
             if let Some(snapshot) = self.snapshot_read_destination(
                 target,
                 &Value::Var(target),

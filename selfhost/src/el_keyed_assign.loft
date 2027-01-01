@@ -35,6 +35,7 @@ use el_ex_null;
 use el_ex_if;
 use el_head_cells;
 use el_ex_return;
+use el_ex_deliver_exit;
 use el_ex_match;
 use el_ex_cast;
 use el_ex_link;
@@ -208,6 +209,41 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
   }
   el::refuse(e, "a keyed local bound from something other than a local");
   return ex(ir::NdNull, ir::TyVoid);
+}
+
+// `@FR-B-Copy` at a DECLARED keyed local (`d: hash<E[id]> = b.es`): its value read out of a place, by itself,
+// discharged or as an arm of a choice, is copied into the local's own store as an undeclared bind copies it; null for
+// a value that is no such read, which the declaration binds itself.
+pub fn declared_place_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: ir::TypeT) -> Ex? {
+  read = el_ex_deliver_exit::peel_tail_blocks(x.code);
+  match read {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpGetField" || place_root(e, read) < 0 {
+        return null;
+      }
+      // (A place further down is viewed, `@FR-B-View-Depth`: no copy, no mark.)
+      if len(args) > 0 && el_ir::unspan(args[0]!) is NdVar {
+        el_vars::mark_copy_bound(vars, v, "parse_assign_op_inner");
+      }
+      return keyed_call_copy(e, vars, v, ex(read, x.tp), kcur, []);
+    },
+    NdBlock { block } => {
+      if block[0].name == "reduce" || block[0].name == "ncr" {
+        el_vars::drop_use(vars, v);
+        el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
+        return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: el_schema::keyed_type(e, el_types::base(kcur)) }])] }, ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  arms: vector<ir::Node> = [];
+  el_ex_bind::join_arms(e, x.code, arms);
+  for arm in arms {
+    if match el_ir::unspan(arm) { NdCall { def_nr: ad } => el::def(e, ad).name == "OpGetField" && place_root(e, el_ir::unspan(arm)) >= 0, _ => false } {
+      return keyed_join_copy(e, vars, v, x, kcur, []);
+    }
+  }
+  null
 }
 
 // `assign_keyed_rebind` for a JOIN (an `if`, or a `??`'s `ncc` block): copied into the local as a

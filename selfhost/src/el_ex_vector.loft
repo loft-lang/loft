@@ -3560,6 +3560,19 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
     return ex(ir::NdInsert { items: adopt }, ir::TyRewritten { inner: atp });
   }
   target = if dest >= 0 { dest } else { el_vars::create_unique(vars, "vec", vt) };
+  // `@FR-O-Detach` — an operand that reads the local this value replaces reads a copy taken ahead of
+  // the mint (`g = if c { [8] } else { g + [i] }` in a loop, loft#3679).
+  if dest < 0 {
+    reading = [acode] + [for rp in rparts { rp.code }];
+    before = el_ex_loop::loop_build_snapshot(e, vars, reading);
+    if len(before) > 0 {
+      trail_ops += before;
+      acode = reading[0]!;
+      for rp in rparts {
+        rp.code = reading[rp#index + 1]!;
+      }
+    }
+  }
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   w = ir::NdVar { n: target };
   ls: vector<ir::Node> = trail_ops + [

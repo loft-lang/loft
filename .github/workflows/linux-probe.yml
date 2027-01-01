@@ -18,7 +18,8 @@
 #
 # `filter` is a cargo-nextest filterset (the same language as win-cdylib.yml's input); the
 # tests run on the dev profile under the `ci` nextest profile, exactly as ci.yml's Test job
-# runs them, so a result here is a result there.  `run` is bash, run INSTEAD of the tests,
+# runs them, so a result here is a result there.  A filter of `binary(…)` parts builds only the
+# test files it names.  `run` is bash, run INSTEAD of the tests,
 # for a question whose answer is an artefact rather than a test result.
 name: linux-probe
 
@@ -103,7 +104,17 @@ jobs:
           FILTER: ${{ inputs.filter || env.STANDING_FILTER }}
         run: |
           echo "nextest filter: $FILTER"
-          cargo nextest run --profile ci --no-fail-fast -E "$FILTER"
+          # Every test binary together fills the runner's disk.  A filter that names test files,
+          # `binary(a) or binary(b) and test(…)`, builds those and no other.
+          part='binary\(=?[a-zA-Z0-9_]+\)( *(and|&) *test\([^()]*\))?'
+          only=()
+          if [[ "$FILTER" =~ ^\ *$part(\ +(or|\|)\ +$part)*\ *$ ]]; then
+            while read -r name; do
+              if [ -f "tests/$name.rs" ]; then only+=(--test "$name"); else only=(); break; fi
+            done < <(grep -oE 'binary\(=?[a-zA-Z0-9_]+' <<<"$FILTER" | grep -oE '[a-zA-Z0-9_]+$' | sort -u)
+          fi
+          echo "built: ${only[*]:-every test binary}"
+          cargo nextest run --profile ci --no-fail-fast "${only[@]}" -E "$FILTER"
       - name: Run the requested shell
         if: inputs.run != ''
         env:

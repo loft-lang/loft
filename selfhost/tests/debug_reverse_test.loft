@@ -335,7 +335,7 @@ fn test_proof_program_forward_and_back_matches_whole_memory_copies() {
     copies += [lil_reverse::subject_snapshot(m.s)];
     steps += 1;
   }
-  assert(m.s.code_pos == m.end_pc && steps > 15, "reached end in {steps} steps");
+  assert(m.s.code_pos == m.end_pc && steps > 40, "reached end in {steps} steps");
 
   // Allocate non-subject debugger stores in the same C runtime store table at the end stop to prove
   // debugger stores never collide with freed subject store slots and do not go back!
@@ -430,5 +430,37 @@ fn test_step_bound_and_byte_bound_evict_oldest_first_and_off_keeps_nothing() {
   assert(!mini_back(m), "past byte-bound floor");
   crt::unset_env("LOFT_REVERSE_BYTES");
 
+  close_mini(m);
+}
+
+// A step keeps the blocks it changed and not the list they stand in: six steps over 32 KB of numbers.
+#test
+fn test_a_step_over_a_large_list_keeps_only_what_it_changed() {
+  src =
+    "fn main() {{\n" +
+    "  v: vector<integer> = [];\n" +
+    "  for k in 0..4096 {{ v += [k]; }}\n" +
+    "  s = 0;\n" +
+    "  v[0] = 101;\n" +
+    "  s += v[0];\n" +
+    "  v[2000] = 202;\n" +
+    "  s += v[2000];\n" +
+    "  v[4000] = 303;\n" +
+    "  s += v[4000];\n" +
+    "  assert(s > 0, \"ok\");\n" +
+    "}}\n";
+  m = open_mini(src, 11);
+  #ends "one line further each time"
+  while mini_line(m) != 5 { assert(mini_step(m, false), "to the first write"); }
+  whole = len(lil_reverse::subject_snapshot(m.s));
+  assert(whole > 32 * 1024, "the list is in what is kept: {whole}");
+  m.reverse = 200;
+  for i in 0..6 { assert(mini_step(m, false), "step {i}"); }
+  assert(crt::rev_ring_len() == 6, "six moments, not {crt::rev_ring_len()}");
+  assert(crt::rev_ring_bytes() < 16 * 1024, "{crt::rev_ring_bytes()} bytes for six steps");
+  backed = 0;
+  #ends "one moment less each time"
+  while mini_back(m) { backed += 1; }
+  assert(backed == 6, "stepped back {backed} times");
   close_mini(m);
 }

@@ -685,7 +685,11 @@ fn identity_with(
     let mut paths = Vec::with_capacity(sources.len());
     let mut hasher = Sha256::new();
     for s in sources {
-        let p = dir.join(s);
+        // The manifest's name is read from the package; the C writer's is resolved already.
+        let mut p = dir.join(s);
+        if !crate::file_access::exists(&p) && std::path::Path::new(s).starts_with(dir) {
+            p = std::path::PathBuf::from(s);
+        }
         let bytes = crate::file_access::read(&p).map_err(|e| {
             format!(
                 "names `{s}`, which cannot be read ({e}) — the path resolves against \

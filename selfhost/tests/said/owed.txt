@@ -894,11 +894,6 @@ fn run() -> integer {
 --- check 3
 Error: Indexing a non vector — keyed collections (hash/sorted/index/spatial) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at quality_6d_keyed_collection_constructor_hint.loft:3:20
 Error: comparison operators do not chain — `>` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at quality_6d_keyed_collection_constructor_hint.loft:3:23
-=== default_arg_type_mismatch
-fn f(x: text = 42) { print("{x}"); }
-fn test() { f(); }
---- check 3
-Error: expected text, got integer on default value at default_arg_type_mismatch.loft:1:18
 === par_vec_of_refs_input_t4
 struct Item { value: integer }
 struct Holder { i: reference Item }
@@ -922,26 +917,6 @@ pub fn test() {
 
 fn main() { test(); }
 --- run 0
-=== a_name_that_resolves_to_no_declaration_is_still_advised
---- file p.loft
-fn use_it() -> integer { MISSPELED }
-fn main() { print("{use_it()}"); }
---- loft 3 --interpret p.loft
-error: Unknown variable 'MISSPELED'
-  --> p.loft:1:26
-  |
-1 | fn use_it() -> integer { MISSPELED }
-  |                          ^
-
-advice[upper-case-local]: Variable 'MISSPELED' is UPPER_CASE — that style is reserved for constants
-  --> p.loft:1:37
-  |
-1 | fn use_it() -> integer { MISSPELED }
-  |                                     ^
-
-note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
-
-error: aborting due to 1 previous error
 === a_write_back_after_the_place_was_written_is_reported_on_every_spelling
 --- file nullable_field.loft
 struct Lib { name: text }

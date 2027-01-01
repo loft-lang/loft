@@ -495,9 +495,15 @@ fn print_help() {
     println!("                                subsequent runs use the pinned versions");
     println!("                                (--allow-unsigned: an index with no signature)");
     println!(
-        "  self-update [--dry-run]       replace this installation by a newer release, when there"
+        "  self-update [VERSION]         replace this installation by the newest release, or on a"
     );
-    println!("                                is one for this platform; --dry-run changes nothing");
+    println!(
+        "                                daily build by the newest daily build; with a VERSION by"
+    );
+    println!(
+        "                                exactly that one, also an older one; --dry-run changes"
+    );
+    println!("                                nothing");
     println!(
         "    --from <dir> [--force]      install an unpacked release bundle you already have,"
     );
@@ -1674,7 +1680,8 @@ fn write_api_stubs(lock_path: &std::path::Path, project_dir: &std::path::Path) {
     }
 }
 
-/// Report advisories against the loft version now running.
+/// Report advisories against `current`: the loft version now running, or one its user names,
+/// which `note` then says.
 ///
 /// Reports; never restricts.  Whether to keep running a flagged release is the user's
 /// call on their machine — a tool that refused to start would be worked around rather
@@ -1684,7 +1691,7 @@ fn write_api_stubs(lock_path: &std::path::Path, project_dir: &std::path::Path) {
 /// "nothing known", not "nothing wrong", and a warning there would train people to
 /// ignore this line before it ever carries a real one.
 #[cfg(feature = "registry")]
-fn report_advisories(current: &str, refresh: bool, allow_unsigned: bool) {
+fn report_advisories(current: &str, note: &str, refresh: bool, allow_unsigned: bool) {
     use loft::registry_advisories::LoadOptions;
     let opts = LoadOptions {
         allow_unsigned,
@@ -1701,7 +1708,7 @@ fn report_advisories(current: &str, refresh: bool, allow_unsigned: bool) {
         return;
     }
     for f in &flags {
-        println!("  ADVISORY [{}] {} — {}", f.severity, f.id, f.summary);
+        println!("  ADVISORY [{}] {} — {}{note}", f.severity, f.id, f.summary);
         if let Some(fixed) = &f.fixed_in {
             println!("            fixed in {fixed}");
         }
@@ -1709,7 +1716,8 @@ fn report_advisories(current: &str, refresh: bool, allow_unsigned: bool) {
 }
 
 #[cfg(feature = "registry")]
-const SELF_UPDATE_USAGE: &str = "usage: loft self-update [--dry-run] [--refresh] [--allow-unsigned]
+const SELF_UPDATE_USAGE: &str =
+    "usage: loft self-update [VERSION] [--dry-run] [--refresh] [--allow-unsigned]
        loft self-update --from <dir> [--dry-run] [--force]";
 
 /// The first word after `self-update` that it does not know.
@@ -1722,10 +1730,24 @@ fn unknown_self_update_word(rest: &[String]) -> Option<&str> {
         "--force",
         "--from",
     ];
+    let named = self_update_version_at(rest);
     rest.iter()
         .enumerate()
-        .find(|(i, a)| !KNOWN.contains(&a.as_str()) && (*i == 0 || rest[i - 1] != "--from"))
+        .find(|(i, a)| {
+            !KNOWN.contains(&a.as_str())
+                && (*i == 0 || rest[i - 1] != "--from")
+                && Some(*i) != named
+        })
         .map(|(_, a)| a.as_str())
+}
+
+/// The place of the version among the words after `self-update`.  A second one is a word it
+/// does not know.
+#[cfg(feature = "registry")]
+fn self_update_version_at(rest: &[String]) -> Option<usize> {
+    rest.iter().enumerate().position(|(i, a)| {
+        loft::self_update::is_full_version(a) && (i == 0 || rest[i - 1] != "--from")
+    })
 }
 
 /// How `loft self-update` was invoked.
@@ -1745,6 +1767,8 @@ struct SelfUpdateArgs<'a> {
     allow_unsigned: bool,
     /// Install this unpacked bundle instead of resolving from the registry.
     from: Option<&'a str>,
+    /// The version its user names, instead of the newest.
+    version: Option<&'a str>,
     force: bool,
 }
 
@@ -1776,6 +1800,7 @@ fn self_update_from_local(dir: &str, dry_run: bool, force: bool) -> i32 {
         label: format!("--from {dir}"),
         // A directory the user supplied: intactness is checkable, origin is theirs.
         verified_release: None,
+        daily: false,
         dry_run,
         force,
     })
@@ -1791,6 +1816,8 @@ struct StagedInstall<'a> {
     /// index — the difference between "this is intact" and "this is the release we
     /// published", which the closing message must not blur.
     verified_release: Option<String>,
+    /// It came from the page of a daily build, with the checksum that page names.
+    daily: bool,
     dry_run: bool,
     force: bool,
 }
@@ -1821,6 +1848,12 @@ fn install_staged_bundle(a: &StagedInstall) -> i32 {
     println!("  target  {}", root.display());
     if let Some(v) = &a.verified_release {
         println!("  ok      {v} downloaded and matches the signed registry index");
+    }
+    if a.daily {
+        println!(
+            "  ok      {} downloaded and matches the checksum on its page",
+            a.label
+        );
     }
     let checks = local_checks(staged, None);
     for c in &checks {
@@ -1908,6 +1941,11 @@ fn install_staged_bundle(a: &StagedInstall) -> i32 {
                      bundle's hash, the download matched it, and every file matches the \n\
                      manifest inside it."
                 );
+            } else if a.daily {
+                println!(
+                    "\nInstalled.  The download matched the checksum on the page of this daily build, and every file matches the\n\
+                     manifest inside it."
+                );
             } else if unverifiable {
                 println!(
                     "\nInstalled.  Nothing could be checked: {dir} carries no\n\
@@ -1948,6 +1986,7 @@ fn self_update_cmd(args: &SelfUpdateArgs<'_>) -> i32 {
         allow_unsigned,
         from,
         force,
+        ..
     } = *args;
     use loft::install::InstallOptions;
     use loft::self_update::{Plan, host_triple, plan};
@@ -1988,8 +2027,15 @@ fn self_update_cmd(args: &SelfUpdateArgs<'_>) -> i32 {
     // Check the version we are RUNNING, not only the one on offer.
     // A stalled or pinned registry offers no update at all, and a user sitting on a
     // flagged release would otherwise be told "up to date" — true, and exactly wrong.
-    report_advisories(current, refresh, allow_unsigned);
-    match plan(&index, current, &triple) {
+    report_advisories(current, "", refresh, allow_unsigned);
+    if let Some(version) = args.version {
+        return self_update_to(version, &index, current, &triple, args);
+    }
+    let plan = plan(&index, current, &triple);
+    if loft::self_update::is_daily(current) {
+        return self_update_daily(&index, plan, current, &triple, args);
+    }
+    match plan {
         Plan::NoEntry => {
             // Not "you are up to date" — nothing was compared.  Said plainly, without
             // making our own roadmap the reader's problem.
@@ -2023,45 +2069,208 @@ fn self_update_cmd(args: &SelfUpdateArgs<'_>) -> i32 {
             sha256,
         } => {
             println!("  ok      {to} is available (running {from})");
-            if dry_run {
-                // Print what WOULD be fetched, so a dry run is auditable rather than a
-                // promise: the hash below is the one the install would enforce.
-                println!("            url     {url}");
-                println!("            sha256  {sha256}");
-                println!("\n--dry-run: nothing was changed.");
-                return 0;
-            }
-            // Staged beside nothing else of ours, and removed on every exit path: a
-            // half-unpacked bundle left in a temp directory is the kind of debris a
-            // later run would happily pick up.
-            // The name carries the clock as well as the pid: `fetch_bundle` refuses a
-            // directory that already exists, and a name another user can compute is one
-            // they can sit on to keep this machine from updating.
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.subsec_nanos());
-            let tmp = loft::platform::scratch_dir().join(format!(
-                "loft-self-update-{to}-{}-{nanos:09}",
-                std::process::id()
-            ));
-            let staged = match loft::self_update::fetch_bundle(&url, &sha256, &tmp) {
-                Ok(p) => p,
-                Err(e) => {
-                    let _ = fa::remove_dir_all(&tmp);
-                    eprintln!("loft self-update: {e}");
-                    return 1;
-                }
-            };
-            let code = install_staged_bundle(&StagedInstall {
-                staged: &staged,
-                label: to.clone(),
-                verified_release: Some(to.clone()),
-                dry_run: false,
-                force,
-            });
-            let _ = fa::remove_dir_all(&tmp);
-            code
+            install_chosen(&to, &url, &sha256, false, args)
         }
+    }
+}
+
+/// Fetch a build that is chosen and install it, or only show what that would be.
+///
+/// `daily` says what vouches for `sha256`: the page of a daily build, or the signed index.
+#[cfg(feature = "registry")]
+fn install_chosen(to: &str, url: &str, sha256: &str, daily: bool, args: &SelfUpdateArgs) -> i32 {
+    if daily {
+        println!(
+            "  --      a daily build is checked against its checksum, not against the signed index"
+        );
+    }
+    if args.dry_run {
+        // Print what WOULD be fetched, so a dry run is auditable rather than a
+        // promise: the hash below is the one the install would enforce.
+        println!("            url     {url}");
+        println!("            sha256  {sha256}");
+        println!("\n--dry-run: nothing was changed.");
+        return 0;
+    }
+    // Staged beside nothing else of ours, and removed on every exit path: a
+    // half-unpacked bundle left in a temp directory is the kind of debris a
+    // later run would happily pick up.
+    // The name carries the clock as well as the pid: `fetch_bundle` refuses a
+    // directory that already exists, and a name another user can compute is one
+    // they can sit on to keep this machine from updating.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = loft::platform::scratch_dir().join(format!(
+        "loft-self-update-{to}-{}-{nanos:09}",
+        std::process::id()
+    ));
+    let named_by = if daily {
+        "the checksum on its page"
+    } else {
+        "the hash the signed index publishes"
+    };
+    let code = match loft::self_update::fetch_bundle(url, sha256, named_by, &tmp) {
+        Ok(staged) => install_staged_bundle(&StagedInstall {
+            staged: &staged,
+            label: to.to_string(),
+            verified_release: (!daily).then(|| to.to_string()),
+            daily,
+            dry_run: false,
+            force: args.force,
+        }),
+        Err(e) => {
+            eprintln!("loft self-update: {e}");
+            1
+        }
+    };
+    let _ = fa::remove_dir_all(&tmp);
+    code
+}
+
+/// `loft self-update` on a daily build: the newest daily build, or a release that is newer.
+#[cfg(feature = "registry")]
+fn self_update_daily(
+    index: &loft::registry_index::RegistryIndex,
+    plan: loft::self_update::Plan,
+    current: &str,
+    triple: &str,
+    args: &SelfUpdateArgs,
+) -> i32 {
+    use loft::self_update::{Plan, daily_on, newest_of, newest_release};
+    if std::env::var_os("LOFT_OFFLINE").is_some() {
+        eprintln!(
+            "loft self-update: LOFT_OFFLINE keeps this from asking for the newest daily build; nothing was changed"
+        );
+        return 1;
+    }
+    let daily = match daily_on("daily", triple) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("loft self-update: {e}\nNothing was changed.");
+            return 1;
+        }
+    };
+    let release = match plan {
+        Plan::Available {
+            to, url, sha256, ..
+        } => Some((to, url, sha256)),
+        _ => None,
+    };
+    let best = newest_of(
+        current,
+        daily.as_ref().map(|d| d.version.as_str()),
+        release.as_ref().map(|r| r.0.as_str()),
+    );
+    match (best, &daily, &release) {
+        (Some(best), Some(d), _) if best == d.version => {
+            println!("  {current} is a daily build; the newest is {best}");
+            println!("  ok      {best} is available (running {current})");
+            install_chosen(best, &d.url, &d.sha256, true, args)
+        }
+        (Some(best), _, Some((_, url, sha256))) => {
+            println!("  {current} is a daily build; the release {best} is newer");
+            println!("  ok      {best} is available (running {current})");
+            install_chosen(best, url, sha256, false, args)
+        }
+        (_, None, _) => {
+            eprintln!(
+                "loft self-update: no daily build for {triple} is published, and no newer release; nothing was changed"
+            );
+            1
+        }
+        _ => {
+            println!(
+                "  {current} is the newest daily build (newest release: {})",
+                newest_release(index).unwrap_or("none")
+            );
+            0
+        }
+    }
+}
+
+/// `loft self-update <VERSION>`: the release or the daily build of that name, also an older one.
+#[cfg(feature = "registry")]
+fn self_update_to(
+    version: &str,
+    index: &loft::registry_index::RegistryIndex,
+    current: &str,
+    triple: &str,
+    args: &SelfUpdateArgs,
+) -> i32 {
+    use loft::self_update::{daily_on, is_daily, release_named};
+    if version == current {
+        println!("  {version} is the loft that runs; nothing was changed");
+        return 0;
+    }
+    let daily = is_daily(version);
+    let offline = std::env::var_os("LOFT_OFFLINE").is_some();
+    let found = if daily {
+        if offline {
+            eprintln!(
+                "loft self-update: LOFT_OFFLINE keeps this from asking for the daily build {version}; nothing was changed"
+            );
+            return 1;
+        }
+        match daily_on(&format!("daily-{version}"), triple) {
+            Ok(Some(d)) if d.version == version => Ok((d.url, d.sha256, false)),
+            Ok(Some(d)) => {
+                eprintln!(
+                    "loft self-update: the page of {version} holds {}\nNothing was changed.",
+                    d.version
+                );
+                return 1;
+            }
+            Ok(None) => Err(format!("there is no daily build {version} for {triple}")),
+            Err(e) => {
+                eprintln!("loft self-update: {e}\nNothing was changed.");
+                return 1;
+            }
+        }
+    } else {
+        release_named(index, version, triple)
+    };
+    let (url, sha256, yanked) = match found {
+        Ok(f) => f,
+        Err(why) => {
+            eprintln!("loft self-update: {why}; nothing was changed");
+            tell_versions(index, triple, offline);
+            return 1;
+        }
+    };
+    println!("  ok      {version} is available (running {current})");
+    if yanked {
+        println!("  --      {version} was withdrawn from the registry");
+    }
+    report_advisories(
+        version,
+        &format!(" (against {version})"),
+        args.refresh,
+        args.allow_unsigned,
+    );
+    install_chosen(version, &url, &sha256, daily, args)
+}
+
+/// What there is to name on `triple`, where the version that was named is not there.
+#[cfg(feature = "registry")]
+fn tell_versions(index: &loft::registry_index::RegistryIndex, triple: &str, offline: bool) {
+    let listed = |all: Vec<String>| {
+        if all.is_empty() {
+            "(none)".to_string()
+        } else {
+            all.join(", ")
+        }
+    };
+    eprintln!(
+        "  releases for {triple}: {}",
+        listed(loft::self_update::releases_for(index, triple))
+    );
+    if offline {
+        return;
+    }
+    match loft::self_update::published_days(triple) {
+        Ok(days) => eprintln!("  daily builds for {triple}: {}", listed(days)),
+        Err(e) => eprintln!("  daily builds: could not be asked for ({e})"),
     }
 }
 
@@ -8703,7 +8912,15 @@ fn main() {
                     .position(|x| x == "--from")
                     .and_then(|p| rest.get(p + 1))
                     .map(String::as_str);
+                let version = self_update_version_at(rest).map(|p| rest[p].as_str());
+                if let (Some(v), true) = (version, has("--from")) {
+                    eprintln!(
+                        "loft self-update: --from names the bundle, so a version ({v}) has no place beside it; nothing was changed\n{SELF_UPDATE_USAGE}"
+                    );
+                    std::process::exit(1);
+                }
                 std::process::exit(self_update_cmd(&SelfUpdateArgs {
+                    version,
                     dry_run: has("--dry-run"),
                     refresh: has("--refresh"),
                     allow_unsigned: has("--allow-unsigned"),
@@ -10505,14 +10722,14 @@ fn main() {
     // A compiled run reads no bytecode: it is generated only where the run falls back to the
     // interpreter below.  What listens to the generator itself, or takes its code or the slots it
     // places (a program image), has it now.
-    let bytecode_later = (native_mode || native_emit.is_some())
+    let mut bytecode_later = (native_mode || native_emit.is_some())
         && !check_ends_before_native
         && emit_run_image.is_none()
         && emit_image.is_none()
         && placed_libs.is_empty()
         && !compile::generation_is_observed();
     if bytecode_later {
-        compile::prepare_compiled(&mut state, &mut p.data, warm_store.as_ref());
+        bytecode_later = !compile::prepare_compiled(&mut state, &mut p.data, warm_store.as_ref());
         build_times::since_mark("program closed", "this process");
     } else {
         compile::byte_code_with_store(&mut state, &mut p.data, warm_store.as_ref());

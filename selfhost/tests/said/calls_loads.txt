@@ -501,3 +501,36 @@ fn main() {
 }
 --- loft 0 --interpret one.loft good.store
 null=false faults=0 err=[]
+=== a_file_is_written_beside_its_program
+--- file prog/p.loft
+fn main() { file("marker.txt").write("anchored\n"); }
+--- file sub/x
+x
+--- root 0 --no-warnings <d>/prog/p.loft
+--- holds prog/marker.txt
+anchored
+=== a_map_of_moros_becomes_a_glb
+--- needs node
+--- file map.json
+{
+  "m_name": "cli_test",
+  "m_chunks": [],
+  "m_material_palette": [
+    {"md_name": "stone", "md_category": "terrain", "md_stair_kind": "",
+     "md_texture": 0, "md_tint_r": 120, "md_tint_g": 120, "md_tint_b": 120,
+     "md_walkable": 1, "md_swimmable": 0, "md_climbable": 0,
+     "md_slippery": 0, "md_loud": 0}
+  ],
+  "m_wall_palette": [],
+  "m_item_palette": [],
+  "m_spawns": [],
+  "m_routines": []
+}
+--- file head.mjs
+import {readFileSync} from 'node:fs';
+const b = readFileSync(new URL('map.glb', import.meta.url));
+console.log(b.toString('latin1', 0, 4), b.readUInt32LE(4), b.readUInt32LE(8) === b.length);
+--- root 0 --interpret --path <loft>/ tests/fixtures/libs/moros_render/examples/moros_glb.loft <d>/map.json <d>/map.glb 2>err.txt
+wrote map.glb
+--- node 0 <d>/head.mjs
+glTF 2 true

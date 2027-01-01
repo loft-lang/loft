@@ -701,8 +701,6 @@ the stack begins true and the region is above it true holding true not at 65536 
 fn main() { println("hi"); }
 --- loft 2 --native --html <d>/dbg.html --debug <d>/dbg.loft
 loft: --html: a page has no debug channel; drop --debug, and debug the program with `loft debug <file>`
---- or
-loft: --html: a page has no debug channel; drop --debug, and debug the program natively
 --- loft 2 --native --html <d>/dbg.html --debug=alice <d>/dbg.loft
 loft: --html: a page has no debug channel; drop --debug, and debug the program with `loft debug <file>`
 === issue620_wasip2_clocks_are_real_not_zero
@@ -882,3 +880,608 @@ wrote p.html (%%)
 ok
 exports: %%loft_start%%
 loft_start: OK
+=== native_c_writes_a_wasm_module_a_wasi_host_runs
+--- needs node wasi
+--- file w.loft
+struct P { k: integer, v: text }
+fn main() {
+  s = 0;
+  for i in 1..=10 { s += i * i; }
+  t = "";
+  for i in 0..4 { t += "{i}-"; }
+  h: hash<P[k]> = [P { k: 7, v: "seven" }];
+  println("{s} {t} {h[7].v}");
+}
+--- file run.mjs
+import fs from "node:fs";
+import { WASI } from "node:wasi";
+process.removeAllListeners("warning");
+const wasi = new WASI({ version: "preview1", args: ["p"], env: {}, preopens: {} });
+const { instance } = await WebAssembly.instantiate(fs.readFileSync(process.argv[2]), wasi.getImportObject());
+process.exitCode = wasi.start(instance);
+--- loft 0 --native-c --native-wasm <d>/w.wasm <d>/w.loft
+--- node 0 <d>/run.mjs <d>/w.wasm
+385 0-1-2-3- seven
+=== the_page_bridges_make_sound_and_pixels
+--- needs node google-chrome
+--- node 0 tools/served_page.mjs <loft> tests/data/audio_bridge_probe.html --wait-ms 6000 --assert document.getElementById('out').textContent==='audio%20bridge%20ok'
+ok
+--- node 0 tools/served_page.mjs <loft> tests/data/gl_instancing_probe.html --ready document.getElementById('out').textContent!=='' --assert document.getElementById('out').textContent.startsWith('instancing%20ok')
+ok
+--- node 0 tools/served_page.mjs <loft> tests/data/gl_text_probe.html --wait-ms 3000 --canvas #c --canvas-min-colors 20
+ok
+=== a_page_goes_on_after_it_gave_way
+--- needs node clang wasm-ld wasm-opt google-chrome
+--- file main.loft
+fn gl_swap_buffers();
+#native "loft_gl_swap_buffers"
+fn main() {
+  println("start");
+  i = 0;
+  while i < 5 { println("tick {i}"); gl_swap_buffers(); i = i + 1; }
+  println("done");
+}
+--- loft 0 --html <d>/p.html main.loft
+wrote p.html (%%)
+--- node 0 tools/html_asyncify_check.mjs <d>/p.html --expect done --wait-ms 20000
+%%"ok":true%%
+--- node 0 tools/html_asyncify_check.mjs <d>/p.html --expect done --wait-ms 20000 --hidden
+%%"ok":true%%
+--- node 0 tools/html_asyncify_check.mjs <d>/p.html --expect done --wait-ms 20000 --stalled-raf
+%%"ok":true%%
+=== a_page_imports_what_takes_a_list
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+use graphics;
+fn main() {
+  v: vector<single> = [];
+  v += [0.0 as single];
+  v += [0.0 as single];
+  v += [0.0 as single];
+  vao = graphics::gl_upload_vertices(v, 3);
+  print("{vao}");
+}
+--- loft 0 LOFT_OFFLINE=1 --native-c --html <d>/p.html --lib <loft>/tests/fixtures/libs --path <loft>/ p.loft 2>err.txt
+wrote p.html (%%)
+--- node 0 tools/wasm_imports.mjs <d>/p.html loft_gl_upload_vertices
+OK: loft_gl_upload_vertices is imported
+--- node 1 tools/wasm_imports.mjs <d>/p.html loft_gl_upload_nothing
+MISSING: loft_gl_upload_nothing is NOT imported.%%
+=== a_page_is_one_file_that_holds_its_program
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() { println("html-ok"); }
+--- file size.mjs
+import {readFileSync} from 'node:fs';
+const page = readFileSync(new URL('p.html', import.meta.url), 'utf8');
+console.log(page.startsWith('<!DOCTYPE html>'), page.length > 5000);
+--- loft 0 --native --html <d>/p.html p.loft
+wrote p.html (%%)
+--- has p.html
+<!DOCTYPE html>
+loft_start
+loft_host_print
+--- node 0 <d>/size.mjs
+true true
+=== pages_made_at_once_do_not_mix
+--- needs node clang wasm-ld wasm-opt
+--- file at_once.mjs
+import {spawn} from 'node:child_process';
+import {readFileSync, writeFileSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname, all = [0, 1, 2, 3, 4, 5, 6, 7];
+for (const i of all) writeFileSync(`${here}p${i}.loft`, `fn main() { println("MARKER_${i}_UNIQUE") }\n`);
+const codes = await Promise.all(all.map(i => new Promise(done => {
+  spawn(process.argv[2], ['--native-c', '--html', `${here}p${i}.loft`], {stdio: 'ignore', cwd: here}).on('close', done);
+})));
+for (const i of all) {
+  const page = readFileSync(`${here}.loft/p${i}.html`, 'utf8'), at = page.indexOf('const wasmB64="') + 15;
+  const wasm = Buffer.from(page.slice(at, page.indexOf('"', at)), 'base64').toString('latin1');
+  console.log(codes[i], all.filter(j => wasm.includes(`MARKER_${j}_UNIQUE`)).join(','));
+}
+--- node 0 <d>/at_once.mjs <self>
+0 0
+0 1
+0 2
+0 3
+0 4
+0 5
+0 6
+0 7
+=== a_page_waits_for_the_fonts_it_declares
+--- needs node clang wasm-ld wasm-opt google-chrome
+--- file loft.toml
+[package]
+name = "fonts"
+
+[[font]]
+family = "DejaVu Sans"
+native = "fonts/DejaVu Sans.ttf"
+
+[[font]]
+family = "LoftProbeFace"
+native = "fonts/LoftProbeFace.ttf"
+url = "LoftProbeFace.ttf"
+
+[[font]]
+family = "LoftCdnFace"
+stylesheet = "cdn.css"
+--- file cdn.css
+@font-face{font-family:"LoftCdnFace";src:url("LoftCdnFace.ttf") format("truetype")}
+--- file p.loft
+use graphics;
+fn main() {
+  a = graphics::gl_load_font("fonts/DejaVu Sans.ttf");
+  b = graphics::gl_load_font("fonts/LoftProbeFace.ttf");
+  c = graphics::gl_load_font("fonts/LoftCdnFace.ttf");
+  println("{a} {b} {c}");
+}
+--- file hasty.mjs
+import {readFileSync, writeFileSync} from 'node:fs';
+// The page without its wait for the fonts.
+const page = readFileSync(new URL('p.html', import.meta.url), 'utf8');
+const hasty = page.replace(/await Promise\.all\(.*document\.fonts\.load.*;/, '');
+writeFileSync(new URL('hasty.html', import.meta.url), hasty);
+console.log(hasty !== page);
+--- copy <loft>/doc/assets/DejaVuSans-Bold.ttf LoftProbeFace.ttf
+--- copy <loft>/doc/assets/DejaVuSans-Bold.ttf LoftCdnFace.ttf
+--- loft 0 LOFT_OFFLINE=1 --html <d>/p.html --lib <loft>/tests/fixtures/libs p.loft 2>err.txt
+wrote p.html (%%)
+--- node 0 <d>/hasty.mjs
+true
+--- node 0 tools/served_page.mjs <d> p.html --no-gpu --wait-ms 8000 --ready globalThis.loftFonts?.length===3 --assert globalThis.loftFonts?.length===3&&globalThis.loftFonts.every(f=>f.resolved)&&globalThis.loftFonts.map(f=>f.family).join('|')==='"DejaVu%20Sans",%20sans-serif|"LoftProbeFace",%20sans-serif|"LoftCdnFace",%20sans-serif'
+ok
+--- node 0 tools/served_page.mjs <d> p.html --slow-fonts 800 --no-gpu --wait-ms 10000 --ready globalThis.loftFonts?.length===3 --assert globalThis.loftFonts?.length===3&&globalThis.loftFonts.every(f=>f.resolved)&&globalThis.loftFonts.map(f=>f.family).join('|')==='"DejaVu%20Sans",%20sans-serif|"LoftProbeFace",%20sans-serif|"LoftCdnFace",%20sans-serif'
+ok
+--- node 0 tools/served_page.mjs <d> hasty.html --slow-fonts 800 --no-gpu --wait-ms 10000 --ready globalThis.loftFonts?.length===3 --assert globalThis.loftFonts.filter(f=>!f.resolved).map(f=>f.base).join('|')==='LoftProbeFace|LoftCdnFace'
+ok
+=== a_font_a_package_declares_stands_in_the_page
+--- needs node clang wasm-ld wasm-opt
+--- file app/loft.toml
+[package]
+name = "fontgame"
+
+[dependencies]
+fontlib = { path = "../fontlib" }
+
+[[font]]
+family = "LoftProbeFace"
+native = "fonts/LoftProbeFace.ttf"
+url = "fonts/LoftProbeFace.woff2"
+
+[[font]]
+family = "LoftCdnFace"
+stylesheet = "https://fonts.example.test/css2?family=LoftCdnFace"
+--- file fontlib/loft.toml
+[package]
+name = "fontlib"
+
+[[font]]
+family = "LoftLibFace"
+url = "fonts/LoftLibFace.woff2"
+--- file fontlib/src/fontlib.loft
+pub fn lib_face() -> text { "LoftLibFace" }
+--- file app/src/fontgame.loft
+use graphics;
+use fontlib;
+fn main() {
+  f = graphics::gl_load_font("fonts/LoftProbeFace.ttf");
+  print("{f} {fontlib::lib_face()}");
+}
+--- loft 0 LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --native --html <d>/app/p.html --lib <loft>/tests/fixtures/libs app/src/fontgame.loft 2>err.txt
+wrote app/p.html (%%)
+--- has app/p.html
+@font-face{font-family:"LoftProbeFace";src:url("fonts/LoftProbeFace.woff2") format("woff2")}
+<link rel="stylesheet" href="https://fonts.example.test/css2?family=LoftCdnFace">
+@font-face{font-family:"LoftLibFace"
+--- order app/p.html
+document.fonts.load
+ac.start('loft_start')
+--- gone app/p.html
+--- loft 0 LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --native-c --html <d>/app/p.html --lib <loft>/tests/fixtures/libs app/src/fontgame.loft 2>err.txt
+wrote app/p.html (%%)
+--- has app/p.html
+@font-face{font-family:"LoftProbeFace";src:url("fonts/LoftProbeFace.woff2") format("woff2")}
+<link rel="stylesheet" href="https://fonts.example.test/css2?family=LoftCdnFace">
+@font-face{font-family:"LoftLibFace"
+--- order app/p.html
+document.fonts.load
+ac.start('loft_start')
+--- gone app/p.html
+=== a_font_whose_family_is_not_its_file_makes_no_page
+--- file loft.toml
+[package]
+name = "driftgame"
+
+[[font]]
+family = "Press Start 2P"
+native = "fonts/PressStart2P.ttf"
+--- file src/driftgame.loft
+use graphics;
+fn main() {
+  print("{graphics::gl_load_font("fonts/PressStart2P.ttf")}");
+}
+--- file none.mjs
+import {existsSync} from 'node:fs';
+console.log(existsSync(new URL('p.html', import.meta.url)));
+--- needs node
+--- loft 1 LOFT_OFFLINE=1 --native --html <d>/p.html --lib <loft>/tests/fixtures/libs src/driftgame.loft
+loft.toml: [[font]] `family = "Press Start 2P"` does not match `native = "fonts/PressStart2P.ttf"`%%
+%%%
+--- node 0 <d>/none.mjs
+false
+--- loft 1 LOFT_OFFLINE=1 --native-c --html <d>/p.html --lib <loft>/tests/fixtures/libs src/driftgame.loft
+loft.toml: [[font]] `family = "Press Start 2P"` does not match `native = "fonts/PressStart2P.ttf"`%%
+%%%
+--- node 0 <d>/none.mjs
+false
+=== a_page_reads_one_entry_of_a_store_far_away
+--- needs node clang wasm-ld wasm-opt
+--- file cost.mjs
+import {spawnSync} from 'node:child_process';
+import {statSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname, [tool, name, keys] = process.argv.slice(2), file = here + 'block.store';
+const r = spawnSync(process.execPath, [tool, here + name], {encoding: 'utf8', timeout: 180000, env: {...process.env, LOFT_PAGED_FILE: file}});
+const lines = r.stdout.split('\n'), paged = Object.fromEntries((lines.find(l => l.startsWith('PAGED ')) ?? '').split(' ').slice(1).map(w => w.split('=')));
+console.log(lines.filter(l => l.startsWith('browser ')).join('\n'));
+const size = statSync(file).size;
+// (What one key may cost, whatever the size of the store; the store is far larger.)
+const budget = (8 * 64 * 1024) * Number(keys);
+console.log('code', r.status, 'of the whole', Number(paged.file) === size, size > 4 * (8 * 64 * 1024), 'asked', Number(paged.requests) > 0, 'little', Number(paged.bytes_fetched) <= budget);
+if (r.status !== 0) console.log(r.stderr);
+--- file write.loft
+struct Tile { tkey: integer, name: text }
+fn main() {
+  t: hash<Tile[tkey]> = [];
+  i = 0;
+  while i < 40000 { t += Tile { tkey: i, name: "tile-{i}-padding-to-give-the-image-some-size" }; i += 1 }
+  println("write {store_persist_copy(t, "block.store")} {len(t)}");
+}
+--- loft 0 --interpret write.loft
+write true 40000
+--- file one.loft
+struct Tile { tkey: integer, name: text }
+fn main() {
+  tiles: hash<Tile[tkey]> = [];
+  ok = store_load_key(tiles, "http://127.0.0.1:1/block.store", 2718);
+  println("browser ok={ok} len={len(tiles)}");
+  got = tiles[2718];
+  println("browser name={if got == null { "null" } else { got.name }}");
+  println("browser verify={store_verify(tiles)}");
+}
+--- loft 0 --native --html <d>/one.html --path <loft>/ one.loft
+wrote one.html (%%)
+--- module one.html one.wasm
+--- node 0 <d>/cost.mjs <loft>/tools/paged_range_host.mjs one.wasm 1
+browser ok=true len=1
+browser name=tile-2718-padding-to-give-the-image-some-size
+browser verify=true
+code 0 of the whole true true asked true little true
+--- file six.loft
+struct Tile { tkey: integer, name: text }
+fn main() {
+  tiles: hash<Tile[tkey]> = [];
+  keys = [137, 6011, 12907, 21001, 30011, 39002];
+  got = store_load_keys(tiles, "http://127.0.0.1:1/block.store", keys);
+  println("browser got={got} len={len(tiles)}");
+  for k in keys { e = tiles[k]; println("browser k={k} name={if e == null { "null" } else { e.name }}") }
+  println("browser verify={store_verify(tiles)}");
+}
+--- loft 0 --native --html <d>/six.html --path <loft>/ six.loft
+wrote six.html (%%)
+--- module six.html six.wasm
+--- node 0 <d>/cost.mjs <loft>/tools/paged_range_host.mjs six.wasm 6
+browser got=6 len=6
+browser k=137 name=tile-137-padding-to-give-the-image-some-size
+browser k=6011 name=tile-6011-padding-to-give-the-image-some-size
+browser k=12907 name=tile-12907-padding-to-give-the-image-some-size
+browser k=21001 name=tile-21001-padding-to-give-the-image-some-size
+browser k=30011 name=tile-30011-padding-to-give-the-image-some-size
+browser k=39002 name=tile-39002-padding-to-give-the-image-some-size
+browser verify=true
+code 0 of the whole true true asked true little true
+=== a_page_refuses_a_store_said_to_be_larger_than_it_can_read
+--- needs node clang wasm-ld wasm-opt
+--- file write.loft
+struct Tile { tkey: integer, name: text }
+fn main() {
+  t: hash<Tile[tkey]> = [];
+  i = 0;
+  while i < 20000 { t += Tile { tkey: i, name: "tile-{i}-padding-to-give-the-image-some-size" }; i += 1 }
+  println("write {store_persist_copy(t, "block.store")} {len(t)}");
+}
+--- loft 0 --interpret write.loft
+write true 20000
+--- file stated.loft
+struct Tile { tkey: integer, name: text }
+fn main() {
+  tiles: hash<Tile[tkey]> = [];
+  ok = store_load_key(tiles, "http://127.0.0.1:1/block.store", 4242);
+  println("browser ok={ok} len={len(tiles)}");
+  println("browser ran on");
+}
+--- loft 0 --native --html <d>/stated.html --path <loft>/ stated.loft
+wrote stated.html (%%)
+--- module stated.html stated.wasm
+--- node 0 LOFT_PAGED_FILE=<d>/block.store LOFT_PAGED_STATED_TOTAL=1125899907170304 tools/paged_range_host.mjs <d>/stated.wasm
+browser ok=false len=0
+browser ran on
+PAGED %%
+store loader: refusing http://127.0.0.1:1/block.store — it cannot be opened as a paged source: the store is larger than this build can address (%% pages); loaded NOTHING (a refusal, not an absent key)
+=== a_page_checks_the_digest_of_a_store
+--- needs node clang wasm-ld wasm-opt
+--- needs sha256sum
+--- file write.loft
+struct Rec { id: integer, val: integer }
+fn main() {
+  h: hash<Rec[id]> = [];
+  h += Rec { id: 7, val: 700 };
+  h += Rec { id: 13, val: 1300 };
+  println("{store_persist_copy(h, "v.store")}");
+}
+--- loft 0 --interpret write.loft
+true
+--- file pinned.loft
+struct Rec { id: integer, val: integer }
+fn main() {
+  ok: hash<Rec[id]> = [];
+  a = store_load_url(ok, "http://127.0.0.1:1/v.store", "<sha256 v.store>");
+  println("good sha ok={a} len={len(ok)}");
+  no: hash<Rec[id]> = [];
+  b = store_load_url(no, "http://127.0.0.1:1/v.store", "0000000000000000000000000000000000000000000000000000000000000000");
+  println("bad sha ok={b} len={len(no)}");
+}
+--- loft 0 --native --html <d>/pinned.html --path <loft>/ pinned.loft
+wrote pinned.html (%%)
+--- module pinned.html pinned.wasm
+--- node 0 LOFT_PAGED_FILE=<d>/v.store LOFT_WHOLE_GET=1 tools/paged_range_host.mjs <d>/pinned.wasm
+good sha ok=true len=2
+bad sha ok=false len=0
+PAGED %%
+store loader: refusing http://127.0.0.1:1/v.store — sha256 mismatch: expected `0000000000000000000000000000000000000000000000000000000000000000`, got `%%`
+--- file changed.loft
+struct Rec { id: integer, extra: integer, val: integer }
+fn main() {
+  a: hash<Rec[id]> = [];
+  x = store_load_url(a, "http://127.0.0.1:1/v.store", "<sha256 v.store>");
+  println("changed pinned ok={x} len={len(a)} {a[7].val} {a[7].extra} {a[13].val}");
+  b: hash<Rec[id]> = [];
+  y = store_load_url_trusted(b, "http://127.0.0.1:1/v.store");
+  println("changed trusted ok={y} len={len(b)} {b[7].val} {b[7].extra} {b[13].val}");
+}
+--- loft 0 --native --html <d>/changed.html --path <loft>/ changed.loft
+wrote changed.html (%%)
+--- module changed.html changed.wasm
+--- node 0 LOFT_PAGED_FILE=<d>/v.store LOFT_WHOLE_GET=1 tools/paged_range_host.mjs <d>/changed.wasm
+changed pinned ok=true len=2 700 0 1300
+changed trusted ok=true len=2 700 0 1300
+PAGED %%
+--- file refused.loft
+struct Rec { id: integer, val: text }
+fn main() {
+  a: hash<Rec[id]> = [];
+  x = store_load_url(a, "http://127.0.0.1:1/v.store", "<sha256 v.store>");
+  println("refused pinned ok={x} len={len(a)}");
+  b: hash<Rec[id]> = [];
+  y = store_load_url_trusted(b, "http://127.0.0.1:1/v.store");
+  println("refused trusted ok={y} len={len(b)}");
+}
+--- loft 0 --native --html <d>/refused.html --path <loft>/ refused.loft
+wrote refused.html (%%)
+--- module refused.html refused.wasm
+--- node 0 LOFT_PAGED_FILE=<d>/v.store LOFT_WHOLE_GET=1 tools/paged_range_host.mjs <d>/refused.wasm
+refused pinned ok=false len=0
+refused trusted ok=false len=0
+PAGED %%
+store_load_url: refusing http://127.0.0.1:1/v.store — it was written with a different layout, and it cannot be converted to this program's: hash<Rec[id]>[].val: changes from an integer to text.
+store_load_url_trusted: refusing http://127.0.0.1:1/v.store — %%
+=== a_page_reads_a_store_out_of_its_own_files
+--- needs node clang wasm-ld wasm-opt google-chrome
+--- file seed.mjs
+import {readFileSync, writeFileSync} from 'node:fs';
+const [from, to, ...files] = process.argv.slice(2), at = (f) => new URL(f, import.meta.url);
+const seeds = files.map(f => `"/${f}":Uint8Array.from(atob("${readFileSync(at(f)).toString('base64')}"),c=>c.charCodeAt(0))`);
+const page = readFileSync(at(from), 'utf8');
+writeFileSync(at(to), page.replace('<script>', () => `<script>globalThis.loftBaseFS={${seeds.join(',')}};</script>\n<script>`));
+--- file p.loft
+struct Rec { r_key: text, r_n: integer }
+fn main() {
+  if (env_variable("MAKE_STORE") ?? "") != "" {
+    h: hash<Rec[r_key]> = [];
+    h["a"] = Rec { r_key: "a", r_n: 7 };
+    println("persist={store_persist_copy(h, "page.store")}");
+    return
+  }
+  q: hash<Rec[r_key]> = [];
+  ok = store_load(q, "page.store");
+  r = q["a"];
+  println("load={ok} read={r != null}");
+}
+--- loft 0 MAKE_STORE=1 --interpret p.loft
+persist=true
+--- loft 0 --native --html <d>/p.html p.loft
+wrote p.html (%%)
+--- node 0 <d>/seed.mjs p.html seeded.html page.store page.store.dschema
+--- node 0 tools/served_page.mjs <d> seeded.html --wait-ms 10000 --ready document.getElementById('out').textContent.includes('load=') --assert document.getElementById('out').textContent.trim().split('\n').pop()==='load=true%20read=true'
+ok
+--- node 0 tools/served_page.mjs <d> p.html --allow store_load --allow sidecar --allow . --wait-ms 10000 --ready document.getElementById('out').textContent.includes('load=') --assert document.getElementById('out').textContent.trim().split('\n').pop()==='load=false%20read=false'
+ok
+=== a_page_converts_a_store_of_an_older_layout
+--- needs node clang wasm-ld wasm-opt google-chrome
+--- file seed.mjs
+import {readFileSync, writeFileSync} from 'node:fs';
+const [from, to, ...files] = process.argv.slice(2), at = (f) => new URL(f, import.meta.url);
+const seeds = files.map(f => `"/${f}":Uint8Array.from(atob("${readFileSync(at(f)).toString('base64')}"),c=>c.charCodeAt(0))`);
+const page = readFileSync(at(from), 'utf8');
+writeFileSync(at(to), page.replace('<script>', () => `<script>globalThis.loftBaseFS={${seeds.join(',')}};</script>\n<script>`));
+--- file writer.loft
+struct Rec { r_key: text, r_n: integer }
+fn main() {
+  h: hash<Rec[r_key]> = [];
+  h["a"] = Rec { r_key: "a", r_n: 7 };
+  println("persist={store_persist_copy(h, "old.store")}");
+}
+--- file reader.loft
+struct Rec { r_key: text, r_n: integer, r_m: integer }
+fn main() {
+  q: hash<Rec[r_key]> = [];
+  ok = store_load(q, "old.store");
+  r = q["a"];
+  println("load={ok} read={r != null} n={r.r_n} m={r.r_m}");
+}
+--- loft 0 --interpret writer.loft
+persist=true
+--- loft 0 --interpret reader.loft
+load=true read=true n=7 m=0
+--- dir alone
+--- move reader.loft alone/reader.loft
+--- loft 0 @alone --native --html <d>/reader.html reader.loft
+wrote reader.html (%%)
+--- node 0 <d>/seed.mjs reader.html carried.html old.store old.store.dschema
+--- node 0 <d>/seed.mjs reader.html sidecar.html old.store.dschema
+--- node 0 tools/served_page.mjs <d> carried.html --wait-ms 10000 --ready document.getElementById('out').textContent.includes('load=') --assert document.getElementById('out').textContent.trim().split('\n').pop()==='load=true%20read=true%20n=7%20m=0'
+ok
+--- node 0 tools/served_page.mjs <d> sidecar.html --wait-ms 10000 --ready document.getElementById('out').textContent.includes('load=') --assert document.getElementById('out').textContent.trim().split('\n').pop()==='load=false%20read=false%20n=null%20m=null'
+ok
+=== c_shims_are_linked_into_the_module
+--- needs node cc wasi
+--- file run.mjs
+import fs from "node:fs";
+import { WASI } from "node:wasi";
+process.removeAllListeners("warning");
+const wasi = new WASI({ version: "preview1", args: ["p"], env: {}, preopens: {} });
+const { instance } = await WebAssembly.instantiate(fs.readFileSync(process.argv[2]), wasi.getImportObject());
+process.exitCode = wasi.start(instance);
+--- file w.loft
+use lcshim::*;
+fn main() {
+  v = [10, 20, 30];
+  out: vector<float> = [0.0, 0.0, 0.0];
+  shim_fill(out, 1500);
+  px = [Px { r: 1, g: 2, b: 3 }, Px { r: 0, g: 0, b: 255 }];
+  println("{shim_mod(17, 5)} {wrapped_owned(7)} {shim_sum(v)} {out} {shim_rgb_sum(px)}");
+}
+--- file two.loft
+use lcshim::*;
+use lcshim2::*;
+fn main() { println("{shim_mod(17, 5)} {shim2_len("wasm")}"); }
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg w.loft
+2 <shim-7> 140 [1.5,1.501,1.502] 66306
+--- loft 0 --native --native-wasm <d>/w.wasm --lib <loft>/tests/fixtures/c_abi/pkg w.loft
+--- node 0 <d>/run.mjs <d>/w.wasm
+2 <shim-7> 140 [1.5,1.501,1.502] 66306
+--- loft 0 --native --native-wasm <d>/two.wasm --lib <loft>/tests/fixtures/c_abi/pkg two.loft
+--- node 0 <d>/run.mjs <d>/two.wasm
+2 40
+=== a_page_speaks_to_a_server
+--- needs node clang wasm-ld wasm-opt
+--- file web.loft
+use web_natives;
+
+fn main() {
+  base = "http://127.0.0.1:PORT";
+  ws = "ws://127.0.0.1:PORT";
+  st = web_natives::http_do("GET", "{base}/bin", "", "");
+  b = web_natives::http_body();
+  println("BIN {st} {b.len()} {web_natives::byte_at(0, b)} {web_natives::byte_at(1, b)} {web_natives::byte_at(2, b)} {web_natives::byte_at(3, b)} {web_natives::byte_at(4, b)}");
+  h = web_natives::http_headers().to_lowercase();
+  println("HDR {h.contains("x-test: yes")}");
+  st = web_natives::http_do("POST", "{base}/echo", "hello", "X-Mine: v1\n");
+  println("POST {st} {web_natives::http_body()}");
+  st = web_natives::http_do("GET", "{base}/missing", "", "");
+  println("MISSING {st} {web_natives::http_body()}");
+  st = web_natives::http_do("GET", "http://127.0.0.1:1/x", "", "");
+  println("REFUSED {st}");
+  println("SIZE {web_natives::http_head_size("{base}/sized")}");
+  web_natives::pack_reset();
+  web_natives::pack_u8(0);
+  web_natives::pack_u8(255);
+  web_natives::pack_u16_le(258);
+  web_natives::pack_u32_le(4294967295);
+  p = web_natives::pack_take();
+  println("PACK {p.len()} {web_natives::byte_at(0, p)} {web_natives::byte_at(1, p)} {web_natives::byte_at(2, p)} {web_natives::byte_at(3, p)} {web_natives::byte_at(7, p)}");
+  c = web_natives::ws_connect("{ws}/ws");
+  sent = false;
+  got = "";
+  for i in 0..4000 {
+    if !sent { sent = web_natives::ws_client_send(c, "hi"); }
+    if sent && web_natives::ws_client_recv(c) {
+      got = "{web_natives::ws_client_message()} {web_natives::ws_client_opcode()}";
+      break;
+    }
+    web_natives::frame_yield();
+  }
+  println("WS {got}");
+  web_natives::ws_client_send_binary(c, p);
+  got = "";
+  for i in 0..4000 {
+    if web_natives::ws_client_recv(c) {
+      m = web_natives::ws_client_message();
+      got = "{web_natives::ws_client_opcode()} {m.len()} {web_natives::byte_at(1, m)} {web_natives::byte_at(2, m)}";
+      break;
+    }
+    web_natives::frame_yield();
+  }
+  println("WSBIN {got}");
+  web_natives::ws_client_close(c);
+  println("DONE");
+}
+--- file page.mjs
+import {spawnSync} from 'node:child_process';
+import {readFileSync, writeFileSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname, [loft, root] = process.argv.slice(2);
+writeFileSync(here + 'p.loft', readFileSync(here + 'web.loft', 'utf8').replaceAll('PORT', process.env.WN_PORT));
+const built = spawnSync(loft, ['--native', '--html', here + 'p.html', '--path', root + '/', '--lib', root + '/tests/fixtures', here + 'p.loft'], {encoding: 'utf8'});
+if (built.status !== 0) { console.log(built.stderr); process.exit(1); }
+const page = readFileSync(here + 'p.html', 'utf8'), at = page.indexOf('const wasmB64="') + 15;
+writeFileSync(here + 'p.wasm', Buffer.from(page.slice(at, page.indexOf('"', at)), 'base64'));
+const ran = spawnSync(process.execPath, ['--no-warnings', root + '/tools/wasm_ws_repro.mjs', here + 'p.wasm'], {encoding: 'utf8'});
+console.log(ran.stdout.split('\n').filter(l => /^(BIN|HDR|POST|MISSING|REFUSED|SIZE|PACK|WS|WSBIN|DONE)\b/.test(l)).join('\n'));
+if (ran.status !== 0) console.log(ran.stdout, ran.stderr);
+process.exit(ran.status);
+--- node 0 tools/web_test_server.mjs node <d>/page.mjs <self> <loft>
+BIN 200 5 65 0 255 66 10
+HDR true
+POST 200 POST hello v1
+MISSING 404 not here
+REFUSED 0
+SIZE 1234
+PACK 8 0 255 2 1 255
+WS echo:hi 1
+WSBIN 2 8 255 2
+DONE
+pongs 1 closes 1
+=== a_page_built_again_carries_what_its_libraries_declare
+--- needs wasi
+--- file app/loft.toml
+[package]
+name = "app"
+
+[dependencies]
+lib1 = { path = "../lib1" }
+--- file lib1/loft.toml
+[package]
+name = "lib1"
+
+[[embed]]
+path = "assets/two words.txt"
+
+[[font]]
+family = "LibFace"
+url = "fonts/LibFace.woff2"
+--- file- lib1/assets/two%20words.txt
+hello
+--- file lib1/src/lib1.loft
+pub fn w() -> text { file("assets/two words.txt").content() ?? "gone" }
+--- file app/src/app.loft
+use lib1;
+fn main() { println("got {lib1::w()}"); }
+--- loft 0 @app HOME=<d>/home LOFT_HOME=<d>/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 --html <d>/one.html src/app.loft
+%%%
+--- has one.html
+two words.txt
+LibFace.woff2
+--- loft 0 @app HOME=<d>/home LOFT_HOME=<d>/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 --html <d>/two.html src/app.loft
+%%%
+--- has two.html
+two words.txt
+LibFace.woff2

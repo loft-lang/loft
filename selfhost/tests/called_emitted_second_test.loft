@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — the C a program is made into: which rewrites wrote it, how often, and that the switch of each takes it away
+// while the program answers the same.
+// The cases are `said/calls_emitted.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the C and the listing a program is made into, how often each names a rewrite's call, and what the program prints.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_the_c_a_program_becomes_second() { called::part_holds("calls_emitted", 30, 1, 4); }

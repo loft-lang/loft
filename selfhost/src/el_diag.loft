@@ -1856,9 +1856,15 @@ fn walk_fn_syn_diags(
           break;
         }
       }
+      given: vector<text> = [];
       for fi in fields {
         match cx.p.nodes[fi]! {
-          SFieldInit { name: fnm, e: fe } => {
+          SFieldInit { at: fat, name: fnm, e: fe } => {
+            // `Parser::refuse_field_given_twice` (`@FR-E-Record`, loft#3674): a literal gives each field once.
+            if given.contains(fnm) {
+              el::diag_error(cx, fat, "the field `{fnm}` is given twice in this literal — keep one of the two");
+            }
+            given += [fnm];
             // `@FR-B-Ref-StoredRef`: a `&` is a field's value on the strength of the field's type
             // alone (a `reference<τ>`), whichever field of the literal it is.
             allow_ref = sd < 0;
@@ -2606,7 +2612,7 @@ pub fn hidden_import_cure(e: el::El, what: text, name: text) -> text {
       if bi.for_source == lib && !bi.star && len(bi.names) == 0 && bi.lib_source >= 0 {
         if el::exported(e, bi.lib_source, name) >= 0 || el::exported(e, bi.lib_source, "n_{name}") >= 0 {
           bq = qualifier_of(e, bi.lib_source);
-          return hidden_cure_text(e, what, name, via, bq, bq, bi.lib_source);
+          return hidden_cure_text(e, what, name, via, last_segment(bq), bq, bi.lib_source);
         }
       }
     }
@@ -2785,6 +2791,14 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
     diagnostics::fix_last_at(e.diags, "rename to `{s}`", "", "declarations · @F16", uv_at.line, uv_at.pos, size(name), s);
   } else {
     el::diag_error(e, e.at, "Unknown variable '{name}'");
+  }
+  // The name stands for a local that was never bound: the style is told of once in a function.
+  if is_all_upper_ident(name) {
+    style = "Variable '{name}' is UPPER_CASE — that style is reserved for constants";
+    from = el::def(e, e.context).position;
+    if !any(e.diags.entries, |d| { d.message == style && d.file == from.file && d.line >= from.line }) {
+      el::advise_past(e, "upper-case-local", e.at + 1, style);
+    }
   }
 }
 

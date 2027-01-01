@@ -20,7 +20,7 @@ fn test_what_is_logged() { called::holds("calls_logging", 10); }
 fn test_a_missing_name_and_its_package() { called::holds("calls_missing_names", 10); }
 
 // Which functions of a file are its tests, and what a test that leaves a store is told.
-fn test_which_functions_are_tests() { called::holds("calls_discovery", 9); }
+fn test_which_functions_are_tests() { called::holds("calls_discovery", 15); }
 
 // `loft symbols`, `loft def`, `loft hover`, `loft refs` and `loft tag`: what a file declares, and what is told of a name.
 fn test_what_is_told_of_a_name() { called::holds("calls_definitions", 10); }
@@ -30,7 +30,7 @@ fn test_a_test_run_warns_as_a_plain_one() { called::holds("calls_lints_in_tests"
 
 // What the author of a package or of a library beside the program is told of it: the style of each name, a store
 // that does not fit, the lints of the package's own modules, and which functions the tests entered (loft#3496).
-fn test_what_an_author_is_told() { called::holds("calls_authors", 13); }
+fn test_what_an_author_is_told() { called::holds("calls_authors", 14); }
 
 // A name another file declares: declared again here, imports away, or behind a bare `use`.
 fn test_what_is_said_of_a_name_of_another_file() { called::holds("calls_names", 10); }
@@ -59,9 +59,9 @@ fn test_what_is_warned_or_refused_in_two_wordings() { called::holds("calls_warne
 
 // What the two halves say in words of their own: a null put into a tuple, `&` where it does not belong, a type of a
 // library that is not imported, a copy that could not be a move, and what the stores hold.
-fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 16); }
+fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 19); }
 // A message about a value stands where the value ends, on its own line, as an editor shows it.
-fn test_where_a_message_stands() { called::holds("calls_places", 9); }
+fn test_where_a_message_stands() { called::holds("calls_places", 10); }
 
 
 fn test_a_warning_that_is_switched_off() { called::holds("calls_opt_outs", 3); }

@@ -950,3 +950,54 @@ Measured 2026-09-08 across the two-checkout join — three consecutive
 gates, each cancelled at a different first failure: a stale `doc/pkg` browser bundle, then a
 golden mismatch, then a whole-corpus keyed-store regression that had been present the entire
 time and was the serious one. Two full gates bought no information about it.
+
+## Three red nightly gates behind a green local gate
+
+- **Measured 2026-09-07, three at once.** A local `make ci` returned `ALL GATES PASSED`
+  (796 s) on a tip whose nightly had THREE red gates: `LOFT_POISON` (a nested tuple's
+  copy freed the source's vector), `debug-assertions` (attribute indices tagged as frame
+  variables in `Definition.returned`) and `ASan UAF/OOB (macos-latest)` (`pid_alive` knew
+  only procfs, so nothing was provably dead off Linux).  All three were regressions from
+  one join, all three were green on `main` the morning before it, and none is in the
+  local gate's path.  **So a green `make ci` is not evidence about POISON, the
+  debug-assertions gate, or any macOS leg** — the same shape as the shipped libraries,
+  which `make ci` also says nothing about ([REVALIDATE_LIBS.md](REVALIDATE_LIBS.md)).  Two of the three needed a
+  config the box cannot run at all (macOS) or does not build by default
+  (`-C debug-assertions=on`, which `[profile.dev.package.loft]` strips), so the way to
+  ask before a merge is `gh workflow run miri.yml --ref <branch>` — a dispatch runs the
+  FULL nightly set, wider than the push-triggered run that produced the reds.
+
+Measured 2026-09-09: **57 s** and **69 s**, 2011 tests each.  Run BOTH before pushing a change
+to shared store-lifetime or codegen machinery, because `make ci` arms neither and
+`find_problems --changed` arms neither — the class they cover is a freed store that is READ,
+which no ordinary run reports, and a frame slot nobody wrote.  A same-session regression was
+caught exactly here on the sibling branch: a per-arm capture release destroyed a record
+handed to the caller through a `&fn(…)` LINK, which no arm can witness, and `1443` read
+`0xBEEF` under poison while every other gate was green.
+
+## The cache budget before the saves moved to `main`
+
+Measured on run 36421513313 and main's 36420537678: a PR run saved **24.8 GB**, a main
+run **39 GB** (`Linux-cargo` 13.8, `macOS-cargo` 9.8, the corpus binaries 9.1, three
+advisory jobs' own `target` caches ~3.5 each). No run restored a cargo cache — every
+leg's `Build` compiled all 474 crates cold (331 s), and the release, wasm-rlib and
+warm-up steps rebuilt on top of that, **~14 of the ~24 min per leg before a test ran**.
+
+Of the other workflows the measured offenders were the nightly hygiene cache (3.3 GB), `macOS-v2-cargo`
+(6.1 GB from a branch push) and one 357 MB `branchgate` entry per pushed branch.
+
+## What fourteen nights cost, and what left the ordinary night
+
+Measured over the scheduled runs of 2026-12-18 to 2026-12-31, in machine minutes a night: `ci.yml` 678 and
+`miri.yml` 2,089.  636 of the 678 repeated the push run of the same commit.  Fourteen nights held ten commits;
+4f8ea80fb8 was tested five nights in a row.  Of the last 24 push runs of `ci.yml` on `main`, 14 held a macOS
+test leg that got no machine or was cancelled, which is why such a leg is asked again by itself.
+
+Four checks were never red in those nights: the C backend's poison sweep (199 minutes a night), and on macOS
+the ASan leak gate (55), the ASan sweep (38) and Miri (38).  They moved to Saturday.  Each had been red for
+a fault it found: the poison sweep last on 2026-11-19, the leak gate on macOS on the same day, Miri on macOS
+on 2026-10-23.  The ASan sweep on macOS was red often on pull requests, for a failed test each time and never
+for a report of ASan itself.
+
+`doc index hygiene (nightly)` in `miri.yml` ran the test that `ci.yml`'s job of that name runs, over the same
+programs, and went.

@@ -28,14 +28,13 @@ on:
       - 'Cargo.lock'
       - 'scripts/ship_compare.py'
       - '.github/workflows/ship-compare.yml'
-  schedule:
-    - cron: '20 2 * * 0'
   workflow_dispatch:
     inputs:
       only:
         description: 'The builds whose name holds this, as files/lil_vm or whole/cgen; nothing is compared then.'
         required: false
         default: ''
+  workflow_call:
 
 permissions:
   contents: read
@@ -211,8 +210,8 @@ jobs:
           BASE: ${{ github.base_ref || github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ship-compare.yml --branch "$BASE" \
-            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty') || run=
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ship-compare&per_page=100" \
+            --jq "[.artifacts[] | select(.workflow_run.head_branch == \"$BASE\" and (.expired | not))][0].workflow_run.id // empty") || run=
           if [ -n "$run" ] && gh run download "$run" -R "$GITHUB_REPOSITORY" -n ship-compare -D base; then
             echo "compared with run $run of $BASE"
           else

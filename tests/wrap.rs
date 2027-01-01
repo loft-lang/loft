@@ -1659,6 +1659,18 @@ fn run_test_inner(
     let (exp_errors, exp_ann_warns) = expected_annotations(&source);
     let (expect_fail, file_level_fail) = expect_fail_fns(&source);
     let _has_expected_errors = !exp_errors.is_empty();
+    // A suite cell's own runner (`loft --tests`) judges its refusals, claim by claim, on every
+    // commit.  This run asks what the programs do to one another in one process, so of such a
+    // cell it runs what is left and gives no second verdict on the refusals: two readings of the
+    // same headers drift apart, and a red here for a cell that passes there hides a real one.
+    let refusals_judged_elsewhere =
+        !exp_errors.is_empty() && entry.starts_with(common::corpus::suite_dir());
+    let judge = |lines: &[String]| {
+        if refusals_judged_elsewhere {
+            return Ok(());
+        }
+        check_diagnostics(lines, &expected, &exp_errors, &exp_ann_warns, true)
+    };
     let mut p = Parser::new();
     let (data, db) = cached_default();
     p.data = data;
@@ -1733,7 +1745,7 @@ fn run_test_inner(
             collected,
         );
         if depth == 0 {
-            check_diagnostics(collected, &expected, &exp_errors, &exp_ann_warns, true)?;
+            judge(collected)?;
         }
         return ran;
     }
@@ -1743,7 +1755,7 @@ fn run_test_inner(
     if had_errors {
         collected.extend(p.diagnostics.lines());
         if depth == 0 {
-            check_diagnostics(collected, &expected, &exp_errors, &exp_ann_warns, true)?;
+            judge(collected)?;
         }
         println!("  ok (errors consumed)");
         return Ok(());
@@ -1830,16 +1842,35 @@ fn run_test_inner(
     // clean parse, so they can only ever appear on the round that reaches here).
     collected.extend(diagnostics.lines());
     if depth == 0 {
-        check_diagnostics(collected, &expected, &exp_errors, &exp_ann_warns, true)?;
+        judge(collected)?;
     }
 
     // Discover all zero-parameter user functions as entry points.
-    let all_fns = entry_point_names(&p_data, start_def);
-    assert!(
-        !all_fns.is_empty(),
-        "no entry-point functions found in {}",
-        path
-    );
+    let mut all_fns = entry_point_names(&p_data, start_def);
+    // A program whose `main` answers a value is started like any other, and the answer released.
+    let main = p_data.def_nr("n_main");
+    if all_fns.is_empty()
+        && main != u32::MAX
+        && p_data.def(main).attributes().iter().all(|a| a.hidden)
+    {
+        all_fns.push("main".to_string());
+    }
+    if all_fns.is_empty() {
+        // Every function of the file was refused as it expects: nothing is left to run.
+        if depth > 0 {
+            println!("  ok (errors consumed)");
+            return Ok(());
+        }
+        // A suite cell of refusals only, and a file its neighbours import, have none.  The file has
+        // been compiled; `loft --tests` passes it the same way.
+        if entry.starts_with(common::corpus::suite_dir()) {
+            println!("  ok (no function to run)");
+            return Ok(());
+        }
+        return Err(Error::other(format!(
+            "no entry-point functions found in {path}"
+        )));
+    }
     // If `main` exists, run only `main` (it calls helpers internally).
     // Otherwise run all zero-param functions (fn test_* style).
     let fns = if all_fns.contains(&"main".to_string()) {

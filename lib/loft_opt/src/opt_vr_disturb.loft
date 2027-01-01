@@ -1380,6 +1380,28 @@ pub fn removes_facts(b: ir::Bundle) -> vector<text> {
   }]
 }
 
+// `@FR-B-Disturb` — does a view end where a function it is handed to disturbs its place?  `LOFT_NO_CALLEE_DISTURB`
+// withholds that half of the rule, so that a program can be run without it.
+pub fn enabled() -> boolean {
+  env_variable("LOFT_NO_CALLEE_DISTURB") == null
+}
+
+// `params_map` for the passes that refuse a program or keep a capture or a link: without the callee's half the
+// removals through a `&` parameter stay, which end a view all the same.
+pub fn callee_places(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> vector<DPlace> {
+  if enabled() {
+    return params_map(b, from, nulls: nulls);
+  }
+  out = Found { all: [], head: [for _ in b.data.definitions { -1 }], next: [] };
+  for ps in removes_facts(b) {
+    for p in ps.split(' ') {
+      slot = p as integer ?? continue;
+      _ = record(out, ps#index, slot, ANY, 0, 0, REMOVED, false, -1, false, false, false, ElemIdx {});
+    }
+  }
+  out.all
+}
+
 // `disturbed_params_map`: per loft function, the parameter places it disturbs, closed over the
 // call graph.  `from`: a pass that asks only about the calls made by the functions from there on
 // leaves out the functions no such call reaches.  `nulls`: with the slots a null is written into

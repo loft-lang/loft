@@ -313,7 +313,7 @@ fn constant_arg_needs_copy(e: el::El, vars: el_vars::Vars, callee: integer, nr: 
     return false;
   }
   cd = el::def(e, callee);
-  loft_defined = (starts_with(cd.name, "n_") || starts_with(cd.name, "t_") || cd.instance_of >= 0) && el::bodied(e, callee);
+  loft_defined = (binds::loft_named(cd.name) || cd.instance_of >= 0) && el::bodied(e, callee);
   if !loft_defined || nr >= len(cd.attributes) || cd.attributes[nr]!.value_const {
     return false;
   }
@@ -1005,8 +1005,13 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if starts_with(def.name, "Op") && one_plain_enum(types) {
       e.enum_number_asked = true;
     }
+    character_asked = e.character_number_asked;
+    if def.source == el::STD_SOURCE && starts_with(def.name, "Op") {
+      e.character_number_asked = true;
+    }
     c = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name), at: argument_at(e, vars, a#index, a.name));
     e.enum_number_asked = asked;
+    e.character_number_asked = character_asked;
     if c != null {
       // loft#1729, `@FR-R-Const`: a constant's view handed to a parameter the callee may write
       // travels as a copy (`constant_arg_needs_copy`, `materialize_collection_value`).

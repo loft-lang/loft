@@ -1262,7 +1262,7 @@ pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -
 
 // The children of every definition (`Data::children_of`: an enum's variants), those of `d` at
 // `list[start[d]..start[d + 1]]`, for a caller that asks `type_may_hold` often.
-pub struct Kids { pub start: vector<integer>, list: vector<integer> }
+pub struct Kids { pub start: vector<integer>, pub list: vector<integer> }
 
 pub fn no_kids() -> Kids {
   Kids { start: [], list: [] }
@@ -1290,7 +1290,7 @@ pub fn kids_of(b: ir::Bundle) -> Kids {
   Kids { start: start, list: list }
 }
 
-fn add_field_types(b: ir::Bundle, d: integer, work: vector<ir::TypeT>) {
+pub fn add_field_types(b: ir::Bundle, d: integer, work: vector<ir::TypeT>) {
   for a in b.data.definitions[d]!.attributes {
     if len(a.typedef) > 0 {
       work += [a.typedef[0]!];

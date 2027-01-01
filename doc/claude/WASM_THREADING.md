@@ -663,7 +663,7 @@ cargo test --test wrap wasm_dir
 #### CI integration
 
 Browser threading has its own workflow — **`.github/workflows/browser-threads.yml`**
-(`Browser threading`), which runs the five headless gates nightly at 05:00 UTC and on
+(`Browser threading`), which runs the five headless gates in the nightly run and on
 any PR touching the threading surface (`src/parallel.rs`, `src/wasm_threads.rs`,
 `wasm-sync/`, `doc/loft-thread.js`, `tests/wasm/`, …).  It installs what the rest of
 CI has no reason to carry: nightly + `rust-src` (the atomics std comes from

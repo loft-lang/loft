@@ -27,7 +27,8 @@
 
 const N = 16;
 
-fn path(tag: text) -> text { "{temp_dir() ?? "/tmp"}/loft_file_hold_{tag}.bin" }
+// A file of this run: two runs at one time have each a folder `dir` of their own.
+fn path(dir: text, tag: text) -> text { "{dir}/{tag}.bin" }
 
 /// `N` values `3 * i + base` as little-endian i16.
 fn write_i16(p: text, base: integer) {
@@ -37,8 +38,8 @@ fn write_i16(p: text, base: integer) {
   for i in 0..N { w += ((3 * i + base) as i16?) ?? (0 as i16); }
 }
 
-fn open(tag: text) -> File {
-  p = path(tag);
+fn open(dir: text, tag: text) -> File {
+  p = path(dir, tag);
   write_i16(p, -50);
   f = file(p);
   f#format = LittleEndian;
@@ -61,16 +62,16 @@ fn read_all(bf: File, n: integer) -> vector<integer> {
 }
 
 // h1 — the reader behind a helper, in a `while`: five values, the cursor after them.
-fn h1() {
-  f = open("h1");
+fn h1(dir: text) {
+  f = open(dir, "h1");
   v = read_all(f, 5);
   println("h1 {v} {f#after ?? -1} {f#offset ?? -1}");
   assert("{v}" == "[-50,-47,-44,-41,-38]" && f#after == 10 && f#offset == 8, "h1");
 }
 
 // h2 — the read written in a counted loop: all sixteen, the cursor at the end of the file.
-fn h2() {
-  f = open("h2");
+fn h2(dir: text) {
+  f = open(dir, "h2");
   out: vector<integer> = [];
   for _i in 0..N { out += [f#read(2) as i16 as integer]; }
   println("h2 {len(out)} {total(out)} {f#after ?? -1} {f#offset ?? -1}");
@@ -78,8 +79,8 @@ fn h2() {
 }
 
 // h3 — a `break` leaves the loop after the fifth read; the next read is the sixth value.
-fn h3() {
-  f = open("h3");
+fn h3(dir: text) {
+  f = open(dir, "h3");
   s = 0;
   for _i in 0..N {
     x = f#read(2) as i16 as integer;
@@ -102,8 +103,8 @@ fn first_over(bf: File, limit: integer) -> integer {
 }
 
 // h4 — a `return` from inside the loop: the caller sees the cursor after the third read.
-fn h4() {
-  f = open("h4");
+fn h4(dir: text) {
+  f = open(dir, "h4");
   x = first_over(f, -45);
   at = f#after ?? -1;
   was = f#offset ?? -1;
@@ -114,8 +115,8 @@ fn h4() {
 
 // h5 — twenty reads of sixteen values: four nulls, and the cursor stays at the end, where
 // the last read started.
-fn h5() {
-  f = open("h5");
+fn h5(dir: text) {
+  f = open(dir, "h5");
   s = 0;
   nulls = 0;
   for _i in 0..20 {
@@ -127,8 +128,8 @@ fn h5() {
 }
 
 // h6 — the cursor read inside the loop that moves it: 2 4 6 8.
-fn h6() {
-  f = open("h6");
+fn h6(dir: text) {
+  f = open(dir, "h6");
   s = 0;
   at: vector<integer> = [];
   for _i in 0..4 {
@@ -140,8 +141,8 @@ fn h6() {
 }
 
 // h7 — a seek inside the loop: the values at bytes 0, 8, 16 and 24.
-fn h7() {
-  f = open("h7");
+fn h7(dir: text) {
+  f = open(dir, "h7");
   out: vector<integer> = [];
   for k in 0..4 {
     f#after = k * 8;
@@ -163,8 +164,8 @@ fn read_and_ask(a: File, b: File) -> text {
 }
 
 // h8 — a second name for the same file record, asked for the cursor inside the loop.
-fn h8() {
-  f = open("h8");
+fn h8(dir: text) {
+  f = open(dir, "h8");
   r = read_and_ask(f, f);
   println("h8 {r}");
   assert(r == "-141 [2,4,6]", "h8");
@@ -173,8 +174,8 @@ fn h8() {
 fn where_is(bf: const File) -> integer { bf#after ?? -1 }
 
 // h9 — a call handed the file inside the loop sees the cursor after each read.
-fn h9() {
-  f = open("h9");
+fn h9(dir: text) {
+  f = open(dir, "h9");
   s = 0;
   at: vector<integer> = [];
   for _i in 0..3 {
@@ -186,8 +187,8 @@ fn h9() {
 }
 
 // h10 — the file already open when the loop starts: one read before it, four in it.
-fn h10() {
-  f = open("h10");
+fn h10(dir: text) {
+  f = open(dir, "h10");
   x = f#read(2) as i16 as integer;
   out: vector<integer> = [];
   for _i in 0..4 { out += [f#read(2) as i16 as integer]; }
@@ -197,24 +198,24 @@ fn h10() {
 
 // h11 — every width and sign, and the other byte order, each in its own loop over the
 // first bytes CE FF D1 FF D4 FF D7 FF …
-fn h11() {
-  a = open("h11a");
+fn h11(dir: text) {
+  a = open(dir, "h11a");
   u8s: vector<integer> = [];
   for _i in 0..4 { u8s += [a#read(1) as u8 as integer]; }
-  b = open("h11b");
+  b = open(dir, "h11b");
   i8s: vector<integer> = [];
   for _i in 0..4 { i8s += [b#read(1) as i8 as integer]; }
-  c = open("h11c");
+  c = open(dir, "h11c");
   u16s: vector<integer> = [];
   for _i in 0..2 { u16s += [c#read(2) as u16 as integer]; }
-  d = open("h11d");
+  d = open(dir, "h11d");
   d#format = BigEndian;
   be: vector<integer> = [];
   for _i in 0..2 { be += [d#read(2) as i16 as integer]; }
-  e = open("h11e");
+  e = open(dir, "h11e");
   i32s: vector<integer> = [];
   for _i in 0..2 { i32s += [e#read(4) as i32 as integer]; }
-  g = open("h11g");
+  g = open(dir, "h11g");
   i64s: vector<integer> = [];
   for _i in 0..2 { i64s += [g#read(8) as integer]; }
   println("h11 {u8s} {i8s} {u16s} {be} {i32s} {i64s}");
@@ -228,9 +229,9 @@ fn h11() {
 }
 
 // h12 — two files read in one loop: each keeps its own cursor.
-fn h12() {
-  f = open("h12a");
-  pb = path("h12b");
+fn h12(dir: text) {
+  f = open(dir, "h12a");
+  pb = path(dir, "h12b");
   write_i16(pb, 100);
   g = file(pb);
   g#format = LittleEndian;
@@ -246,8 +247,8 @@ fn h12() {
 }
 
 // h13 — an inner loop reads two values a row; the outer loop asks for the cursor after it.
-fn h13() {
-  f = open("h13");
+fn h13(dir: text) {
+  f = open(dir, "h13");
   rows: vector<integer> = [];
   at: vector<integer> = [];
   for _r in 0..3 {
@@ -266,8 +267,8 @@ struct Source {
 }
 
 // h15 — the file a field of a structure the loop also writes: read through a local name.
-fn h15() {
-  p = path("h15");
+fn h15(dir: text) {
+  p = path(dir, "h15");
   write_i16(p, -50);
   src = Source { input: file(p), count: 0 };
   g = &src.input;
@@ -282,8 +283,8 @@ fn h15() {
 }
 
 // h16 — two widths in one loop: an i16 then an i32, twice.
-fn h16() {
-  f = open("h16");
+fn h16(dir: text) {
+  f = open(dir, "h16");
   out: vector<integer> = [];
   for _i in 0..2 {
     out += [f#read(2) as i16 as integer];
@@ -294,8 +295,8 @@ fn h16() {
 }
 
 // h17 — a loop that runs no pass: a file never read has no position, an open one keeps its.
-fn h17() {
-  f = open("h17");
+fn h17(dir: text) {
+  f = open(dir, "h17");
   n = 0;
   s = 0;
   for _i in 0..n { s += f#read(2) as i16 as integer; }
@@ -307,8 +308,8 @@ fn h17() {
 }
 
 // h18 — the helper's value masked where it is read: CE D1 D4 D7.
-fn h18() {
-  f = open("h18");
+fn h18(dir: text) {
+  f = open(dir, "h18");
   s = 0;
   for _i in 0..4 { s += read_one(f) & 255; }
   println("h18 {s} {f#after ?? -1}");
@@ -316,8 +317,8 @@ fn h18() {
 }
 
 // h20 — a `continue` past the odd values of the first eight.
-fn h20() {
-  f = open("h20");
+fn h20(dir: text) {
+  f = open(dir, "h20");
   s = 0;
   for _i in 0..8 {
     x = f#read(2) as i16 as integer;
@@ -329,10 +330,10 @@ fn h20() {
 }
 
 // h23 — the variable names another file on each outer pass; the inner loop reads two.
-fn h23() {
-  pa = path("h23a");
+fn h23(dir: text) {
+  pa = path(dir, "h23a");
   write_i16(pa, -50);
-  pb = path("h23b");
+  pb = path(dir, "h23b");
   write_i16(pb, 100);
   s = 0;
   ends: vector<integer> = [];
@@ -358,8 +359,8 @@ fn own_first_over(p: text, limit: integer) -> integer {
 
 // h24 — the function owns the file and returns from inside the loop: the return releases
 // the file, which is a use of it in the loop.  Limits -45, -42, … find -44, -41, -38, -35, -32.
-fn h24() {
-  p = path("h24");
+fn h24(dir: text) {
+  p = path(dir, "h24");
   write_i16(p, -50);
   s = 0;
   for k in 0..5 { s += own_first_over(p, -45 + k * 3); }
@@ -378,8 +379,8 @@ fn row_sums(p: text) -> iterator<integer> {
 }
 
 // h25 — a generator reads two values a step, in a loop of its own between two yields.
-fn h25() {
-  p = path("h25");
+fn h25(dir: text) {
+  p = path(dir, "h25");
   write_i16(p, -50);
   out: vector<integer> = [];
   #ends "row_sums yields once per row in 0..3: three values"
@@ -389,7 +390,11 @@ fn h25() {
 }
 
 fn main() {
-  h1(); h2(); h3(); h4(); h5(); h6(); h7(); h8(); h9(); h10(); h11(); h12(); h13();
-  h15(); h16(); h17(); h18(); h20(); h23(); h24(); h25();
+  dir = "{temp_dir() ?? "/tmp"}/loft_file_hold_{now()}_{ticks()}";
+  assert(mkdir_all(dir).ok(), dir);
+  h1(dir); h2(dir); h3(dir); h4(dir); h5(dir); h6(dir); h7(dir); h8(dir); h9(dir); h10(dir); h11(dir); h12(dir); h13(dir);
+  h15(dir); h16(dir); h17(dir); h18(dir); h20(dir); h23(dir); h24(dir); h25(dir);
+  for name in list_dir(dir) ?? [] { _ = delete("{dir}/{name}"); }
+  _ = rmdir(dir);
   println("ok");
 }

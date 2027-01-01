@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A store image has none of the holes its collections had, keeps its data when it is laid out anew, and shows no trace of
+// what was read (doc/claude/DATABASE_STORES.md).  The programs are in `tests/scripts/`, for each says what it holds;
+// `images_test.loft` has the runs that read what another wrote.
+//
+// CHANNEL: what each run prints, and the size and the bytes of the file.
+// WITNESS: the run whose answer is another, by mode.
+// HOLDS: every program, interpreted and built.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use image_files;
+use said;
+
+// The image of a collection full of holes has none, is the one a fresh build writes, and writing it again and
+// again does not let it grow; and both roads agree on every size.  (The time each took ends a row.)
+fn test_an_image_has_no_holes() {
+  seen = "";
+  for how in ["--interpret", "--native"] {
+    d = image_files::scratch();
+    r = image_files::ran(how, "{image_files::scripts()}/store_rebuild_b1.loft", ["LOFT_PERSIST_TEST_PATH={d}/m", "B1_SHAPE=full"]);
+    rows = "";
+    for l in r.stdout.split('\n') { if l.contains(" count ") && l.contains(" bytes ") { rows += "{l[..l.find(" us ") ?? size(l)]}\n"; } }
+    for tag in ["rebuilt", "rebuilt2", "rebuilt3", "fresh"] {
+      for key in ["count", "sum", "xor", "bytes"] {
+        got = image_files::field(rows, "{tag} ", key);
+        assert(got != "" && got == image_files::field(rows, "fragmented ", key), "{how}: {key} of {tag}: {rows}");
+      }
+    }
+    assert(seen == "" || seen == rows, "{how}: {rows}, not {seen}");
+    seen = rows;
+    said::clear_dir(d);
+  }
+}
+
+// What is loaded is laid out anew, or is not when asked: the same data either way, and it takes writes.
+fn test_an_image_laid_out_anew_keeps_its_data() {
+  for how in ["--interpret", "--native"] {
+    for other in ["LOFT_TIMEOUT=60", "LOFT_NO_COMPACT_ON_LOAD=1"] {
+      d = image_files::scratch();
+      r = image_files::ran(how, "{image_files::scripts()}/store_compact_b2.loft", ["LOFT_PERSIST_TEST_PATH={d}/c", "B2_SHAPE=rich", other]);
+      for key in ["count", "sum", "xor"] {
+        got = image_files::field(r.stdout, "loaded", key);
+        assert(got != "" && got == image_files::field(r.stdout, "source", key), "{how} {other}: {key}: {r.stdout}");
+      }
+      for l in r.stdout.split('\n') { if l.starts_with("loaded") { assert(l.ends_with("sound true"), "{how} {other}: {l}"); } }
+      assert(!r.stdout.contains("FAIL") && r.stdout.contains("root_ref label label-7") && r.stdout.contains("old label-13"), "{how} {other}: {r.stdout}");
+      said::clear_dir(d);
+    }
+    d = image_files::scratch();
+    r = image_files::ran(how, "{image_files::scripts()}/store_compact_b2.loft", ["LOFT_PERSIST_TEST_PATH={d}/c", "B2_SHAPE=refuse"]);
+    assert(r.stdout.contains("refuse write true") && r.stdout.contains("refuse count 30 links 406 sound true"), "{how}: {r.stdout}");
+    r = image_files::ran(how, "{image_files::scripts()}/store_compact_b2.loft", ["LOFT_PERSIST_TEST_PATH={d}/c", "B2_SHAPE=foreign"]);
+    assert(r.stdout.contains("foreign write false"), "{how}: {r.stdout}");
+    said::clear_dir(d);
+  }
+}
+
+// The rows of the count of stores after line `marker`: what each collection takes.
+fn taken(said: text, marker: text) -> text {
+  here = false;
+  out = "";
+  for l in said.split('\n') {
+    if l.starts_with("census") { here = l.starts_with(marker); }
+    if here && (l.contains("type hash<") || l.contains("type spatial<")) { out += "{l[(l.find("MB") ?? 0)..]}\n"; }
+  }
+  out
+}
+
+// To read a collection forty times more takes nothing in its store, however a loop over it ends.
+fn test_a_read_takes_nothing_in_the_store() {
+  for how in ["--interpret", "--native"] {
+    for mode in ["memory", "exits"] {
+      d = image_files::scratch();
+      r = image_files::ran(how, "{image_files::scripts()}/store_iter_scratch.loft", ["LOFT_PERSIST_TEST_PATH={d}/s.store", "LOFT_HASH_SEED=727", "MODE={mode}", "N=2000", "PASSES=40"]);
+      one = taken(r.stdout, "census one");
+      assert(one != "" && one == taken(r.stdout, "census many") && !r.stdout.contains("FAIL"), "{how} {mode}: {r.stdout}");
+      said::clear_dir(d);
+    }
+  }
+}

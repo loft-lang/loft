@@ -1062,3 +1062,120 @@ warning: `null` is stored into the local `m` of the non-null scalar type `intege
   |                ^
 --- has s.ledger?
 (no such file)
+=== a_number_that_does_not_fit_a_named_type_is_refused
+--- file lit.loft
+fn main() { x = 300 as u8; println("{x}"); }
+--- file dyn.loft
+fn main() { a: integer = 300; x = a as u8; println("{x}"); }
+--- loft 3 --check lit.loft
+error: narrowing cast from integer to u8 may not fit at runtime; use `u8?` for a checked cast (value or null), give it a fallback with `as u8 ?? <value>`, or mask it first, `(<value> & 255) as u8`
+  --> lit.loft:1:27|21
+  |
+1 | fn main() { x = 300 as u8; println("{x}"); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --check dyn.loft
+error: narrowing cast from integer to u8 may not fit at runtime; use `u8?` for a checked cast (value or null), give it a fallback with `as u8 ?? <value>`, or mask it first, `(<value> & 255) as u8`
+  --> dyn.loft:1:43|37
+  |
+1 | fn main() { a: integer = 300; x = a as u8; println("{x}"); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 LOFT_NO_DN4=1 --check lit.loft
+error: narrowing cast from integer to u8 may not fit at runtime; use `u8?` for a checked cast (value or null), give it a fallback with `as u8 ?? <value>`, or mask it first, `(<value> & 255) as u8`
+  --> lit.loft:1:27|21
+  |
+1 | fn main() { x = 300 as u8; println("{x}"); }
+%%^
+
+error: aborting due to 1 previous error
+=== a_value_placed_twice_is_refused
+--- file p.loft
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn main() { c = mk(1); s1 = S { h: c }; s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+--- loft 3 --check --interpret p.loft
+warning[double-move]: `c` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE
+  --> p.loft:5
+  |
+5 | fn main() { c = mk(1); s1 = S { h: c }; s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+  | ^
+
+error[read-after-move]: `c` is read after its value moved at line 5 — the structure it moved into releases it now
+  --> p.loft:5
+  |
+5 | fn main() { c = mk(1); s1 = S { h: c }; s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+  | ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- or
+warning[double-move]: `c` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE
+  --> p.loft:5
+  |
+5 | fn main() { c = mk(1); s1 = S { h: c }; s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+  | ^
+
+error[read-after-move]: `c` is read after its value moved at line 5 — the structure it moved into releases it now
+  --> p.loft:5:53
+  |
+5 | fn main() { c = mk(1); s1 = S { h: c }; s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+  |                                                     ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+=== a_sorted_list_without_a_key_is_refused
+--- file p.loft
+fn main() { s: sorted<integer> = [5, 1, 3]; println("{s[0]?}"); }
+--- loft 3 --check p.loft
+error: Expect token [
+  --> p.loft:1:31
+  |
+1 | fn main() { s: sorted<integer> = [5, 1, 3]; println("{s[0]?}"); }
+  |                               ^
+
+error: Expect token ]
+  --> p.loft:1:31
+  |
+1 | fn main() { s: sorted<integer> = [5, 1, 3]; println("{s[0]?}"); }
+  |                               ^
+
+error: a keyed collection needs at least one key field — `[]` names none, so every record would share one key; name the field to key on, as in `hash<Row[id]>`, or hold the records in a `vector<…>`
+  --> p.loft:1:31
+  |
+1 | fn main() { s: sorted<integer> = [5, 1, 3]; println("{s[0]?}"); }
+  |                               ^
+
+error: cannot store integer elements in a vector<integer>
+  --> p.loft:1:37
+  |
+1 | fn main() { s: sorted<integer> = [5, 1, 3]; println("{s[0]?}"); }
+  |                                     ^
+
+error: cannot store integer elements in a vector<integer>
+  --> p.loft:1:40
+  |
+1 | fn main() { s: sorted<integer> = [5, 1, 3]; println("{s[0]?}"); }
+  |                                        ^
+
+error: cannot store integer elements in a vector<integer>
+  --> p.loft:1:43
+  |
+1 | fn main() { s: sorted<integer> = [5, 1, 3]; println("{s[0]?}"); }
+  |                                           ^
+
+error: aborting due to 6 previous errors
+--- or
+error: a keyed collection needs at least one key field — `[]` names none, so every record would share one key; name the field to key on, as in `hash<Row[id]>`, or hold the records in a `vector<…>`
+  --> p.loft:1:16
+  |
+1 | fn main() { s: sorted<integer> = [5, 1, 3]; println("{s[0]?}"); }
+  |                ^
+
+error: aborting due to 1 previous error

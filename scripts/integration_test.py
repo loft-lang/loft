@@ -249,7 +249,7 @@ class Integration(unittest.TestCase):
         loft = os.path.join(self.mine, "target", "release", "loft")
         self.assertEqual(self.logged(), [
             "lil_tools_fetch.py loft", f"after.py join --since {base}",
-            f"loft-suite run --loft {loft} --mode both-c --exact @FR-B-Mine", f"walk_census.py --changed {base}",
+            f"loft-suite run --loft {loft} --mode both-c --exact @FR-B-Mine", f"walk_census.py --base {base}",
             f"lil_check.py --loft {loft} --changed {base}"])
 
     def test_an_offer_holds_both_commits_the_issues_and_the_runs(self):

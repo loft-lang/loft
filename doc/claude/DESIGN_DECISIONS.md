@@ -94,6 +94,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C206](DESIGN_DECISIONS_SYNTAX.md#c206--a-number-on-the-left-of-an-operator-is-written-by-the-type-on-its-right) — A number on the left of an operator is written by the type on its right
 - [C209](DESIGN_DECISIONS_SYNTAX.md#c209--a-qualifier-names-only-a-library-its-file-reaches-through-its-uses) — A qualifier names only a library its file reaches through its `use`s
 - [C215](DESIGN_DECISIONS_SYNTAX.md#c215--a-construction-whose-result-a-reader-would-guess-wrong-is-refused-with-a-plain-way-out) — A construction whose result a reader would guess wrong is refused, with a plain way out
+- [C221](DESIGN_DECISIONS_SYNTAX.md#c221--a-name-that-still-exists-is-not-declared-again) — A name that still exists is not declared again
 - [C220](DESIGN_DECISIONS_SYNTAX.md#c220--what-a-call-puts-a-closure-in-does-not-outlive-the-closure-it-calls) — What a call puts a closure in does not outlive the closure it calls
 - [C219](DESIGN_DECISIONS_SYNTAX.md#c219--a-function-answers-a-closure-it-was-given-or-one-it-makes-never-either) — A function answers a closure it was given or one it makes, never either
 - [C218](DESIGN_DECISIONS_SYNTAX.md#c218--a-closure-over-a-closure-has-one-name-and-so-has-the-closure-it-calls) — A closure over a closure has one name, and so has the closure it calls
@@ -197,5 +198,6 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C179](DESIGN_DECISIONS_PLATFORM.md#c179--lock-is-removed-a-value-is-made-read-only-by-const-refused-when-the-program-is-built) — `#lock` is removed: a value is made read-only by `const`, refused when the program is built
 - [C214](DESIGN_DECISIONS_PLATFORM.md#c214--a-package-is-refused-to-its-own-author-for-a-name-its-lofttoml-may-not-hold) — A package is refused, to its own author, for a name its `loft.toml` may not hold
 - [C197](DESIGN_DECISIONS_PLATFORM.md#c197--file_map-trusts-other-programs-not-to-change-the-file-while-its-vector-lives) — `file_map` trusts other programs not to change the file while its vector lives
+- [C222](DESIGN_DECISIONS_PLATFORM.md#c222--self-update-follows-the-kind-of-loft-that-runs-a-version-by-name-is-the-users-choice) — `self-update` follows the kind of loft that runs; a version by name is the user's choice
 - [C180](DESIGN_DECISIONS_OWNERSHIP.md#c180--a-closure-that-outlives-the-owner-of-a-parameter-it-captured-takes-that-store-over) — A closure that outlives the owner of a parameter it captured takes that store over
 - [C211](DESIGN_DECISIONS_OWNERSHIP.md#c211--a-closure-made-in-a-loop-is-not-kept-past-its-pass-where-every-pass-shares-a-closure-it-calls) — A closure made in a loop is not kept past its pass where every pass shares a closure it calls

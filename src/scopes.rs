@@ -235,7 +235,7 @@ pub use reshape_refusals::{ReshapeRefusal, reshape_refusals};
 pub(crate) use returns::return_has_null_arm;
 pub use stored_refs::{
     Evacuation, Hoist, HomeRemoval, Place, PlaceOps, apply_places, borrowing, insert_evacuations,
-    insert_hoists, insert_home_removals, keep_placed_results, stored_reference_homes,
+    insert_hoists, insert_home_removals, keep_answers, keep_placed_results, stored_reference_homes,
 };
 use value_struct::value_struct_copy;
 pub(crate) use view_walk::{hands_to_code, link_set_repoints, plain_bind};
@@ -1011,6 +1011,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
+    // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
+    crate::answer_copies::copy_before_releases(data, &fresh);
     fresh.extend(crate::variants::rewrite_program(data, database, &fresh));
     // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
     // the passes below bind the author's names apart, and add reads of their own (releases,
@@ -1636,12 +1638,12 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     #[cfg(debug_assertions)]
     {
         crate::variables::validate_slots(
-            &data.definitions[d_nr as usize].variables,
+            &data.bodies[d_nr as usize].variables,
             data,
             d_nr,
             true, // V2 is scope-blind — skip I7 (zone-frame invariant).
         );
-        crate::variables::validate_alignment(&data.definitions[d_nr as usize].variables);
+        crate::variables::validate_alignment(&data.bodies[d_nr as usize].variables);
     }
 }
 

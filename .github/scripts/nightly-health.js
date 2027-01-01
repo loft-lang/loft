@@ -7,11 +7,11 @@
 // finishes, so the verdict lands on the PR without waiting for its next CI run.
 //
 // What it reports for the nightly (`miri.yml`): the nightly dispatched on the PR's OWN head
-// commit when one exists, otherwise main's latest.  A PR's own CI skips exactly the nightly
-// jobs that are heavy (the platform C sweeps, the poison and release-gate sweeps, valgrind,
-// the toolchain matrix), so main's latest says nothing about whether this PR fixes or breaks
-// them; the dispatched run does.  A push after the dispatch moves the head, and the report
-// falls back to main's run rather than show a verdict about other code
+// commit when one exists, and always the latest run of `nightly.yml` on main.  A PR's own CI skips
+// exactly the nightly jobs that are heavy (the platform C sweeps, the poison and release-gate
+// sweeps, valgrind, the toolchain matrix), so main's latest says nothing about whether this PR
+// fixes or breaks them; the dispatched run does.  A push after the dispatch moves the head, and
+// the report leaves that run out rather than show a verdict about other code
 // (DEVELOPMENT.md § The PR-head nightly).
 
 const MARKER = '<!-- nightly-status-comment -->';
@@ -33,9 +33,10 @@ async function report({ github, context, core }, { prNumber, headSha, failOnRed 
   const { owner, repo } = context.repo;
   let attention = '';
   try {
-    const runJobs = async (run) => (await github.rest.actions.listJobsForWorkflowRun({
-      owner, repo, run_id: run.id, per_page: 100,
-    })).data.jobs.filter((j) => j.name !== REPORT_JOB);
+    const runJobs = async (run) => (await github.paginate(
+      github.rest.actions.listJobsForWorkflowRun,
+      { owner, repo, run_id: run.id, per_page: 100 },
+    )).filter((j) => j.name !== REPORT_JOB);
     // Ask for a WINDOW and pick the newest in it, rather than trusting position 0 of a
     // one-item page: the run-list endpoint can answer a STALE window at small `per_page`, and
     // the staleness drifts (owner-measured: `per_page=1` once handed back a run twelve days
@@ -49,7 +50,7 @@ async function report({ github, context, core }, { prNumber, headSha, failOnRed 
       })).data.workflow_runs);
     const sections = [];
 
-    // The nightly: the run dispatched on this PR's head, else main's latest.
+    // The nightly dispatched on this PR's head.
     const onHead = headSha ? newest((await github.rest.actions.listWorkflowRuns({
       owner, repo, workflow_id: 'miri.yml', head_sha: headSha,
       event: 'workflow_dispatch', per_page: 10,
@@ -70,42 +71,26 @@ async function report({ github, context, core }, { prNumber, headSha, failOnRed 
           + ran.map((j) => `${icon(j.conclusion)} ${j.name}`).join(' · ')
           + ` — ${link}`);
       }
-    } else {
-      const miri = await latestOnMain('miri.yml', {});
-      if (miri) {
-        const jobs = await runJobs(miri);
-        if (jobs.some(isBad)) attention = 'the latest nightly on main';
-        sections.push(`**miri nightly on main** (${miri.created_at.slice(0, 10)}): `
-          + jobs.map((j) => `${icon(j.conclusion)} ${j.name}`).join(' · ')
-          + ` — [run #${miri.run_number}](${miri.html_url})`);
-      }
     }
-    // @PLN117 browser-threading gates (browser-threads.yml, nightly + on threading-surface
-    // pushes) — the only place `par` on real Web Worker threads is proven, so a red there is
-    // invisible anywhere else.  A missing workflow (not on main, renamed) is skipped rather
-    // than losing the whole report to a 404.
-    let threads = null;
-    try { threads = await latestOnMain('browser-threads.yml', {}); } catch (e) { /* absent */ }
-    if (threads) {
-      const jobs = await runJobs(threads);
-      if (jobs.some(isBad)) attention ||= 'the latest browser-threading run on main';
-      sections.push(`**browser threading** (${threads.created_at.slice(0, 10)}): `
-        + jobs.map((j) => `${icon(j.conclusion)} ${j.name}`).join(' · ')
-        + ` — [run #${threads.run_number}](${threads.html_url})`);
-    }
-    // Scheduled daily full-matrix CI — the only place Windows runs.  About twenty jobs, so
-    // name the failures and count the rest.
-    const daily = await latestOnMain('ci.yml', { event: 'schedule' });
-    if (daily) {
-      const jobs = await runJobs(daily);
-      const bad = jobs.filter(isBad);
-      if (bad.length) attention ||= 'the latest daily CI on main';
-      const okCount = jobs.filter((j) => j.conclusion === 'success').length;
-      sections.push(`**daily full CI incl. Windows** (${daily.created_at.slice(0, 10)}): `
-        + (bad.length
-          ? `${bad.map((j) => `❌ ${j.name}`).join(' · ')} · ✅ ${okCount} green`
-          : `✅ all ${okCount} jobs`)
-        + ` — [run #${daily.run_number}](${daily.html_url})`);
+    // The nightly run on main (nightly.yml): about two hundred jobs, so each part says how many are
+    // green and names the red ones.  Missing before its first run, which must not lose the rest.
+    let night = null;
+    try { night = await latestOnMain('nightly.yml', {}); } catch (e) { /* absent */ }
+    if (night) {
+      const parts = new Map();
+      (await runJobs(night)).forEach((j) => {
+        const at = j.name.indexOf('.yml / ');
+        if (at < 0 || j.conclusion === 'skipped') return;
+        const part = j.name.slice(0, at);
+        parts.set(part, [...(parts.get(part) || []), { ...j, name: j.name.slice(at + 7) }]);
+      });
+      if (night.conclusion !== 'success') attention ||= 'the latest nightly on main';
+      sections.push(`**nightly on main** (${night.created_at.slice(0, 10)}, [run #${night.run_number}](${night.html_url})):`
+        + [...parts].map(([part, jobs]) => {
+          const bad = jobs.filter(isBad);
+          return `\n- ${part}: ${bad.map((j) => `❌ ${j.name} · `).join('')}`
+            + `✅ ${jobs.filter((j) => j.conclusion === 'success').length} of ${jobs.length}`;
+        }).join(''));
     }
     const body = sections.length
       ? `${MARKER}\n🌙 **Nightly health**: ${attention ? '⚠️ needs attention' : 'all clear'}\n\n`

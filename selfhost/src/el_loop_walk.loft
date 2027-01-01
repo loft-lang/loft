@@ -351,18 +351,16 @@ pub fn body_read(e: el::El, vars: el_vars::Vars, n: integer, code: ir::Node) {
 // only when a body hands its collection to a call, and before any promotion renumbers a call's
 // arguments, so a recorded body and its callees agree.
 pub fn decide(e: el::El) {
-  dmap: vector<opt_vr_disturb::DPlace> = [];
-  have_map = false;
+  changed = Changed { places: [], first: [], next: [] };
   for w in e.loop_walks {
     p = opt_vr_disturb::Place { v: w.v, f: w.f, depth: w.depth };
     code = walked_body(e, w.code, p);
     grows = body_grows(e.b, el::body(e, w.d).variables, code, p);
     if !grows && hands(e.b, code, p) {
-      if !have_map {
-        dmap = opt_vr_disturb::params_map(e.b);
-        have_map = true;
+      if len(changed.first) == 0 {
+        changed = by_function(e.b, opt_vr_disturb::params_map(e.b));
       }
-      grows = calls_grow(e.b, dmap, code, p);
+      grows = calls_grow(e.b, changed, code, p);
     }
     if grows {
       if !w.marked {
@@ -373,6 +371,26 @@ pub fn decide(e: el::El) {
     }
   }
   e.loop_walks = [];
+}
+
+// What every function changes of its parameters, by function: `first` holds the first of a
+// function's places in `places` and `next` the one after each, -1 where there is none.
+struct Changed {
+  places: vector<opt_vr_disturb::DPlace>,
+  first: vector<integer>,
+  next: vector<integer>,
+}
+
+fn by_function(b: ir::Bundle, places: vector<opt_vr_disturb::DPlace>) -> Changed {
+  first = [for _ in b.data.definitions { -1 }];
+  next = [for _ in places { -1 }];
+  for dp in places {
+    if dp.d >= 0 && dp.d < len(first) {
+      next[dp#index] = first[dp.d]!;
+      first[dp.d] = dp#index;
+    }
+  }
+  Changed { places: places, first: first, next: next }
 }
 
 // `body_grows`: the body's own growth of the walked place — each place grown is kept as the
@@ -427,11 +445,15 @@ fn hands(b: ir::Bundle, n: ir::Node, p: opt_vr_disturb::Place) -> boolean {
 // `calls_grow`: a callee's growth of the walked place through the argument the body hands it,
 // composed onto that argument (`compose_param_at`); a call through a function value handed the
 // place counts too, since the compiler cannot see into one.
-fn calls_grow(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, n: ir::Node, p: opt_vr_disturb::Place) -> boolean {
+fn calls_grow(b: ir::Bundle, changed: Changed, n: ir::Node, p: opt_vr_disturb::Place) -> boolean {
   match loop_shape::unspan(n) {
     NdCall { def_nr, args } => {
-      for dp in dmap {
-        if dp.d == def_nr && (dp.opaque || dp.grows) && dp.slot >= 0 && dp.slot < len(args) {
+      at = changed.first[def_nr] ?? -1;
+      #ends "each place of a function is in its chain once"
+      while at >= 0 {
+        dp = &changed.places[at]!;
+        at = changed.next[at]!;
+        if (dp.opaque || dp.grows) && dp.slot >= 0 && dp.slot < len(args) {
           base = opt_vr_disturb::call_arg_place(b, args[dp.slot]!);
           if base.v >= 0 {
             q = opt_vr_disturb::compose(base, dp.f, dp.depth);
@@ -454,7 +476,7 @@ fn calls_grow(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, n: ir::Node, 
     _ => {}
   }
   for c in el_ir::children(n) {
-    if calls_grow(b, dmap, c, p) {
+    if calls_grow(b, changed, c, p) {
       return true;
     }
   }

@@ -5,7 +5,7 @@
 // others, used again, and never run once another could have written it.
 //
 // CHANNEL: what the program prints and what `loft` says; the owner's rights on the files, by a shell.
-// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --no-warnings
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib selfhost/src --no-warnings
 use kept_files::(told, on_windows);
 
 fn has(lines: const vector<text>, part: text) -> boolean {

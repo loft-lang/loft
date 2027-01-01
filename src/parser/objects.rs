@@ -758,7 +758,7 @@ impl Parser {
         if self.took_part_in_a_closure(old) {
             return true;
         }
-        if tp.is_unknown() || self.vars.is_declared(old) {
+        if tp.is_unknown() || self.vars.is_argument(old) {
             return false;
         }
         if self.first_pass {
@@ -946,7 +946,39 @@ impl Parser {
     /// known value type.
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
         self.took_part_in_a_closure(old)
-            || self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
+            || self.first_pass && !self.vars.is_argument(old) && self.vars.tp(old).is_unknown()
+    }
+
+    /// `body_local_binding` for the ended binding `old` (loft#1145): this loop's own binding of the
+    /// name, at type `tp`, bound here.
+    pub(crate) fn loop_rebind(&mut self, old: u16, tp: &Type) -> u16 {
+        // The SOURCE spelling, not the bound one.  A variable already split once is
+        // named `e#b1`, and registering the next split under that would key the third
+        // loop by a name no `names` lookup ever asks for — measured: two loops worked
+        // and the third re-typed the second's binding.  `#` cannot occur in a loft
+        // identifier, so the prefix before `#b` is exactly what the program wrote.
+        self.rebound_at.remove(&(self.context, old));
+        let bound = self.vars.name(old).to_string();
+        let name = bound.split("#b").next().unwrap_or(&bound).to_string();
+        let v = self.vars.body_local_binding(
+            crate::variables::VarName::new(&name, self.vars.name_kind(old)),
+            old,
+            tp,
+            &mut self.lexer,
+        );
+        // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
+        // binding never ended, and a later loop could not take the spelling for its
+        // variable ("shadows a local still in scope").
+        self.record_binding(v);
+        // The store's target from here on, so it is the one this `=` defines.  The write
+        // below marks the name's FIRST resolution, which is the ended binding: a split
+        // first met on pass 2 — two loops whose values differ only in absence, which pass
+        // 1 cannot see yet — left the new binding undefined, and every read of it was
+        // "Unknown variable 'l#b1'".
+        if !self.first_pass {
+            self.vars.defined(v);
+        }
+        v
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
@@ -7660,6 +7692,20 @@ impl Parser {
         )
     }
 
+    /// `@FR-E-Record` — a literal gives each field once: a second value under the same name
+    /// replaced the first, or joined it in a list, without a word (loft#3674).
+    fn refuse_field_given_twice(&mut self, given: bool, field: &str, pos: &crate::lexer::Position) {
+        if given && !self.first_pass {
+            self.lexer.pos_diagnostic(
+                Level::Error,
+                pos,
+                &format!(
+                    "the field `{field}` is given twice in this literal — keep one of the two"
+                ),
+            );
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_object_field(
         &mut self,
@@ -7673,6 +7719,7 @@ impl Parser {
         // Accept bare identifiers (`field: expr` and `@FR-E-Record` shorthand `field`) and
         // JSON-style quoted strings (`"field": expr`) as field names.
         let field_link = self.lexer.link();
+        let field_pos = self.lexer.peek().position;
         let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
             (id, true)
         } else if let Some(s) = self.lexer.has_cstring() {
@@ -7694,6 +7741,7 @@ impl Parser {
         if nr != usize::MAX {
             self.check_visibility("literal-field", td_nr, nr);
         }
+        self.refuse_field_given_twice(found_fields.contains(&field), &field, &field_pos);
         if nr == usize::MAX {
             if self.default_awaits_field_of(td_nr) {
                 self.default_reads_later = true;
@@ -9779,6 +9827,7 @@ impl Parser {
         let mut staged_values: Vec<Value> = Vec::new();
         let mut stage_temps: Vec<u16> = Vec::new();
         let mut reads_dest = false;
+        let mut named: HashSet<String> = HashSet::new();
         loop {
             if self.lexer.peek_token("..") {
                 break;
@@ -9798,6 +9847,7 @@ impl Parser {
                 return Type::Never;
             }
             let field_link = self.lexer.link();
+            let field_pos = self.lexer.peek().position;
             let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
                 (id, true)
             } else if let Some(s) = self.lexer.has_cstring() {
@@ -9818,6 +9868,7 @@ impl Parser {
                 self.lexer.token(":");
                 false
             };
+            self.refuse_field_given_twice(!named.insert(field.clone()), &field, &field_pos);
             let nr = self.data.attr(td_nr, &field);
             if nr == usize::MAX {
                 if !self.first_pass {

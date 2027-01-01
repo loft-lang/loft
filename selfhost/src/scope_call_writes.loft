@@ -501,8 +501,10 @@ pub fn memo_ready(b: ir::Bundle, cw_done: vector<boolean>, cw_mask: vector<integ
   if nd > 0 && !cw_done[nd]! {
     onward: vector<integer> = [];
     fill_hand_ons(b, nd, cw_mask, onward);
+    by = handed_by(nd, onward);
+    close_hand_ons(nd, cw_mask, onward, by, [for c in 0..nd if cw_mask[nd + c]! != 0 { c }]);
     cw_done[nd] = true;
-    hand_to_closures(b, nd, cw_done, cw_mask, onward);
+    hand_to_closures(b, nd, cw_done, cw_mask, onward, by);
   }
 }
 
@@ -529,20 +531,56 @@ fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>, onward: v
       }
     }
   }
-  close_hand_ons(nd, cw_mask, onward);
 }
 
-fn close_hand_ons(nd: integer, cw_mask: vector<integer>, onward: vector<integer>) {
-  grew = true;
-  #ends "a fixpoint: every round that goes on sets a bit of a mask, and none is cleared"
-  while grew {
-    grew = false;
-    for k in 0..len(onward) / 4 {
-      bit = 1 << onward[k * 4 + 3]!;
-      at = nd + onward[k * 4]!;
-      if ((cw_mask[nd + onward[k * 4 + 1]!]! >> onward[k * 4 + 2]!) & 1) != 0 && (cw_mask[at]! & bit) == 0 {
-        cw_mask[at] = cw_mask[at]! | bit;
-        grew = true;
+// The hand-ons of a program by the function they go to: those to `c` are the rows
+// `at[start[c]]..at[start[c + 1]]` of `onward`.
+struct HandedBy {
+  start: vector<integer>,
+  at: vector<integer>,
+}
+
+fn handed_by(nd: integer, onward: vector<integer>) -> HandedBy {
+  calls = len(onward) / 4;
+  by = HandedBy { start: [for _ in 0..nd + 2 { 0 }], at: [for _ in 0..calls { 0 }] };
+  for k in 0..calls {
+    by.start[onward[k * 4 + 1]! + 2] += 1;
+  }
+  for c in 2..nd + 2 {
+    by.start[c] += by.start[c - 1]!;
+  }
+  for k in 0..calls {
+    c = onward[k * 4 + 1]! + 1;
+    by.at[by.start[c]!] = k;
+    by.start[c] += 1;
+  }
+  by
+}
+
+// Closes the masks over the calls: what a function hands to a value call, its callers hand there
+// too.  `work` holds the functions whose mask is not told to their callers yet.
+fn close_hand_ons(nd: integer, cw_mask: vector<integer>, onward: vector<integer>, by: HandedBy, work: vector<integer>) {
+  waits: vector<boolean> = [for _ in 0..nd { false }];
+  for c in work {
+    waits[c] = true;
+  }
+  next = 0;
+  #ends "a function comes into the work again only with a bit more in its mask, and none is cleared"
+  while next < len(work) {
+    c = work[next]!;
+    next += 1;
+    waits[c] = false;
+    bits = cw_mask[nd + c]!;
+    for r in by.start[c]!..by.start[c + 1]! {
+      k = by.at[r]! * 4;
+      caller = onward[k]!;
+      bit = 1 << onward[k + 3]!;
+      if ((bits >> onward[k + 2]!) & 1) != 0 && (cw_mask[nd + caller]! & bit) == 0 {
+        cw_mask[nd + caller] = cw_mask[nd + caller]! | bit;
+        if !waits[caller]! {
+          waits[caller] = true;
+          work += [caller];
+        }
       }
     }
   }
@@ -552,7 +590,7 @@ fn close_hand_ons(nd: integer, cw_mask: vector<integer>, onward: vector<integer>
 // handed to the closure: `fn f(s: S) { h = fn() { s.n = 1; }; h(); }` writes `s` where the closure
 // runs, in the body or in a drop hook at the end of a block.  What a closure writes may hang on
 // what the functions it calls do with theirs, so the masks are read and closed until none grows.
-fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, onward: vector<integer>) {
+fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, onward: vector<integer>, by: HandedBy) {
   builders: vector<integer> = [];
   for d in 0..nd {
     def = &b.data.bodies[d]!;
@@ -563,7 +601,7 @@ fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mas
   grew = len(builders) > 0;
   #ends "a fixpoint: every round that goes on sets a bit of a mask, and none is cleared"
   while grew {
-    grew = false;
+    more: vector<integer> = [];
     for d in builders {
       def = &b.data.bodies[d]!;
       by_closure: vector<integer> = [];
@@ -571,12 +609,15 @@ fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mas
       for v in by_closure {
         if v < 60 && scope_fn::is_argument(def.variables, v) && ((cw_mask[nd + d]! >> v) & 1) == 0 {
           cw_mask[nd + d] = cw_mask[nd + d]! | (1 << v);
-          grew = true;
+          if !scope_fn::has(more, d) {
+            more += [d];
+          }
         }
       }
     }
+    grew = len(more) > 0;
     if grew {
-      close_hand_ons(nd, cw_mask, onward);
+      close_hand_ons(nd, cw_mask, onward, by, more);
     }
   }
 }
@@ -797,14 +838,6 @@ fn walk_written_calls(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_m
   }
 }
 
-fn op_writes_first(nm: text) -> boolean {
-  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
-    || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
-    || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
-    || nm == "OpReverseVector" || nm == "OpSortVector"
-    || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField"
-}
-
 fn closure_build_lambda(n: ir::Node, nd: integer) -> integer {
   match scope_fn::unspan(n) {
     NdBlock { block } => {
@@ -842,7 +875,7 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, answered: boolea
         cdef = &b.data.definitions[callee]!;
         nm = cdef.name;
         if nm.starts_with("Op") {
-          if op_writes_first(nm) && len(args) > 0 {
+          if scope_value_struct::writes_its_first_argument(nm) && len(args) > 0 {
             add_field_roots(b, args[0]!, cp, written);
           }
           if (nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup" || nm == "OpMoveField") && len(args) > 1 {

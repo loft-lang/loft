@@ -3517,7 +3517,7 @@ impl Function {
         // A `text` parameter's promoted shadow is the parameter (`lint_name`), not a temporary.
         // C23-R12 — a `_` name is unused on purpose, the program's or the compiler's.
         if (var.name.starts_with('_') && var.promoted_from == u16::MAX)
-            || var.name.contains('#')
+            || without_binding_number(&var.name).contains('#')
             || var.const_binding
             || var.value_const
         {
@@ -3548,7 +3548,7 @@ impl Function {
             && !var.observed
         {
             // Variable was written before but not read since — dead assignment
-            let name = self.lint_name(var_nr).to_string();
+            let name = without_binding_number(self.lint_name(var_nr)).to_string();
             let prev_source = var.write_source;
             lexer.to(prev_source);
             diagnostic!(
@@ -3966,7 +3966,7 @@ impl Function {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
+        if self.is_argument(var_nr) {
             return false;
         }
         match (&v.type_def, type_def) {
@@ -3986,12 +3986,12 @@ impl Function {
     /// under a later `match` over `code`.  The rule makes them two bindings, each with its
     /// own type, and a dep list is part of the type.  Bound onto one variable, that variable
     /// kept the LAST bind's deps, so the first `bl` read as a view of `code`, and a rebind of
-    /// `b` released the store `bl` still viewed.  A declared local keeps its declaration.
+    /// `b` released the store `bl` still viewed.
     pub fn rebind_views_another_base(&self, var_nr: u16, type_def: &Type) -> bool {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
+        if self.is_argument(var_nr) {
             return false;
         }
         let old = v.type_def.depend();
@@ -4017,10 +4017,10 @@ impl Function {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
-            // An explicitly ANNOTATED local's type is a contract the author wrote down, and
-            // a parameter's belongs to the signature.  Neither is a candidate for a silent
-            // rebind, whatever the loop structure says.
+        // A parameter's type belongs to the signature, and its binding does not end.  A local
+        // written with a type keeps it for its own binding, which is the one that ended
+        // (loft#3661).
+        if self.is_argument(var_nr) {
             return false;
         }
         let cur = &v.type_def;
@@ -4041,7 +4041,12 @@ impl Function {
             matches!(t, Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(..))
                 || crate::data::is_collection(t)
         };
-        if (shaped(cur) && shaped(type_def)) || data.same_nullable_struct(cur, type_def).is_some() {
+        // (Two whose parts are all known are told apart below, loft#3661.)
+        let open =
+            |t: &Type| matches!(t, Type::Iterator(..)) || t.any_node(&mut |n| n.is_unknown());
+        if (shaped(cur) && shaped(type_def) && (open(cur) || open(type_def)))
+            || data.same_nullable_struct(cur, type_def).is_some()
+        {
             return false;
         }
         !cur.is_equal(type_def)
@@ -6634,7 +6639,10 @@ impl Function {
     /// `(reads, write_targets)` [`crate::use_analysis::debug_dead_store_dump`] classified.
     pub(crate) fn print_dead_store_accesses(&self, fn_name: &str, acc: &[(u16, u16)]) {
         for (i, var) in self.variables.iter().enumerate() {
-            if Self::made_var(var) || var.name.contains('#') || var.argument {
+            if Self::made_var(var)
+                || without_binding_number(&var.name).contains('#')
+                || var.argument
+            {
                 continue;
             }
             let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
@@ -6662,11 +6670,11 @@ impl Function {
                 || var.const_binding
                 || var.value_const
                 || var.name.starts_with('_')
-                || var.name.contains('#')
+                || without_binding_number(&var.name).contains('#')
             {
                 continue;
             }
-            if !is_upper_case_name(&var.name) {
+            if !is_upper_case_name(without_binding_number(&var.name)) {
                 continue;
             }
             // A variable the emitted body never NAMES is a pass-1 leftover, not a local —
@@ -6690,7 +6698,7 @@ impl Function {
                 Level::Advice,
                 code = "upper-case-local",
                 "Variable '{}' is UPPER_CASE — that style is reserved for constants",
-                var.name,
+                without_binding_number(&var.name),
             );
             lexer.fix_last(crate::diagnostics::Fix {
                 kind: crate::diagnostics::FixKind::Conditional,
