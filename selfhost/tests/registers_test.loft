@@ -6,10 +6,10 @@
 // CHANNEL: how the script ends and what it says.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --no-warnings
 // Needs Python and `make`; the tests end at their first line on Windows.
-use crt;
 use process;
 use said;
 use by_script::*;
+use shell;
 
 // The files the index names that git does not carry, here and in the suite's checkout where one stands; then how many
 // it names and how many git has.
@@ -22,11 +22,11 @@ grep -qx loft-ffi/src/lib.rs "$d/have" && ! grep -qx loft-ffi/src/lib.rs "$d/nam
 wc -l < "$d/named"; wc -l < "$d/have"`;
 
 fn test_the_index_is_whole_and_nothing_in_it_is_broken() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   c: process::Command = "sh -c {`cd "$1" && make index INDEX_LOFT="$2" 2>&1`} sh {process::path(top())} {process::path(said::beside())}";
   r = c.run(timeout: 280000);
   assert(r.code == 0, "`make index` ends with {r.code}:\n{r.stdout}");
-  s: process::Command = "bash -c {STRAYS} bash {process::path(top())}";
+  s: process::Command = "{process::path(shell::bash())} -c {STRAYS} bash {process::path(top())}";
   told = [for l in s.run(timeout: 60000).stdout.split('\n') if l.trim() != "" { l.trim() }];
   assert(told.len() == 2, "the index names what git does not carry: {told}");
   assert((told[0]! as integer? ?? 0) > 500 && (told[1]! as integer? ?? 0) > 500, "too few files to say anything: {told}");
@@ -60,7 +60,7 @@ fn test_the_index_is_whole_and_nothing_in_it_is_broken() {
 }
 
 fn test_every_file_of_the_port_is_accounted_for() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
   holds("python3", "scripts/port_citations.py", "check");
   holds("python3", "scripts/port_citations.py", "selftest");
 }

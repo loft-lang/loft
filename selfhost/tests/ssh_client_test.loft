@@ -11,6 +11,7 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
 use said;
+use shell;
 
 const BOTH = ["--interpret", "--native"];
 
@@ -20,7 +21,7 @@ src=$top/src/c/tls; fix=$top/tests/fixtures
 cc -O1 -w -I"$src" -I"$src/bearssl" "$fix/ssh_natives/test_sshd.c" "$src/loft_tls.c" "$src"/bearssl/*.c -o sshd || {{ echo "no server"; exit 1; }}
 serve() {{ mkfifo said; ./sshd "$@" >said & G=$!; exec 3<said; read -r KEYLINE <&3; P=
   case $KEYLINE in PORT*) L=$KEYLINE ;; *) while read -r L <&3; do case $L in PORT*) break ;; esac; done ;; esac; P=${{L#PORT }}; }}
-"$loft-components" net >/dev/null 2>&1 || {{ echo "no component net"; exit 0; }}
+"${{loft%.exe}}-components" net >/dev/null 2>&1 || {{ echo "no component net"; exit 0; }}
 ask() {{ env -u LOFT_COMPONENTS LOFT_TIMEOUT=240 LOFT_SSH_TRACE=1 SSH_PORT="$P" "$loft" $road --no-warnings --lib "$fix" "$fix/ssh_natives/$1" 2>err || cat err; }}
 `;
 
@@ -28,7 +29,7 @@ fn told(road: text, steps: text) -> text {
   top = "{source_dir()}/../..";
   at = "{temp_dir() ?? "."}/loft-ssh-{ticks()}";
   c: process::Command = "x";
-  c.argv = ["bash", "-c", "{START}\n{steps}\nkill $G 2>/dev/null; cd /; rm -rf \"$W\"", "sh", said::beside(), top, road, at];
+  c.argv = [shell::bash(), "-c", "{START}\n{steps}\nkill $G 2>/dev/null; cd /; rm -rf \"$W\"", "sh", said::beside(), top, road, at];
   c.refused = "";
   r = c.run(timeout: 280000);
   assert(!r.timed_out, "{road}: no end\n{r.stdout}{r.stderr}");
@@ -38,9 +39,11 @@ fn told(road: text, steps: text) -> text {
 // (`cl` takes other words than the ones this server is built with.)
 fn held_here() -> boolean {
   c: process::Command = "x";
-  c.argv = ["bash", "-c", "case $OSTYPE in msys*|cygwin*) exit 1 ;; esac; command -v cc >/dev/null && command -v mkfifo >/dev/null"];
+  c.argv = [shell::bash(), "-c", "case $OSTYPE in msys*|cygwin*) exit 1 ;; esac; command -v cc >/dev/null && command -v mkfifo >/dev/null"];
   c.refused = "";
-  c.run(timeout: 20000).ok
+  here = c.run(timeout: 20000).ok;
+  if !here { println("not run: the server this test builds needs cc and mkfifo"); }
+  here
 }
 
 // A key is told as OpenSSH does: SHA-256 of its name, its curve and its point, each after its length, in base64.

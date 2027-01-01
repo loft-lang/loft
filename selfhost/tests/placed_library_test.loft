@@ -8,8 +8,9 @@
 // CHANNEL: what one consumer prints with its library placed in each of the three ways, and the refusal of each fault.
 // WITNESS: the way whose output is another; a run that is ended by the clock.
 // HOLDS: every value.  Beside `placement_test.loft`, which asks for the relayed fault and the unknown word.
-// @ARGS: --lib lib/process/src
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
+use shell;
 
 const LIBRARY = `
 use process;
@@ -152,7 +153,7 @@ fn test_a_library_answers_the_same_wherever_it_runs() {
   place(d, "process", LIBRARY);
   same("a process", call(d, "consumer.loft", []));
   // (Windows has no library behind a server.)
-  if (env_variable("OS") ?? "") == "Windows_NT" { away(d); return; }
+  if shell::left_out_on_windows("a library behind a server is a POSIX host's") { away(d); return; }
   place(d, "remote", LIBRARY);
   s = serve(d);
   r = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
@@ -168,7 +169,7 @@ fn refused(way: text, r: process::Run, words: vector<text>) {
 }
 
 fn test_a_library_that_dies_in_a_call_is_an_error() {
-  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("a library behind a server is a POSIX host's") { return; }
   d = folder("dies");
   put("{d}/consumer.loft", DYING);
   place(d, "process", LIBRARY);
@@ -186,7 +187,7 @@ fn test_a_library_that_dies_in_a_call_is_an_error() {
 }
 
 fn test_a_library_that_does_not_fit_is_refused() {
-  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("a library behind a server is a POSIX host's") { return; }
   d = folder("fits");
   put("{d}/consumer.loft", "use svc::*;\nfn main() {{ f = take; println(\"after {{take(P {{ a: 1, b: 2 }})}} {{f(P {{ a: 3, b: 4 }})}} {{upto(4)}}\"); }}\n");
   one = "pub struct P {{ pub a: integer, pub b: u8 }}\npub fn take(p: P) -> integer {{ p.a * 10 + p.b }}\npub fn upto(n: integer) -> integer {{ t = 0; for i in 0..n {{ t += i; }} t }}\n";
