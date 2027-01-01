@@ -396,7 +396,7 @@ fn yielded_var(data: &Data, yielded: &Value) -> Option<u16> {
 /// without a loft body is taken to write: every fallback here keeps the copy.  So is one handed
 /// a value that can carry a function: calling it is no write through the parameter, and its
 /// captures are written.  And so is one that hands the argument to a function value, or to a
-/// closure of its own that writes it.
+/// closure of its own that writes it, or that can tell it from a copy of it.
 fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
     let def = data.def(f);
     let def_body = data.body(f);
@@ -414,6 +414,7 @@ fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
         && !crate::copy_view::carries_a_function(data, tp)
         && !crate::use_analysis::params_written_through(data, f).contains(&p)
         && !crate::use_analysis::hands_to_a_value_call(data, f, p, &mut Vec::new())
+        && !crate::use_analysis::tells_copy(data, f, p)
 }
 
 /// The variable whose value expression `e` is: itself, or a block of that one expression (a

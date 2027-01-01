@@ -297,6 +297,7 @@ selfhost_files! {
     the_selfhost_paged_computed_default_tests_pass => "paged_computed_default_test.loft",
     the_selfhost_store_compact_load_tests_pass => "store_compact_load_test.loft",
     the_selfhost_upgrade_notice_tests_pass => "upgrade_notice_test.loft",
+    the_selfhost_source_parsed_once_tests_pass => "source_parsed_once_test.loft",
 }
 
 /// Files the port check (`selfhost/bench/lil_check.py`) runs, on both halves, and this run does not.

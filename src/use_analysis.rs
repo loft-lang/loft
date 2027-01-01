@@ -5995,10 +5995,10 @@ pub(crate) fn read_only_uses(
             return false;
         }
         !callee_written_params(cx.data, op, &mut cx.memo, &mut Vec::new()).contains(&(i as u16))
-            && !*cx
-                .value_calls
-                .entry((op, i as u16))
-                .or_insert_with(|| hands_to_a_value_call(cx.data, op, i as u16, &mut Vec::new()))
+            && !*cx.value_calls.entry((op, i as u16)).or_insert_with(|| {
+                hands_to_a_value_call(cx.data, op, i as u16, &mut Vec::new())
+                    || tells_copy(cx.data, op, i as u16)
+            })
     }
     /// The local a child view `rhs` is taken of: `OpRefFromChildRec(OpGetField(v, …))` or a
     /// record-valued `OpGetField(v, …)` — a view into `v`'s record that owns nothing.
@@ -11946,7 +11946,7 @@ pub(crate) fn kept_captures(
 
 /// A closure build (`fn_ref_with_closure`): the lambda it makes, and each capture field the
 /// build fills with the value it is filled from.  Any other node is no build.
-fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Value)>)> {
+pub(crate) fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Value)>)> {
     let Value::Block(bl) = n.unspan() else {
         return None;
     };
@@ -14675,6 +14675,74 @@ pub fn debug_dead_store_dump(
 /// asking function and the order it walked the graph in.
 pub(crate) type WrittenParamsSummary = crate::data::ScopedSpan;
 
+/// A parameter a body hands on: `param` goes to `callee` at position `at`.
+struct HandOn {
+    callee: u32,
+    at: u16,
+    param: u16,
+    /// The functions this call gives `callee` to run; `None` where one of them is not known.
+    runs: Option<std::rc::Rc<Runs>>,
+}
+
+/// The function values a call gives its callee, each a parameter of the calling body or written
+/// out at the call.
+#[derive(Default)]
+struct Runs {
+    own_parameter: bool,
+    written_out: Vec<u32>,
+}
+
+/// The [`Runs`] of a call of `callee`, or `None` where it takes no function value or one is
+/// neither a parameter of `func` nor written out at the call.
+fn runs_given(
+    data: &Data,
+    func: &Function,
+    callee: u32,
+    args: &[Value],
+) -> Option<std::rc::Rc<Runs>> {
+    let takes = &data.def(callee).attributes;
+    let mut given = Runs::default();
+    for (at, arg) in takes.iter().zip(args) {
+        if !matches!(at.typedef.base(), Type::Function(..)) {
+            continue;
+        }
+        match arg.unspan() {
+            Value::Var(f) if is_function_parameter(func, *f) => given.own_parameter = true,
+            // One that captures nothing is its number.
+            Value::FnRef(f, ..) | Value::Int(f) => given.written_out.push(u32::try_from(*f).ok()?),
+            build => given.written_out.push(closure_build(build, data)?.0),
+        }
+    }
+    (given.own_parameter || !given.written_out.is_empty()).then(|| std::rc::Rc::new(given))
+}
+
+/// Is `f` a parameter that holds a function value?  A parameter is not assigned, so it is the one
+/// the caller gave.
+fn is_function_parameter(func: &Function, f: u16) -> bool {
+    func.is_argument(f) && matches!(func.tp(f).base(), Type::Function(..))
+}
+
+/// Can `callee` tell the value it is handed at position `i` from a copy of it
+/// ([`crate::tells_copy`])?
+pub(crate) fn tells_copy(data: &Data, callee: u32, i: u16) -> bool {
+    data.written_params.with_lazy(
+        || written_params_of(data),
+        |m: Option<&mut WrittenParams>| m.is_none_or(|m| m.tells.tells(data, callee, i)),
+    )
+}
+
+/// The locals of `code` that name a place, and that it can tell from a copy of it with nothing
+/// written, here or in a function it calls.
+pub(crate) fn told_locals(code: &Value, func: &Function, data: &Data) -> Vec<u16> {
+    data.written_params.with_lazy(
+        || written_params_of(data),
+        |m: Option<&mut WrittenParams>| match m {
+            Some(m) => m.tells.told_locals(code, func, data),
+            None => written_params_of(data).tells.told_locals(code, func, data),
+        },
+    )
+}
+
 /// What the functions do with their parameters (`Data::written_params`).
 #[derive(Clone, Default)]
 pub(crate) struct WrittenParams {
@@ -14683,6 +14751,11 @@ pub(crate) struct WrittenParams {
     /// Per function that has any, the parameters it hands to a call through a function value
     /// ([`hands_to_a_value_call`]).
     handed: HashMap<u32, HashSet<u16>>,
+    /// Of those, the ones that go to another function value than one the function takes as a
+    /// parameter: what runs there no caller can know.
+    handed_unknown: HashMap<u32, HashSet<u16>>,
+    /// The parameters a function can tell from a copy of them ([`tells_copy`]).
+    tells: crate::tells_copy::Answers,
     /// What may run code no body names ([`runs_unseen_code`], [`release_runs_unseen_code`]).
     unseen: crate::unseen_code::Answers,
     /// The number of functions it was taken for.
@@ -14715,8 +14788,10 @@ fn written_params_of(data: &Data) -> WrittenParams {
     // Per function: its own write-through parameters, and the (callee, position, parameter)
     // hand-ons — both read from its body once.
     let mut base: HashMap<u32, HashSet<u16>> = HashMap::default();
-    let mut onward: HashMap<u32, Vec<(u32, usize, u16)>> = HashMap::default();
+    let mut onward: HashMap<u32, Vec<HandOn>> = HashMap::default();
     let mut handed: HashMap<u32, HashSet<u16>> = HashMap::default();
+    let mut handed_unknown: HashMap<u32, HashSet<u16>> = HashMap::default();
+    let mut tells = crate::tells_copy::Gather::new(data);
     let mut unseen = crate::unseen_code::Unseen::default();
     for d in 0..data.definitions() {
         let def_body = data.body(d);
@@ -14730,10 +14805,12 @@ fn written_params_of(data: &Data) -> WrittenParams {
                     .map(|w| w.iter().copied().collect())
                     .unwrap_or_default(),
             );
-            let to_values = placed_hand_ons(data, d);
+            let to_values: HashSet<u16> = placed_hand_ons(data, d).into_iter().collect();
             if !to_values.is_empty() {
-                handed.insert(d, to_values.into_iter().collect());
+                handed.insert(d, to_values.clone());
+                handed_unknown.insert(d, to_values);
             }
+            tells.placed(data, d);
             unseen.placed(data, d);
             continue;
         }
@@ -14743,22 +14820,42 @@ fn written_params_of(data: &Data) -> WrittenParams {
         }
         base.insert(d, write_through_params(data, d));
         unseen.body(data, d);
+        tells.body(data, d);
         let func = &def_body.variables;
         let mut on = Vec::new();
         let mut names = NamedParams::of(def_body, data);
         def_body.code().any_node(&mut |n| {
-            if let Value::CallRef(_, args) = n {
+            if let Value::CallRef(f, args) = n {
+                let known = is_function_parameter(func, *f);
                 for a in args {
                     names.each_handed(data, a, |v| {
                         handed.entry(d).or_default().insert(v);
+                        if !known {
+                            handed_unknown.entry(d).or_default().insert(v);
+                        }
                     });
                 }
             }
             if let Value::Call(c, args) = n
                 && !data.def(*c).name().starts_with("Op")
             {
+                let from = on.len();
                 for (i, arg) in args.iter().enumerate() {
-                    names.each_handed(data, arg, |v| on.push((*c, i, v)));
+                    names.each_handed(data, arg, |param| {
+                        on.push(HandOn {
+                            callee: *c,
+                            at: i as u16,
+                            param,
+                            runs: None,
+                        });
+                    });
+                }
+                if on.len() > from
+                    && let Some(runs) = runs_given(data, func, *c, args)
+                {
+                    for h in &mut on[from..] {
+                        h.runs = Some(runs.clone());
+                    }
                 }
             }
             false
@@ -14767,28 +14864,28 @@ fn written_params_of(data: &Data) -> WrittenParams {
         // counts it.
         let natively: Vec<u16> = on
             .iter()
-            .filter(|&&(c, i, v)| {
-                writes_unread(data, c, i)
-                    && !matches!(func.tp(v).base(), Type::RefVar(_))
-                    && !func.label(v).starts_with("__")
+            .filter(|h| {
+                writes_unread(data, h.callee, usize::from(h.at))
+                    && !matches!(func.tp(h.param).base(), Type::RefVar(_))
+                    && !func.label(h.param).starts_with("__")
             })
-            .map(|&(_, _, v)| v)
+            .map(|h| h.param)
             .collect();
         if let Some(w) = base.get_mut(&d) {
             w.extend(natively);
         }
         onward.insert(d, on);
     }
-    if !handed.is_empty() {
-        close_over_calls(&mut handed, &onward);
-    }
     close_over_calls(&mut base, &onward);
-    let rows = WrittenParams {
+    let mut rows = WrittenParams {
         written: base,
         handed,
+        handed_unknown,
+        tells: tells.close(data),
         unseen: unseen.close(data),
         rows: data.definitions(),
     };
+    close_hand_ons(data, &mut rows, &onward);
     hand_to_closures(data, rows, &onward)
 }
 
@@ -14825,7 +14922,7 @@ pub(crate) fn release_runs_unseen_code(data: &Data, tp: &Type) -> bool {
 fn hand_to_closures(
     data: &Data,
     mut rows: WrittenParams,
-    onward: &HashMap<u32, Vec<(u32, usize, u16)>>,
+    onward: &HashMap<u32, Vec<HandOn>>,
 ) -> WrittenParams {
     let builders: Vec<u32> = onward
         .keys()
@@ -14858,7 +14955,7 @@ fn hand_to_closures(
                 for v in closure_written_captures(def_body.code(), data) {
                     by_closure.extend(names.behind(v));
                 }
-                by_closure.retain(|v| !rows.handed.get(&d).is_some_and(|h| h.contains(v)));
+                by_closure.retain(|&v| !holds_param(&rows.handed_unknown, d, v));
                 if !by_closure.is_empty() {
                     more.push((d, by_closure));
                 }
@@ -14868,27 +14965,81 @@ fn hand_to_closures(
             return rows;
         }
         for (d, by_closure) in more {
-            rows.handed.entry(d).or_default().extend(by_closure);
+            rows.handed.entry(d).or_default().extend(&by_closure);
+            rows.handed_unknown.entry(d).or_default().extend(by_closure);
         }
-        close_over_calls(&mut rows.handed, onward);
+        close_hand_ons(data, &mut rows, onward);
+    }
+}
+
+fn holds_param(rows: &HashMap<u32, HashSet<u16>>, d: u32, param: u16) -> bool {
+    rows.get(&d).is_some_and(|w| w.contains(&param))
+}
+
+/// May function `f` write a value a call through it gives it, or tell it from a copy, itself or
+/// through what it hands it on to?  What it does to its captures is the building body's to answer ([`hand_to_closures`]).
+fn may_write_a_parameter(data: &Data, rows: &WrittenParams, f: u32) -> bool {
+    !rows.written.contains_key(&f)
+        || rows.tells.tells_any(f)
+        || data.def(f).attributes.iter().enumerate().any(|(i, at)| {
+            !at.name.starts_with("__")
+                && (holds_param(&rows.written, f, i as u16)
+                    || holds_param(&rows.handed, f, i as u16)
+                    || writes_unread(data, f, i))
+        })
+}
+
+/// Close [`WrittenParams::handed`] and [`WrittenParams::handed_unknown`] over the calls: a
+/// parameter handed on to a position the callee hands to a function value is in the caller's,
+/// unless the callee hands it only to the functions the call gives it and each of those is
+/// written out there and writes nothing it is given (`walk(s.list, |x| { n += x.k })`).
+fn close_hand_ons(data: &Data, rows: &mut WrittenParams, onward: &HashMap<u32, Vec<HandOn>>) {
+    if rows.handed.is_empty() {
+        return;
+    }
+    loop {
+        let mut changed = false;
+        for (&d, hands) in onward {
+            for h in hands {
+                if !holds_param(&rows.handed, h.callee, h.at)
+                    || holds_param(&rows.handed_unknown, d, h.param)
+                {
+                    continue;
+                }
+                let unknown = match &h.runs {
+                    None => true,
+                    Some(runs) => {
+                        holds_param(&rows.handed_unknown, h.callee, h.at)
+                            || runs
+                                .written_out
+                                .iter()
+                                .any(|&f| may_write_a_parameter(data, rows, f))
+                    }
+                };
+                if unknown {
+                    rows.handed_unknown.entry(d).or_default().insert(h.param);
+                }
+                if unknown || h.runs.as_ref().is_some_and(|r| r.own_parameter) {
+                    changed |= rows.handed.entry(d).or_default().insert(h.param) || unknown;
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
     }
 }
 
 /// Close a per-function set of parameters over the calls: a parameter handed on (`onward`:
 /// callee, position, parameter) to a position in the callee's set is in the caller's.
-fn close_over_calls(
-    cur: &mut HashMap<u32, HashSet<u16>>,
-    onward: &HashMap<u32, Vec<(u32, usize, u16)>>,
-) {
+fn close_over_calls(cur: &mut HashMap<u32, HashSet<u16>>, onward: &HashMap<u32, Vec<HandOn>>) {
     loop {
         let mut changed = false;
         for (d, hands) in onward {
             let mut add = Vec::new();
-            for &(c, i, v) in hands {
-                if cur.get(&c).is_some_and(|w| w.contains(&(i as u16)))
-                    && !cur.get(d).is_some_and(|w| w.contains(&v))
-                {
-                    add.push(v);
+            for h in hands {
+                if holds_param(cur, h.callee, h.at) && !holds_param(cur, *d, h.param) {
+                    add.push(h.param);
                 }
             }
             if !add.is_empty() {
@@ -14905,6 +15056,13 @@ fn close_over_calls(
 /// The parameters a function placed from its header hands to a call through a function value.
 fn placed_hand_ons(data: &Data, d: u32) -> Vec<u16> {
     crate::scopes::placed_params(data, d, crate::scopes::FACT_HANDS_ON).unwrap_or_default()
+}
+
+/// [`crate::scopes::FACT_TELLS_COPY`] of `d`.
+pub(crate) fn told_params(data: &Data, d: u32) -> Vec<u16> {
+    (0..data.def(d).attributes.len() as u16)
+        .filter(|&p| tells_copy(data, d, p))
+        .collect()
 }
 
 /// [`crate::scopes::FACT_HANDS_ON`] of `d`: the parameters it hands to a call through a

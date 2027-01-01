@@ -1323,8 +1323,8 @@ pub fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
   if from < to && from < len(e.p.line) {
     ln = (e.p.line[from] ?? 0) - 1;
     cl = (e.p.col[from] ?? 0) - 1;
-    if ln >= 0 && ln < len(e.lines) && cl > 0 {
-      chars: vector<character> = [for c in e.lines[ln]! { c }];
+    if ln >= 0 && ln < e.cur_lines_len() && cl > 0 {
+      chars: vector<character> = [for c in e.cur_line_at(ln) { c }];
       if cl <= len(chars) && chars[cl - 1] == ':' {
         line_spec = "";
         for i in cl..len(chars) {

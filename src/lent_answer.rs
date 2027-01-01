@@ -532,6 +532,7 @@ fn reads_parameter(data: &Data, f: u32, i: usize) -> bool {
         })
         && !crate::use_analysis::params_written_through(data, f).contains(&at)
         && !crate::use_analysis::hands_to_a_value_call(data, f, at, &mut Vec::new())
+        && !crate::use_analysis::tells_copy(data, f, at)
 }
 
 /// The statements from the bind of `v` to the last mention of a view, in the innermost list of

@@ -23,7 +23,8 @@ pub struct Report {
 // The tests of the program in `f`, run over the standard library in `dir`.
 pub fn run_file(dir: text, f: text) -> Report {
   r = Report { passed: 0, failed: [] };
-  e = frontend::standard_library(dir);
+  pool = el::new_pool();
+  e = frontend::standard_library_in(pool, dir);
   // What the standard library does not carry yet fails only a test that reaches it, at its call.
   std_refused = len(e.refused);
   if !frontend::program(e, f) || len(e.refused) > std_refused {

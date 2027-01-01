@@ -13,7 +13,8 @@ use scope_check;
 // The standard library of directory `dir` as an image holds it: its functions final, as a program that
 // uses them finds them; null with why.
 pub fn made(dir: text, why: &text) -> ir::Bundle? {
-  e = frontend::standard_library(dir);
+  pool = frontend::new_pool();
+  e = frontend::standard_library_in(pool, dir);
   if len(e.refused) > 0 {
     why = "standard library refused: {e.refused[0] ?? ""}";
     return null;

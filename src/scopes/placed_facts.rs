@@ -66,6 +66,11 @@ pub(crate) const FACT_REMOVES: &str = "removes";
 /// so the caller counts what it handed over as written (`@FR-B-Copy`).
 pub(crate) const FACT_HANDS_ON: &str = "hands_on";
 
+/// The parameters the function can tell from a copy of them with nothing written, itself or
+/// through a callee: by an identity test or by reading a file in them
+/// (`tells_copy`).  A plain bind handed there takes its copy (`@FR-B-Copy`).
+pub(crate) const FACT_TELLS_COPY: &str = "tells_copy";
+
 /// A call of the function may run code no body names (`use_analysis::runs_unseen_code`,
 /// `@FR-B-Copy`).  Absent: it runs only what the bodies below it name.
 pub(crate) const FACT_RUNS_UNSEEN: &str = "runs_unseen";
@@ -430,6 +435,12 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_HANDS_ON,
         compute: Compute::One(|cx, d| list(crate::use_analysis::hand_ons(cx.data, d).into_iter())),
+    },
+    Fact {
+        name: FACT_TELLS_COPY,
+        compute: Compute::One(|cx, d| {
+            list(crate::use_analysis::told_params(cx.data, d).into_iter())
+        }),
     },
     Fact {
         name: FACT_RUNS_UNSEEN,

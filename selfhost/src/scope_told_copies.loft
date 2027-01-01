@@ -3,8 +3,9 @@
 //
 // scope_told_copies — can a program tell a copy of a record from the place it was made from, where
 // neither is written?  A file is read from the position its record holds, and a read moves it
-// (`@FR-H-Handle`), so a copy reads on from a position of its own.  The other two ways, a hook and an
-// identity test, are asked where a value is taken for its copy (`scope_lent_answer::told_by_value`,
+// (`@FR-H-Handle`), so a copy reads on from a position of its own.  Whether a local is told by its own
+// function or by one it is handed to is `tells_copy`'s.  The other two ways, a hook and an identity
+// test, are asked where a value is taken for its copy (`scope_lent_answer::told_by_value`,
 // `told_by_identity`).  Part of the scope and lifetime tracker (`@I60`).
 
 use binds;
@@ -12,7 +13,6 @@ use ir;
 use own;
 use scope_fn;
 use scope_lent_exits;
-use type_hooks;
 use walk_view;
 
 // The file's record, and the variants of each enum read so far.
@@ -27,74 +27,6 @@ pub fn nothing_told(b: ir::Bundle) -> Told {
 
 pub fn holds_a_file(b: ir::Bundle, k: Told, rd: integer) -> boolean {
   walk_view::holds(b, k.variants, ir::TyReference { n: rd, dep: [] }, k.file)
-}
-
-struct Asked { v: integer, holds: boolean }
-
-// `@FR-B-View`, `@FR-H-Handle-Copy` — the plain binds of a place in `code` that take their copy though
-// nothing writes one: a file in it is read, here or in a function it is handed to, from a position that
-// is the copy's own.
-pub fn file_binds(b: ir::Bundle, k: Told, code: ir::Node, f: ir::Function) -> vector<integer> {
-  asked: vector<Asked> = [];
-  _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
-    match n {
-      NdSet { var, inner } => note_bind(b, k, f, var, inner, asked),
-      _ => {}
-    }
-    false
-  });
-  out: vector<integer> = [];
-  for c in asked {
-    if c.holds {
-      views = viewers(f, c.v);
-      if names_a_file(k, f, views) || handed_on(b, code, views) {
-        out += [c.v];
-      }
-    }
-  }
-  out
-}
-
-fn note_bind(b: ir::Bundle, k: Told, f: ir::Function, v: integer, value: ir::Node, asked: vector<Asked>) {
-  if scope_lent_exits::is_null(value) || len(scope_fn::depend(scope_fn::tp(f, v))) == 0 || !scope_fn::is_plain_bind(f, v, value) {
-    return;
-  }
-  for c in asked {
-    if c.v == v {
-      return;
-    }
-  }
-  held: vector<integer> = [];
-  records_in(scope_fn::tp(f, v), held);
-  holds = len(held) > 0 && holds_a_file(b, k, held[0]!) && !type_hooks::owns_droppable(b, scope_fn::tp(f, v));
-  asked += [Asked { v: v, holds: holds }];
-}
-
-fn names_a_file(k: Told, f: ir::Function, views: vector<integer>) -> boolean {
-  for x in views {
-    if binds::base(scope_fn::tp(f, x)) is TyReference { n } {
-      if n == k.file {
-        return true;
-      }
-    }
-  }
-  false
-}
-
-// `v` and the locals that borrow it, at any depth.
-fn viewers(f: ir::Function, v: integer) -> vector<integer> {
-  views = [v];
-  at = 0;
-  #ends "each round reads one more of `views`, which holds a local once"
-  while at < len(views) {
-    for x in 0..scope_fn::count(f) {
-      if !scope_fn::has(views, x) && scope_fn::has(scope_fn::depend(scope_fn::tp(f, x)), views[at]!) {
-        views += [x];
-      }
-    }
-    at += 1;
-  }
-  views
 }
 
 // How often `n` names one of `views`.

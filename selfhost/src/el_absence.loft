@@ -100,10 +100,10 @@ fn to_the_end(e: el::El, a: integer, b: integer, whole: boolean = false) -> text
   l = e.p.line[from] ?? 0;
   c1 = e.p.col[from] ?? 0;
   c2 = e.p.ecol[b] ?? 0;
-  if l < 1 || l != (e.p.eline[b] ?? 0) || l > len(e.lines) || c1 < 1 || c2 < c1 {
+  if l < 1 || l != (e.p.eline[b] ?? 0) || l > e.cur_lines_len() || c1 < 1 || c2 < c1 {
     return "a value";
   }
-  ln = e.lines[l - 1]!;
+  ln = e.cur_line_at(l - 1);
   // (A text's token stands behind its opening quote.)
   quoted = whole && c1 > 1 && (ln[c1 - 2] ?? ' ') == '"';
   ln[c1 - (if quoted { 2 } else { 1 })..c2 - 1].trim()
