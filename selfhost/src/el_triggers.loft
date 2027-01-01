@@ -348,16 +348,24 @@ pub fn from_sidecar(json: text) -> Providers {
 }
 
 // What one run has asked so far, kept beside the elaborator's state: a file is asked what it
-// reaches for once, before its libraries define anything, and the packages are read once.
+// reaches for once, before its libraries define anything, and a package's providers are read
+// once.
 pub struct FileWants {
   pub path: text,
   pub wants: Wanted
 }
 
+// The providers the files of the package at `root` find near them; "" for a file of none.
+pub struct PackageProviders {
+  pub root: text,
+  pub near: Providers
+}
+
 pub struct AutoUse {
   pub files: vector<FileWants> = [],
-  pub ready: boolean = false,
-  pub near: Providers = Providers {},
+  // Which of `packages` the file being read belongs to.
+  pub at: integer = 0,
+  pub packages: vector<PackageProviders> = [],
   pub catalogue_ready: boolean = false,
   pub catalogue: Providers = Providers {}
 }

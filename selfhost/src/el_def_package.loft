@@ -120,8 +120,12 @@ fn auto_use_qualified_refs(e: el::El) {
 }
 
 // The library `name` loaded for this file without a `use`, where it is not yet: only its
-// qualifier and its methods are reached, never its names.  False where there is none.
+// qualifier and its methods are reached, never its names.  False where there is none, or the
+// file's package does not have it.
 pub fn reach_by_name(e: el::El, name: text) -> boolean {
+  if undeclared_in(e, e.file, name) != "" {
+    return false;
+  }
   if !el::use_exists(e, name) {
     road = library_road(e, name, 0);
     if road.entry == "" || refused_by_its_floor(e, name, road.entry, -1) {
@@ -149,6 +153,40 @@ pub fn reach_by_name(e: el::El, name: text) -> boolean {
     e.applied_imports += [el::PendingImport { for_source: e.source, lib_source: lsrc, star: false, names: [], public: false }];
   }
   true
+}
+
+// The directory of `f`'s package when that is another package than the program's and it has no
+// library `name`: neither its own name, nor a module beside the file, nor a dependency its
+// manifest declares.  "" otherwise: that file may load `name` without a `use`.
+fn undeclared_in(e: el::El, f: text, name: text) -> text {
+  root = package_root(el::place(f));
+  if root == "" || root == package_root(el::place(main_script(e))) || exists("{script_dir(f)}/{name}.loft") {
+    return "";
+  }
+  toml = "{root}/loft.toml";
+  if toml_unquote(toml_raw(toml, "[package]", 0, "name")) == name || toml_keys(toml, "[dependencies]").contains(name) {
+    return "";
+  }
+  root
+}
+
+// What the author of `f` does beside writing `use name;`: a package that does not declare the
+// library declares it.  "" where nothing is left to do.
+pub fn declare_too(e: el::El, f: text, name: text) -> text {
+  root = undeclared_in(e, f, name);
+  if root == "" {
+    return "";
+  }
+  package = toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name"));
+  ", and declare `{name}` under `[dependencies]` in the `loft.toml` of `{package}`"
+}
+
+// `Parser::check_qualifier_reach`'s telling: each qualifier whose library its file does not reach.
+pub fn refuse_unreached(e: el::El) {
+  for q in el_diag::unreached(e) {
+    told = el_diag::qualifier_refusal(e, q.from, q.name, declare_too(e, q.file, q.name));
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", told, q.file, q.line, q.pos);
+  }
 }
 
 // One `use`: the library found and loaded, then its import queued.  A bare `use lib;` binds only
@@ -1585,7 +1623,7 @@ fn tests_base_dir(dir: text) -> text {
 // library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C209) refusal
 // with its cure, in whatever order the program loads it.
 pub fn unknown_library(e: el::El, name: text, at: integer) {
-  el::diag_error(e, at, if lib_path(e, name) != "" { el_diag::qualifier_refusal(e, e.source, name) } else { "Unknown library '{name}'" });
+  el::diag_error(e, at, if lib_path(e, name) != "" { el_diag::qualifier_refusal(e, e.source, name, declare_too(e, e.file, name)) } else { "Unknown library '{name}'" });
 }
 
 // The file a `use` of `id` loads here, "" for none.

@@ -44,6 +44,20 @@ pub(super) struct PendingImport {
     pub(super) public: bool,
 }
 
+/// A name and the package that provides it.
+type Names = std::collections::HashMap<String, String>;
+/// A name and the packages that each provide it.
+type Twice = std::collections::HashMap<String, Vec<String>>;
+
+/// What one package's files load by themselves (`Parser::trigger_map`).
+#[derive(Default)]
+pub(super) struct TriggerMaps {
+    methods: Option<std::collections::HashMap<String, String>>,
+    types: std::collections::HashMap<String, String>,
+    builders: std::collections::HashMap<String, String>,
+    ambiguous: std::collections::HashMap<String, Vec<String>>,
+}
+
 impl Parser {
     /// #322: switch the lexer to a `use`-resolved dependency file,
     /// recording it for the program startup-cache manifest first.
@@ -169,6 +183,27 @@ impl Parser {
         crate::file_access::read_to_string(filename).unwrap_or_default()
     }
 
+    /// Make the trigger maps those of `from_file`'s package: what a file loads by itself is asked
+    /// of its own package's manifest, whichever file asked first.
+    fn turn_to_maps_of(&mut self, from_file: &str) {
+        let dir = super::packages::script_dir(from_file).to_string();
+        let of = self
+            .package_declared_deps(&dir)
+            .map_or_else(String::new, |(root, _)| root);
+        if of == self.auto_use_maps_of {
+            return;
+        }
+        let next = self.auto_use_maps_kept.remove(&of).unwrap_or_default();
+        let left = TriggerMaps {
+            methods: std::mem::replace(&mut self.auto_use_trigger_map, next.methods),
+            types: std::mem::replace(&mut self.auto_use_type_map, next.types),
+            builders: std::mem::replace(&mut self.auto_use_builder_map, next.builders),
+            ambiguous: std::mem::replace(&mut self.auto_use_ambiguous, next.ambiguous),
+        };
+        let from = std::mem::replace(&mut self.auto_use_maps_of, of);
+        self.auto_use_maps_kept.insert(from, left);
+    }
+
     /// Tier-1: build (once, cached) the `method name -> providing package` map
     /// from the current package's declared triggers — `[triggers] enabled` plus
     /// the text-methods derived from its source — and those of its
@@ -179,6 +214,7 @@ impl Parser {
         &mut self,
         from_file: &str,
     ) -> std::collections::HashMap<String, String> {
+        self.turn_to_maps_of(from_file);
         if let Some(m) = &self.auto_use_trigger_map {
             return m.clone();
         }
@@ -256,9 +292,35 @@ impl Parser {
         // call (`auto_use_ambiguous`).  A declared copy that already answers a name
         // keeps it.  Each map keeps its own ambiguity — a builder two packages share says
         // nothing about a method of that name.
-        type Names = std::collections::HashMap<String, String>;
+        let (flag, twice) = self.directory_triggers();
+        let [twice_methods, twice_types, twice_builders] = twice;
+        let [flag_methods, flag_types, flag_builders] = flag;
+        for (all, seen, into) in [
+            (flag_methods, &twice_methods, &mut map),
+            (flag_types, &twice_types, &mut types),
+            (flag_builders, &twice_builders, &mut builders),
+        ] {
+            for (name, pkg) in all {
+                if !seen.contains_key(&name) {
+                    into.entry(name).or_insert(pkg);
+                }
+            }
+        }
+        self.auto_use_ambiguous = twice_methods
+            .into_iter()
+            .filter(|(name, _)| !map.contains_key(name))
+            .collect();
+        self.auto_use_trigger_map = Some(map.clone());
+        self.auto_use_type_map = types;
+        self.auto_use_builder_map = builders;
+        map
+    }
+
+    /// The methods, types and builders of the packages in the `--lib` and `LOFT_LIB` directories,
+    /// and for each of the three the names that two of those packages derive.
+    fn directory_triggers(&self) -> ([Names; 3], [Twice; 3]) {
         let mut flag: [Names; 3] = [Names::new(), Names::new(), Names::new()];
-        let mut twice: [std::collections::HashMap<String, Vec<String>>; 3] = Default::default();
+        let mut twice: [Twice; 3] = Default::default();
         let mut dirs = self.lib_dirs.clone();
         dirs.extend(Self::loft_lib_dirs());
         for root in Self::packages_in(&dirs) {
@@ -282,27 +344,7 @@ impl Parser {
                 }
             }
         }
-        let [twice_methods, twice_types, twice_builders] = twice;
-        let [flag_methods, flag_types, flag_builders] = flag;
-        for (all, seen, into) in [
-            (flag_methods, &twice_methods, &mut map),
-            (flag_types, &twice_types, &mut types),
-            (flag_builders, &twice_builders, &mut builders),
-        ] {
-            for (name, pkg) in all {
-                if !seen.contains_key(&name) {
-                    into.entry(name).or_insert(pkg);
-                }
-            }
-        }
-        self.auto_use_ambiguous = twice_methods
-            .into_iter()
-            .filter(|(name, _)| !map.contains_key(name))
-            .collect();
-        self.auto_use_trigger_map = Some(map.clone());
-        self.auto_use_type_map = types;
-        self.auto_use_builder_map = builders;
-        map
+        (flag, twice)
     }
 
     /// The `--lib` copy of the package `dep`, the one `lib_path` would load from a command-line

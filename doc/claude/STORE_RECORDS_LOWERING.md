@@ -106,7 +106,9 @@ interpreter arm it has no entry for.  The judgment is two tables in `scripts/bin
   interpreter arm.  The census cannot see inside these: that each takes its store effect from
   `bind_lowering` is checked by the C sweep and the store sweeps, not here.
 
-Both sides build the program whole (`LOFT_PER_FILE=0`).  A program built file by file is open, so
+Both sides keep every generator one (`LOFT_NO_GEN_INLINE=1`): a C build runs the body of a generator
+call as the loop of its `for`, a test run on the interpreter steps the generator, and the rows would
+be of two programs.  Both sides build the program whole (`LOFT_PER_FILE=0`).  A program built file by file is open, so
 the C writer leaves out the whole-program rewrites (`(R-ValueRecord)` on a signature, a callee's
 copy variant) the interpreter applies, and the census would compare two different programs.
 

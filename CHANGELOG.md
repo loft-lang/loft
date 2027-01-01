@@ -32,6 +32,15 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A `reference<T>` to a name that holds a copy names that copy.**  `q = h.c` is a copy, yet `r = R { r: &q }` stored a reference to
+`h.c`, so a write through `r.r` changed `h.c` too.  The reference names `q`'s own record now, and the copy goes along with the holder
+that a function answers.  Where it cannot go along the program is refused, as it is for a record the function makes: in a list the
+function answers or adds to, in a tuple, and for two holders of one copy.  To name the place itself, write `q = &h.c` (#3722, #3731).
+
+**A reference taken over from a parameter's field no longer names a freed record.**  `rt.r = &p; s.r = rt.r` with `rt` and `s`
+parameters left `s.r` on `p`'s record, which ends with the function.  A second field of `rt` names the record where it goes; another
+holder is refused, also by way of a function, a list or the answer (#3722).
+
 **A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
 the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
 `v[i]?.n ?? return`.  They are told now (`absence-lost`).  Leave the `?` out: the plain `.` carries the absence, so
@@ -1383,6 +1392,22 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A block that ends in the variable it is assigned to keeps its value.**  With `v = { v = D { id: 2 }; v }` the
+`drop` of the new record ran at once and again at the end, a list was released while `v` still named it, and a
+record that may be null stopped the interpreter.  Each value is released once (#3732).
+
+**A list whose value may leave the statement runs each `drop` once.**  In `v = { if stop { return; } w }` and
+`v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
+that took it.  The item now moves to the list (#3739, #3741).
+
+**A used file without a `use` loads the library it names.**  A program without a `use` could write
+`regex::…` or `line.matches(p)` and have the library loaded; the same lines in a file the program uses were
+refused.  Both load now.  In a library package that holds for its own modules and for what its `loft.toml`
+declares; another library is refused, and the message says to declare it.
+
+**A library that loads by itself may start with a `use`.**  It was refused with "use statements must appear
+before all definitions", so a program had to write the `use` itself.
 
 **A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
 uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold

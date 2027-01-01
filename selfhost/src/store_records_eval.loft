@@ -178,6 +178,33 @@ fn carried_from(r: Run, val: ir::Node) -> vector<integer> {
   }
 }
 
+// The holders whose reference a statement of `ops` sets to null point into the stores `gone` no more.
+fn references_cleared(r: Run, s: State, ops: vector<ir::Node>, gone: vector<integer>) {
+  for op in ops {
+    match binds::unspan_node(op) {
+      NdCall { def_nr: d, args: a } => if len(a) > 2 && is_op(r, d, "OpSetDbRef") && is_null_reference(r, a[2]!) {
+        h = store_records_call::holder_root_of(r, a[0]!);
+        if h != null {
+          p = vpts_get(s.points, h!);
+          if p != null {
+            left: vector<Pt> = [for x in p! if !(x.kind == PT_STORE && iset_has(gone, x.sk)) { x }];
+            s.points = vpts_put(s.points, h!, left);
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+fn is_null_reference(r: Run, n: ir::Node) -> boolean {
+  match binds::unspan_node(n) { NdCall { def_nr: d } => is_op(r, d, "OpNullRefSentinel"), _ => false }
+}
+
+fn is_op(r: Run, d: integer, name: text) -> boolean {
+  d >= 0 && d < len(r.b.data.definitions) && r.b.data.definitions[d]!.name == name
+}
+
 // The references `src` holds are held by `dst` too (`Run::carry_points`).
 pub fn carry_points(s: State, src: integer, dst: integer) {
   sp = vpts_get(s.points, src);
@@ -2524,6 +2551,16 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
           }
         }
         return seq_ops(r, bl.operators, op_nids, s);
+      }
+      // `@FR-H-RefHome` — a home gets null: its references go to null with it.
+      if bl.name == "home_remove" && len(bl.operators) > 0 {
+        home = match binds::unspan_node(bl.operators[len(bl.operators) - 1]!) { NdSet { var: hv } => hv, _ => -1 };
+        gone = if home >= 0 { stores_of(state_pts(st_in, home)) } else { [] };
+        cleared = seq_ops(r, bl.operators, op_nids, st_in);
+        if cleared != null {
+          references_cleared(r, cleared!.st, bl.operators, gone);
+        }
+        return cleared;
       }
       outer = r.block_scope;
       r.block_scope = bl.scope;

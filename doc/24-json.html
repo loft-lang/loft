@@ -173,6 +173,7 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{colour:j}"</span> == `{{<span class="st">"on"</span>:{{<span class="st">"Green"</span>:{{}}}}}}`, <span class="st">"an enum variant: {colour:j}"</span>);
   pair = <span class="en">Pair</span> { p: (<span class="nm">7</span>, <span class="st">"seven"</span>) };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pair:j}"</span> == `{{<span class="st">"p"</span>:{{<span class="st">"_0"</span>:<span class="nm">7</span>,<span class="st">"_1"</span>:<span class="st">"seven"</span>}}}}`, <span class="st">"a tuple: {pair:j}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pair}"</span> == `{{p:(<span class="nm">7</span>,<span class="st">"seven"</span>)}}`, <span class="st">"and for people it is written as in the source: {pair}"</span>);
   nothing = <span class="en">Holder</span> { n: <span class="nm">1</span>, rows: <span class="kw">null</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{nothing:j}"</span> == `{{<span class="st">"n"</span>:<span class="nm">1</span>,<span class="st">"rows"</span>:<span class="kw">null</span>}}`, <span class="st">"an absent collection is written null: {nothing:j}"</span>);
   something = <span class="en">Holder</span> { n: <span class="nm">1</span>, rows: [] };
@@ -456,6 +457,7 @@ fn main() {
   assert("{colour:j}" == `{{"on":{{"Green":{{}}}}}}`, "an enum variant: {colour:j}");
   pair = Pair { p: (7, "seven") };
   assert("{pair:j}" == `{{"p":{{"_0":7,"_1":"seven"}}}}`, "a tuple: {pair:j}");
+  assert("{pair}" == `{{p:(7,"seven")}}`, "and for people it is written as in the source: {pair}");
   nothing = Holder { n: 1, rows: null };
   assert("{nothing:j}" == `{{"n":1,"rows":null}}`, "an absent collection is written null: {nothing:j}");
   something = Holder { n: 1, rows: [] };

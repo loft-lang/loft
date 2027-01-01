@@ -172,6 +172,8 @@ struct RefWalk {
   // The locals a call builds its answer in: each has a store of its own, also where joining the
   // arms of a choice gave it the dependencies of the other arm.
   own_buffer: vector<boolean>,
+  // `holds_a_copy`, per variable.
+  copies: vector<boolean>,
   // Per variable, whether every value it is given is a place of others, and those others.
   views_only: vector<boolean>,
   view_roots: vector<vector<integer>>,
@@ -258,6 +260,7 @@ fn new_walk(b: ir::Bundle) -> RefWalk {
     made_in: [],
     work_buffer: [],
     own_buffer: [],
+    copies: [],
     views_only: [],
     view_roots: [],
     assignments: 0,
@@ -322,6 +325,7 @@ fn walk_function(b: ir::Bundle, w: RefWalk, d_nr: integer, code: ir::Node) {
   w.work_buffer = work_buffers(def, def_body);
   w.own_buffer = [for _ in 0..vc { false }];
   note_own_buffers(b, w, def_body.variables, code);
+  w.copies = copies_of_places(b, def_body.variables, code);
   w.assigned_var = [];
   w.assigned_at = [];
   w.views_only = [for _ in 0..vc { true }];
@@ -678,6 +682,11 @@ fn reshape_function_homes(e: el::El, w: RefWalk, d_nr: integer, code: ir::Node) 
   if len(w.removals) > 0 {
     seen_rem = [0];
     nc = insert_home_removals(nc, seen_rem, w.removals, el::def_nr(e, "OpSetDbRef"), el::def_nr(e, "OpNullRefSentinel"));
+  }
+  for v in w.named {
+    if w.copies[v]! {
+      e.b.data.bodies[d_nr].variables.variables[v].ref_home = true;
+    }
   }
   // Last: what comes before counts the blocks and the statements the walk saw.
   if len(w.named) > 0 && env_variable("LOFT_NO_KEPT_ANSWER") == null {
@@ -2098,8 +2107,56 @@ fn note_made_in(b: ir::Bundle, w: RefWalk, n: ir::Node) {
   }
 }
 
+// `@FR-B-Copy`, `@FR-H-RefSet` — per variable: is its every bind a plain one, and one of them of a
+// place in a variable of the program?  Then the record a reference to it names is its own: the scope
+// pass gives a local that a stored reference names its copy (`scope_view_walk::copy_rule_set`), and
+// its store ends with it.  A value the function makes lies in a store of the compiler's (`xs = [..]`)
+// and is no copy.  One that owns a droppable cannot be copied, and stays a name of its place.
+fn copies_of_places(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<boolean> {
+  binds: vector<integer> = [for _ in 0..len(f.variables) { 0 }];
+  note_plain_binds(f, code, binds);
+  [for n in binds {
+    n == 1 && !f.variables[n#index]!.argument
+      && names_the_programs(f, f.variables[n#index]!.type_def[0] ?? ir::TyVoid)
+      && !type_hooks::owns_droppable(b, f.variables[n#index]!.type_def[0] ?? ir::TyVoid)
+  }]
+}
+
+// Does a value of type `t` lie in a variable of the program, and not only in a store of the
+// compiler's?
+fn names_the_programs(f: ir::Function, t: ir::TypeT) -> boolean {
+  for d in el_types::deps(t) {
+    if d >= 0 && d < len(f.variables) && !ref_hidden(f, d) {
+      return true;
+    }
+  }
+  false
+}
+
+// Per variable: 0 where it is never bound to a value, 1 where each bind is plain, 2 elsewhere.
+fn note_plain_binds(f: ir::Function, n: ir::Node, binds: vector<integer>) {
+  match n {
+    NdSet { var: v, inner } => if v >= 0 && v < len(binds) && !(el_ir::unspan(inner) is NdNull) {
+      if !scope_fn::is_plain_bind(f, v, inner) {
+        binds[v] = 2;
+      } else if binds[v]! == 0 {
+        binds[v] = 1;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    note_plain_binds(f, c, binds);
+  }
+}
+
 // `< 0`: `-1 - param` (`Err(param)` in Rust); `>= 0`: no parameter, `chain_vars` filled.
 fn ref_chain(w: RefWalk, f: ir::Function, v: integer, out: vector<integer>) -> integer {
+  chain_through(w, f, v, false, out)
+}
+
+// `ref_chain`, with `copies` on through a name that holds a copy, to what it was copied from.
+fn chain_through(w: RefWalk, f: ir::Function, v: integer, copies: boolean, out: vector<integer>) -> integer {
   out += [v];
   i = 0;
   #ends "i advances one per round, and a var enters out at most once (out.contains guards the push)"
@@ -2109,7 +2166,7 @@ fn ref_chain(w: RefWalk, f: ir::Function, v: integer, out: vector<integer>) -> i
       return -1 - cur;
     }
     within = w.made_in[cur] ?? -1;
-    lies_in = if within >= 0 { [within] } else if w.own_buffer[cur] ?? false { [] } else { el_types::deps(f.variables[cur]!.type_def[0] ?? ir::TyVoid) };
+    lies_in = if within >= 0 { [within] } else if w.own_buffer[cur] ?? false { [] } else { [for d in el_types::deps(f.variables[cur]!.type_def[0] ?? ir::TyVoid) if copies || !(w.copies[cur] ?? false) || d >= 0 && d < len(f.variables) && ref_hidden(f, d) { d }] };
     for d in lies_in {
       if d >= 0 && d < len(f.variables) && !out.contains(d) {
         out += [d];
@@ -2821,14 +2878,39 @@ fn hold_for(w: RefWalk, f: ir::Function, home: integer, field: text) -> RefHold?
 // Only here does a hold become one a parameter carries (`ParamPair.carried`): a reference made to
 // a parameter's OWN record stays that through every copy of its holder (`Bag { h: held(d) }`), and
 // the call site judges the argument's record for it.
+//
+// A copy (`k = b.h`) lies in no store of the parameter's, and still names what its source names: it
+// carries the parameter's references beside those given to the copy itself.
 fn holds_of(w: RefWalk, f: ir::Function, v: integer) -> vector<RefHold> {
   ch: vector<integer> = [];
-  rc = ref_chain(w, f, v, ch);
+  at_param = ref_chain(w, f, v, ch);
+  of = if at_param < 0 { -1 - at_param } else { v };
+  given: vector<RefHold> = [];
+  for hv in w.holds_var {
+    if hv != of {
+      continue;
+    }
+    hm = w.holds_list[hv#index]!;
+    if len(hm.evacuated_from) > 0 && path_starts_with(w.path, hm.evacuated_from) {
+      // Inside the home's block the evacuation has not run: the reference names the home's
+      // record, and lasts only as long as it unless a keep of its own applies.
+      hm.home_path = hm.evacuated_from;
+    } else if at_param < 0 {
+      // From there on the record lies in the parameter, which the caller judges.
+      continue;
+    }
+    hm.evacuated_from = [];
+    given += [hm];
+  }
+  ch.clear();
+  rc = chain_through(w, f, v, true, ch);
   if rc < 0 {
     p = -1 - rc;
-    return [RefHold { home: p, home_path: [], param: p, field: "", root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: true, kept_in: -1, own: false, answered_by: -1 }];
+    all: vector<RefHold> = [RefHold { home: p, home_path: [], param: p, field: "", root: false, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: true, kept_in: -1, own: false, answered_by: -1 }];
+    all += given;
+    return all;
   }
-  [for hv in w.holds_var if hv == v { w.holds_list[hv#index]! }]
+  given
 }
 
 fn ints_same(a: vector<integer>, b: vector<integer>) -> boolean {
@@ -2853,13 +2935,15 @@ fn hold_same(a: RefHold, b: RefHold) -> boolean {
 // carries back what is already there, and appending it doubled the list on every such copy.
 fn remember_holds(w: RefWalk, f: ir::Function, h: integer, kept: vector<RefHold>) {
   ch: vector<integer> = [];
-  if ref_chain(w, f, h, ch) < 0 {
-    return;
+  at_param = ref_chain(w, f, h, ch);
+  if at_param < 0 {
+    ch = [-1 - at_param];
   }
   for v in ch {
     for kh in kept {
-      // What `h` holds of itself is no other variable's.
-      known = v != h && kh.home == h;
+      // What `h` holds of itself is no other variable's.  Of a parameter only what is copied
+      // out into it later is kept: the rest is the caller's.
+      known = v != h && kh.home == h || at_param < 0 && len(kh.evacuated_from) == 0;
       for hv in w.holds_var {
         if !known && hv == v && hold_same(w.holds_list[hv#index]!, kh) {
           known = true;
@@ -2964,6 +3048,8 @@ fn outlive_message(w: RefWalk, f: ir::Function, cx: CarryCtx, hold: RefHold) -> 
   marked = len(hold.home_path) > 0 && hold.home_path[len(hold.home_path) - 1]! == NO_BLOCK;
   keep = if marked && !cx.caller && len([for bk in w.path if w.loops.contains(bk) { 1 }]) == 0 {
     "give that value a name of its own"
+  } else if w.copies[hold.home]! && !is_unwrap(f, hold.home) {
+    "{home_name} holds a copy of the place it was read from: name the place itself (`{written_var_name(f, hold.home)} = &…`)"
   } else {
     "keep the record where it lasts as long as the holder (declare its collection beside the holder)"
   };
@@ -3022,6 +3108,9 @@ fn write_answer(b: ir::Bundle, w: RefWalk, cx: CarryCtx, fp: vector<integer>, po
             if rh.field == "" {
               read[rh#index].field = fname;
             }
+            // The place a copy-out re-points is the one written here, not `g`'s.
+            read[rh#index].at_var = if len(fp) == 2 && pos >= 0 { fp[0]! } else { -1 };
+            read[rh#index].at_off = if len(fp) == 2 && pos >= 0 { fp[1]! + pos } else { 0 };
           }
           walk_carry(b, w, cx!, read);
         }
@@ -3125,10 +3214,6 @@ fn copy_from(b: ir::Bundle, w: RefWalk, f: ir::Function, s: integer, d: integer,
   adj: vector<RefHold> = [];
   for h0 in hs {
     hm = h0;
-    if len(hm.evacuated_from) > 0 && path_starts_with(w.path, hm.evacuated_from) {
-      hm.home_path = hm.evacuated_from;
-    }
-    hm.evacuated_from = [];
     if whole && hm.at_var == s && len(dst_fp) == 2 {
       hm.at_var = dst_fp[0]!;
       hm.at_off = hm.at_off + dst_fp[1]!;
@@ -3951,7 +4036,7 @@ fn resolve_hold(b: ir::Bundle, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: tex
     ch: vector<integer> = [];
     if ref_chain(w, f, hold.home, ch) == 0 {
       // An answer taken over is the home's own, also where the callee may answer an argument instead.
-      owners = [for cv in ch if hold.own && cv == hold.home || len(el_types::deps(f.variables[cv]!.type_def[0] ?? ir::TyVoid)) == 0 { cv }];
+      owners = [for cv in ch if hold.own && cv == hold.home || len(el_types::deps(f.variables[cv]!.type_def[0] ?? ir::TyVoid)) == 0 || w.copies[cv]! { cv }];
       if len(owners) > 0 {
         stmt = w.stmt_at[len(cx.p) - 1]!;
         for ow in owners {
@@ -3980,11 +4065,11 @@ fn resolve_hold(b: ir::Bundle, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: tex
   // 3. `evacuate`
   if hold.at_var >= 0 && !ref_hidden(f, hold.home) && hold.target >= 0 && tree_no_stored_refs(b, hold.target, []) {
     holder = hold.at_var;
-    evac_ok = f.variables[holder]!.argument || (holder == cx.h && !ref_hidden(f, holder) && owned_record_var(f, holder) && reassigned);
+    evac_ok = f.variables[holder]!.argument || (holder == cx.h && !ref_hidden(f, holder) && owned_record_var(f, holder) && (reassigned || w.copies[hold.home]!));
     if evac_ok {
       ech: vector<integer> = [];
       if ref_chain(w, f, hold.home, ech) == 0 {
-        eowners = [for cv in ech if len(el_types::deps(f.variables[cv]!.type_def[0] ?? ir::TyVoid)) == 0 { cv }];
+        eowners = [for cv in ech if hold.own && cv == hold.home || len(el_types::deps(f.variables[cv]!.type_def[0] ?? ir::TyVoid)) == 0 || w.copies[cv]! { cv }];
         if len(eowners) > 0 {
           w.evacs += [RefEvac { holder: holder, fld: hold.at_off, home: hold.home, owners: eowners, tp: hold.target, refusal_line: w.cur_line, refusal_msg: msg }];
           return 3;

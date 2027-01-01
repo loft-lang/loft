@@ -2754,11 +2754,14 @@ fn owners_walk(n: ir::Node, st: vector<boolean>) {
 // `sink`: every arm tail written out as `Set(ov, tail)`.
 fn sink(b: ir::Bundle, n: ir::Node, v: integer, ov: integer) -> ir::Node {
   whole = scope_inline_returns::copied_arm_value(b, n);
+  match scope_fn::unspan(whole ?? n) {
+    NdVar { n: x } => if x == v || x == ov { return ir::NdInsert { items: [] }; },
+    _ => {}
+  }
   if whole != null {
     return scope_fn::v_set(ov, whole!);
   }
   match scope_fn::unspan(n) {
-    NdVar { n: x } => if x == v || x == ov { return ir::NdInsert { items: [] }; },
     NdReturn | NdBreak | NdContinue => { return n; },
     _ => {}
   }

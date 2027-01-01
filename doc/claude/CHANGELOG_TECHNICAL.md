@@ -10,6 +10,23 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A value that ends in the local it is bound to is its statements (loft#3732)
+
+`(H-Move)`, both halves.  `v = { v = mk(2); v }` was scanned as a bind, and every release a bind owes read `v` as the
+value it displaces: the hook ran on the record `v` keeps, a list's old backing was released ahead of the block, and
+the interpreter's lowering stashed and freed the store.  `scopes::own_tail` writes such a bind as the block's own
+statements ahead of every analysis, since the censuses of call buffers and producers read the bind too; a choice over
+a list binds only the arms that end elsewhere, and `sink` asks the same of an arm that copies a lent answer.  `re_bind` no longer stashes for a return
+buffer whose block ends in the buffer.  A local whose type names itself, as the arm that leaves it alone types it, is still owned by its
+producers (`producer_owned_vectors`).  Switches: `LOFT_NO_OWN_TAIL_STATEMENTS=1`, `LOFT_OWN_ANSWER_STASH=1`.
+
+### A list held ahead of its write hands its items over (loft#3739, loft#3741)
+
+`(H-Move)`, both halves.  A value that can leave its statement is built in `_value_N` and then written
+(`v = { if q { return; } w }`).  That write copies a list, and `collection_copy_handoff` took no compiler local for a
+source, so the held list and `v` both ran the hooks.  The list `v += [maybe(k) ?? return 0]` appends is held
+the same way.  Switch: `LOFT_NO_HELD_VALUE_MOVE=1`.
+
 ### `LOFT_NO_CONST=<list>` reads the `const` of listed files as not written
 
 A switch for measuring what a program needs its `const` for, both halves.  Every place that reads the word asks

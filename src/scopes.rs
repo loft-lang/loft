@@ -163,6 +163,7 @@ mod move_elide;
 mod move_reach;
 mod move_seen;
 mod nested_ref_args;
+mod own_tail;
 mod owner_handover;
 mod par_safety;
 mod pass_handover;
@@ -1134,6 +1135,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.bodies[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.body(d_nr).variables);
+        own_tail::as_statements(&mut orig_code, &orig_vars, data);
         held_places::address_where_used(&mut orig_code, &mut orig_vars, data, disturbed);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         read_beside_wrapper::name_later_reads(&mut orig_code, &mut orig_vars, data);

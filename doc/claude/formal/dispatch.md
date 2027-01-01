@@ -130,7 +130,9 @@ pairs of `Disp-Specific` and `D-Rank`, `Disp-Exhaustive` and `Disp-Hint` are thi
                     own package, then each DECLARED dependency's sibling, `path =`, `--lib` or
                     `LOFT_LIB` copy, else its installed copy (the lock's pin); then, for a
                     package nothing declares, a copy in a `--lib` or `LOFT_LIB` directory; then
-                    the registry's catalogue.  A name two candidates at the same step derive is
+                    the registry's catalogue.  In a file of another package than the
+                    program's, only that package's own modules and declared dependencies load
+                    so (F-Reach).  A name two candidates at the same step derive is
                     refused at compile time, naming both packages and the `use` that settles it
                     — never chosen by declaration or directory order.
 ```

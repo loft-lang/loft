@@ -1216,6 +1216,34 @@ pub fn finish_put_ref(r: Run, args: vector<ir::Node>, s_in: State, value: Val) -
   StepOut { st: s, val: val_null() }
 }
 
+// Is `place`, which a reference is written into, a variable whose record has one field that can name
+// another record?  Then what it named before is named no more.
+fn writes_its_only_reference(r: Run, place: ir::Node) -> boolean {
+  x = match binds::unspan_node(place) { NdVar { n } => n, _ => -1 };
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
+  if x < 0 || x >= len(vars) {
+    return false;
+  }
+  d = match binds::base(vars[x]!.type_def[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
+  if d < 0 || d >= len(r.b.data.definitions) {
+    return false;
+  }
+  len([for at in r.b.data.definitions[d]!.attributes if may_name_a_record(at.typedef[0] ?? ir::TyVoid) { 1 }]) == 1
+}
+
+fn may_name_a_record(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyInteger => false,
+    TyFloat => false,
+    TySingle => false,
+    TyBoolean => false,
+    TyCharacter => false,
+    TyText => false,
+    TyEnum { is_ref } => is_ref,
+    _ => true
+  }
+}
+
 // The holder a field write's place is rooted at — a field of it, or a struct enum's variant
 // inline in it: the variable whose store the record's home is (`@FR-H-RefHome`).
 pub fn holder_root_of(r: Run, place: ir::Node) -> integer? {
@@ -2173,7 +2201,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       hroot = if len(args) > 0 { holder_root(r, args[0]!) } else { null };
       if hroot != null {
         uncover_all(s, p_pts);
-        ex_p = vpts_get(s.points, hroot!) ?? [];
+        ex_p = if writes_its_only_reference(r, args[0]!) { [] } else { vpts_get(s.points, hroot!) ?? [] };
         s.points = vpts_put(s.points, hroot!, pts_union(ex_p, p_pts));
         // A parameter's own record written into the holder (`State::linked`).
         if helper_links() {
