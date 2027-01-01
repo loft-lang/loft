@@ -2672,25 +2672,26 @@ fn function_rows(tp: u16, functions: &[crate::database::NamedFunction]) -> Strin
     )
 }
 
-/// Is `name` a native that reads a value from a text, a `JsonValue` or a store file, where a
+/// Is `d` a native that reads a value from a text, a `JsonValue` or a store file, where a
 /// function is given by its name (`@FR-D-Function`)?
-fn reads_data(name: &str) -> bool {
+fn reads_data(data: &Data, d: u32) -> bool {
+    let name = runtime_name(data, d);
     matches!(
         name,
         "OpCastVectorFromText"
             | "n_struct_from_jsonvalue"
             | "n_store_parse_ahead"
             | "n_store_parse_ahead_json"
-            | "n_swap_world"
-    ) || name.starts_with("n_store_load")
+    ) || data.def(d).native() == "n_swap_world"
+        || name.starts_with("n_store_load")
         || is_lazy_native(name)
 }
 
-/// Does the unit reach a function whose name `pred` accepts?
+/// Does the unit reach a runtime routine ([`runtime_name`]) whose name `pred` accepts?
 fn reachable_has(data: &Data, roots: &[u32], pred: impl Fn(&str) -> bool) -> bool {
     crate::opt::names::reachable_functions(data, roots)
         .iter()
-        .any(|&d| pred(data.def(d).name()))
+        .any(|&d| pred(runtime_name(data, d)))
 }
 
 /// The C of the JSON natives (`loft_json.h`): the reader, the readers of a JsonValue tree and
@@ -2916,7 +2917,7 @@ fn emit_unit_with(
     }
     let from_roots = crate::opt::names::reachable_functions(data, roots);
     // A text or a store file names a function the program itself may not (`@FR-D-Function`).
-    let reads = from_roots.iter().any(|&d| reads_data(data.def(d).name()));
+    let reads = from_roots.iter().any(|&d| reads_data(data, d));
     let readable = if hosted.is_none() && reads {
         stores.functions_read()
     } else {
@@ -3837,10 +3838,10 @@ pub fn host_facts(data: &Data, stores: &Stores) -> crate::ir_store::HostFacts {
             }
             let name = runtime_name(data, *c);
             reflects |= matches!(
-                data.def(*c).name(),
+                name,
                 "n_reflect_type" | "n_type_named" | "n_reflect_field" | "n_reflect_field_path"
             );
-            lazy |= is_lazy_native(data.def(*c).name());
+            lazy |= is_lazy_native(name);
             fetches |= matches!(name, "n_store_load_url" | "n_store_load_url_trusted")
                 || native_c(name) == Some("loft_pg_load_keys")
                 || in_binary_native(data.def(*c).native()) == Some("loft_kernel_http_fetch");
@@ -3987,15 +3988,10 @@ fn unit_defines(
     if crate::keys::width32_all() {
         out.push_str("#ifndef LOFT_WIDTH32\n#define LOFT_WIDTH32\n#endif\n");
     }
-    // The standard library's `file_map`, not a library's function of the same name (the
-    // self-hosted front end's `crt::file_map` maps through its own shim): a def is named by its
-    // function name alone, so the name test is the stdlib's only with its source.
-    let reaches_std = |name: &str| {
-        reached.iter().any(|&d| {
-            let def = data.def(d);
-            def.name() == name && def.is_stdlib()
-        })
-    };
+    // The standard library's routine, not a library's function of the same name (the self-hosted
+    // front end's `crt::file_map` maps through its own shim) nor a program's of a name the library
+    // keeps private (`@FR-F-Std`).
+    let reaches_std = |name: &str| reached.iter().any(|&d| runtime_name(data, d) == name);
     // A split build (@PLN249 B8) links units written at different times, so the runtime every
     // unit carries cannot depend on what the program's other files reach: each feature that
     // only adds runtime code (and links nothing beyond the C library) is in, and threads are
@@ -4061,9 +4057,9 @@ fn unit_defines(
     // native, the typed walk (`loft_parse.h`) for one that parses a type.
     let json_tree = split
         || reached.iter().any(|&d| {
-            let n = data.def(d).name();
+            let n = runtime_name(data, d);
             n.starts_with("n_json_")
-                || n.starts_with("t_9JsonValue_")
+                || data.def(d).name().starts_with("t_9JsonValue_")
                 || n == "n_struct_from_jsonvalue"
                 || n == "n_store_parse_ahead_json"
         })
@@ -4075,11 +4071,7 @@ fn unit_defines(
                     .get(t as usize)
                     .is_some_and(|t| t.name == "JsonValue")
             });
-    let parses = split
-        || !cx.parse_types.borrow().is_empty()
-        || reached
-            .iter()
-            .any(|&d| data.def(d).name() == "n_parse_errors_of");
+    let parses = split || !cx.parse_types.borrow().is_empty() || reaches_std("n_parse_errors_of");
     if json_tree || parses {
         out.push_str("#define LOFT_JSON 1\n");
     }
@@ -4097,7 +4089,7 @@ fn unit_defines(
     let reflects = split
         || reached.iter().any(|&d| {
             matches!(
-                data.def(d).name(),
+                runtime_name(data, d),
                 "n_reflect_type" | "n_type_named" | "n_reflect_field" | "n_reflect_field_path"
             )
         });
