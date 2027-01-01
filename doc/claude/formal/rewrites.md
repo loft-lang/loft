@@ -6106,6 +6106,23 @@ answered here rather than decided in the code.
                  `LOFT_NO_COPY_VIEW_WALK=1`; guards
                  `loft-suite/rules/rewrites/R-CopyView/a-cursor-that-only-walks-is-a-view.loft`,
                  `…/a-walk-over-a-list-is-a-view-of-the-list-it-was-bound-to.loft`.
+                 HELD VALUE CLAUSE: a local that owns a record or a struct-enum, bound once,
+                 by `t = a` of a whole value (a parameter and an owned local too) or by
+                 `t = f(a)` where what `f` answers is on every path a place in an argument,
+                 is a view of that place where (R-LentAnswer)'s
+                 THE CALLER admits it: `t` and what borrows it are only read, and nothing up
+                 to the last of those reads writes, moves or frees a record it may lie in or
+                 gives such a place's holder a new value.  That a function makes no
+                 store it answers is a fact of its own, which its header holds, so no body is
+                 opened from the caller's side; one that answers a store it made, on every
+                 path or on some, keeps the copy (`f(h) = same(part(h))`), and so does an argument that is a
+                 value made for the call, a `&` parameter, a stored reference, a type with a
+                 drop hook in reach, and a small record parameter that crosses as a tuple
+                 ((R-ValueRecord)).  A copy that can be told from its place without a write, by
+                 a hook, a file or an identity test, stays too, as (R-LentAnswer) asks it.
+                 The releases of `t` go with the copy.
+                 `LOFT_NO_COPY_VIEW=1`; guard
+                 `…/3683-a-value-another-name-holds-is-a-copy-wherever-it-can-be-told.loft`.
   (R-LentAnswer) a call `f(…, buffer)` whose answer is a list of records names another body
                  of `f`, `f@ln<mask>`, in which an exit that copied a PLACE inside a parameter
                  of the mask into the return buffer answers that place, and every other exit
@@ -6133,6 +6150,7 @@ answered here rather than decided in the code.
                  parameter judged by what it writes rather than by `const`, and no local the
                  lent places lie in gets a new value.  A local that holds nothing those
                  borrow is apart: a call may fill it as its buffer, and it may be released.
+                 Bound at one place only it may also be given its value there.
                  A part of such a record written under a name of its own (`x = &h.one.k;
                  x = 9`, `setn(h.one.k)`) writes the record, and a `&` parameter is taken to
                  be written.  A local of a part's type that is no link and borrows from no
@@ -6146,10 +6164,11 @@ answered here rather than decided in the code.
                  from its place without a write.  Its records have a copy or a drop hook, or
                  hold one that has (H-Copy-Lease); they hold a file, which is read from the
                  position its record keeps (H-Handle); or an identity test (`&a == &b`, not
-                 against null) compares such a record anywhere in the program.  In a per-file
-                 build the last is read off the caller's file: its own tests, and each record it
-                 hands to a function of another file or to a function value, since the test may
-                 come into that file later.
+                 against null) may compare such a record: one in the caller itself, and, where
+                 the answer or a part of it is handed to a function, one anywhere in the program.
+                 In a per-file build the last is read off the caller's file: its tests, and each
+                 record it hands to a function of another file or to a function value, since the
+                 test may come into that file later.
                  THE LIST OF PARTS: an exit that builds its answer out of PLACES inside its
                  parameters (`Bin { l, r } => [l, r]`, `[for k in kids if … { k }]`, `a + b`)
                  has no place to answer.  A body every exit of which builds such a list, or

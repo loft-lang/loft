@@ -1066,6 +1066,11 @@ fn join_loop(moved_vars: &vector<VarMove>, ahead: vector<VarMove>) {
   moved_vars = after;
 }
 
+// A loop's own names end with it: a later loop that uses one again has a value of its own.
+fn forget_names(moved_vars: &vector<VarMove>, names: vector<text>) {
+  moved_vars = [for mv in moved_vars if !names.contains(mv.name) { mv }];
+}
+
 // The names a loop body rebinds on every pass: an unconditional `name = …` among the body's own
 // statements.  A name moved in the pass is refilled before the next pass reads it — `@FR-H-Spent`
 // is read per path, a loop to its fixed point, as the Rust lease pass does.  A `continue` in the
@@ -1593,6 +1598,7 @@ fn walk_fn_lints(
         loop_defined.remove(len(loop_defined) - 1);
       }
       join_loop(moved_vars, ahead);
+      forget_names(moved_vars, fbinds);
       return;
     }
     SWhile { cond, body } => {
@@ -2174,14 +2180,21 @@ fn walk_expr_structures(
           inner_lv += [VarMove { name: bn, moved_line: 0, owner: src_owner }];
         }
       }
+      // As in a `for`: what the body sets, the loop's own names among them, is new in every pass.
+      ahead: vector<VarMove> = [for mv in moved_vars { mv }];
+      inner_def: vector<text> = [for ld in loop_defined { ld }];
+      add_loop_refills(cx.p, body, inner_def);
+      inner_def += fbinds;
       if filter != null {
-        walk_expr_structures(cx, b, def, def_body, filter!, true, inner_lv, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+        walk_expr_structures(cx, b, def, def_body, filter!, true, inner_lv, inner_def, caller_records, view_owners, moved_vars, superseded_fns);
       }
       if body != null {
         bat = syn_node_at(cx.p, body!);
-        check_structure_slot(cx, b, def, def_body, view_owners, inner_lv, loop_defined, caller_records, bat, body!, true, true, moved_vars);
-        walk_expr_structures(cx, b, def, def_body, body!, true, inner_lv, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+        check_structure_slot(cx, b, def, def_body, view_owners, inner_lv, inner_def, caller_records, bat, body!, true, true, moved_vars);
+        walk_expr_structures(cx, b, def, def_body, body!, true, inner_lv, inner_def, caller_records, view_owners, moved_vars, superseded_fns);
       }
+      join_loop(moved_vars, ahead);
+      forget_names(moved_vars, fbinds);
     }
     _ => {}
   }

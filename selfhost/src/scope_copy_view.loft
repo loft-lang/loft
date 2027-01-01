@@ -482,7 +482,7 @@ fn rewrite_arm(arm: ir::Node, lifts: vector<integer>) -> ir::Node {
 }
 
 // Every statement that frees one of `dead` or null-inits one.
-fn strip(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, dead: vector<integer>) -> ir::Node {
+pub fn strip(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, dead: vector<integer>) -> ir::Node {
   m = n;
   match n {
     NdBlock { block } => { m = ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for op in block[0]!.operators if !is_dead(b, f, cx, op, dead) { op }])] }; },
