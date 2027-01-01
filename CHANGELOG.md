@@ -1351,6 +1351,10 @@ later one is a variable of its own, as it was already for a name bound without a
 **A link can name a place below an element read with `!`.**  `r = &e.ds[0]!.c[1]!` and `n = &e.ds[0]!.id` were refused as
 "not an addressable operand"; they link the field, and stop the program where the element is missing (loft#3532).
 
+**A function can answer a field behind an optional field.**  `fn one(h: H) -> &integer { h.one!.v }` was refused as "a
+temporary or computed value", with the `!` and without it; it answers the field.  Where the optional field is missing and no
+`!` stands there, a read gives null and a write goes nowhere, as for a missing element (loft#3697).
+
 **A function that answers a place read with `!` answers that place.**  With
 `fn second(h: H) -> &integer { h.l[1]! }`, `second(h) = 9` wrote into another field of `h`; it writes the element now, as
 without the `!`.  The same holds for a text, a float, a field of `h.r[i]!` and `h.o!` (loft#3580).

@@ -10,6 +10,18 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A field behind an optional field roots a returned place (loft#3697)
+
+`(B-RefType-Return)`.  `resolve_place_leaf_root` met the two-armed read of an optional field (`if <present> { payload }
+else { null }`) as a computed value and refused the function; it reads through the arm without a store now, as the port
+did already.  The number behind a `!` itself (`h.l[0]!.k`, `v[0]!`, loft#3648) was cured with loft#3580.
+
+### The store records name a list a closure answers beside its buffer (loft#3692)
+
+`(O-Buffer)`, both halves.  A body a call through a function value reaches answers its vector in the buffer it was handed;
+one that answers a list of its own leaves the other to nobody.  Reported as a leak of that body
+(`Run::list_beside_buffer`, `LOFT_RECORDS_NO_LIST_BESIDE_BUFFER=1`).
+
 ### Two keys are compared where a followed place is corrected (loft#3690)
 
 `(E-Place)`, both halves.  `place_follow::meet` followed a place past a keyed read only where both keys were the same

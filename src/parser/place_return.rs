@@ -929,6 +929,16 @@ impl Parser {
                         self.resolve_place_leaf_root(tail, &inner_env, depth + 1)
                     })
             }
+            // `@FR-B-RefType-Return` — an optional field on the way (`h.one!.v`) is read as the
+            // record or nothing, and the `!` has answered the nothing.
+            Value::If(..) => {
+                let arm = crate::use_analysis::through_null_arm(&self.data, leaf).clone();
+                if matches!(arm.unspan(), Value::If(..)) {
+                    PlaceRoot::NotAPlace
+                } else {
+                    self.resolve_place_leaf_root(&arm, env, depth + 1)
+                }
+            }
             _ => PlaceRoot::NotAPlace,
         }
     }
