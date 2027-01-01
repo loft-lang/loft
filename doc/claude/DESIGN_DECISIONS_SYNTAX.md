@@ -622,7 +622,8 @@ production row `decreases`).
 
 **Decision.** A qualifier `L::` in a file names `L` only when the file's own `use`s reach it,
 directly or through the libraries they use; a file that writes no `use` reaches what is loaded
-for its qualifiers.  Any other qualifier is refused where it is written, with the cure `use L;`,
+for its qualifiers, which in another package than the program's is only what that package holds
+or declares in its `loft.toml`.  Any other qualifier is refused where it is written, with the cure `use L;`,
 whatever other files load `L`.  **Why.** Accepting a library another file loaded made a file
 compile or not by the order `main` named its `use`s, and made a file built on its own mean
 something else than in the program — the per-file build compiles each file alone.  The parser

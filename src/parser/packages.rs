@@ -567,7 +567,7 @@ impl Parser {
 
     /// Whether `<cur_dir>/<id>.loft` exists: a module of the importing file's own source,
     /// which a `--lib` directory never rebinds.
-    fn module_beside(&self, id: &str, cur_dir: &str) -> bool {
+    pub(super) fn module_beside(&self, id: &str, cur_dir: &str) -> bool {
         self.holds(&format!(
             "{}{}{id}.loft",
             Self::beside_dir(cur_dir),

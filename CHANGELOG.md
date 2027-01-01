@@ -1384,6 +1384,14 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A used file without a `use` loads the library it names.**  A program without a `use` could write
+`regex::…` or `line.matches(p)` and have the library loaded; the same lines in a file the program uses were
+refused.  Both load now.  In a library package that holds for its own modules and for what its `loft.toml`
+declares; another library is refused, and the message says to declare it.
+
+**A library that loads by itself may start with a `use`.**  It was refused with "use statements must appear
+before all definitions", so a program had to write the `use` itself.
+
 **A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
 uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold
 nulls, two functions of one name on the variants of an enum, `&` to a tuple, `c#break` in a function the loop
