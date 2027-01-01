@@ -282,6 +282,11 @@ pub(super) struct CaptureKeeps {
 }
 
 impl CaptureKeeps {
+    /// The statements that ended `v` on a path to this point.
+    pub(super) fn enders(&self, v: u16) -> &[*const Value] {
+        self.ended.get(&v).map_or(&[], |e| &e.at)
+    }
+
     /// The statement the walk is at ends `v`.
     pub(super) fn end(&mut self, v: u16) {
         let e = self.ended.entry(v).or_default();

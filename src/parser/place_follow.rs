@@ -21,16 +21,17 @@
 //! `LOFT_NO_PLACE_FOLLOW=1` leaves every place as it was; `LOFT_PLACE_FOLLOW=report` names, on
 //! stderr, each write that a move reached and what stopped the follow.
 
+mod captures;
 mod list_forms;
 mod tuple_writes;
 
-use super::walk_replace::collect_fnref_targets;
 use super::{Data, DefType, Parser, Type, Value, v_block, v_if, v_set};
 use crate::data::I32;
 use crate::fxhash::FxHashMap;
 use crate::variables::Function;
 use crate::variables::walk_replace::{PlaceStep, ReplacePlace};
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write as _;
 
 /// The index of an element that is gone: below every position from either end.
 const GONE: i32 = i32::MIN;
@@ -110,6 +111,7 @@ enum Alias {
 #[derive(Default)]
 pub(super) struct Body {
     aliases: FxHashMap<u16, Alias>,
+    /// The locals that hold a function: each it may hold, with the record of what that captured.
     targets: FxHashMap<u16, Vec<(u32, u16)>>,
     /// The closure records the body builds: the places each captures, by slot.
     captures: FxHashMap<u16, BTreeMap<u16, ReplacePlace>>,
@@ -117,7 +119,13 @@ pub(super) struct Body {
     held: Option<u16>,
     /// The parameters a call gave a number.
     numbers: FxHashMap<u16, i32>,
+    /// The parameters a call gave a function whose captures leave the followed place alone.
+    functions: FxHashMap<u16, u32>,
 }
+
+/// In the place of a function's number: one of several, none of which can reach the followed
+/// place, as they take plain values alone.
+const REACHES_NOTHING: u32 = u32::MAX;
 
 /// Where a list or a record lies against a followed place.
 enum Meet {
@@ -166,8 +174,28 @@ enum Event {
     Call(u32, Vec<Handed>),
 }
 
+/// What a call gives the parameters of its function, as far as the program says it, by argument.
+#[derive(Clone, Default)]
+struct Given {
+    numbers: Vec<Option<i32>>,
+    functions: Vec<Option<u32>>,
+}
+
+impl Given {
+    fn nothing(args: usize) -> Self {
+        Given {
+            numbers: vec![None; args],
+            functions: vec![None; args],
+        }
+    }
+}
+
 /// What the operands of a write do to its place.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a fact of its own about the moves"
+)]
 struct Effect {
     moves: bool,
     /// The element, or what it lies in, may be gone.
@@ -175,6 +203,8 @@ struct Effect {
     /// A move that takes away the very element the program named, with none beside it
     /// (`shifts`) that puts another in its position first.
     takes: bool,
+    /// A function the call was handed makes one of the moves.
+    by_handed: bool,
     shifts: u8,
     kinds: Kinds,
 }
@@ -185,6 +215,7 @@ impl Effect {
         self.moves |= o.moves;
         self.ends |= o.ends;
         self.takes |= o.takes;
+        self.by_handed |= o.by_handed;
         self.shifts = self.shifts.saturating_add(o.shifts);
     }
 
@@ -475,13 +506,14 @@ impl Parser {
         });
         Body {
             aliases,
-            targets: collect_fnref_targets(code).into_iter().collect(),
+            targets: self.known_functions(vars, code),
             captures: super::walk_replace::collect_closure_builds(code, vars, &self.data, self)
                 .into_iter()
                 .map(|(k, v)| (k, v.into_iter().collect()))
                 .collect(),
             held: None,
             numbers: FxHashMap::default(),
+            functions: FxHashMap::default(),
         }
     }
 
@@ -659,10 +691,24 @@ impl Parser {
             },
             Value::Yield(_) | Value::Parallel(_) => Event::Unknown("a yield or parallel block"),
             Value::CallRef(f, args) => {
-                let Some([(d, record)]) = body.targets.get(f).map(Vec::as_slice) else {
+                if body.functions.get(f) == Some(&REACHES_NOTHING) {
+                    return Event::None;
+                }
+                if let Some(d) = body.functions.get(f) {
+                    return self.call_event(vars, *d, args, u16::MAX, follow, body);
+                }
+                let Some(targets) = body.targets.get(f) else {
                     return Event::Unknown("a function value that is not known");
                 };
-                self.call_event(vars, *d, args, *record, follow, body)
+                let mut made = targets
+                    .iter()
+                    .map(|(d, record)| self.call_event(vars, *d, args, *record, follow, body))
+                    .filter(|e| !matches!(e, Event::None));
+                match (made.next(), targets.len()) {
+                    (None, _) => Event::None,
+                    (Some(event), 1) => event,
+                    _ => Event::Unknown("one of several functions"),
+                }
             }
             Value::Call(d, args) => match self.op_name(*d) {
                 "OpRemoveVector" => {
@@ -733,6 +779,11 @@ impl Parser {
                 .get(i)
                 .copied()
                 .unwrap_or_else(|| u16::try_from(i).unwrap_or(u16::MAX));
+            // What a function value reaches is what it captured; what it is given is asked where it
+            // is called.
+            if self.takes_function(d, i) && self.handed_function(a, follow, body).is_some() {
+                continue;
+            }
             // A link to a variable leads where the variable does.
             let a = match a.unspan() {
                 Value::Call(c, of) if self.op_name(*c) == "OpCreateStack" && of.len() == 1 => {
@@ -751,18 +802,13 @@ impl Parser {
             }
         }
         if record != u16::MAX {
-            let Some(slots) = body.captures.get(&record) else {
+            let Some(slots) = self.captured_places(d, record, body) else {
                 return Event::Unknown("a closure made elsewhere");
             };
-            let Some(param) = def_body
-                .variables
-                .arguments()
-                .into_iter()
-                .find(|&a| def_body.variables.label(a) == "__closure")
-            else {
+            let Some(param) = self.closure_param(d) else {
                 return Event::Unknown("a closure without its record");
             };
-            for (slot, place) in slots {
+            for (slot, place) in &slots {
                 let p = Place {
                     place: place.clone(),
                     at: Vec::new(),
@@ -797,6 +843,175 @@ impl Parser {
             };
         }
         Event::Call(d, handed)
+    }
+
+    /// The parameter by which `d` gets the record of what it captured.
+    fn closure_param(&self, d: u32) -> Option<u16> {
+        let vars = &self.data.body(d).variables;
+        (vars.arguments().into_iter()).find(|&a| vars.label(a) == "__closure")
+    }
+
+    /// The places `d` captured in `record`, by slot; `None` where one of them is not known.  A
+    /// number or a text is captured by its value; a function may have captured links of its own.
+    fn captured_places(
+        &self,
+        d: u32,
+        record: u16,
+        body: &Body,
+    ) -> Option<BTreeMap<u16, ReplacePlace>> {
+        let vars = &self.data.body(d).variables;
+        let Type::Reference(made, _) = vars.tp(self.closure_param(d)?).base() else {
+            return None;
+        };
+        let known = body.captures.get(&record).cloned().unwrap_or_default();
+        let kt = self.data.def(*made).known_type();
+        // What stands beside a capture to release it holds the captured record itself.
+        let beside = |name: &str| {
+            ["__own", crate::data::EXIT_SLOT]
+                .iter()
+                .any(|e| name.ends_with(e))
+        };
+        let links = (self.data.def(*made).attributes().iter()).filter(|a| {
+            !beside(&a.name)
+                && (crate::data::holds_dbref(&a.typedef)
+                    || matches!(a.typedef.base(), Type::Function(..)))
+        });
+        let all = links
+            .map(|a| self.database.position(kt, &a.name))
+            .all(|at| known.contains_key(&at));
+        all.then_some(known)
+    }
+
+    /// The function `a` is, where the body says it and nothing it captured holds `follow` or a list
+    /// on the way to it.
+    fn handed_function(&self, a: &Value, follow: &Follow, body: &Body) -> Option<u32> {
+        let several;
+        let may_be = if let Value::Var(v) = a.unspan() {
+            if let Some(d) = body.functions.get(v) {
+                return Some(*d);
+            }
+            body.targets.get(v)?
+        } else {
+            several = Self::functions_of(a, &mut |v| body.targets.get(&v).cloned())?;
+            &several
+        };
+        let apart = |place: &ReplacePlace| {
+            let p = Place {
+                place: place.clone(),
+                at: Vec::new(),
+            };
+            matches!(self.meet(&p, follow, body), Meet::Apart)
+        };
+        for (d, record) in may_be {
+            if *record != u16::MAX && !self.captured_places(*d, *record, body)?.values().all(apart)
+            {
+                return None;
+            }
+        }
+        let (first, _) = may_be.first()?;
+        let plain = |d: u32| {
+            let def = self.data.def(d);
+            (def.attributes()[..written_params(def)].iter())
+                .all(|p| !crate::data::holds_dbref(&p.typedef))
+        };
+        if may_be.iter().all(|(d, _)| d == first) {
+            Some(*first)
+        } else {
+            (may_be.iter().all(|(d, _)| plain(*d))).then_some(REACHES_NOTHING)
+        }
+    }
+
+    /// The functions `value` may answer, with the record of what each captured; `None` where one
+    /// of them is not written there.  `held`: what a local may hold.
+    fn functions_of(
+        value: &Value,
+        held: &mut dyn FnMut(u16) -> Option<Vec<(u32, u16)>>,
+    ) -> Option<Vec<(u32, u16)>> {
+        let mut yielded = Vec::new();
+        crate::use_analysis::collect_yielded(value, &mut yielded);
+        let mut out = Vec::new();
+        for y in yielded {
+            match y {
+                Value::FnRef(d, record, _) => out.push((u32::try_from(*d).ok()?, *record)),
+                Value::FnRefDnr(d) => out.push((u32::from(*d), u16::MAX)),
+                // A plain function is handed by its number.
+                Value::Int(d) => out.push((u32::try_from(*d).ok()?, u16::MAX)),
+                Value::Var(v) => out.append(&mut held(*v)?),
+                Value::Null => {}
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
+    /// The locals of `code` that hold a function, each with all it may hold.  One that is also
+    /// given something the body does not write out is left out.
+    fn known_functions(&self, vars: &Function, code: &Value) -> FxHashMap<u16, Vec<(u32, u16)>> {
+        let mut sets: FxHashMap<u16, Vec<&Value>> = FxHashMap::default();
+        let mut linked = HashSet::new();
+        code.walk(&mut |n| match n {
+            Value::Set(v, rhs)
+                if matches!(vars.tp(*v).base(), Type::Function(..)) && !vars.is_argument(*v) =>
+            {
+                sets.entry(*v).or_default().push(rhs);
+            }
+            Value::Call(d, args) if self.op_name(*d) == "OpCreateStack" => {
+                if let Some(Value::Var(v)) = args.first().map(Value::unspan) {
+                    linked.insert(*v);
+                }
+            }
+            _ => {}
+        });
+        sets.retain(|v, _| !linked.contains(v));
+        let mut out = FxHashMap::default();
+        for &v in sets.keys() {
+            if let Some(found) = Self::functions_of_local(v, &sets, &mut HashSet::new()) {
+                out.insert(v, found);
+            }
+        }
+        out
+    }
+
+    fn functions_of_local(
+        v: u16,
+        sets: &FxHashMap<u16, Vec<&Value>>,
+        seen: &mut HashSet<u16>,
+    ) -> Option<Vec<(u32, u16)>> {
+        if !seen.insert(v) {
+            return Some(Vec::new());
+        }
+        let mut out = Vec::new();
+        for value in sets.get(&v)? {
+            for f in Self::functions_of(value, &mut |x| Self::functions_of_local(x, sets, seen))? {
+                if !out.contains(&f) {
+                    out.push(f);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    fn takes_function(&self, d: u32, nth: usize) -> bool {
+        (self.data.def(d).attributes().get(nth))
+            .is_some_and(|p| matches!(p.typedef.base(), Type::Function(..)))
+    }
+
+    /// [`Self::handed_function`] of each of `args`, handed to `d`; `None` where it takes no function.
+    fn handed_functions(
+        &self,
+        d: u32,
+        args: &[Value],
+        follow: &Follow,
+        body: &Body,
+    ) -> Vec<Option<u32>> {
+        args.iter()
+            .enumerate()
+            .map(|(i, a)| {
+                self.takes_function(d, i)
+                    .then(|| self.handed_function(a, follow, body))
+                    .flatten()
+            })
+            .collect()
     }
 
     /// Does `d`, placed from its header, reorder a list of `handed` or put another record in the
@@ -875,6 +1090,7 @@ impl Parser {
                             && at.is_some()
                             && at == follow.levels[level].written
                             && same(&conds),
+                        by_handed: false,
                         shifts: 1,
                         kinds: Kinds {
                             insert: how == Move::Insert,
@@ -888,6 +1104,7 @@ impl Parser {
                     moves: true,
                     ends: true,
                     takes: runs && same(&conds),
+                    by_handed: false,
                     shifts: 1,
                     kinds: Kinds {
                         renew: true,
@@ -899,9 +1116,20 @@ impl Parser {
                         Value::Call(_, a) | Value::CallRef(_, a) => a,
                         _ => &[],
                     };
-                    let numbers: Vec<_> = args.iter().map(number).collect();
-                    match self.callee_effect(d, &numbers, &handed, seen) {
+                    let given = Given {
+                        numbers: args.iter().map(number).collect(),
+                        functions: self.handed_functions(d, args, follow, body),
+                    };
+                    match self.callee_effect(d, &given, &handed, seen) {
                         Ok(mut e) => {
+                            if e.moves
+                                && matches!(n, Value::CallRef(f, _) if body.functions.contains_key(f))
+                            {
+                                e.by_handed = true;
+                                if self.closure_param(d).is_some() {
+                                    stopped = Some("a handed closure that moves what it is given");
+                                }
+                            }
                             e.takes &= runs && handed.iter().all(|h| same(&h.conds));
                             out.join(e);
                         }
@@ -918,14 +1146,14 @@ impl Parser {
     fn callee_effect(
         &self,
         d: u32,
-        numbers: &[Option<i32>],
+        given: &Given,
         handed: &[Handed],
         seen: &mut HashSet<String>,
     ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
         let def_body = self.data.body(d);
         if matches!(def_body.code.unspan(), Value::Null) {
-            let out = self.placed_effect(d, numbers, handed)?;
+            let out = self.placed_effect(d, &given.numbers, handed)?;
             return Self::answer_beside_a_move(def, handed).map(|()| out);
         }
         let mut out = Effect::default();
@@ -938,8 +1166,8 @@ impl Parser {
                 }
             }
             if !seen.insert(format!(
-                "{d} {} {:?} {:?}",
-                h.param, below.steps, below.levels
+                "{d} {} {:?} {:?} {:?}",
+                h.param, below.steps, below.levels, given.functions
             )) {
                 // Reached before: what it moves counts, and may be made once more.
                 out.kinds.again = true;
@@ -948,9 +1176,10 @@ impl Parser {
             let facts = facts.get_or_insert_with(|| {
                 let mut facts = self.body_facts(&def_body.variables, &def_body.code);
                 let params = def_body.variables.arguments();
-                facts.numbers = (params.into_iter().zip(numbers))
+                facts.numbers = (params.iter().copied().zip(&given.numbers))
                     .filter_map(|(p, n)| n.map(|n| (p, n)))
                     .collect();
+                facts.functions = given_functions(&params, &given.functions);
                 facts
             });
             out.join(self.effect(&def_body.variables, &def_body.code, &below, facts, seen)?);
@@ -967,10 +1196,8 @@ impl Parser {
         // The indices arrive behind the parameters the program wrote, each of which is the
         // variable of its own number.
         let params = def_body.variables.arguments();
-        let closure = params
-            .iter()
-            .any(|&a| def_body.variables.label(a) == "__closure");
-        if numbers.len() + usize::from(closure) != def.attributes().len()
+        let closure = self.closure_param(d).is_some();
+        if given.numbers.len() + usize::from(closure) != def.attributes().len()
             || params.len() != def.attributes().len()
             || (0..written_params(def)).any(|i| usize::from(params[i]) != i)
         {
@@ -978,6 +1205,12 @@ impl Parser {
         }
         if handed.len() > 1 && handed.iter().any(|h| !h.conds.is_empty()) {
             return Err("two ways to the list");
+        }
+        if out.by_handed
+            && (given.functions.iter().flatten())
+                .any(|f| *f != REACHES_NOTHING && self.data.def(*f).source != def.source)
+        {
+            return Err("a handed function of another file that moves the list");
         }
         Self::answer_beside_a_move(def, handed).map(|()| out)
     }
@@ -1045,14 +1278,21 @@ impl Parser {
                     _ => 0,
                 };
                 // A callee that leaves the lists as they are stays as it is.
-                match self.callee_effect(d, &vec![None; given], &handed, &mut HashSet::new()) {
-                    Ok(e) if e.moves => {}
+                let mut of = Given::nothing(given);
+                if let Value::Call(_, args) | Value::CallRef(_, args) = &*code {
+                    of.functions = self.handed_functions(d, args, follow, body);
+                }
+                let by_handed = match self.callee_effect(d, &of, &handed, &mut HashSet::new()) {
+                    Ok(e) if e.moves => e.by_handed,
                     Ok(_) => return,
                     Err(why) => return note_unwritten(vars, why),
-                }
+                };
                 let (mut args, record) = match std::mem::replace(code, Value::Null) {
                     Value::Call(_, args) => (args, u16::MAX),
-                    Value::CallRef(f, args) => (args, body.targets[&f][0].1),
+                    Value::CallRef(f, args) => {
+                        let known = body.targets.get(&f).and_then(|t| t.first());
+                        (args, known.map_or(u16::MAX, |t| t.1))
+                    }
                     _ => return,
                 };
                 if record != u16::MAX {
@@ -1071,7 +1311,7 @@ impl Parser {
                     given.truncate(1);
                     self.list_form(d, &list, ops)
                 } else {
-                    self.followed_form(d, &handed, follow, from, ops)
+                    self.followed_form(d, &handed, follow, (from, by_handed), &of.functions, ops)
                 };
                 if report() {
                     let of = self.data.def(form);
@@ -1151,14 +1391,29 @@ impl Parser {
         d: u32,
         handed: &[Handed],
         follow: &Follow,
-        from: usize,
+        (from, by_handed): (usize, bool),
+        functions: &[Option<u32>],
         ops: Ops,
     ) -> u32 {
         let mut name = format!("{}@pf", self.data.def(d).name());
         for h in handed {
             name.push_str(&spelled(h));
         }
-        self.form_named(d, &name, handed, follow, from, ops)
+        // A function handed to `d` that makes a move is called by its own followed form, so the
+        // form of `d` is one for that function.
+        if by_handed {
+            for (i, f) in functions.iter().enumerate() {
+                if let Some(f) = f {
+                    let of = if *f == REACHES_NOTHING {
+                        "any"
+                    } else {
+                        self.data.def(*f).name()
+                    };
+                    let _ = write!(name, "_g{i}_{of}");
+                }
+            }
+        }
+        self.form_named(d, &name, handed, follow, (from, functions), ops)
     }
 
     /// The form of `d` called `name`, made where it is not there yet.
@@ -1168,7 +1423,7 @@ impl Parser {
         name: &str,
         handed: &[Handed],
         follow: &Follow,
-        from: usize,
+        (from, functions): (usize, &[Option<u32>]),
         ops: Ops,
     ) -> u32 {
         let of = self.data.def(d);
@@ -1197,7 +1452,9 @@ impl Parser {
             .collect();
         let mut vars = self.data.body(form).variables.clone();
         let mut code = self.data.body(form).code.clone();
-        let body = self.body_facts(&vars, &code);
+        let mut body = self.body_facts(&vars, &code);
+        body.functions =
+            given_functions(&vars.arguments(), &functions[..functions.len().min(first)]);
         for h in handed {
             let mut below = h.below.clone();
             if usize::from(below.root) >= first {
@@ -1329,14 +1586,16 @@ impl Parser {
                     out.push(op);
                 }
                 w.at = outer;
+                let named = self.name_called_records(vars, &mut out, w);
                 self.follow_held_places(vars, &mut out, w);
                 *list = out;
                 let grouped = match v {
+                    _ if named => true,
                     Value::Block(b) => {
                         matches!(b.name, "insert" | "group_elem_remove")
-                            && self.follow_group(vars, &mut b.operators, w)
+                            && self.follow_group(vars, &mut b.operators, false, w)
                     }
-                    Value::Insert(ops) => self.follow_group(vars, ops, w),
+                    Value::Insert(ops) => self.follow_group(vars, ops, false, w),
                     _ => false,
                 };
                 if !grouped && matches!(v, Value::Block(b) if b.name == "insert") {
@@ -1355,7 +1614,7 @@ impl Parser {
                 }
             }
             Value::Set(x, value) => {
-                let link = matches!(vars.tp(*x).base(), Type::RefVar(_)) || vars.is_amp_link(*x);
+                let link = vars.is_written_link(*x);
                 self.follow_writes_in(vars, value, before, whole, w);
                 if link && whole {
                     self.follow_place_alone(vars, value, before, w);
@@ -1526,6 +1785,16 @@ impl Parser {
                     if let Some(f) = &follow {
                         self.fix_up(vars, &mut x, f, body, ops);
                     }
+                    // The index a capture was found by keeps its name: a later write through the
+                    // capture reads it too.
+                    if let Value::Var(held) = x.unspan()
+                        && vars.is_compiler_generated(*held)
+                        && vars.label(*held).starts_with(captures::HELD_INDEX)
+                    {
+                        given.push(Some(*held));
+                        args[at] = x;
+                        return Ok(());
+                    }
                     let i = vars.add_unique(&FOLLOWED[1..FOLLOWED.len() - 1], &I32, u16::MAX);
                     vars.defined(i);
                     let counted = matches!(x.unspan(), Value::Int(k) if *k >= 0);
@@ -1613,6 +1882,79 @@ impl Parser {
             l.index = *v;
         }
         Some(f)
+    }
+
+    /// The record a group write behind a call that answers a link holds
+    /// (`Parser::hold_calling_place`): written as its path where the call is owed its turn or the
+    /// record moves, so every member finds it where it is then.  Whether a group write standing in
+    /// `list` itself is followed with that: it begins behind what finds the record.
+    fn name_called_records(
+        &mut self,
+        vars: &mut Function,
+        list: &mut Vec<Value>,
+        w: &mut Writes,
+    ) -> bool {
+        let mut at = 0;
+        let mut followed = false;
+        while at < list.len() {
+            let Value::Set(held, path) = list[at].unspan() else {
+                at += 1;
+                continue;
+            };
+            let (held, mut path) = (*held, (**path).clone());
+            at += 1;
+            if !vars.label(held).starts_with(crate::scopes::CALLED_RECORD) {
+                continue;
+            }
+            // The record itself, not a first field of it.
+            if let Value::Call(d, args) = path.unspan()
+                && self.op_name(*d) == "OpGetField"
+                && args.get(1) == Some(&Value::Int(0))
+            {
+                path = args[0].clone();
+            }
+            let mut front = Vec::new();
+            let beside = list[at..].to_vec();
+            let Some(named) = self.linked_place(vars, path, &beside, &mut front, w) else {
+                continue;
+            };
+            // What the write binds by that record names its place from here on.
+            if let Some(place) = self.replace_place_in(vars, &named) {
+                w.body.aliases.insert(held, Alias::Place(place));
+            }
+            let mut end = at;
+            for (k, op) in list.iter_mut().enumerate().skip(at) {
+                let mut named_here = false;
+                op.map_nodes(&mut |n| {
+                    if matches!(n, Value::Var(v) if *v == held) {
+                        *n = named.clone();
+                        named_here = true;
+                    }
+                });
+                // The write itself was walked before its record had a path.
+                if named_here {
+                    end = k;
+                    match op.unspan_mut() {
+                        Value::Insert(ops) => {
+                            self.follow_group(vars, ops, true, w);
+                        }
+                        Value::Block(b) if matches!(b.name, "insert" | "group_elem_remove") => {
+                            self.follow_group(vars, &mut b.operators, true, w);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut write = list[at..].iter().take(end + 1 - at).cloned().collect();
+            if self.follow_group(vars, &mut write, true, w) {
+                list.splice(at..=end, write);
+                followed = true;
+            }
+            let made = front.len();
+            list.splice(at - 1..at, front);
+            at = at - 1 + made;
+        }
+        followed
     }
 
     /// `__place = <the place>; …`, a place its write names more than once: found again at each
@@ -1841,19 +2183,76 @@ impl Parser {
     /// `list` as one write to a member of a linked group (`@FR-Col-Group`), which names the
     /// record the group lies in once for each member.  The path to that record is found once, in
     /// front, and a value that moves it is made before the element it goes to is looked for.
-    fn follow_group(&mut self, vars: &mut Function, list: &mut Vec<Value>, w: &mut Writes) -> bool {
+    /// `named`: the path was what a call answered.
+    fn follow_group(
+        &mut self,
+        vars: &mut Function,
+        list: &mut Vec<Value>,
+        named: bool,
+        w: &mut Writes,
+    ) -> bool {
         match self.group_followed(vars, list, w) {
             Ok(Some(new)) => {
                 *list = new;
                 w.changed = true;
                 true
             }
-            Ok(None) => false,
-            Err(why) => {
-                self.note(vars, why);
-                false
+            kept => {
+                if let Err(why) = kept {
+                    self.note(vars, why);
+                }
+                named && self.value_before_element(vars, list)
             }
         }
+    }
+
+    /// The value of an element of a linked group may give its list, or what that lies in, new
+    /// contents: it is made in front of the search for the element.
+    fn value_before_element(&self, vars: &mut Function, list: &mut Vec<Value>) -> bool {
+        let Some((el, own)) = self.element_of(list).filter(|_| self.files_a_group(list)) else {
+            return false;
+        };
+        let Some(found) = new_position(list, el) else {
+            return false;
+        };
+        let mut calls = |n: &Value| match n {
+            Value::Call(d, _) => !self.op_name(*d).starts_with("Op"),
+            n => matches!(n, Value::CallRef(..)),
+        };
+        if !list[found + 1..].iter().any(|op| op.any_node(&mut calls)) {
+            return false;
+        }
+        let Ok(Some(made)) = self.value_first(vars, list, el, simple(&own)) else {
+            return false;
+        };
+        list.insert(found, made);
+        true
+    }
+
+    /// Does a statement of `list` file a record in a keyed member of a linked group?
+    fn files_a_group(&self, list: &[Value]) -> bool {
+        list.iter().any(|op| {
+            matches!(op.unspan(), Value::Call(d, args)
+                if matches!(self.op_name(*d), "OpLinkRecord" | "OpFillKeyed" | "OpClearKeyed")
+                    || self.op_name(*d) == "OpHashRemove"
+                        && matches!(args.get(1).map(Value::unspan), Some(Value::Var(_))))
+        })
+    }
+
+    /// The element, where the write names one by position: `el = list[own]`.
+    fn element_of(&self, list: &[Value]) -> Option<(u16, Value)> {
+        list.iter().find_map(|op| match op.unspan() {
+            Value::Set(el, read) => match read.unspan() {
+                Value::Call(d, args) if self.op_name(*d).starts_with("OpVectorRef") => {
+                    Some((*el, args[1].clone()))
+                }
+                Value::Call(d, args) if self.op_name(*d).starts_with("OpGetVector") => {
+                    Some((*el, args[2].clone()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
     }
 
     fn group_followed(
@@ -1863,13 +2262,7 @@ impl Parser {
         w: &mut Writes,
     ) -> Result<Option<Vec<Value>>, Stopped> {
         const SHAPE: Stopped = "a group write of another shape";
-        let files = |op: &Value| {
-            matches!(op.unspan(), Value::Call(d, args)
-                if matches!(self.op_name(*d), "OpLinkRecord" | "OpFillKeyed" | "OpClearKeyed")
-                    || self.op_name(*d) == "OpHashRemove"
-                        && matches!(args.get(1).map(Value::unspan), Some(Value::Var(_))))
-        };
-        if !list.iter().any(files) {
+        if !self.files_a_group(list) {
             return Ok(None);
         }
         let mut new = list.to_vec();
@@ -1905,19 +2298,6 @@ impl Parser {
         if e.write_is_lost() {
             self.tell_lost(w);
         }
-        // The element, where the write names one by position: `el = list[own]`.
-        let element = list.iter().find_map(|op| match op.unspan() {
-            Value::Set(el, read) => match read.unspan() {
-                Value::Call(d, args) if self.op_name(*d).starts_with("OpVectorRef") => {
-                    Some((*el, args[1].clone()))
-                }
-                Value::Call(d, args) if self.op_name(*d).starts_with("OpGetVector") => {
-                    Some((*el, args[2].clone()))
-                }
-                _ => None,
-            },
-            _ => None,
-        });
         let (mut out, mut given) = (Vec::new(), Vec::new());
         self.settle(
             vars,
@@ -1938,7 +2318,7 @@ impl Parser {
             }
         }
         // The value of the element, made in front of the search for it.
-        if let Some((el, own)) = element {
+        if let Some((el, own)) = self.element_of(list) {
             let found = new_position(list, el).ok_or(SHAPE)?;
             if let Some(made) = self.value_first(vars, &mut new, el, simple(&own))? {
                 new.insert(found, made);
@@ -1962,28 +2342,35 @@ impl Parser {
                 if self.op_name(*d) == "OpCopyRecord"
                     && matches!(args[1].unspan(), Value::Var(x) if *x == el) =>
             {
-                Some(&mut args[0])
+                Some(args)
             }
             _ => None,
         });
-        let Some(value) = made.filter(|v| !simple(v)) else {
+        let Some(args) = made.filter(|args| !simple(&args[0])) else {
             return Ok(None);
         };
         if !fixed {
             return Err("a group write of another shape");
         }
-        if let Value::Block(b) = value.unspan_mut()
+        if let Value::Block(b) = args[0].unspan_mut()
             && matches!(b.operators.last().map(Value::unspan), Some(Value::Var(_)))
         {
             let answer = b.operators.pop().unwrap_or(Value::Null);
             let steps = std::mem::take(&mut b.operators);
-            *value = answer;
+            args[0] = answer;
             return Ok(Some(Value::Insert(steps)));
         }
         let tp = vars.tp(el).without_deps();
         let v = vars.add_unique("follow_value", &tp, u16::MAX);
         vars.defined(v);
-        Ok(Some(v_set(v, std::mem::replace(value, Value::Var(v)))))
+        // `@FR-H-FreeTwice`: the name releases the value at its own end, so the copy does not.
+        if let Some(Value::Int(tp)) = args.get_mut(2) {
+            *tp &= !i32::from(crate::keys::COPY_FREE_SOURCE);
+        }
+        Ok(Some(v_set(
+            v,
+            std::mem::replace(&mut args[0], Value::Var(v)),
+        )))
     }
 
     /// The record a statement of a group write names its member in.
@@ -2031,6 +2418,11 @@ impl Parser {
         before: &mut Vec<Value>,
         w: &mut Writes,
     ) {
+        if self.starts_at_a_link(place)
+            && let Some(named) = self.linked_place(vars, place.clone(), &[], before, w)
+        {
+            *place = named;
+        }
         let mut seen = HashSet::new();
         match self.effect_of_indices(vars, place, &w.body, &mut seen) {
             Ok(e) if e.moves => {
@@ -2106,7 +2498,24 @@ impl Parser {
         if let Some(named) = self.linked_place(vars, path, &beside, before, w)
             && let Some(p) = place_of(v, nth)
         {
-            *p = named;
+            p.clone_from(&named);
+            if let Some(look) = self.unlinked_record(v) {
+                look[0] = named;
+            }
+        }
+    }
+
+    /// `c[k] = null` names its list twice: the operands of the second, which looks the record up.
+    fn unlinked_record<'a>(&self, v: &'a mut Value) -> Option<&'a mut Vec<Value>> {
+        let Value::Call(d, args) = v else {
+            return None;
+        };
+        if self.op_name(*d) != "OpHashRemove" {
+            return None;
+        }
+        match args.get_mut(1).map(Value::unspan_mut) {
+            Some(Value::Call(_, look)) if !look.is_empty() => Some(look),
+            _ => None,
         }
     }
 
@@ -2271,11 +2680,7 @@ impl Parser {
             return Err("a place of another shape");
         };
         if unlinks {
-            // `c[k] = null` names the list twice: in the second it looks the record up.
-            let Value::Call(_, args) = &mut new else {
-                return Err("a place of another shape");
-            };
-            let Some(Value::Call(_, look)) = args.get_mut(1).map(Value::unspan_mut) else {
+            let Some(look) = self.unlinked_record(&mut new) else {
                 return Err("a place of another shape");
             };
             for key in look.iter_mut().skip(3) {
@@ -2303,6 +2708,13 @@ fn written_params(def: &crate::data::Definition) -> usize {
         .iter()
         .position(|a| a.hidden || a.name == "__closure")
         .unwrap_or(def.attributes().len())
+}
+
+/// The parameters `params` that were given a function the program names.
+fn given_functions(params: &[u16], functions: &[Option<u32>]) -> FxHashMap<u16, u32> {
+    (params.iter().zip(functions))
+        .filter_map(|(p, f)| f.map(|f| (*p, f)))
+        .collect()
 }
 
 struct Writes {

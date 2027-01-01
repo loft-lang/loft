@@ -167,6 +167,7 @@ impl Parser {
                     "OpGetField"
                         | "OpGetVector"
                         | "OpVectorRef"
+                        | "OpVectorRefNullable"
                         | "OpGetInt"
                         | "OpGetFloat"
                         | "OpGetSingle"
@@ -198,9 +199,21 @@ impl Parser {
                 // has, refused by a stale list.
                 (listed || crate::data::NarrowIntKind::is_get_op(name))
                     && !args.is_empty()
-                    && Self::is_amp_place(&args[0], data)
+                    && Self::is_amp_receiver(&args[0], data)
             }
             _ => false,
+        }
+    }
+
+    /// Is `val` a place to read below?  `@FR-N-Present`: also one asserted present, as the element
+    /// in `&e.ds[0]!.n`.  The assertion answers the record it tested, so what lies below is a
+    /// place of that record.
+    pub(super) fn is_amp_receiver(val: &Value, data: &Data) -> bool {
+        match val.unspan() {
+            Value::Block(bl) if bl.name == "ncr" => bl.operators.iter().any(
+                |o| matches!(o.unspan(), Value::Set(_, read) if Self::is_amp_receiver(read, data)),
+            ),
+            _ => Self::is_amp_place(val, data),
         }
     }
 

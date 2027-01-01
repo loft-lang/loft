@@ -162,8 +162,10 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
 // growth.
 struct StagedInsert { steps: vector<ir::Node>, index: ir::Node, elem: ir::Node, staged: boolean }
 
-fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, root: integer, index: ir::Node, elem: ir::Node, elm_tp: ir::TypeT) -> StagedInsert {
-  if root < 0 || !el_ir::reads_var(elem, root) {
+fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, place: ir::Node, index: ir::Node, elem: ir::Node, elm_tp: ir::TypeT) -> StagedInsert {
+  root = place_root(e, el_ir::unspan(place));
+  // A list in what a call answers a link to lies in something the call was handed.
+  if !(if root >= 0 { el_ir::reads_var(elem, root) } else { reads_what_a_link_call_reads(e, place, elem) }) {
     return StagedInsert { steps: [], index: index, elem: elem, staged: false };
   }
   steps: vector<ir::Node> = [];
@@ -203,6 +205,40 @@ fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, root: integer, index: 
   StagedInsert { steps: steps, index: idx, elem: elem, staged: false }
 }
 
+// Does `elem` read a variable that a call in `n` which answers a link is handed?
+fn reads_what_a_link_call_reads(e: el::El, n: ir::Node, elem: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && el::def(e, def_nr).returned_ref {
+        for a in args {
+          if shares_a_variable(a, elem) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if reads_what_a_link_call_reads(e, c, elem) {
+      return true;
+    }
+  }
+  false
+}
+
+fn shares_a_variable(n: ir::Node, elem: ir::Node) -> boolean {
+  if match n { NdVar { n: v } => el_ir::reads_var(elem, v), _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if shares_a_variable(c, elem) {
+      return true;
+    }
+  }
+  false
+}
+
 // The record definition of a record element — a struct, or a struct enum held as its record — or
 // -1 for any other element.
 fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
@@ -236,12 +272,12 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
   opened = el_group::open_checked(e, vars, into, vec_tp, beside: [index, elem.code]);
   vec = opened.place;
   grouped = !e.first_pass && el_group::grouped(e, vars, el_ir::unspan(vec));
-  write = insert_at(e, vars, opened.ahead, vec, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, true);
+  write = insert_at(e, vars, opened.ahead, into, vec, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, true);
   if write == null {
     return null;
   }
   if grouped && el_group::needs_alone_form(e, vars, into, [index, val0!]) {
-    alone = insert_at(e, vars, [], into, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, false);
+    alone = insert_at(e, vars, [], into, into, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, false);
     if alone != null {
       return el_group::wrap_group_write(into, [index, val0!], write!, alone!, ir::TyVoid);
     }
@@ -249,9 +285,10 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
   write
 }
 
-fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, vec: ir::Node, index: ir::Node, val0: ir::Node, xel_tp: ir::TypeT, it: ir::TypeT, ib: ir::TypeT, vec_tp: ir::TypeT, stride: integer, db: integer, ed: integer, grouped: boolean) -> ir::Node? {
+// `place` is the list as it was written, `vec` where the write reads it from.
+fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, place: ir::Node, vec: ir::Node, index: ir::Node, val0: ir::Node, xel_tp: ir::TypeT, it: ir::TypeT, ib: ir::TypeT, vec_tp: ir::TypeT, stride: integer, db: integer, ed: integer, grouped: boolean) -> ir::Node? {
   root = place_root(e, el_ir::unspan(vec));
-  staged = stage_insert_arguments(e, vars, root, index, val0, it);
+  staged = stage_insert_arguments(e, vars, place, index, val0, it);
   val = staged.elem;
   vdeps: vector<integer> = [for vd in el_types::deps(vec_tp) { vd }];
   match el_ir::unspan(vec) {

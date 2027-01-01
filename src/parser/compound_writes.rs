@@ -451,7 +451,7 @@ impl Parser {
 
     /// The type of an index or a key: a variable's, or what the operator answers; nothing for
     /// any other shape.
-    fn value_type(&self, by: &Value) -> Type {
+    pub(super) fn value_type(&self, by: &Value) -> Type {
         match by.unspan() {
             Value::Var(x) => self.vars.tp(*x).peel_link().base().without_deps(),
             Value::Call(d, _) => self.data.def(*d).returned().base().without_deps(),

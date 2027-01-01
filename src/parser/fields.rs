@@ -3797,7 +3797,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
 
     /// Can `v` be evaluated twice with one answer and no effect?  Built-in operators over
     /// locals and constants only: no user function, no fn-ref call, no assignment.
-    fn address_repeatable(&self, v: &Value) -> bool {
+    pub(crate) fn address_repeatable(&self, v: &Value) -> bool {
         let mut ok = true;
         v.walk(&mut |n| match n {
             Value::Call(d, _) => ok &= self.data.def(*d).name().starts_with("Op"),

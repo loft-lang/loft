@@ -375,7 +375,7 @@ fn picked_by(e: el::El, vars: el_vars::Vars, to: ir::Node, out: &vector<Picked>)
 }
 
 // The type of an index or a key: a variable's, or what the operator answers; unknown for any other shape.
-fn value_type(e: el::El, vars: el_vars::Vars, by: ir::Node) -> ir::TypeT {
+pub fn value_type(e: el::El, vars: el_vars::Vars, by: ir::Node) -> ir::TypeT {
   match el_ir::unspan(by) {
     NdVar { n } => el_types::without_deps(el_types::base(el_types::peel_link(el_vars::tp(vars, n)))),
     NdCall { def_nr } => el_types::without_deps(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid)),
