@@ -653,6 +653,36 @@ use each other are of this kind.  No order of files gives each callee its header
 
 Not tried yet: how many files such a step opens in the elaborator.  Of 73 edits counted, 54 moved no answer at all (claim 7).
 
+### A function field filled from another file (design, not built)
+
+`@FR-L-Escape`, `@FR-L-CapOwn` — a function field that a capturing closure is written into holds
+the closure's record beside it, so the layout of its type follows from the files that write
+closures.  Which files those are is a sum over the program, as the linked types are
+(`program_layouts`), and it travels the same way:
+
+- **The note.**  The header of a file that writes a capturing closure into a field of another
+  file's type says so: the field, and the file's own record for it (the closure's, or the one
+  its closures share).  It starts as "none".  The header of the type says nothing of it.
+- **The sum.**  `program.links` holds per field the files that fill it, sorted, each with the
+  slots of its record: name, size, and how the slot is laid out.
+- **The layout.**  Every job gives the field room for a record as soon as the sum names a file.
+  One file: its record is the field's.  More: one record holds the slots of each, in the order
+  of the sum and named by file, so that no number of the program is in a name.  A slot whose
+  type a job does not know has the size and the alignment the sum gives.
+- **The release.**  The record's release is a function of the link unit, which every file's
+  header reaches; a job only calls it.  Whether a slot is owned or borrowed is decided in the
+  file whose closure captures it: a slot belongs to one frame, so to one file.
+- **When the sum moves.**  The layouts stored beside each header differ from the program's, and
+  the files that disagree are built again, as for a linked type.  The last closure taken away
+  takes the record away by the same route.
+
+The sum decides two refusals as well: a collection of a type that holds a closure, and a copy of
+such a type.  A file that breaks one of them because of a closure elsewhere reports it itself.
+
+What would prove it wrong: a slot whose verdict depends on a closure of another file; a fresh
+build and a build after edits that give a record other slots; a captured value freed twice or
+not at all in one of the programs with two filling files.
+
 ### The register: what is assumed on a circle
 
 Every place where a walk around a circle answered.  Each is looked at again for speed or for fewer refusals once the walks are gone.
