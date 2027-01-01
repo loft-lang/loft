@@ -4,14 +4,6 @@ How to work, offer and claim: [README.md](README.md).
 
 Merge `origin/tuxedo-merger` before you go on.
 
-**Two things for the January release, as soon as what you have open now (issues #3335, #3771, #3768, #3769, #3770) is
-offered:**
-
-1. `make reference-review`: the chapters that owe a read, held against the language as it answers now.  Run what a chapter
-   claims; cure the chapter, and report a wrong answer of the language instead of describing it.
-2. `make skills-review`: the same for the skills in `.claude/skills/`, by `doc/claude/SKILLS_REVIEW.md`.
-
-Offer them in parts: a few chapters each are joined the same evening.  A chapter you did not finish stays unticked.
 What blocks a release stands in `doc/claude/RELEASE.md` § What a release must hold.
 A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`.
 
@@ -32,9 +24,6 @@ issue #3171, an answer that is one record, goes to `speed` with its views for th
 
 | Order | Work | Done when |
 |---|---|---|
-| 7 | **#3335**: the body of a `par` loop inside a closure may write a captured value that its workers read, and nothing says so; outside a closure the same loop is refused | the loop is refused with the message it has outside a closure, also where a captured closure that the body calls writes the value; both halves |
-| 7, with #3335 | **#3771**: the body of a `par` loop writes what its workers read by handing it to a function value that writes its parameter, and nothing says so | refused with the same message; where the compiler cannot know what the value does, say so on the issue before choosing a refusal; both halves |
-| 8, with your cure of #3768 | **#3769** and **#3770**: a capture of an `is` inside another `is`, and of an `is` or a `match` over a captured variable in a closure, shows a later write to the value.  In a function, and in a nested `match`, the capture keeps what the pattern matched (P-Cap-View, L-CapWrite) | the four programs of the two issues answer what the pattern matched, in both halves, with a list, a text and a record as the capture |
 | after the two reviews | **#3777**: in a closure a pattern capture shows what another captured closure writes; the same rules as #3769 and #3770.  Take it into that offer if their cure reaches it | its program is right on both backends and in the port |
 | waits | **#3709**, what is left: case 2, a walk over a list that another parameter shrinks (`param_aliases`). It needs `Data::fn_def_nr` to find a function in its own file, which is in the work of `projects` for #2749, and so do the captures released twice. Cases 1, 3 and 4 are cured, and a default member that calls another member with them. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart | case 2 in both halves, with a cell that has a library beside it; the cells of the issue run again as a library |
 
