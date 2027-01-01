@@ -56,3 +56,17 @@ fn test_the_table_keeps_what_a_build_did_not_measure() {
   _ = delete("{dir}/times.tsv");
   _ = rmdir(dir);
 }
+
+#test
+fn test_parse_lines_counts_parsed_and_placed_files() {
+  same(lil_build_times::parse_lines([]).join("\n"), "");
+  lines = lil_build_times::parse_lines([
+    lil_build_times::FileParse { file: "main.loft", parses: 1 },
+    lil_build_times::FileParse { file: "a.loft", parses: 0 },
+    lil_build_times::FileParse { file: "b.loft", parses: 0 }
+  ]);
+  same(
+    lines.join("\n"),
+    "  file parses (1 parsed, 2 from headers):\n    1  main.loft\n    0  a.loft\n    0  b.loft"
+  );
+}

@@ -30,7 +30,8 @@ fn main() {
   if args[1]!.ends_with("state.loft") {
     state_src += file("{args[1]![0..len(args[1]!) - 10]}state_ops.loft").content() ?? "";
   }
-  e = el::new_el(syntax::prepare(lex::lex("")), "", true);
+  pool = el::new_pool();
+  e = el::new_el_in(pool, syntax::prepare(lex::lex("")), "", true);
   for f in frontend::stdlib_files(args[0]) {
     p = syntax::prepare(lex::lex(file(f).content() ?? ""));
     tree = syntax::parse_file(p);
@@ -38,8 +39,8 @@ fn main() {
       eprintln("{f}: does not parse");
       exit(2);
     }
-    e.p = p;
-    e.file = f;
+    idx = el::register_parsed_file(e, el::place(f), f, p, [], tree ?? 0, false);
+    el::switch_parsed(e, idx, f);
     e.first_pass = true;
     el_definitions::elab_file(e, tree ?? 0);
   }

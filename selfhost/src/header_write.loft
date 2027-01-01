@@ -1281,7 +1281,11 @@ fn write_header_for_source(
   klines += type_keys;
 
   kf = file("{hdr_path}.keys");
-  kf.write("{klines.join("\n")}\n").ok()
+  if !kf.write("{klines.join("\n")}\n").ok() {
+    return false;
+  }
+  per_file::write_source_stat(hdr_path, src_file, src_len, per_file::content_hash(src_content));
+  true
 }
 
 // `headers::written_sources`: the files whose headers this run writes, each one it parsed.

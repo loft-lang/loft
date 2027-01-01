@@ -212,9 +212,9 @@ fn compile(e: Engine, id: integer, at: text) -> vector<text> {
   src = file(lil_test_run::canonical_path(at)).content();
   if src == null { return [no(id, "cannot read file: {at}")]; }
   running = running_world(e);
-  read = lil_test_run::read_in_memory(e.std, src!, at, e.libs, e.project, telling: true, world: running);
+  diags = lil_test_run::diagnose_in_memory_world(e.std, src!, at, e.libs, e.project, running);
   if running != "" { _ = delete(running); }
-  [yes(id, ""), found(at, read.diags.entries)]
+  [yes(id, ""), found(at, diags.entries)]
 }
 
 // The entry a line of `diagnostics::to_compact` tells.

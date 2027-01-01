@@ -435,6 +435,23 @@ fn load_library(e: el::El, id: text, alias: text, f: text) {
   load_library_labeled(e, id, alias, f, "");
 }
 
+fn parse_library_once(e: el::El, f: text, canon: text) -> integer {
+  src = el::source_text(e, f) ?? "";
+  p = syntax::prepare(lex(src));
+  tree = syntax::parse_file(p);
+  bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);
+  if tree == null {
+    // Told where it stands in the library, as an error of the program's own file is.
+    if !bad {
+      lex_syntax_diag::emit_parse_failure(p, f, e.diags);
+    }
+    return el::register_parsed_file(e, canon, f, p, [], -1, true);
+  }
+  const_off::take_out(p, f);
+  lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
+  el::register_parsed_file(e, canon, f, p, src.split('\n'), tree!, true)
+}
+
 fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: text) {
   existing = source_loaded_from(e, f);
   if existing >= 0 {
@@ -453,24 +470,17 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   if el_headers::try_place_library(e, id, alias, f, eff_lbl, load_library) {
     return;
   }
-  src = el::source_text(e, f) ?? "";
-  p = syntax::prepare(lex(src));
-  tree = syntax::parse_file(p);
-  bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);
-  if tree == null {
-    // Told where it stands in the library, as an error of the program's own file is.
-    if !bad {
-      lex_syntax_diag::emit_parse_failure(p, f, e.diags);
-    }
+  canon = el::place(f);
+  pf_idx = el::find_parsed_file(e, canon);
+  if pf_idx < 0 {
+    pf_idx = parse_library_once(e, f, canon);
+  }
+  tree = e.pool.files[pf_idx]!.tree;
+  if tree < 0 {
     return;
   }
-  const_off::take_out(p, f);
-  lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
-  // A copy (a record update), not `keep_p = e.p`: a struct field's plain bind views its place,
-  // which the library's tree is about to overwrite (`@FR-B-View`).
-  keep_p = syntax::Syntax { ..e.p };
+  keep_parsed = e.cur_parsed;
   keep_file = e.file;
-  keep_lines = e.lines;
   keep_source = e.source;
   keep_line = e.line;
   e.loading += [keep_source];
@@ -487,19 +497,12 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   if alias != "" {
     el::use_alias(e, alias, e.source);
   }
-  e.p = p;
-  e.file = f;
-  e.lines = [];
-  for ln in src.split('\n') {
-    e.lines += [ln];
-  }
+  el::switch_parsed(e, pf_idx, f);
   e.line = 0;
   e.decl_line = 0;
-  el_definitions::elab_file(e, tree!);
+  el_definitions::elab_file(e, tree);
   name_only_types(e, e.source);
-  e.p = keep_p;
-  e.file = keep_file;
-  e.lines = keep_lines;
+  el::switch_parsed(e, keep_parsed, keep_file);
   e.source = keep_source;
   e.line = keep_line;
   e.loading = [for l in e.loading if l != keep_source { l }];
