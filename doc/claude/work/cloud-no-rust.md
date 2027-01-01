@@ -34,6 +34,13 @@ Offer them by themselves, as soon as they are right:
    Rust and loft in loft say the same.  `said_drop_gate_more` is cured.  Then `every_selfhost_test_file_has_its_test`:
    `host_live.loft` stands in `selfhost/tests` and in no list.  And look at `scripts`, `site` and `repository` there.
 
+4. Four of the same kind in the round over the corpus: `replaced_loft_test`, `test_the_installer_puts_down_the_whole_bundle` (the loft in
+   Rust fails there as well), `called_programs_test` (answers `silent-pass`), `called_libraries_test`, `test_what_a_library_shows`, and
+   `host_live.loft`, which is run as a program of its own.
+
+Not yours any more: loft in loft refuses `split` with a text.  The port does not know the second form of a method of the standard library;
+`tools` cures it.  The cells of #3672 were not run in loft in loft, as your commit says, and five of the port's own tests found it.
+
 **First: what the next round finds in this offer.**  Issue #3689 and the three late cures for #3693 and #3694 have only been
 type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
 on `integration-ready`, and cure what is red of yours ahead of the rest.
