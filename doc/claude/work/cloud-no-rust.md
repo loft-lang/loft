@@ -18,6 +18,11 @@ carried is nearly empty.  Before it:
    - N-Chain 3678: the three `absence-lost` warnings for `?? "no"`, `?? return -1` and `?? break` are missing.
    - F-Visible 3620: an assertion fails in the interpreter half only.
    - P-Rep-Scalar, a typed capture binds its element: the C writer says "i_4text_n_generic: a text expected, a Ref found".
+   - **First of these, for it is the one red of an integration pass**: L-CapWrite, a lambda's own scalar
+     that a closure nested in it writes.  The bytecode writer says "n___lambda_main_4: a variable without a slot under the
+     evaluation position", and the compiled program answers null for a parameter of the lambda (`kp`).  A pass takes a
+     sample of the programs, so it may be older than that pass; the joined change that touches captured names and parameters
+     is the one of `el_refhome.loft` and `scope_stored_refs.loft`.
 2. Merge `origin/tuxedo-merger`, run `python3 doc/claude/plans/253-cycle-member-alone/probes/use_groups.py --cuts`, and
    start with `cgen_fn`.
 3. Write here, before you move the first function, how you cut the C writer: which functions go to which file, and how
