@@ -54,6 +54,10 @@ The name is an `integer?` now until an arm took the null, so you get the warning
 type such as `u8` the store is refused, as it is for `n`.  Put a `null =>` arm before it, or `x if x == null =>`.  `x if
 !x =>` is accepted too (loft#3667).
 
+**In a list pattern, `..` right before a value is a range now.**  `[..3]` was read as "anything, then a 3", with the comma
+left out; it is one element below 3 now.  Write the comma for the old meaning: `[.., 3]`.  `[..rest]` and `[.., x]` stay
+as they are (loft#3666).
+
 **A number is not taken where a `character` belongs, nor the other way round.**  `f(65)` for a `character` parameter
 answered with `A`, `f(-5)` with no character at all, and `"a1b2".split(1)` split nowhere, all without a word.  An argument,
 a field, an element, a key, an index, a default and an answer refuse it now, as a declared name did, and the message
@@ -1140,6 +1144,10 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 `acc is Hold` (loft#3433).
 
 ### New
+
+**A range in a `match` may leave one end open**, as a slice and a loop may: `10.. => "big"`, `..0 => "minus"`,
+`..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
+takes a null, and a number still needs its `_` arm (loft#3666).
 
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.

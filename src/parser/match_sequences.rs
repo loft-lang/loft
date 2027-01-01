@@ -556,7 +556,8 @@ impl Parser {
             } else {
                 None
             };
-            if self.lexer.has_token("..") {
+            let open_start = self.peek_open_start();
+            if !open_start && self.lexer.has_token("..") {
                 // @PLN35 Phase 2 (P-Rest) — `..name` with the name ADJACENT to `..` (no
                 // comma) captures the tail sub-slice as a FRESH vector. `.., x` (a comma
                 // before the name) stays a bare gap plus a tail binding. Named rest is
@@ -967,7 +968,8 @@ impl Parser {
                 } else {
                     head.push("_".to_string());
                 }
-            } else if self.peek_is_slice_literal()
+            } else if open_start
+                || self.peek_is_slice_literal()
                 || self.lexer.peek_token("[")
                 || self.lexer.peek_token("null")
                 || self.peek_constant_pattern(elm_tp)
@@ -985,7 +987,8 @@ impl Parser {
                 } else {
                     (head.len() - seg_start) as i32
                 };
-                if self.peek_constant_pattern(elm_tp)
+                if open_start
+                    || self.peek_constant_pattern(elm_tp)
                     || self.lexer.peek_token("[")
                     || self.lexer.peek_token("null")
                     || (self.pattern_variant_enum(elm_tp).is_none() && self.peek_literal_goes_on())
@@ -994,8 +997,8 @@ impl Parser {
                     // alternatives of ONE element and `[7..9]` is one element in that range,
                     // the reading a field and an arm take (`parse_field_sub_pattern`).  Read
                     // as an expression, `7 | 8` was the bitwise or (15), and `7..9` stopped at
-                    // the `..`, which the loop then took for a rest: a rest is `..` after a
-                    // comma.
+                    // the `..`, which the loop then took for a rest: a rest is a `..`
+                    // with a name or nothing behind it (`peek_open_start`).
                     let read = self.read_slice_elem(v, elm_size, elm_tp, Value::Int(position));
                     let mut sub_conds: Vec<Value> = Vec::new();
                     let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
@@ -1471,7 +1474,7 @@ impl Parser {
             // `)`, rather than letting it fall through to the literal branch
             // below, where `expression` consumes the `..` but leaves the `)`
             // unclaimed and the arm loop spinning (loft#832).
-            if self.lexer.peek_token("..") || self.lexer.peek_token("..=") {
+            if self.lexer.peek_token("..") && !self.peek_open_start() {
                 bad_pattern = true;
                 if !self.first_pass {
                     diagnostic!(
@@ -1482,7 +1485,6 @@ impl Parser {
                          using `_` for the ones you do not bind"
                     );
                 }
-                self.lexer.has_token("..=");
                 self.lexer.has_token("..");
                 self.lexer.recover_to(&[")"]);
                 break;
@@ -1523,6 +1525,7 @@ impl Parser {
                 || (!matches!(elem_type.base(), Type::Tuple(_))
                     && (self.lexer.peek_token("null")
                         || self.peek_literal_goes_on()
+                        || self.peek_open_start()
                         || self.peek_constant_pattern(&elem_type)))
             {
                 // `@FR-P-Position` — `@FR-P-Alt`, `@FR-P-Range`, `@FR-G-Pat-Group` at a tuple

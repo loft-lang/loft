@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A RANGE PATTERN MAY LEAVE ONE END OPEN (`@FR-P-Range`): `lo..` takes `lo` and every larger value,
+// the largest of the type too; `..hi` takes the values below `hi`, and `..=hi` takes `hi` as well.
+// An absent value is in no range: a null orders below every number, and `..hi` still lets it pass
+// to the next arm.  A list, a tuple or a loop uses the same spelling for the same values.
+//
+// RECEIPT: on main @ eae5f7867a every function here is refused ("open-ended range pattern").  With
+//   the test for null taken out of `..hi`, `test_a_null_is_in_no_range` fails on both backends.
+// WITNESS: the value beside each bound, the bound itself, the ends of the type, and a null.
+
+const LOW = -5;
+const HIGH = 10;
+
+fn size_of(n: integer) -> text { match n { ..0 => "minus", 0..10 => "small", 10.. => "big", _ => "none" } }
+fn with_last(n: integer) -> text { match n { ..=0 => "low", 1.. => "high", _ => "none" } }
+fn named(n: integer) -> text { match n { ..LOW => "a", ..=-LOW => "b", HIGH.. => "c", _ => "r" } }
+fn below_zero(n: integer) -> text { match n { ..-5 => "a", ..=-5 => "b", -4.. => "c", _ => "r" } }
+fn joined(n: integer) -> text { match n { ..0 | 10.. => "out", (..=3 | 8..) => "edge", _ => "in" } }
+fn bound_to(n: integer) -> text { match n { low: ..0 => "{low}-", high: 10.. if high < 12 => "{high}+", 10.. => "+", _ => "r" } }
+
+fn decimal(n: float) -> text { match n { ..0.0 => "minus", ..=1.5 => "small", 1.5.. => "big", _ => "none" } }
+fn letter(c: character) -> text { match c { ..'a' => "before", 'x'.. => "end", ..='c' => "abc", _ => "r" } }
+fn narrow(n: u8) -> text { match n { ..1 => "zero", 255.. => "last", _ => "r" } }
+
+fn maybe(n: integer?) -> text { match n { ..0 => "minus", ..=0 => "zero", 1.. => "more", _ => "none" } }
+fn maybe_decimal(n: float?) -> text { match n { ..0.0 => "minus", 0.0.. => "more", _ => "none" } }
+fn maybe_letter(c: character?) -> text { match c { ..'b' => "low", 'b'.. => "high", _ => "none" } }
+fn maybe_narrow(n: i8?) -> text { match n { ..=0 => "low", 1.. => "high", _ => "none" } }
+
+fn test_an_open_end_takes_the_rest_of_that_side() {
+  assert("{size_of(-4)} {size_of(3)} {size_of(12)}" == "minus small big", "the three parts");
+  assert("{size_of(-1)} {size_of(0)} {size_of(9)} {size_of(10)}" == "minus small small big", "beside the bounds");
+  assert("{with_last(0)} {with_last(1)}" == "low high", "`..=` takes its bound");
+  assert("{size_of(9223372036854775807)} {size_of(-9223372036854775807)}" == "big minus", "the ends of the type");
+}
+
+fn test_a_bound_is_any_value_a_pattern_names() {
+  assert("{named(-6)}{named(-5)}{named(5)}{named(6)}{named(10)}" == "abbrc", "constants");
+  assert("{below_zero(-6)}{below_zero(-5)}{below_zero(-4)}" == "abc", "numbers below zero");
+  assert("{joined(-1)} {joined(10)} {joined(3)} {joined(8)} {joined(5)}" == "out out edge edge in", "alternatives");
+  assert("{bound_to(-2)} {bound_to(11)} {bound_to(12)} {bound_to(4)}" == "-2- 11+ + r", "a name before the range");
+}
+
+fn test_other_types_have_open_ranges_too() {
+  assert("{decimal(-0.5)} {decimal(0.0)} {decimal(1.5)} {decimal(1.6)}" == "minus small small big", "decimals");
+  assert("{letter('Z')} {letter('a')} {letter('c')} {letter('d')} {letter('x')}" == "before abc abc r end", "characters");
+  assert("{narrow(0)} {narrow(1)} {narrow(255)}" == "zero r last", "a narrow number");
+}
+
+fn test_a_null_is_in_no_range() {
+  assert("{maybe(null)} {maybe(-1)} {maybe(0)} {maybe(1)}" == "none minus zero more", "a number");
+  assert("{maybe_decimal(null)} {maybe_decimal(-1.0)} {maybe_decimal(0.0)}" == "none minus more", "a decimal");
+  assert("{maybe_letter(null)} {maybe_letter('a')} {maybe_letter('b')}" == "none low high", "a character");
+  assert("{maybe_narrow(null)} {maybe_narrow(-127)} {maybe_narrow(127)}" == "none low high", "a narrow number");
+}
