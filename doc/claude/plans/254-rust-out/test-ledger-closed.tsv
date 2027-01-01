@@ -5131,3 +5131,14 @@ nstore_caret.rs	every_nullable_store_points_at_its_value	closed: selfhost/tests/
 nullable_ret_buffer.rs	every_dense_and_nullable_pair_takes_one_road	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to
 per_file_build.rs	a_lent_answer_is_asked_for_in_its_functions_own_unit_alone	output: waits for @PLN253 (the build of a file alone)
 prefill_image.rs	the_cells_run_clean_on_native	closed: selfhost/tests/called_whole_test.loft::test_a_release_reads_no_freed_memory
+placement_remote.rs	a_function_with_another_layout_on_the_server_runs_in_process	closed: selfhost/tests/placed_library_test.loft::test_a_library_that_does_not_fit_is_refused
+per_file_carried.rs	a_link_another_file_answers_is_read_and_written_where_it_is_used	output: waits for @PLN253 (the build of a file alone)
+per_file_carried.rs	a_link_read_beside_an_operand_that_moves_nothing	output: waits for @PLN253 (the build of a file alone)
+per_file_carried.rs	a_generic_of_another_file_reaches_the_generics_it_calls	output: waits for @PLN253 (the build of a file alone)
+per_file_carried.rs	a_store_named_by_an_untyped_reference_is_loaded_from_any_file	output: waits for @PLN253 (the build of a file alone)
+per_file_carried.rs	a_closure_handed_over_through_a_function_value_is_freed_once	output: waits for @PLN253 (the build of a file alone)
+per_file_carried.rs	a_list_handed_to_another_file_is_a_copy_before_that_file_asks_which_it_is	output: waits for @PLN253 (the build of a file alone)
+issues/inconsistencies.rs	inc31_open_end_range_matches	closed: selfhost/tests/said_issues_more_test.loft::test_issues_inconsistencies
+issues/inconsistencies.rs	inc31_open_start_range_matches	closed: selfhost/tests/said_issues_more_test.loft::test_issues_inconsistencies
+issues/inconsistencies.rs	inc31_a_range_without_bounds_is_rejected	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings
+issues/inconsistencies.rs	inc31_a_closed_range_without_an_end_is_rejected	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings
