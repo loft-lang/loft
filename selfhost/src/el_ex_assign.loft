@@ -57,6 +57,7 @@ use el_ex_cast;
 use el_keyed_assign;
 use el_ex_link;
 use el_ex_assign_link;
+use el_idle;
 use el_ex_loop;
 use el_loop_rounds;
 use el_ex_pattern;
@@ -711,8 +712,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
               NdCall { def_nr: cd, args: _ } => if el::def(e, cd).def_type == el::DT_FUNCTION && !el::def(e, cd).name.starts_with("Op") && !((el::def(e, cd).returned[0] ?? ir::TyVoid) is TyVoid) { "the result of `{ir::source_name_of_key(el::def(e, cd).name)}`" } else { "" },
               NdCallRef { var: _, args: _ } => "the result of the call through a function value",
               NdIter { var: _ } => "the slice",
-              _ => ""
+              _ => {
+                lowered = if se == null { "" } else { el_idle::called_name(e, se!) };
+                if lowered == "" { "" } else { "the result of `{lowered}`" }
+              }
             };
+            if dropped == "" && se != null && el_idle::has_no_effect(e, vars, x.code, t) {
+              el_idle::warn(e, vars, se!, at);
+            }
             if dropped != "" {
               el::diag_warn(e, "dropped-result", at, "{dropped} is dropped: nothing reads it");
               dr_at = el::start_pos_at(e, at);

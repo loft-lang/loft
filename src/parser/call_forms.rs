@@ -923,6 +923,34 @@ impl Parser {
         None
     }
 
+    /// [`Self::dispatch_call_inner`], and what a call lowered in place became: a statement that is
+    /// only `v.map(…)` drops that call's answer (`@FR-F-Unread`), and nothing in the code says so.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dispatch_call(
+        &mut self,
+        val: &mut Value,
+        source: u16,
+        name: &str,
+        list: &[Value],
+        types: &[Type],
+        named_args: &[(String, Value, Type)],
+        call_pos: &Position,
+        arg_pos: &[Position],
+        name_pos: &Position,
+    ) -> Type {
+        let t = self.dispatch_call_inner(
+            val, source, name, list, types, named_args, call_pos, arg_pos, name_pos,
+        );
+        if !self.first_pass && !self.default && !matches!(t, Type::Void | Type::Never) {
+            self.lowered_call = match val.unspan() {
+                Value::Call(d, _) if !self.data.def(*d).name().starts_with("Op") => None,
+                Value::CallRef(..) => None,
+                made => Some((name.to_string(), made.clone())),
+            };
+        }
+        t
+    }
+
     /// Dispatch a parsed call to the appropriate handler: diagnostics, special
     /// forms (`map/filter/reduce/sort/parallel_for`), fn-ref calls, or normal calls.
     #[allow(clippy::too_many_arguments)]
@@ -930,7 +958,7 @@ impl Parser {
         clippy::too_many_lines,
         reason = "one list of the call names with a lowering of their own, tried in order before a normal call"
     )]
-    pub(crate) fn dispatch_call(
+    fn dispatch_call_inner(
         &mut self,
         val: &mut Value,
         source: u16,

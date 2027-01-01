@@ -19,6 +19,7 @@ fn test_what_ends_a_program_that_goes_too_deep() { called::holds("calls_depths",
 // A test that crosses the ceiling of the heap fails alone, and is told what filled it.
 fn test_the_ceiling_of_the_heap() { called::holds("calls_ceiling", 2); }
 
-// Nested calls in deep loops hold no more than they need.
+// Values that wait in nested calls up to 64 KiB run, and past it they are refused; a buffer that is filled again gives
+// its records back.
 fn test_values_that_wait_in_nested_calls() { called::holds("calls_pending", 2); }
 fn test_a_buffer_that_is_filled_again_stays_small() { called::holds("calls_bounded", 1); }

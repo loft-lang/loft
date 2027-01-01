@@ -98,7 +98,7 @@ fn test_c61_sequential_same_name() {
 #test
 fn test_c61_renamed_loop_var_keeps_local() {
   outer_x = 99;
-  for loop_x in 0..3 { loop_x; }
+  for loop_x in 0..3 { _ = loop_x; }
   assert(outer_x == 99, "C61.local: outer survives, got {outer_x}");
 }
 

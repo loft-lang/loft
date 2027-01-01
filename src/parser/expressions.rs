@@ -13442,6 +13442,9 @@ use a separate collection or add after the loop"
             self.expression(&mut discard);
             return Type::Void;
         }
+        if self.refuse_scalar_constant_write(&stmt_start_pos, code) {
+            return Type::Void;
+        }
         let mut to = code.clone();
         for op in ["=", "+=", "-=", "*=", "%=", "/="] {
             if matches!(op, "/=" | "%=") && self.lexer.peek_token(op) {

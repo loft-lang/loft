@@ -89,7 +89,7 @@ nullable-store warning: [WARNING_FIXES.md](WARNING_FIXES.md).
 | `index-bounds-other-vector` | warning | A loop bounded by `len()` of one vector indexes a different one — typed non-null, reads null on overrun. Opt-in (`LOFT_LINT_STRICT_INDEX`). | Bound the loop by the vector it indexes. | C · `@F6` |
 | `function-complexity` | advice | A function's control-flow complexity passed the nudge, naming its deepest nesting line. | Lift the innermost part into its own function. | C · `@F16` |
 | `long-routine` | warning | A function runs past 100 lines, from its `fn` line to the line of the `}` that ends its body, and does not say why it is one (`formal/calls.md` (F-Long), @C199).  The standard library is not measured. | Split it, or write `#long "<why it is one routine>"` on the line above it. | C · `@F16` |
-| `dropped-result` | warning | A statement calls a routine that answers a value, or calls through a function value, and reads nothing of it (`formal/calls.md` (F-Unread), @C201) — a failed `delete`, a `FileResult` whose `ok` is false, an absent optional all pass unseen.  The standard library is not measured. | Read the result, or write `_ = ` before the call to drop it on purpose. | M · `@F16` |
+| `dropped-result` | warning | A statement calls a routine that answers a value, or calls through a function value, and reads nothing of it (`formal/calls.md` (F-Unread), @C201) — a failed `delete`, a `FileResult` whose `ok` is false, an absent optional all pass unseen.  Or a statement does nothing: it calls nothing and writes nothing (`x == 2;`, `x + 1;`, `v[0];`).  The standard library is not measured. | Read the result, or write `_ = ` before the call to drop it on purpose; write what the idle statement meant (`x = 2`), or delete it. | M · `@F16` |
 | `loop-without-end` | warning | A `while`, or a `for` over an open range, over the program's own iterator or generator, or over a collection its body adds to (itself or through a call), has no end of its own and does not say what ends it (`formal/calls.md` (F-Ends), @C199); a `while` the compiler proves ends is not warned (F-Counted, @C203).  The standard library is not measured. | Write on the line above it `#decreases <measure>` (checked), `#ends "<what ends it>"`, `#bound <most rounds>` (checked) or `#endless "<why it runs on>"`. | C · `@F16` |
 | `stale-loop-mark` | warning | A `for` that ends of its own — a closed range, a text, a snapshot, a `par` loop, a collection its body does not add to — or a `while` the compiler proves ends (F-Counted, @C203) still carries a loop marker: the marker claims a doubt the loop does not have (`formal/calls.md` (F-Ends), @C199). | Remove the marker line above the loop. | M · `@F16` |
 | `stale-long-mark` | warning | A function of 100 lines or fewer still says `#long`: the marker claims a length the function does not have (`formal/calls.md` (F-Long)). | Remove the `#long` line. | M · `@F16` |
@@ -780,7 +780,8 @@ access is @PLN25's null model rather than a variant question) ·
 over 100 lines from its `fn` line to its `}` without `#long "<why>"`, and a `#long` on one
 within the bar) ·
 `LOFT_NO_DROPPED_RESULT` (`dropped-result`, a WARNING by @C201: a statement that calls a
-routine answering a value and reads nothing of it; `_ = f()` is the cure) ·
+routine answering a value and reads nothing of it, where `_ = f()` is the cure, or that does
+nothing) ·
 `LOFT_NO_LOOP_WITHOUT_END` (`loop-without-end` and `stale-loop-mark`, WARNINGS by @C199: a loop
 with no end of its own that carries none of `#ends`, `#bound`, `#endless`, and a marker over a
 `for` that ends of its own) ·

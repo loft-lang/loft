@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Unread` (@C201, loft#3671): the statements that stay without a warning beside
+// `3671-a-statement-that-does-nothing-is-warned.loft`.  A call stands in them, whose work is done and counted (`&&`,
+// `||`, an operand, an index, a list's element, a comprehension's body); a value taken on purpose with `_ =`; the
+// value at the end of a block without `;`; a write; a removal; a null test that leaves the routine or halts; and a record made for its
+// release.  No warning is expected, and `l.n` counts what ran.
+//
+// @falsified-at: control — every line answers the same on f460269edc, without a warning.
+//   CHANNEL: none: nothing here was wrong
+//   WITNESS: none
+//   HOLDS: all of it.
+struct Log { n: integer }
+struct Row { k: text }
+struct Wrap { names: vector<text>, by: hash<Row[k]> }
+struct Cell { n: integer, v: vector<integer> }
+enum Box { Kept { rows: vector<Wrap> }, Empty }
+fn drop_first(b: Box) { match b { Kept { rows } => { rows[0].names.remove(0); }, _ => {} } }
+struct Held { log: reference<Log> }
+operator drop(self: Held) { self.log.n += 100; }
+
+fn step(l: Log, answer: boolean) -> boolean { l.n += 1; answer }
+fn at(l: Log) -> integer { l.n += 1; 0 }
+
+fn leaves(l: Log, o: integer?) -> integer {
+  o ?? return 7;
+  l.n += 1;
+  o!;
+  8
+}
+
+fn main() {
+  l = Log { n: 0 };
+  v = [3, 1];
+  step(l, true) && step(l, true);
+  step(l, true) || step(l, true);
+  step(l, true) == true;
+  v[at(l)];
+  [at(l), 2];
+  [for y in v { y + at(l) }];
+  assert(l.n == 8, "the calls ran: {l.n}");
+  r = [1, 2, 3, 4];
+  r.remove(0);
+  r.remove(-1);
+  for y in r { if y == 2 { y#remove; } }
+  w = Wrap { names: ["a", "b"], by: [Row { k: "a" }, Row { k: "b" }] };
+  w.names.remove(0);
+  w.by["a"] = null;
+  assert("{r} {w.names} {len(w.by)}" == "[3] [\"b\"] 1", "the removals ran: {r} {w}");
+  // A name that a `match`, a walk, a closure or an inner block gives to what the program has.
+  b = Kept { rows: [Wrap { names: ["a", "b"], by: [] }] };
+  drop_first(b);
+  rows = [Cell { n: 1, v: [] }, Cell { n: 2, v: [] }];
+  [for c in rows { c.n += 5; 1 }];
+  [for c in rows { c.v += [7]; 1 }];
+  { last_row = &rows[1]; last_row.n += 1; 4 };
+  { rows[0].n += 2; 4 };
+  take = fn(k: integer) -> integer { r.remove(0); k };
+  _ = take(1);
+  assert("{b} {rows} {r}" == "Kept {{rows:[{{names:[\"b\"],by:[]}}]}} [{{n:8,v:[7]}},{{n:8,v:[7]}}] []", "the writes ran: {b} {rows} {r}");
+  _ = v[0] == 3;
+  _ = v.map(fn(k: integer) -> integer { k + 1 });
+  last = { v[0] == 3 };
+  assert(last, "the end of a block is its value");
+  assert(leaves(l, null) == 7 && leaves(l, 1) == 8 && l.n == 9, "the null test left: {l.n}");
+  Held { log: &l };
+  assert(l.n == 109, "the release ran: {l.n}");
+}

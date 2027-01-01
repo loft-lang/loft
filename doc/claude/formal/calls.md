@@ -596,8 +596,12 @@ DESIGN_DECISIONS.md @C123.
   (F-Unread)  a STATEMENT that is a call of a routine answering a value, or a call through
               a function value, reads nothing of that value and is warned
               (`dropped-result`, @C201); `_ = f()` and `_name = f()` drop it on purpose and
-              are not.  A call of a routine declared with no return type, and an operator,
-              answer nothing to read.  It gates under deny-warnings.  The standard library
+              are not.  A call of a routine declared with no return type answers nothing to
+              read.  A statement ended by `;` that calls nothing and writes nothing does
+              nothing, and is warned the same way: a comparison, arithmetic, a logical
+              expression, a name, a field, an element, a literal, a list or a comprehension.
+              One with a call in it (`ready || start();`), or whose value's release runs an
+              `operator drop`, is not.  It gates under deny-warnings.  The standard library
               is not measured, and neither is a package whose declared `loft` floor
               predates the coding standard (`cs_census::MARKERS_SINCE`), as (F-Long).
 

@@ -1194,8 +1194,14 @@ impl Parser {
                         }
                         Value::CallRef(..) => Some("a function value".to_string()),
                         Value::Iter(..) => Some("a slice".to_string()),
-                        _ => None,
+                        code => match &self.lowered_call {
+                            Some((name, made)) if made == code => Some(name.clone()),
+                            _ => None,
+                        },
                     };
+                    if callee.is_none() && self.has_no_effect(&n, &t) {
+                        self.warn_idle_statement(&stmt_start);
+                    }
                     if let Some(callee) = callee {
                         if crate::cs_census::on() {
                             let detail = format!("{callee} -> {}", self.data.type_name_str(&t));

@@ -1860,7 +1860,7 @@ fn walk_fn_syn_diags(
       for fi in fields {
         match cx.p.nodes[fi]! {
           SFieldInit { at: fat, name: fnm, e: fe } => {
-            // `Parser::refuse_field_given_twice` (`@FR-E-Record`): a literal gives each field once.
+            // `Parser::refuse_field_given_twice` (`@FR-E-Record`, loft#3674): a literal gives each field once.
             if given.contains(fnm) {
               el::diag_error(cx, fat, "the field `{fnm}` is given twice in this literal — keep one of the two");
             }

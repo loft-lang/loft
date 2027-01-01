@@ -2452,6 +2452,12 @@ pub struct Parser {
     pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
     /// The place `/=` or `%=` writes, as written, for the same refusal.
     pub(crate) divided_place: String,
+    /// The outermost binary operator read last: its text, where it stands, and where its left
+    /// operand starts ([`Parser::statement_without_effect`]).
+    pub(crate) last_operator: Option<(&'static str, Position, Position)>,
+    /// The call lowered in place of a call read last (`v.map(…)`): the name it was called by and
+    /// what it became, for `@FR-F-Unread` to know the statement that is nothing else.
+    pub(crate) lowered_call: Option<(String, Value)>,
     /// loft#1023 — definitions whose BODY has been parsed in the current second pass.
     ///
     /// A generic instantiated before its own template appears in this set was built from
@@ -3485,6 +3491,8 @@ impl Parser {
             tuple_read: None,
             defaulted: None,
             divided_place: String::new(),
+            last_operator: None,
+            lowered_call: None,
             pass2_bodies: std::collections::HashSet::new(),
             param_writes_final: crate::fxhash::FxHashMap::default(),
             param_writes_final_keys: crate::fxhash::FxHashSet::default(),

@@ -40,6 +40,11 @@ writes the cast: `65 as character`, `c as integer`.  `'a' + 1` and `c < 128` sta
 **An index that removes an element is worked out once in a compound write.**  `counts[if queue.remove(0) { 1 } else
 { 0 }] += 1` took two elements out of `queue`, without a word (loft#3685).
 
+**A statement that does nothing is told.**  `x == 2;` beside `x = 2;`, `p.a;`, `a + b;` and a comprehension nobody
+keeps were taken without a word.  Each has a `dropped-result` warning now, and where a write was probably meant the
+message gives it: `x = 2`, `x += 1`.  A statement with a call in it stays as it was.  A write to a constant says that
+it is a constant, where it said "Not implemented operation = for type integer" (loft#3671).
+
 **A record literal gives each field once.**  `P { a: 1, a: 2 }` kept the last value, and a list field given twice held
 both lists joined, without a word.  The second one is refused now, also in an update (`P { a: 1, a: 2, ..p }`).  A JSON
 text with a key twice is read as before: its last value counts (loft#3674).
