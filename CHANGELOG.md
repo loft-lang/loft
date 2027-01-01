@@ -1356,6 +1356,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 
+**A generator left in an inner block runs the drop hooks of what it holds there.**  With `{ s = D { n: 1 }; yield s.n; }
+yield 5;`, leaving the walk at the first `yield` released `s` without its hook; so did a walk inside the generator.  And
+the interpreter now releases a text that such a generator holds in a tuple (loft#3713, loft#3714).
+
 **A call to a library on a server that holds another layout of its types runs in the program.**  Loft warned that the
 call runs in-process, and then stopped with a panic.  `LOFT_REQUIRE_PLACEMENT=1` refuses the program (loft#3608).
 

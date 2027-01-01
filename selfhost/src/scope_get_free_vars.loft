@@ -8,6 +8,7 @@
 // fn-ref closures (`fnref_release`), rebound parameters, stand-downs, and literal-buffer ordering
 // (`pair_literal_buffers`).  Part of the scope and dependency/lifetime tracker (@I60).
 
+use gen_facts;
 use ir;
 use type_hooks;
 use scope_fn;
@@ -187,7 +188,11 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     // through `base()`, for a `(τ…)?` has the bare tuple's slots (`@FR-T-Absent`).
     match bt {
       TyTuple { elems } => {
-        ls += scope_tuple_members::tuple_owned_elem_frees(b, elems, v, f, scope_tuple_members::facts_of(s, v), -1);
+        frees = scope_tuple_members::tuple_owned_elem_frees(b, elems, v, f, scope_tuple_members::facts_of(s, v), -1);
+        ls += frees;
+        if gen_facts::is_generator(b.data, s.d_nr) {
+          ls += scope_tuple_members::nulled_members(b, frees);
+        }
         ls += scope_handles::tuple_handle_frees(b, s.owned_handle_members, v, f);
         ls += scope_tuple_members::tuple_text_member_frees(b, elems, v, f);
         continue;

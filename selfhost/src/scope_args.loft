@@ -2407,9 +2407,8 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
   is_p135 = k >= 2;
   is_p179 = k >= 2;
   for op in items[0..k - 1] {
-    match op {
-      NdSet { var } => if !scope_fn::fn_label(f, var).starts_with("__lift_") { is_p135 = false; },
-      _ => { is_p135 = false; }
+    if !scope_held_places::runs_ahead(b, f, op) {
+      is_p135 = false;
     }
     if !is_ref_materialisation(b, op, f) {
       is_p179 = false;

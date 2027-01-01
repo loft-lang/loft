@@ -712,17 +712,23 @@ pub fn next_operands(step: ir::TypeT) -> vector<ir::Node> {
   if !el_types::carried_step(step) {
     return [];
   }
-  tag = if step is TyTuple { 1 } else if step is TyFunction { 2 } else if step is TyFloat { 3 } else if step is TySingle { 4 } else if match step { TyEnum { is_ref } => !is_ref, _ => false } { 5 } else { 0 };
-  r: vector<ir::Node> = [ir::NdInt { n: tag * 256 + frame::width(step, true) }];
-  match step {
-    TyTuple { elems } => {
-      for m in elems {
-        r += [ir::NdInt { n: yield_slot(m) }];
-      }
-    },
-    _ => {}
+  kinds = member_kinds(step);
+  // (6: no channel of its own, `coroutine_layout::CHANNEL_NONE`.)
+  tag = if step is TyTuple { if len(kinds) > 0 { 1 } else { 6 } } else if step is TyFunction { 2 } else if step is TyFloat { 3 } else if step is TySingle { 4 } else if match step { TyEnum { is_ref } => !is_ref, _ => false } { 5 } else { 0 };
+  size: vector<ir::Node> = [ir::NdInt { n: tag * 256 + frame::width(step, true) }];
+  size + [for k in kinds { ir::NdInt { n: k } }]
+}
+
+// `coroutine_layout::tuple_kinds`: the kind of each member of a tuple, or none where a member has no
+// kind of its own: a tuple inside, one that may be absent, a plain enum.
+fn member_kinds(step: ir::TypeT) -> vector<integer> {
+  elems = match step { TyTuple { elems: es } => es, _ => [] };
+  for m in elems {
+    if yield_slot(m) == 0 && !(m is TyInteger) {
+      return [];
+    }
   }
-  r
+  [for m in elems { yield_slot(m) }]
 }
 
 // The operands of a step of a generator that gives `step` (`OpCoroutineNext`, `OpCursorPeek`),

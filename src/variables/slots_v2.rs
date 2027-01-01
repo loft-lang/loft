@@ -102,6 +102,8 @@ pub fn slot_kind(tp: &Type) -> SlotKind {
 /// smaller locals.  Argument / SRet slots are pinned as always-live
 /// fixed intervals so locals never collide with them.
 ///
+/// A local in `apart` shares its slot with none: it counts as live in the whole function.
+///
 /// Does not mutate `function`.  The caller applies
 /// `AllocatorResult` via `apply_v2_result`.
 #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -109,6 +111,7 @@ pub fn assign_slots_v2(
     function: &Function,
     local_start: u16,
     aliases: &[(u16, u16)],
+    apart: &[u16],
 ) -> AllocatorResult {
     // See the fn doc for the algorithm.  Enforces `SlotKind` compatibility
     // across sibling scopes so locals with different drop opcodes (e.g. an int
@@ -148,10 +151,15 @@ pub fn assign_slots_v2(
         if sz == 0 {
             continue;
         }
+        let (ls, le) = if apart.contains(&v) {
+            (0, u32::MAX)
+        } else {
+            (fd, function.variables[v as usize].last_use)
+        };
         ivs.push(Iv {
             var_nr: v,
-            ls: fd,
-            le: function.variables[v as usize].last_use,
+            ls,
+            le,
             size: sz,
             align: u16::from(super::align(tp)).max(1),
             kind: slot_kind(tp),
