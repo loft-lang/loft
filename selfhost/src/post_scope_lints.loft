@@ -13,6 +13,7 @@ use syntax;
 use lex;
 use el;
 use el_own_files;
+use el_dispatch;
 use el_ir;
 use el_advice;
 use post_scope_double_move;
@@ -2244,7 +2245,7 @@ fn shown_name(nm: text) -> text {
   if nm.starts_with("n_") { nm[2..] } else { nm }
 }
 
-// Does `n` call `y` — or, for a generic successor, any instance shown as `succ`?
+// Does `n` call `y` — or, for a successor that is generic or has several forms, any one shown as `succ`?
 fn calls_successor(b: ir::Bundle, n: ir::Node, y: integer, generic: boolean, succ: text) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr } => {
@@ -2303,13 +2304,16 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
       }
     }
     pos = def.position;
-    if y < 0 {
+    // (A name with several forms is a set, its free forms under keys of their own.)
+    several = el_dispatch::source_set(e, def.source, succ) >= 0 || el_dispatch::source_set(e, el::STD_SOURCE, succ) >= 0;
+    if y < 0 && !several {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "superseded-unknown-successor", "`#superseded \"{succ}\"` on `{shown}`: no such successor `{succ}` — the steer would ship dangling", pos.file, pos.line, pos.pos);
       diagnostics::fix_last(e.diags, "name a successor that exists, in place of `{succ}`", "`{shown}` really is superseded — the successor is a bare symbol name, so a renamed or not-yet-written `{succ}` reads the same as a wrong one", "superseded · @F109");
       diagnostics::fix_last(e.diags, "drop the `#superseded` attribute from `{shown}`", "`{shown}` is not actually superseded by anything", "superseded · @F109");
       continue;
     }
-    generic = b.data.definitions[y]!.def_type == el::DT_GENERIC;
+    // (A successor with several forms is called by any of them: `y` is the first one only.)
+    generic = several || b.data.definitions[y]!.def_type == el::DT_GENERIC;
     if !calls_successor(b, def_body.code[0] ?? ir::NdNull, y, generic, succ) {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "superseded-not-folded", "`{shown}` is `#superseded` by `{succ}` but its body never calls `{succ}` — two implementations of one idea, and they will drift", pos.file, pos.line, pos.pos);
       diagnostics::fix_last(e.diags, "reimplement `{shown}` as a shim that calls `{succ}`", "`{succ}` can express what `{shown}` does — a successor that CANNOT is not a supersession, and belongs behind a contract bump instead", "superseded · @F109");

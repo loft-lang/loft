@@ -293,6 +293,21 @@ fn main() {
 }
 ```
 
+### A `?` inside a chain
+
+- says: **A `?` inside a chain hides the absence from what follows** (`absence-lost`)
+- warns: absence-lost
+- answers: 0 7
+
+```loft-claim
+struct Pt { n: integer }
+
+fn main() {
+  v = [Pt { n: 1 }];
+  println("{v[5]?.n ?? 7} {v[5].n ?? 7}");
+}
+```
+
 ### A bare parse is refused
 
 - says: **A bare `text as integer` is refused** (`text-parse-may-fail`)

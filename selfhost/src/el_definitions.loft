@@ -1638,7 +1638,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // (A made function's key is its own: Rust's `add_made_fn` finds no incumbent to overload.)
     if !made && !builtin_left {
       if !is_op && !(len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both")) {
-        el_own_names::hide_overload_set(e, name, [for a in arguments { a.typedef }]);
+        el_own_names::hide_overload_set(e, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
       }
       key = el_dispatch::definition_key(e, key, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
     }

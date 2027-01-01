@@ -1284,6 +1284,7 @@ impl Parser {
                 t = t.depending(*nr);
             }
             *code = self.get_field(dnr, fnr, code.clone());
+            self.member_read = Some((dnr, fnr));
             self.refuse_kept_field_closure(dnr, fnr, &t);
             // Plan-07 phase 4h — count this read for the
             // `not null` field-reminder hint.  Skip stdlib (the

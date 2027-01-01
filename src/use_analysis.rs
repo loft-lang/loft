@@ -13016,7 +13016,12 @@ pub fn superseded_fold_diagnostics(
             })
             .find(|&n| n != u32::MAX)
             .unwrap_or(u32::MAX);
-        if y_nr == u32::MAX {
+        // (A name with several forms is a set, its free forms under keys of their own.)
+        let forms: Vec<u32> = [def.source, crate::data::STD_SOURCE]
+            .iter()
+            .flat_map(|&source| data.set_members(data.source_nr(source, succ)))
+            .collect();
+        if y_nr == u32::MAX && forms.is_empty() {
             diags.add_at_coded(
                 crate::diagnostics::Level::Error,
                 Some("superseded-unknown-successor"),
@@ -13060,11 +13065,14 @@ pub fn superseded_fold_diagnostics(
         // so also match by the user-facing name (both render as `sum`). Gate that loose
         // match on the successor ACTUALLY being generic, so an unrelated same-named
         // symbol can't masquerade as the fold — a non-generic successor must be the
-        // direct call to `y_nr`.
-        let succ_generic = matches!(data.def(y_nr).def_type, crate::data::DefType::Generic);
+        // direct call to `y_nr`, or to another of its forms.
+        let succ_generic = forms
+            .iter()
+            .chain((y_nr != u32::MAX).then_some(&y_nr))
+            .any(|&d| matches!(data.def(d).def_type, crate::data::DefType::Generic));
         let folds = def_body.code.any_node(&mut |n| {
             matches!(n, Value::Call(d, _)
-                if *d == y_nr || (succ_generic && data.def(*d).display_name() == succ))
+                if *d == y_nr || forms.contains(d) || (succ_generic && data.def(*d).display_name() == succ))
         });
         if !folds {
             diags.add_at_coded(
