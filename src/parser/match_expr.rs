@@ -2497,6 +2497,30 @@ impl Parser {
         self.lexer.token("}");
     }
 
+    /// What a plain struct's arm takes, warned about where earlier arms took all of it and kept for
+    /// the arms after it where no guard may refuse it.
+    fn note_taken_records(
+        &mut self,
+        mut rows: Vec<StructRow>,
+        head: &StructArmHead,
+        guarded: bool,
+        taken: &mut TakenRecords,
+    ) {
+        let covers: Vec<Cover> = rows
+            .iter()
+            .map(|row| Cover::Named("_".to_string(), row.clone()))
+            .chain(head.absent.is_some().then(|| Cover::named("null")))
+            .collect();
+        if let Some(at) = head.at {
+            self.warn_unreachable(&taken.covers, &covers, at);
+        }
+        if !guarded {
+            taken.null |= head.absent.is_some();
+            taken.covers.extend(covers);
+            taken.rows.append(&mut rows);
+        }
+    }
+
     /// Parse a plain-struct match arm (field bindings + body).
     /// Returns the arm — one per listed pattern (`@FR-P-Multi`: `P { x: 0, y: v } | P { x: v,
     /// y: 0 } => v`) — then the arm of a `null` among them, and whether the patterns of the
@@ -2546,19 +2570,7 @@ impl Parser {
         // ANDed onto the pattern's own tests below, so a false guard fails the arm and
         // selection moves on, exactly as on an enum arm.
         let user_guard = self.parse_optional_guard();
-        let covers: Vec<Cover> = rows
-            .iter()
-            .map(|row| Cover::Named("_".to_string(), row.clone()))
-            .chain(head.absent.is_some().then(|| Cover::named("null")))
-            .collect();
-        if let Some(at) = head.at {
-            self.warn_unreachable(&taken.covers, &covers, at);
-        }
-        if user_guard.is_none() {
-            taken.null |= head.absent.is_some();
-            taken.covers.extend(covers);
-            taken.rows.append(&mut rows);
-        }
+        self.note_taken_records(rows, &head, user_guard.is_some(), taken);
         self.expect_match_arm_arrow();
         let mut arm_code = Value::Null;
         let arm_expected = self.match_arm_expected(result_type);
@@ -2596,28 +2608,19 @@ impl Parser {
         // Several patterns write the same slots, so none is hoisted: each pattern's arm runs
         // its OWN bindings, then its literal-field test, then a clone of the body.
         let pattern_arm = |binds: Vec<Value>, guard: Option<Value>| {
-            if let Some(g) = guard {
-                // `cond: true` takes the chain's tested path, which runs `bindings` before the
-                // guard.
-                EnumArm {
-                    discs: vec![],
-                    code: v_block(vec![arm_code.clone()], arm_type.clone(), "struct_match"),
-                    tp: result_type.clone(),
-                    guard: Some(g),
-                    bindings: binds,
-                    cond: Some(Value::Boolean(true)),
-                }
+            // `cond: true` takes the chain's tested path, which runs `bindings` before the guard.
+            let (stmts, bindings) = if guard.is_some() {
+                (vec![arm_code.clone()], binds)
             } else {
-                let mut stmts = binds;
-                stmts.push(arm_code.clone());
-                EnumArm {
-                    discs: vec![],
-                    code: v_block(stmts, arm_type.clone(), "struct_match"),
-                    tp: result_type.clone(),
-                    guard: None,
-                    bindings: Vec::new(),
-                    cond: None,
-                }
+                ([binds, vec![arm_code.clone()]].concat(), Vec::new())
+            };
+            EnumArm {
+                discs: vec![],
+                code: v_block(stmts, arm_type.clone(), "struct_match"),
+                tp: result_type.clone(),
+                cond: guard.is_some().then_some(Value::Boolean(true)),
+                guard,
+                bindings,
             }
         };
         let null_arm = head.absent.and_then(|absent| {
