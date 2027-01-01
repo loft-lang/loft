@@ -25,7 +25,7 @@ fn kind() -> E { return (li(1), en(2)).1; }
 fn keyed() -> hash<K[k]> { return (li(1), ks(2)).1; }
 fn words() -> text { return (tx(7), li(2)).0; }
 fn lent(q: P) -> P { return (li(1), q).1; }
-fn maybe(v: vector<integer>) -> vector<integer>? { if len(v) > 5 { return (li(1), v).1; } return (li(1), li(6)).1; }
+fn maybe(v: vector<integer>) -> vector<integer>? { if len(v) > 5 { return (li(1), v).1; } li(6) }
 
 fn block_list() -> vector<integer> { return { li(1); li(2) }; }
 fn block_record() -> P { return { li(1); pr(2) }; }
@@ -76,4 +76,14 @@ fn test_what_was_lent_stays() {
   assert("{q.n} {r.n}" == "4 7", "a copy of what was lent");
   v = [8, 9];
   assert("{maybe(v)}" == "[6,7]", "the short list takes the second way out");
+  assert("{maybe([1, 2, 3, 4, 5, 6])}" == "[1,2,3,4,5,6]", "the long one is answered");
+}
+
+fn test_a_keyed_list_bound_from_one() {
+  for _ in 0..3 {
+    a = (li(1), ks(2)).1;
+    b = { li(1); ks(3) };
+    c = (ks(4), li(1)).0;
+    assert("{a[2]?.v ?? "-"} {b[3]?.v ?? "-"} {c[4]?.v ?? "-"}" == "v2 v3 v4", "each keyed list, bound here");
+  }
 }

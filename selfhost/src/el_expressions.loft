@@ -640,17 +640,14 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // result takes it, loft#945.)
   vars.tail_tp = [b.tp];
   leased = el_materialize::leases_copied(e, vars, b, result);
-  copied_params: vector<integer> = [];
   if leased != null {
-    // `@FR-H-Copy-Lease`: the copies borrow nothing, so neither does the answer, and no caller is told it
-    // does: typed as the join it was (`merge_join_params`), a `f(a)!` of it kept a view nobody releases.
-    // Where an arm builds its own value beside them the tail keeps the join's type: typed as owned, the
-    // buffer that value is built in was taken for the caller's.
-    now = el_types::deps(leased!.tp);
-    copied_params = [for ld in el_types::deps(b.tp) if ld >= 0 && ld < len(vars.vars) && vars.vars[ld].argument && !now.contains(ld) { ld }];
+    // `@FR-H-Copy-Lease`: the copies borrow nothing, so neither does the answer.  Typed as the join
+    // it was (`merge_join_params`), a `f(a)!` of it kept a view nobody releases.  A buffer
+    // another arm builds its own value in is no borrow either, and is left out: named alone, it was
+    // taken for the caller's.
     b = leased!;
-    if len(now) == 0 {
-      vars.tail_tp = [b.tp];
+    if len([for ld in el_types::deps(b.tp) if ld < 0 || ld >= len(vars.vars) || !starts_with(el_vars::label(vars, ld), "__") { ld }]) == 0 {
+      vars.tail_tp = [el_types::without_deps(b.tp)];
     }
   }
   el_variant_answers::note_answer(e, b.tp);
@@ -2267,13 +2264,6 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     code = el_ex_if::block_typed(code, el_types::with_deps(el_types::without_deps(result), [el_ex_return::return_buffer(e, vars)]));
   }
   fin = finish_body(e, vars, code);
-  for cpd in copied_params {
-    cpa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, cpd));
-    told = el::def(e, e.context).returned[0] ?? result;
-    if cpa >= 0 && el_types::deps(told).contains(cpa) {
-      e.b.data.definitions[e.context].returned = [el_types::with_deps(told, [for tda in el_types::deps(told) if tda != cpa { tda }])];
-    }
-  }
   el_trace::returned(e, "finished");
   e.ret_site_unsettled = false;
   // A `-> E?` body (a struct enum) borrows the visible parameters an early `return` merged,

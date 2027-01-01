@@ -190,6 +190,17 @@ fn reads_an_answer(e: el::El, v: ir::Node) -> boolean {
   }
 }
 
+// The function of number `d`, bound in `ls` to a temporary of its own: as a bare number the C of an append
+// names a definition of the compiler, which the program's own table of functions does not have.
+fn number_held(e: el::El, vars: el_vars::Vars, ls: vector<ir::Node>, d: integer, ft: ir::TypeT) -> integer {
+  plain = el_types::with_deps(el_types::base(ft), []);
+  tmp = el_vars::create_unique(vars, "__fn_ref_tmp", plain);
+  el_vars::set_defined(vars, tmp);
+  el_vars::set_skip_free(vars, tmp, "fn_ref_slot_dnr");
+  ls += [el_ir::v_set(tmp, el_ex_name::fn_number_value(e, d, plain))];
+  tmp
+}
+
 #long "inherited"
 pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces: boolean = false) -> Ex {
   vars.staging.keyed = 0;
@@ -1099,9 +1110,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         x = ex(fgx!, x.tp);
       }
     }
-    // (A function value's element is its four-byte definition number: a local's `FnRefDnr`, a
-    // named function's number as it is.  A closure built in place would lose its record.)
-    fn_item = if el_types::base(inner) is TyFunction { match el_ir::unspan(x.code) { NdVar { n: fiv } => ir::NdFnRefDnr { n: fiv }, NdInt { n: fin } => ir::NdInt { n: fin }, _ => ir::NdNull } } else { ir::NdNull };
+    // (A function value's element is its four-byte definition number: a local's `FnRefDnr`, and a
+    // named function's or a lambda's is held in one first, as a literal list writes it.  A closure built in place would lose its record.)
+    fn_item = if el_types::base(inner) is TyFunction { match el_ir::unspan(x.code) { NdVar { n: fiv } => ir::NdFnRefDnr { n: fiv }, NdInt { n: fin } => if fin > 0 { ir::NdFnRefDnr { n: number_held(e, vars, ls, fin, inner) } } else { ir::NdInt { n: fin } }, _ => ir::NdNull } } else { ir::NdNull };
     enum_holder = el_types::struct_enum_def(el_types::base(el_ex_place_type::place_type(e, vars, holder))) >= 0;
     if el_types::base(inner) is TyFunction && !(fn_item is NdNull) {
       ls += [el::cl(e, "OpPushInt4", [place, fn_item])];
