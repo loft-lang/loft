@@ -698,10 +698,10 @@ fn lend_exits(n: &mut Value, answers: bool, e: &Exits, masked: &mut Vec<usize>) 
     match n.unspan_mut() {
         Value::Block(b) => lend_list(&mut b.operators, answers, e, masked),
         Value::Insert(items) => lend_list(items, answers, e, masked),
-        Value::If(c, t, f) => {
-            lend_exits(c, false, e, masked);
-            lend_exits(t, answers, e, masked);
-            lend_exits(f, answers, e, masked);
+        Value::If(test, then, otherwise) => {
+            lend_exits(test, false, e, masked);
+            lend_exits(then, answers, e, masked);
+            lend_exits(otherwise, answers, e, masked);
         }
         Value::Return(inner) => lend_exits(inner, true, e, masked),
         other => other.for_each_child_mut(&mut |c| lend_exits(c, false, e, masked)),
