@@ -329,6 +329,12 @@ A function that is handed a function and calls it, `v[1].n = g(v, one)`, is foll
 Not covered: a function value the program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
 the list and is handed on.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
 
+**A function that calls itself in a write to an element compiles again.**  With `fn wr(e: E, k: integer) -> integer`
+that inserts into `e.ds` where `k` is 0 and else runs `e.ds[k - 1]!.n = wr(e, k - 1)`, the compiler did not end, also where
+the function reaches itself through others, in other files too.  The write follows its element at the outermost such
+level.  At the levels below it the write still lands in the record that stands at the old position afterwards: take
+the value first, `x = wr(e, k - 1)`, and find the record again (loft#3726).
+
 **A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
 with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
 `d#index` now follow their element, as they do beside an insert in the body itself, whatever the function was
@@ -1347,6 +1353,9 @@ still a copy, and so is every item beside it (loft#3171).
 `q = first(p)` of a function that answers a part of what it is given, copied the record and all it holds.
 Where `q` is only read, and nothing that runs meanwhile can change what it was bound to, the record is now
 read where it lies.  Everywhere else `q` is its own copy, as before (loft#3683).
+
+**A file read out of a field has its own position.**  After `g = h.f`, a read through `h.f` moved `g` along, so the next read
+of `g` skipped what the other had read.  Each copy of a file reads on from where it stands itself (loft#3707).
 
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the

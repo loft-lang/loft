@@ -305,7 +305,9 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                     - the place it names, or a place inside it, is WRITTEN by another route
                       (a field set, a record copied in, in this frame or by a callee);
                     - a closure that may outlive it captured it (closures.md L-CapOne): the
-                      closure keeps the copy, and shares nothing with the place; or
+                      closure keeps the copy, and shares nothing with the place;
+                    - it holds a file, and is the file or is handed on: the position the
+                      file is read from is the copy's own ((H-Handle-Copy)); or
                     - its container is DISTURBED (B-Disturb).
                   A call counts as one the walk cannot see into only where the function called,
                   or one below it, runs a function value or a generator, or where neither its

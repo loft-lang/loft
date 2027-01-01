@@ -758,11 +758,13 @@ drift apart; verified both backends —
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
 
-- **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
+- **D-op-29** *(loft#3532, loft#3724)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
   the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
   `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
   called, is a closure handed on that captured the list, or one handed on that moves the list it is given
-  (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); and where the operand moves the list a member of a linked
+  (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); in a function that calls itself, or is reached again
+  through others, where more than one level holds such a write: the outermost follows, those below it do not
+  (`e.ds[k - 1]!.n = wr(e, k - 1)` in `wr`); where the operand moves the list a member of a linked
   group is itself written in; and where the operand reaches the list by another name than the place does, and that
   name or the place's stands for an element (`d = &h[0]!; d.l[1]!.n = front(h[0]!.l)`).  A `-> &τ` call with an effect of its own that answers no one path is refused there.
 

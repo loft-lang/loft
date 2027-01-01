@@ -5,8 +5,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # Two names for one record
 
-Decided in its direction (owner): one body, and no second form of a function for an answer.  Nothing of it is
-built in the compiler; § To show before it is built comes first.
+Decided (owner): one body, no second form of a function for an answer, and the comparison is made inside the
+called function, where it moves a list.  Nothing of it is built in the compiler; § To show before it is built
+comes first.
 
 ## What goes wrong
 
@@ -32,8 +33,8 @@ condition chooses, and the comment on loft#3532.
 no `&a == &b`, no mark on a parameter.
 
 1. Where the compiler knows that the two are apart, or are one, it compares nothing.
-2. Where it cannot know, it compares the two lists where one of them moves, and takes the moved position
-   over only when they are one list.
+2. Where it cannot know, the caller hands its list and a position to the called function as hidden values.
+   Where that function moves a list it compares the two, and moves the position only when they are one list.
 
 This is no run-time mechanic ([RUNTIME_LIFETIME.md § What counts](../../RUNTIME_LIFETIME.md#what-counts)):
 the comparison reads two places that exist and keeps nothing, and it decides a position, never a release.
@@ -43,7 +44,10 @@ The compiler makes such a comparison already, beside the removal of a walked has
 Passing one record twice stays allowed (`@FR-F-ParamHeap`); a count by text found about 620 such calls in
 the compiler, the libraries and the games.
 
-## Two shapes
+## The shape that was chosen
+
+Shape 2 (owner).  It refuses no program, it needs one position, and it is the hidden value of the item handed
+with its list.  Shape 1 is kept here for what it would have refused.
 
 | | 1. Compare after the call | 2. Compare where the callee moves a list |
 |---|---|---|
@@ -82,7 +86,7 @@ By hand in loft, each expected line worked out first, both backends:
 | a record chosen by a condition: the other, the same, another that is the same too | 5 of 5 right | the table on loft#3724 |
 | a callee with two lists, each of which may be the one | 5 of 5 right | not run |
 | an index the caller hands on (`g.es[i].ds`) | 2 of 2 right | not run |
-| the callee searches the record itself, or moves the list of every record | 3 of 3 right, in shape 2 only | not run |
+| the callee searches the record itself, or moves the list of every record | 3 of 3 right, in shape 2 only | a callee that picks the record itself: the item of the walk is written one place off, and nothing is said |
 
 ## What it does not cure
 
@@ -92,8 +96,8 @@ By hand in loft, each expected line worked out first, both backends:
 
 ## To show before it is built
 
-1. How many functions of the compiler, the libraries and the suite get a comparison, and in shape 1 how
-   many calls are refused.  This needs a compiler that reports the places.
+1. How many functions of the compiler, the libraries and the suite get the hidden values and a comparison.
+   This needs a compiler that reports the places.
 2. What a comparison at each move costs in a loop that moves often, measured on the emitted C.
 3. That `scripts/runtime_lifetime.py` keeps telling this comparison from a decider: it is `OpEqRef`, which
    no row counts; the C writer's text for it must not read as row M2-w.

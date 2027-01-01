@@ -36,10 +36,14 @@ pub(crate) fn told_by_value(data: &Data, tp: &Type, rd: u32) -> Result<(), &'sta
     if crate::lease::copy_observed(data, tp) {
         return Err("a copy or a release of it runs a hook");
     }
-    if Reach::new(data, data.def_nr("File")).holds(&Type::Reference(rd, Deps::none())) {
+    if holds_a_file(data, rd) {
         return Err("a file in it is read from a position of its own");
     }
     Ok(())
+}
+
+fn holds_a_file(data: &Data, rd: u32) -> bool {
+    Reach::new(data, data.def_nr("File")).holds(&Type::Reference(rd, Deps::none()))
 }
 
 impl ToldCopies {
@@ -63,7 +67,7 @@ impl ToldCopies {
         if meets(&own) {
             return Err("an identity test may tell it from its copy");
         }
-        if !handed_on(data, asker, views) {
+        if !handed_on(data.body(asker).code(), data, views) {
             return Ok(());
         }
         let file = if data.per_file {
@@ -82,10 +86,54 @@ impl ToldCopies {
     }
 }
 
+/// `@FR-B-View`, `@FR-H-Handle-Copy` — the plain binds of a place in `code` that take their copy though
+/// nothing writes one: a file in it is read, here or in a function it is handed to, from a position
+/// that is the copy's own.
+pub(crate) fn file_binds(code: &Value, vars: &Function, data: &Data) -> Vec<u16> {
+    let file = data.def_nr("File");
+    let mut asked: Vec<(u16, bool)> = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n
+            && !matches!(rhs.unspan(), Value::Null)
+            && !vars.tp(*v).depend().is_empty()
+            && !asked.iter().any(|(x, _)| x == v)
+            && crate::scopes::plain_bind(vars, *v, rhs)
+        {
+            let mut held = Vec::new();
+            records_in(vars.tp(*v), &mut held);
+            let holds = held.first().is_some_and(|&rd| holds_a_file(data, rd))
+                && !data.type_owns_droppable_anywhere(vars.tp(*v));
+            asked.push((*v, holds));
+        }
+    });
+    let named = |x: &u16| matches!(vars.tp(*x).base(), Type::Reference(d, _) if *d == file);
+    asked.retain(|&(v, holds)| {
+        holds && {
+            let views = viewers(vars, v);
+            views.iter().any(named) || handed_on(code, data, &views)
+        }
+    });
+    asked.into_iter().map(|(v, _)| v).collect()
+}
+
+/// `v` and the locals that borrow it, at any depth.
+fn viewers(vars: &Function, v: u16) -> HashSet<u16> {
+    let mut views = HashSet::from([v]);
+    let mut open = vec![v];
+    while let Some(at) = open.pop() {
+        for x in 0..vars.count() {
+            if vars.tp(x).depend().contains(&at) && views.insert(x) {
+                open.push(x);
+            }
+        }
+    }
+    views
+}
+
 /// Is a record that `views` name handed to a function, which may ask who it is?
-fn handed_on(data: &Data, d: u32, views: &HashSet<u16>) -> bool {
+fn handed_on(code: &Value, data: &Data, views: &HashSet<u16>) -> bool {
     let names = |a: &Value| a.any_node(&mut |n| matches!(n, Value::Var(v) if views.contains(v)));
-    data.body(d).code().any_node(&mut |n| match n {
+    code.any_node(&mut |n| match n {
         Value::CallRef(_, args) => args.iter().any(names),
         Value::Call(f, args) => {
             let def = data.def(*f);
