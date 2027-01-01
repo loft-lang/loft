@@ -11,8 +11,6 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use loop_shape;
 use opt_apart_vector;
@@ -21,11 +19,11 @@ use opt_apart_value;
 use cgen_types;
 use cgen_names;
 use cgen_tables;
-use cgen_ref;
-use cgen_hoist;
 use opt_length;
 use binds;
-use cgen;
+use cgen_ask;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
@@ -656,7 +654,7 @@ fn av_twin_call(x: Cx, w: W, g: integer, args: vector<ir::Node>, dest: text, ind
   xs += [dest];
   t = cgen_names::plain(g);
   t.apv = true;
-  cgen::request_twin(x, t);
+  request_twin(x, t);
   line(w, ind, "{cgen_names::twin_name(x.b, x.dups, t)}({cx_args(xs)});");
 }
 
@@ -818,7 +816,7 @@ pub fn av_return(x: Cx, w: W, inner: ir::Node, ind: integer) -> boolean {
   }
   l = p.layouts[p.layout_of[rec]!]!;
   cgen_tables::describe_type(x, l.rec_tp);
-  bytes = cgen_ref::enum_parent_size(x.b, l.rec_tp);
+  bytes = cgen_ask::enum_parent_size(x.b, l.rec_tp);
   offs: vector<text> = [for f in l.fields { "{f.off}u" }];
   vals: vector<text> = [for f in l.fields { "{dest}.f{f#index}" }];
   lens: vector<text> = [for f in l.fields { "{f.len}u" }];

@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What the traces of the compiler tell: `LOFT_MATERIALIZE_DUMP` gives each copy its verdict and bucket, and each answer, each
+// second assignment of a heap slot and each place that gives a store away its owner (`@FR-B-Copy`, `@FR-O-Owner`).
+//
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+
+use called;
+
+fn test_what_the_traces_tell() { called::holds("calls_traces", 62); }

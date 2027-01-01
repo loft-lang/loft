@@ -15,9 +15,8 @@ use diagnostics;
 
 // The file that was current when another was entered.
 pub struct Stood {
-  p: syntax::Syntax,
+  parsed_idx: integer,
   file: text,
-  lines: vector<text>,
   source: integer
 }
 
@@ -57,18 +56,15 @@ pub fn sources(e: el::El) -> vector<integer> {
 }
 
 pub fn enter(e: el::El, w: integer) -> Stood {
-  s = Stood { p: syntax::Syntax { ..e.p }, file: e.file, lines: [for l in e.lines { l }], source: e.source };
-  e.p = syntax::Syntax { ..e.walk_files[w]!.p };
-  e.file = e.walk_files[w]!.file;
-  e.lines = [for l in e.walk_files[w]!.lines { l }];
-  e.source = e.walk_files[w]!.source;
+  s = Stood { parsed_idx: e.cur_parsed, file: e.file, source: e.source };
+  wf = &e.walk_files[w]!;
+  el::switch_parsed(e, wf.parsed_idx, wf.file);
+  e.source = wf.source;
   s
 }
 
 pub fn leave(e: el::El, s: Stood) {
-  e.p = syntax::Syntax { ..s.p };
-  e.file = s.file;
-  e.lines = [for l in s.lines { l }];
+  el::switch_parsed(e, s.parsed_idx, s.file);
   e.source = s.source;
 }
 

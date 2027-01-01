@@ -1,0 +1,48 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — `LOFT_VAR_TABLE=<part of a name>[,…]` (`variables::dump_var_tables`): the variables of each function whose name holds
+// one of them, as the scope pass left them, every dependency as `name(number)`.  A listing names a variable and never numbers
+// it, so only this shows two variables of one name.  (The Rust's `def` column, a name its parser saw
+// assigned, is no fact of the saved table, so it isn't told.)  `LOFT_VAR_TABLE_IR` adds the body.
+
+use ir;
+use gen_facts;
+use report;
+use scope_fn;
+
+pub fn dump(b: ir::Bundle) {
+  want = env_variable("LOFT_VAR_TABLE") ?? return;
+  parts: vector<text> = [for w in want.split(',') { w }];
+  for d in b.data.definitions {
+    d_body = b.data.bodies[d#index]!;
+    named = false;
+    for w in parts {
+      if d.name.contains(w) { named = true; }
+    }
+    if !named || len(d_body.code) == 0 || (d_body.code[0]! is NdNull) {
+      continue;
+    }
+    f = d_body.variables;
+    eprintln("[vartable] {d.name} — returned {report::type_debug(d.returned[0] ?? ir::TyVoid)}");
+    for v in f.variables {
+      i = v#index;
+      deps: vector<text> = [for x in scope_fn::depend(scope_fn::tp(f, i)) { "{scope_fn::name(f, x)}({x})" }];
+      flags = "";
+      if v.argument { flags += "arg "; }
+      if v.skip_free { flags += "skipfree "; }
+      if scope_fn::has(f.inline_refs, i) { flags += "inlineref "; }
+      if v.amp_link { flags += "amplink "; }
+      if gen_facts::owns_store(f, i) { flags += "OWNS "; }
+      if len(deps) > 0 { flags += "deps=[{deps.join(", ")}]"; }
+      scope = if v.scope == 65535 { "-" } else { "{v.scope}" };
+      eprintln("[vartable]   {i:<3} {v.name:<18} {report::short_type(v.type_def[0] ?? ir::TyVoid):<14} scope={scope:<4} {flags}");
+    }
+    if env_variable("LOFT_VAR_TABLE_IR") != null {
+      for l in report::fn_ir_text(b, d_body).split('\n') {
+        if l != "" { eprintln("[ir] {d.name} {l}"); }
+      }
+    }
+  }
+}

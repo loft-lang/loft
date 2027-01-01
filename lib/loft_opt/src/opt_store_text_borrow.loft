@@ -552,16 +552,32 @@ fn callee_writes_only_its_buffer(b: ir::Bundle, w: opt_writes::Writes, d: intege
   clean
 }
 
-// One call of `foreign_store_writer`'s walk: does it write a store the frame did not mint?
+// What kind of writer `foreign_kind` found, in words.
+fn foreign_why(kind: integer) -> text {
+  match kind {
+    1 => "a fn-ref call in its scope",
+    2 => "a parallel arm or a yield in its scope",
+    3 => "an unknown call in its scope",
+    4 => "a callee that writes a store in its scope",
+    5 => "a writer with an untyped operand in its scope",
+    6 => "a writer to a slot the frame did not mint in its scope",
+    7 => "a writer to a store the frame did not mint in its scope",
+    8 => "a writer with an operand of another kind in its scope",
+    _ => "a writer that names no store in its scope",
+  }
+}
+
+// One call of `foreign_kind`'s walk: does it write a store the frame did not mint (0 when not)?
 // `vd` is the function whose variable table is known, -1 for none.
-fn foreign_call(b: ir::Bundle, w: opt_writes::Writes, callee: integer, args: vector<ir::Node>, minted: vector<boolean>, vd: integer) -> boolean {
+fn foreign_call(b: ir::Bundle, w: opt_writes::Writes, callee: integer, args: vector<ir::Node>, minted: vector<boolean>, vd: integer) -> integer {
   if callee < 0 || callee >= len(b.data.definitions) {
-    return true;
+    return 3;
   }
   def = b.data.definitions[callee]!;
   name = def.name;
   if !binds::native_callee(b, callee) {
-    return opt_writes::call_writes_store(b, w, callee) && !opt_writes::in_place_only_writer(b, w, callee) && !(vd >= 0 && callee_writes_only_its_buffer(b, w, callee, args, minted));
+    writes = opt_writes::call_writes_store(b, w, callee) && !opt_writes::in_place_only_writer(b, w, callee) && !(vd >= 0 && callee_writes_only_its_buffer(b, w, callee, args, minted));
+    return if writes { 4 } else { 0 };
   }
   // `OpCreateStack` of a text of the known frame, and `OpPutRef` there, write no store.
   text_ref = false;
@@ -570,7 +586,7 @@ fn foreign_call(b: ir::Bundle, w: opt_writes::Writes, callee: integer, args: vec
     text_ref = t >= 0 && (match opt_names_peel(b.data.bodies[vd]!.variables.variables[t]!.type_def[0]!) { TyText { dep: _ } => true, _ => false });
   }
   if opt_writes::native_op_is_store_free(def) || opt_writes::in_place_set(name) || text_ref || (vd >= 0 && name == "OpPutRef") {
-    return false;
+    return 0;
   }
   named = false;
   for a in args {
@@ -579,14 +595,14 @@ fn foreign_call(b: ir::Bundle, w: opt_writes::Writes, callee: integer, args: vec
       if name == "OpGetRecord" || name == "OpSetKeyed" {
         continue;
       }
-      return true;
+      return 5;
     }
     at = def.attributes[i]!;
     if at.constant {
       x = loop_shape::var_of(loop_shape::unspan(a));
       if x >= 0 {
         if !(minted[x] ?? false) {
-          return true;
+          return 6;
         }
         named = true;
       }
@@ -596,14 +612,14 @@ fn foreign_call(b: ir::Bundle, w: opt_writes::Writes, callee: integer, args: vec
         continue;
       }
       if !minted_expr(b, a, minted) {
-        return true;
+        return 7;
       }
       named = true;
     } else if !(own::is_scalar(at.typedef[0]!) || is_text(at.typedef[0]!)) {
-      return true;
+      return 8;
     }
   }
-  !named
+  if named { 0 } else { 9 }
 }
 
 // `Type::peel_link`.
@@ -615,50 +631,57 @@ fn opt_names_peel(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-fn any_foreign(b: ir::Bundle, w: opt_writes::Writes, nodes: vector<ir::Node>, minted: vector<boolean>, vd: integer) -> boolean {
+fn first_foreign(b: ir::Bundle, w: opt_writes::Writes, nodes: vector<ir::Node>, minted: vector<boolean>, vd: integer) -> integer {
   for n in nodes {
-    if foreign_store_writer(b, w, n, minted, vd) {
-      return true;
+    kind = foreign_kind(b, w, n, minted, vd);
+    if kind != 0 {
+      return kind;
     }
   }
-  false
+  0
+}
+
+fn foreign_store_writer(b: ir::Bundle, w: opt_writes::Writes, node: ir::Node, minted: vector<boolean>, vd: integer) -> boolean {
+  foreign_kind(b, w, node, minted, vd) != 0
 }
 
 // `foreign_store_writer`: does anything under `node` write a store the frame did not mint — a
 // call through a function value, parallel arms, a yield, a callee that writes one, or a native
-// writer of a slot or a store outside `minted`?
-fn foreign_store_writer(b: ir::Bundle, w: opt_writes::Writes, node: ir::Node, minted: vector<boolean>, vd: integer) -> boolean {
+// writer of a slot or a store outside `minted`?  0 when
+// nothing does, else the kind `foreign_why` words.
+fn foreign_kind(b: ir::Bundle, w: opt_writes::Writes, node: ir::Node, minted: vector<boolean>, vd: integer) -> integer {
   n = loop_shape::unspan(node);
   match n {
-    NdCallRef { var: _, args: _ } => true,
-    NdParallel { arms: _ } => true,
-    NdYield { inner: _ } => true,
+    NdCallRef { var: _, args: _ } => 1,
+    NdParallel { arms: _ } => 2,
+    NdYield { inner: _ } => 2,
     NdCall { def_nr, args } => {
       if len(w.skip_bufs) > 0 && def_nr >= 0 && def_nr < len(b.data.definitions) {
         nm = b.data.definitions[def_nr]!.name;
         buf = opt_writes::first_var(args);
         if buf >= 0 && (w.skip_bufs[buf] ?? false) && (nm == "OpDatabase" || nm == "OpDatabaseNP" || nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct") {
-          return false;
+          return 0;
         }
       }
-      foreign_call(b, w, def_nr, args, minted, vd) || any_foreign(b, w, args, minted, vd)
+      kind = foreign_call(b, w, def_nr, args, minted, vd);
+      if kind != 0 { kind } else { first_foreign(b, w, args, minted, vd) }
     },
-    NdBlock { block } => any_foreign(b, w, block[0].operators, minted, vd),
-    NdLoop { block } => any_foreign(b, w, block[0].operators, minted, vd),
-    NdInsert { items } => any_foreign(b, w, items, minted, vd),
-    NdTuple { items } => any_foreign(b, w, items, minted, vd),
+    NdBlock { block } => first_foreign(b, w, block[0].operators, minted, vd),
+    NdLoop { block } => first_foreign(b, w, block[0].operators, minted, vd),
+    NdInsert { items } => first_foreign(b, w, items, minted, vd),
+    NdTuple { items } => first_foreign(b, w, items, minted, vd),
     NdSet { var, inner } => {
       if w.skip_sets[var] ?? false {
-        return false;
+        return 0;
       }
-      foreign_store_writer(b, w, inner, minted, vd)
+      foreign_kind(b, w, inner, minted, vd)
     },
-    NdReturn { inner } => foreign_store_writer(b, w, inner, minted, vd),
-    NdDrop { inner } => foreign_store_writer(b, w, inner, minted, vd),
-    NdTuplePut { var: _, idx: _, inner } => foreign_store_writer(b, w, inner, minted, vd),
-    NdIf { cond, t, f } => any_foreign(b, w, [cond, t, f], minted, vd),
-    NdIter { var: _, create, next, init } => any_foreign(b, w, [create, next, init], minted, vd),
-    _ => false,
+    NdReturn { inner } => foreign_kind(b, w, inner, minted, vd),
+    NdDrop { inner } => foreign_kind(b, w, inner, minted, vd),
+    NdTuplePut { var: _, idx: _, inner } => foreign_kind(b, w, inner, minted, vd),
+    NdIf { cond, t, f } => first_foreign(b, w, [cond, t, f], minted, vd),
+    NdIter { var: _, create, next, init } => first_foreign(b, w, [create, next, init], minted, vd),
+    _ => 0,
   }
 }
 
@@ -836,6 +859,20 @@ fn admit(st: St, tested: vector<Tested>) {
   }
 }
 
+// The reason `v` lost its borrow, where the trace asks for reasons.
+fn note(why: vector<text>, v: integer, said: text) {
+  if v < len(why) {
+    why[v] = said;
+  }
+}
+
+fn block_name(n: ir::Node) -> text {
+  match n {
+    NdBlock { block } => block[0].name,
+    _ => "the body",
+  }
+}
+
 // `borrowed_store_texts`: the text locals of function `d` that borrow, beyond the ones
 // `already` admitted.  `local_roots` is the C writer's local-root clause.
 #long "inherited"
@@ -882,6 +919,8 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
   if yields[0]! {
     return out;
   }
+  // Why each local judged does not borrow, kept only for the trace.
+  why: vector<text> = if opt_text_borrow::traced() { [for _ in 0..count { "" }] } else { [] };
   // The discharge temps: one bind, to a parameter's text or to a local's.
   fmt_bound: vector<boolean> = [for _ in 0..count { false }];
   for s in sets {
@@ -999,24 +1038,26 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
     if !fmt_bound[v]! {
       continue;
     }
-    refused = false;
+    self_read = false;
+    copied = false;
     for s in sets {
       match s {
         NdSet { var, inner } => {
           // A format binding it reads itself, or the local copied into another variable.
           if var == v && fmt_own(b, body, inner) && mentions_var(inner, v) {
-            refused = true;
+            self_read = true;
           }
           if var != v && loop_shape::var_of(loop_shape::unspan(inner)) == v {
-            refused = true;
+            copied = true;
           }
         },
         _ => {},
       }
     }
-    if refused {
+    if self_read || copied {
       fmt_bound[v] = false;
       st.locals[v] = false;
+      note(why, v, if self_read { "a format binding it reads itself" } else { "bound to a format and copied into another variable" });
     }
   }
   source = fn(to: ir::Node) -> boolean { source_ok(b, st, body, to) };
@@ -1028,9 +1069,10 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
       if !st.admitted[v]! {
         continue;
       }
-      escapes = if st.temps[v]! { opt_text_borrow::text_escapes_with(b, body, v, temp) } else { opt_text_borrow::text_escapes_with(b, body, v, source) };
-      if escapes {
+      escape = if st.temps[v]! { opt_text_borrow::escape_kind(b, body, v, temp) } else { opt_text_borrow::escape_kind(b, body, v, source) };
+      if escape != 0 {
         dropped += [v];
+        note(why, v, opt_text_borrow::escape_why(escape));
       }
     }
     if len(dropped) == 0 {
@@ -1088,14 +1130,16 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
     // local be rebound there.
     root = st.local_temp[v]!;
     if root >= 0 {
-      bad = if best >= 0 { sets_var(voids[best]!, root) || foreign_store_writer(b, w, voids[best]!, none, -1) } else { sets_var(body, root) || foreign_store_writer(b, w, body, none, -1) };
-      if bad {
+      rebinds = if best >= 0 { sets_var(voids[best]!, root) } else { sets_var(body, root) };
+      writer = if rebinds { 0 } else if best >= 0 { foreign_kind(b, w, voids[best]!, none, -1) } else { foreign_kind(b, w, body, none, -1) };
+      if rebinds || writer != 0 {
         st.temps[v] = false;
+        note(why, v, if rebinds { "its local rebound in its scope" } else { foreign_why(writer) });
       }
       continue;
     }
-    foreign = if best >= 0 { foreign_store_writer(b, w, voids[best]!, minted, -1) } else { foreign_store_writer(b, w, body, minted, -1) };
-    if !foreign {
+    foreign = if best >= 0 { foreign_kind(b, w, voids[best]!, minted, -1) } else { foreign_kind(b, w, body, minted, -1) };
+    if foreign == 0 {
       continue;
     }
     // The tested clause: a local whose only other writers name the return buffer borrows
@@ -1113,17 +1157,23 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
           }
         }
       }
-      clean = if narrow >= 0 { !foreign_store_writer(b, w, plains[narrow]!, minted_rb, d) } else { !foreign_store_writer(b, w, body, minted_rb, d) };
-      if clean {
+      still = if narrow >= 0 { foreign_kind(b, w, plains[narrow]!, minted_rb, d) } else { foreign_kind(b, w, body, minted_rb, d) };
+      if still == 0 {
         tested = param_roots_of(b, def, body, v);
         if len(tested) > 0 {
           out.tested += [Tested { var: v, roots: tested }];
           continue;
         }
       }
+      if len(why) > 0 {
+        reason = if still == 0 { "a binding not rooted in a parameter" } else { foreign_why(still) };
+        over = if narrow >= 0 { block_name(plains[narrow]!) } else { block_name(body) };
+        opt_text_borrow::tell(b, d, v, "not tested either — {reason} (over {over})");
+      }
     }
     st.temps[v] = false;
     st.locals[v] = false;
+    note(why, v, foreign_why(foreign));
   }
   // A local whose source was just refused has lost its borrow's source.  A TESTED local is no
   // source.
@@ -1140,6 +1190,7 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
     }
     for v in lost {
       st.locals[v] = false;
+      note(why, v, "bound from a text that does not borrow");
     }
   }
   kept: vector<Tested> = [];
@@ -1163,6 +1214,27 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
         }
       },
       _ => {},
+    }
+  }
+  for v in 0..len(why) {
+    if out.borrows[v]! {
+      tested = false;
+      for t in out.tested { tested = tested || t.var == v; }
+      what = if out.slices[v]! {
+        "a slice of a parameter's or a walk's text"
+      } else if tested {
+        "a parameter's text while its store is not the return buffer's"
+      } else if fmt_bound[v]! {
+        "a format's or a call's work text"
+      } else if st.local_temp[v]! >= 0 {
+        "a local's text, nothing in its scope writing a store"
+      } else {
+        "a parameter's text"
+      };
+      opt_text_borrow::tell(b, d, v, "borrows {what}");
+    }
+    if why[v]! != "" {
+      opt_text_borrow::tell(b, d, v, "declined — {why[v]!}");
     }
   }
   out
@@ -1271,23 +1343,35 @@ pub fn versioned_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, 
               }
               if writes {
                 r = single_dep_param_root(vars, head!.vec);
-                if r >= 0 && r != rb && names_a_store(vars[r]!.type_def[0]!) {
+                if !(r >= 0 && r != rb && names_a_store(vars[r]!.type_def[0]!)) {
+                  if opt_text_borrow::traced() {
+                    opt_text_borrow::tell(b, d, p, "no versioned borrow — the walked vector is no parameter's");
+                  }
+                } else {
                   ok = true;
+                  escape = 0;
+                  writer = 0;
                   for s in lp.operators {
-                    if s#index > 0 && ok && opt_text_borrow::text_escapes(b, s, p) {
-                      ok = false;
+                    if s#index > 0 && ok {
+                      escape = opt_text_borrow::text_escape(b, s, p);
+                      ok = escape == 0;
                     }
                   }
                   if ok {
                     w.skip_sets = sets;
                     w.skip_bufs = bufs;
                     for s in lp.operators {
-                      if s#index > 0 && ok && foreign_store_writer(b, w, s, minted, d) {
-                        ok = false;
+                      if s#index > 0 && ok {
+                        writer = foreign_kind(b, w, s, minted, d);
+                        ok = writer == 0;
                       }
                     }
                     w.skip_sets = [];
                     w.skip_bufs = [];
+                  }
+                  if opt_text_borrow::traced() {
+                    reason = if escape != 0 { opt_text_borrow::escape_why(escape) } else { foreign_why(writer) };
+                    opt_text_borrow::tell(b, d, p, if ok { "borrows its element while `{vars[r]!.name}`'s store is not the buffer's" } else { "no versioned borrow — {reason}" });
                   }
                   if ok {
                     replaced = false;

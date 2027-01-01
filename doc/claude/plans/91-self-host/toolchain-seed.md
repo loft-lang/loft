@@ -362,3 +362,47 @@ What this work updates OUTSIDE this file when it finishes:
 | P4 | `loft_bodies.c` equal | the P4 comparison; `LOFT_NO_COMPILED_BODIES=1` the A/B |
 | P5 | C(S2) = C(S1) and C(S3) = C(S2), per unit | `make fixpoint`; `make fixpoint ARGS=--check` against the baseline |
 | P6 | the published seed equals a fresh one and builds; the leg goes red on a changed byte | `make seed-check SEED=<published>` in the release gate; the nightly `fixpoint` job |
+
+## Measured: single-parse `SyntaxPool` and why `e.p = …` retained memory (@PLN253 S3, S4)
+
+Holding each parsed file once in `el::SyntaxPool` (`e.p: reference<syntax::Syntax>`, zero `Syntax`
+or `lines` copies across `load_library_labeled`, `el_own_files::enter`/`leave`, `read_ahead_batch`,
+and `el_group_versions`, and unopened library sources via `{hdr}.stat` when placed from headers):
+
+| Target through `lil_elab` (`LOFT_PER_FILE=0`) | Before (RSS / wall) | After (RSS / wall) | Emitted C |
+|---|---|---|---|
+| `selfhost/front/parse.loft` (12 files, each parsed `1` time) | 1,134.3 MiB / 39.50 s | **645.5 MiB / 23.17 s** (−43.1 % RSS, −41.3 % wall) | byte-for-byte identical (`14,505,565` bytes) |
+| `selfhost/front/cgen.loft` (semantics `lil_elab`) | 4,223.0 MiB / 1,109.0 s | **1,648.0 MiB** (−61.0 % RSS) | identical IR |
+
+### Compiler and runtime defects behind `e.p = …` retention (Rule S10 report)
+
+1. **Frame-exit `OpFreeRef` across recursive frames (`@FR-O-LastUse`) + runtime `s->buf` retention (`loft_free_ref`):**
+   In `p = prepare(lex(src)); keep_p = Syntax { ..e.p }; e.p = p; …; e.p = keep_p;`, `e.p = p` emits
+   `OpCopyRecord` without `COPY_FREE_SOURCE` and defers `OpFreeRef` of `lex(src)`, `p`, and `keep_p`
+   to function exit (`3 * D` live stores across recursion depth `D`), and `loft_free_ref` marks
+   `s->live = 0` without freeing or shrinking `s->buf`, keeping high-water RSS for the whole process:
+
+   ```loft
+   struct Big { xs: vector<integer> }
+   struct Holder { p: Big }
+   fn mk(n: integer) -> Big { Big { xs: [for i in 0..n { i }] } }
+   fn nest(h: Holder, depth: integer) {
+     if depth <= 0 { return; }
+     p = mk(50000);
+     keep_p = Big { ..h.p };
+     h.p = p;
+     nest(h, depth - 1);
+     h.p = keep_p;
+   }
+   fn main() {
+     h = Holder { p: mk(10) };
+     nest(h, 60); // 120 frame stores stay allocated in cx->stores[nr].buf after nest() returns
+     assert(len(h.p.xs) == 10, "restored");
+   }
+   ```
+
+2. **Returning `&vector<T>` through a `reference<Pool>` field omits `[self]` lifetime (`OpFreeRef` frees `Pool`):**
+   `fn cur_lines(self: El) -> &vector<text> { self.pool.files[self.cur_parsed]!.lines }` returns a
+   reference into `self.pool` without `[self]` dependency, so callers emit `loft_free_ref` on `pool`'s
+   store after reading the slice; likewise `@FR-O-Pool` emits `loft_reset_pool_root` on a loop-local
+   `pool` after `new_el_in(pool, …)` even while `e` holds `e.pool: reference<SyntaxPool>`.

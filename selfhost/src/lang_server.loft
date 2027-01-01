@@ -45,7 +45,8 @@ pub struct Server {
   documents: hash<Document[uri]>,
   // The document `read` is of, "" for none.
   current: text,
-  read: el::El?,
+  pool: reference<el::SyntaxPool>,
+  read: reference<el::El>?,
   seen: vector<lang_names::Seen>,
   workspace: lang_workspace::Workspace,
   tags: lang_tags::Index,
@@ -97,7 +98,6 @@ fn put(s: Server, uri: text, source: text) {
 
 fn forget(s: Server) {
   s.current = "";
-  s.read = null;
   s.seen = [];
 }
 
@@ -105,7 +105,7 @@ fn forget(s: Server) {
 fn look(s: Server, uri: text) {
   if s.current == uri { return; }
   path = file_uri::path_of(uri);
-  s.read = lil_test_run::read_in_memory(s.std, source_of(s, uri), path, s.libs, s.project, telling: true);
+  lil_test_run::read_in_memory_into(s.pool, s.read!, s.std, source_of(s, uri), path, s.libs, s.project, telling: true);
   s.seen = lang_names::all(s.read!);
   s.current = uri;
 }
@@ -122,7 +122,7 @@ fn look_past(s: Server, uri: text, lines: const vector<text>, line: integer, col
     end = if k % 2 == 0 { "" } else { ";" };
     mended = "{l.char_slice(0, begun)}{end}{l.char_slice(min(max(col - 1, 0), l.len()), l.len())}";
     whole = [for one in lines { if one#index == line - 1 { mended } else if k >= 2 { undotted(one) } else { one } }];
-    s.read = lil_test_run::read_in_memory(s.std, whole.join("\n"), file_uri::path_of(uri), s.libs, s.project, telling: true);
+    lil_test_run::read_in_memory_into(s.pool, s.read!, s.std, whole.join("\n"), file_uri::path_of(uri), s.libs, s.project, telling: true);
     s.seen = [];
     s.current = "";
     if s.read!.tree >= 0 { return; }
@@ -594,6 +594,8 @@ fn request(s: Server, id: text, method: text, params: const JsonValue) {
 
 // Answers until the editor says `exit` or goes away; `root` is the directory that holds `default/`.
 pub fn serve(std: ir::Bundle, root: text, libs: vector<text>, project: text) -> integer {
+  pool = el::new_pool();
+  init_el = el::empty_el(pool);
   s = Server {
     std: std,
     root: root,
@@ -601,7 +603,8 @@ pub fn serve(std: ir::Bundle, root: text, libs: vector<text>, project: text) -> 
     project: project,
     documents: [],
     current: "",
-    read: null,
+    pool: pool,
+    read: init_el,
     seen: [],
     workspace: lang_workspace::over(""),
     tags: lang_tags::none(),

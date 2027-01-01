@@ -6,8 +6,8 @@
 // `Uses` facts of one body), `caller_stores_stable`, and the two plan lists `analyze_fn`
 // answers — `elision_plans` (the borrow-verdict vector copies `elide_borrows` inlines) and
 // `move_plans` (the dead-after construction and record copies `move_elide` moves).  The
-// diagnostic rows and the survival split (`LOFT_COPY_SURVIVAL`, `--report-copies`,
-// `LOFT_WARN_COPIES`) are not carried: off, `track_pos` is false, so a copy in a loop never
+// rows of `LOFT_MATERIALIZE_DUMP` are `copy_verdicts`; the survival split (`LOFT_COPY_SURVIVAL`, `--report-copies`,
+// `LOFT_WARN_COPIES`) is not carried: off, `track_pos` is false, so a copy in a loop never
 // counts as `loop_survives`.  `LOFT_LINK_WIDEN` is refused by `check` where it is set.  Part of
 // the scope and dependency tracker, feature @I60.
 
@@ -459,6 +459,83 @@ fn env_tier() -> integer {
   if env_variable("LOFT_ELIDE_T1") != null { 1 } else { 0 }
 }
 
+// What is decided about the vector copy that binds `v` from `src` (-1 for no plain variable or field): a borrow in its
+// place, or the copy, with the reason and the bucket `LOFT_MATERIALIZE_DUMP` tells.
+pub struct BindVerdict {
+  borrow: boolean,
+  reason: text,
+  bucket: text
+}
+
+fn bind_verdict(u: Uses, f: ir::Function, v: integer, src: integer, written: vector<boolean>, caller_stable: boolean) -> BindVerdict {
+  single_def = u.def_count[v] == 1;
+  v_readonly = !u.ineligible[v];
+  v_is_local = !scope_fn::is_argument(f, v);
+  src_is_param = src >= 0 && scope_fn::is_argument(f, src);
+  src_unmutated = caller_stable && src >= 0 && !(written[src] ?? false);
+  src_local_stable = env_tier() >= 1 && src >= 0 && !src_is_param && !u.copyfill_in_loop[v] && u.copyfill_pos[v] >= 0 && max0(u.other_max_pos[src] ?? -1) < u.copyfill_pos[v];
+  plain = single_def && v_is_local && v_readonly;
+  if plain && src_is_param && src_unmutated {
+    BindVerdict { borrow: true, reason: "tier0: read-only local, unmutated param source", bucket: "eliminated" }
+  } else if plain && src_local_stable {
+    BindVerdict { borrow: true, reason: "tier1: read-only local, ordering-proven read-only local source", bucket: "eliminated" }
+  } else if src < 0 {
+    BindVerdict { borrow: false, reason: "source is not a plain var/field (e.g. a literal)", bucket: "implicit" }
+  } else if !single_def {
+    BindVerdict { borrow: false, reason: "reassigned (multiple defs)", bucket: "forced" }
+  } else if !v_readonly {
+    BindVerdict { borrow: false, reason: "local mutated or escapes", bucket: "forced" }
+  } else if !src_is_param && !src_local_stable {
+    BindVerdict { borrow: false, reason: "source not a parameter / not provably read-only local", bucket: "AVOIDABLE" }
+  } else {
+    BindVerdict { borrow: false, reason: "source mutated", bucket: "forced" }
+  }
+}
+
+// One copy of a body as `LOFT_MATERIALIZE_DUMP` tells it: `v` and `src` are 65535 where no variable is the place or the source.
+pub struct CopyVerdict {
+  v: integer,
+  name: text,
+  src: integer,
+  verdict: BindVerdict
+}
+
+// (`analyze_fn(…).0`) on the body `code` of `d_nr`: the vector copies in the order of their variables, then what a
+// construction or an append to a field copies, then the record copies; the last two only with `structures`.
+pub fn copy_verdicts(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir::Function, structures: boolean) -> vector<CopyVerdict> {
+  out: vector<CopyVerdict> = [];
+  n = scope_fn::count(f);
+  u = collect_uses(b, o, code, n);
+  written = written_vars(b, b.data.bodies[d_nr]!, code, n);
+  caller_stable = caller_stores_stable(b, d_nr, code, f, written);
+  for v in 0..len(u.appended) {
+    appends = u.append_src[v];
+    if !u.appended[v] || len(appends) != 1 {
+      continue;
+    }
+    src = appends[0];
+    vdb = u.def_vdb[v];
+    if vdb >= 0 && (u.database_vars[vdb] ?? false) {
+      out += [CopyVerdict { v: v, name: scope_fn::name(f, v), src: shown(src), verdict: bind_verdict(u, f, v, src, written, caller_stable) }];
+    } else if scope_fn::is_argument(f, v) {
+      out += [CopyVerdict { v: v, name: scope_fn::name(f, v), src: shown(src), verdict: BindVerdict { borrow: false, reason: "materialised into the return buffer (field / whole-vector return copy)", bucket: "AVOIDABLE" } }];
+    }
+  }
+  if !structures {
+    return out;
+  }
+  for c in u.construct_copy {
+    out += [CopyVerdict { v: shown(c.dest), name: if c.dest < 0 { "<field>" } else { scope_fn::name(f, c.dest) }, src: shown(c.src), verdict: BindVerdict { borrow: false, reason: "struct/enum field owns its data (construction/field-append copy)", bucket: "implicit" } }];
+  }
+  for c in u.record_copy {
+    out += [CopyVerdict { v: shown(c.dest), name: if c.dest < 0 { "<record>" } else { scope_fn::name(f, c.dest) }, src: shown(c.src), verdict: BindVerdict { borrow: false, reason: "record deep-copy (OpCopyRecord)", bucket: "implicit" } }];
+  }
+  out
+}
+
+// A variable as the dump shows it: 65535 for none.
+pub fn shown(v: integer) -> integer { if v < 0 { 65535 } else { v } }
+
 // (`analyze_fn(…).1`) on the body `code` of `d_nr`.
 pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<ElidePlan> {
   plans: vector<ElidePlan> = [];
@@ -466,7 +543,6 @@ pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir
   u = collect_uses(b, o, code, n);
   written = written_vars(b, b.data.bodies[d_nr]!, code, n);
   caller_stable = caller_stores_stable(b, d_nr, code, f, written);
-  tier = env_tier();
   for v in 0..len(u.appended) {
     if !u.appended[v] {
       continue;
@@ -478,14 +554,7 @@ pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir
       continue;
     }
     src = appends[0];
-    single_def = u.def_count[v] == 1;
-    v_readonly = !u.ineligible[v];
-    v_is_local = !scope_fn::is_argument(f, v);
-    src_is_param = src >= 0 && scope_fn::is_argument(f, src);
-    src_unmutated = caller_stable && src >= 0 && !(written[src] ?? false);
-    src_local_stable = tier >= 1 && src >= 0 && !scope_fn::is_argument(f, src) && !u.copyfill_in_loop[v] && u.copyfill_pos[v] >= 0 && max0(u.other_max_pos[src] ?? -1) < u.copyfill_pos[v];
-    borrow = (single_def && v_is_local && v_readonly && src_is_param && src_unmutated) || (single_def && v_is_local && v_readonly && src_local_stable);
-    if !borrow || len(u.append_expr[v]) != 1 {
+    if !bind_verdict(u, f, v, src, written, caller_stable).borrow || len(u.append_expr[v]) != 1 {
       continue;
     }
     expr = u.append_expr[v][0]!;

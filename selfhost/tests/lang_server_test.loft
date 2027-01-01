@@ -7,9 +7,9 @@
 // CHANNEL: the protocol itself, its messages in a pipe and its answers read back whole.
 //
 // The test stops at its first line where there is no shell.
-// @ARGS: --lib lib/process/src
-use lil_bash;
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
+use shell;
 
 // ── A session ──
 
@@ -20,11 +20,6 @@ fn server() -> text {
     for own in ["{at}/loft", "{at}/loft.exe"] { if exists(own) { return "\"{own}\" lsp"; } }
   }
   "loft lsp"
-}
-
-fn shell() -> boolean {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
-  c.run().ok
 }
 
 fn quoted(t: text) -> text { json_string(t).to_json() }
@@ -102,7 +97,7 @@ fn heard(t: Talk) -> Heard {
     }
   }
   script += "}} | HOME=\"$1\" LOFT_HOME=\"$1\" LOFT_OFFLINE=1 {server()} > out";
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args([script, "sh", t.dir])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args([script, "sh", t.dir])}";
   r = c.run(timeout: 280000);
   whole = file("{t.dir}/out").content() ?? "";
   kept = file("{t.dir}/kept").content() ?? "";
@@ -196,7 +191,6 @@ fn edits(t: text) -> vector<text> {
 // ── The protocol ──
 
 fn test_a_handshake_and_a_clean_end() {
-  if !shell() { return; }
   t = talk([]);
   no = asks(t, "textDocument/signatureHelp", "{{}}");
   h = heard(t);
@@ -212,7 +206,6 @@ fn test_a_handshake_and_a_clean_end() {
 const BUF = "file:///buf.loft";
 
 fn test_a_finding_is_told_and_taken_back() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, "fn main() {{\n  nope(3)\n}}\n");
   changes(t, BUF, "fn main() {{\n  print(\"hi\")\n}}\n");
@@ -233,7 +226,6 @@ fn test_a_finding_is_told_and_taken_back() {
 
 // Each way out names its concept, and the code leads to a heading that is there.
 fn test_a_finding_without_an_edit_still_tells_its_ways_out() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, "fn main() {{ MAX_SIZE = 10; println(\"{{MAX_SIZE}}\"); }}\n");
   told = json_parse(findings(heard(t), BUF)[0]!);
@@ -248,7 +240,6 @@ fn test_a_finding_without_an_edit_still_tells_its_ways_out() {
 }
 
 fn test_a_finding_offers_its_repair() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, "fn main() {{\n  nope(3)\n}}\n");
   finding = "{{\"range\":{{\"start\":{{\"line\":1,\"character\":2}},\"end\":{{\"line\":1,\"character\":6}}}},\"severity\":1,\"message\":\"Unknown function nope\",\"data\":{{\"suggestion\":\"move\"}}}}";
@@ -263,7 +254,6 @@ fn test_a_finding_offers_its_repair() {
 }
 
 fn test_a_call_of_what_is_superseded() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, "fn old_add(a: integer, b: integer) -> integer {{ new_add(a, b) }}\n#superseded \"new_add\"\nfn new_add(a: integer, b: integer) -> integer {{ a + b }}\nfn main() -> integer {{ old_add(1, 2) }}\n");
   told = json_parse(findings(heard(t), BUF)[0]!);
@@ -283,7 +273,6 @@ fn test_a_call_of_what_is_superseded() {
 const SHAPES = "struct Point {{\n  x: integer,\n  y: integer,\n}}\nenum Shape {{\n  Circle {{ r: integer }},\n  Square {{ s: integer }},\n}}\n/// Area of a point.\n/// width times height.\nfn area(p: Point) -> integer {{\n  p.x * p.y\n}}\nfn main() {{\n  p = Point {{ x: 1, y: 2 }};\n  print(area(p));\n  frobnicate();\n}}\n";
 
 fn test_the_outline() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, SHAPES);
   q = asks(t, "textDocument/documentSymbol", "{{{document(BUF)}}}");
@@ -295,7 +284,6 @@ fn test_the_outline() {
 }
 
 fn test_what_hovers() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, SHAPES);
   call = asks_at(t, "hover", BUF, 15, 9);
@@ -317,7 +305,6 @@ fn test_what_hovers() {
 }
 
 fn test_a_field_of_its_own_kind_shows_as_written() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, "struct Tree {{\n  key: integer,\n  left: Tree?,\n}}\nfn main() {{\n  t = Tree {{ key: 1, left: Tree {{ key: 2 }} }};\n  print(\"{{t.left?.key}}\")\n}}\n");
   q = asks_at(t, "hover", BUF, 5, 7);
@@ -327,7 +314,6 @@ fn test_a_field_of_its_own_kind_shows_as_written() {
 const LOCALS = "fn main() {{\n  count = 5;\n  total = count + 1;\n  greeting = \"hi\";\n  size = greeting.len();\n  print(\"{{total}} {{size}}\");\n}}\n";
 
 fn test_where_a_name_comes_from() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, LOCALS);
   local = asks_at(t, "definition", BUF, 2, 10);
@@ -351,7 +337,6 @@ fn test_where_a_name_comes_from() {
 }
 
 fn test_the_colours() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, "struct P {{ x: integer }}\nfn main() {{\n  p = P {{ x: 1 }};\n  q = p.x;\n  s = \"hi\";\n  z = s.len();\n}}\n");
   q = asks(t, "textDocument/semanticTokens/full", "{{{document(BUF)}}}");
@@ -375,7 +360,6 @@ fn test_the_colours() {
 // ── Completion ──
 
 fn test_what_a_word_can_be() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, "file:///a.loft", "fn main() {{\n  pri\n}}\n");
   name = asks_at(t, "completion", "file:///a.loft", 1, 5);
@@ -400,7 +384,6 @@ fn test_what_a_word_can_be() {
 }
 
 fn test_what_follows_a_dot() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, "file:///a.loft", "struct Point {{\n  x: integer,\n  y: integer,\n}}\nfn area(self: Point) -> integer {{\n  self.x\n}}\nfn main() {{\n  p = Point {{ x: 1, y: 2 }};\n  p.\n}}\n");
   members = asks_at(t, "completion", "file:///a.loft", 9, 4);
@@ -425,7 +408,6 @@ const AREA = "fn area(w: integer) -> integer {{\n  w * w\n}}\n";
 const CALLS = "// area is named here too\nfn main() {{\n  print(area(3))\n}}\n";
 
 fn test_where_a_name_is_used() {
-  if !shell() { return; }
   t = talk(["a.loft|{AREA}", "b.loft|{CALLS}"]);
   a = "{t.at}/a.loft";
   opens(t, a, AREA);
@@ -446,7 +428,6 @@ fn test_where_a_name_is_used() {
 }
 
 fn test_a_method_is_used_on_its_own_kind() {
-  if !shell() { return; }
   a_text = "fn main() {{\n  s = \"hi\";\n  x = s.len();\n  v = [1, 2, 3];\n  w = v.len();\n  print(\"{{x}} {{w}}\");\n}}\n";
   t = talk(["a.loft|{a_text}", "b.loft|fn other() {{\n  t = \"yo\";\n  y = t.len();\n  print(\"{{y}}\");\n}}\n"]);
   opens(t, "{t.at}/a.loft", a_text);
@@ -458,7 +439,6 @@ fn test_a_method_is_used_on_its_own_kind() {
 }
 
 fn test_a_new_name() {
-  if !shell() { return; }
   t = talk(["a.loft|{AREA}", "b.loft|{CALLS}"]);
   a = "{t.at}/a.loft";
   b = "{t.at}/b.loft";
@@ -478,7 +458,6 @@ fn test_a_new_name() {
 }
 
 fn test_a_new_name_for_what_is_local() {
-  if !shell() { return; }
   one = "fn a() {{\n  x = 1\n  x = x + 1\n}}\nfn b() {{\n  x = 9\n}}\n";
   two = "struct Q {{ w: integer }}\nfn f(w: integer, q: Q) -> integer {{\n  return w + q.w\n}}\n";
   three = "struct P {{ x: integer }}\nfn h(p: P) {{\n  x = 5;\n  print(\"{{p.x}} {{x}}\");\n}}\n";
@@ -508,7 +487,6 @@ fn test_a_new_name_for_what_is_local() {
 
 // A name is the thing it stands for, not its spelling: a field, a method of one kind, the parameter of a lambda.
 fn test_a_name_is_what_it_stands_for() {
-  if !shell() { return; }
   one = "struct P {{ x: integer }}\nfn helper() -> integer {{\n  return 7;\n}}\nfn m(s: text) -> integer {{\n  return s.len();\n}}\nfn main() {{\n  n = helper();\n  p = P {{ x: 1 }};\n  q = p.x;\n}}\n";
   two = "fn main() {{\n  s = \"hi\";\n  x = s.len();\n  v = [1, 2, 3];\n  w = v.len();\n  y = s.len();\n}}\n";
   three = "fn g() -> integer {{\n  f = fn(e: integer) -> integer {{ e + e }};\n  return f(3);\n}}\n";
@@ -550,7 +528,6 @@ fn test_a_name_is_what_it_stands_for() {
 // ── The text itself ──
 
 fn test_the_layout() {
-  if !shell() { return; }
   t = talk([]);
   options = ",\"options\":{{\"tabSize\":2,\"insertSpaces\":true}}";
   opens(t, BUF, "fn main(){{\n  x=1+2\n}}\n");
@@ -581,7 +558,6 @@ fn asks_extract(t: Talk, uri: text, from: integer, upto: integer, col: integer) 
 }
 
 fn test_lines_become_a_function() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, "fn f(x: integer) -> integer {{\n  y = x + 1;\n  z = y * 2;\n  return z;\n}}\n");
   made = asks_extract(t, BUF, 1, 2, 12);
@@ -608,7 +584,6 @@ fn test_lines_become_a_function() {
 const FEATURES = "index/features.json|[{{\"number\":1,\"title\":\"Keyed collections\",\"kind\":\"feature\",\"body\":\"Look up records by key.\\n\"}}]";
 
 fn test_a_tag_is_known_and_linked() {
-  if !shell() { return; }
   p42 = "@" + "P42";
   p99 = "@" + "P99";
   tags = "index/tags.json|{{\"@F1\":[{{\"file\":\"a.md\",\"line\":1,\"context\":\"@F1\"}}],\"@GH5\":[{{\"file\":\"a.md\",\"line\":2,\"context\":\"@GH5\"}}],\"{p99}\":[{{\"file\":\"z\",\"line\":1,\"context\":\"{p99} <!--noindex-->\"}}],\"broken\":[{{\"tag\":\"{p99}\",\"refs\":[\"z:1\"]}}]}}";
@@ -655,7 +630,6 @@ const PAGES = "../.loft/doc/overview-*";
 const MONEY = "struct Money {{ cents: integer }}\npub operator plus(self: Money, other: Money) -> Money {{ Money {{ cents: self.cents + other.cents }} }}\nfn main() {{\n  m = Money {{ cents: 5 }};\n  n = m + m;\n  println(\"{{n.cents}}\");\n}}\n";
 
 fn test_an_overview_is_offered_and_opened() {
-  if !shell() { return; }
   t = talk([]);
   opens(t, BUF, MONEY);
   place = "{document(BUF)},\"range\":{{\"start\":{{\"line\":2,\"character\":0}},\"end\":{{\"line\":2,\"character\":0}}}},\"context\":{{\"diagnostics\":[]";
@@ -691,7 +665,6 @@ fn test_an_overview_is_offered_and_opened() {
 }
 
 fn test_what_a_sign_a_library_and_a_completion_tell() {
-  if !shell() { return; }
   t = talk([]);
   demo = ".loft/registry/demo-1.2.0";
   at_home(t, "{demo}/loft.toml", "[package]\nname = \"demo\"\nversion = \"1.2.0\"\n\n[library]\nentry = \"src/demo.loft\"\n");

@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Loft in loft: a closure that ends in a list by name fills the list it was handed (loft#3692, loft#3319, loft#3688)
+
+`@FR-O-Buffer`, the loft half only.  The buffer of a closure takes the name of the local its body ends in, so the code
+that asked for it by the name `__retbuf` found none: `el_ex_deliver_lambda::named_list_calls` asks for it by what it
+is, and `lambda_grow` reads through a plain block at the end.  A list that a branch or loop binds again, and one
+bound again to a call that reads it, keep a list of their own, which `lambda_exits` copies in.
+`el_ex_loop::comprehension_into` makes a generator's cursor on the second pass alone, as the statement does.
+
 ### A value that ends in the local it is bound to is its statements (loft#3732)
 
 `(H-Move)`, both halves.  `v = { v = mk(2); v }` was scanned as a bind, and every release a bind owes read `v` as the
@@ -32,6 +40,16 @@ the same way.  Switch: `LOFT_NO_HELD_VALUE_MOVE=1`.
 A switch for measuring what a program needs its `const` for, both halves.  Every place that reads the word asks
 `Parser::has_const`, which answers no in a file the list names (`const_off`); the loft half takes the marks out of the
 tree before it is read.  The files are part of every cache key.  Home: BOTH_BACKEND_SWITCHES.md.
+
+### A function value of a placed file's function answers a copy (loft#3733)
+
+`(F-Return)`, `(O-Opaque)`, both halves.  A function value of a function that answers a part of its parameter calls a second
+body, `__vb_<name>`, that copies.  For a record that body was made from the function's own, so it was left out where the
+function's file had been compiled before and is placed from its header: after any edit of the program the value was the
+function itself, and the caller's record was released.  There the second body now calls the function and copies its answer
+(`variants::record_forwarder`), as it did for a list.  A function that only sometimes answers its parameter has its own new
+record copied once more there.  The header of a file also names the second bodies the file made
+(`Definition::is_value_body`): a program placing a file that takes its own function as a value did not link.
 
 ### The functions a program takes as a value include those without captures (loft#3725, loft#3716)
 

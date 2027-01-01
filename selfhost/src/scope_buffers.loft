@@ -192,9 +192,16 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   captured = captured_with_its_sources(ops, f);
   lazy_av: vector<integer> = [];
   lazy_guard: vector<ir::Node> = [];
+  lazy = env_variable("LOFT_NO_LAZY_BUFFER") == null;
+  reuses_adopted = env_variable("LOFT_NO_ADOPT_BUFFER_REUSE") == null;
   for av in guarded {
     x = f.variables[av];
     if x == null || !x!.caller_hidden_buf || len(scope_fn::deps(f, av)) > 0 {
+      continue;
+    }
+    // A buffer whose callee mints the store its result adopts is paired for the guarded release alone
+    // where `LOFT_NO_ADOPT_BUFFER_REUSE=1` says so (@PLN164 B1).
+    if !reuses_adopted && scope_fn::has(s.minted_pairs, av) {
       continue;
     }
     td = own::heap_def_nr(scope_fn::tp(f, av));
@@ -274,6 +281,16 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     } else {
       ir::NdNull
     };
+    if !lazy {
+      // (At the entry, behind the buffer's null.  Every call releases what the buffer held, the
+      // first one a record just made; those go in ahead of the mint, which names the buffer too.)
+      if !(release is NdNull) {
+        insert_before_uses(ops, av, release, frees);
+      }
+      at = null_init_at(ops, av);
+      ops = ops[0..at + 1] + [mint] + ops[at + 1..];
+      continue;
+    }
     f.variables[av].lazy_buffer = true;
     lazy_av += [av];
     lazy_guard += [ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpRefIsNull"), args: [ir::NdVar { n: av }] }, t: ir::NdInsert { items: [mint] }, f: release }];
@@ -740,7 +757,11 @@ fn place_arm(n: ir::Node, av: integer, guard: ir::Node, frees: vector<integer>) 
 // return buffer (`__ref_N`) is minted in front of the statements that hand it to a callee, behind
 // `OpRefIsNull`, instead of at function entry.  Declined for a body that suspends or forks, a
 // buffer with a second assignment, a `vector<T>?` buffer, and the buffer a `for` iterates.
+// `LOFT_NO_LAZY_BUFFER=1` leaves every mint at the entry.
 pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_LAZY_BUFFER") != null {
+    return code;
+  }
   ops: vector<ir::Node> = [];
   match code {
     NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: lazy_buffer_mints(s, b, inner, f) }; },
@@ -781,6 +802,7 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
     order = [for v in o.vars if v < len(f.variables) { v }];
     order += [for p in first if p < 0 { p#index }];
   }
+  makes_work_buffers = env_variable("LOFT_WORK_BUFFER_NULL") == null;
   for av in order {
     x = f.variables[av]!;
     if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !own::label_of(x).starts_with("__ref_") || (suspends && !scope_fn::has(yields, av)) {
@@ -805,6 +827,10 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
       continue;
     }
     f.variables[av].lazy_buffer = true;
+    // (The positive control of `@FR-R-WorkBuffer`: a work buffer left unmade takes the callee's null road.)
+    if !makes_work_buffers && fills_a_work_buffer(b, ops, av) {
+      continue;
+    }
     guard = ir::NdIf {
       cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: av }] },
       t: ir::NdInsert { items: [scope_fn::v_set(av, ir::NdNull)] },
@@ -819,6 +845,28 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
     },
     _ => code
   }
+}
+
+// Is buffer `av` handed to a call for a work buffer of the function it reaches (`@FR-R-WorkBuffer`)?
+fn fills_a_work_buffer(b: ir::Bundle, ops: vector<ir::Node>, av: integer) -> boolean {
+  for op in ops {
+    u = scope_fn::unspan(op);
+    filled = match u {
+      NdCall { def_nr, args } => {
+        takes = false;
+        for a in args {
+          at = b.data.definitions[def_nr]!.attributes[a#index];
+          if scope_fn::unspan(a) == ir::NdVar { n: av } && at != null && at!.work_buffer { takes = true; }
+        }
+        takes
+      },
+      _ => false
+    };
+    if filled || fills_a_work_buffer(b, scope_fn::children(u), av) {
+      return true;
+    }
+  }
+  false
 }
 
 // A bare `Set(_, Null)` (`[Value::Set(_, init), …] if matches!(**init, Value::Null)`).

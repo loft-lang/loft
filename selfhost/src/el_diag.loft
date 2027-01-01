@@ -2738,6 +2738,12 @@ fn method_receiver(key: text, name: text) -> text {
   if n > 0 && i + n < size(key) && key[i + n..] == "_{name}" { key[i..i + n].split('#')[0] ?? "" } else { "" }
 }
 
+// Is `name` the name of methods alone: no free function has it, or only as the set of the methods' forms?
+pub fn names_a_method(e: el::El, name: text) -> boolean {
+  free = el::named_fn(e, name);
+  (free < 0 || el::def(e, free).def_type == el::DT_DYNAMIC) && len([for md in e.b.data.definitions if method_receiver(md.name, name) != "" { 1 }]) > 0
+}
+
 pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) {
   sv = el::lambda_self_use(e, name);
   if sv != "" {
@@ -2748,8 +2754,8 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
     el::diag_error(e, e.at, "`_` discards the value assigned to it — there is nothing to read back; give the value a name if you need it");
     return;
   }
-  on: vector<text> = [for md in e.b.data.definitions if method_receiver(md.name, name) != "" { method_receiver(md.name, name) }];
-  if len(on) > 0 && el::named_fn(e, name) < 0 {
+  if names_a_method(e, name) {
+    on: vector<text> = [for md in e.b.data.definitions if method_receiver(md.name, name) != "" { method_receiver(md.name, name) }];
     // (`method_receivers_named`: sorted, each once.)
     seen: sorted<Receiver[named]> = [];
     for o in on { if seen[o] == null { seen += [Receiver { named: o }]; } }
@@ -3081,10 +3087,10 @@ fn check_number_separators(e: el::El) {
     }
     ln = e.p.line[ti] ?? 0;
     cl = e.p.col[ti] ?? 0;
-    if ln <= 0 || ln > len(e.lines) || cl <= 0 {
+    if ln <= 0 || ln > e.cur_lines_len() || cl <= 0 {
       continue;
     }
-    s = e.lines[ln - 1]!;
+    s = e.cur_line_at(ln - 1);
     n = s.size();
     pos = char_col_to_byte(s, cl);
     if pos >= n {

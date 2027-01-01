@@ -200,6 +200,13 @@ fn packages_that_share_a_component_each_own_their_functions() {
         .expect("the standard library");
     parser.lib_dirs = vec![p.0.join("libs").to_string_lossy().into_owned()];
     parser.parse(&p.0.join("prog/p.loft").to_string_lossy(), false);
+    let owners = &parser.data.native_packages;
+    for package in ["upper", "under"] {
+        assert!(
+            owners.iter().any(|(_, dir)| dir.ends_with(package)),
+            "`{package}` is no owner: {owners:?}"
+        );
+    }
     for function in ["n_up", "n_below"] {
         assert!(
             parser.data.native_symbol_crates.contains_key(function),

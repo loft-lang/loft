@@ -178,20 +178,23 @@ fn is_vector(t: ir::TypeT) -> boolean {
 
 // The type the prologue `if <present> {} else
 // OpDatabase(buf, tp)` mints; null where it is no such mint.
-fn mint_type(b: ir::Bundle, prologue: ir::Node, buf: integer) -> integer? {
+fn mint_type(b: ir::Bundle, prologue: ir::Node, buf: integer, why: vector<text>) -> integer? {
   match scope_fn::unspan(prologue) {
     NdIf { f } => {
       match scope_fn::unspan(f) {
         NdCall { def_nr, args } => {
           if name(b, def_nr) == "OpDatabase" && len(args) == 2 && is_var(args[0]!, buf) {
-            return int_n(args[1]!);
+            tp_n = int_n(args[1]!);
+            if tp_n == null { why += ["a mint of a computed type"]; }
+            return tp_n;
           }
+          why += ["a mint other than the buffer's prologue"];
           null
         },
-        _ => null,
+        _ => { why += ["a mint other than the buffer's prologue"]; null },
       }
     },
-    _ => null,
+    _ => { why += ["a mint other than the buffer's prologue"]; null },
   }
 }
 
@@ -219,7 +222,7 @@ fn any_foreign_var(v: ir::Node, allowed: vector<integer>) -> boolean {
 }
 
 // The literal group's writes.
-fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: vector<integer>, fv: ir::Function, pre_inline: boolean) -> boolean {
+fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: vector<integer>, fv: ir::Function, pre_inline: boolean, why: vector<text>) -> boolean {
   scalar_params: vector<integer> = [];
   for p in params {
     if !is_vector(tp(fv, p)) {
@@ -235,7 +238,7 @@ fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: v
         op = def_nr;
         a = args;
       },
-      _ => return false,
+      _ => { why += ["a statement in the literal that is not a write"]; return false; },
     }
     n = name(b, op);
     if n == "OpAppendVector" {
@@ -248,6 +251,7 @@ fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: v
       }
       p = if len(a) > 1 { var_n(a[1]!) } else { -1 };
       if p < 0 {
+        why += ["a vector field filled from something other than a parameter"];
         return false;
       }
       pi = -1;
@@ -257,26 +261,32 @@ fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: v
         }
       }
       if !field_ok || pi < 0 || len(a) < 3 || (int_n(a[2]!) ?? -1) != 0 {
+        why += ["a vector field filled from something other than a parameter"];
         return false;
       }
       vec_uses[pi] = vec_uses[pi]! + 1;
       continue;
     }
     if !n.starts_with("OpSet") || n.contains("Text") || len(a) != 3 || !is_var(a[0]!, buf) {
+      why += ["a write of a kind the literal does not hold"];
       return false;
     }
     if int_n(a[1]!) == null {
+      why += ["a write at a computed offset"];
       return false;
     }
     if !scalar_expr(b, a[2]!, pre_inline) {
+      why += ["a field computed by more than operators"];
       return false;
     }
     if any_foreign_var(a[2]!, scalar_params) {
+      why += ["a field that reads something other than a scalar parameter"];
       return false;
     }
   }
   for p in params {
     if is_vector(tp(fv, p)) && vec_uses[p#index]! != 1 {
+      why += ["a vector parameter read other than once, whole"];
       return false;
     }
   }
@@ -285,15 +295,17 @@ fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: v
 
 // The constructor a call of `d` is replaced by; null where it
 // is none.
-fn admit(b: ir::Bundle, d: integer, pre_inline: boolean) -> Ctor? {
+fn admit(b: ir::Bundle, d: integer, pre_inline: boolean, why: vector<text>) -> Ctor? {
   def = b.data.definitions[d]!;
   def_body = b.data.bodies[d]!;
   if def.def_type != 1 || len(def_body.code) == 0 {
+    why += ["no loft body"];
     return null;
   }
-  body_ops = match def_body.code[0]! { NdBlock { block } => block[0]!.operators, _ => return null };
+  body_ops = match def_body.code[0]! { NdBlock { block } => block[0]!.operators, _ => { why += ["no loft body"]; return null; } };
   bi = opt_vr_shape::ret_buffer_attr(def);
   if bi < 0 || bi + 1 != len(def.attributes) {
+    why += [if bi < 0 { "no record result" } else { "the return buffer is not the last parameter" }];
     return null;
   }
   fv = def_body.variables;
@@ -301,6 +313,7 @@ fn admit(b: ir::Bundle, d: integer, pre_inline: boolean) -> Ctor? {
   for a in def.attributes {
     v = var_named(fv, a.name);
     if v < 0 || v >= len(fv.variables) || !fv.variables[v]!.argument || fv.variables[v]!.captured {
+      why += ["a parameter without its variable"];
       return null;
     }
     params += [v];
@@ -308,6 +321,7 @@ fn admit(b: ir::Bundle, d: integer, pre_inline: boolean) -> Ctor? {
   buf = params[bi]!;
   ops = non_line_unspanned(body_ops);
   if len(ops) == 0 {
+    why += ["an empty body"];
     return null;
   }
   unused: vector<integer> = [];
@@ -315,31 +329,35 @@ fn admit(b: ir::Bundle, d: integer, pre_inline: boolean) -> Ctor? {
     match scope_fn::unspan(ops[k]!) {
       NdSet { var, inner } => {
         if !(scope_fn::is_null(inner)) {
+          why += ["a statement before the literal"];
           return null;
         }
         unused += [var];
       },
-      _ => return null,
+      _ => { why += ["a statement before the literal"]; return null; },
     }
   }
   last = scope_fn::unspan(ops[len(ops) - 1]!);
   object = match last { NdReturn { inner } => scope_fn::unspan(inner), _ => last };
-  obj_ops = match object { NdBlock { block } => block[0]!.operators, _ => return null };
+  obj_ops = match object { NdBlock { block } => block[0]!.operators, _ => { why += ["a result other than a record literal"]; return null; } };
   group = non_line_unspanned(obj_ops);
   if len(group) < 2 {
+    why += ["an empty literal"];
     return null;
   }
   if !is_var(group[len(group) - 1]!, buf) {
+    why += ["a literal that does not answer its buffer"];
     return null;
   }
-  t = mint_type(b, group[0]!, buf) ?? return null;
+  t = mint_type(b, group[0]!, buf, why) ?? return null;
   writes = group[1..len(group) - 1];
-  if !check_writes(b, writes, buf, params[0..bi], fv, pre_inline) {
+  if !check_writes(b, writes, buf, params[0..bi], fv, pre_inline, why) {
     return null;
   }
   for u in unused {
     for w in writes {
       if mentions(w, u) {
+        why += ["a local the literal reads"];
         return null;
       }
     }
@@ -498,6 +516,19 @@ fn buffer_only_pooled(b: ir::Bundle, body: ir::Node, buf: integer, target: integ
   st[1]! == 1 && st[0]! == 1
 }
 
+// `@FR-O-Complete` — does `node` release `target`, by its own free or by the one that skips `buf`?
+// A record written in place has no other holder.
+fn releases_target(b: ir::Bundle, node: ir::Node, buf: integer, target: integer) -> boolean {
+  if node is NdCall { def_nr, args } {
+    if len(args) > 0 && is_var(args[0]!, target) {
+      nm = name(b, def_nr);
+      if (len(args) == 1 && nm == "OpFreeRef") || (len(args) == 2 && nm == "OpFreeRefIfDistinct" && is_var(args[1]!, buf)) { return true; }
+    }
+  }
+  for k in scope_fn::children(node) { if releases_target(b, k, buf, target) { return true; } }
+  false
+}
+
 fn pool_walk(b: ir::Bundle, node: ir::Node, buf: integer, target: integer, st: vector<integer>) {
   if st[1]! == 0 {
     return;
@@ -604,10 +635,10 @@ fn site_of(stmt: ir::Node, ctors: vector<Ctor>) -> Site? {
 }
 
 // The statements that replace `stmt`, null where the call stays.
-fn expand(b: ir::Bundle, stmt: ir::Node, c: Ctor, site: Site, scope: integer, body: ir::Node) -> vector<ir::Node>? {
+fn expand(b: ir::Bundle, stmt: ir::Node, c: Ctor, site: Site, scope: integer, body: ir::Node, why: vector<text>) -> vector<ir::Node>? {
   args = match scope_fn::unspan(stmt) {
-    NdSet { inner } => match scope_fn::unspan(inner) { NdCall { args } => args, _ => return null },
-    _ => return null,
+    NdSet { inner } => match scope_fn::unspan(inner) { NdCall { args } => args, _ => { why += ["not a call"]; return null; } },
+    _ => { why += ["not an assignment"]; return null; },
   };
   x = site.target;
   target = ir::NdVar { n: x };
@@ -621,6 +652,7 @@ fn expand(b: ir::Bundle, stmt: ir::Node, c: Ctor, site: Site, scope: integer, bo
     }
     a = args[i]!;
     if mentions(a, x) {
+      why += ["an argument reads the target"];
       return null;
     }
     ua = scope_fn::unspan(a);
@@ -632,11 +664,13 @@ fn expand(b: ir::Bundle, stmt: ir::Node, c: Ctor, site: Site, scope: integer, bo
       m.from += [p];
       m.to += [ua];
     } else {
+      why += ["an argument other than operators, a vector literal or a variable"];
       return null;
     }
   }
   // Profitable only for a record that holds a vector.
   if !c.has_vectors {
+    why += ["a record of scalars (its call travels as a value record)"];
     return null;
   }
   db = lower::find(b, "OpDatabase") ?? -1;
@@ -655,16 +689,26 @@ fn expand(b: ir::Bundle, stmt: ir::Node, c: Ctor, site: Site, scope: integer, bo
           }
           if li >= 0 {
             field = remap(a[0]!, m, scope);
-            ga = match scope_fn::unspan(field) { NdCall { args: g } => g, _ => return null };
+            ga = match scope_fn::unspan(field) { NdCall { args: g } => g, _ => { why += ["a vector field the literal cannot name"]; return null; } };
             if len(ga) < 3 {
+              why += ["a vector field the literal cannot name"];
               return null;
             }
-            vtp = int_n(ga[2]!) ?? return null;
-            ps = literal_pushes(b, lit_a[li]!, field, vtp, x) ?? return null;
-            if !vdb_only_literal(b, body, ps.vdb) {
+            vtp = int_n(ga[2]!);
+            if vtp == null {
+              why += ["a vector field the literal cannot name"];
               return null;
             }
-            out += ps.out;
+            ps = literal_pushes(b, lit_a[li]!, field, vtp!, x);
+            if ps == null {
+              why += ["a vector literal of a shape other than pushes of operator expressions"];
+              return null;
+            }
+            if !vdb_only_literal(b, body, ps!.vdb) {
+              why += ["a vector literal's buffer is used elsewhere"];
+              return null;
+            }
+            out += ps!.out;
             done = true;
           }
         }
@@ -779,9 +823,17 @@ fn sites_walk(b: ir::Bundle, caller: integer, n: ir::Node, body: ir::Node, ctors
     s = site_of(n, ctors);
     if s != null && s!.ctor != caller {
       t = s!.target;
-      ok = (sets[t] ?? 0) == 1 && !f.variables[t]!.argument && !(tp(f, t) is TyOptional) && !f.variables[t]!.captured && (cgen_types::base(tp(f, t)) is TyReference) && buffer_only_pooled(b, body, s!.buf, t);
-      if ok {
+      why = if (sets[t] ?? 0) != 1 { "the target is assigned more than once" }
+        else if f.variables[t]!.argument { "the target is a parameter (the function's own return buffer)" }
+        else if tp(f, t) is TyOptional { "the target is nullable" }
+        else if f.variables[t]!.captured || !(cgen_types::base(tp(f, t)) is TyReference) { "the target is not a plain record local" }
+        else if !buffer_only_pooled(b, body, s!.buf, t) { "the return buffer is used elsewhere" }
+        else if !releases_target(b, body, s!.buf, t) { "nothing releases the target" }
+        else { "" };
+      if why == "" {
         out.v += [t, s!.buf];
+      } else if trace() {
+        eprintln("ctor-literal: {name(b, s!.ctor)} kept a call in {name(b, caller)}: {why}");
       }
     }
   }
@@ -792,6 +844,7 @@ fn sites_walk(b: ir::Bundle, caller: integer, n: ir::Node, body: ir::Node, ctors
 
 // One rewritten call site.
 struct Done {
+  ctor: integer,
   target: integer,
   buf: integer,
   in_loop: boolean,
@@ -802,6 +855,9 @@ struct Walk {
   whole: ir::Node,
   ok: Pairs,
   done: vector<Done>,
+  // Why each admitted site stayed a call, as the trace tells it.
+  declined: vector<text>,
+  declined_by: vector<integer>,
 }
 
 fn calls_ctor(n: ir::Node, ctors: vector<Ctor>, caller: integer) -> boolean {
@@ -847,7 +903,12 @@ fn blocked(n: ir::Node) -> boolean {
 // Would a call of `d` become its literal?  The
 // variant pass asks it on the parser's bodies (`scope_variants::loop_kept`).
 pub fn is_constructor(b: ir::Bundle, d: integer) -> boolean {
-  runs(b) && admit(b, d, true) != null
+  runs(b) && admit(b, d, true, []) != null
+}
+
+// `LOFT_TRACE_CTOR_LITERAL=1`: each call rewritten, and each kept with the reason.
+fn trace() -> boolean {
+  (env_variable("LOFT_TRACE_CTOR_LITERAL") ?? "0") != "0"
 }
 
 fn runs(b: ir::Bundle) -> boolean {
@@ -863,9 +924,13 @@ pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> inte
     if def.def_type != 1 || !def.name.starts_with("n_") {
       continue;
     }
-    c = admit(b, def#index, false);
+    why: vector<text> = [];
+    c = admit(b, def#index, false, why);
     if c != null {
       ctors += [c!];
+    } else if trace() && def.name.ends_with("_new") {
+      reason = why[0] ?? "";
+      eprintln("ctor-literal: {def.name} declined: {reason}");
     }
   }
   if len(ctors) == 0 {
@@ -922,7 +987,7 @@ fn rewrite_gated(b: ir::Bundle, caller: integer, body_in: ir::Node, ctors: vecto
   while rounds < 1000 && len(ok_sites.v) > 0 {
     rounds += 1;
     body = orig[0]!;
-    w = Walk { ctors: ctors, whole: body, ok: ok_sites, done: [] };
+    w = Walk { ctors: ctors, whole: body, ok: ok_sites, done: [], declined: [], declined_by: [] };
     code = body;
     rewrite_in(b, w, code, false);
     for x in w.done {
@@ -941,10 +1006,22 @@ fn rewrite_gated(b: ir::Bundle, caller: integer, body_in: ir::Node, ctors: vecto
         }
         if !is_kept {
           lost.v += [x.target, x.buf];
+          if trace() {
+            held = b.data.bodies[caller]!.variables.variables[x.target]!.name;
+            eprintln("ctor-literal: kept a call in {name(b, caller)}: inside a loop, `{held}` would not be a loop record");
+          }
         }
       }
     }
     if len(lost.v) == 0 || len(w.done) == 0 {
+      if trace() {
+        for line in w.declined {
+          eprintln("ctor-literal: {name(b, w.declined_by[line#index]!)} kept a call in {name(b, caller)}: {line}");
+        }
+        for x in w.done {
+          eprintln("ctor-literal: {name(b, x.ctor)} written in place in {name(b, caller)}");
+        }
+      }
       return w.done;
     }
     nk = Pairs { v: [] };
@@ -1003,13 +1080,16 @@ fn settle(b: ir::Bundle, w: Walk, bl: ir::Block, in_loop: boolean) {
       continue;
     }
     c = w.ctors[ctor_at(w.ctors, site!.ctor)]!;
-    new = expand(b, s, c, site!, bl.scope, w.whole);
+    why: vector<text> = [];
+    new = expand(b, s, c, site!, bl.scope, w.whole, why);
     if new == null {
+      w.declined += [why[0] ?? ""];
+      w.declined_by += [site!.ctor];
       out += [s];
       continue;
     }
     out += new!;
-    w.done += [Done { target: site!.target, buf: site!.buf, in_loop: in_loop }];
+    w.done += [Done { ctor: site!.ctor, target: site!.target, buf: site!.buf, in_loop: in_loop }];
   }
   if len(w.done) > done {
     bl.operators = out;

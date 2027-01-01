@@ -56,4 +56,13 @@ fn test_a_method_is_shown_on_its_type() {
   long = long_type();
   got = ir::reader_name_of_key("t_{len(long)}{long}_go_far");
   assert(got.ends_with(".go_far"), got);
+  // The types of a form's other parameters are no part of its receiver; a mark on a type variable is none either.
+  got = ir::reader_name_of_key("t_6D#text_show");
+  assert(got == "D.show", got);
+  got = ir::reader_name_of_key("t_17D#vector<integer>_#minus");
+  assert(got == "D.minus", got);
+  got = ir::reader_name_of_key("t_6T#7#g2_show");
+  assert(got == "T.show", got);
+  got = ir::reader_name_of_key("t_9vector<K>_show");
+  assert(got == "vector<K>.show", got);
 }

@@ -7,16 +7,11 @@
 // The files are read between two calls, so the time a version gets is only that until they are read again.
 //
 // The test stops at its first line where there is no shell.
-// @ARGS: --lib lib/process/src
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 // @falsified-at: 56e12845d — loft in loft watched nothing; the Rust panicked on a body with a local, a lambda
 //   or a vector and at an added overload, named faults in `<live-reload>`, and watched under `=0`.
-use lil_bash;
 use process;
-
-fn shell() -> boolean {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
-  c.run().ok
-}
+use shell;
 
 // The loft beside this program, or the one that is installed.
 fn beside(name: text) -> text {
@@ -64,7 +59,7 @@ fn edited(first: text, versions: vector<text>, name: text = "p.loft", module: te
   for v in versions { _ = file("{dir}/v{v#index + 1}").write(v); }
   own = beside("loft");
   loft = if own == "" { "loft" } else { own };
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cd \"$1\"; LOFT_LIVE_RELOAD={live} {loft} --interpret {flags} p.loft", "sh", dir])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["cd \"$1\"; LOFT_LIVE_RELOAD={live} {loft} --interpret {flags} p.loft", "sh", dir])}";
   r = c.run(timeout: 280000);
   away: process::Command = "rm -rf {process::path(dir)}";
   _ = away.run();
@@ -78,7 +73,6 @@ fn versions(all: vector<text>) -> Seen {
 }
 
 fn test_a_body_is_taken_over() {
-  if !shell() { return; }
   s = versions([
     "fn twice(n: integer) -> integer {{\n  n * 2\n}}\n\nfn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n",
     // Another function, a constant, a lambda and a text of its own kind.
@@ -94,7 +88,6 @@ fn test_a_body_is_taken_over() {
 }
 
 fn test_what_does_not_compile_leaves_the_program() {
-  if !shell() { return; }
   s = versions([
     "fn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n",
     "fn said(n: integer) -> text {{\n  \"B{{m}}\"\n}}\n",
@@ -105,7 +98,6 @@ fn test_what_does_not_compile_leaves_the_program() {
 }
 
 fn test_what_is_not_taken_over() {
-  if !shell() { return; }
   rest = "fn steps() -> iterator<integer> {{\n  yield 1;\n}}\n\nfn gone() -> integer {{\n  4\n}}\n\n";
   s = versions([
     "{rest}fn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n",
@@ -120,7 +112,6 @@ fn test_what_is_not_taken_over() {
 }
 
 fn test_an_overload_is_chosen_from_the_next_call_on() {
-  if !shell() { return; }
   kinds = "enum Shape {{\n  Dot {{ at: integer }},\n  Box {{ side: integer }}\n}}\n\nfn name(s: Shape) -> text {{\n  \"shape\"\n}}\n\nfn name(n: integer) -> text {{\n  \"number\"\n}}\n\n";
   body = "fn said(n: integer) -> text {{\n  s: Shape = Box {{ side: n }};\n  \"{{name(s)}} {{name(n)}}\"\n}}\n";
   s = versions([kinds + body, "{kinds}fn name(b: Box) -> text {{\n  \"box {{b.side}}\"\n}}\n\n{body}"]);
@@ -129,7 +120,6 @@ fn test_an_overload_is_chosen_from_the_next_call_on() {
 }
 
 fn test_a_second_definition_of_a_lone_function_waits() {
-  if !shell() { return; }
   body = "fn name(n: integer) -> text {{\n  \"number {{n}}\"\n}}\n\nfn said(n: integer) -> text {{\n  name(n)\n}}\n";
   s = versions([body, "{body}\nfn name(t: text) -> text {{\n  t\n}}\n"]);
   assert(s.out == "0 number 1\n1 number 1\nby value number 2\n", "{s.out}{s.err}");
@@ -137,7 +127,6 @@ fn test_a_second_definition_of_a_lone_function_waits() {
 }
 
 fn test_a_module_is_watched_too() {
-  if !shell() { return; }
   module = "fn half(n: integer) -> integer {{\n  (n / 2) ?? 0\n}}\n\npub fn word(n: integer) -> text {{\n  \"m{{n}}\"\n}}\n";
   s = edited(program("use words;\n\nfn said(n: integer) -> text {{\n  words::word(n)\n}}\n", 1, "words.loft"), [module.replace("m{{n}}", "M{{half(n * 8)}}")], name: "words.loft", module: module);
   assert(s.out == "0 m1\n1 M4\nby value M8\n", "{s.out}{s.err}");
@@ -147,7 +136,6 @@ fn test_a_module_is_watched_too() {
 // A program may take a name of the standard library for its own, a type's too (@FR-F-Std): it is read again in the
 // scope it was started in, and a changed body finds the program's own.
 fn test_a_name_of_the_standard_library_is_the_programs_own() {
-  if !shell() { return; }
   own = "struct File {{\n  n: integer\n}}\n\nfn round(x: integer) -> integer {{\n  x * 10\n}}\n\n";
   s = versions([
     "{own}fn said(n: integer) -> text {{\n  f = File {{ n: round(n) }};\n  \"A{{f.n}}\"\n}}\n",
@@ -159,7 +147,6 @@ fn test_a_name_of_the_standard_library_is_the_programs_own() {
 
 // A changed function sees what its module sees: what it takes from another one, by its bare name too.
 fn test_a_module_goes_on_using_another() {
-  if !shell() { return; }
   beyond = "pub fn double(n: integer) -> integer {{\n  n * 2\n}}\n";
   module = "pub use beyond::*;\n\npub fn word(n: integer) -> text {{\n  \"m{{n}}\"\n}}\n";
   s = edited(program("use words::*;\n\nfn said(n: integer) -> text {{\n  word(n)\n}}\n", 1, "words.loft"), [module.replace("m{{n}}", "M{{double(n)}} {{beyond::double(n + 1)}}")], name: "words.loft", module: module, beyond: beyond);
@@ -168,7 +155,6 @@ fn test_a_module_goes_on_using_another() {
 }
 
 fn test_a_warning_does_not_keep_it_from_watching() {
-  if !shell() { return; }
   a = "fn said(n: integer) -> text {{\n  unread = n;\n  \"A{{n}}\"\n}}\n";
   s = edited(program(a, 1, "p.loft"), [program(a.replace("A", "B"), 1, "p.loft")], flags: "");
   assert(s.out == "0 A1\n1 B1\nby value B2\n", "{s.out}{s.err}");
@@ -177,7 +163,6 @@ fn test_a_warning_does_not_keep_it_from_watching() {
 
 // What was made before stays what it was, and what a value names is what the function is now.
 fn test_what_is_held_goes_on() {
-  if !shell() { return; }
   rest = "struct Item {{ n: integer, f: fn(integer) -> integer }}\n\nfn step(n: integer) -> integer {{\n  n + 1\n}}\n\nfn made(n: integer) -> Item {{\n  Item {{ n: n, f: step }}\n}}\n\n";
   body = "fn said(n: integer) -> text {{\n  i = made(n);\n  g = i.f;\n  sum = 0;\n  for x in [for k in 0..3 {{ g(k) }}] {{ sum += x; }}\n  \"{{i.n}} {{sum}}\"\n}}\n";
   s = versions([rest + body, rest.replace("n + 1", "n + 10") + body]);
@@ -185,7 +170,6 @@ fn test_what_is_held_goes_on() {
 }
 
 fn test_a_fault_names_the_line_as_the_file_has_it() {
-  if !shell() { return; }
   s = versions([
     "fn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n",
     "// One.\n// Two.\nfn said(n: integer) -> text {{\n  assert(n < 1, \"over\");\n  \"B{{n}}\"\n}}\n"
@@ -197,7 +181,6 @@ fn test_a_fault_names_the_line_as_the_file_has_it() {
 }
 
 fn test_without_it_nothing_is_watched() {
-  if !shell() { return; }
   a = "fn said(n: integer) -> text {{\n  \"A{{n}}\"\n}}\n";
   b = a.replace("A", "B");
   s = edited(program(a, 1, "p.loft"), [program(b, 1, "p.loft")], live: "0");
@@ -222,14 +205,12 @@ const ANY: text = "fn hit(a: Entity, b: Entity) -> text {{\n  \"any {{a.n}}{{b.n
 const SLIME: text = "\nfn hit(s: Slime, w: IceWall) -> text {{\n  \"slime {{s.n}}{{w.n}}\"\n}}\n";
 
 fn test_an_added_overload_of_two_arguments_reaches_every_call() {
-  if !shell() { return; }
   s = versions([entities(FIRE + ANY), entities(FIRE + ANY + SLIME)]);
   assert(s.out == "0 any 12; fire 32; any 45; any 64; any 75; any null5\n1 slime 12; fire 32; slime 45; any 64; slime 75; any null5\nby value slime 12; fire 32; slime 45; any 64; slime 75; any null5\n", "{s.out}{s.err}");
   holds(s.err, "'fn hit(s: Slime, w: IceWall) -> text' added");
 }
 
 fn test_an_overload_that_ties_a_call_in_use_is_refused() {
-  if !shell() { return; }
   set = "fn hit(f: Fireball, b: Entity) -> text {{\n  \"fire {{f.n}}{{b.n}}\"\n}}\n\n{ANY}";
   s = versions([entities(set), entities("{set}\nfn hit(a: Entity, w: IceWall) -> text {{\n  \"wall {{a.n}}{{w.n}}\"\n}}\n")]);
   assert(s.out == "0 any 12; fire 32; any 45; fire 64; any 75; any null5\n1 any 12; fire 32; any 45; fire 64; any 75; any null5\nby value any 12; fire 32; any 45; fire 64; any 75; any null5\n", "{s.out}{s.err}");
@@ -240,7 +221,6 @@ fn test_an_overload_that_ties_a_call_in_use_is_refused() {
 }
 
 fn test_a_body_of_one_overload_and_a_signature_that_changed() {
-  if !shell() { return; }
   second = FIRE.replace("fire ", "FIRE ");
   s = versions([entities(FIRE + ANY), entities(second + ANY), entities(second.replace("w: IceWall)", "w: IceWall, k: integer)") + ANY)]);
   assert(s.out == "0 any 12; fire 32; any 45; any 64; any 75; any null5\n1 any 12; FIRE 32; any 45; any 64; any 75; any null5\n2 any 12; FIRE 32; any 45; any 64; any 75; any null5\nby value any 12; FIRE 32; any 45; any 64; any 75; any null5\n", "{s.out}{s.err}");
@@ -249,7 +229,6 @@ fn test_a_body_of_one_overload_and_a_signature_that_changed() {
 }
 
 fn test_a_new_name_is_not_taken_over() {
-  if !shell() { return; }
   s = versions([entities(FIRE + ANY), entities("{FIRE}{ANY}\nfn other(n: integer) -> integer {{\n  n + 1\n}}\n")]);
   assert(s.out == "0 any 12; fire 32; any 45; any 64; any 75; any null5\n1 any 12; fire 32; any 45; any 64; any 75; any null5\nby value any 12; fire 32; any 45; any 64; any 75; any null5\n", "{s.out}{s.err}");
   assert(len([for l in s.err.split('\n') if l != "" && !l.contains("watching") { l }]) == 0, s.err);
@@ -257,7 +236,6 @@ fn test_a_new_name_is_not_taken_over() {
 
 // The calls of a set with a generic reach their function directly, so an overload could not reach them all.
 fn test_a_set_with_a_generic_takes_no_overload() {
-  if !shell() { return; }
   set = FIRE + "fn hit<T>(a: T, b: Entity) -> text {{\n  \"gen {{b.n}}\"\n}}\n";
   said = "gen 2; fire 32; gen 5; gen 4; gen 5; gen 5";
   s = versions([entities(set), entities(set + SLIME)]);

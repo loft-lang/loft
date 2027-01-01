@@ -361,12 +361,27 @@ pub struct WalkUse {
 }
 
 // A file as the header sweep read it: a body the walk reads ahead in another file is read from
-// it, its file's name and lines with it.
+// its single parsed tree in `El::pool`.
 pub struct WalkFile {
   pub source: integer,
-  pub p: Syntax,
   pub file: text,
-  pub lines: vector<text>
+  pub parsed_idx: integer
+}
+
+pub struct ParsedFile {
+  pub canon: text,
+  pub file: text,
+  pub p: Syntax,
+  pub lines: vector<text>,
+  pub tree: integer
+}
+
+pub struct SyntaxPool {
+  pub files: vector<ParsedFile>
+}
+
+pub fn new_pool() -> SyntaxPool {
+  SyntaxPool { files: [] }
 }
 
 // `Walk::read`: a body the body sweep has read.
@@ -912,6 +927,13 @@ pub fn source_text(e: El, f: text) -> text? {
 
 // The source line at `pos`, without its line end; a file is read once for all that ask in a row.
 pub fn source_line(e: El, pos: ir::Position) -> text {
+  if pos.file != "" {
+    pf_idx = find_parsed_file(e, place(pos.file));
+    if pf_idx >= 0 && len(e.pool.files[pf_idx]!.lines) > 0 {
+      pline = e.pool.files[pf_idx]!.lines[pos.line - 1] ?? "";
+      return if pline.ends_with("\r") { pline[..-1] } else { pline };
+    }
+  }
   if e.source_of != pos.file {
     e.source_of = pos.file;
     e.source_lines = (source_text(e, pos.file) ?? "").split('\n');
@@ -936,8 +958,10 @@ pub struct QualifiedStub {
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
-  // the syntax tree and the token stream it was parsed from
-  pub p: syntax::Syntax,
+  // the syntax tree and the token stream it was parsed from, pointing into `pool.files[cur_parsed]`
+  pub p: reference<syntax::Syntax>,
+  pub pool: reference<SyntaxPool>,
+  pub cur_parsed: integer = 0,
   // the file the tree came from, as positions name it
   pub file: text,
   // `Parser::program_entry`: the program's main file, whose directory names the files beneath
@@ -1153,8 +1177,6 @@ pub struct El {
   // the functions the program declares whose definition elaboration refused: a call of one is
   // not refused again, as a call of an unknown function
   pub declined: vector<text>,
-  // the source text, by line, for a message that quotes the program (`Lexer::text_between`)
-  pub lines: vector<text>,
   // WIDTH32.md the files under the 32-bit regime (`#width 32`, `Data::width32_sources`)
   pub width32_files: vector<text>,
   // `Parser::machine_types`: what is read now names machine widths, which the 32-bit regime leaves
@@ -1544,16 +1566,90 @@ pub fn is_shipped(el: El) -> boolean {
   el.ship || ir::shipped_units()
 }
 
-pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
+pub fn cur_lines_len(self: El) -> integer {
+  len(self.pool.files[self.cur_parsed]!.lines)
+}
+
+pub fn cur_line_at(self: El, i: integer) -> text {
+  self.pool.files[self.cur_parsed]!.lines[i] ?? ""
+}
+
+pub fn set_cur_lines(el: El, src: text) {
+  el.pool.files[el.cur_parsed].lines = src.split('\n');
+}
+
+fn syntax_root(p: const syntax::Syntax) -> integer {
+  for i in rev(0..len(p.nodes)) {
+    if p.nodes[i]! is SFile {
+      return i;
+    }
+  }
+  -1
+}
+
+pub fn find_parsed_file(el: El, canon: text) -> integer {
+  if canon == "" {
+    return -1;
+  }
+  for pf in el.pool.files {
+    if pf.canon == canon {
+      return pf#index;
+    }
+  }
+  -1
+}
+
+pub fn register_parsed_file(el: El, canon: text, file: text, p: syntax::Syntax, lines: vector<text>, tree: integer, count_parse: boolean) -> integer {
+  idx = len(el.pool.files);
+  el.pool.files += [ParsedFile { canon: canon, file: file, p: p, lines: lines, tree: tree }];
+  if count_parse && !el.default && file != "" && !file.ends_with("__loft_test_base.loft") {
+    per_file::note_parsed(el.placed, file);
+  }
+  idx
+}
+
+pub fn switch_parsed(el: El, idx: integer, file: text) {
+  el.cur_parsed = idx;
+  el.p = el.pool.files[idx]!.p;
+  el.file = file;
+}
+
+pub fn push_temp_syntax(el: El, p: syntax::Syntax, file: text, lines: vector<text>) -> integer {
+  prev = el.cur_parsed;
+  idx = len(el.pool.files);
+  el.pool.files += [ParsedFile { canon: "", file: file, p: p, lines: lines, tree: syntax_root(p) }];
+  el.cur_parsed = idx;
+  el.p = el.pool.files[idx]!.p;
+  el.file = file;
+  prev
+}
+
+pub fn pop_temp_syntax(el: El, prev_idx: integer, prev_file: text) {
+  temp_idx = el.cur_parsed;
+  el.cur_parsed = prev_idx;
+  el.p = el.pool.files[prev_idx]!.p;
+  el.file = prev_file;
+  if temp_idx != prev_idx && temp_idx >= 0 && temp_idx < len(el.pool.files) && el.pool.files[temp_idx]!.canon == "" {
+    el.pool.files[temp_idx].lines = [];
+  }
+}
+
+#long "inherited"
+pub fn new_el_in(pool: SyntaxPool, p: syntax::Syntax, file: text, default: boolean) -> El {
   dg = diagnostics::new_diagnostics();
   if !default && file != "" {
     diagnostics::set_lint_scope_for(dg, per_file::addressed_entry(file));
   }
   _ = lex_syntax_diag::emit_lex_errors(p, file, dg);
   lex_syntax_diag::emit_idle_defaults(p, file, dg);
-  El {
+  idx = len(pool.files);
+  canon = if file == "" { "" } else { place(file) };
+  pool.files += [ParsedFile { canon: canon, file: file, p: p, lines: [], tree: syntax_root(p) }];
+  e = El {
     b: ir::Bundle { data: ir::Data { definitions: [], source: 0 }, types: [], cwd: false },
-    p: p,
+    p: pool.files[idx]!.p,
+    pool: pool,
+    cur_parsed: idx,
     file: file,
     entry: if default { "" } else { file },
     site_names: [],
@@ -1600,7 +1696,6 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     subject_sites: [],
     subject_names: [],
     declined: [],
-    lines: [],
     width32_files: [],
     manifests_told: [],
     type_vars: [],
@@ -1664,7 +1759,331 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     unsettled_sites: [],
     unresolved_pass1: [],
     par_deferred: []
+  };
+  if !default && file != "" && !file.ends_with("__loft_test_base.loft") {
+    per_file::note_parsed(e.placed, file);
   }
+  e
+}
+
+fn reset_el_part1(dst: El, src: El) {
+  dst.b = src.b;
+  dst.cur_parsed = src.cur_parsed;
+  dst.file = src.file;
+  dst.entry = src.entry;
+  dst.site_names = src.site_names;
+  dst.own_asked = src.own_asked;
+  dst.own_answer = src.own_answer;
+  dst.known_names = src.known_names;
+  dst.names = src.names;
+  dst.minting_made = src.minting_made;
+  dst.source = src.source;
+  dst.first_pass = src.first_pass;
+  dst.enum_number_asked = src.enum_number_asked;
+  dst.character_number_asked = src.character_number_asked;
+  dst.header_sweep = src.header_sweep;
+  dst.swept = src.swept;
+  dst.swept_fns = src.swept_fns;
+  dst.forward_constants = src.forward_constants;
+  dst.stepping = src.stepping;
+  dst.default = src.default;
+  dst.deferred_layout_from = src.deferred_layout_from;
+  dst.context = src.context;
+  dst.line = src.line;
+  dst.refused = src.refused;
+  dst.diags = src.diags;
+  dst.refused_at = src.refused_at;
+  dst.refused_in = src.refused_in;
+  dst.unbacked = src.unbacked;
+  dst.owed_buffer = src.owed_buffer;
+  dst.p1_untyped_tail = src.p1_untyped_tail;
+  dst.param_copy_binds = src.param_copy_binds;
+  dst.lit_unbound = src.lit_unbound;
+  dst.lit_told = src.lit_told;
+  dst.lit_why = src.lit_why;
+  dst.fn_fields_settled = src.fn_fields_settled;
+  dst.ca_callee = src.ca_callee;
+  dst.ca_arg = src.ca_arg;
+  dst.ca_at = src.ca_at;
+  dst.value_fn = src.value_fn;
+  dst.value_at = src.value_at;
+  dst.carriers = src.carriers;
+  dst.fn_words_file = src.fn_words_file;
+  dst.fn_words = src.fn_words;
+  dst.lambda_roots = src.lambda_roots;
+  dst.declared_lambdas = src.declared_lambdas;
+  dst.lambda_next = src.lambda_next;
+  dst.p1_bound = src.p1_bound;
+  dst.p1_bind = src.p1_bind;
+  dst.mid_renames = src.mid_renames;
+  dst.mixed_mid_fn = src.mixed_mid_fn;
+  dst.mixed_mid_name = src.mixed_mid_name;
+  dst.loop_made = src.loop_made;
+  dst.loops_p1 = src.loops_p1;
+  dst.body_binds = src.body_binds;
+  dst.cast_decls = src.cast_decls;
+  dst.decl_line = src.decl_line;
+  dst.trace_vars = src.trace_vars;
+  dst.writes_ahead = src.writes_ahead;
+  dst.loop_writes_open = src.loop_writes_open;
+  dst.at = src.at;
+  dst.null_widened = src.null_widened;
+  dst.open_lists = src.open_lists;
+  dst.value_structs = src.value_structs;
+  dst.match_subject_roots = src.match_subject_roots;
+  dst.absent_subject_matches = src.absent_subject_matches;
+  dst.guard_checks = src.guard_checks;
+  dst.par_body_checks = src.par_body_checks;
+  dst.open_assigns = src.open_assigns;
+  dst.whole_divisions = src.whole_divisions;
+  dst.trying_operator = src.trying_operator;
+  dst.read_record = src.read_record;
+  dst.read_member = src.read_member;
+  dst.compound_checks = src.compound_checks;
+  dst.key_write_checks = src.key_write_checks;
+  dst.fn_link_edges = src.fn_link_edges;
+  dst.subrule_edges = src.subrule_edges;
+  dst.unproved_whiles = src.unproved_whiles;
+}
+
+fn reset_el_part2(dst: El, src: El) {
+  dst.cut_bodies = src.cut_bodies;
+  dst.telling = src.telling;
+  dst.told = src.told;
+  dst.told_lambdas = src.told_lambdas;
+  dst.tree = src.tree;
+  dst.reached = src.reached;
+  dst.line_map = src.line_map;
+  dst.in_return_type = src.in_return_type;
+  dst.in_param_attr = src.in_param_attr;
+  dst.in_field_attr = src.in_field_attr;
+  dst.discovering = src.discovering;
+  dst.discovery_skipped_lambda = src.discovery_skipped_lambda;
+  dst.pending_param_stubs = src.pending_param_stubs;
+  dst.forward_generic_sites = src.forward_generic_sites;
+  dst.bound_method_stubs = src.bound_method_stubs;
+  dst.lexeme_fields = src.lexeme_fields;
+  dst.tret_instances = src.tret_instances;
+  dst.slot_links = src.slot_links;
+  dst.subject_sites = src.subject_sites;
+  dst.subject_names = src.subject_names;
+  dst.staged_bases = src.staged_bases;
+  dst.unhinted_set = src.unhinted_set;
+  dst.unhinted_set_refused = src.unhinted_set_refused;
+  dst.declined = src.declined;
+  dst.width32_files = src.width32_files;
+  dst.machine_types = src.machine_types;
+  dst.manifests_told = src.manifests_told;
+  dst.type_vars = src.type_vars;
+  dst.bodies2 = src.bodies2;
+  dst.walked = src.walked;
+  dst.unit_first_def = src.unit_first_def;
+  dst.reading = src.reading;
+  dst.rows_found = src.rows_found;
+  dst.mention_defs = src.mention_defs;
+  dst.mentions = src.mentions;
+  dst.walk_mention = src.walk_mention;
+  dst.walk_final = src.walk_final;
+  dst.walk_fns = src.walk_fns;
+  dst.walk_list = src.walk_list;
+  dst.walk_members = src.walk_members;
+  dst.walk_succ = src.walk_succ;
+  dst.walk_read = src.walk_read;
+  dst.walk_files = src.walk_files;
+  dst.walk_uses = src.walk_uses;
+  dst.walk_lent = src.walk_lent;
+  dst.walk_seq = src.walk_seq;
+  dst.walk_no = src.walk_no;
+  dst.ops = src.ops;
+  dst.ops_upto = src.ops_upto;
+  dst.trace_rows = src.trace_rows;
+  dst.trace_rows_all = src.trace_rows_all;
+  dst.stale = src.stale;
+  dst.loop_walks = src.loop_walks;
+  dst.refused_instances = src.refused_instances;
+  dst.captures = src.captures;
+  dst.held_defaults = src.held_defaults;
+  dst.fitted = src.fitted;
+  dst.own_fn_name = src.own_fn_name;
+  dst.lambda_self_targets = src.lambda_self_targets;
+  dst.capture_reads = src.capture_reads;
+  dst.capture_proven = src.capture_proven;
+  dst.capture_writes = src.capture_writes;
+  dst.cap_writes = src.cap_writes;
+  dst.lambda_nests = src.lambda_nests;
+  dst.shared_vecs = src.shared_vecs;
+  dst.closure_rec = src.closure_rec;
+  dst.closure_var = src.closure_var;
+  dst.step_over = src.step_over;
+  dst.work_claims = src.work_claims;
+  dst.ref_tuple_links = src.ref_tuple_links;
+  dst.pending_tuple_args = src.pending_tuple_args;
+  dst.compound_params = src.compound_params;
+  dst.nullable_text_bufs = src.nullable_text_bufs;
+  dst.use_names = src.use_names;
+  dst.source_files = src.source_files;
+}
+
+fn reset_el_part3(dst: El, src: El) {
+  dst.package_files = src.package_files;
+  dst.private = src.private;
+  dst.pending = src.pending;
+  dst.applied_imports = src.applied_imports;
+  dst.importers = src.importers;
+  dst.deferred_imports = src.deferred_imports;
+  dst.qualifier_reach = src.qualifier_reach;
+  dst.importer_types = src.importer_types;
+  dst.bodied_ahead = src.bodied_ahead;
+  dst.loading = src.loading;
+  dst.name_only = src.name_only;
+  dst.ambiguous = src.ambiguous;
+  dst.ambiguity_reported = src.ambiguity_reported;
+  dst.key_checks = src.key_checks;
+  dst.adopted = src.adopted;
+  dst.limit_refused = src.limit_refused;
+  dst.speculative = src.speculative;
+  dst.qualified = src.qualified;
+  dst.loft_ops = src.loft_ops;
+  dst.referenced_locals = src.referenced_locals;
+  dst.walk_replace = src.walk_replace;
+  dst.walk_calls = src.walk_calls;
+  dst.walk_marked = src.walk_marked;
+  dst.followed_forms = src.followed_forms;
+  dst.form_writer = src.form_writer;
+  dst.pass1_ended = src.pass1_ended;
+  dst.unsettled_calls = src.unsettled_calls;
+  dst.ret_site_unsettled = src.ret_site_unsettled;
+  dst.answer_flows = src.answer_flows;
+  dst.reported_binding_clash = src.reported_binding_clash;
+  dst.unsettled_sites = src.unsettled_sites;
+  dst.unresolved_pass1 = src.unresolved_pass1;
+  dst.pass1_unresolved = src.pass1_unresolved;
+  dst.pass1_unresolved_binds = src.pass1_unresolved_binds;
+  dst.captured_sources = src.captured_sources;
+  dst.captured_vars = src.captured_vars;
+  dst.bind_sites = src.bind_sites;
+  dst.bind_counts = src.bind_counts;
+  dst.held_record = src.held_record;
+  dst.link_writes = src.link_writes;
+  dst.link_path = src.link_path;
+  dst.link_structs = src.link_structs;
+  dst.links_moved = src.links_moved;
+  dst.links_bound_again = src.links_bound_again;
+  dst.link_handed_over = src.link_handed_over;
+  dst.captured_records = src.captured_records;
+  dst.group_versions = src.group_versions;
+  dst.several_handed = src.several_handed;
+  dst.link_parameters = src.link_parameters;
+  dst.instance_origins = src.instance_origins;
+  dst.bound_vars = src.bound_vars;
+  dst.version_links_at = src.version_links_at;
+  dst.par_deferred = src.par_deferred;
+  dst.forward_bound_holders = src.forward_bound_holders;
+  dst.late_supers = src.late_supers;
+  dst.deferred_lambda_fields = src.deferred_lambda_fields;
+  dst.lambda_frames = src.lambda_frames;
+  dst.captured_own = src.captured_own;
+  dst.split_at = src.split_at;
+  dst.last_forward_call = src.last_forward_call;
+  dst.pending_reduce_fwd_init = src.pending_reduce_fwd_init;
+  dst.late_call_joins = src.late_call_joins;
+  dst.type_place = src.type_place;
+  dst.variant_mentions = src.variant_mentions;
+  dst.named_below = src.named_below;
+  dst.late_lambda_returns = src.late_lambda_returns;
+  dst.lambda_answers = src.lambda_answers;
+  dst.given_functions = src.given_functions;
+  dst.last_lambda = src.last_lambda;
+  dst.late_null_lines = src.late_null_lines;
+  dst.union_slot_frames = src.union_slot_frames;
+  dst.closure_args = src.closure_args;
+  dst.list_writes = src.list_writes;
+  dst.subrule_calls = src.subrule_calls;
+  dst.referenced_members = src.referenced_members;
+  dst.slot_link_field = src.slot_link_field;
+  dst.slot_link_other = src.slot_link_other;
+}
+
+fn reset_el_part4(dst: El, src: El) {
+  dst.slot_link_whole = src.slot_link_whole;
+  dst.returned_ref_ool = src.returned_ref_ool;
+  dst.stored_ref_targets = src.stored_ref_targets;
+  dst.lib_dirs = src.lib_dirs;
+  dst.flag_lib_dirs = src.flag_lib_dirs;
+  dst.registry = src.registry;
+  dst.open_dispatch = src.open_dispatch;
+  dst.for_a_user = src.for_a_user;
+  dst.overlays = src.overlays;
+  dst.source_of = src.source_of;
+  dst.source_lines = src.source_lines;
+  dst.auto_use = src.auto_use;
+  dst.sandboxed = src.sandboxed;
+  dst.preloaded_uses = src.preloaded_uses;
+  dst.nstore_what = src.nstore_what;
+  dst.nstore_at = src.nstore_at;
+  dst.coalesce_defaults = src.coalesce_defaults;
+  dst.cursor_snippet = src.cursor_snippet;
+  dst.cursor_lambda_sites = src.cursor_lambda_sites;
+  dst.chain_made = src.chain_made;
+  dst.chain_cursor = src.chain_cursor;
+  dst.chain_tp = src.chain_tp;
+  dst.chain_stage = src.chain_stage;
+  dst.chain_stage_tp = src.chain_stage_tp;
+  dst.chain_collecting = src.chain_collecting;
+  dst.chain_callbacks = src.chain_callbacks;
+  dst.refused_type_templates = src.refused_type_templates;
+  dst.refused_shapes = src.refused_shapes;
+  dst.instances_minting = src.instances_minting;
+  dst.ambiguous_imports = src.ambiguous_imports;
+  dst.own_names = src.own_names;
+  dst.hidden_imports = src.hidden_imports;
+  dst.skip_next_vis = src.skip_next_vis;
+  dst.dollar_record = src.dollar_record;
+  dst.base_def_count = src.base_def_count;
+  dst.slot_link_facts = src.slot_link_facts;
+  dst.slot_whole_before = src.slot_whole_before;
+  dst.head_marks = src.head_marks;
+  dst.head_handed = src.head_handed;
+  dst.head_copied = src.head_copied;
+  dst.head_refused_links = src.head_refused_links;
+  dst.head_links = src.head_links;
+  dst.late_link_binds = src.late_link_binds;
+  dst.forward_binds = src.forward_binds;
+  dst.unresolved_link_binds = src.unresolved_link_binds;
+  dst.minted_heads = src.minted_heads;
+  dst.dense_head_links = src.dense_head_links;
+  dst.cursor_param_edges = src.cursor_param_edges;
+  dst.cursor_calls = src.cursor_calls;
+  dst.breaking_calls = src.breaking_calls;
+  dst.placed = src.placed;
+  dst.given_homes = src.given_homes;
+  dst.late_stub_keys = src.late_stub_keys;
+  dst.placed_binds = src.placed_binds;
+  dst.late_call_edges = src.late_call_edges;
+  dst.placed_keyed = src.placed_keyed;
+  dst.late_vectors = src.late_vectors;
+  dst.placed_marks = src.placed_marks;
+  dst.placed_rows = src.placed_rows;
+  dst.placing_files = src.placing_files;
+  dst.source_keys = src.source_keys;
+  dst.ship = src.ship;
+  dst.reg_index_loaded = src.reg_index_loaded;
+  dst.reg_index_fns = src.reg_index_fns;
+  dst.reg_index_types = src.reg_index_types;
+  dst.rekey_notes = src.rekey_notes;
+}
+
+pub fn empty_el(pool: SyntaxPool) -> El {
+  new_el_in(pool, prepare(lex("")), "", false)
+}
+
+pub fn reset_el_in(pool: SyntaxPool, dst: El, p: syntax::Syntax, file: text) {
+  fresh = new_el_in(pool, p, file, false);
+  reset_el_part1(dst, fresh);
+  reset_el_part2(dst, fresh);
+  reset_el_part3(dst, fresh);
+  reset_el_part4(dst, fresh);
+  dst.p = dst.pool.files[fresh.cur_parsed]!.p;
 }
 
 pub fn body_end(el: El, d: integer) {
@@ -2194,10 +2613,112 @@ pub fn freeze_uses(el: El) {
   el.base_def_count = len(el.b.data.definitions);
 }
 
+pub struct FrozenBase {
+  pub ship: boolean,
+  pub lib_dirs: vector<text>,
+  pub flag_lib_dirs: vector<text>,
+  pub b: ir::Bundle,
+  pub diags: diagnostics::Diagnostics,
+  pub source_keys: vector<SourceKeys>,
+  pub names: hash<DefName[key]>,
+  pub fn_fields_settled: integer,
+  pub value_structs: vector<integer>,
+  pub lexeme_fields: vector<text>,
+  pub width32_files: vector<text>,
+  pub bodies2: vector<integer>,
+  pub preloaded_uses: vector<PreloadedUse>,
+  pub source_files: vector<SourceFile>,
+  pub package_files: vector<text>,
+  pub private: hash<PrivateImport[key]>,
+  pub name_only: vector<integer>,
+  pub pass1_ended: vector<integer>,
+  pub files: vector<ParsedFile>,
+}
+
+pub fn empty_frozen() -> FrozenBase {
+  FrozenBase {
+    ship: false,
+    lib_dirs: [],
+    flag_lib_dirs: [],
+    b: ir::Bundle { data: ir::Data { definitions: [], source: 0 }, types: [], cwd: false },
+    diags: diagnostics::new_diagnostics(),
+    source_keys: [],
+    names: [],
+    fn_fields_settled: 0,
+    value_structs: [],
+    lexeme_fields: [],
+    width32_files: [],
+    bodies2: [],
+    preloaded_uses: [],
+    source_files: [],
+    package_files: [],
+    private: [],
+    name_only: [],
+    pass1_ended: [],
+    files: [],
+  }
+}
+
+pub fn freeze_base(base: El) -> FrozenBase {
+  kept_names: hash<DefName[key]> = [];
+  for s in 0..len(base.source_keys) {
+    if s == MAIN_SOURCE {
+      continue;
+    }
+    for nm in base.source_keys[s]!.keys {
+      hit = base.names[key(s, nm)];
+      if hit != null {
+        kept_names += [DefName { key: hit!.key, nr: hit!.nr }];
+      }
+    }
+  }
+  kept_priv: hash<PrivateImport[key]> = [];
+  for pr in base.private {
+    if sf_not_main(pr.key) {
+      kept_priv += [PrivateImport { key: pr.key, nr: pr.nr }];
+    }
+  }
+  FrozenBase {
+    ship: base.ship,
+    lib_dirs: [for x in base.lib_dirs { x }],
+    flag_lib_dirs: [for x in base.flag_lib_dirs { x }],
+    b: ir::Bundle {
+      data: ir::Data {
+        definitions: [for d in base.b.data.definitions { d }],
+        bodies: [for d in base.b.data.bodies { d }],
+        source_labels: [for l in base.b.data.source_labels { ir::UseName { name: l.name, source: l.source } }],
+        source: 0,
+      },
+      types: [for t in base.b.types { t }],
+      c_libraries: [for cl in base.b.c_libraries { cl }],
+      cwd: base.b.cwd,
+    },
+    diags: base.diags,
+    source_keys: [for sk in base.source_keys { SourceKeys { has_removed: sk.has_removed, keys: [for k in sk.keys { k }] } }],
+    names: kept_names,
+    fn_fields_settled: base.fn_fields_settled,
+    value_structs: [for x in base.value_structs { x }],
+    lexeme_fields: [for x in base.lexeme_fields { x }],
+    width32_files: [for x in base.width32_files { x }],
+    bodies2: [for x in base.bodies2 { x }],
+    preloaded_uses: [for u in base.preloaded_uses { PreloadedUse { name: u.name, source: u.source } }],
+    source_files: [for sf in base.source_files if sf.source != MAIN_SOURCE { SourceFile { name: sf.name, source: sf.source } }],
+    package_files: [for pf in base.package_files { pf }],
+    private: kept_priv,
+    name_only: [for x in base.name_only { x }],
+    pass1_ended: [for x in base.pass1_ended { x }],
+    files: [for pf in base.pool.files if pf#index > 0 { pf }],
+  }
+}
+
 // `Parser::seed_from` (`loft#925`): build a fresh `El` in its own store seeded from a frozen
-// `TestBase` `El` so sibling test files never mutate the cached base in place.
-pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
-  e = new_el(p, file, false);
+// `TestBase` so sibling test files never mutate the cached base in place.
+pub fn clone_frozen(pool: SyntaxPool, base: FrozenBase, p: syntax::Syntax, file: text) -> El {
+  e = new_el_in(pool, p, file, false);
+  for pf in base.files {
+    pool.files += [pf];
+  }
+  e.p = pool.files[e.cur_parsed]!.p;
   e.ship = base.ship || ir::shipped_units();
   e.lib_dirs = [for x in base.lib_dirs { x }];
   e.flag_lib_dirs = [for x in base.flag_lib_dirs { x }];

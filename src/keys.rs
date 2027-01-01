@@ -2560,6 +2560,21 @@ pub fn operand_heap_copy_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_OPERAND_HEAP_COPY"))
 }
 
+/// `LOFT_NO_CAPTURED_LIST_NULL=1` — `@FR-L-CapWrite`, loft#3328: a `null` a closure writes to a
+/// captured `vector<T>?` is marked in the closure's own record, over its pointer to the list.
+pub fn captured_list_null_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_LIST_NULL"))
+}
+
+/// `LOFT_NO_EXIT_LIFT_RELEASE=1` — `@FR-O-Complete`, loft#3324: a `return`, `break` or `continue`
+/// inside an operand releases no temp that was made for an earlier operand of the same call
+/// (`v == (if stop { return 7 } else { push(v) })` leaves the copy of `v`).
+pub fn exit_lift_release_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_EXIT_LIFT_RELEASE"))
+}
+
 /// `LOFT_NO_OPERAND_LINK_WRITE=1` — `@FR-E-Left`: an operand read through a `&` link (`r = &x`)
 /// is read where it stands even when a later operand writes the place by its own name, so the
 /// operand answers the new value (`r + wi(x)` on the C backend, `see(r, wt(s))` on the
@@ -3235,6 +3250,8 @@ pub fn element_in_place_enabled() -> bool {
 /// covers the literal's PARTS (loft#1657): a part that hands the destination to a call that
 /// may write it is evaluated into a temp against the destination itself, where without it the
 /// call is handed the read snapshot and its element is lost (`v += [f(v)]`).
+/// And it covers a literal whose calls add to its list by another name: without it each
+/// element is written as its own value is known.
 #[must_use]
 pub fn append_staging_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

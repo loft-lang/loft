@@ -3217,7 +3217,9 @@ use a separate collection or add after the loop"
         if names && self.has_no_one_lift(var_nr) {
             self.name_arm_records(code);
         }
-        if self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true) {
+        if self.vec_arm_copies(code, var_nr, f_type, s_type, &mut hoists) != Some(true)
+            || self.discharges_a_viewed_list(code, var_nr, f_type, s_type)
+        {
             return false;
         }
         // Beside an arm that is copied the local owns, so no arm hands it a view.
@@ -3260,6 +3262,38 @@ use a separate collection or add after the loop"
             *code = Value::Insert(vec![Value::Set(var_nr, Box::new(Value::Null)), sunk]);
         }
         true
+    }
+
+    /// Is this `v[i] ?? d` over a list of lists: a `??` whose subject a plain bind views?  Its
+    /// value is one of two lists that stand elsewhere, and the scope pass copies it where
+    /// something disturbs either (`@FR-B-View`).  Written out per arm, the present arm bound the
+    /// local to the element itself, and a later write of the element showed in the local.
+    fn discharges_a_viewed_list(
+        &self,
+        code: &Value,
+        var_nr: u16,
+        f_type: &Type,
+        s_type: &Type,
+    ) -> bool {
+        let Value::Block(bl) = code.unspan() else {
+            return false;
+        };
+        bl.name == "ncc"
+            && matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, src))
+            if self.views_a_list(src)
+                && matches!(
+                    self.classify_vec_bind(src.unspan(), "=", var_nr, f_type, s_type),
+                    VecBind::NotABind
+                ))
+    }
+
+    /// Does `src` read a list out of a place the program can write?
+    fn views_a_list(&self, src: &Value) -> bool {
+        let places = crate::scopes::value_view_places_depth(src, &self.data, &self.vars);
+        !places.is_empty()
+            && places
+                .iter()
+                .all(|((root, _), _)| !self.vars.is_compiler_generated(*root))
     }
 
     /// The store each arm of a sunk bind binds `var_nr` to: a copy arm's `__vdb` (its
@@ -3500,7 +3534,17 @@ use a separate collection or add after the loop"
                 }
             }
             tail => {
-                let verdict = self.vec_arm_verdict(tail, var_nr, f_type, s_type, hoists);
+                let mut verdict = self.vec_arm_verdict(tail, var_nr, f_type, s_type, hoists);
+                // `@FR-B-Copy` — beside an arm that is copied the local owns its list, so the
+                // temporary of a `??` over an element hands it a copy of that element.
+                if matches!(verdict, VecBind::NotABind)
+                    && let Value::Var(x) = tail.unspan()
+                    && hoists
+                        .iter()
+                        .any(|(t, src)| t == x && self.views_a_list(src))
+                {
+                    verdict = VecBind::CopyVar;
+                }
                 if matches!(verdict, VecBind::NotABind) {
                     let t = std::mem::replace(tail, Value::Null);
                     *tail = Value::Set(var_nr, Box::new(t));
@@ -4607,6 +4651,14 @@ use a separate collection or add after the loop"
         if !nullable || !Self::is_collection_type(f_type.base()) {
             return ops;
         }
+        #[allow(clippy::cast_possible_wrap)]
+        let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
+        // A captured list is the pointer its closure record keeps, and that pointer names the
+        // variable's own word: the mark goes there, and never over the pointer (loft#3328).
+        if self.is_captured_dbref(to) && crate::keys::captured_list_null_enabled() {
+            ops.push(self.cl("OpSetInt4", &[to.clone(), Value::Int(0), absent]));
+            return ops;
+        }
         // Write into the HOLDER's 4-byte field word, not through the field READ.
         // `to` is `OpGetField(holder, offset, struct_tp)`, and its VALUE is a reference to
         // the collection — writing at offset 0 of that lands in the collection record's own
@@ -4617,8 +4669,6 @@ use a separate collection or add after the loop"
         {
             let holder = args[0].clone();
             let offset = args[1].clone();
-            #[allow(clippy::cast_possible_wrap)]
-            let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
             ops.push(self.cl("OpSetInt4", &[holder, offset, absent]));
         }
         ops
@@ -8362,8 +8412,8 @@ use a separate collection or add after the loop"
             *code = Value::Insert(ls);
             return Type::Void;
         }
-        // Same materialisation, but the LHS is a struct field
-        // (`s.v = slice`) so var_nr is u16::MAX.  Three-step lower:
+        // Same materialisation, but the LHS is a struct field (`s.v = slice`), or a list a
+        // closure captured, so var_nr is u16::MAX.  Three-step lower:
         //  (1) allocate a temp local vector,
         //  (2) materialise the iterator into the temp via the existing
         //      `materialize_iterator` helper,
@@ -8376,7 +8426,9 @@ use a separate collection or add after the loop"
             && var_nr == u16::MAX
             && op == "="
             && !self.first_pass
-            && (self.is_field(to) || Self::open_field_place(to).is_some())
+            && (self.is_field(to)
+                || self.is_captured_dbref(to)
+                || Self::open_field_place(to).is_some())
         {
             let iter_tp = Type::Iterator(
                 Box::new(elm_tp.clone()),

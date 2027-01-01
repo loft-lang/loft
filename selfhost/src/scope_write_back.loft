@@ -313,6 +313,12 @@ fn op_writes_first(nm: text) -> boolean {
 }
 
 fn collect_write_roots(b: ir::Bundle, n: ir::Node, roots: &vector<integer>) {
+  if env_variable("LOFT_NO_WRITE_ROOT_INDEX") != null {
+    all: vector<integer> = [];
+    scope_value_struct::collect_write_roots(b, n, all);
+    for v in all { if !roots.contains(v) { roots += [v]; } }
+    return;
+  }
   cur = n;
   for _ in 0..64 {
     u = scope_fn::unspan(cur);

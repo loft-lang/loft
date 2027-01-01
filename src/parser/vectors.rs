@@ -1444,7 +1444,9 @@ impl Parser {
             // so `b: vector<u8> = [1, 2, 3][1..]` builds a `vector<u8>` — unseeded, the literal
             // inferred `vector<integer>` and the store was refused as a retype.
             use crate::lexer::LiteralSubscript as Ls;
-            let is_field = orig_lhs.is_none() && self.is_field(val);
+            // A list a closure captured is a place too, and has no rename either (loft#3327).
+            let is_field =
+                orig_lhs.is_none() && (self.is_field(val) || self.is_captured_dbref(val));
             let follow = if orig_lhs.is_some() || is_field {
                 self.lexer.peek_literal_subscript()
             } else {
@@ -6849,6 +6851,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // An element whose own field values make the calls that may change the list is staged:
         // the values are taken, in source order, before the first element is made.
         let named_elsewhere = !self.first_pass
+            && crate::keys::append_staging_enabled()
             && self.written_by_another_name(vec, val, is_var, is_field, &in_t, &res);
         self.stage_before_elements = named_elsewhere && !self.assign_replaces && {
             let root = if is_field {
@@ -6868,6 +6871,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if !self.first_pass
             && !keyed_dest
             && ((is_field && self.chain_gives_to_a_call())
+                // `@FR-L-CapWrite`: at the head of a `+` chain the literal is not the value the
+                // captured list receives, and the chain is a value of its own (loft#3327).
+                || (!is_field
+                    && !is_var
+                    && self.is_captured_dbref(val)
+                    && self.lexer.peek_chain_of_lists())
                 || (is_field
                     && !crate::data::is_scalar(&in_t)
                     && !matches!(in_t.base(), Type::Text(_))
@@ -9304,7 +9313,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         res: &mut Vec<Value>,
     ) -> Option<Type> {
         let around = self.stands_in(IN_ITEMS);
+        // `(E-Asgn)` — the count says where the clear of the assignment's own literal goes: a
+        // literal inside an element stages for the list it is itself, which no clear follows.
+        let lead = self.build_snapshot_len;
         let ended = self.parse_item_inner(elm, in_t, declared, open, res);
+        self.build_snapshot_len = lead;
         self.stands_again(around);
         ended
     }

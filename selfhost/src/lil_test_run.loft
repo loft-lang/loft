@@ -20,6 +20,7 @@ use lil_exit;
 use file_name;
 use lex;
 use syntax;
+use const_off;
 use el;
 use el_rows;
 use el_definitions;
@@ -148,7 +149,7 @@ pub struct TestBaseSlot {
   pub key: text,
   pub seen: integer,
   pub ok: boolean,
-  pub el: el::El,
+  pub base: el::FrozenBase,
 }
 
 pub fn program_report(path: text) -> FileReport {
@@ -369,26 +370,26 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_sweep_check::report(e);
 }
 
-fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {
+fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::FrozenBase? {
   p = syntax::prepare(lex::lex(region));
   tree = syntax::parse_file(p);
   if tree == null {
     return null;
   }
-  e = el::new_el(p, base_file, false);
+  const_off::take_out(p, base_file);
+  pool = el::new_pool();
+  e = el::new_el_in(pool, p, base_file, false);
   e.registry = lil_auto_install::registry();
   e.lib_dirs = libs.lib_dirs;
   e.flag_lib_dirs = libs.flag_lib_dirs;
-  for ln in region.split('\n') {
-    e.lines += [ln];
-  }
+  el::set_cur_lines(e, region);
   el::load_base(e, base, upto, types_upto);
   finish_elab_passes(e, tree ?? 0, upto);
   if len(e.refused) > 0 || diagnostics::has_errors(e.diags) {
     return null;
   }
   el::freeze_uses(e);
-  e
+  el::freeze_base(e)
 }
 
 fn env_flag_on(name: text) -> boolean {
@@ -396,7 +397,7 @@ fn env_flag_on(name: text) -> boolean {
   v == "1" || v == "true"
 }
 
-fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f: text, active_src: text, libs: ResolvedLibs, bases: &vector<TestBaseSlot>) -> el::El? {
+fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f: text, active_src: text, libs: ResolvedLibs, bases: &vector<TestBaseSlot>) -> el::FrozenBase? {
   if env_flag_on("LOFT_NO_TEST_BASE") {
     return null;
   }
@@ -413,8 +414,7 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
     }
   }
   if idx < 0 {
-    dummy = el::new_el(syntax::prepare(lex::lex("")), "", false);
-    bases += [TestBaseSlot { key: key, seen: 1, ok: false, el: dummy }];
+    bases += [TestBaseSlot { key: key, seen: 1, ok: false, base: el::empty_frozen() }];
     return null;
   }
   if bases[idx]!.seen == 1 {
@@ -431,13 +431,13 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
     bases[idx].seen = 2;
     if built != null {
       bases[idx].ok = true;
-      bases[idx].el = built!;
+      bases[idx].base = built!;
     }
   }
   if !bases[idx]!.ok {
     return null;
   }
-  bases[idx]!.el
+  bases[idx]!.base
 }
 
 // The functions a file runs: callable `MAIN_SOURCE` functions, narrowed to `test_*` when any
@@ -550,6 +550,7 @@ fn copy_placed_state(dst: &per_file::PlacedState, src: per_file::PlacedState) {
     dst.source_lines = marks;
   }
   dst.file_costs = [for c in src.file_costs { c }];
+  dst.file_parses = [for fp in src.file_parses { fp }];
 }
 
 pub fn compile_bundle_with_diags(
@@ -637,6 +638,7 @@ pub fn compile_bundle_with_placed(
   fdir = parent_dir(f);
   base_pseudo = if fdir == "" { "__loft_test_base.loft" } else { "{fdir}/__loft_test_base.loft" };
 
+  pool = el::new_pool();
   depth = 0;
   #decreases lil_test_diag::MAX_PEEL - depth
   while depth <= lil_test_diag::MAX_PEEL {
@@ -667,11 +669,13 @@ pub fn compile_bundle_with_placed(
       final_round_clean = false;
       break;
     }
+    const_off::take_out(p, f);
 
+    pool.files = [];
     e = if seeded != null {
-      el::clone_base(seeded!, p, f)
+      el::clone_frozen(pool, seeded!, p, f)
     } else {
-      ne = el::new_el(p, f, false);
+      ne = el::new_el_in(pool, p, f, false);
       ne.lib_dirs = libs.lib_dirs;
       ne.flag_lib_dirs = libs.flag_lib_dirs;
       ne.sandboxed = sb_cfg.active;
@@ -683,9 +687,7 @@ pub fn compile_bundle_with_placed(
     e.open_dispatch = rep.open_calls;
     e.for_a_user = rep.for_a_user;
     e.overlays = rep.overlays;
-    for ln in active_src.split('\n') {
-      e.lines += [ln];
-    }
+    el::set_cur_lines(e, active_src);
     if ann.width == 32 && !e.width32_files.contains(f) {
       e.width32_files += [f];
     }
@@ -1634,7 +1636,8 @@ pub fn run_pure_introspect_from_std(
     }
   }
   if !has_file_out || len(sections) > 0 || as_json {
-    tape = if trace { lil_type_tape::of_program(read_in_memory(std, src, prog_path, cli_libs, cli_project, telling: true)) } else { [] as vector<debug_log::Taped> };
+    tpool = el::new_pool();
+    tape = if trace { lil_type_tape::of_program(read_in_memory_in(tpool, std, src, prog_path, cli_libs, cli_project, telling: true)) } else { [] as vector<debug_log::Taped> };
     shown = debug_log::introspect_report(b, img, st, sections, fn_filter, all_fns, as_json, names: rep.names_seen, tape: tape);
     if against != "" && !as_json { return differs(against, shown); }
     print(shown);
@@ -2106,33 +2109,52 @@ pub fn diagnose_source_in_memory(
   cli_project: text,
   reached_pass2: &boolean
 ) -> diagnostics::Diagnostics {
-  e = read_in_memory(std, raw_src, raw_f, cli_libs, cli_project, telling: false);
+  pool = el::new_pool();
+  e = read_in_memory_in(pool, std, raw_src, raw_f, cli_libs, cli_project, telling: false);
   reached_pass2 = e.reached;
   e.diags
 }
 
-// The whole of that reading: the tree is at `e.tree`, -1 where it does not parse.
-pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vector<text>, cli_project: text, telling: boolean, world: text = "") -> el::El {
-  f = canonical_path(raw_f);
-  upto = el::std_count(std);
-  types_upto = el::type_count(std);
-  des = script::script_desugar_mapped(raw_src);
-  active_src = if des.ok { des.source } else { raw_src };
-  p = syntax::prepare(lex::lex(active_src));
-  tree = syntax::parse_file(p);
+pub fn diagnose_in_memory_world(
+  std: ir::Bundle,
+  raw_src: text,
+  raw_f: text,
+  cli_libs: vector<text>,
+  cli_project: text,
+  world: text
+) -> diagnostics::Diagnostics {
+  pool = el::new_pool();
+  e = read_in_memory_in(pool, std, raw_src, raw_f, cli_libs, cli_project, telling: true, world: world);
+  e.diags
+}
+
+fn finish_read_in_memory(
+  e: el::El,
+  std: ir::Bundle,
+  raw_src: text,
+  active_src: text,
+  f: text,
+  tree: integer?,
+  des: script::Desugared,
+  cli_libs: vector<text>,
+  cli_project: text,
+  telling: boolean,
+  world: text
+) {
   if tree == null {
     pdg = diagnostics::new_diagnostics();
-    lex_syntax_diag::emit_parse_failure(p, f, pdg);
+    lex_syntax_diag::emit_parse_failure(e.p, f, pdg);
     if des.ok {
       diagnostics::remap_lines(pdg, f, des.line_map);
     }
-    none = el::new_el(p, f, false);
-    none.diags = pdg;
-    return none;
+    e.diags = pdg;
+    return;
   }
+  const_off::take_out(e.p, f);
+  upto = el::std_count(std);
+  types_upto = el::type_count(std);
   ann = lil_test_ann::parse_annotations(raw_src);
   libs = resolve_libs(f, cli_libs, cli_project, ann);
-  e = el::new_el(p, f, false);
   e.telling = telling;
   e.tree = tree!;
   if des.ok { e.line_map = des.line_map; }
@@ -2140,9 +2162,7 @@ pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vec
   e.lib_dirs = libs.lib_dirs;
   e.flag_lib_dirs = libs.flag_lib_dirs;
   el::load_base(e, std, upto, types_upto);
-  for ln in active_src.split('\n') {
-    e.lines += [ln];
-  }
+  el::set_cur_lines(e, active_src);
   finish_elab_passes(e, tree!, upto);
   if e.reached {
     el_diag::scan_syntax_diagnostics(e, e.b, tree!);
@@ -2156,5 +2176,28 @@ pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vec
   if des.ok {
     diagnostics::remap_lines(e.diags, f, des.line_map);
   }
+}
+
+pub fn read_in_memory_into(pool: el::SyntaxPool, e: el::El, std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vector<text>, cli_project: text, telling: boolean, world: text = "") {
+  pool.files = [];
+  f = canonical_path(raw_f);
+  des = script::script_desugar_mapped(raw_src);
+  active_src = if des.ok { des.source } else { raw_src };
+  p = syntax::prepare(lex::lex(active_src));
+  tree = syntax::parse_file(p);
+  el::reset_el_in(pool, e, p, f);
+  finish_read_in_memory(e, std, raw_src, active_src, f, tree, des, cli_libs, cli_project, telling, world);
+}
+
+// The whole of that reading: the tree is at `e.tree`, -1 where it does not parse.
+pub fn read_in_memory_in(pool: el::SyntaxPool, std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vector<text>, cli_project: text, telling: boolean, world: text = "") -> el::El {
+  pool.files = [];
+  f = canonical_path(raw_f);
+  des = script::script_desugar_mapped(raw_src);
+  active_src = if des.ok { des.source } else { raw_src };
+  p = syntax::prepare(lex::lex(active_src));
+  tree = syntax::parse_file(p);
+  e = el::new_el_in(pool, p, f, false);
+  finish_read_in_memory(e, std, raw_src, active_src, f, tree, des, cli_libs, cli_project, telling, world);
   e
 }

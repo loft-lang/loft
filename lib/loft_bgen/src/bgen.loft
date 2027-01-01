@@ -863,9 +863,9 @@ fn if_test(g: Gen, test: ir::Node) -> integer {
       return at;
     }
   }
-  if name == "OpEqInt" && called(g, args[0] ?? ir::NdNull) == "OpConvIntFromEnum" {
+  if name == "OpEqInt" && called(g, args[0] ?? ir::NdNull) == "OpConvIntFromEnum" && env_variable("LOFT_NO_TAG_JUMP") == null {
     // A tag against a constant (`OpTagVCJump`): a plain enum local, or the tag of the record
-    // a local names.
+    // a local names.  `LOFT_NO_TAG_JUMP=1` keeps the test apart from its jump.
     found: vector<boolean> = [false];
     c = match unspan(args[1] ?? ir::NdNull) {
       NdInt { n } => {
@@ -1337,9 +1337,9 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
     patch_i32(g.o, end, len(g.o.code) - end - 4);
     return true;
   }
-  if name == "OpPreAllocVector" && len(args) == 3 && first >= 0 {
+  if name == "OpPreAllocVector" && len(args) == 3 && first >= 0 && env_variable("LOFT_NO_PREALLOC_ELIDE") == null {
     // A first claim of exactly what the first append would claim is left to that append
-    // (`@FR-R-FirstClaim`, `vector::grown_elems(1, size)`).
+    // (`@FR-R-FirstClaim`, `vector::grown_elems(1, size)`); `LOFT_NO_PREALLOC_ELIDE=1` keeps it.
     n = int_of(args[1]!);
     sz = int_of(args[2]!);
     if n >= 0 && sz >= 0 {
@@ -2365,7 +2365,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     NdCallRef { var: _, args: _ } => true,
     _ => false,
   };
-  if call_ref && record_like(bs) {
+  if call_ref && record_like(bs) && env_variable("LOFT_NO_JOIN_OWN") == null {
     // `callref_join_first_bind`: a call through a function value that may answer one of
     // its arguments' stores.
     jb = own::named_join_base(own::ownership_of_with(g.b, g.ops, g.d, value, g.defs));
@@ -3402,6 +3402,8 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
         // scope pass wrapped with its preamble answers `Void` as its statements do: the yielded
         // value is the generator's element, the type the parser converted it to (`@FR-G-Yield`).
         TyVoid => step,
+        // (So is a tuple with such a member: sized by its parts, the function counted for nothing.)
+        TyTuple { elems: _ } => if (base(step) is TyTuple) { step } else { t },
         _ => t,
       };
       size = frame::width(value_tp, true);

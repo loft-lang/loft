@@ -3884,6 +3884,21 @@ impl Lexer {
         found
     }
 
+    /// Does a `+` follow the closing `]` that comes next, past the parentheses the literal stands
+    /// in?  The lexer is restored.
+    pub fn peek_chain_of_lists(&mut self) -> bool {
+        let saved = self.link();
+        let mut found = false;
+        if self.has_token("]") {
+            while self.peek_token(")") {
+                self.cont();
+            }
+            found = self.peek_token("+");
+        }
+        self.revert(saved);
+        found
+    }
+
     /// Is the closing `]` that comes next followed by a `+` chain with an operand that is a
     /// call given something (`[7] + f(b)`, `[7] + [b.count()]`)?  Such an operand may read,
     /// through what it is given, the place the chain is assigned to; a call through a function

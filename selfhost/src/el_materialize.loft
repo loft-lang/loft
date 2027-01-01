@@ -548,11 +548,10 @@ pub fn cursor_tail_copied(e: el::El, vars: el_vars::Vars, code: ir::Node, result
 // value, the way a literal is, and every road below delivers it as one.  A leaf the function owns
 // moves out and stays as it is.  Null where the answer has no such leaf.
 pub fn leases_copied(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -> Ex? {
-  td = heap_def(el_types::base(result));
-  here = el::def(e, e.context);
-  if td < 0 || here.def_type == el::DT_GENERIC || here.returned_ref || !el_ex_copy::record_result(result) && el_types::struct_enum_def(result) < 0 || !opt_lease::leases_whole(e.b, td) {
+  if !takes_a_lease(e, result) {
     return null;
   }
+  td = heap_def(el_types::base(result));
   lent: vector<integer> = [];
   n = lease_leaves(e, vars, v.code, td, result, lent);
   // (The first pass has no arms to look into, its `if` stands for them, and what it says the answer
@@ -565,6 +564,13 @@ pub fn leases_copied(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   tp = el_types::with_deps(v.tp, [for d in el_types::deps(v.tp) if !lent.contains(d) { d }]);
   ex(n, tp)
+}
+
+// Is a lent value that this function answers as a `result` copied with a lease of its own (`leases_copied`)?
+pub fn takes_a_lease(e: el::El, result: ir::TypeT) -> boolean {
+  td = heap_def(el_types::base(result));
+  here = el::def(e, e.context);
+  td >= 0 && here.def_type != el::DT_GENERIC && !here.returned_ref && (el_ex_copy::record_result(result) || el_types::struct_enum_def(result) >= 0) && opt_lease::leases_whole(e.b, td)
 }
 
 // `n` with each leaf that hands out a lent value copied; the variables those are read from are

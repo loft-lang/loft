@@ -1120,7 +1120,7 @@ pub fn syn_bound_to_branch(e: el::El, n: integer, name: text) -> boolean {
 
 // `var_call_rebound_nested` over the syntax: inside a loop or a branch, `name` is set (or
 // appended to) from a call of a function that answers a vector.
-fn syn_call_rebound_nested(e: el::El, n: integer, name: text, nested: boolean) -> boolean {
+pub fn syn_call_rebound_nested(e: el::El, n: integer, name: text, nested: boolean) -> boolean {
   if n < 0 {
     return false;
   }

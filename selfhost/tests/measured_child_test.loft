@@ -8,12 +8,12 @@
 // WITNESS: a report above 100 MB, where the test itself holds 300.
 // HOLDS: an operating system that tells no peak; Windows, whose shell has a runtime of its own beside it.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib selfhost/src
-use kept_files;
 use process;
 use said;
+use shell;
 
 fn test_a_child_of_a_large_process_reports_its_own_peak() {
-  if kept_files::on_windows() { return; }
+  if shell::left_out_on_windows("the shell there has a runtime of its own beside it") { return; }
   held = [7; 40000000];
   report = "{temp_dir() ?? "."}/loft-measured-{ticks()}";
   c: process::Command = "{process::path(said::beside())} --measure {process::path(report)} sh -c {"echo out; echo err >&2; exit 7"}";

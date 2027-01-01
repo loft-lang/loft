@@ -13,13 +13,12 @@ use ir;
 use type_hooks;
 use binds;
 use lower;
-use cgen;
-use cgen::(Cx, request_twin);
-use cgen_w::*;
 use cgen_tables;
 use cgen_names;
 use cgen_natives;
 use cgen_types;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn plain_native(name: text) -> text {
   if name == "" || name.starts_with("n_parallel_") || name.starts_with("n_store_load_") {
@@ -166,7 +165,7 @@ fn read_shape(x: Cx, r: CodeReader) -> text {
   if c == "R" {
     ident = read_counted(r);
     for tp in 0..len(x.b.types) {
-      if cgen::type_ident(x, tp) == ident {
+      if type_ident(x, tp) == ident {
         return "tr{tp}";
       }
     }
@@ -385,7 +384,7 @@ fn dispatch_arm(x: Cx, value: integer, d: integer, ret: text, buf: boolean, plac
     // The wrapper is made through the unit's type table, which a unit writes only for the
     // types it registers: one whose only use of the table is this call wrote none.
     cgen_tables::copy_type(x, vec_tp);
-    out += " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {x.b.types[vec_tp]!.size}, {cgen::type_number(x, vec_tp)});";
+    out += " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {x.b.types[vec_tp]!.size}, {type_number(x, vec_tp)});";
   }
   if ret == "void" {
     out += " {call};";

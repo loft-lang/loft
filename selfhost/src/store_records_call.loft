@@ -810,6 +810,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
   store_records_unbuilt::record_emptied(r, d, args, st);
   store_records_unbuilt::written_over(r, d, args, st);
   store_records_unbuilt::buffer_held(r, d, args, st);
+  store_records_unbuilt::pointer_overwritten(r, d, args);
 
   // An append moves its source's elements and their lease; so does the adoption of a returned answer
   // into the caller's buffer (loft#2984), and a whole write of a list a temporary carries

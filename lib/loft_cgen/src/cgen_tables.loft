@@ -10,38 +10,9 @@
 
 use ir;
 use types;
-use cgen;
-use cgen::(Cx, type_ident);
-use cgen_w::*;
-use cgen_show;
-use cgen_eq;
-use cgen_ser;
-use cgen_unicode;
 use consts;
 use crt;
-use cgen_store;
-use cgen_deliver;
-use cgen_apart;
-
-// What the bodies registered (`Cx::copy_types`, `described`, `names_types`, `defaults`,
-// `enum_names`, `key_types`): per type number whether it is in the set.
-pub struct Tables {
-  pub copy: vector<boolean>,
-  pub described: vector<boolean>,
-  pub names: boolean,
-  pub defaults: vector<boolean>,
-  // The default of no type (`u16::MAX`: a value-record element an insert fills), its own table.
-  pub default_none: boolean,
-  pub enums: vector<boolean>,
-  pub keys: vector<boolean>,
-  // The types a parse reaches (`Cx::parse_types`), each a row of `loft_ptypes`.
-  pub parse: vector<boolean>,
-}
-
-pub fn new_tables(b: ir::Bundle) -> Tables {
-  n = len(b.types);
-  Tables { copy: [for _ in 0..n { false }], described: [for _ in 0..n { false }], names: false, defaults: [for _ in 0..n { false }], default_none: false, enums: [for _ in 0..n { false }], keys: [for _ in 0..n { false }], parse: [for _ in 0..n { false }] }
-}
+use cgen_cx::*;
 
 // `copy_type`: type `tp` and every type it reaches, in the copy table.
 pub fn copy_type(x: Cx, tp: integer) {
@@ -108,12 +79,12 @@ pub fn name_functions(x: Cx, tp: integer) {
   name_types(x);
   describe_type(x, tp);
   // (Declared with the unit's types: the render that names it is written after them.)
-  _ = cgen::type_number(x, tp);
+  _ = type_number(x, tp);
 }
 
 // `functions_of`: the functions a text can name in a slot of type `tp`, in the type table.
 pub fn functions_of(x: Cx, tp: integer) -> text {
-  "loft_types[{cgen::type_number(x, tp)}].fns"
+  "loft_types[{type_number(x, tp)}].fns"
 }
 
 // `function_rows`: those functions, as the slot's row points at them.
@@ -138,7 +109,7 @@ pub fn enum_name(x: Cx, tp: integer) -> text {
   if tp >= 0 && tp < len(x.b.types) {
     x.tables.enums[tp] = true;
   }
-  "loft_enum{cgen::table_suffix(x, tp)}"
+  "loft_enum{table_suffix(x, tp)}"
 }
 
 // `keys_of`'s name half: the C name of keyed type `tp`'s key parts, registered for the unit.
@@ -226,99 +197,6 @@ fn copy_table(x: Cx) -> text {
   out
 }
 
-// `typedefs`' tables, in its order: the key parts (named while the copy table is written), the
-// copy table, the type names, the enum names, the default images.  `names` is the type-name
-// table (`type_name_table`), written by the caller.
-pub fn typedefs(x: Cx, names: text) -> text {
-  table = copy_table(x);
-  out = "";
-  for k in x.tables.keys {
-    if !k {
-      continue;
-    }
-    tp = k#index;
-    parts: vector<text> = [for p in x.b.types[tp]!.keys { "{{ {p.type_nr}, {p.position}, {p.start} }}" }];
-    body = if len(parts) == 0 { "{{ 0, 0, 0 }}" } else { parts.join(", ") };
-    out += "static const loft_key loft_keys_{type_ident(x, tp)}[] = {{ {body} }};\n";
-  }
-  out += table;
-  out += cgen_store::sidecar_table(x);
-  out += names;
-  for etp in cgen::table_order(x, x.tables.enums) {
-    vals = types::enum_names(x.b.types, etp) ?? [];
-    quoted = [for v in vals { c_string(v) }].join(", ");
-    out += "static const char *const loft_enum{cgen::table_suffix(x, etp)}[] = {{ \"\", {quoted} }};\n";
-  }
-  // In the order of the lines, not of the type numbers: a type's number follows the order the
-  // build met it in, and a file built alone meets its types in another order than the whole
-  // program (@PLN249's gate).
-  dflts: vector<text> = [];
-  for d in x.tables.defaults {
-    if !d {
-      continue;
-    }
-    bytes = types::default_image(x.b.types, d#index);
-    count = if len(bytes) > 0 { len(bytes) } else { 1 };
-    list = if len(bytes) == 0 { "0" } else { [for v in bytes { "{v as integer}" }].join(", ") };
-    dflts += ["static const uint8_t loft_dflt_{type_ident(x, d#index)}[{count}] = {{ {list} }};"];
-  }
-  if x.tables.default_none {
-    // (The name `default_name` gives it — `loft_dflt_<ident>` of `u16::MAX`, as Rust's
-    // `default_image` names every type.)
-    dflts += ["static const uint8_t loft_dflt_{type_ident(x, 65535)}[1] = {{ 0 }};"];
-  }
-  dflts.sort();
-  for dl in dflts {
-    out += "{dl}\n";
-  }
-  // `@FR-R-Apart` instance 2: each record of fixed-length float vectors as its value.
-  out += cgen_apart::value_typedefs(x);
-  // The render functions (`show_code`), after the tuple structs `typedefs` writes between.
-  // The tuple structs, in the order the unit first named them; a member that is a tuple is
-  // numbered by its holder's typedef if nothing named it before.
-  done = 0;
-  #ends "done advances once per round; tuple_id adds a shape to x.tuples only when it is not there yet, and shapes nest finitely"
-  while done < len(x.tuples) {
-    shape = x.tuples[done]!;
-    fields: vector<text> = [];
-    for m in tuple_members(shape) {
-      fields += ["{resolve_tuples(x, held(m))} f{m#index};"];
-    }
-    out += "typedef struct {{ {fields.join(" ")} }} loft_tup{done};\n";
-    done += 1;
-  }
-  casts: vector<integer> = [for p in x.tuple_casts { p }];
-  casts.sort();
-  for pair in casts {
-    from_id = pair / 65536;
-    to_id = pair & 65535;
-    out += "static loft_tup{to_id} loft_tup{from_id}_as{to_id}(loft_cx *cx, loft_tup{from_id} t);\n";
-  }
-  for pair in casts {
-    from_id = pair / 65536;
-    to_id = pair & 65535;
-    fm = tuple_members(x.tuples[from_id]!);
-    tm = tuple_members(x.tuples[to_id]!);
-    mems: vector<text> = [];
-    for i in 0..len(fm) {
-      a = fm[i]!;
-      b = tm[i]!;
-      mems += [if a == b {
-        "t.f{i}"
-      } else if a == "int" && b == "int32" {
-        "loft_n32(cx, t.f{i})"
-      } else if a == "int32" && b == "int" {
-        "loft_w64(cx, t.f{i})"
-      } else {
-        "loft_tup{tuple_id(x, a)}_as{tuple_id(x, b)}(cx, t.f{i})"
-      }];
-    }
-    out += "static loft_tup{to_id} loft_tup{from_id}_as{to_id}(loft_cx *cx, loft_tup{from_id} t) {{\n    (void) cx;\n    return (loft_tup{to_id}) {{ {mems.join(", ")} }};\n}}\n";
-  }
-  // …the render functions (`show_code`), then the Unicode tables (`unicode_code`).
-  out + cgen_show::show_code(x) + cgen_store::swap_show_code(x) + deliver_code(x) + cgen_eq::eq_code(x) + cgen_ser::ser_code(x) + cgen_unicode::unicode_code(x) + const_code(x)
-}
-
 // ── `deliver(tag, value)`: one `loft_dlv{tp}` walker per type the value reaches;
 // a store-internal kind answers its refusal when it is reached, as the descriptor walk does ──
 
@@ -340,22 +218,6 @@ pub fn deliver_type(x: Cx, tp: integer) -> text {
     }
   }
   "loft_dlv{tp}"
-}
-
-// Every registered walker (`deliver_code`): the declarations, then the bodies.
-fn deliver_code(x: Cx) -> text {
-  out = "";
-  for d in x.delivers {
-    if d {
-      out += "static const char *loft_dlv{d#index}(loft_cx *cx, loft_text *o, loft_ref r);\n";
-    }
-  }
-  for d in x.delivers {
-    if d {
-      out += "static const char *loft_dlv{d#index}(loft_cx *cx, loft_text *o, loft_ref r) {{\n{deliver_body(x, d#index)}}}\n";
-    }
-  }
-  out + cgen_deliver::page_code(x)
 }
 
 fn deliver_body(x: Cx, tp: integer) -> text {
@@ -413,7 +275,7 @@ fn const_code(x: Cx) -> text {
     from_image = false;
     for c in x.b.consts {
       if c.d == d {
-        ci = cgen::const_ident(x, d);
+        ci = const_ident(x, d);
         out += "static const uint32_t loft_cwords_{ci}[] = {{ {c.words} }};\nLOFT_STATE loft_ref loft_const_{ci};\n";
         init += "    loft_const_{ci} = loft_const_store(cx, loft_cwords_{ci}, {c.n});\n";
         from_image = true;
@@ -437,7 +299,7 @@ fn const_code(x: Cx) -> text {
     for i in 1..n {
       words += ["{word(bytes, i, 0)}u", "{word(bytes, i, 4)}u"];
     }
-    ci = cgen::const_ident(x, d);
+    ci = const_ident(x, d);
     out += "static const uint32_t loft_cwords_{ci}[] = {{ {words.join(", ")} }};\nLOFT_STATE loft_ref loft_const_{ci};\n";
     init += "    loft_const_{ci} = loft_const_store(cx, loft_cwords_{ci}, {n});\n";
   }

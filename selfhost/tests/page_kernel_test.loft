@@ -13,12 +13,13 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
 use said;
+use shell;
 
 fn top() -> text { "{source_dir()}/../..".replace("\\", "/") }
 
 fn sh(script: text, words: vector<text>) -> process::Run {
   c: process::Command = "x";
-  c.argv = ["bash", "-c", script, "sh"];
+  c.argv = [shell::bash(), "-c", script, "sh"];
   c.argv += words;
   c.refused = "";
   c.run(timeout: 280000)
@@ -28,7 +29,8 @@ fn sh(script: text, words: vector<text>) -> process::Run {
 fn lacks() -> text {
   r = sh(`for t in node clang wasm-ld wasm-opt; do command -v $t >/dev/null || {{ echo "$t"; exit; }}; done
 for c in google-chrome chromium chromium-browser chrome; do command -v $c >/dev/null && exit; done; echo chrome`, []);
-  if r.ok { r.stdout.trim() } else { "bash" }
+  assert(r.ok, "{r.stdout}{r.stderr}");
+  r.stdout.trim()
 }
 
 // The page of `src` shows `line` at some time, while `peer` (none for "") listens; "" or what is wrong.

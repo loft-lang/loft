@@ -119,13 +119,12 @@ fn owned_value(vars: &Function, v: u16) -> Option<u32> {
     (deps.is_empty() && !vars.is_argument(v) && !vars.is_captured(v)).then_some(d)
 }
 
-/// The definition of a plain record or struct-enum type, with its deps; `None` for a nullable one.
+/// The definition of a record or struct-enum type, with its deps.  An absent value of a nullable one
+/// is a name without a record, and the place it is read from answers the same one.
 fn value_of(tp: &Type) -> Option<(u32, &[u16])> {
-    let (base, nullable) = tp.peel_optional();
-    match base {
-        _ if nullable => None,
+    match tp.peel_optional().0 {
         Type::Enum(d, true, deps) => Some((*d, deps.as_slice())),
-        _ => record_of(tp),
+        base => record_of(base),
     }
 }
 

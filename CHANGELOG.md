@@ -55,6 +55,9 @@ function answers or adds to, in a tuple, and for two holders of one copy.  To na
 parameters left `s.r` on `p`'s record, which ends with the function.  A second field of `rt` names the record where it goes; another
 holder is refused, also by way of a function, a list or the answer (#3722).
 
+**A copy answers as itself in a function it is handed to.**  `q = h.c; same(q, h.c)` with `fn same(a: C, b: C) -> boolean { &a == &b }`
+said the copy was its place (#3706).
+
 **A loop that makes a value with references again stays fast.**  With `reference` fields between the records of `g`, each pass of
 `for i in 0..n { g = G { … }; fill(g); }` was slower than the one before, and so was a pass that empties such a list with `ns = []` (#3752).
 
@@ -1217,6 +1220,11 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**`is` tests a field.**  `a is Val { v: 3 }` asks for the variant and the value in it, with any pattern a `match` takes
+for a field: a range, `1 | 2`, `null`, a variant, a record, a list.  A field named alone is still bound, so
+`if s is Rect { width, height: 3.0..9.0 } { … }` binds the width where the height is in the range.  Without a field
+named alone the test is a `boolean` like any other, beside `and`, `or` and `!`.
+
 **A tuple prints the way you write it.**  `"{t}"` gives `(1,"a")`, also inside a list, a struct and another tuple, and
 where it was refused before.  `"{t:j}"` still writes the object `{"_0":1,"_1":"a"}`.  The text reads back:
 `s as (integer, text)`, `s as vector<(integer, text)>`, and a struct with a tuple field (#3320).
@@ -1410,6 +1418,21 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
+showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
+also in an arm and in a block (#3761).
+
+**A function may answer a tuple that is a member of another tuple.**  `t = ((1, p), 2); t.0` was refused with a
+message that named the same type twice, where the tuple holds a record, a list or a text (#3762).
+
+**A closure that writes a captured list whole writes the whole value.**  In `v = [9] + w` only the `[9]` was kept,
+`v += [9] + v` added it twice, and `v = [3, 4].map(…)` left the list empty.  `v = w[1..]` was refused (#3327).  And `v = null` changed the closure's own
+copy only; the function's `v` is null now too (#3328).
+
+**A `return` inside the right side of a line leaves nothing behind.**  In `t += if stop { return 7 } else { f(t) }` and
+`v == (if stop { return 7 } else { push(v) })` the copy of the old `t` or `v` stayed in memory; so it did for a
+`break` and a `continue` there (#3324).
+
 **A block that ends in the variable it is assigned to keeps its value.**  With `v = { v = D { id: 2 }; v }` the
 `drop` of the new record ran at once and again at the end, a list was released while `v` still named it, and a
 record that may be null stopped the interpreter.  Each value is released once (#3732).
@@ -1417,6 +1440,11 @@ record that may be null stopped the interpreter.  Each value is released once (#
 **A list whose value may leave the statement runs each `drop` once.**  In `v = { if stop { return; } w }` and
 `v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
 that took it.  The item now moves to the list (#3739, #3741).
+
+**`loft compat` holds each form of a name against its own twin.**  A library with two operators of one name on one
+type, as `DateTime - DateTime` and `DateTime - Duration`, was told that it had broken what it had not touched; two
+methods of one name had the same, and a function that gained a second form read as gone.  A form that is gone or
+answers another type is still a break, and is named by its types: `DateTime.minus(DateTime, Duration)` (loft#3765).
 
 **A used file without a `use` loads the library it names.**  A program without a `use` could write
 `regex::…` or `line.matches(p)` and have the library loaded; the same lines in a file the program uses were
