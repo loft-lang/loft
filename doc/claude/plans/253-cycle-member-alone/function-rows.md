@@ -539,7 +539,46 @@ as the parse left it (step 5h), its names already bound to what they mean in its
 template's `helper` and not its own, and a private function or constant as well.  It stands apart in the header's image,
 and only a file that makes an instance reads it.
 
-The flag that removes a function's IR after its texts are written passes over a template, and over nothing else.
+> **"I am fine with the generics and sandbox functions to keep their IR around (especially in mmap files we can
+> load/unload) but there should be no reason to parse a file multiple times and to parse the generated C code."**
+
+So two kinds of function keep their IR after their texts are written: a template, and a function a policy designates.  It
+stands in an image file beside the header, mapped only by who needs it: a file that makes an instance, or the admission
+of a program under a policy.  The header itself holds none.
+
+### The order of a build
+
+> **"So the dependencies are relatively easy, verify your libraries first and fix them in dependency order"**
+>
+> **"We can do a quick pass over the programs to build the dependency tree. Without building any headers and IR. But that
+> result should be stable then."**
+
+(Owner.)  One road for every build, a first one, an edit and a header that is missing:
+
+1. **The tree.**  Each file is read by the lexer up to its first definition, since no `use` stands below one.  The pass
+   resolves every `use` to a path, notes the content hash of every file, and gives the order and the circles.  A library
+   that is not there is told here.
+2. **The libraries**, lowest first: each header that is missing, old or moved is made again from its own file.  A circle is
+   one step of that order, its declarations first.
+3. **The program's own file**, from headers only.
+
+Nothing later adds an edge or takes one away.  A job that finds a header missing, needs a file outside its branch or
+meets a source with another hash is a fault of the build, which stops and says so.  The same sources and flags give the
+same tree, whatever lies in the cache and however many jobs run.
+
+**A file is parsed once** for each state of its source, over the whole build.  Where a circle's declarations come first
+and its bodies later, one job does both, or the first step leaves what it parsed in an image.
+
+**A library that loads by itself** (`src/triggers.rs`) loads only in a file without any `use`.  That file's text is
+scanned for `lib::name`, method calls, type names and bare calls; the pass runs the same scan, and what it finds is an
+edge like a `use`.  The registry index decides there, so its state is an input of the tree, as the lock file is.
+
+**Still to find out:**
+
+- a bare call is no trigger where its name is defined by a file that is loaded already (`written_def`): is there a program
+  whose answer changes with the order of the files?
+- does anything beside a `use`, the manifest and the triggers make a file depend on another?
+- what does a first build cost when it takes this road, where today one front end reads every file?
 
 ### The ways back to a library's source
 
@@ -563,14 +602,15 @@ standard library, which has no header of this kind.
 >
 > **"a library should provide all data for its users directly"**
 
-(Owner.)  Admission judges the functions a policy designates, on their IR, and a file's own compile has that IR.  So each
-file judges its own designated functions, the policy is an input of its job and part of its unit's key, and the answers
-go with the unit.  A library function that is not designated is not judged.  Read from the code, nothing built or run:
+(Owner.)  Admission judges the functions a policy designates, on their IR.  The program's own job judges them all, a library's from
+the image beside its header.  What the parser records of such a function (below) is written there too, whatever the
+policy says, so a policy is no input of a library's job.  A library function that is not designated is not judged.  Read
+from the code, nothing built or run:
 
 | Question | Answer |
 |---|---|
 | can a function be designated from its header? | yes: `SandboxConfig::designation_for` asks its name and its file only |
-| can a loop without a proven bound be read off the IR? | it need not be. The parser records it where it parses a designated function (`sandbox_unbounded_loops`), and so the writes and the function references; the file's own compile is that parse |
+| can a loop without a proven bound be read off the IR? | not as it is: the parser notes it where it parses a designated function (`sandbox_unbounded_loops`), and so the writes and the function references. It has to note them for every function whose IR is kept |
 | a recursion over files? | only a circle of designated functions counts (`recursion_cycles`), and the build knows the circles between files |
 | what does admission ask of a library function that is called? | its gate, its library, whether it is native or a `#c` binding: facts of its definition |
 
@@ -581,7 +621,7 @@ go with the unit.  A library function that is not designated is not judged.  Rea
   that answer in the header: the gates, native calls and aborts it reaches.
 - **A declared capability** (`capability <name>`) is a fact of a file, and no header names it.
 - **The size of the data** (`data_envelope_violations`) is one figure over all designated functions: each file's part
-  has to be added up in the last process.
+  can be added up from the images.
 - **`capability_totality_violations`** follows every callee of a gated function to an abort.  It needs one yes or no per
   function in the header: can it reach an abort.
 
