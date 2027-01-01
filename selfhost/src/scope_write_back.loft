@@ -7,6 +7,7 @@
 // keeps the view it was before the copy rule where no read can tell the two apart.
 
 use ir;
+use scope_value_struct;
 use own;
 use scope_fn;
 use scope_args;
@@ -308,11 +309,7 @@ pub fn note_tail_binds(wb: WBState, b: ir::Bundle, target: integer, rhs: ir::Nod
 }
 
 fn op_writes_first(nm: text) -> boolean {
-  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
-    || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
-    || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
-    || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField"
-    || nm == "OpPreAllocVector" || nm == "OpFinishRecord" || nm == "OpHashAdd" || nm == "OpKeepVectorRange" || nm == "OpPrependVector"
+  scope_value_struct::writes_its_first_argument(nm) || nm == "OpPreAllocVector" || nm == "OpFinishRecord" || nm == "OpHashAdd"
 }
 
 fn collect_write_roots(b: ir::Bundle, n: ir::Node, roots: &vector<integer>) {

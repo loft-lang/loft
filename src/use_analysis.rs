@@ -6128,8 +6128,14 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
 /// replace the caller's reused buffer, `143-plan51-cluster3-mixed-lit-call`), which is why the
 /// answer is per SITE and reads the destination.  A return that borrows a visible parameter
 /// (`returns_borrowed_view`), a closure returning a capture (the dep names `__closure`, not
-/// the buffer), a fn-ref call (`@FR-O-Opaque`: empty deps cannot license an adopt) and a
-/// nullable return (a synthetic enum with its own delivery, no buffer attribute) all decline.
+/// the buffer) and a nullable return (a synthetic enum with its own delivery, no buffer
+/// attribute) all decline.
+///
+/// A call through a function value is the same call in its other spelling where the one function
+/// it can hold is known ([`callee_of`]).  Both dispatchers hand that callee a null record buffer,
+/// so it mints what it answers.  Copied and released instead, a reference the answer holds into
+/// itself named the released record (`@FR-H-RefHome`).  An unknown target declines
+/// (`@FR-O-Opaque`: empty deps cannot license an adopt).
 ///
 /// ONE home for the three readers: `scopes::scan_set` pairs the
 /// local with the call's buffer so its free is guarded by store identity, and the two backends'
@@ -6140,12 +6146,13 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
 #[must_use]
 pub fn adopts_minted_at_bind(
     data: &Data,
+    d_nr: u32,
     function: &crate::variables::Function,
     v: u16,
     value: &Value,
 ) -> bool {
     crate::keys::adopt_first_bind_enabled()
-        && binds_the_callees_minted_store(data, function, v, value)
+        && binds_the_callees_minted_store(data, d_nr, function, v, value)
 }
 
 /// The SHAPE half of [`adopts_minted_at_bind`], without its switch: the callee returns the
@@ -6159,17 +6166,25 @@ pub fn adopts_minted_at_bind(
 #[must_use]
 pub fn binds_the_callees_minted_store(
     data: &Data,
+    d_nr: u32,
     function: &crate::variables::Function,
     v: u16,
     value: &Value,
 ) -> bool {
-    let Value::Call(fn_nr, args) = value.unspan() else {
-        return false;
+    let (fn_nr, args) = match value.unspan() {
+        Value::Call(fn_nr, args) if (*fn_nr as usize) < data.definitions.len() => {
+            (*fn_nr, Some(args))
+        }
+        // Below, a return that names its buffer alone is neither a capture nor a borrow.
+        Value::CallRef(..) if crate::keys::fn_value_adopts() => {
+            match callee_of(data, d_nr, value) {
+                Some(fn_nr) => (fn_nr, None),
+                None => return false,
+            }
+        }
+        _ => return false,
     };
-    if (*fn_nr as usize) >= data.definitions.len() {
-        return false;
-    }
-    let def = data.def(*fn_nr);
+    let def = data.def(fn_nr);
     // `@FR-N-Shape` — read the nullability marker rather than fall through a missing arm: a
     // `-> S?` return is a synthetic enum with its own delivery and no buffer attribute.
     // Asked FIRST: the ownership reads below are defined for a heap return only, and a callee
@@ -6184,8 +6199,7 @@ pub fn binds_the_callees_minted_store(
     {
         return false;
     }
-    if !data.loft_defined(*fn_nr) || def.return_adopts_fresh_store() || def.returns_borrowed_view()
-    {
+    if !data.loft_defined(fn_nr) || def.return_adopts_fresh_store() || def.returns_borrowed_view() {
         return false;
     }
     let Some(buf) = def.hidden_return_buffer_attr() else {
@@ -6199,7 +6213,7 @@ pub fn binds_the_callees_minted_store(
     // (`@FR-O-Oracle`).  A `return a` beside a copy materialised into the buffer keeps a dep
     // naming only the buffer, and adopted plainly the caller freed its own record on the run
     // that answered `a`.  A borrow on any path is the copy-or-adopt split's.
-    if may_hand_back_a_caller_store(data, *fn_nr) {
+    if may_hand_back_a_caller_store(data, fn_nr) {
         return false;
     }
     if function.is_argument(v) || function.is_caller_hidden_buf(v) || function.is_skip_free(v) {
@@ -6216,7 +6230,7 @@ pub fn binds_the_callees_minted_store(
         return false;
     }
     !args
-        .get(buf)
+        .and_then(|args| args.get(buf))
         .is_some_and(|a| matches!(a.unspan(), Value::Var(w) if *w == v))
 }
 

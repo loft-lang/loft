@@ -1563,7 +1563,7 @@ mod tests {
         assert!(parts.iter().all(|p| p.parse::<u32>().is_ok()), "{v}");
         let patch = parts[2];
         assert!(
-            patch.len() < 4 || (patch.len() == 8 && patch.starts_with(parts[0])),
+            patch.len() < 4 || (patch.len() == 8 && patch[..4] >= *parts[0]),
             "the patch is a point release or the yyyymmdd of a daily in the release's year or later: {v}"
         );
         let floor = format!(">={}.{}.0", parts[0], parts[1]);

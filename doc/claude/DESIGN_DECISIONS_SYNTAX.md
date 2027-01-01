@@ -742,7 +742,7 @@ Decided 2026-12-31 (owner, loft#3668).
 **Holds at:** `@C221` — `src/parser/binder_assign.rs` (`refuse_redeclared_local`),
 `selfhost/src/el_binder_refusal.loft` (`refuse_redeclared`); `(B-Declare)` in
 [formal/binding.md](formal/binding.md); guard
-`doc/claude/plans/254-rust-out/cells/rules/binding/B-Declare/3668-a-second-declaration-of-a-live-name-is-refused.loft`.
+`../loft-suite/rules/binding/B-Declare/3668-a-second-declaration-of-a-live-name-is-refused.loft`.
 **Catalogue:** `formal/binding.md` `(B-Declare)`.
 
 ## C220 — What a call puts a closure in does not outlive the closure it calls

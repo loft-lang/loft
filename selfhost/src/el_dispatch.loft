@@ -733,7 +733,7 @@ pub fn enum_fn(e: el::El) {
       continue;
     }
     en = match el::def(e, recv).returned[0] ?? ir::TyVoid { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-    name = original_name(d.name);
+    name = source_name(d.name);
     if en < 0 || enum_answers(e, name, en) || has_attribute(el::def(e, en), name) {
       continue;
     }
@@ -828,7 +828,7 @@ fn join_enum_lattice_sets(e: el::El) {
     if en < 0 {
       continue;
     }
-    name = original_name(d.name);
+    name = source_name(d.name);
     g = -1;
     for x in groups {
       if x.name == name && x.en == en {
@@ -1117,13 +1117,20 @@ pub fn file_has_pending_fn(e: el::El, name: text) -> boolean {
   if declared == 0 {
     return false;
   }
-  reached = len([for d in e.b.data.definitions if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.position.file == e.file && original_name(d.name) == name { 1 }]);
+  reached = len([for d in e.b.data.definitions if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.position.file == e.file && source_name(d.name) == name { 1 }]);
   declared > reached
 }
 
-// The name a definition key was written as (`source_name_of_key`):
-// a method's or a free overload's rest, an instance key's template key read again.
+// The name of a definition key as a message shows it: an operator's without the mark of its key.
 pub fn original_name(key: text) -> text {
+  r = source_name(key);
+  if r.starts_with("#") { r[1..] } else { r }
+}
+
+// The name a definition key was written as (`source_name_of_key`), by which one is found and made:
+// a method's or a free overload's rest, an instance key's template key read again.  An operator's
+// keeps its mark (`#drop`): the dispatcher of a hook written on a variant is found by it.
+fn source_name(key: text) -> text {
   k = key;
   for _step in 0..len(key) {
     if k.starts_with("n_") {
@@ -1153,13 +1160,11 @@ pub fn original_name(key: text) -> text {
       break;
     }
     if !k.starts_with("i_") {
-      r = rest[1..];
-      return if r.starts_with("#") { r[1..] } else { r };
+      return rest[1..];
     }
     k = rest[1..];
   }
-  r = if len(k) > 2 { k[2..] } else { k };
-  if r.starts_with("#") { r[1..] } else { r }
+  if len(k) > 2 { k[2..] } else { k }
 }
 
 // `Data::user_facing_name` (tests/scripts/850, tests/lib/dupmethod_a): `Type.name` for a method
@@ -3111,7 +3116,7 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
 // Does the program (anything outside the stdlib prelude) declare a function or generic named `name`?
 pub fn program_declares_fn(e: el::El, name: text) -> boolean {
   for d in e.b.data.definitions {
-    if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.source != el::STD_SOURCE && original_name(d.name) == name {
+    if (d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC) && d.source != el::STD_SOURCE && source_name(d.name) == name {
       return true;
     }
   }
@@ -3693,12 +3698,12 @@ pub fn refuse_uncovered_variants(e: el::El, dispatcher: integer, at: integer) {
   if en < 0 {
     return;
   }
-  name = original_name(dd.name);
+  name = source_name(dd.name);
   enum_name = el::def(e, en).name;
   impls: vector<integer> = [];
   implemented: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_FUNCTION || d.synthetic != "" || original_name(d.name) != name {
+    if d.def_type != el::DT_FUNCTION || d.synthetic != "" || source_name(d.name) != name {
       continue;
     }
     v = receiver_def_nr(e, d#index);
@@ -3786,7 +3791,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       ret_const = true;
     }
   }
-  name = original_name(el::def(e, from).name);
+  name = source_name(el::def(e, from).name);
   if ret_mismatch {
     if mismatch_nr >= 0 {
       a_ps = [for a in el::def(e, from).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ");

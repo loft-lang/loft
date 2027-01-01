@@ -4141,6 +4141,13 @@ fn permission_blocks(yaml: &str) -> Vec<(usize, Vec<(String, u8)>)> {
             continue;
         };
         let rest = rest.split('#').next().unwrap_or("").trim();
+        // `{ contents: read, actions: read }` on one line.
+        if let Some(map) = rest.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+            let scopes = map.split(',').filter_map(|s| s.split_once(':'));
+            let scopes = scopes.map(|(k, v)| (k.trim().to_string(), level(v.trim())));
+            out.push((indent, scopes.collect()));
+            continue;
+        }
         if !rest.is_empty() {
             let all = match rest {
                 "write-all" => 2,

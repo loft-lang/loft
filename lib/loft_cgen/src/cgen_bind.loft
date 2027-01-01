@@ -543,7 +543,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
           call_copy_ok = true;
           call_copy_frees = false;
         }
-      } else if !(binds::return_adopts_fresh_store(cdef) || v_elided || binds::adopts_minted_at_bind(b, x.ops, f, var, value)) {
+      } else if !(binds::return_adopts_fresh_store(cdef) || v_elided || binds::adopts_minted_at_bind(b, x.ops, f, var, value, callee)) {
         call_copy_ok = true;
         call_copy_frees = binds::call_return_frees_source(b, x.ops, d, w.defs, value);
       }
