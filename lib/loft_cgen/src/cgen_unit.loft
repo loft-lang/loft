@@ -120,7 +120,7 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
 // `resolve_hot_helpers`: the helper markers resolved — `static inline` / `LOFT_HOT_INLINE` for a
 // candidate a hinted twin reaches (`hot_helpers`), `static` for every other.
 fn resolve_hot(code: text, candidates: vector<integer>, hot: vector<boolean>) -> text {
-  if len(candidates) == 0 {
+  if len(candidates) == 0 || code.find(HOT_MARKER) == null {
     return code;
   }
   candidate: vector<boolean> = [];
