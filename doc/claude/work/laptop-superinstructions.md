@@ -22,8 +22,6 @@ issue #3171, an answer that is one record, goes to `speed` with its views for th
 
 | Order | Work | Done when |
 |---|---|---|
-| 5 | **#3761**: `x = v[0] ?? d` over a list of lists is no copy, so a later write of `v[0]` shows in `x`.  `x = v[0]` and `x = v[0]!` are right, and so are a record and a tuple in place of the inner list: look at what the `??` does with a list that the other three do not meet | right in both halves, for the element there and absent, with a cell |
-| 6 | **#3762**: a tuple answered out of a tuple (`t = (v[0]!, 1); t.0`) is refused with a message that names one type twice | the program runs in both halves, also with a list and a text in the inner tuple |
 | waits | **#3709**, what is left: case 2, a walk over a list that another parameter shrinks (`param_aliases`). It needs `Data::fn_def_nr` to find a function in its own file, which is in the work of `projects` for #2749, and so do the captures released twice. Cases 1, 3 and 4 are cured, and a default member that calls another member with them. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart | case 2 in both halves, with a cell that has a library beside it; the cells of the issue run again as a library |
 
 ## Where new cells go
