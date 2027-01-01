@@ -4,6 +4,7 @@
 //
 // Expression elaboration, part: `as` casts — scalar conversions and a struct-enum value cast to one of its variants
 // (`parse_cast`).
+use const_off;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -846,6 +847,7 @@ fn build_cursor_lambda(e: el::El, vars: el_vars::Vars, snippet: text, snip_tps: 
   if tree == null {
     return -1;
   }
+  const_off::take_out(p, e.file);
   lam_node = -1;
   match p.nodes[tree!] {
     SFile { items } => {
