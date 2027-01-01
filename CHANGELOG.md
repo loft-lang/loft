@@ -36,6 +36,9 @@ against the signed index (loft#3663).
 accepted, and `q.n = q.n + x` was refused, because `T` may be a type without a `+`.  Both are refused now.  Write the
 bound that has the operator, `<T: Addable>`, or take the type itself: `x: integer` (loft#3664).
 
+**A Windows device name is refused in each spelling Windows takes it in.**  `prn.x` was refused as a file name on every
+platform, but `prn .x`, with a space before the dot, and `com¹.txt`, with a raised digit, were written.  Choose another name (loft#3574).
+
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
 With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
