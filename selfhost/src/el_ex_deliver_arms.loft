@@ -119,7 +119,7 @@ pub fn merge_arm_params(e: el::El, vars: el_vars::Vars, n: ir::Node) {
 // return is the buffer.  Null where no candidate is such a borrow.
 pub fn jo_arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT, ba: integer) -> ir::Node? {
   bl = match code { NdBlock { block } => block[0], _ => return null };
-  if len(bl.operators) == 0 || !(el_types::base(result) is TyVector) || result is TyOptional {
+  if len(bl.operators) == 0 || !(el_types::base(result) is TyVector) || result is TyOptional || len(env_variable("LOFT_NO_JOIN_OWN")) > 0 {
     return null;
   }
   borrowed = false;

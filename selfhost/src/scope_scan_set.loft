@@ -2414,7 +2414,7 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
 // Is this the first bind of a record from a fn-ref call whose owner is decided per execution
 // (`callref_join_first_bind`)?
 fn callref_join_first_bind(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, value: ir::Node) -> boolean {
-  if !scope_fn::is_record(t) || !(scope_fn::unspan(value) is NdCallRef) {
+  if !scope_fn::is_record(t) || !(scope_fn::unspan(value) is NdCallRef) || env_variable("LOFT_NO_JOIN_OWN") != null {
     return false;
   }
   match scope_scan::ownership(s, b, value) {

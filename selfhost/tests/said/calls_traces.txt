@@ -1,0 +1,496 @@
+=== verdict_of_a_copy_per_shape
+--- file m.loft
+struct Sim { tiles: vector<integer> not null, walls: vector<integer> not null }
+fn tile_at(s: Sim, i: integer) -> integer {
+  t = s.tiles;
+  if i < len(t) { t[i] ?? 1 } else { 1 }
+}
+fn edge_at(s: Sim, i: integer) -> integer {
+  w = s.walls;
+  if i < len(w) { w[i] ?? 0 } else { 0 }
+}
+fn mutate(s: Sim, i: integer) -> integer {
+  t = s.tiles;
+  t[0] = 9;
+  t[i] ?? 0
+}
+fn local_src(i: integer) -> integer {
+  tmp = Sim { tiles: [4, 5, 6], walls: [0] };
+  u = tmp.tiles;
+  u[i] ?? 0
+}
+fn sink(x: vector<integer>) -> integer { len(x) }
+fn to_user(s: Sim) -> integer {
+  w = s.tiles;
+  sink(w)
+}
+fn peek(s: Sim) -> integer { len(s.tiles) }
+fn via_peek(s: Sim, i: integer) -> integer {
+  u = s.tiles;
+  d = peek(s);
+  u[i] ?? d
+}
+fn poke(s: Sim) { s.tiles[0] = 1; }
+fn via_poke(s: Sim, i: integer) -> integer {
+  u = s.tiles;
+  poke(s);
+  u[i] ?? 0
+}
+fn main() {
+  s = Sim { tiles: [1, 2, 3], walls: [0, 0, 0] };
+  print(
+    "{tile_at(s, 1)} {edge_at(s, 1)} {mutate(s, 1)} {local_src(1)} {to_user(s)} {via_peek(s, 1)} {via_poke(s, 1)}\n"
+  );
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_tile_at v=2(t) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_tile_at return=Owned
+MAT fn=n_edge_at v=2(w) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_edge_at return=Owned
+MAT fn=n_mutate v=2(t) src=0 verdict=Copy bucket=forced [local mutated or escapes]
+OWN fn=n_mutate return=Owned
+MAT fn=n_local_src v=4(u) src=1 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_local_src return=Owned
+OWN fn=n_sink return=Owned
+MAT fn=n_to_user v=1(w) src=0 verdict=Copy bucket=forced [local mutated or escapes]
+OWN fn=n_to_user return=Owned
+OWN fn=n_peek return=Owned
+MAT fn=n_via_peek v=2(u) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_via_peek return=Owned
+OWN fn=n_poke return=Owned
+MAT fn=n_via_poke v=2(u) src=0 verdict=Copy bucket=forced [source mutated]
+OWN fn=n_via_poke return=Owned
+=== verdict_of_a_copy_from_a_local
+--- file m.loft
+struct G { c: vector<integer> not null }
+fn bump(g: &G) { g.c[0] = 99; }
+fn ro_local() -> integer { x = G { c: [10,20,30] }; v = x.c; v[1] ?? -1 }
+fn d2_mut_src() -> integer { x = G { c: [10,20,30] }; v = x.c; x.c[0] = 99; v[0] ?? -1 }
+fn callee_mut() -> integer { x = G { c: [10,20,30] }; v = x.c; bump(x); v[0] ?? -1 }
+fn rebind() -> integer { x = G { c: [10,20,30] }; v = x.c; x = G { c: [7,8,9] }; v[0] ?? -1 }
+fn in_loop() -> integer {
+  acc = 0;
+  for i in 0..3 { x = G { c: [10,20,30] }; v = x.c; acc += v[0] ?? 0; }
+  acc
+}
+fn main() { print("{ro_local()} {d2_mut_src()} {callee_mut()} {rebind()} {in_loop()}\n"); }
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_bump return=Owned
+MAT fn=n_ro_local v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_ro_local return=Owned
+MAT fn=n_d2_mut_src v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_d2_mut_src return=Owned
+MAT fn=n_callee_mut v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_callee_mut return=Owned
+MAT fn=n_rebind v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_rebind return=Owned
+MAT fn=n_in_loop v=5(v) src=3 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_in_loop return=Owned
+=== verdict_of_a_copy_from_a_local_tier_one
+--- file m.loft
+struct G { c: vector<integer> not null }
+fn bump(g: &G) { g.c[0] = 99; }
+fn ro_local() -> integer { x = G { c: [10,20,30] }; v = x.c; v[1] ?? -1 }
+fn d2_mut_src() -> integer { x = G { c: [10,20,30] }; v = x.c; x.c[0] = 99; v[0] ?? -1 }
+fn callee_mut() -> integer { x = G { c: [10,20,30] }; v = x.c; bump(x); v[0] ?? -1 }
+fn rebind() -> integer { x = G { c: [10,20,30] }; v = x.c; x = G { c: [7,8,9] }; v[0] ?? -1 }
+fn in_loop() -> integer {
+  acc = 0;
+  for i in 0..3 { x = G { c: [10,20,30] }; v = x.c; acc += v[0] ?? 0; }
+  acc
+}
+fn main() { print("{ro_local()} {d2_mut_src()} {callee_mut()} {rebind()} {in_loop()}\n"); }
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 LOFT_ELIDE_T1=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_bump return=Owned
+MAT fn=n_ro_local v=2(v) src=0 verdict=Borrow bucket=eliminated [tier1: read-only local, ordering-proven read-only local source]
+OWN fn=n_ro_local return=Owned
+MAT fn=n_d2_mut_src v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_d2_mut_src return=Owned
+MAT fn=n_callee_mut v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_callee_mut return=Owned
+MAT fn=n_rebind v=2(v) src=0 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_rebind return=Owned
+MAT fn=n_in_loop v=5(v) src=3 verdict=Copy bucket=AVOIDABLE [source not a parameter / not provably read-only local]
+OWN fn=n_in_loop return=Owned
+=== verdict_of_a_copy_per_shape_tier_one
+--- file m.loft
+struct Sim { tiles: vector<integer> not null, walls: vector<integer> not null }
+fn tile_at(s: Sim, i: integer) -> integer {
+  t = s.tiles;
+  if i < len(t) { t[i] ?? 1 } else { 1 }
+}
+fn edge_at(s: Sim, i: integer) -> integer {
+  w = s.walls;
+  if i < len(w) { w[i] ?? 0 } else { 0 }
+}
+fn mutate(s: Sim, i: integer) -> integer {
+  t = s.tiles;
+  t[0] = 9;
+  t[i] ?? 0
+}
+fn local_src(i: integer) -> integer {
+  tmp = Sim { tiles: [4, 5, 6], walls: [0] };
+  u = tmp.tiles;
+  u[i] ?? 0
+}
+fn sink(x: vector<integer>) -> integer { len(x) }
+fn to_user(s: Sim) -> integer {
+  w = s.tiles;
+  sink(w)
+}
+fn peek(s: Sim) -> integer { len(s.tiles) }
+fn via_peek(s: Sim, i: integer) -> integer {
+  u = s.tiles;
+  d = peek(s);
+  u[i] ?? d
+}
+fn poke(s: Sim) { s.tiles[0] = 1; }
+fn via_poke(s: Sim, i: integer) -> integer {
+  u = s.tiles;
+  poke(s);
+  u[i] ?? 0
+}
+fn main() {
+  s = Sim { tiles: [1, 2, 3], walls: [0, 0, 0] };
+  print(
+    "{tile_at(s, 1)} {edge_at(s, 1)} {mutate(s, 1)} {local_src(1)} {to_user(s)} {via_peek(s, 1)} {via_poke(s, 1)}\n"
+  );
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 LOFT_ELIDE_T1=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_tile_at v=2(t) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_tile_at return=Owned
+MAT fn=n_edge_at v=2(w) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_edge_at return=Owned
+MAT fn=n_mutate v=2(t) src=0 verdict=Copy bucket=forced [local mutated or escapes]
+OWN fn=n_mutate return=Owned
+MAT fn=n_local_src v=4(u) src=1 verdict=Borrow bucket=eliminated [tier1: read-only local, ordering-proven read-only local source]
+OWN fn=n_local_src return=Owned
+OWN fn=n_sink return=Owned
+MAT fn=n_to_user v=1(w) src=0 verdict=Copy bucket=forced [local mutated or escapes]
+OWN fn=n_to_user return=Owned
+OWN fn=n_peek return=Owned
+MAT fn=n_via_peek v=2(u) src=0 verdict=Borrow bucket=eliminated [tier0: read-only local, unmutated param source]
+OWN fn=n_via_peek return=Owned
+OWN fn=n_poke return=Owned
+MAT fn=n_via_poke v=2(u) src=0 verdict=Copy bucket=forced [source mutated]
+OWN fn=n_via_poke return=Owned
+=== whose_store_each_answer_is
+--- file m.loft
+struct M { hp: integer not null, name: text }
+fn dflt() -> M { M{hp:0, name:""} }
+fn pick(t: vector<M>, i: integer) -> M { t[i] ?? dflt() }
+fn collect(t: vector<M>) -> vector<M> { out: vector<M> = []; for i in 0..len(t) { out += [pick(t, i)]; } out }
+fn relay(t: vector<M>) -> M { c = dflt(); c = pick(t, 0); c }
+fn pick_cond(t: vector<M>, salt: integer) -> M {
+  pool: vector<M> = []; for p in 0..len(t) { pool += [t[p] ?? dflt()]; }
+  chosen = dflt();
+  np = len(pool);
+  for wj in 0..np { if salt % np == wj { chosen = pool[wj] ?? dflt(); } }
+  chosen
+}
+fn pick_uncond(t: vector<M>, idx: integer) -> M {
+  pool: vector<M> = []; for p in 0..len(t) { pool += [t[p] ?? dflt()]; }
+  chosen = pool[idx] ?? dflt();
+  chosen
+}
+struct E { hp: integer not null, name: text }
+enum Cell { Empty, Filled { items: vector<E> } }
+fn deliver(e: Cell) -> vector<E> { match e { Filled { items } => { items }, _ => { [] } } }
+struct Box { items: vector<integer> }
+fn getf(b: Box) -> vector<integer> { b.items }
+fn whole(v: vector<integer>) -> vector<integer> { v }
+struct Inner { rows: vector<E> }
+struct Outer { inner: Inner }
+fn nested(o: Outer) -> vector<E> { o.inner.rows }
+fn nested_row(o: Outer, i: integer) -> E { o.inner.rows[i] ?? E{hp:0, name:""} }
+fn main() {
+  t: vector<M> = []; for k in 0..3 { t += [M{hp:k, name:"m"}]; }
+  a = pick(t, 0); b = pick_cond(t, 1); c = pick_uncond(t, 0); cc = collect(t);
+  cell = Filled { items: [] }; d = deliver(cell);
+  bx = Box{ items: [1, 2, 3] }; r = getf(bx); w = whole([4, 5]);
+  oo = Outer{ inner: Inner{ rows: [] } }; nn = nested(oo); nr = nested_row(oo, 0);
+  print("{a.hp} {b.hp} {c.hp} {len(cc)} {len(d)} {len(r)} {len(w)} {len(nn)} {nr.hp}\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_dflt return=Owned
+OWN fn=n_pick return=Join(base=t)
+MAT fn=n_collect v=2(out) src=65535 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+MAT fn=n_collect v=6(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_collect return=Borrowed(base=out)
+MAT fn=n_relay v=1(__retbuf) src=2 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_relay return=Owned
+OWN fn=n_relay reassign v=2(c) prior=Owned rhs=Join(base=t)
+MAT fn=n_pick_cond v=7(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+MAT fn=n_pick_cond v=18(__ref_4) src=10 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_pick_cond return=Owned
+OWN fn=n_pick_cond reassign v=10(chosen) prior=Owned rhs=Join(base=pool)
+MAT fn=n_pick_uncond v=7(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+MAT fn=n_pick_uncond v=13(__ref_3) src=10 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_pick_uncond return=Owned
+MAT fn=n_deliver v=2(_mv_items_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_deliver return=Join(base=e)
+OWN fn=n_deliver free kind=ParamDeliver slot=2(_mv_items_1) class=Borrowed base=e
+MAT fn=n_getf v=1(__retbuf) src=0 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_getf return=Borrowed(base=__retbuf)
+MAT fn=n_whole v=1(__retbuf) src=0 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_whole return=Borrowed(base=__retbuf)
+MAT fn=n_nested v=1(__retbuf) src=65535 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_nested return=Borrowed(base=__retbuf)
+OWN fn=n_nested_row return=Join(base=o)
+--- lacks said
+OWN fn=n_collect reassign 
+OWN fn=n_collect free 
+OWN fn=n_deliver reassign 
+OWN fn=n_dflt reassign 
+OWN fn=n_dflt free 
+OWN fn=n_getf reassign 
+OWN fn=n_getf free 
+OWN fn=n_nested reassign 
+OWN fn=n_nested free 
+OWN fn=n_nested_row reassign 
+OWN fn=n_nested_row free 
+OWN fn=n_pick reassign 
+OWN fn=n_pick free 
+OWN fn=n_pick_cond free 
+OWN fn=n_pick_uncond reassign 
+OWN fn=n_pick_uncond free 
+OWN fn=n_relay free 
+OWN fn=n_whole reassign 
+OWN fn=n_whole free 
+=== whose_store_an_answer_of_a_match_is
+--- file m.loft
+struct E { hp: integer not null, name: text }
+fn e_default() -> E { E{hp:0, name:""} }
+enum Cell { Empty, Filled { items: vector<E> } }
+fn deliver(e: Cell) -> vector<E> { match e { Filled { items } => { items }, _ => { [] } } }
+enum Two { A { xs: vector<E> }, B { ys: vector<E> } }
+fn deliver2(e: Two) -> vector<E> { match e { A { xs } => { xs }, B { ys } => { ys } } }
+fn deliver3(e: Cell) -> vector<E> {
+  match e { Filled { items } => { o: vector<E> = []; for x in 0..len(items) { o += [items[x] ?? e_default()]; } o }, _ => { [] } }
+}
+fn main() {
+  c = Filled { items: [] }; r = deliver(c);
+  t = A { xs: [] }; r2 = deliver2(t);
+  r3 = deliver3(c);
+  print("{len(r)} {len(r2)} {len(r3)}\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_e_default return=Owned
+MAT fn=n_deliver v=2(_mv_items_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_deliver return=Join(base=e)
+OWN fn=n_deliver free kind=ParamDeliver slot=2(_mv_items_1) class=Borrowed base=e
+MAT fn=n_deliver2 v=2(_mv_xs_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_deliver2 return=Join(base=e)
+OWN fn=n_deliver2 free kind=ParamDeliver slot=2(_mv_xs_1) class=Borrowed base=e
+MAT fn=n_deliver3 v=3(o) src=10 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+MAT fn=n_deliver3 v=7(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_deliver3 return=Borrowed(base=o)
+--- lacks said
+OWN fn=n_deliver reassign 
+OWN fn=n_deliver2 reassign 
+OWN fn=n_deliver3 reassign 
+OWN fn=n_deliver3 free 
+OWN fn=n_e_default reassign 
+OWN fn=n_e_default free 
+=== whose_store_a_filled_answer_is
+--- file m.loft
+struct Fe { hp: integer }
+enum FCell { FEmpty, FFilled { items: vector<Fe> } }
+enum ICell { IEmpty, IFilled { items: vector<integer> } }
+fn filled_or_borrowed(e: FCell) -> vector<Fe> {
+  match e { FFilled { items } => { items }, _ => { [] } }
+}
+fn filled_or_borrowed_int(e: ICell) -> vector<integer> {
+  match e { IFilled { items } => { items }, _ => { [] } }
+}
+fn fill_only(v: vector<integer>) -> vector<integer> { o: vector<integer> = []; o += v; o }
+fn both_owned(c: boolean) -> vector<integer> { if c { [1, 2] } else { [] } }
+fn main() {
+  c = FFilled { items: [Fe { hp: 1 }] };  a = filled_or_borrowed(c);
+  i = IFilled { items: [7] };             b = filled_or_borrowed_int(i);
+  d = fill_only([5, 6]);
+  e = both_owned(true);
+  print("{len(a)} {len(b)} {len(d)} {len(e)}\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_filled_or_borrowed v=2(_mv_items_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_filled_or_borrowed return=Join(base=e)
+OWN fn=n_filled_or_borrowed free kind=ParamDeliver slot=2(_mv_items_1) class=Borrowed base=e
+MAT fn=n_filled_or_borrowed_int v=2(_mv_items_1) src=3 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_filled_or_borrowed_int return=Join(base=e)
+OWN fn=n_filled_or_borrowed_int free kind=ParamDeliver slot=2(_mv_items_1) class=Borrowed base=e
+MAT fn=n_fill_only v=2(o) src=0 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_fill_only return=Borrowed(base=o)
+OWN fn=n_both_owned return=Borrowed(base=__retbuf)
+--- lacks said
+OWN fn=n_both_owned reassign 
+OWN fn=n_both_owned free 
+OWN fn=n_fill_only reassign 
+OWN fn=n_fill_only free 
+OWN fn=n_filled_or_borrowed reassign 
+OWN fn=n_filled_or_borrowed_int reassign 
+=== copy_of_a_construction
+--- file m.loft
+struct E { hp: integer not null, name: text }
+struct Box { rows: vector<E> }
+fn make_box(s: vector<E>) -> Box { Box { rows: s } }
+fn main() {
+  s: vector<E> = []; for k in 0..3 { s += [E{hp:k, name:"s"}]; }
+  b = make_box(s);
+  assert(len(b.rows) == 3, "rows");
+  print("construct ok\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_make_box v=1(__retbuf) src=0 verdict=Copy bucket=implicit [struct/enum field owns its data (construction/field-append copy)]
+OWN fn=n_make_box return=Owned
+=== copy_of_a_returned_field
+--- file m.loft
+struct E { hp: integer not null, name: text }
+struct Box { rows: vector<E> }
+fn field_ret(b: Box) -> vector<E> { b.rows }
+fn main() {
+  s: vector<E> = []; for k in 0..3 { s += [E{hp:k, name:"s"}]; }
+  bx = Box { rows: s };
+  r = field_ret(bx);
+  assert(len(r) == 3, "rows");
+  print("field-return ok\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_field_ret v=1(__retbuf) src=0 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+OWN fn=n_field_ret return=Borrowed(base=__retbuf)
+=== copy_of_a_record
+--- file m.loft
+struct E { hp: integer not null, name: text }
+fn set_one(v: vector<E>, e: E) -> integer { v[1] = e; return v[1].hp; }
+fn main() {
+  v: vector<E> = []; for k in 0..3 { v += [E{hp:k, name:"v"}]; }
+  e = E{hp:99, name:"z"};
+  r = set_one(v, e);
+  assert(r == 99, "set");
+  print("record-copy ok\n");
+}
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+MAT fn=n_set_one v=65535(<record>) src=1 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_set_one return=Owned
+=== copies_by_the_fate_of_their_source
+--- file m.loft
+struct Wrap { data: vector<integer> }
+fn mk(n: integer) -> Wrap { Wrap { data: [n] } }
+fn cmove() { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; print("{s.data[0]}\n"); }
+fn csurv() { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; print("{inner[0]} {s.data[0]}\n"); }
+fn cmut()  { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; inner += [4]; print("{s.data[0]} {inner[3]}\n"); }
+fn loop_outside() {
+    x = mk(9);
+    v: vector<Wrap> = [mk(0), mk(0), mk(0)];
+    for i in 0..3 { v[i] = x; }
+    print("{v[0].data[0]}\n");
+}
+fn loop_local() {
+    v: vector<Wrap> = [mk(0), mk(0), mk(0)];
+    for i in 0..3 { y = mk(i); v[i] = y; }
+    print("{v[1].data[0]}\n");
+}
+fn recset() {
+    v: vector<Wrap> = [Wrap { data: [0] }];
+    e = Wrap { data: [1, 2, 3] };
+    v[0] = e;
+    print("{v[0].data[0]}\n");
+}
+fn main() { cmove(); csurv(); cmut(); loop_outside(); loop_local(); recset(); }
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 LOFT_COPY_SURVIVAL=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_mk return=Owned
+MAT fn=n_cmove v=2(s) src=0 verdict=Copy bucket=implicit [move: source consumed at the copy — its single backing transfers] at :3:0
+OWN fn=n_cmove return=Owned
+MAT fn=n_csurv v=2(s) src=0 verdict=Copy bucket=AVOIDABLE [unbound: source survives read-only — a borrow/move would avoid this copy] at :4:0
+OWN fn=n_csurv return=Owned
+MAT fn=n_cmut v=2(s) src=0 verdict=Copy bucket=forced [unbound: source survives AND is written after — an independent copy is required] at :5:0
+OWN fn=n_cmut return=Owned
+MAT fn=n_loop_outside v=3(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:8:28
+MAT fn=n_loop_outside v=3(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:8:35
+MAT fn=n_loop_outside v=3(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:8:42
+MAT fn=n_loop_outside v=65535(<record>) src=0 verdict=Copy bucket=AVOIDABLE [in-loop copy of a value defined outside the loop — duplicated every iteration; a borrow would avoid it] at 
+m.loft:9:23
+OWN fn=n_loop_outside return=Owned
+OWN fn=n_loop_outside reassign v=3(_elm_1) prior=Owned rhs=Owned
+MAT fn=n_loop_local v=1(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:13:28
+MAT fn=n_loop_local v=1(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:13:35
+MAT fn=n_loop_local v=1(_elm_1) src=65535 verdict=Copy bucket=implicit [born-owned: literal / freshly-built source — no live structure duplicated] at 
+m.loft:13:42
+MAT fn=n_loop_local v=65535(<record>) src=7 verdict=Copy bucket=implicit [move: source consumed at the copy — its single backing transfers] at 
+m.loft:14:34
+OWN fn=n_loop_local return=Owned
+OWN fn=n_loop_local reassign v=1(_elm_1) prior=Owned rhs=Owned
+MAT fn=n_recset v=65535(<record>) src=3 verdict=Copy bucket=implicit [move: source consumed at the copy — its single backing transfers] at 
+m.loft:20:7
+OWN fn=n_recset return=Owned
+=== copies_without_the_fate_of_their_source
+--- file m.loft
+struct Wrap { data: vector<integer> }
+fn mk(n: integer) -> Wrap { Wrap { data: [n] } }
+fn cmove() { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; print("{s.data[0]}\n"); }
+fn csurv() { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; print("{inner[0]} {s.data[0]}\n"); }
+fn cmut()  { inner: vector<integer> = [1,2,3]; s = Wrap { data: inner }; inner += [4]; print("{s.data[0]} {inner[3]}\n"); }
+fn loop_outside() {
+    x = mk(9);
+    v: vector<Wrap> = [mk(0), mk(0), mk(0)];
+    for i in 0..3 { v[i] = x; }
+    print("{v[0].data[0]}\n");
+}
+fn loop_local() {
+    v: vector<Wrap> = [mk(0), mk(0), mk(0)];
+    for i in 0..3 { y = mk(i); v[i] = y; }
+    print("{v[1].data[0]}\n");
+}
+fn recset() {
+    v: vector<Wrap> = [Wrap { data: [0] }];
+    e = Wrap { data: [1, 2, 3] };
+    v[0] = e;
+    print("{v[0].data[0]}\n");
+}
+fn main() { cmove(); csurv(); cmut(); loop_outside(); loop_local(); recset(); }
+--- loft 0 LOFT_MATERIALIZE_DUMP=1 LOFT_NO_CACHE=1 LOFT_NO_JOIN_OWN=1 --interpret --check m.loft >out 2>said
+--- has said
+OWN fn=n_mk return=Owned
+MAT fn=n_cmove v=2(s) src=0 verdict=Copy bucket=implicit [struct/enum field owns its data (construction/field-append copy)]
+OWN fn=n_cmove return=Owned
+MAT fn=n_csurv v=2(s) src=0 verdict=Copy bucket=implicit [struct/enum field owns its data (construction/field-append copy)]
+OWN fn=n_csurv return=Owned
+MAT fn=n_cmut v=2(s) src=0 verdict=Copy bucket=implicit [struct/enum field owns its data (construction/field-append copy)]
+OWN fn=n_cmut return=Owned
+MAT fn=n_loop_outside v=3(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+MAT fn=n_loop_outside v=65535(<record>) src=0 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_loop_outside return=Owned
+OWN fn=n_loop_outside reassign v=3(_elm_1) prior=Owned rhs=Owned
+MAT fn=n_loop_local v=1(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+MAT fn=n_loop_local v=65535(<record>) src=7 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_loop_local return=Owned
+OWN fn=n_loop_local reassign v=1(_elm_1) prior=Owned rhs=Owned
+MAT fn=n_recset v=65535(<record>) src=3 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
+OWN fn=n_recset return=Owned
+--- lacks said
+] at 
+=== the_dump_is_told_only_where_it_is_asked
+--- file m.loft
+fn main() { a = [1, 2]; b = a; b += [3]; print("{len(a)} {len(b)}"); }
+--- loft 0 --interpret m.loft >out 2>said
+--- has out
+2 3
+--- lacks said
+MAT
+OWN fn=

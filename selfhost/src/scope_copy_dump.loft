@@ -1,0 +1,74 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — `LOFT_MATERIALIZE_DUMP=1` (`use_analysis::dump_all`): for each function the verdict of every copy (`MAT`), what it
+// answers and where a store changes hands (`OWN`), and at the end how many copies stand in each bucket.  It is written on
+// the parser's bodies, before a pass takes a copy out, and changes nothing.
+
+use ir;
+use own;
+use scope_fn;
+use scope_survival;
+use scope_use_analysis;
+
+// How many copies stand in each bucket.
+struct Tally { avoidable: integer, implicit: integer, forced: integer, internal: integer }
+
+fn tell(tally: Tally, d: text, v: integer, name: text, src: integer, borrow: boolean, bucket: text, reason: text) {
+  match bucket {
+    "AVOIDABLE" => tally.avoidable += 1,
+    "implicit" => tally.implicit += 1,
+    "forced" => tally.forced += 1,
+    "internal" => tally.internal += 1,
+    _ => {}
+  }
+  eprintln("MAT fn={d} v={v}({name}) src={src} verdict={if borrow { "Borrow" } else { "Copy" }} bucket={bucket} [{reason}");
+}
+
+// `LOFT_COPY_SURVIVAL=1`: what a construction, an append to a field or a record copy takes stands in the bucket its source's
+// fate gives it, with its place.
+fn tell_fates(b: ir::Bundle, w: &scope_survival::SurvivalWalk, tally: Tally, def: ir::Definition, d_body: ir::Body, record: boolean) {
+  f = d_body.variables;
+  for c in w.cands {
+    if c.record != record {
+      continue;
+    }
+    fate = scope_survival::copy_fate(b, w, f, c);
+    // (A place of a line marker alone has no column, and no file of its own.)
+    at = if c.line == 0 { "" } else if c.col == 0 { " at :{c.line}:0" } else { " at {c.file}:{c.line}:{c.col}" };
+    name = if c.dest >= 0 { scope_fn::name(f, c.dest) } else if record { "<record>" } else { "<field>" };
+    tell(tally, def.name, scope_use_analysis::shown(c.dest), name, scope_use_analysis::shown(c.src), false, fate.bucket, "{fate.reason}]{at}");
+  }
+}
+
+pub fn dump_all(b: ir::Bundle) {
+  if env_variable("LOFT_MATERIALIZE_DUMP") == null {
+    return;
+  }
+  o = scope_use_analysis::ops_of(b);
+  ops = own::ops_of(b);
+  survival = env_variable("LOFT_COPY_SURVIVAL") != null;
+  w = scope_survival::fresh_walk(b);
+  tally = Tally { avoidable: 0, implicit: 0, forced: 0, internal: 0 };
+  for d in b.data.definitions {
+    if d.def_type != 1 {
+      continue;
+    }
+    d_body = b.data.bodies[d#index]!;
+    if len(d_body.code) > 0 {
+      for c in scope_use_analysis::copy_verdicts(b, o, d#index, d_body.code[0]!, d_body.variables, !survival) {
+        tell(tally, d.name, c.v, c.name, c.src, c.verdict.borrow, c.verdict.bucket, "{c.verdict.reason}]");
+      }
+      if survival {
+        scope_survival::walk_body(b, w, d, d_body, d_body.code[0]!, d.position.file);
+        tell_fates(b, w, tally, d, d_body, false);
+        tell_fates(b, w, tally, d, d_body, true);
+      }
+    }
+    for l in own::ownership_lines(b, ops, d#index) {
+      eprintln(l);
+    }
+  }
+  eprintln("MAT-WORKLIST avoidable_copies={tally.avoidable} implicit_copies={tally.implicit} forced_copies={tally.forced} internal_copies={tally.internal}");
+}

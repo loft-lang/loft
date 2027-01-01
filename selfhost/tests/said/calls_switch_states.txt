@@ -1,0 +1,503 @@
+=== a_bound_result_appended_later_answers_the_same_either_way
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft >o1 2>s1
+--- has o1
+done
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_BOUND_APPEND=1 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_BOUND_APPEND=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-bound-result-appended-later-is-appended-where-it-is-made.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+=== a_bounded_sum_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-bounded-sum.loft >o1 2>s1
+--- has o1
+s1 12497500 2492500 12497510
+s2 null 9223372036854775807 -7
+s3 null null 5
+s4 2199023255550000 2199023255552000 -2199023255552000 0
+s5 9222246136947935231 null
+s6 0 42 328350
+s7 2000
+s8 4498500 4498500
+s9 2249250 4503500 4501500 2248500 4498500
+bounded sum ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-bounded-sum.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_VECTOR_HOIST=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-bounded-sum.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+=== an_enum_record_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-enum-record.loft >o1 2>s1
+--- has o1
+e1 203 63135 0
+e2 4620
+e3 30288
+e4 55
+e5 33 3
+e6 10 185
+e8 244
+e9 120 2
+e11 3785 9
+e12 9 3 6
+enum record ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-enum-record.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_ENUM_RECORD=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-enum-record.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PUSH=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-enum-record.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PTR=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-enum-record.loft >o5 2>s5
+--- same o1 o5
+--- lacks s5
+leak
+not freed
+double free
+=== a_pushed_group_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/157-group-push.loft >o1 2>s1
+--- has o1
+g1 3 5.5 10.5
+g2 4 4 2 16
+g3 63
+g4 3 1 2 2
+g5 3 1 1
+g6 13 10 12 78
+g7 4 10.5
+g8 6 -0.25 -1 0
+g9 6 3 14
+g10 4 3 2 10
+g11 6
+g12 204
+group push ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/157-group-push.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_HEAP_RECORD_PUSH=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/157-group-push.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PUSH=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/157-group-push.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+=== a_base_read_per_pass_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-iteration-base.loft >o1 2>s1
+--- has o1
+w1 0 -7 155 135 250
+w2 33 4
+w3 60
+w4 8492
+w5 6204 3
+w6 4406 40 40
+w7 10 550
+w8 126 12
+w9 243
+w11 2540
+w12 1052
+w13 8571
+w14 96
+w15 180 2135
+w16 0 0 0
+w17 null 3 | -2.5 3
+w18 18
+iteration base ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-iteration-base.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PTR=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-iteration-base.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+=== a_read_of_a_join_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-join-read.loft >o1 2>s1
+--- has o1
+j1 10200 201
+j2 4950 45 45
+j3 80 57.5 52.5
+j4 294
+j6 2 5
+j7 102 9900
+j8 5 0
+j9 2450
+j10 3
+j11 4950
+j12 525 33 34
+join read ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-join-read.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_VECTOR_HOIST=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-join-read.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+=== a_lazy_buffer_answers_the_same_either_way
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/A0-lazy-buffer-cells.loft >o1 2>s1
+--- has o1
+a1 35 a2 15 10 a3 34 a4 2 105 a5 4 6 a6 3 a7 21
+a8 13 a9 4 a10 200 1 a11 18 a12 -1 -1 13 a13 0 9 4 a14 -1 0 114 214 -1 12
+a1 35 a2 15 10 a3 34 a4 2 105 a5 4 6 a6 3 a7 21
+a8 13 a9 4 a10 200 1 a11 18 a12 -1 -1 13 a13 0 9 4 a14 -1 0 114 214 -1 12
+a1 35 a2 15 10 a3 34 a4 2 105 a5 4 6 a6 3 a7 21
+a8 13 a9 4 a10 200 1 a11 18 a12 -1 -1 13 a13 0 9 4 a14 -1 0 114 214 -1 12
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/A0-lazy-buffer-cells.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_LAZY_BUFFER=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/A0-lazy-buffer-cells.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_LAZY_BUFFER=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/A0-lazy-buffer-cells.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+=== a_release_at_a_way_out_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-leaving-free.loft >o1 2>s1
+--- has o1
+q1 125 0 -1 235
+q2 3120
+q3 69
+q4 133 2 -18
+q56 101 201 -7 220 200 -1
+q7 102
+q8 5 408 0
+q9 111 -2 -2
+leaving free ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-leaving-free.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PTR=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-leaving-free.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+=== a_loop_that_tests_at_its_bottom_answers_the_same_either_way
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft >o1 2>s1
+--- has o1
+ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_ROTATE=1 --interpret <loft>/tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_VAR_ALIAS=1 --interpret <loft>/tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_ROTATE=1 LOFT_NO_LOOP_VAR_ALIAS=1 --interpret <loft>/tests/scripts/a-counted-loop-variable-shares-its-index-slot.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-loop-tests-at-its-bottom.loft >o5 2>s5
+--- same o1 o5
+--- lacks s5
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_ROTATE=1 --interpret <loft>/tests/scripts/a-loop-tests-at-its-bottom.loft >o6 2>s6
+--- same o1 o6
+--- lacks s6
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_VAR_ALIAS=1 --interpret <loft>/tests/scripts/a-loop-tests-at-its-bottom.loft >o7 2>s7
+--- same o1 o7
+--- lacks s7
+leak
+not freed
+double free
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_LOOP_ROTATE=1 LOFT_NO_LOOP_VAR_ALIAS=1 --interpret <loft>/tests/scripts/a-loop-tests-at-its-bottom.loft >o8 2>s8
+--- same o1 o8
+--- lacks s8
+leak
+not freed
+double free
+=== a_window_over_a_mint_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-mint-window.loft >o1 2>s1
+--- has o1
+m1 300 44850 90000 599
+m2 780 14 390 80 -500
+m3 3466
+m4 3132
+m4b 120 127140 21420
+m5 25 25 325 300 300
+m5b 25 25 650 300 300
+m6 4 16 20
+m7 12345678 36 210
+m10 -5 5
+m11 11 60 105
+m12 75 135
+m13 11295
+m14 332
+m15 1900 30
+mint window ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-mint-window.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PTR=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-mint-window.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PUSH=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-mint-window.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+=== a_nested_field_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-nested-field.loft >o1 2>s1
+--- has o1
+n1 5 21 15 15
+n2 20 7.5 0
+n3 42 301 707
+n4 78
+n5 33 15
+n6 3 2 50
+n8 316
+n9 39 9
+n11 30 22
+n12 30
+nested field ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-nested-field.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_NESTED_FIELD=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-nested-field.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_RECORD_PTR=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-nested-field.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+=== a_nested_literal_answers_the_same_either_way
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/C6-nested-literal-cells.loft >o1 2>s1
+--- has o1
+n1 3 45 n2 2 3 40 2 n3 8 5 -1 9 n4 40 20 1030
+n5 1 2 3 deep n6 4 n4 40 n7 7 2 old
+n1 3 45 n2 2 3 40 2 n3 8 5 -1 9 n4 40 20 1030
+n5 1 2 3 deep n6 4 n4 40 n7 7 2 old
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/C6-nested-literal-cells.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_NESTED_IN_PLACE=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/C6-nested-literal-cells.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_NESTED_IN_PLACE=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/C6-nested-literal-cells.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+=== a_window_over_pushes_answers_the_same_either_way
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/158-push-window.loft >o1 2>s1
+--- has o1
+w1 20000 600070000 30005 60002
+w2 1000 332840500 998008
+w3 100 2475 150 1300
+w4 103 4974 9 7 0 99
+w5 51 1275 50 2475
+w6 0 1 42
+w7 360 1560 3780
+w8 500 250000 250500 300 45150 10 55
+w9 51 4611686018427383906
+w10 200 2646900
+w11 10000
+w12 100 9900 3
+d1 51 2601
+d2 40 2340
+d3 60 37760 1829
+d4 40 2340
+d5 6 60 30 435 870
+d6 34 1683 50 174150
+d7 100 14850
+d8 50 2450
+a1 50 2450 1225 a2 50 2450 a3 4900 a4 50 39200
+b1 2 1225 50 2450 b2 40 18375
+s1 40 5472 45 5682 40
+s2 20 4 40
+s3 3 142
+s4 4 304 1072
+f1 64 2848 -50 139
+f2 64 2852160 -49998
+f3 64 2848 2016
+f4 64 2848 139
+r1 1375000 50000 24
+push window ok
+--- lacks s1
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-push-window.loft >o2 2>s2
+--- same o1 o2
+--- lacks s2
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_PUSH_WINDOW=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-push-window.loft >o3 2>s3
+--- same o1 o3
+--- lacks s3
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_PUSH_FILL=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-push-window.loft >o4 2>s4
+--- same o1 o4
+--- lacks s4
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_PUSH_HOIST=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-push-window.loft >o5 2>s5
+--- same o1 o5
+--- lacks s5
+leak
+not freed
+double free
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_GUARDED_CHAIN=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/158-push-window.loft >o6 2>s6
+--- same o1 o6
+--- lacks s6
+leak
+not freed
+double free
+=== a_local_handed_no_buffer_answers_the_same_either_way
+--- loft 0 LOFT_STORES=warn LOFT_WORK_BUFFER_NULL=1 --interpret <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >o1 2>s1
+--- has o1
+done
+--- lacks s1
+leak
+not freed
+double free
+=== a_reader_handed_no_buffer_answers_the_same_either_way
+--- loft 0 LOFT_STORES=warn LOFT_WORK_BUFFER_NULL=1 --interpret <loft>/tests/scripts/a-result-read-in-place-is-a-caller-buffer.loft >o1 2>s1
+--- has o1
+done
+--- lacks s1
+leak
+not freed
+double free

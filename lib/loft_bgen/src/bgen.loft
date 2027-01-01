@@ -2365,7 +2365,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     NdCallRef { var: _, args: _ } => true,
     _ => false,
   };
-  if call_ref && record_like(bs) {
+  if call_ref && record_like(bs) && env_variable("LOFT_NO_JOIN_OWN") == null {
     // `callref_join_first_bind`: a call through a function value that may answer one of
     // its arguments' stores.
     jb = own::named_join_base(own::ownership_of_with(g.b, g.ops, g.d, value, g.defs));
