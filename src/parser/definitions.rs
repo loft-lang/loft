@@ -446,7 +446,8 @@ impl Parser {
             // beside two on `Circle`) stayed a lone method outside it, so the set's
             // dispatcher named that variant's pairs uncovered and listed the rest as all
             // that was declared (`@FR-Disp-Dynamic`).
-            if !(at_variant && (at_enum || self.data.dispatches_past_receiver(&name, e_nr))) {
+            let set = self.data.overload_routines(&name);
+            if !(at_variant && (at_enum || self.data.dispatches_past_receiver(&set, e_nr))) {
                 continue;
             }
             let main = self.data.def_nr(&name);
@@ -796,17 +797,13 @@ impl Parser {
                 // method, so the enum still carries its NAME — membership, which is what
                 // brings `x.m(…)` to `select_method_def` and so to the set's own dispatcher
                 // (@FR-F-Recv: both spellings resolve alike).
-                if self
-                    .data
-                    .overload_set_owns_dispatch(&d.original_name(), *e_nr)
-                {
-                    let name = d.original_name().clone();
-                    if self.data.dispatches_past_receiver(&name, *e_nr)
-                        && !self
-                            .data
-                            .overload_routines(&name)
-                            .iter()
-                            .any(|r| self.data.def(*r).name.starts_with("f_"))
+                // (The scan runs over every file's definitions: the set is the one `d`'s own file
+                // names, as the enum's attribute above is asked of the enum.)
+                let name = d.original_name().clone();
+                let set = self.data.overload_routines_seen_by(d_nr as u32, &name);
+                if self.data.overload_set_owns_dispatch(&set, *e_nr) {
+                    if self.data.dispatches_past_receiver(&set, *e_nr)
+                        && !set.iter().any(|r| self.data.def(*r).name.starts_with("f_"))
                         && !members.contains(&(*e_nr, name.clone()))
                     {
                         members.push((*e_nr, name));
@@ -5765,7 +5762,7 @@ impl Parser {
             .filter_map(|&sup| {
                 let a_nr = self
                     .data
-                    .def_nr(&format!("{}.{name}", self.data.def(sup).name()));
+                    .def_nr_seen_by(sup, &format!("{}.{name}", self.data.def(sup).name()));
                 (a_nr != u32::MAX).then_some((sup, a_nr))
             })
             .collect();
@@ -5814,7 +5811,7 @@ impl Parser {
             .filter_map(|&iface| {
                 let a_nr = self
                     .data
-                    .def_nr(&format!("{}.{name}", self.data.def(iface).name()));
+                    .def_nr_seen_by(iface, &format!("{}.{name}", self.data.def(iface).name()));
                 (a_nr != u32::MAX).then_some((iface, a_nr))
             })
             .collect();

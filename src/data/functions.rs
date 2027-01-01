@@ -117,7 +117,7 @@ impl Data {
         Some(parts.join("#"))
     }
 
-    /// Does the author's overload set of `name` own its dispatch over the enum `e_nr`, so that
+    /// Does the author's overload set `routines` own its dispatch over the enum `e_nr`, so that
     /// @F20 synthesises no enum-level dispatcher for it (@PLN162)?  It does when the set
     /// carries a definition RECEIVING the enum (`hit(e: Entity, …)`, dense or `Entity?`) —
     /// `Disp-Fallback`'s most general type, the author's to write — or a FREE definition
@@ -127,18 +127,17 @@ impl Data {
     /// ([`Self::dispatches_past_receiver`]).  A `self`/`both` set with none of these keeps
     /// @F20's runtime dispatch.
     #[must_use]
-    pub fn overload_set_owns_dispatch(&self, name: &str, e_nr: u32) -> bool {
-        let routines = self.overload_routines(name);
+    pub fn overload_set_owns_dispatch(&self, routines: &[u32], e_nr: u32) -> bool {
         routines.iter().any(|&r| {
             self.def(r).name.starts_with("f_")
                 || self
                     .visible_params(r)
                     .first()
                     .is_some_and(|t| matches!(t.base(), Type::Enum(e, _, _) if *e == e_nr))
-        }) || self.dispatches_past_receiver(name, e_nr)
+        }) || self.dispatches_past_receiver(routines, e_nr)
     }
 
-    /// Does the overload set of `name` hold two definitions on ONE variant of `e_nr` that
+    /// Does the overload set `routines` hold two definitions on ONE variant of `e_nr` that
     /// differ in a later parameter (`hits(self: Circle, b: Circle)` beside `hits(self: Circle,
     /// b: Rect)`)?  Such a set dispatches past its receiver, which @F20's one-arm-per-variant
     /// dispatcher cannot say: it kept one definition per variant, took the later parameters
@@ -148,9 +147,9 @@ impl Data {
     /// `self: V` / `self: V?` pair is ONE definition per variant for this question, and so is
     /// a pair differing only in a later parameter's nullability, so neither is compared.
     #[must_use]
-    pub fn dispatches_past_receiver(&self, name: &str, e_nr: u32) -> bool {
+    pub fn dispatches_past_receiver(&self, routines: &[u32], e_nr: u32) -> bool {
         let mut seen: Vec<(u32, Option<String>)> = Vec::new();
-        for r in self.overload_routines(name) {
+        for &r in routines {
             let params = self.visible_params(r);
             let Some(Type::Reference(v, _)) = params.first().map(|t| t.base()) else {
                 continue;
@@ -171,6 +170,11 @@ impl Data {
     /// carries — or none when the name is no set.
     pub(crate) fn overload_routines(&self, name: &str) -> Vec<u32> {
         self.set_members(self.def_nr(name))
+    }
+
+    /// The same of the set `name` names in the file of definition `d` ([`Self::def_nr_seen_by`]).
+    pub(crate) fn overload_routines_seen_by(&self, d: u32, name: &str) -> Vec<u32> {
+        self.set_members(self.def_nr_seen_by(d, name))
     }
 
     /// The members of overload set `main`; none when it is no set.

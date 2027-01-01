@@ -4383,6 +4383,8 @@ use #count instead"
     /// `check_vector` — that registers `vector<integer>`'s own row, which a narrow element
     /// does not own and must not overwrite.
     pub(crate) fn format_vector_row(&mut self, cont: &Type) -> u16 {
+        // (A list of tuples a generic call answers can be the first place its tuple is named.)
+        self.data.ensure_tuple_defs(&mut self.lexer, cont);
         if let Some(narrow) = self.data.narrow_vector_content(cont, &mut self.database) {
             return self.database.vector(narrow);
         }
@@ -4398,6 +4400,9 @@ use #count instead"
             self.database.db_type(shape, &self.data)
         } else {
             let d_nr = self.data.type_def_nr(cont);
+            if !self.first_pass && self.data.is_tuple_def(d_nr) {
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, d_nr);
+            }
             self.data.def(d_nr).known_type()
         };
         if db_tp == u16::MAX {
