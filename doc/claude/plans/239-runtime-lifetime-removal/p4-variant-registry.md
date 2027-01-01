@@ -23,10 +23,10 @@ a call's modes are chosen together.  To check before S4 builds: whether a key of
 assumption can carry a mode for each of several parameters, and whether a twin's own calls
 are keyed again (closure under calls).
 
-**Open against the strict rules.**  A body compiled once per use is more than the one compiled version that
-[S12](../253-cycle-member-alone/strict-rules.md) allows across files, and the mode *by index, followed* has a
-form with one body ([two-names-one-record.md](two-names-one-record.md)).  No further mode is built before
-the owner has chosen there.
+**Overtaken for the modes that decide an answer** (owner).  A second form of a function is made for speed
+only ([the strict rules](../253-cycle-member-alone/strict-rules.md) § Under S12).  The modes *by index* and *by
+index, followed* become one body with a hidden value ([two-names-one-record.md](two-names-one-record.md)); for
+*moved* and *copied* the same question is asked when @PLN239 is planned again.  No further mode is built.
 
 ## The invariant
 

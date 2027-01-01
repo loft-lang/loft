@@ -5,8 +5,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # Two names for one record
 
-A design on trial.  Nothing of it is built in the compiler; the owner has to choose between the two
-shapes below.
+Decided in its direction (owner): one body, and no second form of a function for an answer.  Nothing of it is
+built in the compiler; § To show before it is built comes first.
 
 ## What goes wrong
 
@@ -59,6 +59,18 @@ one of several in a loop, or one that another call answers.
 Shape 2 keeps the term of @PLN241 that no program is refused to get a walk off the table, and it takes
 the place of the second compiled form *by index, followed*
 ([p4-variant-registry.md](p4-variant-registry.md)): one body serves both calls.
+
+## The same rule for an item handed with its list
+
+`spawn(v[1], v)` with `fn spawn(e: &Rec, all: vector<Rec>)`, where `spawn` makes `all` grow, calls a second
+form of `spawn` that takes the index (`@C193`).  Across two files that form cannot be made when the files are
+built one by one: the first build of a program answers right, and the next build of the same sources refuses
+the call.
+
+**It becomes the one body** (owner).  The caller always hands over the place of `e` in `all`, or none; the body
+tests that value after the growth.  Written out by hand it answers both calls right on both backends.  The
+same holds for every second form that decides an answer
+([the strict rules](../253-cycle-member-alone/strict-rules.md) § Under S12).
 
 ## What was tried
 
