@@ -42,6 +42,8 @@ pub(crate) struct OpenAssign {
     context: u32,
     /// The place written and what it names, on pass 2.
     to: Option<(Value, Path)>,
+    /// The member of a tuple written instead, which is no step of a [`Path`].
+    member: Option<Value>,
     side: Side,
     written: bool,
     /// The loop the assignment stands in, and where its right side can leave it
@@ -212,12 +214,14 @@ fn changes(data: &Data, stores: &Stores, from: u32, callee: u32, param: u16, res
 
 impl Parser {
     /// The right side of `to op …` is parsed next.
-    pub(super) fn open_assign(&mut self, to: &Value, op: &str) {
+    pub(super) fn open_assign(&mut self, place: &Value, op: &str) {
         let to = if self.first_pass {
             None
         } else {
-            path_of(to, &self.data).map(|p| (to.clone(), p))
+            path_of(place, &self.data).map(|p| (place.clone(), p))
         };
+        let member = (!self.first_pass && matches!(place.unspan(), Value::TupleGet(..)))
+            .then(|| place.clone());
         if let Some((_, (root, steps))) = &to {
             let here = self.context;
             for o in &mut self.open_assigns {
@@ -234,6 +238,7 @@ impl Parser {
         self.open_assigns.push(OpenAssign {
             context: self.context,
             to,
+            member,
             side: if op == "=" {
                 Side::First
             } else {
@@ -250,7 +255,7 @@ impl Parser {
         match self.open_assigns.last_mut() {
             Some(o) if o.side == Side::First => {
                 o.side = Side::Plain;
-                o.to.is_some()
+                o.to.is_some() || o.member.is_some()
             }
             _ => false,
         }
@@ -268,6 +273,57 @@ impl Parser {
             && super::fit::same_place(data, to, code)
         {
             o.side = Side::Compound;
+        }
+    }
+
+    /// Does the text from `at` name the variable `code` starts at?  A value that was refused
+    /// (`x = nope(y)`, an overload without a type to choose it) leaves the place it was to fill
+    /// in `code`, and its text names something else.
+    fn names_root_of(&self, code: &Value, at: &crate::lexer::Position) -> bool {
+        let mut root = code.unspan();
+        while let Value::Call(_, args) = root
+            && let Some(first) = args.first()
+        {
+            root = first.unspan();
+        }
+        let (Value::Var(v) | Value::TupleGet(v, _)) = root else {
+            return true;
+        };
+        let name = self.vars.name(*v).split('#').next().unwrap_or_default();
+        // (A captured name is a field of the closure's own record.)
+        name.starts_with("__")
+            || self
+                .lexer
+                .text_between(at, self.lexer.peek_pos())
+                .is_some_and(|text| {
+                    let text = text.trim_start_matches(['(', ' ']);
+                    text.strip_prefix(name).is_some_and(|rest| {
+                        !rest.starts_with(|c: char| c == '(' || c == '_' || c.is_alphanumeric())
+                    })
+                })
+    }
+
+    /// `@FR-E-Asgn` — the right side of a plain `=` is `code` and nothing more: when it is the
+    /// place itself the statement changes nothing.  A link (`x = &x`) and a value whose copy
+    /// takes a lease are given more than the value they had.
+    pub(super) fn warn_given_itself(
+        &mut self,
+        code: &Value,
+        tp: &Type,
+        at: &crate::lexer::Position,
+    ) {
+        let leases = || {
+            tp.base()
+                .heap_def_nr()
+                .is_some_and(|d| crate::lease::leases_whole(&self.data, d))
+        };
+        let same = self
+            .open_assigns
+            .last()
+            .and_then(|o| o.member.as_ref().or(o.to.as_ref().map(|(to, _)| to)))
+            .is_some_and(|to| super::advice::same_named(&self.data, to, code));
+        if same && !self.amp_pending && !leases() && self.names_root_of(code, at) {
+            self.warn_self_assign(at);
         }
     }
 

@@ -859,8 +859,7 @@ impl FreeSite {
 
 /// Every free in `op`, by the local it frees, with the `OpDistinctStore` guard of each THEN arm
 /// on the way.  A free buried in a statement is still a free of its local, so the walk goes
-/// through a call's arguments, an `if`'s arms (not its condition), a list's statements and a
-/// `Set`'s, `return`'s or drop's value.
+/// through every node: an arm of an `if`, a block that is a tuple's member, a condition.
 fn gather_frees(
     op: &Value,
     data: &Data,
@@ -900,6 +899,7 @@ fn gather_frees(
                 }
                 _ => None,
             };
+            gather_frees(cond, data, guards, out);
             let pushed = asked.is_some();
             if let Some(g) = asked {
                 guards.push(g);
@@ -910,20 +910,7 @@ fn gather_frees(
             }
             gather_frees(other, data, guards, out);
         }
-        Value::Block(bl) | Value::Loop(bl) => {
-            for stmt in &bl.operators {
-                gather_frees(stmt, data, guards, out);
-            }
-        }
-        Value::Insert(ops) => {
-            for stmt in ops {
-                gather_frees(stmt, data, guards, out);
-            }
-        }
-        Value::Set(_, inner) | Value::Return(inner) | Value::Drop(inner) => {
-            gather_frees(inner, data, guards, out);
-        }
-        _ => {}
+        other => other.for_each_child(&mut |c| gather_frees(c, data, guards, out)),
     }
 }
 

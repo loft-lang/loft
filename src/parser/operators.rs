@@ -439,6 +439,10 @@ impl Parser {
         if op == "=" && nr == self.declaring_const {
             return false;
         }
+        // (A bind after the block of a `const` name is another variable's, `@FR-B-Scope`.)
+        if op == "=" && self.bind_after_end.is_some_and(|(v, _)| v == nr) {
+            return false;
+        }
         // `@FR-I-LoopWord` — a loop word is a look at the loop's state: no write reaches it.
         if self.vars.is_loop_word(nr) {
             return true;
@@ -3048,8 +3052,11 @@ impl Parser {
         let operand_pos = *self.lexer.peek_pos();
         let assigned = self.first_operand();
         let mut current_type = self.parse_primary(var_tp, code, parent_tp);
-        if assigned && let Some((_, next)) = self.peek_binary_operator() {
-            self.opens_with_place(code, next);
+        if assigned {
+            match self.peek_binary_operator() {
+                Some((_, next)) => self.opens_with_place(code, next),
+                None => self.warn_given_itself(code, &current_type, &operand_pos),
+            }
         }
         let mut ceiling = OPERATORS.len();
         loop {
@@ -3761,6 +3768,7 @@ impl Parser {
                 );
                 let right_fact = std::mem::take(&mut self.operand_fact);
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
+                self.warn_compared_with_itself(operator, code);
                 if let Some((left, right_start)) = divided {
                     self.refuse_defaulted_divisor(operator, left, &right_start, false);
                 }
@@ -5475,8 +5483,15 @@ impl Parser {
         exit: Value,
     ) {
         let ret_stmt = exit;
-        // `@FR-N-Coal` (loft#3253): a collection literal is present, so the exit never runs.
-        if Self::is_collection_literal(code, lhs_type) {
+        // `@FR-N-Coal` (loft#3253): a collection literal is present, so the exit never runs, and
+        // so is a record that an inner `!` has asked about (`(ident(V { … })!)!`): asked again, its
+        // store went through a second temporary, and the buffer behind the first released it too.
+        if Self::is_collection_literal(code, lhs_type)
+            || (matches!(
+                lhs_type.base(),
+                Type::Reference(..) | Type::Enum(_, true, _)
+            ) && Self::is_asked_about(code))
+        {
             let unused = self.create_unique("ncr", lhs_type.peel_rewritten());
             self.vars.set_skip_free(unused);
             *ctp = lhs_type.clone();
@@ -6451,6 +6466,19 @@ impl Parser {
     fn is_never_absent(code: &Value) -> bool {
         match code.unspan() {
             Value::Block(bl) => matches!(bl.name, "ncr" | "Object" | "EnumUnitLit"),
+            _ => false,
+        }
+    }
+
+    /// Has a `!` or a `?? return` asked about `code` already: its "ncr" block, or a `??` whose
+    /// default is one (`f() ?? g()!`)?
+    fn is_asked_about(code: &Value) -> bool {
+        match code.unspan() {
+            Value::Block(bl) if bl.name == "ncc" => {
+                matches!(bl.operators.last().map(Value::unspan),
+                    Some(Value::If(_, _, default)) if Self::is_asked_about(default))
+            }
+            Value::Block(bl) => bl.name == "ncr",
             _ => false,
         }
     }
@@ -7987,6 +8015,7 @@ impl Parser {
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
             self.warn_ordering_of_a_nullable(operator, ctp, &second_type, op_pos);
+            self.note_compared_twice(code, &second_code, &second_pos);
             let right_amp = self.amp_identity.take().and_then(|amp| {
                 let end = self.lexer.peek_pos();
                 if amp.start == (second_pos.line, second_pos.pos) && amp.end == (end.line, end.pos)

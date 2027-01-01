@@ -946,7 +946,7 @@ impl Parser {
                     // function whether it's `self:` / `both:` / free-only;
                     // readers who don't know that land on "Unknown field
                     // vector.sum_of" without a hint.
-                    let free_nr = self.data.def_nr(&format!("n_{field}"));
+                    let free_nr = self.called_def(u16::MAX, &field);
                     let has_free_hint = free_nr != u32::MAX
                         && !self.data.def(free_nr).attributes().is_empty()
                         && self.data.attr_type(free_nr, 0).is_equal(&t);

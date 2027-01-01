@@ -242,6 +242,14 @@ pub fn reaches(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, rd: integ
   own::type_reaches_indexed(b, variants, t, rd, []) || own::names_a_part(b, variants, t, rd)
 }
 
+// The one direction: can a value of `t` hold a record of type `rd` itself?
+pub fn holds(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, rd: integer) -> boolean {
+  if len(variants) == 0 {
+    variants += own::variant_index(b);
+  }
+  own::type_reaches_indexed(b, variants, t, rd, [])
+}
+
 // Can a value of `t` carry a function, or another value whose captures the type does not name?
 // A `const` parameter of such a type writes nothing itself, and what it calls may.
 pub fn carries_a_function(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT) -> boolean {

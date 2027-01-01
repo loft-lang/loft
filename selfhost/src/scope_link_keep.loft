@@ -43,7 +43,6 @@ const COPIED = "inline_container";
 struct Facts {
   walker: scope_view_walk::VWCache,
   defs: own::Defs,
-  memo: vector<written_params::WrittenParamsMemo>,
   // Per function, the parameters it may move a list under (`loosely_moved`).
   loose: vector<Slots>
 }
@@ -84,7 +83,7 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) {
     return;
   }
   ops = own::ops_of(b);
-  facts = Facts { walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b, std_end)), defs: own::new_defs(), memo: [], loose: loosely_moved(b) };
+  facts = Facts { walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b, std_end)), defs: own::new_defs(), loose: loosely_moved(b) };
   for d in todo {
     f = scope_fn::copy_function(b.data.bodies[d]!.variables);
     facts.defs = own::function_defs(b, d, ops);
@@ -260,7 +259,7 @@ fn writes(b: ir::Bundle, facts: Facts, d: integer, j: integer) -> boolean {
     return false;
   }
   def = &b.data.definitions[d]!;
-  def.returned_ref || !def.attributes[j]!.constant && written_params::callee_written_params(b, d, facts.memo, []).contains(j)
+  def.returned_ref || !def.attributes[j]!.constant && written_params::callee_written_params(b, d, facts.walker.cw_done, facts.walker.cw_mask).contains(j)
 }
 
 // `n` with the links under an element read marked.  Looks through what hands the element on: a
@@ -447,11 +446,10 @@ fn loosely_moved(b: ir::Bundle) -> vector<Slots> {
     }
   }
   // A function placed from its header has no body here: what it writes stands for what it moves.
-  memo: vector<written_params::WrittenParamsMemo> = [];
   for x in fed {
     d = x#index;
     if len(x.by) > 0 && (b.data.answers_elsewhere[d] ?? 0) > 0 && !binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!) {
-      for p in written_params::callee_written_params(b, d, memo, []) {
+      for p in own::placed_numbers(b, d, "writes") ?? [] {
         note_moved(out, work, d, p);
       }
     }
@@ -582,7 +580,7 @@ fn mark_reads_beside_moves(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::F
   if len(found_n) == 0 {
     return code;
   }
-  written = scope_acting_links::written_places(b, t, f, facts.memo);
+  written = scope_acting_links::written_places(b, t, f, facts.walker);
   link_holders = [for _ in t.nodes { -1 }];
   any_kept = false;
   for i in 0..len(found_n) {

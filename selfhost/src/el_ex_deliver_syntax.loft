@@ -159,7 +159,7 @@ fn syntax_value_call(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
     }
   }
   if v < 0 && tp is TyVoid && exits_fill_the_buffer() {
-    gd = el::def_nr(e, "n_{nm}");
+    gd = el::named_fn(e, nm);
     if gd >= 0 {
       gdef = el::def(e, gd);
       gret = gdef.returned[0] ?? ir::TyVoid;

@@ -21,7 +21,6 @@ use store_records_hosted;
 use store_records_decide;
 use store_records_join::*;
 use store_records_call;
-use scope_tuple_fn_mirror;
 
 struct ShadowItem {
   body: ir::Node,
@@ -364,7 +363,7 @@ fn bind_members_of(r: Run, st: State, t: integer, from: integer) {
 // (`if c { out = t.0 }`) ended the record on none.
 fn mirror_takes_over(r: Run, st: State, x: integer, val: ir::Node) {
   k = match binds::unspan_node(val) { NdTupleGet { var: t, idx: i } => member_key(t, i), _ => null };
-  if k == null || !scope_tuple_fn_mirror::is_mirror(r.b.data.bodies[r.d_nr]!.variables, x) {
+  if k == null || !binds::is_mirror(r.b.data.bodies[r.d_nr]!.variables, x) {
     return;
   }
   for info in st.stores {

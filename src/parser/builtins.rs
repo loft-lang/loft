@@ -327,8 +327,7 @@ impl Parser {
     ) -> (u32, Type, Vec<Value>, Vec<Type>) {
         // Resolve function name: try n_<name> first (user function convention).
         let mut d_nr = {
-            let prefixed = format!("n_{first_id}");
-            let nr = self.data.def_nr(&prefixed);
+            let nr = self.called_def(u16::MAX, first_id);
             if nr == u32::MAX {
                 self.data.def_nr(first_id)
             } else {
@@ -431,7 +430,7 @@ impl Parser {
         if !self.first_pass && matches!(self.data.def_type(d_nr), DefType::Generic) {
             let mut types = vec![elem_tp.clone()];
             types.extend(extra_types.iter().cloned());
-            let inst = self.try_generic_instantiation(u16::MAX, first_id, &types);
+            let inst = self.try_generic_instantiation(d_nr, first_id, &types);
             if inst != u32::MAX {
                 d_nr = inst;
             }
@@ -617,7 +616,7 @@ impl Parser {
         let ret_type = if matches!(self.data.def_type(d_nr), DefType::Generic) {
             let mut types = vec![elem_tp.clone()];
             types.extend(extra_types.iter().cloned());
-            let predicted = self.predict_generic_return_type(u16::MAX, first_id, &types);
+            let predicted = self.predict_generic_return_type(d_nr, first_id, &types);
             if predicted.is_unknown() {
                 self.data.def(d_nr).returned().clone()
             } else {

@@ -727,7 +727,8 @@ avoiding an interior-sub-slice lifetime that neither backend models cleanly.
                  block's `}`.  A read of it after the `}` is refused (`local-out-of-scope`),
                  also when every arm binds it.  A bind after the `}` starts a new binding in
                  the enclosing block, which may have ANOTHER TYPE than the ended one and
-                 ends with that block (owner ruling, loft#1700).  A loop variable (and a destructured `for (a, b)`'s
+                 ends with that block (owner ruling, loft#1700); that the ended one was a
+                 link or `const` is of that one, and not of the new.  A loop variable (and a destructured `for (a, b)`'s
                  binders) is bound by its `for` header into the loop's BODY, and ends with
                  it.  A `match` arm's PATTERN binds its names into that arm — its guard and
                  its body — and they end with it, whatever a later arm or `match` binds

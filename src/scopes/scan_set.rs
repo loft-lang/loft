@@ -2130,7 +2130,7 @@ impl Scopes<'_> {
                 self.moved_temps.push((ov, t));
             }
         }
-        self.move_discharged_literals(v, ov, value, function);
+        self.move_discharged_literals(v, ov, value, &scanned, function, data);
         // @PLN239 P3 S5 (A2) — an arm that reads a projection out of a lifted call (`d = if c {
         // mk(5).x } else { fresh(6) }`) leaves `d` naming the lift's store on that path, and `d`
         // owns what the other arms hand it.  The lift MOVES into `d` — reset behind the bind,
@@ -2429,17 +2429,20 @@ impl Scopes<'_> {
         // where it does, the lift frees that store and the local lets go of it (a bare `Null`,
         // which displaces nothing it owns).  Either way the local holds the sentinel when the
         // code generator's own displaced free runs, so that free has nothing left to release.
-        let lifts: Vec<u16> = if crate::keys::lift_view_guard() {
-            self.lift_viewers
-                .get(&v)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|&l| l != v)
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // A tuple names no store of its own: the release of each member asks that member's
+        // claimants.
+        let lifts: Vec<u16> =
+            if crate::keys::lift_view_guard() && !matches!(function.tp(v).base(), Type::Tuple(_)) {
+                self.lift_viewers
+                    .get(&v)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&l| l != v)
+                    .collect()
+            } else {
+                Vec::new()
+            };
         if transition_free.is_none()
             && was_in_scope
             && !lifts.is_empty()
@@ -3732,12 +3735,21 @@ impl Scopes<'_> {
     /// bound from it (loft#3525): the buffer it was built in is reset behind the bind of `ov`.
     /// The temporary it passed through hands its store on too, so it does not answer for the
     /// buffer of a call in an arm beside the literal, and that buffer is not kept for reuse.
-    fn move_discharged_literals(&mut self, v: u16, ov: u16, value: &Value, function: &Function) {
+    fn move_discharged_literals(
+        &mut self,
+        v: u16,
+        ov: u16,
+        value: &Value,
+        scanned: &Value,
+        function: &mut Function,
+        data: &Data,
+    ) {
         // @FR-O-Proxy asks free — only a `v` that owns releases what moves in.
         if function.is_skip_free(v) || !function.tp(v).depend().is_empty() {
             return;
         }
-        let (buffers, temps) = discharged_literals(value, function);
+        let (mut buffers, temps) = discharged_literals(value, function);
+        self.discharged_answers(v, scanned, function, data, &mut buffers, &temps);
         if buffers.is_empty() {
             return;
         }
@@ -3748,6 +3760,73 @@ impl Scopes<'_> {
         }
         for t in temps {
             self.witness_buffer.remove(&t);
+        }
+    }
+
+    /// `@FR-H-Move` — [`discharged_literals`] of the calls that hand back the record written out as
+    /// their argument (`ident(V { … })!`): the temporary of the discharge then holds that record's
+    /// store.  Read off the scanned value, where the bind of the temporary stands as it is lowered:
+    /// one that copies the call's answer (`bind_lowering::first_arm`) leaves the record its buffer's.
+    /// A bind of `v` that would copy out of that buffer (a work-ref is null from the function's
+    /// entry, so this bind is its second) takes the store too: the temporary is marked as taken.
+    fn discharged_answers(
+        &self,
+        v: u16,
+        scanned: &Value,
+        function: &mut Function,
+        data: &Data,
+        buffers: &mut Vec<u16>,
+        temps: &[u16],
+    ) {
+        if crate::keys::env_set("LOFT_NO_DISCHARGED_LITERAL_MOVE") {
+            return;
+        }
+        let copied = function
+            .label(v)
+            .starts_with("__ref_")
+            .then(|| crate::bind_lowering::join_base_c(data, self.d_nr, function, scanned, v))
+            .flatten();
+        let direct = discharge_temp(scanned).map(|(_, t)| t);
+        let mut taken = Vec::new();
+        scanned.walk(&mut |n| {
+            let Some((b, tail)) = discharge_temp(n) else {
+                return;
+            };
+            // One in an argument answers the call, not `v`.
+            if !temps.contains(&tail) {
+                return;
+            }
+            for op in &b.operators {
+                op.walk(&mut |m| {
+                    let Value::Set(x, held) = m else {
+                        return;
+                    };
+                    if *x != tail
+                        || crate::bind_lowering::first_arm(data, self.d_nr, function, tail, held)
+                            .holds_own_store()
+                    {
+                        return;
+                    }
+                    let mut answers = Vec::new();
+                    answered_calls(held, &mut answers);
+                    for w in answers
+                        .into_iter()
+                        .filter_map(|a| delivered_work_ref(a, function, data))
+                    {
+                        let joined = copied == Some(w);
+                        if buffers.contains(&w) || (joined && direct != Some(tail)) {
+                            continue;
+                        }
+                        if joined {
+                            taken.push(tail);
+                        }
+                        buffers.push(w);
+                    }
+                });
+            }
+        });
+        for t in taken {
+            function.set_join_moved(t);
         }
     }
 
@@ -4200,6 +4279,41 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
     }
     if !crate::keys::env_set("LOFT_NO_MOVED_JOIN_DEFAULT_FREE") {
         walk(set, resets, data);
+    }
+}
+
+/// The block of a discharge (`e!`, `e ?? return`) and the temporary it answers.
+fn discharge_temp(n: &Value) -> Option<(&crate::data::Block, u16)> {
+    match n.unspan() {
+        Value::Block(b) if b.name == "ncr" => match b.operators.last()?.unspan() {
+            Value::Var(t) => Some((b, *t)),
+            _ => None,
+        },
+        // The scan leaves what it hoists ahead of the block.
+        Value::Insert(ops) => ops.last().and_then(discharge_temp),
+        _ => None,
+    }
+}
+
+/// The calls `v` may be the answer of, through the arms and blocks it ends in.
+fn answered_calls<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
+    match v.unspan() {
+        Value::If(_, yes, no) => {
+            answered_calls(yes, out);
+            answered_calls(no, out);
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                answered_calls(last, out);
+            }
+        }
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                answered_calls(last, out);
+            }
+        }
+        call @ Value::Call(..) => out.push(call),
+        _ => {}
     }
 }
 

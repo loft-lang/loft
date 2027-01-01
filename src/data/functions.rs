@@ -1357,7 +1357,7 @@ impl Data {
         } else {
             // The definition being declared: the source's own first (`@FR-F-Std` — a program's
             // `fn` under a private stdlib name is its own, not the stdlib's).
-            let d_nr = self.own_or_std(&format!("n_{fn_name}"));
+            let d_nr = self.written_nr(&format!("n_{fn_name}"));
             if d_nr != u32::MAX {
                 return d_nr;
             }

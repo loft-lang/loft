@@ -151,7 +151,15 @@ pub fn cover_of(e: el::El, pn: integer, t: ir::TypeT) -> Cover {
         _ => literal_cover(e, le!)
       }
     },
-    PRange { lo, hi, inclusive } => if lo == null || hi == null { CvPart } else { range_cover(literal_cover(e, lo!), literal_cover(e, hi!), inclusive) },
+    PRange { lo, hi, inclusive } => {
+      if lo == null {
+        if hi == null { CvPart } else { open_start_cover(literal_cover(e, hi!), inclusive) }
+      } else if hi == null {
+        open_end_cover(literal_cover(e, lo!))
+      } else {
+        range_cover(literal_cover(e, lo!), literal_cover(e, hi!), inclusive)
+      }
+    },
     _ => CvPart
   }
 }
@@ -248,13 +256,35 @@ fn range_cover(low: Cover, high: Cover, inclusive: boolean) -> Cover {
   CvPart
 }
 
+// The ends of a range pattern that leaves one open (`@FR-P-Range`).
+const LEAST = -9223372036854775807;
+const MOST = 9223372036854775807;
+const LEAST_DECIMAL = -1.7976931348623157e308;
+const MOST_DECIMAL = 1.7976931348623157e308;
+
+fn open_start_cover(high: Cover, inclusive: boolean) -> Cover {
+  match high {
+    CvSpan { chars, hi } => CvSpan { chars: chars, lo: LEAST, hi: if inclusive { hi } else { hi - 1 } },
+    CvDecimals { to } => CvDecimals { from: LEAST_DECIMAL, to: to, closed: inclusive },
+    _ => CvPart
+  }
+}
+
+fn open_end_cover(low: Cover) -> Cover {
+  match low {
+    CvSpan { chars, lo } => CvSpan { chars: chars, lo: lo, hi: MOST },
+    CvDecimals { from } => CvDecimals { from: from, to: MOST_DECIMAL, closed: true },
+    _ => CvPart
+  }
+}
+
 // What a pattern takes, near enough to how the source spells it for a reader to know it.
 fn shown(c: Cover) -> text {
   match c {
     CvEvery => "_",
     CvPart => "…",
-    CvSpan { chars, lo, hi } => if chars { shown_range("'{lo as character}'", "'{hi as character}'", true) } else { shown_range("{lo}", "{hi}", true) },
-    CvDecimals { from, to, closed } => shown_range("{from}", "{to}", closed),
+    CvSpan { chars, lo, hi } => shown_range(if lo == LEAST { "" } else { one_shown(chars, lo) }, if hi == MOST { "" } else { one_shown(chars, hi) }, true),
+    CvDecimals { from, to, closed } => shown_range(if from == LEAST_DECIMAL { "" } else { "{from}" }, if to == MOST_DECIMAL { "" } else { "{to}" }, closed),
     CvText { s } => "\"{s}\"",
     CvAny { covers } => shown_all(covers, " | "),
     CvTuple { cells } => "({shown_all(cells, \", \")})",
@@ -270,8 +300,13 @@ fn shown_all(covers: vector<Cover>, sep: text) -> text {
   of.join(sep)
 }
 
+fn one_shown(chars: boolean, n: integer) -> text {
+  if chars { "'{n as character}'" } else { "{n}" }
+}
+
+// (An open end is shown as nothing.)
 fn shown_range(lo: text, hi: text, closed: boolean) -> text {
-  if lo == hi { lo } else { "{lo}..{if closed { \"=\" } else { \"\" }}{hi}" }
+  if lo == hi { lo } else { "{lo}..{if closed && hi != \"\" { \"=\" } else { \"\" }}{hi}" }
 }
 
 // Does `a` take every value `b` takes?  Answered pattern against pattern: what `a` and a third take
