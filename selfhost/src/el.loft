@@ -1944,8 +1944,7 @@ fn reset_el_part3(dst: El, src: El) {
   dst.walk_replace = src.walk_replace;
   dst.walk_calls = src.walk_calls;
   dst.walk_marked = src.walk_marked;
-  dst.followed_forms = src.followed_forms;
-  dst.form_writer = src.form_writer;
+  dst.forms = src.forms;
   dst.pass1_ended = src.pass1_ended;
   dst.unsettled_calls = src.unsettled_calls;
   dst.ret_site_unsettled = src.ret_site_unsettled;
