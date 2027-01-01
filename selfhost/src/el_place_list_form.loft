@@ -54,9 +54,12 @@ pub fn make_list_forms(e: el::El) {
 
 // What `d` does to the element `list` names, given the number `k` for parameter `p`; -1 for none.
 fn effect_with(e: el::El, d: integer, list: Handed, p: integer, k: integer) -> FollowEffect {
-  numbers: vector<integer?> = [for a in el::def(e, d).attributes { if a#index == p { k } else { null } }];
+  given = given_nothing(len(el::def(e, d).attributes));
+  if p >= 0 && p < len(given.numbers) {
+    given.numbers[p] = k;
+  }
   seen: vector<text> = [];
-  callee_effect(e, d, numbers, [list], seen)
+  callee_effect(e, d, given, [list], seen)
 }
 
 // `list`, its element named by the position `at`.

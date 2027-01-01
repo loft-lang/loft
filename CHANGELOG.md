@@ -83,9 +83,9 @@ A whole number given to a `float` member is converted; it read `0` before (loft#
 `pick(e, 0).l[grow(e, 0)] = 9` and `pick(e, 0).h[4] = R { a: 4, l: grow(e, 9) }` compiled and were lost.  `pick` runs first and
 once, and the write lands in the element it answered, also where the right side inserts in front of it, removes one
 before it or reverses the list.  A `pick` whose answers name different places (`if a { e.ds[0]! } else { e.ds[1]! }`)
-has no such place to follow: a key that moves the list is refused there, and `k = grow(e, 1);` goes first.  So is a
-removal by key, `pick(e, 0).h[grow(e, 1)] = null`, a link to the place, and a write into a list that shares its
-records with a hash, an index or a sorted, for its key and for its value.  A read,
+has no such place to follow: a key that moves the list is refused there, and `k = grow(e, 1);` goes first.  A
+removal by key, a link to the place, `r = &pick(e, 0).c[grow(e, 1)]!`, and a write into a list that shares its
+records with a hash, an index or a sorted go the same way.  A read,
 `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found.  Beside a `sort` a write lands in the element that
 stands there afterwards: take the value first, `v = f(e);`.
 
@@ -250,15 +250,16 @@ for a removal, a reverse and an insert, in the line itself or in the functions i
 removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
 an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
-Not covered yet: a function that is handed a function value and calls it, `v[1].n = g(v, one)`.  There the write still
-lands in the record that stands at position 1 afterwards.  Take the value first there too.
+A function that is handed a function and calls it, `v[1].n = g(v, one)`, is followed where the call names that function.
+Not covered: a function value the program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
+the list.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
 
 **A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
 with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
 `d#index` now follow their element, as they do beside an insert in the body itself, whatever the function was
 handed: the list, the record that holds it, or a function value.  A function that removes one element through
 the record is followed too; one that sorts, reverses, or both inserts and removes is not, nor is one that calls a
-function value it was handed: `d` is a copy after it.  A program that
+closure that captured the list: `d` is a copy after it.  A program that
 relied on `d` being a copy says so with a name: `c = d; f(e); c.n = 9;`.
 
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
@@ -1267,6 +1268,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A link can name a place below an element read with `!`.**  `r = &e.ds[0]!.c[1]!` and `n = &e.ds[0]!.id` were refused as
+"not an addressable operand"; they link the field, and stop the program where the element is missing (loft#3532).
+
+**A function that answers a place read with `!` answers that place.**  With
+`fn second(h: H) -> &integer { h.l[1]! }`, `second(h) = 9` wrote into another field of `h`; it writes the element now, as
+without the `!`.  The same holds for a text, a float, a field of `h.r[i]!` and `h.o!` (loft#3580).
 
 **A list built from a slice of itself in a loop keeps its items.**  `v = [for t in v[0..len(v) - 1] { t }]` inside a
 loop gave an empty list from the second round on, with any form of slice, and said nothing (loft#3665).

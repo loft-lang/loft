@@ -161,7 +161,8 @@ a record before `front` ran, and names the new one afterwards. The element lies 
 A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes, so no address of it
 stands. There the position moves with the element, as a walk's `x#index` does ((I-Index), iteration.md): the
 compiler keeps it in a local and writes its change beside the insert or the removal. A function that makes the
-move runs in a form that is handed the position and moves it (`parser::place_follow`). For a function of another
+move runs in a form that is handed the position and moves it (`parser::place_follow`). Where it calls a function
+it was handed (`run(e, front)`), the call says which one that is, and the form is one for that function. For a function of another
 file that form is in the file's header, one for each list in plain fields of a parameter that the function's own body
 moves (`parser::place_follow::list_forms`); for any other the program is built whole. A write whose operands
 move nothing has no such local. What is not followed yet is D-op-29.
@@ -755,9 +756,9 @@ drift apart; verified both backends —
 - **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
   the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
   `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
-  called; and where the operand moves the list a member of a linked group is itself written in.  Behind a `-> &τ`
-  call with an effect of its own these are refused instead of followed, where the key or the value moves the list:
-  a removal by key (`pick(e, 0).h[grow(e, 1)] = null`), a link to the place, and a write into a list of a linked group.
+  called, is a closure that captured the list, or is a closure handed on that moves the list it is given
+  (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); and where the operand moves the list a member of a linked
+  group is itself written in.  A `-> &τ` call with an effect of its own that answers no one path is refused there.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

@@ -138,7 +138,9 @@ mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
 mod acting_links;
-pub(crate) use acting_links::{GROUP_ELEM_WRITE, GROUP_WRITE, choose_group_writes};
+pub(crate) use acting_links::{
+    GROUP_ELEM_WRITE, GROUP_WRITE, HELD as CALLED_RECORD, choose_group_writes,
+};
 mod held_answer;
 mod held_places;
 mod link_keep;

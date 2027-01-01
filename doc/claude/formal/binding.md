@@ -134,7 +134,8 @@ parameters, and calling it stands for that place everywhere. There is no `&` ope
                      `-> &τ` call, B-RefType-Return).  An lvalue asserted present
                      (`x = &v[i]!`, N-Present) is one: the bind links the lvalue, then
                      halts where it is absent, and the rest of the block reads `x`
-                     present, as after a guard (N-Guard).
+                     present, as after a guard (N-Guard).  What lies below one
+                     (`x = &v[i]!.f`) is an lvalue too: the check runs at the bind.
   (B-Ref-Source)     a link is made of a local, of a part, or of a link — never of a
                      parameter that is not `&`, a loop variable or a pattern capture,
                      whole: not by a bind (`l = &p`, `l: &τ = p`), an argument to a `&`

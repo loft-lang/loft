@@ -20,6 +20,7 @@ use el_walk_rec;
 use ir_pass_tree;
 use own;
 use per_file;
+use scope_acting_links;
 use scope_by_index;
 use scope_fn;
 use scope_held_places;
@@ -47,7 +48,9 @@ struct Writes {
   has_at: boolean,
   at: ir::Position,
   body: FollowBody,
-  changed: boolean
+  changed: boolean,
+  // A group write that stands in the list walked last was followed with the record it lies in.
+  group_done: boolean
 }
 
 fn op(e: el::El, name: text, args: vector<ir::Node>) -> ir::Node {
@@ -212,9 +215,10 @@ pub fn fix_up(e: el::El, f: &ir::Function, code: ir::Node, follow: el_walk_rec::
 fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow: el_walk_rec::FollowPlace, body: FollowBody) -> ir::Node {
   args: vector<ir::Node> = match node { NdCall { args } => args, NdCallRef { args } => args, _ => return node };
   // A callee that leaves the lists as they are stays as it is.
-  none: vector<integer?> = [for _ in args { null }];
+  gives = given_nothing(len(args));
+  gives.functions = handed_functions(e, ev.d, args, follow, body);
   seen: vector<text> = [];
-  does = callee_effect(e, ev.d, none, ev.handed, seen);
+  does = callee_effect(e, ev.d, gives, ev.handed, seen);
   if does.why != "" {
     note_unwritten(f, does.why);
     return node;
@@ -224,7 +228,7 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
   }
   match node {
     NdCallRef { var } => {
-      record = el_walk_places::lookup_fnref_targets(body.targets, var)[0]!.clos_var;
+      record = el_walk_places::lookup_fnref_targets(body.targets, var)[0]?.clos_var ?? 65535;
       if record != 65535 {
         args += [node_var(record)];
       }
@@ -246,7 +250,7 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
     given = given[0..1];
     form = list_form(e, ev.d, list!);
   } else {
-    form = followed_form(e, ev.d, ev.handed, follow, from);
+    form = followed_form(e, ev.d, ev.handed, follow, from, does.by_handed, gives.functions);
   }
   if follow_report() {
     eprintln("[place follow] {op_name(e, form)} of {el::def(e, form).position.file}");
@@ -293,21 +297,30 @@ fn call_form(e: el::El, f: &ir::Function, form: integer, args: vector<ir::Node>,
 
 // The form of `d` that keeps the indices of the place it reaches through `handed`: they arrive by `&` behind
 // the parameters the program wrote, one for each level from `from` on.
-fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) -> integer {
+fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer, by_handed: boolean, functions: vector<integer>) -> integer {
   name = "{el::def(e, d).name}@pf";
   for h in handed {
     name += spelled(h);
   }
-  form_named(e, d, name, handed, follow, from)
+  // A function handed to `d` that makes a move is called by its own followed form, so the form of `d` is one
+  // for that function.
+  if by_handed {
+    for g in functions {
+      if g >= 0 {
+        name += "_g{g#index}_" + (if g == REACHES_NOTHING { "any" } else { el::def(e, g).name });
+      }
+    }
+  }
+  form_named(e, d, name, handed, follow, from, functions)
 }
 
 // The form of `d` that follows an element of `list`, made where it is not there yet.
 pub fn list_form(e: el::El, d: integer, list: Handed) -> integer {
-  form_named(e, d, list_form_name(e, d, list), [list], list.below, 0)
+  form_named(e, d, list_form_name(e, d, list), [list], list.below, 0, [])
 }
 
 // The form of `d` called `name`, made where it is not there yet.
-fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) -> integer {
+fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer, functions: vector<integer>) -> integer {
   orig = el::def(e, d);
   known = el::source_nr(e, orig.source, el::made_key(name, orig.made));
   if known >= 0 {
@@ -328,6 +341,7 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
   code = el_ir::clone_node(body_of(e, form));
   vars = scope_fn::copy_function(el::body(e, form).variables);
   body = body_facts(e, vars, code);
+  body.functions = given_functions(el_walk_places::fn_arguments(vars)[0..first], functions);
   for h in handed {
     under = h.below;
     if under.root >= first {
@@ -372,7 +386,7 @@ fn follow_function(e: el::El, d: integer) {
     return;
   }
   vars = scope_fn::copy_function(def_body.variables);
-  w = Writes { function: d, line: def.position.line, has_at: false, at: ir::Position { ..def.position }, body: body, changed: false };
+  w = Writes { function: d, line: def.position.line, has_at: false, at: ir::Position { ..def.position }, body: body, changed: false, group_done: false };
   before: vector<ir::Node> = [];
   code = follow_writes_in(e, vars, el_ir::clone_node(def_body.code[0]!), before, true, w);
   if w.changed {
@@ -434,7 +448,7 @@ fn has_a_moved_place(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) 
     }
   }
   match n {
-    NdSet { var, inner } => (is_link(f, var)) && may_move(effect_of_indices(e, f, inner, body)),
+    NdSet { var, inner } => is_link(f, var) && (owes_a_path(e, f, inner, [], body) || may_move(effect_of_indices(e, f, inner, body))),
     NdCall => write_may_move(e, f, n, body),
     NdBlock { block: b } => {
       list = b[0]!.operators;
@@ -476,6 +490,10 @@ fn write_may_move(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) -> 
 fn holds_a_moved_place(e: el::El, f: ir::Function, list: vector<ir::Node>, body: FollowBody) -> boolean {
   for s in list {
     held = held_place(f, s);
+    called = called_record(f, s);
+    if called >= 0 && owes_a_path(e, f, called_path(e, s), list[s#index + 1..len(list)], body) {
+      return true;
+    }
     if held >= 0 && owes_a_path(e, f, held_value(s), list[s#index + 1..last_use(list, held) + 1], body) {
       return true;
     }
@@ -505,9 +523,9 @@ fn follow_writes_in(e: el::El, f: &ir::Function, n: ir::Node, before: &vector<ir
     NdBlock { block: b } => {
       nm = b[0]!.name;
       ops = follow_list(e, f, b[0]!.operators, w);
-      done = GroupWrite { list: ops, why: "", made: false };
-      if nm == "insert" || nm == "group_elem_remove" {
-        done = follow_group(e, f, ops, w);
+      done = GroupWrite { list: ops, why: "", made: w.group_done };
+      if !done.made && (nm == "insert" || nm == "group_elem_remove") {
+        done = follow_group(e, f, ops, false, w);
       }
       bl = b[0]!;
       bl.operators = done.list;
@@ -519,7 +537,10 @@ fn follow_writes_in(e: el::El, f: &ir::Function, n: ir::Node, before: &vector<ir
       bl.operators = follow_list(e, f, b[0]!.operators, w);
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: follow_group(e, f, follow_list(e, f, items, w), w).list },
+    NdInsert { items } => {
+      ops = follow_list(e, f, items, w);
+      ir::NdInsert { items: if w.group_done { ops } else { follow_group(e, f, ops, false, w).list } }
+    },
     NdIf { cond, t, f: other } => {
       test = follow_writes_in(e, f, cond, before, false, w);
       then = follow_arm(e, f, t, w);
@@ -565,7 +586,7 @@ fn follow_list(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes) -
   }
   w.has_at = outer;
   w.at = outer_at;
-  follow_held_places(e, f, out, w)
+  follow_held_places(e, f, name_called_records(e, f, out, w), w)
 }
 
 // A place with its indices in variables, or the reason it has none.
@@ -786,6 +807,72 @@ fn effect_of_held(e: el::El, f: ir::Function, list: vector<ir::Node>, at: intege
   out
 }
 
+// The name a group write behind a call that answers a link holds its record in
+// (`el_group::hold_calling_place`), where `s` sets one; -1 for none.
+fn called_record(f: ir::Function, s: ir::Node) -> integer {
+  match el_ir::unspan(s) { NdSet { var } => if scope_fn::fn_label(f, var).starts_with(scope_acting_links::HELD) { var } else { -1 }, _ => -1 }
+}
+
+// The path to the record `s` holds: the record itself, not a first field of it.
+fn called_path(e: el::El, s: ir::Node) -> ir::Node {
+  path = held_value(s);
+  match el_ir::unspan(path) {
+    NdCall { def_nr, args } => if op_name(e, def_nr) == "OpGetField" && len(args) > 1 && match el_ir::unspan(args[1]!) { NdInt { n } => n == 0, _ => false } { args[0]! } else { path },
+    _ => path
+  }
+}
+
+// `called_record`: written as its path where the call is owed its turn or the record moves, so every member
+// finds it where it is then.
+fn name_called_records(e: el::El, f: &ir::Function, given_list: vector<ir::Node>, w: Writes) -> vector<ir::Node> {
+  list = given_list;
+  at = 0;
+  w.group_done = false;
+  #ends "each round goes past the statement it looked at, or past what it put in its place"
+  while at < len(list) {
+    held = called_record(f, list[at]!);
+    if held < 0 {
+      at += 1;
+      continue;
+    }
+    front: vector<ir::Node> = [];
+    behind = list[at + 1..len(list)];
+    named = linked_place(e, f, called_path(e, list[at]!), behind, front, w);
+    if named.why != "" {
+      at += 1;
+      continue;
+    }
+    // What the write binds by that record names its place from here on.
+    holds_now(e, f, w.body, held, named.node);
+    // A group write that stands in this list itself begins behind what finds the record.
+    until = last_use(behind, held) + 1;
+    behind = [for s in behind { if el_ir::reads_var(s, held) { named_group(e, f, el_ir::replace_var(s, held, named.node), w) } else { s } }];
+    write = follow_group(e, f, behind[0..until], true, w);
+    if write.made {
+      w.group_done = true;
+    }
+    list = list[0..at] + front + write.list + behind[until..len(behind)];
+    at += len(front);
+  }
+  list
+}
+
+// `n`, walked before the record it writes to had a path.
+fn named_group(e: el::El, f: &ir::Function, n: ir::Node, w: Writes) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: named_group(e, f, inner, w) },
+    NdInsert { items } => ir::NdInsert { items: follow_group(e, f, items, true, w).list },
+    NdBlock { block: b } => {
+      bl = b[0]!;
+      if bl.name == "insert" || bl.name == "group_elem_remove" {
+        bl.operators = follow_group(e, f, bl.operators, true, w).list;
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    _ => n
+  }
+}
+
 // `__place = <the place>; …`, a place its write names more than once: found again at each use where what runs
 // between moves its element.
 fn follow_held_places(e: el::El, f: &ir::Function, given_list: vector<ir::Node>, w: Writes) -> vector<ir::Node> {
@@ -893,10 +980,15 @@ fn no_group(list: vector<ir::Node>, why: text) -> GroupWrite {
 // `list` as one write to a member of a linked group (`@FR-Col-Group`), which names the record the group lies in
 // once for each member.  The path to that record is found once, in front, and a value that moves it is made
 // before the element it goes to is looked for.
-fn follow_group(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes) -> GroupWrite {
+// `named`: the path was what a call answered.
+fn follow_group(e: el::El, f: &ir::Function, list: vector<ir::Node>, named: boolean, w: Writes) -> GroupWrite {
   out = if files_a_group(e, list) { group_followed(e, f, list, w) } else { no_group(list, "") };
   if out.why != "" {
     note(e, f, out.why);
+  }
+  // The value may give the list, or what that lies in, new contents: the element is found behind it.
+  if named && !out.made && files_a_group(e, list) && makes_a_call(e, list) {
+    out = value_ahead(e, f, list, list);
   }
   if out.made {
     w.changed = true;
@@ -953,32 +1045,14 @@ fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes
     seen: vector<text> = [];
     join_effect(does, effect_of(e, f, s, over, w.body, seen));
   }
-  if does.why != "" || !does.moves {
+  if does.why != "" {
     return no_group(list, does.why);
+  }
+  if !does.moves {
+    return no_group(list, "");
   }
   if write_is_lost(does) {
     tell_lost(e, w);
-  }
-  // The element, where the write names one by position: `el = list[own]`.
-  el_var = -1;
-  own_at: ir::Node = ir::NdNull;
-  for s in list {
-    match el_ir::unspan(s) {
-      NdSet { var, inner } => match el_ir::unspan(inner) {
-        NdCall { def_nr, args } => {
-          nm = op_name(e, def_nr);
-          if nm.starts_with("OpVectorRef") || nm.starts_with("OpGetVector") {
-            el_var = var;
-            own_at = args[if nm.starts_with("OpVectorRef") { 1 } else { 2 }]!;
-          }
-        },
-        _ => {}
-      },
-      _ => {}
-    }
-    if el_var >= 0 {
-      break;
-    }
   }
   out: vector<ir::Node> = [];
   given: vector<integer> = [];
@@ -991,39 +1065,94 @@ fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes
     return no_group(list, SHAPE);
   }
   new = [for s in new { group_slot(e, fix_up(e, f, s, settled, w.body), [path.node]).op }];
-  // The value of the element, made in front of the search for it.
-  at = -1;
+  ahead = value_ahead(e, f, list, new);
+  if ahead.why != "" {
+    return no_group(list, ahead.why);
+  }
+  GroupWrite { list: out + ahead.list, why: "", made: true }
+}
+
+// Does what follows the search for the element call a function?
+fn makes_a_call(e: el::El, list: vector<ir::Node>) -> boolean {
+  el_var = element_of(e, list).var;
+  behind = false;
+  for s in list {
+    if behind && calls_a_function(e, s) {
+      return true;
+    }
+    behind = behind || match el_ir::unspan(s) { NdSet { var } => var == el_var, _ => false };
+  }
+  false
+}
+
+fn calls_a_function(e: el::El, n: ir::Node) -> boolean {
+  if match n { NdCallRef => true, NdCall { def_nr } => !op_name(e, def_nr).starts_with("Op"), _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if calls_a_function(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// The element, where the write names one by position: `el = list[own]`; -1 for none.
+struct GroupElement { var: integer, own: ir::Node }
+
+fn element_of(e: el::El, list: vector<ir::Node>) -> GroupElement {
+  for s in list {
+    match el_ir::unspan(s) {
+      NdSet { var, inner } => match el_ir::unspan(inner) {
+        NdCall { def_nr, args } => {
+          nm = op_name(e, def_nr);
+          if nm.starts_with("OpVectorRef") || nm.starts_with("OpGetVector") {
+            return GroupElement { var: var, own: args[if nm.starts_with("OpVectorRef") { 1 } else { 2 }]! };
+          }
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+  }
+  GroupElement { var: -1, own: ir::NdNull }
+}
+
+// `new`, the statements of `list` as they stand now, with the value of the element made in front of the search for it.
+fn value_ahead(e: el::El, f: &ir::Function, list: vector<ir::Node>, new: vector<ir::Node>) -> GroupWrite {
+  element = element_of(e, list);
+  if element.var < 0 {
+    return no_group(new, "");
+  }
+  out: vector<ir::Node> = [];
   made: vector<ir::Node> = [];
-  if el_var >= 0 {
-    for s in list {
-      if match el_ir::unspan(s) { NdSet { var } => var == el_var, _ => false } {
-        at = s#index;
-        break;
-      }
-    }
-    for s in new {
-      value = value_of(e, s, el_var);
-      if value is NdNull {
-        continue;
-      }
-      if !simple(value) {
-        if !simple(own_at) {
-          return no_group(list, SHAPE);
-        }
-        first = value_first(f, value, el_var);
-        made = [first.op];
-        new[s#index] = with_value(s, first);
-      }
-      break;
-    }
-  }
+  at = -1;
+  valued = false;
   for s in new {
-    if s#index == at {
-      out += made;
+    if at < 0 && match el_ir::unspan(list[s#index]!) { NdSet { var } => var == element.var, _ => false } {
+      at = s#index;
     }
-    out += [s];
+    value = if valued { ir::NdNull } else { value_of(e, s, element.var) };
+    if value is NdNull {
+      out += [s];
+      continue;
+    }
+    valued = true;
+    if simple(value) {
+      out += [s];
+      continue;
+    }
+    if !simple(element.own) {
+      return no_group(new, SHAPE);
+    }
+    first = value_first(f, value, element.var);
+    made = [first.op];
+    out += [with_value(s, first)];
   }
-  GroupWrite { list: out, why: "", made: true }
+  if len(made) == 0 || at < 0 {
+    return no_group(new, "");
+  }
+  GroupWrite { list: out[0..at] + made + out[at..], why: "", made: true }
 }
 
 // The value `s` copies into the element `el_var`; null for any other statement.
@@ -1121,7 +1250,9 @@ fn put_back(s: ir::Node, d: integer, args: vector<ir::Node>, by: vector<ir::Node
 }
 
 // A place bound to a link: only its own indices run beside it.
-fn follow_place_alone(e: el::El, f: &ir::Function, place: ir::Node, before: &vector<ir::Node>, w: Writes) -> ir::Node {
+fn follow_place_alone(e: el::El, f: &ir::Function, bound: ir::Node, before: &vector<ir::Node>, w: Writes) -> ir::Node {
+  named = linked_place(e, f, bound, [], before, w);
+  place = if named.why == "" { named.node } else { bound };
   does = effect_of_indices(e, f, place, w.body);
   if does.why != "" {
     note(e, f, does.why);
@@ -1766,7 +1897,24 @@ fn name_linked_place(e: el::El, f: &ir::Function, n: ir::Node, nth: integer, bef
     return n;
   }
   done = linked_place(e, f, path, operands(with_place(n, nth, ir::NdNull)), before, w);
-  if done.why == "" { with_place(n, nth, done.node) } else { n }
+  if done.why != "" {
+    return n;
+  }
+  new = with_place(n, nth, done.node);
+  match new {
+    NdCall { def_nr, args } => if op_name(e, def_nr) == "OpHashRemove" {
+      // `c[k] = null` names its list twice: the second time it looks the record up.
+      match el_ir::unspan(args[1] ?? ir::NdNull) {
+        NdCall { def_nr: look, args: of } => if len(of) > 0 {
+          again = ir::NdCall { def_nr: look, args: with_arg(of, 0, done.node) };
+          return ir::NdCall { def_nr: def_nr, args: with_arg(args, 1, el_ir::respan(args[1]!, again)) };
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  new
 }
 
 // Does `path` start at a link call that cannot stay: one owed its turn, or whose place moves?

@@ -81,7 +81,8 @@ impl Parser {
                     bl.name = "place_ref_ret";
                 }
             }
-            Value::Block(bl) if bl.name != "ncr" => {
+            Value::Block(bl) if bl.name == "ncr" => self.lower_asserted_return(bl, expected),
+            Value::Block(bl) => {
                 let mut lowered_tail = false;
                 if let Some(last) = bl
                     .operators
@@ -114,10 +115,91 @@ impl Parser {
                 *expr = self.cl("OpVarRef", &[Value::Var(v_nr)]);
             }
             leaf => {
-                if Self::is_amp_place(leaf, &self.data)
+                if Self::is_amp_receiver(leaf, &self.data)
                     && let Some(place) = self.scalar_place_ref(leaf)
                 {
                     *leaf = place;
+                }
+            }
+        }
+    }
+
+    /// `@FR-B-RefType-Return`, `@FR-N-Present` — `h.l[i]!` answered as a place: the value is read
+    /// and tested first, as in any other position, and then the place it was read from is the
+    /// answer.  Answering the tested value handed its number back as an address.
+    ///
+    /// The place is found twice, so an index or key that may answer otherwise the second time
+    /// (a call) is read once, into a name of its own.
+    fn lower_asserted_return(&mut self, bl: &mut crate::data::Block, expected: &Type) {
+        let Some(at) = bl
+            .operators
+            .iter()
+            .position(|o| matches!(o.unspan(), Value::Set(..)))
+        else {
+            // A link asserted present (`r!`) is tested and answered as itself.
+            if let Some(last) = bl.operators.last_mut() {
+                self.lower_refvar_return_leaves(last, expected);
+                bl.result = expected.clone();
+            }
+            return;
+        };
+        let Value::Set(tmp, read) = bl.operators[at].unspan() else {
+            return;
+        };
+        let tmp = *tmp;
+        if !matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(v)) if *v == tmp) {
+            return;
+        }
+        let mut read = (**read).clone();
+        let mut held = Vec::new();
+        let place = if let Some((setup, _, tail)) = Self::peel_place_ref_call(&read)
+            && let Some(Value::Set(link, _)) = setup.last().map(Value::unspan)
+        {
+            let link = *link;
+            held = setup;
+            read = tail;
+            self.cl("OpVarRef", &[Value::Var(link)])
+        } else {
+            if !Self::is_amp_receiver(&read, &self.data) {
+                return;
+            }
+            self.hold_picks(&mut read, &mut held);
+            let mut place = read.clone();
+            self.lower_refvar_return_leaves(&mut place, expected);
+            place
+        };
+        held.push(crate::data::v_set(tmp, read));
+        if let Some(last) = bl.operators.last_mut() {
+            *last = place;
+        }
+        bl.operators.splice(at..=at, held);
+        bl.result = expected.clone();
+    }
+
+    /// Hold each argument of the steps of `place` that a second reading could answer otherwise in
+    /// a name set in `held`; the receiver chain itself stays in place.
+    fn hold_picks(&mut self, place: &mut Value, held: &mut Vec<Value>) {
+        let Value::Call(_, args) = place.unspan_mut() else {
+            return;
+        };
+        if let Some((base, picks)) = args.split_first_mut() {
+            // A record asserted present on the way (`h.r[i]!.o!`) is held as it is.
+            if let Value::Block(bl) = base.unspan_mut()
+                && bl.name == "ncr"
+                && let Some(tail) = bl.operators.pop()
+            {
+                held.append(&mut bl.operators);
+                *base = tail;
+            }
+            self.hold_picks(base, held);
+            for pick in picks {
+                if !self.address_repeatable(pick) {
+                    let tp = self.value_type(pick);
+                    let t = self.create_unique("__place_ix", &tp);
+                    held.push(crate::data::v_set(
+                        t,
+                        std::mem::replace(pick, Value::Var(t)),
+                    ));
                 }
             }
         }
