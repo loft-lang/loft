@@ -721,10 +721,9 @@ pub fn warm_load_program(
     // manifest registration (map each `#native` def to the package dir that is the
     // longest prefix of its source file).
     for (krate, pkg_dir) in &state.native_crate_regs {
-        if !p.data.native_packages.iter().any(|(c, _)| c == krate) {
-            p.data
-                .native_packages
-                .push((krate.clone(), pkg_dir.clone()));
+        let owner = (krate.clone(), pkg_dir.clone());
+        if !p.data.native_packages.contains(&owner) {
+            p.data.native_packages.push(owner);
         }
     }
     p.backfill_native_symbol_crates();

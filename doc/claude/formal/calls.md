@@ -726,6 +726,21 @@ parser, the two pattern parsers); `Data::reached_from` (`src/data/imports.rs`), 
 header records its `use`s as its parse would (`Parser::place_header_group`).  Guards:
 `loft-suite/rules/calls/F-Reach/`.
 
+### A name in a `use` is one file
+
+```
+  (F-Lookup)  the file that `use L` in file F means is decided by F, the manifest of F's package,
+              the manifest and the lock of the project, and the library directories of the run, in
+              the order of @C173; never by which files were read before.  What the manifest of
+              another package names is no answer for F.  L has one copy in a program, or the
+              program is refused: a package that names L by a path to another directory than the
+              copy the program holds does not accept that copy, whatever its version.  A copy
+              that a `--lib` directory of the run gives is the copy for every file.
+```
+
+*Anchors:* `Parser::lib_path`, `search_dirs` and `loaded_copy_is_the_declared_one`
+(`src/parser/packages.rs`).  Guard: `tests/use_lookup.rs`.
+
 ### A file's own name wins over one that `use lib::*` brings in
 
 ```
@@ -847,7 +862,12 @@ the process: status, output, files, hooks, every depth;
 
 ## Deviations
 
-**OPEN: 0.**  The closed record is in [calls-history.md](calls-history.md).
+**OPEN: 1.**  The closed record is in [calls-history.md](calls-history.md).
+
+- **D-call-39** *(loft#3751)* — (F-Lookup), a `use L` that is read when the program holds L already takes <!-- doc-lint: ok -->
+  that copy without asking whether F can find one.  So a file that reaches L only through another
+  package is accepted where that package is read first, and refused where it is not.  The pass over
+  the `use` lines (@PLN253, strict rule S1) asks for every line, before a file is parsed.
 
 > ⚠ **Both entries stood for three days over a fix that was already merged**, because an entry is
 > flipped by hand and nothing asked.  `rule_tags.py registers --issues` is what asks now: it reads

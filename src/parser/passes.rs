@@ -52,6 +52,7 @@ impl Parser {
     /// still bound to the old one would read the library into the wrong source.
     fn start_program_parse(&mut self) {
         self.file_sources.clear();
+        self.found_libs.clear();
         self.start_first_pass();
     }
 

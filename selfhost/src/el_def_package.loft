@@ -170,6 +170,18 @@ fn undeclared_in(e: el::El, f: text, name: text) -> text {
   root
 }
 
+// What a `use name;` of `f` needs where no library answers it: the entry its package's manifest
+// lacks.  "" for a file of no package, or one that declares it.
+fn declare_here(f: text, name: text) -> text {
+  root = package_root(el::place(f));
+  toml = "{root}/loft.toml";
+  if root == "" || toml_keys(toml, "[dependencies]").contains(name) {
+    return "";
+  }
+  package = toml_unquote(toml_raw(toml, "[package]", 0, "name"));
+  "; declare `{name}` under `[dependencies]` in the `loft.toml` of `{package}`"
+}
+
 // What the author of `f` does beside writing `use name;`: a package that does not declare the
 // library declares it.  "" where nothing is left to do.
 pub fn declare_too(e: el::El, f: text, name: text) -> text {
@@ -313,6 +325,7 @@ fn use_decl(e: el::El, it: integer) {
   if el::use_exists(e, lib) {
     module_name_clash(e, lib, root, use_at);
     loaded_copy_in_range(e, lib, use_at);
+    loaded_copy_is_the_declared_one(e, lib, use_at);
   }
   if !el::use_exists(e, lib) {
     use_end = el::past_node(e, it) - 1;
@@ -323,7 +336,7 @@ fn use_decl(e: el::El, it: integer) {
       for d in [for f in e.flag_lib_dirs { f }] + [for l in e.lib_dirs { l }] + [root] {
         if d != "" { tell_faults(e, "{d}/{lib}/loft.toml"); }
       }
-      tell_once(e, use_at, missing, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
+      tell_once(e, use_at, missing, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages{declare_here(e.file, lib)}" }}");
       return;
     }
     if refused_by_its_floor(e, lib, road.entry, use_at) {
@@ -856,6 +869,51 @@ fn loaded_copy_in_range(e: el::El, id: text, at: integer) {
   name = toml_unquote(toml_raw("{package_root(e.file)}/loft.toml", "[package]", 0, "name"));
   importer = if name != "" { name } else { e.file };
   el::diag_error(e, at, "`{importer}` needs `{id} {range}`, and the copy of `{id}` this program loads ({copy}) is {version} — the two declarations disagree, so neither copy can stand in for the other");
+}
+
+// The directory the manifest at or above `f` names as the path of its dependency `id`, or "".
+fn declared_path_root(f: text, id: text) -> text {
+  root = package_root(el::place(f));
+  rel = if root == "" { "" } else { inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path") };
+  if rel == "" { "" } else { el::place(el::from_dir(root, rel)) }
+}
+
+// The name of the package `f` belongs to, or `f` where it belongs to none.
+fn package_name_of(f: text) -> text {
+  root = package_root(el::place(f));
+  name = if root == "" { "" } else { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) };
+  if name == "" { f } else { name }
+}
+
+// `@FR-F-Lookup` — the copy of `id` this program loads against the path the package of the file
+// that says `use` declares for it: another directory is another copy, also where both hold one
+// version, and is refused.  A `--lib` directory of this run answers for every file (@C173).
+fn loaded_copy_is_the_declared_one(e: el::El, id: text, at: integer) {
+  declared = declared_path_root(e.file, id);
+  copy = package_root(loaded_file(e, id));
+  loaded = if copy == "" { "" } else { el::place(copy) };
+  if declared == "" || loaded == "" || declared == loaded {
+    return;
+  }
+  for dir in e.flag_lib_dirs {
+    if loaded == el::place(dir) || starts_with(loaded, "{el::place(dir)}/") {
+      return;
+    }
+  }
+  key = "copy-at-another-path\t{e.file}\t{id}";
+  if e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  user = "";
+  for sf in e.source_files {
+    at_file = el::absolute(sf.name);
+    if declared_path_root(at_file, id) == loaded && (user == "" || at_file < user) {
+      user = at_file;
+    }
+  }
+  other = if user == "" { "the one it found first" } else { "the one `{package_name_of(user)}` declares" };
+  el::diag_error(e, at, "`{package_name_of(e.file)}` declares `{id}` at {declared}, and this program loads {other}, at {loaded} — a program holds one copy of a library, and a path names one directory, whatever version lies there.\n  fix: give both the same path, or choose the copy for this run with `--lib {loaded}`");
 }
 
 // `Parser::module_name_clash` (loft#912, loft#949): `use <id>` here names a DIFFERENT file from
