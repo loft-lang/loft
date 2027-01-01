@@ -124,7 +124,7 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
     if vw == null {
       continue;
     }
-    for r in plan(b, def_body.code[0]!, f, vw!, d_nr, [], []).refused {
+    for r in plan(b, def_body.code[0]!, f, vw!, d_nr, vw!.cw_done, vw!.cw_mask).refused {
       if len([for t in told if t.line == r.line && t.x == r.x { 1 }]) > 0 {
         continue;
       }
