@@ -6,7 +6,6 @@
 // keyed clause (`keyed_in_place`, `stage_literal_writes`).
 
 use ir;
-use cgen_fn;
 use cgen_ref;
 use cgen_tables;
 use loop_shape;
@@ -70,13 +69,13 @@ fn in_place(x: Cx, w: W, args: vector<ir::Node>, ind: integer, taken: &boolean) 
     return none();
   }
   flush(w, ind);
-  container = cgen_fn::expr(x, w, site.coll, ind);
+  container = x.up.expr(x, w, site.coll, ind);
   ct = temp(w, "ref");
   line(w, ind, "{ct} = {as_ref(w, container)};");
   kname = cgen_tables::keys_name(x, site.tp);
   values: vector<text> = [];
   for k in site.keys {
-    values += [cgen_ref::key_value(w, cgen_fn::expr(x, w, k, ind), kparts[k#index]!.type_nr)];
+    values += [cgen_ref::key_value(w, x.up.expr(x, w, k, ind), kparts[k#index]!.type_nr)];
   }
   if w.why != "" {
     return none();
@@ -91,7 +90,7 @@ fn in_place(x: Cx, w: W, args: vector<ir::Node>, ind: integer, taken: &boolean) 
   raw_expr(w, e, "ref");
   for wr in writes {
     staged = [ir::NdRawExpr { s: e }] + wr.args;
-    written = cgen_fn::op_call(x, w, wr.name, staged, ind);
+    written = x.up.op_call(x, w, wr.name, staged, ind);
     if w.why != "" {
       return none();
     }
@@ -119,7 +118,7 @@ fn stage_literal_writes(x: Cx, w: W, site: opt_keyed_place::Site, ind: integer) 
               operands += [operand];
               continue;
             }
-            value = cgen_fn::expr(x, w, operand, ind);
+            value = x.up.expr(x, w, operand, ind);
             if w.why != "" {
               return writes;
             }
@@ -139,7 +138,7 @@ fn stage_literal_writes(x: Cx, w: W, site: opt_keyed_place::Site, ind: integer) 
       _ => {},
     }
     if !staged {
-      cgen_fn::stmt(x, w, op, ind);
+      x.up.stmt(x, w, op, ind);
     }
     if w.why != "" {
       return writes;

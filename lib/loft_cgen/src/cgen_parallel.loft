@@ -17,9 +17,8 @@
 use ir;
 use loop_shape;
 use opt_non_sentinel;
-use cgen_fn;
-use cgen_text;
 use cgen_apart;
+use cgen_epilogue;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -136,7 +135,7 @@ pub fn parallel_block(x: Cx, w: W, arms: vector<ir::Node>, ind: integer) {
   w.pending = [];
   texts: vector<text> = [];
   for a in arms {
-    cgen_fn::stmt(x, w, a, 1);
+    x.up.stmt(x, w, a, 1);
     if w.why != "" {
       break;
     }
@@ -252,7 +251,7 @@ pub fn arm_functions(w: W, prologue: text) -> vector<text> {
       inner += "    memset(&{c.name}, 0, sizeof {c.name});\n";
     }
     inner += "    {EPILOGUE_MARK}\n";
-    bodies += cgen_text::expand_epilogues_in(w, inner) + "}}\n";
+    bodies += cgen_epilogue::expand_epilogues_in(w, inner) + "}}\n";
   }
   [decls, bodies]
 }

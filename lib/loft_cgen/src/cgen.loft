@@ -10,14 +10,8 @@
 // The unit starts with the C runtime whole, the test ledger of `@F38`'s checked arithmetic
 // included (`runtime`).
 
-use opt_apart_records;
-use opt_apart_value;
-use opt_transient;
-use opt_vr_layout;
 use ir;
 use binds;
-use own;
-use opt_ranged_call;
 use load;
 use cgen_tidy;
 use cgen_split;
@@ -37,9 +31,6 @@ use cgen_unit;
 use cgen_clibs;
 use cgen_page;
 use cgen_device;
-use opt_destination;
-use opt_decode_view;
-use opt_decode_structure;
 use per_file;
 use cgen_units;
 use cgen_link;
@@ -108,84 +99,6 @@ fn original_name(d: ir::Definition) -> text {
     return d.name[2..d.name.size()];
   }
   d.name
-}
-
-pub fn new_cx(b: ir::Bundle) -> Cx {
-  new_cx_with_placed(b, per_file::empty_placed_state(), false)
-}
-
-pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: boolean) -> Cx {
-  Cx {
-    b: b,
-    p: opt_non_sentinel::new_proof(b),
-    c: opt_range::new_calls(),
-    dups: cgen_names::duplicate_fn_names(b),
-    gains: opt_ranged_call::new_gains(b),
-    twins: [],
-    work_twins: [for _ in 0..len(b.data.definitions) { 0 }],
-    why_work: "",
-    writes: opt_writes::new_writes(b),
-    ops: own::ops_of(b),
-    sigs: [],
-    sigs_buf: [],
-    ap_windows: [for _ in 0..len(b.data.definitions) { -1 }],
-    loop_callees: [for _ in 0..len(b.data.definitions) { false }],
-    guards_marked: [for _ in 0..len(b.data.definitions) { false }],
-    v_state: [],
-    v_leaves: [],
-    v_parts: [],
-    v_pres: [],
-    v_sites: [],
-    dc_numbered: [for _ in 0..len(b.data.definitions) { false }],
-    apr: opt_apart_records::no_plan(),
-    ap2: opt_apart_value::no_plan(),
-    tr: opt_transient::no_state(),
-    vr: opt_vr_layout::no_records(),
-    vr_marked: [],
-    dest_memo: opt_destination::new_memo(),
-    tuples: [],
-    tuple_casts: [],
-    lazy: -1,
-    gen_decls: [],
-    gen_bodies: [],
-    tables: new_tables(b),
-    fn_values: [for _ in 0..len(b.data.definitions) { false }],
-    shows: [for _ in 0..len(b.types) { false }],
-    swap_worlds: [for _ in 0..len(b.types) { false }],
-    unicode: [],
-    consts: [for _ in 0..len(b.data.definitions) { false }],
-    eqs: [for _ in 0..len(b.types) { false }],
-    threads: false,
-    par_sites: 0,
-    sers: [for _ in 0..len(b.types) { false }],
-    sidecars: [for _ in 0..len(b.types) { false }],
-    open_sidecars: [for _ in 0..len(b.types) { false }],
-    open_named: false,
-    upgrades: [for _ in 0..len(b.types) { false }],
-    lazy_fetchers: 0,
-    sql_plans: [for _ in 0..len(b.types) { false }],
-    delivers: [for _ in 0..len(b.types) { false }],
-    dlv_descs: [for _ in 0..len(b.types) { "" }],
-    dlv_flat: [for _ in 0..len(b.types) { false }],
-    dlv_flats: [for _ in 0..len(b.types) { "" }],
-    main_dir: opt_names::main_dir(b),
-    std_dir: cgen_names::std_dir(b),
-    file_names: [],
-    tids: cgen_names::type_idents_for(b, placed),
-    cycles: [for _ in 0..len(b.data.definitions) { 0 }],
-    cids: cgen_names::const_idents(b, placed),
-    dv: opt_decode_view::no_plan(),
-    ps: opt_decode_structure::no_plan(),
-    split_units: split,
-    // An app is shipped, whatever it was asked with.
-    whole: ir::shipped_units() || b.target == ir::DEVICE,
-    per_file: placed.per_file,
-    placed: placed,
-    tp_ids: [],
-    parse_ids: [],
-    fn_ids: [],
-    seed: if split { cgen_link::read_seed() } else { cgen_link::empty_seed() },
-  }
 }
 
 // Is `code` (a definition's body, a box of one) a block with no statement?
@@ -610,7 +523,7 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
     // definition of its body; one it does not carry is a `[refused]` line naming why.
     out = "";
     if len(roots) > 0 {
-      cx = new_cx(b);
+      cx = cgen_unit::new_cx(b);
       for f in opt_names::written_functions_of(b, roots, []) {
         out += body_line(cx, cgen_names::plain(f));
       }

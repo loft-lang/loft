@@ -174,6 +174,12 @@ pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> vector<te
       }
     }
     ir_pass_tree::relayout(b, d#index);
+    // One line per pair: into the vector itself, or a record's collection field.
+    if (env_variable("LOFT_TRACE_IR_ELEM_FIRST") ?? "0") != "0" {
+      for p in map.pairs {
+        eprintln("[ir-elem-first] fn={d.name} pair {if p.out_fld == 65535 { "local" } else { "field" }}");
+      }
+    }
   }
   refused
 }

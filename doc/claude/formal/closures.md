@@ -545,28 +545,13 @@ with the closure's environment in scope.
 
 ## Deviations
 
-**OPEN: 3.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+**OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name <!-- doc-lint: ok -->
-  stands for a closure the frame wrote and one a call made.
-  A name given both in statements (`f = fn() { r.a }; if c { f =
-  made(2); }`) has one owner, the name.  Open there: `f` is returned and the frame reads `r` after the `if` (read
-  after free), or `r` is given another value after the build (freed twice).  In `f = made(1); if c { f = fn() {
-  r.a }; }` the hook of `r` runs ahead of that of the closure `f` holds, where `(H-Drop)` says the reverse.
-  In a loop (loft#3002), a value that one closure writes, where a second closure over it is built in the <!-- doc-lint: ok -->
-  opposite arm of a branch, or the struct is moved after the loop: a store leaks for each pass.
-  A local that a branch gives either a call's closure or a lambda over a
-  local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
-  x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
-  answer of such a call; in a loop, build the closure in a function of its own.
-  Closes with closures as values (@PLN239 P5), whose copy owns its state.
-- **D-clo-58** *(loft#3016)* — `(L-CapHeap)` with `(B-Copy)`: a returned closure over a plain bind of a <!-- doc-lint: ok -->
-  place in a PARAMETER's value (`q = o.i; fn() { q.a }`) sees what the caller writes into the value
-  later.  The workaround: copy what the closure reads (`q = P { a: o.i.a }`).
-- **D-clo-57** *(loft#3011, loft#3012)* — `(L-CapWrite)`: a write through a captured link to a <!-- doc-lint: ok -->
-  scalar (`q = &s; fn() { q = 7; }`) reaches neither `q` nor `s`, and a captured link to a text
-  field crashes the interpreter.  The workaround: name the variable or the field itself in the
-  closure.
+- **D-clo-54** *(loft#3776)* — `(L-CapOwn)` with `(H-Drop)`, the order of two hooks: <!-- doc-lint: ok -->
+  in `r = R { a: 1 }; f = made(2); if c { f = fn() { r.a }; }`
+  the hook of `r` runs ahead of that of what the closure in `f` captured, where the branch is not taken.  The
+  locals of a function end in reverse order of declaration, so it is to run after it.  Nothing leaks.  The
+  workaround: a name of its own, bound once, for each closure.
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each

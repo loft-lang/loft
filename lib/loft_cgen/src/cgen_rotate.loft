@@ -10,7 +10,6 @@
 
 use cgen_apart;
 use ir;
-use cgen_fn;
 use opt_hand_over;
 use cgen_cx::*;
 use cgen_w::*;
@@ -33,12 +32,12 @@ pub fn rotate_site(x: Cx, w: W, ops: vector<ir::Node>, at: integer, ind: integer
   plan_c = "(const uint32_t[]){{ {pairs.join(", ")} }}";
   // The vector's spelling and the twin's call are new nodes: no node-keyed decision admits them.
   w.no_memo += 1;
-  vec = as_ref(w, cgen_fn::expr(x, w, site.vector, ind));
+  vec = as_ref(w, x.up.expr(x, w, site.vector, ind));
   w.no_memo -= 1;
   // An apart source (`@FR-R-Apart` instance 4) rotates in from its field buffers.
   rotate = cgen_apart::rotate(x, w, site.src, vec, x.b.types[site.elem_tp].size, site.k, plan_c, len(plan) / 2);
   if rotate == "" {
-    src = as_ref(w, cgen_fn::expr(x, w, site.src, ind));
+    src = as_ref(w, x.up.expr(x, w, site.src, ind));
     rotate = "loft_rotate_into(cx, {vec}, {src}, {x.b.types[site.elem_tp].size}u, INT64_C({site.k}), {plan_c}, {len(plan) / 2})";
   }
   if w.why != "" {
@@ -46,11 +45,11 @@ pub fn rotate_site(x: Cx, w: W, ops: vector<ir::Node>, at: integer, ind: integer
   }
   line(w, ind, "if ({rotate}) {{");
   for s in site.between {
-    cgen_fn::stmt(x, w, s, ind + 1);
+    x.up.stmt(x, w, s, ind + 1);
   }
   w.nk_call = site.g;
   w.no_memo += 1;
-  cgen_fn::stmt(x, w, ir::NdCall { def_nr: site.g, args: [site.owner, ir::NdInt { n: 1 }] }, ind + 1);
+  x.up.stmt(x, w, ir::NdCall { def_nr: site.g, args: [site.owner, ir::NdInt { n: 1 }] }, ind + 1);
   w.no_memo -= 1;
   if w.nk_call >= 0 {
     refuse(w, "the rotate's call of its suffix keep took no __nk twin");
@@ -58,7 +57,7 @@ pub fn rotate_site(x: Cx, w: W, ops: vector<ir::Node>, at: integer, ind: integer
   }
   line(w, ind, "}} else {{");
   for s in site.range {
-    cgen_fn::stmt(x, w, s, ind + 1);
+    x.up.stmt(x, w, s, ind + 1);
   }
   line(w, ind, "}}");
   site.last
