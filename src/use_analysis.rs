@@ -8426,7 +8426,9 @@ impl Census<'_> {
                             }
                             _ => None,
                         })
-                        .or_else(|| tuple_returned_by_members(&bl.operators, self.copy_d));
+                        .or_else(|| tuple_returned_by_members(&bl.operators, self.copy_d))
+                        // `@FR-H-Copy-Refuse` — a tuple with no release in it is copied freely.
+                        .filter(|h| crate::lease::copy_observed(self.data, self.func.tp(*h)));
                     if let Some(hold) = hold {
                         let (root, through_member) = self.frame.resolve_view(hold);
                         let (lease, liveness) = if through_member {
