@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
+
+`(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement
+list, and `scan_args` recognised them only where each one was the bind of a `__lift_` name.  The test of a `!`, which
+loft#3316 put among them, kept the whole list inside its operand: in `e.ds[0]!.c[grow(e, 1)] = null` the key's call ran
+after the first operand had taken the address of the collection, so the removal was lost, and the C backend refused
+the call.  `runs_ahead` names both kinds, for the hoist and for the span it is peeled out of.
+
 ### The records leave a keyed member of a yielded tuple with its generator (loft#3688)
 
 `(G-Own)`, both halves.  A tuple with a keyed collection is not handed over by the yield; `advanced_members` gave each such
