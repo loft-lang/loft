@@ -136,9 +136,21 @@ fn is_sequence(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
   match e.p.nodes[pn] {
     PSlice { elems: _ } => true,
     PTuple { elems: _ } => el_types::base(t) is TyTuple,
-    PAlt { alts } => if len(alts) > 0 { is_sequence(e, alts[0]!, t) } else { false },
+    PAlt { alts } => len([for a in alts if is_sequence(e, a, t) { 1 }]) > 0,
+    // (Over a tuple, `( … )` is a tuple pattern first.)
+    PGroup { at: _ } => el_types::base(t) is TyVector && len([for g in grouped(e, pn) if is_sequence(e, g, t) { 1 }]) > 0,
     _ => false
   }
+}
+
+// The patterns `pn` lists, each group's among them (`@FR-P-Alt`, `@FR-G-Pat-Group`).
+fn listed_patterns(e: el::El, pn: integer) -> vector<integer> {
+  listed: vector<integer> = [];
+  for a in alternatives(e, pn) {
+    members = grouped(e, a);
+    listed += if len(members) > 0 { members } else { [a] };
+  }
+  listed
 }
 
 // `parse_field_sub_pattern`: the pattern `pn` asked of the value `read`, of type `tp`.  `src` is
@@ -311,7 +323,10 @@ fn record_alternatives(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::No
   }
   r.binds += va!.binds;
   r.names += va!.aliases;
-  r.test = record_present(e, x!, ft);
+  // (With `null` among them, each of the others asks that the record is there.)
+  if len([for a in alternatives(e, pn) if el_ex_match::pat_is_null(e, a) { 1 }]) == 0 {
+    r.test = record_present(e, x!, ft);
+  }
   r
 }
 
@@ -340,9 +355,14 @@ fn record_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, f
 // nothing.
 fn nested_sequences(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, src: integer) -> Sub? {
   r = Sub { test: null, conds: [], binds: [], names: [] };
-  alts: vector<integer> = match e.p.nodes[pn] { PAlt { alts: pas } => pas, _ => [pn] };
+  alts = listed_patterns(e, pn);
   always = false;
   for a in alts {
+    // `@FR-M-Absent`: `null` among the alternatives takes the absent value.
+    if e.p.nodes[a] is PNull {
+      r.test = or_test(r.test, el_ex_pattern::null_pattern_test(e, vars, read, ft));
+      continue;
+    }
     one = if e.p.nodes[a] is PSlice { nested_slice(e, vars, a, read, ft, src) } else { nested_tuple(e, vars, a, read, ft) };
     if one == null {
       return null;
