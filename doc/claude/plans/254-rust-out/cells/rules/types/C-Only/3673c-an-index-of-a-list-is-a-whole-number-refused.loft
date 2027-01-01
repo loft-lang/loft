@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-C-Only` (loft#3673): the index of a list is a whole number, and no other value becomes one by itself.  Each is refused
+// by the name of its type, read or written, and an enum and a character with the cast that gives their number.  `null` is no
+// index either, but a program may say it: it answers null, with a warning (`3673d-a-null-index.loft`).
+//
+// @EXPECT_ERROR: Invalid index type character on vector — write `as integer` for the character's number
+// @EXPECT_ERROR: Invalid index type character? on vector — write `as integer` for the character's number
+// @EXPECT_ERROR: Invalid index type text on vector
+// @EXPECT_ERROR: Invalid index type float on vector
+// @EXPECT_ERROR: Invalid index type boolean on vector
+// @EXPECT_ERROR: Invalid index type Q on vector
+// @EXPECT_ERROR: Invalid index type vector<integer> on vector
+// @EXPECT_ERROR: Invalid index type C on vector — a `C` is an enum, not a number
+// @falsified-at: 8cc91b4f7c
+//   CHANNEL: loft in loft at the character, the text, the float, the boolean, the record and the list; the Rust at the last two
+//   WITNESS: loft in loft stopped at the first with "refused: an index that is not an integer: TyCharacter" and told nothing else; the Rust named the record `ref(Q)["q"]`.
+//   HOLDS: the enum, and that every one is refused.
+struct Q { n: integer }
+
+enum C { Red, Blue }
+
+fn main() {
+  w: vector<integer> = [1];
+  c: character? = 'a';
+  q = Q { n: 1 };
+  println("{w['a']}");
+  println("{w[c]}");
+  println("{w["a"]}");
+  println("{w[1.0]}");
+  println("{w[true]}");
+  println("{w[q]}");
+  println("{w[w]}");
+  println("{w[Red]}");
+}

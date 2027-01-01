@@ -32,6 +32,11 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A whole division that becomes a float warns.**  `half: float = 7 / 2` gives 3: the fraction is gone before the
+number is a float.  Such a `/` is now told (`fraction-lost`), also as an argument, a field, a return value or beside a
+float.  Write `7 as float / 2` to keep the fraction, or `(7 / 2) as float` where the whole number is meant.  No answer
+changes (#3676).
+
 **A second name for a record inside a function's answer is refused where it is read after that answer ended.**  With a `reference<T>` that
 a function's answer holds into itself, this compiled and printed `35`, the newer record, or read a released one:
 

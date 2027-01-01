@@ -682,7 +682,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             a_st1 = el_convert::plain_scalar(ab1) || el_convert::plain_enum(ab1) || (ab1 is TyText);
             x_st1 = el_convert::plain_scalar(xb1) || el_convert::plain_enum(xb1) || (xb1 is TyText);
             // (A flag is asked of any of them.)
-            if a_st1 && x_st1 && !(ab1 is TyBoolean) && ((ab1 is TyText) != (xb1 is TyText) || (xb1 is TyBoolean) || (ab1 is TyCharacter) != (xb1 is TyCharacter)) {
+            if a_st1 && x_st1 && !(ab1 is TyBoolean) && ((ab1 is TyText) != (xb1 is TyText) || (xb1 is TyBoolean) || (ab1 is TyCharacter) != (xb1 is TyCharacter) && (el_convert::plain_enum(ab1) || el_convert::plain_enum(xb1))) {
               el_convert::field_store_refusal(e, fx_p1.tp, at, "{el::def(e, d).name}.{fname}", el::past_node(e, fi));
             }
           }

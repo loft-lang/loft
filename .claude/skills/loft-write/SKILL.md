@@ -106,6 +106,8 @@ of `integer` and `float` everywhere else) keep 64 bits, and `now()` answers an `
 - **`if v == null { return …; }` narrows** `v` to present for the rest of the block.
 - **`<` on a value that may be null warns** (`ordering-of-a-nullable`): null orders below every
   value, so `p.age < 18` is true for a missing age.  Test it first, or `(age ?? 0) < 18`.
+- **A whole division that becomes a float warns** (`fraction-lost`): `half: float = 7 / 2` is 3.
+  Write `a as float / b`, or `(a / b) as float` where the whole number is meant.
 
 Read [references/null-and-casts.md](references/null-and-casts.md) when a slot may hold null,
 when you discharge a `τ?` or parse text, or when the default `x?` picks matters.

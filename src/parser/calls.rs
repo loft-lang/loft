@@ -1657,7 +1657,12 @@ impl Parser {
             }
             return Type::Null;
         }
+        let outer_trial = self.trial_divisions.replace(Vec::new());
         let mut actual = self.process_call_args(d_nr, list, types, &mut all_types, report, arg_pos);
+        let tried = std::mem::replace(&mut self.trial_divisions, outer_trial);
+        if report || !actual.is_empty() {
+            self.tell_whole_divisions(tried.unwrap_or_default());
+        }
         if actual.is_empty() && !types.is_empty() {
             // `Null` is how an unreported overload trial says "no match".  A REPORTED refusal
             // (`@FR-F-Arity`'s "Too many parameters") has said what is wrong; the call keeps its
