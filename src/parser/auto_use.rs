@@ -287,6 +287,21 @@ impl Parser {
             .unwrap_or_default()
     }
 
+    /// What a `use name;` of the file being read needs where no library answers it: the entry its
+    /// package's manifest lacks.  Empty for a file of no package, or one that declares it.
+    pub(super) fn declare_here(&mut self, name: &str) -> String {
+        let file = self.lexer.pos().file.to_string();
+        let dir = super::packages::script_dir(&file).to_string();
+        let Some((root, declared)) = self.package_declared_deps(&dir) else {
+            return String::new();
+        };
+        if declared.contains(name) {
+            return String::new();
+        }
+        let package = self.name_of_package(&root);
+        format!("; declare `{name}` under `[dependencies]` in the `loft.toml` of `{package}`")
+    }
+
     /// What the author of `file` does beside writing `use name;`: a package that does not
     /// declare the library declares it.  Empty where nothing is left to do.
     pub(super) fn declare_too(&mut self, file: &str, name: &str) -> String {

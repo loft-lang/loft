@@ -16,6 +16,15 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your setup
 
+**Two packages that name one library by two different paths are refused.**  Both got the copy that was read first,
+so one of them called a library it did not declare, and nothing said so.  Give both the same path, or choose the copy
+with `--lib`.  In 2026.12.0 the interpreter gave each package its own copy and `--native` did not (loft#3754).
+
+**A package's dependencies are its own.**  A library that one package declares with a `path` was found for every other
+file of the program too, also before the copy in a `LOFT_LIB` directory, and which one depended on the order of the
+`use` lines.  A file that is no longer given such a library says so, and names the `loft.toml` to declare it in
+(loft#3751).
+
 **The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
 which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
 file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
@@ -40,6 +49,9 @@ function answers or adds to, in a tuple, and for two holders of one copy.  To na
 **A reference taken over from a parameter's field no longer names a freed record.**  `rt.r = &p; s.r = rt.r` with `rt` and `s`
 parameters left `s.r` on `p`'s record, which ends with the function.  A second field of `rt` names the record where it goes; another
 holder is refused, also by way of a function, a list or the answer (#3722).
+
+**A loop that makes a value with references again stays fast.**  With `reference` fields between the records of `g`, each pass of
+`for i in 0..n { g = G { … }; fill(g); }` was slower than the one before, and so was a pass that empties such a list with `ns = []` (#3752).
 
 **A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
 the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
