@@ -15,6 +15,11 @@ Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
+**Shared from now on:** `views_of`, `Uses`, `live_range` and `disturbs` of `src/lent_answer.rs`, with their twins in
+`selfhost/src/scope_lent_answer.loft`, also answer for R-CopyView (`src/copy_view.rs`): is a value only read for as long as it
+lives.  `speed` makes them visible and builds on them.  Go on changing what is inside as your work needs, and keep what they
+answer; where that has to change, say so in the offer.
+
 | Order | Work | Done when |
 |---|---|---|
 | **now** | **#3171, step 2: A.**  The other body answers a list of links to the parts, and the loop of the caller follows them.  B is out: the owner does not want the code of loft in loft rewritten for what the compiler can do, since every programmer would have to write it so too.  Four things hold.  The proof is the one of step 1 and is made at compile time.  A file built alone needs nothing of another file but its header, and keeps the copy where the header does not say enough.  The plain loop keeps its spelling.  Where a part is not a place (a value made in the arm) the copy stays.  Give the calls that change in `lil_middle`, and the instructions of a run, before and after | `Bin { l, r } => [l, r]` in the table of the issue grows with the number of nodes on both backends, with the same answers.  `copy_view::Reach`, which your rule also asks, is being widened by the agent `speed` (issue #3686): leave `copy_view` to that agent |
