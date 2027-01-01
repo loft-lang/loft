@@ -1443,7 +1443,7 @@ impl Parser {
             .map(|&f| {
                 let name = &members.get(usize::from(f))?.name;
                 let def = self.data.def(d);
-                let field = def.attributes().iter().find(|a| &*a.name == &**name)?;
+                let field = def.attributes().iter().find(|a| *a.name == **name)?;
                 Some(match field.typedef.base() {
                     Type::Integer(_) => Type::Integer(crate::data::IntegerSpec::wide()),
                     Type::Text(_) => Type::Text(crate::data::Deps::none()),
