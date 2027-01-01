@@ -190,6 +190,12 @@ impl Parser {
         Some(format!("`{name}` is a type, not a value{cure}"))
     }
 
+    /// Has the program a free function `name` beside a set of several forms by that name, which the
+    /// standard library has?
+    fn own_beside_a_set(&self, name: &str) -> bool {
+        self.data.has_overload_set(name) && self.called_def(u16::MAX, name) != u32::MAX
+    }
+
     /// The refusal for a GENERIC function named where a value is wanted (`f = idf`), or
     /// `None` when `name` names no generic.  A template has a body only once a call has
     /// fixed its type variables, so there is no one function to bind; one call of it
@@ -1918,7 +1924,7 @@ impl Parser {
         } else if self.data.def_nr(name) != u32::MAX
             && !self.at_binding_name()
             // `@FR-F-Std` — the program's own function, beside a set of the library's.
-            && !(self.data.has_overload_set(name) && self.called_def(u16::MAX, name) != u32::MAX)
+            && !self.own_beside_a_set(name)
             && !matches!(
                 self.data.def_type(self.data.def_nr(name)),
                 // @PLN22 Phase 1 — exclude EnumValue: a bare variant used as a
