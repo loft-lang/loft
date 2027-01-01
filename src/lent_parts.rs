@@ -562,11 +562,11 @@ impl<'a> Parts<'a> {
             )
         };
         let length = op("OpLengthVector", vec![place.clone()]);
-        let leave = Value::Block(in_scope(vec![Value::Break(0)], "break", inner));
+        let leave = Value::Block(Box::new(in_scope(vec![Value::Break(0)], "break", inner)));
         let list = Value::Int(self.links.list);
         let whole = Value::Int(i32::from(u16::MAX));
         let link = |n: &str, args| op(n, args);
-        let walk = Value::Loop(in_scope(
+        let walk = Value::Loop(Box::new(in_scope(
             vec![
                 crate::data::v_if(link("OpLeInt", vec![length, i()]), leave, Value::Null),
                 Value::Set(
@@ -585,25 +585,25 @@ impl<'a> Parts<'a> {
             ],
             "links of a list",
             inner,
-        ));
+        )));
         let mut ops = Vec::new();
         if replaces {
             ops.push(link("OpClearVector", vec![Value::Var(to)]));
         }
         ops.extend([Value::Set(at, Box::new(Value::Int(0))), walk]);
-        Value::Block(in_scope(ops, "links", outer))
+        Value::Block(Box::new(in_scope(ops, "links", outer)))
     }
 }
 
 /// Statements that answer nothing, in scope `scope`.
-fn in_scope(operators: Vec<Value>, name: &'static str, scope: u16) -> Box<Block> {
-    Box::new(Block {
+fn in_scope(operators: Vec<Value>, name: &'static str, scope: u16) -> Block {
+    Block {
         name,
         operators,
         result: Type::Void,
         scope,
         var_size: 0,
-    })
+    }
 }
 
 /// The statements of `b` without the marks of a line.
