@@ -405,7 +405,7 @@ rule is `(R-WalkPlain)` in `formal/rewrites.md`):
   under a walk, a generator that walks what its caller moves, a cursor that leaves its frame,
   and two parameters some call may hand one store; in one function, a group's removal under
   a slice walk and a keyed lookup whose key the body assigns.  A reorder under a registered
-  walk halts.  The walk census (`make walk-census`) holds the count of table walks on every PR.
+  walk halts.  The walk census (`make walk-census`) compares the table walks with `main`'s on every PR.
 
 **A replace** (`(I-Replace)`) leaves a walk on what it walked as it stood at the replace.  The
 parser brackets each statement that may replace an active walk's source (`walk replace` …
