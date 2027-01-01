@@ -10,6 +10,13 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The functions a program takes as a value include those without captures (loft#3725, loft#3716)
+
+`(C-Arms)`, `(O-Opaque)`, both halves.  `functions_taken_as_values` collected each `FnRef`.  A function without captures is
+also written as its bare number, where a function is expected: in a bind, a `return`, an argument.  The helper now reads those
+positions by their type.  The walk over a parallel arm asks it, and so do the store records, which report a function that is
+called through a value and answers a record of its parameter.
+
 ### The list behind a `&` parameter is answered as a copy (loft#3716)
 
 `(F-Ret)` copies a by-value list parameter into the return buffer where the body answers it.  The sites that decide this

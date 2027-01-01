@@ -631,14 +631,7 @@ fn callref_arm_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, cur
   if mask == 0 {
     return "";
   }
-  values: vector<integer> = [];
-  for d in b.data.bodies {
-    if len(d.code) > 0 {
-      function_values::taken_as_values(d.code[0]!, values);
-    }
-  }
-  values.sort();
-  for f in values {
+  for f in function_values::taken_as_values(b) {
     callee = b.data.definitions[f]!;
     callee_body = b.data.bodies[f]!;
     shown: vector<ir::Attribute> = [for a in callee.attributes if !a.hidden { a }];

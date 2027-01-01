@@ -1362,6 +1362,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**An arm of a `parallel` block may not write what is around it through a name that holds a function.**  After `h = push`,
+`parallel { { h(1, c); } … }` stopped the interpreter and let the arms of a compiled program write one list at the
+same time.  It is refused as `push(1, c)` is (loft#3725).
+
 **A function that answers the list behind its `&` parameter answers a copy.**  After `fn add(c: &vector<integer>,
 k: integer) -> vector<integer> { c += [k]; c }` and `s = add(list, 1)`, a write into `s` changed `list` too, in silence;
 through a function value it also stopped with a store freed twice, and so did a record.  The answer is now a value of its

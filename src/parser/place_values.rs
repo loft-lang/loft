@@ -22,9 +22,9 @@ impl Parser {
     /// = OpRefFromChildRec(rkid(t))` — and every function value of the type returns the record.
     ///
     /// A function that borrows a parameter for its answer is given its VALUE BODY instead
-    /// ([`Self::value_body`]).  Answers `d_nr` itself for every other function, in the first
-    /// pass, and for a function with a `&` parameter (the twin's call would hand it on
-    /// unlowered).
+    /// ([`Self::value_body`]).  Answers `d_nr` itself for every other function and in the first
+    /// pass.  A place return with a `&` parameter gets no twin: its call would hand the link on
+    /// unlowered.
     pub(crate) fn fn_value_def(&mut self, d_nr: u32) -> u32 {
         self.note_function_value(d_nr);
         let place = self.place_value_twin(d_nr);
