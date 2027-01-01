@@ -571,6 +571,9 @@ fn run() -> integer {
     x.v
 }"
     )
+    .warning(
+        "`x` is assigned to itself, which changes nothing at issue_330_degenerate_self_assignment:4:9",
+    )
     .expr("run()")
     .result(Value::Int(7));
 }

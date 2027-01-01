@@ -338,6 +338,17 @@ pub fn error_count(d: Diagnostics) -> integer {
   n
 }
 
+// Was an error told at a place of `file` from `from` up to `to`, each a line and a column?  What stands there is
+// refused already, so what it leaves undone is not told beside that.
+pub fn error_between(d: Diagnostics, file: text, from: (integer, integer), to: (integer, integer)) -> boolean {
+  for e in d.entries {
+    after = e.line > from.0 || e.line == from.0 && e.col >= from.1;
+    before = e.line < to.0 || e.line == to.0 && e.col < to.1;
+    if e.level >= DG_ERROR && e.file == file && after && before { return true; }
+  }
+  false
+}
+
 // `Diagnostics::order_by_walk` (@PLN251 O4): the entries in walk-key order, stably — what a
 // walk in source order finds, in the order it finds it.  Every key is 0 unless the walk order is
 // switched, so the order is then the order found.

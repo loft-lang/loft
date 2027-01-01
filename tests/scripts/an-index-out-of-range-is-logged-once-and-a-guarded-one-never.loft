@@ -14,7 +14,6 @@
 // after, a `null` arm, an `else` on a write, a condition).
 //
 // `tests/runtime_logging.rs` runs the same program on the Rust interpreter and C backend.
-//
 // @falsified-at: 0a1dcdde88 — 146 records where 62 are right, on both backends.
 //   CHANNEL: the log's records beside `.log.expected`.
 //   ARMED: the log itself, at level `info`.

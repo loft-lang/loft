@@ -9241,6 +9241,9 @@ pub fn warn_dead_stores(
             data,
             dead_store_accesses(&def_body.code, func, data),
         );
+        for (param, kind) in crate::lost_parameter::lost_writes(&def_body.code, func, data) {
+            report_lost_parameter_write(func, param, kind, def_file, diags);
+        }
         for i in 0..n {
             let v = i as u16;
             // `@FR-F-ParamValue` — a value-struct parameter's entry copy holds what the body
@@ -9248,7 +9251,7 @@ pub fn warn_dead_stores(
             if let Some(param) = func.param_copy_of(v, data) {
                 let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
                 if reads == 0 && write_targets > 0 {
-                    report_lost_parameter_write(func, param, def_file, diags);
+                    report_lost_parameter_write(func, param, "value-struct", def_file, diags);
                 }
                 continue;
             }
@@ -9411,12 +9414,13 @@ pub fn warn_dead_stores(
     }
 }
 
-/// `lost-write` for a value-struct PARAMETER the body writes and never reads
-/// (`@FR-F-ParamValue`, @C198): the parameter is the argument's value, so the write ends with the call.
+/// `lost-write` for a value-struct, `text` or tuple PARAMETER (`kind`) the body writes and never
+/// reads (`@FR-F-ParamValue`, @C198; `@FR-F-ParamText`, `@FR-F-ParamTuple`): the parameter is the argument's value, so the write ends with the call.
 /// `&` is the way to change the caller's value, as for a scalar parameter.
 fn report_lost_parameter_write(
     func: &crate::variables::Function,
     param: u16,
+    kind: &str,
     def_file: &str,
     diags: &mut crate::diagnostics::Diagnostics,
 ) {
@@ -9426,7 +9430,7 @@ fn report_lost_parameter_write(
         crate::diagnostics::Level::Warning,
         Some("lost-write"),
         &format!(
-            "'{name}' is written but never read — the write is LOST. A value-struct parameter is \
+            "'{name}' is written but never read — the write is LOST. A {kind} parameter is \
              the argument's value, so the write stays in this function and the caller's value \
              does not change."
         ),

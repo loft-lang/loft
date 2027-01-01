@@ -99,6 +99,13 @@ person with no age and `p.age >= 18` is false.  Say which answer a missing value
 `v[nr].name` warns about the `.name` because `v[nr]` was `τ?`.  Fix the read, not the field:
 one of the index constructions above, or `v[nr]!.name`.
 
+### A parameter that is written and never read
+
+`lost-write`: `fn log(out: text, line: text) { out += line; }` changes nothing for its caller.
+
+- **The caller's value is meant:** declare the parameter `&`: `out: &text`, `t: &(integer, integer)`.
+- **The function makes a new value:** answer it, `fn log(out: text, line: text) -> text { out += line; out }`.
+
 ## The other warnings in an ordinary build
 
 | warning | the construction that clears it |
