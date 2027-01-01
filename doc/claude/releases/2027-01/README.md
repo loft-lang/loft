@@ -37,6 +37,5 @@ held up by it.
 |---|---|
 | The regressions | `fixer`; #3756 and #3757 with `projects`; #3775 with `tester` |
 | The examples of the open issues on `2026.12.0`; the reds of the nightly | `tester` |
-| The lifetime scan and the comparison as legs of the gate | `tools` |
 | `A-reference-review` (16 chapters), `A-skills-review` (12 skills) | `laptop-superinstructions` |
 | `A-thirdparty`, `A-docs-lint`, `A-deviations`, `M-file-split`, the reports, the release text, the gate, the tag | the merger |
