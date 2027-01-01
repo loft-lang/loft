@@ -12,6 +12,9 @@ use el_vars;
 use el_types;
 use el_ex_call;
 use el_ex_walk;
+use el_ex_link;
+use type_hooks;
+use types;
 
 // `closure_may_reach`: may a function value called here reach what the local `root` holds?  A
 // closure of this function that captured it does, or one that captured what `root` views; the
@@ -46,10 +49,11 @@ fn base_var(n: ir::Node) -> integer {
 // `inner` that `root` leads to through a name this function does not see — the caller's closure
 // behind a function value, or another argument that holds the same list?  An element made in its
 // place before such a call is written where the list no longer is.  Only a list the caller can
-// reach has another name, and only an element that is a record of its own is made first: a
-// number or a text is evaluated before it is pushed.
-pub fn written_by_another_name(e: el::El, vars: el_vars::Vars, root: integer, inner: ir::TypeT, parts: vector<ir::Node>) -> boolean {
-  if e.first_pass || el_ex_call::scalar(el_types::base(inner)) || el_types::base(inner) is TyText || !value_reaches(vars, root, param: true) {
+// reach has another name.  An element that is a record of its own is made before the call; a
+// number or a text is evaluated before it is pushed, so there only the parts behind the first
+// one meet an element already pushed: `count` is the number of parts.
+pub fn written_by_another_name(e: el::El, vars: el_vars::Vars, root: integer, inner: ir::TypeT, parts: vector<ir::Node>, count: integer) -> boolean {
+  if e.first_pass || (count < 2 && scalar_or_text(inner)) || !value_reaches(vars, root, param: true) {
     return false;
   }
   goals: vector<ir::TypeT> = [ir::TyVector { inner: inner, dep: [] }, inner];
@@ -59,6 +63,63 @@ pub fn written_by_another_name(e: el::El, vars: el_vars::Vars, root: integer, in
     }
   }
   false
+}
+
+fn scalar_or_text(t: ir::TypeT) -> boolean {
+  el_ex_call::scalar(el_types::base(t)) || el_types::base(t) is TyText
+}
+
+// The most parts a literal may have for their answers to be held in temps of the frame.
+STAGED_PARTS = 32;
+
+// `parts_are_own_values` (`@FR-E-Asgn-Compound`): is every part of a literal a value of its own,
+// which a temp holds from its evaluation to the append: a scalar or a text, or the answer of a
+// call that borrows nothing it was given?  A borrowed answer names a record a later part may
+// change.  Each temp has a place in the frame, so a long literal is built apart, and so is one
+// whose elements run a hook at their end.
+pub fn own_values(e: el::El, inner: ir::TypeT, parts: vector<ir::Node>) -> boolean {
+  if !may_own_values(e, inner, len(parts)) {
+    return false;
+  }
+  if scalar_or_text(inner) {
+    return true;
+  }
+  for p in parts {
+    own = match el_ir::unspan(p) {
+      NdCall { def_nr } => own_answer(el::def(e, def_nr)) && (!(el_types::base(inner) is TyVector) || el_ex_call::buffered_loft_call(e, p)),
+      _ => false
+    };
+    if !own {
+      return false;
+    }
+  }
+  true
+}
+
+// What `own_values` asks of the element type and the number of parts.
+pub fn may_own_values(e: el::El, inner: ir::TypeT, count: integer) -> boolean {
+  if count > STAGED_PARTS {
+    return false;
+  }
+  if scalar_or_text(inner) {
+    return true;
+  }
+  (heap_def(el_types::base(inner)) >= 0 || el_types::base(inner) is TyVector) && !type_hooks::owns_droppable(e.b, inner)
+}
+
+// Does a function of the program answer a value that borrows none of its arguments?
+pub fn own_answer(d: ir::Definition) -> boolean {
+  !starts_with(d.name, "Op") && !returns_argument_view(d)
+}
+
+// The temp `tmp` holds the answer of the call `code` until its element is made.  Where nobody else
+// names the answer's store and the record owns text or lists, the copy into the element gives
+// that store up.  (A record without them is copied flat, or never leaves the C stack.)
+pub fn hold_answer(e: el::El, vars: el_vars::Vars, inner: ir::TypeT, tmp: integer, code: ir::Node) {
+  rd = heap_def(el_types::base(inner));
+  if rd >= 0 && el_ex_link::gives_away_its_store(e, code, vars: vars) && types::owns_heap(e.b.types, el::def(e, rd).known_type) {
+    vars.staging.answers += [tmp];
+  }
 }
 
 fn call_may_name(e: el::El, vars: el_vars::Vars, root: integer, goals: vector<ir::TypeT>, n: ir::Node) -> boolean {

@@ -192,7 +192,7 @@ fn reads_an_answer(e: el::El, v: ir::Node) -> boolean {
 
 #long "inherited"
 pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces: boolean = false) -> Ex {
-  vars.keyed_stage_len = 0;
+  vars.staging.keyed = 0;
   // (An anonymous `{ f: … }` item is a literal of the field's element struct, `parse_object`'s
   // expected record.)
   el_ex_literal::name_items(e, n, p.tp);
@@ -572,6 +572,15 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // that may read it, has the whole list built apart.)
   keyed_apart = !e.first_pass && replaces && to_keyed && rec >= 0 && len([for it_ka in items if !(e.p.nodes[it_ka] is SStructLit) && ((!call_item(e, it_ka) && names_place(e, vars, it_ka, el_vars::name_of(vars, rec), place, false)) || (el_ex_elsewhere::value_reaches(vars, rec, param: true) && calls_value(e, vars, it_ka))) { 1 }]) > 0;
   // (A text item is built before its element is claimed, so it reads the field as it stood.)
+  // (Where every item is a value of its own, all are taken ahead instead, in source order, and the
+  // elements are made from the temps.)
+  own_items = !e.first_pass && rec >= 0 && items_are_own(e, inner, items, fa_rep_n >= 0);
+  ahead_of_writer = own_items && (writes_fld || gives_value);
+  if own_items {
+    writes_fld = false;
+    gives_value = false;
+    keyed_apart = false;
+  }
   if (by_other && push0 == "" && !(el_types::base(inner) is TyText) && (!to_keyed || replaces || len(items) > 1)) || writes_fld || gives_value || keyed_apart {
     built = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
     if to_keyed {
@@ -628,7 +637,19 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // (…and where a closure an item calls may read the record it captured.)
   // (A lambda in an item captures it where the item is read, below.)
   by_value = !e.first_pass && rec >= 0 && (el_ex_elsewhere::value_reaches(vars, rec, param: true) || len([for it_bc in items if el_ex_into::captured_in(e, vars, it_bc, rec) { 1 }]) > 0) && len([for it_bv in items if calls_value(e, vars, it_bv) { 1 }]) > 0;
-  staged_items = !e.first_pass && (by_other || by_value || stages_items(e, vars, rec, place, inner, read_nodes));
+  staged_items = !e.first_pass && (ahead_of_writer || by_other || by_value || stages_items(e, vars, rec, place, inner, read_nodes));
+  // An item that may write this list under another name is known by the call it becomes, so the
+  // items are elaborated first and read ahead where one may.
+  own_read: vector<Ex> = [];
+  if own_items && !staged_items && el_ex_elsewhere::value_reaches(vars, rec, param: true) {
+    own_codes: vector<ir::Node> = [];
+    for on in read_nodes {
+      ox = el_ex_assign::expression(e, vars, on);
+      own_read += [if on#index < len(items) { el_ex_slot::record_item(e, vars, ox, inner, on#index) } else { ox }];
+      own_codes += [own_read[on#index]!.code];
+    }
+    staged_items = el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, own_codes, len(own_codes));
+  }
   // The first pass makes each item through the record (`OpNewRecord`), scalars too: what
   // `child_allocs` counts there.
   if e.first_pass && elm >= 0 && local {
@@ -974,7 +995,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nb2 + [el_group::finish_record(e, vars, p.code, r, at, pkt, fnr)];
       continue;
     }
-    x = el_ex_slot::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index);
+    x = if it#index < len(own_read) { own_read[it#index]! } else { el_ex_slot::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index) };
     // (A value typed by one of a struct enum's variants — `sh = Circle { … }` — is an item of
     // the enum's vector, and `null` or a nullable element is admitted across element types with
     // `@FR-N-Store`'s notice on non-null slots.)
@@ -1041,14 +1062,17 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       // (A record item is held in a `__ref_p2_N` of its record, copied into the element from there.)
       hsr = if x.tp is TyOptional { -1 } else { struct_ref(e, el_types::base(x.tp)) };
       hsen = if x.tp is TyOptional { -1 } else { el_types::struct_enum_def(el_types::base(x.tp)) };
-      held = hsr >= 0 || hsen >= 0;
+      // (A list's answer is a view of the buffer its call fills.)
+      hbuf = if el_types::base(inner) is TyVector { el_ex_literal::answer_buffer(e, x.code) } else { -1 };
+      held = hsr >= 0 || hsen >= 0 || hbuf >= 0;
       if !held && !by_value {
         el::refuse(e, "a field append whose item hands its record to a call");
         return ex(ir::NdNull, ir::TyVoid);
       }
       if !e.first_pass && held {
-        htp = if hsr >= 0 { ir::TyReference { n: hsr, dep: [] } } else if hsen >= 0 { ir::TyEnum { n: hsen, is_ref: true, dep: [] } } else { el_types::without_deps(x.tp) };
-        htmp = if hsr >= 0 || hsen >= 0 { el_vars::work_ref_p2(vars, htp) } else { el_vars::work_ref(vars, htp) };
+        htp = if hsr >= 0 { ir::TyReference { n: hsr, dep: [] } } else if hsen >= 0 { ir::TyEnum { n: hsen, is_ref: true, dep: [] } } else { el_types::with_deps(el_types::without_deps(inner), [hbuf]) };
+        htmp = el_vars::work_ref_p2(vars, htp);
+        el_ex_elsewhere::hold_answer(e, vars, inner, htmp, x.code);
         snap_lead += [el_ir::v_set(htmp, x.code)];
         x = ex(ir::NdVar { n: htmp }, htp);
       }
@@ -1184,7 +1208,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     }
   }
   if fa_rep_n >= 0 {
-    fa_rcx = el_ex_assign::expression(e, vars, fa_rep_n);
+    fa_rcx = if len(own_read) > len(items) { own_read[len(items)]! } else { el_ex_assign::expression(e, vars, fa_rep_n) };
     if !(el_types::base(fa_rcx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(fa_rcx.tp)) {
       el::mistake_past(e, el::past_node(e, fa_rep_n), "Expect a number as the object multiplier");
       return ex(ir::NdNull, ir::TyVoid);
@@ -1230,8 +1254,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   }
   // `@FR-E-Asgn-Compound`: a call that may write this list under another name runs before its
   // first element is made — its values taken ahead, or the list built apart and appended whole.
-  if !e.first_pass && elm >= 0 && (to_keyed || el_types::base(p.tp) is TyVector) && el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, ls) {
-    ahead = if replaces || len(kpend_at) > 0 { null } else { el_ex_elsewhere::stage_values(e, vars, rec, elm, ls) };
+  if !e.first_pass && elm >= 0 && (to_keyed || el_types::base(p.tp) is TyVector) && el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, ls, len(read_nodes)) {
+    // (A number or a text is no record whose values are taken ahead: such a list is built apart.)
+    ahead = if replaces || !heap_item || len(kpend_at) > 0 { null } else { el_ex_elsewhere::stage_values(e, vars, rec, elm, ls) };
     if ahead != null {
       ls = ahead!;
     } else if !to_keyed || replaces {
@@ -1258,7 +1283,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   } else {
     ls
   };
-  vars.keyed_stage_len = if kstage_len > 0 { len(snap_lead) + kstage_len } else { 0 };
+  vars.staging.keyed = if kstage_len > 0 { len(snap_lead) + kstage_len } else { 0 };
   if !e.first_pass && !replaces && len(items) > 0 && !to_keyed {
     snap_lead += room_through_link(e, vars, rec, inner, len(items));
   }
@@ -1992,7 +2017,7 @@ fn stage_keyed_field_items(e: el::El, vars: el_vars::Vars, local: boolean, rec: 
   }
   // `@FR-E-Asgn-Compound`: a call that may write the list under another name runs before the
   // first record is made, and so does every value beside it.
-  elsewhere = el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, pend_flat);
+  elsewhere = el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, pend_flat, n_items);
   reads: vector<boolean> = [];
   for pi in 0..len(pend_at) {
     st = if pi == 0 { 0 } else { pend_ends[pi - 1]! };
@@ -2361,6 +2386,47 @@ fn gives_holder(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: i
     }
   }
   false
+}
+
+// `parts_are_own_values`, asked of the syntax, ahead of the items: may every item of a literal of
+// `inner` be held in a temp from its evaluation to the append?  A record's or a list's where it is
+// a call of a function of the program that answers a value of its own; of a method, where every one
+// of that name does.
+fn items_are_own(e: el::El, inner: ir::TypeT, items: vector<integer>, counted: boolean) -> boolean {
+  if is_nullable_wrapper(e, inner) || el_ex_into::link_word_elem_def(e, inner) >= 0 || !el_ex_elsewhere::may_own_values(e, inner, len(items) + (if counted { 1 } else { 0 })) {
+    return false;
+  }
+  if el_ex_call::scalar(el_types::base(inner)) || el_types::base(inner) is TyText {
+    return true;
+  }
+  !counted && len([for it in items if !answers_own_value(e, it) { 1 }]) == 0
+}
+
+fn answers_own_value(e: el::El, n: integer) -> boolean {
+  name = match e.p.nodes[n] {
+    SCall { f } => if f == null { "" } else { match e.p.nodes[f!] { SName { name: fname, member } => if member == "" { fname } else { "" }, _ => "" } },
+    SMember { name: mname, call } => if call { mname } else { "" },
+    _ => ""
+  };
+  if name == "" {
+    return false;
+  }
+  if e.p.nodes[n] is SCall {
+    plain = el::named_fn(e, name);
+    if plain >= 0 {
+      return el_ex_elsewhere::own_answer(el::def(e, plain));
+    }
+  }
+  found = false;
+  for d in e.b.data.definitions {
+    if d.def_type == el::DT_FUNCTION && (starts_with(d.name, "t_") || starts_with(d.name, "f_") || starts_with(d.name, "i_")) && ends_with(d.name, "_{name}") && el_dispatch::original_name(d.name) == name {
+      if !el_ex_elsewhere::own_answer(d) {
+        return false;
+      }
+      found = true;
+    }
+  }
+  found
 }
 
 // Is `n` a call (a method's too)?

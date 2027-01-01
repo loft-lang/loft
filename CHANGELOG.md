@@ -1424,6 +1424,11 @@ silence.  The members are made left to right and then the one is read (loft#3317
 **A closure that a call answers and nothing takes is released once.**  `a = { mk(1); 6 }` released what the closure had
 captured twice, and `(g(), mk(2)).1(3)`, which calls one on the spot, never did.
 
+**A list literal whose calls add to the same list keeps its order.**  `v += [f(b), f(b)]`, where `v` is `b.nums` and `f`
+adds to `b.nums`, put the first answer in before the second call ran, so the second saw it: `[5,100,2,100,4]` for
+`[5,100,100,2,3]`.  All parts are worked out first now, for numbers and texts as they were for records.  A literal of
+up to 32 calls is no longer built apart and copied, so leaving out `const` costs nothing there (loft#3745).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 
