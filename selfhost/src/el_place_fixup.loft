@@ -7,6 +7,7 @@
 // the operands do is `el_place_follow`'s to say.
 
 use ir;
+use ir_keys;
 use binds;
 use diagnostics;
 use el;
