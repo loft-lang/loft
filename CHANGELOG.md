@@ -82,6 +82,10 @@ without a word.  It is refused now: *"`total` is declared already and still exis
 the variable that is there, or give the new one a name of its own.  After the block that declared it a name is free
 again, and two arms of an `if` or a `match` may each declare it (loft#3668).
 
+**`&` and `const` end with the block of their name.**  After `{ l = &r.v; … }` a later `l = r.v` copies the list; it
+stayed the link, and what was added to the copy landed in `r`.  A name that was `const` in an ended block may be bound
+again; it was refused (loft#3693, loft#3694).
+
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
 With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes

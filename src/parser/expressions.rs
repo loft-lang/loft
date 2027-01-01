@@ -6660,10 +6660,10 @@ use a separate collection or add after the loop"
         let (to, f_type, ended_bind, ended_any) = if op == "="
             && var_nr != u16::MAX
             && ended_any == Some(var_nr)
-            && self.declaring_typed != var_nr
             && !self.vars.was_loop_var(var_nr)
             && crate::parser::vectors::is_collection(self.vars.tp(var_nr).base())
             && self.lexer.peek_token("[")
+            && self.declaring_typed != var_nr
         {
             var_nr = if ended_bind.is_some() {
                 self.rebind_after_block(var_nr, &Type::Unknown(0))
@@ -7002,7 +7002,12 @@ use a separate collection or add after the loop"
                 // Nor is a second link the one a closure captured (loft#3017).
                 || self.amp_pending && self.captured_vars.contains(&(self.context, var_nr)))
             && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
-            && !crate::keys::env_set("LOFT_NO_LINK_SPLIT");
+            && !crate::keys::env_set("LOFT_NO_LINK_SPLIT")
+            || op == "="
+                && var_nr != u16::MAX
+                && ended_any == Some(var_nr)
+                && !self.vars.was_loop_var(var_nr)
+                && self.spelled_apart(var_nr, self.amp_pending, &s_type);
         let (new_binding, new_binding_type);
         let (to, f_type) = if link_changes
             || op == "="
@@ -7026,7 +7031,8 @@ use a separate collection or add after the loop"
                         || self.vars.rebind_views_another_base(var_nr, &s_type))))
         {
             let ended = var_nr;
-            var_nr = self.rebind_after_block(var_nr, &s_type);
+            let starts_as = Self::type_before_link(self.amp_pending, &s_type);
+            var_nr = self.rebind_after_block(var_nr, &starts_as);
             // The value was parsed before the split, and a literal builds IN PLACE into the
             // variable its bind named (`OpDatabase(jt)`, `OpSetInt(jt, …)`): the ended one.  The
             // value cannot READ the ended binding (`@FR-B-Scope` refuses that), so every mention
@@ -7049,6 +7055,10 @@ use a separate collection or add after the loop"
             && let Value::Var(v) = to
         {
             self.check_bind_spelling(*v, &s_type);
+            let constant = self.in_const_decl || self.declaring_const == *v;
+            self.bound_as
+                .entry((self.context, *v))
+                .or_insert((self.amp_pending, constant));
         }
         // `@FR-O-Detach` — a tuple LITERAL rebinding the tuple it reads (`t = (t.1, t.0)`,
         // `t = ([for x in t.0 { x + 1 }], t.1)`) reads a snapshot taken first.  Each member's
@@ -12713,9 +12723,10 @@ use a separate collection or add after the loop"
                 };
                 // loft#1700 — a DECLARED bind after the name's block ended, at a type the
                 // ended binding refuses, is a new binding like the undeclared one.
-                if !is_ref
-                    && self.bind_after_end.is_some_and(|(v, _)| v == v_nr)
-                    && (self.vars.was_loop_var(v_nr)
+                if self.bind_after_end.is_some_and(|(v, _)| v == v_nr)
+                    && (is_ref
+                        || self.spelled_apart(v_nr, is_ref, &tp)
+                        || self.vars.was_loop_var(v_nr)
                         || self.vars.retype_would_be_refused(v_nr, &tp, &self.data)
                         || self.vars.rebind_differs_in_absence(v_nr, &tp)
                         // (A width is part of a written type: a `u8` is no `integer`.)
@@ -12723,7 +12734,9 @@ use a separate collection or add after the loop"
                         || self.rebind_split_unforced(v_nr, &tp))
                 {
                     self.bind_after_end = None;
-                    v_nr = self.rebind_after_block(v_nr, &tp);
+                    // (A link starts as the first bind of its name does: below, its type is made.)
+                    let as_first = if is_ref { &Type::Unknown(0) } else { &tp };
+                    v_nr = self.rebind_after_block(v_nr, as_first);
                     lhs_rebound = Some(v_nr);
                     *code = Value::Var(v_nr);
                 }

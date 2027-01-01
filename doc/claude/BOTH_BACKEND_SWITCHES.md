@@ -319,8 +319,9 @@ write — and only an `observed` one needs reading, to be spelled `&` or kept as
 **`LOFT_NO_LINK_SPLIT=1`** (`@FR-B-Scope`, parser, BOTH backends) keeps ONE variable for a
 name bound `&` in one scope and plainly in a later one, so the `&` mark rides from one binding
 to the other: a plain bind writes through the ended link, and a `&` makes the earlier plain bind
-a copy into an unbound variable.  It is the falsifier of
-`binding/B-Scope/a-link-and-a-plain-bind-of-one-name-in-ended-scopes-are-two-bindings`.
+a copy into an unbound variable.  A name that was `const` stays so.  It is the falsifier of
+`binding/B-Scope/a-link-and-a-plain-bind-of-one-name-in-ended-scopes-are-two-bindings`, of
+`3693-a-link-ends-with-its-block-and-a-later-bind-is-plain` and of `3694-const-ends-with-its-block`.
 
 **`LOFT_NO_LINK_NULL_IN_PLACE=1`** (`@FR-B-Ref-Uniform`, parser, BOTH backends) writes `p = null`
 on a `&` collection as the null reference, not into the slot the link names: a local's store is

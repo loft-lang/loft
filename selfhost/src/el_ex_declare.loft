@@ -101,10 +101,21 @@ pub fn loft_call_reads(e: el::El, ops: vector<ir::Node>, rec: integer) -> boolea
   false
 }
 
+// The `=` of the declaration whose type is the node `tn` and whose value is `rhs`.
+fn equals_token(e: el::El, tn: integer, rhs: integer) -> integer {
+  eq_tok = match e.p.nodes[tn] { STy { at: tat } => tat, STyFn { at: tat } => tat, STyTuple { at: tat } => tat, _ => 0 };
+  #decreases len(e.p.src) - eq_tok
+  while eq_tok < len(e.p.src) && lex::spell(e.p.src[eq_tok]) != "=" {
+    eq_tok += 1;
+  }
+  if eq_tok < len(e.p.src) { eq_tok } else { el_ex_null::node_start(e, rhs) - 1 }
+}
+
 // `name: &T = place` (`@FR-B-Ref-Intro`): the local is a link to the place, typed `&T`, bound as
 // `name = &place` binds it (`OpCreateStack` of a scalar local, the link itself copied where the
 // place already is one).
 pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, rhs: integer) -> Ex {
+  ended = el_rebind::ended_bind_of(vars, name, el_vars::var(vars, name));
   v = el_ex_object::binding_var(e, vars, name);
   if v < 0 {
     return ex(ir::NdNull, ir::TyVoid);
@@ -113,6 +124,13 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   if declared == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // `@FR-B-Scope`: after the name's block ended the link is a binding of its own.
+  if ended >= 0 && ended == v {
+    vars.loop_split.old = -1;
+    v = el_rebind::rebind_after_block(e, vars, v, declared!, equals_token(e, tn, rhs));
+  }
+  el_vars::record_binding(vars, v);
+  el_rebind::note_spelled_link(vars, v);
   match declared! {
     TyTuple { elems: rel } => {
       bad_els = [for rm in rel if (rm is TyOptional) || (el_types::base(rm) is TyFunction) || (el_types::base(rm) is TyRoutine) || (el_types::base(rm) is TyTuple) { rm }];
@@ -257,11 +275,16 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     el_ex_place_literal::unqualify_literal(e, rhs!);
   }
   if special && tn == null && rhs != null {
+    ended_const = el_rebind::ended_bind_of(vars, name, el_vars::var(vars, name));
     cv = el_ex_object::binding_var(e, vars, name);
     if cv < 0 {
       return ex(ir::NdNull, ir::TyVoid);
     }
     cx = el_ex_assign::expression(e, vars, rhs!);
+    if ended_const >= 0 && ended_const == cv {
+      cv = el_rebind::split_ended_bind(e, vars, cv, cx.tp, el_ex_null::node_start(e, rhs!) - 1, true);
+    }
+    el_vars::record_binding(vars, cv);
     if el_ir::unspan(cx.code) is NdVar {
       match cx.tp {
         TyRefVar { inner: crvi } => { cx = ex(cx.code, el_types::without_deps(crvi)); },
@@ -300,12 +323,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // `@FR-B-Scope`, loft#1700: a DECLARED bind after the name's block ended starts a fresh binding.
   ended_split = false;
   if ended >= 0 && ended == v {
-    eq_tok = match e.p.nodes[tn!] { STy { at: tat } => tat, STyFn { at: tat } => tat, STyTuple { at: tat } => tat, _ => 0 };
-    #decreases len(e.p.src) - eq_tok
-    while eq_tok < len(e.p.src) && lex::spell(e.p.src[eq_tok]) != "=" {
-      eq_tok += 1;
-    }
-    v = el_rebind::split_ended_bind(e, vars, v, declared!, if eq_tok < len(e.p.src) { eq_tok } else { el_ex_null::node_start(e, rhs!) - 1 }, false);
+    v = el_rebind::split_ended_bind(e, vars, v, declared!, equals_token(e, tn!, rhs!), false);
     ended_split = v != ended;
   }
   el_vars::record_binding(vars, v);

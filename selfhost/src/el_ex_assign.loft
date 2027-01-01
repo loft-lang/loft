@@ -3083,6 +3083,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   amp_place_rhs = el_head_cells::assign_amp_place_rhs(e, vars, rhs!);
   if amp_rhs && op == "=" {
     _ = el_binder_refusal::refuse_bind_of_binder(e, vars, rhs!);
+    if ended_bind != v { el_rebind::note_spelled_link(vars, v); }
   }
   if op == "=" && ended_bind != v && el_head_cells::assign_slot_precheck(e, vars, v, declaring, amp_rhs, rhs!, at) {
     return ex(ir::NdNull, ir::TyVoid);
@@ -3930,6 +3931,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::set_amp_link(vars, v);
     }
   }
+  if amp_rhs && op == "=" { el_rebind::note_spelled_link(vars, v); }
   if amp_place_rhs && !e.first_pass && v >= 0 && calls(e, el_ir::unspan(x.code), "OpGetRecord") && !vars.keyed_links.contains(v) {
     vars.keyed_links += [v];
   }

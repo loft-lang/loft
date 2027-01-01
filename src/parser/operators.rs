@@ -439,6 +439,10 @@ impl Parser {
         if op == "=" && nr == self.declaring_const {
             return false;
         }
+        // (A bind after the block of a `const` name is another variable's, `@FR-B-Scope`.)
+        if op == "=" && self.bind_after_end.is_some_and(|(v, _)| v == nr) {
+            return false;
+        }
         // `@FR-I-LoopWord` — a loop word is a look at the loop's state: no write reaches it.
         if self.vars.is_loop_word(nr) {
             return true;

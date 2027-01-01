@@ -2085,6 +2085,9 @@ pub struct Parser {
     pub(crate) captured_names: Vec<(String, Type)>,
     /// `@FR-B-Scope` — the `(function, variable)` pairs a closure captured, noted on pass 1.
     pub(crate) captured_vars: HashSet<(u32, u16)>,
+    /// `@FR-B-Scope` — how the first bind of each `(function, variable)` was spelled: as a link
+    /// (`&`), and as `const`.  Both are of that binding, and end with it.
+    pub(crate) bound_as: std::collections::HashMap<(u32, u16), (bool, bool)>,
     /// `(lambda, spelling)` — the name of its own the captured variable has, where its spelling
     /// named another variable before it (`q#300091`).
     pub(crate) captured_own: std::collections::HashMap<(u32, String), String>,
@@ -3394,6 +3397,7 @@ impl Parser {
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             captured_vars: HashSet::new(),
+            bound_as: std::collections::HashMap::new(),
             captured_own: std::collections::HashMap::new(),
             split_at: std::collections::HashMap::new(),
             assign_at: (0, 0),
