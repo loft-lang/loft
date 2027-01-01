@@ -265,6 +265,19 @@ fn main() {
 }
 ```
 
+### A whole division that becomes a float
+
+- says: **A whole division that becomes a float warns** (`fraction-lost`)
+- warns: fraction-lost
+- answers: 3
+
+```loft-claim
+fn main() {
+  half: float = 7 / 2;
+  println("{half}");
+}
+```
+
 ### A bare parse is refused
 
 - says: **A bare `text as integer` is refused** (`text-parse-may-fail`)

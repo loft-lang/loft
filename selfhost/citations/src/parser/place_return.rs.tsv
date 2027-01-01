@@ -2,3 +2,4 @@ uncarried	0
 port	selfhost/src/el_ex_assign_link.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_copy.loft
+port	selfhost/src/el_ex_link.loft

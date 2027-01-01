@@ -18,6 +18,7 @@ use el_vars;
 use el_types;
 use el_schema;
 use narrow;
+use el_fraction;
 use el_convert;
 use el_definitions;
 use el_trace;
@@ -4134,14 +4135,17 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
     if def.source == el::STD_SOURCE && starts_with(def.name, "Op") {
       e.character_number_asked = true;
     }
+    e.trying_operator = true;
     c = el_convert::convert_admitting(e, vars, arg, at, pt);
     e.enum_number_asked = asked;
     e.character_number_asked = character_asked;
     if c == null {
+      el_fraction::tried(e, false);
       return null;
     }
     args += [c!];
   }
+  el_fraction::tried(e, true);
   if has_retbuf {
     buf = el_vars::work_ref(vars, el_types::without_deps(def.attributes[-1]!.typedef[0] ?? ir::TyVoid));
     el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");

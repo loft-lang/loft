@@ -3770,6 +3770,14 @@ impl Parser {
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
                 self.warn_compared_with_itself(operator, code);
                 if let Some((left, right_start)) = divided {
+                    if operator == "/" {
+                        let sign = Position {
+                            line: op_start.0,
+                            pos: op_start.1,
+                            ..operand_pos
+                        };
+                        self.note_whole_division(code, &current_type, left.as_deref(), sign);
+                    }
                     self.refuse_defaulted_divisor(operator, left, &right_start, false);
                 }
                 if let Some(value) = handled {

@@ -122,7 +122,8 @@ What loft spends writing a program — parsing, the passes, writing the C — is
   root; `perf script` stacks, counted by the frames above the recursion, show where it starts.
 
 A cost that grows faster than the program is caught by **`scripts/scaling-guard.sh`**: a call
-chain and a flat program of N and 2N functions (N = 2000), each written to C, the best of
-three times, within 2.5x of its half.  Silent when it holds; it names the shape and the ratio
-when it does not.  The nightly runs it in the lowering census job; its receipt is in the
+chain and a flat program of N, 2N and 4N functions (N = 500), each written to C, its instructions
+counted; the second step may cost at most 2.2x the first.  A count is the same on a busy machine,
+so its red is a cost of loft.  Silent when it holds; it names the shape and the ratio when it
+does not.  The nightly runs it in the lowering census job; its receipt is in the
 script's header.

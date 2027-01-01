@@ -155,6 +155,7 @@ sent upstream, and dropped once a release carries it.
 ```bash
 make thirdparty                                 # loft + every published library
 make thirdparty ARGS=--check                    # silent unless something needs action
+make thirdparty ARGS="--check --only newer"     # only the versions and upstream changes to read
 make thirdparty ARGS="--repo ../loft-libs-game" # one library checkout (its testbed)
 make thirdparty ARGS="--source main"            # each library repository's main, not its release
 make thirdparty ARGS=--offline                  # the tree checks only

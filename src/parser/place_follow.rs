@@ -21,16 +21,18 @@
 //! `LOFT_NO_PLACE_FOLLOW=1` leaves every place as it was; `LOFT_PLACE_FOLLOW=report` names, on
 //! stderr, each write that a move reached and what stopped the follow.
 
+mod captures;
 mod list_forms;
 mod tuple_writes;
 
-use super::walk_replace::collect_fnref_targets;
 use super::{Data, DefType, Parser, Type, Value, v_block, v_if, v_set};
 use crate::data::I32;
+use crate::database::Parts;
 use crate::fxhash::FxHashMap;
 use crate::variables::Function;
 use crate::variables::walk_replace::{PlaceStep, ReplacePlace};
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write as _;
 
 /// The index of an element that is gone: below every position from either end.
 const GONE: i32 = i32::MIN;
@@ -53,8 +55,9 @@ pub(crate) const FOLLOWED: &str = "_follow_at_";
 enum At {
     /// By position, in the list this expression names.
     Index(Value, Value),
-    /// By key, in the collection this expression names: the same element wherever that stands.
-    Keys(Value, Vec<Value>),
+    /// By key, in the collection this expression names, of that row: the same element wherever
+    /// that stands.
+    Keys(Value, u16, Vec<Value>),
 }
 
 /// A place with what each of its element reads is found by, the one nearest the root first.
@@ -71,6 +74,8 @@ pub(crate) struct Level {
     pos: usize,
     index: Option<u16>,
     keys: Vec<Value>,
+    /// The row of the keyed collection, which has the types of `keys`.
+    row: u16,
     /// The position the program wrote, where it is a number.
     written: Option<i32>,
 }
@@ -110,6 +115,7 @@ enum Alias {
 #[derive(Default)]
 pub(super) struct Body {
     aliases: FxHashMap<u16, Alias>,
+    /// The locals that hold a function: each it may hold, with the record of what that captured.
     targets: FxHashMap<u16, Vec<(u32, u16)>>,
     /// The closure records the body builds: the places each captures, by slot.
     captures: FxHashMap<u16, BTreeMap<u16, ReplacePlace>>,
@@ -117,7 +123,13 @@ pub(super) struct Body {
     held: Option<u16>,
     /// The parameters a call gave a number.
     numbers: FxHashMap<u16, i32>,
+    /// The parameters a call gave a function whose captures leave the followed place alone.
+    functions: FxHashMap<u16, u32>,
 }
+
+/// In the place of a function's number: one of several, none of which can reach the followed
+/// place, as they take plain values alone.
+const REACHES_NOTHING: u32 = u32::MAX;
 
 /// Where a list or a record lies against a followed place.
 enum Meet {
@@ -131,12 +143,20 @@ enum Meet {
     },
 }
 
-/// `at` (counted from the end of `list` where negative) names the element `index` follows.
+/// What must hold at run time for a move to meet the followed place.
 #[derive(Clone, Debug)]
-struct Cond {
-    list: Value,
-    at: Value,
-    index: u16,
+enum Cond {
+    /// `at` (counted from the end of `list` where negative) names the element `index` follows.
+    At { list: Value, at: Value, index: u16 },
+    /// The key of the moved list's collection is the one the place was found by.
+    Key { here: Value, named: Value, tp: Type },
+}
+
+impl Cond {
+    /// Is it a key that has to be worked out first ([`Parser::hoist_keys`])?
+    fn is_open(&self) -> bool {
+        matches!(self, Cond::Key { here, .. } if !simple(here))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,8 +186,28 @@ enum Event {
     Call(u32, Vec<Handed>),
 }
 
+/// What a call gives the parameters of its function, as far as the program says it, by argument.
+#[derive(Clone, Default)]
+struct Given {
+    numbers: Vec<Option<i32>>,
+    functions: Vec<Option<u32>>,
+}
+
+impl Given {
+    fn nothing(args: usize) -> Self {
+        Given {
+            numbers: vec![None; args],
+            functions: vec![None; args],
+        }
+    }
+}
+
 /// What the operands of a write do to its place.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a fact of its own about the moves"
+)]
 struct Effect {
     moves: bool,
     /// The element, or what it lies in, may be gone.
@@ -175,6 +215,8 @@ struct Effect {
     /// A move that takes away the very element the program named, with none beside it
     /// (`shifts`) that puts another in its position first.
     takes: bool,
+    /// A function the call was handed makes one of the moves.
+    by_handed: bool,
     shifts: u8,
     kinds: Kinds,
 }
@@ -185,6 +227,7 @@ impl Effect {
         self.moves |= o.moves;
         self.ends |= o.ends;
         self.takes |= o.takes;
+        self.by_handed |= o.by_handed;
         self.shifts = self.shifts.saturating_add(o.shifts);
     }
 
@@ -259,6 +302,12 @@ pub(super) struct Ops {
     lt: u32,
     le: u32,
     eq: u32,
+    eq_text: u32,
+    eq_float: u32,
+    eq_single: u32,
+    eq_bool: u32,
+    of_character: u32,
+    of_enum: u32,
     add: u32,
     min: u32,
     not: u32,
@@ -278,6 +327,12 @@ impl Ops {
             lt: data.def_nr("OpLtInt"),
             le: data.def_nr("OpLeInt"),
             eq: data.def_nr("OpEqInt"),
+            eq_text: data.def_nr("OpEqText"),
+            eq_float: data.def_nr("OpEqFloat"),
+            eq_single: data.def_nr("OpEqSingle"),
+            eq_bool: data.def_nr("OpEqBool"),
+            of_character: data.def_nr("OpConvIntFromCharacter"),
+            of_enum: data.def_nr("OpConvIntFromEnum"),
             add: data.def_nr("OpAddInt"),
             min: data.def_nr("OpMinInt"),
             not: data.def_nr("OpNot"),
@@ -294,6 +349,12 @@ impl Ops {
             ops.lt,
             ops.le,
             ops.eq,
+            ops.eq_text,
+            ops.eq_float,
+            ops.eq_single,
+            ops.eq_bool,
+            ops.of_character,
+            ops.of_enum,
             ops.add,
             ops.min,
             ops.not,
@@ -328,10 +389,29 @@ impl Ops {
     }
 
     fn cond(&self, c: &Cond) -> Value {
-        Value::Call(
-            self.eq,
-            vec![self.position(&c.at, &c.list, 0), Value::Var(c.index)],
-        )
+        let (here, named, tp) = match c {
+            Cond::At { list, at, index } => {
+                return Value::Call(
+                    self.eq,
+                    vec![self.position(at, list, 0), Value::Var(*index)],
+                );
+            }
+            Cond::Key { here, named, tp } => (here.clone(), named.clone(), tp),
+        };
+        let number = |of: u32| {
+            let number = |v: Value| Value::Call(of, vec![v]);
+            Value::Call(self.eq, vec![number(here.clone()), number(named.clone())])
+        };
+        let eq = match tp.base() {
+            Type::Text(_) => self.eq_text,
+            Type::Float => self.eq_float,
+            Type::Single => self.eq_single,
+            Type::Boolean => self.eq_bool,
+            Type::Character => return number(self.of_character),
+            Type::Enum(..) => return number(self.of_enum),
+            _ => self.eq,
+        };
+        Value::Call(eq, vec![here, named])
     }
 
     /// `then`, where every condition holds.
@@ -351,6 +431,14 @@ impl Ops {
 /// An operand that answers the same wherever it is read: a literal or a variable.
 pub(super) fn simple(v: &Value) -> bool {
     matches!(v.unspan(), Value::Var(_)) || literal(v)
+}
+
+/// The row of the collection a keyed read `args` looks in.
+fn row_of(args: &[Value]) -> u16 {
+    match args.get(1).map(Value::unspan) {
+        Some(Value::Int(row)) => u16::try_from(*row).unwrap_or(u16::MAX),
+        _ => u16::MAX,
+    }
 }
 
 /// A key known here that a form's name can spell ([`spelled_key`]).
@@ -423,6 +511,7 @@ impl Parser {
                     }
                     "OpGetRecord" => out.push(At::Keys(
                         args[0].clone(),
+                        row_of(args),
                         args[3.min(args.len())..]
                             .iter()
                             .map(|k| k.unspan().clone())
@@ -475,13 +564,14 @@ impl Parser {
         });
         Body {
             aliases,
-            targets: collect_fnref_targets(code).into_iter().collect(),
+            targets: self.known_functions(vars, code),
             captures: super::walk_replace::collect_closure_builds(code, vars, &self.data, self)
                 .into_iter()
                 .map(|(k, v)| (k, v.into_iter().collect()))
                 .collect(),
             held: None,
             numbers: FxHashMap::default(),
+            functions: FxHashMap::default(),
         }
     }
 
@@ -531,22 +621,31 @@ impl Parser {
                     match (at, level.index) {
                         (Some(At::Index(list, at)), Some(index)) if simple(at) => {
                             if !matches!(at, Value::Var(v) if *v == index) {
-                                conds.push(Cond {
+                                conds.push(Cond::At {
                                     list: list.clone(),
                                     at: at.clone(),
                                     index,
                                 });
                             }
                         }
-                        (Some(At::Keys(_, keys)), None) => {
-                            let known = keys.iter().chain(&level.keys).all(known_key);
-                            if keys != &level.keys {
-                                if known {
-                                    return Meet::Apart;
+                        (Some(At::Keys(_, row, keys)), None) if keys.len() == level.keys.len() => {
+                            let mut types = None;
+                            for (n, (here, named)) in keys.iter().zip(&level.keys).enumerate() {
+                                if known_key(here) && known_key(named) {
+                                    if here != named {
+                                        return Meet::Apart;
+                                    }
+                                    continue;
                                 }
-                                unsure = true;
-                            } else if !known {
-                                unsure = true;
+                                // Which of them is the same is asked beside the move.
+                                match types.get_or_insert_with(|| self.key_types(*row)).get(n) {
+                                    Some(tp) => conds.push(Cond::Key {
+                                        here: here.clone(),
+                                        named: named.clone(),
+                                        tp: tp.clone(),
+                                    }),
+                                    None => unsure = true,
+                                }
                             }
                         }
                         _ => unsure = true,
@@ -659,10 +758,24 @@ impl Parser {
             },
             Value::Yield(_) | Value::Parallel(_) => Event::Unknown("a yield or parallel block"),
             Value::CallRef(f, args) => {
-                let Some([(d, record)]) = body.targets.get(f).map(Vec::as_slice) else {
+                if body.functions.get(f) == Some(&REACHES_NOTHING) {
+                    return Event::None;
+                }
+                if let Some(d) = body.functions.get(f) {
+                    return self.call_event(vars, *d, args, u16::MAX, follow, body);
+                }
+                let Some(targets) = body.targets.get(f) else {
                     return Event::Unknown("a function value that is not known");
                 };
-                self.call_event(vars, *d, args, *record, follow, body)
+                let mut made = targets
+                    .iter()
+                    .map(|(d, record)| self.call_event(vars, *d, args, *record, follow, body))
+                    .filter(|e| !matches!(e, Event::None));
+                match (made.next(), targets.len()) {
+                    (None, _) => Event::None,
+                    (Some(event), 1) => event,
+                    _ => Event::Unknown("one of several functions"),
+                }
             }
             Value::Call(d, args) => match self.op_name(*d) {
                 "OpRemoveVector" => {
@@ -733,6 +846,11 @@ impl Parser {
                 .get(i)
                 .copied()
                 .unwrap_or_else(|| u16::try_from(i).unwrap_or(u16::MAX));
+            // What a function value reaches is what it captured; what it is given is asked where it
+            // is called.
+            if self.takes_function(d, i) && self.handed_function(a, follow, body).is_some() {
+                continue;
+            }
             // A link to a variable leads where the variable does.
             let a = match a.unspan() {
                 Value::Call(c, of) if self.op_name(*c) == "OpCreateStack" && of.len() == 1 => {
@@ -745,24 +863,22 @@ impl Parser {
             }) {
                 Event::None => {}
                 Event::Move(_, steps, conds) => {
+                    if conds.iter().any(Cond::is_open) && !args[..i].iter().all(simple) {
+                        return Event::Unknown("a key behind another argument");
+                    }
                     handed.extend(below(follow, param, steps, &[], conds));
                 }
                 _ => return Event::Unknown("an argument by an unknown name"),
             }
         }
         if record != u16::MAX {
-            let Some(slots) = body.captures.get(&record) else {
+            let Some(slots) = self.captured_places(d, record, body) else {
                 return Event::Unknown("a closure made elsewhere");
             };
-            let Some(param) = def_body
-                .variables
-                .arguments()
-                .into_iter()
-                .find(|&a| def_body.variables.label(a) == "__closure")
-            else {
+            let Some(param) = self.closure_param(d) else {
                 return Event::Unknown("a closure without its record");
             };
-            for (slot, place) in slots {
+            for (slot, place) in &slots {
                 let p = Place {
                     place: place.clone(),
                     at: Vec::new(),
@@ -783,20 +899,194 @@ impl Parser {
         if handed.is_empty() {
             return Event::None;
         }
-        if matches!(def_body.code.unspan(), Value::Null) {
-            if native {
-                return Event::Unknown("a native function");
-            }
-            handed.retain(|h| self.placed_moves(d, h));
-            return if handed.is_empty() {
-                Event::None
-            } else if self.list_form_serves(d, &handed).is_some() {
-                Event::Call(d, handed)
-            } else {
-                Event::Unknown(OTHER_FILE)
-            };
+        if !matches!(def_body.code.unspan(), Value::Null) {
+            return Event::Call(d, handed);
         }
-        Event::Call(d, handed)
+        if native {
+            return Event::Unknown("a native function");
+        }
+        self.bodyless_event(d, handed)
+    }
+
+    /// A call of `d`, whose body is in another file: what its header says of the lists it is handed.
+    fn bodyless_event(&self, d: u32, mut handed: Vec<Handed>) -> Event {
+        handed.retain(|h| self.placed_moves(d, h));
+        if handed.is_empty() {
+            Event::None
+        } else if self.list_form_serves(d, &handed).is_some() {
+            Event::Call(d, handed)
+        } else {
+            Event::Unknown(OTHER_FILE)
+        }
+    }
+
+    /// The parameter by which `d` gets the record of what it captured.
+    fn closure_param(&self, d: u32) -> Option<u16> {
+        let vars = &self.data.body(d).variables;
+        (vars.arguments().into_iter()).find(|&a| vars.label(a) == "__closure")
+    }
+
+    /// The places `d` captured in `record`, by slot; `None` where one of them is not known.  A
+    /// number or a text is captured by its value; a function may have captured links of its own.
+    fn captured_places(
+        &self,
+        d: u32,
+        record: u16,
+        body: &Body,
+    ) -> Option<BTreeMap<u16, ReplacePlace>> {
+        let vars = &self.data.body(d).variables;
+        let Type::Reference(made, _) = vars.tp(self.closure_param(d)?).base() else {
+            return None;
+        };
+        let known = body.captures.get(&record).cloned().unwrap_or_default();
+        let kt = self.data.def(*made).known_type();
+        // What stands beside a capture to release it holds the captured record itself.
+        let beside = |name: &str| {
+            ["__own", crate::data::EXIT_SLOT]
+                .iter()
+                .any(|e| name.ends_with(e))
+        };
+        let links = (self.data.def(*made).attributes().iter()).filter(|a| {
+            !beside(&a.name)
+                && (crate::data::holds_dbref(&a.typedef)
+                    || matches!(a.typedef.base(), Type::Function(..)))
+        });
+        let all = links
+            .map(|a| self.database.position(kt, &a.name))
+            .all(|at| known.contains_key(&at));
+        all.then_some(known)
+    }
+
+    /// The function `a` is, where the body says it and nothing it captured holds `follow` or a list
+    /// on the way to it.
+    fn handed_function(&self, a: &Value, follow: &Follow, body: &Body) -> Option<u32> {
+        let several;
+        let may_be = if let Value::Var(v) = a.unspan() {
+            if let Some(d) = body.functions.get(v) {
+                return Some(*d);
+            }
+            body.targets.get(v)?
+        } else {
+            several = Self::functions_of(a, &mut |v| body.targets.get(&v).cloned())?;
+            &several
+        };
+        let apart = |place: &ReplacePlace| {
+            let p = Place {
+                place: place.clone(),
+                at: Vec::new(),
+            };
+            matches!(self.meet(&p, follow, body), Meet::Apart)
+        };
+        for (d, record) in may_be {
+            if *record != u16::MAX && !self.captured_places(*d, *record, body)?.values().all(apart)
+            {
+                return None;
+            }
+        }
+        let (first, _) = may_be.first()?;
+        let plain = |d: u32| {
+            let def = self.data.def(d);
+            (def.attributes()[..written_params(def)].iter())
+                .all(|p| !crate::data::holds_dbref(&p.typedef))
+        };
+        if may_be.iter().all(|(d, _)| d == first) {
+            Some(*first)
+        } else {
+            (may_be.iter().all(|(d, _)| plain(*d))).then_some(REACHES_NOTHING)
+        }
+    }
+
+    /// The functions `value` may answer, with the record of what each captured; `None` where one
+    /// of them is not written there.  `held`: what a local may hold.
+    fn functions_of(
+        value: &Value,
+        held: &mut dyn FnMut(u16) -> Option<Vec<(u32, u16)>>,
+    ) -> Option<Vec<(u32, u16)>> {
+        let mut yielded = Vec::new();
+        crate::use_analysis::collect_yielded(value, &mut yielded);
+        let mut out = Vec::new();
+        for y in yielded {
+            match y.unspan() {
+                Value::FnRef(d, record, _) => out.push((u32::try_from(*d).ok()?, *record)),
+                Value::FnRefDnr(d) => out.push((u32::from(*d), u16::MAX)),
+                // A plain function is handed by its number.
+                Value::Int(d) => out.push((u32::try_from(*d).ok()?, u16::MAX)),
+                Value::Var(v) => out.append(&mut held(*v)?),
+                Value::Null => {}
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
+    /// The locals of `code` that hold a function, each with all it may hold.  One that is also
+    /// given something the body does not write out is left out.
+    fn known_functions(&self, vars: &Function, code: &Value) -> FxHashMap<u16, Vec<(u32, u16)>> {
+        let mut sets: FxHashMap<u16, Vec<&Value>> = FxHashMap::default();
+        let mut linked = HashSet::new();
+        code.walk(&mut |n| match n {
+            Value::Set(v, rhs)
+                if matches!(vars.tp(*v).base(), Type::Function(..)) && !vars.is_argument(*v) =>
+            {
+                sets.entry(*v).or_default().push(rhs);
+            }
+            Value::Call(d, args) if self.op_name(*d) == "OpCreateStack" => {
+                if let Some(Value::Var(v)) = args.first().map(Value::unspan) {
+                    linked.insert(*v);
+                }
+            }
+            _ => {}
+        });
+        sets.retain(|v, _| !linked.contains(v));
+        let mut out = FxHashMap::default();
+        for &v in sets.keys() {
+            if let Some(found) = Self::functions_of_local(v, &sets, &mut HashSet::new()) {
+                out.insert(v, found);
+            }
+        }
+        out
+    }
+
+    fn functions_of_local(
+        v: u16,
+        sets: &FxHashMap<u16, Vec<&Value>>,
+        seen: &mut HashSet<u16>,
+    ) -> Option<Vec<(u32, u16)>> {
+        if !seen.insert(v) {
+            return Some(Vec::new());
+        }
+        let mut out = Vec::new();
+        for value in sets.get(&v)? {
+            for f in Self::functions_of(value, &mut |x| Self::functions_of_local(x, sets, seen))? {
+                if !out.contains(&f) {
+                    out.push(f);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    fn takes_function(&self, d: u32, nth: usize) -> bool {
+        (self.data.def(d).attributes().get(nth))
+            .is_some_and(|p| matches!(p.typedef.base(), Type::Function(..)))
+    }
+
+    /// [`Self::handed_function`] of each of `args`, handed to `d`; `None` where it takes no function.
+    fn handed_functions(
+        &self,
+        d: u32,
+        args: &[Value],
+        follow: &Follow,
+        body: &Body,
+    ) -> Vec<Option<u32>> {
+        args.iter()
+            .enumerate()
+            .map(|(i, a)| {
+                self.takes_function(d, i)
+                    .then(|| self.handed_function(a, follow, body))
+                    .flatten()
+            })
+            .collect()
     }
 
     /// Does `d`, placed from its header, reorder a list of `handed` or put another record in the
@@ -851,9 +1141,14 @@ impl Parser {
         };
         // The conditions under which a move meets the place hold for the numbers written.
         let same = |conds: &[Cond]| {
-            conds.iter().all(|c| {
-                let level = follow.levels.iter().find(|l| l.index == Some(c.index));
-                number(&c.at).is_some_and(|at| level.is_some_and(|l| l.written == Some(at)))
+            conds.iter().all(|c| match c {
+                Cond::At { at, index, .. } => {
+                    let level = follow.levels.iter().find(|l| l.index == Some(*index));
+                    number(at).is_some_and(|at| level.is_some_and(|l| l.written == Some(at)))
+                }
+                Cond::Key { here, named, .. } => {
+                    number(here).is_some_and(|k| number(named) == Some(k))
+                }
             })
         };
         code.walk(&mut |n| {
@@ -875,6 +1170,7 @@ impl Parser {
                             && at.is_some()
                             && at == follow.levels[level].written
                             && same(&conds),
+                        by_handed: false,
                         shifts: 1,
                         kinds: Kinds {
                             insert: how == Move::Insert,
@@ -888,6 +1184,7 @@ impl Parser {
                     moves: true,
                     ends: true,
                     takes: runs && same(&conds),
+                    by_handed: false,
                     shifts: 1,
                     kinds: Kinds {
                         renew: true,
@@ -899,9 +1196,20 @@ impl Parser {
                         Value::Call(_, a) | Value::CallRef(_, a) => a,
                         _ => &[],
                     };
-                    let numbers: Vec<_> = args.iter().map(number).collect();
-                    match self.callee_effect(d, &numbers, &handed, seen) {
+                    let given = Given {
+                        numbers: args.iter().map(number).collect(),
+                        functions: self.handed_functions(d, args, follow, body),
+                    };
+                    match self.callee_effect(d, &given, &handed, seen) {
                         Ok(mut e) => {
+                            if e.moves
+                                && matches!(n, Value::CallRef(f, _) if body.functions.contains_key(f))
+                            {
+                                e.by_handed = true;
+                                if self.closure_param(d).is_some() {
+                                    stopped = Some("a handed closure that moves what it is given");
+                                }
+                            }
                             e.takes &= runs && handed.iter().all(|h| same(&h.conds));
                             out.join(e);
                         }
@@ -918,14 +1226,14 @@ impl Parser {
     fn callee_effect(
         &self,
         d: u32,
-        numbers: &[Option<i32>],
+        given: &Given,
         handed: &[Handed],
         seen: &mut HashSet<String>,
     ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
         let def_body = self.data.body(d);
         if matches!(def_body.code.unspan(), Value::Null) {
-            let out = self.placed_effect(d, numbers, handed)?;
+            let out = self.placed_effect(d, &given.numbers, handed)?;
             return Self::answer_beside_a_move(def, handed).map(|()| out);
         }
         let mut out = Effect::default();
@@ -933,13 +1241,21 @@ impl Parser {
         for h in handed {
             let mut below = h.below.clone();
             for (k, l) in below.levels.iter_mut().enumerate() {
+                let level = u16::try_from(k).unwrap_or(0);
                 if l.index.is_some() {
-                    l.index = Some(u16::MAX - 1 - u16::try_from(k).unwrap_or(0));
+                    l.index = Some(u16::MAX - 1 - level);
+                }
+                // A key its name does not spell arrives in a parameter too.
+                for (n, key) in l.keys.iter_mut().enumerate() {
+                    if !known_key(key) {
+                        let key_nr = u16::try_from(n).unwrap_or(0);
+                        *key = Value::Var(u16::MAX - 1000 - 50 * level - key_nr);
+                    }
                 }
             }
             if !seen.insert(format!(
-                "{d} {} {:?} {:?}",
-                h.param, below.steps, below.levels
+                "{d} {} {:?} {:?} {:?}",
+                h.param, below.steps, below.levels, given.functions
             )) {
                 // Reached before: what it moves counts, and may be made once more.
                 out.kinds.again = true;
@@ -948,9 +1264,10 @@ impl Parser {
             let facts = facts.get_or_insert_with(|| {
                 let mut facts = self.body_facts(&def_body.variables, &def_body.code);
                 let params = def_body.variables.arguments();
-                facts.numbers = (params.into_iter().zip(numbers))
+                facts.numbers = (params.iter().copied().zip(&given.numbers))
                     .filter_map(|(p, n)| n.map(|n| (p, n)))
                     .collect();
+                facts.functions = given_functions(&params, &given.functions);
                 facts
             });
             out.join(self.effect(&def_body.variables, &def_body.code, &below, facts, seen)?);
@@ -967,10 +1284,8 @@ impl Parser {
         // The indices arrive behind the parameters the program wrote, each of which is the
         // variable of its own number.
         let params = def_body.variables.arguments();
-        let closure = params
-            .iter()
-            .any(|&a| def_body.variables.label(a) == "__closure");
-        if numbers.len() + usize::from(closure) != def.attributes().len()
+        let closure = self.closure_param(d).is_some();
+        if given.numbers.len() + usize::from(closure) != def.attributes().len()
             || params.len() != def.attributes().len()
             || (0..written_params(def)).any(|i| usize::from(params[i]) != i)
         {
@@ -978,6 +1293,12 @@ impl Parser {
         }
         if handed.len() > 1 && handed.iter().any(|h| !h.conds.is_empty()) {
             return Err("two ways to the list");
+        }
+        if out.by_handed
+            && (given.functions.iter().flatten())
+                .any(|f| *f != REACHES_NOTHING && self.data.def(*f).source != def.source)
+        {
+            return Err("a handed function of another file that moves the list");
         }
         Self::answer_beside_a_move(def, handed).map(|()| out)
     }
@@ -1012,7 +1333,161 @@ impl Parser {
         if matches!(code, Value::Span(_)) {
             return;
         }
-        match self.event(vars, code, follow, body) {
+        let event = self.event(vars, code, follow, body);
+        let open = |conds: &[Cond]| conds.iter().any(Cond::is_open);
+        let answer = match &event {
+            Event::Move(how, _, conds) if open(conds) => match how {
+                Move::Remove => Type::Boolean,
+                Move::Insert | Move::Reverse => Type::Void,
+            },
+            Event::Renew(conds) if open(conds) => Type::Void,
+            Event::Call(d, handed) if handed.iter().any(|h| open(&h.conds)) => {
+                self.data.def(*d).returned.clone()
+            }
+            _ => return self.fix_up_event(vars, code, event, follow, body, ops),
+        };
+        // Each key of the moved list's place is worked out once, where it stands.
+        let mut front = Vec::new();
+        self.hoist_keys(vars, code, &mut front);
+        let event = self.event(vars, code, follow, body);
+        self.fix_up_event(vars, code, event, follow, body, ops);
+        front.push(std::mem::replace(code, Value::Null));
+        *code = if matches!(answer.base(), Type::Void) {
+            Value::Insert(front)
+        } else {
+            v_block(front, answer, "place follow")
+        };
+    }
+
+    /// Puts each key that is no literal and no variable in a variable on `front`, in every place
+    /// `node` is handed.
+    fn hoist_keys(&self, vars: &mut Function, node: &mut Value, front: &mut Vec<Value>) {
+        match node {
+            Value::Set(_, call) => self.hoist_keys(vars, call, front),
+            Value::Span(b) => self.hoist_keys(vars, &mut b.1, front),
+            Value::Call(_, args) | Value::CallRef(_, args) => {
+                for a in args {
+                    self.hoist_place_keys(vars, a, front);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// [`Self::hoist_keys`] of one place, the element reads nearest its root first.
+    fn hoist_place_keys(&self, vars: &mut Function, place: &mut Value, front: &mut Vec<Value>) {
+        if let Value::Span(b) = place {
+            return self.hoist_place_keys(vars, &mut b.1, front);
+        }
+        let wrapped = unwrapped(place).is_some();
+        match place {
+            Value::Block(b) if wrapped => {
+                if let Value::Set(_, read) = &mut b.operators[0] {
+                    self.hoist_place_keys(vars, read, front);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(Value::Set(_, read)) = ops.first_mut() {
+                    self.hoist_place_keys(vars, read, front);
+                }
+            }
+            Value::Call(d, args) if !args.is_empty() => {
+                let keyed = self.op_name(*d) == "OpGetRecord";
+                if !keyed && !self.op_name(*d).starts_with("Op") {
+                    return;
+                }
+                self.hoist_place_keys(vars, &mut args[0], front);
+                if !keyed {
+                    return;
+                }
+                let types = self.key_types(row_of(args));
+                for (key, tp) in args.iter_mut().skip(3).zip(&types) {
+                    if !simple(key) {
+                        let k = vars.add_unique("follow_key", tp, u16::MAX);
+                        vars.defined(k);
+                        front.push(v_set(k, std::mem::replace(key, Value::Var(k))));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The types of the keys of the collection of row `row`, as a variable holds them; empty
+    /// where its records are not a struct's.
+    fn key_types(&self, row: u16) -> Vec<Type> {
+        let Some(of) = self.database.types.get(usize::from(row)) else {
+            return Vec::new();
+        };
+        let (content, fields): (u16, Vec<u16>) = match &of.parts {
+            Parts::Sorted(c, k) | Parts::Ordered(c, k) | Parts::Index(c, k) => {
+                (*c, k.iter().map(|(f, _)| *f).collect())
+            }
+            Parts::Hash(c, k) | Parts::Radix(c, k) => (*c, k.clone()),
+            Parts::Trie(c, f) => (*c, vec![*f]),
+            _ => return Vec::new(),
+        };
+        // The record a `T?` element holds.
+        let content = self.database.key_owner(content);
+        let Parts::Struct(members) = &self.database.types[usize::from(content)].parts else {
+            return Vec::new();
+        };
+        let Some(d) = (0..self.data.definitions()).find(|&d| {
+            let def = self.data.def(d);
+            matches!(def.def_type, DefType::Struct) && def.known_type() == content
+        }) else {
+            return Vec::new();
+        };
+        let found: Option<Vec<Type>> = fields
+            .iter()
+            .map(|&f| {
+                let name = &members.get(usize::from(f))?.name;
+                let def = self.data.def(d);
+                let field = def.attributes().iter().find(|a| *a.name == **name)?;
+                Some(match field.typedef.base() {
+                    Type::Integer(_) => Type::Integer(crate::data::IntegerSpec::wide()),
+                    Type::Text(_) => Type::Text(crate::data::Deps::none()),
+                    tp @ (Type::Float
+                    | Type::Single
+                    | Type::Boolean
+                    | Type::Character
+                    | Type::Enum(_, false, _)) => tp.clone(),
+                    _ => return None,
+                })
+            })
+            .collect();
+        found.unwrap_or_default()
+    }
+
+    /// The keys of `levels` that a form's name does not spell, each with its level, its number
+    /// there and its type: they arrive behind the indices.
+    fn open_keys(&self, levels: &[Level]) -> Vec<(usize, usize, Value, Type)> {
+        let mut out = Vec::new();
+        for (k, l) in levels.iter().enumerate() {
+            if l.keys.iter().all(known_key) {
+                continue;
+            }
+            let types = self.key_types(l.row);
+            for (n, (key, tp)) in l.keys.iter().zip(types).enumerate() {
+                if !known_key(key) {
+                    out.push((k, n, key.clone(), tp));
+                }
+            }
+        }
+        out
+    }
+
+    /// Writes the fix-up of `event`, which is what `code` does ([`Self::fix_up`]).
+    fn fix_up_event(
+        &mut self,
+        vars: &mut Function,
+        code: &mut Value,
+        event: Event,
+        follow: &Follow,
+        body: &Body,
+        ops: Ops,
+    ) {
+        match event {
             Event::None => {}
             Event::Unknown(why) => note_unwritten(vars, why),
             Event::Move(how, level, conds) => {
@@ -1040,19 +1515,26 @@ impl Parser {
                 *code = Value::Insert(vec![write, ops.when(&conds, gone)]);
             }
             Event::Call(d, handed) => {
-                let given = match &*code {
+                let given = match code.unspan() {
                     Value::Call(_, args) | Value::CallRef(_, args) => args.len(),
                     _ => 0,
                 };
                 // A callee that leaves the lists as they are stays as it is.
-                match self.callee_effect(d, &vec![None; given], &handed, &mut HashSet::new()) {
-                    Ok(e) if e.moves => {}
+                let mut of = Given::nothing(given);
+                if let Value::Call(_, args) | Value::CallRef(_, args) = code.unspan() {
+                    of.functions = self.handed_functions(d, args, follow, body);
+                }
+                let by_handed = match self.callee_effect(d, &of, &handed, &mut HashSet::new()) {
+                    Ok(e) if e.moves => e.by_handed,
                     Ok(_) => return,
                     Err(why) => return note_unwritten(vars, why),
-                }
+                };
                 let (mut args, record) = match std::mem::replace(code, Value::Null) {
                     Value::Call(_, args) => (args, u16::MAX),
-                    Value::CallRef(f, args) => (args, body.targets[&f][0].1),
+                    Value::CallRef(f, args) => {
+                        let known = body.targets.get(&f).and_then(|t| t.first());
+                        (args, known.map_or(u16::MAX, |t| t.1))
+                    }
                     _ => return,
                 };
                 if record != u16::MAX {
@@ -1064,20 +1546,24 @@ impl Parser {
                     .iter()
                     .filter_map(|l| l.index)
                     .collect();
+                let mut keys: Vec<Value> = (self.open_keys(&follow.levels[from..]).into_iter())
+                    .map(|(_, _, key, _)| key)
+                    .collect();
                 let behind = written_params(self.data.def(d));
                 let hidden = args.split_off(behind);
                 let form = if let Some(list) = self.list_form_serves(d, &handed) {
                     // Where the element is gone, what lay in it is not found behind it.
                     given.truncate(1);
+                    keys.clear();
                     self.list_form(d, &list, ops)
                 } else {
-                    self.followed_form(d, &handed, follow, from, ops)
+                    self.followed_form(d, &handed, follow, (from, by_handed), &of.functions, ops)
                 };
                 if report() {
                     let of = self.data.def(form);
                     eprintln!("[place follow] {} of {}", of.name(), of.position.file);
                 }
-                *code = self.call_form(vars, form, (args, hidden), &given, &conds, ops);
+                *code = self.call_form(vars, form, (args, hidden), (&given, keys), &conds, ops);
             }
         }
     }
@@ -1089,7 +1575,7 @@ impl Parser {
         vars: &mut Function,
         form: u32,
         (mut args, hidden): (Vec<Value>, Vec<Value>),
-        given: &[u16],
+        (given, keys): (&[u16], Vec<Value>),
         conds: &[Cond],
         ops: Ops,
     ) -> Value {
@@ -1102,6 +1588,7 @@ impl Parser {
         };
         if conds.is_empty() {
             args.extend(given.iter().map(|&v| by_ref(vars, v)));
+            args.extend(keys);
             args.extend(hidden);
             return Value::Call(form, args);
         }
@@ -1128,6 +1615,7 @@ impl Parser {
             args.push(Value::Call(ops.create_stack, vec![Value::Var(copy)]));
             back.push(v_set(v, Value::Var(copy)));
         }
+        args.extend(keys);
         args.extend(hidden);
         let result = self.data.def(form).returned.clone();
         let answer = (!matches!(result.base(), Type::Void)).then(|| local(&result));
@@ -1151,14 +1639,29 @@ impl Parser {
         d: u32,
         handed: &[Handed],
         follow: &Follow,
-        from: usize,
+        (from, by_handed): (usize, bool),
+        functions: &[Option<u32>],
         ops: Ops,
     ) -> u32 {
         let mut name = format!("{}@pf", self.data.def(d).name());
         for h in handed {
             name.push_str(&spelled(h));
         }
-        self.form_named(d, &name, handed, follow, from, ops)
+        // A function handed to `d` that makes a move is called by its own followed form, so the
+        // form of `d` is one for that function.
+        if by_handed {
+            for (i, f) in functions.iter().enumerate() {
+                if let Some(f) = f {
+                    let of = if *f == REACHES_NOTHING {
+                        "any"
+                    } else {
+                        self.data.def(*f).name()
+                    };
+                    let _ = write!(name, "_g{i}_{of}");
+                }
+            }
+        }
+        self.form_named(d, &name, handed, follow, (from, functions), ops)
     }
 
     /// The form of `d` called `name`, made where it is not there yet.
@@ -1168,7 +1671,7 @@ impl Parser {
         name: &str,
         handed: &[Handed],
         follow: &Follow,
-        from: usize,
+        (from, functions): (usize, &[Option<u32>]),
         ops: Ops,
     ) -> u32 {
         let of = self.data.def(d);
@@ -1195,9 +1698,18 @@ impl Parser {
                 })
             })
             .collect();
+        let keys: Vec<(usize, usize, u16)> = (self.open_keys(&follow.levels[from..]).into_iter())
+            .map(|(k, n, _, tp)| {
+                at += 1;
+                let param = crate::shared_call::insert_param(&mut self.data, form, at - 1, &tp);
+                (k, n, param)
+            })
+            .collect();
         let mut vars = self.data.body(form).variables.clone();
         let mut code = self.data.body(form).code.clone();
-        let body = self.body_facts(&vars, &code);
+        let mut body = self.body_facts(&vars, &code);
+        body.functions =
+            given_functions(&vars.arguments(), &functions[..functions.len().min(first)]);
         for h in handed {
             let mut below = h.below.clone();
             if usize::from(below.root) >= first {
@@ -1205,6 +1717,9 @@ impl Parser {
             }
             for (k, l) in below.levels.iter_mut().enumerate() {
                 l.index = given[h.from - from + k];
+                for &(_, n, param) in keys.iter().filter(|(of, ..)| *of == h.from - from + k) {
+                    l.keys[n] = Value::Var(param);
+                }
             }
             self.fix_up(&mut vars, &mut code, &below, &body, ops);
         }
@@ -1329,14 +1844,16 @@ impl Parser {
                     out.push(op);
                 }
                 w.at = outer;
+                let named = self.name_called_records(vars, &mut out, w);
                 self.follow_held_places(vars, &mut out, w);
                 *list = out;
                 let grouped = match v {
+                    _ if named => true,
                     Value::Block(b) => {
                         matches!(b.name, "insert" | "group_elem_remove")
-                            && self.follow_group(vars, &mut b.operators, w)
+                            && self.follow_group(vars, &mut b.operators, false, w)
                     }
-                    Value::Insert(ops) => self.follow_group(vars, ops, w),
+                    Value::Insert(ops) => self.follow_group(vars, ops, false, w),
                     _ => false,
                 };
                 if !grouped && matches!(v, Value::Block(b) if b.name == "insert") {
@@ -1355,7 +1872,7 @@ impl Parser {
                 }
             }
             Value::Set(x, value) => {
-                let link = matches!(vars.tp(*x).base(), Type::RefVar(_)) || vars.is_amp_link(*x);
+                let link = vars.is_written_link(*x);
                 self.follow_writes_in(vars, value, before, whole, w);
                 if link && whole {
                     self.follow_place_alone(vars, value, before, w);
@@ -1398,12 +1915,14 @@ impl Parser {
                     pos: k,
                     index: Some(u16::MAX - 1 - u16::try_from(levels.len()).ok()?),
                     keys: Vec::new(),
+                    row: u16::MAX,
                 },
-                At::Keys(_, keys) => Level {
+                At::Keys(_, row, keys) => Level {
                     written: None,
                     pos: k,
                     index: None,
                     keys: keys.clone(),
+                    row: *row,
                 },
             });
         }
@@ -1433,7 +1952,7 @@ impl Parser {
         for at in p.at.iter().skip(1) {
             let (list, operands) = match at {
                 At::Index(list, x) => (list, std::slice::from_ref(x)),
-                At::Keys(list, keys) => (list, keys.as_slice()),
+                At::Keys(list, _, keys) => (list, keys.as_slice()),
             };
             if operands.iter().all(simple) {
                 continue;
@@ -1526,6 +2045,16 @@ impl Parser {
                     if let Some(f) = &follow {
                         self.fix_up(vars, &mut x, f, body, ops);
                     }
+                    // The index a capture was found by keeps its name: a later write through the
+                    // capture reads it too.
+                    if let Value::Var(held) = x.unspan()
+                        && vars.is_compiler_generated(*held)
+                        && vars.label(*held).starts_with(captures::HELD_INDEX)
+                    {
+                        given.push(Some(*held));
+                        args[at] = x;
+                        return Ok(());
+                    }
                     let i = vars.add_unique(&FOLLOWED[1..FOLLOWED.len() - 1], &I32, u16::MAX);
                     vars.defined(i);
                     let counted = matches!(x.unspan(), Value::Int(k) if *k >= 0);
@@ -1548,9 +2077,7 @@ impl Parser {
                     given.push(Some(i));
                     return Ok(());
                 }
-                for key in args.iter_mut().skip(3) {
-                    self.settle_key(vars, key, follow.as_ref(), front, body, ops)?;
-                }
+                self.settle_keys(vars, args, follow.as_ref(), front, body, ops)?;
                 given.push(None);
                 Ok(())
             }
@@ -1558,35 +2085,42 @@ impl Parser {
         }
     }
 
-    /// Puts `key` in a variable on `front`, the moves in it followed.
-    fn settle_key(
+    /// Puts each key of the keyed read `args` in a variable on `front`, the moves in it followed:
+    /// one the value changes, or works out anew, is the key the place was found by.
+    fn settle_keys(
         &mut self,
         vars: &mut Function,
-        key: &mut Value,
+        args: &mut [Value],
         follow: Option<&Follow>,
         front: &mut Vec<Value>,
         body: &Body,
         ops: Ops,
     ) -> Result<(), Stopped> {
-        if simple(key) {
-            return Ok(());
+        let mut types = None;
+        let row = row_of(args);
+        for (n, key) in args.iter_mut().skip(3).enumerate() {
+            if literal(key) {
+                continue;
+            }
+            let known = types
+                .get_or_insert_with(|| self.key_types(row))
+                .get(n)
+                .cloned();
+            let Some(tp) = known else {
+                if simple(key) {
+                    continue;
+                }
+                return Err("a key of another shape");
+            };
+            let mut made = std::mem::replace(key, Value::Null);
+            if let Some(f) = follow {
+                self.fix_up(vars, &mut made, f, body, ops);
+            }
+            let k = vars.add_unique("follow_key", &tp, u16::MAX);
+            vars.defined(k);
+            front.push(v_set(k, made));
+            *key = Value::Var(k);
         }
-        let tp = match key.unspan() {
-            Value::Call(d, _) => self.data.def(*d).returned.clone(),
-            Value::Block(b) => b.result.clone(),
-            _ => return Err("a key of another shape"),
-        };
-        if !crate::data::is_scalar(&tp) {
-            return Err("a key that is no number");
-        }
-        let mut made = std::mem::replace(key, Value::Null);
-        if let Some(f) = follow {
-            self.fix_up(vars, &mut made, f, body, ops);
-        }
-        let k = vars.add_unique("follow_key", &tp, u16::MAX);
-        vars.defined(k);
-        front.push(v_set(k, made));
-        *key = Value::Var(k);
         Ok(())
     }
 
@@ -1613,6 +2147,79 @@ impl Parser {
             l.index = *v;
         }
         Some(f)
+    }
+
+    /// The record a group write behind a call that answers a link holds
+    /// (`Parser::hold_calling_place`): written as its path where the call is owed its turn or the
+    /// record moves, so every member finds it where it is then.  Whether a group write standing in
+    /// `list` itself is followed with that: it begins behind what finds the record.
+    fn name_called_records(
+        &mut self,
+        vars: &mut Function,
+        list: &mut Vec<Value>,
+        w: &mut Writes,
+    ) -> bool {
+        let mut at = 0;
+        let mut followed = false;
+        while at < list.len() {
+            let Value::Set(held, path) = list[at].unspan() else {
+                at += 1;
+                continue;
+            };
+            let (held, mut path) = (*held, (**path).clone());
+            at += 1;
+            if !vars.label(held).starts_with(crate::scopes::CALLED_RECORD) {
+                continue;
+            }
+            // The record itself, not a first field of it.
+            if let Value::Call(d, args) = path.unspan()
+                && self.op_name(*d) == "OpGetField"
+                && args.get(1) == Some(&Value::Int(0))
+            {
+                path = args[0].clone();
+            }
+            let mut front = Vec::new();
+            let beside = list[at..].to_vec();
+            let Some(named) = self.linked_place(vars, path, &beside, &mut front, w) else {
+                continue;
+            };
+            // What the write binds by that record names its place from here on.
+            if let Some(place) = self.replace_place_in(vars, &named) {
+                w.body.aliases.insert(held, Alias::Place(place));
+            }
+            let mut end = at;
+            for (k, op) in list.iter_mut().enumerate().skip(at) {
+                let mut named_here = false;
+                op.map_nodes(&mut |n| {
+                    if matches!(n, Value::Var(v) if *v == held) {
+                        *n = named.clone();
+                        named_here = true;
+                    }
+                });
+                // The write itself was walked before its record had a path.
+                if named_here {
+                    end = k;
+                    match op.unspan_mut() {
+                        Value::Insert(ops) => {
+                            self.follow_group(vars, ops, true, w);
+                        }
+                        Value::Block(b) if matches!(b.name, "insert" | "group_elem_remove") => {
+                            self.follow_group(vars, &mut b.operators, true, w);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut write = list[at..].iter().take(end + 1 - at).cloned().collect();
+            if self.follow_group(vars, &mut write, true, w) {
+                list.splice(at..=end, write);
+                followed = true;
+            }
+            let made = front.len();
+            list.splice(at - 1..at, front);
+            at = at - 1 + made;
+        }
+        followed
     }
 
     /// `__place = <the place>; …`, a place its write names more than once: found again at each
@@ -1841,19 +2448,76 @@ impl Parser {
     /// `list` as one write to a member of a linked group (`@FR-Col-Group`), which names the
     /// record the group lies in once for each member.  The path to that record is found once, in
     /// front, and a value that moves it is made before the element it goes to is looked for.
-    fn follow_group(&mut self, vars: &mut Function, list: &mut Vec<Value>, w: &mut Writes) -> bool {
+    /// `named`: the path was what a call answered.
+    fn follow_group(
+        &mut self,
+        vars: &mut Function,
+        list: &mut Vec<Value>,
+        named: bool,
+        w: &mut Writes,
+    ) -> bool {
         match self.group_followed(vars, list, w) {
             Ok(Some(new)) => {
                 *list = new;
                 w.changed = true;
                 true
             }
-            Ok(None) => false,
-            Err(why) => {
-                self.note(vars, why);
-                false
+            kept => {
+                if let Err(why) = kept {
+                    self.note(vars, why);
+                }
+                named && self.value_before_element(vars, list)
             }
         }
+    }
+
+    /// The value of an element of a linked group may give its list, or what that lies in, new
+    /// contents: it is made in front of the search for the element.
+    fn value_before_element(&self, vars: &mut Function, list: &mut Vec<Value>) -> bool {
+        let Some((el, own)) = self.element_of(list).filter(|_| self.files_a_group(list)) else {
+            return false;
+        };
+        let Some(found) = new_position(list, el) else {
+            return false;
+        };
+        let mut calls = |n: &Value| match n {
+            Value::Call(d, _) => !self.op_name(*d).starts_with("Op"),
+            n => matches!(n, Value::CallRef(..)),
+        };
+        if !list[found + 1..].iter().any(|op| op.any_node(&mut calls)) {
+            return false;
+        }
+        let Ok(Some(made)) = self.value_first(vars, list, el, simple(&own)) else {
+            return false;
+        };
+        list.insert(found, made);
+        true
+    }
+
+    /// Does a statement of `list` file a record in a keyed member of a linked group?
+    fn files_a_group(&self, list: &[Value]) -> bool {
+        list.iter().any(|op| {
+            matches!(op.unspan(), Value::Call(d, args)
+                if matches!(self.op_name(*d), "OpLinkRecord" | "OpFillKeyed" | "OpClearKeyed")
+                    || self.op_name(*d) == "OpHashRemove"
+                        && matches!(args.get(1).map(Value::unspan), Some(Value::Var(_))))
+        })
+    }
+
+    /// The element, where the write names one by position: `el = list[own]`.
+    fn element_of(&self, list: &[Value]) -> Option<(u16, Value)> {
+        list.iter().find_map(|op| match op.unspan() {
+            Value::Set(el, read) => match read.unspan() {
+                Value::Call(d, args) if self.op_name(*d).starts_with("OpVectorRef") => {
+                    Some((*el, args[1].clone()))
+                }
+                Value::Call(d, args) if self.op_name(*d).starts_with("OpGetVector") => {
+                    Some((*el, args[2].clone()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
     }
 
     fn group_followed(
@@ -1863,13 +2527,7 @@ impl Parser {
         w: &mut Writes,
     ) -> Result<Option<Vec<Value>>, Stopped> {
         const SHAPE: Stopped = "a group write of another shape";
-        let files = |op: &Value| {
-            matches!(op.unspan(), Value::Call(d, args)
-                if matches!(self.op_name(*d), "OpLinkRecord" | "OpFillKeyed" | "OpClearKeyed")
-                    || self.op_name(*d) == "OpHashRemove"
-                        && matches!(args.get(1).map(Value::unspan), Some(Value::Var(_))))
-        };
-        if !list.iter().any(files) {
+        if !self.files_a_group(list) {
             return Ok(None);
         }
         let mut new = list.to_vec();
@@ -1905,19 +2563,6 @@ impl Parser {
         if e.write_is_lost() {
             self.tell_lost(w);
         }
-        // The element, where the write names one by position: `el = list[own]`.
-        let element = list.iter().find_map(|op| match op.unspan() {
-            Value::Set(el, read) => match read.unspan() {
-                Value::Call(d, args) if self.op_name(*d).starts_with("OpVectorRef") => {
-                    Some((*el, args[1].clone()))
-                }
-                Value::Call(d, args) if self.op_name(*d).starts_with("OpGetVector") => {
-                    Some((*el, args[2].clone()))
-                }
-                _ => None,
-            },
-            _ => None,
-        });
         let (mut out, mut given) = (Vec::new(), Vec::new());
         self.settle(
             vars,
@@ -1938,7 +2583,7 @@ impl Parser {
             }
         }
         // The value of the element, made in front of the search for it.
-        if let Some((el, own)) = element {
+        if let Some((el, own)) = self.element_of(list) {
             let found = new_position(list, el).ok_or(SHAPE)?;
             if let Some(made) = self.value_first(vars, &mut new, el, simple(&own))? {
                 new.insert(found, made);
@@ -1962,28 +2607,35 @@ impl Parser {
                 if self.op_name(*d) == "OpCopyRecord"
                     && matches!(args[1].unspan(), Value::Var(x) if *x == el) =>
             {
-                Some(&mut args[0])
+                Some(args)
             }
             _ => None,
         });
-        let Some(value) = made.filter(|v| !simple(v)) else {
+        let Some(args) = made.filter(|args| !simple(&args[0])) else {
             return Ok(None);
         };
         if !fixed {
             return Err("a group write of another shape");
         }
-        if let Value::Block(b) = value.unspan_mut()
+        if let Value::Block(b) = args[0].unspan_mut()
             && matches!(b.operators.last().map(Value::unspan), Some(Value::Var(_)))
         {
             let answer = b.operators.pop().unwrap_or(Value::Null);
             let steps = std::mem::take(&mut b.operators);
-            *value = answer;
+            args[0] = answer;
             return Ok(Some(Value::Insert(steps)));
         }
         let tp = vars.tp(el).without_deps();
         let v = vars.add_unique("follow_value", &tp, u16::MAX);
         vars.defined(v);
-        Ok(Some(v_set(v, std::mem::replace(value, Value::Var(v)))))
+        // `@FR-H-FreeTwice`: the name releases the value at its own end, so the copy does not.
+        if let Some(Value::Int(tp)) = args.get_mut(2) {
+            *tp &= !i32::from(crate::keys::COPY_FREE_SOURCE);
+        }
+        Ok(Some(v_set(
+            v,
+            std::mem::replace(&mut args[0], Value::Var(v)),
+        )))
     }
 
     /// The record a statement of a group write names its member in.
@@ -2031,6 +2683,11 @@ impl Parser {
         before: &mut Vec<Value>,
         w: &mut Writes,
     ) {
+        if self.starts_at_a_link(place)
+            && let Some(named) = self.linked_place(vars, place.clone(), &[], before, w)
+        {
+            *place = named;
+        }
         let mut seen = HashSet::new();
         match self.effect_of_indices(vars, place, &w.body, &mut seen) {
             Ok(e) if e.moves => {
@@ -2106,7 +2763,24 @@ impl Parser {
         if let Some(named) = self.linked_place(vars, path, &beside, before, w)
             && let Some(p) = place_of(v, nth)
         {
-            *p = named;
+            p.clone_from(&named);
+            if let Some(look) = self.unlinked_record(v) {
+                look[0] = named;
+            }
+        }
+    }
+
+    /// `c[k] = null` names its list twice: the operands of the second, which looks the record up.
+    fn unlinked_record<'a>(&self, v: &'a mut Value) -> Option<&'a mut Vec<Value>> {
+        let Value::Call(d, args) = v else {
+            return None;
+        };
+        if self.op_name(*d) != "OpHashRemove" {
+            return None;
+        }
+        match args.get_mut(1).map(Value::unspan_mut) {
+            Some(Value::Call(_, look)) if !look.is_empty() => Some(look),
+            _ => None,
         }
     }
 
@@ -2257,7 +2931,7 @@ impl Parser {
             && !self.place_with_indices(vars, &path).is_some_and(|p| {
                 p.at.iter().all(|a| match a {
                     At::Index(_, x) => simple(x),
-                    At::Keys(_, k) => k.iter().all(simple),
+                    At::Keys(_, _, k) => k.iter().all(simple),
                 })
             })
         {
@@ -2271,16 +2945,10 @@ impl Parser {
             return Err("a place of another shape");
         };
         if unlinks {
-            // `c[k] = null` names the list twice: in the second it looks the record up.
-            let Value::Call(_, args) = &mut new else {
+            let Some(look) = self.unlinked_record(&mut new) else {
                 return Err("a place of another shape");
             };
-            let Some(Value::Call(_, look)) = args.get_mut(1).map(Value::unspan_mut) else {
-                return Err("a place of another shape");
-            };
-            for key in look.iter_mut().skip(3) {
-                self.settle_key(vars, key, Some(&f), &mut front, &w.body, w.ops)?;
-            }
+            self.settle_keys(vars, look, Some(&f), &mut front, &w.body, w.ops)?;
             look[0] = path.clone();
         } else {
             for (k, x) in operands_mut(&mut new).into_iter().enumerate() {
@@ -2303,6 +2971,13 @@ fn written_params(def: &crate::data::Definition) -> usize {
         .iter()
         .position(|a| a.hidden || a.name == "__closure")
         .unwrap_or(def.attributes().len())
+}
+
+/// The parameters `params` that were given a function the program names.
+fn given_functions(params: &[u16], functions: &[Option<u32>]) -> FxHashMap<u16, u32> {
+    (params.iter().zip(functions))
+        .filter_map(|(p, f)| f.map(|f| (*p, f)))
+        .collect()
 }
 
 struct Writes {
@@ -2461,7 +3136,7 @@ fn spelled(h: &Handed) -> String {
     out
 }
 
-/// A key in a form's name; one whose value is not known here is `x`, as no move is judged by it.
+/// A key in a form's name; one whose value is not known here is `x`, and arrives in a parameter.
 fn spelled_key(key: &Value, out: &mut String) -> std::fmt::Result {
     use std::fmt::Write as _;
     match key.unspan() {
