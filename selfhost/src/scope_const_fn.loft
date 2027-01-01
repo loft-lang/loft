@@ -293,7 +293,7 @@ pub fn is_first_arg_write_name(n: text) -> boolean {
   n.starts_with("OpSet") || n.starts_with("OpPush") || n.starts_with("OpAppendStack") || n.starts_with("OpClearStack")
     || n == "OpNewRecord" || n == "OpAppendCopy" || n == "OpAppendVector" || n == "OpClearVector" || n == "OpClearKeyed"
     || n == "OpSetKeyed" || n == "OpHashRemove" || n == "OpInsertVector" || n == "OpRemoveVector" || n == "OpKeepVectorRange"
-    || n == "OpPrependVector" || n == "OpAdoptChildRec" || n == "OpMoveChildRec" || n == "OpChildRecInPlace" || n == "OpDemoteRec"
+    || n == "OpKeepRange" || n == "OpSliceVector" || n == "OpPrependVector" || n == "OpAdoptChildRec" || n == "OpMoveChildRec" || n == "OpChildRecInPlace" || n == "OpDemoteRec"
 }
 
 // `Pos::Read` is `read`, `Pos::Reach` its negation.

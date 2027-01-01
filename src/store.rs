@@ -8871,4 +8871,22 @@ mod tests {
             "the control: an ordinary open rebuilds into the file"
         );
     }
+
+    /// The fault that Miri and AddressSanitizer must report: one byte past a heap block.  Their
+    /// jobs run it after the sweep (`scripts/checker_control.py`), so that a green one is known
+    /// to be able to go red on that machine.
+    #[test]
+    #[ignore = "a fault on purpose: the control step of miri.yml's `miri` and `asan` jobs"]
+    fn a_read_past_a_block_is_for_the_checker_to_report() {
+        let block = Box::new([7u8; 16]);
+        let past = std::hint::black_box(block.as_ptr()).wrapping_add(16);
+        std::hint::black_box(unsafe { past.read_volatile() });
+    }
+
+    /// The leak that LeakSanitizer must report, for the same step of the leak gate.
+    #[test]
+    #[ignore = "a fault on purpose: the control step of miri.yml's `asan-leak-gate` job"]
+    fn a_block_nobody_frees_is_for_the_checker_to_report() {
+        std::mem::forget(std::hint::black_box(vec![7u8; 4096]));
+    }
 }

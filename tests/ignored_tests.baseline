@@ -24,6 +24,8 @@ src/radix_tree.rs::bench_move_finger	benchmark — run with --release --ignored 
 src/radix_tree.rs::bench_vs_btreemap	benchmark — run with --release --ignored --nocapture
 src/radix_tree.rs::probe_finger_savings	probe — run with --release --ignored --nocapture
 src/spatial.rs::bench_queries	benchmark — run with --release --ignored --nocapture
+src/store.rs::a_block_nobody_frees_is_for_the_checker_to_report	a fault on purpose: the control step of miri.yml's `asan-leak-gate` job
+src/store.rs::a_read_past_a_block_is_for_the_checker_to_report	a fault on purpose: the control step of miri.yml's `miri` and `asan` jobs
 src/trie_db.rs::prefix_query_page_span	measurement — run with --release --lib --ignored --nocapture
 src/trie_db.rs::record_placement	measurement — run with --release --lib --ignored --nocapture
 src/trie_db.rs::warm_cache_session	measurement — run with --release --lib --ignored --nocapture

@@ -252,7 +252,7 @@ fn droppable_walk_seen(b: ir::Bundle, d: integer, settled: boolean, hooks: Hooks
 // What a droppable walk asks of the whole program, read once for the whole question.
 struct Hooks {
   iter: integer,          // the `iterator` definition; -1 none
-  drops: vector<integer>  // every function named as a type's `#drop` hook, in declaration order
+  pub drops: vector<integer>  // every function named as a type's `#drop` hook, in declaration order
 }
 
 pub fn hooks_of(b: ir::Bundle) -> Hooks {

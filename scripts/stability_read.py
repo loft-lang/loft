@@ -99,6 +99,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import night  # noqa: E402
 import rule_tags as rt  # noqa: E402 — the register's one home (`open_register`), read at a commit
 import scripts_named  # noqa: E402 — which tests/scripts files nothing names, read at a commit
 
@@ -214,6 +215,18 @@ def workflow_runs(workflow, pages=3):
         if len(runs) < 100:
             break
     return out
+
+
+def with_the_nights(runs, *parts):
+    """`runs` and the nights of `main` in which these parts ran, newest first."""
+    signed = gh_signed_in()
+    try:
+        nights = [(r["created_at"][:10], r["event"], r["conclusion"] or "in_progress")
+                  for r in night.runs_of(lambda path: api(path, None, signed), REPO, *parts, count=60)]
+    except (Exception, SystemExit) as e:
+        print(f"  (the nightly runs: {e})", file=sys.stderr)
+        nights = []
+    return sorted(runs + nights, key=lambda r: r[0], reverse=True)
 
 
 def git(*args):
@@ -413,8 +426,8 @@ def rows(since, until, cache=None):
         w += dt.timedelta(days=7)
     issues = issues_since(weeks[0] - dt.timedelta(days=60), cache)
     commits = consumer_commits(weeks[0], weeks[-1] + dt.timedelta(days=6))
-    consumer_runs = workflow_runs("consumer-main-health.yml")
-    gate_runs = workflow_runs("release-gate.yml", pages=1)
+    consumer_runs = with_the_nights(workflow_runs("consumer-main-health.yml"), "consumer-main-health.yml")
+    gate_runs = with_the_nights(workflow_runs("release-gate.yml", pages=1), *night.GATE)
     ref = main_ref()
     out, streak, prev_r, memo, signed, notes = [], 0, None, {}, gh_signed_in(), read_notes()
     for w in weeks:

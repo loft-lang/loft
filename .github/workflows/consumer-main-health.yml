@@ -38,8 +38,6 @@
 name: consumer-main-health
 
 on:
-  schedule:
-    - cron: '15 6 * * *'   # after lib-main-health (05:45)
   workflow_dispatch:
     inputs:
       consumers:
@@ -58,6 +56,9 @@ on:
       parallel:
         description: 'at most this many consumers at once'
         type: number
+      report_only:
+        description: 'Set by nightly.yml: a red job is reported and does not make the run red'
+        type: boolean
     secrets:
       CONSUMER_TOKEN:
         description: 'read access to the private consumer; absent = that consumer is skipped with a notice'
@@ -76,10 +77,11 @@ jobs:
     # @windows-exempt: a consumer's platforms are the consumer's choice; it runs on its own CI
     # The consumer's name alone, so a caller (the release checklist's `A-consumers`) can
     # read the job as `consumer-main-health.yml / dryopea` instead of the matrix's five
-    # values run together.
-    name: ${{ matrix.name }}
+    # values run together.  One checked in parts has a job for each: `dryopea (native 1 of 3)`.
+    name: ${{ matrix.part && format('{0} ({1})', matrix.name, matrix.part) || matrix.name }}
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120   # dryopea's suite alone runs past ten minutes
+    timeout-minutes: 120   # a suite that comes near it is checked in parts (see the matrix)
     strategy:
       fail-fast: false     # one red consumer must not hide the state of the others
       max-parallel: ${{ inputs.parallel || 256 }}
@@ -92,6 +94,10 @@ jobs:
           # loft-libs-world's hex_field fixtures as `../../../../loft-libs-world/…`), cloned
           # next to it read-only; without them those tests fail with a load error that says
           # nothing about loft.
+          # A consumer whose suite does not fit one job has an entry per part, all under its
+          # name: `modes` is the backends the part runs (both where it says none), `slice` which
+          # of its test files (`2/3` is the second of every three, all where it says none).
+          # Together the parts run every file on both backends.
           - name: moros
             repo: jjstwerff/moros
             ref: main
@@ -104,6 +110,35 @@ jobs:
             packages: '.'
             siblings: 'jjstwerff/moros'
             private: false
+            part: 'interpreter'
+            modes: '--interpret'
+          - name: dryopea
+            repo: jjstwerff/dryopea
+            ref: main
+            packages: '.'
+            siblings: 'jjstwerff/moros'
+            private: false
+            part: 'native 1 of 3'
+            modes: '--native'
+            slice: '1/3'
+          - name: dryopea
+            repo: jjstwerff/dryopea
+            ref: main
+            packages: '.'
+            siblings: 'jjstwerff/moros'
+            private: false
+            part: 'native 2 of 3'
+            modes: '--native'
+            slice: '2/3'
+          - name: dryopea
+            repo: jjstwerff/dryopea
+            ref: main
+            packages: '.'
+            siblings: 'jjstwerff/moros'
+            private: false
+            part: 'native 3 of 3'
+            modes: '--native'
+            slice: '3/3'
           - name: moros-economy
             repo: hstellingwerff-jpg/Moros-Economy-Development
             ref: master
@@ -291,9 +326,17 @@ jobs:
               libargs=$(cd "$dir" && for d in ${{ matrix.libs }}; do [ -d "$d" ] && printf -- '--lib %s ' "$d"; done)
               # dryopea's runner writes into tests/actual/; a fresh clone has none.
               [ -d "$dir/tests" ] && mkdir -p "$dir/tests/actual"
+              # The test files of the other parts leave this clone; the helpers, which hold no
+              # test, stay with every part.
+              slice="${{ matrix.slice }}"
+              if [ -n "$slice" ]; then
+                grep -lE '^ *(#test|fn test_)' "$dir"/tests/*.loft | sort \
+                  | awk -v k="${slice%/*}" -v n="${slice#*/}" 'NR % n != k % n' | xargs -r rm --
+                echo "part $slice: $(ls "$dir"/tests/*.loft | wc -l) test files"
+              fi
               if [ -d "$dir/tests" ]; then
                 legs=""
-                for mode in --interpret --native; do
+                for mode in ${{ matrix.modes || '--interpret --native' }}; do
                   # Each backend starts from a clean tests/actual/, as the consumer's own
                   # runner does (dryopea's scripts/test.sh).  The interpreter pass leaves its
                   # outputs there, and a test that asserts a cold start with no save file
@@ -369,10 +412,13 @@ jobs:
             done
           done
           {
-            echo "### ${{ matrix.name }} @ ${{ matrix.ref }} vs loft@${{ github.sha }}"
+            echo "### ${{ matrix.name }} ${{ matrix.part }} @ ${{ matrix.ref }} vs loft@${{ github.sha }}"
             echo
-            echo "| package | interpreter | native |"
-            echo "|---|---|---|"
+            case "${{ matrix.modes }}" in
+              --interpret) echo "| package | interpreter |"; echo "|---|---|" ;;
+              --native) echo "| package | native |"; echo "|---|---|" ;;
+              *) echo "| package | interpreter | native |"; echo "|---|---|---|" ;;
+            esac
             printf "$summary"
           } >> "$GITHUB_STEP_SUMMARY"
           exit $fail

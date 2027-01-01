@@ -80,6 +80,10 @@ pub(crate) fn is_first_arg_write_name(n: &str) -> bool {
                 | "OpRemoveVector"
                 | "OpKeepVectorRange"
                 | "OpPrependVector"
+                // A part kept in place (`v = v[a..b]`) and a part appended in one block
+                // (`v += w[a..b]`, `(Slice-Value)`).
+                | "OpKeepRange"
+                | "OpSliceVector"
                 // The out-of-line field writes the rewrites lower to (@PLN219): each writes
                 // the field its first argument names, as the `OpSetChildRec` it replaces does.
                 | "OpAdoptChildRec"

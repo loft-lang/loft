@@ -41,23 +41,17 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "loft-lang/loft"
 
-# The workflows that ARE gates, with how they are meant to fire.  "scheduled" means
+# The workflows that ARE gates, with how they are meant to fire.  Every check on a clock is a part of
+# the nightly run.  "scheduled" means
 # silence IS drift — a nightly that stopped firing is a green badge over nothing.
 # "dispatch" means silence is normal (a deliberate, occasional probe: the release gate,
 # the Windows static-link escape-hatch) — its age is reported without the alarm, because an
 # alarm that fires on the expected state teaches readers to ignore the census.
 # Pure-reaction workflows (labelling, close-on-merge) are not gates and are not here.
 GATE_WORKFLOWS = [
-    ("ci.yml", "scheduled"),
+    ("nightly.yml", "scheduled"),
     ("release-gate.yml", "dispatch"),
-    ("registry-validation.yml", "scheduled"),
-    ("miri.yml", "scheduled"),
-    ("revalidate-libs.yml", "scheduled"),
-    ("repro-build.yml", "weekly"),
     ("api-compat.yml", "dispatch"),
-    ("lib-main-health.yml", "scheduled"),
-    ("consumer-main-health.yml", "scheduled"),
-    ("browser-threads.yml", "scheduled"),
     ("win-cdylib.yml", "dispatch"),
 ]
 
@@ -66,8 +60,7 @@ GATE_WORKFLOWS = [
 # green, and only a window shows it (the Windows `Test` leg was, 2026-09-10..23, and
 # every release-gate run ended red on it while this census reported ci.yml "in flight").
 TALLY_RUNS = 14
-# A weekly workflow's "has not fired" alarm needs a wider window than a nightly's.
-SILENCE_DAYS = {"scheduled": 7, "weekly": 10}
+SILENCE_DAYS = {"scheduled": 3}
 
 
 def sh(*args: str, timeout: int = 60) -> tuple[int, str]:
@@ -290,7 +283,7 @@ def tally_scheduled_runs(wf: str) -> None:
             continue
         code, out = sh(
             "gh", "run", "view", str(r["databaseId"]), "-R", REPO, "--json", "jobs",
-            "--jq", '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\\(.name)=\\(.conclusion)"',
+            "--jq", '.jobs[] | select(.name != "report" and .conclusion != "success" and .conclusion != "skipped") | "\\(.name)=\\(.conclusion)"',
             timeout=60,
         )
         if code != 0:

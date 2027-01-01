@@ -267,6 +267,7 @@ macro_rules! loft_eprintln {
 
 #[macro_use]
 pub mod diagnostics;
+pub(crate) mod answer_copies;
 pub mod api_diff;
 pub mod api_surface;
 pub mod arena;

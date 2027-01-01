@@ -838,14 +838,6 @@ fn walk_written_calls(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_m
   }
 }
 
-fn op_writes_first(nm: text) -> boolean {
-  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
-    || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
-    || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
-    || nm == "OpReverseVector" || nm == "OpSortVector"
-    || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField"
-}
-
 fn closure_build_lambda(n: ir::Node, nd: integer) -> integer {
   match scope_fn::unspan(n) {
     NdBlock { block } => {
@@ -883,7 +875,7 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, answered: boolea
         cdef = &b.data.definitions[callee]!;
         nm = cdef.name;
         if nm.starts_with("Op") {
-          if op_writes_first(nm) && len(args) > 0 {
+          if scope_value_struct::writes_its_first_argument(nm) && len(args) > 0 {
             add_field_roots(b, args[0]!, cp, written);
           }
           if (nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup" || nm == "OpMoveField") && len(args) > 1 {

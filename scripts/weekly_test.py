@@ -105,8 +105,24 @@ class Sources(unittest.TestCase):
         self.assertIn("no finished weekly run", self.said(Hub()))
         self.assertIn("cannot be read", self.said(Hub(broken=True)))
 
-    def test_only_the_sunday_run_with_versions_is_the_contract_scope(self):
-        runs = [run("2026-12-25", "success", ident=1), run("2026-12-20", "success", ident=2),
+    def test_a_weekly_night_counts_beside_the_runs_by_hand(self):
+        def jobs(*pairs):
+            return json.dumps({"jobs": [{"name": n, "conclusion": c} for n, c in pairs]})
+
+        def hub(*args):
+            if "/jobs" in args[1]:
+                return jobs(("x.yml / a", "success"), ("y.yml / b", "failure")) if "/5/" in args[1] else jobs(("x.yml / a", "skipped"))
+            night = "nightly.yml" in args[1]
+            return json.dumps({"workflow_runs": [run("2026-12-24", "failure", ident=6), run("2026-12-20", "failure", ident=5)]
+                               if night else [run("2026-12-15", "failure", "workflow_dispatch")]})
+        with mock.patch.object(w.digest, "gh", hub):
+            self.assertEqual(w.runs("x.yml", parts=("x.yml",))[0], w.moment("2026-12-20T10:00:00Z"))
+            with self.assertRaises(w.Unreadable) as e:
+                w.runs("x.yml", parts=("x.yml", "y.yml"))
+        self.assertIn("last 1 weekly run: 1 red ([the newest](2026-12-20))", str(e.exception))
+
+    def test_only_a_run_with_versions_is_the_contract_scope(self):
+        runs = [run("2026-12-25", "success", ident=2), run("2026-12-20", "success", ident=2),
                 run("2026-12-20", "failure", ident=1)]
         self.assertIn("1 red", self.said(Hub(runs=runs), w.contract_scope))
 

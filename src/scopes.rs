@@ -237,7 +237,7 @@ pub use reshape_refusals::{ReshapeRefusal, reshape_refusals};
 pub(crate) use returns::return_has_null_arm;
 pub use stored_refs::{
     Evacuation, Hoist, HomeRemoval, Place, PlaceOps, apply_places, borrowing, insert_evacuations,
-    insert_hoists, insert_home_removals, keep_placed_results, stored_reference_homes,
+    insert_hoists, insert_home_removals, keep_answers, keep_placed_results, stored_reference_homes,
 };
 use value_struct::value_struct_copy;
 pub(crate) use view_walk::{hands_to_code, link_set_repoints, plain_bind};
@@ -1013,6 +1013,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
+    // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
+    crate::answer_copies::copy_before_releases(data, &fresh);
     fresh.extend(crate::variants::rewrite_program(data, database, &fresh));
     // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
     // the passes below bind the author's names apart, and add reads of their own (releases,

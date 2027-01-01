@@ -48,6 +48,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import night  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "ci_logs"
 EXCERPT_LIMIT = 12000
@@ -62,6 +65,8 @@ META_JOB = re.compile(r"→ tracked issue|Daily status|Nightly health|^notify$",
 # step is reported once.  The workflow's name → (what the leg's jobs begin with, the workflow the
 # rows belong to).
 ONE_LEG = {"Release gate": ("switch-ab.yml / ", "switch-ab")}
+# The parts of the nightly run whose reds stand elsewhere: the libraries' and packages' own state.
+NOT_HERE = {p for p in night.OUTSIDE if p != "consumer-main-health.yml"}
 
 # ── the extractor: a pure function of the log text ─────────────────────────────
 
@@ -270,17 +275,24 @@ def jobs_of(r: str, run: dict) -> list[dict]:
         chunk = api(f"repos/{r}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100&page={page}")
         out += chunk["jobs"]
         if len(chunk["jobs"]) < 100:
-            return out
+            break
         page += 1
+    if run["name"] != night.NAME:
+        return out
+    # A night that did not ask again still speaks for its commit, and for Saturday's checks until the next.
+    out = night.whole(api, r, run, out)
+    return out + night.saturday(api, r, run, out)
 
 
-def own_jobs(run: dict, jobs: list[dict]) -> tuple[str, list[dict]]:
-    """The workflow a run's rows stand under, and the jobs that are its own to report, each by the
-    name it has in that workflow."""
+def own_jobs(run: dict, jobs: list[dict]) -> dict[str, list[dict]]:
+    """The workflows a run's rows stand under, each with the jobs that are its to report, by the name
+    they have in that workflow.  The nightly run speaks for every workflow that is a part of it."""
+    if run["name"] == night.NAME:
+        return {night.workflow_name(p): js for p, js in night.by_part(jobs).items() if p not in NOT_HERE}
     if run["name"] not in ONE_LEG:
-        return run["name"], jobs
+        return {run["name"]: jobs}
     prefix, workflow = ONE_LEG[run["name"]]
-    return workflow, [{**j, "name": j["name"][len(prefix):]} for j in jobs if j["name"].startswith(prefix)]
+    return {workflow: [{**j, "name": j["name"][len(prefix):]} for j in jobs if j["name"].startswith(prefix)]}
 
 
 def pr_of(r: str, run: dict) -> int | None:
@@ -306,14 +318,25 @@ def required_names(r: str, pr: int, sha: str) -> set[str]:
 
 
 def main_conclusions(r: str, run: dict, default: str) -> tuple[dict, dict | None]:
-    """The same workflow's latest finished run on the default branch: job → conclusion."""
+    """The same workflows' latest finished run on the default branch before this one:
+    workflow → job → conclusion.  A pull request's is held against the last night, where that is newer."""
+    found, other = {}, None
     runs = api(f"repos/{r}/actions/workflows/{run['workflow_id']}/runs?branch={default}&status=completed&per_page=20")
     # The last one STARTED BEFORE this run: a later one says nothing about whether this
     # failure was already there.
-    for other in runs["workflow_runs"]:
-        if other["id"] != run["id"] and other["event"] != "pull_request" and other["created_at"] < run["created_at"]:
-            return {j["name"]: j["conclusion"] for j in own_jobs(other, jobs_of(r, other))[1]}, other
-    return {}, None
+    for before in runs["workflow_runs"]:
+        if before["id"] != run["id"] and before["event"] != "pull_request" and before["created_at"] < run["created_at"]:
+            found, other = own_jobs(before, jobs_of(r, before)), before
+            break
+    if run["event"] == "pull_request":
+        try:
+            nights = night.runs_of(api, r, os.path.basename(run["path"]), count=5, jobs_of=night.standing)
+            last = next((n for n in nights if n["created_at"] < run["created_at"]), None)
+        except RuntimeError:
+            last = None     # the default branch has had no nightly run
+        if last and (other is None or last["created_at"] > other["created_at"]):
+            found, other = {run["name"]: last["jobs"]}, last
+    return {w: {j["name"]: j["conclusion"] for j in js} for w, js in found.items()}, other
 
 
 def last_touched(sha: str, target: str) -> str:
@@ -361,20 +384,27 @@ def notes_of(r: str, job: dict) -> list[str]:
         return []
 
 
-def findings(r: str, run_id: str) -> tuple[dict, list[dict], dict]:
+def findings(r: str, run_id: str) -> list[tuple[dict, list[dict]]]:
+    """For each workflow the run speaks for: what is known of the run, and its red steps."""
     run = api(f"repos/{r}/actions/runs/{run_id}")
     default = api(f"repos/{r}")["default_branch"]
     pr = pr_of(r, run)
     ctx = {"run": run, "pr": pr, "default": default, "skipped": ""}
     if pr is None and run["head_branch"] != default:
         ctx["skipped"] = f"a {run['event']} run on `{run['head_branch']}` — only PRs and `{default}` file"
-        return ctx, [], {}
-    workflow, jobs = own_jobs(run, jobs_of(r, run))
+        return [(ctx, [])]
     required = required_names(r, pr, run["head_sha"]) if pr else set()
     on_main, main_run = main_conclusions(r, run, default)
     ctx["main_run"] = main_run
-    ctx["one_leg"] = run["name"] in ONE_LEG
-    run = ctx["run"] = {**run, "name": workflow}
+    ctx["a_part"] = run["name"] in ONE_LEG or run["name"] == night.NAME
+    found = []
+    for workflow, jobs in own_jobs(run, jobs_of(r, run)).items():
+        named = {**run, "name": workflow}
+        found.append(({**ctx, "run": named}, red_steps(r, named, jobs, required, on_main.get(workflow, {}))))
+    return found
+
+
+def red_steps(r: str, run: dict, jobs: list[dict], required: set[str], on_main: dict) -> list[dict]:
     out = []
     for j in jobs:
         if META_JOB.search(j["name"]) or j["name"] in required:
@@ -398,7 +428,7 @@ def findings(r: str, run_id: str) -> tuple[dict, list[dict], dict]:
         d["signature"] = signature(run["name"], j["name"], d["headline"])
         d["where"] = [(t, last_touched(run["head_sha"], t)) for t in d["files"][:4] + d["locations"][:3]]
         out.append(d)
-    return ctx, out, on_main
+    return out
 
 
 def fence(text: str) -> str:
@@ -600,21 +630,23 @@ def pr_summary(ctx: dict, items: list[dict], issue_no: str, dry: bool) -> None:
 
 def process(run_id: str, dry: bool) -> int:
     r = repo()
-    ctx, items, _ = findings(r, run_id)
-    if ctx["skipped"]:
-        print(f"nothing to do: {ctx['skipped']}")
+    found = findings(r, run_id)
+    if not found or found[0][0]["skipped"]:
+        print(f"nothing to do: {found[0][0]['skipped'] if found else 'no job of it is read here'}")
         return 0
+    ctx, items = found[0][0], [d for _, ds in found for d in ds]
     if not dry:
         ensure_labels()
     issue, state = load_state()
-    update_state(state, ctx, items)
+    for one, reds in found:
+        update_state(state, one, reds)
     prune_prs(state, r, origin_of(ctx))
     n = publish(issue, state, ctx["default"], dry)
     pr_summary(ctx, items, n, dry)
     # A run whose every failure was the RUNNER's is retried once: nothing of loft's failed.
     run = ctx["run"]
-    # Not one that reports a single leg: its other legs' failures are not known here.
-    retry = items and all(d["kind"] == "infra" for d in items) and not ctx["one_leg"]
+    # Not one of which only a part is read: the failures of its other parts are not known here.
+    retry = items and all(d["kind"] == "infra" for d in items) and not ctx["a_part"]
     if retry and run["run_attempt"] == 1 and not dry:
         gh("run", "rerun", str(run["id"]), "--failed", check=False)
     print(f"\n{len(items)} red step(s) in run {run_id}; combined issue {n or '(none — all green)'}")
@@ -692,9 +724,18 @@ def selftest() -> int:
     # Of a release gate's run one leg is read, under the name its own workflow gives it; of any
     # other run every job.
     gate = [{"name": "switch-ab.yml / on against off (1/1)"}, {"name": "ci.yml / Clippy"}, {"name": "verdict"}]
-    if own_jobs({"name": "Release gate"}, gate) != ("switch-ab", [{"name": "on against off (1/1)"}]) \
-            or own_jobs({"name": "CI"}, gate) != ("CI", gate):
+    if own_jobs({"name": "Release gate"}, gate) != {"switch-ab": [{"name": "on against off (1/1)"}]} \
+            or own_jobs({"name": "CI"}, gate) != {"CI": gate}:
         print("FAIL one leg: a gate run reports its switch-ab leg and nothing else")
+        bad += 1
+    # The nightly run speaks for each workflow that ran in it, under the name its other runs have.
+    nightly = [{"name": "ci.yml / Clippy", "conclusion": "failure"}, {"name": "miri.yml / tsan", "conclusion": "skipped"},
+               {"name": "miri.yml / miri", "conclusion": "success"}, {"name": "report", "conclusion": "failure"},
+               {"name": "lib-main-health.yml / x", "conclusion": "failure"}]
+    if own_jobs({"name": "Nightly"}, nightly) != {
+            "CI": [{"name": "Clippy", "conclusion": "failure"}],
+            "Nightly checks (UB sanitizers + toolchain matrix)": [{"name": "miri", "conclusion": "success"}]}:
+        print("FAIL nightly: each part stands under its own workflow, a skipped job nowhere")
         bad += 1
     # A job without a machine is no green one; a run a newer push stopped is not reported.
     lost = {"conclusion": "cancelled", "steps": []}
