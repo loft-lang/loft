@@ -467,17 +467,37 @@ def prove_tool(tool, args, base_env, suite_dir):
                 else:
                     failures.append(f"{tool}-self")
             else:  # lil_vm
-                t_vs = time.monotonic()
-                pv1 = subprocess.run([rust_vm, "--pure", closed_store, os.path.join(ROOT, src_rel), "--version"], cwd=ROOT, env=env, capture_output=True, text=True)
-                pv2 = subprocess.run([self_bin, "--pure", closed_store, os.path.join(ROOT, src_rel), "--version"], cwd=ROOT, env=env, capture_output=True, text=True)
-                stages_out.append((f"lil_vm_self({src_rel})", time.monotonic() - t_vs, 0.0, 0))
-                compare_pair(
-                    f"{tool}-self",
-                    src_rel,
-                    f"rc={pv1.returncode}\n{pv1.stdout}{pv1.stderr}",
-                    f"rc={pv2.returncode}\n{pv2.stdout}{pv2.stderr}",
-                    failures,
+                ok_d1, d1_out, d1_err = run_stage(
+                    f"rust_vm(--dump {src_rel})",
+                    [rust_vm, "--dump", closed_store],
+                    env, stages_out, rss_cap_mib=args.rss_cap_mib, timeout_s=args.timeout, tmp_dir=tmp_dir,
                 )
+                ok_d2, d2_out, d2_err = run_stage(
+                    f"lil_vm_self(--dump {src_rel})",
+                    [self_bin, "--dump", closed_store],
+                    env, stages_out, rss_cap_mib=args.rss_cap_mib, timeout_s=args.timeout, tmp_dir=tmp_dir,
+                )
+                if ok_d1 and ok_d2:
+                    compare_pair(f"{tool}-self-dump", src_rel, d1_out + d1_err, d2_out + d2_err, failures)
+                else:
+                    failures.append(f"{tool}-self-dump")
+                guest_closed = os.path.join(comp_dir, "01-integers.closed.store")
+                guest_src = os.path.join(ROOT, "tests/scripts/01-integers.loft")
+                if os.path.isfile(guest_closed) and os.path.isfile(guest_src):
+                    ok_v1, v1_out, v1_err = run_stage(
+                        f"rust_vm(vm-in-vm 01-integers)",
+                        [rust_vm, "--pure", closed_store, os.path.join(ROOT, src_rel), "--pure", guest_closed, guest_src],
+                        env, stages_out, rss_cap_mib=args.rss_cap_mib, timeout_s=args.timeout, tmp_dir=tmp_dir,
+                    )
+                    ok_v2, v2_out, v2_err = run_stage(
+                        f"lil_vm_self(vm-in-vm 01-integers)",
+                        [self_bin, "--pure", closed_store, os.path.join(ROOT, src_rel), "--pure", guest_closed, guest_src],
+                        env, stages_out, rss_cap_mib=args.rss_cap_mib, timeout_s=args.timeout, tmp_dir=tmp_dir,
+                    )
+                    if ok_v1 and ok_v2:
+                        compare_pair(f"{tool}-self-run", src_rel, v1_out + v1_err, v2_out + v2_err, failures)
+                    else:
+                        failures.append(f"{tool}-self-run")
         else:
             not_run.append(f"{self_label} (pass --self)")
 

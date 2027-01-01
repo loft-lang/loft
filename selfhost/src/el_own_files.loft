@@ -57,18 +57,18 @@ pub fn sources(e: el::El) -> vector<integer> {
 }
 
 pub fn enter(e: el::El, w: integer) -> Stood {
-  s = Stood { p: syntax::Syntax { ..e.p }, file: e.file, lines: [for l in e.lines { l }], source: e.source };
-  e.p = syntax::Syntax { ..e.walk_files[w]!.p };
+  s = Stood { p: e.p, file: e.file, lines: e.lines, source: e.source };
+  e.p = e.walk_files[w]!.p;
   e.file = e.walk_files[w]!.file;
-  e.lines = [for l in e.walk_files[w]!.lines { l }];
+  e.lines = e.walk_files[w]!.lines;
   e.source = e.walk_files[w]!.source;
   s
 }
 
 pub fn leave(e: el::El, s: Stood) {
-  e.p = syntax::Syntax { ..s.p };
+  e.p = s.p;
   e.file = s.file;
-  e.lines = [for l in s.lines { l }];
+  e.lines = s.lines;
   e.source = s.source;
 }
 
