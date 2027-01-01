@@ -219,8 +219,6 @@ fn main() {
 --- has said
 OWN fn=n_dflt return=Owned
 OWN fn=n_pick return=Join(base=t)
-MAT fn=n_collect v=2(out) src=65535 verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
-MAT fn=n_collect v=6(_elm_1) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
 OWN fn=n_collect return=Borrowed(base=out)
 MAT fn=n_relay v=1(__retbuf) src=2 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
 OWN fn=n_relay return=Owned
@@ -262,6 +260,9 @@ OWN fn=n_pick_uncond free
 OWN fn=n_relay free 
 OWN fn=n_whole reassign 
 OWN fn=n_whole free 
+--- counts said
+1 MAT fn=n_collect v=2(out) src=%% verdict=Copy bucket=AVOIDABLE [materialised into the return buffer (field / whole-vector return copy)]
+1 MAT fn=n_collect v=%%(_elm_%%) src=65535 verdict=Copy bucket=implicit [record deep-copy (OpCopyRecord)]
 === whose_store_an_answer_of_a_match_is
 --- file m.loft
 struct E { hp: integer not null, name: text }
@@ -621,9 +622,9 @@ fn main() {
 1 [vartable]   4   ys                 vec<int>       scope=1    %%deps=[__vdb_3(9)]
 1 [vartable]   5   _elm_1             ref(0)         scope=-    inlineref deps=[ys(4)]
 1 [vartable]   6   __work_1           text           scope=1    OWNS 
-1 [vartable]   7   __vdb_1            ref(533)       scope=1    OWNS 
-1 [vartable]   8   __vdb_2            ref(533)       scope=1    OWNS 
-1 [vartable]   9   __vdb_3            ref(533)       scope=1    OWNS 
+1 [vartable]   7   __vdb_1            ref(%%)%%scope=1    OWNS 
+1 [vartable]   8   __vdb_2            ref(%%)%%scope=1    OWNS 
+1 [vartable]   9   __vdb_3            ref(%%)%%scope=1    OWNS 
 === a_local_names_each_value_it_views
 --- file m.loft
 enum Ty2628 { TInt { lo: integer }, TBool, TVec { inner: integer } }
@@ -722,8 +723,8 @@ fn main() {
 1 [vartable]   3   _mvcopy_1          vec<int>       scope=-    %%deps=[__vdb_1(6)]
 1 [vartable]   4   _vec_1             vec<int>       scope=5    deps=[__vdb_2(7)]
 1 [vartable]   5   _elm_1             ref(0)         scope=-    inlineref deps=[_vec_1(4)]
-1 [vartable]   6   __vdb_1            ref(533)       scope=-    skipfree 
-1 [vartable]   7   __vdb_2            ref(533)       scope=5    OWNS 
+1 [vartable]   6   __vdb_1            ref(%%)%%scope=-    skipfree 
+1 [vartable]   7   __vdb_2            ref(%%)%%scope=5    OWNS 
 === the_body_stands_below_its_variables
 --- file m.loft
 fn y978_ir(b: vector<integer>) -> integer { it = b; it += [4]; len(it) }
@@ -734,7 +735,7 @@ fn main() { println("{y978_ir([1])}"); }
 1 [vartable]   0   b                  vec<int>       scope=0    arg %%OWNS 
 1 [vartable]   1   it                 vec<int>       scope=0    arg %%deps=[__vdb_1(3)]
 1 [vartable]   2   _elm_1             ref(0)         scope=-    inlineref deps=[__vdb_1(3)]
-1 [vartable]   3   __vdb_1            ref(533)       scope=1    skipfree inlineref 
+1 [vartable]   3   __vdb_1            ref(%%)%%scope=1    skipfree inlineref 
 1 [vartable]   4   _elm_2             ref(0)         scope=-    inlineref deps=[it(1)]
 1 [vartable]   5   __ref_1            vec<int>       scope=1    skipfree inlineref deps=[__vdb_1(3)]
 1 [vartable]   6   __ret_1            int            scope=1    OWNS 
@@ -1231,7 +1232,6 @@ start-step:
 [loop-record] n_main: o#b11 declines: a mint whose literal group the refill cannot see
 [loop-record] n_main: p keeps its store across iterations of loop 52
 [loop-record] n_main: r declines: a native op takes it otherwise
-[loop-record] n_main: r declines: copied to another local
 [loop-record] n_main: r keeps its store across iterations of loop 15
 [loop-record] n_main: r keeps its store across iterations of loop 21
 [loop-record] n_main: r keeps its store across iterations of loop 27
