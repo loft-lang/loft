@@ -646,7 +646,10 @@ pub fn call_arg_at(arg: &Value, data: &Data) -> Option<(ParamPlace, ContainerAt)
             if let Value::Set(t, rhs) = op.unspan()
                 && *t == found.0.0
             {
-                let (place, depth) = crate::use_analysis::projection_place_depth(data, rhs)?;
+                // `@FR-L-CapHeap` — or a captured variable, whole.
+                let (place, depth) = crate::use_analysis::captured_place(data, rhs)
+                    .map(|place| (place, 0))
+                    .or_else(|| crate::use_analysis::projection_place_depth(data, rhs))?;
                 return Some((place, at(rhs, depth)));
             }
         }

@@ -4588,15 +4588,6 @@ impl Function {
         v
     }
 
-    /// A stand-in for the variable `name` of the function around a closure, for a walk that reads
-    /// what the closure captured by name (`scopes::capture_keep`).
-    pub fn add_captured(&mut self, name: &str, type_def: &Type) -> u16 {
-        let v = self.add_unique("cap", type_def, 0);
-        self.variables[v as usize].name = name.to_string();
-        self.variables[v as usize].kind = NameKind::Spelled;
-        v
-    }
-
     /// A fresh local `_<prefix>_<n>` in `scope`, for a pass that adds one after parsing
     /// (`value_record::literals_to_tuples` staging a literal's values in the order it wrote
     /// them).  Its interval and slot come from the frame layout that pass re-runs.

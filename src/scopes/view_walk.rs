@@ -3539,6 +3539,16 @@ impl ViewWalk<'_> {
                         self.keeps.is_some(),
                     ));
                 }
+                // `@FR-P-Cap-View`, `@FR-L-CapHeap` — in a closure a `match` reads a captured
+                // variable into its subject's temp, and a `&` parameter is handed one: that temp
+                // is the variable, so what it reads and what is written through it lie there.
+                if places.is_empty()
+                    && self.keeps.is_some()
+                    && self.function.is_hidden_container(*v)
+                    && let Some(place) = crate::use_analysis::captured_place(self.data, rhs)
+                {
+                    places.push((place, 0));
+                }
                 if places.is_empty() {
                     self.inherit_linked_view(*v, idx, rhs);
                     self.open_const_view(*v, idx);
