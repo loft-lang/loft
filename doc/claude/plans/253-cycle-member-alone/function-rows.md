@@ -548,14 +548,42 @@ and `unfit`). Once nothing falls back (step 5s), each gets what it needs from a 
 
 | When | What the header lacks |
 |---|---|
-| the program is under a `[sandbox]` policy | what admission reads in a body: the designation, and what the function reaches |
-| there is no header, or it is older than the file, or another loft wrote it | nothing: the file's own job writes it first. One that is still missing stops the build |
-| the library uses a file that this process parses | nothing in a program: only the job of files that use each other parses a partner. Such a job is step 6 and 7's to end |
+| the program is under a `[sandbox]` policy | the answers of admission for the file's own functions ([below](#a-program-under-a-policy)) |
+| there is no header, or it is older than the file, or another loft wrote it | nothing: the driver first brings that header up to date, from that file alone. One that is still missing stops the build |
+| the library uses a file that this process parses | nothing: its own header is right, and it is parsed only because the other is not placed. With the other brought up to date first, every user reads headers. In a `use` circle the declarations come first (the row's **Declared**), so no job opens another file's source |
 | a member of a circle of calls is built alone (`refuse_lone_cycles`) | facts that hold for the whole circle (§ Circles) |
 | a header names something the program does not find | nothing: a fault of the build, which stops with the name |
 
 To know whether a header is fresh, the source is read as bytes and hashed, and not parsed. **Not looked at yet:** the
 standard library, which has no header of this kind.
+
+### A program under a policy
+
+> **"Than the sandbox implemention is wrong too, it should read the IR too"**
+>
+> **"a library should provide all data for its users directly"**
+
+(Owner.)  Admission judges the functions a policy designates, on their IR, and a file's own compile has that IR.  So each
+file judges its own designated functions, the policy is an input of its job and part of its unit's key, and the answers
+go with the unit.  A library function that is not designated is not judged.  Read from the code, nothing built or run:
+
+| Question | Answer |
+|---|---|
+| can a function be designated from its header? | yes: `SandboxConfig::designation_for` asks its name and its file only |
+| can a loop without a proven bound be read off the IR? | it need not be. The parser records it where it parses a designated function (`sandbox_unbounded_loops`), and so the writes and the function references; the file's own compile is that parse |
+| a recursion over files? | only a circle of designated functions counts (`recursion_cycles`), and the build knows the circles between files |
+| what does admission ask of a library function that is called? | its gate, its library, whether it is native or a `#c` binding: facts of its definition |
+
+**What a definition does not say yet:**
+
+- **A function the compiler wrote** (a computed default, a release with a hook, the load of a store) is judged as part of
+  its caller, by what its body reaches (`referenced_defs`, `compiler_wrote`).  One that stands in a library's file needs
+  that answer in the header: the gates, native calls and aborts it reaches.
+- **A declared capability** (`capability <name>`) is a fact of a file, and no header names it.
+- **The size of the data** (`data_envelope_violations`) is one figure over all designated functions: each file's part
+  has to be added up in the last process.
+- **`capability_totality_violations`** follows every callee of a gated function to an abort.  It needs one yes or no per
+  function in the header: can it reach an abort.
 
 ## What it replaces of steps 6a, 6b, 7 and 8b
 
