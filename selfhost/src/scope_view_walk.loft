@@ -654,7 +654,8 @@ fn ensure_ss_memo(c: VWCache, b: ir::Bundle, eff_d: integer, f: ir::Function) {
 
 fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, copy_on: boolean, load_defs: boolean) {
   n = scope_fn::count(f);
-  alias_d = scope_fn::fn_def_nr(b, f);
+  // (Asked from the active file, as Rust does: two parameters of a library's function are taken for two stores.)
+  alias_d = scope_fn::fn_def_nr_in_use(b, f);
   eff_d = if d_nr >= 0 { d_nr } else { alias_d };
   alias_p: vector<integer> = [];
   alias_q: vector<integer> = [];

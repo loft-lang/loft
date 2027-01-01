@@ -16,6 +16,7 @@
 
 use scope_arm_release;
 use ir;
+use per_file;
 use type_hooks;
 use scope_fn;
 use opt_names;
@@ -119,7 +120,8 @@ pub fn prune_empty_cascades(b: ir::Bundle, settled: vector<boolean>) -> vector<i
   cand: vector<boolean> = [];
   for d in b.data.definitions {
     d_body = &b.data.bodies[d#index]!;
-    cand += [d.def_type == 1 && d.name.ends_with("_OpDropAll") && len(d_body.code) > 0];
+    // (Every file calls the cascade of a record closures of several files share, whatever its own borrow.)
+    cand += [d.def_type == 1 && d.name.ends_with("_OpDropAll") && len(d_body.code) > 0 && !per_file::is_cascade_of_program_record(b, d#index)];
   }
   // The least fixed point with every undecided cascade taken as NOT pruned, and with every one
   // taken as pruned: a cascade pruned in both is pruned, in neither is kept, else undecided.
@@ -303,6 +305,7 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
     }
     frame_verdicts(b, ops, d#index, borrowed, owned_by_takeover);
   }
+  placed_borrowed_slots(b, borrowed, owned_by_takeover);
   for p in borrowed {
     record = p / 65536;
     a = p % 65536;
@@ -332,6 +335,32 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
     }
   }
   Undecided { refuse: refuse, records: unknown }
+}
+
+// `@FR-L-CapOwn` — the slots a placed file's closures only borrow in a record closures of several files share,
+// added to `borrowed`: that file's scope pass decided it, its header says it of the closure's own record
+// (`el_field_fills`), and this pass writes the release of the whole record.  One with an owner slot beside it is
+// released through that slot.
+fn placed_borrowed_slots(b: ir::Bundle, borrowed: vector<integer>, owned_by_takeover: vector<integer>) {
+  for d in b.data.definitions {
+    if !per_file::is_program_record(b, d#index) {
+      continue;
+    }
+    for a in d.attributes {
+      p = d#index * 65536 + a#index;
+      marked = match a.typedef[0] ?? ir::TyVoid {
+        TyReference { n: _, dep } => len(dep) == 2 && dep[0]! == scope_fn::NONE && dep[1]! == scope_fn::NONE,
+        _ => false
+      };
+      if !marked || scope_fn::has(borrowed, p) {
+        continue;
+      }
+      borrowed += [p];
+      if len([for x in d.attributes if x.name == "{a.name}__own" { 1 }]) > 0 {
+        scope_scan::set_add(owned_by_takeover, p);
+      }
+    }
+  }
 }
 
 // `@FR-L-CapOwn` — the slots of a fn field's union record that a build in a lambda fills from the

@@ -178,15 +178,26 @@ impl Data {
     /// C23-R7 — the definition `function` is the body of, found by its kind in the file that
     /// declares it, whichever file is active.  A table that names no file, or whose name is not
     /// its definition's (an instance carries its template's), is looked up from the active file.
+    /// `LOFT_NO_FRAME_FILE=1` looks every one up from there.
     #[must_use]
     #[track_caller]
     pub fn fn_def_nr(&self, function: &Function) -> u32 {
-        if function.def_source != u16::MAX {
+        if function.def_source != u16::MAX
+            && !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_FILE").is_some())
+        {
             let key = made_key(&function.name, function.made_def);
             if let Some(d) = self.def_names.get(&key, function.def_source) {
                 return d;
             }
         }
+        self.fn_def_nr_in_use(function)
+    }
+
+    /// The definition `function`'s name finds from the active file: none for a function of a file
+    /// that is used under its own name.
+    #[must_use]
+    #[track_caller]
+    pub fn fn_def_nr_in_use(&self, function: &Function) -> u32 {
         if function.made_def {
             self.made_nr(&function.name)
         } else {

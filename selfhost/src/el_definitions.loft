@@ -42,6 +42,7 @@ use el_ex_member;
 use el_late_borrows;
 use el_ex_generic;
 use el_ex_closure;
+use el_field_fills;
 use el_ex_base;
 use consts;
 use el_ex_assign;
@@ -885,7 +886,11 @@ fn settle_late_supers(e: el::El) {
 
 // The field exits and the layouts the first pass deferred, once every stub is resolved.
 fn lay_out_deferred(e: el::El) {
-  el_ex_closure::share_variant_closures(e);
+  if e.placed.per_file {
+    el_field_fills::settle(e);
+  } else {
+    el_ex_closure::share_variant_closures(e);
+  }
   el_ex_closure::add_field_exit_slots(e);
   lay_from = if e.deferred_layout_from >= 0 { e.deferred_layout_from } else { 0 };
   e.deferred_layout_from = -1;

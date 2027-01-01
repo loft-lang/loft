@@ -1194,7 +1194,9 @@ impl<'a> Cx<'a> {
     /// null, and the closure that reads a number has written it.
     pub(crate) fn default_image(&self, tp: u16) -> (String, u32) {
         let size = u32::from(self.stores.size(tp));
-        let shared = self.stores.types[tp as usize].name.contains(PROGRAM_RECORD);
+        // (A type this file never builds has no row.)
+        let shared = (self.stores.types.get(tp as usize))
+            .is_some_and(|t| t.name.contains(PROGRAM_RECORD));
         if shared {
             (self.defaults.borrow_mut())
                 .entry(tp)

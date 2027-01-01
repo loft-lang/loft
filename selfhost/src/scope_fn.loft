@@ -1112,10 +1112,35 @@ fn fn_bound_in(b: ir::Bundle, key: text, source: integer, public: boolean, depth
   -1
 }
 
-// `Data::fn_def_nr` — the definition a body belongs to in the active source (`b.data.source`) or
+// `Data::fn_def_nr` — the definition whose body has the variable table `f`, in the file that declares it: two
+// files may each have a function of one name.  One of another file where none is found there, -1 for none.
+pub fn fn_def_nr(b: ir::Bundle, f: ir::Function) -> integer {
+  key = "n_{f.name}";
+  written = -1;
+  made = -1;
+  for d in b.data.definitions {
+    // (A table a pass made carries its definition's whole name.)
+    if d.name != key && d.name != f.name {
+      continue;
+    }
+    if f.file != "" && d.position.file == f.file {
+      return d#index;
+    }
+    if !d.made && d.name == key {
+      if written < 0 {
+        written = d#index;
+      }
+    } else if made < 0 {
+      made = d#index;
+    }
+  }
+  if written >= 0 { written } else { made }
+}
+
+// `Data::fn_def_nr_in_use` — the definition a body belongs to in the active source (`b.data.source`) or
 // the standard library: its variables carry the name as written, the definition `n_<name>`; a
 // lambda's is a made definition, which the by-name lookup passes over.  -1 for none.
-pub fn fn_def_nr(b: ir::Bundle, f: ir::Function) -> integer {
+pub fn fn_def_nr_in_use(b: ir::Bundle, f: ir::Function) -> integer {
   key = if f.name.starts_with("n_") || f.name.starts_with("t_") || f.name.starts_with("Op") || f.name.starts_with("i_") { f.name } else { "n_{f.name}" };
   d = fn_bound_in(b, key, b.data.source, false, 0);
   if d < 0 && b.data.source != 0 {

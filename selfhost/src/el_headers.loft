@@ -89,6 +89,15 @@ pub struct SharedLine {
   pub tp: ir::TypeT,
 }
 
+// `@fills <closure> <its record> <its function>\t<host>\t<field>` (`per_file::FieldFill`), by place; -1 for none.
+pub struct FillsLine {
+  pub lambda: integer,
+  pub own: integer,
+  pub frame: integer,
+  pub host: text,
+  pub field: text,
+}
+
 pub struct ClosureParamsLine {
   pub idx: integer,
   pub bits: text,
@@ -114,6 +123,7 @@ pub struct LoadedHeader {
   // The closure records' attributes that share a captured vector, and the vector and keyed types
   // the file's bodies hold: no declaration of the file names these.
   pub shared: vector<SharedLine>,
+  pub fills: vector<FillsLine>,
   // `@mentions` and `@declared` (`PlacedState::marks`, `PlacedState::declared`); `d` a place here.
   pub mentions: vector<el::PlacedMark>,
   pub declared: vector<DeclaredLine>,
@@ -190,6 +200,7 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     value_structs: [],
     closure_params: [],
     shared: [],
+    fills: [],
     mentions: [],
     declared: [],
     vectors: [],
@@ -267,6 +278,12 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
       place = ((cols[0] ?? "") as integer?) ?? -1;
       if place >= 0 && len(cols) >= 3 {
         h.shared += [SharedLine { idx: place, name: cols[1]!, tp: type_json::from_text(cols[2]!) }];
+      }
+    } else if line.starts_with("@fills ") {
+      cols = line[7..line.size()].split('\t');
+      at = [for k in 0..3 { ((cols[k] ?? "") as integer?) ?? -1 }];
+      if len(cols) == 5 && at[0]! >= 0 && at[1]! >= 0 {
+        h.fills += [FillsLine { lambda: at[0]!, own: at[1]!, frame: at[2]!, host: cols[3]!, field: cols[4]! }];
       }
     } else if line.starts_with("@vector ") {
       h.vectors += [type_json::from_text(line[8..line.size()])];
@@ -768,6 +785,9 @@ fn placed_declaration(
   decl.returned = [for rt in decl.returned { map_placed_type_t(rt, hdr.own, placed_own, stub_map) }];
   decl.attributes = [for a in decl.attributes {
     na = a;
+    if a.assigned_lambda_d_nr >= 0 && a.assigned_lambda_d_nr != el::NONE {
+      na.assigned_lambda_d_nr = map_placed_def(a.assigned_lambda_d_nr, hdr.own, placed_own, stub_map);
+    }
     na.typedef = [for at in a.typedef { map_placed_type_t(at, hdr.own, placed_own, stub_map) }];
     na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names, nums) }];
     na
@@ -1096,6 +1116,12 @@ pub fn try_place_library(
   for sl in hdr.shared {
     if sl.idx >= 0 && sl.idx < len(placed_own) {
       e.shared_vecs += [el::SharedVec { rec: placed_own[sl.idx]!, name: sl.name, tp: map_placed_type_t(sl.tp, hdr.own, placed_own, stub_map) }];
+    }
+  }
+  for fl in hdr.fills {
+    if fl.lambda < len(placed_own) && fl.own < len(placed_own) {
+      fr = if fl.frame >= 0 { placed_own[fl.frame] ?? -1 } else { -1 };
+      e.placed.placed_fills += [per_file::FieldFill { host: fl.host, field: fl.field, lambda: placed_own[fl.lambda]!, own: placed_own[fl.own]!, record: -1, frame: fr, slots: [] }];
     }
   }
   for kt in hdr.keyed {

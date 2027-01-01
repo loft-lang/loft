@@ -9,6 +9,7 @@
 use ir;
 use own;
 use binds;
+use per_file;
 
 // No definition (`u32::MAX`, as the image stores it).
 pub NONE = 4294967295;
@@ -231,7 +232,7 @@ fn droppable_walk_seen(b: ir::Bundle, d: integer, settled: boolean, hooks: Hooks
     return false;
   }
   seen += [d];
-  if d == hooks.iter || hook_among(b, d, hooks) >= 0 {
+  if d == hooks.iter || hook_among(b, d, hooks) >= 0 || per_file::stand_in_holds(b.data.definitions[d]!, "h") {
     return true;
   }
   for a in b.data.definitions[d]!.attributes {

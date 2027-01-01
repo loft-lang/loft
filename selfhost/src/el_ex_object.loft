@@ -12,6 +12,7 @@ use ir;
 use syntax::*;
 use lex;
 use el;
+use per_file;
 use el_ir;
 use scope_fn;
 use scope_tuple_members;
@@ -1602,7 +1603,11 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
     prev = el::def(e, hd).attributes[a]!.assigned_lambda_d_nr;
     if prev == el::NONE {
       e.b.data.definitions[hd].attributes[a].assigned_lambda_d_nr = ld;
-    } else if prev != ld {
+    }
+    if e.placed.per_file {
+      // Which files write into the field is known once all are read (`el_field_fills::settle`).
+      e.deferred_lambda_fields += [el::DeferredLambdaField { stub: hd, field: fname, lambda: ld }];
+    } else if prev != el::NONE && prev != ld {
       // `@FR-L-Escape` (loft#1874): a field holds any closure, so every lambda written into it
       // shares ONE closure record — the union of their captures, each read by name.
       unite_closure_records(e, prev, ld);
@@ -1754,9 +1759,9 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
     unm = "__closure_0u_{el::def(e, ra).name}";
     union = el::add_made_def(e, unm, ir::Position { ..el::def(e, ra).position }, el::DT_STRUCT);
     e.b.data.definitions[union].returned = [ir::TyReference { n: union, dep: [] }];
-    merge_closure_attrs(e, union, ra, a);
+    _ = merge_closure_slots(e, union, el::def(e, ra).attributes, a, el::lambda_frame(e, a), ra);
   }
-  merge_closure_attrs(e, union, rb, b);
+  _ = merge_closure_slots(e, union, el::def(e, rb).attributes, b, el::lambda_frame(e, b), rb);
   e.b.data.definitions[a].closure_record = union;
   e.b.data.definitions[b].closure_record = union;
 }
@@ -1770,12 +1775,14 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
 // `@FR-L-Fn` — a slot that goes with a capture (`<name>__clos`, the closure half of a captured
 // fn-ref; `<name>__own`, `<name>#exit`) is found beside it, by the capture's slot name and the
 // same ending, so it is named after that slot and never on its own.
-fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
-  frame = el::lambda_frame(e, lambda);
+// `attrs` are the slots of record `from`, which is no record of this process (-1) where another file's closure
+// fills them (`el_field_fills`).  Answers where each lies in `into`.
+pub fn merge_closure_slots(e: el::El, into: integer, attrs: vector<ir::Attribute>, lambda: integer, frame: integer, from: integer) -> vector<per_file::FillSlot> {
+  placed: vector<per_file::FillSlot> = [];
   // Each capture that took a slot of another name, beside that slot.
   moved: vector<text> = [];
   moved_to: vector<text> = [];
-  for fa in el::def(e, from).attributes {
+  for fa in attrs {
     beside = "";
     for m in moved {
       for end in ["__clos", "__own", "#exit", "#link"] {
@@ -1785,6 +1792,7 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
       }
     }
     if beside != "" && attr_nr(el::def(e, into), beside) >= 0 {
+      placed += [per_file::FillSlot { own: fa.name, at: beside }];
       continue;
     }
     at = attr_nr(el::def(e, into), fa.name);
@@ -1799,18 +1807,21 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
       moved += [fa.name];
       if fat >= 0 && (el::def(e, into).attributes[fat]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
         moved_to += [framed];
+        placed += [per_file::FillSlot { own: fa.name, at: framed }];
         continue;
       }
       slot = if fat < 0 { framed } else { "{fa.name}__{lambda}" };
       moved_to += [slot];
     } else if at >= 0 {
       if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        placed += [per_file::FillSlot { own: fa.name, at: slot }];
         continue;
       }
       slot = "{fa.name}__{lambda}";
       moved += [fa.name];
       moved_to += [slot];
     }
+    placed += [per_file::FillSlot { own: fa.name, at: slot }];
     e.union_slot_frames += [el::SlotFrame { rec: into, slot: slot, frame: frame }];
     na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);
     na.value_const = fa.value_const;
@@ -1822,6 +1833,7 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
       }
     }
   }
+  placed
 }
 
 // Is field `a` of struct `d` split into its function's number and a closure child record

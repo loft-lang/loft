@@ -897,7 +897,10 @@ pub(super) fn closure_of(function: &Function) -> Option<u16> {
 /// captured being the caller's as an argument is; it follows the work buffers in the variable
 /// table and not in the declaration, so it is numbered apart.
 pub(super) fn param_aliases(function: &Function, data: &Data) -> HashMap<u16, Vec<u16>> {
-    let d_nr = data.fn_def_nr(function);
+    // Asked from the active file, so two parameters of a library's function are taken for two
+    // stores (loft#3709): the whole-program answer refuses a `&` into one of them beside a call
+    // that grows a list the other only holds.
+    let d_nr = data.fn_def_nr_in_use(function);
     let closure = closure_of(function).and_then(|v| {
         let at = data
             .definitions
