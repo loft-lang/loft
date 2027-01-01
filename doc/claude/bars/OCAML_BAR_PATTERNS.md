@@ -38,7 +38,7 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 |---|---|---|---|---|
 | C9 literals at the arm | **PASS** | integer, negative, text, float and boolean literals; `true` with `false` covers a boolean | `floor` | `(P-Point)`, `(M-Bool)` |
 | C10 ranges | **PASS** | `1..=9`, `10..100`, character ranges, two ranges in one arm | `floor` | `(P-Range)` |
-| C10b open-ended range | FAIL | refused, naming the cure: *"open-ended range pattern `lo..` is not supported in match arms — write the two-sided form … or use a guard like `n if n >= lo`"*; the guard works | `low` | — |
+| C10b open-ended range | **PASS** | `100..`, `..0`, `..=0` wherever a two-sided range stands; no range takes a null, and a number still needs its `_` | `shipped` | `(P-Range)` |
 | C11 constant as a pattern | **PASS** | an UPPER_CASE constant is compared at every position; a capitalised name that is no variant or constant is refused | `shipped` | `(P-Position)` |
 | C12 bind and test | **PASS** | `d: 1..=9`, `low: -1 \| 0`, `other: _` at every position; before alternatives the name holds whichever one matched | `floor` | `(P-Cap)` |
 | C13 alternation inside a pattern | **PASS** | `1 \| 2` lists two alternatives in a field, a tuple element and a slice element | `shipped` | `(P-Position)`, `(P-Alt)` |
@@ -82,8 +82,7 @@ None: every defect these probes found is closed, and what is left is a missing f
   from its cells.
 - **A hole is refused over an enum and advised over a tuple or a struct**, where Rust refuses
   both and OCaml warns of both (C16).
-- **Writable today, each with a guard, a nested test or a line in the body**: an open-ended
-  range (C10b), two tests in one condition (C21b, C31), a literal test in `is` (C33), a record
+- **Writable today, each with a guard, a nested test or a line in the body**: two tests in one condition (C21b, C31), a literal test in `is` (C33), a record
   or a nested tuple taken apart in a bind or a parameter (C22b, C29).
 - **Coverage is not counted over a scalar's ranges** (C32), nor over arms that cover a nested
   value or a vector's lengths together (C17, C6): `([], _)` and `([a, ..], _)` are advised of a hole.
@@ -384,9 +383,9 @@ fn main() {
 Rust expresses: `100.. => …` and `..=0 => …`, a range open at one end.
 
 ```
-// @BAR: refuse "open-ended range pattern"
-fn size(n: integer) -> text { match n { 100.. => "big", _ => "small" } }
-fn main() { assert(size(100) == "big", "from 100 up"); }
+// @BAR: pass
+fn size(n: integer) -> text { match n { 100.. => "big", ..=0 => "none", _ => "small" } }
+fn main() { assert(size(100) == "big" and size(99) == "small" and size(0) == "none", "both sides"); }
 ```
 
 ### C11_constant_as_a_pattern

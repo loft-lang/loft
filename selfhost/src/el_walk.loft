@@ -605,9 +605,8 @@ fn first_needed(e: el::El, d: integer) -> integer {
       }
       continue;
     }
-    // loft#3665: slice assignment while Rust builds stage 0.
-    at_g = at_g[0..top];
-    at_k = at_k[0..top];
+    at_g = [for x in at_g[0..top] { x }];
+    at_k = [for x in at_k[0..top] { x }];
     if g != own {
       for m in e.walk_members[g]! {
         if e.walk_read[m] == null {

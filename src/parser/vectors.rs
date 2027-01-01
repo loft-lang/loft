@@ -1828,8 +1828,7 @@ impl Parser {
         };
         // Try user function (n_<name>) first, then fall back to bare name.
         let d_nr = {
-            let prefixed = format!("n_{name}");
-            let nr = self.data.def_nr(&prefixed);
+            let nr = self.called_def(u16::MAX, &name);
             if nr == u32::MAX {
                 self.data.def_nr(&name)
             } else {

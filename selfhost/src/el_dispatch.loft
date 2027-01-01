@@ -1244,7 +1244,7 @@ pub fn method_hint(e: el::El, name: text, receiver: ir::TypeT, fallback: integer
 // receiver's method under its own nullability spelling first, a variant's or its enum's, a
 // bound holder's stubs, else the free function, else an operator taking exactly `tp`.
 pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
-  fd = el::def_nr(e, "n_{name}");
+  fd = el::named_fn(e, name);
   free: vector<integer> = if fd >= 0 { [fd] } else { [] };
   // (Only a bare stub answers nothing but the free function: a vector of one — a field whose
   // element is declared below — still reaches the vector's methods, `len(h.items)`.)

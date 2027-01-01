@@ -1661,7 +1661,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // `parse_var_inner`'s struct arm: inside a struct's own declaration (a field's check or
   // default), a bare name no variable or definition takes is that field of the record `$`
   // (`Var(0)`) — `n: integer assert(n > 0)`.
-  if v < 0 && e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) && el::def_nr(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
+  if v < 0 && e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) && el::def_nr(e, name) < 0 && el::named_fn(e, name) < 0 {
     sfa = attr_nr(el::def(e, e.context), name);
     if sfa >= 0 && el_vars::count(vars) > 0 && el_vars::name_of(vars, 0) == "$" {
       sft = el::def(e, e.context).attributes[sfa]!.typedef[0] ?? ir::TyVoid;

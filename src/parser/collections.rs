@@ -6877,8 +6877,7 @@ use #count instead"
             return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
         };
         let work_d_nr = {
-            let prefixed = format!("n_{work_id}");
-            let nr = self.data.def_nr(&prefixed);
+            let nr = self.called_def(u16::MAX, &work_id);
             if nr == u32::MAX {
                 self.data.def_nr(&work_id)
             } else {

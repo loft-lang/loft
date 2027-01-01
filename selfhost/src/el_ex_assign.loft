@@ -58,6 +58,7 @@ use el_keyed_assign;
 use el_ex_link;
 use el_ex_assign_link;
 use el_idle;
+use el_self;
 use el_ex_loop;
 use el_loop_rounds;
 use el_ex_pattern;
@@ -1940,6 +1941,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
     el_ex_compound::assigned_place(e, ir::NdVar { n: fb_known });
   }
   if !e.first_pass && !first_bind && fb_known >= 0 {
+    el_self::given_itself(e, ir::NdVar { n: fb_known }, el_vars::tp(vars, fb_known));
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
     el_ex_loop::check_loop_source_write(e, vars, vars.past, ir::NdVar { n: fb_known }, op, lsw_tp);
     el_diag::check_iter_safety(e, vars, at, ir::NdVar { n: fb_known }, lsw_tp, op);
@@ -2688,6 +2690,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         tvar = el_vars::promote_tuple_param(vars, tvar);
       }
       members = if tvar >= 0 { match el_vars::tp(vars, tvar) { TyTuple { elems: tel } => tel, _ => [] } } else { [] };
+      if tix < len(members) {
+        el_self::given_itself(e, ir::NdTupleGet { var: tvar, idx: tix }, members[tix]!);
+      }
       // `@FR-H-RefHome`, `@FR-H-Removed` (`refuse_referenced_member_write`, @PLN236 P3-D28): a
       // whole write of a tuple local's member a stored reference names would free the record
       // under the reference — refused where the reference was made before it, or where either
@@ -3078,6 +3083,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   amp_place_rhs = el_head_cells::assign_amp_place_rhs(e, vars, rhs!);
   if amp_rhs && op == "=" {
     _ = el_binder_refusal::refuse_bind_of_binder(e, vars, rhs!);
+    if ended_bind != v { el_rebind::note_spelled_link(vars, v); }
   }
   if op == "=" && ended_bind != v && el_head_cells::assign_slot_precheck(e, vars, v, declaring, amp_rhs, rhs!, at) {
     return ex(ir::NdNull, ir::TyVoid);
@@ -3166,7 +3172,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (`OpSetTextReplace(OpVarRef(t), 0, …)`, `formal/binding.md`'s text link kinds).  A `&text`
   // parameter, and a text local promoted to the return buffer, keep the text road below.
   text_link = vars.text_links.contains(v);
-  if text_link && !(match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false }) {
+  if text_link && ended_bind != v && !(match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false }) {
     x = expression(e, vars, rhs!);
     if x.tp is TyNull {
       return el_ex_tuple::assign_text_link_null(e, vars, v);
@@ -3925,6 +3931,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::set_amp_link(vars, v);
     }
   }
+  if amp_rhs && op == "=" { el_rebind::note_spelled_link(vars, v); }
   if amp_place_rhs && !e.first_pass && v >= 0 && calls(e, el_ir::unspan(x.code), "OpGetRecord") && !vars.keyed_links.contains(v) {
     vars.keyed_links += [v];
   }

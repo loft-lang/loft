@@ -1846,8 +1846,7 @@ fn writes_a_handed_record(f: ir::Function, written: vector<integer>) -> boolean 
     #ends "each round takes one variable off `todo`, and a variable is expanded once"
     while len(todo) > 0 {
       x = todo[len(todo) - 1]!;
-      // loft#3665: slice assignment while Rust builds stage 0.
-      todo = todo[0..len(todo) - 1];
+      todo = [for t in todo[0..len(todo) - 1] { t }];
       if x < 0 || x >= n || scope_fn::has(seen, x) {
         continue;
       }

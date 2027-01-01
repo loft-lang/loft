@@ -8,4 +8,5 @@ port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_vector.loft
 port	selfhost/src/el_length.loft
 port	selfhost/src/el_idle.loft
+port	selfhost/src/el_self.loft
 registered	@PLN110	A plan tag; the port names the plan in this file.	selfhost/src/el_ex_member.loft

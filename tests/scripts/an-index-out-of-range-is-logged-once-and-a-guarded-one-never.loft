@@ -20,6 +20,7 @@
 //   ARMED: the log itself, at level `info`.
 //   WITNESS: `println("{v[i]}")` in `variants` stands there twice; a guarded `v[i] ?? Vd` too.
 //   HOLDS: every line of `numbers`, whose lists hold no records.
+// @EXPECT_WARNING: `v[i]` is compared with itself, so the answer is always the same — write `v[i] != null` to test that a value is there
 
 struct Pt { x: integer }
 struct Ln { p: Pt, t: Ty, o: Ty?, q: Pt?, c: vector<integer>, b: text }
