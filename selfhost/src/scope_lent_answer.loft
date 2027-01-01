@@ -358,6 +358,9 @@ pub fn calls_handed(code: ir::Node, buffer: integer) -> integer {
 }
 
 fn hands(args: vector<ir::Node>, v: integer) -> boolean {
+  if v < 0 {
+    return false;
+  }
   for a in args {
     if scope_lent_exits::var_of(a) == v {
       return true;
