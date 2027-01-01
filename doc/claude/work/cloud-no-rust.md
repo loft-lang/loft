@@ -7,7 +7,17 @@ owner's order, in [untangling.md](../plans/253-cycle-member-alone/untangling.md)
 rules for a cut).  It is the largest brake on every agent and on the compile of a single file, and the test ledger that you
 carried is nearly empty.  Before it:
 
-1. Offer what you have in hand now: the last reds of the corpus and the traces that are finished.
+1. Offer what you have in hand now: the last reds of the corpus and the traces that are finished.  The cures of #3704,
+   #3684, #3171 and the lent value (H-Copy-Lease) in it are all four still wrong on the line, so the offer is wanted soon.
+   These are wrong on the line too, run with the tools of GitHub, and are yours; put their cures in the same offer:
+   - **A program's own `split` beside the two forms of the library (#3672), one cause, six programs**: "no definition of
+     `split` takes (Score) — declared: split(text, character), split(text, text)".  In F-Std (a program function beside the
+     forms of the library), C-Det (a par worker with several forms; it also says "expected Score, got Score?"),
+     L-OutOfLine (a tuple member of a recursive type), M-Total (3385), R-MaskRange (a mask goes only where) and Disp-Key
+     (3672b: "`split` is a dynamic function").
+   - N-Chain 3678: the three `absence-lost` warnings for `?? "no"`, `?? return -1` and `?? break` are missing.
+   - F-Visible 3620: an assertion fails in the interpreter half only.
+   - P-Rep-Scalar, a typed capture binds its element: the C writer says "i_4text_n_generic: a text expected, a Ref found".
 2. Merge `origin/tuxedo-merger`, run `python3 doc/claude/plans/253-cycle-member-alone/probes/use_groups.py --cuts`, and
    start with `cgen_fn`.
 3. Write here, before you move the first function, how you cut the C writer: which functions go to which file, and how
