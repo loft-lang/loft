@@ -8156,6 +8156,35 @@ struct Census<'a> {
 }
 
 impl Census<'_> {
+    /// Judge the copy of tuple `base` whole at `node`, once for all its members, and answer the
+    /// tuple it is a view of.
+    fn judge_whole_tuple(&mut self, node: &Value, base: u16) -> u16 {
+        use crate::lease::{Lease, Refusal};
+        let (root, through_member) = self.frame.resolve_view(base);
+        if self.whole_tuple != Some(root)
+            && crate::lease::copy_observed(self.data, self.func.tp(base).base())
+        {
+            let (lease, liveness) = if through_member {
+                let refused = Lease::Refuse(Refusal::Container(root));
+                let column = lease_column(self.func, refused.clone());
+                (refused, column)
+            } else {
+                (
+                    self.frame.written_var_verdict(root, self.placement),
+                    lease_column(self.func, self.frame.liveness_var_verdict(node, root)),
+                )
+            };
+            let tp = self.data.display_type_name(self.func.tp(base));
+            self.emit("tuple", &tp, &[root], "-", (Some(&lease), &liveness), false);
+        }
+        if let Some((rhs, v)) = self.rhs_of
+            && std::ptr::eq(rhs, node)
+        {
+            crate::copy_manifest::note_lease_site(self.data, self.d_nr, v);
+        }
+        root
+    }
+
     /// Is `src` one member of the whole tuple being copied (`whole_tuple`) — read straight
     /// (`t.0`), or through the stash a nullable member is written through (`__ref_2 = t.1`)?
     /// That tuple's copy is ONE site, judged as the whole; its member copies are its parts, a
@@ -8528,32 +8557,7 @@ impl Census<'_> {
             // member copies inside it are not listed again.
             Value::Tuple(items) => {
                 if let Some(base) = crate::lease::whole_tuple_source(self.func, node) {
-                    let (root, through_member) = self.frame.resolve_view(base);
-                    if self.whole_tuple != Some(root)
-                        && crate::lease::copy_observed(self.data, self.func.tp(base).base())
-                    {
-                        let (lease, liveness) = if through_member {
-                            let refused = Lease::Refuse(Refusal::Container(root));
-                            let column = lease_column(self.func, refused.clone());
-                            (refused, column)
-                        } else {
-                            (
-                                self.frame.written_var_verdict(root, self.placement),
-                                lease_column(
-                                    self.func,
-                                    self.frame.liveness_var_verdict(node, root),
-                                ),
-                            )
-                        };
-                        let tp = self.data.display_type_name(self.func.tp(base));
-                        self.emit("tuple", &tp, &[root], "-", (Some(&lease), &liveness), false);
-                    }
-                    if let Some((rhs, v)) = self.rhs_of
-                        && std::ptr::eq(rhs, node)
-                    {
-                        crate::copy_manifest::note_lease_site(self.data, self.d_nr, v);
-                    }
-                    whole = Some(root);
+                    whole = Some(self.judge_whole_tuple(node, base));
                 } else if let Some((rhs, v)) = self.rhs_of
                     && std::ptr::eq(rhs, node)
                     // The snapshot a tuple rebuilt from its own members reads is no line of the
@@ -8580,6 +8584,13 @@ impl Census<'_> {
                             self.emit("item", &tp, &from, func.name(v), (Some(&lease), "-"), false);
                         }
                     }
+                }
+            }
+            // A tuple collected whole into an element (`[for t in g() { t }]`) is written there
+            // member by member, and moves as `u = t` does.
+            Value::Block(b) if b.name == "tuple_member_move" && matches!(b.result, Type::Void) => {
+                if let Some(base) = crate::lease::moved_tuple(node) {
+                    whole = Some(self.judge_whole_tuple(node, base));
                 }
             }
             // Every `return` of a droppable is judged here: refused when it hands out a value the
@@ -10767,6 +10778,13 @@ impl DoubleMove<'_> {
                     // sound answer for a tier that gates.
                     self.retire_written_roots(arm);
                     self.scan(arm, &mut Handoffs::default());
+                }
+            }
+            // A tuple collected whole into an element is ONE hand-off of the tuple, not a copy
+            // of each member beside an owner that keeps it.
+            Value::Block(b) if b.name == "tuple_member_move" && matches!(b.result, Type::Void) => {
+                if let Some(t) = crate::lease::moved_tuple(node) {
+                    self.record_source(t, st);
                 }
             }
             // A loop body is certain relative to ITSELF (two hand-offs inside one iteration
