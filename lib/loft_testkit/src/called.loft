@@ -250,7 +250,7 @@ fn command(s: Step, d: text) -> process::Command {
   // (What the call names stands before the program, as `env` reads it.)
   given = leading_settings(words, d);
   for g in given {
-    if g.starts_with("LOFT_KEEP_NATIVE_C=") || g.starts_with("LOFT_NO_CACHE=") {
+    if g.starts_with("LOFT_KEEP_NATIVE_C=") || g.starts_with("LOFT_NO_CACHE=") || g.starts_with("LOFT_CHECK_ARTIFACT=") {
       c.argv += ["-u", "LOFT_NATIVE_CACHE_DIR"];
       break;
     }

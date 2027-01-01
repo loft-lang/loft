@@ -348,7 +348,9 @@ impl Scopes<'_> {
             {
                 if (!self.multi_assigned.contains(&v) || self.null_led.contains(&v))
                     && let Some(value) = only_bind_in_arms(t_val, f_val, v)
-                    && crate::use_analysis::adopts_minted_at_bind(data, function, v, value)
+                    && crate::use_analysis::adopts_minted_at_bind(
+                        data, self.d_nr, function, v, value,
+                    )
                 {
                     function.mark_deferred_first_bind(v);
                 }

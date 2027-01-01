@@ -161,6 +161,9 @@ def base_commit(name):
 def loft_of(sha):
     """The loft GitHub built of `sha`, or of one of the five commits before it, and that commit."""
     said = ""
+    # A CI job fetches no loft of the sources it builds itself (`scratch.github_off`).  This one is
+    # another commit's, which no step of the job builds.
+    env = {name: value for name, value in os.environ.items() if name != "CI"}
     for at in git("rev-list", "--first-parent", "-n", "6", sha).stdout.split():
         there = KEPT / at[:12]
         loft = there / "target" / "release" / ("loft.exe" if os.name == "nt" else "loft")
@@ -169,7 +172,7 @@ def loft_of(sha):
                 git("worktree", "remove", "--force", str(old))
             git("worktree", "add", "--force", "--detach", str(there), at, check=True)
             got = subprocess.run([sys.executable, str(there / "scripts" / "lil_tools_fetch.py"), "loft"],
-                                 cwd=there, capture_output=True, text=True, encoding="utf-8")
+                                 cwd=there, env=env, capture_output=True, text=True, encoding="utf-8")
             said = said or (got.stdout + got.stderr).strip()
         if loft.exists():
             return str(loft), at

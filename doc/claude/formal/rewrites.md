@@ -6106,7 +6106,9 @@ answered here rather than decided in the code.
   (R-LentAnswer) a call `f(…, buffer)` whose answer is a list of records names another body
                  of `f`, `f@ln<mask>`, in which an exit that copied a PLACE inside a parameter
                  of the mask into the return buffer answers that place, and every other exit
-                 builds its answer in the buffer as before.  The caller frees its buffer and
+                 builds its answer in the buffer as before.  Only an exit whose VALUE is the
+                 function's answer may do so: an arm that runs as a statement, with the
+                 buffer answered after it, keeps its copy.  The caller frees its buffer and
                  never the answer, so nothing at run time asks which exit was taken; the
                  answer's deps name the locals its arguments are places in (O-Borrow).
                  `for c in children(n) { count(c) }` with `match n { Node { kids } => kids,
@@ -6135,7 +6137,8 @@ answered here rather than decided in the code.
                  (`lent_answer::rewrite_program`).  `LOFT_NO_LENT_ANSWER=1`,
                  `LOFT_TRACE_LENT_ANSWER=1`; guards
                  `loft-suite/rules/rewrites/R-LentAnswer/3171-an-answer-inside-an-argument-is-read-where-it-lies.loft`,
-                 `…/3171-an-answer-the-caller-could-see-change-stays-a-copy.loft`.
+                 `…/3171-an-answer-the-caller-could-see-change-stays-a-copy.loft`,
+                 `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`.
   (R-ValueLocal) a plain local bound from a call R-ValueRecord admits — the result a
                  no-heap record of at most eight scalars, nested or flat — carries the
                  record's fields as its TUPLE in the binding frame too, where every use

@@ -775,16 +775,16 @@ def _native_toolchain():
 def _has_prebuilt_port_tools():
     if (os.environ.get("LOFT_LIL_RUNNER") or os.environ.get("LOFT_LIL_STAGES")) and os.environ.get("LOFT_LIL_CGEN"):
         return True
-    tdir = os.path.join(ROOT, "target", "selfhost-tools")
-    if not os.path.isdir(tdir):
-        return False
-    names = os.listdir(tdir)
-    return (
-        any(n.startswith("cgen-") and not n.endswith(".json") for n in names)
-        and any(n.startswith("lil_elab-") and not n.endswith(".json") for n in names)
-        and any(n.startswith("lil_middle-") and not n.endswith(".json") for n in names)
-        and any(n.startswith("lil_vm-") and not n.endswith(".json") for n in names)
-    )
+    # A tool of other sources is no tool of this tree: taking its folder for one began an hour of
+    # builds inside the first host call.
+    loft_host = os.environ.get("LOFT_HOST_BIN") or os.path.join(ROOT, "target", "release", "loft")
+    env = scratch.shared_native_env(ROOT, loft_host, dict(os.environ))
+    tool_env = {**{k: v for k, v in env.items() if _is_tool_build_env_key(k)}, "LOFT_NO_WARNINGS": "1"}
+    for name in ("cgen", *scratch.STAGES):
+        src, tenv, opts = scratch.tool_spec(ROOT, name, tool_env)
+        if not scratch.is_tool_cached(ROOT, loft_host, src, tenv, **opts):
+            return False
+    return True
 
 
 def _parse_toml_pkg_name(toml_path):
@@ -885,7 +885,9 @@ def _emit_host_c_cli(raw_args):
             hc_cache_dir = os.path.join(scratch.own_cache_base(ROOT), "host-cgen")
             os.makedirs(hc_cache_dir, mode=0o700, exist_ok=True)
             hc_bin = os.path.join(hc_cache_dir, f"host_cgen-{hc_hex}" + (".exe" if os.name == "nt" else ""))
-            if not (os.path.isfile(hc_bin) and os.access(hc_bin, os.X_OK)):
+            # Beside a loft that is there, the filter is interpreted: compiling it takes minutes, and
+            # the first host call of a program would wait for that.
+            if not fast_loft and not (os.path.isfile(hc_bin) and os.access(hc_bin, os.X_OK)):
                 hc_build_env = dict(run_env, LOFT_C_UNITS="0")
                 hc_st = os.path.join(tmp, "hc.store")
                 hc_c = os.path.join(tmp, "hc.c")
@@ -905,7 +907,9 @@ def _emit_host_c_cli(raw_args):
                 if os.path.isfile(hc_bin) and os.access(hc_bin, os.X_OK):
                     return subprocess.run([hc_bin, *hc_args], env=run_env, capture_output=True, text=True, timeout=timeout)
                 return subprocess.run(
-                    [runner, "--pure", *hc_libs, std, hc_loft, *hc_args],
+                    [fast_loft, "--interpret", *hc_libs, hc_loft, *hc_args]
+                    if fast_loft
+                    else [runner, "--pure", *hc_libs, std, hc_loft, *hc_args],
                     env=run_env, capture_output=True, text=True, timeout=timeout,
                 )
 

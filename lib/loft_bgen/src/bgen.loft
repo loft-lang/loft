@@ -2414,7 +2414,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
       join_bind(g, v, value, binds::join_record(shape)!, jb!, true);
       return;
     }
-    if binds::return_adopts_fresh_store(def_of(g, callee!)) || var.view_elided || binds::adopts_minted_at_bind(g.b, g.ops, f, v, value) {
+    if binds::return_adopts_fresh_store(def_of(g, callee!)) || var.view_elided || binds::adopts_minted_at_bind(g.b, g.ops, f, v, value, callee) {
       _ = generate(g, value, false);
       init_slot(g, v, "OpPutRef");
       return;

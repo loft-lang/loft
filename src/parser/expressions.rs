@@ -6649,6 +6649,31 @@ use a separate collection or add after the loop"
                     || !(now.is_some() && ended_in.is_some() && now != *ended_in)
             })
             .map(|(v, _)| v);
+        // A list written out after the block of a list ended is a binding of its own
+        // (`@FR-B-Scope`), and may hold another type of element: it is made in a variable of its
+        // own from the start, for its elements are checked as it is built (loft#3661).
+        let (list_binding, list_type);
+        let (to, f_type, ended_bind, ended_any) = if op == "="
+            && var_nr != u16::MAX
+            && ended_any == Some(var_nr)
+            && !self.vars.was_loop_var(var_nr)
+            && crate::parser::vectors::is_collection(self.vars.tp(var_nr).base())
+            && self.lexer.peek_token("[")
+        {
+            var_nr = if ended_bind.is_some() {
+                self.rebind_after_block(var_nr, &Type::Unknown(0))
+            } else {
+                self.loop_rebind(var_nr, &Type::Unknown(0))
+            };
+            list_binding = Value::Var(var_nr);
+            list_type = self.vars.tp(var_nr).clone();
+            *code = list_binding.clone();
+            parent_tp = Type::Null;
+            self.expected = self.assignment_expects(&list_type, var_nr);
+            (&list_binding, &list_type, None, None)
+        } else {
+            (to, f_type, ended_bind, ended_any)
+        };
         // A literal builds INTO the value it starts from, and retypes it on the way: into
         // an ended SCALAR binding that retype is the refusal this split exists to lift, so
         // it starts from nothing.  A heap or text binding keeps building in place, which is
@@ -8975,32 +9000,7 @@ use a separate collection or add after the loop"
                 // pass 2's `start_loop` hands each loop the binding pass 1 gave it.
                 || self.loop_split_unforced(var_nr))
         {
-            // The SOURCE spelling, not the bound one.  A variable already split once is
-            // named `e#b1`, and registering the next split under that would key the third
-            // loop by a name no `names` lookup ever asks for — measured: two loops worked
-            // and the third re-typed the second's binding.  `#` cannot occur in a loft
-            // identifier, so the prefix before `#b` is exactly what the program wrote.
-            self.rebound_at.remove(&(self.context, var_nr));
-            let bound = self.vars.name(var_nr).to_string();
-            let name = bound.split("#b").next().unwrap_or(&bound).to_string();
-            var_nr = self.vars.body_local_binding(
-                crate::variables::VarName::new(&name, self.vars.name_kind(var_nr)),
-                var_nr,
-                &s_type,
-                &mut self.lexer,
-            );
-            // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
-            // binding never ended, and a later loop could not take the spelling for its
-            // variable ("shadows a local still in scope").
-            self.record_binding(var_nr);
-            // The store's target from here on, so it is the one this `=` defines.  The write
-            // below marks the name's FIRST resolution, which is the ended binding: a split
-            // first met on pass 2 — two loops whose values differ only in absence, which pass
-            // 1 cannot see yet — left the new binding undefined, and every read of it was
-            // "Unknown variable 'l#b1'".
-            if !self.first_pass {
-                self.vars.defined(var_nr);
-            }
+            var_nr = self.loop_rebind(var_nr, &s_type);
             rebound_to = Value::Var(var_nr);
             &rebound_to
         } else {
@@ -11210,9 +11210,12 @@ use a separate collection or add after the loop"
         })
     }
 
+    /// Does working `v` out do more than read: a call, a bind, a block that writes, or a removal
+    /// that answers (`w[if v.remove(0) { 1 } else { 0 }]`, loft#3685)?
     pub(crate) fn addressing_has_effects(&self, v: &Value) -> bool {
         self.ir_has_user_call(v)
             || v.any_node(&mut |n| match n {
+                Value::Call(d, _) => (self.data.def(*d).name()).starts_with("OpRemove"),
                 Value::Block(bl) => bl.operators.iter().any(|op| self.writes(op)),
                 Value::Insert(ops) => ops.iter().any(|op| self.writes(op)),
                 _ => false,
@@ -12665,6 +12668,11 @@ use a separate collection or add after the loop"
             if let Some(tp) = self.parse_type_full(u32::MAX, false)
                 && self.lexer.peek_token("=")
             {
+                if self.refuse_redeclared_local(v_nr, vars_before_lhs, &stmt_start_pos) {
+                    // (Read on as a variable of its own, so the declared type is told no second time.)
+                    v_nr = self.rebind_after_block(v_nr, &tp);
+                    *code = Value::Var(v_nr);
+                }
                 self.declare_local_alias(v_nr);
                 // @PLN25 E2/E3 — the nullable-element rewrite now happens at the
                 // vector-type-resolution chokepoint (definitions.rs `sub_type`
@@ -12701,6 +12709,7 @@ use a separate collection or add after the loop"
                     && self.bind_after_end.is_some_and(|(v, _)| v == v_nr)
                     && (self.vars.was_loop_var(v_nr)
                         || self.vars.retype_would_be_refused(v_nr, &tp, &self.data)
+                        || self.vars.rebind_differs_in_absence(v_nr, &tp)
                         || self.rebind_split_unforced(v_nr, &tp))
                 {
                     self.bind_after_end = None;
@@ -13431,6 +13440,9 @@ use a separate collection or add after the loop"
             }
             let mut discard = Value::Null;
             self.expression(&mut discard);
+            return Type::Void;
+        }
+        if self.refuse_scalar_constant_write(&stmt_start_pos, code) {
             return Type::Void;
         }
         let mut to = code.clone();
