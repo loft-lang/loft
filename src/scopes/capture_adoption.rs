@@ -9,6 +9,7 @@
 use super::capture_builds::{CaptureBuilds, capture_build_backings};
 use super::insert_free::expr_ends_in_return;
 use super::returns::{collect_return_sources, last_non_free_result};
+use super::tuple_fn_mirror::{given_to, is_mirror, mirror_read, mirrors_of};
 use crate::data::{Data, DefType, Type, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
@@ -925,6 +926,10 @@ pub(super) fn arm_value_delivers_record(
                         || (crate::keys::arm_capture_release()
                             && possible_records(function, code, *v).contains(&r))
                 }
+                // A tuple local hands out what its function members hold.
+                Type::Tuple(_) if !mirrors_of(function, *v).is_empty() => mirrors_of(function, *v)
+                    .into_iter()
+                    .any(|m| possible_records(function, code, m).contains(&r)),
                 // A member of a tuple that is no function hands out no closure.
                 tp => !super::returns::is_value_return_type(tp),
             }
@@ -938,6 +943,14 @@ pub(super) fn arm_value_delivers_record(
                 .iter()
                 .any(|m| arm_value_delivers_record(data, m, r, function, code))
         }
+        // A member that is built where it stands hands out what the building ends in.
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_none_or(|last| arm_value_delivers_record(data, last, r, function, code)),
+        Value::Insert(ops) => ops
+            .last()
+            .is_none_or(|last| arm_value_delivers_record(data, last, r, function, code)),
         Value::Float(_) | Value::Single(_) | Value::Boolean(_) | Value::Enum(_, _) => false,
         Value::Call(d, _) => !super::returns::is_value_return_type(data.def(*d).returned()),
         _ => true,
@@ -1196,22 +1209,12 @@ pub(super) fn captured_record(function: &Function, code: &Value, c: u16) -> Opti
         if at >= function.count() || !matches!(function.tp(at).base(), Type::Function(..)) {
             return None;
         }
-        let mut binds = 0usize;
-        let mut held = None;
-        code.walk(&mut |n| {
-            if let Value::Set(v, rhs) = n.unspan()
-                && *v == at
-                && !matches!(rhs.unspan(), Value::Null)
-            {
-                binds += 1;
-                held = holds(rhs);
-            }
-        });
-        match held {
-            Some(Ok(w)) if binds == 1 && super::capture_builds::is_record_local(function, w) => {
-                return Some(w);
-            }
-            Some(Err(w)) if binds == 1 => at = w,
+        match given_to(function, code, at)[..] {
+            [one] => match holds(one)? {
+                Ok(w) if super::capture_builds::is_record_local(function, w) => return Some(w),
+                Ok(_) => return None,
+                Err(w) => at = w,
+            },
             _ => return None,
         }
     }
@@ -1223,21 +1226,17 @@ pub(super) fn captured_record(function: &Function, code: &Value, c: u16) -> Opti
 fn lambdas_of(function: &Function, code: &Value, c: u16) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
     let mut known = c != u16::MAX && matches!(function.tp(c).base(), Type::Function(..));
-    code.walk(&mut |n| {
-        if let Value::Set(v, rhs) = n.unspan()
-            && *v == c
-        {
-            match rhs.tail().unspan() {
-                Value::Null | Value::Int(_) => {}
-                Value::FnRef(_, w, _) if super::capture_builds::is_record_local(function, *w) => {
-                    if !out.contains(w) {
-                        out.push(*w);
-                    }
+    for value in given_to(function, code, c) {
+        match value.tail().unspan() {
+            Value::Int(_) => {}
+            Value::FnRef(_, w, _) if super::capture_builds::is_record_local(function, *w) => {
+                if !out.contains(w) {
+                    out.push(*w);
                 }
-                _ => known = false,
             }
+            _ => known = false,
         }
-    });
+    }
     if known { out } else { Vec::new() }
 }
 
@@ -1284,18 +1283,27 @@ pub(super) fn possible_records(function: &Function, code: &Value, c: u16) -> Vec
         }
         seen.push((at, before));
         let mut place = 0usize;
+        let mut member = is_mirror(function, at);
         code.walk(&mut |n| {
             place += 1;
             if let Value::Set(v, rhs) = n.unspan()
                 && *v == at
                 && place < before
             {
+                member |= matches!(rhs.tail().unspan(), Value::TupleGet(..));
                 let mut named = Vec::new();
                 tails(rhs, &mut named, &mut out);
                 let from = if looped { usize::MAX } else { place };
                 work.extend(named.into_iter().map(|w| (w, from)));
             }
         });
+        if member {
+            let mut named = Vec::new();
+            for value in given_to(function, code, at) {
+                tails(value, &mut named, &mut out);
+            }
+            work.extend(named.into_iter().map(|w| (w, usize::MAX)));
+        }
     }
     out
 }
@@ -1316,25 +1324,20 @@ pub(super) fn records_behind(function: &Function, code: &Value, c: u16) -> Vec<u
         {
             return Vec::new();
         }
-        code.walk(&mut |n| {
-            let Value::Set(to, value) = n else {
-                return;
-            };
-            let mut leaves = if *to == v { vec![&**value] } else { Vec::new() };
-            while let Some(leaf) = leaves.pop() {
-                match leaf.unspan() {
-                    Value::If(_, t, f) => leaves.extend([&**t, &**f]),
-                    Value::Block(b) => leaves.extend(b.operators.last()),
-                    Value::Insert(ops) => leaves.extend(ops.last()),
-                    Value::Null | Value::Int(_) | Value::FnRef(_, u16::MAX, _) => {}
-                    Value::FnRef(_, w, _) if !out.contains(w) => out.push(*w),
-                    Value::FnRef(..) => {}
-                    Value::Var(from) if !work.contains(from) => work.push(*from),
-                    Value::Var(_) => {}
-                    _ => known = false,
-                }
+        let mut leaves = given_to(function, code, v);
+        while let Some(leaf) = leaves.pop() {
+            match leaf.unspan() {
+                Value::If(_, t, f) => leaves.extend([&**t, &**f]),
+                Value::Block(b) => leaves.extend(b.operators.last()),
+                Value::Insert(ops) => leaves.extend(ops.last()),
+                Value::Null | Value::Int(_) | Value::FnRef(_, u16::MAX, _) => {}
+                Value::FnRef(_, w, _) if !out.contains(w) => out.push(*w),
+                Value::FnRef(..) => {}
+                Value::Var(from) if !work.contains(from) => work.push(*from),
+                Value::Var(_) => {}
+                _ => known = false,
             }
-        });
+        }
     }
     if known { out } else { Vec::new() }
 }
@@ -3371,11 +3374,15 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
             // record, which is an answer (`u16::MAX`, as an `FnRef` without one gives) and not
             // a reason to ask the declared type's note.
             Value::Int(_) if returns_fn && !out.contains(&u16::MAX) => out.push(u16::MAX),
-            other => collect_return_sources(other, data, &mut sources),
+            other => {
+                sources.extend(mirror_read(function, other));
+                collect_return_sources(other, data, &mut sources);
+            }
         }
     }
     for v in sources {
         closure_records_of_source(data, function, v, &mut out);
+        records_of_mirror(function, body, v, &mut out);
     }
     out
 }
@@ -3501,6 +3508,32 @@ pub(super) fn closure_records_of_source(
     }
 }
 
+/// `@FR-L-CapOwn` — the records the mirror `v` of a tuple's member, each mirror of the tuple `v`, or the
+/// fn local `v` that was given one may hold, added to `out`.  Its type names none: what the tuple
+/// was written with does.
+fn records_of_mirror(function: &Function, body: &Value, v: u16, out: &mut Vec<u16>) {
+    let names = if is_mirror(function, v) || names_a_member(function, v) {
+        vec![v]
+    } else {
+        mirrors_of(function, v)
+    };
+    for m in names {
+        for w in possible_records(function, body, m) {
+            if !out.contains(&w) {
+                out.push(w);
+            }
+        }
+    }
+}
+
+/// Is the fn local `v` typed after a tuple that has mirrors (`g = t.0`), so that no closure record
+/// stands in its type?
+fn names_a_member(function: &Function, v: u16) -> bool {
+    v < function.count()
+        && matches!(function.tp(v).base(), Type::Function(_, _, deps, ..)
+            if deps.as_slice().iter().any(|d| !mirrors_of(function, *d).is_empty()))
+}
+
 /// The closure records a function writes OUT through a `&fn(…)` LINK.
 ///
 /// [`record_leaves_frame`]'s second source.  Without it the record the write handed to the
@@ -3544,7 +3577,7 @@ pub(super) fn link_written_closure_records(
         if let Value::Set(v, value) = n.unspan()
             && is_fn_link(*v)
         {
-            records_of_link_write(data, function, value, &mut out);
+            records_of_link_write(data, function, body, value, &mut out);
         }
         // A write DISPLACED by a later write to the same link, in the same straight line of
         // operators, never reaches the caller: the second write overwrites the slot before
@@ -3566,7 +3599,7 @@ pub(super) fn link_written_closure_records(
             .collect();
         for (idx, (dest, value)) in writes.iter().enumerate() {
             if writes[idx + 1..].iter().any(|(later, _)| later == dest) {
-                records_of_link_write(data, function, value, &mut superseded);
+                records_of_link_write(data, function, body, value, &mut superseded);
             }
         }
     });
@@ -3579,7 +3612,13 @@ pub(super) fn link_written_closure_records(
 /// The value's own yield, on every arm it may take — a `FnRef` built in place, an `if` that
 /// chooses between two, a block whose tail is one — plus the second stage for the records a
 /// value only NAMES: `out = h`, where the record lives in the fn-ref local's type.
-fn records_of_link_write(data: &Data, function: &Function, value: &Value, out: &mut Vec<u16>) {
+fn records_of_link_write(
+    data: &Data,
+    function: &Function,
+    body: &Value,
+    value: &Value,
+    out: &mut Vec<u16>,
+) {
     let mut sources: Vec<u16> = Vec::new();
     let mut delivered: Vec<&Value> = vec![value];
     while let Some(cur) = delivered.pop() {
@@ -3603,11 +3642,15 @@ fn records_of_link_write(data: &Data, function: &Function, value: &Value, out: &
                 delivered.push(t);
                 delivered.push(f);
             }
-            other => collect_return_sources(other, data, &mut sources),
+            other => {
+                sources.extend(mirror_read(function, other));
+                collect_return_sources(other, data, &mut sources);
+            }
         }
     }
     for v in sources {
         closure_records_of_source(data, function, v, out);
+        records_of_mirror(function, body, v, out);
     }
 }
 

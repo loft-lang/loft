@@ -2483,6 +2483,10 @@ pub struct Parser {
     /// loft#1023 — `(monomorph, template, bindings)` for each monomorph built
     /// from a template whose pass-2 body had not been parsed yet.
     pub(crate) stale_monomorphs: Vec<(u32, u32, Vec<(u32, Type)>)>,
+    /// `(caller, callee)` for each call an instance makes of a text function that had no hidden
+    /// `&text` buffer yet: two generic functions that call each other are built one inside the
+    /// other, and the outer one gets its buffer last ([`Parser::complete_unbuffered_calls`]).
+    pub(crate) unbuffered_calls: std::collections::BTreeSet<(u32, u32)>,
     /// Generic templates refused at their own declaration (loft#1538): a call to one is
     /// already an error the declaration names, so the call adds no second message.
     pub(crate) refused_templates: std::collections::HashSet<u32>,
@@ -3509,6 +3513,7 @@ impl Parser {
             param_writes_final: crate::fxhash::FxHashMap::default(),
             param_writes_final_keys: crate::fxhash::FxHashSet::default(),
             stale_monomorphs: Vec::new(),
+            unbuffered_calls: std::collections::BTreeSet::new(),
             refused_templates: std::collections::HashSet::new(),
             conv_owned_result: None,
             trace_types: false,

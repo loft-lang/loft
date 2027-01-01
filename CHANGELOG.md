@@ -1313,6 +1313,45 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+`insert` of a tuple that holds a hash leaves the elements it moves as they are.  `d.insert(0, (2, h))` emptied the hash of
+the element behind the new one, and a second `insert` stopped the program (#3696).
+
+A closure that ends in the name of a list a call filled no longer loses a list at every call.  `fn() -> vector<integer> {
+r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
+fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
+
+A tuple written into a list goes whole to the element its index named, also where making one of its members moves that
+list.  `v.pairs[0] = (add_in_front(v), 7)` wrote both members to the element that had arrived at 0, or one member there
+and the other to the right one (#3684).
+
+A closure read out of a tuple keeps what it captured where a function answers it.  `t = (<closure>, 1); t.0` at the end of
+a function, or `t.0` in one arm of an `if` or a `match`, let go of the captured values while the closure left with them,
+so a later call read whatever had taken their place (#3441).
+
+A tuple written into a place reached through a list or a key runs each index once. `v.rows[next(v)]![0] = (8, 9)`
+ran `next` for every member, so the members of one tuple went to different elements; a tuple that is a field,
+`v.rows[next(v)]!.at = (8, 9)`, did the same (#3681).
+
+A record written into a place with a `!` in it finds its place before it makes its value.  `v.rows[i(v)]![j(v)] = made(v)`
+called `made` first, so a `made` that changes what an index reads had its record written to another element.  An absent
+`v.rows[i(v)]!` now stops the program before `made` runs, and the same holds for `v.o!.p = made(v)` and
+`v.hash[key(v)]!.p = made(v)` (#3316).
+
+A loop over a part of an element of a list that has no name runs the drop hooks of that list: `for x in f()[0]!.l { … }`,
+also for `f()!`, `f() ?? g()`, a block and a function value in place of `f()`.  No hook ran before.  Behind an `if` or a
+`match`, `(if c { f() } else { g() })[0]!.l`, the interpreter stopped with "Store access out of bounds" (#3287).
+
+A lambda that returns a call's list early and ends in a value without `return` compiles:
+`fn(c: boolean) -> vector<integer> { if c { return f(1); } f(3) }` stopped the compiler with "H5 two-pass contract" (#3319).
+
+A write into a copy that nothing reads again is reported (`lost-write`) also when a later statement holds a loop inside
+an expression.  `for x in e.ds { cut(e); x.n += 10; }`, with a `cut` that removes two elements, was silent when
+`println("{[for d in e.ds { d.n }]}")` came after it.  The walk itself still loses that write (#3649).
+
+Two generic functions that call each other and answer their own value compile for a text again:
+`fn a<T>(v: T, d: integer) -> T { if d > 0 { return b(v, d - 1); } v }` with a `b` that calls `a` stopped the compiler
+when `T` was `text` (#3658).
+
 **A name whose block ended takes any type again, also when it was written with one.**  After `{ v: integer = 1; }` a
 `v = "a"` in a later block was refused with *"Variable 'v' cannot change type"*, and so was a list of another kind.  The
 later one is a variable of its own, as it was already for a name bound without a type (loft#3661).
@@ -1399,6 +1438,11 @@ call that wrote the record `p` names could change `t` too, when it reached the r
 variant, through a function that had captured it, or through an argument written as an `if` or a `match`.
 The item of a `for` over `list.filter(…)` or over a generator of your own changed the same way
 (loft#3639).
+
+**A copy keeps its value when a part of the original is written through another name.**  After `t = a`, a
+write to a record inside `a`, to one of its lists or through a `&` link to one of its fields could change
+`t` too, when that part had a name of its own (`i.k = 5`, then `t.inner.k`).  The item of a `for` over
+`list.filter(…)` or over a generator of your own changed the same way (loft#3686).
 
 **In a compiled program, a copy that steps into its own child stays a copy.**  After
 `t = r; t = t.kids[0];` a later write to `r` was read through `t` (loft#3640).
@@ -1784,6 +1828,11 @@ absent and `keep` was given a record written out before, left that record behind
 `if ok { t } else { null }`, left one record behind per call when two or more elements had been written into a list
 of `t` (loft#3500).  `y = (if ok { R { id: 1 } } else { null })!`, or with `?? return`, `?? break` or `?? continue`
 in place of `!`, stopped with that same message (loft#3525).
+So did a record that a function hands back, checked before it got its name: `t = same(R { id: 7 })!`, where `same`
+answers its own argument, in an arm of an `if` or as the default of a `??` too (loft#3589).
+A tuple made in a loop from a choice of two calls, `p = (if c { made(x) } else { same(x) }, i)`, released the `x`
+that `same` only hands back, and a list that held it then read as empty or stopped the program.  And
+`p.0 = made(i)`, after a choice had filled `p.0`, left the new record behind (loft#3645).
 
 **A list and the hash beside it stay in step.**  With `struct Shop { items: vector<Item>, by_id: hash<Item[id]> }`,
 these changed `items` and not `by_id`: `insert`, `remove`, `clear` and `x#remove` on a list read through `!`, `?` or

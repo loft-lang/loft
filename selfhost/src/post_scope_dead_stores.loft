@@ -1256,17 +1256,19 @@ fn path_jump_target(targets: vector<boolean>, k: integer) -> boolean {
   if idx >= 0 && idx < len(targets) { targets[idx]! } else { true }
 }
 
-fn path_jump_live_walk(node: ir::Node, breaks: vector<boolean>, continues: vector<boolean>, live: &boolean) {
+// Where a statement that jumps from inside an expression may go on (`@FR-B-Copy`); `inner`: how many
+// loops of the statement itself stand around `node`.  A jump to one of those stays inside it.
+fn path_jump_live_walk(node: ir::Node, breaks: vector<boolean>, continues: vector<boolean>, inner: integer, live: &boolean) {
   u = el_ir::unspan(node);
   match u {
-    NdLoop => { live = true; },
     NdYield => { live = true; },
-    NdBreak { n } => if path_jump_target(breaks, n) { live = true; },
-    NdContinue { n } => if path_jump_target(continues, n) { live = true; },
+    NdBreak { n } => if n >= inner && path_jump_target(breaks, n - inner) { live = true; },
+    NdContinue { n } => if n >= inner && path_jump_target(continues, n - inner) { live = true; },
     _ => {}
   }
+  within = if u is NdLoop { inner + 1 } else { inner };
   for c in scope_fn::children(u) {
-    path_jump_live_walk(c, breaks, continues, live);
+    path_jump_live_walk(c, breaks, continues, within, live);
   }
 }
 
@@ -1500,7 +1502,7 @@ fn reads_a_length(b: ir::Bundle, node: ir::Node, group: vector<integer>) -> bool
 fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
   if holds_jump(node) {
     live = out || mentions_any(node, st.group);
-    path_jump_live_walk(node, st.breaks, st.continues, live);
+    path_jump_live_walk(node, st.breaks, st.continues, 0, live);
     return live;
   }
   acc: vector<ReadWrite> = [for _ in 0..scope_fn::count(f) { ReadWrite { reads: 0, writes: 0 } }];

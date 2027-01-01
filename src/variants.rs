@@ -61,7 +61,11 @@ pub fn rewrite_program(
     let mut built: HashMap<(u32, u64, bool), u32> = HashMap::default();
     let mut queue: Vec<u32> = fresh.to_vec();
     let mut at = 0;
-    let mut handed: Vec<u64> = Vec::new();
+    let mut handed: Vec<u64> = if data.per_file {
+        by_value::masks_taken(data)
+    } else {
+        Vec::new()
+    };
     let mut owning: HashSet<u64> = HashSet::default();
     loop {
         // The first call that hands a closure over through a value asks for the owning versions,

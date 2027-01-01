@@ -1502,6 +1502,14 @@ pub(crate) fn binds_a_moved_join(function: &Function, value: &Value) -> bool {
         Value::Block(b) if b.name == "ncc" => {
             coalesce_holder(b).is_some_and(|t| t < function.count() && function.is_join_moved(t))
         }
+        // A discharge whose temporary took the store of a record written out (`move_discharged_literals`).
+        Value::Block(b)
+            if b.name == "ncr"
+                && matches!(b.operators.last().map(Value::unspan), Some(Value::Var(t))
+                    if *t < function.count() && function.is_join_moved(*t)) =>
+        {
+            true
+        }
         // Any statement of a block, since releases may stand behind its value: a join inside a
         // `Set` is that bind's, and one no bind took carries no mark.
         Value::Block(b) => b

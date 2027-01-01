@@ -1076,6 +1076,10 @@ pub struct Run {
   // its source through a closure's captures (`@FR-L-CapOwn`, loft#2879); the heap graphs veto no
   // finding about one.
   pub copy_shared: vector<integer>,
+  // `Run.factory_shared` — the sites of the closures a call through a function value was lent
+  // (`@FR-L-CapOwn`, `store_records_call::lent_to`): its answer may hold them, which the heap graphs
+  // do not follow, so they veto no finding about one.
+  pub factory_shared: vector<integer>,
   // `@FR-L-CapOwn` (loft#2961) — what the cascade of a record copied from another frees: the slots
   // its source's does, by the copy's site.  `known: false` where a source's is unknown.
   pub copied_cascades: vector<CopiedCascade>,

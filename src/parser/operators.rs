@@ -5483,8 +5483,15 @@ impl Parser {
         exit: Value,
     ) {
         let ret_stmt = exit;
-        // `@FR-N-Coal` (loft#3253): a collection literal is present, so the exit never runs.
-        if Self::is_collection_literal(code, lhs_type) {
+        // `@FR-N-Coal` (loft#3253): a collection literal is present, so the exit never runs, and
+        // so is a record that an inner `!` has asked about (`(ident(V { … })!)!`): asked again, its
+        // store went through a second temporary, and the buffer behind the first released it too.
+        if Self::is_collection_literal(code, lhs_type)
+            || (matches!(
+                lhs_type.base(),
+                Type::Reference(..) | Type::Enum(_, true, _)
+            ) && Self::is_asked_about(code))
+        {
             let unused = self.create_unique("ncr", lhs_type.peel_rewritten());
             self.vars.set_skip_free(unused);
             *ctp = lhs_type.clone();
@@ -6459,6 +6466,19 @@ impl Parser {
     fn is_never_absent(code: &Value) -> bool {
         match code.unspan() {
             Value::Block(bl) => matches!(bl.name, "ncr" | "Object" | "EnumUnitLit"),
+            _ => false,
+        }
+    }
+
+    /// Has a `!` or a `?? return` asked about `code` already: its "ncr" block, or a `??` whose
+    /// default is one (`f() ?? g()!`)?
+    fn is_asked_about(code: &Value) -> bool {
+        match code.unspan() {
+            Value::Block(bl) if bl.name == "ncc" => {
+                matches!(bl.operators.last().map(Value::unspan),
+                    Some(Value::If(_, _, default)) if Self::is_asked_about(default))
+            }
+            Value::Block(bl) => bl.name == "ncr",
             _ => false,
         }
     }

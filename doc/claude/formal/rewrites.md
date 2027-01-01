@@ -6072,10 +6072,13 @@ answered here rather than decided in the code.
                  variants; a function names none of what it captured, so a type that can
                  carry one reaches every record) only reads, and every call to a
                  loft-bodied function handed such an operand hands it to a `const`
-                 parameter whose type carries no function.  An operand is a choice, a
+                 parameter whose type carries no function.  Reaching runs both ways: a
+                 type that names a PART of the source's record (a record or a list in it,
+                 at any depth, a `&` link of the kind of one of its fields) reaches it too,
+                 since a write there changes the record.  An operand is a choice, a
                  block or a tuple as often as a name, and reaches what any part of it
-                 does.  An operation reaches only the records
-                 its operands' types can hold, so a push into a `vector<integer>` in
+                 does.  An operation reaches only the records its operands' types can
+                 hold or be a part of, so a push into a `vector<integer>` in
                  range cannot disturb a `Coord`, whatever store it lives in — which is
                  why (3) is asked of types and not of stores (`store_viewers` is an upper
                  bound on stores, and a parameter may share the caller's return buffer's

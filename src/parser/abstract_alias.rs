@@ -319,7 +319,7 @@ impl Parser {
 
     /// The template a generic instance (`i_7integer_n_sum`) was minted from, else `d`.
     fn template_of(&self, d: u32) -> u32 {
-        let t = self.data.instance_key_target(d);
+        let t = self.instance_template(d);
         if t == u32::MAX { d } else { t }
     }
 

@@ -758,9 +758,10 @@ ref of the frame first (`__ref_p2_N`), which frees it once and runs its hooks, a
 2), 1)` does, and so is what an `if`, a `match`, a block or `!` hands a member at any depth (`(if c
 { K { … } } else { mk(5) }, 2)`); a tuple releases its own members only (`@FR-H-Free`,
 `Parser::hold_unowned_members`). So is what a call only hands back (`(id(k), 2)`), which the bind
-copies (`@FR-T-Cons`). A value whose type names an owner already (a `??`, a joined branch) and a
+copies (`@FR-T-Cons`), and a choice of calls that may hand back what they were given: the member is
+a copy of it, as `k = if …; (k, 2)` makes one. Any other value whose type names an owner and a
 vector, which fills a buffer of the frame, take none. **`LOFT_NO_TUPLE_MEMBER_HOLD=1`** leaves the
-call as it is: the first bisect step for a leak or a second release beside a nested tuple.
+call as it is: the first bisect step for a leak or a second release beside a tuple's member.
 
 **The counted loop's second counter (@PLN157 § V-ab, default-ON, both backends):** a
 `for i in a..b` whose start is not a literal runs a hidden `next` counter seeded AT `a`
