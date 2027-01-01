@@ -21,6 +21,7 @@ use lil_advisory;
 use lil_auto_install;
 use el_ask_registry;
 use lil_release;
+use lil_bash;
 use process;
 
 fn clear(d: text) {
@@ -462,7 +463,7 @@ fn test_installs_of_one_package_at_the_same_moment_all_succeed() {
     for n in 0..6 {
       _ = mkdir_all("{d}/p-{round}-{n}");
       c: process::Command = "x";
-      c.argv = ["bash", "-c", "cd \"$1\" && exec \"$2\" install --allow-unsigned race > said 2>&1", "sh", "{d}/p-{round}-{n}", said::beside()];
+      c.argv = [lil_bash::program(), "-c", "cd \"$1\" && exec \"$2\" install --allow-unsigned race > said 2>&1", "sh", "{d}/p-{round}-{n}", said::beside()];
       c.refused = "";
       began += [c.start()];
     }

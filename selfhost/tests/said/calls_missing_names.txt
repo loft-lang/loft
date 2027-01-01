@@ -1269,3 +1269,39 @@ fn new_f(a: text) -> integer { len(a) }
 fn main() { println("{new_f("abc")} {new_f(4)}"); }
 --- loft 0 --interpret --errors=compact e.loft
 3 4
+=== a_captured_value_assigned_to_itself
+--- file e.loft
+struct P { x: integer }
+
+fn main() {
+  n = 1;
+  s = "a";
+  t = (1, 2);
+  o: integer? = null;
+  p = P { x: 1 };
+  b = true;
+  n = n;
+  f = fn() -> integer {
+    n = n;
+    s = s;
+    t = t;
+    o = o;
+    p.x = p.x;
+    b = b;
+    n += 1;
+    m = n;
+    m = m;
+    n = n + 0;
+    n
+  };
+  println("{f()} {n} {s} {t.0} {o ?? 5} {p.x} {b}");
+}
+--- loft 0 --interpret --errors=compact e.loft
+2 2 a 1 5 1 true
+Warning[self-assign]: `n` is assigned to itself, which changes nothing at e.loft:10:7
+Warning[self-assign]: `n` is assigned to itself, which changes nothing at e.loft:12:9
+Warning[self-assign]: `s` is assigned to itself, which changes nothing at e.loft:13:9
+Warning[self-assign]: `o` is assigned to itself, which changes nothing at e.loft:15:9
+Warning[self-assign]: `p.x` is assigned to itself, which changes nothing at e.loft:16:11
+Warning[self-assign]: `b` is assigned to itself, which changes nothing at e.loft:17:9
+Warning[self-assign]: `m` is assigned to itself, which changes nothing at e.loft:20:9
