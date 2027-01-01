@@ -375,7 +375,7 @@ fn lenders_of(b: ir::Bundle, f: ir::Function, code: ir::Node, t: integer, i: int
 // keeps.  -1 for any other value.
 pub fn lender(b: ir::Bundle, f: ir::Function, value: ir::Node) -> integer {
   match scope_fn::unspan(tail_of(value)) {
-    NdVar { n: v } => if scope_fn::is_argument(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction { v } else { -1 },
+    NdVar { n: v } => if scope_fn::is_argument(f, v) && (scope_fn::base(scope_fn::tp(f, v)) is TyFunction) { v } else { -1 },
     NdCall { def_nr, args } => {
       if b.data.definitions[def_nr]!.name != "OpCoroutineNext" || len(args) == 0 {
         return -1;

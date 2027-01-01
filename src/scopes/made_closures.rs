@@ -12,8 +12,8 @@
 //! of a tuple local is such a name too (`t = (f, 1); if c { t = (made(2), 1); }`).
 //!
 //! Left as it is: a name whose closure may leave it (answered, captured, stored, handed to a call
-//! that keeps it), and names that share one where a loop makes it anew, as a second name may then
-//! hold what the pass before it made.
+//! that keeps it).  Names that hold on to one closure while a loop makes the next are refused
+//! (`parser/given_answers.rs`).
 //!
 //! `LOFT_NO_MADE_OWNER=1` leaves every name as the parser built it.
 

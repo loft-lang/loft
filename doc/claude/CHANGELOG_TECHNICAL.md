@@ -10,6 +10,16 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A closure made for a name that may hold the caller's has an owner (loft#3374)
+
+`(L-CapOwn)`, both halves.  `scopes/made_closures.rs` groups the fn locals and the fn members of tuple locals that hand each
+other closures; where a group is lent one and given a made one, each made one is bound to an owner first
+(`__madefn_N = made(2); n = __madefn_N`), and the names become views of the parameter and of the owners.  The owners start at
+null where the group's block begins to use them, and a rebind in a loop displaces the last closure.  A lambda written in
+place and an arm the parser named have an owner already.  A group whose closure may leave the function is left as it was.
+Two names that hold on across a loop's next closure are refused (`given_answers.rs`, `@C219`).  Nothing is decided at run
+time.  `LOFT_NO_MADE_OWNER=1` adds no owner.
+
 ### A closure lent to a tuple local is a view (loft#3699, loft#3704)
 
 A fn member of a tuple local has a mirror that releases the closure (`scopes::tuple_fn_mirror`).  Two kinds of closure
