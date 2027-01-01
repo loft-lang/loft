@@ -24,6 +24,7 @@ directory is named.  **S3, S6 and S7 are built in loft only**, for they change n
 | S9 | the test runner goes on without a word, and builds a program under a policy whole | `test_runner.rs` | `lil_native_tests.loft` |
 | S10 | nothing known | | |
 | S11 | the compiler's own files use each other (278 of the 509 of the elaborator, in 11 groups); a program may do the same | nothing refuses it | the same |
+| S11 | a program's own file that its library uses has two names, `main` and its own; the second run of such a pair can fail (loft#3757) | `headers.rs`: `files_of` | `header_write.loft` |
 | S12 | a type's layout follows from the program that uses it, and a library is then built again for it | `Stores::finish`, `Layouts::Moved`, `program_layouts.rs` | `lil_per_file.loft`: `layouts_moved`; `program_layouts.loft` |
 | S12 | a function field gets its layout from the closures every file writes into it (`program.fills`) | `program_fills.rs`, `parser/field_fills.rs` | `program_fills.loft`, `el_field_fills.loft` |
 | S12 | a second form decides an answer | the table below | the same forms |
@@ -37,8 +38,8 @@ holds S8 question by question.
 which body runs decides who frees a store, so that nothing is asked while the program runs.  The rule does not name this kind;
 it is listed apart for the owner.  **Made for speed**: stays, inside its file.
 
-The last column counts such bodies in the C of the compiler in loft (691 files).  It says how much code hangs on a form,
-not how many programs need it.
+The last column counts the functions that have such a form in the C of the compiler in loft (691 files, 27,297
+functions).  It says how much code hangs on a form, not how many programs need it.
 
 ### Made for the answer
 
@@ -48,7 +49,7 @@ not how many programs need it.
 | `<f>@pf_…` | the same, for a lambda or an instance in the caller's own file, and for `sort` | `place_follow.rs`, `place_follow/sorts.rs` · `el_place_fixup.loft`, `el_place_sort.loft` | no | 0 |
 | `<f>@wf<p>`, `@wfk<p>` | moves the index of a walk of the caller | `walk_follow.rs` · `el_walk_places.loft` | no: a walk over a call into another file copies | 0 |
 | `<f>@ix<p>_<n>` | takes an element handed with its list as an index | `scopes/by_index.rs` · `scope_by_index.loft` | **breaks the second build, see below** | 0 |
-| `<f>@pl`, `<f>@At` | hands out the positions a `-> &T` answer was found by, and finds it again | `place_links.rs` · `el_place_fixup.loft` | made unasked for each function another file can call | 12 |
+| `<f>@pl`, `<f>@At` | hands out the positions a `-> &T` answer was found by, and finds it again | `place_links.rs` · `el_place_fixup.loft` | made unasked for each function another file can call | 6 |
 | `<f>@st<mask>` | takes a `&text` that lies in a store | `store_text.rs` · `el_store_text.loft` | each file that calls it holds a copy | 0 |
 | a group version | takes a member of a linked group as `&` | `group_versions.rs` · `el_group_versions.loft` | each file that calls it holds a copy | not counted |
 | `__arm_<n>` | the body of an arm of `parallel` | `arm_bodies.rs` · `scope_arm_bodies.loft` | no: an arm is a part of its function, no second form of one | 0 |
@@ -61,26 +62,47 @@ the form can only be made while the body is there.
 
 | Form | What it does | Made by | Count |
 |---|---|---|---|
-| `<f>@mv<mask>` | owns the records it is handed and frees them | `variants.rs` · `scope_variants.loft` | 10 |
-| `<f>@cp<mask>` | answers a copy where `f` would answer its parameter | the same | 536 |
-| `<f>@vo` and the value bodies | the body a function value calls, which answers in the caller's room | the same | 51 |
+| `<f>@mv<mask>` | owns the records it is handed and frees them | `variants.rs` · `scope_variants.loft` | 5 |
+| `<f>@cp<mask>` | answers a copy where `f` would answer its parameter | the same | 265 |
+| `<f>@vo` and the value bodies | the body a function value calls, which answers in the caller's room | the same | 0 |
 | a written answer, a written release | hands a closure written to a `&` parameter to the caller, or frees the one it replaces | `written_answers.rs`, `written_releases.rs` · `scope_written_answers.loft`, `scope_written_releases.loft` | not counted |
 | the copy of a factory's closure | makes a closure the caller owns | `closure_copy.rs` · `scope_closure_copy.loft` | not counted |
 
-`@cp` is the one to decide first: it is by far the largest, and both the plain body and the copying one have the same answer
-for a caller that only reads.
+**`@cp`, counted.**  What the plain body of each of the 265 functions answers.  A script read the written C without
+following the paths one by one; the 64 it could not place were read in the source:
+
+| What the plain body answers | Functions |
+|---|---|
+| (a) a parameter, a part of one, or null on every path | 3: `a_value`, `dest_of`, `find_loop_coll` |
+| (b) a parameter on some paths, a new value on others | 260 |
+| not settled: `store_temp_type`, `shape` | 2 |
+
+- The usual shape is a rewrite that gives the node back where nothing changed: `return n;` at the top, a new node at
+  the end.  The caller cannot know which of the two it got.
+- For 38 of them the program holds no plain body at all: every caller takes the copy.
+- **A caller in another file never gets `@cp`** (`variants.rs`: `in_reach`).  It calls the plain body, compares while the
+  program runs whether the answer lies in the store of its argument, and copies it if so (`t1.store_nr == v0_a.store_nr`).
+  The answer is the same; the test is one of the kind [RUNTIME_LIFETIME.md](../../RUNTIME_LIFETIME.md) wants gone.
+
+The others, by the same question:
+
+- `@mv`: the parameter comes back on some paths, or never; the caller's old record has to be freed in both cases.  (b).
+- Value bodies: (b), and the caller does not know which function it calls.
+- A written answer: neither.  The function answers nothing; the form hands out what it wrote, so that the caller sees it.
+- A written release: neither.  Whether the write happens is known only while the program runs, and only the callee is there.
+- The copy of a factory's closure: (b), for a function that answers its closure on one path and its own on another.
 
 ### Made for speed
 
 | Form | Rule | Count |
 |---|---|---|
-| `<f>@ln<mask>`, `<f>@lp<mask>` | `@FR-R-LentAnswer` | 10 |
-| `__given_<f>` | `@FR-R-PureReuse` | 4 |
-| `<f>@hs` | `@FR-R-HostStore` | 6 |
-| `_tuple`, and `_in` beside it | `@FR-R-ValueRecord`, `@FR-R-Escape` | 175, not counted |
-| `__inv`, `__nk`, `__kh` | `@FR-R-Inputs`, `@FR-R-HandOver`, `@FR-R-Header` | 320, 0, 4 |
-| `__nn`, `__rg` | `@FR-R-NonSentinelParam`, `@FR-R-RangedCall` | 114, 90 |
-| `__ap`, `__d` | `@FR-R-AppendTwin`, `@FR-R-Destination` | 236, 0 |
+| `<f>@ln<mask>`, `<f>@lp<mask>` | `@FR-R-LentAnswer` | 5 |
+| `__given_<f>` | `@FR-R-PureReuse` | 2 |
+| `<f>@hs` | `@FR-R-HostStore` | 3 |
+| `_tuple`, and `_in` beside it | `@FR-R-ValueRecord`, `@FR-R-Escape` | 45, 311 |
+| `__inv`, `__nk`, `__kh` | `@FR-R-Inputs`, `@FR-R-HandOver`, `@FR-R-Header` | 160, 0, 2 |
+| `__nn`, `__rg` | `@FR-R-NonSentinelParam`, `@FR-R-RangedCall` | 57, 45 |
+| `__ap`, `__d` | `@FR-R-AppendTwin`, `@FR-R-Destination` | 118, 0 |
 | `__dv` | `@FR-R-DecodeView` | 881 |
 | `__apr`, `__apv`, `__vf` | `@FR-R-Apart`, `@FR-R-Version` | 0, 0, 0 |
 
