@@ -114,7 +114,7 @@ fn parameter_types(sig: text) -> vector<text> {
 
 // The place in `new` each item of `old` is held against, -1 for one that is gone.  A function, a
 // method and an operator may have several forms of one name, told apart by the types of their
-// parameters (`@FR-Op-Name`, `@FR-Disp-Trigger`): a form's twin is the one of the same types, else
+// parameters (loft#3765, `@FR-Op-Name`, `@FR-Disp-Trigger`): a form's twin is the one of the same types, else
 // one that every call of it still reaches, else the only one left of its name.
 fn twins(old: const vector<Member>, was: const vector<text>, new: const vector<Member>, now_is: const vector<text>) -> vector<integer> {
   twin = [for _ in old { -1 }];
