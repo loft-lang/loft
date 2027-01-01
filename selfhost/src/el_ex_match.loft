@@ -1502,6 +1502,18 @@ fn binds_only(e: el::El, pn: integer) -> boolean {
   }
 }
 
+// The pattern `pn` is none an arm over a vector may have.
+fn refuse_vector_arm(e: el::El, pn: integer) {
+  match e.p.nodes[pn] {
+    PCap { name } => {
+      if !e.first_pass {
+        el::diag_error(e, e.p.nodes[pn].at, "a vector match arm captures the whole subject as `{name}: _`; a slice pattern binds its parts by name inside `[…]`");
+      }
+    },
+    _ => el::mistake(e, e.p.nodes[pn].at, "expected slice pattern '[...]', 'null' or '_' in vector match arm")
+  }
+}
+
 // A slice-match arm's pattern that an absent subject selects: `null`, `_`, a bare name, `x: _`.
 fn takes_absence(e: el::El, pn: integer) -> boolean {
   match e.p.nodes[pn] {
@@ -2771,6 +2783,14 @@ fn plain_name(e: el::El, pn: integer) -> text {
   }
 }
 
+// Is the name `pn` a value of the element's type: a variant of its plain enum, or a constant?
+fn names_a_value(e: el::El, pn: integer, element: ir::TypeT) -> boolean {
+  match el_types::base(element) {
+    TyEnum { n } => el::variant_of(e, n, plain_name(e, pn)) >= 0,
+    _ => el_ex_pattern::constant_pattern(e, pn, element)
+  }
+}
+
 // A typed rest (`xs: integer*`) or capture (`x: integer`) over elements that are no struct enum names the element's
 // own type (`@FR-P-Rep-Scalar`); one that names another is refused.
 fn names_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) {
@@ -3025,7 +3045,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               continue;
             }
             if !(e.p.nodes[apn] is PSlice) {
-              el::refuse(e, "a vector match arm with alternatives or a guard");
+              refuse_vector_arm(e, apn);
               return void;
             }
             aelems = match e.p.nodes[apn] { PSlice { elems: ae } => ae, _ => [] };
@@ -3197,13 +3217,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             // (`x: null` binds the absent subject.)
             null_named = match e.p.nodes[pn] { PCap { pat: pcp } => pcp != null && (e.p.nodes[pcp!] is PNull), _ => false };
             if bn == "" && !null_named {
-              if e.p.nodes[pn] is PCap {
-                if !e.first_pass {
-                  el::diag_error(e, e.p.nodes[pn].at, "a vector match arm captures the whole subject as `{cap_nm}: _`; a slice pattern binds its parts by name inside `[…]`");
-                }
-                return void;
-              }
-              el::mistake(e, e.p.nodes[pn].at, "expected slice pattern '[...]', 'null' or '_' in vector match arm");
+              refuse_vector_arm(e, pn);
               return void;
             }
             bv = pattern_bind(vars, if null_named { cap_nm } else { bn }, held_type(e, x.tp, if null_named { pats } else { [] }, absent_left), names);
@@ -4273,8 +4287,9 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       binds += [cap_set!];
     }
     pn = np.pat;
-    // `p: Pt` names the element's type, not a pattern of it: the capture alone.
-    typed = sed < 0 && np.name != "" && !is_nullable_wrapper(e, elm) && plain_name(e, pn) != "";
+    // `p: Pt` names the element's type, not a pattern of it: the capture alone.  A variant of a plain
+    // enum and a constant are patterns (`@FR-P-Position`).
+    typed = sed < 0 && np.name != "" && !is_nullable_wrapper(e, elm) && plain_name(e, pn) != "" && !names_a_value(e, pn, elm);
     if typed && !e.first_pass {
       names_the_element(e, el0, elm, sed);
     }

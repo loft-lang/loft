@@ -5,9 +5,9 @@
 // (`@FR-P-Position`, `@FR-P-Alt`, `@FR-G-Pat-Group`): with and without a group, over a value, a
 // variant, a record and a list.
 //
-// RECEIPT: on main @ eae5f7867a the records, the variants and the lists are refused, but for three
-//   that are taken: `null | [1]` in a tuple answers `1 2 2`, and a group of a list pattern in a
-//   field (`l: ([1])`) frees a store twice, on the interpreter and with --native.
+// RECEIPT: main @ eae5f7867a refuses this program ("P { x: 1 } | null" in a field).  Of the forms it
+//   takes, `null | [1]` in a tuple answers `1 2 2` on the interpreter and is no C program, and
+//   `l: ([1])` and `l: null | [1]` in a field free a store twice.
 // WITNESS: in each place the absent value, the listed one and another one, and no store freed twice.
 
 enum C { R, G, B }
@@ -68,4 +68,15 @@ fn grouped_record(p: P) -> integer { match p { (P { x: 1 } | P { x: 2 }) => 1, _
 fn test_a_group_without_null() {
   assert("{grouped_list(H { l: [1] })}{grouped_list(H { l: [2] })}{grouped_list(H { l: [3, 4] })}{grouped_list(H {})}" == "1223", "a list in a field");
   assert("{grouped_record(P { x: 1 })}{grouped_record(P { x: 2 })}{grouped_record(P { x: 3 })}" == "112", "a record at an arm");
+}
+
+const LOW = 3;
+fn named_constant(l: vector<integer>) -> integer { match l { [w: LOW] => w, [w: LOW, ..] => 10 * w, _ => 9 } }
+fn named_variant(l: vector<C>) -> text { match l { [w: R] => "{w}", [w: R | G, ..] => "{w}-", _ => "_" } }
+fn named_or_null(l: vector<C?>) -> text { match l { [w: R] => "{w}", [w: G | null, ..] => "{w ?? B}-", _ => "_" } }
+
+fn test_a_name_before_a_constant_or_a_variant_in_a_list() {
+  assert("{named_constant([3])} {named_constant([3, 4])} {named_constant([4])}" == "3 30 9", "a constant");
+  assert("{named_variant([R])} {named_variant([G])} {named_variant([B])}" == "R G- _", "a variant");
+  assert("{named_or_null([R])} {named_or_null([null])} {named_or_null([G, R])} {named_or_null([B])}" == "R B- G- _", "a variant or null");
 }

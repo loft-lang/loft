@@ -667,7 +667,7 @@ impl Parser {
                 );
                 seg_start = head.len();
             } else if self.pattern_variant_enum(elm_tp).is_none()
-                && let Some(is_rep) = self.peek_scalar_type_capture()
+                && let Some(is_rep) = self.peek_scalar_type_capture(elm_tp)
             {
                 // @PLN35 slice 1 — a scalar type-annotated capture `name:Type` (single —
                 // a type-as-match that always holds for the element type) OR its
