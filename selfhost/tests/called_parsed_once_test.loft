@@ -1,0 +1,72 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — @PLN253 S3: live `lil_elab` single-parse proof across a mutual `use` cycle and `use own`
+// companion file (`LOFT_REPORT_PARSES=1`), run where the port's tools are built (`PORT_CHECK_FILES`
+// in `tests/selfhost.rs`) and failing whenever the built runner or stdlib image is missing.
+//
+// CHANNEL: stderr `file parses` lines from `LOFT_REPORT_PARSES=1` on the port's elaborator.
+// WITNESS: each of the four reached `.loft` files reports count `1`, and none reports `>= 2`.
+// @ARGS: --lib lib/process/src
+use process;
+
+fn clean_dir(dir: text) {
+  for nm in list_dir(dir) ?? [] {
+    p = "{dir}/{nm}";
+    if is_dir(p) {
+      clean_dir(p);
+    } else {
+      _ = delete(p);
+    }
+  }
+  _ = rmdir(dir);
+}
+
+#test
+fn test_lil_elab_parses_cycle_and_own_companion_once() {
+  runner = env_variable("LOFT_SELFHOST_ELAB") ?? env_variable("LOFT_LIL_RUNNER") ?? "";
+  std_img = (env_variable("LOFT_SELFHOST_STD") ?? env_variable("LOFT_LIL_STD_STORE") ?? "").replace("\\", "/");
+  assert(runner != "" && exists(runner), "missing built port runner/elaborator (LOFT_LIL_RUNNER or LOFT_SELFHOST_ELAB): '{runner}'");
+  assert(std_img != "" && exists(std_img), "missing built stdlib image (LOFT_LIL_STD_STORE or LOFT_SELFHOST_STD): '{std_img}'");
+
+  root = "{temp_dir() ?? "."}/loft-s3-elab-{now()}-{ticks()}".replace("\\", "/");
+  pkg_dir = "{root}/lib/pairpkg/src";
+  _ = mkdir_all(pkg_dir);
+  _ = file("{root}/lib/pairpkg/loft.toml").write("[package]\nname = \"pairpkg\"\nversion = \"0.1.0\"\n");
+  _ = file("{pkg_dir}/pairpkg.loft").write(
+    "use helper;\nuse own extra;\npub fn entry_sum(x: integer) -> integer {{ helper::boost(x) + extra_step(x) }}\npub fn base_val(x: integer) -> integer {{ below_val(x) }}\nfn below_val(x: integer) -> integer {{ x + 1 }}\n"
+  );
+  _ = file("{pkg_dir}/extra.loft").write(
+    "#package\npub fn extra_step(x: integer) -> integer {{ x + 10 }}\n"
+  );
+  _ = file("{pkg_dir}/helper.loft").write(
+    "use pairpkg;\npub fn boost(x: integer) -> integer {{ pairpkg::base_val(x) * 2 }}\n"
+  );
+  main_f = "{root}/main.loft";
+  _ = file(main_f).write(
+    "use pairpkg;\nfn main() {{\n  assert(pairpkg::entry_sum(3) == 21, \"sum\");\n}}\n"
+  );
+  raw_out = "{root}/out.raw.store";
+  py_run = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK')]; os.environ['LOFT_PER_FILE'] = '0'; os.environ['LOFT_REPORT_PARSES'] = '1'; sys.exit(subprocess.call(sys.argv[1:]))";
+  c: process::Command = "python3 -c {py_run} {process::path(runner)} --emit-raw --mode quiet --no-warnings --lib {root}/lib --lib {pkg_dir} {raw_out} {main_f} {std_img}";
+  r = c.run(timeout: 60000);
+  assert(r.code == 0, "port elaborator failed ({r.code}): {r.stdout}\n{r.stderr}");
+  seen_main = false;
+  seen_pair = false;
+  seen_extra = false;
+  seen_helper = false;
+  for ln in r.stderr.replace("\\", "/").split('\n') {
+    t = ln.trim();
+    if t.starts_with("1  ") {
+      if t.ends_with("/main.loft") { seen_main = true; }
+      if t.ends_with("/pairpkg.loft") { seen_pair = true; }
+      if t.ends_with("/extra.loft") { seen_extra = true; }
+      if t.ends_with("/helper.loft") { seen_helper = true; }
+    } else if len(t) > 3 && t.byte_at(0) >= 50 && t.byte_at(0) <= 57 && t.find("  ") != null {
+      clean_dir(root);
+      assert(false, "S3 violated — file parsed more than once: {ln}\n{r.stderr}");
+    }
+  }
+  clean_dir(root);
+  assert(seen_main && seen_pair && seen_extra && seen_helper, "expected 1 parse for all 4 files:\n{r.stderr}");
+}
