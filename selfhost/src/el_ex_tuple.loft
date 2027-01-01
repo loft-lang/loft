@@ -2991,7 +2991,9 @@ fn read_of_member(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, 
       // tagged `S?` reads it here, a place written is it.)
       fm = member_slot(e, fi[index] ?? ir::NdNull, te! == vars.place_tuple.subject);
       fe = match x.tp { TyTuple { elems: xe } => xe, _ => [] };
-      fread = match el_ir::unspan(fm) { NdCall { def_nr: fd } => starts_with(el::def(e, fd).name, "OpGet") || el::def(e, fd).name == "OpRefFromChildRec", NdBlock { block: fbl } => fbl[0].name == "tuple_unbox", _ => false };
+      reads_place = match el_ir::unspan(fm) { NdCall { def_nr: fd } => starts_with(el::def(e, fd).name, "OpGet") || el::def(e, fd).name == "OpRefFromChildRec", NdBlock { block: fbl } => fbl[0].name == "tuple_unbox", _ => false };
+      // (A member written beside ones that run code is read after them, below: `(pair(), g()).0`.)
+      fread = reads_place && (literal_written(e, te!) < 0 || other_members_only_read(e, fi, index));
       if !fread && (el_ir::unspan(fm) is NdTuple) {
         note_nested_tuple_read(e, vars, index);
       }
