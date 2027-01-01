@@ -863,9 +863,9 @@ fn if_test(g: Gen, test: ir::Node) -> integer {
       return at;
     }
   }
-  if name == "OpEqInt" && called(g, args[0] ?? ir::NdNull) == "OpConvIntFromEnum" {
+  if name == "OpEqInt" && called(g, args[0] ?? ir::NdNull) == "OpConvIntFromEnum" && env_variable("LOFT_NO_TAG_JUMP") == null {
     // A tag against a constant (`OpTagVCJump`): a plain enum local, or the tag of the record
-    // a local names.
+    // a local names.  `LOFT_NO_TAG_JUMP=1` keeps the test apart from its jump.
     found: vector<boolean> = [false];
     c = match unspan(args[1] ?? ir::NdNull) {
       NdInt { n } => {
@@ -1337,9 +1337,9 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
     patch_i32(g.o, end, len(g.o.code) - end - 4);
     return true;
   }
-  if name == "OpPreAllocVector" && len(args) == 3 && first >= 0 {
+  if name == "OpPreAllocVector" && len(args) == 3 && first >= 0 && env_variable("LOFT_NO_PREALLOC_ELIDE") == null {
     // A first claim of exactly what the first append would claim is left to that append
-    // (`@FR-R-FirstClaim`, `vector::grown_elems(1, size)`).
+    // (`@FR-R-FirstClaim`, `vector::grown_elems(1, size)`); `LOFT_NO_PREALLOC_ELIDE=1` keeps it.
     n = int_of(args[1]!);
     sz = int_of(args[2]!);
     if n >= 0 && sz >= 0 {

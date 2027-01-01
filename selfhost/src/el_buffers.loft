@@ -44,8 +44,9 @@ pub struct Pools {
 // The whole pass, over the program's definitions (the standard library's came promoted).
 // None in a program that is edited while it runs: a saved body that builds one list more would take
 // a frame its call sites do not make, and be refused as another signature.
+// `LOFT_NO_WORK_BUFFER=1` promotes none, and `LOFT_NO_RESULT_BUFFER=1` leaves out the result clause.
 pub fn promote_work_buffers(e: el::El) {
-  if (env_variable("LOFT_LIVE_RELOAD") ?? "0") != "0" {
+  if (env_variable("LOFT_LIVE_RELOAD") ?? "0") != "0" || env_variable("LOFT_NO_WORK_BUFFER") != null {
     return;
   }
   promoted: vector<integer> = [];
@@ -61,8 +62,9 @@ pub fn promote_work_buffers(e: el::El) {
   // `@FR-R-WorkBuffer`'s result clause: a call's vector result only read
   // where it stands is filled into the caller's buffer, in a function that runs again.
   any_ref = false;
+  results = env_variable("LOFT_NO_RESULT_BUFFER") == null;
   for d in e.b.data.definitions {
-    if len(result_refs(e, d#index)) > 0 {
+    if results && len(result_refs(e, d#index)) > 0 {
       any_ref = true;
     }
   }

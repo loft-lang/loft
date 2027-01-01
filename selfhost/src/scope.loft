@@ -804,8 +804,11 @@ fn breaks(n: ir::Node) -> boolean {
 
 // `slot_alias::range_slot_aliases`: a range loop's variable shares its index's slot where both
 // are one kind, the variable is set only by the iterator and the index is written by no body
-// statement — and neither has its address taken.
+// statement — and neither has its address taken.  `LOFT_NO_LOOP_VAR_ALIAS=1` keeps every copy.
 pub fn range_aliases(code: ir::Node, f: ir::Function, ops: Ops) -> vector<Alias> {
+  if env_variable("LOFT_NO_LOOP_VAR_ALIAS") != null {
+    return [];
+  }
   loops: vector<ir::Block> = [];
   collect_loops(code, loops);
   out: vector<Alias> = [];

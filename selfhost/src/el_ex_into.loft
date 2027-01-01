@@ -1191,9 +1191,9 @@ pub fn object_fields(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fie
 // of, when that literal is built straight into the field — an embedded struct field (not a
 // `reference<T>` pointer, not `τ?`) whose value is a plain literal of the field's own struct,
 // inside a record the program cannot read yet (its local is one the parser made).  -1 keeps
-// the ordinary road: the literal built apart and copied in.
+// the ordinary road: the literal built apart and copied in, as `LOFT_NO_NESTED_IN_PLACE=1` does for all.
 pub fn nested_literal(e: el::El, vars: el_vars::Vars, v: integer, at: ir::TypeT, fe: integer) -> integer {
-  if e.first_pass || !el_vars::is_compiler_generated(vars, v) || (vars.lit_root >= 0 && !el_vars::is_compiler_generated(vars, vars.lit_root)) || (vars.self_read >= 0 && !el_vars::is_compiler_generated(vars, vars.self_read)) {
+  if e.first_pass || env_variable("LOFT_NO_NESTED_IN_PLACE") != null || !el_vars::is_compiler_generated(vars, v) || (vars.lit_root >= 0 && !el_vars::is_compiler_generated(vars, vars.lit_root)) || (vars.self_read >= 0 && !el_vars::is_compiler_generated(vars, vars.self_read)) {
     return -1;
   }
   match at {

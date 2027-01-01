@@ -600,10 +600,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // Arms of a value branch that end in buffer-delivering calls: each arm's buffer is `v`'s
   // witness (@PLN157 § V-af, `@FR-O-Buffer` per path under `@FR-O-Complete`).  The block a
   // diverging `??` lowers to delivers its call's answer the same way (loft#2219).
+  // `LOFT_NO_JOIN_BUFFER_WITNESS=1` pairs none of them.
   arm_calls: vector<ir::Node> = [];
   // The calls from here on are the ones a block that may leave delivers.
   may_leave_from = 0;
-  if record_shaped && !publishes_through_ref {
+  if record_shaped && !publishes_through_ref && env_variable("LOFT_NO_JOIN_BUFFER_WITNESS") == null {
     if unspanned is NdIf {
       arm_calls = scope_buffers::tail_calls(unspanned);
       may_leave_from = len(arm_calls);

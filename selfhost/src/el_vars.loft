@@ -1578,7 +1578,7 @@ pub fn order_head_inits(v: Vars, ops: vector<ir::Node>) -> vector<ir::Node> {
 // promoted from the work ref THIS site minted — the same storage, not claimed yet on this pass — or
 // -1.  Its name finds it only where both passes minted as many refs before the site.
 fn promoted_at_this_site(v: Vars, t: ir::TypeT) -> integer {
-  if !el_ir::renumbers_vars() || v.mint_site == -1 {
+  if !el_ir::renumbers_vars() || !steps_over_parameters() || v.mint_site == -1 {
     return -1;
   }
   found = -1;
@@ -2735,12 +2735,18 @@ pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
   nr
 }
 
+// `LOFT_NO_WORKREF_STEPOVER=1` hands a work ref the parameter its name finds, whatever that is.
+fn steps_over_parameters() -> boolean { env_variable("LOFT_NO_WORKREF_STEPOVER") == null }
+
 // `retypes_argument` / `argument_of_another_site`: does the work ref `name` denote a parameter
 // this site must not be handed — one of another type (loft#872: a call's out-param handed the
 // function's own record buffer), or one the first pass minted elsewhere?
 // The counter restarts each pass while the names persist, so the name the first pass left on
 // the return buffer can come up at another site on the second (loft#848).
 fn another_sites_parameter(v: Vars, name: text, t: ir::TypeT) -> boolean {
+  if !steps_over_parameters() {
+    return false;
+  }
   nr = find(v, name, NameKind::Made);
   if nr < 0 || !v.vars[nr].argument {
     return false;
@@ -2834,7 +2840,7 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
     e = find(v, n, NameKind::Made);
     if e < 0 {
       nr = new_var(v, n, t, NameKind::Made);
-    } else if !(v.vars[e].argument && el_types::without_deps(tp(v, e)) != el_types::without_deps(t)) {
+    } else if !(steps_over_parameters() && v.vars[e].argument && el_types::without_deps(tp(v, e)) != el_types::without_deps(t)) {
       nr = e;
       set_type(v, nr, t);
       // (The site claims its flags here, as `work_ref` does for `__ref_N`: the two passes

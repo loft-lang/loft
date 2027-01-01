@@ -289,7 +289,11 @@ fn appends_a_local(b: ir::Bundle, append: integer, n: ir::Node) -> boolean {
 // Every function this load lays out (`d#index >= from`).
 // The append it leaves is `@FR-R-AppendTwin`'s shape on `--native`: the callee's twin builds its
 // result after the destination's elements, so neither the key's buffer nor its copy is needed.
+// `LOFT_NO_BOUND_APPEND=1` leaves every append as it was written.
 pub fn rewrite_program(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_BOUND_APPEND") != null {
+    return;
+  }
   append = scope_fn::def_nr(b, "OpAppendVector");
   for d in b.data.definitions {
     d_body = &b.data.bodies[d#index]!;
