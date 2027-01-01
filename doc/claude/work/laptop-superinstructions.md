@@ -42,6 +42,7 @@ one record (`same(n)`, `first(n)`), goes to `speed` with its views for the answe
 | once the loft of `integration-ready` that can be downloaded has the cure of #3665 | put the comprehension back on the lines of `selfhost/` and `lib/` whose comment names #3665. Not before: the check tools are built by the downloaded loft, and one without the cure loses the items in silence | no comment names #3665 as the reason for a loop |
 | **now** | the cells for a write through a link, above; then **#3667**, a guard of a `match` that orders a value that may be null gives no warning, where an `if` does. It is beside your #3669 | both halves warn in the guard, not where an arm before it takes `null` and not where the guard asks `x != null` first |
 | after that | **#3666**, a range with one open end in `match` (`10..`, `..0`, `..=0`). Decided: build it; the issue says what each form takes, and that a number still needs its catch-all arm. Your warning of #3669 then also knows these ranges | the program of the issue prints `minus small big` on both backends and through both halves, with a cell for each form |
+| then | **#3698**, `null` among the alternatives of an arm (`1 \| null`, `R \| null`, `w: null`) is refused with a message about `OpEqInt`, where `null` as an arm of its own is taken. Claim it first. It is the same code as #3667, so look at both before you close either | the program of the issue answers `1 1 1 1 1` in both halves, with a cell |
 
 ## Where new cells go
 
