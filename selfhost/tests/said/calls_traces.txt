@@ -1298,3 +1298,28 @@ done
 [loop-record] n_n6: q keeps its store across iterations of loop 3
 [loop-record] n_n7: v keeps its store and its vectors across iterations of loop 3
 --- same out0 out1
+=== a_record_only_read_is_viewed
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_COPY_VIEW=1 --no-warnings --interpret <loft>/tests/scripts/a-read-only-record-copy-is-a-view.loft >out0 2>said0
+--- has said0
+[copy-view] fn=n_k1 local=t VIEWS its source instead of copying it
+[copy-view] fn=n_k10 local=lo VIEWS its source instead of copying it
+[copy-view] fn=n_k11 local=t keeps its copy: a parameter itself (R-ValueRecord may carry it as a tuple)
+[copy-view] fn=n_k11 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k2 local=t VIEWS its source instead of copying it
+[copy-view] fn=n_k3 local=t keeps its copy: written, returned, stored or handed on
+[copy-view] fn=n_k3 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k4 local=t keeps its copy: an operation in its live range can write a record of its type
+[copy-view] fn=n_k4 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k5 local=t keeps its copy: a call in its live range can write a record of its type
+[copy-view] fn=n_k5 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k6 local=t VIEWS its source instead of copying it
+[copy-view] fn=n_k7 local=t keeps its copy: written, returned, stored or handed on
+[copy-view] fn=n_k7 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+[copy-view] fn=n_k8 local=t keeps its copy: a source that is not a view of the caller's records
+[copy-view] fn=n_k8 walk t keeps its copy: not a walk: a set that is not a bind or a self step
+--- has out0
+done
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_COPY_VIEW=1 LOFT_NO_COPY_VIEW=1 --no-warnings --interpret <loft>/tests/scripts/a-read-only-record-copy-is-a-view.loft >out1 2>said1
+--- lacks said1
+[copy-view] fn=n_
+--- same out0 out1

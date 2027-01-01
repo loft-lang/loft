@@ -61,6 +61,9 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
       rd = admit(b, f, cx, out, t, shapes[i]!);
       if rd >= 0 {
         out = apply(b, f, cx, out, t, shapes[i]!, rd);
+        tell(b, d_nr, "local={scope_fn::name(f, t)} VIEWS its source instead of copying it");
+      } else {
+        tell(b, d_nr, "local={scope_fn::name(f, t)} keeps its copy: {cx.why}");
       }
     }
   }
@@ -221,10 +224,21 @@ fn owned_record(f: ir::Function, v: integer) -> integer {
   if record_of(t) >= 0 && len(record_deps(t)) == 0 { record_of(t) } else { -1 }
 }
 
-// The record type `t` holds, -1 for a decline.
+fn keeps(cx: walk_view::Cx, why: text) -> integer {
+  cx.why = why;
+  -1
+}
+
+fn tell(b: ir::Bundle, d_nr: integer, said: text) {
+  if walk_view::traced() {
+    eprintln("[copy-view] fn={b.data.definitions[d_nr]!.name} {said}");
+  }
+}
+
+// The record type `t` holds, -1 for a decline, its reason left in `cx.why`.
 fn admit(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, code: ir::Node, t: integer, shape: Shape) -> integer {
   if scope_fn::is_argument(f, t) || scope_fn::is_captured(f, t) {
-    return -1;
+    return keeps(cx, "a parameter or a captured local");
   }
   rd = -1;
   if shape.plain >= 0 {
@@ -246,42 +260,43 @@ fn admit(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, code: ir::Node, t: i
     }
   }
   if rd < 0 {
-    return -1;
+    return keeps(cx, "not a plain, non-nullable record");
   }
   if set_count(code, t) != 1 {
-    return -1;
+    return keeps(cx, "assigned more than once");
   }
   for l in shape.lifts {
     if owned_record(f, l) != rd || set_count(code, l) != 1 {
-      return -1;
+      return keeps(cx, "a join arm that is not one plain copy");
     }
     if walk_view::non_free_mentions(b, f, cx, code, l) != 2 {
-      return -1;
+      return keeps(cx, "a join arm's temporary is used elsewhere");
     }
   }
   for a in sources(shape) {
     if record_of(scope_fn::tp(f, a)) != rd {
-      return -1;
+      return keeps(cx, "a source that is not the same plain record (nullable, a link)");
     }
     // A parameter source is @FR-R-ValueRecord's: a small record parameter crosses the call as a
     // tuple of its fields, so a view would need the store the tuple removed.
     if scope_fn::is_argument(f, a) {
-      return -1;
+      return keeps(cx, "a parameter itself (R-ValueRecord may carry it as a tuple)");
     }
     if !walk_view::roots_are_parameters(f, a) {
-      return -1;
+      return keeps(cx, "a source that is not a view of the caller's records");
     }
   }
   if !only_read(b, f, cx, code, t, false) {
-    return -1;
+    return keeps(cx, "written, returned, stored or handed on");
   }
   range = walk_view::live_range(b, f, cx, code, t);
   if range == null {
-    return -1;
+    return keeps(cx, "mentioned outside the block that binds it");
   }
   for s in range! {
-    if disturbs(b, f, cx, s, rd) != "" {
-      return -1;
+    why = disturbs(b, f, cx, s, rd);
+    if why != "" {
+      return keeps(cx, why);
     }
   }
   rd
@@ -520,12 +535,17 @@ fn walk_clause(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, code: ir::Node
       }
       if all_borrowed {
         v = wv;
+      } else if wv != null {
+        cx.why = "returned, and a source is not a parameter the return borrows";
       }
     } else {
       v = walk_view::walk_verdict(b, f, cx, out, t);
     }
     if v != null {
       out = apply_walk(b, f, cx, out, t, v!);
+      tell(b, d_nr, "local={scope_fn::name(f, t)} WALKS its source as a view");
+    } else {
+      tell(b, d_nr, "walk {scope_fn::name(f, t)} keeps its copy: {cx.why}");
     }
   }
   out
