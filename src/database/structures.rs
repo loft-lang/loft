@@ -1334,18 +1334,21 @@ impl Stores {
         }
     }
 
-    /// `@FR-H-RefHome` — does any record type hold a user's `reference<T>` field?  A program
-    /// without one stores no reference, so the analysis has nothing to judge.
+    /// `@FR-H-RefHome` — does any record type but `link` hold a user's `reference<T>` field?
+    /// A program without one stores no reference, so the analysis has nothing to judge.
     #[must_use]
-    pub fn has_reference_fields(&self) -> bool {
-        self.types.iter().any(|t| match &t.parts {
-            Parts::Struct(fields) | Parts::EnumValue(_, fields) => fields.iter().any(|f| {
-                f.target != u16::MAX
-                    && matches!(
-                        self.types.get(f.content as usize).map(|t| &t.parts),
-                        Some(Parts::DbRef)
-                    )
-            }),
+    pub fn has_reference_fields(&self, link: u16) -> bool {
+        self.types.iter().enumerate().any(|(n, t)| match &t.parts {
+            Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
+                n != usize::from(link)
+                    && fields.iter().any(|f| {
+                        f.target != u16::MAX
+                            && matches!(
+                                self.types.get(f.content as usize).map(|t| &t.parts),
+                                Some(Parts::DbRef)
+                            )
+                    })
+            }
             _ => false,
         })
     }

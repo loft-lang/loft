@@ -146,11 +146,23 @@ struct Site<'v> {
     value: &'v Value,
 }
 
+/// Does the program declare a `reference<T>` field?  The standard library's record of one link
+/// (`LentPart`) is not asked: no source writes one, and the lists of them are made after the
+/// homes are judged (`lent_parts`), so a program with no other field has nothing to judge.
+fn stores_references(data: &Data, database: &Stores) -> bool {
+    let link = data.source_nr(crate::data::STD_SOURCE, "LentPart");
+    database.has_reference_fields(if link == u32::MAX {
+        u16::MAX
+    } else {
+        data.def(link).known_type()
+    })
+}
+
 /// Every stored-reference write, copy or call in the program whose holder outlives the
 /// record's home: the home moved out to the holder's block, or the write refused.
 #[must_use]
 pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
-    if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
+    if crate::keys::ref_home_disabled() || !stores_references(data, database) {
         return StoredRefs::default();
     }
     crate::timeout::checkpoint_phase("parse/stored-reference-homes");
@@ -217,7 +229,7 @@ fn param_pairs(data: &Data, database: &Stores) -> (Vec<u32>, HashMap<u32, Vec<Pa
 /// The callee summaries as a header carries them, per function with a body: one pair per
 /// entry, `holder,home,root,carried,field`, entries apart by a space.
 pub(super) fn pair_facts(data: &Data, database: &Stores) -> std::collections::HashMap<u32, String> {
-    if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
+    if crate::keys::ref_home_disabled() || !stores_references(data, database) {
         return std::collections::HashMap::new();
     }
     let (functions, pairs) = param_pairs(data, database);
