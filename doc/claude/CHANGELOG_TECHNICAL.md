@@ -15,6 +15,15 @@ All notable changes to the loft language and interpreter.
 `(G-Own)`, both halves.  A tuple with a keyed collection is not handed over by the yield; `advanced_members` gave each such
 member a fresh store of the consumer's and reported it as a leak.
 
+### What a stopped generator releases has a slot of its own (loft#3713, loft#3714)
+
+A stop releases by frame slot and does not know which blocks have ended.  So each local it reads is null from its own
+release on — a tuple's member by a null written behind its free in a generator (`nulled_members`) — and keeps its slot to
+itself for the whole frame (`gen_facts::stopped_slots`, `assign_slots_v2`).  With that the drop routine runs for every
+local a stop releases, where it was withheld from one whose block does not hold each `yield`; and the release of tuple
+members of loft#3688 no longer frees one whose block has ended.  The interpreter's text list holds the text members of a tuple too.
+`LOFT_NO_STOP_OWN_SLOT=1` is the bisect step.
+
 ### A field behind an optional field roots a returned place (loft#3697)
 
 `(B-RefType-Return)`.  `resolve_place_leaf_root` met the two-armed read of an optional field (`if <present> { payload }

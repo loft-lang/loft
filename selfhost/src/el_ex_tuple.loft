@@ -3185,27 +3185,6 @@ fn tuple_arg_size(elems: vector<ir::TypeT>) -> integer {
   total
 }
 
-// Does a value of this type own or borrow a store: text, a
-// record, a collection, a struct enum, a `&`, through `?` and a nested tuple.  A fn value is not
-// one: a tuple of fns and scalars keeps the bare tuple ABI.
-pub fn has_lifetime_concern(t: ir::TypeT) -> boolean {
-  match t {
-    TyOptional { inner } => has_lifetime_concern(inner),
-    TyText { dep: _ } => true,
-    TyReference { n: _, dep: _ } => true,
-    TyVector { inner: _, dep: _ } => true,
-    TyEnum { n: _, is_ref, dep: _ } => is_ref,
-    TySorted { n: _ } => true,
-    TyHash { n: _ } => true,
-    TyIndex { n: _ } => true,
-    TyRadix { n: _ } => true,
-    TyTrie { n: _ } => true,
-    TyRefVar { inner: _ } => true,
-    TyTuple { elems } => len([for m in elems if has_lifetime_concern(m) { 1 }]) > 0,
-    _ => false
-  }
-}
-
 // An instance's result at a tuple its substitution made: a lifetime-bearing one — or, where a
 // type variable shaped it, a wide one with no function member — is the boxed `__tuple<…>` record.  `τ?` is the same shape's
 // second spelling and is rewritten inside its `?` (loft#1451); a member still a forward stub
@@ -3223,7 +3202,7 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
       if el_types::any_unresolved(clean) {
         return returned;
       }
-      has_lc = len([for m in clean if has_lifetime_concern(m) { 1 }]) > 0;
+      has_lc = len([for m in clean if el_types::has_lifetime_concern(m) { 1 }]) > 0;
       if !from_type_var {
         // (An instance still at a type variable — `mix<integer, T>`, called inside a generic —
         // answers as its template does: whether the shape is boxed turns on what `T` becomes,

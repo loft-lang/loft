@@ -114,7 +114,7 @@ fn lends_its_answer(e: el::El, n: ir::Node) -> boolean {
   def = el::def(e, called);
   ret = def.returned[0] ?? ir::TyVoid;
   rb = el_types::base(ret);
-  if def.returned_ref || rb is TyText || rb is TyTuple || !el_ex_tuple::has_lifetime_concern(ret) {
+  if def.returned_ref || rb is TyText || rb is TyTuple || !el_types::has_lifetime_concern(ret) {
     return false;
   }
   for i in el_types::deps(ret) {
@@ -367,7 +367,7 @@ fn with_backings(tp: ir::TypeT, part: ir::TypeT, backings: vector<integer>) -> i
       return ir::TyTuple { elems: [for t in elems { if t#index < len(from) { with_backings(t, from[t#index]!, backings) } else { t } }] };
     }
   }
-  if len(el_types::deps(tp)) > 0 || !el_ex_tuple::has_lifetime_concern(tp) {
+  if len(el_types::deps(tp)) > 0 || !el_types::has_lifetime_concern(tp) {
     return tp;
   }
   for w in el_types::deps(part) {
