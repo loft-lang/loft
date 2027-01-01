@@ -1284,7 +1284,7 @@ impl Parser {
             let def = self.data.def(op);
             // `D-Key` — an instance's key names its template outright.
             if def.def_type() == DefType::Function {
-                let tmpl = self.data.instance_key_target(op);
+                let tmpl = self.instance_template(op);
                 if tmpl != u32::MAX && self.data.def_type(tmpl) == DefType::Generic {
                     return tmpl;
                 }

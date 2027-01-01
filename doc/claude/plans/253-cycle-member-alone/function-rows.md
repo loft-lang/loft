@@ -672,6 +672,7 @@ A compile can log each assumption that decided something: the function, the fact
 | `buffer_complete`, `buffer_exits`, `writes_buffer`, the hidden buffers | no buffer is handed on | an allocation | `buffer-list-made-in-the-circle`, `buffer-text-made-in-the-circle` | none known |
 | `dead_at`, `stored_pairs` | nothing is dead; every pair may be stored | a copy, or a refusal | `parameter-dead-after-the-circle`, `stored-in-a-parameter-by-the-circle` | to be read first |
 | `walk_effects`, `vector_writes`, `runs_unseen` | any effect; unseen code may run | a slower form | `function-value-on-the-circle` | none known |
+| `only_reads` (`@FR-E-Place`): may a `-> &T` call stand at every use of its place | it may change something, so it runs once, where it was written | the place is found again behind a move, by the positions the call hands out (`…@pl`) | `tests/per_file_carried.rs` | the sum of the changed fields does **not** replace it: it must also say that nothing outside the program is done |
 | `c_refuses` | not refused; the callee's own compile refuses | none | none yet | none needed |
 
 **`forwards_foreign` is a convention, not an assumption.**  It says whether a function answers in the buffer it was handed or in
@@ -697,11 +698,11 @@ structure that can be used in de circles without copying") is one trial on one s
 - A header of an older build is refused, never read wrongly.
 - A new field moves the places in `data_store.rs`: the layout test runs before a push, and `src/data` and `ir.loft` change together.
 
-The 28 of 95 files of the elaborator that are not their cut when built alone (README row 5r), per kind:
+The files of the elaborator that are not their cut when built alone (README row 5r), per kind; 12 more were
+refused before a header said whether a call only reads, and are to be compared with their cut:
 
 | Kind | What settles it |
 |---|---|
-| 12 refused: whether a call only reads is asked of the body | needed for correct code, so it is a field of the definition |
 | `el_ex_binary`: the growth of a callee's own return buffer is seen in its body and not in its header | the same: what a call moves is one field, read for a parsed and a placed callee alike |
 | `el_ex_place`: the class of an answer; the whole build reads a callee outside the circle as parsed, a file alone reads its finished class | a compile has only definitions, so every build reads the same field; which of the two classes that is, is to be chosen |
 | `el_ex_slot`: the borrows known late | equal with `LOFT_NO_LATE_BORROWS=1`: such a borrow belongs in the definition its callers read |
@@ -726,12 +727,10 @@ in loft and in Rust in the same work.
 | R7 | `code` and `variables` private; the `*_elsewhere` fields go | it does not compile |
 | R8 | a file's IR is released once the file is written; the four bodies that travel take their other road | the peak memory of the elaborator's whole build, beside the same C |
 
-Two facts are owed to files that cannot be built alone today (README row 5r), and are done as rows, not patched
+One fact is owed to files that cannot be built alone today (README row 5r), and is done as a row, not patched
 apart:
 
-- **"this call only reads"** (`only_reads`, `src/scopes/args.rs`), in R3: it asks the callee's body, and a placed function has
-  none, so 12 of the elaborator's files on circles are refused;
-- **the class of an answer** (`return_class`), in R3 beside it: within a circle the whole build reads the partners' bodies and a file
+- **the class of an answer** (`return_class`), in R3: within a circle the whole build reads the partners' bodies and a file
   alone reads their headers.
 
 After R2 the design has shown on one real fact that it works, or it has not.  That is the point to

@@ -402,7 +402,7 @@ impl Ops {
             let number = |v: Value| Value::Call(of, vec![v]);
             Value::Call(self.eq, vec![number(here.clone()), number(named.clone())])
         };
-        let eq = match tp {
+        let eq = match tp.base() {
             Type::Text(_) => self.eq_text,
             Type::Float => self.eq_float,
             Type::Single => self.eq_single,
@@ -1347,7 +1347,7 @@ impl Parser {
         let event = self.event(vars, code, follow, body);
         self.fix_up_event(vars, code, event, follow, body, ops);
         front.push(std::mem::replace(code, Value::Null));
-        *code = if matches!(answer, Type::Void) {
+        *code = if matches!(answer.base(), Type::Void) {
             Value::Insert(front)
         } else {
             v_block(front, answer, "place follow")

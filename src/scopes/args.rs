@@ -323,20 +323,47 @@ fn starts_at_a_capture(place: &Value, function: &Function, data: &Data) -> bool 
 /// place then as where it was written, and running it has no other effect.  One with an effect of
 /// its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
 pub(crate) fn place_call_repeats(data: &Data, d: u32) -> bool {
-    data.def(d).returned_ref && only_reads(data, d, 0)
+    data.def(d).returned_ref && only_reads(data, d)
 }
 
-fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
+/// Has running `d` no effect but its answer ([`FACT_ONLY_READS`](super::placed_facts::FACT_ONLY_READS))?
+pub(crate) fn only_reads(data: &Data, d: u32) -> bool {
+    reads(
+        data,
+        d,
+        &mut Vec::new(),
+        &mut crate::fxhash::FxHashSet::default(),
+    )
+}
+
+/// [`only_reads`] of `d`, which the functions `open` are being asked for; `clean` holds the ones
+/// answered.  One that calls itself, straight or through others, may have an effect: that is the
+/// same answer from every function of the circle, and from a header.
+fn reads(
+    data: &Data,
+    d: u32,
+    open: &mut Vec<u32>,
+    clean: &mut crate::fxhash::FxHashSet<u32>,
+) -> bool {
+    if let Some(carried) =
+        super::placed_facts::placed_fact(data, d, super::placed_facts::FACT_ONLY_READS)
+    {
+        return carried.is_some();
+    }
     let code = data.body(d).code();
-    if depth > 6 || matches!(code, Value::Null) {
+    if clean.contains(&d) {
+        return true;
+    }
+    if open.contains(&d) || matches!(code, Value::Null) {
         return false;
     }
+    open.push(d);
     let params = crate::pure_reuse::params(data, d);
     let vars = data.body(d).variables();
     // A write stays in the call when it goes to a value the call made: not to a parameter, nor to a
     // local that views another record (`p = &e.t; p.n += 1`).
     let given = |r: u16| params.contains(&r) || !vars.tp(r).depend().is_empty();
-    !code.any_node(&mut |n| match n {
+    let acts = code.any_node(&mut |n| match n {
         Value::CallRef(..) | Value::Yield(_) => true,
         Value::Set(v, value) if matches!(vars.tp(*v).base(), Type::RefVar(_)) => {
             params.contains(v) || !binds_a_link(value, data)
@@ -357,11 +384,13 @@ fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
                         .is_none_or(given)
                 })
             } else {
-                !only_reads(data, *c, depth + 1)
+                !reads(data, *c, open, clean)
             }
         }
         _ => false,
-    })
+    });
+    open.pop();
+    !acts && clean.insert(d)
 }
 
 /// Is `value` the place a local link is bound to?  Anything else set to it is written through it.

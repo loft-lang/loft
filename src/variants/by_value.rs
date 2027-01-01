@@ -14,7 +14,7 @@
 //! `LOFT_NO_VALUE_HAND_OVER=1` lends at every call.
 
 use super::{LET_GO, SiteCx, is_fn_ref, owns_store};
-use crate::data::{Data, Type, Value, v_block};
+use crate::data::{Data, Type, Value, closures_taken, v_block};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
 
@@ -41,18 +41,6 @@ pub(crate) fn handed_local(a: &Value) -> Option<u16> {
     }
 }
 
-/// @PLN249 — may a value `caller` calls name a function of another file, in a build that writes
-/// each file's unit apart?  An owning version is written beside its function's body
-/// (`variants::in_reach`), and a unit compiled apart cannot know that this call wants one: the
-/// per-file build is refused, and the whole build answers.
-pub(crate) fn beyond_reach(data: &Data, caller: u32) -> bool {
-    data.per_file
-        && (0..data.definitions()).any(|f| {
-            matches!(data.def(f).def_type, crate::data::DefType::Function)
-                && !super::in_reach(data, caller, f)
-        })
-}
-
 /// The locals whose closures the call `n` through a value hands over.
 pub(crate) fn handed_locals(n: &Value) -> Vec<u16> {
     match called(n) {
@@ -74,26 +62,35 @@ pub(crate) fn handed_mask<'a>(args: impl Iterator<Item = &'a Value>) -> u64 {
         .fold(0, |mask, (i, _)| mask | (1 << i))
 }
 
-/// The closures a function of `params` takes, as a mask, where it answers one.
-fn closures_taken<'a>(params: impl Iterator<Item = &'a Type>, answer: &Type) -> u64 {
-    if !is_fn_ref(answer) {
-        return 0;
-    }
-    params
-        .take(64)
-        .enumerate()
-        .filter(|(_, tp)| is_fn_ref(tp))
-        .fold(0, |mask, (i, _)| mask | (1 << i))
+/// The closures function `f` takes ([`closures_taken`]).
+pub(crate) fn taken_by(data: &Data, f: u32) -> u64 {
+    data.def(f).closures_taken()
 }
 
-/// [`closures_taken`] of function `f`.
-pub(crate) fn taken_by(data: &Data, f: u32) -> u64 {
-    let def = data.def(f);
-    let shown = def
-        .attributes()
-        .iter()
-        .filter(|a| !a.hidden && a.name != "__closure");
-    closures_taken(shown.map(|a| &a.typedef), def.returned())
+/// The closures any function read here can be handed, each way a call may hand them (every mask
+/// within [`taken_by`]).  A per-file build makes those versions whether a call here asks for them
+/// or not: the call may stand in another file.
+pub(super) fn masks_taken(data: &Data) -> Vec<u64> {
+    let mut out = Vec::new();
+    for f in 0..data.definitions() {
+        let def = data.def(f);
+        if !matches!(def.def_type, crate::data::DefType::Function)
+            || def.name.contains('@')
+            || matches!(data.body(f).code, Value::Null)
+        {
+            continue;
+        }
+        let taken = taken_by(data, f);
+        let mut mask = taken;
+        while mask != 0 {
+            if !out.contains(&mask) {
+                out.push(mask);
+            }
+            mask = (mask - 1) & taken;
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 /// The closures a call of the function value `w` takes, as a mask, where it answers one.

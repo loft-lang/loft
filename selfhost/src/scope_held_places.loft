@@ -788,16 +788,39 @@ fn starts_at_a_capture(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boole
 // It answers the same place then as where it was written, and running it has no other effect.  One
 // with an effect of its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
 pub fn place_call_repeats(b: ir::Bundle, d: integer) -> boolean {
-  b.data.definitions[d]!.returned_ref && only_reads(b, d, 0)
+  b.data.definitions[d]!.returned_ref && only_reads(b, d)
 }
 
-fn only_reads(b: ir::Bundle, d: integer, depth: integer) -> boolean {
-  if depth > 6 || !ir_pass_tree::has_body(b.data.definitions[d]!, b.data.bodies[d]!) {
+// port: only_reads — has running `d` no effect but its answer (the header's line `only_reads`)?
+pub fn only_reads(b: ir::Bundle, d: integer) -> boolean {
+  open: vector<integer> = [];
+  clean: vector<integer> = [];
+  reads(b, d, open, clean)
+}
+
+// port: reads — `only_reads` of `d`, which the functions `open` are being asked for; `clean` holds the
+// ones answered.  One that calls itself, straight or through others, may have an effect: that is the
+// same answer from every function of the circle, and from a header.
+fn reads(b: ir::Bundle, d: integer, open: vector<integer>, clean: vector<integer>) -> boolean {
+  carried = own::placed_fact(b, d, "only_reads");
+  if carried != null {
+    return carried! != own::ABSENT;
+  }
+  if scope_fn::has(clean, d) {
+    return true;
+  }
+  if scope_fn::has(open, d) || !ir_pass_tree::has_body(b.data.definitions[d]!, b.data.bodies[d]!) {
     return false;
   }
   def = b.data.definitions[d]!;
   def_body = b.data.bodies[d]!;
-  !acts(b, def_body.code[0]!, def_body.variables, scope_pure::params(def, def_body), depth)
+  open += [d];
+  acts = has_effect(b, def_body.code[0]!, def_body.variables, scope_pure::params(def, def_body), open, clean);
+  open.remove(len(open) - 1);
+  if !acts {
+    clean += [d];
+  }
+  !acts
 }
 
 // A write stays in the call when it goes to a value the call made: not to a parameter, nor to a local
@@ -818,7 +841,8 @@ fn binds_a_link(b: ir::Bundle, value: ir::Node) -> boolean {
   }
 }
 
-fn acts(b: ir::Bundle, n: ir::Node, f: ir::Function, ps: vector<integer>, depth: integer) -> boolean {
+// Has `n`, part of a body that `open` is asked for, an effect?
+fn has_effect(b: ir::Bundle, n: ir::Node, f: ir::Function, ps: vector<integer>, open: vector<integer>, clean: vector<integer>) -> boolean {
   match n {
     NdSet { var: v, inner } => if is_a_link(f, v) && (scope_fn::has(ps, v) || !binds_a_link(b, inner)) {
       return true;
@@ -832,7 +856,7 @@ fn acts(b: ir::Bundle, n: ir::Node, f: ir::Function, ps: vector<integer>, depth:
       nm = def_name(b, d);
       if !(nm == "n_panic" || scope_pure::reads_only(nm) || names_a_place(b, d) || scope_pure_reuse::pure_native(b, d)) {
         if !nm.starts_with("Op") {
-          if !only_reads(b, d, depth + 1) {
+          if !reads(b, d, open, clean) {
             return true;
           }
         } else {
@@ -846,7 +870,7 @@ fn acts(b: ir::Bundle, n: ir::Node, f: ir::Function, ps: vector<integer>, depth:
     _ => {}
   }
   for c in scope_fn::children(n) {
-    if acts(b, c, f, ps, depth) {
+    if has_effect(b, c, f, ps, open, clean) {
       return true;
     }
   }

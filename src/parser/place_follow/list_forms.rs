@@ -242,7 +242,7 @@ impl Parser {
         out
     }
 
-    /// In a per-file build: the forms of each function of a file read here that another file can
+    /// In a per-file build: the forms (and [`Self::make_link_forms`]) of each function of a file read here that another file can
     /// call, whether a caller asks for them or not.
     pub(crate) fn make_list_forms(&mut self) {
         if !self.data.per_file || !enabled() {
@@ -265,6 +265,7 @@ impl Parser {
             }
             let body = self.body_facts(&def_body.variables, &def_body.code);
             let none = Given::nothing(def.attributes().len());
+            self.make_link_forms(d, ops);
             for list in self.own_moved_lists(d, &body) {
                 let of = std::slice::from_ref(&list);
                 let Ok(e) = self.callee_effect(d, &none, of, &mut HashSet::new()) else {

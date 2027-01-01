@@ -374,7 +374,7 @@ fn disturbs(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, rd: 
     NdCallRef => return "a function value is called in its live range",
     NdYield => return "its live range suspends or forks",
     NdParallel => return "its live range suspends or forks",
-    _ => {}
+    _ => if walk_view::writes_through_link(b, f, cx.variants, n, rd) { return walk_view::LINK_WRITE; }
   }
   for c in scope_fn::children(n) {
     why = disturbs(b, f, cx, c, rd);

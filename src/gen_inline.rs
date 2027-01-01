@@ -701,6 +701,9 @@ fn undisturbed(
                 Value::Yield(_) | Value::Parallel(_) => {
                     why = Some("the turn suspends or forks while the item is held");
                 }
+                _ if crate::copy_view::writes_through_link(n, r.vars, &reach) => {
+                    why = Some("the turn can write a record of the item's type");
+                }
                 _ => {}
             }
         });

@@ -293,7 +293,7 @@ impl Parser {
         tmpl_vars: &Function,
     ) -> Vec<(i32, i32)> {
         let mut unnamed: Vec<Type> = Vec::new();
-        let template = self.data.instance_key_target(d_nr);
+        let template = self.instance_template(d_nr);
         if template != u32::MAX {
             self.data.body(template).code.walk(&mut |v| match v {
                 Value::Call(d, _) if (*d as usize) < self.data.definitions.len() => {
@@ -688,6 +688,15 @@ impl Parser {
         self.data.bodies[d_nr as usize].code = code;
     }
 
+    /// The template instance `d` was made of, `u32::MAX` for no instance.  The program that made
+    /// it knows; only for one it did not make is the template looked up by the name in the key
+    /// ([`crate::data::Data::instance_key_target`]), which another generic of that name may
+    /// answer where the instance was made in a file that is not the template's (@FR-G-Mono).
+    pub(super) fn instance_template(&self, d: u32) -> u32 {
+        (self.instance_origins.get(&d))
+            .map_or_else(|| self.data.instance_key_target(d), |(t, _)| *t)
+    }
+
     /// The template of `d` when `d` is an instance bound to a type VARIABLE — minted while
     /// another template's body was parsed (`i_1S_n_inner`) — else `u32::MAX`.  An instance
     /// at a real type is its own answer; one at a variable stands for its template.
@@ -695,7 +704,7 @@ impl Parser {
         if !self.data.is_placeholder_instance(d) {
             return u32::MAX;
         }
-        let template = self.data.instance_key_target(d);
+        let template = self.instance_template(d);
         if template == u32::MAX || self.data.def_type(template) != DefType::Generic {
             return u32::MAX;
         }
