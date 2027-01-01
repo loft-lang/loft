@@ -2193,6 +2193,13 @@ pub fn lent_answer_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LENT_ANSWER"))
 }
 
+/// `LOFT_NO_LENT_PARTS=1` — a function that builds a list of parts of its argument answers copies
+/// of them also where the caller only reads it (`@FR-R-LentAnswer`, `src/lent_parts.rs`).
+pub fn lent_parts_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LENT_PARTS"))
+}
+
 /// `LOFT_TRACE_LENT_ANSWER=1` — name each call whose answer is lent, and each one that keeps
 /// its copy with the reason.
 pub fn trace_lent_answer() -> bool {
