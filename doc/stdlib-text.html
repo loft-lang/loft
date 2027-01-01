@@ -53,8 +53,12 @@
 <p>Splits self on every occurrence of separator and returns the parts as a vector. Use to parse CSV lines or space-separated tokens. Every separator ends a part, so a trailing separator leaves an empty last part (&quot;a,&quot;.split(',') is [&quot;a&quot;, &quot;&quot;]); an empty text has no parts at all.</p>
 </div>
 <div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">split</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, separator: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;</code></pre>
+<p>Splits self on every occurrence of a text: <code>&quot;a, b, c&quot;.split(&quot;, &quot;)</code> returns <code>[&quot;a&quot;, &quot;b&quot;, &quot;c&quot;]</code>. An empty text has no parts at all, and an empty separator gives the whole text as one part. A separator at the start or the end leaves an empty part there, as the <code>character</code> form does.</p>
+</div>
+<div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">split_text</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, separator: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">text</a></span>&gt;</code></pre>
-<p>Split on a multi-character text separator.  <code>&quot;a, b, c&quot;.split_text(&quot;, &quot;)</code> returns <code>[&quot;a&quot;, &quot;b&quot;, &quot;c&quot;]</code>.  Edge cases: - empty self → empty result - empty separator → returns <code>[self]</code> unchanged (no infinite-split) - separator never matches → returns <code>[self]</code> - separator at start / end → produces empty boundary entries</p>
+<p>The older name of <code>split</code> with a text; it keeps working.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">starts_with_at</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, pos: <span class="ty"><a href="stdlib-types.html">integer</a></span>, prefix: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
