@@ -41,18 +41,6 @@ pub(crate) fn handed_local(a: &Value) -> Option<u16> {
     }
 }
 
-/// @PLN249 — may a value `caller` calls name a function of another file, in a build that writes
-/// each file's unit apart?  An owning version is written beside its function's body
-/// (`variants::in_reach`), and a unit compiled apart cannot know that this call wants one: the
-/// per-file build is refused, and the whole build answers.
-pub(crate) fn beyond_reach(data: &Data, caller: u32) -> bool {
-    data.per_file
-        && (0..data.definitions()).any(|f| {
-            matches!(data.def(f).def_type, crate::data::DefType::Function)
-                && !super::in_reach(data, caller, f)
-        })
-}
-
 /// The locals whose closures the call `n` through a value hands over.
 pub(crate) fn handed_locals(n: &Value) -> Vec<u16> {
     match called(n) {
@@ -94,6 +82,40 @@ pub(crate) fn taken_by(data: &Data, f: u32) -> u64 {
         .iter()
         .filter(|a| !a.hidden && a.name != "__closure");
     closures_taken(shown.map(|a| &a.typedef), def.returned())
+}
+
+/// Is `f` the owning version of a function, of closures it takes?  Its file declares it beside the
+/// function: a call through a value, in any file, may hand those closures over.
+pub(crate) fn is_owning_version(data: &Data, f: u32) -> bool {
+    let def = data.def(f);
+    let mask = def.moved_params();
+    mask != 0 && def.name.matches('@').count() == 1 && mask & !taken_by(data, f) == 0
+}
+
+/// The closures any function read here can be handed, each way a call may hand them (every mask
+/// within [`taken_by`]).  A per-file build makes those versions whether a call here asks for them
+/// or not: the call may stand in another file.
+pub(super) fn masks_taken(data: &Data) -> Vec<u64> {
+    let mut out = Vec::new();
+    for f in 0..data.definitions() {
+        let def = data.def(f);
+        if !matches!(def.def_type, crate::data::DefType::Function)
+            || def.name.contains('@')
+            || matches!(data.body(f).code, Value::Null)
+        {
+            continue;
+        }
+        let taken = taken_by(data, f);
+        let mut mask = taken;
+        while mask != 0 {
+            if !out.contains(&mask) {
+                out.push(mask);
+            }
+            mask = (mask - 1) & taken;
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 /// The closures a call of the function value `w` takes, as a mask, where it answers one.

@@ -158,7 +158,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
   ops = own::ops_of(b);
   built: vector<Built> = [];
   queue: vector<integer> = [];
-  handed: vector<integer> = [];
+  handed: vector<integer> = if b.per_file { scope_by_value::masks_taken(b, from) } else { [] };
   for d in b.data.definitions {
     d_body = &b.data.bodies[d#index]!;
     if d#index >= from && d.def_type == 1 && len(d_body.code) > 0 {

@@ -150,6 +150,37 @@ pub fn is_link_form(def: ir::Definition) -> boolean {
   def.def_type == 1 && def.name.ends_with("@pl")
 }
 
+// `by_value::is_owning_version`: the version of a function that owns the closures it takes
+// (`<key>@mv<mask>`, every bit of the mask a closure parameter of a function that answers one),
+// which its file declares beside the function: a call through a value, in any file, may hand those
+// closures over.
+pub fn is_owning_version(def: ir::Definition) -> boolean {
+  parts = def.name.split('@');
+  if def.def_type != 1 || len(parts) != 2 || !parts[1]!.starts_with("mv") || !is_fn_type(def.returned[0] ?? ir::TyVoid) {
+    return false;
+  }
+  left = parts[1]![2..] as integer ?? 0;
+  if left <= 0 {
+    return false;
+  }
+  for a in def.attributes if !a.hidden && a.name != "__closure" {
+    if left % 2 == 1 && !is_fn_type(a.typedef[0] ?? ir::TyVoid) {
+      return false;
+    }
+    left = left / 2;
+  }
+  left == 0
+}
+
+// Is `t` a function type, also behind `?`, a link or a name (`is_fn_ref`)?
+fn is_fn_type(t: ir::TypeT) -> boolean {
+  match t {
+    TyFunction { args: _ } => true,
+    TyOptional { inner } => is_fn_type(inner),
+    _ => false
+  }
+}
+
 // `Definition::is_link_place`: the place a `-> &T` function answers, written with those positions
 // and keys as parameters (`<key>@At`).  Its body is that one place, which a caller writes where it
 // stands: no code is made of it.

@@ -548,7 +548,10 @@ fn per_program(data: &Data, d: u32) -> bool {
         || def.is_group_version()
         || data.is_cascade_of_spelled_type(d)
         || (data.twins.origin_of(d) != d
-            && !(def.is_list_form() || def.is_link_form() || def.is_link_place()))
+            && !(def.is_list_form()
+                || def.is_link_form()
+                || def.is_link_place()
+                || crate::variants::by_value::is_owning_version(data, d)))
         // A variant of such an enum (`Null` of `__nullable<LoopVar>`) is made with it.
         || (def.parent < data.definitions() && def.parent != d && per_program(data, def.parent))
 }
