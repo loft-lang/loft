@@ -1,0 +1,215 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A TUPLE THAT IS A MEMBER OF A TUPLE IS ANSWERED AS ANY OTHER (`@FR-T-Proj`, `@FR-F-Ret`, loft#3762).
+// `t.0` names a tuple, so a function may answer it, and the caller holds a value of its own: a write
+// through the answer does not reach what the tuple was made of.
+//
+// VARIED: what the inner tuple holds (numbers, a text, a list, a record, a record with a list, another
+// tuple), how it is answered (the tail, `return`, a local, arms of `if` and `match`, beside a literal
+// and a call), where the outer tuple comes from (a literal, an element, a parameter), how deep the
+// member stands, a declared answer with wider members, and a type variable.
+// HELD: one function, one answer.  Values hand-computed.
+//
+// @falsified-at: 014d893043121e7e910f0193dd9c0dd931029097 — "expected (integer, P), got (integer, P) on
+//   return from block".
+//   CHANNEL: refused at compile, on both backends.
+//   WITNESS: interpreter: "expected"
+
+struct P { n: integer }
+struct Q { t: text, l: vector<integer> }
+fn same(got: text, want: text) { assert_eq(got, want, "the value"); }
+
+// What the inner tuple holds.
+fn of_an_element(v: vector<(integer, P)>) -> (integer, P) { t = (v[0]!, 1); t.0 }
+#test
+fn an_element_of_a_list() {
+  r = of_an_element([(1, P { n: 2 })]);
+  same("{r.0} {r.1.n}", "1 2");
+}
+
+fn of_numbers(k: integer) -> (integer, integer) { t = ((1, 2), k); t.0 }
+#test
+fn numbers() {
+  r = of_numbers(0);
+  same("{r.0} {r.1}", "1 2");
+}
+
+fn of_a_text(k: integer) -> (integer, text) { t = ((1, "ab"), k); t.0 }
+#test
+fn a_text() {
+  r = of_a_text(0);
+  same("{r.0} {r.1}", "1 ab");
+}
+
+fn of_a_list(k: integer) -> (integer, vector<integer>) { t = ((1, [4, 5]), k); t.0 }
+#test
+fn a_list() {
+  r = of_a_list(0);
+  r.1 += [6];
+  same("{r.0} {r.1}", "1 [4,5,6]");
+}
+
+fn of_a_record(k: integer) -> (integer, P) { t = ((1, P { n: 2 }), k); t.0 }
+#test
+fn a_record() {
+  r = of_a_record(0);
+  same("{r.0} {r.1.n}", "1 2");
+}
+
+fn of_a_record_with_a_list(k: integer) -> (integer, Q) { t = ((1, Q { t: "x", l: [1] }), k); t.0 }
+#test
+fn a_record_with_a_list() {
+  r = of_a_record_with_a_list(0);
+  same("{r.1.t} {r.1.l}", "x [1]");
+}
+
+fn of_a_text_and_a_list(v: vector<(text, vector<integer>)>) -> (text, vector<integer>) { t = (v[0]!, 1); t.0 }
+#test
+fn a_text_and_a_list() {
+  v = [("ab", [1])];
+  r = of_a_text_and_a_list(v);
+  r.1 += [2];
+  same("{r.0} {r.1} {v[0]!.1}", "ab [1,2] [1]");
+}
+
+fn of_a_tuple(k: integer) -> ((integer, P), integer) { t = (((1, P { n: 2 }), 3), k); t.0 }
+#test
+fn a_tuple() {
+  r = of_a_tuple(0);
+  same("{r.0.1.n} {r.1}", "2 3");
+}
+
+// How it is answered.
+fn by_return(v: vector<(integer, P)>) -> (integer, P) { t = (v[0]!, 1); return t.0; }
+#test
+fn with_return() {
+  v = [(1, P { n: 2 })];
+  r = by_return(v);
+  r.1.n = 7;
+  same("{r.1.n} {v[0]!.1.n}", "7 2");
+}
+
+fn by_a_local(v: vector<(integer, P)>) -> (integer, P) { t = (v[0]!, 1); u = t.0; u }
+#test
+fn through_a_local() {
+  r = by_a_local([(1, P { n: 2 })]);
+  same("{r.1.n}", "2");
+}
+
+fn by_arms(c: boolean) -> (integer, P) { t = ((1, P { n: 2 }), (3, P { n: 4 })); if c { t.0 } else { t.1 } }
+#test
+fn one_of_two() {
+  r = by_arms(false);
+  q = by_arms(true);
+  same("{r.0} {r.1.n} {q.1.n}", "3 4 2");
+}
+
+fn by_a_match(v: vector<(integer, P)>) -> (integer, P) { t = (v[0]!, 1); match t.1 { 1 => t.0, _ => (0, P { n: 0 }) } }
+#test
+fn in_an_arm_of_a_match() {
+  r = by_a_match([(1, P { n: 2 })]);
+  same("{r.1.n}", "2");
+}
+
+fn beside_a_literal(k: integer) -> (integer, P) { t = ((1, P { n: 2 }), 3); if k == 0 { t.0 } else { (5, P { n: 6 }) } }
+#test
+fn next_to_a_literal() {
+  r = beside_a_literal(0);
+  q = beside_a_literal(1);
+  same("{r.1.n} {q.1.n}", "2 6");
+}
+
+fn beside_a_call(k: integer) -> (integer, P) { t = ((1, P { n: 2 }), 3); x = if k == 0 { t.0 } else { of_a_record(0) }; x }
+#test
+fn next_to_a_call() {
+  same("{beside_a_call(0).1.n} {beside_a_call(1).1.n}", "2 2");
+}
+
+fn of_a_parameter(t: ((integer, P), integer)) -> (integer, P) { t.0 }
+#test
+fn out_of_a_parameter() {
+  t = ((1, P { n: 2 }), 3);
+  r = of_a_parameter(t);
+  r.1.n = 5;
+  same("{r.1.n} {t.0.1.n}", "5 2");
+}
+
+fn two_deep(k: integer) -> (integer, P) { t = (((1, P { n: 2 }), 3), k); t.0.0 }
+#test
+fn from_two_deep() {
+  r = two_deep(0);
+  same("{r.1.n}", "2");
+}
+
+fn written_first(k: integer) -> (integer, P) { t = ((1, P { n: 2 }), k); t.0 = (7, P { n: 8 }); return t.0; }
+#test
+fn after_a_write() {
+  r = written_first(0);
+  same("{r.0} {r.1.n}", "7 8");
+}
+
+// The declared answer has wider members.
+fn into_one_that_may_be_absent(k: integer) -> (integer?, P) { t = ((1, P { n: 2 }), k); t.0 }
+#test
+fn a_number_that_may_be_absent() {
+  r = into_one_that_may_be_absent(0);
+  same("{r.0} {r.1.n}", "1 2");
+}
+
+fn d5p(k: integer) -> (integer?, P) { t = ((1, P { n: 2 }), 3); if k == 0 { t.0 } else { (null, P { n: 6 }) } }
+#test
+fn a_null_beside_it() {
+  r = d5p(0);
+  q = d5p(1);
+  same("{r.0} {r.1.n} {q.0} {q.1.n}", "1 2 null 6");
+}
+
+fn into_a_float(k: integer) -> (float, text, vector<integer>) { t = ((1, "a{k}", [k, 2]), k); t.0 }
+#test
+fn a_float() {
+  r = into_a_float(0);
+  r.2 += [3];
+  same("{r.0} {r.1} {r.2}", "1 a0 [0,2,3]");
+}
+
+fn the_second_member(k: integer) -> (integer?, Q) { t = (k, (1, Q { t: "x{k}", l: [k] })); return t.1; }
+#test
+fn the_last_member() {
+  r = the_second_member(4);
+  same("{r.0} {r.1.t} {r.1.l}", "1 x4 [4]");
+}
+
+fn of_an_element_wider(v: vector<(integer, P)>, k: integer) -> (integer?, P) { t = (v[k]!, 1); t.0 }
+#test
+fn a_copy_of_the_element() {
+  v = [(1, P { n: 2 }), (3, P { n: 4 })];
+  r = of_an_element_wider(v, 1);
+  r.1.n = 9;
+  same("{r.0} {r.1.n} {v[1]!.1.n}", "3 9 4");
+}
+
+// A type variable, and places that are no answer.
+fn pair<T>(v: T, w: T) -> (T, T) { t = ((v, w), 3); t.0 }
+#test
+fn a_type_variable() {
+  a = pair(P { n: 2 }, P { n: 3 });
+  b = pair("a", "b");
+  c = pair(1, 2);
+  same("{a.0.n} {a.1.n} {b.0} {b.1} {c.0} {c.1}", "2 3 a b 1 2");
+}
+
+#test
+fn a_block() {
+  t = ((1, P { n: 2 }), 3);
+  x = { t.0 };
+  x.1.n = 8;
+  same("{x.1.n} {t.0.1.n}", "8 2");
+}
+
+fn summed(p: (integer, P)) -> integer { p.0 + p.1.n }
+#test
+fn an_argument() {
+  t = ((1, P { n: 2 }), 3);
+  same("{summed(t.0)}", "3");
+}

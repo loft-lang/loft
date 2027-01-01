@@ -22,8 +22,6 @@ issue #3171, an answer that is one record, goes to `speed` with its views for th
 
 | Order | Work | Done when |
 |---|---|---|
-| 5 | **#3761**: `x = v[0] ?? d` over a list of lists is no copy, so a later write of `v[0]` shows in `x`.  `x = v[0]` and `x = v[0]!` are right, and so are a record and a tuple in place of the inner list: look at what the `??` does with a list that the other three do not meet | right in both halves, for the element there and absent, with a cell |
-| 6 | **#3762**: a tuple answered out of a tuple (`t = (v[0]!, 1); t.0`) is refused with a message that names one type twice | the program runs in both halves, also with a list and a text in the inner tuple |
 | 7 | **#3335**: the body of a `par` loop inside a closure may write a captured value that its workers read, and nothing says so; outside a closure the same loop is refused | the loop is refused with the message it has outside a closure, also where a captured closure that the body calls writes the value; both halves |
 | 7, with #3335 | **#3771**: the body of a `par` loop writes what its workers read by handing it to a function value that writes its parameter, and nothing says so | refused with the same message; where the compiler cannot know what the value does, say so on the issue before choosing a refusal; both halves |
 | 8, with your cure of #3768 | **#3769** and **#3770**: a capture of an `is` inside another `is`, and of an `is` or a `match` over a captured variable in a closure, shows a later write to the value.  In a function, and in a nested `match`, the capture keeps what the pattern matched (P-Cap-View, L-CapWrite) | the four programs of the two issues answer what the pattern matched, in both halves, with a list, a text and a record as the capture |
