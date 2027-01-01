@@ -320,13 +320,16 @@ value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> inte
 **A write follows its element when the right side moves the list.**  In `v[1].n = f(v)`, with `f` inserting a record
 in front, the write landed in the record that stood at position 1 afterwards; it goes to the record that
 stood there when the line began.  `v[1] = f(v)`, `v[1].n += f(v)` and `v[1].l.insert(0, f(v))` go the same way,
-for a removal, a reverse and an insert, in the line itself or in the functions it calls.  It does not
+for a removal, a reverse, an insert and a sort, in the line itself or in the functions it calls.  It does not
 matter how the function got the list: a parameter, a local a call filled, the name of a `for`, a link.  Where the right side
 removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
 an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
+Beside a sort, `v[0].n = f(v)` with `f` sorting `v`, the element's new position is counted before the sort, so an
+`operator compare` runs more often there.
 A function that is handed a function and calls it, `v[1].n = g(v, one)`, is followed where the call names that function.
-Not covered: a function value the program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
+Not covered: a literal of plain values written over a whole element (`v[1] = D { n: f(v) }`), a function value the
+program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
 the list and is handed on.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
 
 **A function that calls itself in a write to an element compiles again.**  With `fn wr(e: E, k: integer) -> integer`

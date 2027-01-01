@@ -80,6 +80,7 @@ fn list_form_fact(e: el::El, d: integer, list: Handed, does: FollowEffect) -> te
   if does.insert { out += "i"; }
   if does.remove { out += "r"; }
   if does.reverse { out += "v"; }
+  if does.sort { out += "s"; }
   if does.renew { out += "w"; }
   if does.again { out += "a"; }
   if does.ends { out += "e"; }
@@ -133,7 +134,7 @@ fn add_moved_lists(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody, fi
   match n {
     NdCall { def_nr, args } => {
       nm = op_name(e, def_nr);
-      if (nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReverseVector") && len(args) > 0 {
+      if (nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReverseVector" || nm == "OpSortVector" || is_sort(e, def_nr)) && len(args) > 0 {
         add_moved_list(e, f, args[0]!, body, first, out);
       }
     },
