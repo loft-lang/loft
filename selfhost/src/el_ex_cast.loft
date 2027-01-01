@@ -138,6 +138,32 @@ fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean, cast_at: integer)
   }
 }
 
+// `parse_tuple_cast` (`@FR-F-Render`): `t as (integer, text)`, a text read as the tuple it writes, `(1,"a")`,
+// as `t as vector<integer>` reads a list.  The answer is the record a tuple is stored as, as a call's is.
+fn tuple_cast(e: el::El, x: Ex, to: ir::TypeT, elems: vector<ir::TypeT>, cast_at: integer) -> Ex {
+  from = el_types::base(el_types::peel_link(x.tp));
+  if !(from is TyText) {
+    if !e.first_pass && !el_types::is_unknown(from) && !(from is TyNever) {
+      el::diag_error(e, cast_at, "only a text is read as a tuple: `as {el_dispatch::source_type_name(e, to)}` stands after a {el_dispatch::source_type_name(e, x.tp)}");
+    }
+    return ex(ir::NdNull, to);
+  }
+  td = el_types::tuple_def(e, elems, el::pos_at(e, cast_at));
+  if td < 0 {
+    return ex(x.code, to);
+  }
+  record = ir::TyReference { n: td, dep: [] };
+  if e.first_pass {
+    return ex(x.code, record);
+  }
+  el_schema::lay_out_late(e, td);
+  why = el_ex_member::parse_unfillable(e, record);
+  if why != "" {
+    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {el_dispatch::source_type_name(e, to)}` asserts the text fills every member, and it cannot: {why}");
+  }
+  ex(el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, td).known_type }, ir::NdInt { n: 0 }]), record)
+}
+
 #long "inherited"
 // `@FR-Op-Mark`: an `as` cast finding only an unmarked `fn to_<t>` names it and the `operator` form.
 pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> Ex {
@@ -185,6 +211,9 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   x = el_ex_assign::expression(e, vars, ae!);
   tps_name = el_dispatch::source_type_name(e, to);
+  if to is TyTuple { elems: tuple_elems } {
+    return tuple_cast(e, x, to, tuple_elems, cast_at);
+  }
   // `@C131`: a struct-enum value cast to one of its own variants (`self.code[b] as Block`).
   vc = variant_cast(e, vars, x, to, ae!, tn!, cast_at);
   if vc != null {

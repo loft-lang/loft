@@ -877,7 +877,7 @@ impl Stores {
                 // through a record id, so linking it would read the id as the tuple.
                 if linked.contains(&t_nr)
                     || t.declared_name().starts_with("__closure_")
-                    || t.declared_name().starts_with("__tuple<")
+                    || t.is_tuple()
                 {
                     continue;
                 }
@@ -1022,7 +1022,7 @@ impl Stores {
         in_progress: &mut HashSet<usize>,
     ) {
         if crate::env_once!(std::env::var("LOFT_TRACE_FINISH").is_ok())
-            && self.types[t_nr].declared_name().starts_with("__tuple<")
+            && self.types[t_nr].is_tuple()
         {
             crate::loft_eprintln!(
                 "[finish_type] ENTER t_nr={t_nr} name={} size_before={} groups_before={}",
@@ -1428,9 +1428,7 @@ impl Stores {
     /// derivation and two consumers.
     pub(crate) fn key_contents_for_field(&self, content: u16, position: u16) -> Vec<(u16, u16)> {
         if (content as usize) < self.types.len()
-            && self.types[content as usize]
-                .declared_name()
-                .starts_with("__tuple<")
+            && self.types[content as usize].is_tuple()
             && let Parts::Struct(fields) = &self.types[content as usize].parts
         {
             let out: Vec<(u16, u16)> = fields
@@ -4001,6 +3999,12 @@ impl Type {
     #[must_use]
     pub fn declared_name(&self) -> &str {
         declared_name(&self.name)
+    }
+
+    /// Is this the record a tuple is stored as, its members named `_0`, `_1`, …?
+    #[must_use]
+    pub fn is_tuple(&self) -> bool {
+        self.declared_name().starts_with("__tuple<")
     }
 
     /// Is this the four-byte slot of a function value ([`Stores::function`])?  No type a program

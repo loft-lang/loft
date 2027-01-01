@@ -1430,7 +1430,8 @@ pub fn tuple_subject_is_held(e: el::El, code: ir::Node) -> boolean {
     NdVar => true,
     NdTuple => true,
     NdCallRef => true,
-    NdCall { def_nr } => def_nr >= 0 && !el::def(e, def_nr).operator_form && !el::def(e, def_nr).name.starts_with("Op"),
+    // (`t as (integer, text)` is a tuple whatever the text holds.)
+    NdCall { def_nr } => def_nr >= 0 && !el::def(e, def_nr).operator_form && (!el::def(e, def_nr).name.starts_with("Op") || el::def(e, def_nr).name == "OpCastVectorFromText"),
     _ => false
   }
 }

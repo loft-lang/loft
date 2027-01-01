@@ -2053,15 +2053,6 @@ type Alias = helper;
 fn test() { 1 }
 --- check 3
 Error: Undefined type helper at fn_name_as_typedef.loft:2:21
-=== formatting_a_struct_with_a_tuple_field_is_refused
-struct Holder { t: (integer, text) }
-fn test() { h = Holder { t: (1, "a") }; print("{h}"); }
---- check 3
-Error: Cannot format type Holder — it reaches the tuple (integer, text), and a tuple has no rendering; format the members you want (`.0`, `.1`) or give that tuple a named struct at formatting_a_struct_with_a_tuple_field_is_refused.loft:2:52|48
-=== formatting_a_vector_of_tuples_is_refused
-fn test() { v = [(1, "a")]; print("{v}"); }
---- check 3
-Error: Cannot format type vector<(integer, text)> — it reaches the tuple (integer, text), and a tuple has no rendering; format the members you want (`.0`, `.1`) or give that tuple a named struct at formatting_a_vector_of_tuples_is_refused.loft:1:40|36
 === formatting_an_unbounded_type_variable_is_refused
 fn show<T>(v: T) -> text { "{v}" }
          fn test() { assert(show(7) == "7", "never reached") }

@@ -4389,36 +4389,41 @@ use #count instead"
         v
     }
 
-    /// The TUPLE a rendering of `tp` would reach, if any — a vector's element, a struct's
-    /// field, or one of those nested — with the type itself excluded, since a bare tuple is
-    /// refused by `append_data`'s own `_` arm and has its own pinned message.
-    ///
-    /// A record type may name itself (a linked node), so the walk carries what it has seen.
-    fn rendered_tuple_within(&self, tp: &Type) -> Option<Type> {
-        fn walk(
-            data: &crate::data::Data,
-            tp: &Type,
-            seen: &mut Vec<u32>,
-            top: bool,
-        ) -> Option<Type> {
-            match tp.base() {
-                Type::Tuple(_) if !top => Some(tp.base().clone()),
-                Type::Tuple(elems) => elems.iter().find_map(|e| walk(data, e, seen, false)),
-                Type::Vector(elm, _) => walk(data, elm, seen, false),
-                Type::Reference(d_nr, _) | Type::Enum(d_nr, _, _) => {
-                    if seen.contains(d_nr) {
-                        return None;
-                    }
-                    seen.push(*d_nr);
-                    data.def(*d_nr)
-                        .attributes
-                        .iter()
-                        .find_map(|a| walk(data, &a.typedef, seen, false))
-                }
-                _ => None,
-            }
+    /// `@FR-F-Render` — a tuple on the stack renders as the record it is stored as: the value is
+    /// put in a fresh one, appended to `list`, and the record and its type are the answer.  `None`
+    /// while a member has no type yet, and for a tuple with a `drop` hook below it, whose copy
+    /// would release it once more.
+    fn tuple_to_render(
+        &mut self,
+        elems: &[Type],
+        value: &Value,
+        list: &mut Vec<Value>,
+    ) -> Option<(Value, Type)> {
+        let d = self.data.tuple_def(&mut self.lexer, elems);
+        if d == u32::MAX {
+            return None;
         }
-        walk(&self.data, tp, &mut Vec::new(), true)
+        let record = Type::Reference(d, crate::data::Deps::none());
+        if !self.first_pass {
+            if self.data.type_owns_droppable_anywhere(&record) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Cannot format type {} here — a member has an `operator drop`, and a tuple is \
+                     formatted as a copy; format the members you want (`.0`, `.1`) or give the \
+                     tuple a named struct",
+                    Type::Tuple(elems.to_vec()).source_name(&self.data)
+                );
+                return None;
+            }
+            crate::typedef::lay_out_late(&mut self.data, &mut self.database, d);
+        }
+        let w = self.vars.work_refs(&record, &mut self.lexer);
+        let row = i32::from(self.data.def(d).known_type());
+        list.push(v_set(w, Value::Null));
+        list.push(self.cl("OpDatabase", &[Value::Var(w), Value::Int(row)]));
+        list.extend(self.emit_tuple_set_ops(&Value::Var(w), 0, elems, value.clone()));
+        Some((Value::Var(w), record))
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -4463,33 +4468,10 @@ use #count instead"
             (tp, format)
         };
         self.sandbox_read_whole(&tp, format);
-        // `@FR-F-Render` — a tuple has no rendering, and that answer holds wherever the walk
-        // REACHES one.  The refusal below is the `_` arm of the match on this type, so it
-        // caught `"{t}"` and nothing else: a vector of tuples, a tuple FIELD of a struct and a
-        // nested vector all took the record walker instead, which renders a record's members
-        // by name — and a tuple's members are the synthetic `__tuple`'s, so the reader got
-        // `[{_0:1,_1:"a"}]`, an internal spelling the language does not have.
-        //
-        // The JSON spec is the exception, and it is one the documentation MAKES: the JSON
-        // chapter states that *"a tuple is an object with `_0`, `_1` … keys, not a JSON
-        // array"*, with a page and a doc test (`tests/docs/24-json.loft`).  That is a
-        // serialisation, where `_0` is a key rather than a name shown to a reader, so it
-        // stays as documented — and the tension with `(T-Absent)`'s *"a tuple has no faithful
-        // document form anyway"* is recorded in INCONSISTENCIES.md for the owner rather than
-        // settled here.
-        if !self.first_pass
-            && state.radix >= 0
-            && let Some(inner) = self.rendered_tuple_within(&tp)
-        {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "Cannot format type {} — it reaches the tuple {}, and a tuple has no \
-                 rendering; format the members you want (`.0`, `.1`) or give that tuple a \
-                 named struct",
-                tp.source_name(&self.data),
-                inner.source_name(&self.data),
-            );
+        if let Type::Tuple(elems) = tp.base() {
+            if let Some((record, rec_tp)) = self.tuple_to_render(elems, format, list) {
+                self.append_data(rec_tp, list, append, append_value, &record, state);
+            }
             return;
         }
         let var = Value::Var(append);
@@ -4752,20 +4734,6 @@ use #count instead"
                         Value::Int(state.db_format()),
                     ],
                 ));
-            }
-            // A record-backed `&(…)` names a `__tuple<…>` RECORD (`(T-Ref-Rep)`), and
-            // `@FR-B-Ref-Uniform` makes it formatted exactly as the tuple it stands for — which
-            // a format refuses.  Formatted as a record it printed the compiler's own `_0`/`_1`
-            // fields where the stack-backed twin refused.
-            Type::Reference(d_nr, _) if self.data.def(d_nr).name().starts_with("__tuple<") => {
-                if !self.first_pass {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "Cannot format type {}",
-                        Type::Reference(d_nr, crate::data::Deps::none()).source_name(&self.data)
-                    );
-                }
             }
             Type::Reference(d_nr, _) => {
                 // P242 fix: when `d_nr` is the current generic

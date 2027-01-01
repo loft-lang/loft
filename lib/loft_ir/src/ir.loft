@@ -562,6 +562,11 @@ pub fn declared_name(name: text) -> text {
   if at != null { name[at! + 2..] } else { name }
 }
 
+// `Type::is_tuple`: the record a tuple is stored as, its members named `_0`, `_1`, ….
+pub fn is_tuple_record(t: const DbType) -> boolean {
+  starts_with(declared_name(t.name), "__tuple<")
+}
+
 // The store root for a saved bundle: the IR plus its database type schema, and whether the
 // program declared `#cwd` — its relative paths resolve against the working directory, not its
 // own (`Stores::program_relative`), which a run from the image must know as a compiled one does.

@@ -4773,7 +4773,11 @@ impl Parser {
     fn tuple_subject_is_held(data: &crate::data::Data, code: &Value) -> bool {
         match code.unspan() {
             Value::Var(_) | Value::Tuple(_) | Value::CallRef(..) => true,
-            Value::Call(d, _) => !data.def(*d).is_operator(),
+            // (`t as (integer, text)` is a tuple whatever the text holds.)
+            Value::Call(d, _) => {
+                let op = data.def(*d);
+                !op.is_operator() || op.name() == "OpCastVectorFromText"
+            }
             _ => false,
         }
     }
@@ -7947,6 +7951,8 @@ impl Parser {
                 // (`x as integer as float`) parse left-associatively instead of
                 // stranding the second `as` against an expected `;`.
                 *ctp = rt;
+            } else if self.lexer.peek_token("(") {
+                self.parse_tuple_cast(code, ctp);
             } else {
                 diagnostic!(self.lexer, Level::Error, "Expect type after as");
             }
