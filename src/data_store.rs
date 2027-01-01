@@ -671,7 +671,7 @@ pub(crate) const IMAGECLIB_PACKAGE: u32 = 32;
 pub(crate) const IMAGECLIB_VERSION: u32 = 36;
 pub(crate) const IMAGECLIB_EXPORT_DYNAMIC: u32 = 40;
 pub(crate) const IMAGECLIB_OPTIONAL: u32 = 44;
-#[cfg(feature = "mmap")] // only `save_bundle` claims a bundle root
+#[cfg(any(feature = "mmap", test))] // `save_bundle` and the tests claim a bundle root
 pub(crate) const BUNDLE_ROOT_WORDS: u32 = (8 + BUNDLE_STRIDE).div_ceil(8);
 
 /// `RunImage { code: vector<u8>, starts: vector<u32>, ops, layouts, natives: vector<text>,
