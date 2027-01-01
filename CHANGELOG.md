@@ -1377,6 +1377,11 @@ own, as it is for a parameter without `&`; a function that is to hand out the ca
 the second call answered another index the removal looked in one collection for a record of another; a record that holds a
 generator ran its key several times too (loft#3717).
 
+**A name may hold the caller's closure on one path and one of its own on another.**  `n = f; if c { n = made(2); }`
+released the closure the caller still had, or left the made one behind in memory; the same for a member of a tuple.  Each
+closure the function makes now ends with the function, and the caller's is left alone.  Two names that hand such closures
+on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 

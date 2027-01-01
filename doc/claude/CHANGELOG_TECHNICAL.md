@@ -35,6 +35,16 @@ run a call into temps ahead of the statement, with `lift_indices` as the other w
 test where the key runs a call, so that the record is found behind the key.  `LOFT_NO_REMOVAL_PATH_ONCE=1` switches it
 off.
 
+### A closure made for a name that may hold the caller's has an owner (loft#3374)
+
+`(L-CapOwn)`, both halves.  `scopes/made_closures.rs` groups the fn locals and the fn members of tuple locals that hand each
+other closures; where a group is lent one and given a made one, each made one is bound to an owner first
+(`__madefn_N = made(2); n = __madefn_N`), and the names become views of the parameter and of the owners.  The owners start at
+null where the group's block begins to use them, and a rebind in a loop displaces the last closure.  A lambda written in
+place and an arm the parser named have an owner already.  A group whose closure may leave the function is left as it was.
+Two names that hold on across a loop's next closure are refused (`given_answers.rs`, `@C219`).  Nothing is decided at run
+time.  `LOFT_NO_MADE_OWNER=1` adds no owner.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement

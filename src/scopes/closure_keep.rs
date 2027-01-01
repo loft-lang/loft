@@ -1101,7 +1101,7 @@ impl Scopes<'_> {
             || !self.var_scope.contains_key(&v)
             || function.is_argument(v)
             || function.is_captured(v)
-            || function.is_compiler_generated(v)
+            || (function.is_compiler_generated(v) && !super::made_closures::is_owner(function, v))
             || function.is_skip_free(v)
         {
             return None;
@@ -1125,8 +1125,10 @@ impl Scopes<'_> {
             .filter(|&r| super::capture_builds::is_record_local(function, r))
             .filter(|&r| !self.closure_keep.record_moved(r))
             .collect();
+        // A name that views an owner is given its next closure by the statement that fills it.
         if (0..count).any(|u| {
             u != v
+                && !super::made_closures::is_owner(function, v)
                 && matches!(function.tp(u).base(), Type::Function(..))
                 && function.tp(u).depend().contains(&v)
         }) {
@@ -1479,6 +1481,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
             }
             continue;
         }
+        // A view of a made closure's owner holds nothing; the owner is the name that does.
+        if super::made_closures::views_an_owner(function, v) {
+            mirrored |= super::tuple_fn_mirror::is_mirror(function, v);
+            continue;
+        }
         match function.tp(v).base() {
             // A tuple member's mirror is one of the frame's names for its record
             // (`tuple_fn_mirror`), whose release store identity decides.
@@ -1489,7 +1496,8 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
             // A displaced closure that waits for a generator's handle is a name like any other.
             Type::Function(..)
                 if !function.is_compiler_generated(v)
-                    || super::called_closures::waits(function, v) =>
+                    || super::called_closures::waits(function, v)
+                    || super::made_closures::is_owner(function, v) =>
             {
                 out.holders.push(v);
             }
