@@ -48,7 +48,7 @@ rules/closures/L-CapOne/3007-a-closure-over-a-place-in-a-value-owns-the-value.lo
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_LAZY_BUFFER	MISS
 rules/closures/L-CapWrite/a-closure-that-writes-its-capture-writes-the-copy-its-bind-made.loft	LOFT_NO_CLOSURE_WRITE_THROUGH	MISS
 rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft	LOFT_NO_SELF_SLICE_DEPS	NOTHING
-rules/concurrency/C-Own/a-walk-inside-a-par-worker-follows-its-elements-in-the-workers-own-table.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/concurrency/C-Own/a-walk-inside-a-par-worker-follows-its-elements-in-the-workers-own-table.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_WALK_CALL_FOLLOW	MISS
 rules/coroutines/G-Arg-Share/a-payload-capture-held-across-a-yield-keeps-what-it-bound.loft	LOFT_NO_VARIANT_VIEW_END	MISS
 rules/heap/H-Drop/2741-a-coalesce-read-inline-releases-at-its-statements-end.loft	LOFT_NO_NCC_STATEMENT_SCOPE	MISS
 rules/heap/H-Drop/2742-a-null-answer-runs-no-hook.loft	LOFT_NO_OPTIONAL_ANSWER_UNPOOLED	NOTHING
@@ -76,7 +76,7 @@ rules/iteration/I-Position/a-record-walk-follows-its-elements-when-a-call-moves-
 rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
-rules/iteration/I-Write/2733-a-removal-through-another-name-for-the-walked-vector-keeps-the-item.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/iteration/I-Write/2733-a-removal-through-another-name-for-the-walked-vector-keeps-the-item.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_WALK_CALL_FOLLOW	MISS
 rules/operational/E-Asgn/a-keyed-literal-that-reads-the-collection-it-replaces-reads-it-before-the-clear.loft	LOFT_NO_APPEND_STAGING	MISS
 rules/operational/E-Record/an-update-in-a-generic-function-copies-its-base-in-every-instance.loft	LOFT_NO_UPDATE_THROUGH_LINK	MISS
 rules/operational/E-Record/an-update-whose-fields-name-no-type-variable-takes-its-bases-instance.loft	LOFT_NO_UPDATE_THROUGH_LINK	MISS
