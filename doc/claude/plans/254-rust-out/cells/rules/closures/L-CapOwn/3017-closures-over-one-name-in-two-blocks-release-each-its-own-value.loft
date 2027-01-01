@@ -1,0 +1,239 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3017, `@FR-L-CapOwn`, `@FR-B-Scope` — CLOSURES OVER ONE NAME IN TWO BLOCKS RELEASE EACH ITS OWN
+// VALUE.  The variable a later block binds under an ended name is another one, so the closure built
+// there holds, and releases, that variable's value: a record, a written record, a call's record or a
+// cell, kept in the block, in a field, handed to a call or returned.
+//
+// Values by hand (each block adds one digit, 3 then 4):
+//   blocks(true)         reads, writes and calls over one name    -> 34, 34, 34
+//   loops(2)             two passes of each                       -> 3344
+//   the returned closure answers 4 with the first block run or not
+//   kinds                a record, a text of 5, a list of 3 + 4   -> "3 5 7"
+//   lists                1 + 2; 4 + 5 + 6; 1 + 2 + 3 + 10; then 0 + 7 and 1 + 7 -> "3 15 16 7 8"
+//   called_lists         1 + 2; 5 + 6                         -> "3 11"
+//
+// Axes it MOVES: what each block binds (a number, a record, a call's record, a text, a list); whether
+// the closure reads or writes it; where the closure is kept (a local, a field, a call's argument, the
+// caller); an `if` against a loop; whether the first block runs.
+// Axes it HOLDS FIXED: no closure over a closure; every value one record deep.
+//
+// @catches: LOFT_NO_REBOUND_NAMES — the later block takes over the ended one's variable, and the list a call made is released twice.
+//
+// @falsified-at: 1f125c6a10 — `loft --tests` on each backend: the file is refused ("captured by 2
+//   closures", "Variable 'o' cannot change type").  Alone, `returned_counter` is refused too; `read`
+//   and `returned` are right there.
+//   CHANNEL: the asserts, the refusal and the leak gate.
+//   ARMED: `LOFT_POISON=1`, `LOFT_LEAK_CHECK=1`, `LOFT_NATIVE_LEAK_CHECK=1`.
+//   HOLDS: every assert and the leak gate on both backends.
+
+struct P {
+  a: integer,
+}
+struct K {
+  f: fn() -> integer,
+}
+
+fn mk(j: integer) -> P {
+  P { a: j }
+}
+fn call(f: fn() -> integer) -> integer {
+  f()
+}
+fn total(v: vector<integer>) -> integer {
+  s = 0; for x in v { s += x; } s
+}
+
+fn read(c: boolean) -> integer {
+  s = 0;
+  if c {
+    v = P { a: 3 }; g = fn() -> integer {
+      v.a
+    }; s = s * 10 + g();
+  }
+  if c {
+    v = mk(4); g = fn() -> integer {
+      v.a
+    }; s = s * 10 + g();
+  }
+  s
+}
+
+fn written(c: boolean) -> integer {
+  s = 0;
+  if c {
+    v = P { a: 2 }; g = fn() {
+      v.a += 1;
+    }; g(); s = s * 10 + v.a;
+  }
+  if c {
+    v = P { a: 3 }; g = fn() {
+      v.a += 1;
+    }; g(); s = s * 10 + v.a;
+  }
+  s
+}
+
+fn a_number_then_a_record(c: boolean) -> integer {
+  s = 0;
+  if c {
+    v = 2; g = fn() {
+      v += 1;
+    }; g(); s = s * 10 + v;
+  }
+  if c {
+    v = P { a: 4 }; k = K {
+      f: fn() -> integer {
+        v.a
+      }
+    }; s = s * 10 + k.f();
+  }
+  s
+}
+
+fn loops(n: integer) -> integer {
+  s = 0;
+  for _i in 0..n {
+    v = P { a: 3 }; s = s * 10 + call(fn() -> integer {
+      v.a
+    });
+  }
+  for _j in 0..n {
+    v = 3; g = fn() {
+      v += 1;
+    }; g(); s = s * 10 + v;
+  }
+  s
+}
+
+fn kinds(c: boolean) -> text {
+  t = "";
+  if c {
+    o = mk(3); w = K {
+      f: fn() -> integer {
+        o.a
+      }
+    }; t += "{w.f()} ";
+  }
+  if c {
+    o = "ab" + "cde"; w = K {
+      f: fn() -> integer {
+        len(o)
+      }
+    }; t += "{w.f()} ";
+  }
+  if c {
+    o = [3, 4]; w = K {
+      f: fn() -> integer {
+        total(o)
+      }
+    }; t += "{w.f()}";
+  }
+  t
+}
+
+fn lists(n: integer) -> text {
+  t = "";
+  if n > 0 {
+    o = [1, 2]; w = K {
+      f: fn() -> integer {
+        total(o)
+      }
+    }; t += "{w.f()} ";
+  }
+  if n > 0 {
+    o = [4, 5, 6]; w = K {
+      f: fn() -> integer {
+        total(o)
+      }
+    }; t += "{w.f()} ";
+  }
+  if n > 0 {
+    o = [for i in 0..3 { i + 1 }]; f = fn() {
+      o += [10];
+    }; f(); t += "{total(o)}";
+  }
+  for i in 0..n {
+    o = [i, 7]; w = K {
+      f: fn() -> integer {
+        total(o)
+      }
+    }; t += " {w.f()}";
+  }
+  t
+}
+
+fn pair(n: integer) -> vector<integer> {
+  [n, n + 1]
+}
+
+fn called_lists(n: integer) -> text {
+  t = "";
+  if n > 0 {
+    o = pair(1); f = fn() -> integer {
+      total(o)
+    }; t += "{f()} ";
+  }
+  if n > 0 {
+    o = pair(5); f = fn() -> integer {
+      total(o)
+    }; t += "{f()}";
+  }
+  t
+}
+
+fn returned(c: boolean) -> fn() -> integer {
+  if c {
+    v = P { a: 3 }; g = fn() -> integer {
+      v.a
+    }; assert(g() == 3);
+  }
+  v = P { a: 4 };
+  fn() -> integer {
+    v.a
+  }
+}
+
+fn returned_counter(c: boolean) -> fn() -> integer {
+  if c {
+    v = P { a: 3 }; g = fn() -> integer {
+      v.a
+    }; assert(g() == 3);
+  }
+  v = 3;
+  fn() -> integer {
+    v += 1; v
+  }
+}
+
+fn test_each_block_reads_its_own_value() {
+  assert(called_lists(1) == "3 11", "lists a call makes: {called_lists(1)}");
+  assert(read(true) == 34, "read: {read(true)}");
+  assert(written(true) == 34, "written: {written(true)}");
+  assert(
+    a_number_then_a_record(true) == 34,
+    "a number, then a record: {a_number_then_a_record(true)}"
+  );
+  assert(loops(2) == 3344, "loops: {loops(2)}");
+  assert(kinds(true) == "3 5 7", "kinds: {kinds(true)}");
+  assert(lists(2) == "3 15 16 7 8", "lists: {lists(2)}");
+}
+
+fn test_a_block_that_does_not_run_leaves_nothing() {
+  assert(read(false) == 0);
+  assert(written(false) == 0);
+  assert(a_number_then_a_record(false) == 0);
+  assert(loops(0) == 0);
+  assert(kinds(false) == "");
+  assert(lists(0) == "");
+}
+
+fn test_the_returned_closure_keeps_the_later_value() {
+  k = returned(true);
+  r = returned(false);
+  assert(k() == 4 && r() == 4 && k() == 4, "returned: {k()} {r()}");
+  n = returned_counter(true);
+  assert(n() == 4);
+  assert(n() == 5, "the counter goes on");
+}
