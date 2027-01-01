@@ -22,6 +22,7 @@ use scope_call_writes;
 use scope_fn;
 use opt_non_sentinel;
 use written_params;
+use program_asks;
 use program_layouts;
 use type_rows;
 
@@ -1334,6 +1335,9 @@ pub fn write_or_check_headers(b: ir::Bundle, parsed: AsParsed, st: per_file::Pla
       }
       if !file(program_layouts::layouts_file(hp)).write(layouts).ok() {
         return "cannot write the layouts of {hp}";
+      }
+      if !file(program_asks::asks_file(hp)).write(program_asks::text_of(st, s)).ok() {
+        return "cannot write what {hp} asks";
       }
     }
     if cdir != "" {

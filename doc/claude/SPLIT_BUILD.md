@@ -185,6 +185,19 @@ names agree with every other unit's.
   | a function no one file owns | the files that reach it | copies compared (`check_copies`) |
 
   Guards: `tests/per_file_layouts.rs`.
+- **A file asks the file that owns a function for a form of it** (`@FR-E-Place`, `src/program_asks.rs`).
+  A written place, or a walk, whose list a function of another file moves needs the form of that
+  function that carries the element's position along.  The caller's file reads in the function's
+  header that the list may move, names the place it needs followed, and is built with the answer.  Asks
+  and answers lie beside each header (`<header>.asks`), the program's own in `hdr/program.asks`.
+  The driver builds a file again when it is asked for a form it has not made, when a form of it is
+  no longer asked for, and when an answer it was built with is another now, until nothing is
+  open.  The asks are sorted and a file's forms follow from them alone, so a fresh build and a
+  build after edits write the same C.  A fresh build reads every file together and needs no extra
+  round.  A form that is still missing after its file was built for it stops the build with the
+  file, the function and the place.  In a place of more than one level, or one reached through
+  two parameters, the warning that a write is lost is not given for a function of another file.
+  Guard: `tests/per_file_asks.rs`.
 - **Why a file built apart equals its cut:** a placed function answers every question a
   caller asks of its body from its header (`@fact` lines, `src/scopes/placed_facts.rs`), with
   the answer its body gave where it was compiled.  The whole build asks the same answer of a

@@ -16,7 +16,6 @@
 use crate::data::Data;
 use crate::headers::FileKeys;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt::Write as _;
 
 /// The asks of the program's own file, in the directory of its headers.
 const MAIN: &str = "program.asks";
@@ -53,13 +52,12 @@ struct Stored {
     given: BTreeMap<Ask, String>,
 }
 
-fn line(text: &mut String, what: &str, ask: &Ask, answer: &str) {
+fn line(what: &str, ask: &Ask, answer: &str) -> String {
     let pass = if ask.writes { "write" } else { "walk" };
-    let _ = writeln!(
-        text,
-        "{what}\t{}\t{}\t{pass}\t{answer}",
+    format!(
+        "{what}\t{}\t{}\t{pass}\t{answer}\n",
         ask.function, ask.place
-    );
+    )
 }
 
 fn read(path: &str) -> Stored {
@@ -91,26 +89,22 @@ fn file_name(label: &str) -> String {
 /// The asks of file `source` and the answers it gives, as the text beside its header.
 #[must_use]
 pub fn text_of(data: &Data, files: &FileKeys, source: u16) -> String {
-    let mut text = String::new();
-    let mut given: BTreeMap<&Ask, &String> = BTreeMap::new();
+    let mut lines: BTreeSet<String> = BTreeSet::new();
     for ((of, ask), answer) in &data.asks.answered {
         if *of == source {
-            given.insert(ask, answer);
+            lines.insert(line("give", ask, answer));
         }
     }
     for ((file, of, ask), answer) in &data.asks.asked {
         if *file == source {
             let what = format!("ask {}", files.of(data, *of));
-            line(&mut text, &what, ask, answer);
+            lines.insert(line(&what, ask, answer));
         }
         if *of == source {
-            given.insert(ask, answer);
+            lines.insert(line("give", ask, answer));
         }
     }
-    for (ask, answer) in given {
-        line(&mut text, "give", ask, answer);
-    }
-    text
+    lines.into_iter().collect()
 }
 
 /// Store the asks of the program's own file into `dir`; whether they are others than it held.

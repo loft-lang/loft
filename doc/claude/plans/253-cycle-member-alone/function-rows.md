@@ -673,6 +673,7 @@ A compile can log each assumption that decided something: the function, the fact
 | `dead_at`, `stored_pairs` | nothing is dead; every pair may be stored | a copy, or a refusal | `parameter-dead-after-the-circle`, `stored-in-a-parameter-by-the-circle` | to be read first |
 | `walk_effects`, `vector_writes`, `runs_unseen` | any effect; unseen code may run | a slower form | `function-value-on-the-circle` | none known |
 | `only_reads` (`@FR-E-Place`): may a `-> &T` call stand at every use of its place | it may change something, so it runs once, where it was written | the place is found again behind a move, by the positions the call hands out (`…@pl`) | `tests/per_file_carried.rs` | the sum of the changed fields does **not** replace it: it must also say that nothing outside the program is done |
+| what a form that was asked for does to its place (`program_asks`) | nothing is assumed: the bodies of the circle are read in rounds, each with what the round before found, until a round finds the same. All of them are at hand, as files in one circle of calls are built together | the rounds | `tests/per_file_asks.rs` | when a member of a circle is built alone, its answer is its own moves, and the build adds them up for the circle |
 | `c_refuses` | not refused; the callee's own compile refuses | none | none yet | none needed |
 
 **`forwards_foreign` is a convention, not an assumption.**  It says whether a function answers in the buffer it was handed or in

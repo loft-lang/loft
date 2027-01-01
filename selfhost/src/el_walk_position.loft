@@ -3609,6 +3609,7 @@ pub fn register_moved_vector_walks(e: el::El) {
   if per_file::write_dir() != "" || per_file::check_dir() != "" {
     e.placed.walk_effects = el_walk_effects::header_texts(e, op_ids, fn_values);
   }
+  el_place_list_form::declare_asked_forms(e);
   walk_tp = e.b.data.definitions[op_ids.begin]!.returned[0] ?? ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
 
   all_diags: vector<WalkDiag> = [];
@@ -3622,6 +3623,7 @@ pub fn register_moved_vector_walks(e: el::El) {
     if el_walk_effects::is_stdlib_sort_fn(e, d_nr) {
       continue;
     }
+    e.forms.caller = d_nr;
     code_snap = def_body.code[0]!;
     links = el_walk_places::collect_local_links(e, def_body.variables, code_snap);
     aliases = el_walk_places::collect_local_source_aliases(e, def_body.variables, code_snap);
@@ -3666,8 +3668,12 @@ pub fn register_moved_vector_walks(e: el::El) {
     }
   }
 
-  el_place_list_form::make_list_forms(e);
+  el_place_list_form::make_shared_link_forms(e);
   el_walk_call_follow::follow_marked_calls(e);
+  if !el_place_list_form::follow_writes_from_here(e) {
+    // What is refused is known when the other files have answered: this one is built again then.
+    all_diags = [];
+  }
   for dg in all_diags {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", dg.msg, dg.file, dg.line, 1);
   }

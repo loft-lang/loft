@@ -141,6 +141,7 @@ pub fn follow_marked_calls(e: el::El) {
   marked = e.walk_marked;
   e.walk_marked = [];
   for m in marked {
+    e.forms.caller = m.d;
     def = el::def(e, m.d);
     def_body = el::body(e, m.d);
     if len(def_body.code) == 0 {

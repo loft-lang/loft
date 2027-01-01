@@ -1263,6 +1263,8 @@ pub struct El {
   // that were decided, to be pointed at their followed forms.
   pub walk_calls: el_walk_rec::WalkCalls = el_walk_rec::no_walk_calls(),
   pub walk_marked: vector<el_walk_rec::MarkedCall> = [],
+  // The followed forms asked of other files' functions (`el_place_follow::answer`).
+  pub forms: el_walk_rec::AskForms = el_walk_rec::no_forms(),
   // `@FR-O-Borrow-Final` (`Parser::pass1_ended`, `unsettled_calls`, `ret_site_unsettled`,
   // `unsettled_sites`, `Variable::unresolved_pass1_read`): pass-1/pass-2 return and view facts.
   pub pass1_ended: vector<integer>,

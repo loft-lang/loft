@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I58 — `parser/place_follow/list_forms`: `@FR-E-Place`, `@FR-F-Order` — the followed forms a file makes of its
-// functions for the callers in other files, asked for or not.  Which lists in plain fields of a parameter a
-// body moves is a fact of the function alone; its header holds one form for each, and what it does.
+// @I58 — `parser/place_follow/list_forms`: `@FR-E-Place`, `@FR-F-Order` — the followed forms the files of a
+// per-file build ask of each other's functions: what the other files ask of this one is declared before its
+// walks and its written places are followed, and what it asked itself is kept for its header.  Who answers what
+// is `el_place_follow`'s to say, and `el_place_fixup` writes the forms.
 
 #package
 
@@ -13,150 +14,159 @@ use el_ir;
 use el_place_fixup;
 use el_place_follow::*;
 use el_walk_effects;
-use el_walk_places;
 use el_walk_rec;
 use ir_keys;
 use per_file;
+use program_asks;
 
-// A number no program is likely to write: it stands for the argument.
-const ANY_NUMBER = 2147483646;
+// Declares the forms the program's other files ask of the files this build reads.
+pub fn declare_asked_forms(e: el::El) {
+  dir = per_file::headers_dir();
+  if !e.placed.per_file || dir == "" || !follow_enabled() {
+    return;
+  }
+  for g in program_asks::given(dir, e.b, e.placed) {
+    if g.writes != e.forms.writes {
+      continue;
+    }
+    d = el::source_nr(e, g.source, g.function);
+    said = "!";
+    if d >= 0 && form_is_shared(e, d) {
+      e.forms.caller = d;
+      known = answer(e, d, g.place);
+      if known != "" {
+        said = known;
+      }
+      if moves(said) {
+        _ = el_place_fixup::shared_form(e, d, g.place);
+      }
+    }
+    e.placed.asks += [per_file::AskLine { source: g.source, line: program_asks::line("give", program_asks::ask_text(g.function, g.place, g.writes), said) }];
+  }
+}
 
-// In a per-file build: the forms (and `el_place_fixup::make_link_forms`) of each function of a file read here that another file can call.
-pub fn make_list_forms(e: el::El) {
+// Does `said` mean that the place moves, in a way a form follows?
+fn moves(said: text) -> boolean {
+  !(said.starts_with("-") || said.starts_with("!") || said.starts_with(program_asks::UNANSWERED))
+}
+
+// In a per-file build: the link forms (`el_place_fixup::make_link_forms`) of each function of a file read here
+// that another file can call, whether a caller asks for them or not.
+pub fn make_shared_link_forms(e: el::El) {
   if !e.placed.per_file || !follow_enabled() {
     return;
   }
-  count = len(e.b.data.definitions);
-  facts: vector<text> = [for _ in 0..count { "" }];
-  for d in e.base_def_count..count {
+  for d in e.base_def_count..len(e.b.data.definitions) {
     def = el::def(e, d);
     if def.def_type != el::DT_FUNCTION || el_walk_effects::is_def_done(e, d) || (el_ir::unspan(body_of(e, d)) is NdNull) {
       continue;
     }
-    if ir_keys::is_link_place(def) || len(def.type_params) > 0 || per_file::is_made_for_calls(def) || !per_file::callable_elsewhere(e.b, e.placed, d) {
+    if ir_keys::is_link_place(def) || ir_keys::is_list_form(def) || len(def.type_params) > 0 || per_file::is_made_for_calls(def) || !per_file::callable_elsewhere(e.b, e.placed, d) {
       continue;
     }
     el_place_fixup::make_link_forms(e, d);
-    for list in own_moved_lists(e, d) {
-      does = effect_with(e, d, list, -1, 0);
-      if does.why != "" {
-        continue;
-      }
-      fact = list_form_fact(e, d, list, does);
-      form = el_place_fixup::list_form(e, d, list);
-      #ends "each round adds one, up to the number of the form"
-      while len(facts) <= form {
-        facts += [""];
-      }
-      facts[form] = fact;
-    }
-  }
-  e.placed.list_forms = facts;
-}
-
-// What `d` does to the element `list` names, given the number `k` for parameter `p`; -1 for none.
-fn effect_with(e: el::El, d: integer, list: Handed, p: integer, k: integer) -> FollowEffect {
-  numbers: vector<integer?> = [for a in el::def(e, d).attributes { if a#index == p { k } else { null } }];
-  seen: vector<text> = [];
-  callee_effect(e, d, numbers, [list], seen)
-}
-
-// `list`, its element named by the position `at`.
-fn written_at(list: Handed, at: integer) -> Handed {
-  level = el_walk_rec::FollowLevel { ..list.below.levels[0]! };
-  level.is_written = true;
-  level.written = at;
-  under = el_walk_rec::FollowPlace { valid: true, root: list.below.root, steps: list.below.steps, levels: [level] };
-  Handed { param: list.param, below: under, from: 0, conds: [] }
-}
-
-// The fact a header gives of a form: a letter for each kind of move, `e` where the element may be gone, `2` for
-// more than one move, and behind it which element is removed: `=<position>`, or `@<parameter>` that gives it.
-fn list_form_fact(e: el::El, d: integer, list: Handed, does: FollowEffect) -> text {
-  out = "";
-  if does.insert { out += "i"; }
-  if does.remove { out += "r"; }
-  if does.reverse { out += "v"; }
-  if does.renew { out += "w"; }
-  if does.again { out += "a"; }
-  if does.ends { out += "e"; }
-  if does.shifts > 1 { out += "2"; }
-  any = written_at(list, ANY_NUMBER);
-  for p in 0..written_params(el::def(e, d)) {
-    if takes(effect_with(e, d, any, p, ANY_NUMBER)) {
-      return "{out} @{p}";
-    }
-  }
-  for k in removed_positions(e, body_of(e, d)) {
-    if takes(effect_with(e, d, written_at(list, k), -1, 0)) {
-      return "{out} ={k}";
-    }
-  }
-  out
-}
-
-fn takes(does: FollowEffect) -> boolean {
-  does.why == "" && does.takes
-}
-
-// The positions `n` removes an element at, where the program wrote them as numbers.
-fn removed_positions(e: el::El, n: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
-  match n {
-    NdCall { def_nr, args } => {
-      if op_name(e, def_nr) == "OpRemoveVector" && len(args) > 2 {
-        match el_ir::unspan(args[2]!) { NdInt { n: k } => { out += [k]; }, _ => {} }
-      }
-    },
-    _ => {}
-  }
-  for c in el_ir::children(n) {
-    out += removed_positions(e, c);
-  }
-  out
-}
-
-// The lists in plain fields of a parameter that the body of `d` moves itself.
-fn own_moved_lists(e: el::El, d: integer) -> vector<Handed> {
-  def = el::def(e, d);
-  def_body = el::body(e, d);
-  code = body_of(e, d);
-  out: vector<Handed> = [];
-  add_moved_lists(e, def_body.variables, code, body_facts(e, def_body.variables, code), written_params(def), out);
-  out
-}
-
-fn add_moved_lists(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody, first: integer, out: &vector<Handed>) {
-  match n {
-    NdCall { def_nr, args } => {
-      nm = op_name(e, def_nr);
-      if (nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReverseVector") && len(args) > 0 {
-        add_moved_list(e, f, args[0]!, body, first, out);
-      }
-    },
-    _ => {}
-  }
-  for c in el_ir::children(n) {
-    add_moved_lists(e, f, c, body, first, out);
   }
 }
 
-fn add_moved_list(e: el::El, f: ir::Function, list: ir::Node, body: FollowBody, first: integer, out: &vector<Handed>) {
-  raw = el_walk_places::replace_place_of(e, f, list);
-  if !raw.valid {
+// Gives each ask of the pass that ends its answer.
+fn close_asks(e: el::El) {
+  open: vector<el_walk_rec::AskedForm> = [for a in e.forms.asked if a.writes == e.forms.writes { a }];
+  for a in open {
+    e.forms.caller = a.caller;
+    said = answer(e, a.d, a.place);
+    e.forms.asked += [el_walk_rec::AskedForm { key: a.key, caller: a.caller, d: a.d, place: a.place, writes: a.writes, answer: if said == "" { "!" } else { said } }];
+  }
+}
+
+// The walks are decided: makes the forms they asked for.  What is followed from here on are the written places.
+// False where a file built apart has still to answer.
+pub fn follow_writes_from_here(e: el::El) -> boolean {
+  if !e.placed.per_file || !follow_enabled() {
+    return true;
+  }
+  el_place_fixup::fill_forms(e);
+  close_asks(e);
+  e.forms.writes = true;
+  // A body holds now what following its walks made of it.
+  e.forms.known = [];
+  len([for a in e.forms.asked if a.answer == program_asks::UNANSWERED { 1 }]) == 0
+}
+
+// Every written place of the program, and the forms it asks for; what was asked is kept for the headers.
+pub fn follow_written_places(e: el::El) {
+  declare_asked_forms(e);
+  el_place_fixup::follow_written_places(e);
+  if !e.placed.per_file || !follow_enabled() {
     return;
   }
-  named = past_names(raw, body);
-  if !named.place.valid || named.place.root >= first || len([for s in named.place.steps if s.kind != el_walk_places::STEP_FIELD { 1 }]) > 0 {
-    return;
+  el_place_fixup::fill_forms(e);
+  close_asks(e);
+  callers: vector<integer> = [];
+  for a in e.forms.asked {
+    if !callers.contains(a.caller) {
+      callers += [a.caller];
+    }
   }
-  steps = [for s in named.place.steps { s }];
-  pos = len(steps);
-  steps += [el_walk_places::elem_step()];
-  level = el_walk_rec::FollowLevel { pos: pos, index: 65534, keys: [], is_written: false, written: 0 };
-  under = el_walk_rec::FollowPlace { valid: true, root: named.place.root, steps: steps, levels: [level] };
-  new = Handed { param: named.place.root, below: under, from: 0, conds: [] };
-  if len([for o in out if spelled(o) == spelled(new) { 1 }]) == 0 {
-    out += [new];
+  holds = files_holding(e, callers);
+  for a in e.forms.asked {
+    of = el::def(e, a.d).source;
+    ask = program_asks::ask_text(el::def(e, a.d).name, a.place, a.writes);
+    for h in holds {
+      if h.d == a.caller && h.source != of {
+        owner = per_file::get_source_label(e.placed, e.b, of);
+        e.placed.asks += [per_file::AskLine { source: h.source, line: program_asks::line("ask {owner}", ask, a.answer) }];
+        e.placed.asks += [per_file::AskLine { source: of, line: program_asks::line("give", ask, a.answer) }];
+      }
+    }
+  }
+}
+
+struct HeldBy {
+  key: text,
+  d: integer,
+  source: integer
+}
+
+// The files whose units hold the code of each of `callers`: its own, and for a function made for the calls that
+// need it each file with such a call.
+fn files_holding(e: el::El, callers: vector<integer>) -> hash<HeldBy[key]> {
+  out: hash<HeldBy[key]> = [];
+  for d in callers {
+    def = el::def(e, d);
+    if !per_file::is_made_for_calls(def) {
+      out += [HeldBy { key: "{d} {def.source}", d: d, source: def.source }];
+    }
+  }
+  if len(callers) == len(out) {
+    return out;
+  }
+  work: vector<HeldBy> = [for d in 0..len(e.b.data.definitions) if !per_file::is_made_for_calls(el::def(e, d)) {
+    HeldBy { key: "", d: d, source: el::def(e, d).source }
+  }];
+  #ends "each round takes one pair of a function and a file, and a pair is added once"
+  while len(work) > 0 {
+    w = HeldBy { ..work[len(work) - 1]! };
+    work.remove(len(work) - 1);
+    called: vector<integer> = [];
+    made_calls(e, body_of(e, w.d), called);
+    for c in called {
+      k = "{c} {w.source}";
+      if out[k] == null {
+        out += [HeldBy { key: k, d: c, source: w.source }];
+        work += [HeldBy { key: k, d: c, source: w.source }];
+      }
+    }
+  }
+  out
+}
+
+// The functions made for the calls that need them that `n` names.
+fn made_calls(e: el::El, n: ir::Node, out: &vector<integer>) {
+  d = match n { NdCall { def_nr } => def_nr, NdFnRef { def_nr } => def_nr, _ => -1 };
+  if d >= 0 && d < len(e.b.data.definitions) && per_file::is_made_for_calls(el::def(e, d)) && !out.contains(d) {
+    out += [d];
+  }
+  for c in el_ir::children(n) {
+    made_calls(e, c, out);
   }
 }

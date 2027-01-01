@@ -150,3 +150,53 @@ pub struct MarkedCall {
   pub at: integer,
   pub follow: FollowPlace
 }
+
+// An answer about a function and a place below its parameters, the key `<function>\t<place>`
+// (`el_place_follow::answer`).
+pub struct FormAnswer {
+  pub key: text,
+  pub answer: text
+}
+
+// What one function asked of another, in which pass, and the answer once the pass is done.
+pub struct AskedForm {
+  pub key: text,
+  pub caller: integer,
+  pub d: integer,
+  pub place: text,
+  pub writes: boolean,
+  pub answer: text
+}
+
+// A form declared, its body to come.
+pub struct UnfilledForm {
+  pub d: integer,
+  pub form: integer,
+  pub place: text
+}
+
+// What the files of this build asked of each other's functions, and the forms still to fill.
+pub struct AskForms {
+  // The function whose code is being followed.
+  pub caller: integer,
+  // The written places are followed, after the walks.
+  pub writes: boolean,
+  pub asked: hash<AskedForm[key]>,
+  pub known: hash<FormAnswer[key]>,
+  // The asks being answered, the outer ones first.
+  pub open: vector<text>,
+  // The answers that rest on one still open: where functions call each other in a circle each is read again
+  // with what the round before found (`assumed`), until a round finds the same.
+  pub found: hash<FormAnswer[key]>,
+  pub assumed: hash<FormAnswer[key]>,
+  // What was answered since the innermost open ask began rests on an open one.
+  pub rests: boolean,
+  // The answers of the placed files read so far.
+  pub told: hash<FormAnswer[key]>,
+  pub told_sources: vector<integer>,
+  pub unfilled: vector<UnfilledForm>
+}
+
+pub fn no_forms() -> AskForms {
+  AskForms { caller: -1, writes: false, asked: [], known: [], open: [], found: [], assumed: [], rests: false, told: [], told_sources: [], unfilled: [] }
+}

@@ -100,7 +100,7 @@ impl Parser {
                 .map(|l| match l.index {
                     Some(_) => "i".to_string(),
                     None => {
-                        let keys: Vec<String> = l.keys.iter().map(key_text).collect();
+                        let keys: Vec<String> = l.keys.iter().map(|k| self.key_text(k)).collect();
                         format!("k{}", keys.join(","))
                     }
                 })
@@ -115,6 +115,48 @@ impl Parser {
         };
         let all: Vec<String> = handed.iter().map(one).collect();
         all.join(" ")
+    }
+
+    /// A key as an ask spells it, its kind first; `x` where its value is not known.
+    fn key_text(&self, key: &Value) -> String {
+        match key.unspan() {
+            Value::Int(k) => format!("i{k}"),
+            Value::Long(k) => format!("l{k}"),
+            Value::Enum(k, tp) => match self.database.types.get(usize::from(*tp)) {
+                Some(of) if !of.name.contains([' ', ',', ';', '=']) => format!("e{k}.{}", of.name),
+                _ => "x".to_string(),
+            },
+            Value::Boolean(b) => format!("b{}", u8::from(*b)),
+            Value::Text(t) => {
+                let hex: String = t.bytes().map(|b| format!("{b:02x}")).collect();
+                format!("t{hex}")
+            }
+            _ => "x".to_string(),
+        }
+    }
+
+    /// [`Self::key_text`] read back; a key that is not known is one no move is judged by.
+    fn key_of(&self, text: &str) -> Value {
+        let (kind, rest) = text.split_at_checked(1).unwrap_or(("x", ""));
+        let key = match kind {
+            "i" => rest.parse().ok().map(Value::Int),
+            "l" => rest.parse().ok().map(Value::Long),
+            "e" => rest.split_once('.').and_then(|(k, of)| {
+                let tp = self.database.name(of);
+                (tp != u16::MAX).then_some(Value::Enum(k.parse().ok()?, tp))
+            }),
+            "b" => Some(Value::Boolean(rest == "1")),
+            "t" => {
+                let bytes: Option<Vec<u8>> = (0..rest.len() / 2)
+                    .map(|i| u8::from_str_radix(rest.get(2 * i..2 * i + 2)?, 16).ok())
+                    .collect();
+                bytes
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .map(|t| Value::Text(t.into()))
+            }
+            _ => None,
+        };
+        key.unwrap_or(Value::Null)
     }
 
     /// [`Self::ask_of`] read back; `None` where a part of it is not known here.
@@ -139,7 +181,7 @@ impl Parser {
                                 keys: (how.strip_prefix('k').into_iter())
                                     .flat_map(|k| k.split(','))
                                     .filter(|k| !k.is_empty())
-                                    .map(key_of)
+                                    .map(|k| self.key_of(k))
                                     .collect(),
                                 written: None,
                             });
@@ -596,38 +638,4 @@ fn moves(answer: &str) -> bool {
 fn whole_place(handed: &[Handed]) -> &Follow {
     let most = handed.iter().min_by_key(|h| h.from);
     &most.unwrap_or(&handed[0]).below
-}
-
-/// A key as an ask spells it, its kind first; `x` where its value is not known.
-fn key_text(key: &Value) -> String {
-    match key.unspan() {
-        Value::Int(k) => format!("i{k}"),
-        Value::Long(k) => format!("l{k}"),
-        Value::Boolean(b) => format!("b{}", u8::from(*b)),
-        Value::Text(t) => {
-            let hex: String = t.bytes().map(|b| format!("{b:02x}")).collect();
-            format!("t{hex}")
-        }
-        _ => "x".to_string(),
-    }
-}
-
-/// [`key_text`] read back; a key that is not known is one no move is judged by.
-fn key_of(text: &str) -> Value {
-    let (kind, rest) = text.split_at_checked(1).unwrap_or(("x", ""));
-    let key = match kind {
-        "i" => rest.parse().ok().map(Value::Int),
-        "l" => rest.parse().ok().map(Value::Long),
-        "b" => Some(Value::Boolean(rest == "1")),
-        "t" => {
-            let bytes: Option<Vec<u8>> = (0..rest.len() / 2)
-                .map(|i| u8::from_str_radix(rest.get(2 * i..2 * i + 2)?, 16).ok())
-                .collect();
-            bytes
-                .and_then(|b| String::from_utf8(b).ok())
-                .map(|t| Value::Text(t.into()))
-        }
-        _ => None,
-    };
-    key.unwrap_or(Value::Null)
 }

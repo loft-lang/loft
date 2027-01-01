@@ -69,7 +69,6 @@ pub const FACT_VECTOR_WRITES = "vector_writes";
 pub const FACT_KEEPS_OFFERED = "keeps_offered";
 pub const FACT_WALK_EFFECTS = "walk_effects";
 // What the followed form of a function does to the element it follows, and which it removes (`@FR-E-Place`).
-pub const FACT_LIST_FORM = "list_form";
 // Running the function has no effect but its answer (`scope_held_places::place_call_repeats`): how many
 // calls one under another it runs.
 pub const FACT_ONLY_READS = "only_reads";
@@ -105,7 +104,6 @@ pub const ALL_FACT_NAMES = [
   "host_answers",
   "vector_writes",
   "walk_effects",
-  "list_form",
   "only_reads",
   "buffer_exits",
   "fills_buffer",
@@ -281,7 +279,6 @@ pub struct ProgramFacts {
   pub par_write: vector<text>,
   pub tuple_reads: vector<text>,
   pub walk_effects: vector<text>,
-  pub list_forms: vector<text>,
   pub compound: vector<text>,
   pub stored_pairs: vector<text>,
   pub unseen: vector<boolean>,
@@ -299,7 +296,6 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     par_write: scope_par_writes::par_write_facts(b),
     tuple_reads: opt_tuple_reads::tuple_read_facts(b),
     walk_effects: st.walk_effects,
-    list_forms: st.list_forms,
     compound: st.compound,
     stored_pairs: el_refhome::pair_facts(b),
     unseen: unseen_code::of_program(b, scope_fn::kids_of(b)).runs,
@@ -387,7 +383,6 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_VECTOR_WRITES, answer: vw }];
   }
   add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
-  add_answer(out, FACT_LIST_FORM, program.list_forms, d);
   if scope_held_places::only_reads(b, d) {
     out += [FactPair { name: FACT_ONLY_READS, answer: "1" }];
   }

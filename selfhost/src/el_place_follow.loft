@@ -16,6 +16,8 @@
 use ir;
 use binds;
 use own;
+use per_file;
+use program_asks;
 use el;
 use el_ex_base;
 use el_ir;
@@ -28,6 +30,12 @@ use scope_pure_reuse;
 
 // The callee's body is in a file built apart: such a program is built whole (`PlacedState::whole_only`).
 pub const OTHER_FILE = "a function of another file";
+
+// The function's own file answers that no form of it follows the place.
+const FOLLOWED_ELSEWHERE = "a function of another file that is not followed";
+
+// The function's own file has not answered yet: this file is built again when it has.
+pub const NOT_ANSWERED = "a function of another file that is still to answer";
 
 // How an element read of a place finds its element: by position in `list`, or by key, the same element
 // wherever that stands.
@@ -697,27 +705,27 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
       }
     }
   }
+  no_body = el_ir::unspan(body_of(e, d)) is NdNull;
+  if no_body && native {
+    return stops("a native function");
+  }
+  // Which calls a file asks after is read off the headers, the same where the body is here.
+  shared = form_is_shared(e, d);
+  if no_body || shared {
+    handed = [for h in handed if placed_moves(e, d, h) { h }];
+  }
   if len(handed) == 0 {
     return nothing();
   }
-  if el_ir::unspan(body_of(e, d)) is NdNull {
-    if native {
-      return stops("a native function");
-    }
-    // Placed from its header, which says whether it reorders such a list or puts another record in the
-    // place of one.
-    if len([for h in handed if placed_moves(e, d, h) { 1 }]) == 0 {
-      return nothing();
-    }
-    if list_form_serves(e, d, handed) == null {
-      return stops(OTHER_FILE);
-    }
+  if no_body && !shared {
+    return stops(OTHER_FILE);
   }
   Event { kind: EV_CALL, why: "", level: -1, conds: [], d: d, handed: handed }
 }
 
+// Does `d` reorder a list of `handed` or put another record in the place of one, as its header says?
 fn placed_moves(e: el::El, d: integer, handed: Handed) -> boolean {
-  fact = own::placed_fact(e.b, d, "walk_effects") ?? return true;
+  fact = moves_fact(e, d) ?? return true;
   fact != own::ABSENT && len([for t in fact.split(' ') if effect_meets(e, t, handed) { 1 }]) > 0
 }
 
@@ -780,99 +788,182 @@ fn spelled_key(key: ir::Node) -> text {
 
 // ── The form of a function another file calls (`<name>@pl_<parameter>f<offset>…i`) ─────────────
 //
-// `@FR-E-Place`, `@FR-F-Order` — it follows an element of one list that lies in plain fields of a
-// parameter, a fact of the function alone: the file that holds the function makes one for each such
-// list its body moves (`el_place_list_form::make_list_forms`), and its header holds the form.
+// `@FR-E-Place`, `@FR-F-Order` — the caller's file asks for the form of one place, and the file that owns the
+// function makes it and answers what the call does to the element.  The asks and the answers lie beside each
+// header (`program_asks`).  Where the files are read together an ask is answered from the body at hand, by the
+// same rules, so a file's forms are the asks in any build.
 
-// The first list `h` names, where it lies in plain fields of the parameter.
-fn first_list(h: Handed) -> Handed? {
-  level = h.below.levels[0] ?? return null;
-  if level.index < 0 || len([for s in h.below.steps[0..level.pos] if s.kind != el_walk_places::STEP_FIELD { 1 }]) > 0 {
-    return null;
-  }
-  under = el_walk_rec::FollowPlace { valid: true, root: h.below.root, steps: h.below.steps[0..level.pos + 1], levels: [level] };
-  Handed { param: h.param, below: under, from: 0, conds: h.conds }
-}
+// The answer that a call of the function moves nothing of the place.
+const STAYS = "-";
+// The answer that it moves the place in a way no form follows.
+const UNFOLLOWED = "!";
+// A number no program is likely to write: it stands for the argument.
+const ANY_NUMBER = 2147483646;
 
-pub fn list_form_name(e: el::El, d: integer, list: Handed) -> text {
-  "{el::def(e, d).name}@pl{spelled(list)}"
-}
-
-// The list whose form of `d` serves a caller that reaches its place through `handed`: the one list on the way
-// that `d` moves.
-pub fn list_form_serves(e: el::El, d: integer, handed: vector<Handed>) -> Handed? {
-  if len(handed) != 1 {
-    return null;
-  }
-  h = handed[0]!;
-  list = first_list(h) ?? return null;
-  if list.param >= written_params(el::def(e, d)) {
-    return null;
-  }
-  if el_ir::unspan(body_of(e, d)) is NdNull {
-    return if placed_list_form(e, d, list) >= 0 && moves_no_other_list(e, d, h, list) { list } else { null };
-  }
-  one = effect_below(e, d, list);
-  if one.why != "" || !one.moves || !same_effect(one, effect_below(e, d, h)) {
-    return null;
-  }
-  list
-}
-
-// What `d` does to the element `h` names, whichever element of a list on the way a caller has.
-fn effect_below(e: el::El, d: integer, h: Handed) -> FollowEffect {
-  none: vector<integer?> = [for _ in el::def(e, d).attributes { null }];
-  seen: vector<text> = [];
-  callee_effect(e, d, none, [Handed { param: h.param, below: h.below, from: h.from, conds: [] }], seen)
-}
-
-fn same_effect(a: FollowEffect, b: FollowEffect) -> boolean {
-  a.why == b.why && a.moves == b.moves && a.ends == b.ends && a.takes == b.takes && a.shifts == b.shifts && a.insert == b.insert && a.remove == b.remove
-    && a.reverse == b.reverse && a.renew == b.renew && a.again == b.again
-}
-
-// The form of `d`, placed from its header, that follows an element of `list`; -1 for none.
-fn placed_list_form(e: el::El, d: integer, list: Handed) -> integer {
+// Is the followed form of `d` made for any file that asks?
+pub fn form_is_shared(e: el::El, d: integer) -> boolean {
   def = el::def(e, d);
-  el::source_nr(e, def.source, el::made_key(list_form_name(e, d, list), def.made))
+  e.placed.per_file && def.def_type == el::DT_FUNCTION && !ir_keys::is_link_place(def) && len(def.type_params) == 0 && !ir::is_stdlib_source(def.position.file)
+    && !per_file::is_made_for_calls(def) && per_file::callable_elsewhere(e.b, e.placed, d)
 }
 
-// Does `d`, placed from its header, move nothing on the way to the place of `h` but `list`?
-fn moves_no_other_list(e: el::El, d: integer, h: Handed, list: Handed) -> boolean {
-  fact = own::placed_fact(e.b, d, "walk_effects") ?? return false;
-  for t in fact.split(' ') {
-    if !effect_meets(e, t, h) {
-      continue;
-    }
-    steps = el_walk_effects::steps_of(e, el_walk_effects::after_equals(t));
-    if len(steps) + 1 != len(list.below.steps) || len([for s in steps if s.kind == el_walk_places::STEP_DEEPER { 1 }]) > 0 {
-      return false;
-    }
+// The function a form was made of; `d` itself for any other, -1 where it is not known here.
+fn plain_of(e: el::El, d: integer) -> integer {
+  def = el::def(e, d);
+  if !ir_keys::is_list_form(def) {
+    return d;
   }
-  true
+  el::source_nr(e, def.source, el::made_key(def.name[0..def.name.find("@pl_")!], def.made))
 }
 
-// What `d`, placed from its header, does to the element `handed` names, as the fact of its form says
-// (`el_place_list_form::list_form_fact`).
-fn placed_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vector<Handed>) -> FollowEffect {
-  list = list_form_serves(e, d, handed) ?? return stopped(OTHER_FILE);
-  form = placed_list_form(e, d, list);
-  if form < 0 {
+// What `d` does to the lists in its parameters, as its header says it: null where nothing says so.  A form
+// moves what its function moves.
+fn moves_fact(e: el::El, d: integer) -> text? {
+  of = plain_of(e, d);
+  if of < 0 {
+    return null;
+  }
+  placed = own::placed_fact(e.b, of, "walk_effects");
+  if placed != null {
+    return placed;
+  }
+  if el_ir::unspan(body_of(e, of)) is NdNull && e.placed.placed_sources.contains(el::def(e, of).source) {
+    return null;
+  }
+  own_line = e.placed.walk_effects[of] ?? "";
+  if own_line == "" { own::ABSENT } else { own_line }
+}
+
+// The place below the parameters `handed`, as an ask spells it: for each parameter its number, the steps, how
+// each element is found (`i`, or its keys) and how many of the place's elements lie before it.
+pub fn ask_of(e: el::El, handed: vector<Handed>) -> text {
+  first = len(handed[0]!.below.levels) + handed[0]!.from;
+  for h in handed {
+    if h.from < first {
+      first = h.from;
+    }
+  }
+  [for h in handed {
+    levels = [for l in h.below.levels { if l.index >= 0 { "i" } else { "k{[for k in l.keys { key_text(e, k) }].join(",")}" } }].join(";");
+    "{h.param}={el_walk_effects::steps_text(e, h.below.steps)}={levels}={h.from - first}"
+  }].join(" ")
+}
+
+// A key as an ask spells it, its kind first; `x` where its value is not known.
+fn key_text(e: el::El, key: ir::Node) -> text {
+  match el_ir::unspan(key) {
+    NdInt { n } => "i{n}",
+    NdLong { n } => "l{n}",
+    NdEnum { ord, tp } => {
+      name = e.b.types[tp]?.name ?? " ";
+      if name.contains(" ") || name.contains(",") || name.contains(";") || name.contains("=") { "x" } else { "e{ord}.{name}" }
+    },
+    NdBoolean { b } => if b { "b1" } else { "b0" },
+    NdText { s } => {
+      out = "t";
+      for k in 0..s.size() {
+        out += "{s.byte_at(k):02x}";
+      }
+      out
+    },
+    _ => "x"
+  }
+}
+
+// `key_text` read back; a key that is not known is one no move is judged by.
+fn key_of(e: el::El, key: text) -> ir::Node {
+  rest = key[1..key.size()];
+  if key.starts_with("i") {
+    return ir::NdInt { n: rest as integer ?? return ir::NdNull };
+  }
+  if key.starts_with("l") {
+    return ir::NdLong { n: rest as integer ?? return ir::NdNull };
+  }
+  if key.starts_with("b") {
+    return ir::NdBoolean { b: rest == "1" };
+  }
+  if key.starts_with("e") {
+    dot = rest.find(".") ?? return ir::NdNull;
+    name = rest[dot + 1..rest.size()];
+    for ty in e.b.types {
+      if ty.name == name {
+        return ir::NdEnum { ord: rest[0..dot] as integer ?? 0, tp: ty#index };
+      }
+    }
+    return ir::NdNull;
+  }
+  if key.starts_with("t") {
+    bytes: vector<u8> = [for k in 0..rest.size() / 2 { (hex_digit(rest[2 * k..2 * k + 1]) * 16 + hex_digit(rest[2 * k + 1..2 * k + 2])) as u8 ?? 0 }];
+    return ir::NdText { s: text_from_bytes(bytes) };
+  }
+  ir::NdNull
+}
+
+fn hex_digit(c: text) -> integer {
+  "0123456789abcdef".find(c) ?? 0
+}
+
+// `ask_of` read back; none where a part of it is not known here.
+pub fn handed_of(e: el::El, place: text) -> vector<Handed> {
+  out: vector<Handed> = [];
+  for one in place.split(' ') {
+    parts = one.split('=');
+    param = parts[0]! as integer ?? return [];
+    steps = el_walk_effects::steps_of(e, parts[1] ?? return []);
+    found = (parts[2] ?? return []).split(';');
+    levels: vector<el_walk_rec::FollowLevel> = [];
+    for s in steps {
+      if s.kind == el_walk_places::STEP_DEEPER {
+        return [];
+      }
+      if s.kind != el_walk_places::STEP_ELEMENT {
+        continue;
+      }
+      nth = len(levels);
+      how = found[nth] ?? return [];
+      keys: vector<ir::Node> = if how.starts_with("k") { [for k in how[1..how.size()].split(',') if k != "" { key_of(e, k) }] } else { [] };
+      levels += [el_walk_rec::FollowLevel { pos: s#index, index: if how == "i" { 65534 - nth } else { -1 }, keys: keys, is_written: false, written: 0 }];
+    }
+    under = el_walk_rec::FollowPlace { valid: true, root: param, steps: steps, levels: levels };
+    out += [Handed { param: param, below: under, from: (parts[3] ?? return []) as integer ?? 0, conds: [] }];
+  }
+  out
+}
+
+// What a call of the shared function `d` does to the place it is `handed`.
+fn shared_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vector<Handed>) -> FollowEffect {
+  if len(numbers) != len(el::def(e, d).attributes) {
+    return stopped("a function called with other parameters than it has");
+  }
+  said = answer(e, d, ask_of(e, handed));
+  if said == "" {
     return stopped(OTHER_FILE);
   }
-  fact = own::placed_fact(e.b, form, "list_form") ?? own::ABSENT;
-  if fact == own::ABSENT {
-    return stopped(OTHER_FILE);
+  if said == UNFOLLOWED {
+    return stopped(FOLLOWED_ELSEWHERE);
   }
-  space = fact.find(" ") ?? fact.size();
-  kinds = fact[0..space];
-  at: integer? = null;
-  if space + 2 <= fact.size() {
-    n = fact[space + 2..fact.size()] as integer ?? -1;
-    at = if fact[space + 1..space + 2] == "=" { n } else { numbers[n] };
+  if said == program_asks::UNANSWERED {
+    return stopped(NOT_ANSWERED);
   }
-  level = list.below.levels[0]!;
+  space = said.find(" ") ?? said.size();
+  kinds = said[0..space];
   out = no_effect();
+  out.again = kinds.contains("a");
+  if kinds.contains(STAYS) {
+    return out;
+  }
+  at: integer? = null;
+  if space + 2 <= said.size() {
+    n = said[space + 2..said.size()] as integer ?? -1;
+    at = if said[space + 1..space + 2] == "=" { n } else { numbers[n] };
+  }
+  if len(handed) > 1 && len([for h in handed if len(h.conds) > 0 { 1 }]) > 0 {
+    return stopped("two ways to the list");
+  }
+  if answers_beside_a_move(e, d, handed) {
+    return stopped(BESIDE_A_MOVE);
+  }
+  level = handed[0]!.below.levels[0]!;
   out.moves = true;
   out.ends = kinds.contains("e");
   out.takes = at != null && level.is_written && level.written == at!;
@@ -881,7 +972,191 @@ fn placed_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vecto
   out.remove = kinds.contains("r");
   out.reverse = kinds.contains("v");
   out.renew = kinds.contains("w");
-  out.again = kinds.contains("a");
+  out
+}
+
+fn answer_key(d: integer, place: text) -> text {
+  "{d}\t{place}"
+}
+
+// The answer to the ask `place` of `d`: of its file's header, or of its body, noted for the function that is
+// being followed.  "" where the body is out of reach now.
+pub fn answer(e: el::El, d: integer, place: text) -> text {
+  k = answer_key(d, place);
+  asked = "{e.forms.caller}\t{k}\t{e.forms.writes}";
+  if e.forms.asked[asked] == null {
+    e.forms.asked += [el_walk_rec::AskedForm { key: asked, caller: e.forms.caller, d: d, place: place, writes: e.forms.writes, answer: "" }];
+  }
+  known = e.forms.known[k];
+  if known != null {
+    return known.answer;
+  }
+  if e.placed.placed_sources.contains(el::def(e, d).source) {
+    return told(e, d, place);
+  }
+  answer_of_body(e, d, place)
+}
+
+// What the placed file of `d` answered beside its header.
+fn told(e: el::El, d: integer, place: text) -> text {
+  def = el::def(e, d);
+  if !e.forms.told_sources.contains(def.source) {
+    e.forms.told_sources += [def.source];
+    for g in program_asks::answers_of(per_file::headers_dir(), e.b, e.placed, def.source) {
+      e.forms.told += [el_walk_rec::FormAnswer { key: "{def.source}\t{g.ask}", answer: g.answer }];
+    }
+  }
+  e.forms.told["{def.source}\t{program_asks::ask_text(def.name, place, e.forms.writes)}"]?.answer ?? program_asks::UNANSWERED
+}
+
+// The answer the body of `d` gives: a letter for each kind of move, `e` where the element may be gone, `2` for
+// more than one move, and behind it which element is removed: `=<position>`, or `@<parameter>` that gives it.
+fn answer_of_body(e: el::El, d: integer, place: text) -> text {
+  // A form moves what its function moves; its own body may not be there yet.
+  of = plain_of(e, d);
+  #ends "each round goes from a form to the function it was made of"
+  while of >= 0 && ir_keys::is_list_form(el::def(e, of)) {
+    of = plain_of(e, of);
+  }
+  if of < 0 || (el_ir::unspan(body_of(e, of)) is NdNull) {
+    return "";
+  }
+  k = answer_key(d, place);
+  if e.forms.open.contains(k) {
+    // Reached before: what it moves counts, and may be made once more.
+    e.forms.rests = true;
+    return e.forms.assumed[k]?.answer ?? "{STAYS}a";
+  }
+  found = e.forms.found[k];
+  if found != null {
+    e.forms.rests = true;
+    return found.answer;
+  }
+  e.forms.open += [k];
+  outer = e.forms.rests;
+  caller = e.forms.caller;
+  e.forms.rests = false;
+  e.forms.caller = d;
+  said = "";
+  #ends "each round adds to what the one before found, and there are only so many kinds of move"
+  while true {
+    said = read_answer(e, of, place);
+    if said == "" {
+      e.forms.found = [];
+      break;
+    }
+    if !e.forms.rests {
+      e.forms.known += [el_walk_rec::FormAnswer { key: k, answer: said }];
+      break;
+    }
+    e.forms.found += [el_walk_rec::FormAnswer { key: k, answer: said }];
+    if len(e.forms.open) > 1 {
+      break;
+    }
+    same = len([for f in e.forms.found if (e.forms.assumed[f.key]?.answer ?? "") != f.answer { 1 }]) == 0;
+    round: vector<el_walk_rec::FormAnswer> = [for f in e.forms.found { f }];
+    e.forms.found = [];
+    e.forms.assumed = [];
+    for f in round {
+      if same { e.forms.known += [f]; } else { e.forms.assumed += [f]; }
+    }
+    if same {
+      break;
+    }
+    e.forms.rests = false;
+  }
+  e.forms.open.remove(len(e.forms.open) - 1);
+  e.forms.caller = caller;
+  if len(e.forms.open) == 0 {
+    e.forms.rests = false;
+    e.forms.assumed = [];
+  } else if outer {
+    e.forms.rests = true;
+  }
+  said
+}
+
+fn read_answer(e: el::El, d: integer, place: text) -> text {
+  handed = handed_of(e, place);
+  if len(handed) == 0 {
+    return UNFOLLOWED;
+  }
+  does = effect_with(e, d, handed, -1, 0);
+  if does.why == OTHER_FILE {
+    return "";
+  }
+  if does.why == NOT_ANSWERED {
+    return program_asks::UNANSWERED;
+  }
+  if does.why != "" {
+    return UNFOLLOWED;
+  }
+  out = "";
+  if !does.moves { out += STAYS; }
+  if does.insert { out += "i"; }
+  if does.remove { out += "r"; }
+  if does.reverse { out += "v"; }
+  if does.renew { out += "w"; }
+  if does.again { out += "a"; }
+  if does.ends { out += "e"; }
+  if does.again || does.shifts > 1 { out += "2"; }
+  // A write is lost where the one move takes the element the program named.
+  if len(handed) != 1 || len(handed[0]!.below.levels) != 1 || !does.moves || !does.ends || does.shifts != 1 || does.again {
+    return out;
+  }
+  for p in 0..written_params(el::def(e, d)) {
+    if takes(effect_with(e, d, written_at(handed, ANY_NUMBER), p, ANY_NUMBER)) {
+      return "{out} @{p}";
+    }
+  }
+  for k in written_positions(e, body_of(e, d)) {
+    if takes(effect_with(e, d, written_at(handed, k), -1, 0)) {
+      return "{out} ={k}";
+    }
+  }
+  out
+}
+
+// What `d` does to the place `handed`, given the number `k` for parameter `p`; -1 for none.
+fn effect_with(e: el::El, d: integer, handed: vector<Handed>, p: integer, k: integer) -> FollowEffect {
+  numbers: vector<integer?> = [for a in el::def(e, d).attributes { if a#index == p { k } else { null } }];
+  seen: vector<text> = [];
+  body_effect(e, d, numbers, handed, seen)
+}
+
+// `handed`, its one element named by the position `at`.
+fn written_at(handed: vector<Handed>, at: integer) -> vector<Handed> {
+  h = handed[0]!;
+  level = el_walk_rec::FollowLevel { ..h.below.levels[0]! };
+  level.is_written = true;
+  level.written = at;
+  under = el_walk_rec::FollowPlace { valid: true, root: h.below.root, steps: h.below.steps, levels: [level] };
+  [Handed { param: h.param, below: under, from: h.from, conds: [] }]
+}
+
+fn takes(does: FollowEffect) -> boolean {
+  does.why == "" && does.takes
+}
+
+// The positions `n` removes or reads an element at, where the program wrote them as numbers.
+fn written_positions(e: el::El, n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match n {
+    NdCall { def_nr, args } => {
+      nth = match op_name(e, def_nr) {
+        "OpRemoveVector" | "OpGetVector" | "OpGetVectorNullable" => 2,
+        "OpVectorRef" | "OpVectorRefNullable" => 1,
+        _ => -1
+      };
+      if nth >= 0 && len(args) > nth {
+        match el_ir::unspan(args[nth]!) { NdInt { n: k } => { out += [k]; }, _ => {} }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    out += written_positions(e, c);
+  }
   out
 }
 
@@ -1048,11 +1323,15 @@ fn stopped(why: text) -> FollowEffect {
 }
 
 pub fn callee_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
+  if form_is_shared(e, d) { shared_effect(e, d, numbers, handed) } else { body_effect(e, d, numbers, handed, seen) }
+}
+
+// `callee_effect`, read off the body of `d`.
+fn body_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
   def = el::def(e, d);
   def_body = el::body(e, d);
   if el_ir::unspan(body_of(e, d)) is NdNull {
-    does = placed_effect(e, d, numbers, handed);
-    return if does.why == "" && answers_beside_a_move(e, d, handed) { stopped(BESIDE_A_MOVE) } else { does };
+    return stopped(OTHER_FILE);
   }
   params = el_walk_places::fn_arguments(def_body.variables);
   out = no_effect();

@@ -236,14 +236,10 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
   }
   given = [for l in follow.levels if l#index >= from && l.index >= 0 { l.index }];
   behind = written_params(el::def(e, ev.d));
-  list = list_form_serves(e, ev.d, ev.handed);
-  form = -1;
-  if list != null {
-    // Where the element is gone, what lay in it is not found behind it.
-    given = given[0..1];
-    form = list_form(e, ev.d, list!);
-  } else {
-    form = followed_form(e, ev.d, ev.handed, follow, from);
+  form = if form_is_shared(e, ev.d) { shared_form(e, ev.d, ask_of(e, ev.handed)) } else { followed_form(e, ev.d, ev.handed, follow, from) };
+  if form < 0 {
+    note_unwritten(f, NOT_ANSWERED);
+    return node;
   }
   if follow_report() {
     eprintln("[place follow] {op_name(e, form)} of {el::def(e, form).position.file}");
@@ -298,9 +294,69 @@ fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_
   form_named(e, d, name, handed, follow, from)
 }
 
-// The form of `d` that follows an element of `list`, made where it is not there yet.
-pub fn list_form(e: el::El, d: integer, list: Handed) -> integer {
-  form_named(e, d, list_form_name(e, d, list), [list], list.below, 0)
+// The form of the shared function `d` that follows `place`: declared here where its file is read here, its body
+// to come (`fill_forms`).  -1 where its file is built apart and has not made it yet.
+pub fn shared_form(e: el::El, d: integer, place: text) -> integer {
+  handed = handed_of(e, place);
+  if len(handed) == 0 {
+    return -1;
+  }
+  def = el::def(e, d);
+  name = "{def.name}@pl{[for h in handed { spelled(h) }].join("")}";
+  known = el::source_nr(e, def.source, el::made_key(name, def.made));
+  if known >= 0 {
+    return known;
+  }
+  if e.placed.placed_sources.contains(def.source) {
+    return -1;
+  }
+  form = add_form_of(e, d, name);
+  e.b.data.bodies[form].code = [ir::NdNull];
+  _ = index_params(e, form, whole_place(handed), 0);
+  e.forms.unfilled += [el_walk_rec::UnfilledForm { d: d, form: form, place: place }];
+  form
+}
+
+// `el_walk_places::add_form` of a function that may itself be a form without its body yet.
+fn add_form_of(e: el::El, d: integer, name: text) -> integer {
+  if len(el::body(e, d).code) == 0 {
+    e.b.data.bodies[d].code = [ir::NdNull];
+  }
+  el_walk_places::add_form(e, d, name, WHY)
+}
+
+// The place behind every parameter of `handed`: the one that holds most of it.
+fn whole_place(handed: vector<Handed>) -> el_walk_rec::FollowPlace {
+  most = handed[0]!;
+  for h in handed {
+    if h.from < most.from {
+      most = h;
+    }
+  }
+  most.below
+}
+
+// Gives each form declared so far its body.
+pub fn fill_forms(e: el::El) {
+  #ends "each round fills one form, and a form is declared once for each function and place"
+  while len(e.forms.unfilled) > 0 {
+    u = el_walk_rec::UnfilledForm { ..e.forms.unfilled[0]! };
+    e.forms.unfilled.remove(0);
+    handed = handed_of(e, u.place);
+    made = ir::Definition { ..el::def(e, u.form) };
+    of = ir::Definition { ..el::def(e, u.d) };
+    of.name = made.name;
+    of.parent = made.parent;
+    of.pub_visible = made.pub_visible;
+    of.synthetic = made.synthetic;
+    of.position = made.position;
+    e.b.data.definitions[u.form] = of;
+    vars = scope_fn::copy_function(el::body(e, u.d).variables);
+    vars.name = made.name;
+    e.b.data.bodies[u.form].code = [el_ir::clone_node(body_of(e, u.d))];
+    e.b.data.bodies[u.form].variables = vars;
+    fill_form(e, u.form, handed, whole_place(handed), 0);
+  }
 }
 
 // The form of `d` called `name`, made where it is not there yet.
@@ -311,8 +367,14 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
     return known;
   }
   form = el_walk_places::add_form(e, d, name, WHY);
-  first = written_params(el::def(e, form));
-  at = first;
+  fill_form(e, form, handed, follow, from);
+  form
+}
+
+// Gives `form` a parameter for the index of each level of `follow` from `from` on; which one each got, -1 for
+// one found by key.
+fn index_params(e: el::El, form: integer, follow: el_walk_rec::FollowPlace, from: integer) -> vector<integer> {
+  at = written_params(el::def(e, form));
   given: vector<integer> = [];
   for k in from..len(follow.levels) {
     if follow.levels[k]!.index < 0 {
@@ -322,6 +384,16 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
     given += [scope_pure_reuse::insert_param(e.b, form, at, ir::TyRefVar { inner: scope_by_index::i32_type() })];
     at += 1;
   }
+  given
+}
+
+// Writes the indices of `follow` into `form`, a copy of the function that is `handed` them.
+fn fill_form(e: el::El, form: integer, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) {
+  outer = e.forms.caller;
+  e.forms.caller = form;
+  first = written_params(el::def(e, form));
+  given = index_params(e, form, follow, from);
+  at = first + len([for g in given if g >= 0 { 1 }]);
   code = el_ir::clone_node(body_of(e, form));
   vars = scope_fn::copy_function(el::body(e, form).variables);
   body = body_facts(e, vars, code);
@@ -337,12 +409,13 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
   }
   e.b.data.bodies[form].variables = vars;
   e.b.data.bodies[form].code = [code];
-  form
+  e.forms.caller = outer;
 }
 
 // ── The written place ──
 
-// Every write of the program whose operands move its element.
+// Every write of the program whose operands move its element (`el_place_list_form::follow_written_places`
+// runs it between what the other files ask and what this one does).
 pub fn follow_written_places(e: el::El) {
   if !follow_enabled() {
     return;
@@ -351,6 +424,7 @@ pub fn follow_written_places(e: el::El) {
   // A form made on the way is a function like the others.
   #ends "each round looks at the next definition, and a form is made once for each function and place"
   while d < len(e.b.data.definitions) {
+    e.forms.caller = d;
     def = el::def(e, d);
     def_body = el::body(e, d);
     if def.def_type == el::DT_FUNCTION && !el_walk_effects::is_def_done(e, d) && len(def_body.code) > 0 && may_write_a_moved_place(e, def_body.code[0]!) {
