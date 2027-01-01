@@ -2662,6 +2662,19 @@ fn null_first_less < T: Ordered > (a: T?, b: T?) -> boolean {
   a < b
 }
 
+// Where the element at `at` lands when `v` is sorted: behind those that come before it and behind its
+// equals that stood in front of it.  A write beside a sort keeps its element by it (`@FR-E-Place`).
+fn landed < T: Ordered > (v: vector<T>, at: integer) -> integer {
+  if at < 0 || at >= len(v) { return at; }
+  n = 0;
+  for x in v {
+    if x#index == at { continue; }
+    first = if x#index < at { !null_first_less(v[at], x) } else { null_first_less(x, v[at]) };
+    if first { n += 1; }
+  }
+  n
+}
+
 /// Sort a vector in place, ascending: `sort(v)` or `v.sort()`.  Takes any element with a `<`
 /// (`Ordered`) — a struct defining `operator compare` sorts by it — and is stable: elements that
 /// compare equal keep their order.  A null element sorts first.
