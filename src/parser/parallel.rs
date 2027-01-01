@@ -7,9 +7,82 @@
 //! others are listed there.
 
 use super::control::{ParViolation, is_mutating_op};
-use super::{Level, Parser, Type, Value, diagnostic_format};
+use super::{DefType, Level, Parser, Type, Value, diagnostic_format};
 
 impl Parser {
+    /// `@FR-C-Det`, `@FR-Disp-Select` — the definition that `name(element, …)` of a `par` clause
+    /// reaches: where the name has several forms, the one the same call takes in the sequential
+    /// loop.  `u32::MAX` for a name that is unknown here; `None` where no form or more than one
+    /// takes the arguments, which is told, and on the first pass where a form is still to come.
+    pub(crate) fn par_worker_def(&mut self, name: &str, types: &[Type]) -> Option<u32> {
+        use super::dispatch::Selection;
+        let own = self.called_def(u16::MAX, name);
+        if !self.data.has_overload_set(name) {
+            if self.first_pass && own != u32::MAX && self.file_has_pending_fn(name) {
+                return None;
+            }
+            return Some(if own == u32::MAX {
+                self.data.def_nr(name)
+            } else {
+                self.par_worker_beside(name, types).unwrap_or(own)
+            });
+        }
+        if self.first_pass && self.file_has_pending_fn(name) {
+            return None;
+        }
+        let mut given: Vec<Type> = types.iter().map(|t| self.unboxed_tuple(t)).collect();
+        let mut sel = self.select_overload(u16::MAX, name, &self.data.routed_types(&given));
+        // A worker of the dense element takes a nullable one too: it is given the value in it.
+        if matches!(sel, Selection::NoneApplicable)
+            && let Some(Type::Optional(dense)) = self.data.held_types(&given).first()
+        {
+            given[0] = (**dense).clone();
+            sel = self.select_overload(u16::MAX, name, &self.data.routed_types(&given));
+        }
+        let routed = self.data.routed_types(&given);
+        match sel {
+            Selection::One(d) => Some(
+                self.dynamic_dispatcher(u16::MAX, name, &routed, Some(d))
+                    .unwrap_or(d),
+            ),
+            Selection::NotDecidable => Some(own),
+            Selection::NoneApplicable | Selection::Ambiguous(_) => {
+                if matches!(sel, Selection::NoneApplicable) {
+                    let held = self.data.held_types(&given);
+                    if let Some(d) = self.dynamic_dispatcher(u16::MAX, name, &held, None) {
+                        return Some(d);
+                    }
+                    let beside = self.par_worker_beside(name, &given);
+                    if beside.is_some() || own != u32::MAX {
+                        return Some(beside.unwrap_or(own));
+                    }
+                }
+                if !std::mem::take(&mut self.reported_dynamic_refusal) && !self.first_pass {
+                    self.report_selection(name, &routed, &sel, None);
+                }
+                None
+            }
+        }
+    }
+
+    /// The program's method `name` of the element's type, which is no member of a set: it stands
+    /// beside a free function of that name (`@FR-F-Recv`).
+    fn par_worker_beside(&self, name: &str, types: &[Type]) -> Option<u32> {
+        let d = self.data.select_fn(u16::MAX, name, types);
+        (d != u32::MAX
+            && self.data.def(d).source != crate::data::STD_SOURCE
+            && matches!(self.data.def_type(d), DefType::Function | DefType::Generic))
+        .then_some(d)
+    }
+
+    /// A tuple element as the tuple it stands for: a list holds it as its record (`@FR-T-Record`).
+    fn unboxed_tuple(&self, tp: &Type) -> Type {
+        match tp.base() {
+            Type::Reference(d, _) => self.data.boxed_tuple(*d).unwrap_or_else(|| tp.clone()),
+            _ => tp.clone(),
+        }
+    }
+
     /// Parse `parallel { arm1; arm2; ... }`.
     /// Each semicolon-separated expression in the block becomes one concurrent arm.
     // @F33 — par(...) parallel for-loop

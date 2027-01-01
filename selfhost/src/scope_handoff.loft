@@ -22,6 +22,7 @@ use scope_witness;
 use opt_lease;
 use scope_join_rewrite;
 use scope_handles;
+use yield_hand;
 
 // A `(destination, source)` pair as `per_path_pairs` holds it.
 pub fn pair(dst: integer, src: integer) -> integer {
@@ -59,11 +60,92 @@ pub fn copy_carries_drop(b: ir::Bundle, f: ir::Function, v: integer, src_tp: ir:
   own::copies_as(b, d!, sd!) && type_hooks::drop_cascade_nr(b, d!) != type_hooks::NONE
 }
 
-// The `(destination, source)` pairs of whole-value
-// copies written inside a branch ARM.
-pub fn per_path_handoffs(code: ir::Node) -> vector<integer> {
+// What `refilled_walk` holds: the scope each variable is first bound in, by variable, the scopes
+// around the node, the number of scopes met, and the variables found.
+struct Homes { first: vector<integer>, path: vector<integer>, scopes: integer, out: vector<integer> }
+
+// The locals `code` gives a value again DEEPER than where it first binds them — in an arm, a block
+// or a loop inside that scope.  `@FR-H-Spent`: a reassignment refills a name its earlier move had
+// spent.  In the name's own scope the refill is certain to run and retires the move while
+// compiling; deeper it runs on some paths only, so whether the name owes its release at its scope's
+// end is per path, as it is for a move written in an arm.  `LOFT_NO_REFILL_PER_PATH=1` finds none.
+pub fn refilled_deeper(code: ir::Node, f: ir::Function) -> vector<integer> {
+  h = Homes { first: [for _ in 0..len(f.variables) { -1 }], path: [], scopes: 0, out: [] };
+  if env_variable("LOFT_NO_REFILL_PER_PATH") == null {
+    refilled_inside(code, f, h);
+  }
+  h.out
+}
+
+fn refilled_inside(n: ir::Node, f: ir::Function, h: Homes) {
+  h.scopes += 1;
+  h.path += [h.scopes];
+  refilled_walk(n, f, h);
+  h.path.remove(len(h.path) - 1);
+}
+
+fn refilled_all(kids: vector<ir::Node>, f: ir::Function, h: Homes) {
+  h.scopes += 1;
+  h.path += [h.scopes];
+  for kid in kids { refilled_walk(kid, f, h); }
+  h.path.remove(len(h.path) - 1);
+}
+
+fn refilled_walk(n: ir::Node, f: ir::Function, h: Homes) {
+  match n {
+    NdSpan { inner } => refilled_walk(inner, f, h),
+    NdSet { var: v, inner } => {
+      refilled_walk(inner, f, h);
+      here = h.path[-1] ?? 0;
+      if v >= 0 && v < len(h.first) {
+        if h.first[v]! < 0 {
+          h.first[v] = here;
+        }
+        home = h.first[v]!;
+        if home != here && scope_fn::has(h.path, home) && !(inner is NdNull) && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) {
+          scope_scan::set_add(h.out, v);
+        }
+      }
+    },
+    NdIf { cond, t, f: e } => {
+      refilled_walk(cond, f, h);
+      refilled_inside(t, f, h);
+      refilled_inside(e, f, h);
+    },
+    NdBlock { block } => refilled_all(block[0]!.operators, f, h),
+    NdLoop { block } => refilled_all(block[0]!.operators, f, h),
+    NdCall { args } => for kid in args { refilled_walk(kid, f, h); },
+    NdCallRef { args } => for kid in args { refilled_walk(kid, f, h); },
+    NdInsert { items } => for kid in items { refilled_walk(kid, f, h); },
+    NdTuple { items } => for kid in items { refilled_walk(kid, f, h); },
+    NdParallel { arms } => for kid in arms { refilled_walk(kid, f, h); },
+    NdReturn { inner } => refilled_walk(inner, f, h),
+    NdDrop { inner } => refilled_walk(inner, f, h),
+    NdYield { inner } => refilled_walk(inner, f, h),
+    NdTuplePut { inner } => refilled_walk(inner, f, h),
+    NdIter { create, next, init } => {
+      refilled_walk(create, f, h);
+      refilled_walk(next, f, h);
+      refilled_walk(init, f, h);
+    },
+    _ => {}
+  }
+}
+
+// The `(destination, source)` pairs of whole-value copies written inside a branch ARM, and of
+// those of a variable in `refilled` (`refilled_deeper`) wherever they stand.
+pub fn per_path_handoffs(code: ir::Node, refilled: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   per_path_walk(code, out);
+  if len(refilled) > 0 {
+    copies: vector<integer> = [];
+    arm_copies(code, copies);
+    for p in copies {
+      if scope_fn::has(refilled, p % 65536) {
+        scope_scan::set_add(out, p);
+      }
+    }
+  }
   out
 }
 
@@ -354,10 +436,20 @@ fn collection_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fun
 }
 
 // The user variables a copy hands to a CONTAINER
-// inside a branch ARM, whose type owns a droppable; sorted.
-pub fn arm_container_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
+// inside a branch ARM, whose type owns a droppable, and those of `refilled` (`refilled_deeper`)
+// such a copy hands over anywhere; sorted.
+pub fn arm_container_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function, refilled: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   arm_container_walk(s, b, code, f, out);
+  if len(refilled) > 0 {
+    copied: vector<integer> = [];
+    arm_container_copies(s, b, code, f, copied);
+    for src in copied {
+      if scope_fn::has(refilled, src) {
+        scope_scan::set_add(out, src);
+      }
+    }
+  }
   scope_handles::sorted(out)
 }
 
@@ -770,6 +862,12 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
           }
         },
         _ => {}
+      }
+    },
+    NdYield { inner } => {
+      emptied = yield_hand::emptied_by_yield(b, inner);
+      if emptied >= 0 {
+        scope_scan::set_add(out, emptied);
       }
     },
     _ => {}

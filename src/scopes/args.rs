@@ -228,7 +228,7 @@ fn callee_writes_vector(data: &Data, d: u32, k: u16, depth: u8) -> bool {
             })
         });
     }
-    let code = data.def(d).code();
+    let code = data.body(d).code();
     matches!(code, Value::Null) || writes_vector_at(code, k, data, depth)
 }
 
@@ -246,7 +246,7 @@ fn scalar_param(data: &Data, d: u32, k: u16) -> bool {
 /// writes the vector of at some depth, as `k:<depths>`, each depth from 1 to [`WRITES_DEPTH`]
 /// at which [`callee_writes_vector`] answers yes.
 pub(crate) fn vector_writes_fact(data: &Data, d: u32) -> Option<String> {
-    let code = data.def(d).code();
+    let code = data.body(d).code();
     if matches!(code, Value::Null) {
         return None;
     }
@@ -323,20 +323,47 @@ fn starts_at_a_capture(place: &Value, function: &Function, data: &Data) -> bool 
 /// place then as where it was written, and running it has no other effect.  One with an effect of
 /// its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
 pub(crate) fn place_call_repeats(data: &Data, d: u32) -> bool {
-    data.def(d).returned_ref && only_reads(data, d, 0)
+    data.def(d).returned_ref && only_reads(data, d)
 }
 
-fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
-    let code = data.def(d).code();
-    if depth > 6 || matches!(code, Value::Null) {
+/// Has running `d` no effect but its answer ([`FACT_ONLY_READS`](super::placed_facts::FACT_ONLY_READS))?
+pub(crate) fn only_reads(data: &Data, d: u32) -> bool {
+    reads(
+        data,
+        d,
+        &mut Vec::new(),
+        &mut crate::fxhash::FxHashSet::default(),
+    )
+}
+
+/// [`only_reads`] of `d`, which the functions `open` are being asked for; `clean` holds the ones
+/// answered.  One that calls itself, straight or through others, may have an effect: that is the
+/// same answer from every function of the circle, and from a header.
+fn reads(
+    data: &Data,
+    d: u32,
+    open: &mut Vec<u32>,
+    clean: &mut crate::fxhash::FxHashSet<u32>,
+) -> bool {
+    if let Some(carried) =
+        super::placed_facts::placed_fact(data, d, super::placed_facts::FACT_ONLY_READS)
+    {
+        return carried.is_some();
+    }
+    let code = data.body(d).code();
+    if clean.contains(&d) {
+        return true;
+    }
+    if open.contains(&d) || matches!(code, Value::Null) {
         return false;
     }
+    open.push(d);
     let params = crate::pure_reuse::params(data, d);
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     // A write stays in the call when it goes to a value the call made: not to a parameter, nor to a
     // local that views another record (`p = &e.t; p.n += 1`).
     let given = |r: u16| params.contains(&r) || !vars.tp(r).depend().is_empty();
-    !code.any_node(&mut |n| match n {
+    let acts = code.any_node(&mut |n| match n {
         Value::CallRef(..) | Value::Yield(_) => true,
         Value::Set(v, value) if matches!(vars.tp(*v).base(), Type::RefVar(_)) => {
             params.contains(v) || !binds_a_link(value, data)
@@ -357,11 +384,13 @@ fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
                         .is_none_or(given)
                 })
             } else {
-                !only_reads(data, *c, depth + 1)
+                !reads(data, *c, open, clean)
             }
         }
         _ => false,
-    })
+    });
+    open.pop();
+    !acts && clean.insert(d)
 }
 
 /// Is `value` the place a local link is bound to?  Anything else set to it is written through it.
@@ -442,14 +471,15 @@ fn element_of(row: i32, data: &Data) -> Option<Type> {
         })
 }
 
-/// What holds the element a `!` (`ncr`) or a `?` (`ncc`) reads: the bind its block starts with.
+/// What holds the element a `!` (`ncr`), a `?` (`ncc`) or the pick of a slot that may be absent
+/// (`nullable_slot_read`) reads: the bind its block starts with.
 /// A `?? d` whose default runs a call is no such read, as that call has a turn of its own.
 pub(super) fn held_element<'a>(b: &'a crate::data::Block, data: &Data) -> Option<&'a Value> {
     let at = held_bind_at(b)?;
     let Value::Set(_, held) = b.operators[at].unspan() else {
         return None;
     };
-    (b.name == "ncr"
+    (matches!(b.name, "ncr" | "nullable_slot_read")
         || b.name == "ncc" && !b.operators[at + 1..].iter().any(|op| runs_a_call(op, data)))
     .then_some(held)
 }
@@ -638,7 +668,7 @@ fn is_followed_index(v: &Value, vars: &Function) -> bool {
 }
 
 /// Does `place` read a followed index?
-fn is_followed(place: &Value, vars: &Function) -> bool {
+pub(super) fn is_followed(place: &Value, vars: &Function) -> bool {
     place.any_node(&mut |n| is_followed_index(n, vars))
 }
 
@@ -831,13 +861,14 @@ pub(super) fn moves_an_argument(d: u32, args: &[Value], data: &Data) -> bool {
 /// Evaluate the indices of `place` into temps `temp` makes, their binds pushed on `before` in
 /// source order: each one that runs a call and, with `every`, each one that is no literal, and
 /// before them the receiver the path starts at ([`receiver_type`]).  The arguments of a `-> &T` call
-/// address the place it answers (`@FR-B-RefType-Return`), so they count as indices.
+/// address the place it answers (`@FR-B-RefType-Return`), so they count as indices.  With `tests`,
+/// the test of each `!` in the path goes along, behind the indices it reads (`@FR-E-Asgn`).
 pub(super) fn lift_indices(
     place: &mut Value,
     before: &mut Vec<Value>,
     function: &mut Function,
     data: &Data,
-    every: bool,
+    (every, tests): (bool, bool),
     temp: &mut dyn FnMut(&mut Function, &Type) -> u16,
 ) {
     if let Some(tp) = receiver_type(place, function, data) {
@@ -854,12 +885,18 @@ pub(super) fn lift_indices(
         {
             let starts = before.len();
             if let Value::Set(_, held) = b.operators[at].unspan_mut() {
-                lift_indices(held, before, function, data, every, temp);
+                lift_indices(held, before, function, data, (every, tests), temp);
             }
+            let test = if tests {
+                presence_test(b, at, data)
+            } else {
+                None
+            };
             if before.len() > starts {
                 // A name that starts at null inside starts before what now runs ahead.
                 before.splice(starts..starts, b.operators.drain(..at));
             }
+            before.extend(test);
         }
         return;
     }
@@ -870,7 +907,7 @@ pub(super) fn lift_indices(
         return;
     }
     if let Some(base) = args.first_mut() {
-        lift_indices(base, before, function, data, every, temp);
+        lift_indices(base, before, function, data, (every, tests), temp);
     }
     for arg in args.iter_mut().skip(1) {
         if !(runs_a_call(arg, data) || every && !is_literal(arg)) {
@@ -886,6 +923,63 @@ pub(super) fn lift_indices(
         let held = temp(function, &tp);
         let index = std::mem::replace(arg, Value::Var(held));
         before.push(v_set(held, index));
+    }
+}
+
+/// The test of the `!` whose block `b` binds the element at `at`, reading the element itself in place
+/// of the block's name for it.  `None` for a `?`, and where a call is left in the element's path.
+fn presence_test(b: &crate::data::Block, at: usize, data: &Data) -> Option<Value> {
+    let Value::Set(name, held) = b.operators[at].unspan() else {
+        return None;
+    };
+    let found = unchecked(held, data);
+    if b.name != "ncr" || runs_a_call(&found, data) {
+        return None;
+    }
+    let mut test = b.operators.get(at + 1)?.clone();
+    let mut read = false;
+    replace_name(&mut test, *name, &found, &mut read);
+    (read && matches!(test.unspan(), Value::If(..))).then_some(test)
+}
+
+/// What a nested operand put ahead of its value: the bind of a lift, or the test [`presence_test`]
+/// makes.  Left inside its operand, it runs after the operands before it took their places
+/// (`@FR-E-Left`).
+pub(super) fn runs_ahead(op: &Value, function: &Function, data: &Data) -> bool {
+    match op.unspan() {
+        Value::Set(v, _) => function.label(*v).starts_with("__lift_"),
+        Value::If(_, t, e) => {
+            matches!(t.unspan(), Value::Call(d, _) if data.def(*d).name() == "n_panic")
+                && matches!(e.unspan(), Value::Null)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn replace_name(v: &mut Value, name: u16, by: &Value, read: &mut bool) {
+    if matches!(v, Value::Var(x) if *x == name) {
+        *v = by.clone();
+        *read = true;
+        return;
+    }
+    v.for_each_child_mut(&mut |c| replace_name(c, name, by, read));
+}
+
+/// `place` with the element itself for each `!` that was tested ahead of it.
+fn unchecked(place: &Value, data: &Data) -> Value {
+    match place {
+        Value::Span(s) => unchecked(&s.1, data),
+        Value::Block(b) if b.name == "ncr" => {
+            held_element(b, data).map_or_else(|| place.clone(), |held| unchecked(held, data))
+        }
+        Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
+            let mut args = args.clone();
+            if let Some(base) = args.first_mut() {
+                *base = unchecked(base, data);
+            }
+            Value::Call(*d, args)
+        }
+        _ => place.clone(),
     }
 }
 
@@ -1232,12 +1326,18 @@ impl Scopes<'_> {
                 let _ = self.lift_join_arm_tails(&mut rw, home, u16::MAX, function, data);
                 rewritten_branch_arg = rw;
                 &rewritten_branch_arg
+            } else if matches!(a.unspan(), Value::Tuple(_)) {
+                let mut rw = a.clone();
+                self.lift_viewed_member_arms(&mut rw, None, self.scope, function, data);
+                rewritten_branch_arg = rw;
+                &rewritten_branch_arg
             } else {
                 a
             };
             // `@FR-L-CapOwn` — a closure handed to a parameter that owns it stays inline: a
             // temporary would be a second name, released beside the callee's.
-            let handed_over = super::displaced_closure::takes_closure(data, outer_call, arg_idx);
+            let handed_over = super::displaced_closure::takes_closure(data, outer_call, arg_idx)
+                || crate::variants::by_value::is_handed(a);
             self.place_operand = place_operand(outer_call, arg_idx, is_place, a, data);
             let opened = opened_value_call(a);
             let scanned = self.scan(opened.as_ref().unwrap_or(a), function, data);
@@ -1291,12 +1391,11 @@ impl Scopes<'_> {
                 let is_a56_hoisted = Self::is_null_init_preamble(&ops, function);
                 // hoist Set(__lift_N, ...) preamble from nested scan_args.
                 // These are produced when an inner call's arguments contained
-                // inline struct-returning calls that were already lifted.
+                // inline struct-returning calls that were already lifted, or a path whose
+                // indices run calls: those come with the test of each `!` they pass.
                 let n = ops.len();
-                let is_p135_hoisted = n >= 2
-                    && ops[..n - 1].iter().all(|v| {
-                        matches!(v, Value::Set(v_nr, _) if function.label(*v_nr).starts_with("__lift_"))
-                    });
+                let is_p135_hoisted =
+                    n >= 2 && ops[..n - 1].iter().all(|v| runs_ahead(v, function, data));
                 // hoist Set(__ref_N, expr) preamble produced by the
                 // parser's `&T`-conversion path for non-Var sources.  The
                 // final op is always OpCreateStack(Var(__ref_N)); after
@@ -2298,6 +2397,7 @@ impl Scopes<'_> {
             }
             Value::Call(d, args) => {
                 let def = data.def(*d);
+                let def_body = data.body(*d);
                 let name = def.name();
                 if name == "OpCreateStack" {
                     return matches!(args.first().map(Value::unspan), Some(Value::Var(_)));
@@ -2305,7 +2405,7 @@ impl Scopes<'_> {
                 let value =
                     |tp: &Type| crate::data::is_scalar(tp) || matches!(tp.base(), Type::Text(_));
                 let value_operator = name.starts_with("Op")
-                    && matches!(def.code(), Value::Null)
+                    && matches!(def_body.code(), Value::Null)
                     && value(def.returned())
                     && def
                         .attributes()
@@ -2337,9 +2437,14 @@ impl Scopes<'_> {
         data: &Data,
         every: bool,
     ) {
-        lift_indices(place, preamble, function, data, every, &mut |f, tp| {
-            self.new_lift_var(f, tp)
-        });
+        lift_indices(
+            place,
+            preamble,
+            function,
+            data,
+            (every, true),
+            &mut |f, tp| self.new_lift_var(f, tp),
+        );
     }
 
     /// `@FR-E-Left` for a record operand that is no place: a literal or an update built in its
@@ -2723,22 +2828,20 @@ impl Scopes<'_> {
         if arg_idx >= attrs.len() {
             return None;
         }
-        let callee_vars = &data.definitions[outer_call as usize].variables;
+        let callee_vars = &data.bodies[outer_call as usize].variables;
         let param_var = callee_vars.var(attrs[arg_idx].var_name());
         if param_var == u16::MAX || !matches!(callee_vars.tp(param_var), Type::RefVar(_)) {
             return None;
         }
         let mut writes_back = false;
-        data.definitions[outer_call as usize]
-            .code
-            .walk(&mut |node| {
-                if let Value::Set(v, rhs) = node
-                    && *v == param_var
-                    && !matches!(rhs.unspan(), Value::Null)
-                {
-                    writes_back = true;
-                }
-            });
+        data.bodies[outer_call as usize].code.walk(&mut |node| {
+            if let Value::Set(v, rhs) = node
+                && *v == param_var
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                writes_back = true;
+            }
+        });
         if !writes_back {
             return None;
         }

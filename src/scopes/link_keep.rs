@@ -142,11 +142,12 @@ fn loosely_moved(data: &Data) -> HashMap<u32, HashSet<u16>> {
     let mut work: Vec<(u32, u16)> = Vec::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if !def.is_loft_defined() {
+        let def_body = data.body(d);
+        if !def.is_loft_defined(def_body) {
             continue;
         }
-        let vars = &def.variables;
-        def.code.walk(&mut |n| {
+        let vars = &def_body.variables;
+        def_body.code.walk(&mut |n| {
             let moved: Vec<u16> = match n {
                 Value::CallRef(_, args) => {
                     args.iter().flat_map(|a| parameters_of(a, vars)).collect()
@@ -233,8 +234,8 @@ pub(super) fn moves_through_a_name(
         let grows = format!("g{slot}=");
         return fact.is_some_and(|t| t.split(' ').any(|t| t.starts_with(&grows)));
     }
-    let vars = &data.def(d).variables;
-    data.def(d).code.any_node(&mut |n| {
+    let vars = &data.body(d).variables;
+    data.body(d).code.any_node(&mut |n| {
         let Value::Call(c, args) = n else {
             return false;
         };
@@ -333,12 +334,24 @@ impl Facts<'_> {
                 .as_ref()
                 .and_then(|m| m.get(&d))
                 .is_some_and(|m| m.keys().any(|&(slot, _)| at(slot)))
-            // A slot past the arguments is what the function holds itself: its captures.
+            // A slot past the arguments is what the function holds itself: its captures.  In a
+            // function that has none it is the buffer its answer goes to, which holds nothing of
+            // `holder` (`@FR-O-Buffer`).
             || !named
                 && self.loose.get(&d).is_some_and(|m| {
-                    m.iter()
-                        .any(|&slot| usize::from(slot) >= args.len() || at(slot))
+                    m.iter().any(|&slot| {
+                        at(slot) || usize::from(slot) >= args.len() && self.has_captures(d)
+                    })
                 })
+    }
+
+    /// Is function `d` a closure, which reads what it captured out of a parameter of its own?
+    fn has_captures(&self, d: u32) -> bool {
+        self.data
+            .def(d)
+            .attributes()
+            .iter()
+            .any(|a| a.label() == "__closure")
     }
 
     /// Does anything in `v` move or replace something `holder` holds?
@@ -659,9 +672,10 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     let candidates: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
+            let def_body = data.body(d);
             matches!(def.def_type, DefType::Function)
-                && !def.variables.done
-                && def
+                && !def_body.variables.done
+                && def_body
                     .code
                     .any_node(&mut |n| matches!(n, Value::Call(c, _) if data.def(*c).returned_ref))
         })
@@ -681,13 +695,13 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
         };
         candidates
             .into_iter()
-            .map(|d| (d, facts.plan(&data.def(d).code, &data.def(d).variables)))
+            .map(|d| (d, facts.plan(&data.body(d).code, &data.body(d).variables)))
             .filter(|(_, plan)| !plan.links.is_empty())
             .collect()
     };
     for (d, plan) in plans {
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let mut vars = data.definitions[d as usize].variables.clone();
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let mut vars = data.bodies[d as usize].variables.clone();
         let mut made = Vec::new();
         copy_links(&mut code, &plan, &mut made, &mut vars, data);
         for (link, names) in &plan.walks {
@@ -707,7 +721,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
             let entry = made.iter().map(|&(_, _, copy)| v_set(copy, Value::Null));
             b.operators.splice(0..0, entry);
         }
-        data.definitions[d as usize].variables = vars;
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].variables = vars;
+        data.bodies[d as usize].code = code;
     }
 }

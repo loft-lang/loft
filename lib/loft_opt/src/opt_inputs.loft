@@ -61,7 +61,7 @@ pub fn is_body(b: ir::Bundle, d: integer) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {
     return false;
   }
-  match b.data.definitions[d]!.code[0] ?? ir::NdNull {
+  match b.data.bodies[d]!.code[0] ?? ir::NdNull {
     NdBlock { block: _ } => true,
     _ => false,
   }
@@ -115,18 +115,18 @@ pub fn of(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
   r
 }
 
-fn record_param(b: ir::Bundle, def: ir::Definition, rebound: vector<boolean>, p: integer) -> integer {
+fn record_param(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, rebound: vector<boolean>, p: integer) -> integer {
   if p < 0 || p >= len(def.attributes) || p >= len(rebound) || rebound[p]! {
     return -1;
   }
-  opt_wset::plain_tp(b, def.variables.variables[p]!.type_def[0] ?? ir::TyVoid)
+  opt_wset::plain_tp(b, def_body.variables.variables[p]!.type_def[0] ?? ir::TyVoid)
 }
 
-fn path_root(def: ir::Definition, rebound: vector<boolean>, root: integer, offs: text) -> boolean {
+fn path_root(def: ir::Definition, def_body: ir::Body, rebound: vector<boolean>, root: integer, offs: text) -> boolean {
   if root < 0 || root >= len(def.attributes) || root >= len(rebound) || rebound[root]! {
     return false;
   }
-  offs != "" || (match opt_names::peel_link(def.variables.variables[root]!.type_def[0] ?? ir::TyVoid) { TyVector { inner: _, dep: _ } => true, _ => false })
+  offs != "" || (match opt_names::peel_link(def_body.variables.variables[root]!.type_def[0] ?? ir::TyVoid) { TyVector { inner: _, dep: _ } => true, _ => false })
 }
 
 // The offsets part of a `vector_path` (after the root's `:`).
@@ -159,7 +159,8 @@ fn has_header(out: Inputs, p: integer, offs: text) -> boolean {
 #long "inherited"
 fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
   def = b.data.definitions[d]!;
-  body = match def.code[0]! {
+  def_body = b.data.bodies[d]!;
+  body = match def_body.code[0]! {
     NdBlock { block } => block[0],
     _ => return none(),
   };
@@ -187,16 +188,16 @@ fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
     }
     written.whole += [rb_tp];
   } else {
-    fresh: vector<boolean> = [for _ in 0..len(def.variables.variables) { false }];
+    fresh: vector<boolean> = [for _ in 0..len(def_body.variables.variables) { false }];
     for op in body.operators {
       if !opt_wset::body_writes(b, w, d, op, fresh, written) {
         return none();
       }
     }
   }
-  rebound = opt_hoist::rebound_vars(b, def, body);
+  rebound = opt_hoist::rebound_vars(b, def_body, body);
   out = none();
-  opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {
+  opt_non_sentinel::walk(def_body.code[0]!, fn(n: ir::Node) {
     match n {
       NdCall { def_nr, args } => {
         if def_nr >= 0 && def_nr < len(b.data.definitions) {
@@ -204,7 +205,7 @@ fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
           fld = 0;
           p = opt_hoist::scalar_read(name, args, fld);
           if p >= 0 {
-            stp = record_param(b, def, rebound, p);
+            stp = record_param(b, def, def_body, rebound, p);
             if stp >= 0 && !opt_wset::evicts(written, stp, fld) && !has_scalar(out, p, fld) {
               out.scalars += [InScalar { p: p, fld: fld, getter: n }];
             }
@@ -212,7 +213,7 @@ fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
             root = -1;
             path = opt_push::vector_path(b, args[0]!, root);
             offs = offs_of(path);
-            if path != "" && path_root(def, rebound, root, offs) && !has_header(out, root, offs) {
+            if path != "" && path_root(def, def_body, rebound, root, offs) && !has_header(out, root, offs) {
               out.headers += [InHeader { p: root, offs: offs, expr: args[0]! }];
             }
           }
@@ -228,7 +229,7 @@ fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
                 root = -1;
                 path = opt_push::vector_path(b, inner, root);
                 offs = offs_of(path);
-                if path != "" && path_root(def, rebound, root, offs) && !has_header(out, root, offs) {
+                if path != "" && path_root(def, def_body, rebound, root, offs) && !has_header(out, root, offs) {
                   out.headers += [InHeader { p: root, offs: offs, expr: inner }];
                 }
               },
@@ -241,14 +242,14 @@ fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
     }
   });
   // What a callee this body passes a parameter on to reads of it.
-  for cs_site in calls_in(b, def.code[0]!) {
+  for cs_site in calls_in(b, def_body.code[0]!) {
     cs_args = cs_site.args;
     cs_fi = of(b, w, cs_site.d);
     if cs_fi.some {
       for s in cs_fi.scalars {
         if s.p < len(cs_args) {
           cs_v = match loop_shape::unspan(cs_args[s.p]!) { NdVar { n: x } => x, _ => -1 };
-          cs_tp = record_param(b, def, rebound, cs_v);
+          cs_tp = record_param(b, def, def_body, rebound, cs_v);
           if cs_v >= 0 && cs_tp >= 0 && !opt_wset::evicts(written, cs_tp, s.fld) && !has_scalar(out, cs_v, s.fld) {
             out.scalars += [InScalar { p: cs_v, fld: s.fld, getter: substitute_path(s.getter, s.p, ir::NdVar { n: cs_v }) }];
           }
@@ -260,7 +261,7 @@ fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
           cs_path = opt_push::vector_path(b, cs_args[cs_h.p]!, cs_root);
           if cs_path != "" {
             cs_key = offs_of(cs_path) + cs_h.offs;
-            if path_root(def, rebound, cs_root, cs_key) && !has_header(out, cs_root, cs_key) {
+            if path_root(def, def_body, rebound, cs_root, cs_key) && !has_header(out, cs_root, cs_key) {
               out.headers += [InHeader { p: cs_root, offs: cs_key, expr: substitute_path(cs_h.expr, cs_h.p, cs_args[cs_h.p]!) }];
             }
           }
@@ -271,7 +272,7 @@ fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
   if (env_variable("LOFT_NO_TWIN_RECORD") ?? "0") == "0" {
     for cs_p in 0..params {
       // A hidden return buffer is the callee's own to mint: no caller holds it.
-      if record_param(b, def, rebound, cs_p) < 0 || def.attributes[cs_p]!.hidden {
+      if record_param(b, def, def_body, rebound, cs_p) < 0 || def.attributes[cs_p]!.hidden {
         continue;
       }
       cs_served: vector<integer> = [];
@@ -305,7 +306,7 @@ pub fn substitute_path(path: ir::Node, from: integer, arg: ir::Node) -> ir::Node
 // record parameter, when the caller's argument is a SUB-RECORD path — the root variable, the
 // field's SUMMED offset (in `sum`) and every `(record type, offset)` a write could reach the
 // field by, as pairs in `evict`.  -1 for a bare variable or any other argument.
-pub fn path_scalar(b: ir::Bundle, def: ir::Definition, arg: ir::Node, fld: integer, sum: &integer, evict: &vector<integer>) -> integer {
+pub fn path_scalar(b: ir::Bundle, def: ir::Body, arg: ir::Node, fld: integer, sum: &integer, evict: &vector<integer>) -> integer {
   chain_off: vector<integer> = [];
   chain_tp: vector<integer> = [];
   cur = loop_shape::unspan(arg);

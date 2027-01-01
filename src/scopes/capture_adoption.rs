@@ -9,6 +9,7 @@
 use super::capture_builds::{CaptureBuilds, capture_build_backings};
 use super::insert_free::expr_ends_in_return;
 use super::returns::{collect_return_sources, last_non_free_result};
+use super::tuple_fn_mirror::{given_to, is_mirror, mirror_read, mirrors_of};
 use crate::data::{Data, DefType, Type, Value, v_if, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
@@ -52,8 +53,8 @@ pub(super) fn mark_borrowed_captures(
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let function = &data.def(d_nr).variables;
-        let mut builds = capture_build_backings(data, function, data.def(d_nr).code());
+        let function = &data.body(d_nr).variables;
+        let mut builds = capture_build_backings(data, function, data.body(d_nr).code());
         // The body has its releases by now; which record borrows was settled before them.
         if let Some(read) = function.capture_builds() {
             builds
@@ -101,7 +102,7 @@ pub(super) fn mark_borrowed_captures(
                         || (crate::keys::loop_buffer_capture_borrows()
                             && (!crate::keys::call_buffer_rebind_detach()
                                 || super::backings::rotated_through_buffers(
-                                    data.def(d_nr).code(),
+                                    data.body(d_nr).code(),
                                     data,
                                     c,
                                 ))
@@ -111,7 +112,7 @@ pub(super) fn mark_borrowed_captures(
                             // …from a CALL's buffer: a capture the loop reassigns from literals
                             // is released by identity (`rebound_captures`) with the record
                             // owning, and a borrow there leaves its stores to nobody (2357).
-                            && assigned_from_call_buffer(data.def(d_nr).code(), function, c)
+                            && assigned_from_call_buffer(data.body(d_nr).code(), function, c)
                             && builds.backing.get(&c).is_some_and(|&b| {
                                 (function.label(b).starts_with("__ref_")
                                     || function.label(b).starts_with("__vdb_"))
@@ -140,7 +141,7 @@ pub(super) fn mark_borrowed_captures(
         // stores, and grouping by name made the second borrow one the first never held —
         // measured as a leaked `S` in
         // `a-captured-local-reassigned-after-the-build-frees-its-own-store.loft`.
-        let held = held_closures(data, function, data.def(d_nr).code(), &builds, &adopters);
+        let held = held_closures(data, function, data.body(d_nr).code(), &builds, &adopters);
         for (_, group) in adopters {
             if group.len() < 2 {
                 continue;
@@ -248,14 +249,14 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
     }
     for &d in fresh {
         if data.def(d).def_type != DefType::Function
-            || !ReleaseOps::holds_a_record(data, &data.def(d).variables)
+            || !ReleaseOps::holds_a_record(data, &data.body(d).variables)
         {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         {
             let data: &Data = data;
-            let vars = &data.def(d).variables;
+            let vars = &data.body(d).variables;
             // `@PLN239` P1c S3 — a Confined or OneHolder record is released on one route only,
             // so its cascade needs no liveness test: its own null test says whether it holds a
             // store.  `LOFT_NO_CLASSED_CASCADE=1` keeps the liveness test.
@@ -295,7 +296,7 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
                 ops.patch(list, data, vars, database, &plain, &own);
             });
         }
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
 }
 
@@ -639,8 +640,8 @@ fn prune_empty_cascades(data: &mut Data) {
             {
                 continue;
             }
-            if matches!(data.def(d).code(), Value::Block(bl) if bl.name == "drop_cascade")
-                && effectless(data.def(d).code(), &pruned)
+            if matches!(data.body(d).code(), Value::Block(bl) if bl.name == "drop_cascade")
+                && effectless(data.body(d).code(), &pruned)
             {
                 pruned.push(d);
             }
@@ -663,7 +664,7 @@ fn prune_empty_cascades(data: &mut Data) {
     }
     for d in 0..data.definitions() {
         if !pruned.contains(&d) {
-            drop_calls(&mut data.definitions[d as usize].code, &pruned);
+            drop_calls(&mut data.bodies[d as usize].code, &pruned);
         }
     }
     for d in pruned {
@@ -764,15 +765,15 @@ fn strip_borrowed_displaced_releases(
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let mut code = data.def(d_nr).code().clone();
+        let mut code = data.body(d_nr).code().clone();
         strip(
             &mut code,
-            data.def(d_nr).variables(),
+            data.body(d_nr).variables(),
             &offs,
             get_dbref,
             frees,
         );
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }
 
@@ -806,7 +807,7 @@ fn strip_borrowed_capture_walk(
         let cascade = data.drop_cascade_nr(record);
         if cascade != u32::MAX {
             guard_on_owner(
-                &mut data.definitions[cascade as usize].code,
+                &mut data.bodies[cascade as usize].code,
                 (get_dbref, conv_bool),
                 off,
                 own_off,
@@ -837,7 +838,7 @@ fn strip_borrowed_capture_walk(
     }
     let cascade = data.drop_cascade_nr(record);
     if cascade != u32::MAX {
-        scrub(&mut data.definitions[cascade as usize].code, get_dbref, off);
+        scrub(&mut data.bodies[cascade as usize].code, get_dbref, off);
     }
 }
 
@@ -925,6 +926,10 @@ pub(super) fn arm_value_delivers_record(
                         || (crate::keys::arm_capture_release()
                             && possible_records(function, code, *v).contains(&r))
                 }
+                // A tuple local hands out what its function members hold.
+                Type::Tuple(_) if !mirrors_of(function, *v).is_empty() => mirrors_of(function, *v)
+                    .into_iter()
+                    .any(|m| possible_records(function, code, m).contains(&r)),
                 // A member of a tuple that is no function hands out no closure.
                 tp => !super::returns::is_value_return_type(tp),
             }
@@ -938,6 +943,14 @@ pub(super) fn arm_value_delivers_record(
                 .iter()
                 .any(|m| arm_value_delivers_record(data, m, r, function, code))
         }
+        // A member that is built where it stands hands out what the building ends in.
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_none_or(|last| arm_value_delivers_record(data, last, r, function, code)),
+        Value::Insert(ops) => ops
+            .last()
+            .is_none_or(|last| arm_value_delivers_record(data, last, r, function, code)),
         Value::Float(_) | Value::Single(_) | Value::Boolean(_) | Value::Enum(_, _) => false,
         Value::Call(d, _) => !super::returns::is_value_return_type(data.def(*d).returned()),
         _ => true,
@@ -1196,22 +1209,12 @@ pub(super) fn captured_record(function: &Function, code: &Value, c: u16) -> Opti
         if at >= function.count() || !matches!(function.tp(at).base(), Type::Function(..)) {
             return None;
         }
-        let mut binds = 0usize;
-        let mut held = None;
-        code.walk(&mut |n| {
-            if let Value::Set(v, rhs) = n.unspan()
-                && *v == at
-                && !matches!(rhs.unspan(), Value::Null)
-            {
-                binds += 1;
-                held = holds(rhs);
-            }
-        });
-        match held {
-            Some(Ok(w)) if binds == 1 && super::capture_builds::is_record_local(function, w) => {
-                return Some(w);
-            }
-            Some(Err(w)) if binds == 1 => at = w,
+        match given_to(function, code, at)[..] {
+            [one] => match holds(one)? {
+                Ok(w) if super::capture_builds::is_record_local(function, w) => return Some(w),
+                Ok(_) => return None,
+                Err(w) => at = w,
+            },
             _ => return None,
         }
     }
@@ -1223,21 +1226,17 @@ pub(super) fn captured_record(function: &Function, code: &Value, c: u16) -> Opti
 fn lambdas_of(function: &Function, code: &Value, c: u16) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
     let mut known = c != u16::MAX && matches!(function.tp(c).base(), Type::Function(..));
-    code.walk(&mut |n| {
-        if let Value::Set(v, rhs) = n.unspan()
-            && *v == c
-        {
-            match rhs.tail().unspan() {
-                Value::Null | Value::Int(_) => {}
-                Value::FnRef(_, w, _) if super::capture_builds::is_record_local(function, *w) => {
-                    if !out.contains(w) {
-                        out.push(*w);
-                    }
+    for value in given_to(function, code, c) {
+        match value.tail().unspan() {
+            Value::Int(_) => {}
+            Value::FnRef(_, w, _) if super::capture_builds::is_record_local(function, *w) => {
+                if !out.contains(w) {
+                    out.push(*w);
                 }
-                _ => known = false,
             }
+            _ => known = false,
         }
-    });
+    }
     if known { out } else { Vec::new() }
 }
 
@@ -1284,18 +1283,27 @@ pub(super) fn possible_records(function: &Function, code: &Value, c: u16) -> Vec
         }
         seen.push((at, before));
         let mut place = 0usize;
+        let mut member = is_mirror(function, at);
         code.walk(&mut |n| {
             place += 1;
             if let Value::Set(v, rhs) = n.unspan()
                 && *v == at
                 && place < before
             {
+                member |= matches!(rhs.tail().unspan(), Value::TupleGet(..));
                 let mut named = Vec::new();
                 tails(rhs, &mut named, &mut out);
                 let from = if looped { usize::MAX } else { place };
                 work.extend(named.into_iter().map(|w| (w, from)));
             }
         });
+        if member {
+            let mut named = Vec::new();
+            for value in given_to(function, code, at) {
+                tails(value, &mut named, &mut out);
+            }
+            work.extend(named.into_iter().map(|w| (w, usize::MAX)));
+        }
     }
     out
 }
@@ -1316,25 +1324,20 @@ pub(super) fn records_behind(function: &Function, code: &Value, c: u16) -> Vec<u
         {
             return Vec::new();
         }
-        code.walk(&mut |n| {
-            let Value::Set(to, value) = n else {
-                return;
-            };
-            let mut leaves = if *to == v { vec![&**value] } else { Vec::new() };
-            while let Some(leaf) = leaves.pop() {
-                match leaf.unspan() {
-                    Value::If(_, t, f) => leaves.extend([&**t, &**f]),
-                    Value::Block(b) => leaves.extend(b.operators.last()),
-                    Value::Insert(ops) => leaves.extend(ops.last()),
-                    Value::Null | Value::Int(_) | Value::FnRef(_, u16::MAX, _) => {}
-                    Value::FnRef(_, w, _) if !out.contains(w) => out.push(*w),
-                    Value::FnRef(..) => {}
-                    Value::Var(from) if !work.contains(from) => work.push(*from),
-                    Value::Var(_) => {}
-                    _ => known = false,
-                }
+        let mut leaves = given_to(function, code, v);
+        while let Some(leaf) = leaves.pop() {
+            match leaf.unspan() {
+                Value::If(_, t, f) => leaves.extend([&**t, &**f]),
+                Value::Block(b) => leaves.extend(b.operators.last()),
+                Value::Insert(ops) => leaves.extend(ops.last()),
+                Value::Null | Value::Int(_) | Value::FnRef(_, u16::MAX, _) => {}
+                Value::FnRef(_, w, _) if !out.contains(w) => out.push(*w),
+                Value::FnRef(..) => {}
+                Value::Var(from) if !work.contains(from) => work.push(*from),
+                Value::Var(_) => {}
+                _ => known = false,
             }
-        });
+        }
     }
     if known { out } else { Vec::new() }
 }
@@ -1354,7 +1357,7 @@ pub(super) fn arm_released_records(
     adopters: &HashMap<(u16, u32), Vec<(u16, u32, usize)>>,
     leaving: &[u16],
 ) -> std::collections::BTreeMap<u16, Vec<u16>> {
-    let code = data.def(d_nr).code();
+    let code = data.body(d_nr).code();
     let mut out: std::collections::BTreeMap<u16, Vec<u16>> =
         leaving.iter().map(|&v| (v, Vec::new())).collect();
     if !crate::keys::arm_capture_release() {
@@ -1450,7 +1453,7 @@ pub(super) fn captors_of_record(
     w: Option<u16>,
     name: u16,
 ) -> Vec<(u16, u16)> {
-    let code = data.def(d_nr).code();
+    let code = data.body(d_nr).code();
     let linked = link_written_closure_records(data, function, d_nr);
     let (adopters, _) = capture_store_adopters(data, function, builds);
     let mut out: Vec<(u16, u16)> = Vec::new();
@@ -1537,7 +1540,7 @@ impl ArmLetsGo {
             shared: Vec::new(),
             frame: Vec::new(),
         };
-        let held = held_closures(data, function, data.def(d_nr).code(), builds, adopters);
+        let held = held_closures(data, function, data.body(d_nr).code(), builds, adopters);
         for group in adopters.values() {
             for &(_, record, a) in group.iter().filter(|(l, _, _)| *l == r) {
                 let c = super::capture_builds::captured_local(data, function, builds, r, record, a);
@@ -1552,7 +1555,7 @@ impl ArmLetsGo {
                     .collect();
                 // A captured closure this exit's arms release or hand out by themselves is
                 // released there, never by a record that stays (`if d { g } else { fwd }`).
-                let code = data.def(d_nr).code();
+                let code = data.body(d_nr).code();
                 let by_itself = if let Some(w) = captured_record(function, code, c) {
                     released.contains_key(&w)
                 } else {
@@ -1833,7 +1836,7 @@ fn group_is_pairwise_exclusive(
             names
         })
         .collect();
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     group.iter().enumerate().all(|(i, (la, _, _))| {
         group[i + 1..]
             .iter()
@@ -1870,7 +1873,9 @@ pub(super) fn capture_store_adopters(
         // released where it is taken, never an adopter: named one, it became the witness the
         // frame's conditional release reads, and the frame freed the capture under the live
         // record.
-        if !super::capture_builds::is_record_local(function, v) {
+        // …and a record local nothing fills took no store over: in a group of its own it would
+        // answer for the record that did (loft#3642).
+        if !super::capture_builds::is_record_local(function, v) || builds.never_built.contains(&v) {
             continue;
         }
         let Type::Reference(record, _) = function.tp(v) else {
@@ -2030,7 +2035,7 @@ pub(super) fn group_leaver_is_per_run(
     }
     let database = data.def_nr("OpDatabase");
     let mut bound: HashMap<u16, Vec<u16>> = HashMap::default();
-    data.def(d_nr).code().walk(&mut |n| {
+    data.body(d_nr).code().walk(&mut |n| {
         if let Value::Set(h, rhs) = n.unspan()
             && let Value::Block(b) = rhs.unspan()
             && b.name == "fn_ref_with_closure"
@@ -2060,7 +2065,7 @@ pub(super) fn group_leaver_is_per_run(
 /// Not for a build in a loop: its records coexist, and the capture's owner slot carries the store
 /// from one to the next (`ClosureKeep::kept_captures`).
 fn a_name_decides_the_leaver(data: &Data, function: &Function, d_nr: u32, locals: &[u16]) -> bool {
-    let code = data.def(d_nr).code();
+    let code = data.body(d_nr).code();
     let mut handed: Vec<u16> = returned_records_by_arm(data, function, d_nr).concat();
     handed.retain(|r| locals.contains(r));
     handed.sort_unstable();
@@ -2102,7 +2107,7 @@ fn leaving_captors(data: &Data, function: &Function, d_nr: u32, h: u16) -> Vec<(
     let set_dbref = data.def_nr("OpSetDbRef");
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut out: Vec<(u16, i32)> = Vec::new();
-    data.def(d_nr).code().walk(&mut |n| {
+    data.body(d_nr).code().walk(&mut |n| {
         if let Value::Call(d, args) = n.unspan()
             && *d == set_dbref
             && let [into, at, held] = args.as_slice()
@@ -2141,7 +2146,7 @@ pub(super) fn leaver_slots(
     rets: &[u16],
 ) -> Vec<LeaverSlot> {
     // Every fn-ref local that may hold record `r`, a copy of one included.
-    let code = data.def(d_nr).code();
+    let code = data.body(d_nr).code();
     let names: Vec<(u16, Vec<u16>)> = (0..function.count())
         .filter(|&h| {
             matches!(function.tp(h).base(), Type::Function(..))
@@ -2236,7 +2241,7 @@ pub(super) fn per_run_capture_owners(
             c == v || super::capture_builds::may_take_backing(builds, local, c, v)
         })
         .collect();
-    if union.len() > 1 && assigned_once(data.def(d_nr).code(), v) && {
+    if union.len() > 1 && assigned_once(data.body(d_nr).code(), v) && {
         let mut sorted = union.clone();
         sorted.sort_unstable();
         group_leaver_is_per_run(data, function, d_nr, builds, &sorted)
@@ -2324,7 +2329,7 @@ fn adoption_owners(
 
 /// The closure records each value in return position may hand out, one entry per arm.
 fn returned_records_by_arm(data: &Data, function: &Function, d_nr: u32) -> Vec<Vec<u16>> {
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     let mut sources = Vec::new();
     let leaves = returned_leaves(data, function, body, &mut sources);
     leaves
@@ -2409,7 +2414,7 @@ pub(super) fn owning_record_locals(
         && matches!(function.tp(v).base(), Type::Function(..)))
     .then(|| format!("{name}__clos"));
     let (adopters, _) = capture_store_adopters(data, function, builds);
-    let held = held_closures(data, function, data.def(d_nr).code(), builds, &adopters);
+    let held = held_closures(data, function, data.body(d_nr).code(), builds, &adopters);
     for group in adopters.values() {
         // `@FR-L-CapOne` — every member owns where the records CANNOT COEXIST, the same condition
         // `mark_borrowed_captures` uses to leave them all owning.  The two must agree by
@@ -2631,7 +2636,7 @@ fn records_holding(data: &Data, function: &Function, d_nr: u32, v: u16) -> Vec<u
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut latest: HashMap<u16, Vec<u16>> = HashMap::default();
     let mut out = Vec::new();
-    data.def(d_nr).code().walk(&mut |n| match n.unspan() {
+    data.body(d_nr).code().walk(&mut |n| match n.unspan() {
         Value::Set(f, rhs) if matches!(function.tp(*f).base(), Type::Function(..)) => {
             let held = match rhs.unspan() {
                 Value::Var(g) => latest.get(g).cloned().unwrap_or_default(),
@@ -2673,7 +2678,7 @@ fn records_holding(data: &Data, function: &Function, d_nr: u32, v: u16) -> Vec<u
 /// the question of who frees its own, now emptied, store
 /// ([`record_store_leaves_frame`]).
 pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32) -> Vec<u16> {
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     let mut sources: Vec<u16> = Vec::new();
     body.walk(&mut |n| {
         if let Value::Return(inner) = n.unspan() {
@@ -2730,17 +2735,14 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
     };
     // One type may serve several closures of one text, and the answer is the type's: a closure
     // of it that is in no staying struct keeps the adoption for all of them.
+    let made = built_records(data, function, code);
     let stays = |r: u32| {
         crate::keys::frame_host_borrows()
-            && (0..function.next_var())
-                .filter(|&w| {
-                    super::capture_builds::is_record_local(function, w) && record_of(w) == Some(r)
-                })
-                .all(|w| {
-                    builds
-                        .iter()
-                        .any(|b| b.record_local == w && !b.leaves && b.outlived)
-                })
+            && made.iter().filter(|&&w| record_of(w) == Some(r)).all(|&w| {
+                builds
+                    .iter()
+                    .any(|b| b.record_local == w && !b.leaves && b.outlived)
+            })
     };
     builds
         .iter()
@@ -2751,6 +2753,33 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
                 .into_iter()
                 .map(|(_, tp)| tp),
         )
+        .collect()
+}
+
+/// `@FR-L-CapOwn` — the closure-record locals of the frame that `code` gives a value.  A literal
+/// the parser reads twice leaves the record local of its first reading behind: no closure is ever
+/// in it, so it says nothing about where the closures of its type live.
+/// `LOFT_NO_BUILT_RECORDS_ONLY=1` counts it.
+fn built_records(data: &Data, function: &Function, code: &Value) -> Vec<u16> {
+    // Most frames hold no closure record, and nothing of theirs is worth a walk of the body.
+    let record = |w: &u16| super::capture_builds::is_record_local(function, *w);
+    if !(0..function.next_var()).any(|w| record(&w)) {
+        return Vec::new();
+    }
+    let mut lives = Lifetimes::default();
+    let ops = (data.def_nr("OpDatabase"), data.def_nr("OpSetDbRef"));
+    lives.read(code, data, ops);
+    (0..function.next_var())
+        .filter(record)
+        .filter(|w| lives.fills.contains_key(w) || crate::keys::built_records_only_off())
+        .collect()
+}
+
+/// The closure-record locals [`built_records`] leaves out (`CaptureBuilds::never_built`).
+pub(super) fn never_built_records(data: &Data, function: &Function, code: &Value) -> HashSet<u16> {
+    let made = built_records(data, function, code);
+    (0..function.next_var())
+        .filter(|w| super::capture_builds::is_record_local(function, *w) && !made.contains(w))
         .collect()
 }
 
@@ -2772,6 +2801,7 @@ pub(super) fn borrowed_beside_its_own(
         _ => None,
     };
     let builds = field_host_builds(data, function, code);
+    let made = built_records(data, function, code);
     for b in builds.iter().filter(|b| !b.leaves) {
         let Some(r) = record_of(b.record_local).filter(|r| !whole.contains(r)) else {
             continue;
@@ -2783,18 +2813,13 @@ pub(super) fn borrowed_beside_its_own(
                 Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
             ) && !matches!(function.tp(c).base(), Type::Reference(cell, _)
                     if data.def(*cell).label().starts_with("__cell_"))
-                && (0..function.next_var())
-                    .filter(|&w| {
-                        super::capture_builds::is_record_local(function, w)
-                            && record_of(w) == Some(r)
+                && made.iter().filter(|&&w| record_of(w) == Some(r)).all(|&w| {
+                    builds.iter().any(|o| {
+                        o.record_local == w
+                            && !o.leaves
+                            && (o.outlived_by.contains(&c) || !o.captured.contains(&c))
                     })
-                    .all(|w| {
-                        builds.iter().any(|o| {
-                            o.record_local == w
-                                && !o.leaves
-                                && (o.outlived_by.contains(&c) || !o.captured.contains(&c))
-                        })
-                    });
+                });
             if borrows {
                 out.push((r, c));
             }
@@ -3242,7 +3267,7 @@ pub(super) fn left_behind_records(
     if crate::env_once!(std::env::var_os("LOFT_NO_HOSTED_CAPTURE_RELEASE").is_some()) {
         return Vec::new();
     }
-    let hosts = field_host_builds(data, function, data.def(d_nr).code());
+    let hosts = field_host_builds(data, function, data.body(d_nr).code());
     if hosts.is_empty() {
         return Vec::new();
     }
@@ -3322,7 +3347,7 @@ pub(super) fn record_store_leaves_frame(
 fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<u16> {
     let mut out = Vec::new();
     let mut sources: Vec<u16> = Vec::new();
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     let returns_fn = matches!(data.def(d_nr).returned().base(), Type::Function(..));
     if crate::env_once!(crate::keys::env_set("LOFT_NO_EXPLICIT_RETURN_DELIVERED")) {
         body.walk(&mut |n| {
@@ -3349,11 +3374,15 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
             // record, which is an answer (`u16::MAX`, as an `FnRef` without one gives) and not
             // a reason to ask the declared type's note.
             Value::Int(_) if returns_fn && !out.contains(&u16::MAX) => out.push(u16::MAX),
-            other => collect_return_sources(other, data, &mut sources),
+            other => {
+                sources.extend(mirror_read(function, other));
+                collect_return_sources(other, data, &mut sources);
+            }
         }
     }
     for v in sources {
         closure_records_of_source(data, function, v, &mut out);
+        records_of_mirror(function, body, v, &mut out);
     }
     out
 }
@@ -3479,6 +3508,32 @@ pub(super) fn closure_records_of_source(
     }
 }
 
+/// `@FR-L-CapOwn` — the records the mirror `v` of a tuple's member, each mirror of the tuple `v`, or the
+/// fn local `v` that was given one may hold, added to `out`.  Its type names none: what the tuple
+/// was written with does.
+fn records_of_mirror(function: &Function, body: &Value, v: u16, out: &mut Vec<u16>) {
+    let names = if is_mirror(function, v) || names_a_member(function, v) {
+        vec![v]
+    } else {
+        mirrors_of(function, v)
+    };
+    for m in names {
+        for w in possible_records(function, body, m) {
+            if !out.contains(&w) {
+                out.push(w);
+            }
+        }
+    }
+}
+
+/// Is the fn local `v` typed after a tuple that has mirrors (`g = t.0`), so that no closure record
+/// stands in its type?
+fn names_a_member(function: &Function, v: u16) -> bool {
+    v < function.count()
+        && matches!(function.tp(v).base(), Type::Function(_, _, deps, ..)
+            if deps.as_slice().iter().any(|d| !mirrors_of(function, *d).is_empty()))
+}
+
 /// The closure records a function writes OUT through a `&fn(…)` LINK.
 ///
 /// [`record_leaves_frame`]'s second source.  Without it the record the write handed to the
@@ -3517,12 +3572,12 @@ pub(super) fn link_written_closure_records(
         (0..def.attributes().len())
             .any(|i| def.releases_param(i) && function.var(def.attributes()[i].var_name()) == v)
     };
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     body.walk(&mut |n| {
         if let Value::Set(v, value) = n.unspan()
             && is_fn_link(*v)
         {
-            records_of_link_write(data, function, value, &mut out);
+            records_of_link_write(data, function, body, value, &mut out);
         }
         // A write DISPLACED by a later write to the same link, in the same straight line of
         // operators, never reaches the caller: the second write overwrites the slot before
@@ -3544,7 +3599,7 @@ pub(super) fn link_written_closure_records(
             .collect();
         for (idx, (dest, value)) in writes.iter().enumerate() {
             if writes[idx + 1..].iter().any(|(later, _)| later == dest) {
-                records_of_link_write(data, function, value, &mut superseded);
+                records_of_link_write(data, function, body, value, &mut superseded);
             }
         }
     });
@@ -3557,7 +3612,13 @@ pub(super) fn link_written_closure_records(
 /// The value's own yield, on every arm it may take — a `FnRef` built in place, an `if` that
 /// chooses between two, a block whose tail is one — plus the second stage for the records a
 /// value only NAMES: `out = h`, where the record lives in the fn-ref local's type.
-fn records_of_link_write(data: &Data, function: &Function, value: &Value, out: &mut Vec<u16>) {
+fn records_of_link_write(
+    data: &Data,
+    function: &Function,
+    body: &Value,
+    value: &Value,
+    out: &mut Vec<u16>,
+) {
     let mut sources: Vec<u16> = Vec::new();
     let mut delivered: Vec<&Value> = vec![value];
     while let Some(cur) = delivered.pop() {
@@ -3581,11 +3642,15 @@ fn records_of_link_write(data: &Data, function: &Function, value: &Value, out: &
                 delivered.push(t);
                 delivered.push(f);
             }
-            other => collect_return_sources(other, data, &mut sources),
+            other => {
+                sources.extend(mirror_read(function, other));
+                collect_return_sources(other, data, &mut sources);
+            }
         }
     }
     for v in sources {
         closure_records_of_source(data, function, v, out);
+        records_of_mirror(function, body, v, out);
     }
 }
 

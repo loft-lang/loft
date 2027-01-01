@@ -49,7 +49,6 @@ const SPLIT_LOOP = 1;
 const SPLIT_BLOCK = 2;
 
 struct Found {
-  b: ir::Bundle,
   scopes: integer,
   split: vector<integer>,
   names: vector<Named>,
@@ -74,15 +73,16 @@ pub fn one_local_per_scope(b: ir::Bundle, from: integer) {
   get_field = scope_fn::def_nr(b, "OpGetField");
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 {
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type != 1 || len(d_body.code) == 0 {
         continue;
       }
-      split = [for x in d.variables.variables { how_split(b, d.variables, x#index, per_loop, per_block) }];
+      split = [for x in d_body.variables.variables { how_split(b, d_body.variables, x#index, per_loop, per_block) }];
       if len([for k in split if k != SPLIT_NONE { k }]) == 0 {
         continue;
       }
-      found = Found { b: b, scopes: 0, split: split, names: [], database: database, capture: capture, get_field: get_field };
-      d.code = [split_names(d.code[0]!, d.variables, found)];
+      found = Found { scopes: 0, split: split, names: [], database: database, capture: capture, get_field: get_field };
+      d_body.code = [split_names(b, d_body.code[0]!, d_body.variables, found)];
     }
   }
 }
@@ -101,11 +101,11 @@ fn is_fn(t: ir::TypeT) -> boolean {
   scope_fn::base(t) is TyFunction
 }
 
-fn split_names(code: ir::Node, f: ir::Function, found: Found) -> ir::Node {
+fn split_names(b: ir::Bundle, code: ir::Node, f: ir::Function, found: Found) -> ir::Node {
   // The body's own block is the function's scope, which every mention is in.
   match scope_fn::unspan(code) {
-    NdBlock { block } => { for op in block[0].operators { find(op, f, [], found); } },
-    _ => find(code, f, [], found)
+    NdBlock { block } => { for op in block[0].operators { find(b, op, f, [], found); } },
+    _ => find(b, code, f, [], found)
   }
   found.names.sort_by(fn(n: Named) -> integer { n.v });
   out = code;
@@ -337,8 +337,8 @@ fn views_of_value(b: ir::Bundle, value: ir::Node, f: ir::Function) -> vector<int
   [place.v]
 }
 
-fn find(n: ir::Node, f: ir::Function, around: vector<Around>, found: Found) {
-  match n { NdSpan { inner } => { find(inner, f, around, found); return; }, _ => {} }
+fn find(b: ir::Bundle, n: ir::Node, f: ir::Function, around: vector<Around>, found: Found) {
+  match n { NdSpan { inner } => { find(b, inner, f, around, found); return; }, _ => {} }
   v = mentioned(n);
   split = if v >= 0 { found.split[v] ?? SPLIT_NONE } else { SPLIT_NONE };
   if split != SPLIT_NONE {
@@ -352,7 +352,7 @@ fn find(n: ir::Node, f: ir::Function, around: vector<Around>, found: Found) {
         if split == SPLIT_BLOCK {
           named_in(inner, m.reads);
           if env_variable("LOFT_NO_BLOCK_HOOK_VIEWS") == null {
-            m.views = views_of_value(found.b, inner, f);
+            m.views = views_of_value(b, inner, f);
           }
           if scope_fn::base(scope_fn::tp(f, v)) is TyVector {
             m.backing = scope_backings::bind_backing_of(inner, f, found.get_field);
@@ -388,20 +388,20 @@ fn find(n: ir::Node, f: ir::Function, around: vector<Around>, found: Found) {
     around
   };
   match n {
-    NdCall { args: kids } => for kid in kids { find(kid, f, within, found); },
-    NdCallRef { args: kids } => for kid in kids { find(kid, f, within, found); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { find(kid, f, within, found); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { find(kid, f, within, found); },
-    NdInsert { items: kids } => for kid in kids { find(kid, f, within, found); },
-    NdTuple { items: kids } => for kid in kids { find(kid, f, within, found); },
-    NdParallel { arms: kids } => for kid in kids { find(kid, f, within, found); },
-    NdSet { inner: sub } => { find(sub, f, within, found); },
-    NdReturn { inner: sub } => { find(sub, f, within, found); },
-    NdDrop { inner: sub } => { find(sub, f, within, found); },
-    NdYield { inner: sub } => { find(sub, f, within, found); },
-    NdTuplePut { inner: sub } => { find(sub, f, within, found); },
-    NdIf { cond: when, t: yes, f: no } => { find(when, f, within, found); find(yes, f, within, found); find(no, f, within, found); },
-    NdIter { create: made, next: walked, init: start } => { find(made, f, within, found); find(walked, f, within, found); find(start, f, within, found); },
+    NdCall { args: kids } => for kid in kids { find(b, kid, f, within, found); },
+    NdCallRef { args: kids } => for kid in kids { find(b, kid, f, within, found); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(b, kid, f, within, found); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(b, kid, f, within, found); },
+    NdInsert { items: kids } => for kid in kids { find(b, kid, f, within, found); },
+    NdTuple { items: kids } => for kid in kids { find(b, kid, f, within, found); },
+    NdParallel { arms: kids } => for kid in kids { find(b, kid, f, within, found); },
+    NdSet { inner: sub } => { find(b, sub, f, within, found); },
+    NdReturn { inner: sub } => { find(b, sub, f, within, found); },
+    NdDrop { inner: sub } => { find(b, sub, f, within, found); },
+    NdYield { inner: sub } => { find(b, sub, f, within, found); },
+    NdTuplePut { inner: sub } => { find(b, sub, f, within, found); },
+    NdIf { cond: when, t: yes, f: no } => { find(b, when, f, within, found); find(b, yes, f, within, found); find(b, no, f, within, found); },
+    NdIter { create: made, next: walked, init: start } => { find(b, made, f, within, found); find(b, walked, f, within, found); find(b, start, f, within, found); },
     _ => {}
   }
   taken = call_on(n, found.capture, 2);

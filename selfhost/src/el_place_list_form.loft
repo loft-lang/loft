@@ -15,12 +15,13 @@ use el_place_follow::*;
 use el_walk_effects;
 use el_walk_places;
 use el_walk_rec;
+use ir_keys;
 use per_file;
 
 // A number no program is likely to write: it stands for the argument.
 const ANY_NUMBER = 2147483646;
 
-// In a per-file build: the forms of each function of a file read here that another file can call.
+// In a per-file build: the forms (and `el_place_fixup::make_link_forms`) of each function of a file read here that another file can call.
 pub fn make_list_forms(e: el::El) {
   if !e.placed.per_file || !follow_enabled() {
     return;
@@ -32,9 +33,10 @@ pub fn make_list_forms(e: el::El) {
     if def.def_type != el::DT_FUNCTION || el_walk_effects::is_def_done(e, d) || (el_ir::unspan(body_of(e, d)) is NdNull) {
       continue;
     }
-    if len(def.type_params) > 0 || per_file::is_made_for_calls(def) || !per_file::callable_elsewhere(e.b, e.placed, d) {
+    if ir_keys::is_link_place(def) || len(def.type_params) > 0 || per_file::is_made_for_calls(def) || !per_file::callable_elsewhere(e.b, e.placed, d) {
       continue;
     }
+    el_place_fixup::make_link_forms(e, d);
     for list in own_moved_lists(e, d) {
       does = effect_with(e, d, list, -1, 0);
       if does.why != "" {
@@ -54,9 +56,12 @@ pub fn make_list_forms(e: el::El) {
 
 // What `d` does to the element `list` names, given the number `k` for parameter `p`; -1 for none.
 fn effect_with(e: el::El, d: integer, list: Handed, p: integer, k: integer) -> FollowEffect {
-  numbers: vector<integer?> = [for a in el::def(e, d).attributes { if a#index == p { k } else { null } }];
+  given = given_nothing(len(el::def(e, d).attributes));
+  if p >= 0 && p < len(given.numbers) {
+    given.numbers[p] = k;
+  }
   seen: vector<text> = [];
-  callee_effect(e, d, numbers, [list], seen)
+  callee_effect(e, d, given, [list], seen)
 }
 
 // `list`, its element named by the position `at`.
@@ -117,9 +122,10 @@ fn removed_positions(e: el::El, n: ir::Node) -> vector<integer> {
 // The lists in plain fields of a parameter that the body of `d` moves itself.
 fn own_moved_lists(e: el::El, d: integer) -> vector<Handed> {
   def = el::def(e, d);
+  def_body = el::body(e, d);
   code = body_of(e, d);
   out: vector<Handed> = [];
-  add_moved_lists(e, def.variables, code, body_facts(e, def.variables, code), written_params(def), out);
+  add_moved_lists(e, def_body.variables, code, body_facts(e, def_body.variables, code), written_params(def), out);
   out
 }
 
@@ -150,7 +156,7 @@ fn add_moved_list(e: el::El, f: ir::Function, list: ir::Node, body: FollowBody, 
   steps = [for s in named.place.steps { s }];
   pos = len(steps);
   steps += [el_walk_places::elem_step()];
-  level = el_walk_rec::FollowLevel { pos: pos, index: 65534, keys: [], is_written: false, written: 0 };
+  level = el_walk_rec::FollowLevel { pos: pos, index: 65534, keys: [], row: -1, is_written: false, written: 0 };
   under = el_walk_rec::FollowPlace { valid: true, root: named.place.root, steps: steps, levels: [level] };
   new = Handed { param: named.place.root, below: under, from: 0, conds: [] };
   if len([for o in out if spelled(o) == spelled(new) { 1 }]) == 0 {

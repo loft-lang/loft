@@ -92,7 +92,7 @@ fn q1_json_errors_path_for_object_field() {
     code!(
         "fn run_q1a() -> boolean {
     v_q1a = json_parse(\"{{\\\"x\\\": 1.}}\");
-    if v_q1a == v_q1a {}
+    if v_q1a == null {}
     e_q1a = json_errors();
     e_q1a.contains(\"/x\")
 }"
@@ -106,7 +106,7 @@ fn q1_json_errors_path_for_array_index() {
     code!(
         "fn run_q1b() -> boolean {
     v_q1b = json_parse(\"[1, 2, 1.]\");
-    if v_q1b == v_q1b {}
+    if v_q1b == null {}
     e_q1b = json_errors();
     e_q1b.contains(\"/2\")
 }"
@@ -120,7 +120,7 @@ fn q1_json_errors_includes_caret_marker() {
     code!(
         "fn run_q1c() -> boolean {
     v_q1c = json_parse(\"{{\\\"x\\\": 1.}}\");
-    if v_q1c == v_q1c {}
+    if v_q1c == null {}
     e_q1c = json_errors();
     e_q1c.contains(\"^\")
 }"
@@ -134,7 +134,7 @@ fn q1_json_errors_includes_line_and_byte() {
     code!(
         "fn run_q1d() -> boolean {
     v_q1d = json_parse(\"{{\\\"x\\\": 1.}}\");
-    if v_q1d == v_q1d {}
+    if v_q1d == null {}
     e_q1d = json_errors();
     e_q1d.contains(\"line\") && e_q1d.contains(\"byte\")
 }"
@@ -489,10 +489,10 @@ fn q1_json_errors_cleared_after_successful_parse() {
     code!(
         "fn run_q1cls() -> boolean {
     bad_q1cls = json_parse(\"[1, 2, 1.]\");
-    if bad_q1cls == bad_q1cls {}
+    if bad_q1cls == null {}
     bad_len_q1cls = json_errors().len();
     good_q1cls = json_parse(\"[1, 2, 3]\");
-    if good_q1cls == good_q1cls {}
+    if good_q1cls == null {}
     bad_len_q1cls > 0 && json_errors().len() == 0
 }"
     )
@@ -509,7 +509,7 @@ fn q1_json_errors_empty_after_clean_parse() {
     code!(
         "fn run_q1cep() -> integer {
     v_q1cep = json_parse(\"{{\\\"k\\\": 1}}\");
-    if v_q1cep == v_q1cep {}
+    if v_q1cep == null {}
     json_errors().len()
 }"
     )

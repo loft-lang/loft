@@ -31,6 +31,8 @@ impl Run<'_> {
     /// way (loft#3362): a value body copies the exit that answered a parameter, so the answer is
     /// never an argument's store.  So is a CLOSURE (`@FR-L-CapOwn`): a function that answers one it
     /// was given is refused as a value.  A place return (`-> &…`) answers a place, and stays unknown.
+    /// A record call whose target is known stays unknown where its answer goes to a name that also
+    /// takes a borrow, and is read so where a `__lift_N` holds it, which releases it.
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -45,7 +47,7 @@ impl Run<'_> {
         // A name that holds one lambda or function on every run answers as a call of
         // that one does.
         if let crate::data::Type::Function(_, ret, ..) =
-            self.data.def(self.d_nr).variables.tp(g).base()
+            self.data.body(self.d_nr).variables.tp(g).base()
             && matches!(ret.base(), crate::data::Type::Function(..))
             && let Some((d, _)) =
                 crate::scopes::wrapper_chains::called(self.data, self.d_nr, g, vals.len())
@@ -54,11 +56,21 @@ impl Run<'_> {
             return answer;
         }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
-        let resolved = crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
+        let lifted = !keyed && self.lift_call == Some(std::ptr::from_ref(node.unspan()));
+        let resolved =
+            !lifted && crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
         if keyed && resolved || !keyed && !self.fresh_value_call(g, resolved) {
             return Val::unknown();
         }
         let site = self.site(node, Origin::ValueCall(g));
+        // A closure it answers is made anew: the name it is bound to releases it, whichever call
+        // borrows it.
+        if let crate::data::Type::Function(_, ret, ..) =
+            self.data.body(self.d_nr).variables.tp(g).base()
+            && matches!(ret.base(), crate::data::Type::Function(..))
+        {
+            self.fn_fresh_sites.insert(site);
+        }
         let k = Self::fresh(st, site);
         let mut pts: Pts = [Pt::Store(k)].into();
         if keyed {
@@ -105,7 +117,7 @@ impl Run<'_> {
     /// Does a call through `g` answer a store of its own (no place return): a vector in the
     /// buffer it hands, or a record or a closure where no target is `resolved`?
     fn fresh_value_call(&self, g: u16, resolved: bool) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         g < vars.count()
             && matches!(
                 vars.tp(g).base(),
@@ -338,7 +350,7 @@ impl Run<'_> {
         let Value::Var(x) = src.unspan() else {
             return false;
         };
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let is_vector = |v: u16| matches!(vars.tp(v).base(), crate::data::Type::Vector(..));
         *x < vars.count()
             && !is_vector(*x)
@@ -358,7 +370,7 @@ impl Run<'_> {
         };
         let b = Self::first_var(args, 0)?;
         (self.data.def(*d).name() == "OpGetField"
-            && matches!(self.data.def(self.d_nr).variables.tp(b).base(), crate::data::Type::Reference(r, _)
+            && matches!(self.data.body(self.d_nr).variables.tp(b).base(), crate::data::Type::Reference(r, _)
                 if self.data.def(*r).name().starts_with("main_vector<")))
         .then_some(b)
     }
@@ -367,7 +379,7 @@ impl Run<'_> {
     /// (`Codegen::generate_call`, S34), including one a move made never-free.
     pub(super) fn free_not_emitted(&self, x: u16) -> bool {
         x < MEMBER_BASE
-            && (self.data.def(self.d_nr).variables.is_skip_free(x) || self.moved_away.contains(&x))
+            && (self.data.body(self.d_nr).variables.is_skip_free(x) || self.moved_away.contains(&x))
     }
 
     #[expect(
@@ -553,7 +565,7 @@ impl Run<'_> {
     /// `x` views a keyed FIELD, the re-mint clears the record holding that field too.
     /// `LOFT_RECORDS_NO_KEYED_REMINT_ENDS=1` answers no.
     pub(super) fn keyed_remint(&self, x: u16) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         x < vars.count() && !keyed_remint_off() && crate::data::is_keyed(vars.tp(x))
     }
 
@@ -597,7 +609,7 @@ impl Run<'_> {
         // the re-mint through one is the new value the other reads.  A COLLECTION's link is
         // lowered to a plain view of its source (`c = &n` on a `hash` reads `n`'s store), so
         // only a RECORD's re-mint is asked: its links are `&`-typed.
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let is_link =
             |v: u16| v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::RefVar(_));
         let record = x < vars.count()
@@ -725,7 +737,7 @@ impl Run<'_> {
     /// `cleared` hold nothing from here on: a variable handed on, and emptied since, has no value
     /// left for a second hook (`@FR-H-DropOnce`).
     fn hand_offs_emptied(&self, cleared: &[SKey], st: &mut State) {
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let emptied: Vec<u16> = st
             .flags
             .iter()
@@ -826,7 +838,7 @@ impl Run<'_> {
         // from its host) releases a record the host does not hold: it is no drop of the host's
         // store that a return of the host repeats.  `LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP=1`
         // counts it as one.
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let displaced = v < function.count()
             && function
                 .name(v)
@@ -849,7 +861,7 @@ impl Run<'_> {
                 st.dropped_unless.insert((k, unless.clone()));
             }
         }
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let flag = function.var(crate::variables::VarName::made(&format!(
             "__hoff_{}",
             function.name(v)
@@ -867,6 +879,17 @@ impl Run<'_> {
                 self.data.def(d).name()
             ),
         );
+    }
+
+    /// Does the frame release `src` by its type's cascade, with no hand-off flag beside it?
+    fn releases_without_a_flag(&self, src: u16) -> bool {
+        let function = &self.data.body(self.d_nr).variables;
+        src < function.count()
+            && self.data.release_cascade_nr(function.tp(src)) != u32::MAX
+            && function.var(crate::variables::VarName::made(&format!(
+                "__hoff_{}",
+                function.name(src)
+            ))) == u16::MAX
     }
 
     /// The record variable a member copy's source projects out of: `OpGetField(w, …)`, or out of
@@ -896,7 +919,7 @@ impl Run<'_> {
 
     /// The variable holding the stored tuple member `i` of tuple local `t` is a view into.
     fn stored_tuple_viewed(&self, t: u16, i: u16) -> Option<u16> {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         if t >= vars.count() {
             return None;
         }
@@ -916,14 +939,14 @@ impl Run<'_> {
     /// type owns a droppable, has a release function, and declares no `OpCopy` to give the copy
     /// a lease of its own.  `LOFT_RECORDS_NO_LEASE=1` turns it off with the other lease checks.
     fn copy_shares_a_lease(&self, dst: u16) -> bool {
-        let tp = self.data.def(self.d_nr).variables.tp(dst).clone();
+        let tp = self.data.body(self.d_nr).variables.tp(dst).clone();
         self.type_shares_a_lease(&tp)
     }
 
     /// Does an append of what vector `v` holds leave each element's lease with `v` too: they
     /// are records [`Self::copy_shares_a_lease`] answers for?
     fn elements_share_a_lease(&self, v: u16) -> bool {
-        match self.data.def(self.d_nr).variables.tp(v).base() {
+        match self.data.body(self.d_nr).variables.tp(v).base() {
             crate::data::Type::Vector(element, _) => self.type_shares_a_lease(element),
             _ => false,
         }
@@ -958,7 +981,7 @@ impl Run<'_> {
         !self.params.contains(&x)
             && self
                 .data
-                .def(self.d_nr)
+                .body(self.d_nr)
                 .variables
                 .tp(x)
                 .heap_def_nr()
@@ -1001,7 +1024,7 @@ impl Run<'_> {
         if self.free_not_emitted(v) {
             return;
         }
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let tp = function.tp(v).clone();
         // A type with no release function (a closure record that only borrows its captures)
         // holds no lease: its drop site runs nothing.  A collection's release is its own
@@ -1383,8 +1406,8 @@ impl Run<'_> {
             && let Some(src) = args.get(1)
         {
             let (mut s, value) = self.eval(src, st)?;
-            let witness = dst < self.data.def(self.d_nr).variables.count()
-                && self.data.def(self.d_nr).variables.is_skip_free(dst);
+            let witness = dst < self.data.body(self.d_nr).variables.count()
+                && self.data.body(self.d_nr).variables.is_skip_free(dst);
             let bound = if witness {
                 Val {
                     pts: value.pts,
@@ -1591,7 +1614,7 @@ impl Run<'_> {
                 let k = Self::fresh(&mut st, site);
                 let backing = self.is_vector_backing(x);
                 self.sites[site as usize].backing = backing;
-                if (backing || self.data.def(self.d_nr).variables.is_caller_hidden_buf(x))
+                if (backing || self.data.body(self.d_nr).variables.is_caller_hidden_buf(x))
                     && super::placeholder_on()
                 {
                     st.placeholders.insert(k);
@@ -1631,7 +1654,7 @@ impl Run<'_> {
         // use of every store it names, the release after the captured owner's own was a read
         // after the end that no run makes.
         let fn_ref_arg = if let Some(Value::Var(x)) = args.first().map(Value::unspan) {
-            let var_tp = self.data.def(self.d_nr).variables.tp(*x);
+            let var_tp = self.data.body(self.d_nr).variables.tp(*x);
             matches!(var_tp.base(), crate::data::Type::Function(..))
         } else {
             false
@@ -1806,6 +1829,7 @@ impl Run<'_> {
             }
         }
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if def.name().ends_with("_OpDropAll")
             && let Some(w) = Self::first_var(args, 0)
             && Self::is_record(&s, w)
@@ -1847,7 +1871,7 @@ impl Run<'_> {
             // drop's: the detach ahead of it (`OpFnRefDetachShared`) nulls `f` wherever the two
             // share, which the records may not have followed.  A link onto `f`'s variable is not
             // another holder, nor is a closure variable the frame never releases.
-            let function = &self.data.def(self.d_nr).variables;
+            let function = &self.data.body(self.d_nr).variables;
             let records: Vec<SKey> = Self::stores_of(&Self::pts(&s, f))
                 .into_iter()
                 .filter(|k| {
@@ -1931,6 +1955,21 @@ impl Run<'_> {
                 if self.sites[k.site as usize].backing && !into.contains(&k) {
                     s.lease_copied.insert(k, dst);
                 }
+            }
+        }
+        // So does a struct written over another that holds closures: the place's closures are
+        // released as displaced and the copy takes `src`'s over, so `src`'s own cascade is the
+        // second release of one closure (`@FR-L-CapOwn`, loft#3565).  Where a hand-off flag tells
+        // which paths wrote it, the flag's guard spares it.
+        if d == ops.copy_record
+            && let Some(Value::Var(src)) = args.first().map(Value::unspan)
+            && let Some(Value::Block(b)) = args.get(1).map(Value::unspan)
+            && b.name == "displaced_closures"
+            && let Some(host) = self.holder_root(b.operators.last())
+            && self.releases_without_a_flag(*src)
+        {
+            for k in Self::stores_of(&Self::pts(&s, *src)) {
+                s.lease_copied.insert(k, host);
             }
         }
         // A copy's source computed by its argument (a literal built in a work reference and
@@ -2340,7 +2379,7 @@ impl Run<'_> {
                     Self::hand_on_var(&mut s, Self::first_var(args, 2), value);
                 }
                 _ => {
-                    let function = &self.data.def(self.d_nr).variables;
+                    let function = &self.data.body(self.d_nr).variables;
                     let host: BTreeSet<SKey> = vals
                         .first()
                         .map(|h| Self::stores_of(&h.pts).into_iter().collect())
@@ -2566,7 +2605,8 @@ impl Run<'_> {
                 },
             ));
         }
-        let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
+        let bodied =
+            !matches!(def_body.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         // @C180 — a factory's closure shares the arguments it captured (`(L-CapHeap)`): the
         // answer names their stores, so the owner's release before a read through the closure
         // is a read after the end.  `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` reads it as holding none.
@@ -2628,7 +2668,7 @@ impl Run<'_> {
                 // unknown.  Not in a drop function: a cascade's `self` is a parameter too, and
                 // ending what it holds is its job.
                 let relayed = Self::first_var(args, 0).filter(|&w| {
-                    let frame = &self.data.def(self.d_nr).variables;
+                    let frame = &self.data.body(self.d_nr).variables;
                     frame.is_argument(w)
                         && (if frame.label(w) == "__closure" {
                             !crate::env_once!(
@@ -2646,7 +2686,7 @@ impl Run<'_> {
                 {
                     // The closure's slot is followed as the closure record itself, the way its
                     // captures are relayed; another holder's slot names a record of its own.
-                    let frame = &self.data.def(self.d_nr).variables;
+                    let frame = &self.data.body(self.d_nr).variables;
                     let pt = match Self::const_offset(args.get(1)) {
                         Some(off) if frame.label(w) != "__closure" => Pt::Slot(w, off),
                         _ => Pt::Param(w),
@@ -2962,7 +3002,7 @@ impl Run<'_> {
         self.held_by_answer(&mut s, node, d, &val);
         // A callee that fills a hidden buffer gives the store it answers new content, with a
         // lease of its own: a hook run on the value it held before settles nothing now.
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let buffers: BTreeSet<SKey> = args
             .iter()
             .filter_map(|a| match a.unspan() {
@@ -2980,12 +3020,25 @@ impl Run<'_> {
         }
         self.handed_no_buffer(d, args, &s);
         self.buffer_refilled(d, args, &val.pts, &mut s);
+        // A local of the program is such a buffer too, where the call's answer is bound to it
+        // (`a = take(2)`): what `a` held may have moved, and the answer has a lease of its own.
+        let handed = self
+            .data
+            .def(d)
+            .hidden_return_buffer_attr()
+            .and_then(|a| args.get(a))
+            .and_then(|a| match a.unspan() {
+                Value::Var(b) => Some(Self::stores_of(&Self::pts(&s, *b))),
+                _ => None,
+            })
+            .unwrap_or_default();
         for k in Self::stores_of(&val.pts) {
-            if buffers.contains(&k) {
+            if buffers.contains(&k) || handed.contains(&k) {
                 s.dropped.remove(&k);
                 s.dropped_must.remove(&k);
                 s.hooked_this_pass.retain(|(h, _)| *h != k);
                 s.dropped_unless.retain(|(x, _)| *x != k);
+                s.lease_copied.remove(&k);
             }
         }
         self.call_write_backs(&mut s, d, args);
@@ -3162,7 +3215,7 @@ impl Run<'_> {
                     .any(|k| host.contains(k))
             })
             .collect();
-        let count = self.data.def(self.d_nr).variables.count();
+        let count = self.data.body(self.d_nr).variables.count();
         for w in built {
             s.stale_records.insert(w);
             self.end_slots(s, w, "its cascade");
@@ -3249,7 +3302,7 @@ impl Run<'_> {
     /// layout names, so a field read answers every field's type: a caller acts where they agree.
     fn place_types(&self, place: &Value) -> Vec<crate::data::Type> {
         use crate::data::Type;
-        let frame = &self.data.def(self.d_nr).variables;
+        let frame = &self.data.body(self.d_nr).variables;
         let peel = |t: &Type| match t.base() {
             Type::RefVar(inner) => inner.base().clone(),
             t => t.clone(),
@@ -3331,12 +3384,13 @@ fn rewrites_fn_field(data: &Data, d: u32, i: usize, depth: u8) -> bool {
         return false;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     if i >= def.attributes.len() || def.is_operator() || data.is_drop_function(d) {
         return false;
     }
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     let p = i as u16;
-    def.code.any_node(&mut |n| match n.unspan() {
+    def_body.code.any_node(&mut |n| match n.unspan() {
         Value::Set(x, rhs) => {
             (*x as usize) < vars.count() as usize
                 && vars.name(*x).starts_with("___oldrec")
@@ -3352,7 +3406,7 @@ fn rewrites_fn_field(data: &Data, d: u32, i: usize, depth: u8) -> bool {
 
 /// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag` (`@PLN219`)?
 fn is_slot_cell(data: &Data, d_nr: u32, w: u16) -> bool {
-    data.def(d_nr).code.any_node(&mut |n| {
+    data.body(d_nr).code.any_node(&mut |n| {
         matches!(n.unspan(), Value::Set(v, rhs) if *v == w
             && matches!(rhs.unspan(), Value::Call(op, _) if data.def(*op).name() == "OpSlotTag"))
     })
@@ -3411,18 +3465,19 @@ fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
         return WriteBack::None;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
         return WriteBack::None;
     };
     if !fresh_write_target(data, d, p) {
         return WriteBack::None;
     }
-    if def
+    if def_body
         .code
         .any_node(&mut |n| fresh_write_or_forward(data, d, p, n, depth, false))
     {
         WriteBack::Maybe
-    } else if def
+    } else if def_body
         .code
         .any_node(&mut |n| fresh_write_or_forward(data, d, p, n, depth, true))
     {
@@ -3438,17 +3493,18 @@ pub(super) fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) 
         return false;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
         return false;
     };
-    let crate::data::Type::RefVar(inner) = def.variables.tp(p).base() else {
+    let crate::data::Type::RefVar(inner) = def_body.variables.tp(p).base() else {
         return false;
     };
     if !crate::data::is_keyed(inner.base()) {
         return false;
     }
     let mut hit = false;
-    def.code.walk(&mut |n| {
+    def_body.code.walk(&mut |n| {
         if hit {
             return;
         }
@@ -3489,7 +3545,7 @@ fn views_an_element(data: &Data, a: &Value) -> bool {
 /// Is parameter `j` of `d` a view of a heap value (a record, a vector, a struct enum), not a
 /// `&` link and not a scalar copy?
 fn heap_view_param(data: &Data, d: u32, j: usize) -> bool {
-    let vars = &data.def(d).variables;
+    let vars = &data.body(d).variables;
     let Ok(q) = u16::try_from(j) else {
         return false;
     };
@@ -3513,7 +3569,7 @@ fn reads_param_after_write(data: &Data, callee: u32, written: usize, read: usize
     let (Ok(written), Ok(read)) = (u16::try_from(written), u16::try_from(read)) else {
         return false;
     };
-    let Value::Block(body) = data.def(callee).code.unspan() else {
+    let Value::Block(body) = data.body(callee).code.unspan() else {
         return false;
     };
     let names = |op: u32, name: &str| data.def(op).name() == name;
@@ -3541,7 +3597,7 @@ fn reads_param_after_write(data: &Data, callee: u32, written: usize, read: usize
 
 /// Is parameter `p` of `d` a `&` link to a store a whole write can replace?
 fn fresh_write_target(data: &Data, d: u32, p: u16) -> bool {
-    let vars = &data.def(d).variables;
+    let vars = &data.body(d).variables;
     if !vars.is_argument(p) {
         return false;
     }
@@ -3589,7 +3645,7 @@ fn fresh_write_or_forward(
     }
     if let Value::Call(callee, args) = op.unspan()
         && (*callee as usize) < data.definitions.len()
-        && !matches!(data.def(*callee).code.unspan(), Value::Null)
+        && !matches!(data.body(*callee).code.unspan(), Value::Null)
         && !data.def(*callee).name().starts_with("Op")
     {
         return args.iter().enumerate().any(|(j, a)| {
@@ -3608,13 +3664,14 @@ fn fresh_write_or_forward(
 
 fn top_write_back_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
     let def = data.def(d);
+    let def_body = data.body(d);
     let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
         return WriteBack::None;
     };
     if !fresh_write_target(data, d, p) {
         return WriteBack::None;
     }
-    let ops = match def.code.unspan() {
+    let ops = match def_body.code.unspan() {
         Value::Block(b) => &b.operators,
         _ => return WriteBack::None,
     };
@@ -3638,7 +3695,7 @@ fn top_write_back_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
         }
         if let Value::Call(callee, args) = op.unspan()
             && (*callee as usize) < data.definitions.len()
-            && !matches!(data.def(*callee).code.unspan(), Value::Null)
+            && !matches!(data.body(*callee).code.unspan(), Value::Null)
             && !data.def(*callee).name().starts_with("Op")
         {
             for (j, a) in args.iter().enumerate() {
@@ -3685,19 +3742,7 @@ impl Run<'_> {
             }
             // A closure the answer keeps on every exit goes on for as long as the answer does.
             let kept = Self::answer_keeps(self.data, d, i);
-            for k in Self::stores_of(&v.pts) {
-                if let Some(info) = s.stores.get_mut(&k)
-                    && info.status & LIVE != 0
-                {
-                    let live = std::mem::take(&mut info.live);
-                    info.status = (info.status & !LIVE) | HANDED;
-                    if !kept {
-                        info.ended = live;
-                        info.status |= ENDED;
-                    }
-                    info.alts.clear();
-                }
-            }
+            Self::ended_by_call(v, kept, s);
             if handed_captures()
                 && matches!(
                     def.attributes().get(i).map(|a| a.typedef.base()),
@@ -3705,6 +3750,61 @@ impl Run<'_> {
                 )
             {
                 Self::hand_on(s, v);
+            }
+        }
+    }
+
+    /// `@FR-L-CapOwn` — a closure a call through a function value hands over (`variants::by_value`)
+    /// is the callee's: which function that is nothing says, so its store may end in the call.
+    pub(super) fn take_handed(args: &[Value], vals: &[Val], s: &mut State) {
+        for (a, v) in args.iter().zip(vals) {
+            if crate::variants::by_value::is_handed(a) {
+                Self::ended_by_call(v, false, s);
+                if handed_captures() {
+                    Self::hand_on(s, v);
+                }
+            }
+        }
+    }
+
+    /// `@FR-L-CapOwn` — the stores of the closures the call through `g` is only lent: its answer
+    /// may hold them, whichever function `g` is.  `LOFT_RECORDS_NO_LENT_CLOSURES=1` names none.
+    pub(super) fn lent_to(&mut self, g: u16, args: &[Value], vals: &[Val]) -> Pts {
+        let taken =
+            crate::variants::by_value::taken_through(&self.data.body(self.d_nr).variables, g);
+        if taken == 0
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_LENT_CLOSURES").is_some())
+        {
+            return Pts::new();
+        }
+        let pts: Pts = args
+            .iter()
+            .zip(vals)
+            .take(64)
+            .enumerate()
+            .filter(|(i, (a, _))| taken & (1 << i) != 0 && !crate::variants::by_value::is_handed(a))
+            .flat_map(|(_, (_, v))| v.pts.iter().copied())
+            .filter(|p| *p != Pt::Null)
+            .collect();
+        for k in Self::stores_of(&pts) {
+            self.factory_shared.insert(k.site);
+        }
+        pts
+    }
+
+    /// The stores of `v` are the callee's from this call on; `kept`: its answer holds them.
+    fn ended_by_call(v: &Val, kept: bool, s: &mut State) {
+        for k in Self::stores_of(&v.pts) {
+            if let Some(info) = s.stores.get_mut(&k)
+                && info.status & LIVE != 0
+            {
+                let live = std::mem::take(&mut info.live);
+                info.status = (info.status & !LIVE) | HANDED;
+                if !kept {
+                    info.ended = live;
+                    info.status |= ENDED;
+                }
+                info.alts.clear();
             }
         }
     }

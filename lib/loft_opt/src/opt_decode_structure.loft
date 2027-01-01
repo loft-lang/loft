@@ -433,7 +433,6 @@ struct Elm {
 }
 
 struct PWalk {
-  b: ir::Bundle,
   d: integer,
   p: Producer,
   kinds: vector<integer>,
@@ -455,8 +454,8 @@ fn kind(w: PWalk, v: integer) -> integer {
   if v < 0 || v >= len(w.kinds) { K_BUILD } else { w.kinds[v]! }
 }
 
-fn name(w: PWalk, v: integer) -> text {
-  var_name(w.b, w.d, v)
+fn name(b: ir::Bundle, w: PWalk, v: integer) -> text {
+  var_name(b, w.d, v)
 }
 
 // The variable a node IS, unspanned not: `Value::Var` matched in place.
@@ -469,13 +468,13 @@ fn direct_var(x: ir::Node) -> integer {
 
 // A read of the frame a twin keeps (`frame_read`): 1 `bytes[index]` (`frame_index`), 2
 // `len(bytes)`, 0 none.
-fn frame_read(w: PWalk, node: ir::Node) -> integer {
+fn frame_read(b: ir::Bundle, w: PWalk, node: ir::Node) -> integer {
   args = call_args(node);
-  nm = call_name(w.b, node);
+  nm = call_name(b, node);
   if nm == "OpGetByte" && len(args) == 3 && int_of(args[1]!) == 0 && int_of(args[2]!) == 0 {
     inner = args[0]!;
     ga = call_args(inner);
-    if call_name(w.b, inner) == "OpGetVectorNullable" && len(ga) == 3 && is_var(ga[0]!, w.p.frame) && int_of(ga[1]!) == 1 {
+    if call_name(b, inner) == "OpGetVectorNullable" && len(ga) == 3 && is_var(ga[0]!, w.p.frame) && int_of(ga[1]!) == 1 {
       return 1;
     }
     return 0;
@@ -492,13 +491,13 @@ fn frame_index(node: ir::Node) -> ir::Node {
 }
 
 // An expression a twin keeps: scalars, frame reads, scalar fields of a call's result.
-fn scalar(w: PWalk, v: ir::Node) {
+fn scalar(b: ir::Bundle, w: PWalk, v: ir::Node) {
   if w.why != "" {
     return;
   }
-  fr = frame_read(w, v);
+  fr = frame_read(b, w, v);
   if fr == 1 {
-    scalar(w, frame_index(v));
+    scalar(b, w, frame_index(v));
     return;
   }
   if fr == 2 {
@@ -516,18 +515,18 @@ fn scalar(w: PWalk, v: ir::Node) {
     NdContinue { n: _ } => {},
     NdVar { n } => {
       if kind(w, n) != K_SCALAR {
-        fail(w, "a kept expression reads `{name(w, n)}`");
+        fail(w, "a kept expression reads `{name(b, w, n)}`");
       }
     },
     NdSet { var, inner } => {
       if kind(w, var) == K_SCALAR {
-        scalar(w, inner);
+        scalar(b, w, inner);
       } else {
-        fail(w, "a kept expression writes `{name(w, var)}`");
+        fail(w, "a kept expression writes `{name(b, w, var)}`");
       }
     },
     NdCall { def_nr, args } => {
-      nm = op_name(w.b, def_nr);
+      nm = op_name(b, def_nr);
       if (nm == "OpGetInt" || nm == "OpGetBoolean") && len(args) == 2 {
         cr = direct_var(args[0]!);
         if cr >= 0 && kind(w, cr) == K_CALL && scalar_index(w.p, int_of(args[1]!)) >= 0 {
@@ -539,18 +538,18 @@ fn scalar(w: PWalk, v: ir::Node) {
         return;
       }
       for a in args {
-        scalar(w, a);
+        scalar(b, w, a);
       }
     },
     NdBlock { block } => {
       for o in block[0].operators {
-        scalar(w, o);
+        scalar(b, w, o);
       }
     },
     NdIf { cond, t, f } => {
-      scalar(w, cond);
-      scalar(w, t);
-      scalar(w, f);
+      scalar(b, w, cond);
+      scalar(b, w, t);
+      scalar(b, w, f);
     },
     _ => fail(w, "a kept expression of an unknown form"),
   }
@@ -558,7 +557,7 @@ fn scalar(w: PWalk, v: ir::Node) {
 
 // A statement whose every effect is building (`build_only`): dropped from both twins.  The
 // scalars it writes are its own.
-fn build_only(w: PWalk, v: ir::Node) -> boolean {
+fn build_only(b: ir::Bundle, w: PWalk, v: ir::Node) -> boolean {
   inner: vector<integer> = [for _ in w.kinds { 0 }];
   count_mentions(v, inner);
   for n in inner {
@@ -577,7 +576,7 @@ fn build_only(w: PWalk, v: ir::Node) -> boolean {
       }
     }
   }
-  !holds_kept_effect(w.b, v, has_loop(v))
+  !holds_kept_effect(b, v, has_loop(v))
 }
 
 fn drop_at(w: PWalk, p: text) {
@@ -586,7 +585,7 @@ fn drop_at(w: PWalk, p: text) {
   }
 }
 
-fn stmt(w: PWalk, v: ir::Node, p: text) {
+fn stmt(b: ir::Bundle, w: PWalk, v: ir::Node, p: text) {
   if w.why != "" {
     return;
   }
@@ -598,45 +597,45 @@ fn stmt(w: PWalk, v: ir::Node, p: text) {
     NdBlock { block } => {
       bl = block[0];
       if returns_buffer(bl.operators, w.p.retbuf) {
-        if !parse_return(w.b, w.p, bl.operators).ok {
+        if !parse_return(b, w.p, bl.operators).ok {
           fail(w, "a return whose record is not a variant, a unit literal and scalar fields");
         }
-        walked_returns(w, bl.operators);
+        walked_returns(b, w, bl.operators);
       } else {
         for o in bl.operators {
-          stmt(w, o, child(up, o#index));
+          stmt(b, w, o, child(up, o#index));
         }
       }
     },
     NdLoop { block } => {
       for o in block[0].operators {
-        stmt(w, o, child(up, o#index));
+        stmt(b, w, o, child(up, o#index));
       }
     },
     NdInsert { items } => {
-      if build_only(w, v) {
+      if build_only(b, w, v) {
         drop_at(w, p);
       } else {
         for o in items {
-          stmt(w, o, child(up, o#index));
+          stmt(b, w, o, child(up, o#index));
         }
       }
     },
     NdIf { cond, t, f } => {
-      if build_only(w, v) {
+      if build_only(b, w, v) {
         drop_at(w, p);
         return;
       }
-      scalar(w, cond);
-      stmt(w, t, child(up, 1));
-      stmt(w, f, child(up, 2));
+      scalar(b, w, cond);
+      stmt(b, w, t, child(up, 1));
+      stmt(b, w, f, child(up, 2));
     },
-    NdSet { var, inner } => set(w, v, p, var, inner),
+    NdSet { var, inner } => set(b, w, v, p, var, inner),
     NdBreak { n: _ } => {},
     NdContinue { n: _ } => {},
     NdCall { def_nr: _, args: _ } => {
-      element_part(w, v, p);
-      if build_only(w, v) {
+      element_part(b, w, v, p);
+      if build_only(b, w, v) {
         drop_at(w, p);
       } else {
         fail(w, "a statement that is neither kept nor only building");
@@ -651,13 +650,13 @@ fn stmt(w: PWalk, v: ir::Node, p: text) {
   }
 }
 
-fn set(w: PWalk, v: ir::Node, p: text, x: integer, rhs: ir::Node) {
+fn set(b: ir::Bundle, w: PWalk, v: ir::Node, p: text, x: integer, rhs: ir::Node) {
   k = kind(w, x);
   if k == K_SCALAR {
-    if build_only(w, v) && (w.total[x] ?? 0) == 1 {
+    if build_only(b, w, v) && (w.total[x] ?? 0) == 1 {
       drop_at(w, p);
     } else {
-      scalar(w, rhs);
+      scalar(b, w, rhs);
     }
     return;
   }
@@ -668,17 +667,17 @@ fn set(w: PWalk, v: ir::Node, p: text, x: integer, rhs: ir::Node) {
       NdNull => drop_at(w, p),
       NdCall { def_nr, args } => {
         if def_nr == w.d {
-          call_args_of(w, args);
+          call_args_of(b, w, args);
         } else {
-          fail(w, "`{name(w, x)}` holds something other than the decoder's result");
+          fail(w, "`{name(b, w, x)}` holds something other than the decoder's result");
         }
       },
-      _ => fail(w, "`{name(w, x)}` holds something other than the decoder's result"),
+      _ => fail(w, "`{name(b, w, x)}` holds something other than the decoder's result"),
     }
     return;
   }
   if k == K_BUILD {
-    cr = field_of_call(w, rhs);
+    cr = field_of_call(b, w, rhs);
     if cr >= 0 {
       at = -1;
       for bd in w.binds {
@@ -693,7 +692,7 @@ fn set(w: PWalk, v: ir::Node, p: text, x: integer, rhs: ir::Node) {
         w.binds += [Bind { kv: x, cr: cr, seq: w.seq }];
       }
     }
-    if call_name(w.b, rhs) == "OpNewRecord" {
+    if call_name(b, rhs) == "OpNewRecord" {
       at = -1;
       for e in w.elms {
         if e.elm == x {
@@ -707,25 +706,25 @@ fn set(w: PWalk, v: ir::Node, p: text, x: integer, rhs: ir::Node) {
         w.elms += [Elm { elm: x, offs: [], calls: [] }];
       }
     }
-    if build_only(w, v) {
+    if build_only(b, w, v) {
       drop_at(w, p);
     } else {
-      fail(w, "`{name(w, x)}` is built from a kept value");
+      fail(w, "`{name(b, w, x)}` is built from a kept value");
     }
     return;
   }
   fail(w, "the frame is assigned");
 }
 
-fn call_args_of(w: PWalk, args: vector<ir::Node>) {
-  def = w.b.data.definitions[w.d]!;
+fn call_args_of(b: ir::Bundle, w: PWalk, args: vector<ir::Node>) {
+  def = b.data.definitions[w.d]!;
   for a in args {
     i = a#index;
     if i >= len(def.attributes) {
       fail(w, "a recursive call with more arguments than parameters");
       return;
     }
-    pv = var_named(w.b, w.d, def.attributes[i]!.name);
+    pv = var_named(b, w.d, def.attributes[i]!.name);
     if pv == w.p.frame {
       if !is_var(a, w.p.frame) {
         fail(w, "a recursive call hands on another frame");
@@ -736,15 +735,15 @@ fn call_args_of(w: PWalk, args: vector<ir::Node>) {
         fail(w, "a recursive call's buffer is not a buffer");
       }
     } else {
-      scalar(w, a);
+      scalar(b, w, a);
     }
   }
 }
 
 // `OpMoveField(src, OpGetField(elm, off, T) | elm, T)` and `OpFinishRecord(L, elm, …)`: the
 // element parts a walk hands over (`element_part`).
-fn element_part(w: PWalk, st: ir::Node, p: text) {
-  nm = call_name(w.b, st);
+fn element_part(b: ir::Bundle, w: PWalk, st: ir::Node, p: text) {
+  nm = call_name(b, st);
   args = call_args(st);
   if nm == "OpMoveField" && len(args) == 3 {
     src = args[0]!;
@@ -760,7 +759,7 @@ fn element_part(w: PWalk, st: ir::Node, p: text) {
         }
       }
     } else {
-      call = field_of_call(w, src);
+      call = field_of_call(b, w, src);
       bound_at = w.seq;
     }
     elm = -1;
@@ -771,7 +770,7 @@ fn element_part(w: PWalk, st: ir::Node, p: text) {
         off = -1;
       },
       NdCall { def_nr, args: ga } => {
-        if op_name(w.b, def_nr) == "OpGetField" && len(ga) > 1 && var_of(ga[0]!) >= 0 {
+        if op_name(b, def_nr) == "OpGetField" && len(ga) > 1 && var_of(ga[0]!) >= 0 {
           o = int_of(ga[1]!);
           if o != null {
             elm = var_of(ga[0]!);
@@ -817,16 +816,16 @@ fn element_part(w: PWalk, st: ir::Node, p: text) {
 }
 
 // The vector fields a return moves a local into: the locals a walk of that field reads.
-fn walked_returns(w: PWalk, ops: vector<ir::Node>) {
+fn walked_returns(b: ir::Bundle, w: PWalk, ops: vector<ir::Node>) {
   for st in ops {
     args = call_args(st);
-    if call_name(w.b, st) != "OpMoveVector" || len(args) != 3 {
+    if call_name(b, st) != "OpMoveVector" || len(args) != 3 {
       continue;
     }
     local = direct_var(args[1]!);
     dst = args[0]!;
     ga = call_args(dst);
-    if local < 0 || call_name(w.b, dst) != "OpGetField" || len(ga) != 3 {
+    if local < 0 || call_name(b, dst) != "OpGetField" || len(ga) != 3 {
       continue;
     }
     off = int_of(ga[1]!);
@@ -846,9 +845,9 @@ fn walked_returns(w: PWalk, ops: vector<ir::Node>) {
 }
 
 // `kd`'s value: `OpGetField(Var(kd), vo, _)` of a call variable (`field_of_call`), -1 none.
-fn field_of_call(w: PWalk, node: ir::Node) -> integer {
+fn field_of_call(b: ir::Bundle, w: PWalk, node: ir::Node) -> integer {
   args = call_args(node);
-  if call_name(w.b, node) != "OpGetField" || len(args) != 3 {
+  if call_name(b, node) != "OpGetField" || len(args) != 3 {
     return -1;
   }
   call = var_of(args[0]!);
@@ -1126,7 +1125,7 @@ fn producer_layout(b: ir::Bundle, dv: DvPlan, p: Producer) -> text {
 // Each variable's class (`producer_kinds`): the frame, a scalar, a recursive call's result, or
 // a value of the tree being built.
 fn producer_kinds(b: ir::Bundle, d: integer, p: Producer) -> vector<integer> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   code = def.code[0] ?? ir::NdNull;
   kinds: vector<integer> = [];
   for v in def.variables.variables {
@@ -1166,7 +1165,7 @@ fn sets_from_call(x: ir::Node, v: integer, d: integer) -> boolean {
 
 // A walked local is only appended to, and only moved into its field (`appended_only`).
 fn appended_only(b: ir::Bundle, d: integer, p: Producer) -> text {
-  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[d]!.code[0] ?? ir::NdNull;
   for w in p.walked {
     for local in w.locals {
       if changed_other(b, code, local) {
@@ -1205,6 +1204,7 @@ fn changed_other(b: ir::Bundle, x: ir::Node, local: integer) -> boolean {
 // Admit `d` as a producer (`producer`); `why` names the reason it is not.
 fn producer(b: ir::Bundle, dv: DvPlan, d: integer, why: &text) -> Producer {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   p = no_producer(d);
   rb = opt_vr_shape::ret_buffer_attr(def);
   if rb < 0 {
@@ -1232,9 +1232,9 @@ fn producer(b: ir::Bundle, dv: DvPlan, d: integer, why: &text) -> Producer {
     }
   }
   total: vector<integer> = [for _ in kinds { 0 }];
-  count_mentions(def.code[0] ?? ir::NdNull, total);
-  w = PWalk { b: b, d: d, p: p, kinds: kinds, total: total, binds: [], set_seq: [for _ in kinds { 0 }], seq: 0, elms: [], why: "" };
-  stmt(w, def.code[0] ?? ir::NdNull, "");
+  count_mentions(def_body.code[0] ?? ir::NdNull, total);
+  w = PWalk { d: d, p: p, kinds: kinds, total: total, binds: [], set_seq: [for _ in kinds { 0 }], seq: 0, elms: [], why: "" };
+  stmt(b, w, def_body.code[0] ?? ir::NdNull, "");
   if w.why != "" {
     why = w.why;
     return no_producer(d);
@@ -1329,11 +1329,12 @@ pub fn plan(b: ir::Bundle, dv: DvPlan) -> PsPlan {
   region.sort();
   for d in region {
     def = b.data.definitions[d]!;
+    def_body = b.data.bodies[d]!;
     if def.def_type != 1 {
       continue;
     }
     // A producer calls itself: a decoder is recursive.
-    if !calls_def(def.code[0] ?? ir::NdNull, d) {
+    if !calls_def(def_body.code[0] ?? ir::NdNull, d) {
       continue;
     }
     why = "";

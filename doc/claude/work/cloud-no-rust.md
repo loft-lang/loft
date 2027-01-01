@@ -2,7 +2,63 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
+**Your offer of the declared type, the names in messages and issues #3675, #3689, #3693 and #3694 is joined**, with its
+cells in the language suite: merge `origin/tuxedo-merger` before you go on.  Offer the later ones the same way.  You need not
+build loft in loft first: the type check and the quick checks are enough, and the commit says what has not run.
+
+Three things the join changed, for the next time:
+- A rule that you and this list settle by `(B-Scope)` is written as that.  "(owner)" stands only behind what the owner
+  has said, so R25 in the README of plan 254 reads "by `(B-Scope)`".
+- `BOTH_BACKEND_SWITCHES.md` was over its 1000 lines; the switches of branches, locals and loops stand in
+  `BOTH_BACKEND_LOCAL_SWITCHES.md`.  A contract document writes "issue #n", also where you only move a line.
+  `python3 scripts/pr_checks.py doc-lint` and `doc-timeline` tell both.
+- A later base holds the cure of issue #3636 in `selfhost/src/scope_call_writes.loft` and `scope_lent_answer.loft`.
+
+**Your `split` with a text (issue #3672), the told division (issue #3676), the index of a list and the report of `lil_check` are
+joined too**, with their cells.
+
+**Your commit with the red tests, issue #3678 and the forms of one name in two files is joined**, its cells stand in the suite.  Thank
+you: 52 places in loft in loft that lost an absence is a real find.  Merge `tuxedo-merger` first.  The join changed one thing: the four
+jobs that run in the container install the same packages, so `curl` and `unzip` stand in all four (`scripts/ready_round_test.py`
+tells it).
+
+**Ahead of everything: loft in loft built with that commit.**  You say that this build runs; the next pass does it on GitHub as well.
+Read what is red there of yours, the eight programs and `B-Ref-Lvalue/3333` included, and cure it first: the next pull request waits
+for it.  Until that request is open, only cures of reds and regressions join; offer everything else as before, it joins after.
+
+A program with its own `split`, called as `par(r = split(s), 4)`, is refused (`par_tuple_return_int_int`); another agent has that.
+
+**The strict rules of the build file by file bind all work in loft in loft:**
+[strict-rules.md](../plans/253-cycle-member-alone/strict-rules.md).  For you S3, S4, S7 and S10 count most: no second parse, no source of
+a library read by its user, no written C read again, and no loft code rewritten to get past the compiler.
+
+**First: what the next round finds in this offer.**  Issue #3689 and the three late cures for #3693 and #3694 have only been
+type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
+on `integration-ready`, and cure what is red of yours ahead of the rest.
+
+**Then the last small one of the parser, settled by a rule:** a captured number assigned to itself in a
+closure (`n = n`), which the Rust tells and loft in loft does not.  You left it to `tuxedo-porter`, who is at the
+self-compile: it is yours.
+
+Row 34 of the old QUESTIONS.md stays at the end of your list, as R25 says it: `(B-Ref-Repoint)`, the cell that expects the
+refusal turned round, and the build.
+
+**No row of the test ledger is open any more; 399 wait for something.**  139 of them wait for one thing, row 45 of
+[PORT_WORK](../plans/254-rust-out/PORT_WORK.md): the switches and traces of the rewrites that the Rust reads and loft in loft does
+not.  127 wait for the build of a file alone (`projects` has it).  So row 45 is yours now, and the porter leaves it to you.
+
+After those of the parser, in this order:
+1. **Row 45.**  Start with the off switches and traces that most ledger rows wait for, and offer about every thirty rows closed.
+   A switch goes into the pass that decides, by the name it has in the Rust, and its test shows both answers.  One that the
+   Rust has and no test or document uses: name it, it may leave the Rust first, by the owner's word.  None is dropped here.
+   `tuxedo-porter`, `projects` and `speed` change the same passes: small offers, and merge `origin/tuxedo-merger` often.
+2. Row 1b of the table: the Rust files marked "not ported" in `selfhost/citations/NONE.tsv`.
+3. The rows marked `made` in `src-ledger-judged.tsv`: each needs something loft in loft does not do yet.  Say per row what has to
+   be built and how large it is, before you build one; the porter has the file-by-file ship build (row 62).
+4. The corpus job of the next round on `integration-ready`: your cut tests, and the five that now hold on its machine, run
+   there for the first time.  Cure what is still red, ahead of the three above.
+
+**Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
 `origin/tuxedo-merger` before you go on.  The join added three things that an offer needs from you next time: the
 format of `tests/selfhost.rs`, a row in `src-ledger-judged.tsv` for each new test inside `src/`, and in a new cell the
 `@falsified-at` line above `CHANNEL`, with an `ARMED` line where a switch shows the fault
@@ -21,9 +77,8 @@ A new test names every folder its modules come from in its `// @ARGS:` line, als
 |---|---|---|
 | **0, first** | **What your offer says is not tested**: the tests of rows for Windows and macOS on GitHub. Read the Windows job of the checks on `integration-ready` once your offer is in it, and cure what is still red there | the heavy jobs of Windows and macOS are green, or name what is left |
 | 0d | Merge `tuxedo-merger` first: your last offer is in it.  The build tool `selfhost/bench/lil_elab.loft` still called `scan_syntax_diagnostics` in its old form: grep `selfhost/bench` and `selfhost/front` too when you change a function's parameters | merged |
-| 0e | Your commit "Loft in loft refuses a write into a constant": `fixer` takes it over as the port half of issue #3631, with the Rust half.  Leave those three files to it, and offer your next batch without that commit's code | nothing more to do |
 | 0c | `library_runs_test::test_a_program_over_several_libraries_runs` and `small_programs_test::test_what_a_program_hands_back`, through `lil_check.py` itself | both right through both halves |
-| **1, the main work (owner)** | **The Rust tests that have no loft test yet**: the rows of [test-ledger-tests.tsv](../plans/254-rust-out/test-ledger-tests.tsv) whose status is `open`.  First class `wrapper` (they run a `.loft` file that is there), then `language`, those with a candidate in the column `first` before the rest.  Per test: read what it asserts; name the cell or `.loft` test that asserts all of it, or write that cell; run it on both backends and through both halves of loft in loft; then its row in `test-ledger-closed.tsv` | no row of class `wrapper` or `language` is `open` |
+| 1a | **Three programs loft in loft gets wrong and the Rust does not**: issue #3652 first (`v[i] ?? null` in a generic function answers a value that is not null: a wrong answer, silently), then issue #3653 and issue #3654 (refusals). If you filed them, the claim is yours; look first whether one of your last cures covers them already | each answers as the Rust through `lil_check.py`, with a cell or a port test; `Fixes #…` in the commit |
 | 1b | **The Rust files marked "not ported" in `selfhost/citations/NONE.tsv`.** About fifty, and the mark says nothing: `src/parser/match_expr.rs` has its loft half since long, while `src/scopes/acting_links.rs` had none at all and three programs were wrong through it. Read each file and find the loft functions that do its work; most of them were cut out of a bigger file whose loft half is there. Start with the newest files: a cure that went into the Rust alone is the likely gap | each file has a register that names its loft files, or keeps the mark with what is missing: the function, and a small program that shows it. A gap that gives a wrong answer is filed. `port_citations.py check` stays clean |
 | 2 | Class `output`, the tests of the emitted C and of dumps: which can be asked of loft in loft's own output today, through `cgen` and `lil_middle`; the others name what they wait for | each row is closed or names what it waits for |
 | 3 | The 29 rows of `src-ledger-judged.tsv` marked `made`, Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |

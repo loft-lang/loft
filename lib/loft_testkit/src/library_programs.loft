@@ -1,0 +1,111 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F16 — the programs of several files beside `tests/lib`, each run by the loft a test runs on: what is
+// imported, by which name and from which of two libraries, what a file sees of one that is still being read,
+// and what a mistake in it is told.  `said/library_programs.txt` holds each program, its exit code, and what
+// it says; a line of a diagnostic is held by its level, its code, its words and its place, without the
+// directory.  The tests are `selfhost/tests/library_programs_test.loft`, `library_programs_built_test.loft` and
+// `library_refusals_test.loft`.
+
+use process;
+use said;
+
+// `tests/lib`, from the directory this test runs in or one above it.
+pub fn programs() -> text {
+  at = ".";
+  for _ in 0..6 {
+    if exists("{at}/tests/lib/importlib.loft") { return "{at}/tests/lib"; }
+    at = "{at}/..";
+  }
+  ""
+}
+
+// `word` without the directory of a file it names, and without the line and column behind that file.
+fn bare(told: text) -> text {
+  word = if told.contains(".loft") { told.replace("\\", "/") } else { told };
+  cut = word.rfind("/") ?? -1;
+  if cut < 0 { return word; }
+  name = word[cut + 1..size(word)];
+  end = name.find(".loft:") ?? -1;
+  if end < 0 { name } else { name[0..end + 5] }
+}
+
+// A line as it is held: its words, and for a diagnostic the file and the line it is said at.
+fn held(line: text) -> text {
+  at = line.rfind(" at ") ?? -1;
+  place = "";
+  said = line;
+  if at > 0 && line[at..size(line)].contains(".loft:") {
+    // (A drive has a colon of its own.)
+    from = if line[at + 5..size(line)].starts_with(":\\") { at + 6 } else { at + 4 };
+    parts = line[from..size(line)].split(':');
+    if len(parts) >= 3 {
+      place = " at {bare(parts[0]!)}:{parts[1]!}";
+      said = line[0..at];
+    }
+  }
+  "{[for w in said.split(' ') { bare(w) }].join(" ")}{place}"
+}
+
+fn told(program: text, how: text) -> text {
+  at = programs();
+  c: process::Command = "env LOFT_ERRORS=compact {process::path(said::beside())} {process::flag(how)} {process::flag("--lib")} {process::path(at)} {process::path("{at}/{program}")}";
+  r = c.run(timeout: 60000);
+  out = "exit {r.code}\n";
+  for l in "{r.stdout}\n{r.stderr}".split('\n') {
+    line = held(l);
+    if line.trim() != "" && !out.contains("{line}\n") { out += "{line}\n"; }
+  }
+  out
+}
+
+// The programs that end well where `runs`, else those that are refused: each run in the way `how`, and what it says is
+// what is held of it.  Of `parts` parts it takes `part`, and answers how many programs that were.
+pub fn say_what_is_held(runs: boolean, how: text, part: integer = 0, parts: integer = 1) -> integer {
+  assert(programs() != "", "tests/lib is found");
+  list = file("said/library_programs.txt").content() ?? file("selfhost/tests/said/library_programs.txt").content() ?? "";
+  wrong = "";
+  at = 0;
+  seen = 0;
+  for block in list.split("\n\n") {
+    if !block.starts_with("= ") { continue; }
+    first = block.find("\n") ?? 0;
+    program = block[2..first];
+    want = "{block[first + 1..size(block)].trim()}\n";
+    if want.starts_with("exit 0") != runs { continue; }
+    at += 1;
+    if at % parts != part { continue; }
+    seen += 1;
+    got = told(program, how);
+    // (The words held are all there; what the version of loft is stands as `%`.  One behind `? ` only
+    // follows from the mistake above it, and may be left out.)
+    lines = got.split('\n');
+    left = 0;
+    for held_line in want.split('\n') {
+      w = if held_line.starts_with("? ") { held_line[2..] } else { held_line };
+      ends = w.split("%");
+      ok = len([for l in lines if l == w || (len(ends) == 2 && l.starts_with(ends[0]!) && l.ends_with(ends[1]!)) { 1 }]) > 0;
+      if !ok && w != held_line {
+        left += 1;
+      } else if !ok {
+        wrong += "{program} {how}: no `{w}` in\n{got}\n";
+      }
+    }
+    if len(lines) + left != len(want.split('\n')) { wrong += "{program} {how}: more, or less, than\n{want}but\n{got}\n"; }
+  }
+  assert(wrong == "", "{seen} programs, not as held:\n{wrong}");
+  seen
+}
+
+// Library `name` of `tests/fixtures/libs` passes its `count` tests, run by its directory, as its author runs it.  (Built
+// twice: the second build takes what the first one kept.)
+pub fn passes_its_own_tests(name: text, count: integer, roads: const vector<text>) {
+  libs = "{programs()}/../fixtures/libs";
+  for how in roads {
+    c: process::Command = "{process::path(said::beside())} {process::flag("--tests")} {process::flag(how)} {process::flag("--lib")} {process::path(libs)} {process::path("{libs}/{name}/tests")}";
+    r = c.run(timeout: 300000);
+    assert(r.code == 0 && r.stdout.contains("test result: ok. {count} passed"), "{name} {how}: {r.stdout}{r.stderr}");
+  }
+}

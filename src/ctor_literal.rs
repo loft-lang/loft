@@ -391,7 +391,7 @@ fn admitted_sites(
     body: &Value,
     ctors: &HashMap<u32, Ctor>,
 ) -> Vec<(u16, u16)> {
-    let vars = &data.def(caller).variables;
+    let vars = &data.body(caller).variables;
     let mut sets: HashMap<u16, usize> = HashMap::new();
     body.any_node(&mut |n| {
         if let Value::Set(v, _) = n {
@@ -423,10 +423,11 @@ fn admitted_sites(
                 && crate::rewrite_census::declines_wanted()
             {
                 let caller_def = data.def(caller);
+                let caller_def_body = data.body(caller);
                 let site = format!(
                     "{}:{}",
                     caller_def.name(),
-                    caller_def.variables().name(site.target)
+                    caller_def_body.variables().name(site.target)
                 );
                 crate::rewrite_census::declined("R-CtorLiteral", &site, w);
             }
@@ -473,26 +474,27 @@ pub fn rewrite_program(data: &mut Data, stores: &crate::database::Stores) -> usi
     let mut total = 0usize;
     for caller in 0..data.definitions() {
         let def = data.def(caller);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(caller);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let blocked = def
+        let blocked = def_body
             .code()
             .any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_)));
-        let calls = def.code().any_node(
+        let calls = def_body.code().any_node(
             &mut |n| matches!(n, Value::Call(d, _) if *d != caller && ctors.contains_key(d)),
         );
         if blocked || !calls {
             continue;
         }
-        let body = def.code().clone();
+        let body = def_body.code().clone();
         let ok_sites = admitted_sites(data, caller, &body, &ctors);
         let _census = crate::rewrite_census::InBody::enter("ir", data.def(caller).name());
         let done = rewrite_gated(data, stores, caller, &body, &ctors, ok_sites, free_ref);
         if done.is_empty() {
             continue;
         }
-        let vars = &mut data.definitions[caller as usize].variables;
+        let vars = &mut data.bodies[caller as usize].variables;
         for d in &done {
             if let Type::Reference(r, _) = vars.tp(d.target).base().clone() {
                 vars.set_type(d.target, Type::Reference(r, Deps::none()));
@@ -549,7 +551,7 @@ fn rewrite_gated(
     let caller_name = data.def(caller).name().to_string();
     loop {
         if ok_sites.is_empty() {
-            data.definitions[caller as usize].code = body.clone();
+            data.bodies[caller as usize].code = body.clone();
             return Vec::new();
         }
         let mut code = body.clone();
@@ -567,7 +569,7 @@ fn rewrite_gated(
         for d in &done {
             retire_buffer(data, &mut code, d.target, d.buf, free_ref);
         }
-        data.definitions[caller as usize].code = code;
+        data.bodies[caller as usize].code = code;
         let kept = if loop_record_off() {
             HashMap::new()
         } else {
@@ -582,7 +584,7 @@ fn rewrite_gated(
             for (t, _) in &lost {
                 eprintln!(
                     "ctor-literal: kept a call in {caller_name}: inside a loop, `{}` would not be a loop record",
-                    data.def(caller).variables.name(*t)
+                    data.body(caller).variables.name(*t)
                 );
             }
         }

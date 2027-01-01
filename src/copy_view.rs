@@ -31,21 +31,23 @@ use std::collections::HashSet;
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::variables::Function;
 
+pub(crate) mod told_copies;
+
 /// Rewrite every admitted copy in `d_nr`; a no-op under the switch.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
     if !crate::keys::copy_view_enabled() || data.def_type(d_nr) != DefType::Function {
         return;
     }
-    if !matches!(data.def(d_nr).code().unspan(), Value::Block(_)) {
+    if !matches!(data.body(d_nr).code().unspan(), Value::Block(_)) {
         returned_walk(data, d_nr);
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     // Only a record local is a candidate, and the test is made in the walk: a compile pays
     // this pass for every function, and most have no record copy at all.
     let mut candidates: Vec<(u16, Shape)> = Vec::new();
     {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         code.walk(&mut |n| {
             if let Value::Set(t, rhs) = n
                 && record_of(vars.tp(*t)).is_some()
@@ -64,7 +66,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
             &frees,
             crate::keys::trace_copy_view(),
         );
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
         return;
     }
     // A join arm's `L = a` is the join's to judge, never a candidate of its own.
@@ -80,7 +82,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     let frees = crate::const_fn::free_ops(data);
     let trace = crate::keys::trace_copy_view();
     for (t, shape) in candidates {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         match admit(&code, vars, data, &frees, t, &shape) {
             Ok(rd) => {
                 apply(&mut code, data, d_nr, &frees, t, &shape, rd);
@@ -89,7 +91,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
                     eprintln!(
                         "[copy-view] fn={} local={} VIEWS its source instead of copying it",
                         data.def(d_nr).name(),
-                        data.def(d_nr).variables().name(t)
+                        data.body(d_nr).variables().name(t)
                     );
                 }
             }
@@ -111,7 +113,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         }
     }
     walk_clause(&mut code, data, d_nr, &frees, trace);
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// The walk clause over a body the scope pass gave a prelude, `{ x = null; … }` then the body
@@ -120,7 +122,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
 /// returned local, so only the walk clause is asked, of the block; a null init of a local that
 /// becomes a view is a view's init too.
 fn returned_walk(data: &mut Data, d_nr: u32) {
-    let Value::Insert(ops) = data.def(d_nr).code().unspan() else {
+    let Value::Insert(ops) = data.body(d_nr).code().unspan() else {
         return;
     };
     let Some((last, prelude)) = ops.split_last() else {
@@ -134,7 +136,7 @@ fn returned_walk(data: &mut Data, d_nr: u32) {
         return;
     }
     let n = ops.len() - 1;
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     if let Value::Insert(ops) = &mut code {
         let mut body = std::mem::replace(&mut ops[n], Value::Null);
         let frees = crate::const_fn::free_ops(data);
@@ -147,7 +149,7 @@ fn returned_walk(data: &mut Data, d_nr: u32) {
         );
         ops[n] = body;
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// What a candidate bind copies from: one source, or a join's arms as (lift, source).
@@ -403,7 +405,12 @@ fn live_range<'a>(code: &'a Value, t: u16, frees: &[u32]) -> Option<Vec<&'a Valu
     (inside == non_free_mentions(code, t, frees)).then(|| ops[i + 1..=j].iter().collect())
 }
 
-/// Which types can hold a record of type `rd`, through fields and elements.
+/// Can a write through a value of some type be seen through a record of type `rd`?  It can where
+/// the value holds such a record, and where it names a part of one: an inner record, a list of
+/// it, a `&` link to one of its fields, at any depth.  Both directions are asked of
+/// `typedef::type_reaches`, the one walk that knows what a type can hold.  It follows an enum into
+/// its variants, and a type it does not know — a function, whose captures it does not name —
+/// holds any record.
 pub(crate) struct Reach<'a> {
     data: &'a Data,
     rd: u32,
@@ -415,34 +422,20 @@ impl<'a> Reach<'a> {
     }
 
     pub(crate) fn reaches(&self, tp: &Type) -> bool {
-        self.reaches_in(tp, &mut HashSet::new())
+        crate::typedef::type_reaches(self.data, tp, self.rd, &mut HashSet::new())
+            || crate::typedef::names_a_part(self.data, tp, self.rd)
     }
 
-    fn reaches_in(&self, tp: &Type, seen: &mut HashSet<u32>) -> bool {
-        match tp {
-            Type::Optional(inner) | Type::RefVar(inner) => self.reaches_in(inner, seen),
-            Type::Vector(elem, _) => self.reaches_in(elem, seen),
-            // A text holds characters, never a record.
-            Type::Text(_) => false,
-            _ => {
-                let Some(d) = tp.heap_def_nr() else {
-                    // A keyed collection or any other heap shape this does not name: reaches.
-                    return tp.heap_dep().is_some();
-                };
-                if d == self.rd {
-                    return true;
-                }
-                if !seen.insert(d) {
-                    return false;
-                }
-                self.data
-                    .def(d)
-                    .attributes()
-                    .iter()
-                    .any(|a| self.reaches_in(&a.typedef, seen))
-            }
-        }
+    /// The one direction: can a value of type `tp` hold such a record itself?
+    pub(crate) fn holds(&self, tp: &Type) -> bool {
+        crate::typedef::type_reaches(self.data, tp, self.rd, &mut HashSet::new())
     }
+}
+
+/// Can a value of `tp` carry a function, or another value whose captures the type does not name?
+/// A `const` parameter of such a type writes nothing itself, and what it calls may.
+pub(crate) fn carries_a_function(data: &Data, tp: &Type) -> bool {
+    Reach::new(data, u32::MAX).reaches(tp)
 }
 
 /// An operation that reads the heap value it is handed and writes none: a getter, a length,
@@ -471,37 +464,62 @@ fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'
             return;
         }
         match n {
-            Value::Call(op, args) => {
-                let def = data.def(*op);
-                let name = def.name();
-                if reads_store(name) {
-                    return;
-                }
-                let loft_fn = data.loft_defined(*op) && !name.starts_with("Op");
-                for (i, a) in args.iter().enumerate() {
-                    if !operand_reaches(a, vars, data, reach) {
-                        continue;
-                    }
-                    let to_const =
-                        loft_fn && def.attributes().get(i).is_some_and(|at| at.value_const);
-                    if !to_const {
-                        why = Some(if loft_fn {
-                            "a call in its live range can write a record of its type"
-                        } else {
-                            "an operation in its live range can write a record of its type"
-                        });
-                        return;
-                    }
-                }
-            }
+            Value::Call(op, args) => why = call_disturbs(*op, args, vars, data, reach),
             Value::CallRef(..) => why = Some("a function value is called in its live range"),
             Value::Yield(_) | Value::Parallel(_) => {
                 why = Some("its live range suspends or forks");
             }
+            _ if writes_through_link(n, vars, reach) => why = Some(LINK_WRITE),
             _ => {}
         }
     });
     why
+}
+
+const LINK_WRITE: &str = "a link that may name its record is written in its live range";
+
+/// Does node `n` itself write through a `&` link that may name the reach's record or a part of
+/// it (`i = 5` with `i: &integer`)?  That write is a `Set` of the link, and no operation.
+pub(crate) fn writes_through_link(n: &Value, vars: &Function, reach: &Reach) -> bool {
+    let (Value::Set(x, _) | Value::TuplePut(x, ..)) = n else {
+        return false;
+    };
+    let tp = vars.tp(*x);
+    matches!(tp.base(), Type::RefVar(_)) && reach.reaches(tp)
+}
+
+/// [`disturbs`] of one call, its operands not descended into (the walks around it visit them).
+fn call_disturbs(
+    op: u32,
+    args: &[Value],
+    vars: &Function,
+    data: &Data,
+    reach: &Reach,
+) -> Option<&'static str> {
+    let def = data.def(op);
+    let name = def.name();
+    if reads_store(name) {
+        return None;
+    }
+    let loft_fn = data.loft_defined(op) && !name.starts_with("Op");
+    for (i, a) in args.iter().enumerate() {
+        if !operand_reaches(a, vars, data, reach) {
+            continue;
+        }
+        let to_const = loft_fn
+            && def
+                .attributes()
+                .get(i)
+                .is_some_and(|at| at.value_const && !carries_a_function(data, &at.typedef));
+        if !to_const {
+            return Some(if loft_fn {
+                "a call in its live range can write a record of its type"
+            } else {
+                "an operation in its live range can write a record of its type"
+            });
+        }
+    }
+    None
 }
 
 /// Rewrite the admitted bind of `t` into a view and drop the elided store frees.
@@ -582,7 +600,7 @@ fn apply(
     let dead: HashSet<u16> = lifts.iter().copied().chain(std::iter::once(t)).collect();
     strip(code, &dead, frees);
     let sources: Vec<u16> = shape.sources();
-    let vars = &mut data.definitions[d_nr as usize].variables;
+    let vars = &mut data.bodies[d_nr as usize].variables;
     let tp = vars.tp(t).with_deps(&Deps::frame(sources));
     vars.set_type(t, tp);
     for l in lifts {
@@ -886,7 +904,9 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
         if why.is_some() {
             return;
         }
-        if let Value::Call(op, args) = n {
+        if writes_through_link(n, vars, reach) {
+            why = Some(LINK_WRITE);
+        } else if let Value::Call(op, args) = n {
             let name = data.def(*op).name();
             // A step's child read, and the cursor's own witness and frees, which the rewrite
             // removes: none writes a record.
@@ -924,16 +944,7 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
             if owners_only && !reaching.is_empty() && reaching.iter().all(|a| foreign_owner(a)) {
                 return;
             }
-            let one = Value::Call(
-                *op,
-                args.iter()
-                    .map(|a| match a.unspan() {
-                        Value::Call(..) | Value::Var(_) | Value::If(..) => a.clone(),
-                        _ => Value::Null,
-                    })
-                    .collect(),
-            );
-            if let Some(w) = disturbs_one(&one, vars, data, reach) {
+            if let Some(w) = call_disturbs(*op, args, vars, data, reach) {
                 if crate::keys::trace_copy_view() {
                     eprintln!("[copy-view]   disturbed by {name}");
                 }
@@ -967,42 +978,32 @@ pub(crate) fn operand_root(a: &Value, data: &Data) -> Option<u16> {
     }
 }
 
-/// `disturbs` asked of one call node only, its operands not descended into (the walk above
-/// visits them on its own).
-/// Can operand `a` name a record of the reach?  A computed heap operand's precise type is not
-/// known here, so a call answering one counts; a choice (`if tag { payload } else { sentinel }`,
-/// the read of a linked tagged child, `@C182`) reaches what either arm reaches.
+/// Can operand `a` name a record of the reach?  The precise type of a computed heap operand is
+/// not known here (an operator answers any record), so a call answering one counts; a choice
+/// (`if tag { payload } else { sentinel }`, the read of a linked tagged child, `@C182`) reaches
+/// what either arm reaches, a block what it answers, a tuple what one of its elements does.
 pub(crate) fn operand_reaches(a: &Value, vars: &Function, data: &Data, reach: &Reach) -> bool {
     match a.unspan() {
         Value::Var(x) => reach.reaches(vars.tp(*x)),
-        Value::Call(f, _) => data.def(*f).returned().heap_dep().is_some(),
+        Value::Call(f, _) => {
+            let answer = data.def(*f).returned();
+            answer.heap_dep().is_some() || reach.reaches(answer)
+        }
         Value::If(_, t, f) => {
             operand_reaches(t, vars, data, reach) || operand_reaches(f, vars, data, reach)
         }
+        Value::Block(b) | Value::Loop(b) => reach.reaches(&b.result),
+        Value::Tuple(items) => items.iter().any(|i| operand_reaches(i, vars, data, reach)),
+        Value::TupleGet(whole, i) => match vars.tp(*whole).base() {
+            Type::Tuple(elems) => elems.get(*i as usize).is_some_and(|e| reach.reaches(e)),
+            _ => true,
+        },
+        Value::Insert(_)
+        | Value::Set(..)
+        | Value::CallRef(..)
+        | Value::FnRef(..)
+        | Value::Iter(..) => true,
         _ => false,
-    }
-}
-
-fn disturbs_one(call: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'static str> {
-    let Value::Call(op, args) = call else {
-        return None;
-    };
-    let shallow = Value::Call(*op, args.iter().map(shallow_operand).collect());
-    disturbs(&shallow, vars, data, reach)
-}
-
-/// An operand with its own operands dropped, for [`disturbs_one`]: what the operand is, not
-/// what it reads.  A choice keeps both arms so [`operand_reaches`] sees them.
-fn shallow_operand(a: &Value) -> Value {
-    match a.unspan() {
-        Value::Var(_) => a.clone(),
-        Value::Call(f, _) => Value::Call(*f, Vec::new()),
-        Value::If(_, t, f) => Value::If(
-            Box::new(Value::Null),
-            Box::new(shallow_operand(t)),
-            Box::new(shallow_operand(f)),
-        ),
-        _ => Value::Null,
     }
 }
 
@@ -1020,7 +1021,7 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
     }
     let mut cands: Vec<u16> = Vec::new();
     {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         code.walk(&mut |n| {
             if let Value::Set(t, rhs) = n
                 && matches!(rhs.unspan(), Value::Var(a) if !vars.is_loop_step_view(*a))
@@ -1032,7 +1033,7 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
         });
     }
     for t in cands {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         // `@FR-O-Move` — a walk answered at the function's tail is admitted where the return
         // already borrows every parameter it walks: the parser answered that borrow on this
         // same verdict (`walk_view_of_argument`), so the walk must be the view it promised.
@@ -1069,7 +1070,7 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
                     eprintln!(
                         "[copy-view] fn={} local={} WALKS its source as a view",
                         data.def(d_nr).name(),
-                        data.def(d_nr).variables().name(t)
+                        data.body(d_nr).variables().name(t)
                     );
                 }
             }
@@ -1175,8 +1176,9 @@ fn without_tail_exit(code: &Value, t: u16) -> Option<Value> {
 /// every other function, which the oracle classes from its body as before.
 pub fn walks_into_return(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     // After the scope pass the body may sit under its prelude (`returned_walk`).
-    let bl = match def.code().unspan() {
+    let bl = match def_body.code().unspan() {
         Value::Block(bl) => bl,
         Value::Insert(ops) => match ops.split_last() {
             Some((last, prelude))
@@ -1201,7 +1203,7 @@ pub fn walks_into_return(data: &Data, d_nr: u32) -> Option<u16> {
         },
         _ => return None,
     };
-    let vars = def.variables();
+    let vars = def_body.variables();
     if vars.is_argument(t) || def.returned().depend().is_empty() {
         return None;
     }
@@ -1303,13 +1305,13 @@ fn apply_walk(
     binds(code, t, get_field, tp_nr);
     let views: Vec<u16> = std::iter::once(t).chain(steps.iter().copied()).collect();
     for &v in &views {
-        if let Some(w) = data.def(d_nr).variables().owner_witness(v) {
+        if let Some(w) = data.body(d_nr).variables().owner_witness(v) {
             strip_mentions(code, w);
         }
     }
     let dead: HashSet<u16> = views.iter().copied().collect();
     strip(code, &dead, frees);
-    let vars = &mut data.definitions[d_nr as usize].variables;
+    let vars = &mut data.bodies[d_nr as usize].variables;
     let deps = Deps::frame(sources.to_vec());
     for &v in &views {
         let tp = match vars.tp(v) {

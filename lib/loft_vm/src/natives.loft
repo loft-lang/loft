@@ -1090,7 +1090,7 @@ pub fn par_start(pk: integer, img: ir::RunImage, stk: integer, regs: vector<inte
   }
   wi = -1;
   for i in 0..len(img.workers) {
-    if (img.workers[i]?.def ?? -1) == wdef {
+    if (img.workers[i].def ?? -1) == wdef {
       wi = i;
     }
   }
@@ -1258,7 +1258,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
 fn par_top(pbufs: vector<ParBuf>, kind: integer) -> integer {
   i = len(pbufs) - 1;
   #decreases i
-  while i >= 0 && (pbufs[i]?.kind ?? -1) != kind {
+  while i >= 0 && (pbufs[i].kind ?? -1) != kind {
     i -= 1;
   }
   i
@@ -1433,10 +1433,8 @@ fn native_upgrade_owed_ref(nh: integer, stk: integer, sp0: integer, _io: vector<
 
 // `light`'s branch for `nh == N_YIELD_FRAME`.
 fn native_yield_frame(_nh: integer, _stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
-  sp = sp0;
   // The frame-yield flag only a host's frame loop reads; a run from an image has none.
-  sp = sp;
-  sp
+  sp0
 }
 
 // `light`'s branch for `nh == N_TEXT_RFIND`.
@@ -1798,7 +1796,7 @@ fn native_load_key(_nh: integer, idx: integer, img: ir::RunImage, stk: integer, 
   lkk = crt::store_known(io[0] ?? NULL_STORE);
   lki = -1;
   for i in 0..len(img.sidecars) {
-    if (img.sidecars[i]?.tp ?? -1) == lkk {
+    if (img.sidecars[i].tp ?? -1) == lkk {
       lki = i;
     }
   }
@@ -1847,7 +1845,7 @@ fn native_store_persist_copy(nh: integer, idx: integer, img: ir::RunImage, stk: 
   pck = crt::store_known(pcs);
   pci = -1;
   for i in 0..len(img.sidecars) {
-    if (img.sidecars[i]?.tp ?? -1) == pck {
+    if (img.sidecars[i].tp ?? -1) == pck {
       pci = i;
     }
   }

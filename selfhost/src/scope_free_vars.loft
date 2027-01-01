@@ -33,6 +33,7 @@ use scope_store_flow;
 use scope_return_field;
 use scope_buffers;
 use ir_tail_frame;
+use scope_by_value;
 
 // The return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -1557,6 +1558,12 @@ pub fn collect_return_sources(b: ir::Bundle, s: scope_scan::Scopes, n: ir::Node,
         collect_return_sources(b, s, a, out);
       }
     },
+    // The same through a function value (`scope_by_value`).
+    NdCallRef { args: given } => for a in given {
+      if scope_by_value::is_handed(a) {
+        collect_return_sources(b, s, a, out);
+      }
+    },
     _ => {}
   }
 }
@@ -2253,7 +2260,7 @@ fn reads_any(n: ir::Node, vars: vector<integer>) -> boolean {
 // Is there a `materialized_view_return` block anywhere in `n`?
 fn has_takeable_view_return(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   match n { NdSpan { inner } => { return has_takeable_view_return(s, b, f, inner); }, _ => {} }
-  if match n { NdBlock { block } => block[0].name == "materialized_view_return" && scope_return_field::may_take(b, b.data.definitions[s.d_nr]!, s.def_code, f, block[0].operators), _ => false } {
+  if match n { NdBlock { block } => block[0].name == "materialized_view_return" && scope_return_field::may_take(b, b.data.definitions[s.d_nr]!, b.data.bodies[s.d_nr]!, s.def_code, f, block[0].operators), _ => false } {
     return true;
   }
   match n {

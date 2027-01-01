@@ -98,6 +98,8 @@ of `integer` and `float` everywhere else) keep 64 bits, and `now()` answers an `
   (`integer?`, `text?`, `vector<T>?`).  Storing null into a plain slot warns.
 - **`x ?? d`** supplies the default you give; **`x?`** supplies the type's own (`0`, `""`,
   empty, every field defaulted, an enum's first variant).  `?` binds tightest, `??` loosest.
+- **A `?` inside a chain hides the absence from what follows** (`absence-lost`): `v[i]?.n ?? 7` is 0
+  for a missing element.  There is no `?.`: the plain `.` carries the null, so write `v[i].n ?? 7`.
 - **A text parse is a cast that asserts**: a bare `s as integer` is refused; write
   `s as integer ?? 0`, `(s as integer?)?`, or `s as integer?` to keep it nullable.
   `(s as integer)?` is refused.
@@ -106,6 +108,8 @@ of `integer` and `float` everywhere else) keep 64 bits, and `now()` answers an `
 - **`if v == null { return …; }` narrows** `v` to present for the rest of the block.
 - **`<` on a value that may be null warns** (`ordering-of-a-nullable`): null orders below every
   value, so `p.age < 18` is true for a missing age.  Test it first, or `(age ?? 0) < 18`.
+- **A whole division that becomes a float warns** (`fraction-lost`): `half: float = 7 / 2` is 3.
+  Write `a as float / b`, or `(a / b) as float` where the whole number is meant.
 
 Read [references/null-and-casts.md](references/null-and-casts.md) when a slot may hold null,
 when you discharge a `τ?` or parse text, or when the default `x?` picks matters.
@@ -210,6 +214,8 @@ Parameter modifiers:
 (`@FR-F-ParamNoAssign`), and no whole link is made of one (`l = &p`).  Give the new value a name of
 its own (`next = n + 1`), or declare the parameter `&T` where the caller's value is meant to change.
 A compound write (`n += 1`, `v += [x]`) and a write to a part (`p.x = 7`) are allowed.
+**A by-value text, tuple or value struct that is written and never read warns** (`lost-write`):
+`fn log(out: text) { out += "x"; }` changes nothing for its caller.  Write `out: &text`.
 
 A local reference is bound with `a = &b` (or `a: &T = b`); the operand must be addressable (a
 variable / struct field / vector element / `-> &T` call). Full model: [LOFT_DECLARATIONS.md § References](../../../doc/claude/LOFT_DECLARATIONS.md).
@@ -219,7 +225,8 @@ A function body ending in an expression (no `;`) returns that value. Functions w
 A call whose result nothing reads is the **`dropped-result` warning** (it gates under
 `LOFT_DENY_WARNINGS=1`): read the result — `assert(f.write(s).ok(), …)`, `if !delete(p).ok() { … }`
 — or drop it on purpose with `_ = f(…)`, which releases the value at the end of the statement
-exactly as the bare call did.  A void call never warns, and `_ =` of one is an error.  A routine
+exactly as the bare call did.  A void call never warns, and `_ =` of one is an error.  A statement
+that does nothing (`x == 2;`, `v[0];`) has the same warning.  A routine
 over 100 lines needs `#long "<why it is one routine>"` above it (`long-routine`).  A loop with
 no end of its own — `while`, `for i in 0..`, a `for` over your own generator or `operator next`
 type — needs one of `#decreases <measure>`, `#ends "<what ends it>"`, `#bound <most rounds>` or

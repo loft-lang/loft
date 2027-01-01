@@ -5,6 +5,7 @@
 // record built into or copied into the hidden return buffer; and the buffers a borrowing
 // value (a view, a text, a call's answer) is delivered into.
 use el_ex_base::*;
+use binds;
 use el_ex_format;
 use ir;
 use diagnostics;
@@ -264,7 +265,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if !e.first_pass && el_types::base(v.tp) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(v.tp), el_types::base(result)) {
-      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::present_list_cure(e, v.tp, result)}");
+      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // `validate_convert("return", …)`: a plain scalar or text the result does not take.
@@ -315,7 +316,10 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       if !(vt is TyOptional) || coalesced {
         el_ex_text_return::text_return(e, vars, v.tp, mid: true);
       }
+      prev_rf = e.nstore_at;
+      e.nstore_at = el_ex_null::value_start(e, x!);
       rt = stored(e, vars, v, result);
+      e.nstore_at = prev_rf;
       return ex(ir::NdReturn { inner: rt ?? v.code }, ir::TyNever);
     }
     // A vector local is returned as it is from a function with a return buffer; the tail's
@@ -514,7 +518,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           of_held = of_root >= 0 && !(v.tp is TyOptional) && (starts_with(el_vars::label(vars, of_root), "__ref_") || el_ex_base::in_a_work_ref(vars, el_vars::tp(vars, of_root)));
           // (A dense part of a local, or of a call's answer, is copied in where it stands, as under
           // a dense result: the `?` is the result's, not the value's.)
-          of_call = len(ofa) > 0 && match el_ir::unspan(ofa[0]!) { NdCall { def_nr: ofcd, args: ofca } => ofcd >= 0 && (starts_with(el::def(e, ofcd).name, "n_") || starts_with(el::def(e, ofcd).name, "t_") || (el::def(e, ofcd).name == "OpGetField" && len(ofca) > 0 && arm_projects_call(e, ofa[0]!))), _ => false };
+          of_call = len(ofa) > 0 && match el_ir::unspan(ofa[0]!) { NdCall { def_nr: ofcd, args: ofca } => ofcd >= 0 && (binds::loft_named(el::def(e, ofcd).name) || (el::def(e, ofcd).name == "OpGetField" && len(ofca) > 0 && arm_projects_call(e, ofa[0]!))), _ => false };
           of_part = ofn == "OpGetField" && !(v.tp is TyOptional) && !of_held && (of_call || of_root >= 0 || (ofroot >= 0 && !vars.vars[ofroot].argument));
           // (…and what is read through a local, `for p in ps { return p.xs; }`: the local may be the
           // record's only owner, and its release follows the copy.)
@@ -576,7 +580,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
           ce_buf = vector_buffer(e, vars);
-          ce_whole = el_ex_deliver::copied_whole(e, v.code, ce_buf, result);
+          ce_whole = el_ex_deliver::whole_copy_into(e, v.code, ce_buf, result);
           if ce_whole != null {
             return ex(ir::NdReturn { inner: ce_whole! }, ir::TyNever);
           }
@@ -816,7 +820,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           froot = if held_root >= 0 { held_root } else if vroot >= 0 { vroot } else { el_ex_base::param_root(e, vars, v.code) };
           // (A constant — loft#2585's option 1, loft30-gate c56adea85 — is copied as a
           // parameter's field is: the caller gets its own store.)
-          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => el_ex_base::held_discharge(rfa[0]!) || held_root >= 0 };
+          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => binds::loft_named(el::def(e, rcd0).name), _ => el_ex_base::held_discharge(rfa[0]!) || held_root >= 0 };
           // (`return wrapg().inner.es`: a list of the record copied out of the call's answer, an `inline ref copy`.)
           fcopied = rfn == "OpGetField" && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", NdCall { def_nr: ird } => e.first_pass && el::def(e, ird).name == "OpGetField" && arm_projects_call(e, rfa[0]!), _ => false };
           if (rfn == "OpGetField" && ((froot >= 0 && !hidden_param(e, vars, froot)) || fcall_root || fcopied)) || rfn == "OpConstRef" {
@@ -1052,7 +1056,10 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         return ex(ir::NdReturn { inner: enull! }, ir::TyNever);
       }
     }
+    prev_from = e.nstore_at;
+    e.nstore_at = el_ex_null::value_start(e, x!);
     rc = stored(e, vars, v, result);
+    e.nstore_at = prev_from;
     if rc == null {
       // (A named tuple whose member changes representation is read member by member, as a declared
       // local's is.)
@@ -1060,7 +1067,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     if rc == null {
       if !e.first_pass && el_convert::plain_scalar(el_types::base(v.tp)) && el_convert::plain_scalar(el_types::base(result)) {
-        el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::present_list_cure(e, v.tp, result)}");
+        el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       refuse_known(e, v.tp, "a `return` value its declared type converts: {type_kind(v.tp)} to {type_kind(result)}");
@@ -1117,7 +1124,7 @@ pub fn arm_projects_call(e: el::El, n: ir::Node) -> boolean {
         while r is NdCall && match r { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpVectorRef", _ => false } {
           r = match r { NdCall { args: ra } => el_ir::unspan(ra[0] ?? ir::NdNull), _ => ir::NdNull };
         }
-        return match r { NdCall { def_nr: cd } => starts_with(el::def(e, cd).name, "n_") || starts_with(el::def(e, cd).name, "t_"), _ => false };
+        return match r { NdCall { def_nr: cd } => binds::loft_named(el::def(e, cd).name), _ => false };
       }
       false
     },
@@ -1289,16 +1296,29 @@ fn tail_answers(e: el::El, t: integer, nm: text) -> boolean {
 }
 
 // `r`, the delivery of the value `code` at its `return`, with the value's source position around
-// what is returned: a rewrite that descends through `Value::Span` keeps it.  A source read once
-// into a handle (`return_source`) replaced the whole value and has no position: the scope pass
-// splits that block where it stands (`insert_free`).
+// what is returned: a rewrite that descends through `Value::Span` keeps it.  A copy of the whole
+// value replaced it and has no position: the scope pass puts the releases and the `return` inside
+// that block where it stands (`insert_free`).
 fn keep_position(code: ir::Node, r: Ex) -> Ex {
   if !(code is NdSpan) {
     return r;
   }
   match r.code {
-    NdReturn { inner } => if inner is NdSpan || inner is NdNull || match inner { NdBlock { block } => block[0].name == "return_source", _ => false } { r } else { ex(ir::NdReturn { inner: el_ir::respan(code, inner) }, r.tp) },
+    NdReturn { inner } => if inner is NdSpan || inner is NdNull || answer_is_copied(code, inner) { r } else { ex(ir::NdReturn { inner: el_ir::respan(code, inner) }, r.tp) },
     _ => r
+  }
+}
+
+// Is `inner` one copy of the whole value `code`, bare, behind its test, or read once into a handle
+// first (`return_source`)?  A branch copied arm by arm is not.
+fn answer_is_copied(code: ir::Node, inner: ir::Node) -> boolean {
+  match inner {
+    NdBlock { block } => block[0].name == "return_source" || block[0].name == "materialized_view_return",
+    NdIf { f } => {
+      branch = match el_ir::unspan(code) { NdIf => true, NdBlock => true, NdInsert => true, _ => false };
+      !branch && match f { NdBlock { block } => block[0].name == "materialized_view_return", _ => false }
+    },
+    _ => false
   }
 }
 
@@ -1487,7 +1507,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
           w = vhr;
           chain = true;
           own_view = true;
-        } else if vhr >= 0 && (starts_with(el::def(e, def_nr).name, "n_") || starts_with(el::def(e, def_nr).name, "t_")) && len(vdeps) == 1 && vdeps[0]! != vhr && vdeps[0]! >= 0 && vdeps[0]! < len(vars.vars) {
+        } else if vhr >= 0 && binds::loft_named(el::def(e, def_nr).name) && len(vdeps) == 1 && vdeps[0]! != vhr && vdeps[0]! >= 0 && vdeps[0]! < len(vars.vars) {
           // (…which the rename takes — a loft call with a buffer of its own, not a field read
           // `p.b`: `ls = ["x"]`, the local renamed onto the buffer on the first pass and the call handed back as it stands, the result borrowing it — `MergeAttr`
           // on the second.)
@@ -2359,7 +2379,8 @@ pub fn hoistable(e: el::El, n: ir::Node) -> boolean {
     NdYield { inner: _ } => false,
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
-      body = d.code[0] ?? ir::NdNull;
+      d_body = el::body(e, def_nr);
+      body = d_body.code[0] ?? ir::NdNull;
       if !((body is NdNull && d.rust != "") || d.purity == 1) {
         return false;
       }
@@ -2809,7 +2830,8 @@ pub fn lift_borrowing_call(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir
   match el_ir::unspan(code) {
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
-      if def_nr == e.context || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || !returns_argument_view(d) {
+      d_body = el::body(e, def_nr);
+      if def_nr == e.context || !binds::loft_named(d.name) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || !returns_argument_view(d) {
         return null;
       }
       // `@FR-B-RefType-Return` — a call that answers a place makes no store: its arm is the arm of

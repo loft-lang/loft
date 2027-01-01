@@ -742,7 +742,7 @@ impl Scopes<'_> {
                         matches!(op.unspan(), Value::Set(w, value)
                         if w == orig_ret
                             && crate::use_analysis::binds_the_callees_minted_store(
-                                data, function, ret_v, value,
+                                data, self.d_nr, function, ret_v, value,
                             ))
                     });
                     if !self.var_scope.contains_key(&ret_v)
@@ -792,7 +792,7 @@ impl Scopes<'_> {
                     for (orig, value) in found {
                         let t = *self.var_mapping.get(&orig).unwrap_or(&orig);
                         let adopts = crate::use_analysis::binds_the_callees_minted_store(
-                            data, function, t, value,
+                            data, self.d_nr, function, t, value,
                         );
                         // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it:
                         // a temp that owns the store its call answers is released where it is homed.
@@ -1433,8 +1433,7 @@ impl Scopes<'_> {
                 // closure-record construction in struct fields) must keep their outer span
                 // for native codegen.
                 let is_lift_preamble = matches!(&scanned, Value::Insert(ops)
-                    if ops.first().is_some_and(|op| matches!(op,
-                        Value::Set(v, _) if function.label(*v).starts_with("__lift_")))
+                    if ops.first().is_some_and(|op| super::args::runs_ahead(op, function, data))
                         || Self::is_null_init_preamble(ops, function));
                 if is_lift_preamble {
                     scanned
@@ -1585,10 +1584,13 @@ impl Scopes<'_> {
             return;
         }
         // A holder is a compiler temp the `??` minted for its default; a default that is a
-        // program local (`?? d`) is that local's, with its own scope.
-        let holders = Self::ncc_fallback_holders(bl)
-            .into_iter()
-            .filter(|h| function.label(*h).starts_with("__") && !function.is_skip_free(*h));
+        // program local (`?? d`) is that local's, with its own scope; and one a stored reference
+        // names keeps the scope `scopes::keep_answers` gave it (`@FR-H-RefHome`).
+        let holders = Self::ncc_fallback_holders(bl).into_iter().filter(|h| {
+            function.label(*h).starts_with("__")
+                && !function.is_skip_free(*h)
+                && !function.is_ref_home(*h)
+        });
         // `@FR-H-Drop`'s read clause: inside a `read` block (one full expression, which the read
         // scope makes around a statement that reads such a `??`) the record dies at that block's
         // end, after the call that reads it — not at the end of a format string's block or of
@@ -1958,7 +1960,7 @@ impl Scopes<'_> {
         // A leaf names its store where the lift ends only if nothing rebinds it in between:
         // it is assigned once in the function, or every write of it is inside this value but
         // the null slot reservation the function's prologue makes before any statement runs.
-        let body = &data.def(self.d_nr).code;
+        let body = &data.body(self.d_nr).code;
         let leaves = lift_store_leaves(unspanned, data, &HashMap::default()).filter(|ls| {
             ls.iter().all(|&x| {
                 !self.multi_assigned.contains(&x)
@@ -1987,7 +1989,7 @@ impl Scopes<'_> {
             && (*fn_nr as usize) < data.definitions.len()
             && data.loft_defined(*fn_nr)
             && !data.def(*fn_nr).return_adopts_fresh_store()
-            && crate::use_analysis::adopts_minted_at_bind(data, function, tmp, unspanned)
+            && crate::use_analysis::adopts_minted_at_bind(data, self.d_nr, function, tmp, unspanned)
         {
             function.mark_deferred_first_bind(tmp);
             // A temp a copy CONSUMES (`keep += [mk(i)]`: the element copy's source-free bit

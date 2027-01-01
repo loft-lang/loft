@@ -593,6 +593,29 @@ impl Parser {
         true
     }
 
+    /// Is what stands behind the `:` a declared type with a value (`T =`), not a field's value?
+    /// Reads on over what a type is written with, up to the first other token; the caller puts
+    /// the lexer back.
+    fn declared_type_ahead(&mut self) -> bool {
+        let mut depth = 0;
+        loop {
+            match &self.lexer.peek().has {
+                LexItem::Token("=") => return depth == 0,
+                LexItem::Token("(" | "[") => depth += 1,
+                LexItem::Token(")" | "]") if depth > 0 => depth -= 1,
+                LexItem::Token(",") if depth > 0 => {}
+                LexItem::Identifier(_)
+                | LexItem::Integer(..)
+                | LexItem::Token(
+                    "<" | ">" | ">>" | "?" | "&" | "::" | "." | "-" | "->" | "fn" | "const" | "not"
+                    | "null" | "limit" | "size",
+                ) => {}
+                _ => return false,
+            }
+            self.lexer.cont();
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one loop over the statements, each check reading the flags the statement before it set"
@@ -608,7 +631,8 @@ impl Parser {
             // body.  Disambiguate between struct-body `{ field: val, ... }`
             // and block-expression `{ expr }` (e.g. `{ S { a: 3 } }`) by peeking
             // at the first two tokens after `{`:
-            //   - `ident :`  — struct body (canonical form).
+            //   - `ident :`  — struct body (canonical form), but `ident : Type =` declares a
+            //                  local, so that one opens a block (`@FR-E-Record`).
             //   - `ident ,`  — likely struct-body typo (missing colons); keep
             //                  the struct-body path so parse_object's failure
             //                  produces the historical "Expect token ;"
@@ -619,8 +643,8 @@ impl Parser {
             let link = self.lexer.link();
             self.lexer.token("{");
             let looks_like_struct_body = self.lexer.has_identifier().is_some()
-                && ((self.lexer.peek_token(":") && !self.lexer.peek_token(":="))
-                    || self.lexer.peek_token(","));
+                && (self.lexer.peek_token(",")
+                    || self.lexer.has_token(":") && !self.declared_type_ahead());
             self.lexer.revert(link);
             if looks_like_struct_body {
                 let prev_anon = std::mem::replace(&mut self.in_anonymous_object, true);
@@ -722,6 +746,7 @@ impl Parser {
             // Where the statement's first token starts: `pos()` is the END of the token the
             // lexer holds, so a cure that inserts before the statement needs the peek.
             let stmt_start = *self.lexer.peek_pos();
+            let errors = self.lexer.diagnostics().error_count();
             tail_at = stmt_at;
             tail_mark = self.unsettled_calls;
             // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
@@ -1155,8 +1180,10 @@ impl Parser {
             {
                 // `@FR-F-Unread` (@C201) — a dropped call result is warned (`dropped-result`) and counted
                 // by the coding standard's census.  `_ = f()` drops one on purpose: that
-                // statement is a bind, not a value statement, so it never reaches here.
-                if !self.first_pass && !self.default {
+                // statement is a bind, not a value statement, so it never reaches here.  A statement
+                // that is refused is not told to do nothing as well.
+                let refused = self.lexer.diagnostics().error_count() > errors;
+                if !self.first_pass && !self.default && !refused {
                     let callee = match n.unspan() {
                         // A routine declared with no result answers nothing to read, whatever
                         // type the statement carries (a call through a nullable receiver is
@@ -1170,8 +1197,14 @@ impl Parser {
                         }
                         Value::CallRef(..) => Some("a function value".to_string()),
                         Value::Iter(..) => Some("a slice".to_string()),
-                        _ => None,
+                        code => match &self.lowered_call {
+                            Some((name, made)) if made == code => Some(name.clone()),
+                            _ => None,
+                        },
                     };
+                    if callee.is_none() && self.has_no_effect(&n, &t) {
+                        self.warn_idle_statement(&stmt_start);
+                    }
                     if let Some(callee) = callee {
                         if crate::cs_census::on() {
                             let detail = format!("{callee} -> {}", self.data.type_name_str(&t));
@@ -2136,7 +2169,7 @@ pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> boo
             return fact.is_some();
         }
         data.trace_row_read(d_nr, "code", "forwards_foreign_store");
-        let code = data.def(d_nr).code();
+        let code = data.body(d_nr).code();
         *code != Value::Null && depth < 8 && tail_forwards(code, data, depth)
     }
     fn tail_forwards(node: &Value, data: &crate::data::Data, depth: u8) -> bool {

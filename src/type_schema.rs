@@ -23,6 +23,9 @@ pub trait StoreTypeOf {
     /// [`Parser::get_type`]: crate::parser::Parser
     #[must_use]
     fn keyed_type(&self, data: &Data, tp: &Type) -> u16;
+    /// The database type of a keyed collection, registered on first use, or `u16::MAX` for a
+    /// type that is no keyed collection.
+    fn keyed_type_registered(&mut self, data: &Data, tp: &Type) -> u16;
     /// The store type a value of type `tp` is held at, or `u16::MAX` for one this program never
     /// registered.  A question only: a debug note that registered what it looked up put a type
     /// of no value into every table written after it.
@@ -117,6 +120,18 @@ impl StoreTypeOf for Stores {
                 self.name(&keyed_name("ordered", element, key))
             }
             Type::Index(_, key, _) => self.name(&keyed_name("index", element, key)),
+            _ => u16::MAX,
+        }
+    }
+
+    fn keyed_type_registered(&mut self, data: &Data, tp: &Type) -> u16 {
+        let content = |d: u32| data.def(d).known_type();
+        match tp.base() {
+            Type::Sorted(d, key, _) => self.sorted(content(*d), key),
+            Type::Hash(d, key, _) => self.hash(content(*d), key),
+            Type::Index(d, key, _) => self.index(content(*d), key),
+            Type::Radix(d, key, _) => self.spatial(content(*d), key),
+            Type::Trie(d, key, _) => self.trie(content(*d), key),
             _ => u16::MAX,
         }
     }

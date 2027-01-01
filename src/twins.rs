@@ -67,6 +67,12 @@ pub enum Assumption {
     PlaceFollowed(u16),
     /// `@FR-C-Arms` (`__arm_<n>`): the body of the `n`th arm of the function's `parallel` blocks.
     Arm(u16),
+    /// `@FR-R-LentAnswer` (`@ln<mask>`): an exit that copied a place inside a parameter in
+    /// `mask` into the return buffer answers that place.
+    Lent(u64),
+    /// `@FR-R-LentAnswer` (`@lp<mask>`): the lists the body answers hold links to parts of the
+    /// parameters in `mask` in place of copies of them.
+    LentParts(u64),
     /// Generic compiler-made IR variant (`Data::add_variant_fn`), tagged by reason.
     Variant(&'static str),
 }

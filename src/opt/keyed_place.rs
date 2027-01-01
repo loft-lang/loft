@@ -131,7 +131,7 @@ pub fn site<'a>(stmt: &'a Value, data: &Data, d_nr: u32) -> Option<Site<'a>> {
     // and its frees name it, and a buffer never minted is the null those frees skip.
     let inside = mentions(stmt, buf);
     let mut allowed = 0usize;
-    data.def(d_nr).code().walk(&mut |n| {
+    data.body(d_nr).code().walk(&mut |n| {
         if let Value::Call(c, a) = n
             && matches!(
                 name(data, *c),
@@ -141,7 +141,7 @@ pub fn site<'a>(stmt: &'a Value, data: &Data, d_nr: u32) -> Option<Site<'a>> {
             allowed += a.iter().filter(|x| is_var(x, buf)).count();
         }
     });
-    if mentions(data.def(d_nr).code(), buf) != inside + allowed {
+    if mentions(data.body(d_nr).code(), buf) != inside + allowed {
         return None;
     }
     Some(Site {

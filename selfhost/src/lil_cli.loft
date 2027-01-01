@@ -14,6 +14,7 @@
 // `doc`, `build`, `check`).
 
 use lil_exit;
+use file_paths;
 use file_name;
 use ir;
 use load;
@@ -277,9 +278,20 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
 fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" } else { "" }}" }
 
 // A program that is edited while it runs asks its next instance of the source, the libraries and the driver named here
-// (`engine_host::rebuild_start`); what the caller already named stands.
+// (`engine_host::rebuild_start`); what the caller already named stands.  The libraries are told in full: the program runs
+// in the folder of its source, not in the caller's.
+// `had` and every `--lib <dir>` from `at` on.
+fn libraries_from(args: const vector<text>, at: integer, had: const vector<text>) -> vector<text> {
+  out: vector<text> = [for d in had { d }];
+  for k in at..len(args) - 1 {
+    if args[k]! == "--lib" && !out.contains(args[k + 1]!) { out += [args[k + 1]!]; }
+  }
+  out
+}
+
 fn tell_its_source(file_name: text, lib_dirs: vector<text>) {
-  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
+  libs = [for d in lib_dirs { lil_test_run::canonical_path(d) }];
+  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={libs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
     at = told.find("=")!;
     if (env_variable(told[0..at]) ?? "") == "" { crt::set_env(told[0..at], told[at + 1..size(told)]); }
   }
@@ -449,7 +461,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     if !file_name::all_named(raw_args[judged..i]) { return 2; }
     if file_name == "" {
       // What follows the file is the program's; every other word is loft's to read.
-      program = a.starts_with("-") || a.ends_with(".loft") || is_file(a);
+      program = a.starts_with("-") || a.ends_with(".loft") || a.contains(".loft::") || is_file(a);
       if !file_name::all_named(raw_args[i..if program { i + 1 } else { len(raw_args) }]) { return 2; }
       if !program && !file_name::all_named([directory()]) { return 2; }
     }
@@ -915,7 +927,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), fresh_repl, lib_dirs, project_dir);
+      // What stands behind the word counts too: `loft repl --lib <dir>`, `loft repl --fresh`.
+      return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), fresh_repl || raw_args.contains("--fresh"), libraries_from(raw_args, i, lib_dirs), project_dir);
     } else if a == "lsp" {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
@@ -931,7 +944,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir, resolve_runtime_dir(discover_loft_root(path_dir, path_given)));
+      return lil_interactive::run_debugger(std!, rest, libraries_from(raw_args, i, lib_dirs), project_dir, resolve_runtime_dir(discover_loft_root(path_dir, path_given)));
     } else if a == "package" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std: ir::Bundle? = null;
@@ -1245,6 +1258,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
 
   if !use_native {
     tell_its_source(file_name, lib_dirs);
+    crt::live_interpreted();
     return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
   }
 
@@ -1321,6 +1335,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       }
       // (This build told the program's warnings.)
       tell_its_source(file_name, lib_dirs);
+      crt::live_interpreted();
       return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, true, false);
     }
     if rc_emit != 0 {
@@ -1345,7 +1360,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
   if check_only {
     // (The running program that asked for its next instance reads where that is.)
-    println(if (env_variable("LOFT_CHECK_ARTIFACT") ?? "") == "" { "ok" } else { "ok {lil_test_run::canonical_path(file_name)} {built.exe_path}" });
+    println(if (env_variable("LOFT_CHECK_ARTIFACT") ?? "") == "" { "ok" } else { "ok {lil_test_run::canonical_path(file_name)} {file_paths::absolute(built.exe_path)}" });
     return 0;
   }
   if has_dist_dir {

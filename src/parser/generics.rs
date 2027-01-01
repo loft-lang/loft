@@ -433,11 +433,10 @@ impl Parser {
     /// `@FR-B-RefType-Return` — run `finalize_place_return_body` on a freshly instantiated
     /// generic monomorph `d_nr`.
     fn finalize_monomorph_place_return(&mut self, d_nr: u32) {
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         let outer_ctx = std::mem::replace(&mut self.context, d_nr);
         let pos = self.data.def(d_nr).position;
@@ -462,10 +461,10 @@ impl Parser {
         }
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = outer_ctx;
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
     }
 
     fn prepare_place_returns_in_tree(&mut self, node: &mut Value, expected: &Type) {
@@ -711,17 +710,15 @@ impl Parser {
     /// receiving variable would "change type" between passes — #395).  Registers
     /// the synthetic struct on first encounter (idempotent via `tuple_def`);
     /// otherwise side-effect-free and safe to call repeatedly.
-    /// `source` is the library a qualified call names (`lib::f`), or `u16::MAX` for a
-    /// bare one: a qualified call reaches the library's generic whether or not the caller
-    /// imported its name (@C98).
+    /// `g_nr` is the definition the call names ([`Self::called_def`]), and `name` the spelling
+    /// it wrote: a qualified call (`lib::f`) reaches the library's generic whether or not the
+    /// caller imported its name (@C98).
     pub(super) fn predict_generic_return_type(
         &mut self,
-        source: u16,
+        g_nr: u32,
         name: &str,
         types: &[Type],
     ) -> Type {
-        let generic_name = format!("n_{name}");
-        let g_nr = self.data.source_nr(source, &generic_name);
         if g_nr == u32::MAX || self.data.def(g_nr).def_type() != DefType::Generic {
             return Type::Unknown(0);
         }
@@ -942,15 +939,13 @@ impl Parser {
     /// Also the gate for @FR-G-Gen's bound half: the `bindings` computed here are handed to
     /// [`Self::check_satisfaction`], so a type that does not satisfy the declared bounds is
     /// rejected at the instantiation rather than inside the specialised body.
-    /// `source` as in [`Self::predict_generic_return_type`].
+    /// `g_nr` as in [`Self::predict_generic_return_type`].
     pub(super) fn try_generic_instantiation(
         &mut self,
-        source: u16,
+        g_nr: u32,
         name: &str,
         types: &[Type],
     ) -> u32 {
-        let generic_name = format!("n_{name}");
-        let g_nr = self.data.source_nr(source, &generic_name);
         if g_nr == u32::MAX || self.data.def(g_nr).def_type() != DefType::Generic {
             return u32::MAX;
         }
@@ -1069,8 +1064,10 @@ impl Parser {
     /// within its source, and the instance lookup is program-wide, so a library's template adds
     /// its library to the spelling (`@<library>`): two modules each declaring a private
     /// `pick<T>` and calling it at `integer` minted one key, and the second module's call ran
-    /// the first module's body (loft#2435).  The template's own name stays the key's rest, the
-    /// part every decoder reads back (`Data::split_key`).
+    /// the first module's body (loft#2435).  A program's template adds `@` alone, which no
+    /// library's name can be (one may be called `main`), where the standard library has one of that
+    /// name: its `sort` ran the program's `null_first_less`.  The template's own name stays the
+    /// key's rest, the part every decoder reads back (`Data::split_key`).
     pub(super) fn instance_key(&self, g_nr: u32, var_bindings: &[(u32, Type)]) -> String {
         let mut spelling = var_bindings
             .iter()
@@ -1078,12 +1075,19 @@ impl Parser {
             .collect::<Vec<_>>()
             .join("#");
         let template = self.data.def(g_nr);
-        if !matches!(
-            template.source,
-            crate::data::STD_SOURCE | crate::data::MAIN_SOURCE
-        ) {
-            spelling.push('@');
-            spelling.push_str(&self.data.source_label(template.source));
+        match template.source {
+            crate::data::STD_SOURCE => {}
+            // A program may take a name the library keeps private (`@FR-F-Std`).
+            crate::data::MAIN_SOURCE => {
+                let std = crate::data::STD_SOURCE;
+                if self.data.source_nr(std, template.name()) != u32::MAX {
+                    spelling.push('@');
+                }
+            }
+            library => {
+                spelling.push('@');
+                spelling.push_str(&self.data.source_label(library));
+            }
         }
         crate::data::Data::mangle_instance(&spelling, template.name())
     }
@@ -1282,7 +1286,7 @@ impl Parser {
         let open = self.open_instance_bindings(&bindings, g_nr);
         bindings.extend(open);
         // Clone the template data before mutating self.data.
-        let tmpl_code = self.data.definitions[g_nr as usize].code.clone();
+        let tmpl_code = self.data.bodies[g_nr as usize].code.clone();
         let tmpl_returned = self.data.definitions[g_nr as usize].returned.clone();
         let tmpl_attr_types: Vec<Type> = self.data.definitions[g_nr as usize]
             .attributes
@@ -1326,7 +1330,7 @@ impl Parser {
             .iter()
             .map(|a| (a.hidden, a.name_made))
             .collect();
-        let tmpl_vars = self.data.definitions[g_nr as usize].variables.clone();
+        let tmpl_vars = self.data.bodies[g_nr as usize].variables.clone();
         let tmpl_pos = self.data.definitions[g_nr as usize].position;
         // The per-element iteration stride for vector<T=concrete> — from the
         // ONE home (`vector_elem_iter_stride`), threaded into the fixup so the
@@ -1680,8 +1684,8 @@ impl Parser {
             self.data.set_returned(inst, returned);
         }
         let rec_inst = self.data.def(inst).closure_record();
-        let tmpl_code = self.data.definitions[d as usize].code.clone();
-        let tmpl_vars = self.data.definitions[d as usize].variables.clone();
+        let tmpl_code = self.data.bodies[d as usize].code.clone();
+        let tmpl_vars = self.data.bodies[d as usize].variables.clone();
         let mut code = tmpl_code;
         code = self.substitute_bindings_in_value(code, &bindings, &tmpl_vars);
         self.fill_monomorph_body(inst, d, code, &tmpl_vars, &bindings);
@@ -1689,7 +1693,7 @@ impl Parser {
         // The `__closure` parameter names the TEMPLATE's record in the copied table; the
         // instance reads its own.
         if rec != u32::MAX {
-            let vars = &mut self.data.definitions[inst as usize].variables;
+            let vars = &mut self.data.bodies[inst as usize].variables;
             for v in 0..vars.count() {
                 if matches!(vars.tp(v).base(), Type::Reference(r, _) if *r == rec) {
                     vars.set_type(v, Type::Reference(rec_inst, crate::data::Deps::none()));
@@ -1748,9 +1752,8 @@ impl Parser {
                 .map(|kt| CollectionCopy::Keyed(self.data.def_nr("OpReplaceKeyed"), i32::from(kt))),
             _ => None,
         };
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[inst as usize].code, Value::Null);
-        let vars = &mut self.data.definitions[inst as usize].variables;
+        let mut code = std::mem::replace(&mut self.data.bodies[inst as usize].code, Value::Null);
+        let vars = &mut self.data.bodies[inst as usize].variables;
         Self::bind_returns_into_owned(&mut code, vars, &owned_tp, vec_copy);
         // The body's own answer is its block's TAIL: the `return` around it comes later.
         if let Value::Block(bl) = &mut code
@@ -1766,7 +1769,7 @@ impl Parser {
                 bl.operators.insert(at + i, b);
             }
         }
-        self.data.definitions[inst as usize].code = code;
+        self.data.bodies[inst as usize].code = code;
     }
 
     /// `@FR-G-Mono`, `@FR-R-WorkBuffer` — an instance whose answer the template could type (a
@@ -1789,10 +1792,10 @@ impl Parser {
         let elm = (**elm).clone();
         let buf = self
             .data
-            .def(inst)
+            .body(inst)
             .variables()
             .var(crate::variables::VarName::made("__retbuf"));
-        if buf == u16::MAX || !self.data.def(inst).variables().is_argument(buf) {
+        if buf == u16::MAX || !self.data.body(inst).variables().is_argument(buf) {
             return;
         }
         let cx = Delivery {
@@ -1804,15 +1807,14 @@ impl Parser {
             elm_tp: self.append_elem_tp(&elm),
             tp: Type::Vector(Box::new(elm), crate::data::Deps::frame1(buf)),
         };
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[inst as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[inst as usize].code, Value::Null);
         cx.returns(&self.data, &mut code);
         if let Value::Block(bl) = &mut code
             && let Some(last) = bl.operators.last_mut()
         {
             cx.leaf(&self.data, last);
         }
-        self.data.definitions[inst as usize].code = code;
+        self.data.bodies[inst as usize].code = code;
         self.data.definitions[inst as usize].returned =
             ret.with_deps(&crate::data::Deps::attrs(vec![a as u16]));
     }
@@ -1911,6 +1913,7 @@ impl Parser {
     pub(super) fn closure_parameter_last(&mut self, d: u32) {
         loop {
             let def = &self.data.definitions[d as usize];
+            let def_body = &self.data.bodies[d as usize];
             let n = def.attributes.len();
             let Some(ci) = def.attributes.iter().position(|a| a.label() == "__closure") else {
                 return;
@@ -1918,7 +1921,7 @@ impl Parser {
             if ci + 1 >= n {
                 return;
             }
-            let args = def.variables.arguments();
+            let args = def_body.variables.arguments();
             let (Some(&a), Some(&b)) = (args.get(ci), args.get(ci + 1)) else {
                 return;
             };
@@ -1948,9 +1951,8 @@ impl Parser {
                 self.data.definitions[d as usize].returned =
                     ret.with_deps(&crate::data::Deps::attrs(deps));
             }
-            let mut code =
-                std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
-            let vars = &mut self.data.definitions[d as usize].variables;
+            let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
+            let vars = &mut self.data.bodies[d as usize].variables;
             let tmp = vars.count();
             Self::renumber_frame_var(&mut code, a, tmp);
             Self::renumber_frame_var(&mut code, b, a);
@@ -1959,7 +1961,7 @@ impl Parser {
             vars.renumber_frame_in_types(b, a);
             vars.renumber_frame_in_types(tmp, b);
             vars.swap_variables(a, b);
-            self.data.definitions[d as usize].code = code;
+            self.data.bodies[d as usize].code = code;
         }
     }
 
@@ -2763,7 +2765,7 @@ impl Parser {
         self.promote_value_params(&mut code);
         let vars = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         self.data.set_body(d_nr, vars);
         // @PLN85 category A — engage the text-return promotion the parse-time
         // path skips for IR-substituted monomorphs, so a `-> text` monomorph
@@ -2819,10 +2821,9 @@ impl Parser {
             }
             v.for_each_child_mut(&mut |c| settle(p, c));
         }
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         settle(self, &mut code);
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
     }
 
     /// `@FR-F-Ret`, `@FR-I-Peek` — a monomorph that returns an item a cursor keeps (`peek(c)`,
@@ -2979,7 +2980,7 @@ impl Parser {
         bindings: &[(u32, Type)],
     ) -> (u32, Type, Type, Vec<Type>) {
         let plan = self.par_deferred[id].clone();
-        let elem_tp = self.data.def(d_nr).variables.tp(plan.elem_var).clone();
+        let elem_tp = self.data.body(d_nr).variables.tp(plan.elem_var).clone();
         let extra_types: Vec<Type> = plan
             .extra_types
             .iter()
@@ -3050,7 +3051,7 @@ impl Parser {
         }
         // Collect first — re-lowering needs `&mut self` while the walk holds the IR.
         let mut sites: Vec<(usize, Vec<Value>)> = Vec::new();
-        self.data.def(d_nr).code.walk(&mut |v| {
+        self.data.body(d_nr).code.walk(&mut |v| {
             if let Value::Call(d, args) = v
                 && *d == marker
                 && let Some(Value::Int(id)) = args.first().map(Value::unspan)
@@ -3079,7 +3080,7 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let before_work: std::collections::HashSet<u16> =
@@ -3126,11 +3127,10 @@ impl Parser {
             .collect();
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         code.map_nodes(&mut |v| {
             if let Value::Call(d, args) = v
                 && *d == marker
@@ -3147,7 +3147,7 @@ impl Parser {
                     .insert(0, v_set(wt, Value::Text(String::new())));
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
     }
 
     /// loft#1023 — re-derive every monomorph that was built from a template's PASS-1 body.
@@ -3178,12 +3178,23 @@ impl Parser {
             return;
         }
         let def = &self.data.definitions[d_nr as usize];
+        let def_body = &self.data.bodies[d_nr as usize];
         let (d_self, calls) = {
-            let own = crate::tail_frame::tail_calls(&def.code, d_nr, &def.variables, &self.data);
+            let own = crate::tail_frame::tail_calls(
+                &def_body.code,
+                d_nr,
+                &def_body.variables,
+                &self.data,
+            );
             if own.is_empty() {
                 (
                     g_nr,
-                    crate::tail_frame::tail_calls(&def.code, g_nr, &def.variables, &self.data),
+                    crate::tail_frame::tail_calls(
+                        &def_body.code,
+                        g_nr,
+                        &def_body.variables,
+                        &self.data,
+                    ),
                 )
             } else {
                 (d_nr, own)
@@ -3200,9 +3211,9 @@ impl Parser {
             return;
         };
         let Err(why) = crate::tail_frame::admit_frame(
-            &def.variables,
+            &def_body.variables,
             def.returned(),
-            &def.code,
+            &def_body.code,
             &self.data,
             &crate::tail_frame::declared_params(def),
             d_self,
@@ -3261,11 +3272,11 @@ impl Parser {
         while !self.stale_monomorphs.is_empty() && rounds < 16 {
             rounds += 1;
             for (d_nr, g_nr, bindings) in std::mem::take(&mut self.stale_monomorphs) {
-                let tmpl_code = self.data.definitions[g_nr as usize].code.clone();
+                let tmpl_code = self.data.bodies[g_nr as usize].code.clone();
                 if tmpl_code == Value::Null {
                     continue;
                 }
-                let tmpl_vars = self.data.definitions[g_nr as usize].variables.clone();
+                let tmpl_vars = self.data.bodies[g_nr as usize].variables.clone();
                 let mut code = tmpl_code;
                 code = self.substitute_bindings_in_value(code, &bindings, &tmpl_vars);
                 self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
@@ -3297,6 +3308,7 @@ impl Parser {
                 self.warn_instance_tail(d_nr, g_nr, &bindings);
             }
         }
+        self.complete_unbuffered_calls();
     }
 
     /// `@FR-F-ParamRef` / `@FR-G-Mono` — settle every `&` link whose referent type named a

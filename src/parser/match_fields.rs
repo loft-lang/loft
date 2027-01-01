@@ -407,6 +407,8 @@ impl Parser {
         // `([a, b], _)` in a tuple, `[(x, y), ..]` and `[[1, ..], _]` in a slice.
         if self.lexer.peek_token("[")
             || (self.lexer.peek_token("(") && matches!(field_type.base(), Type::Tuple(_)))
+            || ((self.lexer.peek_token("(") || self.lexer.peek_token("null"))
+                && matches!(field_type.peel_link().base(), Type::Vector(..)))
         {
             return self.parse_nested_sequences(&field_val, field_type, arm_stmts);
         }
@@ -617,14 +619,16 @@ impl Parser {
                 // alternation, without a tag to ask.
                 StructPattern::Alternation => {
                     let src = self.match_borrow_source(&field_val);
-                    self.parse_slice_alternation_element(
+                    if self.parse_slice_alternation_element(
                         s_nr,
                         &rec_val,
                         src,
                         arm_stmts,
                         field_conditions,
                         false,
-                    );
+                    ) {
+                        return None; // `null` is among them: each of the others asks for a record
+                    }
                 }
                 StructPattern::Named(name) if name == self.data.def(s_nr).name() => {
                     self.has_pattern_name();
@@ -754,7 +758,7 @@ impl Parser {
 
     /// `@FR-M-Absent` — is the value a `null` pattern stands for absent?  `x == null`'s own
     /// answer for a value of type `tp`, so the two cannot disagree.
-    fn null_pattern_test(&mut self, value: Value, tp: &Type) -> Value {
+    pub(super) fn null_pattern_test(&mut self, value: Value, tp: &Type) -> Value {
         // An element of a template's `vector<T?>` was read as the `T?` it holds.
         let tp = &self.element_type(tp.clone());
         if tp.base().is_unknown() {
@@ -768,6 +772,26 @@ impl Parser {
         let mut test = Value::Null;
         self.call_op(&mut test, "==", &[value, null], &[base.clone(), base]);
         test
+    }
+
+    /// A `null` pattern over the scalar in `v`, as a block the chain builder takes for a test.  `!`
+    /// is the null test of every scalar but one: on a boolean it is the negation, so a `null`
+    /// pattern took `false` too.  A boolean's absence is its own value, asked for by `==`
+    /// (`@FR-M-Absent`, @C210, P7-D1).
+    fn null_scalar_test(&mut self, tp: &Type, v: u16) -> Value {
+        let mut test = Value::Null;
+        if *tp.base() == Type::Boolean {
+            let null = self.null_value(&Type::Boolean);
+            self.call_op(
+                &mut test,
+                "==",
+                &[Value::Var(v), null],
+                &[Type::Boolean, Type::Boolean],
+            );
+        } else {
+            self.call_op(&mut test, "!", &[Value::Var(v)], std::slice::from_ref(tp));
+        }
+        v_block(vec![test], Type::Boolean, "null_pattern")
     }
 
     /// One alternative of a scalar field pattern, tested against the field's value in `tmp`: a
@@ -829,35 +853,26 @@ impl Parser {
 
     /// Parse a match pattern literal (integer, float, text, boolean) and optionally
     /// a range suffix `..` or `..=`. Returns the pattern Value and its type.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one literal grammar: each literal kind and its optional range suffix share the type check and the diagnostics"
-    )]
     fn parse_match_pattern(&mut self, subject_type: &Type, subject_var: u16) -> (Value, Type) {
-        // INC#31: reject open-start ranges (`..hi =>`) in match arms with a
-        // useful diagnostic.  The range-pattern codegen further down assumes
-        // both `lo` and `hi` are real values — an absent `lo` would be
-        // silently encoded as Value::Null and either never match
-        // (interpreter) or crash native codegen.
-        if self.lexer.peek_token("..") {
-            // About the token the parser is HOLDING — the `..` that opens the pattern,
-            // consumed just below.  So this site names its position rather than taking
-            // `report_pos`'s consumed-source default, which is the `{` of the `match`
-            // on the line above.
-            let at = self.lexer.peek().clone();
-            self.lexer.specific(
-                &at,
-                Level::Error,
-                "open-ended range pattern `..hi` is not supported in match arms — \
-                 write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), \
-                 or use a guard like `n if n < hi`",
+        // `@FR-M-Absent` among alternatives, in a group and after a name.
+        if self.lexer.has_token("null") {
+            return (
+                self.null_scalar_test(subject_type, subject_var),
+                Type::Boolean,
             );
-            // Consume the `..` so the rest of the arm parses cleanly.
-            self.lexer.token("..");
-            self.lexer.has_token("=");
-            let mut hi = Value::Null;
-            self.expression(&mut hi);
-            return (Value::Boolean(false), Type::Boolean);
+        }
+        // `@FR-P-Range` — `..hi` and `..=hi`: every value up to the end, an absent one not among
+        // them (a null orders below every value).
+        let at = self.lexer.peek().clone();
+        if self.lexer.has_token("..") {
+            let inclusive = self.lexer.has_token("=");
+            if self.at_range_end() {
+                self.refuse_range_without_end(&at, inclusive);
+                return (Value::Boolean(false), Type::Boolean);
+            }
+            let (hi, _, incompatible) = self.pattern_value(subject_type);
+            let bound = Some((hi, inclusive));
+            return self.range_pattern(None, bound, subject_type, subject_var, incompatible);
         }
         // @FR-G-Pat-Group — a `( … )` in a pattern is a GROUP: `(2 | 3)` is the alternation and
         // `(2..=5)` the range, one condition either way.  Handed to `expression` it was a value:
@@ -901,6 +916,119 @@ impl Parser {
             self.skip_braced_block();
             return (Value::Boolean(false), Type::Boolean);
         }
+        let (lit, lit_type, incompatible) = self.pattern_value(subject_type);
+        // `@FR-P-Range` — `lo..hi`, `lo..=hi`, and `lo..`, which takes the largest value too.
+        let at = self.lexer.peek().clone();
+        if self.lexer.has_token("..") {
+            let inclusive = self.lexer.has_token("=");
+            if self.at_range_end() {
+                if inclusive {
+                    self.refuse_range_without_end(&at, true);
+                }
+                return self.range_pattern(
+                    Some(lit),
+                    None,
+                    subject_type,
+                    subject_var,
+                    incompatible,
+                );
+            }
+            let mut hi = Value::Null;
+            let hi_neg = self.lexer.has_token("-");
+            let hi_tp = self.pattern_operand(&mut hi);
+            if hi_neg && !self.first_pass {
+                hi = self.single_op("-", hi, hi_tp);
+            }
+            let bound = Some((hi, inclusive));
+            self.range_pattern(Some(lit), bound, subject_type, subject_var, incompatible)
+        } else if incompatible {
+            (
+                v_block(vec![Value::Boolean(false)], Type::Boolean, "range_pattern"),
+                Type::Boolean,
+            )
+        } else {
+            (lit, lit_type)
+        }
+    }
+
+    /// A range pattern that opens `at` and lacks the value it needs: a `..=` its end, and a `..`
+    /// with no start an end.
+    fn refuse_range_without_end(&mut self, at: &crate::lexer::LexResult, inclusive: bool) {
+        self.lexer.specific(
+            at,
+            Level::Error,
+            if inclusive {
+                "`..=` needs the value the range ends with — write `lo..` for a range without an end"
+            } else {
+                "`..` alone is no range — write `_` for any value, or give the range a start or an end"
+            },
+        );
+    }
+
+    /// Does a range pattern end at the cursor, so that the side it stands at is open?
+    pub(super) fn at_range_end(&self) -> bool {
+        ["=>", "|", "if", ",", ")", "]", "}"]
+            .iter()
+            .any(|t| self.lexer.peek_token(t))
+    }
+
+    /// `@FR-P-Range` — does a range without a start (`..0`, `..=LOW`) open at the cursor?  In a list
+    /// or a tuple, a `..` with a value behind it is a range, and one with a name or nothing behind it
+    /// is the rest.
+    pub(super) fn peek_open_start(&mut self) -> bool {
+        if !self.lexer.peek_token("..") {
+            return false;
+        }
+        let link = self.lexer.link();
+        self.lexer.cont();
+        let open = self.lexer.peek_token("=")
+            || self.peek_is_slice_literal()
+            || self
+                .peek_capital_name()
+                .is_some_and(|name| super::is_upper(&name));
+        self.lexer.revert(link);
+        open
+    }
+
+    /// The test of a range pattern over `subject_var`, either side left out where it is open.
+    /// A dead `false` where a bound has a type the subject never holds: that is reported already.
+    fn range_pattern(
+        &mut self,
+        lo: Option<Value>,
+        hi: Option<(Value, bool)>,
+        subject_type: &Type,
+        subject_var: u16,
+        incompatible: bool,
+    ) -> (Value, Type) {
+        let types = [subject_type.clone(), subject_type.clone()];
+        let hi_cond = hi.map(|(hi, inclusive)| {
+            let mut cond = Value::Null;
+            let op = if inclusive { "<=" } else { "<" };
+            self.call_op(&mut cond, op, &[Value::Var(subject_var), hi], &types);
+            cond
+        });
+        let lo_cond = if let Some(lo) = lo {
+            let mut cond = Value::Null;
+            self.call_op(&mut cond, "<=", &[lo, Value::Var(subject_var)], &types);
+            cond
+        } else {
+            let absent = self.null_pattern_test(Value::Var(subject_var), subject_type);
+            v_if(absent, Value::Boolean(false), Value::Boolean(true))
+        };
+        let cond = match hi_cond {
+            _ if incompatible => Value::Boolean(false),
+            Some(hi_cond) => v_if(lo_cond, hi_cond, Value::Boolean(false)),
+            None => lo_cond,
+        };
+        (
+            v_block(vec![cond], Type::Boolean, "range_pattern"),
+            Type::Boolean,
+        )
+    }
+
+    /// One value a pattern names — a literal, a constant, a range's bound — with its type, and
+    /// whether that type can never be the subject's, which is reported here.
+    fn pattern_value(&mut self, subject_type: &Type) -> (Value, Type, bool) {
         let pat_pos = *self.lexer.pos();
         let mut lit = Value::Null;
         let negate = self.lexer.has_token("-");
@@ -961,64 +1089,7 @@ impl Parser {
                 lit_type.source_name(&self.data)
             );
         }
-        // check for range pattern `lo..hi` or `lo..=hi`.
-        if self.lexer.has_token("..") {
-            let inclusive = self.lexer.has_token("=");
-            // INC#31: reject open-end range `lo..` in match arms — same
-            // silent-never-matches / native-codegen-crash trap as open-start.
-            if self.lexer.peek_token("=>")
-                || self.lexer.peek_token("|")
-                || self.lexer.peek_token("if")
-            {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "open-ended range pattern `lo..` is not supported in match arms — \
-                     write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), \
-                     or use a guard like `n if n >= lo`"
-                );
-                return (Value::Boolean(false), Type::Boolean);
-            }
-            let mut hi = Value::Null;
-            let hi_neg = self.lexer.has_token("-");
-            let hi_tp = self.pattern_operand(&mut hi);
-            if hi_neg && !self.first_pass {
-                hi = self.single_op("-", hi, hi_tp);
-            }
-            let mut lo_cond = Value::Null;
-            self.call_op(
-                &mut lo_cond,
-                "<=",
-                &[lit, Value::Var(subject_var)],
-                &[subject_type.clone(), subject_type.clone()],
-            );
-            let mut hi_cond = Value::Null;
-            self.call_op(
-                &mut hi_cond,
-                if inclusive { "<=" } else { "<" },
-                &[Value::Var(subject_var), hi],
-                &[subject_type.clone(), subject_type.clone()],
-            );
-            let range_cond = v_if(lo_cond, hi_cond, Value::Boolean(false));
-            // An incompatible pattern type can never match (see above): the range
-            // bounds were consumed for a clean parse, but the condition is dead.
-            let cond = if incompatible {
-                Value::Boolean(false)
-            } else {
-                range_cond
-            };
-            (
-                v_block(vec![cond], Type::Boolean, "range_pattern"),
-                Type::Boolean,
-            )
-        } else if incompatible {
-            (
-                v_block(vec![Value::Boolean(false)], Type::Boolean, "range_pattern"),
-                Type::Boolean,
-            )
-        } else {
-            (lit, lit_type)
-        }
+        (lit, lit_type, incompatible)
     }
 
     /// `@FR-W-Lit` — a decimal literal in a PATTERN is typed as the same literal in an
@@ -1073,40 +1144,22 @@ impl Parser {
         let mut covers: Vec<Cover> = Vec::new();
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
+        let mut absent_left = subject_nullable;
+
         let mut arm_at = None;
         while self.arm_follows(&mut arm_at) {
+            let arm_pos = *self.lexer.peek_pos();
             let cover = self.peek_scalar_cover(subject_type);
+            let takes_null = cover.takes_null();
+            self.match_takes_null |= takes_null;
 
             // Parse pattern: literal, `true`, `false`, `_`, `name @ pattern`, or string.
             let mut pattern_val: Option<Value> = None;
             let mut is_wildcard = false;
             let mut arm_bindings: Vec<Value> = Vec::new();
+            let mut whole = None;
 
-            // null pattern — matches when subject is null.  `!` is the null test of every
-            // scalar but one: on a boolean it is the negation, so a `null` arm took `false`
-            // too.  A boolean's absence is its own value, asked for by `==` (`@FR-M-Absent`, @C210, P7-D1).
-            if self.lexer.has_token("null") {
-                self.match_takes_null = true;
-                let mut null_cond = Value::Null;
-                if *subject_type == Type::Boolean {
-                    let null = self.null_value(&Type::Boolean);
-                    self.call_op(
-                        &mut null_cond,
-                        "==",
-                        &[Value::Var(v), null],
-                        &[Type::Boolean, Type::Boolean],
-                    );
-                } else {
-                    self.call_op(
-                        &mut null_cond,
-                        "!",
-                        &[Value::Var(v)],
-                        std::slice::from_ref(subject_type),
-                    );
-                }
-                // Wrap as a Block so build_scalar_chain recognizes it as a pre-built condition.
-                pattern_val = Some(v_block(vec![null_cond], Type::Boolean, "null_pattern"));
-            } else if let Some(id) = self.peek_capital_name() {
+            if let Some(id) = self.peek_capital_name() {
                 // `@FR-P-Position` — a capitalised name never binds: a constant is a value the
                 // subject is compared with, and any other name is refused.
                 pattern_val = Some(if self.peek_constant_pattern(subject_type) {
@@ -1124,11 +1177,12 @@ impl Parser {
                     // @FR-P-Cap at the arm root — `name: pattern` (and the older `name @ pattern`)
                     // binds the subject and the sub-pattern still tests it; `name: _` is the
                     // catch-all that binds it.
-                    let bind_nr = self.pattern_binding(&id, subject_type);
+                    let absent = absent_left && (self.at_wildcard() || takes_null);
+                    let bind_nr = self.subject_binding(&id, subject_type, absent);
+                    whole = absent.then_some(bind_nr);
                     self.vars.defined(bind_nr);
                     arm_bindings.push(v_set(bind_nr, Value::Var(v)));
-                    if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
-                    {
+                    if self.at_wildcard() {
                         self.lexer.has_identifier();
                         is_wildcard = true;
                     } else {
@@ -1137,7 +1191,8 @@ impl Parser {
                     }
                 } else {
                     // Bare identifier without `@` — wildcard binding (binds subject to name).
-                    let bind_nr = self.pattern_binding(&id, subject_type);
+                    let bind_nr = self.subject_binding(&id, subject_type, absent_left);
+                    whole = Some(bind_nr);
                     self.vars.defined(bind_nr);
                     arm_bindings.push(v_set(bind_nr, Value::Var(v)));
                     is_wildcard = true;
@@ -1168,9 +1223,11 @@ impl Parser {
             if is_wildcard && guard_opt.is_none() {
                 has_wildcard = true;
             }
+            self.warn_unreachable(&covers, std::slice::from_ref(&cover), &arm_pos);
             if guard_opt.is_none() {
                 covers.push(cover);
             }
+            absent_left &= !self.takes_absent(takes_null, whole, guard_opt.as_ref());
 
             self.expect_match_arm_arrow();
             let mut arm_code = Value::Null;
@@ -1245,6 +1302,8 @@ impl Parser {
         }
         self.lexer.token("}");
 
+        // (What the covers hold is what the unguarded arms take.)
+        let null_arm = covers.iter().any(Cover::takes_null);
         // `@FR-M-Total`: every value has an arm or there is a catch-all.  A boolean is the one
         // scalar whose values the arms can name in full; any other constant takes only itself.
         if !has_wildcard && let Some(value) = self.subject_hole(covers, subject_type) {
@@ -1254,9 +1313,6 @@ impl Parser {
         // or `false` arm takes, so its absent subject reaches the last arm only where a `null` arm
         // with no guard has taken it (P7-D1).  The null arm tests `== null` wherever it stands
         // (`@FR-M-Absent`).
-        let null_arm = arms.iter().any(|(pat, _, _, guard)| {
-            guard.is_none() && matches!(pat, Some(Value::Block(bl)) if bl.name == "null_pattern")
-        });
         // The last arm of a boolean's is what is left once the others have failed: it becomes the
         // fallback, as a trailing `_` would, and the chain has no null of its own (loft#1343).
         let bool_exhaustive = *subject_type == Type::Boolean
@@ -1453,7 +1509,7 @@ impl Parser {
         if self.lexer.peek_token(":") {
             self.lexer.cont(); // `:`
             if let LexItem::Identifier(rule) = self.lexer.peek().has.clone() {
-                let fn_nr = self.data.def_nr(&format!("n_{rule}"));
+                let fn_nr = self.called_def(u16::MAX, &rule);
                 // On the first pass a rule written further down the file is not defined yet.
                 // A lower-case name that names nothing else cannot be a variant or a type here,
                 // so it is read as that rule: the binding it makes must be the same variable
@@ -2067,17 +2123,16 @@ impl Parser {
         let mut removing: Vec<u32> = removals
             .iter()
             .map(|r| r.d_nr)
-            .filter(|&d| !self.data.def(d).variables.done)
+            .filter(|&d| !self.data.body(d).variables.done)
             .collect();
         removing.sort_unstable();
         removing.dedup();
         for d in removing {
             let here: Vec<&crate::scopes::HomeRemoval> =
                 removals.iter().filter(|r| r.d_nr == d).collect();
-            let mut code =
-                std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
             crate::scopes::insert_home_removals(&self.data, &mut code, &here);
-            self.data.definitions[d as usize].code = code;
+            self.data.bodies[d as usize].code = code;
         }
     }
 
@@ -2100,6 +2155,7 @@ impl Parser {
         // `@FR-E-Place` — the form of each write to a linked group, now that what moves a list is known.
         crate::scopes::choose_group_writes(&mut self.data, &self.database);
         // And what a written place names after such a move.
+        self.place_captured_writes();
         self.follow_written_places();
         // `@FR-L-CapOwn` — a closure a call writes to its `&` parameter is a bind here: what is
         // refused below, and the scope pass, read whose closure each name holds.
@@ -2171,7 +2227,7 @@ impl Parser {
             .places
             .iter()
             .map(|p| p.d_nr)
-            .filter(|&d| !self.data.def(d).variables.done)
+            .filter(|&d| !self.data.body(d).variables.done)
             .collect();
         placing.sort_unstable();
         placing.dedup();
@@ -2185,7 +2241,7 @@ impl Parser {
         for d in placing {
             // `@FR-H-RefHome` — a literal or call result written into a holder that outlives
             // it is built in the holder's store, by a fresh variable that borrows the holder.
-            let def = &mut self.data.definitions[d as usize];
+            let def_body = &mut self.data.bodies[d as usize];
             let mut here = Vec::new();
             for p in found.places.iter().filter(|p| p.d_nr == d) {
                 if here
@@ -2196,41 +2252,47 @@ impl Parser {
                 {
                     continue;
                 }
-                let tp = crate::scopes::borrowing(def.variables.tp(p.home), p.host);
+                let tp = crate::scopes::borrowing(def_body.variables.tp(p.home), p.host);
                 if p.own {
                     // The local itself borrows the holder's store: no free is emitted for it.
-                    def.variables.set_type(p.home, tp.clone());
+                    def_body.variables.set_type(p.home, tp.clone());
                     here.push((p, p.home, tp));
                     continue;
                 }
-                let fresh = def.variables.copy_variable(p.home);
+                let fresh = def_body.variables.copy_variable(p.home);
                 // Its own name: the native backend names a local by it, and a second
                 // `__ref_p2_1` would shadow the temporary the exit frees.
-                def.variables.rename(fresh, &format!("__place_{fresh}"));
-                def.variables.set_type(fresh, tp.clone());
+                def_body
+                    .variables
+                    .rename(fresh, &format!("__place_{fresh}"));
+                def_body.variables.set_type(fresh, tp.clone());
                 here.push((p, fresh, tp));
             }
             if let Some(ops) = &ops {
-                crate::scopes::apply_places(&mut def.variables, &mut def.code, &here, ops);
+                crate::scopes::apply_places(
+                    &mut def_body.variables,
+                    &mut def_body.code,
+                    &here,
+                    ops,
+                );
             }
         }
         for &(d, v) in &found.named {
-            if !self.data.def(d).variables.done {
-                self.data.definitions[d as usize]
-                    .variables
-                    .mark_ref_named(v);
+            if !self.data.body(d).variables.done {
+                self.data.bodies[d as usize].variables.mark_ref_named(v);
             }
         }
         for e in &found.evacuations {
-            if self.data.def(e.d_nr).variables.done {
+            if self.data.body(e.d_nr).variables.done {
                 continue;
             }
             // `@FR-H-RefHome` — a record a parameter's reference names is copied out of its
             // home before the home's store is freed; the store stays the home's own.
-            let def = &mut self.data.definitions[e.d_nr as usize];
+            let def_body = &mut self.data.bodies[e.d_nr as usize];
             for &owner in &e.owners {
-                def.variables.mark_ref_home(owner);
-                def.variables
+                def_body.variables.mark_ref_home(owner);
+                def_body
+                    .variables
                     .add_ref_evacuation(e.holder, e.fld, owner, e.tp);
             }
         }
@@ -2239,7 +2301,7 @@ impl Parser {
             .hoists
             .iter()
             .map(|h| h.d_nr)
-            .filter(|&d| !self.data.def(d).variables.done)
+            .filter(|&d| !self.data.body(d).variables.done)
             .collect();
         fresh.sort_unstable();
         fresh.dedup();
@@ -2248,9 +2310,9 @@ impl Parser {
             let mut here: Vec<&crate::scopes::Hoist> =
                 found.hoists.iter().filter(|h| h.d_nr == d).collect();
             here.sort_by_key(|h| h.block);
-            let def = &mut self.data.definitions[d as usize];
+            let def_body = &mut self.data.bodies[d as usize];
             for h in &here {
-                def.variables.mark_ref_home(h.owner);
+                def_body.variables.mark_ref_home(h.owner);
             }
             let mut inserts: Vec<&crate::scopes::Hoist> = Vec::new();
             for h in here.into_iter().filter(|h| h.insert) {
@@ -2258,7 +2320,49 @@ impl Parser {
                     inserts.push(h);
                 }
             }
-            crate::scopes::insert_hoists(&mut def.code, &inserts);
+            crate::scopes::insert_hoists(&mut def_body.code, &inserts);
+        }
+        // Last: what comes before counts the blocks and the statements the walk saw.
+        self.keep_named_answers(&found.named);
+    }
+
+    /// `@FR-H-RefHome` — see [`crate::scopes::keep_answers`].
+    fn keep_named_answers(&mut self, named: &[(u32, u16)]) {
+        if !crate::keys::kept_answer() {
+            return;
+        }
+        let mut bodies: Vec<u32> = named.iter().map(|&(d, _)| d).collect();
+        bodies.sort_unstable();
+        bodies.dedup();
+        for d in bodies {
+            if self.data.body(d).variables.done {
+                continue;
+            }
+            let here: Vec<u16> = named
+                .iter()
+                .filter_map(|&(of, v)| (of == d).then_some(v))
+                .collect();
+            let def_body = self.data.body(d);
+            let first = def_body.variables.count();
+            let mut code = def_body.code.clone();
+            let kept = crate::scopes::keep_answers(
+                &self.data,
+                &def_body.variables,
+                &mut code,
+                &here,
+                first,
+            );
+            let def_body = &mut self.data.bodies[d as usize];
+            for (answer, tp) in (first..).zip(&kept.answers) {
+                let vars = &mut def_body.variables;
+                let made = vars.add_temp_var(&format!("__answer_{answer}"), tp);
+                debug_assert_eq!(made, answer);
+                vars.mark_ref_home(made);
+            }
+            for v in kept.lasting {
+                def_body.variables.mark_ref_home(v);
+            }
+            def_body.code = code;
         }
     }
 

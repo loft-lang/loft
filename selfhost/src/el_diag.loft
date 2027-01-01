@@ -16,6 +16,7 @@ use binds;
 use syntax;
 use el;
 use el_types;
+use el_constant_place;
 use el_vars;
 use el_ir;
 use diagnostics;
@@ -119,13 +120,13 @@ fn set_slot_link(st: &SynDiagState, nm: text, sd: integer, depth: integer) {
   }
 }
 
-fn var_struct_in_def(b: ir::Bundle, def: ir::Definition?, st: SynDiagState, nm: text) -> integer {
+fn var_struct_in_def(b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, st: SynDiagState, nm: text) -> integer {
   si = slot_index(st, nm);
   if si >= 0 {
     return st.slot_structs[si]!;
   }
   if def == null { return -1; }
-  for v in def!.variables.variables {
+  for v in def_body!.variables.variables {
     if v.name == nm && len(v.type_def) > 0 {
       bt = el_types::base(el_types::peel_link(v.type_def[0]!));
       match bt {
@@ -177,7 +178,7 @@ fn field_out_of_line_target(b: ir::Bundle, sd: integer, fname: text) -> integer 
   -1
 }
 
-fn record_amp_slot_bind(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, st: &SynDiagState, lhs_nm: text, inner_u: integer?) {
+fn record_amp_slot_bind(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, st: &SynDiagState, lhs_nm: text, inner_u: integer?) {
   if lhs_nm == "" || inner_u == null { return; }
   cur = inner_u!;
   #ends "peels paren or postfix `!` down the finite syntax tree"
@@ -208,7 +209,7 @@ fn record_amp_slot_bind(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, 
       if base_nm == lhs_nm {
         return;
       }
-      bsd = var_struct_in_def(b, def, st, base_nm);
+      bsd = var_struct_in_def(b, def, def_body, st, base_nm);
       tsd = field_out_of_line_target(b, bsd, fnm);
       if tsd >= 0 {
         set_slot_link(st, lhs_nm, tsd, st.loop_depth);
@@ -663,7 +664,7 @@ fn hole_spec_text(p: syntax::Syntax, spec: integer, spec_end: integer) -> text {
   out
 }
 
-fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, idx: integer?) -> text {
+fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, idx: integer?) -> text {
   if idx == null {
     return "";
   }
@@ -677,7 +678,7 @@ fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, idx: i
       // A name may stand for several variables, one after another (two loops over `p`, one of
       // them of tuples): it has a kind where they all have the same one.
       kind = "";
-      for v in def!.variables.variables {
+      for v in def_body!.variables.variables {
         if stands_for(v.name, name) && len(v.type_def) > 0 {
           vk = simple_kind_of(b, v.type_def[0]!);
           if vk == "" || (kind != "" && vk != kind) {
@@ -913,11 +914,11 @@ fn expr_reads_var_at(cx: el::El, idx: integer, target_nm: text) -> integer {
 }
 
 // Is local `var` of `def` a File (or a `&File`)?
-fn syn_var_is_file(b: ir::Bundle, def: ir::Definition?, var: text) -> boolean {
+fn syn_var_is_file(b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, var: text) -> boolean {
   if def == null {
     return false;
   }
-  for v in def!.variables.variables {
+  for v in def_body!.variables.variables {
     if v.name == var && len(v.type_def) > 0 {
       bt = el_types::base(el_types::peel_link(v.type_def[0]!));
       if bt is TyReference { n } {
@@ -933,7 +934,7 @@ fn syn_var_is_file(b: ir::Bundle, def: ir::Definition?, var: text) -> boolean {
 // `@FR-I-LoopWord` — the loop word node `idx` reads, as written (`x#index`), or `""`: `#index`,
 // `#count`, `#first` and `#last` of a loop variable, and a text loop's `#after` (a File's
 // `#after` is its seek position, a place).
-fn loop_word_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: integer, st: SynDiagState) -> text {
+fn loop_word_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, idx: integer, st: SynDiagState) -> text {
   if idx < 0 || idx >= len(p.nodes) {
     return "";
   }
@@ -942,12 +943,12 @@ fn loop_word_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: int
       if arg != null || tp != null || !st.loop_vars.contains(var) {
         return "";
       }
-      if attr == "index" || attr == "count" || attr == "first" || attr == "last" || (attr == "after" && !syn_var_is_file(b, def, var)) {
+      if attr == "index" || attr == "count" || attr == "first" || attr == "last" || (attr == "after" && !syn_var_is_file(b, def, def_body, var)) {
         return "{var}#{attr}";
       }
       ""
     }
-    SArg { e: ae } => if ae == null { "" } else { loop_word_of(p, b, def, ae!, st) },
+    SArg { e: ae } => if ae == null { "" } else { loop_word_of(p, b, def, def_body, ae!, st) },
     _ => ""
   }
 }
@@ -959,9 +960,9 @@ fn emit_loop_word_err(cx: el::El, peek: integer, word: text) {
 
 // `@FR-I-LoopWord` — the `f` of `f#offset` where `f` is a File, or `""`: the word answers where the
 // last read started and is no place (`Parser::refuse_file_offset_write`).
-fn file_offset_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: integer) -> text {
+fn file_offset_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, idx: integer) -> text {
   match p.nodes[idx]! {
-    SVarAttr { var, attr, arg, tp } => if attr == "offset" && arg == null && tp == null && syn_var_is_file(b, def, var) { var } else { "" },
+    SVarAttr { var, attr, arg, tp } => if attr == "offset" && arg == null && tp == null && syn_var_is_file(b, def, def_body, var) { var } else { "" },
     _ => ""
   }
 }
@@ -971,20 +972,20 @@ fn emit_file_offset_err(cx: el::El, peek: integer, var: text) {
 }
 
 // A loop word handed to a `&` parameter of a function the program calls by name.
-fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, call_idx: integer, cf: integer, args: vector<integer>, st: SynDiagState) {
+fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, call_idx: integer, cf: integer, args: vector<integer>, st: SynDiagState) {
   fnm = match cx.p.nodes[cf]! { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
   if fnm == "" {
     return;
   }
   // (The function this file calls by that name: another file may have one of its own.)
-  nr = el::def_nr(cx, "n_{fnm}");
+  nr = el::written_nr(cx, "n_{fnm}");
   if nr < 0 {
     return;
   }
   d = el::def(cx, nr);
   for k in 0..len(args) {
-    w = loop_word_of(cx.p, b, def, args[k], st);
-    if w != "" && k < len(d.attributes) && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
+    w = loop_word_of(cx.p, b, def, def_body, args[k], st);
+    if w != "" && k < len(d.attributes) && !d.attributes[k].hidden && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
       el::error_past(cx, el::after_node(cx, call_idx), "Cannot pass `{w}` (the loop's own state) to the `&` parameter {k + 1} of `{fnm}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{fnm}` only reads it");
     }
   }
@@ -1025,6 +1026,7 @@ fn walk_allow_amp_expr(
   cx: el::El,
   b: ir::Bundle,
   def: ir::Definition?,
+  def_body: ir::Body?,
   expr_idx: integer?,
   is_gen: boolean,
   st: &SynDiagState
@@ -1037,13 +1039,13 @@ fn walk_allow_amp_expr(
     SUnary { at: uat, op: uop1, e: inner_a } => {
       if uop1 == "&" {
         check_amp_operand(cx, uat, inner_a, st);
-        if inner_a != null { walk_fn_syn_diags(cx, b, def, inner_a!, is_gen, false, st); }
+        if inner_a != null { walk_fn_syn_diags(cx, b, def, def_body, inner_a!, is_gen, false, st); }
       } else {
-        walk_fn_syn_diags(cx, b, def, ei, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, ei, is_gen, false, st);
       }
     }
     _ => {
-      walk_fn_syn_diags(cx, b, def, ei, is_gen, false, st);
+      walk_fn_syn_diags(cx, b, def, def_body, ei, is_gen, false, st);
     }
   }
 }
@@ -1052,16 +1054,17 @@ fn walk_call_arg_diag(
   cx: el::El,
   b: ir::Bundle,
   def: ir::Definition?,
+  def_body: ir::Body?,
   a: integer,
   is_gen: boolean,
   st: &SynDiagState
 ) {
   match cx.p.nodes[a]! {
     SArg { e: ae } => {
-      if ae != null { walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, st); }
+      if ae != null { walk_fn_syn_diags(cx, b, def, def_body, ae!, is_gen, false, st); }
     }
     _ => {
-      walk_fn_syn_diags(cx, b, def, a, is_gen, false, st);
+      walk_fn_syn_diags(cx, b, def, def_body, a, is_gen, false, st);
     }
   }
 }
@@ -1109,7 +1112,7 @@ fn expr_roots_in_const_place_call(cx: el::El, b: ir::Bundle, idx: integer?) -> t
         if f != null {
           match cx.p.nodes[f!]! {
             SName { name: cfn, member: cm } => if cm == "" {
-              d = el::def_nr(cx, "n_{cfn}");
+              d = el::named_fn(cx, cfn);
               if d >= 0 && el::def(cx, d).returned_const { return cfn; }
             },
             _ => {}
@@ -1123,7 +1126,7 @@ fn expr_roots_in_const_place_call(cx: el::El, b: ir::Bundle, idx: integer?) -> t
   ""
 }
 
-fn target_is_inline_record_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, target: integer) -> boolean {
+fn target_is_inline_record_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, target: integer) -> boolean {
   if def == null || target < 0 || target >= len(p.nodes) {
     return false;
   }
@@ -1137,7 +1140,7 @@ fn target_is_inline_record_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Defi
           if rm != "" {
             return false;
           }
-          for v in def!.variables.variables {
+          for v in def_body!.variables.variables {
             if v.name == rnm && len(v.type_def) > 0 {
               bt = el_types::base(el_types::peel_link(v.type_def[0]!));
               if bt is TyReference { n } {
@@ -1161,7 +1164,7 @@ fn target_is_inline_record_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Defi
   }
 }
 
-fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, target: integer) -> boolean {
+fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, def_body: ir::Body?, target: integer) -> boolean {
   if def == null || target < 0 || target >= len(p.nodes) {
     return false;
   }
@@ -1175,7 +1178,7 @@ fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Defini
           if rm != "" {
             return false;
           }
-          for v in def!.variables.variables {
+          for v in def_body!.variables.variables {
             if v.name == rnm && len(v.type_def) > 0 {
               bt = el_types::base(el_types::peel_link(v.type_def[0]!));
               if bt is TyReference { n } {
@@ -1233,6 +1236,7 @@ fn walk_fn_syn_diags(
   cx: el::El,
   b: ir::Bundle,
   def: ir::Definition?,
+  def_body: ir::Body?,
   idx: integer,
   is_gen: boolean,
   in_stmt_top: boolean,
@@ -1254,6 +1258,7 @@ fn walk_fn_syn_diags(
     }
     SBlock { stmts } => {
       saved_live = len(st.live_vars);
+      saved_consts = len(st.consts);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
       term_kind = "";
@@ -1262,7 +1267,7 @@ fn walk_fn_syn_diags(
           el::diag_warn(cx, "unreachable-code", cx.p.nodes[s].at, "Unreachable code after {term_kind}");
           term_kind = "";
         }
-        walk_fn_syn_diags(cx, b, def, s, is_gen, true, st);
+        walk_fn_syn_diags(cx, b, def, def_body, s, is_gen, true, st);
         match cx.p.nodes[s]! {
           SStmt { e: se } => if se != null {
             match cx.p.nodes[se!]! {
@@ -1275,6 +1280,9 @@ fn walk_fn_syn_diags(
         }
       }
       pop_block_live(cx, st, saved_live, saved_plain, saved_amp, true);
+      // `@FR-B-Scope`: a name is `const` for its own block.
+      #decreases len(st.consts) - saved_consts
+      while len(st.consts) > saved_consts { st.consts.remove(len(st.consts) - 1); }
     }
     SStmt { e: se, semi } => {
       if se != null {
@@ -1282,7 +1290,7 @@ fn walk_fn_syn_diags(
         if report_bare_amp(cx, se!) {
           return;
         }
-        walk_fn_syn_diags(cx, b, def, se!, is_gen, semi == false && false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, se!, is_gen, semi == false && false, st);
       }
     }
     SYield { at, e: ye } => {
@@ -1290,7 +1298,7 @@ fn walk_fn_syn_diags(
         el::diag_error(cx, at, "yield is only allowed inside generator functions (return type must be iterator<T>)");
       }
       if ye != null {
-        walk_fn_syn_diags(cx, b, def, ye!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, ye!, is_gen, false, st);
       }
     }
     SJump { at, kind, e: je } => {
@@ -1304,12 +1312,12 @@ fn walk_fn_syn_diags(
       }
       if je != null {
         if !(kind == "return" && report_bare_amp(cx, je!)) {
-          walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
+          walk_fn_syn_diags(cx, b, def, def_body, je!, is_gen, false, st);
         }
       }
     }
     SFor { at: fat, binds: fbinds, source, par, filter, body } => {
-      walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
+      walk_fn_syn_diags(cx, b, def, def_body, source, is_gen, false, st);
       saved_loops = len(st.loop_vars);
       saved_consts = len(st.consts);
       saved_live = len(st.live_vars);
@@ -1347,11 +1355,11 @@ fn walk_fn_syn_diags(
       if filter != null {
         // The filter's `is V { f }` binds its fields for the body, as a condition's does (`@FR-E-Is`).
         collect_is_binders(cx.p, filter!, false, st);
-        walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, filter!, is_gen, false, st);
       }
       if body != null {
         st.loop_depth += 1;
-        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, body!, is_gen, false, st);
         st.loop_depth -= 1;
       }
       #decreases len(st.loop_vars) - saved_loops
@@ -1361,7 +1369,7 @@ fn walk_fn_syn_diags(
       pop_block_live(cx, st, saved_live, saved_plain, saved_amp, true);
     }
     SComprehension { at: cat2, binds: fbinds, source, filter, body } => {
-      walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
+      walk_fn_syn_diags(cx, b, def, def_body, source, is_gen, false, st);
       saved_loops = len(st.loop_vars);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
@@ -1379,11 +1387,11 @@ fn walk_fn_syn_diags(
       }
       if filter != null {
         collect_is_binders(cx.p, filter!, false, st);
-        walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, filter!, is_gen, false, st);
       }
       if body != null {
         st.loop_depth += 1;
-        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, body!, is_gen, false, st);
         st.loop_depth -= 1;
       }
       #decreases len(st.loop_vars) - saved_loops
@@ -1395,10 +1403,10 @@ fn walk_fn_syn_diags(
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
       collect_is_binders(cx.p, cond, false, st);
-      walk_fn_syn_diags(cx, b, def, cond, is_gen, false, st);
+      walk_fn_syn_diags(cx, b, def, def_body, cond, is_gen, false, st);
       if body != null {
         st.loop_depth += 1;
-        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, body!, is_gen, false, st);
         st.loop_depth -= 1;
       }
       pop_block_live(cx, st, saved_live, saved_plain, saved_amp, true);
@@ -1430,27 +1438,27 @@ fn walk_fn_syn_diags(
             }
             // A link to a loop word is a write past it (`@FR-I-LoopWord`).
             if inner_u != null {
-              lwa = loop_word_of(cx.p, b, def, inner_u!, st);
+              lwa = loop_word_of(cx.p, b, def, def_body, inner_u!, st);
               if lwa != "" {
                 emit_loop_word_err(cx, el::after_node(cx, inner_u!), lwa);
               }
-              foa = file_offset_of(cx.p, b, def, inner_u!);
+              foa = file_offset_of(cx.p, b, def, def_body, inner_u!);
               if foa != "" {
                 emit_file_offset_err(cx, el::after_node(cx, inner_u!), foa);
               }
             }
             prev_skip = st.skip_scope_name;
             if !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) { st.skip_scope_name = lname; }
-            if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
+            if inner_u != null { walk_fn_syn_diags(cx, b, def, def_body, inner_u!, is_gen, false, st); }
             st.skip_scope_name = prev_skip;
-            record_amp_slot_bind(cx.p, b, def, st, lname, inner_u);
+            record_amp_slot_bind(cx.p, b, def, def_body, st, lname, inner_u);
           }
           _ => {}
         }
       } else if rhs != null {
         prev_skip = st.skip_scope_name;
         if !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) { st.skip_scope_name = lname; }
-        walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, rhs!, is_gen, false, st);
         st.skip_scope_name = prev_skip;
       }
       add_live_var(st, lname);
@@ -1480,7 +1488,7 @@ fn walk_fn_syn_diags(
         }
       }
       if drhs != null {
-        walk_fn_syn_diags(cx, b, def, drhs!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, drhs!, is_gen, false, st);
       }
       for pl in places {
         match cx.p.nodes[pl]! {
@@ -1493,7 +1501,7 @@ fn walk_fn_syn_diags(
             }
           }
           _ => {
-            walk_fn_syn_diags(cx, b, def, pl, is_gen, false, st);
+            walk_fn_syn_diags(cx, b, def, def_body, pl, is_gen, false, st);
           }
         }
       }
@@ -1512,7 +1520,7 @@ fn walk_fn_syn_diags(
         el::diag_error(cx, at, "the left side of this assignment is a `??` coalesce");
       }
       // `@FR-I-LoopWord` (C23-R5): a loop word is read, never written.
-      lw = loop_word_of(cx.p, b, def, target, st);
+      lw = loop_word_of(cx.p, b, def, def_body, target, st);
       if lw != "" {
         lw_peek = if lw.ends_with("#first") || lw.ends_with("#last") {
           el::after_node(cx, target)
@@ -1522,12 +1530,12 @@ fn walk_fn_syn_diags(
         };
         emit_loop_word_err(cx, lw_peek, lw);
       }
-      fo = file_offset_of(cx.p, b, def, target);
+      fo = file_offset_of(cx.p, b, def, def_body, target);
       if fo != "" {
         emit_file_offset_err(cx, if rhs != null { el::after_node(cx, rhs!) } else { el::after_node(cx, target) }, fo);
       }
       match tnd {
-        SVarAttr { var: iv, attr: ia } => if ia == "index" && syn_var_is_file(b, def, iv) { st.written_index = target; },
+        SVarAttr { var: iv, attr: ia } => if ia == "index" && syn_var_is_file(b, def, def_body, iv) { st.written_index = target; },
         _ => {}
       }
       // Check const modification on `x = ...`, `x += ...`, `x.f = ...`, `x[i] = ...`:
@@ -1563,8 +1571,8 @@ fn walk_fn_syn_diags(
           emit_read_in_own_binding(cx, self_at, plain_lhs);
         }
       }
-      allow_amp_rhs = op == "=" && (plain_lhs != "" || !target_is_non_pointer_field(cx.p, b, def, target));
-      inline_rec_amp = op == "=" && is_amp_rhs && plain_lhs == "" && target_is_inline_record_field(cx.p, b, def, target);
+      allow_amp_rhs = op == "=" && (plain_lhs != "" || !target_is_non_pointer_field(cx.p, b, def, def_body, target));
+      inline_rec_amp = op == "=" && is_amp_rhs && plain_lhs == "" && target_is_inline_record_field(cx.p, b, def, def_body, target);
       // Check rebinding a plain non-`&` variable to `&place` (`x = &p`): a local keeps the
       // spelling of its first bind, so a copy never also links a place (`@FR-B-Ref-Alias`):
       if is_amp_rhs && allow_amp_rhs {
@@ -1587,13 +1595,13 @@ fn walk_fn_syn_diags(
       }
       check_walk_or_write_syn(cx, b, st, target, op, is_amp_rhs, rhs);
       if plain_lhs == "" && !is_amp_lhs {
-        walk_fn_syn_diags(cx, b, def, target, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, target, is_gen, false, st);
       }
       if inline_rec_amp && rhs != null {
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             el::diag_error(cx, uat, "`&` has nothing to bind here: this place holds the record itself, not a link to one — assign the record (a copy), or declare the field `reference<T>` to hold a link");
-            if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
+            if inner_u != null { walk_fn_syn_diags(cx, b, def, def_body, inner_u!, is_gen, false, st); }
           }
           _ => {}
         }
@@ -1605,27 +1613,27 @@ fn walk_fn_syn_diags(
               el::diag_error(cx, uat, "Cannot bind mutable link '{plain_lhs}' to a `const &` return place — declare `const {plain_lhs} = &…` or copy without `&`");
             }
             if inner_u != null {
-              lwa = loop_word_of(cx.p, b, def, inner_u!, st);
+              lwa = loop_word_of(cx.p, b, def, def_body, inner_u!, st);
               if lwa != "" {
                 emit_loop_word_err(cx, el::after_node(cx, inner_u!), lwa);
               }
-              foa = file_offset_of(cx.p, b, def, inner_u!);
+              foa = file_offset_of(cx.p, b, def, def_body, inner_u!);
               if foa != "" {
                 emit_file_offset_err(cx, el::after_node(cx, inner_u!), foa);
               }
             }
             prev_skip = st.skip_scope_name;
             if plain_lhs != "" && !st.live_vars.contains(plain_lhs) && !st.ended_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
-            if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
+            if inner_u != null { walk_fn_syn_diags(cx, b, def, def_body, inner_u!, is_gen, false, st); }
             st.skip_scope_name = prev_skip;
-            record_amp_slot_bind(cx.p, b, def, st, plain_lhs, inner_u);
+            record_amp_slot_bind(cx.p, b, def, def_body, st, plain_lhs, inner_u);
           }
           _ => {}
         }
       } else if rhs != null {
         prev_skip = st.skip_scope_name;
         if plain_lhs != "" && !st.live_vars.contains(plain_lhs) && !st.ended_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
-        walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, rhs!, is_gen, false, st);
         st.skip_scope_name = prev_skip;
       }
       if plain_lhs != "" {
@@ -1641,37 +1649,37 @@ fn walk_fn_syn_diags(
         el::error_past(cx, el::past_node(cx, idx), "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression");
       }
       if ue != null {
-        walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, ue!, is_gen, false, st);
       }
     }
     SCall { at: cat, f: cf, args } => {
       // The callee is walked as a name read, so a fn-ref local called after its block ended
       // is out of scope as any read of it is (loft#1679).
       if cf != null {
-        walk_fn_syn_diags(cx, b, def, cf!, is_gen, false, st);
-        check_loop_word_args(cx, b, def, idx, cf!, args, st);
+        walk_fn_syn_diags(cx, b, def, def_body, cf!, is_gen, false, st);
+        check_loop_word_args(cx, b, def, def_body, idx, cf!, args, st);
       }
       for a in args {
-        walk_call_arg_diag(cx, b, def, a, is_gen, st);
+        walk_call_arg_diag(cx, b, def, def_body, a, is_gen, st);
       }
     }
     SIntrinsic { args } => {
       for a in args {
-        walk_call_arg_diag(cx, b, def, a, is_gen, st);
+        walk_call_arg_diag(cx, b, def, def_body, a, is_gen, st);
       }
     }
     SVectorParse { args } => {
       for a in args {
-        walk_call_arg_diag(cx, b, def, a, is_gen, st);
+        walk_call_arg_diag(cx, b, def, def_body, a, is_gen, st);
       }
     }
     SSizeof { tp, e: se } => {
       check_syn_type(cx, tp);
-      if se != null { walk_fn_syn_diags(cx, b, def, se!, is_gen, false, st); }
+      if se != null { walk_fn_syn_diags(cx, b, def, def_body, se!, is_gen, false, st); }
     }
     SRepeat { e: re, n: rn } => {
-      if re != null { walk_fn_syn_diags(cx, b, def, re!, is_gen, false, st); }
-      walk_fn_syn_diags(cx, b, def, rn, is_gen, false, st);
+      if re != null { walk_fn_syn_diags(cx, b, def, def_body, re!, is_gen, false, st); }
+      walk_fn_syn_diags(cx, b, def, def_body, rn, is_gen, false, st);
     }
     SRange { lo, hi } => {
       // `@FR-I-Cursor`: `as` binds tighter than `..`, so `a..b as iterator<T>` casts the end.
@@ -1686,16 +1694,16 @@ fn walk_fn_syn_diags(
           _ => {}
         }
       }
-      if lo != null { walk_fn_syn_diags(cx, b, def, lo!, is_gen, false, st); }
-      if hi != null { walk_fn_syn_diags(cx, b, def, hi!, is_gen, false, st); }
+      if lo != null { walk_fn_syn_diags(cx, b, def, def_body, lo!, is_gen, false, st); }
+      if hi != null { walk_fn_syn_diags(cx, b, def, def_body, hi!, is_gen, false, st); }
     }
     SIterWrap { e: ie } => {
-      if ie != null { walk_fn_syn_diags(cx, b, def, ie!, is_gen, false, st); }
+      if ie != null { walk_fn_syn_diags(cx, b, def, def_body, ie!, is_gen, false, st); }
     }
     SVarAttr { at, var, attr, arg, tp } => {
       check_syn_type(cx, tp);
       if arg != null {
-        walk_fn_syn_diags(cx, b, def, arg!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, arg!, is_gen, false, st);
       }
       if !st.live_vars.contains(var) && st.ended_vars.contains(var) {
         el::diag_error_coded(cx, "local-out-of-scope", at, "`{var}` was bound inside a block that has ended");
@@ -1706,7 +1714,7 @@ fn walk_fn_syn_diags(
       is_file_or_cur = st.index_ok_vars.contains(var);
       is_cursor = false;
       if def != null {
-        for v in def!.variables.variables {
+        for v in def_body!.variables.variables {
           if v.name == var && len(v.type_def) > 0 {
             bt = el_types::base(el_types::peel_link(v.type_def[0]!));
             if bt is TyIterator {
@@ -1731,7 +1739,7 @@ fn walk_fn_syn_diags(
           }
         }
       }
-      is_file = syn_var_is_file(b, def, var);
+      is_file = syn_var_is_file(b, def, def_body, var);
       if is_file {
         is_file_or_cur = true;
       }
@@ -1756,29 +1764,29 @@ fn walk_fn_syn_diags(
       }
     }
     SIndex { at, e: recv, keys } => {
-      if infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
+      if infer_simple_syn_kind(cx, b, def, def_body, recv) == "tuple" {
         el::diag_error(cx, at, "Tuple element access requires a numeric index (e.g. `t.0`)");
       }
-      if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, st); }
-      for k in keys { walk_fn_syn_diags(cx, b, def, k, is_gen, false, st); }
+      if recv != null { walk_fn_syn_diags(cx, b, def, def_body, recv!, is_gen, false, st); }
+      for k in keys { walk_fn_syn_diags(cx, b, def, def_body, k, is_gen, false, st); }
     }
     SMember { at, e: recv, name: mname, args, call } => {
-      if !call && infer_simple_syn_kind(cx, b, def, recv) == "tuple" {
+      if !call && infer_simple_syn_kind(cx, b, def, def_body, recv) == "tuple" {
         el::diag_error(cx, at, "Tuple element access requires a numeric index, got `.{mname}`");
       }
-      if recv != null { walk_fn_syn_diags(cx, b, def, recv!, is_gen, false, st); }
+      if recv != null { walk_fn_syn_diags(cx, b, def, def_body, recv!, is_gen, false, st); }
       for a in args {
-        walk_call_arg_diag(cx, b, def, a, is_gen, st);
+        walk_call_arg_diag(cx, b, def, def_body, a, is_gen, st);
       }
     }
     SHole { at, e: he, spec, spec_end, width } => {
       if he != null {
         if !report_bare_amp(cx, he!) {
-          walk_fn_syn_diags(cx, b, def, he!, is_gen, false, st);
+          walk_fn_syn_diags(cx, b, def, def_body, he!, is_gen, false, st);
         }
         if spec < spec_end {
           sp = hole_spec_text(cx.p, spec, if width == null { spec_end } else { syntax::width_start(cx.p, spec, spec_end) });
-          k = infer_simple_syn_kind(cx, b, def, he);
+          k = infer_simple_syn_kind(cx, b, def, def_body, he);
           if k == "integer" && sp.find(".") != null {
             el::diag_error(cx, at, "a precision has no effect on integer");
           }
@@ -1786,19 +1794,19 @@ fn walk_fn_syn_diags(
       }
     }
     SIf { cond, then, other } => {
-      walk_fn_syn_diags(cx, b, def, cond, is_gen, false, st);
+      walk_fn_syn_diags(cx, b, def, def_body, cond, is_gen, false, st);
       saved_then = len(st.live_vars);
       saved_p1 = len(st.plain_vars);
       saved_a1 = len(st.amp_vars);
       collect_is_binders(cx.p, cond, false, st);
-      walk_fn_syn_diags(cx, b, def, then, is_gen, false, st);
+      walk_fn_syn_diags(cx, b, def, def_body, then, is_gen, false, st);
       pop_block_live(cx, st, saved_then, saved_p1, saved_a1, true);
       if other != null {
         saved_else = len(st.live_vars);
         saved_p2 = len(st.plain_vars);
         saved_a2 = len(st.amp_vars);
         collect_is_binders(cx.p, cond, true, st);
-        walk_fn_syn_diags(cx, b, def, other!, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, other!, is_gen, false, st);
         pop_block_live(cx, st, saved_else, saved_p2, saved_a2, true);
       } else {
         // `if x is not V { r } { return ...; }`: captures from a negated `is not` guard remain live after a diverging `then`.
@@ -1809,42 +1817,42 @@ fn walk_fn_syn_diags(
       if (op == "==" || op == "!=") && is_amp_unary(cx.p, l) && is_amp_unary(cx.p, r) {
         la = match cx.p.nodes[l!]! { SUnary { e: la0 } => la0, _ => null };
         ra = match cx.p.nodes[r!]! { SUnary { e: ra0 } => ra0, _ => null };
-        if la != null { walk_fn_syn_diags(cx, b, def, la!, is_gen, false, st); }
-        if ra != null { walk_fn_syn_diags(cx, b, def, ra!, is_gen, false, st); }
+        if la != null { walk_fn_syn_diags(cx, b, def, def_body, la!, is_gen, false, st); }
+        if ra != null { walk_fn_syn_diags(cx, b, def, def_body, ra!, is_gen, false, st); }
       } else if op == "==" || op == "!=" {
         amp = last_operand_amp(cx.p, l);
         if amp >= 0 {
           st.wide_amp = amp;
           st.wide_compare = idx;
         }
-        walk_allow_amp_expr(cx, b, def, l, is_gen, st);
-        walk_allow_amp_expr(cx, b, def, r, is_gen, st);
+        walk_allow_amp_expr(cx, b, def, def_body, l, is_gen, st);
+        walk_allow_amp_expr(cx, b, def, def_body, r, is_gen, st);
       } else {
-        walk_fn_syn_diags(cx, b, def, l, is_gen, false, st);
-        walk_fn_syn_diags(cx, b, def, r, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, l, is_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, r, is_gen, false, st);
       }
     }
     SParen { e: pe } => {
-      if pe != null { walk_fn_syn_diags(cx, b, def, pe!, is_gen, false, st); }
+      if pe != null { walk_fn_syn_diags(cx, b, def, def_body, pe!, is_gen, false, st); }
     }
     SPostfix { e: pe } => {
-      if pe != null { walk_fn_syn_diags(cx, b, def, pe!, is_gen, false, st); }
+      if pe != null { walk_fn_syn_diags(cx, b, def, def_body, pe!, is_gen, false, st); }
     }
     // A tuple member read (`u.1#next`) reads the tuple.
     STupleGet { e: tge } => {
-      if tge != null { walk_fn_syn_diags(cx, b, def, tge!, is_gen, false, st); }
+      if tge != null { walk_fn_syn_diags(cx, b, def, def_body, tge!, is_gen, false, st); }
     }
     SString { parts } => {
-      for pt in parts { walk_fn_syn_diags(cx, b, def, pt, is_gen, false, st); }
+      for pt in parts { walk_fn_syn_diags(cx, b, def, def_body, pt, is_gen, false, st); }
     }
     SVecLit { items } => {
-      for it in items { walk_fn_syn_diags(cx, b, def, it, is_gen, false, st); }
+      for it in items { walk_fn_syn_diags(cx, b, def, def_body, it, is_gen, false, st); }
     }
     STupleLit { elems } => {
-      for el_i in elems { walk_fn_syn_diags(cx, b, def, el_i, is_gen, false, st); }
+      for el_i in elems { walk_fn_syn_diags(cx, b, def, def_body, el_i, is_gen, false, st); }
     }
     SStructLit { name: sl_name, fields, base } => {
-      if base != null { walk_fn_syn_diags(cx, b, def, base!, is_gen, false, st); }
+      if base != null { walk_fn_syn_diags(cx, b, def, def_body, base!, is_gen, false, st); }
       sd = -1;
       for dd in b.data.definitions {
         if (dd.def_type == el::DT_STRUCT || dd.def_type == el::DT_ENUM_VALUE) && dd.name == sl_name {
@@ -1852,9 +1860,15 @@ fn walk_fn_syn_diags(
           break;
         }
       }
+      given: vector<text> = [];
       for fi in fields {
         match cx.p.nodes[fi]! {
-          SFieldInit { name: fnm, e: fe } => {
+          SFieldInit { at: fat, name: fnm, e: fe } => {
+            // `Parser::refuse_field_given_twice` (`@FR-E-Record`, loft#3674): a literal gives each field once.
+            if given.contains(fnm) {
+              el::diag_error(cx, fat, "the field `{fnm}` is given twice in this literal — keep one of the two");
+            }
+            given += [fnm];
             // `@FR-B-Ref-StoredRef`: a `&` is a field's value on the strength of the field's type
             // alone (a `reference<τ>`), whichever field of the literal it is.
             allow_ref = sd < 0;
@@ -1870,17 +1884,17 @@ fn walk_fn_syn_diags(
               }
             }
             if allow_ref {
-              walk_allow_amp_expr(cx, b, def, fe, is_gen, st);
+              walk_allow_amp_expr(cx, b, def, def_body, fe, is_gen, st);
             } else if is_inline_rec && is_amp_unary(cx.p, fe) && fe != null {
               match cx.p.nodes[fe!]! {
                 SUnary { at: uat, e: inner_u } => {
                   el::diag_error(cx, uat, "`&` has nothing to bind here: this place holds the record itself, not a link to one — assign the record (a copy), or declare the field `reference<T>` to hold a link");
-                  if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
+                  if inner_u != null { walk_fn_syn_diags(cx, b, def, def_body, inner_u!, is_gen, false, st); }
                 }
                 _ => {}
               }
             } else if fe != null {
-              walk_fn_syn_diags(cx, b, def, fe!, is_gen, false, st);
+              walk_fn_syn_diags(cx, b, def, def_body, fe!, is_gen, false, st);
             }
           }
           _ => {}
@@ -1889,10 +1903,10 @@ fn walk_fn_syn_diags(
     }
     SAs { e: ae, tp } => {
       check_syn_type(cx, tp);
-      if ae != null { walk_fn_syn_diags(cx, b, def, ae!, is_gen, false, st); }
+      if ae != null { walk_fn_syn_diags(cx, b, def, def_body, ae!, is_gen, false, st); }
     }
     SIs { e: ie } => {
-      if ie != null { walk_fn_syn_diags(cx, b, def, ie!, is_gen, false, st); }
+      if ie != null { walk_fn_syn_diags(cx, b, def, def_body, ie!, is_gen, false, st); }
     }
     SLambda { params: lparams, ret: lret, body: lbody, names: lnames, own_name: lown } => {
       check_syn_type(cx, lret);
@@ -1924,7 +1938,7 @@ fn walk_fn_syn_diags(
       }
       if lbody != null {
         lam_gen = is_iterator_syn_type(cx.p, lret);
-        walk_fn_syn_diags(cx, b, def, lbody!, lam_gen, false, st);
+        walk_fn_syn_diags(cx, b, def, def_body, lbody!, lam_gen, false, st);
       }
       pop_block_live(cx, st, saved_live, saved_plain, saved_amp, false);
       st.lambda_live_floor = prev_floor;
@@ -1932,7 +1946,7 @@ fn walk_fn_syn_diags(
       st.ended_vars = prev_ended;
     }
     SMatch { subject, arms } => {
-      walk_fn_syn_diags(cx, b, def, subject, is_gen, false, st);
+      walk_fn_syn_diags(cx, b, def, def_body, subject, is_gen, false, st);
       for a in arms {
         if cx.p.nodes[a]! is SArm { pats, guard, body } {
           saved_arm = len(st.live_vars);
@@ -1941,8 +1955,8 @@ fn walk_fn_syn_diags(
           for pt in pats {
             collect_pat_binders(cx, pt, st);
           }
-          if guard != null { walk_fn_syn_diags(cx, b, def, guard!, is_gen, false, st); }
-          if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
+          if guard != null { walk_fn_syn_diags(cx, b, def, def_body, guard!, is_gen, false, st); }
+          if body != null { walk_fn_syn_diags(cx, b, def, def_body, body!, is_gen, false, st); }
           pop_block_live(cx, st, saved_arm, saved_p, saved_a, true);
         }
       }
@@ -2178,16 +2192,18 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer) {
         if body != null {
           fn_has_file_or_cursor_var(e.p, body!, st.index_ok_vars);
           def_opt: ir::Definition? = null;
+          def_opt_body: ir::Body? = null;
           fn_line = e.p.line[at] ?? -1;
           for own in own_fns {
             d = &b.data.definitions[own]!;
             if (d.name == "n_{fnm}" || (d.position.line == fn_line && binds::original_name(d) == fnm)) {
               def_opt = d;
+              def_opt_body = b.data.bodies[own]!;
               break;
             }
           }
-          if def_opt != null {
-            for va in def_opt!.variables.variables {
+          if def_opt_body != null {
+            for va in def_opt_body!.variables.variables {
               if va.argument && len(va.type_def) > 0 {
                 asd = binds::slot_link_def(b, va.type_def[0]!);
                 if asd != null {
@@ -2208,7 +2224,7 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer) {
               }
             }
           }
-          walk_fn_syn_diags(e, b, def_opt, body!, is_gen, false, st);
+          walk_fn_syn_diags(e, b, def_opt, def_opt_body, body!, is_gen, false, st);
         }
       }
       SInterface { members } => {
@@ -2411,8 +2427,9 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
   }
   cands: vector<text> = [];
   for d in e.b.data.definitions {
+    d_body = &e.b.data.bodies[d#index]!;
     private = e.source != el::STD_SOURCE && d.source == el::STD_SOURCE && !d.pub_visible;
-    if d.def_type == el::DT_FUNCTION && !private && !((d.code[0] ?? ir::NdNull) is NdNull) && d.name.starts_with("n_") && !ir::def_label(d).starts_with("n___lambda_") {
+    if d.def_type == el::DT_FUNCTION && !private && !((d_body.code[0] ?? ir::NdNull) is NdNull) && d.name.starts_with("n_") && !ir::def_label(d).starts_with("n___lambda_") {
       cands += [d.name[2..]];
     }
   }
@@ -2599,7 +2616,7 @@ pub fn hidden_import_cure(e: el::El, what: text, name: text) -> text {
       if bi.for_source == lib && !bi.star && len(bi.names) == 0 && bi.lib_source >= 0 {
         if el::exported(e, bi.lib_source, name) >= 0 || el::exported(e, bi.lib_source, "n_{name}") >= 0 {
           bq = qualifier_of(e, bi.lib_source);
-          return hidden_cure_text(e, what, name, via, bq, bq, bi.lib_source);
+          return hidden_cure_text(e, what, name, via, last_segment(bq), bq, bi.lib_source);
         }
       }
     }
@@ -2718,7 +2735,7 @@ fn method_receiver(key: text, name: text) -> text {
   #decreases size(key) - i
   while i < size(key) && (key[i] ?? 'x').is_numeric() { i += 1; }
   n = key[2..i] as integer? ?? 0;
-  if n > 0 && i + n < size(key) && key[i + n..] == "_{name}" { key[i..i + n] } else { "" }
+  if n > 0 && i + n < size(key) && key[i + n..] == "_{name}" { key[i..i + n].split('#')[0] ?? "" } else { "" }
 }
 
 pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) {
@@ -2732,7 +2749,7 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
     return;
   }
   on: vector<text> = [for md in e.b.data.definitions if method_receiver(md.name, name) != "" { method_receiver(md.name, name) }];
-  if len(on) > 0 && el::def_nr(e, "n_{name}") < 0 {
+  if len(on) > 0 && el::named_fn(e, name) < 0 {
     // (`method_receivers_named`: sorted, each once.)
     seen: sorted<Receiver[named]> = [];
     for o in on { if seen[o] == null { seen += [Receiver { named: o }]; } }
@@ -2778,6 +2795,14 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
     diagnostics::fix_last_at(e.diags, "rename to `{s}`", "", "declarations · @F16", uv_at.line, uv_at.pos, size(name), s);
   } else {
     el::diag_error(e, e.at, "Unknown variable '{name}'");
+  }
+  // The name stands for a local that was never bound: the style is told of once in a function.
+  if is_all_upper_ident(name) {
+    style = "Variable '{name}' is UPPER_CASE — that style is reserved for constants";
+    from = el::def(e, e.context).position;
+    if !any(e.diags.entries, |d| { d.message == style && d.file == from.file && d.line >= from.line }) {
+      el::advise_past(e, "upper-case-local", e.at + 1, style);
+    }
   }
 }
 
@@ -2889,7 +2914,7 @@ pub fn binder_peek(e: el::El, body: integer, name: text, nth: integer) -> intege
 // body still holds at `(null, integer)` has no layout, so it is refused here, once; asked of what the
 // body holds rather than of the literal, which may still meet its context after it is parsed.
 pub fn refuse_untyped_members(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer) {
-  body_node = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  body_node = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   for v in vars.vars {
     nr = v#index;
     if v.argument || !holds_untyped_member(e, v.type_def[0] ?? ir::TyVoid, false) || !el_ir::reads_var(body_node, nr) {
@@ -2923,7 +2948,7 @@ fn holds_untyped_member(e: el::El, tp: ir::TypeT, member: boolean) -> boolean {
 
 // Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.
 pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>, body_clean: boolean = true) {
-  body_node = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  body_node = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   body_at = e.p.nodes[body_syn].at;
   for v in vars.vars {
     nr = v#index;
@@ -3365,10 +3390,11 @@ pub fn warn_fn_tail_not_jumped(e: el::El, f: ir::Function, d: integer) {
     return;
   }
   def = el::def(e, d);
+  def_body = el::body(e, d);
   if def.operator_form || def.synthetic != "" {
     return;
   }
-  body = def.code[0] ?? ir::NdNull;
+  body = def_body.code[0] ?? ir::NdNull;
   if body is NdNull {
     return;
   }
@@ -3391,19 +3417,20 @@ pub fn warn_monomorph_tail_not_jumped(e: el::El, inst: integer, g: integer, bind
     return;
   }
   def = el::def(e, inst);
+  def_body = el::body(e, inst);
   if def.operator_form {
     return;
   }
-  body = def.code[0] ?? ir::NdNull;
+  body = def_body.code[0] ?? ir::NdNull;
   if body is NdNull {
     return;
   }
-  rej = ir_tail_frame::admit_frame_detail(e.b, def.variables, def.returned[0] ?? ir::TyVoid, body, ir_tail_frame::declared_params(def), inst, def.position);
+  rej = ir_tail_frame::admit_frame_detail(e.b, def_body.variables, def.returned[0] ?? ir::TyVoid, body, ir_tail_frame::declared_params(def), inst, def.position);
   note_tail_admitted(e, inst, rej.kind == 0);
   if rej.kind <= 0 {
     return;
   }
-  why = format_tail_reject_why(e, def.variables, inst, rej);
+  why = format_tail_reject_why(e, def_body.variables, inst, rej);
   g_name = diag_fn_short_name(el::def(e, g).name);
   targs = [for bt in bindings { diag_type_name(e, bt) }].join(", ");
   pos = if rej.pos.file != "" && rej.pos.line > 0 { rej.pos } else { el::def(e, g).position };
@@ -3525,6 +3552,11 @@ pub fn note_list_write(e: el::El, vars: el_vars::Vars, callee: text, list: ir::N
     return;
   }
   list_written(e, vars, callee, list, tp);
+  constant = el_constant_place::of_code(e, vars, list);
+  if constant != "" {
+    el_constant_place::refuse(e, constant, el::past_call(e, at));
+    return;
+  }
   place = const_place_of(e, vars, list);
   if place != "" {
     const_to_plain(e, const_what_of(vars, list, place), 0, " `self`", callee, el::past_call(e, at));
@@ -3538,13 +3570,27 @@ pub fn note_list_call(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node
   if !e.sandboxed || e.first_pass {
     return;
   }
-  if el::def(e, d).source != 0 && !(el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) {
+  if changes_its_list(e, d) {
+    list_written(e, vars, el_dispatch::original_name(el::def(e, d).name), list, tp);
+  }
+}
+
+// A library method that changes the list it is called on (`sort_by`, `clear`) is a write of the program's own, as
+// `remove` and `sort` are: a constant's list is refused (`@FR-H-WriteLocked-Static`), where a copy would lose
+// the write without a word.
+pub fn refuse_constant_list(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node, at: integer) {
+  if !changes_its_list(e, d) || env_variable("LOFT_NO_CONSTANT_PLACE") != null {
     return;
   }
-  callee = el_dispatch::original_name(el::def(e, d).name);
-  if writes_its_list(callee) {
-    list_written(e, vars, callee, list, tp);
+  constant = el_constant_place::of_code(e, vars, list);
+  if constant != "" {
+    el_constant_place::refuse(e, constant, el::past_call(e, at));
   }
+}
+
+// `Parser::list_writer`: is `d` a function of the standard library that changes the list it is called on?
+pub fn changes_its_list(e: el::El, d: integer) -> boolean {
+  (el::def(e, d).source == 0 || el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) && writes_its_list(el_dispatch::original_name(el::def(e, d).name))
 }
 
 fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp: ir::TypeT) {
@@ -3991,7 +4037,7 @@ pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
   todo: vector<integer> = [source];
   #ends "each source is pushed once, when it is first seen"
   while len(todo) > 0 {
-    s = todo[len(todo) - 1];
+    s = todo[len(todo) - 1]!;
     todo = [for t in todo[0..len(todo) - 1] { t }];
     for pi in e.applied_imports {
       lib = pi.lib_source;

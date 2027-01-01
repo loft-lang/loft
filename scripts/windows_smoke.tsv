@@ -124,6 +124,8 @@ doc/claude/plans/253-cycle-member-alone/probes/census/diags.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/member.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/member_lone.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/unitdiff.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/circles/check.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/circles/edit_two_files.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/cycle_files.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/edit_reach/alone.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/edit_reach/reach.py	--help
@@ -162,11 +164,14 @@ scripts/c_lint_census.py	--help
 scripts/c_release_share.py	--help
 scripts/c_sweep.py	--help
 scripts/campaign_review.py	--help
+scripts/cargo_turn.py	list
+scripts/cargo_turn_test.py	--help
 scripts/catches_records.py	--help
 scripts/chain_times.py	--help
 scripts/chain_times_test.py	--help
 scripts/check-registry-heartbeat.py	--help
 scripts/check-release-published.py	--help
+scripts/checker_control.py	--help
 scripts/ci_shards.py	--help
 scripts/ci_test_leg.sh	--help
 scripts/claim.py	--help
@@ -223,6 +228,10 @@ scripts/loop_marks.py	--help
 scripts/manifest_names.py	check
 scripts/misuse_census.py	--help
 scripts/native_cache_prune.py	--help
+scripts/night.py	--help
+scripts/nightly_plan.py	--help
+scripts/nightly_report.py	--help
+scripts/nightly_test.py	--help
 scripts/null_text_matrix.py	--help
 scripts/nullable_road.py	--help
 scripts/offer_queue.py	--help
@@ -309,6 +318,7 @@ scripts/switch_kinds_test.py	--help
 scripts/tanmatsu_log.py	--help
 scripts/test_speed.py	--help
 scripts/thirdparty.py	--help
+scripts/thirdparty_test.py	--help
 scripts/timing_compare.py	--help
 scripts/tools_build_in_container.sh	--help
 scripts/try_gate.sh	--help
@@ -390,3 +400,9 @@ doc/claude/plans/253-cycle-member-alone/probes/lil/placed_callees.py	--help
 doc/claude/plans/254-rust-out/probes/refusal_places.py	--help
 doc/claude/plans/254-rust-out/probes/switches.py	
 tests/wasm/html-fetch.sh	--help
+doc/claude/plans/253-cycle-member-alone/probes/move_bodies.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/move_bodies_loft.py	--help
+selfhost/bench/self_compile.py	--help
+selfhost/bench/self_compile_test.py	--help
+doc/claude/plans/236-feature-crossings/probes/writes-through-a-name/gen.py	--help
+doc/claude/plans/236-feature-crossings/probes/writes-through-a-name/run.py	--help

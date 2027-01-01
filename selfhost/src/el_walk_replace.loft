@@ -514,6 +514,13 @@ struct ReplacedFn {
   entries: vector<ReplacedEntry>
 }
 
+// What the functions replace of their parameters: `at` holds the place in `fns` of a definition's
+// entries, -1 for none.  Every call node asks, and most callees replace nothing.
+struct ReplacedMap {
+  at: vector<integer>,
+  fns: vector<ReplacedFn>
+}
+
 struct FnLinks {
   d: integer,
   links: vector<el_walk_places::LinkPlaces>
@@ -539,7 +546,7 @@ pub fn isolate_replaced_walk_sources(e: el::El) {
   // The store checker reads which arguments each callee replaces (@PLN237 H4): `(d, slot)`
   // pairs in order, captures left out.
   pairs: vector<integer> = [];
-  for r in replaced {
+  for r in replaced.fns {
     for en in r.entries {
       if en.slot < el_walk_places::CAPTURE_SLOT_BIT {
         pairs += [r.d * 65536 + en.slot];
@@ -583,7 +590,7 @@ fn sorted_unique(xs: vector<integer>) -> vector<integer> {
 }
 
 fn live_function(e: el::El, d: integer) -> boolean {
-  d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_FUNCTION && len(el::def(e, d).code) > 0 && !(el_ir::unspan(el::def(e, d).code[0]!) is NdNull)
+  d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_FUNCTION && len(el::body(e, d).code) > 0 && !(el_ir::unspan(el::body(e, d).code[0]!) is NdNull)
 }
 
 fn links_for(all: vector<FnLinks>, d: integer) -> vector<el_walk_places::LinkPlaces> {
@@ -595,20 +602,16 @@ fn links_for(all: vector<FnLinks>, d: integer) -> vector<el_walk_places::LinkPla
   []
 }
 
-fn replaced_for(replaced: vector<ReplacedFn>, d: integer) -> vector<ReplacedEntry> {
-  for r in replaced {
-    if r.d == d {
-      return r.entries;
-    }
-  }
-  []
+fn replaced_for(replaced: ReplacedMap, d: integer) -> vector<ReplacedEntry> {
+  i = replaced.at[d] ?? -1;
+  if i < 0 { [] } else { replaced.fns[i]!.entries }
 }
 
 // The parameter and capture places
 // each function replaces with `=`, directly or through a call, to a least fixpoint bounded by
 // the deepest place a walk reads.
-fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
-  out: vector<ReplacedFn> = [];
+fn build_replaced_params_map(e: el::El) -> ReplacedMap {
+  out = ReplacedMap { at: [for _ in e.b.data.definitions { -1 }], fns: [] };
   fn_links: vector<FnLinks> = [];
   max_steps = -1;
   for d in 0..len(e.b.data.definitions) {
@@ -616,7 +619,8 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
       continue;
     }
     def = &e.b.data.definitions[d]!;
-    links = el_walk_places::collect_link_places(e, def.variables, def.code[0]!);
+    def_body = &e.b.data.bodies[d]!;
+    links = el_walk_places::collect_link_places(e, def_body.variables, def_body.code[0]!);
     wi = records_of(e, d);
     if wi >= 0 {
       for w in e.walk_replace[wi]!.walks {
@@ -652,11 +656,11 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
     links = links_for(fn_links, w.d);
     for ev in w.writes {
       for lp in el_walk_places::link_places(ev.place, links) {
-        _ = record_param_or_capture_replace(e, w.d, lp, el::def(e, w.d).variables, max_steps, out);
+        _ = record_param_or_capture_replace(e, w.d, lp, el::body(e, w.d).variables, max_steps, out);
       }
     }
   }
-  changed = len(out) > 0;
+  changed = len(out.fns) > 0;
   fn_envs: vector<FnCallMeta> = [];
   if changed {
     for d in 0..len(e.b.data.definitions) {
@@ -664,12 +668,13 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
         continue;
       }
       def = &e.b.data.definitions[d]!;
-      code = &def.code[0]!;
+      def_body = &e.b.data.bodies[d]!;
+      code = &def_body.code[0]!;
       fn_envs += [FnCallMeta {
         d: d,
         links: links_for(fn_links, d),
         fnref: el_walk_places::collect_fnref_targets(code),
-        clos: el_walk_places::collect_closure_builds(e, def.variables, code)
+        clos: el_walk_places::collect_closure_builds(e, def_body.variables, code)
       }];
     }
   }
@@ -680,10 +685,11 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
     rounds += 1;
     for fm in fn_envs {
       def = el::def(e, fm.d);
+      def_body = el::body(e, fm.d);
       call_places: vector<ReplacePlace> = [];
-      call_places_in(e, def.variables, def.code[0]!, out, fm.links, fm.fnref, fm.clos, call_places);
+      call_places_in(e, def_body.variables, def_body.code[0]!, out, fm.links, fm.fnref, fm.clos, call_places);
       for place in call_places {
-        if record_param_or_capture_replace(e, fm.d, place, def.variables, max_steps, out) {
+        if record_param_or_capture_replace(e, fm.d, place, def_body.variables, max_steps, out) {
           changed = true;
         }
       }
@@ -705,7 +711,7 @@ fn entry_equal(a: ReplacedEntry, b: ReplacedEntry) -> boolean {
 
 // Records `place`, rooted at a `&` parameter or a closure capture of `d`, as a place a call of
 // `d` replaces; false when it is neither, too deep, or already recorded.
-fn record_param_or_capture_replace(e: el::El, d: integer, place: ReplacePlace, f: ir::Function, max_steps: integer, out: &vector<ReplacedFn>) -> boolean {
+fn record_param_or_capture_replace(e: el::El, d: integer, place: ReplacePlace, f: ir::Function, max_steps: integer, out: ReplacedMap) -> boolean {
   // `@FR-B-Ref-Repoint` — a `&` parameter bound again writes nothing its caller holds.
   if !place.valid || place.binds_link || !el_walk_places::fn_is_arg(f, place.root) {
     return false;
@@ -745,18 +751,18 @@ fn record_param_or_capture_replace(e: el::El, d: integer, place: ReplacePlace, f
     return false;
   }
   en = ReplacedEntry { slot: slot, steps: rest };
-  for r in out {
-    if r.d == d {
-      for x in r.entries {
-        if entry_equal(x, en) {
-          return false;
-        }
+  i = out.at[d] ?? -1;
+  if i >= 0 {
+    for x in out.fns[i]!.entries {
+      if entry_equal(x, en) {
+        return false;
       }
-      out[r#index].entries += [en];
-      return true;
     }
+    out.fns[i].entries += [en];
+    return true;
   }
-  out += [ReplacedFn { d: d, entries: [en] }];
+  out.at[d] = len(out.fns);
+  out.fns += [ReplacedFn { d: d, entries: [en] }];
   true
 }
 
@@ -840,7 +846,7 @@ fn handed_fn_refs(n: ir::Node, out: &vector<el_walk_places::FnRefPair>) {
 // one may be called by the callee, so what its body replaces among its captures is replaced at
 // the call.  A callback that `map` or `filter` over a cursor runs is the case: no call of it
 // stands in the function that owns the cursor.
-fn handed_closure_replaces(args: vector<ir::Node>, replaced: vector<ReplacedFn>, fnref: vector<el_walk_places::FnRefEntry>, clos: vector<el_walk_places::ClosCapEntry>) -> vector<ReplacePlace> {
+fn handed_closure_replaces(args: vector<ir::Node>, replaced: ReplacedMap, fnref: vector<el_walk_places::FnRefEntry>, clos: vector<el_walk_places::ClosCapEntry>) -> vector<ReplacePlace> {
   handed: vector<el_walk_places::FnRefPair> = [];
   for arg in args {
     match el_ir::unspan(arg) {
@@ -872,7 +878,7 @@ fn handed_closure_replaces(args: vector<ir::Node>, replaced: vector<ReplacedFn>,
 // The caller's places a call in
 // `subtree` replaces: an argument at a slot its callee replaces, a capture a called closure
 // replaces, and every `&` argument of a call through an unresolved function value.
-fn collect_call_replaced_places(e: el::El, f: ir::Function, full_code: ir::Node, subtree: ir::Node, replaced: vector<ReplacedFn>, links: vector<el_walk_places::LinkPlaces>) -> vector<ReplacePlace> {
+fn collect_call_replaced_places(e: el::El, f: ir::Function, full_code: ir::Node, subtree: ir::Node, replaced: ReplacedMap, links: vector<el_walk_places::LinkPlaces>) -> vector<ReplacePlace> {
   fnref = el_walk_places::collect_fnref_targets(full_code);
   clos = el_walk_places::collect_closure_builds(e, f, full_code);
   found: vector<ReplacePlace> = [];
@@ -880,7 +886,7 @@ fn collect_call_replaced_places(e: el::El, f: ir::Function, full_code: ir::Node,
   found
 }
 
-fn call_places_in(e: el::El, f: ir::Function, n: ir::Node, replaced: vector<ReplacedFn>, links: vector<el_walk_places::LinkPlaces>, fnref: vector<el_walk_places::FnRefEntry>, clos: vector<el_walk_places::ClosCapEntry>, found: &vector<ReplacePlace>) {
+fn call_places_in(e: el::El, f: ir::Function, n: ir::Node, replaced: ReplacedMap, links: vector<el_walk_places::LinkPlaces>, fnref: vector<el_walk_places::FnRefEntry>, clos: vector<el_walk_places::ClosCapEntry>, found: &vector<ReplacePlace>) {
   match n { NdSpan { inner } => { call_places_in(e, f, inner, replaced, links, fnref, clos, found); return; }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
@@ -1056,7 +1062,7 @@ fn walk_lined_call_replaces(
   f: ir::Function,
   n: ir::Node,
   cur_line: integer,
-  replaced: vector<ReplacedFn>,
+  replaced: ReplacedMap,
   links: vector<el_walk_places::LinkPlaces>,
   fnref: vector<el_walk_places::FnRefEntry>,
   clos: vector<el_walk_places::ClosCapEntry>,
@@ -1366,7 +1372,7 @@ fn walk_lined_cursor_cross_calls(
   cursors: vector<CursorSite>,
   cursor_vars: vector<CursorVarEntry>,
   links: vector<el_walk_places::LinkPlaces>,
-  replaced: vector<ReplacedFn>,
+  replaced: ReplacedMap,
   refused: &vector<RefusedCallSite>
 ) {
   match n {
@@ -1478,18 +1484,19 @@ fn walk_lined_cursor_cross_calls(
   }
 }
 
-fn report_cursor_replace_cross_args(e: el::El, replaced: vector<ReplacedFn>) -> vector<RefusedCallSite> {
+fn report_cursor_replace_cross_args(e: el::El, replaced: ReplacedMap) -> vector<RefusedCallSite> {
   refused: vector<RefusedCallSite> = [];
   for w in e.walk_replace {
     if len(w.cursors) == 0 || !live_function(e, w.d) {
       continue;
     }
     def = el::def(e, w.d);
-    code = def.code[0]!;
-    links = el_walk_places::collect_link_places(e, def.variables, code);
+    def_body = el::body(e, w.d);
+    code = def_body.code[0]!;
+    links = el_walk_places::collect_link_places(e, def_body.variables, code);
     cursor_vars = collect_cursor_var_places(code, w.cursors, links);
     file = if def.position.file == "" { e.file } else { def.position.file };
-    walk_lined_cursor_cross_calls(e, w.d, def.variables, file, code, def.position.line, w.cursors, cursor_vars, links, replaced, refused);
+    walk_lined_cursor_cross_calls(e, w.d, def_body.variables, file, code, def.position.line, w.cursors, cursor_vars, links, replaced, refused);
   }
   refused
 }
@@ -1522,7 +1529,7 @@ fn cursors_replaced(
   w: WalkReplaceFn,
   links: vector<el_walk_places::LinkPlaces>,
   aliases: vector<el_walk_places::LinkEntry>,
-  replaced: vector<ReplacedFn>,
+  replaced: ReplacedMap,
   refused: vector<RefusedCallSite>
 ) -> vector<CursorSite> {
   out: vector<CursorSite> = [];
@@ -1573,6 +1580,7 @@ fn hoist_nth_cursor_copy(
   cursor_dnr: integer,
   occurrence: integer,
   seen: &integer,
+  source: ir::Node,
   copy_var: integer,
   copy_ops: vector<ir::Node>,
   state: &integer
@@ -1583,7 +1591,7 @@ fn hoist_nth_cursor_copy(
       bl = block[0]!;
       for idx in 0..len(bl.operators) {
         st = CH_UNHANDLED;
-        op_rw = hoist_nth_cursor_copy(bl.operators[idx]!, cursor_dnr, occurrence, seen, copy_var, copy_ops, st);
+        op_rw = hoist_nth_cursor_copy(bl.operators[idx]!, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st);
         bl.operators[idx] = op_rw;
         if st == CH_NEEDS_HOIST {
           bl.operators = bl.operators[..idx] + copy_ops + bl.operators[idx..];
@@ -1602,7 +1610,7 @@ fn hoist_nth_cursor_copy(
       bl = block[0]!;
       for idx in 0..len(bl.operators) {
         st = CH_UNHANDLED;
-        op_rw = hoist_nth_cursor_copy(bl.operators[idx]!, cursor_dnr, occurrence, seen, copy_var, copy_ops, st);
+        op_rw = hoist_nth_cursor_copy(bl.operators[idx]!, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st);
         bl.operators[idx] = op_rw;
         if st == CH_NEEDS_HOIST {
           bl.operators = bl.operators[..idx] + copy_ops + bl.operators[idx..];
@@ -1621,7 +1629,7 @@ fn hoist_nth_cursor_copy(
       its = items;
       for idx in 0..len(its) {
         st = CH_UNHANDLED;
-        op_rw = hoist_nth_cursor_copy(its[idx]!, cursor_dnr, occurrence, seen, copy_var, copy_ops, st);
+        op_rw = hoist_nth_cursor_copy(its[idx]!, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st);
         its[idx] = op_rw;
         if st == CH_NEEDS_HOIST {
           its = its[..idx] + copy_ops + its[idx..];
@@ -1640,7 +1648,7 @@ fn hoist_nth_cursor_copy(
       na = args;
       for idx in 0..len(na) {
         st = CH_UNHANDLED;
-        a_rw = hoist_nth_cursor_copy(na[idx]!, cursor_dnr, occurrence, seen, copy_var, copy_ops, st);
+        a_rw = hoist_nth_cursor_copy(na[idx]!, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st);
         na[idx] = a_rw;
         if st != CH_UNHANDLED {
           state = st;
@@ -1651,6 +1659,12 @@ fn hoist_nth_cursor_copy(
         cur_occ = seen;
         seen += 1;
         if cur_occ == occurrence && len(na) > 0 {
+          // (A cursor over another value by now, a copy its build took of the list it replaces,
+          // is apart already.)
+          if !el_walk_places::nodes_equal_unspanned(na[0]!, source) {
+            state = CH_DONE;
+            return el_ir::respan(node, ir::NdCall { def_nr: cd, args: na });
+          }
           na[0] = ir::NdVar { n: copy_var };
           state = CH_NEEDS_HOIST;
           return el_ir::respan(node, ir::NdCall { def_nr: cd, args: na });
@@ -1667,7 +1681,7 @@ fn hoist_nth_cursor_copy(
   for ch in kids {
     if st_acc == CH_UNHANDLED {
       st_c = CH_UNHANDLED;
-      ch_rw = hoist_nth_cursor_copy(ch, cursor_dnr, occurrence, seen, copy_var, copy_ops, st_c);
+      ch_rw = hoist_nth_cursor_copy(ch, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st_c);
       st_acc = st_c;
       new_kids += [ch_rw];
     } else {
@@ -1686,14 +1700,14 @@ fn apply_cursor_isolation(e: el::El, f: &ir::Function, code: ir::Node, cur: Curs
   mm = m!;
   seen = 0;
   st = CH_UNHANDLED;
-  hoist_nth_cursor_copy(code, cur.cursor_dnr, cur.occurrence, seen, mm.copy_var, mm.ops, st)
+  hoist_nth_cursor_copy(code, cur.cursor_dnr, cur.occurrence, seen, cur.sub_expr, mm.copy_var, mm.ops, st)
 }
 
 // The walks and cursors of one body whose sources are replaced, each isolated onto a copy.
-fn isolate_function_walks(e: el::El, w: WalkReplaceFn, replaced: vector<ReplacedFn>, refused: vector<RefusedCallSite>) {
+fn isolate_function_walks(e: el::El, w: WalkReplaceFn, replaced: ReplacedMap, refused: vector<RefusedCallSite>) {
   d = w.d;
-  code = el::def(e, d).code[0]!;
-  f = el::def(e, d).variables;
+  code = el::body(e, d).code[0]!;
+  f = el::body(e, d).variables;
   links = el_walk_places::collect_link_places(e, f, code);
   aliases = collect_local_view_aliases(e, f, code);
   // The `walk replace` blocks, numbered in source order: the n-th is `w.marks[n]`.  A count that
@@ -1737,7 +1751,7 @@ fn isolate_function_walks(e: el::El, w: WalkReplaceFn, replaced: vector<Replaced
   }
   cursors_todo = cursors_replaced(e, d, f, code, w, links, aliases, replaced, refused);
   if len(todo) == 0 && len(cursors_todo) == 0 {
-    e.b.data.definitions[d].code = [clear_walk_marks(code)];
+    e.b.data.bodies[d].code = [clear_walk_marks(code)];
     return;
   }
   mint_seq = 0;
@@ -1758,8 +1772,8 @@ fn isolate_function_walks(e: el::El, w: WalkReplaceFn, replaced: vector<Replaced
   for cur in cursors_todo {
     code = apply_cursor_isolation(e, f, code, cur, mint_seq);
   }
-  e.b.data.definitions[d].variables = f;
-  e.b.data.definitions[d].code = [code];
+  e.b.data.bodies[d].variables = f;
+  e.b.data.bodies[d].code = [code];
 }
 
 // ── the marks ──
@@ -3211,7 +3225,7 @@ fn deepest_call_argument(e: el::El) -> integer {
   deepest = 0;
   for d in 0..len(e.b.data.definitions) {
     if unit_function(e, d) {
-      deepest = deepest_in(e, el::def(e, d).variables, el::def(e, d).code[0]!, deepest);
+      deepest = deepest_in(e, el::body(e, d).variables, el::body(e, d).code[0]!, deepest);
     }
   }
   deepest
@@ -3249,15 +3263,16 @@ fn deepest_in(e: el::El, f: ir::Function, n: ir::Node, deepest: integer) -> inte
 // loop a write through ANOTHER parameter that may share its store (`@FR-F-ParamHeap`).  A write
 // through the walked parameter itself is the function's own replace, which its walk isolation
 // already answers.
-fn seed_walk_hazards(e: el::El, replaced: vector<ReplacedFn>) -> vector<FnHazards> {
+fn seed_walk_hazards(e: el::El, replaced: ReplacedMap) -> vector<FnHazards> {
   out: vector<FnHazards> = [];
   for w in e.walk_replace {
     if len(w.walks) == 0 || !live_function(e, w.d) {
       continue;
     }
     def = el::def(e, w.d);
-    f = def.variables;
-    code = def.code[0]!;
+    def_body = el::body(e, w.d);
+    f = def_body.variables;
+    code = def_body.code[0]!;
     links = el_walk_places::collect_link_places(e, f, code);
     aliases = collect_local_view_aliases(e, f, code);
     for walk in w.walks {
@@ -3322,8 +3337,9 @@ fn inherit_walk_hazards(e: el::El, fn_binds: vector<FnLocalBinds>, hazards: &vec
   gained: vector<FnHazards> = [];
   for fb in fn_binds {
     def = el::def(e, fb.d);
+    def_body = el::body(e, fb.d);
     sharing: vector<SharedWith> = [];
-    inherit_in(e, fb.d, def.variables, def.code[0]!, hazards, fb.binds, sharing, gained);
+    inherit_in(e, fb.d, def_body.variables, def_body.code[0]!, hazards, fb.binds, sharing, gained);
   }
   for h in hazards {
     hazards[h#index].read = len(h.list);
@@ -3345,7 +3361,7 @@ fn inherit_in(e: el::El, d: integer, f: ir::Function, n: ir::Node, hazards: vect
     NdCall { def_nr: callee, args } => {
       list = hazards_from(hazards, callee);
       if len(list) > 0 {
-        cf = el::def(e, callee).variables;
+        cf = el::body(e, callee).variables;
         for hz in list {
           for pr in hazard_places(e, cf, f, args, hz, binds) {
             if pr.walked.root == pr.repl.root || param_slot(f, pr.walked.root) < 0 || param_slot(f, pr.repl.root) < 0 || len(pr.walked.steps) > MAX_HAZARD_STEPS || len(pr.repl.steps) > MAX_HAZARD_STEPS || !may_share(e, d, pr.walked.root, pr.repl.root, sharing) {
@@ -3376,8 +3392,9 @@ fn inherit_in(e: el::El, d: integer, f: ir::Function, n: ir::Node, hazards: vect
 // index, so `f(hs[i].items, hs[j])` is one of them.
 fn overlapping_calls(e: el::El, d: integer, binds: vector<el_walk_places::LinkPlaces>, hazards: vector<FnHazards>) -> vector<OverlapCall> {
   def = el::def(e, d);
+  def_body = el::body(e, d);
   found: vector<OverlapCall> = [];
-  overlap_in(e, def.variables, def.code[0]!, def.position.line, hazards, binds, found);
+  overlap_in(e, def_body.variables, def_body.code[0]!, def.position.line, hazards, binds, found);
   found
 }
 
@@ -3389,7 +3406,7 @@ fn overlap_in(e: el::El, f: ir::Function, n: ir::Node, line: integer, hazards: v
     NdCall { def_nr: callee, args } => {
       list = hazards_of(hazards, callee);
       if len(list) > 0 {
-        cf = el::def(e, callee).variables;
+        cf = el::body(e, callee).variables;
         hit = false;
         for hz in list {
           if !hit {
@@ -3438,9 +3455,10 @@ fn overlap_in(e: el::El, f: ir::Function, n: ir::Node, line: integer, hazards: v
 // The refusal, naming the callee's two parameters: the cure is a copy the walk owns.
 fn walk_replace_message(e: el::El, callee: integer, hz: WalkHazard) -> text {
   cdef = el::def(e, callee);
+  cdef_body = el::body(e, callee);
   fname = el_dispatch::original_name(cdef.name);
-  walked = el_walk_places::fn_written_name(cdef.variables, hz.walked);
-  replaced = el_walk_places::fn_written_name(cdef.variables, hz.repl);
+  walked = el_walk_places::fn_written_name(cdef_body.variables, hz.walked);
+  replaced = el_walk_places::fn_written_name(cdef_body.variables, hz.repl);
   what = if len(hz.rsteps) == 0 { "`{replaced}`" } else { "a part of `{replaced}`" };
   "cannot pass both a collection and the place holding it to `{fname}` — `{fname}` gives {what} a new value while it walks `{walked}`, and the walk would lose the collection it started with; pass a copy of the collection"
 }
@@ -3448,7 +3466,7 @@ fn walk_replace_message(e: el::El, callee: integer, hz: WalkHazard) -> text {
 // `report_walk_replace_cross_args`: refuse every call whose arguments may hand a walked
 // collection beside a place the callee replaces around it while the walk runs.  `refused` holds
 // the call sites the cursor check already refused, which are not reported twice.
-fn report_walk_replace_cross_args(e: el::El, replaced: vector<ReplacedFn>, refused: vector<RefusedCallSite>) {
+fn report_walk_replace_cross_args(e: el::El, replaced: ReplacedMap, refused: vector<RefusedCallSite>) {
   hazards = seed_walk_hazards(e, replaced);
   if len(hazards) == 0 {
     return;
@@ -3459,7 +3477,8 @@ fn report_walk_replace_cross_args(e: el::El, replaced: vector<ReplacedFn>, refus
       continue;
     }
     def = &e.b.data.definitions[d]!;
-    fn_binds += [FnLocalBinds { d: d, binds: el_walk_places::collect_link_places(e, def.variables, def.code[0]!) }];
+    def_body = &e.b.data.bodies[d]!;
+    fn_binds += [FnLocalBinds { d: d, binds: el_walk_places::collect_link_places(e, def_body.variables, def_body.code[0]!) }];
   }
   rounds = 0;
   #decreases 64 - rounds

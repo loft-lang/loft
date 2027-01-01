@@ -400,6 +400,8 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
         if len(scope_fn::deps(f, t)) > 0 || is_view_of_storage(s, b, inner, f) {
           scope_scan::set_add(viewed, t);
         }
+      } else if shows_an_arm_it_owns(s, b, inner, t, f) {
+        scope_scan::set_add(viewed, t);
       } else if is_view_of_storage(s, b, inner, f) {
         scope_scan::set_add(viewed, t);
         if scope_fn::is_call(inner) && binds::projection_container_var(b, scope_fn::unspan(inner)) == null {
@@ -680,16 +682,9 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
     _ => false
   };
   // loft#2669 — the `!` discharge block (`{ _ncr_N = call(…); check; _ncr_N }`) is a mint where
-  // its temp's first bind holds a store of its own on every run
-  // (`bind_lowering::first_arm(…).holds_own_store()`, not transcribed): refused where that
-  // would decide it.
+  // its temp's first bind holds a store of its own on every run.
   if !mints {
-    k = ncr_tail_holds_own_store(b, u, f);
-    if k > 0 {
-      mints = true;
-    } else if k < 0 {
-      scope_scan::refuse(s, "witness::witness_set_kind: a `!` discharge's temp (bind_lowering::first_arm)");
-    }
+    mints = ncr_tail_holds_own_store(s, b, u, f);
   }
   if !mints {
     if !reads && env_variable("LOFT_NO_WITNESS_NULL_BUFFER") == null && choice_delivering_temps(b, value, f, temps) {
@@ -700,66 +695,55 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
   if reads { SET_MINT_READING } else { SET_MINT }
 }
 
-// The `!` discharge block's tail is its `_ncr_N`,
-// and that temp's own bind in the block leaves it a store of its own on every run
-// (`bind_lowering::first_arm(…).holds_own_store()`): 1 yes, 0 no, -1 undecided.  `first_arm`
-// is transcribed as far as it decides here: a text or plain temp holds none; a record bound from
-// a loft-defined call (a call join, adopt or copy), `OpCopyRecord`, a whole record or a projection
-// copied into a temp that owns holds one; any other operator, null, and any other shape over a view
-// (deps) but a fn-ref call or a tuple member match no holding arm.  Every other record or
-// collection bind is undecided.
-fn ncr_tail_holds_own_store(b: ir::Bundle, u: ir::Node, f: ir::Function) -> integer {
+// The `!` discharge block's tail is its `_ncr_N`, and does that temp's own bind in the block leave
+// it a store of its own on every run (`bind_lowering::first_arm(…).holds_own_store()`)?  Of the
+// arms of a first bind that is a call's, a copy of a whole record, and a projection or a tuple member
+// copied into a temp that owns; a text, a list, a null and a choice of other values hold none.
+fn ncr_tail_holds_own_store(s: scope_scan::Scopes, b: ir::Bundle, u: ir::Node, f: ir::Function) -> boolean {
   match u {
     NdBlock { block } => {
       ops = block[0]!.operators;
       if block[0]!.name != "ncr" || len(ops) == 0 {
-        return 0;
+        return false;
       }
       t = match scope_fn::unspan(ops[len(ops) - 1]!) {
         NdVar { n } => n,
         _ => -1
       };
       if t < 0 {
-        return 0;
+        return false;
       }
-      out = 0;
       for op in ops {
         match scope_fn::unspan(op) {
-          NdSet { var: x, inner } => if x == t && out == 0 {
-            tp = scope_fn::tp(f, t);
-            // `FirstArm::ElementCopy` (`@FR-O-Proxy`): a projection bound to a temp that owns
-            // (no deps, no witness that stripped them) is materialised into a store of its own —
-            // `_ncr_N = OpRefFromChildRec(OpGetField(g!, …))` for `g!.left!`.
-            element_copy = scope_fn::is_record(tp) && binds::first_bind_copies_projection(b, f, t, inner);
-            if element_copy {
-              out = 1;
-            } else if scope_fn::is_record(tp) {
-              out = match scope_fn::unspan(inner) {
-                // A loft call: a call join, adopt or copy; one that answers a place views it while
-                // the temp keeps its deps.  `OpCopyRecord`: a record copy.  Any other operator
-                // matches no arm that holds a store.
-                NdCall { def_nr: d } => {
-                  callee = b.data.definitions[d]!;
-                  if callee.name == "OpCopyRecord" || (binds::loft_defined(b, d) && (!callee.returned_ref || len(scope_fn::deps(f, t)) == 0)) { 1 } else { 0 }
-                },
-                NdNull => 0,
-                NdVar { n: src } => if copies_whole(b, f, t, src) { 1 } else if len(scope_fn::deps(f, t)) > 0 { 0 } else { -1 },
-                NdCallRef => -1,
-                NdTupleGet => -1,
-                // Any other shape over a view matches no arm that holds a store.
-                _ => if len(scope_fn::deps(f, t)) > 0 { 0 } else { -1 }
-              };
-            } else if !scope_fn::is_plain(tp) && !scope_fn::is_text(tp) {
-              out = -1;
-            }
+          NdSet { var: x, inner } => if x == t {
+            return first_bind_holds_own_store(s, b, t, inner, f);
           },
           _ => {}
         }
       }
-      out
+      false
     },
-    _ => 0
+    _ => false
   }
+}
+
+fn first_bind_holds_own_store(s: scope_scan::Scopes, b: ir::Bundle, t: integer, value: ir::Node, f: ir::Function) -> boolean {
+  tp = scope_fn::tp(f, t);
+  if !scope_fn::is_record(tp) {
+    return false;
+  }
+  // `FirstArm::ElementCopy` (`@FR-O-Proxy`): `_ncr_N = OpRefFromChildRec(OpGetField(g!, …))` for
+  // `g!.left!`.
+  if binds::first_bind_copies_projection(b, f, t, value) {
+    return true;
+  }
+  match scope_fn::unspan(value) {
+    NdVar { n: src } => if copies_whole(b, f, t, src) { return true; },
+    // `FirstArm::TupleElementCopy`, for a struct alone.
+    NdTupleGet => if tp is TyReference && len(scope_fn::deps(f, t)) == 0 && binds::owner_witness(f, t) == null { return true; },
+    _ => {}
+  }
+  binds::first_arm_takes_a_call(b, s.own_ops, scope_scan::defs(s, b), s.d_nr, f, t, value)
 }
 
 // `FirstArm::RecordVarCopy`: a bind of the whole record local `src` copies it.
@@ -798,6 +782,77 @@ fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean 
 // local is the store's one owner.  `LOFT_NO_BUFFERLESS_MINT=1` answers false.
 fn answers_without_a_buffer(d: ir::Definition) -> boolean {
   binds::hidden_return_buffer_attr(d) == null && env_variable("LOFT_NO_BUFFERLESS_MINT") == null
+}
+
+// `@FR-O-Owner` — does the return of `d_nr` name an argument, so that what the call answers is typed
+// as a view of it?  An arm that is such a call has its record held by a temp, and the local the
+// choice is bound to does not own it.
+fn names_its_argument(b: ir::Bundle, d_nr: integer) -> boolean {
+  d = b.data.definitions[d_nr];
+  d != null && binds::loft_defined(b, d_nr) && own::heap_def_nr(d!.returned[0] ?? ir::TyVoid) != null && own::returns_borrowed_view(d!)
+}
+
+// Does the call `n` of `d_nr` COPY the argument its return names, on every run
+// (`fn nd(x) { if c { return x; } mk() }`, whose answer is always a record of its own)?  A name
+// typed by that return is a view, and the class says it owns.  The arm lift
+// (`scope_args::arm_call_owner`) and the witness both ask here.
+pub fn copies_what_it_names(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, n: ir::Node) -> boolean {
+  names_its_argument(b, d_nr) && scope_scan::ownership(s, b, n) is Owned
+}
+
+// Is `value` a choice with an arm whose record a temp of its own holds (`names_its_argument`)?
+pub fn has_an_arm_that_names_its_argument(b: ir::Bundle, value: ir::Node) -> boolean {
+  if !is_choice(value) {
+    return false;
+  }
+  tails: vector<ir::Node> = [];
+  scope_fn::value_tails(value, tails);
+  for tail in tails {
+    match scope_fn::unspan(tail) {
+      NdCall { def_nr } => if names_its_argument(b, def_nr) {
+        return true;
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+// Is `t` a view of the choice `value` though an arm of it is such a call?  `t` is one where it is
+// typed so, and where another arm's store is held by a compiler temp: that arm got its owner for
+// the view the parser took the choice for.
+fn shows_an_arm_it_owns(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, t: integer, f: ir::Function) -> boolean {
+  if !is_choice(value) {
+    return false;
+  }
+  tails: vector<ir::Node> = [];
+  scope_fn::value_tails(value, tails);
+  copied = false;
+  held = len(scope_fn::deps(f, t)) > 0;
+  for tail in tails {
+    match scope_fn::unspan(tail) {
+      NdCall { def_nr } => if !copied && copies_what_it_names(s, b, def_nr, tail) {
+        copied = true;
+      },
+      NdVar => if held_by_compiler_temp(b, tail, f) {
+        held = true;
+      },
+      _ => {}
+    }
+  }
+  copied && held
+}
+
+// An `if`, or a block whose value is one.
+fn is_choice(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdIf => true,
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && is_choice(block[0].operators[k - 1]!)
+    },
+    _ => false
+  }
 }
 
 // Does this bind hand the local a view of storage

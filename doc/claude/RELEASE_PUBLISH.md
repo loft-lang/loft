@@ -263,6 +263,10 @@ two layouts to choose between; `--force` installs anyway and says what state it 
 Writer and loader ask the same home,
 `stdlib_default_dir()`, which `loft run`, `loft fmt`, the LSP and `verify-self` all use.
 
+**A loft follows its own kind (`@C222`).**  A release moves to releases only, so a check of a new release runs the
+release before it, or names the version: `loft self-update <version> --dry-run`.  On a daily build plain `self-update`
+asks for the newest daily build first, and takes the release only when that is newer.
+
 ## Reproducible builds
 
 `SHA256SUMS` is integrity.  A byte-identical rebuild upgrades what the published hash MEANS,

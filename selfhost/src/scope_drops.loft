@@ -401,6 +401,16 @@ pub fn promoted_ret_buffer(b: ir::Bundle, d_nr: integer, f: ir::Function, v: int
 // Does the drop cascade of closure record `d`
 // do more than release (a call outside the release ops, or a loop)?
 fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
+  cascade_does_more(b, d, [])
+}
+
+// [`closure_cascade_has_hooks`], the release of a captured closure not counted: what that one runs is
+// its own record's to say.
+pub fn closure_runs_hooks(b: ir::Bundle, d: integer) -> boolean {
+  cascade_does_more(b, d, ["OpDropFnRef"])
+}
+
+fn cascade_does_more(b: ir::Bundle, d: integer, beside: vector<text>) -> boolean {
   cascade = type_hooks::drop_cascade_nr(b, d);
   if cascade == type_hooks::NONE {
     return false;
@@ -409,7 +419,10 @@ fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
   for nm in ["OpFreeRef", "OpGetDbRef", "OpConvBoolFromRef", "OpStoreLive"] {
     release_only += [scope_fn::def_nr(b, nm)];
   }
-  code = b.data.definitions[cascade]!.code;
+  for nm in beside {
+    release_only += [scope_fn::def_nr(b, nm)];
+  }
+  code = b.data.bodies[cascade]!.code;
   len(code) > 0 && runs_hooks(code[0]!, release_only)
 }
 
@@ -1086,7 +1099,7 @@ pub fn producer_owned_vectors(s: scope_scan::Scopes, b: ir::Bundle, code: ir::No
     bufs = entry.items;
     inner = match scope_fn::base(scope_fn::tp(f, v)) { TyVector { inner: elem } => elem, _ => ir::TyVoid };
     if inner is TyVoid || collection_cascade_nr(s, b, inner) == type_hooks::NONE
-      || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || scope_fn::is_compiler_generated(f, v) {
+      || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || (scope_fn::is_compiler_generated(f, v) && !scope_fn::holds_answer(f, v)) {
       continue;
     }
     lit = scope_scan::list_of(backings, v);

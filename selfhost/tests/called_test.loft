@@ -17,10 +17,10 @@ fn test_what_a_test_file_expects() { called::holds("calls_expected", 9); }
 fn test_what_is_logged() { called::holds("calls_logging", 10); }
 
 // A name no file declares: which package has it, by the index that is kept.
-fn test_a_missing_name_and_its_package() { called::holds("calls_missing_names", 10); }
+fn test_a_missing_name_and_its_package() { called::holds("calls_missing_names", 16); }
 
 // Which functions of a file are its tests, and what a test that leaves a store is told.
-fn test_which_functions_are_tests() { called::holds("calls_discovery", 9); }
+fn test_which_functions_are_tests() { called::holds("calls_discovery", 15); }
 
 // `loft symbols`, `loft def`, `loft hover`, `loft refs` and `loft tag`: what a file declares, and what is told of a name.
 fn test_what_is_told_of_a_name() { called::holds("calls_definitions", 10); }
@@ -30,7 +30,7 @@ fn test_a_test_run_warns_as_a_plain_one() { called::holds("calls_lints_in_tests"
 
 // What the author of a package or of a library beside the program is told of it: the style of each name, a store
 // that does not fit, the lints of the package's own modules, and which functions the tests entered (loft#3496).
-fn test_what_an_author_is_told() { called::holds("calls_authors", 13); }
+fn test_what_an_author_is_told() { called::holds("calls_authors", 14); }
 
 // A name another file declares: declared again here, imports away, or behind a bare `use`.
 fn test_what_is_said_of_a_name_of_another_file() { called::holds("calls_names", 10); }
@@ -39,10 +39,10 @@ fn test_what_is_said_of_a_name_of_another_file() { called::holds("calls_names", 
 fn test_a_write_that_is_lost_is_told() { called::holds("calls_lost_writes", 32); }
 
 // One program for each code that a diagnostic carries: what is said with `--explain`, and the rewrites `loft fix` offers.
-fn test_what_each_code_says_and_offers() { called::part_holds("calls_codes", 92, 0, 2); }
-fn test_what_each_code_says_and_offers_too() { called::part_holds("calls_codes", 92, 1, 2); }
+fn test_what_each_code_says_and_offers() { called::part_holds("calls_codes", 96, 0, 2); }
+fn test_what_each_code_says_and_offers_too() { called::part_holds("calls_codes", 96, 1, 2); }
 // The codes that take a package, a registry, a second file or an earlier release to be said.
-fn test_what_a_code_of_several_files_says() { called::holds("calls_more_codes", 9); }
+fn test_what_a_code_of_several_files_says() { called::holds("calls_more_codes", 10); }
 
 // Which of two copies of one value could have been a move.
 fn test_which_copy_is_named() { called::holds("calls_copies", 13); }
@@ -59,9 +59,9 @@ fn test_what_is_warned_or_refused_in_two_wordings() { called::holds("calls_warne
 
 // What the two halves say in words of their own: a null put into a tuple, `&` where it does not belong, a type of a
 // library that is not imported, a copy that could not be a move, and what the stores hold.
-fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 16); }
+fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 19); }
 // A message about a value stands where the value ends, on its own line, as an editor shows it.
-fn test_where_a_message_stands() { called::holds("calls_places", 9); }
+fn test_where_a_message_stands() { called::holds("calls_places", 10); }
 
 
 fn test_a_warning_that_is_switched_off() { called::holds("calls_opt_outs", 3); }

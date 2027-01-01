@@ -39,8 +39,8 @@ COMPILED_STDLIB_NAMES = [
   "t_4text_is_whitespace",
   "t_4text_resolve",
   "t_4text_split",
-  "t_4text_split_text",
-  "t_6vector_join"
+  "t_6vector_join",
+  "t_9text#text_split"
 ];
 
 struct CarriedBody {
@@ -299,7 +299,8 @@ pub fn emit_bodies(b: ir::Bundle) -> cgen::Unit {
   for nm in cand_names {
     d_idx = -1;
     for d in b.data.definitions {
-      if d.source == 0 && d.def_type == 1 && d.name == nm && !((d.code[0] ?? ir::NdNull) is NdNull) {
+      d_body = &b.data.bodies[d#index]!;
+      if d.source == 0 && d.def_type == 1 && d.name == nm && !((d_body.code[0] ?? ir::NdNull) is NdNull) {
         d_idx = d#index;
         break;
       }
@@ -367,7 +368,7 @@ pub fn emit_bodies(b: ir::Bundle) -> cgen::Unit {
     return cgen::Unit { code: "", refused: "the compiled standard-library bodies: a body names the unit's types and no entry tests them" };
   }
   for on in opt_names::reachable_functions(b, roots) {
-    if on && node_has_op_get_record(b, b.data.definitions[on#index]!.code[0] ?? ir::NdNull) {
+    if on && node_has_op_get_record(b, b.data.bodies[on#index]!.code[0] ?? ir::NdNull) {
       return cgen::Unit { code: "", refused: "{b.data.definitions[on#index]!.name}: a carried body looks a key up: written for this unit's lazy-source fact" };
     }
   }

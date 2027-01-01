@@ -39,7 +39,7 @@ use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_chain_settle;
-use el_place_fixup;
+use el_place_captures;
 use el_refhome;
 use el_closure_flow;
 use ir;
@@ -132,6 +132,8 @@ pub struct FileReport {
   pub complexity: text = "",
   // The program runs open to changes (`lil_reload`), and the text of files that are not read from disk.
   pub open_calls: boolean = false,
+  // What is read is a library for a program that uses it: its manifest is its author's to mend.
+  pub for_a_user: boolean = false,
   pub overlays: vector<el::Overlay> = [],
   // What its passed tests left behind (`lil_test_leaks`).
   pub left: vector<lil_test_leaks::Left> = [],
@@ -349,7 +351,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   // (`@FR-R-GenInline`'s vector clause among its steps.)
   el_chain_settle::run(e);
   el_walk_position::register_moved_vector_walks(e);
-  el_place_fixup::follow_written_places(e);
+  el_place_captures::follow_written_places(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
@@ -676,6 +678,7 @@ pub fn compile_bundle_with_placed(
     if sb_cfg.unread > 0 { diagnostics::add_at(e.diags, diagnostics::DG_ERROR, sandbox_policy::UNREAD, "loft.toml", sb_cfg.unread, 1); }
     e.registry = lil_auto_install::registry(looks_only);
     e.open_dispatch = rep.open_calls;
+    e.for_a_user = rep.for_a_user;
     e.overlays = rep.overlays;
     for ln in active_src.split('\n') {
       e.lines += [ln];
@@ -734,8 +737,10 @@ pub fn compile_bundle_with_placed(
           return null;
         }
         most = frame::most();
+        nats = native_table::of(b);
         for d in b.data.definitions {
-          if d#index >= upto && ir_pass_tree::has_body(d) && frame::needed(d.variables) > most {
+          d_body = &b.data.bodies[d#index]!;
+          if d#index >= upto && ir_pass_tree::has_body(d, d_body) && (frame::needed(d_body.variables) > most || bgen_image::holds_too_much(b, d#index, nats)) {
             frame_refused(e.diags, b, d#index);
             break;
           }
@@ -906,10 +911,11 @@ pub fn require_native_libs_refusal(b: ir::Bundle, prog_path: text) -> text {
   first_lib = "";
   count = 0;
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.source <= el::MAIN_SOURCE || d.def_type != el::DT_FUNCTION || d.c_sig != "" || d.native != "" || d.synthetic != "" {
       continue;
     }
-    if el_ir::unspan(d.code[0] ?? ir::NdNull) is NdNull {
+    if el_ir::unspan(d_body.code[0] ?? ir::NdNull) is NdNull {
       continue;
     }
     df = canonical_path(d.position.file);
@@ -1391,6 +1397,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::set_store_limit(slim);
   crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(canonical_path(prog_path)));
   lil_fault::watch_crashes();
+  measured = lil_profile::totals();
   crt::enter_source_dir(anchor_dir, !b.cwd);
   if env_variable("LOFT_MEMORY_LIMIT") != null {
     natives::tell_types(b.types);
@@ -1436,7 +1443,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
     debug_log::run_def_logged(b, img, dbg_st, s, img.main, "main", log_cfg, false)
   } else if lil_profile::armed() {
-    lil_profile::run(b, img, s, img.main, lil_profile::totals(), false)
+    lil_profile::run(b, img, s, img.main, measured, false)
   } else if live {
     host = lil_reload::watch(b, lil_reload::Made { std: std, path: at, libs: libs, project: project }, src, compiled_again);
     ran = lil_reload::run(host, b, img, s);

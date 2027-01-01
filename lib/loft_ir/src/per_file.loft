@@ -4,6 +4,7 @@
 // @PLN249 — settings, environment readers, and `.placed` stage-handoff sidecar for per-file compilation
 
 use ir;
+use binds;
 use lib_ids;
 use ir_keys;
 
@@ -473,9 +474,10 @@ pub fn c_units_asked() -> boolean {
 }
 
 // Mirrors `main` setting `p.data.per_file`: active when headers are read, written, or checked,
-// when a link seed is handed in, or when `LOFT_PER_FILE=1` explicitly requests per-file mode.
+// or when a link seed is handed in (`LOFT_PER_FILE` asks the driver to prepare those; a whole
+// fallback keeps `LOFT_PER_FILE=1` in the environment while clearing them).
 pub fn per_file_env() -> boolean {
-  headers_dir() != "" || write_dir() != "" || check_dir() != "" || link_seed_path() != "" || (env_variable("LOFT_PER_FILE") ?? "").trim() == "1"
+  headers_dir() != "" || write_dir() != "" || check_dir() != "" || link_seed_path() != ""
 }
 
 // `per_file::unit_use`: `<id>=<label>=<file>;...` from `LOFT_UNIT_USE`.
@@ -570,10 +572,11 @@ pub fn has_loft_body(b: ir::Bundle, st: PlacedState, d: integer) -> boolean {
     return false;
   }
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   if def.def_type != 1 || def.rust != "" {
     return false;
   }
-  if len(def.code) > 0 && !(def.code[0]! is NdNull) {
+  if len(def_body.code) > 0 && !(def_body.code[0]! is NdNull) {
     return true;
   }
   st.bodied_elsewhere.contains(d)
@@ -613,9 +616,10 @@ pub fn body_travels(b: ir::Bundle, d: integer) -> boolean {
 
 // `Data::body_carried`: does a header carry `d`'s body — one a caller copies, or a lambda of a
 // generic's instance?  A function value names that lambda, and the dispatcher that calls it is the
-// link unit's, so the program that places the file writes a copy of its own.
+// link unit's, so the program that places the file writes a copy of its own.  So too the place a link
+// answers.
 pub fn body_carried(b: ir::Bundle, d: integer) -> boolean {
-  body_travels(b, d) || b.data.definitions[d]!.synthetic == "lambda_instance"
+  body_travels(b, d) || b.data.definitions[d]!.synthetic == "lambda_instance" || ir_keys::is_link_place(b.data.definitions[d]!)
 }
 
 // `Definition::is_instance`: a generic function's instance, asked of the key's shape (`D-Key`).
@@ -825,7 +829,7 @@ pub fn callable_elsewhere(b: ir::Bundle, st: PlacedState, d: integer) -> boolean
     return false;
   }
   def = b.data.definitions[d]!;
-  def.pub_visible || def.operator_form || def.name.starts_with("Op") || ir_keys::is_list_form(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
+  def.pub_visible || def.operator_form || def.name.starts_with("Op") || ir_keys::is_list_form(def) || ir_keys::is_link_form(def) || ir_keys::is_owning_version(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
 }
 
 // `binds::callable_elsewhere`'s case of a dispatcher, asked of the placed state.
@@ -847,6 +851,33 @@ pub fn note_written_elsewhere(st: &PlacedState, d: integer, p: integer) {
   if !st.written_elsewhere.contains(k) {
     st.written_elsewhere += [k];
   }
+}
+
+// One call of a placed function, as `ir::Bundle.calls_elsewhere` holds it.
+pub fn packed_call(caller: integer, callee: integer) -> integer {
+  caller * 4294967296 + callee
+}
+
+pub fn caller_of(call: integer) -> integer {
+  call / 4294967296
+}
+
+pub fn callee_of(call: integer) -> integer {
+  call % 4294967296
+}
+
+// Every call of a placed function, packed: the callers in definition order, the calls of each in
+// the order its header lists them, which is the order a walk of its body meets them.
+pub fn packed_calls(st: PlacedState) -> vector<integer> {
+  rows: vector<integer> = [for c in st.calls_elsewhere if c.d >= 0 { packed_call(c.d, c#index) }];
+  rows.sort();
+  out: vector<integer> = [];
+  for r in rows {
+    for to in st.calls_elsewhere[callee_of(r)]!.callees {
+      if to >= 0 { out += [packed_call(caller_of(r), to)]; }
+    }
+  }
+  out
 }
 
 pub fn callees_elsewhere(st: PlacedState, d: integer) -> vector<integer> {

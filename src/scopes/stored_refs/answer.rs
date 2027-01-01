@@ -36,11 +36,11 @@ pub(super) fn delivered_in(data: &Data, function: &Function, value: &Value) -> O
 }
 
 /// Every local of `def` a call delivers its answer in.
-pub(super) fn own_buffers(data: &Data, def: &Definition) -> HashSet<u16> {
+pub(super) fn own_buffers(data: &Data, def_body: &crate::data::Body) -> HashSet<u16> {
     let mut out = HashSet::default();
-    def.code().walk(&mut |n| {
-        if let Some(w) = delivered_in(data, &def.variables, n)
-            && !def.variables.is_argument(w)
+    def_body.code().walk(&mut |n| {
+        if let Some(w) = delivered_in(data, &def_body.variables, n)
+            && !def_body.variables.is_argument(w)
         {
             out.insert(w);
         }
@@ -49,8 +49,8 @@ pub(super) fn own_buffers(data: &Data, def: &Definition) -> HashSet<u16> {
 }
 
 /// The variables of the hidden parameters that are work buffers.
-pub(super) fn work_buffers(def: &Definition) -> HashSet<u16> {
-    let arguments = def.variables.arguments();
+pub(super) fn work_buffers(def: &Definition, def_body: &crate::data::Body) -> HashSet<u16> {
+    let arguments = def_body.variables.arguments();
     let marked = def.attributes().iter().zip(arguments);
     marked
         .filter(|(a, _)| a.hidden && a.work_buffer)
@@ -140,7 +140,7 @@ impl Walk<'_> {
         for one in yielded {
             for v in self.answers(one) {
                 let own = self.function_value_own(&v);
-                if !self.keep_own(buffer, &Life::Caller(buffer), &v, own, line) {
+                if !self.keep_own(buffer, &Life::Caller(buffer), &v, true, own, line) {
                     continue;
                 }
                 let mut holds = self.function_value_holds(&v);
@@ -191,7 +191,7 @@ impl Walk<'_> {
             {
                 return FnValues::default();
             }
-            let code = self.data.def(self.d_nr).code();
+            let code = self.data.body(self.d_nr).code();
             let mut out = FnValues {
                 targets: crate::scopes::phase::collect_fnref_targets(code, function),
                 ..FnValues::default()
@@ -317,18 +317,25 @@ impl Walk<'_> {
     /// [`Self::function_value_own`] of the function value `f`; one nobody can name may answer
     /// a reference into its answer wherever the type has one.
     fn own_of(&self, f: &Value) -> Vec<String> {
-        let Value::Var(v) = f.unspan() else {
-            return Vec::new();
+        let known = match f.unspan() {
+            Value::Var(v) => self.target_of(*v).ok_or(*v),
+            // A function named where its value goes is its number.
+            Value::Int(n) | Value::FnRef(n, ..) => u32::try_from(*n).map_err(|_| u16::MAX),
+            _ => return Vec::new(),
         };
-        let Some(d) = self.target_of(*v) else {
-            let Type::Function(_, answer, ..) = self.function.tp(*v).peel_link().base() else {
-                return Vec::new();
-            };
-            return reference_targets(self.data, answer)
-                .into_iter()
-                .take(1)
-                .map(|(field, _)| field)
-                .collect();
+        let d = match known {
+            Ok(d) => d,
+            Err(u16::MAX) => return Vec::new(),
+            Err(v) => {
+                let Type::Function(_, answer, ..) = self.function.tp(v).peel_link().base() else {
+                    return Vec::new();
+                };
+                return reference_targets(self.data, answer)
+                    .into_iter()
+                    .take(1)
+                    .map(|(field, _)| field)
+                    .collect();
+            }
         };
         let Some(slot) = self.data.def(d).hidden_return_buffer_attr() else {
             return Vec::new();
@@ -357,25 +364,63 @@ impl Walk<'_> {
         true
     }
 
+    /// What the function parameter `f` answers is put where a reference into itself (`field`) would
+    /// outlive its record.  Only the caller knows the function, so it is told and judges it
+    /// ([`Walk::answer_fits`]): the parameter paired with itself.
+    pub(super) fn asked_of_caller(&mut self, f: u16, field: &str) {
+        self.holds_itself(f, field, true);
+    }
+
+    /// May the function `value` be handed to `callee`, which puts its answer where a reference into
+    /// itself would outlive its record ([`Walk::asked_of_caller`])?
+    pub(super) fn answer_fits(&mut self, callee: u32, value: &Value, line: u32) -> bool {
+        for one in arms(value) {
+            let Some(field) = self.own_of(one).into_iter().next() else {
+                continue;
+            };
+            if let Value::Var(v) = one.unspan()
+                && self.function.is_argument(*v)
+            {
+                self.asked_of_caller(*v, &field);
+                continue;
+            }
+            self.refuse(
+                line,
+                format!(
+                    "the `{field}` field would outlive the record it names: that record lies in \
+                     what the function handed to `{}` answers, and that answer is copied; give \
+                     the field the record type itself so it holds its own copy",
+                    self.callee_name(callee)
+                ),
+            );
+            return false;
+        }
+        true
+    }
+
     /// `h` takes `value`, an answer (or a part of one) that holds the references `own` into
     /// itself.  The answer lies in a temporary of the call: a variable takes the whole of it
-    /// over, while a part, and an answer copied on to the caller, name a record that ends
-    /// with this block.  Answers whether `h` may keep it.
+    /// over (`bound`), while a part, an answer copied into a field or an element, and one copied
+    /// on to the caller, name a record that ends with this block: kept where nothing reads it after that
+    /// ([`Walk::read_once_ended`]).  Answers whether `h` may keep it.
     pub(super) fn keep_own(
         &mut self,
         h: u16,
         lasts: &Life,
         value: &Value,
+        bound: bool,
         own: Vec<String>,
         line: u32,
     ) -> bool {
-        let whole = matches!(value.unspan(), Value::CallRef(..));
+        let whole =
+            (bound || !crate::keys::answer_home()) && matches!(value.unspan(), Value::CallRef(..));
         let by_param = function_value_call(value, self.data)
-            .is_some_and(|(f, _)| self.function.is_argument(f));
+            .map(|(f, _)| f)
+            .filter(|&f| self.function.is_argument(f));
         for field in own {
             if let Life::Caller(_) = lasts {
                 // The caller names the function: `handed_own`.
-                if by_param {
+                if by_param.is_some() {
                     continue;
                 }
                 let msg = self.ends_here(h, &field, lasts);
@@ -386,12 +431,24 @@ impl Walk<'_> {
                 continue;
             };
             hold.root = true;
-            if !whole && Self::outlives(lasts, &self.path) {
+            let passes = !whole && Self::outlives(lasts, &self.path);
+            if passes && self.read_once_ended(h, None, Some(&self.path)) {
+                if let Some(f) = by_param {
+                    self.asked_of_caller(f, &hold.field);
+                    continue;
+                }
                 let msg = self.ends_here(h, &hold.field, lasts);
                 self.refuse(line, msg);
                 return false;
             }
-            hold.home_path.push(u32::MAX);
+            hold.own = true;
+            hold.answered_by = by_param;
+            if passes {
+                // Another name for it lasts as long as this pass.
+                hold.home_path.clone_from(&self.path);
+            } else {
+                hold.home_path.push(u32::MAX);
+            }
             self.remember(h, &[hold]);
         }
         true
@@ -409,6 +466,8 @@ impl Walk<'_> {
             target: u16::MAX,
             evacuated_from: None,
             kept_in: None,
+            own: false,
+            answered_by: None,
             carried: false,
         };
         self.message(h, &hold, lasts, "", false)

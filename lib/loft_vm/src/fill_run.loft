@@ -525,7 +525,7 @@ pub fn install_gen_drops(b: ir::Bundle, s: state::State) {
     if d < 0 || d >= len(b.data.definitions) {
       continue;
     }
-    f = b.data.definitions[d]!.variables;
+    f = b.data.bodies[d]!.variables;
     k = 0;
     for v in gen_facts::owned_store_locals(b.data, d) {
       var = f.variables[v]!;
@@ -533,6 +533,18 @@ pub fn install_gen_drops(b: ir::Bundle, s: state::State) {
         continue;
       }
       dr = gen_facts::stopped_cascade(b.data, d, v);
+      if dr >= 0 {
+        s.gen_drops += [g#index, k, dr];
+      }
+      k += 1;
+    }
+    held = gen_facts::stopped_members(b.data, d);
+    for m in 0..len(held) / 2 {
+      v = held[2 * m]!;
+      if f.variables[v]!.stack_pos == 65535 {
+        continue;
+      }
+      dr = gen_facts::stopped_member_cascade(b.data, d, v, held[2 * m + 1]!);
       if dr >= 0 {
         s.gen_drops += [g#index, k, dr];
       }
@@ -679,7 +691,7 @@ fn install_drivers(b: ir::Bundle, s: state::State) {
   if len(b.lazy_drivers) == 0 {
     return;
   }
-  for d in b.data.definitions {
+  for d in b.data.bodies {
     for v in d.variables.variables {
       if !v.argument && v.stack_pos != 65535 && binds::base(v.type_def[0] ?? ir::TyVoid) is TyText {
         s.text_slots += [d#index, v.stack_pos];
@@ -856,7 +868,7 @@ pub fn release_halted_frames(b: ir::Bundle, s: state::State) {
     if fr.d_nr < 0 || fr.d_nr >= len(b.data.definitions) {
       continue;
     }
-    fvars = b.data.definitions[fr.d_nr]!.variables.variables;
+    fvars = b.data.bodies[fr.d_nr]!.variables.variables;
     for v in fvars {
       if v.argument || v.stack_pos == 65535 {
         continue;

@@ -879,18 +879,70 @@ pub fn number_pending(x: Cx, w: W) {
   w.numbered = n;
 }
 
+fn skip_c_quote(s: text, start: integer, n: integer) -> integer {
+  q = s.byte_at(start);
+  i = start + 1;
+  #decreases n - i
+  while i < n && s.byte_at(i) != q && s.byte_at(i) != 10 {
+    if s.byte_at(i) == 92 && i + 1 < n {
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+  if i < n && s.byte_at(i) == q { i + 1 } else { i }
+}
+
+fn find_at_same_line(s: text, from: integer, n: integer) -> integer {
+  i = from;
+  #decreases n - i
+  while i < n {
+    b = s.byte_at(i);
+    if b == 64 {
+      return i;
+    }
+    if b == 10 {
+      return -1;
+    }
+    i += 1;
+  }
+  -1
+}
+
 // A transient group's struct by its type's identifier, for `held`'s `lt_@<g>@`.
 fn resolve_groups(x: Cx, code: text) -> text {
-  out = "";
-  rest = code;
-  for _ in 0..code.size() {
-    at = rest.find("lt_@") ?? break;
-    close = rest[at + 4..rest.size()].find("@") ?? break;
-    g = rest[at + 4..at + 4 + close] as integer ?? break;
-    out += "{rest[0..at]}lt_{type_ident(x, g)}";
-    rest = rest[at + 5 + close..rest.size()];
+  if code.find("lt_@") == null {
+    return code;
   }
-  out + rest
+  n = code.size();
+  out = "";
+  copied = 0;
+  i = 0;
+  #ends "every branch advances `i` by at least 1 byte toward `n`"
+  while i < n {
+    c = code.byte_at(i);
+    if c == 34 || c == 39 {
+      i = skip_c_quote(code, i, n);
+      continue;
+    }
+    if c == 108 && i + 5 < n && code[i..i + 4] == "lt_@" {
+      end = find_at_same_line(code, i + 4, n);
+      if end > i + 4 {
+        g = code[i + 4..end] as integer ?? -1;
+        if g >= 0 {
+          out += "{code[copied..i]}lt_{type_ident(x, g)}";
+          copied = end + 1;
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+  if copied == 0 {
+    return code;
+  }
+  out + code[copied..n]
 }
 
 pub fn tuple_cast_ok(from_shape: text, to_shape: text) -> boolean {
@@ -931,26 +983,54 @@ fn register_tuple_cast(x: Cx, from_shape: text, to_shape: text) {
   }
 }
 
-pub fn resolve_tuples(x: Cx, code: text) -> text {
-  out = "";
-  rest = resolve_groups(x, code);
-  for _ in 0..code.size() {
-    at = rest.find("loft_tup@") ?? break;
-    close = rest[at + 9..rest.size()].find("@") ?? break;
-    shape = rest[at + 9..at + 9 + close];
-    id = tuple_id(x, shape);
-    out += "{rest[0..at]}loft_tup{id}";
-    rest = rest[at + 10 + close..rest.size()];
-    if rest.starts_with("_as@") {
-      close2 = rest[4..rest.size()].find("@") ?? break;
-      to_shape = rest[4..4 + close2];
-      to_id = tuple_id(x, to_shape);
-      register_tuple_cast(x, shape, to_shape);
-      out += "_as{to_id}";
-      rest = rest[5 + close2..rest.size()];
-    }
+pub fn resolve_tuples(x: Cx, given: text) -> text {
+  code = resolve_groups(x, given);
+  if code.find("loft_tup@") == null {
+    return code;
   }
-  out + rest
+  n = code.size();
+  out = "";
+  copied = 0;
+  i = 0;
+  #ends "every branch advances `i` by at least 1 byte toward `n`"
+  while i < n {
+    c = code.byte_at(i);
+    if c == 34 || c == 39 {
+      i = skip_c_quote(code, i, n);
+      continue;
+    }
+    if c == 108 && i + 10 < n && code[i..i + 9] == "loft_tup@" {
+      end = find_at_same_line(code, i + 9, n);
+      if end > i + 9 {
+        shape = code[i + 9..end];
+        if is_tuple(shape) {
+          id = tuple_id(x, shape);
+          out += "{code[copied..i]}loft_tup{id}";
+          next = end + 1;
+          if next + 4 < n && code[next..next + 4] == "_as@" {
+            end2 = find_at_same_line(code, next + 4, n);
+            if end2 > next + 4 {
+              to_shape = code[next + 4..end2];
+              if is_tuple(to_shape) {
+                to_id = tuple_id(x, to_shape);
+                register_tuple_cast(x, shape, to_shape);
+                out += "_as{to_id}";
+                next = end2 + 1;
+              }
+            }
+          }
+          copied = next;
+          i = next;
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+  if copied == 0 {
+    return code;
+  }
+  out + code[copied..n]
 }
 
 // `Cx::tuple_code` (@PLN229 B0): a tuple's name part, one letter per member's C shape, a nested
@@ -995,45 +1075,58 @@ pub fn name_tuples(x: Cx, given: text) -> text {
   [for l in code.split('\n') { if l.find("loft_tup") == null { l } else { name_tuples_line(l, codes) } }].join("\n")
 }
 
+fn digit_run_end(s: text, from: integer, n: integer) -> integer {
+  i = from;
+  #decreases n - i
+  while i < n {
+    b = s.byte_at(i);
+    if b < 48 || b > 57 {
+      return i;
+    }
+    i += 1;
+  }
+  n
+}
+
 // `name_tuples`, over one line: a name never spans two.
 fn name_tuples_line(line: text, codes: vector<text>) -> text {
-  n = len(codes);
+  nc = len(codes);
+  n = line.size();
   out = "";
-  rest = line;
-  for _ in 0..line.size() {
-    at = rest.find("loft_tup") ?? break;
-    out += rest[0..at + 8];
-    rest = rest[at + 8..rest.size()];
-    digits = 0;
-    for c in rest {
-      if c < '0' || c > '9' {
-        break;
-      }
-      digits += 1;
-    }
-    i = if digits == 0 { -1 } else { rest[0..digits] as integer ?? -1 };
-    if i < 0 || i >= n {
+  copied = 0;
+  i = 0;
+  #ends "every branch advances `i` by at least 1 byte toward `n`"
+  while i < n {
+    c = line.byte_at(i);
+    if c == 34 || c == 39 {
+      i = skip_c_quote(line, i, n);
       continue;
     }
-    out += "_{codes[i]!}";
-    rest = rest[digits..rest.size()];
-    if rest.starts_with("_as") {
-      cast = rest[3..rest.size()];
-      cd = 0;
-      for c in cast {
-        if c < '0' || c > '9' {
-          break;
+    if c == 108 && i + 9 <= n && line[i..i + 8] == "loft_tup" {
+      dend = digit_run_end(line, i + 8, n);
+      idx = if dend == i + 8 { -1 } else { line[i + 8..dend] as integer ?? -1 };
+      if idx >= 0 && idx < nc {
+        out += "{line[copied..i + 8]}_{codes[idx]!}";
+        next = dend;
+        if next + 4 <= n && line[next..next + 3] == "_as" {
+          cend = digit_run_end(line, next + 3, n);
+          j = if cend == next + 3 { -1 } else { line[next + 3..cend] as integer ?? -1 };
+          if j >= 0 && j < nc {
+            out += "_as_{codes[j]!}";
+            next = cend;
+          }
         }
-        cd += 1;
-      }
-      j = if cd == 0 { -1 } else { cast[0..cd] as integer ?? -1 };
-      if j >= 0 && j < n {
-        out += "_as_{codes[j]!}";
-        rest = cast[cd..cast.size()];
+        copied = next;
+        i = next;
+        continue;
       }
     }
+    i += 1;
   }
-  out + rest
+  if copied == 0 {
+    return line;
+  }
+  out + line[copied..n]
 }
 
 // The C type a value of `shape` is held in (`held`); "" for a shape this writer does not carry.
@@ -1341,6 +1434,12 @@ fn as_int(w: W, e: E) -> text {
 // (`loft_n32`, a value that does not fit reading null).
 fn as_int32(w: W, e: E) -> text {
   if e.kind == K_INT32 { e.code } else { "loft_n32(cx, {as_int(w, e)})" }
+}
+
+// The index an accessor of a held vector takes, which is the integer of the build (`loft_int`): at 32 bits
+// a wider value is narrowed, so null and a value outside the width both read as outside the vector.
+fn as_index(w: W, e: E) -> text {
+  if (env_variable("LOFT_WIDTH") ?? "") == "32" { as_int32(w, e) } else { as_int(w, e) }
 }
 
 fn as_enum(w: W, e: E) -> text {

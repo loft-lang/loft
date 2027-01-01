@@ -68,8 +68,8 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
     // Numbered only where a call rebinds a local it is handed — the one question it answers;
     // a body of loop counters (`i = OpAddInt(i, 1)`) is not worth an allocation per function.
     let mut order = Order::default();
-    if has_candidate(data, data.def(d_nr).code()) {
-        number(data.def(d_nr).code(), &mut 0, &mut order);
+    if has_candidate(data, data.body(d_nr).code()) {
+        number(data.body(d_nr).code(), &mut 0, &mut order);
     }
     let facts = Facts {
         database,
@@ -77,9 +77,9 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
         projected: &projected,
         order: &order,
     };
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     visit(&mut code, data, d_nr, &facts, &mut 0);
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// What the rewrite reads off the whole body before it walks it.
@@ -115,7 +115,7 @@ fn has_candidate(data: &Data, code: &Value) -> bool {
         };
         (*f as usize) < data.definitions.len()
             && data.def(*f).rust().is_empty()
-            && (*data.def(*f).code() != Value::Null || placed_with_answer(data, *f))
+            && (*data.body(*f).code() != Value::Null || placed_with_answer(data, *f))
             && args
                 .iter()
                 .any(|a| matches!(a.unspan(), Value::Var(v) if v == x))
@@ -215,7 +215,7 @@ impl Order {
 /// view of that place, whatever the other bindings did.
 fn projected_locals(data: &Data, d_nr: u32) -> HashSet<u16> {
     let mut out = HashSet::new();
-    data.def(d_nr).code().walk(&mut |n| {
+    data.body(d_nr).code().walk(&mut |n| {
         if let Value::Set(v, rhs) = n {
             let rhs = match rhs.unspan() {
                 Value::Insert(steps) => steps.last().map(Value::unspan),
@@ -268,7 +268,7 @@ fn visit(v: &mut Value, data: &Data, d_nr: u32, facts: &Facts, pos: &mut usize) 
                         eprintln!(
                             "[rebind] fn={} x={} callee={} ADMITTED: the local's record is the buffer",
                             data.def(d_nr).name(),
-                            data.def(d_nr).variables().name(x),
+                            data.body(d_nr).variables().name(x),
                             data.def(f).name()
                         );
                     }
@@ -283,14 +283,15 @@ fn visit(v: &mut Value, data: &Data, d_nr: u32, facts: &Facts, pos: &mut usize) 
                         && crate::rewrite_census::declines_wanted()
                     {
                         let def = data.def(d_nr);
-                        let site = format!("{}:{}", def.name(), def.variables().name(x));
+                        let def_body = data.body(d_nr);
+                        let site = format!("{}:{}", def.name(), def_body.variables().name(x));
                         crate::rewrite_census::declined("R-Rebind", &site, reason);
                     }
                     if candidate && crate::keys::trace_rebind() {
                         eprintln!(
                             "[rebind] fn={} x={} callee={} DECLINED: {reason}",
                             data.def(d_nr).name(),
-                            data.def(d_nr).variables().name(x),
+                            data.body(d_nr).variables().name(x),
                             data.def(f).name()
                         );
                     }
@@ -313,7 +314,7 @@ fn admit(
 ) -> Result<usize, &'static str> {
     let buf_idx = admit_callee(data, d_nr, callee_nr, args)?;
     let callee = data.def(callee_nr);
-    let func: &Function = data.def(d_nr).variables();
+    let func: &Function = data.body(d_nr).variables();
     // The frame's OWN return buffer, promoted onto a named local (`fn build() -> Doc { d =
     // empty(); for … { d = step(d, …) }; d }`): the record the caller handed in to be filled,
     // which this frame writes as it writes a local of its own — so it is the one argument
@@ -468,13 +469,14 @@ fn admit_callee(
         return Err(NOT_A_FUNCTION);
     }
     let callee = data.def(callee_nr);
+    let callee_body = data.body(callee_nr);
     // A callee placed from its header: its answer there says its body passed these tests.
     let placed = matches!(
         crate::scopes::placed_fact(data, callee_nr, crate::scopes::FACT_REBIND_SAFE),
         Some(Some(_))
     );
     if !placed
-        && (*callee.code() == Value::Null
+        && (*callee_body.code() == Value::Null
             || !callee.rust().is_empty()
             || !callee.native().is_empty())
     {
@@ -492,7 +494,7 @@ fn admit_callee(
     if args.len() <= buf_idx {
         return Err(NO_BUFFER_ARGUMENT);
     }
-    let func: &Function = data.def(d_nr).variables();
+    let func: &Function = data.body(d_nr).variables();
     let Value::Var(buf) = args[buf_idx].unspan() else {
         return Err("the buffer argument is not the caller's work-ref");
     };
@@ -558,7 +560,8 @@ fn own_buffer_viewers(func: &Function, buffer: u16) -> HashSet<u16> {
 /// The variable that receives `f`'s parameter `k`: a record of type `td` handed by value.
 fn param_var(data: &Data, f: u32, k: usize, td: u32) -> Result<u16, &'static str> {
     let callee = data.def(f);
-    let vars = callee.variables();
+    let callee_body = data.body(f);
+    let vars = callee_body.variables();
     let attr = &callee.attributes()[k];
     if attr.hidden
         || matches!(attr.typedef.base(), Type::RefVar(_))
@@ -591,14 +594,18 @@ fn callee_safe(
         return Err("a chain of callees deeper than this pass reads");
     }
     let callee = data.def(f);
+    let callee_body = data.body(f);
     // A callee placed from its header answers what its body answered where it was read.
     if let Some(answer) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_REBIND_SAFE) {
         return placed_safe(data, answer, f, k, td, depth);
     }
-    if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+    if *callee_body.code() == Value::Null
+        || !callee.rust().is_empty()
+        || !callee.native().is_empty()
+    {
         return Err(NO_LOFT_BODY);
     }
-    let vars = callee.variables();
+    let vars = callee_body.variables();
     let Some(buf_var) = buffer_var(data, f) else {
         return Err("the callee's buffer is not its `__retbuf` argument");
     };
@@ -620,7 +627,7 @@ fn callee_safe(
     } else {
         vars.param_record_readers(p_var)
     };
-    let Value::Block(body) = callee.code().unspan() else {
+    let Value::Block(body) = callee_body.code().unspan() else {
         return Err("the callee's body is not a block");
     };
     if let Some((at, q)) = param_copy(data, f, buf_var) {
@@ -643,7 +650,7 @@ fn callee_safe(
     };
     // Every `return`, wherever it stands.
     let mut err: Option<&'static str> = None;
-    callee.code().walk(&mut |n| {
+    callee_body.code().walk(&mut |n| {
         if err.is_none()
             && let Value::Return(inner) = n
             && let Err(r) = cx.exit_ok(inner)
@@ -662,7 +669,7 @@ fn callee_safe(
     }
     // Every literal that yields the buffer, whichever spelling its exit took.
     let mut err: Option<&'static str> = None;
-    callee.code().walk(&mut |n| {
+    callee_body.code().walk(&mut |n| {
         if err.is_none()
             && let Value::Block(bl) = n
             && bl.name == "Object"
@@ -676,7 +683,7 @@ fn callee_safe(
         return Err(r);
     }
     if p_var != u16::MAX {
-        cx.whole_writes_ok(callee.code())?;
+        cx.whole_writes_ok(callee_body.code())?;
     }
     Ok(())
 }
@@ -716,11 +723,15 @@ fn placed_safe(
 /// buffer's record type, how deep in a chain of callees [`callee_safe`] still answers yes.
 pub(crate) fn rebind_safe_fact(data: &Data, database: &Stores, f: u32) -> Option<String> {
     let callee = data.def(f);
-    if *callee.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+    let callee_body = data.body(f);
+    if *callee_body.code() == Value::Null
+        || !callee.rust().is_empty()
+        || !callee.native().is_empty()
+    {
         return None;
     }
     callee.hidden_return_buffer_attr()?;
-    let td = callee
+    let td = callee_body
         .variables()
         .tp(buffer_var(data, f)?)
         .base()
@@ -792,21 +803,22 @@ const MAX_CHAIN_DEPTH: u8 = 4;
 /// are not exits.
 fn buffer_var(data: &Data, f: u32) -> Option<u16> {
     let def = data.def(f);
+    let def_body = data.body(f);
     let attr = &def.attributes()[def.hidden_return_buffer_attr()?];
     let name = attr.label();
     if !name.starts_with("__") {
         // A named local the buffer was promoted onto: admitted where its one bind copies a
         // parameter into it (`param_copy`); `callee_safe` judges the rest.
-        let v = def.variables().var(attr.var_name());
+        let v = def_body.variables().var(attr.var_name());
         return (v != u16::MAX
-            && def.variables().is_argument(v)
+            && def_body.variables().is_argument(v)
             && param_copy(data, f, v).is_some())
         .then_some(v);
     }
     if name != "__retbuf" && (!name.starts_with("__ref_") || name.starts_with("__ref_p2_")) {
         return None;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let v = vars.var(VarName::made(name));
     (v != u16::MAX && vars.is_argument(v) && (name == "__retbuf" || vars.is_compiler_generated(v)))
         .then_some(v)
@@ -818,7 +830,7 @@ fn buffer_var(data: &Data, f: u32) -> Option<u16> {
 /// follows the buffer's guarded mint, so at a rebind site, where the buffer is the
 /// parameter's record, neither does anything (`@FR-H-CopySelf`).
 fn param_copy(data: &Data, f: u32, buf: u16) -> Option<(usize, u16)> {
-    let Value::Block(body) = data.def(f).code().unspan() else {
+    let Value::Block(body) = data.body(f).code().unspan() else {
         return None;
     };
     let ops = &body.operators;
@@ -892,13 +904,13 @@ fn buffer_td(data: &Data, f: u32) -> Option<u32> {
             .base()
             .heap_def_nr();
     }
-    buffer_var(data, f).and_then(|b| data.def(f).variables().tp(b).base().heap_def_nr())
+    buffer_var(data, f).and_then(|b| data.body(f).variables().tp(b).base().heap_def_nr())
 }
 
 /// A loft-bodied function, not a lambda.
 fn is_loft_fn(data: &Data, f: u32) -> bool {
     data.def_type(f) == DefType::Function
-        && (*data.def(f).code() != Value::Null || placed_with_answer(data, f))
+        && (*data.body(f).code() != Value::Null || placed_with_answer(data, f))
         && data.def(f).rust().is_empty()
         && data.def(f).native().is_empty()
         && !data.def(f).name().contains("__lambda")
@@ -951,10 +963,10 @@ fn compose(data: &mut Data, database: &Stores, d_nr: u32) {
     let Some(buf) = buffer_var(data, d_nr) else {
         return;
     };
-    let Some(td) = data.def(d_nr).variables().tp(buf).base().heap_def_nr() else {
+    let Some(td) = data.body(d_nr).variables().tp(buf).base().heap_def_nr() else {
         return;
     };
-    let Value::Block(body) = data.def(d_nr).code().unspan() else {
+    let Value::Block(body) = data.body(d_nr).code().unspan() else {
         return;
     };
     let site = (0..body.operators.len().saturating_sub(1)).find_map(|i| {
@@ -984,7 +996,7 @@ fn compose(data: &mut Data, database: &Stores, d_nr: u32) {
             data.def(d_nr).name()
         );
     }
-    if let Value::Block(body) = data.definitions[d_nr as usize].code.unspan_mut()
+    if let Value::Block(body) = data.bodies[d_nr as usize].code.unspan_mut()
         && let Value::Set(_, lv) = body.operators[i].unspan_mut()
         && let Value::Call(_, fargs) = lv.unspan_mut()
     {
@@ -1005,7 +1017,7 @@ fn compose_at(
     buf: u16,
     td: u32,
 ) -> Result<Option<usize>, (u32, u32, &'static str)> {
-    let vars = data.def(d_nr).variables();
+    let vars = data.body(d_nr).variables();
     let (Value::Set(inner, lv), Value::Set(_, rv)) = (ops[i].unspan(), ops[i + 1].unspan()) else {
         return Ok(None);
     };
@@ -1066,7 +1078,7 @@ fn compose_at(
     // Besides the inner call, `W` may be named only as what a free releases: never handed
     // in, it stays null, and freeing it releases nothing.
     let (mut named, mut freed) = (0usize, 0usize);
-    data.def(d_nr).code().walk(&mut |n| match n {
+    data.body(d_nr).code().walk(&mut |n| match n {
         Value::Call(d, a)
             if data.def(*d).name().starts_with("OpFreeRef")
                 && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == work)
@@ -1128,7 +1140,7 @@ fn hand_children(data: &mut Data, database: &Stores, d_nr: u32) {
     };
     let from_child = data.def_nr("OpRefFromChildRec");
     let mut sites: Vec<(u16, u16, Value)> = Vec::new();
-    data.def(d_nr).code().walk(&mut |n| {
+    data.body(d_nr).code().walk(&mut |n| {
         let Value::Block(bl) = n else {
             return;
         };
@@ -1175,11 +1187,7 @@ fn hand_children(data: &mut Data, database: &Stores, d_nr: u32) {
         }
         n.for_each_child_mut(&mut |c| hand(c, sites, from_child));
     }
-    hand(
-        &mut data.definitions[d_nr as usize].code,
-        &sites,
-        from_child,
-    );
+    hand(&mut data.bodies[d_nr as usize].code, &sites, from_child);
 }
 
 /// [`hand_children`]'s judgement of the statements `call`, `write`: `Ok(Some((L, W,
@@ -1193,8 +1201,8 @@ fn hand_at(
     call: &Value,
     write: &Value,
 ) -> Result<Option<(u16, u16, Value)>, (u32, &'static str)> {
-    let def = data.def(d_nr);
-    let vars = def.variables();
+    let def_body = data.body(d_nr);
+    let vars = def_body.variables();
     let (Value::Set(lift, lv), Value::Call(sc, sargs)) = (call.unspan(), write.unspan()) else {
         return Ok(None);
     };
@@ -1240,7 +1248,7 @@ fn hand_at(
     // stays null); `L` not even there: a free of it would release the host's store once it
     // names the child, so the field write must be the one place it is given up.
     let (mut work_named, mut work_freed, mut lift_named) = (0usize, 0usize, 0usize);
-    def.code().walk(&mut |n| match n {
+    def_body.code().walk(&mut |n| match n {
         Value::Call(d, a)
             if data.def(*d).name().starts_with("OpFreeRef")
                 && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == work)

@@ -50,6 +50,7 @@ use ir_same_read;
 use scope_index_proof;
 use scope_link_reaim;
 use scope_capture_keep;
+use scope_capture_writes;
 use scope_write_back;
 use opt_vr_leaves;
 use vp_census;
@@ -189,10 +190,17 @@ struct VW {
   // `@C191` — the re-aim mode.
   reaim: scope_link_reaim::Reaim,
   // `@FR-P-Cap-View` — on while the walk looks for the statements that end a capture
-  // (`rewrite_capture_keeps`); and the captures that rewrite moved to a copy, which no event
+  // (`walk_captures`); and the captures that rewrite moved to a copy, which no event
   // reaches the bind of.
   keeps: scope_capture_keep::Keeps,
   kept: vector<boolean>,
+  // The captures the statements the walk is inside of write through, where the body has captures at all.
+  captures: boolean,
+  through: vector<integer>,
+  by_subject: vector<boolean>,
+  // The captures an append to a linked group goes through (`Function::group_write_views`).
+  grouped: vector<integer>,
+  beside: scope_capture_writes::Beside,
   wb: scope_write_back::WBState,
   rem_keys: vector<RemKey>,
   // `view-written-back`: per variable, the line of the first write into the place it views since
@@ -261,7 +269,7 @@ struct Root {
 // The callee half of `@FR-B-Disturb` for the whole program, built once before `check`'s loop
 // (`disturbed_params_map`): every loft function's parameter places it disturbs.
 pub fn disturbed_params(b: ir::Bundle, from: integer = 0) -> vector<opt_vr_disturb::DPlace> {
-  opt_vr_disturb::params_map(b, from)
+  if opt_vr_disturb::enabled() { opt_vr_disturb::params_map(b, from) } else { [] }
 }
 
 // Per variable, the disturbed container
@@ -514,6 +522,8 @@ fn reset_walk_vars(w: VW, n: integer) {
   w.plain_binds = [for _ in 0..n { false }];
   w.reaim = scope_link_reaim::empty_reaim();
   w.keeps = scope_capture_keep::no_keeps();
+  w.captures = scope_capture_writes::has_captures(w.f);
+  w.through = [];
   w.wb = scope_write_back::empty_wb();
   w.rem_keys = [];
   w.written = [for _ in 0..n { -1 }];
@@ -536,7 +546,7 @@ fn blank_vw(f: ir::Function) -> VW {
     steps: [], defs: own::new_defs(), fn_defs_on: false,
     proven: scope_index_proof::empty_proven(),
     alias_p: [], alias_q: [], alias_moved: [],
-    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], wb: scope_write_back::empty_wb(),
+    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], captures: false, through: [], by_subject: [], grouped: [], beside: scope_capture_writes::no_beside(), wb: scope_write_back::empty_wb(),
     rem_keys: [], written: [], temp_names: [], write_backs: [],
     judge_dead: true, deferred: []
   }
@@ -647,14 +657,15 @@ fn ensure_ss_memo(c: VWCache, b: ir::Bundle, eff_d: integer, f: ir::Function) {
 
 fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, copy_on: boolean, load_defs: boolean) {
   n = scope_fn::count(f);
-  eff_d = if d_nr >= 0 { d_nr } else { scope_fn::fn_def_nr(b, f) };
+  alias_d = scope_fn::fn_def_nr(b, f);
+  eff_d = if d_nr >= 0 { d_nr } else { alias_d };
   alias_p: vector<integer> = [];
   alias_q: vector<integer> = [];
   alias_moved: vector<boolean> = [];
   ensure_kids(cache, b);
-  if eff_d >= 0 && eff_d < len(cache.ss_done) {
-    ensure_ss_memo(cache, b, eff_d, f);
-    for idx in cache.ss_start[eff_d]!..cache.ss_end[eff_d]! {
+  if alias_d >= 0 && alias_d < len(cache.ss_done) {
+    ensure_ss_memo(cache, b, alias_d, f);
+    for idx in cache.ss_start[alias_d]!..cache.ss_end[alias_d]! {
       v = cache.ss_p[idx]!;
       q = cache.ss_q[idx]!;
       moved = collection_element(scope_fn::tp(f, v));
@@ -666,7 +677,7 @@ fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Nod
     for v in 0..n {
       if scope_fn::is_argument(f, v) {
         moved = collection_element(scope_fn::tp(f, v));
-        for q in scope_copy_events::sharing_args(b, eff_d, f, v, cache.kids) {
+        for q in scope_copy_events::sharing_args(b, alias_d, f, v, cache.kids) {
           alias_p += [v];
           alias_q += [q];
           alias_moved += [moved == null || scope_fn::type_may_hold_in(b, scope_fn::tp(f, q), [moved!], cache.kids)];
@@ -705,6 +716,11 @@ fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Nod
   w.alias_q = alias_q;
   w.alias_moved = alias_moved;
   w.kept = scope_capture_keep::kept(code, f);
+  w.by_subject = scope_capture_writes::by_subject(b, f, code);
+  w.grouped = [];
+  if w.captures {
+    scope_capture_keep::group_captures(b, f, code, w.grouped);
+  }
   w.judge_dead = true;
 }
 
@@ -899,7 +915,13 @@ fn walk_root_id(w: VW, cache: VWCache, b: ir::Bundle, s: ir::Node, kid: scope_li
 
 fn walk_block_ids(w: VW, cache: VWCache, b: ir::Bundle, stmts: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
   outer_tail = w.wb.in_set_tail;
+  own = len(w.through);
+  own_writes = scope_capture_writes::depth(w.beside);
   for s in stmts {
+    if w.captures {
+      scope_capture_writes::enter(w.through, own, b, w.f, stmts, s#index);
+      scope_capture_writes::enter_marked(w.beside, own_writes, s);
+    }
     match scope_fn::unspan(s) {
       NdLine { n } => {
         w.line = n;
@@ -916,6 +938,8 @@ fn walk_block_ids(w: VW, cache: VWCache, b: ir::Bundle, stmts: vector<ir::Node>,
     w.keeps.at = outer;
   }
   w.wb.in_set_tail = outer_tail;
+  scope_capture_writes::leave(w.through, own);
+  scope_capture_writes::leave_marked(w.beside, own_writes);
 }
 
 // A nested block in its own frame.
@@ -2079,11 +2103,22 @@ fn slot_self_var(b: ir::Bundle, f: ir::Function, stmt: ir::Node) -> integer {
   if state[1]! != 0 { -1 } else { state[0]! }
 }
 
+// Has `v` ended for what follows by a move the write through it that the walk is in makes itself?
+fn ends_write(w: VW, v: integer) -> boolean {
+  w.beside.on && w.shaken[v]! >= 0 && scope_capture_writes::moves(w.beside, v, w.dists[w.shaken_by[v]!]!.cause == GROWN, w.keeps)
+}
+
 // Every disturbance anywhere in `stmt`.
 fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   // @C190 — a move the walk followed moves nothing its loop variables name: they keep the
   // state they had across the inline producers (`disturb_reshaped`, `disturb_grown`).
   spared = scope_index_proof::spared(b, w.proven, stmt);
+  by_proof = len(spared);
+  if len(w.by_subject) > 0 {
+    for v in scope_capture_writes::written_in(w.through, b, w.f, w.by_subject, stmt) {
+      spared += [v];
+    }
+  }
   kept_shaken: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken[v]! } else { -1 } }];
   kept_by: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken_by[v]! } else { -1 } }];
   kept_out: vector<integer> = [for v in spared { if in_range(w, v) { w.out[v]! } else { -1 } }];
@@ -2148,6 +2183,9 @@ fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   for v in spared {
     if in_range(w, v) {
       k = v#index;
+      if k >= by_proof && kept_shaken[k]! < 0 && ends_write(w, v) {
+        continue;
+      }
       w.shaken[v] = kept_shaken[k]!;
       w.shaken_by[v] = kept_by[k]!;
       w.out[v] = kept_out[k]!;
@@ -2705,7 +2743,10 @@ fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
 
 // `disturb_via_calls`, one call: the places callee `d` disturbs through its parameters, at the
 // arguments the call hands it; a place a closure captured (`CAPTURE` slot) at the variable the
-// function value `fv` captured.  A whole-container binding keeps the state it had.
+// function value `fv` captured.  A whole-container binding no deeper than what is disturbed keeps
+// the state it had; one below an element that moves (`c` in `match e.ds[0]!.s { B { c } => … }`
+// beside `grow(e)`) names a slot that moves with it.  A capture the call's statement writes through
+// keeps it too (`w.through`): a copy of it in front of that statement would take the write.
 fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<ir::Node>, fv: integer) {
   if d < 0 || d >= len(cache.dhas) || !cache.dhas[d]! {
     return;
@@ -2740,8 +2781,8 @@ fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<i
     saved_by: vector<integer> = [];
     saved_v: vector<integer> = [];
     for wc in w.wc_c {
-      if wc >= 0 {
-        vw = wc#index;
+      vw = wc#index;
+      if (wc >= 0 && w.view_depth[vw]! <= cd) || w.through.contains(vw) {
         saved_v += [vw];
         saved_sh += [w.shaken[vw]!];
         saved_by += [w.shaken_by[vw]!];
@@ -2761,6 +2802,9 @@ fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<i
     w.via = -1;
     w.opaque = false;
     for vw in saved_v {
+      if ends_write(w, vw) && saved_sh[vw#index]! < 0 {
+        continue;
+      }
       w.shaken[vw] = saved_sh[vw#index]!;
       w.shaken_by[vw] = saved_by[vw#index]!;
     }
@@ -2928,9 +2972,9 @@ fn via_calls_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
         via_calls_walk(w, cache, b, c);
       }
     },
-    NdBlock { block } => { for c in block[0]!.operators { via_calls_walk(w, cache, b, c); } },
-    NdLoop { block } => { for c in block[0]!.operators { via_calls_walk(w, cache, b, c); } },
-    NdInsert { items } => { for c in items { via_calls_walk(w, cache, b, c); } },
+    NdBlock { block } => via_calls_in_turn(w, cache, b, block[0]!.operators),
+    NdLoop { block } => via_calls_in_turn(w, cache, b, block[0]!.operators),
+    NdInsert { items } => via_calls_in_turn(w, cache, b, items),
     NdTuple { items } => { for c in items { via_calls_walk(w, cache, b, c); } },
     NdParallel { arms } => { for c in arms { via_calls_walk(w, cache, b, c); } },
     NdSet { inner } => via_calls_walk(w, cache, b, inner),
@@ -2942,6 +2986,20 @@ fn via_calls_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
     NdIter { create, next, init } => { via_calls_walk(w, cache, b, create); via_calls_walk(w, cache, b, next); via_calls_walk(w, cache, b, init); },
     _ => {}
   }
+}
+
+fn via_calls_in_turn(w: VW, cache: VWCache, b: ir::Bundle, ops: vector<ir::Node>) {
+  own = len(w.through);
+  own_writes = scope_capture_writes::depth(w.beside);
+  for c in ops {
+    if w.captures {
+      scope_capture_writes::enter(w.through, own, b, w.f, ops, c#index);
+      scope_capture_writes::enter_marked(w.beside, own_writes, c);
+    }
+    via_calls_walk(w, cache, b, c);
+  }
+  scope_capture_writes::leave(w.through, own);
+  scope_capture_writes::leave_marked(w.beside, own_writes);
 }
 
 fn callees_established_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
@@ -3241,6 +3299,7 @@ fn open_view(w: VW, x: integer) -> boolean {
 // question both the call-site refusal and `dead_handed_views` ask.
 pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
   cdef = &b.data.definitions[callee]!;
+  cdef_body = &b.data.bodies[callee]!;
   if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds_memo(cache, b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
     return true;
   }
@@ -3249,7 +3308,7 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
   if fact != null {
     return fact!.split(' ').contains("{k},{fld}:{j}");
   }
-  if len(cdef.code) == 0 || scope_fn::is_null(cdef.code[0]!) {
+  if len(cdef_body.code) == 0 || scope_fn::is_null(cdef_body.code[0]!) {
     return false;
   }
   mkey = "{callee}:{k}:{j}:{fld}";
@@ -3258,7 +3317,7 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
     return hit!.dead;
   }
   res = if k < opt_vr_fnvalue::CAPTURE {
-    param_dead_with(cache, b, callee, cdef.code[0]!, cdef.variables, j, k, fld)
+    param_dead_with(cache, b, callee, cdef_body.code[0]!, cdef_body.variables, j, k, fld)
   } else {
     cv = opt_vr_fnvalue::capture_view(b, callee);
     if cv == null {
@@ -3587,7 +3646,8 @@ fn reassigned_ref_mask(cache: VWCache, b: ir::Bundle, def_nr: integer) -> intege
     return got;
   }
   d = &b.data.definitions[def_nr]!;
-  if !binds::is_loft_defined(d) || len(d.code) == 0 {
+  d_body = &b.data.bodies[def_nr]!;
+  if !binds::is_loft_defined(d, d_body) || len(d_body.code) == 0 {
     cache.rr_done[def_nr] = true;
     cache.rr_mask[def_nr] = 0;
     return 0;
@@ -3604,7 +3664,7 @@ fn reassigned_ref_mask(cache: VWCache, b: ir::Bundle, def_nr: integer) -> intege
     return 0;
   }
   mask = 0;
-  ref_sets_mask(b, d, d.code[0]!, cand, mask);
+  ref_sets_mask(b, d_body, d_body.code[0]!, cand, mask);
   cache.rr_done[def_nr] = true;
   cache.rr_mask[def_nr] = mask;
   mask
@@ -3617,7 +3677,7 @@ pub fn reassigns_ref_fact(cache: VWCache, b: ir::Bundle, d: integer) -> text {
   ps.join(" ")
 }
 
-fn ref_sets_mask(b: ir::Bundle, d: &ir::Definition, n: ir::Node, cand: integer, mask: &integer) {
+fn ref_sets_mask(b: ir::Bundle, d: &ir::Body, n: ir::Node, cand: integer, mask: &integer) {
   if mask == cand {
     return;
   }
@@ -3653,8 +3713,8 @@ pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir
 }
 
 // A shaken view read or written by `stmt` is condemned; a
-// captured one at once.  The element a write to a linked group builds (loft#1664,
-// `group_write_views`, not in the image) is read as every vector its type names; any other local
+// captured one at once.  The element a write to a linked group builds (loft#1664) is read as the
+// capture it is added through, and any element as the author's vector its type names; any other local
 // is read as itself, so `cur` beside a capture of it (`match cur { C { args: a } => … }`) is no
 // read of `a`.
 fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
@@ -3705,7 +3765,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
       continue;
     }
     for d in scope_fn::deps(w.f, x) {
-      if scope_fn::base(scope_fn::tp(w.f, d)) is TyVector {
+      if scope_fn::base(scope_fn::tp(w.f, d)) is TyVector && (w.grouped.contains(d) || !scope_capture_keep::views_a_place(w.f, d)) {
         extra += [d];
       }
     }
@@ -4357,7 +4417,7 @@ fn shake_written_by_calls(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) 
   }
   roots: vector<integer> = [];
   collect_stmt_call_roots(w, cache, b, stmt, roots);
-  by_closures: vector<integer> = if len(w.closure_written) > 0 && reaches_a_closure_in(w, b, stmt) { w.closure_written } else { [] };
+  by_closures: vector<integer> = if len(w.closure_written) > 0 && (reaches_a_closure_in(w, b, stmt) || scope_copy_events::releases_unseen(b, cache.ev, w.f, stmt)) { w.closure_written } else { [] };
   shake_binds(w, scope_copy_events::reached_by_calls(b, cache.ev, w.f, w.names, copy_walk(w), stmt, roots, by_closures, cache.cw_done, cache.cw_mask));
 }
 
@@ -4856,51 +4916,21 @@ fn covers(span: integer, lo: integer, at: integer, size: integer) -> boolean {
   span < 0 || (at >= lo && at + size <= lo + span)
 }
 
-// rewrite_program (`@FR-P-Cap-View`): every capture a later statement reads after its place got a
-// new value moves to a copy in front of that value (`scope_capture_keep`).
-pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
-  if !scope_capture_keep::enabled() {
-    return;
+// Walks the body `code` of `d`, numbered `idt`, for the statements that end a capture (`scope_capture_ends`).
+pub fn walk_captures(b: ir::Bundle, cache: VWCache, d: integer, code: ir::Node, idt: scope_link_reaim::IdTree, beside: scope_capture_writes::Beside) -> scope_capture_keep::Keeps {
+  f = b.data.bodies[d]!.variables;
+  walker = blank_vw(f);
+  reset_walk(walker, cache, b, d, code, f, true, true);
+  walker.line = b.data.definitions[d]!.position.line;
+  walker.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
+  walker.beside = beside;
+  if beside.on {
+    // The writes are what is asked for, whatever pattern the capture is of.
+    walker.by_subject = [for _ in 0..scope_fn::count(f) { true }];
   }
-  todo: vector<integer> = [];
-  for d_nr in std_end..len(b.data.definitions) {
-    def = &b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
-      continue;
-    }
-    for x in def.variables.variables {
-      if scope_capture_keep::ends_with_its_place(def.variables, x#index) {
-        todo += [d_nr];
-        break;
-      }
-    }
-  }
-  if len(todo) == 0 {
-    return;
-  }
-  cache = new_walker(b, opt_vr_disturb::params_map(b, std_end, nulls: true));
-  for d_nr in todo {
-    code = b.data.definitions[d_nr]!.code[0]!;
-    f = b.data.definitions[d_nr]!.variables;
-    idt = scope_capture_keep::number(code);
-    walker = blank_vw(f);
-    reset_walk(walker, cache, b, d_nr, code, f, true, true);
-    walker.line = b.data.definitions[d_nr]!.position.line;
-    walker.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
-    walk_root_id(walker, cache, b, code, idt);
-    plan = scope_capture_keep::write_through_places(b, d_nr, idt, walker.keeps);
-    if len(walker.keeps.past) > 0 {
-      placed = b.data.definitions[d_nr]!.code[0]!;
-      b.data.definitions[d_nr].code = [scope_capture_keep::drop_write_backs(placed, idt, walker.keeps.past)];
-    }
-    if len(walker.keeps.grouped) > 0 {
-      appended = b.data.definitions[d_nr]!.code[0]!;
-      b.data.definitions[d_nr].code = [scope_capture_keep::respell_appends(b, f, appended, idt, walker.keeps.grouped)];
-    }
-    if len(walker.keeps.confirmed) > 0 || len(plan.stmts) > 0 {
-      scope_capture_keep::write_keeps(b, d_nr, idt, walker.keeps.confirmed, plan);
-    }
-  }
+  walk_root_id(walker, cache, b, code, idt);
+  beside.writes = walker.beside.writes;
+  walker.keeps
 }
 
 // rewrite_program (`@FR-B-Ref-Reshape`, @C191)
@@ -4908,18 +4938,19 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
   if !scope_link_reaim::enabled() {
     return;
   }
-  dmap = opt_vr_disturb::params_map(b, std_end);
+  dmap = opt_vr_disturb::callee_places(b, std_end);
   ops = own::ops_of(b);
   nd_all = len(b.data.definitions);
   cache = new_walker(b, dmap);
   for d_nr in std_end..nd_all {
     def = &b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
+    def_body = &b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (scope_fn::is_null(def_body.code[0]!)) {
       continue;
     }
     has_amp = false;
-    for vr in def.variables.variables {
-      if scope_link_reaim::followable_link(def.variables, vr#index) {
+    for vr in def_body.variables.variables {
+      if scope_link_reaim::followable_link(def_body.variables, vr#index) {
         has_amp = true;
         break;
       }
@@ -4927,11 +4958,11 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
     if !has_amp {
       continue;
     }
-    code = def.code[0]!;
+    code = def_body.code[0]!;
     idt = scope_link_reaim::number_root(code);
-    walker = blank_vw(def.variables);
-    reset_walk(walker, cache, b, d_nr, code, def.variables, false, false);
-    if has_fn_var_in(def.variables) {
+    walker = blank_vw(def_body.variables);
+    reset_walk(walker, cache, b, d_nr, code, def_body.variables, false, false);
+    if has_fn_var_in(def_body.variables) {
       walker.defs = own::function_defs(b, d_nr, ops);
       walker.fn_defs_on = true;
     }

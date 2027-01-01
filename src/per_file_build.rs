@@ -1287,6 +1287,7 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
                         || loft::c::dispatcher_code(l).is_some()
                         || *l == loft::c::DROP_CLOSURE
                         || *l == loft::c::TYPE_NAMED
+                        || l.starts_with(loft::c::SIDECAR_OPEN)
                         || *l == loft::c::NET_DEFINE
                 }) {
                     seed.push_str(line);
@@ -1310,6 +1311,7 @@ pub(crate) fn splice(
     prepared: &Prepared,
     abs_file: &str,
 ) -> Result<String, String> {
+    loft::timeout::checkpoint_phase("per-file/splice");
     let placed: HashSet<String> = data
         .placed_sources
         .iter()

@@ -14,12 +14,12 @@
 // after, a `null` arm, an `else` on a write, a condition).
 //
 // `tests/runtime_logging.rs` runs the same program on the Rust interpreter and C backend.
-//
 // @falsified-at: 0a1dcdde88 — 146 records where 62 are right, on both backends.
 //   CHANNEL: the log's records beside `.log.expected`.
 //   ARMED: the log itself, at level `info`.
 //   WITNESS: `println("{v[i]}")` in `variants` stands there twice; a guarded `v[i] ?? Vd` too.
 //   HOLDS: every line of `numbers`, whose lists hold no records.
+// @EXPECT_WARNING: `v[i]` is compared with itself, so the answer is always the same — write `v[i] != null` to test that a value is there
 
 struct Pt { x: integer }
 struct Ln { p: Pt, t: Ty, o: Ty?, q: Pt?, c: vector<integer>, b: text }

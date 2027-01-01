@@ -5,7 +5,9 @@
 //! What the `match` parts share: the arm, slice and pattern records they pass along, how a chain of
 //! arms is built and typed, and the check on what a guard may change.
 
+use super::match_cover::{Cover, StructRow};
 use super::{Level, Parser, Type, Value, diagnostic_format, v_block, v_if};
+use crate::lexer::Position;
 
 /// @PLN35 — what a `( … )` group in a slice pattern desugars to, decided by ONE lexical
 /// look-ahead (`peek_group_kind`).  A single peek (never two sequential save/reverts over the
@@ -37,6 +39,28 @@ pub(super) struct SubruleGroup {
     pub(super) fn_nr: u32,
     pub(super) ret_tp: Type,
     pub(super) quant: char,
+}
+
+/// A plain struct's arm behind its name (`S { … } | … =>`), as its reader is handed it.
+pub(super) struct StructArmHead<'a> {
+    pub(super) e_nr: u32,
+    pub(super) subject: &'a Value,
+    /// The test of the `null` among the arm's alternatives, where it lists one.
+    pub(super) absent: Option<Value>,
+    /// The alternatives stand in parentheses, whose `)` is still to read.
+    pub(super) grouped: bool,
+    /// Where the arm starts; `None` behind an arm that took every value, which is reported apart.
+    pub(super) at: Option<&'a Position>,
+}
+
+/// What the unguarded arms of a match over an enum or a record take so far.
+#[derive(Default)]
+pub(super) struct TakenRecords {
+    /// The fields of each pattern over a plain struct.
+    pub(super) rows: Vec<StructRow>,
+    pub(super) covers: Vec<Cover>,
+    /// Did a pattern over a plain struct stand beside a `null`?
+    pub(super) null: bool,
 }
 
 /// Collected match arm data for enum/struct-enum match expressions.
@@ -304,13 +328,13 @@ impl Parser {
             if (g.def_nr as usize) >= self.data.definitions.len() {
                 continue;
             }
-            let vars = self.data.def(g.def_nr).variables();
+            let vars = self.data.body(g.def_nr).variables();
             let mut written = crate::fxhash::FxHashSet::default();
             crate::parser::find_written_vars(&g.guard, &self.data, vars, &mut written, &mut cache);
             // A closure the guard calls writes the captures it writes through (`@FR-L-CapWrite`):
             // the write sits in the lambda's body, so the guard's own walk does not see it.
             // Asked of every closure the called variable is given in this function.
-            let body = self.data.def(g.def_nr).code();
+            let body = self.data.body(g.def_nr).code();
             for f in fn_values_called(&g.guard) {
                 for rhs in values_assigned(body, f) {
                     written.extend(crate::use_analysis::closure_written_captures(

@@ -23,7 +23,7 @@
 //! cast.  [`channel_tag`] answers [`CHANNEL_NONE`] for such a type so both ends refuse it
 //! instead of emitting a cast rustc rejects (loft#1132).
 
-use crate::data::{Data, Type, Value};
+use crate::data::{Block, Data, Type, Value};
 
 /// One flattened transport slot of a yielded composite value.  Each variant
 /// knows its transport width and is mapped to/from a small integer code so the
@@ -397,6 +397,7 @@ pub fn yield_handed_over(tp: &Type) -> bool {
 #[must_use]
 pub fn yield_handed_temps(data: &Data, def_nr: u32, val: &Value) -> Vec<u16> {
     let def = data.def(def_nr);
+    let def_body = data.body(def_nr);
     // A yielded LAMBDA hands over its closure record too (loft#1676): the record holds the
     // copies of its captures (`Parser::yield_owned_closure`), so it is the consumer's from the
     // yield on, and a generator abandoned after it must not release it.  Asked here and not of
@@ -406,7 +407,7 @@ pub fn yield_handed_temps(data: &Data, def_nr: u32, val: &Value) -> Vec<u16> {
     {
         return Vec::new();
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     // A fn-ref temp holds a closure record in its handle half, so it is handed over too — the
     // `yield from` item a delegated lambda arrives in (loft#1676).  Each forgetting site writes
     // the null into that HALF (`Output::handed_place`, the interpreter's `+ 8`).
@@ -431,6 +432,76 @@ pub fn yield_handed_temps(data: &Data, def_nr: u32, val: &Value) -> Vec<u16> {
         i += 1;
     }
     out
+}
+
+/// The members a `tuple_unbox` block yields.  In a loop the scope pass puts the release of the
+/// record the temp held before around the bind and behind the tuple, so the tuple need not be the
+/// block's last statement, nor the bind its first.
+fn unboxed_members(bl: &Block) -> Option<&Vec<Value>> {
+    bl.operators.iter().rev().find_map(|op| match op.unspan() {
+        Value::Tuple(items) => Some(items),
+        _ => None,
+    })
+}
+
+/// The temp of a `tuple_unbox` block that holds the record a call answered, and how many members
+/// take that record's store along: the views of the record (`OpGetField`) among the yielded
+/// members.  One that was moved into a store of its own (`Parser::yield_members_apart`) takes
+/// nothing along, so a record with no viewing member stays the generator's.
+fn unboxed_answer(data: &Data, bl: &Block) -> Option<(u16, usize)> {
+    fn reads(v: &Value, w: u16) -> bool {
+        v.any_node(&mut |n| matches!(n, Value::Var(v) if *v == w))
+    }
+    fn views(data: &Data, items: &[Value], w: u16) -> usize {
+        items
+            .iter()
+            .map(|i| match i.unspan() {
+                Value::Tuple(inner) => views(data, inner, w),
+                Value::Call(d, args) => usize::from(
+                    data.def(*d).name() == "OpGetField"
+                        && args.first().is_some_and(|a| reads(a, w)),
+                ),
+                _ => 0,
+            })
+            .sum()
+    }
+    let items = unboxed_members(bl)?;
+    bl.operators.iter().find_map(|op| match op.unspan() {
+        Value::Set(w, rhs)
+            if matches!(rhs.unspan(), Value::Call(..) | Value::CallRef(..))
+                && items.iter().any(|i| reads(i, *w)) =>
+        {
+            Some((*w, views(data, items, *w)))
+        }
+        _ => None,
+    })
+}
+
+/// The record that two or more members of a yielded tuple take along.  The consumer releases each
+/// member by itself (`@FR-G-Own`), so that record would be released once for each of them
+/// (`@FR-H-FreeTwice`).  The store records ask this; the parser leaves one such member.
+#[must_use]
+pub fn shared_by_members(data: &Data, val: &Value) -> Option<u16> {
+    match val.unspan() {
+        Value::Block(bl) if bl.name == "tuple_unbox" => {
+            unboxed_answer(data, bl).and_then(|(w, views)| (views > 1).then_some(w))
+        }
+        _ => None,
+    }
+}
+
+/// The record a `yield` of `val` leaves with the generator after every member with a store moved
+/// out of it: its members' hooks are the consumer's to run (`@FR-H-DropOnce`), and the generator
+/// releases the store alone.
+#[must_use]
+pub fn emptied_by_yield(data: &Data, val: &Value) -> Option<u16> {
+    let Value::Block(bl) = val.unspan() else {
+        return None;
+    };
+    if bl.name != "tuple_unbox" {
+        return None;
+    }
+    unboxed_answer(data, bl).and_then(|(w, views)| (views == 0).then_some(w))
 }
 
 /// The walk behind [`yield_handed_temps`]: the value's tail, and each member of a tuple.
@@ -463,13 +534,21 @@ fn handed_temps(data: &Data, val: &Value, temp: &impl Fn(u16) -> bool, out: &mut
     // `LOFT_NO_UNBOX_YIELD_HANDOVER=1` keeps it.
     if let Value::Block(bl) = val.unspan()
         && bl.name == "tuple_unbox"
-        && let Some(Value::Set(w, rhs)) = bl.operators.first().map(Value::unspan)
-        && matches!(rhs.unspan(), Value::Call(..))
-        && temp(*w)
-        && !out.contains(w)
+        && let Some((w, 1..)) = unboxed_answer(data, bl)
+        && temp(w)
+        && !out.contains(&w)
         && !crate::keys::unbox_yield_handover_off()
     {
-        out.push(*w);
+        out.push(w);
+    }
+    if let Value::Block(bl) = val.unspan()
+        && bl.name == "tuple_unbox"
+        && let Some(items) = unboxed_members(bl)
+    {
+        for item in items {
+            handed_temps(data, item, temp, out);
+        }
+        return;
     }
     let mut tail = val.unspan();
     while let Value::Block(bl) = tail {

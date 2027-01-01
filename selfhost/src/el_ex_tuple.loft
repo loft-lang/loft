@@ -56,7 +56,7 @@ use el_place_write;
 
 // `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
 // copy takes a lease (its type, or a member's, declares `operator copy`).
-fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
+pub fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
   hd = match el_types::base(tp) {
     TyReference { n } => n,
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
@@ -350,7 +350,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (`(mk(4))` is that call, and so is one through a function value or of a generic's instance.)
     un = unparen(e, n);
     is_call_syn = (e.p.nodes[un] is SCall) || (e.p.nodes[un] is SAs) || match e.p.nodes[un] { SMember { call: mc } => mc, _ => false };
-    is_user_call = if e.first_pass { is_call_syn } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_") || el::def(e, cd).name.starts_with("t_") || el::def(e, cd).name == "OpCastVectorFromText" || el::def(e, cd).name == "OpCastVectorFromTextStrict" || binds::is_loft_defined(el::def(e, cd)), NdCallRef { args: _ } => true, _ => false } };
+    is_user_call = if e.first_pass { is_call_syn } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => binds::loft_named(el::def(e, cd).name) || el::def(e, cd).name == "OpCastVectorFromText" || el::def(e, cd).name == "OpCastVectorFromTextStrict" || binds::is_loft_defined(el::def(e, cd), el::body(e, cd)), NdCallRef { args: _ } => true, _ => false } };
     call_rec = (ux_tp is TyReference || el_convert::struct_enum(ux_tp) || keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || el_convert::struct_enum(el_types::unrewritten(inner)) || keyed_kind(el_types::unrewritten(inner)), _ => false }) && is_user_call;
     // `@FR-O-Borrow` — a call whose result is a view of a visible parameter (`id(x)`, a walk
     // down `x`) answers that view: the member keeps the call's borrow (`ref(Node)["x"]`), as
@@ -501,9 +501,21 @@ pub fn hold_unowned_members(e: el::El, vars: el_vars::Vars, x: Ex, nested: boole
   }
   // @FR-O-Proxy asks free — a VALUE that names an owner is released by it: a `??`'s temporary, a branch that
   // joins one, a member held already by the literal inside this one.  A call names what it was
-  // handed, which is no owner of what it answers.
+  // handed, which is no owner of what it answers.  So a choice of calls may answer a view on one
+  // path and a record of its own on another: it is bound to a view local, and the member is a copy
+  // of that, as `k = if …; (k, 1)` writes it.
   if !direct && len(el_types::deps(b)) > 0 {
-    return null;
+    if !(held_record || el_convert::struct_enum(b)) || el_types::type_owns(e, x.tp, []) || !ends_in_calls(e, x.code) {
+      return null;
+    }
+    k = el_vars::create_unique(vars, "__tuple_src", x.tp);
+    el_vars::set_defined(vars, k);
+    copy = tuple_member_copy(e, vars, ex(ir::NdVar { n: k }, x.tp));
+    if copy == null {
+      return null;
+    }
+    made = match copy!.code { NdBlock { block } => block[0].operators, _ => [] };
+    return ex(el_ir::respan(x.code, el_ir::v_block([el_ir::v_set(k, ux)] + made, copy!.tp, "tuple_member_copy")), copy!.tp);
   }
   own = el_types::without_deps(x.tp);
   // The bind below copies a record a call only hands back; a keyed collection is copied here, as
@@ -516,13 +528,49 @@ pub fn hold_unowned_members(e: el::El, vars: el_vars::Vars, x: Ex, nested: boole
   ex(el_ir::respan(x.code, el_ir::v_block([el_ir::v_set(w, ux), ir::NdVar { n: w }], member, "tuple_member_copy")), member)
 }
 
+// port: ends_in_calls
+// Is `v` a branch whose every arm ends in a call, a record written out, or null?  What its type
+// names is then what the calls were handed.  An arm that ends in a local names an owner.
+fn ends_in_calls(e: el::El, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdNull => true,
+    NdCallRef { args: _ } => true,
+    NdCall { def_nr: d, args } => binds::is_loft_defined(el::def(e, d), el::body(e, d)) || (len(args) == 0 && el::def(e, d).name == "OpNullRefSentinel"),
+    NdIf { t, f } => ends_in_calls(e, t) && ends_in_calls(e, f),
+    NdInsert { items } => len(items) > 0 && ends_in_calls(e, el_ir::last(items)),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      // A record written out; a call bound to the buffer its arm was given, or copied out.
+      if block[0].name == "Object" || block[0].name == "join-arm-owner" || block[0].name == "materialized_view_return" {
+        return true;
+      }
+      // `a ?? b`: the temporary that holds `a`, or `b`.
+      if block[0].name == "ncc" {
+        return len(ops) == 2 && discharged_calls(e, ops[0]!, ops[1]!);
+      }
+      len(ops) > 0 && ends_in_calls(e, el_ir::last(ops))
+    },
+    _ => false
+  }
+}
+
+fn discharged_calls(e: el::El, bind: ir::Node, choice: ir::Node) -> boolean {
+  match bind {
+    NdSet { var: held, inner: a } => match choice {
+      NdIf { t, f } => (match el_ir::unspan(t) { NdVar { n } => n == held, _ => false }) && ends_in_calls(e, a) && ends_in_calls(e, f),
+      _ => false
+    },
+    _ => false
+  }
+}
+
 // port: brings_an_unowned_value
 // Does `v` hand on what a call answered or a branch chose: the call itself, by name or through a
 // function value, an `if`, or a block ending in one or in the local that took it (`mb(4)!`)?  Any other value is a local, a copy already made or a literal, each with an owner
 // of its own.
 fn brings_an_unowned_value(e: el::El, v: ir::Node) -> boolean {
   match el_ir::unspan(v) {
-    NdCall { def_nr: d } => binds::is_loft_defined(el::def(e, d)),
+    NdCall { def_nr: d } => binds::is_loft_defined(el::def(e, d), el::body(e, d)),
     NdCallRef { args: _ } => true,
     NdIf { t: _, f: _ } => true,
     NdInsert { items } => len(items) > 0 && brings_an_unowned_value(e, el_ir::last(items)),
@@ -2631,7 +2679,7 @@ fn boxed_tuple_member(e: el::El, vars: el_vars::Vars, te: integer?, x: Ex, bd: i
 pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer = -1) -> Ex {
   outer = vars.absent_member;
   vars.absent_member = false;
-  r = member_read(e, vars, te, index, at);
+  r = read_of_member(e, vars, te, index, at);
   absent = vars.absent_member;
   vars.absent_member = outer;
   // `@FR-T-Absent`: a member of an absent element is null, so the member a dense read gave is
@@ -2657,7 +2705,7 @@ fn tuple_subject(e: el::El, n: integer) -> integer {
 #long "inherited"
 // `@FR-T-Paren`: `.<n>` on a scalar is refused with the cure that `(e)` is grouping, not a 1-tuple.
 // loft#1461: `.<n>` on a non-tuple is refused by the receiver's type, with its kind's cure (`[n]`).
-fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
+fn read_of_member(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
   if te == null {
     el::refuse(e, "a tuple member with no subject");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -3137,27 +3185,6 @@ fn tuple_arg_size(elems: vector<ir::TypeT>) -> integer {
   total
 }
 
-// Does a value of this type own or borrow a store: text, a
-// record, a collection, a struct enum, a `&`, through `?` and a nested tuple.  A fn value is not
-// one: a tuple of fns and scalars keeps the bare tuple ABI.
-pub fn has_lifetime_concern(t: ir::TypeT) -> boolean {
-  match t {
-    TyOptional { inner } => has_lifetime_concern(inner),
-    TyText { dep: _ } => true,
-    TyReference { n: _, dep: _ } => true,
-    TyVector { inner: _, dep: _ } => true,
-    TyEnum { n: _, is_ref, dep: _ } => is_ref,
-    TySorted { n: _ } => true,
-    TyHash { n: _ } => true,
-    TyIndex { n: _ } => true,
-    TyRadix { n: _ } => true,
-    TyTrie { n: _ } => true,
-    TyRefVar { inner: _ } => true,
-    TyTuple { elems } => len([for m in elems if has_lifetime_concern(m) { 1 }]) > 0,
-    _ => false
-  }
-}
-
 // An instance's result at a tuple its substitution made: a lifetime-bearing one — or, where a
 // type variable shaped it, a wide one with no function member — is the boxed `__tuple<…>` record.  `τ?` is the same shape's
 // second spelling and is rewritten inside its `?` (loft#1451); a member still a forward stub
@@ -3175,7 +3202,7 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
       if el_types::any_unresolved(clean) {
         return returned;
       }
-      has_lc = len([for m in clean if has_lifetime_concern(m) { 1 }]) > 0;
+      has_lc = len([for m in clean if el_types::has_lifetime_concern(m) { 1 }]) > 0;
       if !from_type_var {
         // (An instance still at a type variable — `mix<integer, T>`, called inside a generic —
         // answers as its template does: whether the shape is boxed turns on what `T` becomes,
@@ -3489,8 +3516,8 @@ pub fn promote_monomorph_tuple_return(e: el::El, d: integer) {
   if synth < 0 {
     return;
   }
-  vars = el_vars::load(el::def(e, d).variables);
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  vars = el_vars::load(el::body(e, d).variables);
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   match code {
     NdBlock { block } => {
       bl = block[0];
@@ -3512,8 +3539,8 @@ pub fn promote_monomorph_tuple_return(e: el::El, d: integer) {
       bl.result = [ir::TyReference { n: synth, dep: [] }];
       e.context = saved_ctx;
       e.first_pass = saved_fp;
-      e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-      e.b.data.definitions[d].variables = el_vars::stored(vars);
+      e.b.data.bodies[d].code = [ir::NdBlock { block: [bl] }];
+      e.b.data.bodies[d].variables = el_vars::stored(vars);
     },
     _ => {}
   }
@@ -3523,9 +3550,9 @@ pub fn promote_monomorph_tuple_return(e: el::El, d: integer) {
 // block) that is bound or passed at a tuple is the absent tuple.  Runs once the answers are boxed:
 // a `null` answered as a tuple's record is typed as the record by then, and is its absence.
 pub fn settle_absent_tuples(e: el::El, d: integer) {
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   if has_tvnull(code) {
-    e.b.data.definitions[d].code = [settle_absent(e, code)];
+    e.b.data.bodies[d].code = [settle_absent(e, code)];
   }
 }
 
@@ -3604,7 +3631,19 @@ fn copy_source_in(e: el::El, ops: vector<ir::Node>) -> ir::Node? {
 pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
   match el_ir::unspan(val) {
     NdBlock { block: b } => if b[0].name == "tuple_member_copy" || b[0].name == "tuple_member_move" || b[0].name == "yield_copy" {
-      copy_source_in(e, b[0].operators)
+      copied = copy_source_in(e, b[0].operators);
+      if copied == null {
+        return null;
+      }
+      // A source bound in the block itself (`{ k = if c { f(x) } else { x }; … }`) is what it was
+      // bound to: the block goes, and the bind with it.
+      match el_ir::unspan(copied!) {
+        NdVar { n: k } => match el_ir::unspan(b[0].operators[0]!) {
+          NdSet { var: bound, inner: made } => if k == bound { made } else { copied },
+          _ => copied
+        },
+        _ => copied
+      }
     } else {
       null
     },

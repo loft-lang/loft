@@ -869,7 +869,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
         if !matches!(data.def_type(d_nr), DefType::Function) {
             continue;
         }
-        let var_count = data.def(d_nr).variables.count();
+        let var_count = data.body(d_nr).variables.count();
         for v in 0..var_count {
             // @FR-L-Null: layout(τ) = layout(τ?).  A nullable keyed local holds the same
             // handle its dense twin does, so it has to reach this pre-registration the same
@@ -880,7 +880,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             // forbids.  Invisible whenever the same index type also
             // has a DENSE local somewhere in the program: that one registers it in time and
             // the nullable one inherits a correct layout.
-            let tp = data.def(d_nr).variables.tp(v).base().clone();
+            let tp = data.body(d_nr).variables.tp(v).base().clone();
             if !matches!(tp, Type::Sorted(..)) {
                 register_keyed(data, database, &tp);
             }
@@ -1889,9 +1889,117 @@ fn def_reaches(
     data.def(d)
         .attributes()
         .iter()
-        .any(|a| type_reaches(data, &a.typedef, target, seen))
+        // A type's methods stand among its attributes; a value of it holds none of them.
+        .any(|a| {
+            !matches!(a.typedef.base(), Type::Routine(_))
+                && type_reaches(data, &a.typedef, target, seen)
+        })
         || data
             .children_of(d)
             .into_iter()
             .any(|c| data.def_type(c) == DefType::EnumValue && def_reaches(data, c, target, seen))
+}
+
+/// Can a value of type `t` name a part of a record of definition `whole`, at any depth: a record
+/// in it, a list in it, or through a `&` link one of its fields?  The other direction of
+/// [`type_reaches`], and as careful: what the walk does not know is a part.
+pub(crate) fn names_a_part(data: &Data, t: &Type, whole: u32) -> bool {
+    if whole as usize >= data.definitions.len() {
+        return false;
+    }
+    // A record holds a tuple as its members, whatever a name of the tuple itself is typed as.
+    let holds = |d: u32| {
+        def_reaches(data, whole, d, &mut std::collections::HashSet::new())
+            || data
+                .boxed_tuple(d)
+                .is_some_and(|t| place_is_a_part(data, &t, whole, false))
+    };
+    match t {
+        Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _) => {
+            holds(*d)
+                || data
+                    .children_of(*d)
+                    .into_iter()
+                    .any(|c| data.def_type(c) == DefType::EnumValue && holds(c))
+        }
+        Type::Optional(inner) | Type::Rewritten(inner) => names_a_part(data, inner, whole),
+        Type::Vector(elm, _) => place_is_a_part(data, elm, whole, true),
+        Type::RefVar(field) => place_is_a_part(data, field, whole, false),
+        Type::Tuple(elms) => elms.iter().any(|e| names_a_part(data, e, whole)),
+        _ => false,
+    }
+}
+
+/// [`names_a_part`] of a place of type `t`: an element (`listed`), or what a `&` link names.
+fn place_is_a_part(data: &Data, t: &Type, whole: u32, listed: bool) -> bool {
+    match t.base() {
+        Type::Tuple(elms) => elms.iter().any(|e| place_is_a_part(data, e, whole, false)),
+        _ if is_held_by_value(t) => def_has_plain(data, whole, t, listed, &mut Vec::new()),
+        _ => names_a_part(data, t, whole),
+    }
+}
+
+/// A type whose value lies in the slot that holds it, with no record of its own.
+fn is_held_by_value(t: &Type) -> bool {
+    matches!(
+        t.base(),
+        Type::Integer(_)
+            | Type::Boolean
+            | Type::Float
+            | Type::Single
+            | Type::Character
+            | Type::Text(_)
+            | Type::Enum(_, false, _)
+    )
+}
+
+/// Does a record of definition `d` hold, at any depth, a field or an element of the kind of
+/// `plain` (`listed`: an element only)?
+fn def_has_plain(data: &Data, d: u32, plain: &Type, listed: bool, seen: &mut Vec<u32>) -> bool {
+    if d as usize >= data.definitions.len() {
+        return true;
+    }
+    if seen.contains(&d) {
+        return false;
+    }
+    seen.push(d);
+    data.def(d).attributes().iter().any(|a| {
+        !matches!(a.typedef.base(), Type::Routine(_))
+            && type_has_plain(data, &a.typedef, plain, listed, seen)
+    }) || data.children_of(d).into_iter().any(|c| {
+        data.def_type(c) == DefType::EnumValue && def_has_plain(data, c, plain, listed, seen)
+    })
+}
+
+fn type_has_plain(data: &Data, t: &Type, plain: &Type, listed: bool, seen: &mut Vec<u32>) -> bool {
+    if is_held_by_value(t) {
+        return !listed && std::mem::discriminant(t.base()) == std::mem::discriminant(plain.base());
+    }
+    match t {
+        Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _) => def_has_plain(data, *d, plain, listed, seen),
+        Type::Vector(elm, _) => {
+            let element = listed && !is_held_by_value(elm);
+            type_has_plain(data, elm, plain, element, seen)
+        }
+        Type::Optional(inner) | Type::RefVar(inner) | Type::Rewritten(inner) => {
+            type_has_plain(data, inner, plain, listed, seen)
+        }
+        Type::Tuple(elms) => elms
+            .iter()
+            .any(|e| type_has_plain(data, e, plain, listed, seen)),
+        Type::Null | Type::Void | Type::Never => false,
+        _ => true,
+    }
 }

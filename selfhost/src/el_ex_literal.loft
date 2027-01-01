@@ -10,6 +10,7 @@ use ir;
 use syntax::*;
 use lex;
 use el;
+use diagnostics;
 use el_ir;
 use fold;
 use el_vars;
@@ -681,7 +682,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             a_st1 = el_convert::plain_scalar(ab1) || el_convert::plain_enum(ab1) || (ab1 is TyText);
             x_st1 = el_convert::plain_scalar(xb1) || el_convert::plain_enum(xb1) || (xb1 is TyText);
             // (A flag is asked of any of them.)
-            if a_st1 && x_st1 && !(ab1 is TyBoolean) && ((ab1 is TyText) != (xb1 is TyText) || (xb1 is TyBoolean) || (ab1 is TyCharacter) != (xb1 is TyCharacter)) {
+            if a_st1 && x_st1 && !(ab1 is TyBoolean) && ((ab1 is TyText) != (xb1 is TyText) || (xb1 is TyBoolean) || (ab1 is TyCharacter) != (xb1 is TyCharacter) && (el_convert::plain_enum(ab1) || el_convert::plain_enum(xb1))) {
               el_convert::field_store_refusal(e, fx_p1.tp, at, "{el::def(e, d).name}.{fname}", el::past_node(e, fi));
             }
           }
@@ -904,6 +905,14 @@ pub fn type_placeholder_element(e: el::El, vars: el_vars::Vars, elm: integer, in
     TyReference { n: d } => if d != 0 && !el::def(e, d).name.starts_with("__nullable<") { ir::TyReference { n: d, dep: pd } } else { return },
     TyEnum { n: en, is_ref } => if is_ref { ir::TyEnum { n: en, is_ref: true, dep: pd } } else { return },
     TyVector { inner } => ir::TyVector { inner: inner, dep: pd },
+    // (A tuple is stored as the record of its members.)
+    TyTuple { elems } => {
+      record = el_types::tuple_def_of(e, elems);
+      if record < 0 || env_variable("LOFT_NO_TUPLE_ELEMENT_CASCADE") != null {
+        return;
+      }
+      ir::TyReference { n: record, dep: pd }
+    },
     _ => return
   };
   el_vars::set_var_type(vars, elm, typed);
@@ -1547,6 +1556,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       in_t = widen_tuple_variant_members(e, in_t);
     }
   }
+  // `@FR-N-List` — the items are all `null` and nothing gives the element a type.
+  if !e.first_pass && in_t is TyNull {
+    if !diagnostics::has_errors(e.diags) {
+      el::error_past(e, el::past_node(e, n) - 1, "a list of only `null` has no element type — write the type where it goes, as in `x: vector<integer?> = [null]`");
+    }
+    return refused_build();
+  }
   if el_types::is_unknown(in_t) {
     // `Data::vector_def` of an element the first pass cannot type yet — a literal of a struct
     // declared BELOW it (any other unknown first item is this port's own, which Rust types):
@@ -1709,7 +1725,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         if !e.first_pass && !(in_t is TyOptional) {
           ew = "element {raw_x#index} of this vector literal";
           ecure = el_convert::null_cure(e, vars, x.code, ew, el_convert::source_type_name(e, el_types::base(x.tp)), false);
-          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, e.at, cure_for: ecure, never_error: true);
+          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, if len(items) == len(xs) { el_ex_null::value_start(e, items[raw_x#index]!) } else { e.at }, cure_for: ecure, never_error: true);
         }
         conv += [ex(x.code, in_t)];
         continue;
@@ -1790,11 +1806,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     prev_what = e.nstore_what;
+    prev_from = e.nstore_at;
+    if len(items) == len(xs) { e.nstore_at = el_ex_null::value_start(e, items[raw_x#index]!); }
     e.nstore_what = "element {raw_x#index} of this vector literal";
     // (The first pass converts nothing: an element with a member declared below is unresolved
     // there on both sides, and the second pass decides — loft#944.)
     cx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
     e.nstore_what = prev_what;
+    e.nstore_at = prev_from;
     if !e.first_pass && el_ir::is_null(cx) && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::peel_link(x.tp)) && el_types::base(in_t) is TyInteger {
       // `@FR-Op-EnumNum`: a plain enum element in a vector of numbers asks for its `as`.
       el_tok = match e.p.nodes[n] { SVecLit { at: lt } => closing_bracket(e, lt) + 1, _ => -1 };
@@ -1838,8 +1857,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if keyed_kind(in_t) {
         // @C114, loft#923: refuse a keyed collection as a vector element.
         el_ex_base::refuse_keyed_element(e, in_t, el::past_node(e, n));
-      } else if !(x.tp is TyNever) {
-        el::error_past(e, el::past_node(e, n), "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>");
+      } else if !(x.tp is TyNever) && !(in_t is TyNull) {
+        el::error_past(e, el::past_node(e, n), "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>{el_convert::enum_number_cure(e, x.tp, in_t)}");
       }
       return refused_build();
     }
@@ -3382,7 +3401,8 @@ pub fn hands_place_to_writer(e: el::El, n: ir::Node, place: ir::Node) -> boolean
     },
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
-      body = d.code[0] ?? ir::NdNull;
+      d_body = el::body(e, def_nr);
+      body = d_body.code[0] ?? ir::NdNull;
       if !((body is NdNull && (d.rust != "" || d.name == "OpGetRecord")) || d.purity == 1) {
         for a in args {
           if (el_place_node::contains_place_node(e, a, place) || place_prefix(e, a, place)) && (a#index >= len(d.attributes) || !d.attributes[a#index].value_const) {
@@ -3484,7 +3504,8 @@ pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
     },
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
-      body = d.code[0] ?? ir::NdNull;
+      d_body = el::body(e, def_nr);
+      body = d_body.code[0] ?? ir::NdNull;
       if !((body is NdNull && (d.rust != "" || d.name == "OpGetRecord")) || d.purity == 1) {
         for a in args {
           if el_ir::reads_var(a, v) && (a#index >= len(d.attributes) || !d.attributes[a#index].value_const) {

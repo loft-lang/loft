@@ -1275,7 +1275,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // (An element checked to be present cannot be null, `tail_cannot_be_null`: copied whole.)
         // (So is what a plain block answers that is no `?`.)
         if (el_ex_base::checked_list_element(ptl) || (env_variable("LOFT_NO_BLOCK_TAIL_DELIVERY") == null && el_ex_deliver_exit::plain_block(ptl, nullable: false))) && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
-          whole = copied_whole(e, ptl, rb, result);
+          whole = whole_copy_into(e, ptl, rb, result);
           if whole != null {
             ob.operators[-1] = el_ir::respan(ob.operators[-1], whole!);
             ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
@@ -2023,7 +2023,7 @@ fn held_exit(vars: el_vars::Vars, ops: vector<ir::Node>) -> boolean {
 // `materialize_vector_return_into` of a value that is always there: the buffer cleared, the value
 // appended, the buffer answered, as one block; the result names the buffer.  Null without one.
 // port: fn materialize_vector_return_into
-pub fn copied_whole(e: el::El, value: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+pub fn whole_copy_into(e: el::El, value: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
   cw_row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
   cw_ba = attr_nr(el::def(e, e.context), "__retbuf");
   if rb < 0 || cw_row < 0 || cw_ba < 0 {
@@ -2200,7 +2200,7 @@ fn renumbered_tail_ref(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   match el_ir::unspan(el_ex_base::defining_call_node(n) ?? n) {
     NdCall { def_nr, args } => {
       w = el_ex_base::hidden_ref_arg(vars, args);
-      bodied = def_nr >= 0 && !((el::def(e, def_nr).code[0] ?? ir::NdNull) is NdNull) && !el_ex_text_return::forwards_foreign_store(e, def_nr, 0);
+      bodied = def_nr >= 0 && !((el::body(e, def_nr).code[0] ?? ir::NdNull) is NdNull) && !el_ex_text_return::forwards_foreign_store(e, def_nr, 0);
       same = w >= 0 && !vars.vars[w]!.argument && el_types::without_deps(el_vars::tp(vars, w)) == el_types::without_deps(el_vars::tp(vars, buf));
       if bodied && same && !el_ir::reads_var(n, buf) && temp_subject_call(e, vars, n) < 0 { w } else { -1 }
     },

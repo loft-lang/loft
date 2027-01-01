@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I74 — what programs answer that were held one by one.
+// @I74 — what the rules make of a program, and what a call leaves of a view.
 // The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
 //
 // CHANNEL: the text and the exit code of each call.
@@ -17,22 +17,3 @@ fn test_what_the_rules_make_of_a_program() { called::holds("calls_language", 19)
 // What a call does to the views its caller holds, a body written in parts, the order in which stores are claimed,
 // and a nullable answer built in its caller's place.
 fn test_what_a_call_leaves_of_a_view() { called::holds("calls_views", 18); }
-
-// Values that cross a file, a delivery, a closure, a cast, a format or a log, on both backends.
-fn test_what_values_become() { called::part_holds("calls_values", 32, 0, 2); }
-fn test_what_values_become_too() { called::part_holds("calls_values", 32, 1, 2); }
-
-// Programs the Rust half was held to one by one: a declaration and the C routine behind it, a null where none may be,
-// a value read after it moved, a comparison that chains, hooks and names of a program beside those of the library.
-fn test_what_programs_answer() { called::part_holds("calls_programs", 57, 0, 3); }
-fn test_what_programs_answer_next() { called::part_holds("calls_programs", 57, 1, 3); }
-fn test_what_programs_answer_last() { called::part_holds("calls_programs", 57, 2, 3); }
-fn test_what_replayed_programs_answer() { called::part_holds("calls_replayed", 21, 0, 2); }
-fn test_what_replayed_programs_answer_next() { called::part_holds("calls_replayed", 21, 1, 2); }
-
-// One by one again: a constant that is written, an elided copy with its hooks, an overflow nobody defends, writes that
-// land nowhere, a fault without a place, a default of a function, a name of two libraries, and what is misspelt.
-fn test_what_a_program_of_its_own_answers() { called::part_holds("calls_answers", 44, 0, 4); }
-fn test_what_a_program_of_its_own_answers_next() { called::part_holds("calls_answers", 44, 1, 4); }
-fn test_what_a_program_of_its_own_answers_last() { called::part_holds("calls_answers", 44, 2, 4); }
-fn test_what_a_program_of_its_own_answers_at_the_end() { called::part_holds("calls_answers", 44, 3, 4); }

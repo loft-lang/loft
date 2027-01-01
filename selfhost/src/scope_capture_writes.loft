@@ -1,0 +1,596 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+//
+// `@FR-P-Cap-View` — the statements that write through a pattern's capture.
+//
+//   if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }
+//
+// `grow` moves the list `c` was found in, inside the write that goes through `c`.  A copy of `c` in front of that
+// statement would take the write, and the subject would not get it, so a call inside such a statement ends no
+// capture the statement writes through.  Nor does a move written in the statement itself
+// (`c[{ e.ds += [d]; 0 }]!.l = 9`), where `c` is found through the temp an `is` reads its subject from.
+
+use ir;
+use ir_pass_tree;
+use own;
+use scope_capture_keep;
+use scope_fn;
+use scope_held_places;
+use scope_link_reaim;
+
+pub fn has_captures(f: ir::Function) -> boolean {
+  for v in 0..scope_fn::count(f) {
+    if scope_capture_keep::ends_with_its_place(f, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// Per variable: is it the temp an `is` reads its subject from, or a capture found through one, and does something
+// write through it?  Empty where none is.
+pub fn by_subject(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<boolean> {
+  if !has_captures(f) {
+    return [];
+  }
+  found: vector<boolean> = [for _ in 0..scope_fn::count(f) { false }];
+  by_subject_walk(b, f, code, found);
+  through: vector<integer> = [];
+  written_in_walk(b, f, found, code, through);
+  if len(through) == 0 {
+    return [];
+  }
+  [for v in 0..len(found) { through.contains(v) }]
+}
+
+fn by_subject_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<boolean>) {
+  if n is NdSet { var, inner } {
+    if scope_fn::fn_label(f, var).starts_with("_is_subj") {
+      out[var] = true;
+    } else if scope_capture_keep::ends_with_its_place(f, var) {
+      root = root_of(b, inner);
+      if root >= 0 && out[root]! {
+        out[var] = true;
+      }
+    }
+  }
+  for c in scope_fn::children(n) {
+    by_subject_walk(b, f, c, out);
+  }
+}
+
+// The variables of `subject` that `stmt`, or a statement inside it, writes through: `through` for the statements the
+// walk is inside of, and those in the blocks of `stmt`.
+pub fn written_in(through: vector<integer>, b: ir::Bundle, f: ir::Function, subject: vector<boolean>, stmt: ir::Node) -> vector<integer> {
+  out: vector<integer> = [for v in through if subject[v]! { v }];
+  written_in_walk(b, f, subject, stmt, out);
+  out
+}
+
+fn written_in_walk(b: ir::Bundle, f: ir::Function, subject: vector<boolean>, n: ir::Node, out: &vector<integer>) {
+  ops: vector<ir::Node> = match n {
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => []
+  };
+  for o in ops {
+    v = written(b, f, ops, o#index);
+    if v < 0 {
+      continue;
+    }
+    for x in [v, given_back(o)] {
+      if x >= 0 && subject[x]! {
+        add_new(out, x);
+      }
+    }
+  }
+  for c in scope_fn::children(n) {
+    written_in_walk(b, f, subject, c, out);
+  }
+}
+
+// The walk comes to `ops[at]`: `through` holds the captures the statements it is inside of write through, those of
+// the block of `ops` from `own` on.
+pub fn enter(through: &vector<integer>, own: integer, b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, at: integer) {
+  leave(through, own);
+  for i in at..len(ops) {
+    if i > at && scope_fn::unspan(ops[i]!) is NdLine {
+      break;
+    }
+    v = written(b, f, ops, i);
+    text_of = if v < 0 { -1 } else { given_back(ops[i]!) };
+    if v >= 0 && !(through.contains(v) && (text_of < 0 || through.contains(text_of))) && parts(b, f, ops, at, i).contains(at) {
+      add_new(through, v);
+      add_new(through, text_of);
+    }
+  }
+}
+
+// The walk leaves the block whose captures start at `own`.
+pub fn leave(through: &vector<integer>, own: integer) {
+  for i in rev(own..len(through)) {
+    through.remove(i);
+  }
+}
+
+// The capture the operator `ops[at]` writes through, or binds a link through; -1 for none.  A captured text is a copy of the characters that
+// is written back to the subject, so there it is the subject.
+fn written(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, at: integer) -> integer {
+  op = scope_fn::unspan(ops[at]!);
+  // A link to a place is what the writes through it go to.
+  linked = match op { NdSet { var, inner } => if is_written_link(f, var) { inner } else { ir::NdNull }, _ => ir::NdNull };
+  root = root_of(b, if linked is NdNull { written_place(b, op) } else { linked });
+  if root >= 0 && scope_fn::is_place_temp(f, root) {
+    // The place of a write that names it more than once.
+    held = root;
+    root = -1;
+    for i in rev(0..at) {
+      if scope_fn::unspan(ops[i]!) is NdLine {
+        break;
+      }
+      place = match scope_fn::unspan(ops[i]!) { NdSet { var, inner } => if var == held { inner } else { ir::NdNull }, _ => ir::NdNull };
+      root = root_of(b, place);
+      if root >= 0 {
+        break;
+      }
+    }
+  }
+  if root >= 0 && (scope_capture_keep::views_a_place(f, root) || (is_write_back(ops[at]!) && names_a_matched_place(f, root))) {
+    root
+  } else {
+    -1
+  }
+}
+
+// Is `v` a `&` the author wrote: to a scalar's place, a record's or a whole collection's?
+fn is_written_link(f: ir::Function, v: integer) -> boolean {
+  if v >= scope_fn::count(f) {
+    return false;
+  }
+  x = f.variables[v]!;
+  x.amp_link || x.amp_container_link || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
+}
+
+// Is `v` a capture, or the temp a pattern reads its subject from?
+pub fn names_a_matched_place(f: ir::Function, v: integer) -> boolean {
+  scope_capture_keep::ends_with_its_place(f, v) || scope_fn::is_subject_temp(f, v)
+}
+
+// Does `op` give the subject what a captured text holds now?
+fn is_write_back(op: ir::Node) -> boolean {
+  match scope_fn::unspan(op) { NdBlock { block } => block[0]!.name == "text_mirror", _ => false }
+}
+
+// The capture whose text `op` gives back to the subject; -1 for none.
+pub fn given_back(op: ir::Node) -> integer {
+  if is_write_back(op) { scope_capture_keep::mirrored(scope_fn::unspan(op)) } else { -1 }
+}
+
+fn add_new(to: &vector<integer>, v: integer) {
+  if v >= 0 && !to.contains(v) {
+    to += [v];
+  }
+}
+
+// The write `ops[last]` and, from `first` on, the operators in front of it that make what it reads from a temporary:
+// the value, the element that is added, the place.  The write comes first.  A name of the author's is given its
+// value by a statement of its own.
+fn parts(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, first: integer, last: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  made: vector<integer> = [];
+  for i in rev(first..last + 1) {
+    bare = scope_fn::unspan(ops[i]!);
+    makes = match bare {
+      NdSet { var } => var,
+      _ => root_of(b, written_place(b, bare))
+    };
+    if i < last && !made.contains(makes) {
+      continue;
+    }
+    out += [i];
+    if i > first {
+      if bare is NdSet {
+        made = [for m in made if m != makes { m }];
+      }
+      temps_in(f, bare, made, i == last && is_write_back(bare));
+    }
+  }
+  out
+}
+
+fn temps_in(f: ir::Function, n: ir::Node, made: &vector<integer>, captures: boolean) {
+  v = match n { NdVar { n: v } => v, NdTupleGet { var } => var, _ => -1 };
+  if v >= 0 && !made.contains(v) && scope_fn::is_compiler_generated(f, v) && (captures || !scope_capture_keep::ends_with_its_place(f, v)) {
+    made += [v];
+  }
+  for c in scope_fn::children(n) {
+    temps_in(f, c, made, captures);
+  }
+}
+
+const WRITES: vector<text> = ["OpSet", "OpAppend", "OpPush", "OpClear", "OpFill", "OpFormat", "OpFinishRecord", "OpPreAllocVector", "OpRemoveVector",
+  "OpReverseVector", "OpReplaceVector"];
+
+fn writes(nm: text) -> boolean {
+  for w in WRITES {
+    if nm.starts_with(w) {
+      return true;
+    }
+  }
+  false
+}
+
+// The place the operator `op` writes, adds to or makes room in; null for none.
+fn written_place(b: ir::Bundle, op: ir::Node) -> ir::Node {
+  call = match op { NdDrop { inner } => scope_fn::unspan(inner), NdSet { inner } => scope_fn::unspan(inner), _ => op };
+  match call {
+    // A record a function answered is copied into the new element unless it was built there.
+    NdIf { cond, t } => {
+      if scope_fn::compares_stores(b, cond) { written_place(b, scope_fn::unspan(t)) } else { ir::NdNull }
+    },
+    NdBlock { block } => {
+      if block[0]!.name == "text_mirror" {
+        return written_place(b, scope_fn::unspan(block[0]!.operators[0] ?? ir::NdNull));
+      }
+      if block[0]!.name == "insert" {
+        for o in block[0]!.operators {
+          bare = scope_fn::unspan(o);
+          place = if bare is NdSet { written_place(b, bare) } else { ir::NdNull };
+          if !scope_fn::is_null(place) {
+            return place;
+          }
+        }
+      }
+      ir::NdNull
+    },
+    NdCall { def_nr, args } => {
+      nm = own::def_name(b, def_nr);
+      if nm == "OpCopyRecord" {
+        return args[1] ?? ir::NdNull;
+      }
+      if nm.starts_with("OpNewRecord") || nm.starts_with("OpInsertVector") {
+        return args[0] ?? ir::NdNull;
+      }
+      if op is NdSet {
+        return ir::NdNull;
+      }
+      if nm.starts_with("Op") {
+        return if writes(nm) { args[0] ?? ir::NdNull } else { ir::NdNull };
+      }
+      // A function that is handed the place may write it.
+      for a in b.data.definitions[def_nr]!.attributes {
+        if a#index >= len(args) {
+          break;
+        }
+        tp = a.typedef[0] ?? ir::TyVoid;
+        takes = !a.hidden && !a.constant && !a.value_const && (scope_fn::holds_dbref(tp) || (scope_fn::base(tp) is TyRefVar));
+        if takes && root_of(b, args[a#index]!) >= 0 {
+          return args[a#index]!;
+        }
+      }
+      ir::NdNull
+    },
+    _ => ir::NdNull
+  }
+}
+
+// The variable the path `place` starts at, an element step's `!` included; -1 for none.
+pub fn root_of(b: ir::Bundle, place: ir::Node) -> integer {
+  match scope_fn::unspan(place) {
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => if len(args) > 0 && scope_held_places::names_a_place(b, def_nr) { root_of(b, args[0]!) } else { -1 },
+    NdBlock { block } => {
+      if block[0]!.name != "ncr" {
+        return -1;
+      }
+      match scope_fn::unspan(block[0]!.operators[0] ?? ir::NdNull) { NdSet { inner } => root_of(b, inner), _ => -1 }
+    },
+    _ => -1
+  }
+}
+
+// ── The writes one by one ──
+//
+// The pass that gives such a write the path its capture was found by (`el_place_captures`) has to know the
+// operators of each write again wherever it meets them.  Each of them stands in a span of its own (`MARK`) in the
+// code that pass walks, which names the write by its number and the capture whose text it gives back.
+
+const MARK = "a write through a capture";
+
+pub struct Write {
+  // The capture, or the subject's temp where the capture holds a text.
+  pub through: integer,
+  // How many operators it has.
+  pub ops: integer,
+  // What moves the list in one of the operators may end the capture.
+  pub ends: boolean = false,
+  // One of its own operators moves what it writes to, and it is reached with the capture still there.
+  pub moved: boolean = false,
+  pub live: boolean = true
+}
+
+struct Range {
+  w: integer,
+  from: integer,
+  to: integer
+}
+
+// The writes of the body that is walked, off where `on` is false.
+pub struct Beside {
+  pub on: boolean = false,
+  pub writes: vector<Write> = [],
+  // Of the writes the walk is inside of: the capture and the write, in turn.
+  at: vector<integer> = [],
+  // The statements each write holds, by their numbers.
+  holds: vector<Range> = []
+}
+
+pub fn no_beside() -> Beside {
+  Beside {}
+}
+
+struct Held {
+  at: integer,
+  view: integer,
+  w: integer,
+  text_of: integer
+}
+
+// `code` with the operators of each write through a capture marked, the writes added to `writes`.
+pub fn marked(b: ir::Bundle, f: ir::Function, code: ir::Node, writes: &vector<Write>) -> ir::Node {
+  mark_in(b, f, code, [], writes)
+}
+
+fn mark_in(b: ir::Bundle, f: ir::Function, n: ir::Node, outer: vector<integer>, writes: &vector<Write>) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  lists = (n is NdBlock) || (n is NdLoop) || (n is NdInsert);
+  held: vector<Held> = if lists { holds(b, f, kids, outer, writes) } else { [] };
+  ir_pass_tree::with_children(n, [for c in kids {
+    inner: vector<integer> = [for x in outer { x }];
+    for h in held {
+      if h.at == c#index {
+        inner += [h.view, h.w];
+      }
+    }
+    new = mark_in(b, f, c, inner, writes);
+    for h in rev(held) {
+      if h.at == c#index {
+        new = ir::NdSpan { pos: ir::Position { file: MARK, line: h.w, pos: h.text_of }, inner: new };
+      }
+    }
+    new
+  }])
+}
+
+// Which of the operators `ops` belong to which write.  `outer`: the capture and the write, in turn, of the writes
+// `ops` stand inside of; one through the same capture is the same write.
+fn holds(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, outer: vector<integer>, writes: &vector<Write>) -> vector<Held> {
+  held: vector<Held> = [];
+  first = 0;
+  // The operators that add the elements of one literal are one write.
+  adding_v = -1;
+  adding_w = -1;
+  for o in ops {
+    if scope_fn::unspan(o) is NdLine {
+      first = o#index + 1;
+      adding_v = -1;
+      continue;
+    }
+    view = written(b, f, ops, o#index);
+    if view < 0 {
+      continue;
+    }
+    adds = adds_to(b, o);
+    own = parts(b, f, ops, first, o#index);
+    w = if adds == ADDS && adding_v == view { adding_w } else { -1 };
+    for i in 0..len(outer) / 2 {
+      if w < 0 && outer[i * 2]! == view {
+        w = outer[i * 2 + 1]!;
+      }
+    }
+    for p in own {
+      for h in held {
+        if w < 0 && h.at == p && h.view == view {
+          w = h.w;
+        }
+      }
+    }
+    if w < 0 {
+      w = len(writes);
+      writes += [Write { through: view, ops: 0 }];
+    }
+    text_of = given_back(o);
+    for p in own {
+      if len([for h in held if h.at == p && h.w == w { 1 }]) == 0 {
+        held += [Held { at: p, view: view, w: w, text_of: text_of }];
+        writes[w].ops += 1;
+      }
+    }
+    adding_v = if adds == ADDS_NOT { -1 } else { view };
+    adding_w = w;
+  }
+  held
+}
+
+const ADDS_NOT = 0;
+const ADDS = 1;
+const MAKES_ROOM = 2;
+
+// Does `op` add an element to the list a literal is appended to, or make the room for all of them first?
+fn adds_to(b: ir::Bundle, op: ir::Node) -> integer {
+  bare = scope_fn::unspan(op);
+  call = match bare { NdSet { inner } => scope_fn::unspan(inner), _ => bare };
+  match call {
+    NdCall { def_nr, args } => {
+      nm = own::def_name(b, def_nr);
+      adds = nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpPreAllocVector";
+      if !adds || !(scope_fn::unspan(args[0] ?? ir::NdNull) is NdVar) {
+        ADDS_NOT
+      } else if nm == "OpPreAllocVector" {
+        MAKES_ROOM
+      } else {
+        ADDS
+      }
+    },
+    _ => ADDS_NOT
+  }
+}
+
+// The writes the operator `op` of the marked code is part of, by their numbers.
+pub fn writes_of(op: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  at = op;
+  #ends "at unwraps one NdSpan layer each round; the IR is a finite tree"
+  while at is NdSpan {
+    match at {
+      NdSpan { pos, inner } => {
+        if pos.file == MARK {
+          out += [pos.line];
+        }
+        at = inner;
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+// `n` as it was before `marked`.
+pub fn unmarked(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => if pos.file == MARK { return unmarked(inner); },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { unmarked(c) }]) }
+}
+
+// What the walk of the marked `code`, numbered `idt`, is told of its writes.
+pub fn beside(writes: vector<Write>, code: ir::Node, idt: scope_link_reaim::IdTree) -> Beside {
+  out = Beside { on: true, writes: writes };
+  _ = note_ranges(out, code, idt);
+  out
+}
+
+// Answers the highest number in `n`.
+fn note_ranges(s: Beside, n: ir::Node, idt: scope_link_reaim::IdTree) -> integer {
+  last = idt.id;
+  for c in scope_fn::children(n) {
+    below = note_ranges(s, c, idt.kids[c#index]!);
+    if below > last {
+      last = below;
+    }
+  }
+  match n {
+    NdSpan { pos } => if pos.file == MARK { s.holds += [Range { w: pos.line, from: idt.id, to: last }]; },
+    _ => {}
+  }
+  last
+}
+
+// The walk comes to `op`; `own`: how much of `s.at` the block of `op` was entered with.
+pub fn enter_marked(s: Beside, own: integer, op: ir::Node) {
+  leave_marked(s, own);
+  at = op;
+  #ends "at unwraps one NdSpan layer each round; the IR is a finite tree"
+  while at is NdSpan {
+    match at {
+      NdSpan { pos, inner } => {
+        if pos.file == MARK {
+          s.at += [s.writes[pos.line]!.through, pos.line];
+          if pos.pos >= 0 {
+            s.at += [pos.pos, pos.line];
+          }
+        }
+        at = inner;
+      },
+      _ => {}
+    }
+  }
+}
+
+pub fn leave_marked(s: Beside, own: integer) {
+  if len(s.at) > own {
+    s.at = s.at[0..own];
+  }
+}
+
+pub fn depth(s: Beside) -> integer {
+  len(s.at)
+}
+
+// What the walk is at moves what `view` names, `grown` where it only adds to the list.  Answers whether the view has
+// ended for what follows.
+pub fn moves(s: Beside, view: integer, grown: boolean, k: scope_capture_keep::Keeps) -> boolean {
+  if !s.on {
+    return false;
+  }
+  w = -1;
+  for i in 0..len(s.at) / 2 {
+    if s.at[i * 2]! == view {
+      w = s.at[i * 2 + 1]!;
+    }
+  }
+  if w < 0 {
+    return false;
+  }
+  // Another statement may have ended it on the way here.
+  for at in scope_capture_keep::enders(k, view) {
+    own = false;
+    for r in s.holds {
+      own = own || (r.w == w && r.from <= at && at <= r.to);
+    }
+    if !own {
+      s.writes[w].live = false;
+    }
+  }
+  s.writes[w].moved = true;
+  if !grown {
+    s.writes[w].ends = true;
+  }
+  !grown
+}
+
+// Does write `w` stand in a loop of the marked `code` that the capture was bound in front of?  A later round then finds
+// the capture ended by the one before it.
+pub fn runs_again(code: ir::Node, w: integer, through: integer) -> boolean {
+  if code is NdLoop && holds_write(code, w) && !gives_value(code, through) {
+    return true;
+  }
+  for c in scope_fn::children(code) {
+    if runs_again(c, w, through) {
+      return true;
+    }
+  }
+  false
+}
+
+fn holds_write(n: ir::Node, w: integer) -> boolean {
+  if match n { NdSpan { pos } => pos.file == MARK && pos.line == w, _ => false } {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if holds_write(c, w) {
+      return true;
+    }
+  }
+  false
+}
+
+fn gives_value(n: ir::Node, v: integer) -> boolean {
+  if match n { NdSet { var, inner } => var == v && !(scope_fn::unspan(inner) is NdNull), _ => false } {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if gives_value(c, v) {
+      return true;
+    }
+  }
+  false
+}

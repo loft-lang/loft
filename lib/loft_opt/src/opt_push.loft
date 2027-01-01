@@ -550,7 +550,7 @@ pub fn fused(b: ir::Bundle, name: text, args: vector<ir::Node>, path: &text, roo
 
 // `run_value_plain`: a pushed value a held header's single expression can carry — scalar
 // variables other than the vector's root and operators, no call of a function, no statement.
-pub fn run_value_plain(b: ir::Bundle, d: ir::Definition, root: integer, val: ir::Node) -> boolean {
+pub fn run_value_plain(b: ir::Bundle, d: ir::Body, root: integer, val: ir::Node) -> boolean {
   ok = [true];
   opt_non_sentinel::walk(val, fn(n: ir::Node) {
     match n {
@@ -592,7 +592,7 @@ fn scalar_type(t: ir::TypeT) -> boolean {
 // `record_finish` hands to its siblings.  A field's path is its parent's extended by the
 // field's position, the key a read of that field has, so the append and the reads share one
 // holder (`@FR-R-State`).
-pub fn mint_target(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir::Node>, path: &text, root: &integer, vector_tp: &integer) -> ir::Node {
+pub fn mint_target(b: ir::Bundle, d: ir::Body, name: text, args: vector<ir::Node>, path: &text, root: &integer, vector_tp: &integer) -> ir::Node {
   path = "";
   arity = if name == "OpNewRecord" || name == "OpNewRecordNP" { 3 } else if name == "OpFinishRecord" { 4 } else { 0 };
   if arity == 0 || len(args) != arity {

@@ -1,0 +1,241 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-RefHome` — an answer that a stored reference reaches into outlives the copy made of it.
+//
+// `o.b = lit(1)` copies the answer, and a reference in the copy names a record in the answer's store.
+// That store may not end with the copy, nor with the block the copy stands in: a local of the whole
+// body takes the answer first (`a = lit(1); o.b = a`).  A part of an answer (`o.h = lit(1).h`,
+// `h = lit(1).h`) and an answer a block ends with are taken the same way.  Where the value is a choice
+// (`o.b = opt() ?? lit(2)`), each arm's buffer lasts as long as the body instead: no one local can own
+// what the arms answer.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use el_ir;
+use el_types;
+use own;
+use type_hooks;
+
+// `code` with a local of the body for each such answer, the first being variable `first`, and the
+// record types of those locals.  `lasting` holds the buffers of the arms of a copied choice.
+pub struct Kept { pub code: ir::Node, pub records: vector<integer>, pub lasting: vector<integer> }
+
+// What the value a statement begins with became: `node` stands in its place, `bind` (0 or 1) goes in
+// front of the statement, and `taken` is false where no local took it over.
+struct Taking { node: ir::Node, bind: vector<ir::Node>, taken: boolean }
+
+struct Keeper { named: vector<integer>, copy: integer, field: integer, first: integer, records: vector<integer>, lasting: vector<integer> }
+
+// `named` holds the buffers whose record some stored reference names; an answer built in one of them
+// is taken.
+pub fn keep_answers(b: ir::Bundle, f: ir::Function, code: ir::Node, named: vector<integer>, first: integer) -> Kept {
+  k = Keeper { named: named, copy: -1, field: -1, first: first, records: [], lasting: [] };
+  for d in b.data.definitions {
+    if d.name == "OpCopyRecord" {
+      k.copy = d#index;
+    } else if d.name == "OpGetField" {
+      k.field = d#index;
+    }
+  }
+  kept = visit(b, f, k, code);
+  nulls = [for r in k.records { ir::NdSet { var: first + r#index, inner: ir::NdNull } }];
+  lasts = [for v in k.lasting { ir::NdSet { var: v, inner: ir::NdNull } }];
+  Kept { code: ahead_of_body(kept, nulls + lasts), records: k.records, lasting: k.lasting }
+}
+
+fn visit(b: ir::Bundle, f: ir::Function, k: Keeper, n: ir::Node) -> ir::Node {
+  kids = [for c in el_ir::children(n) { visit(b, f, k, c) }];
+  bind: vector<ir::Node> = [];
+  match n {
+    NdCall { def_nr, args } => if def_nr == k.copy && len(args) == 3 {
+      match el_ir::unspan(kids[2]!) {
+        NdInt { n: tp } => {
+          t = take(b, f, k, kids[0]!, (tp & 32768) != 0, true);
+          kids[0] = t.node;
+          if t.taken {
+            kids[2] = ir::NdInt { n: tp & ~32768 };
+            bind = t.bind;
+          }
+        },
+        _ => {}
+      }
+    },
+    NdSet => {
+      t = take(b, f, k, kids[0]!, false, false);
+      kids[0] = t.node;
+      bind = t.bind;
+    },
+    _ => {}
+  }
+  if len(kids) == 0 {
+    return n;
+  }
+  whole = with_kids(n, kids);
+  if len(bind) == 0 { whole } else { ir::NdInsert { items: bind + [whole] } }
+}
+
+// Takes the answer `n` begins with.  `releases` says that the copy would release it, and `copied` that
+// `n` is copied: a bind takes a whole answer over by itself.
+fn take(b: ir::Bundle, f: ir::Function, k: Keeper, n: ir::Node, releases: boolean, copied: boolean) -> Taking {
+  match n {
+    NdSpan { pos, inner } => {
+      t = take(b, f, k, inner, releases, copied);
+      if inner is NdCall && t.node is NdVar {
+        // The local reads in place of the whole value, and the bind keeps the position.
+        answer = k.first + len(k.records) - 1;
+        call = el_ir::children(t.bind[0]!)[0]!;
+        return Taking { node: t.node, bind: [ir::NdSet { var: answer, inner: ir::NdSpan { pos: pos, inner: call } }], taken: true };
+      }
+      t.node = ir::NdSpan { pos: pos, inner: t.node };
+      return t;
+    },
+    NdBlock { block } => { return take_last(b, f, k, n, block[0]!.operators, releases, copied); },
+    NdInsert { items } => { return take_last(b, f, k, n, items, releases, copied); },
+    NdIf { cond, t: yes, f: no } => if copied {
+      first_arm = keep_arm(b, f, k, yes);
+      return Taking { node: ir::NdIf { cond: cond, t: first_arm, f: keep_arm(b, f, k, no) }, bind: [], taken: false };
+    },
+    NdCall { def_nr, args } => {
+      if def_nr == k.field && len(args) > 0 {
+        t = take(b, f, k, args[0]!, false, true);
+        t.node = ir::NdCall { def_nr: def_nr, args: [t.node] + args[1..] };
+        return t;
+      }
+      call = if copied { keep_arguments(b, f, k, def_nr, args) } else { n };
+      offered = len([for a in args if names_one(a, k.named) { 1 }]) > 0;
+      if copied && offered && (releases || !starts_with(b.data.definitions[def_nr]!.name, "Op")) {
+        returned = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
+        match el_types::base(returned) {
+          TyReference { n: record } => if !type_hooks::owns_droppable(b, returned) {
+            answer = k.first + len(k.records);
+            k.records += [record];
+            return Taking { node: ir::NdVar { n: answer }, bind: [ir::NdSet { var: answer, inner: call }], taken: true };
+          },
+          _ => {}
+        }
+      }
+      return Taking { node: call, bind: [], taken: false };
+    },
+    _ => {}
+  }
+  Taking { node: n, bind: [], taken: false }
+}
+
+// `take` for the last of the statements `ops` of `n`: the bind goes in front of that one.
+fn take_last(b: ir::Bundle, f: ir::Function, k: Keeper, n: ir::Node, ops: vector<ir::Node>, releases: boolean, copied: boolean) -> Taking {
+  if len(ops) == 0 {
+    return Taking { node: n, bind: [], taken: false };
+  }
+  t = take(b, f, k, ops[len(ops) - 1]!, releases, copied);
+  Taking { node: with_kids(n, ops[0..len(ops) - 1] + t.bind + [t.node]), bind: [], taken: t.taken }
+}
+
+// An answer handed to a callee that may answer it (`o.b = id(lit(1))`) is what gets copied: a local takes
+// it over where it stands.
+fn keep_arguments(b: ir::Bundle, f: ir::Function, k: Keeper, def_nr: integer, args: vector<ir::Node>) -> ir::Node {
+  if starts_with(b.data.definitions[def_nr]!.name, "Op") {
+    return ir::NdCall { def_nr: def_nr, args: args };
+  }
+  now: vector<ir::Node> = [for a in args { a }];
+  for at in el_types::deps(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) {
+    if at >= 0 && at < len(now) {
+      now[at] = keep_here(b, f, k, now[at]!);
+    }
+  }
+  ir::NdCall { def_nr: def_nr, args: now }
+}
+
+// Lets what an arm of a copied choice answers last as long as the body: the buffer it has for that, or a
+// local that takes a call's answer over.
+fn keep_arm(b: ir::Bundle, f: ir::Function, k: Keeper, arm: ir::Node) -> ir::Node {
+  match arm {
+    NdSpan { pos, inner } => {
+      if inner is NdCall {
+        return keep_here(b, f, k, arm);
+      }
+      ir::NdSpan { pos: pos, inner: keep_arm(b, f, k, inner) }
+    },
+    NdBlock { block } => keep_last(b, f, k, arm, block[0]!.operators),
+    NdInsert { items } => keep_last(b, f, k, arm, items),
+    NdIf { cond, t, f: no } => {
+      yes = keep_arm(b, f, k, t);
+      ir::NdIf { cond: cond, t: yes, f: keep_arm(b, f, k, no) }
+    },
+    NdVar { n: v } => {
+      tp = f.variables[v]!.type_def[0] ?? ir::TyVoid;
+      if el_types::base(tp) is TyReference && k.named.contains(v) && starts_with(own::var_label(f, v), "__ref") && !f.variables[v]!.argument && !type_hooks::owns_droppable(b, tp) && !k.lasting.contains(v) {
+        k.lasting += [v];
+      }
+      arm
+    },
+    NdCall => keep_here(b, f, k, arm),
+    _ => arm
+  }
+}
+
+fn keep_last(b: ir::Bundle, f: ir::Function, k: Keeper, n: ir::Node, ops: vector<ir::Node>) -> ir::Node {
+  if len(ops) == 0 {
+    return n;
+  }
+  with_kids(n, ops[0..len(ops) - 1] + [keep_arm(b, f, k, ops[len(ops) - 1]!)])
+}
+
+// A local takes the answer `n` over where it stands.
+fn keep_here(b: ir::Bundle, f: ir::Function, k: Keeper, n: ir::Node) -> ir::Node {
+  t = take(b, f, k, n, false, true);
+  if len(t.bind) == 0 { t.node } else { ir::NdInsert { items: t.bind + [t.node] } }
+}
+
+fn names_one(n: ir::Node, named: vector<integer>) -> boolean {
+  match el_ir::unspan(n) { NdVar { n: v } => named.contains(v), _ => false }
+}
+
+// `nulls` in front of the statements of `code`.
+fn ahead_of_body(code: ir::Node, nulls: vector<ir::Node>) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: ahead_of_body(inner, nulls) },
+    NdBlock { block } => with_kids(code, nulls + block[0]!.operators),
+    _ => code
+  }
+}
+
+pub fn with_kids(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
+  match n {
+    NdBlock { block } => { bl = block[0]!; bl.operators = kids; ir::NdBlock { block: [bl] } },
+    NdLoop { block } => { bl = block[0]!; bl.operators = kids; ir::NdLoop { block: [bl] } },
+    NdSet { var: v } => ir::NdSet { var: v, inner: kids[0]! },
+    NdCall { def_nr } => ir::NdCall { def_nr: def_nr, args: kids },
+    NdCallRef { var: v } => ir::NdCallRef { var: v, args: kids },
+    NdIf => ir::NdIf { cond: kids[0]!, t: kids[1]!, f: kids[2]! },
+    NdIter { var: v } => ir::NdIter { var: v, create: kids[0]!, next: kids[1]!, init: kids[2]! },
+    NdReturn => ir::NdReturn { inner: kids[0]! },
+    NdDrop => ir::NdDrop { inner: kids[0]! },
+    NdYield => ir::NdYield { inner: kids[0]! },
+    NdInsert => ir::NdInsert { items: kids },
+    NdTuple => ir::NdTuple { items: kids },
+    NdTuplePut { var: v, idx } => ir::NdTuplePut { var: v, idx: idx, inner: kids[0]! },
+    NdParallel => ir::NdParallel { arms: kids },
+    NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0]! },
+    _ => n
+  }
+}
+
+// The arguments a user call answers: those its callee's result borrows (`fn id(h: H) -> H { h }`).
+pub fn answered_args(b: ir::Bundle, n: ir::Node) -> vector<ir::Node> {
+  res: vector<ir::Node> = [];
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      cd = &b.data.definitions[def_nr]!;
+      if starts_with(cd.name, "Op") {
+        return res;
+      }
+      for dep in el_types::deps(cd.returned[0] ?? ir::TyVoid) {
+        if dep >= 0 && dep < len(args) && dep < len(cd.attributes) {
+          res += [args[dep]!];
+        }
+      }
+    },
+    _ => {}
+  }
+  res
+}

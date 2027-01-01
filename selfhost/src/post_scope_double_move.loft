@@ -63,7 +63,7 @@ struct Walk {
 
 // Is `v` a name the author wrote?
 fn authored(f: ir::Function, v: integer) -> boolean {
-  !scope_fn::fn_label(f, v).starts_with("_") && !scope_fn::name(f, v).contains("#")
+  !scope_fn::fn_label(f, v).starts_with("_") && !scope_fn::written_name(f, v).contains("#")
 }
 
 // A record the caller owns: a parameter, or a local that holds the caller's record on every path.
@@ -466,6 +466,13 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
       }
     },
     _ => {
+      // A tuple collected whole into an element is ONE hand-off of the tuple, not a copy of each
+      // member beside an owner that keeps it.
+      moved = match u { NdBlock { block: mb } => if mb[0]!.name == "tuple_member_move" && (mb[0]!.result[0] ?? ir::TyVoid) is TyVoid { scope_lease_calls::moved_tuple(u) } else { -1 }, _ => -1 };
+      if moved >= 0 {
+        record_source(w, moved, st);
+        return;
+      }
       retire_call_writes(b, w, u);
       match u {
         NdSpan { inner: sub } => { scan(b, w, sub, st); },
@@ -532,11 +539,12 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
   }
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    body = def.code[0] ?? ir::NdNull;
+    def_body = b.data.bodies[d_nr]!;
+    body = def_body.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
       continue;
     }
-    f = def.variables;
+    f = def_body.variables;
     rt = own::heap_def_nr(def.returned[0] ?? ir::TyVoid);
     w = Walk {
       f: f,

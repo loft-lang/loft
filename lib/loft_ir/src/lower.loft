@@ -1032,6 +1032,7 @@ fn note(l: Lowering, what: text) {
 // set is done: a nested set's row comes before the one that encloses it.
 fn bind_row(l: Lowering, b: ir::Bundle, var: integer, first: boolean, at: integer, line: integer) {
   d = b.data.definitions[l.def_nr]!;
+  d_body = b.data.bodies[l.def_nr]!;
   joined = "";
   for i in at..len(l.notes) {
     joined += if i > at { " {l.notes[i] ?? ""}" } else { l.notes[i] ?? "" };
@@ -1040,7 +1041,7 @@ fn bind_row(l: Lowering, b: ir::Bundle, var: integer, first: boolean, at: intege
   while len(l.notes) > at {
     l.notes.remove(len(l.notes) - 1);
   }
-  name = d.variables.variables[var]!.name;
+  name = d_body.variables.variables[var]!.name;
   l.binds += ["{d.name}\t{name}\t{if first { "first" } else { "re" }}\tL{line}\t{if joined == "" { "?" } else { joined }}"];
 }
 
@@ -2577,7 +2578,7 @@ fn is_overwritten_view(v: ir::Variable) -> boolean {
 
 // Is variable `var` of definition `d` one the compiler builds in place (`inline_ref_vars`)?
 fn is_inline_ref(b: ir::Bundle, d: integer, var: integer) -> boolean {
-  for r in b.data.definitions[d]!.variables.inline_refs {
+  for r in b.data.bodies[d]!.variables.inline_refs {
     if r == var {
       return true;
     }
@@ -2655,7 +2656,7 @@ fn set(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
 
 // The variable `var` of definition `d`, as the image holds it (and the walk changes it).
 fn fvar(b: ir::Bundle, d: integer, var: integer) -> ir::Variable {
-  b.data.definitions[d]!.variables.variables[var]!
+  b.data.bodies[d]!.variables.variables[var]!
 }
 
 // The bytecode writer's two writes to the variable table, made in the image itself: `v` is
@@ -2663,15 +2664,15 @@ fn fvar(b: ir::Bundle, d: integer, var: integer) -> ir::Variable {
 // bound to the variable would be a copy (`@FR-B-Copy`), so the write names the path.
 fn mark(b: ir::Bundle, d: integer, var: integer, allocated: boolean) {
   if allocated {
-    b.data.definitions[d]!.variables.variables[var].stack_allocated = true;
+    b.data.bodies[d]!.variables.variables[var].stack_allocated = true;
   } else {
-    b.data.definitions[d]!.variables.variables[var].skip_free = true;
+    b.data.bodies[d]!.variables.variables[var].skip_free = true;
   }
 }
 
 // The variable table of definition `d`.
 fn fn_of(b: ir::Bundle, d: integer) -> ir::Function {
-  b.data.definitions[d]!.variables
+  b.data.bodies[d]!.variables
 }
 
 // A struct enum (`Type::Enum(_, true, _)`).
@@ -2860,7 +2861,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   } else if captured_call {
     if jb != null && jb! != var && join_rec != null {
       arm = "R1";
-    } else if !binds::return_adopts_fresh_store(binds::def(b, callee!)) && !binds::adopts_minted_at_bind(b, l.own_ops, f, var, x) {
+    } else if !binds::return_adopts_fresh_store(binds::def(b, callee!)) && !binds::adopts_minted_at_bind(b, l.own_ops, f, var, x, callee) {
       arm = "R2b";
     }
   } else if (owned_ref || witnessed || buffer_kept) && !s1 {
@@ -2885,7 +2886,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == 65535 && stash) && rhs_may_alias_v)
         && !v.view_elided
-        && !binds::adopts_minted_at_bind(b, l.own_ops, f, var, x) {
+        && !binds::adopts_minted_at_bind(b, l.own_ops, f, var, x, callee) {
       arm = "R2b";
     } else if sd != null && own::copies_as(b, hd!, sd!) {
       arm = "R2c";
@@ -3120,7 +3121,7 @@ fn trace_call_facts(l: Lowering, b: ir::Bundle, f: ir::Function, var: integer, x
   if c == null || !binds::loft_defined(b, c!) {
     return "";
   }
-  " callee={binds::def(b, c!).name} adopt={flag(binds::adopts_minted_at_bind(b, l.own_ops, f, var, x))}"
+  " callee={binds::def(b, c!).name} adopt={flag(binds::adopts_minted_at_bind(b, l.own_ops, f, var, x, c))}"
 }
 
 // A first bind's arm, after its facts (`FirstArm::trace_facts`) where there are any: the
@@ -3244,7 +3245,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       emit(l, BindOrCopy, KRef, slot, copy_operand(b, known_type(b, sd2!)));
       recheck_join_witnesses(l, b, slot, jb!, rest, copy_operand(b, known_type(b, sd2!)));
     // @FR-B-RefType-Return — a `-> &Record` call views its place without copying.
-    } else if binds::def(b, callee!).returned_ref || binds::return_adopts_fresh_store(binds::def(b, callee!)) || v.view_elided || binds::adopts_minted_at_bind(b, l.own_ops, f, var, x) {
+    } else if binds::def(b, callee!).returned_ref || binds::return_adopts_fresh_store(binds::def(b, callee!)) || v.view_elided || binds::adopts_minted_at_bind(b, l.own_ops, f, var, x, callee) {
       note_first(l, b, f, var, x, "", "F9b");
       value(l, b, x, KRef);
       emit(l, Store, KRef, slot, 0);
@@ -3662,7 +3663,7 @@ fn compiled_body(d: ir::Definition) -> boolean {
   d.native.starts_with("loft_shared_") && native_index(d.name) == null
 }
 
-fn has_body(d: ir::Definition) -> boolean {
+fn has_body(d: ir::Body) -> boolean {
   if len(d.code) == 0 {
     return false;
   }
@@ -3692,6 +3693,7 @@ fn param_kinds(d: ir::Definition) -> vector<Kind> {
 #long "inherited"
 fn call(l: Lowering, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) {
   d = b.data.definitions[def_nr]?;
+  d_body = b.data.bodies[def_nr]?;
   // `@FR-R-RetAdopt`: the adopted result's witness is never minted, nor zeroed.
   if l.adopt.v >= 0 && (d.name == "OpDatabase" || d.name == "OpSetInt4") && len(args) > 0
       && (unspan(args[0]!) is NdVar) && unspan(args[0]!) == ir::NdVar { n: l.adopt.vdb } {
@@ -3787,7 +3789,7 @@ fn call(l: Lowering, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) {
     } else {
       refuse(l, "an operator the interpreter does not carry: {d.name}");
     }
-  } else if (d.native != "" && !compiled_body(d)) || !has_body(d) {
+  } else if (d.native != "" && !compiled_body(d)) || !has_body(d_body) {
     idx = native_index(d.name);
     if idx != null {
       emit(l, Native, kind_of_types(d.returned), idx, len(args));
@@ -4494,21 +4496,22 @@ fn discard(l: Lowering, b: ir::Bundle, n: ir::Node) {
 // walks from where this one did.
 pub fn lower(b: ir::Bundle, def_nr: integer) -> Lowering {
   d = b.data.definitions[def_nr]?;
+  d_body = b.data.bodies[def_nr]?;
   was_allocated: vector<boolean> = [];
   was_skipped: vector<boolean> = [];
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     was_allocated += [v.stack_allocated];
     was_skipped += [v.skip_free];
   }
-  l = lower_walk(b, def_nr, d);
-  for v in b.data.definitions[def_nr]!.variables.variables {
+  l = lower_walk(b, def_nr, d, d_body);
+  for v in b.data.bodies[def_nr]!.variables.variables {
     v.stack_allocated = was_allocated[v#index] ?? false;
     v.skip_free = was_skipped[v#index] ?? false;
   }
   l
 }
 
-fn lower_walk(b: ir::Bundle, def_nr: integer, d: ir::Definition) -> Lowering {
+fn lower_walk(b: ir::Bundle, def_nr: integer, d: ir::Definition, d_body: ir::Body) -> Lowering {
   l = empty();
   l.def_nr = def_nr;
   l.own_ops = own::ops_of(b);
@@ -4517,7 +4520,7 @@ fn lower_walk(b: ir::Bundle, def_nr: integer, d: ir::Definition) -> Lowering {
   l.result = kind_of_types(d.returned);
   // Every variable lives at its byte of the Rust interpreter's frame (`frame::position`); the
   // frame is as large as its furthest variable reaches.
-  f = d.variables;
+  f = d_body.variables;
   for v in f.variables {
     // Two link shapes are not carried yet: a narrow local a `&` names, which holds its FIELD
     // encoding (`linked_narrow`, `@FR-L-Narrow-Linked`), and a `&text` to a text field or
@@ -4586,13 +4589,13 @@ fn lower_walk(b: ir::Bundle, def_nr: integer, d: ir::Definition) -> Lowering {
     l.result_shape = shape_of(l, d.returned[0] ?? ir::TypeT.TyVoid, false);
   }
   if l.result == KNone {
-    statement(l, b, d.code[0]?);
+    statement(l, b, d_body.code[0]?);
     emit(l, PushNull, KInt, 0, 0);
     emit(l, Ret, KInt, 0, 0);
   } else if l.result == KOther {
     refuse(l, "a result of a kind the interpreter does not carry yet");
   } else {
-    expr(l, b, d.code[0]?);
+    expr(l, b, d_body.code[0]?);
   }
   if l.refused != "" {
     l.refused_in = d.name;

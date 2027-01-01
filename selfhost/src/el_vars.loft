@@ -178,7 +178,9 @@ pub struct LoopReach {
 // of the loop that binding was made in, read before this bind records it.
 pub struct LoopSplit {
   pub old: integer,
-  pub was: integer
+  pub was: integer,
+  // Locals a bind spelled `&`, to a place of any kind (`Parser::bound_as`).
+  pub links: vector<integer> = []
 }
 
 // The tuple member an assignment writes: its subject node, or -1, and whether the element may be null.
@@ -331,6 +333,24 @@ pub struct TupleRead {
   pub elems: vector<ir::TypeT>
 }
 
+// What a walk or a `match` reads, as far as a view of it is read-only: the value-const variable at its
+// root (loft#1540) or -1, the value-const field it lies in or "", and the top-level constant or ""
+// (`@FR-H-WriteLocked-Static`).
+pub struct WalkedPlace {
+  pub root: integer = -1,
+  pub field: text = "",
+  pub constant: text = ""
+}
+
+// The place the loop about to bind its variable walks, the one the enclosing `match` reads, and the
+// variables that name places in a constant, each with its constant's name (`el_constant_place`).
+pub struct ConstantViews {
+  pub walked: WalkedPlace = WalkedPlace {},
+  pub matched: WalkedPlace = WalkedPlace {},
+  pub views: vector<integer> = [],
+  pub names: vector<text> = []
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -354,6 +374,8 @@ pub struct Vars {
   pub assign_counted_var: integer = -1,
   // The token after the assignment being lowered; -1 outside one.
   pub past: integer = -1,
+  // The first token of the value being stored; -1 outside an assignment.
+  pub from: integer = -1,
   // `Variable::write_source`, `uses_at_write`: the plain writes nothing has read yet, and the
   // ones each open loop set aside (`Function::loop_writes`).
   pub writes: vector<PlainWrite> = [],
@@ -740,7 +762,7 @@ pub struct Vars {
   // `@FR-N-Guard` — the names written while code is read out of its running order (an update's
   // `..base`, `el_ex_proof::parse_as_at`), when `proof_log_on`.
   pub proof_log_on: boolean = false,
-  pub proof_log: vector<integer> = [],
+  pub proof_log: vector<el::ProofWrite> = [],
   pub arg_pres: vector<ir::Node> = [],
   pub arg_posts: vector<ir::Node> = [],
   // The syntax of the call's arguments, in `call_args`' order (-1 for a receiver): an untyped
@@ -802,10 +824,7 @@ pub struct Vars {
   pub literal_home: integer = -1,
   // The local whose binding the slice bind being lowered STARTS (`binding_starts`), or -1.
   pub bind_starts: integer = -1,
-  // loft#1540 — the value-const variable the `for` being read walks the elements of, or -1:
-  // the loop variable it binds is a view of it, read-only too (`mark_const_view`).
-  pub const_loop_root: integer = -1,
-  pub const_loop_place: text = "",
+  pub constants: ConstantViews = ConstantViews {},
   // `Parser::foreign_bound` (`@FR-Const-Foreign`, @C139): the locals whose first binding is a
   // `-> const T` producer's value — value-const, and foreign to any later bind of them.
   pub foreign_bound: vector<integer>,
@@ -2475,16 +2494,9 @@ fn place_key(t: ir::TypeT) -> text {
   }
 }
 
-// `Function::same_place_names` (`@FR-N-Guard`): the other names that may be the place `nr`
-// names, so a write by any of them ends a proof made under another — the locals joined to it
-// by `&` binds, either way and through a link to a link (a heap `&` link's deps count as such
-// binds), and for a `&` parameter every other `&` parameter whose declared type can be the same
-// place, since a caller may hand one variable to both (`@FR-F-ParamHeap`).
-pub fn same_place_names(v: Vars, nr: integer) -> vector<integer> {
-  out: vector<integer> = [];
-  if nr < 0 || nr >= len(v.vars) {
-    return out;
-  }
+// `Function::link_edges`: each `&` bind as the link and the name it was bound through.  A heap link
+// says its target by the deps of its type.
+fn bind_edges(v: Vars) -> vector<LinkEdge> {
   edges = [for ed in v.link_edges { LinkEdge { link: ed.link, target: ed.target } }];
   for x in v.vars {
     l = x#index;
@@ -2496,6 +2508,41 @@ pub fn same_place_names(v: Vars, nr: integer) -> vector<integer> {
       }
     }
   }
+  edges
+}
+
+// `Function::links_through` (`@FR-N-Guard`, `@FR-B-Ref-Lvalue`): the links made through `nr`, and
+// through those.  `nr = &E` points `nr` elsewhere and writes no place, so of the names beside it
+// only these may read otherwise after it.
+pub fn links_through(v: Vars, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  edges = bind_edges(v);
+  todo = [nr];
+  #decreases (len(v.vars) + 1 - len(out)) * (len(edges) + 2) + len(todo)
+  while len(todo) > 0 {
+    n = todo[-1]!;
+    todo = todo[0..len(todo) - 1];
+    for ed in edges {
+      if ed.target == n && ed.link != nr && !out.contains(ed.link) {
+        out += [ed.link];
+        todo += [ed.link];
+      }
+    }
+  }
+  out
+}
+
+// `Function::same_place_names` (`@FR-N-Guard`): the other names that may be the place `nr`
+// names, so a write by any of them ends a proof made under another — the locals joined to it
+// by `&` binds, either way and through a link to a link (a heap `&` link's deps count as such
+// binds), and for a `&` parameter every other `&` parameter whose declared type can be the same
+// place, since a caller may hand one variable to both (`@FR-F-ParamHeap`).
+pub fn same_place_names(v: Vars, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if nr < 0 || nr >= len(v.vars) {
+    return out;
+  }
+  edges = bind_edges(v);
   todo = [nr];
   #decreases (len(v.vars) + 1 - len(out)) * (len(edges) + 2) + len(todo)
   while len(todo) > 0 {

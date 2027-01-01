@@ -140,6 +140,7 @@ pub fn copy_base_defs_and_types(dst: ir::Bundle, base: ir::Bundle, upto: integer
       break;
     }
     dst.data.definitions += [d];
+    dst.data.bodies += [base.data.bodies[d#index]!];
     if d.known_type != NO_TYPE && d.known_type >= types_upto {
       dst.data.definitions[d#index].known_type = NO_TYPE;
     }

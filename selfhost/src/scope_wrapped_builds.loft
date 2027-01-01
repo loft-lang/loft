@@ -11,6 +11,7 @@
 // `LOFT_NO_WRAPPED_BUILD_MOVE=1` does neither.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use binds;
 use scope_fn;
 use scope_scan;
 use scope_closure_keep;
@@ -18,6 +19,7 @@ use scope_capture_takeover;
 use scope_closure_depth;
 use scope_displaced_closure;
 use ir_pass_tree;
+use scope_by_value;
 
 fn off() -> boolean {
   env_variable("LOFT_NO_WRAPPED_BUILD_MOVE") != null
@@ -212,6 +214,11 @@ fn handed(b: ir::Bundle, n: ir::Node, looped: boolean, f: ir::Function, out: Han
         }
       }
     },
+    NdCallRef { args: given } => for a in given {
+      if scope_by_value::is_handed(a) {
+        note_handed(ir::NdVar { n: scope_by_value::handed_local(a) }, true, f, out);
+      }
+    },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -221,7 +228,7 @@ fn handed(b: ir::Bundle, n: ir::Node, looped: boolean, f: ir::Function, out: Han
 
 fn note_handed(a: ir::Node, taken: boolean, f: ir::Function, out: Handed) {
   match scope_fn::unspan(a) {
-    NdVar { n: x } => if !scope_fn::is_argument(f, x) && !scope_fn::has(out.names, x) {
+    NdVar { n: x } => if x >= 0 && !scope_fn::is_argument(f, x) && !scope_fn::has(out.names, x) {
       out.names += [x];
       out.taken += [taken];
     },
@@ -236,72 +243,88 @@ fn note_handed(a: ir::Node, taken: boolean, f: ir::Function, out: Handed) {
 // `LOFT_NO_NAMED_BUILT_ARGUMENT=1` leaves it unnamed.
 pub fn name_built_arguments(b: ir::Bundle, d_nr: integer) {
   def = b.data.definitions[d_nr]!;
-  if env_variable("LOFT_NO_NAMED_BUILT_ARGUMENT") != null || def.def_type != 1 || len(def.code) == 0 {
+  def_body = b.data.bodies[d_nr]!;
+  if env_variable("LOFT_NO_NAMED_BUILT_ARGUMENT") != null || def.def_type != 1 || len(def_body.code) == 0 {
     return;
   }
   leaves: vector<integer> = [];
   match scope_fn::base(def.returned[0] ?? ir::TyVoid) {
-    TyFunction => answered_builds(b, def.code[0]!, true, leaves),
+    TyFunction => answered_builds(b, def_body.variables, def_body.code[0]!, true, leaves),
     _ => {}
   }
-  bound_builds(b, def.code[0]!, false, leaves);
+  bound_builds(b, def_body.variables, def_body.code[0]!, false, leaves);
   if len(leaves) == 0 {
     return;
   }
-  named = lists(b, def.code[0]!, true, leaves, b.data.definitions[d_nr]!.variables);
-  b.data.definitions[d_nr].code = [named];
+  named = lists(b, def_body.code[0]!, true, leaves, b.data.bodies[d_nr]!.variables);
+  b.data.bodies[d_nr].code = [named];
 }
 
 // The builds in the calls the exits of `n` answer; `at_exit`: `n` is the value of one.
-fn answered_builds(b: ir::Bundle, n: ir::Node, at_exit: boolean, out: vector<integer>) {
+fn answered_builds(b: ir::Bundle, vars: ir::Function, n: ir::Node, at_exit: boolean, out: vector<integer>) {
   u = scope_fn::unspan(n);
   kids = scope_fn::children(u);
   match u {
-    NdReturn { inner } => { answered_builds(b, inner, true, out); return; },
+    NdReturn { inner } => { answered_builds(b, vars, inner, true, out); return; },
     NdIf { cond, t, f } => {
-      answered_builds(b, cond, false, out);
-      answered_builds(b, t, at_exit, out);
-      answered_builds(b, f, at_exit, out);
+      answered_builds(b, vars, cond, false, out);
+      answered_builds(b, vars, t, at_exit, out);
+      answered_builds(b, vars, f, at_exit, out);
       return;
     },
     NdBlock => {
       for c in kids {
-        answered_builds(b, c, at_exit && c#index == len(kids) - 1, out);
+        answered_builds(b, vars, c, at_exit && c#index == len(kids) - 1, out);
       }
       return;
     },
     _ => {}
   }
   if at_exit {
-    call_builds(b, u, true, out);
+    call_builds(b, vars, u, true, out);
   }
   for c in kids {
-    answered_builds(b, c, false, out);
+    answered_builds(b, vars, c, false, out);
   }
 }
 
-fn bound_builds(b: ir::Bundle, n: ir::Node, looped: boolean, out: vector<integer>) {
+fn bound_builds(b: ir::Bundle, vars: ir::Function, n: ir::Node, looped: boolean, out: vector<integer>) {
   u = scope_fn::unspan(n);
   within = looped || u is NdLoop;
   match u {
-    NdSet { inner } => if within { call_builds(b, inner, false, out); },
+    NdSet { inner } => if within { call_builds(b, vars, inner, false, out); },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    bound_builds(b, c, within, out);
+    bound_builds(b, vars, c, within, out);
   }
 }
 
 // The closures written in call `n`, or in a call in it, that it keeps: `one_deep` counts those the
 // answer holds directly too.
-fn call_builds(b: ir::Bundle, n: ir::Node, one_deep: boolean, out: vector<integer>) {
+fn call_builds(b: ir::Bundle, vars: ir::Function, n: ir::Node, one_deep: boolean, out: vector<integer>) {
+  // A call through a value takes over the closure it is handed (`scope_by_value`).
+  c = scope_by_value::called(n);
+  if c.value >= 0 {
+    if binds::taken_through(vars, c.value) != 0 {
+      for a in c.args {
+        r = build_record(b, a);
+        if r < 0 {
+          call_builds(b, vars, a, one_deep, out);
+        } else {
+          scope_scan::set_add(out, r);
+        }
+      }
+    }
+    return;
+  }
   match scope_fn::unspan(n) {
     NdCall { def_nr, args } => {
       over = wrapped_params(b, def_nr);
       for a in args {
         r = build_record(b, a);
         if r < 0 {
-          call_builds(b, a, one_deep, out);
+          call_builds(b, vars, a, one_deep, out);
         } else if (one_deep && scope_fn::has(over, a#index)) || scope_closure_depth::buried(b, def_nr, a#index) {
           scope_scan::set_add(out, r);
         }

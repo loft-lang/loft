@@ -122,10 +122,10 @@ fn field_name_at(b: ir::Bundle, tp: ir::TypeT, off: integer) -> text {
   "+{off}"
 }
 
-fn hidden_retbuf_var(def: ir::Definition) -> integer {
+fn hidden_retbuf_var(def: ir::Definition, def_body: ir::Body) -> integer {
   for a in def.attributes {
     if a.hidden && a.name == "__retbuf" {
-      for v in def.variables.variables {
+      for v in def_body.variables.variables {
         if v.argument && v.name == "__retbuf" {
           return v#index;
         }
@@ -204,12 +204,13 @@ fn library_producer(b: ir::Bundle, g: integer, std_end: integer) -> boolean {
     return false;
   }
   def = b.data.definitions[g]!;
+  def_body = b.data.bodies[g]!;
   nm = def.name;
   (nm.starts_with("n_") || nm.starts_with("t_"))
     && def.def_type == el::DT_FUNCTION
     && def.c_sig == ""
     && def.native == ""
-    && !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdNull)
+    && !(el_ir::unspan(def_body.code[0] ?? ir::NdNull) is NdNull)
     && !def.position.file.contains("default/")
     && type_owns_heap(b, def.returned[0] ?? ir::TyVoid)
     && !returns_borrowed_view(def)
@@ -361,7 +362,7 @@ fn visit_intermediate_reader(
   node: ir::Node,
   params: const vector<ApiParam>,
   std_end: integer,
-  wm: &vector<written_params::WrittenParamsMemo>,
+  wm: written_params::WrittenParamsMemo,
   out_g: &integer,
   out_p: &integer
 ) {
@@ -373,18 +374,19 @@ fn visit_intermediate_reader(
     NdCall { def_nr: op, args } => {
       if op >= 0 && op < len(b.data.definitions) {
         op_def = b.data.definitions[op]!;
+        op_def_body = b.data.bodies[op]!;
         nm = op_def.name;
         projection = nm.starts_with("OpGet") || nm == "OpLengthVector" || nm == "t_6vector_len";
         op_ret = op_def.returned[0] ?? ir::TyVoid;
         scalar_call = (nm.starts_with("n_") || nm.starts_with("t_"))
           && op >= std_end
           && op_def.def_type == el::DT_FUNCTION
-          && !(el_ir::unspan(op_def.code[0] ?? ir::NdNull) is NdNull)
+          && !(el_ir::unspan(op_def_body.code[0] ?? ir::NdNull) is NdNull)
           && !type_owns_heap(b, op_ret)
           && !(el_types::base(op_ret) is TyVoid);
         writes_visible = false;
         if scalar_call {
-          written = written_params::callee_written_params(b, op, wm, []);
+          written = written_params::callee_written_params(b, op, wm.done, wm.mask);
           for wp in written {
             if wp >= 0 && wp < len(op_def.attributes) && !op_def.attributes[wp]!.hidden {
               writes_visible = true;
@@ -440,16 +442,16 @@ pub fn advise_api_per_call_work(e: el::El, b: ir::Bundle, std_end: integer) {
   if env_variable("LOFT_NO_API_ADVICE") != null {
     return;
   }
-  wm: vector<written_params::WrittenParamsMemo> = [];
+  wm = written_params::new_memo(b);
   nd = len(b.data.definitions);
   for d_nr in std_end..nd {
     def = b.data.definitions[d_nr]!;
-    code = def.code[0] ?? ir::NdNull;
+    def_body = b.data.bodies[d_nr]!;
+    code = def_body.code[0] ?? ir::NdNull;
     if !def.pub_visible
       || def.def_type != el::DT_FUNCTION
       || def.synthetic != ""
       || def.instance_of >= 0
-      || def.source != el::MAIN_SOURCE
       || (el_ir::unspan(code) is NdNull) {
       continue;
     }
@@ -458,7 +460,7 @@ pub fn advise_api_per_call_work(e: el::El, b: ir::Bundle, std_end: integer) {
       atp = a.typedef[0] ?? ir::TyVoid;
       if !a.hidden && !(el_types::base(atp) is TyRefVar) && type_owns_heap(b, atp) {
         slot = a#index;
-        for v in def.variables.variables {
+        for v in def_body.variables.variables {
           if v.argument && v.name == a.name {
             slot = v#index;
           }
@@ -474,7 +476,7 @@ pub fn advise_api_per_call_work(e: el::El, b: ir::Bundle, std_end: integer) {
     def_file = if pos.file == "" { e.file } else { pos.file };
     shown = api_shown_name(def.name);
     if el_types::is_collection(el_types::base(returned)) {
-      retbuf = hidden_retbuf_var(def);
+      retbuf = hidden_retbuf_var(def, def_body);
       if retbuf >= 0 {
         cp = -1;
         coff = -1;
@@ -505,7 +507,7 @@ pub fn advise_api_per_call_work(e: el::El, b: ir::Bundle, std_end: integer) {
     out_g = -1;
     out_p = -1;
     for ans in answered_values(code) {
-      visit_intermediate_reader(b, def.variables, code, ans, params, std_end, wm, out_g, out_p);
+      visit_intermediate_reader(b, def_body.variables, code, ans, params, std_end, wm, out_g, out_p);
     }
     if out_g >= 0 {
       g_def = b.data.definitions[out_g]!;

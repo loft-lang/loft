@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Rec`.  Two generic functions on a circle: each instance is a circle of its own, for a number and for a text.
+// EXPECT: 7 x
+
+fn left<T>(v: T, d: integer) -> T { if d > 0 { return right(v, d - 1); } v }
+fn right<T>(v: T, d: integer) -> T { if d > 0 { return left(v, d - 1); } v }
+fn main() { println("{left(7, 3)} {left("x", 2)}"); }

@@ -53,6 +53,7 @@ fn tup(t: (H, integer)) { print("U{t.0.id}"); }
 fn main() { a = mk(1); a = a; print("R{a.id}"); }
 --- check 0
 ok
+Warning[self-assign]: `a` is assigned to itself, which changes nothing at a_copy_the_compiler_skips_is_judged_by_its_own_line.4.loft:7:28
 === a_value_the_function_owns_moves_wherever_it_is_placed
 struct H { id: integer }
 operator drop(self: H) { print("D{self.id}"); }

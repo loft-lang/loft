@@ -37,6 +37,8 @@ static const char *BASIC_SRC =
     "fn ret_i16(v: i16) -> i16 { v }\n"
     "fn ret_i32(v: i32) -> i32 { v }\n"
     "fn ret_u8(v: u8) -> u8 { v }\n"
+    "fn dotted(src: text) -> text {\n  cs: vector<character> = [];\n  for c in src { cs += [c]; }\n"
+    "  out = \"\";\n  for c in cs { out += \"{c}.\"; }\n  if out == \"\" { out } else { out + \"|\" }\n}\n"
     "fn unsup_f64(v: float) -> float { v }\n";
 
 static void test_basic_host_calls(void) {
@@ -114,6 +116,15 @@ static void test_basic_host_calls(void) {
               "%s(%lld): %s", narrow_cases[i].fn, (long long)narrow_cases[i].v, err.message);
         CHECK(out.kind == LOFT_HV_INT && out.i == narrow_cases[i].v,
               "%s(%lld) -> %lld", narrow_cases[i].fn, (long long)narrow_cases[i].v, (long long)out.i);
+    }
+
+    /* A text answer beside a list the function builds: two hidden buffers, each in its place. */
+    static const char *const dotted[][2] = { { "ab", "a.b.|" }, { "", "" }, { "xyz", "x.y.z.|" } };
+    for (int i = 0; i < 3; ++i) {
+        a1 = loft_hv_text(dotted[i][0]);
+        CHECK(loft_host_call(p, "dotted", &a1, 1, &out, &err), "dotted: %s", err.message);
+        CHECK(out.kind == LOFT_HV_TEXT && strcmp(loft_hv_as_text(&out), dotted[i][1]) == 0,
+              "dotted(\"%s\") got '%s'", dotted[i][0], loft_hv_as_text(&out));
     }
 
     /* 7. unknown_function */
@@ -298,9 +309,12 @@ static void test_formatter_host_calls(const char *fmt_loft_path) {
 
 int main(int argc, char **argv) {
     const char *fmt_path = argc > 1 ? argv[1] : "tools/fmt/whole.loft";
-    test_basic_host_calls();
-    test_from_library_dir();
-    test_formatter_host_calls(fmt_path);
+    /* One part alone (`calls`, `library`, `formatter`), or all three. */
+    const char *part = argc > 2 ? argv[2] : "";
+    if (!*part || !strcmp(part, "calls")) test_basic_host_calls();
+    if (!*part || !strcmp(part, "library")) test_from_library_dir();
+    if (!*part || !strcmp(part, "formatter")) test_formatter_host_calls(fmt_path);
+    CHECK(g_passed > 0, "no part is named %s", part);
     printf("host_call_live: %d checks passed\n", g_passed);
     return 0;
 }

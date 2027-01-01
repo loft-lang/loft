@@ -7,37 +7,37 @@ pub CO = 3;
 pub interface If { fn go(self: Self) -> integer; }
 pub struct Ge<T> { pub t: T }
 --- file p0.loft
-use d::*;
+use d::(Fr);
 struct Fr { x: integer }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p0.loft
 Error: struct 'Fr' conflicts with a struct of the same name already defined at d.loft:1:%% — pick a different name at p0.loft:2:%%
 --- file p1.loft
-use d::*;
+use d::(En);
 struct En { x: integer }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p1.loft
 Error: struct 'En' conflicts with an enum of the same name already defined at d.loft:2:%% — pick a different name at p1.loft:2:%%
 --- file p2.loft
-use d::*;
+use d::(Al);
 struct Al { x: integer }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p2.loft
 Error: struct 'Al' conflicts with a type of the same name already defined at d.loft:3:%% — pick a different name at p2.loft:2:%%
 --- file p3.loft
-use d::*;
+use d::(CO);
 struct CO { x: integer }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p3.loft
 Error: struct 'CO' conflicts with a constant of the same name already defined at d.loft:4:%% — pick a different name at p3.loft:2:%%
 --- file p4.loft
-use d::*;
+use d::(If);
 struct If { x: integer }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p4.loft
 Error: struct 'If' conflicts with an interface of the same name already defined at d.loft:5:%% — pick a different name at p4.loft:2:%%
 --- file p5.loft
-use d::*;
+use d::(Ge);
 struct Ge { x: integer }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p5.loft
@@ -51,7 +51,7 @@ pub CO = 3;
 pub interface If { fn go(self: Self) -> integer; }
 pub struct Ge<T> { pub t: T }
 --- file p0.loft
-use d::*;
+use d::(Fr);
 enum Fr { Q, R }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p0.loft
@@ -60,31 +60,31 @@ Error: Struct 'Fr' contains itself (directly or indirectly) — use reference<Fr
 --- or
 Error: enum 'Fr' conflicts with a struct of the same name already defined at d.loft:1:16 — pick a different name at p0.loft:2:10
 --- file p1.loft
-use d::*;
+use d::(En);
 enum En { Q, R }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p1.loft
 Error: enum 'En' conflicts with an enum of the same name already defined at d.loft:2:%% — pick a different name at p1.loft:2:%%
 --- file p2.loft
-use d::*;
+use d::(Al);
 enum Al { Q, R }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p2.loft
 Error: enum 'Al' conflicts with a type of the same name already defined at d.loft:3:%% — pick a different name at p2.loft:2:%%
 --- file p3.loft
-use d::*;
+use d::(CO);
 enum CO { Q, R }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p3.loft
 Error: enum 'CO' conflicts with a constant of the same name already defined at d.loft:4:%% — pick a different name at p3.loft:2:%%
 --- file p4.loft
-use d::*;
+use d::(If);
 enum If { Q, R }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p4.loft
 Error: enum 'If' conflicts with an interface of the same name already defined at d.loft:5:%% — pick a different name at p4.loft:2:%%
 --- file p5.loft
-use d::*;
+use d::(Ge);
 enum Ge { Q, R }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p5.loft
@@ -98,37 +98,37 @@ pub CO = 3;
 pub interface If { fn go(self: Self) -> integer; }
 pub struct Ge<T> { pub t: T }
 --- file p0.loft
-use d::*;
+use d::(Fr);
 type Fr = float;
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p0.loft
 Error: type 'Fr' conflicts with a struct of the same name already defined at d.loft:1:%% — pick a different name at p0.loft:2:%%
 --- file p1.loft
-use d::*;
+use d::(En);
 type En = float;
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p1.loft
 Error: type 'En' conflicts with an enum of the same name already defined at d.loft:2:%% — pick a different name at p1.loft:2:%%
 --- file p2.loft
-use d::*;
+use d::(Al);
 type Al = float;
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p2.loft
 Error: type 'Al' conflicts with a type of the same name already defined at d.loft:3:%% — pick a different name at p2.loft:2:%%
 --- file p3.loft
-use d::*;
+use d::(CO);
 type CO = float;
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p3.loft
 Error: type 'CO' conflicts with a constant of the same name already defined at d.loft:4:%% — pick a different name at p3.loft:2:%%
 --- file p4.loft
-use d::*;
+use d::(If);
 type If = float;
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p4.loft
 Error: type 'If' conflicts with an interface of the same name already defined at d.loft:5:%% — pick a different name at p4.loft:2:%%
 --- file p5.loft
-use d::*;
+use d::(Ge);
 type Ge = float;
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p5.loft
@@ -142,37 +142,37 @@ pub CO = 3;
 pub interface If { fn go(self: Self) -> integer; }
 pub struct Ge<T> { pub t: T }
 --- file p0.loft
-use d::*;
+use d::(Fr);
 interface Fr { fn hop(self: Self) -> integer; }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p0.loft
 Error: Cannot redefine interface 'Fr' at p0.loft:2:%%
 --- file p1.loft
-use d::*;
+use d::(En);
 interface En { fn hop(self: Self) -> integer; }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p1.loft
 Error: Cannot redefine interface 'En' at p1.loft:2:%%
 --- file p2.loft
-use d::*;
+use d::(Al);
 interface Al { fn hop(self: Self) -> integer; }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p2.loft
 Error: Cannot redefine interface 'Al' at p2.loft:2:%%
 --- file p3.loft
-use d::*;
+use d::(CO);
 interface CO { fn hop(self: Self) -> integer; }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p3.loft
 Error: Cannot redefine interface 'CO' at p3.loft:2:%%
 --- file p4.loft
-use d::*;
+use d::(If);
 interface If { fn hop(self: Self) -> integer; }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p4.loft
 Error: Cannot redefine interface 'If' at p4.loft:2:%%
 --- file p5.loft
-use d::*;
+use d::(Ge);
 interface Ge { fn hop(self: Self) -> integer; }
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p5.loft
@@ -186,7 +186,7 @@ pub CO = 3;
 pub interface If { fn go(self: Self) -> integer; }
 pub struct Ge<T> { pub t: T }
 --- file p0.loft
-use d::*;
+use d::(CO);
 CO = 4;
 fn main() { println("ok"); }
 --- loft 3 --check --errors=compact p0.loft

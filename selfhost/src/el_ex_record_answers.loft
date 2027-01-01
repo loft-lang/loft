@@ -16,6 +16,7 @@ use binds;
 use el_ex_copy;
 use el_ex_generic;
 use el_ex_handed;
+use el_ex_instance;
 use el_ex_instance_rewrite;
 use el_ex_substitute;
 use el_ex_tail_view;
@@ -401,7 +402,7 @@ fn copy_returned_name(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, 
       }
       n
     },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_name(e, vars, t, td, tail, v, held), f: copy_returned_name(e, vars, f, td, tail, v, held) },
+    NdIf { cond, t, f } => ir::NdIf { cond: copy_returned_name(e, vars, cond, td, false, v, held), t: copy_returned_name(e, vars, t, td, tail, v, held), f: copy_returned_name(e, vars, f, td, tail, v, held) },
     NdBlock { block } => {
       bl = block[0];
       k = len(bl.operators);
@@ -417,7 +418,8 @@ fn copy_returned_name(e: el::El, vars: el_vars::Vars, n: ir::Node, td: integer, 
       k = len(items);
       ir::NdInsert { items: [for o in items { copy_returned_name(e, vars, o, td, tail && o#index + 1 == k, v, held) }] }
     },
-    _ => n
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_name(e, vars, c, td, false, v, held) }]) } else { n }
   }
 }
 
@@ -451,7 +453,7 @@ fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir:
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_params_in(e, vars, inner, ret, tail, held) },
     NdReturn { inner } => ir::NdReturn { inner: copy_returned_params_in(e, vars, inner, ret, true, held) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_params_in(e, vars, t, ret, tail, held), f: copy_returned_params_in(e, vars, f, ret, tail, held) },
+    NdIf { cond, t, f } => ir::NdIf { cond: copy_returned_params_in(e, vars, cond, ret, false, held), t: copy_returned_params_in(e, vars, t, ret, tail, held), f: copy_returned_params_in(e, vars, f, ret, tail, held) },
     NdBlock { block } => {
       bl = block[0];
       k = len(bl.operators);
@@ -467,7 +469,8 @@ fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir:
       k = len(items);
       ir::NdInsert { items: [for o in items { copy_returned_params_in(e, vars, o, ret, tail && o#index + 1 == k, held) }] }
     },
-    _ => n
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_params_in(e, vars, c, ret, false, held) }]) } else { n }
   }
 }
 
@@ -476,7 +479,7 @@ fn returned_params(vars: el_vars::Vars, n: ir::Node, tail: boolean, out: &vector
   match n {
     NdSpan { pos: _, inner } => { returned_params(vars, inner, tail, out); },
     NdReturn { inner } => { returned_params(vars, inner, true, out); },
-    NdIf { cond: _, t, f } => { returned_params(vars, t, tail, out); returned_params(vars, f, tail, out); },
+    NdIf { cond, t, f } => { returned_params(vars, cond, false, out); returned_params(vars, t, tail, out); returned_params(vars, f, tail, out); },
     NdBlock { block } => {
       ops = block[0]!.operators;
       for o in ops { returned_params(vars, o, tail && o#index + 1 == len(ops), out); }
@@ -488,7 +491,8 @@ fn returned_params(vars: el_vars::Vars, n: ir::Node, tail: boolean, out: &vector
         out += [x];
       }
     },
-    _ => {}
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => { for c in el_ir::children(n) { returned_params(vars, c, false, out); } }
   }
 }
 
@@ -500,11 +504,11 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
   if !(list || rb is TyReference || el_types::struct_enum_def(rb) >= 0) || len(el_types::deps(ret)) > 0 {
     return;
   }
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   match code {
     NdBlock { block } => {
       bl = block[0];
-      vars = el_vars::load(el::def(e, d).variables);
+      vars = el_vars::load(el::body(e, d).variables);
       ctx = e.context;
       fp = e.first_pass;
       e.context = d;
@@ -546,8 +550,8 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
       }
       e.context = ctx;
       e.first_pass = fp;
-      e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-      e.b.data.definitions[d].variables = el_vars::stored(vars);
+      e.b.data.bodies[d].code = [ir::NdBlock { block: [bl] }];
+      e.b.data.bodies[d].variables = el_vars::stored(vars);
     },
     _ => {}
   }

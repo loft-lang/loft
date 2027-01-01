@@ -18,7 +18,7 @@ use store_records_shapes;
 
 #long "inherited"
 pub fn bind_var(r: Run, st: State, v: integer, val_in: Val) {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   val = if v >= 0 && v < len(f.variables) && is_scalar_tp(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
     val_null()
   } else {
@@ -155,7 +155,69 @@ pub fn use_points(r: Run, st: State, h: integer) {
 }
 
 pub fn end_var(r: Run, st: State, v: integer, how: text, report: boolean) {
+  // A closure's release ends no store the closure only holds for another name.
+  for e in r.fn_borrowed {
+    if e.fn_var == v {
+      own = [for sk in stores_of(state_pts(st, v)) if !fn_borrows(r, v, sk) { sk }];
+      end_only(r, st, v, how, report, true, own);
+      return;
+    }
+  }
   end_only(r, st, v, how, report, false, []);
+}
+
+// Does the closure in `v` hold store `sk` for another name, bound in this pass of a loop or while the
+// store was the newest of its site?  `LOFT_RECORDS_NO_OLDER_BORROW=1` asks this pass only.
+pub fn fn_borrows(r: Run, v: integer, sk: integer) -> boolean {
+  older = skey_older(sk) && env_variable("LOFT_RECORDS_NO_OLDER_BORROW") == null;
+  for e in r.fn_borrowed {
+    if e.fn_var == v {
+      return iset_has(e.stores, sk) || older && iset_has(e.stores, skey(skey_site(sk), false));
+    }
+  }
+  false
+}
+
+// `x = val`: where a call through a function value answers a closure (`store_records_call::lent_to`),
+// that closure is the name's own and what it may hold is not; a name bound to that one borrows the
+// same.
+pub fn note_borrowed(r: Run, st: State, x: integer, val: ir::Node) {
+  if !(scope_fn::base(scope_fn::tp(r.b.data.bodies[r.d_nr]!.variables, x)) is TyFunction) {
+    return;
+  }
+  last = binds::unspan_node(val);
+  while last is NdBlock {
+    ops = scope_fn::children(last);
+    if len(ops) == 0 {
+      break;
+    }
+    last = binds::unspan_node(ops[-1]!);
+  }
+  lent: vector<integer> = [];
+  for sk in stores_of(state_pts(st, x)) {
+    site = skey_site(sk);
+    holds = match last {
+      NdCallRef { var: g } => site < 0 || site >= len(r.sites) || r.sites[site]!.origin_kind != OR_VALUE_CALL || r.sites[site]!.origin_nr != g,
+      NdVar { n: y } => env_variable("LOFT_RECORDS_NO_OLDER_BORROW") == null && fn_borrows(r, y, sk),
+      _ => false
+    };
+    if holds {
+      lent = iset_add(lent, sk);
+    }
+  }
+  if len(lent) == 0 {
+    return;
+  }
+  for e in r.fn_borrowed {
+    if e.fn_var == x {
+      for sk in e.stores {
+        lent = iset_add(lent, sk);
+      }
+    }
+  }
+  next: vector<FnBorrowed> = [for e in r.fn_borrowed if e.fn_var != x { e }];
+  next += [FnBorrowed { fn_var: x, stores: lent }];
+  r.fn_borrowed = next;
 }
 
 #long "inherited"
@@ -176,7 +238,7 @@ pub fn end_only(r: Run, st: State, v: integer, how: text, report: boolean, has_o
 
   pts = state_pts(st, v);
   label = if v == VMAX { how } else { "{how}({var_name(r, v)})" };
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   v_is_heap = v >= 0 && v < MEMBER_BASE && v < len(f.variables)
     && own::heap_def_nr(binds::base(f.variables[v]!.type_def[0] ?? ir::TyVoid)) != null;
 
@@ -315,7 +377,9 @@ fn report_param_ends(r: Run, v: integer, how: text, report: boolean, has_only: b
     add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` may be the caller's store, and {how} releases it");
   }
   if report && len(params) == 1 && how != "OpFreeText" && params[0]!.kind == PT_PARAM {
-    add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` is freed by {how}, but its store is the caller's");
+    // A closure an advance keeps names its cursor (`advanced_members`).
+    whose = if r.params.contains(params[0]!.param) { "the caller's" } else { "its generator's" };
+    add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` is freed by {how}, but its store is {whose}");
   }
 }
 
@@ -447,7 +511,7 @@ pub fn hold_slot(r: Run, st: State, w: integer, off: integer?, value: Val, src: 
     }
   }
   at = off ?? -2147483648;
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
   owner_src = src != null && src! >= 0 && src! < len(vars) && own::label_of(vars[src!]!).starts_with("__own_");
   for rk in recs {
     st.slot_src = slot_srcs_put(st.slot_src, rk, at, if strong { src } else { null });
@@ -648,7 +712,7 @@ pub fn report_relay_into_leaving(r: Run, w: integer, off: integer?, value: Val) 
   if off == null || !is_closure_record(r, w) || !iset_has(r.leaving, w) {
     return;
   }
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   what = "";
   for p in value.pts {
     if p.kind == PT_PARAM && p.param >= 0 && p.param < len(f.variables) {
@@ -1238,7 +1302,8 @@ pub fn normalize_state(r: Run, st: State) {
 // `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
 pub fn value_answer(r: Run, pts: vector<Pt>) {
   def = r.b.data.definitions[r.d_nr]!;
-  reached = def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !per_file::is_copied_body(def));
+  def_body = r.b.data.bodies[r.d_nr]!;
+  reached = reached_by_value(def);
   // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an answer
   // only where the compiler says it is the queue's (`@FR-O-Opaque`).
   queue_only = def.name.starts_with("__vb___par_destructure_w_") && !binds::worker_answers_its_own(r.b, r.d_nr);
@@ -1250,7 +1315,7 @@ pub fn value_answer(r: Run, pts: vector<Pt>) {
   buffer = -1;
   for a in def.attributes {
     if buffer < 0 && a.hidden && !a.work_buffer && match a.typedef[0] ?? ir::TyVoid { TyReference => true, TyEnum { is_ref } => is_ref, _ => false } {
-      buffer = scope_fn::var(def.variables, a.name);
+      buffer = scope_fn::var(def_body.variables, a.name);
     }
   }
   for p in pts {
@@ -1272,16 +1337,17 @@ pub fn value_answer(r: Run, pts: vector<Pt>) {
 // `LOFT_RECORDS_NO_BUFFER_TYPE=1` stays silent.
 pub fn buffer_answer(r: Run) {
   def = r.b.data.definitions[r.d_nr]!;
+  def_body = r.b.data.bodies[r.d_nr]!;
   if env_variable("LOFT_RECORDS_NO_BUFFER_TYPE") != null {
     return;
   }
   for a in def.attributes {
     if a.hidden && !a.work_buffer && match a.typedef[0] ?? ir::TyVoid { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => false } {
-      v = scope_fn::var(def.variables, a.name);
+      v = scope_fn::var(def_body.variables, a.name);
       if v < 0 {
         return;
       }
-      held = scope_fn::tp(def.variables, v);
+      held = scope_fn::tp(def_body.variables, v);
       ret = def.returned[0] ?? ir::TyVoid;
       if binds::another_record(r.b, held, ret) {
         detail = "the return buffer holds a `{rec_name(r, held)}` where the answer is a `{rec_name(r, ret)}`: the caller's store gets another layout, and its displaced free releases a store the caller owns";
@@ -1301,17 +1367,46 @@ pub fn buffer_answer(r: Run) {
 // `LOFT_RECORDS_NO_PARAMETER_ANSWER=1` stays silent.
 pub fn parameter_answer(r: Run, pts: vector<Pt>) {
   def = r.b.data.definitions[r.d_nr]!;
+  def_body = r.b.data.bodies[r.d_nr]!;
   if binds::hidden_return_buffer_attr(def) == null || !(binds::base(def.returned[0] ?? ir::TyVoid) is TyVector) || own::returns_borrowed_view(def) || env_variable("LOFT_RECORDS_NO_PARAMETER_ANSWER") != null {
     return;
   }
   for p in pts {
     if p.kind == PT_PARAM || p.kind == PT_SLOT {
       for a in def.attributes {
-        if !a.hidden && scope_fn::var(def.variables, a.name) == p.param {
+        if !a.hidden && scope_fn::var(def_body.variables, a.name) == p.param {
           add_finding(r, "parameter-answer", -1, "a return answers a list of the parameter `{var_name(r, p.param)}` where the function delivers into its buffer: the caller releases it");
           return;
         }
       }
+    }
+  }
+}
+
+// `Run::reached_by_value`: is this body one a call through a function value reaches: a lambda, or a function's value
+// body `__vb_…`?
+fn reached_by_value(def: ir::Definition) -> boolean {
+  def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !per_file::is_copied_body(def))
+}
+
+// `Run::list_beside_buffer` (`@FR-O-Buffer`): a body a call through a value reaches answers its vector in the buffer the
+// call hands it, or null — the caller holds one list, and a list of the body's own beside it is released by nobody.
+// `LOFT_RECORDS_NO_LIST_BESIDE_BUFFER=1` stays silent.
+pub fn list_beside_buffer(r: Run, pts: vector<Pt>) {
+  def = r.b.data.definitions[r.d_nr]!;
+  if !reached_by_value(def) || def.returned_ref || binds::hidden_return_buffer_attr(def) == null || !(binds::base(def.returned[0] ?? ir::TyVoid) is TyVector) || env_variable("LOFT_RECORDS_NO_LIST_BESIDE_BUFFER") != null {
+    return;
+  }
+  for p in pts {
+    if p.kind != PT_STORE {
+      continue;
+    }
+    site = skey_site(p.sk);
+    if site < 0 || site >= len(r.sites) || r.sites[site]!.origin_kind != OR_MINT_INTO {
+      detail = "a call through a function value reaches this body, and it answers a list of its own beside the buffer the call handed it: one of the two is never released";
+      r.caller_contract_found += [Finding { kind: "leak", site: site, detail: detail, line: r.line }];
+      add_finding(r, "leak", site, detail);
+      return;
     }
   }
 }

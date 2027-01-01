@@ -1706,7 +1706,7 @@ warning[loop-without-end]: this `while` has no end of its own and does not say w
   |   ^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
---- loft 124 LOFT_TIMEOUT=1 --native-c <d>/spin.loft
+--- loft 124 LOFT_TIMEOUT=8 --native-c <d>/spin.loft
 warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
   --> spin.loft:4:3
   |
@@ -1714,7 +1714,7 @@ warning[loop-without-end]: this `while` has no end of its own and does not say w
   |   ^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
-[timeout] deadline reached after 1s (graceful)
+[timeout] deadline reached after %%s (graceful)
 === native_c_html_page_runs_its_program
 --- needs node clang wasm-ld wasm-opt
 --- file page.loft

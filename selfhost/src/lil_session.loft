@@ -25,7 +25,7 @@ pub const WRONG = 2;
 pub const PAUSED = 3;
 
 // A name an input binds, and the type it declares for it, "" for none.
-struct Bound { name: text, typed: text }
+struct Bound { name: text, typed: text, value: text }
 
 const NAME = "<repl>";
 const BODY = "replmain";
@@ -104,18 +104,18 @@ fn assigns_at(t: text) -> integer {
   -1
 }
 
-// `name = …` or `name: type = …`: the name and the type; null for any other input.
+// `name = …` or `name: type = …`: the name, the type and the value; null for any other input.
 fn binding(t: text) -> vector<text>? {
   at = assigns_at(t);
   if at < 1 { return null; }
   left = t[0..at].trim();
   colon = left.find(":") ?? -1;
   if colon < 0 {
-    return if is_name(left) { [left, ""] } else { null };
+    return if is_name(left) { [left, "", t[at + 1..t.size()].trim()] } else { null };
   }
   name = left[0..colon].trim();
   typed = left[colon + 1..left.size()].trim();
-  if is_name(name) && typed != "" && !typed.starts_with(":") { [name, typed] } else { null }
+  if is_name(name) && typed != "" && !typed.starts_with(":") { [name, typed, t[at + 1..t.size()].trim()] } else { null }
 }
 
 // Every binding at the top level of `t`, as `binding` gives it: the last one of a name.
@@ -127,12 +127,39 @@ fn bindings(t: text) -> vector<Bound> {
     before = -1;
     for o in out { if o.name == b![0]! { before = o#index; } }
     if before < 0 {
-      out += [Bound { name: b![0]!, typed: b![1]! }];
-    } else if b![1]! != "" {
-      out[before] = Bound { name: b![0]!, typed: b![1]! };
+      out += [Bound { name: b![0]!, typed: b![1]!, value: b![2]! }];
+    } else {
+      out[before] = Bound { name: b![0]!, typed: if b![1]! != "" { b![1]! } else { out[before]!.typed }, value: b![2]! };
     }
   }
   out
+}
+
+// Is `name` a variable that held nothing but `null` so far?  It has no type a value could be read at.
+fn only_null(p: Prompt, name: text) -> boolean {
+  only = false;
+  for l in p.lines { if l.name == name { only = l.value == "null" && l.typed == ""; } }
+  only
+}
+
+// The variables whose value has a type.
+fn typed_ones(p: Prompt) -> vector<text> { [for n in variables(p) if !only_null(p, n) { n }] }
+
+// Is `name` one after `made`?
+fn left_null(p: Prompt, name: text, made: const vector<Bound>) -> boolean {
+  for b in made {
+    if b.name == name {
+      return b.value == "null" && b.typed == "" && (!variables(p).contains(name) || only_null(p, name));
+    }
+  }
+  only_null(p, name)
+}
+
+// The value of the session's variable `name` as it is kept, "" for none.
+pub fn value_of(p: Prompt, name: text) -> text {
+  value = "";
+  for l in p.lines { if name != "" && l.name == name { value = l.value; } }
+  value
 }
 
 // ── What is compiled ──
@@ -144,7 +171,7 @@ fn line_source(l: const Line) -> text {
   if l.name == "" { "{ended(l.source)}\n" } else { "{l.name}{if l.typed == "" { "" } else { ": {l.typed}" }} = {ended(l.value)}\n" }
 }
 
-fn lines_in(t: text) -> integer { len(t.split_text("\n")) - 1 }
+fn lines_in(t: text) -> integer { len(t.split("\n")) - 1 }
 
 struct Made {
   source: text,
@@ -282,6 +309,10 @@ fn keep(p: Prompt, ses: lil_debug::Session, input: text, names: const vector<tex
   now: vector<Line> = [];
   bound_here = [for b in made { b.name }];
   for n in names {
+    if left_null(p, n, made) {
+      now += [Line { name: n, typed: "", value: "null", source: "" }];
+      continue;
+    }
     k = lil_debug::kept(ses, n);
     if k == null || k![1]!.starts_with("<") {
       if bound_here.contains(n) || writes(input, n) {
@@ -371,9 +402,9 @@ pub fn started(p: Prompt, typed: text, t: &Turn) -> lil_debug::Session? {
     }
   }
   // An expression shows its value; what has none is run as it stands.
-  ways: vector<text> = if assigns_at(input) >= 0 { [ended(input)] } else { ["{VALUE} =\n{ended(input)}\nprintln(\"{{{VALUE}}}\");", ended(input)] };
+  ways: vector<text> = if assigns_at(input) >= 0 { [ended(input)] } else if is_name(input) && only_null(p, input) { ["println(\"null\");"] } else { ["{VALUE} =\n{ended(input)}\nprintln(\"{{{VALUE}}}\");", ended(input)] };
   for w in ways {
-    at = program(p, w, names);
+    at = program(p, w, [for n in names if !left_null(p, n, made) { n }]);
     if w.starts_with(VALUE) { at.from += 1; }
     why = "";
     wrong: vector<diagnostics::DiagEntry> = [];
@@ -454,7 +485,7 @@ pub fn show_variables(p: Prompt) -> text {
   names = variables(p);
   if len(names) == 0 { return "no variables bound yet\n"; }
   show = "";
-  for n in names { show += "println(\"{n} = {{{n}}}\");\n"; }
+  for n in names { show += if only_null(p, n) { "println(\"{n} = null\");\n" } else { "println(\"{n} = {{{n}}}\");\n" }; }
   m = program(p, show, []);
   why = "";
   wrong: vector<diagnostics::DiagEntry> = [];
@@ -481,11 +512,11 @@ pub fn functions(p: Prompt) -> vector<text> {
 fn whole(p: Prompt) -> lil_debug::Session? {
   why = "";
   wrong: vector<diagnostics::DiagEntry> = [];
-  opened(p, program(p, "", variables(p)), why, wrong)
+  opened(p, program(p, "", typed_ones(p)), why, wrong)
 }
 
 // The session as the front end reads it, for what a name in it is.
-pub fn reading(p: Prompt) -> el::El { lil_test_run::read_in_memory(p.std, program(p, "", variables(p)).source, NAME, p.lib_dirs, p.project, telling: false) }
+pub fn reading(p: Prompt) -> el::El { lil_test_run::read_in_memory(p.std, program(p, "", typed_ones(p)).source, NAME, p.lib_dirs, p.project, telling: false) }
 
 // Another session of the same loft, which has `source` and nothing else.
 pub fn aside(p: Prompt, source: text) -> Prompt {

@@ -1,0 +1,113 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — a store read over `http` and `https` (@F40): the certificates loft trusts are those of the machine, with
+// `SSL_CERT_FILE` in their place as for curl; a certificate that is not trusted, or names another address, lets no
+// request across; and a paged load reads the pages it needs by range.
+//
+// CHANNEL: the program's lines, its error output, and what the server saw: a request it saw crossed the handshake,
+// and the bytes it sent say whether the image crossed whole.
+// Each case is a program of its own, for the certificates are read once; the programs of one server run at one time.
+// The server is Python with its `ssl`; the tests stop at their first line where there is no bash or no such Python.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib selfhost/src --no-warnings
+use served;
+use process;
+use said;
+
+// Ids `7 i` with `val` `3 i + 1`: 8638 is record 1234, 699993 the last, 700 to 770 are the records 100 to 110, whose
+// `val`s are 3 · 1155 + 11 together, and 5439 is record 777.
+const PAGED = `struct Rec {{ id: integer, val: integer, name: text }}
+fn main() {{
+  base = env_variable("BASE") ?? "";
+  if base == "" {{
+    h: hash<Rec[id]> = [];
+    s: sorted<Rec[id]> = [];
+    for i in 0..100000 {{
+      h += [Rec {{ id: 7 * i, val: 3 * i + 1, name: "n{{i}}" }}];
+      s += [Rec {{ id: 7 * i, val: 3 * i + 1, name: "n{{i}}" }}];
+    }}
+    println("WROTE {{store_persist_copy(h, "big.store")}} {{store_persist_copy(s, "sorted.store")}}");
+    return;
+  }}
+  url = "{{base}}/big.store";
+  one: hash<Rec[id]> = [];
+  hit = store_load_key(one, url, 8638);
+  miss = store_load_key(one, url, 5);
+  r = one[8638];
+  shown = if r == null {{ "null" }} else {{ "{{r.val}} {{r.name}}" }};
+  println("KEY hit={{hit}} miss={{miss}} rec={{shown}} len={{len(one)}}");
+  many: hash<Rec[id]> = [];
+  n = store_load_keys(many, url, [0, 70, 699993, 700000]);
+  last = many[699993];
+  lv = if last == null {{ "null" }} else {{ "{{last.val}} {{last.name}}" }};
+  println("KEYS n={{n}} last={{lv}}");
+  ordered: sorted<Rec[id]> = [];
+  got = store_load_range(ordered, "{{base}}/sorted.store", 700, 770);
+  sum = 0;
+  for e in ordered {{ sum += e.val; }}
+  println("RANGE n={{got}} sum={{sum}}");
+  lazy: hash<Rec[id]> = [];
+  bound = store_bind_lazy(lazy, url);
+  l = lazy[5439];
+  ls = if l == null {{ "null" }} else {{ "{{l.val}} {{l.name}}" }};
+  println("LAZY bound={{bound}} rec={{ls}} error={{store_lazy_error(lazy)}}");
+}}
+`;
+
+fn answers(r: served::Case, what: text) {
+  for want in ["KEY hit=true miss=false rec=3703 n1234 len=1\n", "KEYS n=3 last=299998 n99999\n", "RANGE n=11 sum=3476\n", "LAZY bound=true rec=2332 n777 error=\n"] {
+    assert(r.out.contains(want), "{what}: `{want}` in {r}");
+  }
+}
+
+fn test_a_paged_load_reads_its_pages_by_range() {
+  if !served::ready() { return; }
+  d = served::made(PAGED, "WROTE true true");
+  image = file("{d}/big.store").size;
+  for tls in [false, true] {
+    for r in served::asked(d, served::Server { tls: tls }, served::on_both()) {
+      backend = served::BACKENDS[r#index]!;
+      answers(r, "{backend} tls={tls}");
+      sent = 0;
+      asks = 0;
+      for l in r.seen {
+        words = l.split(' ');
+        if words[0] != "/big.store" { continue; }
+        asks += 1;
+        assert(words[1] != "-", "{backend} tls={tls}: served::asked whole: {l}");
+        sent += words[2]! as integer? ?? 0;
+      }
+      // Five questions take about 1.2 to 1.6 MB of its 5.8, by where the hash puts the records.
+      assert(asks > 0 && sent * 2 < image, "{backend} tls={tls}: {sent} of {image} bytes in {asks} requests");
+    }
+  }
+  // A host that knows no ranges sends the whole image, and the answers are the same.
+  for r in served::asked(d, served::Server { ranges: false }, served::on_both()) { answers(r, "{served::BACKENDS[r#index]} without ranges"); }
+  served::dropped(d);
+}
+
+fn test_a_paged_load_says_what_it_does_not_trust() {
+  if !served::ready() { return; }
+  d = served::made(PAGED, "WROTE true true");
+  for r in served::asked(d, served::Server { tls: true }, served::on_both(trusted: false)) {
+    backend = served::BACKENDS[r#index]!;
+    assert(len(r.seen) == 0, "{backend}: {r}");
+    assert(r.out.contains("KEY hit=false miss=false rec=null len=0") && r.out.contains("RANGE n=0 sum=0"), "{backend}: {r}");
+    assert(r.err.contains("could not be fetched") && !r.err.contains("no layout sidecar"), "{backend}: {r}");
+  }
+  kept = file("{d}/big.store.dschema").content() ?? "";
+  assert(kept != "" && delete("{d}/big.store.dschema").ok(), "the sidecar was there");
+  for r in served::asked(d, served::Server {}, served::on_both()) {
+    assert(r.out.contains("KEY hit=false") && r.err.contains("no layout sidecar"), "{served::BACKENDS[r#index]}: {r}");
+  }
+  _ = file("{d}/big.store.dschema").write(kept);
+  x = "x";
+  for _ in 0..17 { x += x; }
+  _ = file("{d}/big.store").write(x);
+  for r in served::asked(d, served::Server {}, served::on_both()) {
+    backend = served::BACKENDS[r#index]!;
+    assert(r.out.contains("KEY hit=false") && r.err.contains("it cannot be opened as a paged source"), "{backend}: {r}");
+    assert(r.out[r.out.find("LAZY") ?? 0..].contains("does not begin with the store signature"), "{backend}: {r}");
+  }
+  served::dropped(d);
+}

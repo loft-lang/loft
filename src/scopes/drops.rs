@@ -1344,6 +1344,16 @@ fn rebuild_releases_displaced(function: &Function, data: &Data, v: u16) -> bool 
 /// droppable capture's elements?  Read off the cascade's body as synthesized, before the scope
 /// pass prunes it.
 fn closure_cascade_has_hooks(data: &Data, d: u32) -> bool {
+    cascade_does_more(data, d, &[])
+}
+
+/// [`closure_cascade_has_hooks`], the release of a captured closure not counted: what that one
+/// runs is its own record's to say.
+pub(crate) fn closure_runs_hooks(data: &Data, d: u32) -> bool {
+    cascade_does_more(data, d, &[data.def_nr("OpDropFnRef")])
+}
+
+fn cascade_does_more(data: &Data, d: u32, beside: &[u32]) -> bool {
     let cascade = data.drop_cascade_nr(d);
     if cascade == u32::MAX {
         return false;
@@ -1355,9 +1365,10 @@ fn closure_cascade_has_hooks(data: &Data, d: u32) -> bool {
         data.def_nr("OpStoreLive"),
     ];
     let mut hooks = false;
-    data.def(cascade).code().walk(&mut |n| {
+    data.body(cascade).code().walk(&mut |n| {
         if let Value::Call(op, _) = n.unspan()
             && !release_only.contains(op)
+            && !beside.contains(op)
         {
             hooks = true;
         }

@@ -11,6 +11,7 @@
 use scratch;
 use ir;
 use crt;
+use crt_os;
 use diagnostics;
 use lil_debug;
 use lil_manifest;
@@ -89,7 +90,8 @@ fn report(e: Engine, why: text, out: &vector<text>) {
   }
   for t in lil_debug::traced(e.ses!) { out += [output("trace", t)]; }
   if !stands(e) {
-    error = if e.ses!.s.fault == "" { "" } else { "\"error\":{said("{e.ses!.s.fault} at {lil_debug::fault_place(e.ses!)}")}" };
+    // (A program that ends itself has no error.)
+    error = if e.ses!.s.fault == "" || e.ses!.s.fault.starts_with("exit(") { "" } else { "\"error\":{said("{e.ses!.s.fault} at {lil_debug::fault_place(e.ses!)}")}" };
     lil_debug::close(e.ses!);
     out += [event("terminated", error)];
     return;
@@ -333,11 +335,13 @@ fn save(e: Engine, id: integer, at: text, content: text) -> text {
 
 // A file with the world the running program described, "" when it runs no more or never did.
 fn running_world(e: Engine) -> text {
-  if e.world == "" || e.game == null || !e.game!.alive() { return ""; }
+  if e.world == "" || e.game == null { return ""; }
   t = file(e.world).content() ?? "";
-  // (Its first line names the program that wrote it.)
+  // (Its first line names the program that wrote it: the one started here, or the build that took over from it.)
+  head = "loft-world pid=";
   cut = t.find("\n") ?? -1;
-  if !t.starts_with("loft-world pid=") || cut < 0 { return ""; }
+  if !t.starts_with(head) || cut < 0 { return ""; }
+  if !e.game!.alive() && !crt_os::pid_alive(t[size(head)..cut].trim() as integer? ?? 0) { return ""; }
   at = "{e.world}.now";
   if file(at).write(t[cut + 1..t.size()]).ok() { at } else { "" }
 }

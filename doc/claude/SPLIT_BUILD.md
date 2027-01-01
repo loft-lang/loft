@@ -6,8 +6,8 @@
 Two ways a development build of a native program spends less of its time in the C compiler: the
 split build writes one C unit per source file and compiles only the units whose C changed; the
 per-file build also runs the compiler's front end per file, so an edit to one library file parses
-that file alone.  Both are for the edit–build–test loop.  `--ship`, a hosted unit, a page and a
-wasm module always build one unit.  The C backend itself: [C_BACKEND.md](C_BACKEND.md).
+that file alone.  Both are for the edit–build–test loop.  A hosted unit, a page and a wasm module
+always build one unit, and so does `--ship` unless it is asked for a number of them.  The C backend itself: [C_BACKEND.md](C_BACKEND.md).
 
 ## The split build: one unit per source file
 
@@ -16,8 +16,8 @@ change.  `LOFT_C_UNITS=1` writes one C unit per `.loft` file, plus a shared unit
 the cold runtime.  The C driver compiles each unit to an object and links the objects
 (`src/c/units.rs`, `c_driver::split_build`).  It is for DEVELOPMENT passes.  It gives up
 inlining between files and whole-program optimisation (`-flto`), so a program built this way
-can run somewhat slower.  `--ship`, a hosted unit, a page and a wasm module always build one
-unit, whatever the switch says.
+can run somewhat slower.  `--ship`, a hosted unit, a page and a wasm module build one unit with
+`LOFT_C_UNITS=1` too.
 
 - **What a unit holds:** its file's functions, and only the head items it names: types,
   tables, constants and prototypes, and what those name in turn.  Every unit carries the hot
@@ -57,8 +57,11 @@ unit, whatever the switch says.
   GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`).
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
   line per phase: the library front ends, the program's parse, the facts its headers carry, its
-  scope pass, its lints, its headers, its bytecode, the writing of its C, the C compiles and the
-  link.  Each part of the program begins where the one before it ended, so the lines together
+  scope pass, its lints, its headers, the program closed (the whole-program rewrites, the types
+  its bodies mint, its constants), the writing of its C, the C compiles and the link.  A run that
+  listens to the bytecode generator (`compile::generation_is_observed`) generates the bytecode
+  too, and its line says `bytecode` instead.  So does one with a function whose
+  frame could pass 64 KiB, inside `program closed`: the generator measures it (@C149).  Each part of the program begins where the one before it ended, so the lines together
   are the total.  Each gives the phase's wall time, how many processes it ran and how many at
   once, the sum of their wall times (its ratio to the phase's is what running them side by side gained),
   their processor time, the largest peak resident size and the slowest process, and what was
@@ -66,6 +69,11 @@ unit, whatever the switch says.
   the whole build's wall time and the loft process's own processor time and peak.  On a first
   per-file build the library line says none ran: one front end reads every file.  Compare
   widths with `LOFT_C_UNITS_JOBS` (`src/build_times.rs`).
+- **A shipped program too large for the machine:** the C compiler's memory follows the size of
+  its unit, about 130 MB for each MB of C at `-O3`.  `--ship` with `LOFT_C_UNITS=<n>`, 2 or more,
+  divides the files over `n` units of about one size (`units::in_parts`).  Each is compiled as
+  `--ship` compiles, and nothing is inlined between them.  `scripts/ship_compare.py` builds
+  `lil_elab` so, and its table names the units.
 - **Switches:** `LOFT_C_UNITS=1` turns it on.  `LOFT_C_UNITS_JOBS=<n>` sets how many units
   compile at once (default 4, largest first); a single large build sets it to its cores.
 - **Guards:** `units::tests` (the cut, the linkage, the state check),
@@ -171,6 +179,8 @@ names agree with every other unit's.
   | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; an edit of the type's own file builds every file again where the hook is the program's |
   | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
   | a closure record beside a fn field | the file that assigns the lambda | refused: the program is built whole (`c::layout_from_another_file`) |
+  | the body a call through a value hands a closure to | the file of the function the value names | that file always writes the version that owns them, its header names it, and the dispatcher in the link unit calls it (`Definition::is_owning_version`) |
+  | the record behind an untyped `reference` that is stored or loaded | the caller, in any file | the link unit tells the store's sidecar by its type (`c::sidecar_chooser`) |
   | type numbers, function values, dispatchers | the program | constants the link unit defines (`src/c/link.rs`) |
   | a function no one file owns | the files that reach it | copies compared (`check_copies`) |
 

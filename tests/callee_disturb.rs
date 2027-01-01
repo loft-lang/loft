@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: the guard flips a Rust-writer switch to restore the defect it catches — its `--native` runs as `--native-rust` until then.
 //! @PLN164 C3 (`@FR-B-Disturb`, `@FR-B-View`) — A DISTURBANCE ONE FRAME DOWN IS A DISTURBANCE:
 //! a container a CALLEE grows or removes from ends the place a caller's view names, so the view
 //! materialises exactly as it does when the same statement is written inline.
@@ -830,4 +829,53 @@ fn a_constant_that_equals_a_functions_number_takes_no_function() {
         );
     }
     loft::file_access::remove_dir_all(&dir).ok();
+}
+
+/// `@FR-B-Copy`, `@FR-B-View` — a call that is handed a function value ends a plain bind's view
+/// only where some body below it RUNS one (`runs_unseen_code`): `count` reads the record that
+/// holds it, `run` calls it.  A copy more or less changes no answer here, so the trace is read.
+/// @falsified-at the answer left out of `copy_events::runs_foreign_code`: `reads_count` and
+/// `reads_below` copy as well.
+const HELD_FUNCTION: &str = r#"
+struct Item { n: integer }
+struct Shelf { items: vector<Item> }
+struct Later { f: fn(integer), n: integer }
+fn run(l: Later) { l.f(l.n); }
+fn count(l: Later) -> integer { l.n }
+fn below(l: Later) -> integer { count(l) }
+fn reads_count(s: Shelf, l: Later) -> integer { x = s.items[0]!; a = count(l); x.n + a }
+fn reads_below(s: Shelf, l: Later) -> integer { x = s.items[0]!; a = below(l); x.n + a }
+fn reads_run(s: Shelf, l: Later) -> integer { x = s.items[0]!; run(l); x.n }
+fn main() {
+  s = Shelf { items: [Item { n: 1 }] };
+  l = Later { f: fn(n: integer) { s.items[0].n = n; }, n: 77 };
+  println("{reads_count(s, l)} {reads_below(s, l)} {reads_run(s, l)} {s.items[0]!.n}");
+}
+"#;
+
+#[test]
+fn a_callee_that_only_holds_a_function_value_costs_no_copy() {
+    let dir = std::env::temp_dir().join("loft_held_function_value");
+    loft::file_access::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("held_function.loft");
+    loft::file_access::write(&path, HELD_FUNCTION).expect("write program");
+    let out = loft()
+        .arg("--interpret")
+        .arg(&path)
+        .env("LOFT_TRACE_DISTURB", "1")
+        .output()
+        .expect("spawn loft");
+    let err = String::from_utf8_lossy(&out.stderr);
+    // 1 + 77 twice; `run` writes 77 after the bind of `reads_run`, which keeps its 1.
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "78 78 1 77",
+        "{err}"
+    );
+    let copied: Vec<&str> = err
+        .lines()
+        .filter_map(|l| l.strip_prefix("[materialise] "))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(copied, ["reads_run"], "{err}");
 }

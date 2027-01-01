@@ -44,15 +44,16 @@ impl Run<'_> {
             return None;
         }
         let def = self.data.def(self.d_nr);
+        let def_body = self.data.body(self.d_nr);
         let a = def.hidden_return_buffer_attr()?;
-        let v = def.variables.var(def.attributes[a].var_name());
+        let v = def_body.variables.var(def.attributes[a].var_name());
         // A cleared collection holds no element, so its cascade runs no hook.
         (v != u16::MAX
             && matches!(
-                def.variables.tp(v).base(),
+                def_body.variables.tp(v).base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             )
-            && self.data.release_cascade_nr(def.variables.tp(v)) != u32::MAX)
+            && self.data.release_cascade_nr(def_body.variables.tp(v)) != u32::MAX)
             .then_some(v)
     }
 
@@ -174,7 +175,7 @@ impl Run<'_> {
         {
             return;
         }
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let rows = crate::scopes::droppable_par_rows(body, function, self.data);
         if rows.is_empty() {
             return;
@@ -302,7 +303,7 @@ impl Run<'_> {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PLACE_TAKEN").is_some()) {
             return;
         }
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let held: Vec<Pt> = held.iter().copied().collect();
         let (Some(w), Some(q), &[Pt::Store(k)]) = (
             Self::first_var(args, 0),
@@ -445,7 +446,7 @@ impl Run<'_> {
         let Some(x) = Self::first_var(args, 0) else {
             return;
         };
-        let tp = self.data.def(self.d_nr).variables.tp(x);
+        let tp = self.data.body(self.d_nr).variables.tp(x);
         // What a closure's record releases is its captures' question (`@FR-L-CapOwn`).
         let record = match tp.base() {
             Type::Reference(t, _) | Type::Enum(t, true, _) => *t,
@@ -482,7 +483,7 @@ impl Run<'_> {
         if !self.elements_owed_on() || self.data.is_drop_function(self.d_nr) {
             return;
         }
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let link = |a: Option<&Value>| match a.map(Value::unspan) {
             Some(Value::Var(q)) if matches!(vars.tp(*q).base(), Type::RefVar(_)) => Some(*q),
             _ => None,
@@ -530,11 +531,12 @@ impl Run<'_> {
             return None;
         }
         let def = self.data.def(self.d_nr);
+        let def_body = self.data.body(self.d_nr);
         let a = def.hidden_return_buffer_attr()?;
-        let v = def.variables.var(def.attributes[a].var_name());
+        let v = def_body.variables.var(def.attributes[a].var_name());
         (v != u16::MAX
-            && matches!(def.variables.tp(v).base(), Type::Vector(_, _))
-            && self.data.release_cascade_nr(def.variables.tp(v)) != u32::MAX)
+            && matches!(def_body.variables.tp(v).base(), Type::Vector(_, _))
+            && self.data.release_cascade_nr(def_body.variables.tp(v)) != u32::MAX)
             .then_some(v)
     }
 

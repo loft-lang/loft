@@ -33,7 +33,7 @@ pub fn vr_ptr_params(x: Cx, d: integer) -> vector<integer> {
   if (env_variable("LOFT_NO_VR_PTR") ?? "0") != "0" || d < 0 || d >= len(x.b.data.definitions) {
     return out;
   }
-  def = x.b.data.definitions[d]!;
+  def = x.b.data.bodies[d]!;
   // A definition without a body reads nothing, as `vr_param_read_only` reads a null body.
   body = if len(def.code) == 0 { ir::NdNull } else { def.code[0]! };
   // An `__apv` twin's call site writes its own arguments: such a function keeps every value

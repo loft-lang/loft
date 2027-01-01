@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a program answers the same with each rewrite of the compiled form and with its switch off, and under the checks that name a stale hold (@FR-R-Switch).
+// The cases are `said/calls_states.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: what each run prints, and which holds stand in the C of three programs.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_a_program_answers_the_same_in_every_state() { called::holds("calls_states", 21); }

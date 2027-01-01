@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // Where a unit's runtime ends; the program's own functions after it are reported.
-pub RUNTIME_END = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
+pub RUNTIME_END = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n#if defined(_WIN32) && defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic ignored \"-Wattributes\"\n#endif\n";
 
 // @PLN91 strand 12 — the C generator in loft: the tidy pass
 // (doc/claude/plans/91-self-host/12-c-generator.md).
@@ -149,6 +149,61 @@ fn mentions_ident(body: text, want: text) -> boolean {
     }
   }
   false
+}
+
+// How often `body` names identifier `want` outside literals, comments, and numbers.
+fn count_ident_line(body: text, want: text) -> integer {
+  if body.find(want) == null {
+    return 0;
+  }
+  total = 0;
+  n = body.size();
+  wn = want.size();
+  if wn == 0 || n < wn {
+    return 0;
+  }
+  i = 0;
+  #decreases n - i
+  while i < n {
+    c = body.byte_at(i);
+    if c == 34 || c == 39 {
+      i += 1;
+      #decreases n - i
+      while i < n && body.byte_at(i) != c {
+        if body.byte_at(i) == 92 {
+          i += 1;
+        }
+        i += 1;
+      }
+      i += 1;
+    } else if c == 47 && body.byte_at(i + 1) == 42 {
+      i += 2;
+      #decreases n - (i + 1)
+      while i + 1 < n && !(body.byte_at(i) == 42 && body.byte_at(i + 1) == 47) {
+        i += 1;
+      }
+      i += 2;
+    } else if c == 47 && body.byte_at(i + 1) == 47 {
+      while i < n && body.byte_at(i) != 10 {
+        i += 1;
+      }
+    } else if alpha(c) || c == 95 {
+      s = i;
+      while i < n && word(body.byte_at(i)) {
+        i += 1;
+      }
+      if i - s == wn && body[s..i] == want {
+        total += 1;
+      }
+    } else if digit(c) {
+      while i < n && (word(body.byte_at(i)) || body.byte_at(i) == 46) {
+        i += 1;
+      }
+    } else {
+      i += 1;
+    }
+  }
+  total
 }
 
 fn is_ident(s: text) -> boolean {
@@ -532,7 +587,7 @@ fn tidy_once(params: vector<text>, body: text) -> text {
 // The parameters of the signature `l` between its parentheses at `open` and `close`, as
 // `"T name"` each; `void` and a function pointer are none.
 fn params_of(l: text, open: integer, close: integer) -> vector<text> {
-  [for p in l[open + 1..close].split_text(", ") if p != "void" && p != "" && !p.contains("(") { p }]
+  [for p in l[open + 1..close].split(", ") if p != "void" && p != "" && !p.contains("(") { p }]
 }
 
 // The line after `from` that is `}` alone, or null.
@@ -604,7 +659,7 @@ fn ref_params_copied(sig: text, open: integer, close: integer, params: vector<te
     return "{sig}\n{body}";
   }
   list: vector<text> = [];
-  for p in sig[open + 1..close].split_text(", ") {
+  for p in sig[open + 1..close].split(", ") {
     n = strip_prefix(p, "loft_ref ");
     if n != null && copied.contains(n) {
       list += ["loft_ref {n}__in"];
@@ -665,67 +720,98 @@ pub fn drop_unnamed(program: text, runtime_end: text) -> text {
   drop_unnamed_keeping(program, runtime_end, [])
 }
 
+fn decl_counts_of(part: text) -> hash<Count[name]> {
+  decls: hash<Count[name]> = [];
+  for l in lines_of(part) {
+    d = defined_name(l) ?? continue;
+    bump(decls, d.name);
+  }
+  decls
+}
+
+fn drop_unnamed_round(
+  written: text,
+  rt_counts: hash<Count[name]>,
+  rt_decls: hash<Count[name]>,
+  keep: vector<text>,
+  changed_out: &boolean,
+) -> text {
+  counts = identifier_counts(written);
+  lines = lines_of(written);
+  // How many lines of the written section define or declare each name: those are no use of it.
+  decls: hash<Count[name]> = [];
+  for l in lines {
+    d = defined_name(l) ?? continue;
+    bump(decls, d.name);
+  }
+  // A function's mentions inside its own body (it calls itself) are no use of it either.
+  own: hash<Count[name]> = [];
+  k = 0;
+  #decreases len(lines) - k
+  while k < len(lines) {
+    d = defined_name(lines[k]!);
+    end = if d != null && d.opens { closing(lines, k + 1) } else { null };
+    if d != null && end != null {
+      inside = 0;
+      for m in k + 1..end {
+        inside += count_ident_line(lines[m]!, d.name);
+      }
+      if inside > 0 {
+        e = &own[d.name];
+        if e == null {
+          own += [Count { name: d.name, n: inside }];
+        } else {
+          e.n += inside;
+        }
+      }
+      k = end + 1;
+      continue;
+    }
+    k += 1;
+  }
+  out = "";
+  changed = false;
+  i = 0;
+  #decreases len(lines) - i
+  while i < len(lines) {
+    l = lines[i]!;
+    d = defined_name(l);
+    unused = d != null && d.name != "main" && !keep.contains(d.name)
+      && count_of(rt_counts, d.name) + count_of(counts, d.name)
+        <= count_of(rt_decls, d.name) + count_of(decls, d.name) + count_of(own, d.name);
+    if d != null && unused && d.opens {
+      changed = true;
+      i = (closing(lines, i + 1) ?? i) + 1;
+      // The blank line the function was written after goes with it.
+      if out.ends_with("\n\n") {
+        out = out[0..out.size() - 1];
+      }
+    } else if unused {
+      changed = true;
+      i += 1;
+    } else {
+      out += l;
+      if i + 1 < len(lines) {
+        out += "\n";
+      }
+      i += 1;
+    }
+  }
+  changed_out = changed;
+  out
+}
+
 // @PLN249 keeps each function named in `keep`: files this per-file build does not see call the unit
 pub fn drop_unnamed_keeping(program: text, runtime_end: text, keep: vector<text>) -> text {
   found = program.find(runtime_end) ?? return program;
   at = found + runtime_end.size();
   runtime = program[0..at];
   written = program[at..program.size()];
+  rt_counts = identifier_counts(runtime);
+  rt_decls = decl_counts_of(runtime);
   for _ in 0..8 {
-    all = "{runtime}{written}";
-    counts = identifier_counts(all);
-    lines = lines_of(written);
-    // How many lines of the program define or declare each name: those are no use of it.
-    decls: hash<Count[name]> = [];
-    for l in lines_of(all) {
-      d = defined_name(l) ?? continue;
-      bump(decls, d.name);
-    }
-    // A function's mentions inside its own body (it calls itself) are no use of it either.
-    own: hash<Count[name]> = [];
-    k = 0;
-    #decreases len(lines) - k
-    while k < len(lines) {
-      d = defined_name(lines[k]!);
-      end = if d != null && d.opens { closing(lines, k + 1) } else { null };
-      if d != null && end != null {
-        inside = count_of(identifier_counts(lines[k + 1..end].join("\n")), d.name);
-        for _ in 0..inside {
-          bump(own, d.name);
-        }
-        k = end + 1;
-        continue;
-      }
-      k += 1;
-    }
-    out = "";
     changed = false;
-    i = 0;
-    #decreases len(lines) - i
-    while i < len(lines) {
-      l = lines[i]!;
-      d = defined_name(l);
-      unused = d != null && d.name != "main" && !keep.contains(d.name)
-        && count_of(counts, d.name) <= count_of(decls, d.name) + count_of(own, d.name);
-      if d != null && unused && d.opens {
-        changed = true;
-        i = (closing(lines, i + 1) ?? i) + 1;
-        // The blank line the function was written after goes with it.
-        if out.ends_with("\n\n") {
-          out = out[0..out.size() - 1];
-        }
-      } else if unused {
-        changed = true;
-        i += 1;
-      } else {
-        out += l;
-        if i + 1 < len(lines) {
-          out += "\n";
-        }
-        i += 1;
-      }
-    }
-    written = out;
+    written = drop_unnamed_round(written, rt_counts, rt_decls, keep, changed);
     if !changed {
       break;
     }

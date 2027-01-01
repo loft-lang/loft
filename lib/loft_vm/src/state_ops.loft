@@ -382,7 +382,7 @@ pub fn tell_strict(self: state::State) {
   parts: vector<integer> = [for _ in 0..crt::STRICT_PARTS { 0 }];
   #ends "the runtime keeps a bounded list and each step takes one off it"
   while crt::strict_take(parts) {
-    eprintln("[strict-store] USE AFTER FREE (access) store #{parts[0] ?? 0} type={self.types[parts[3] ?? -1]?.name ?? "?"} rec={parts[1] ?? 0} pos={parts[2] ?? 0}");
+    eprintln("[strict-store] USE AFTER FREE (access) store #{parts[0] ?? 0} type={self.types[parts[3] ?? -1].name ?? "?"} rec={parts[1] ?? 0} pos={parts[2] ?? 0}");
     eprintln("  created {self.place_of(parts[4] ?? 0)}");
     eprintln("  freed   {self.place_of(parts[5] ?? 0)}");
     eprintln("  access  {self.place_of(parts[6] ?? 0)}");
@@ -403,7 +403,7 @@ fn field_at(self: state::State, tp: integer, name: text) -> integer {
 fn field_wide(self: state::State, tp: integer, name: text) -> boolean {
   for f in types::record_fields(self.types, tp) {
     if f.name == name {
-      return (self.types[f.content]?.size ?? 8) == 8;
+      return (self.types[f.content].size ?? 8) == 8;
     }
   }
   true
@@ -446,7 +446,7 @@ pub fn reflect_push(self: state::State, kt: integer) {
   put_int_at(s, r, p, self.field_at(ti, "size"), self.field_wide(ti, "size"), if known { self.types[kt]?.size ?? 0 } else { 0 });
   crt::set_w(crt::W_BYTE, s, r, p, self.field_at(ti, "collection"), 0, if known { types::reflect_collection(self.types, kt) } else { 1 });
   elem = if known { types::reflect_element(self.types, kt) } else { null };
-  crt::set_text(s, r, p, self.field_at(ti, "element"), if elem == null { "" } else { self.types[elem!]?.name ?? "#{elem!}" });
+  crt::set_text(s, r, p, self.field_at(ti, "element"), if elem == null { "" } else { self.types[elem!].name ?? "#{elem!}" });
   if known {
     fields = types::record_fields(self.types, kt);
     if (types::reflect_kind(self.types, kt) == 8 || types::reflect_kind(self.types, kt) == 10) {
@@ -458,7 +458,7 @@ pub fn reflect_push(self: state::State, kt: integer) {
         er = self.lio[1] ?? 0;
         ep = self.lio[2] ?? 0;
         crt::set_text(es, er, ep, self.field_at(fi, "name"), f.name);
-        crt::set_text(es, er, ep, self.field_at(fi, "type_name"), self.types[f.content]?.name ?? "#{f.content}");
+        crt::set_text(es, er, ep, self.field_at(fi, "type_name"), self.types[f.content].name ?? "#{f.content}");
         put_int_at(es, er, ep, self.field_at(fi, "position"), self.field_wide(fi, "position"), f.position);
         crt::set_w(crt::W_BYTE, es, er, ep, self.field_at(fi, "kind"), 0, types::reflect_kind(self.types, f.content));
         crt::set_w(crt::W_BYTE, es, er, ep, self.field_at(fi, "nullable"), 0, if f.nullable { 1 } else { 0 });
@@ -587,7 +587,7 @@ fn field_value_push(self: state::State, vs: integer, vr: integer, vp: integer, k
   iw = self.field_wide(fv, "i");
   crt::set_w(crt::W_BYTE, s, r, p, self.field_at(fv, "kind"), 0, kind);
   put_int_at(s, r, p, self.field_at(fv, "i"), iw, 0);
-  crt::set_float(s, r, p, self.field_at(fv, "f"), 0.0, (self.types[types::record_fields(self.types, fv)[self.field_index(fv, "f")]?.content ?? 3]?.size ?? 8) == 4);
+  crt::set_float(s, r, p, self.field_at(fv, "f"), 0.0, (self.types[types::record_fields(self.types, fv)[self.field_index(fv, "f")].content ?? 3].size ?? 8) == 4);
   is_null = false;
   if kind != 14 {
     iv: integer? = 0;
@@ -642,7 +642,7 @@ fn field_value_push(self: state::State, vs: integer, vr: integer, vp: integer, k
     if !is_null {
       put_int_at(s, r, p, self.field_at(fv, "i"), iw, if isfloat || istext { 0 } else { iv ?? 0 });
       if isfloat {
-        crt::set_float(s, r, p, self.field_at(fv, "f"), flv, (self.types[types::record_fields(self.types, fv)[self.field_index(fv, "f")]?.content ?? 3]?.size ?? 8) == 4);
+        crt::set_float(s, r, p, self.field_at(fv, "f"), flv, (self.types[types::record_fields(self.types, fv)[self.field_index(fv, "f")].content ?? 3].size ?? 8) == 4);
       }
       if istext {
         crt::set_text(s, r, p, self.field_at(fv, "t"), tv);
@@ -751,7 +751,7 @@ pub fn stack_trace(self: state::State) {
       filepos = f.position;
     } else if f.name == "line" {
       lpos = f.position;
-      lwide = (self.types[f.content]?.size ?? 8) == 8;
+      lwide = (self.types[f.content].size ?? 8) == 8;
     }
   }
   vt = self.type_nr("vector<StackFrame>");
@@ -978,7 +978,7 @@ pub fn fill_keyed(self: state::State, parent: state::DbRef, src: state::DbRef, r
   self.load_table();
   elem = self.fact(state::F_CONTENT, tp);
   if elem == null {
-    self.stop("not carried: a fill of {self.types[tp]?.name ?? "a collection"}");
+    self.stop("not carried: a fill of {self.types[tp].name ?? "a collection"}");
     return;
   }
   place = parent.pos;

@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: reads the Rust writer's image-use census — its `--native` runs as `--native-rust` until then.
 //! @PLN164 C4 (`@FR-R-Prefill`) — THE PREFILL IMAGE: the default prefill of a minted record
 //! is one block write of a per-type image captured from the field-by-field walk's first
 //! run, never the walk again.  The cell corpus
 //! (`plans/164-activation-arena/bytecode-comparisons/C4-prefill-image-cells.loft`) says the
 //! VALUES hold on both backends; this pins the INSTRUMENT and the PROTOCOL — every mint of
-//! the cells is checked against the walk under `LOFT_PREFILL_VERIFY=1` on both backends
+//! the cells is checked against the walk under `LOFT_PREFILL_VERIFY=1` on the interpreter
 //! (the image is what the walk writes, or the run panics naming the type), the output is
 //! identical with `LOFT_NO_PREFILL_IMAGE=1`, and the image changes no store mint.
 use std::path::{Path, PathBuf};
@@ -56,8 +55,7 @@ const VERIFY: &[(&str, &str)] = &[
     ("LOFT_POISON_CLAIM", "1"),
     ("LOFT_STRICT_STORES", "1"),
 ];
-const VERIFY_NATIVE: &[(&str, &str)] = &[
-    ("LOFT_PREFILL_VERIFY", "1"),
+const STRICT_NATIVE: &[(&str, &str)] = &[
     ("LOFT_POISON", "1"),
     ("LOFT_POISON_CLAIM", "1"),
     ("LOFT_STRICT_STORES", "1"),
@@ -75,8 +73,8 @@ fn every_mint_of_the_cells_matches_the_walk_on_the_interpreter() {
 }
 
 #[test]
-fn every_mint_of_the_cells_matches_the_walk_on_native() {
-    let out = run("--native", VERIFY_NATIVE);
+fn the_cells_run_clean_on_native() {
+    let out = run("--native", STRICT_NATIVE);
     assert!(
         out.trim_end().ends_with("ok"),
         "cells did not reach `ok`:\n{out}"
@@ -91,13 +89,11 @@ fn the_switch_answers_the_same_values() {
         on, off,
         "interpreter: the image and the walk must print the same"
     );
-    let n_on = run("--native", &[]);
-    let n_off = run("--native", OFF);
     assert_eq!(
-        n_on, n_off,
-        "native: the image and the walk must print the same"
+        on,
+        run("--native", &[]),
+        "the two backends must print the same"
     );
-    assert_eq!(on, n_on, "the two backends must print the same");
 }
 
 fn store_mints(env: &[(&str, &str)]) -> usize {

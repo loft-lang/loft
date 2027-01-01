@@ -680,6 +680,9 @@ pub(crate) struct CaptureBuilds {
     /// the field again and release the record it replaces, so that record ends before the frame
     /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
     pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
+    /// loft#3642 — the closure record LOCALS the body never builds a record in: what the first
+    /// reading of a literal the parser reads twice left behind.  They took no store over.
+    pub(crate) never_built: crate::fxhash::FxHashSet<u16>,
     /// `(record, capture)`: a record that stays in the frame over a local that another record,
     /// which may leave, captured too (`scopes::capture_adoption::stays_beside_a_leaver`).
     pub(crate) stays_beside_a_leaver: crate::fxhash::FxHashSet<(u32, u16)>,
@@ -1951,6 +1954,20 @@ impl Function {
         }
     }
 
+    /// The loops a jump of `level` ends: the current one and the `level` around it.
+    pub(crate) fn loops_out(&self, level: u16) -> Vec<u16> {
+        let mut at = self.current_loop;
+        let mut out = Vec::new();
+        for _ in 0..=level {
+            let Some(l) = self.loops.get(at as usize) else {
+                break;
+            };
+            out.push(at);
+            at = l.inside;
+        }
+        out
+    }
+
     /// Record that `variable` serves as a loop's variable WITHOUT making a loop current — the
     /// compile-time `for f in x#fields` walk, which unrolls into one block per field and has no
     /// run-time loop for a `break` to leave.  Unrecorded, a later `for f` over anything was
@@ -2778,18 +2795,10 @@ impl Function {
         t.amp_linked_by = link;
     }
 
-    /// `@FR-N-Guard` — the other names that may be the place `v` names, so a write by any of
-    /// them ends a proof made under another: the locals joined to `v` by `&` binds, either way
-    /// and through a link to a link, and — for a `&` parameter — every other `&` parameter
-    /// whose declared type can be the same place, since a caller may hand one variable to
-    /// both (`(F-ParamHeap)`; validity is read from the declared types, not the callers).
-    /// A name too many only ends a proof early and warns; a name too few lets a type that
-    /// says non-null hold null.
-    pub fn same_place_names(&self, v: u16) -> Vec<u16> {
-        let mut out: Vec<u16> = Vec::new();
-        let mut todo = vec![v];
-        // A HEAP `&` link publishes its target as a dep on its own type rather than through
-        // `record_amp_link` (`amp_linked_by` says why): those pairs are edges too.
+    /// Each `&` bind as (the link, the name it was bound through).  A HEAP link publishes its
+    /// target as a dep on its own type rather than through `record_amp_link` (`amp_linked_by`
+    /// says why): those pairs are edges too.
+    fn link_edges(&self) -> Vec<(u16, u16)> {
         let mut edges = self.amp_link_edges.clone();
         for (l, var) in self.variables.iter().enumerate() {
             let l = l as u16;
@@ -2801,6 +2810,38 @@ impl Function {
                 }
             }
         }
+        edges
+    }
+
+    /// `@FR-N-Guard`, `@FR-B-Ref-Lvalue` — the links made through `v`, and through those.
+    /// `v = &E` points `v` elsewhere and writes no place, so of the names beside `v` only
+    /// these may read otherwise after it.
+    pub fn links_through(&self, v: u16) -> Vec<u16> {
+        let edges = self.link_edges();
+        let mut out: Vec<u16> = Vec::new();
+        let mut todo = vec![v];
+        while let Some(n) = todo.pop() {
+            for &(link, through) in &edges {
+                if through == n && link != v && !out.contains(&link) {
+                    out.push(link);
+                    todo.push(link);
+                }
+            }
+        }
+        out
+    }
+
+    /// `@FR-N-Guard` — the other names that may be the place `v` names, so a write by any of
+    /// them ends a proof made under another: the locals joined to `v` by `&` binds, either way
+    /// and through a link to a link, and — for a `&` parameter — every other `&` parameter
+    /// whose declared type can be the same place, since a caller may hand one variable to
+    /// both (`(F-ParamHeap)`; validity is read from the declared types, not the callers).
+    /// A name too many only ends a proof early and warns; a name too few lets a type that
+    /// says non-null hold null.
+    pub fn same_place_names(&self, v: u16) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        let mut todo = vec![v];
+        let edges = self.link_edges();
         while let Some(n) = todo.pop() {
             for &(a, b) in &edges {
                 let other = if a == n {
@@ -3476,7 +3517,7 @@ impl Function {
         // A `text` parameter's promoted shadow is the parameter (`lint_name`), not a temporary.
         // C23-R12 — a `_` name is unused on purpose, the program's or the compiler's.
         if (var.name.starts_with('_') && var.promoted_from == u16::MAX)
-            || var.name.contains('#')
+            || without_binding_number(&var.name).contains('#')
             || var.const_binding
             || var.value_const
         {
@@ -3507,7 +3548,7 @@ impl Function {
             && !var.observed
         {
             // Variable was written before but not read since — dead assignment
-            let name = self.lint_name(var_nr).to_string();
+            let name = without_binding_number(self.lint_name(var_nr)).to_string();
             let prev_source = var.write_source;
             lexer.to(prev_source);
             diagnostic!(
@@ -3925,7 +3966,7 @@ impl Function {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
+        if self.is_argument(var_nr) {
             return false;
         }
         match (&v.type_def, type_def) {
@@ -3945,12 +3986,12 @@ impl Function {
     /// under a later `match` over `code`.  The rule makes them two bindings, each with its
     /// own type, and a dep list is part of the type.  Bound onto one variable, that variable
     /// kept the LAST bind's deps, so the first `bl` read as a view of `code`, and a rebind of
-    /// `b` released the store `bl` still viewed.  A declared local keeps its declaration.
+    /// `b` released the store `bl` still viewed.
     pub fn rebind_views_another_base(&self, var_nr: u16, type_def: &Type) -> bool {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
+        if self.is_argument(var_nr) {
             return false;
         }
         let old = v.type_def.depend();
@@ -3976,10 +4017,10 @@ impl Function {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
-            // An explicitly ANNOTATED local's type is a contract the author wrote down, and
-            // a parameter's belongs to the signature.  Neither is a candidate for a silent
-            // rebind, whatever the loop structure says.
+        // A parameter's type belongs to the signature, and its binding does not end.  A local
+        // written with a type keeps it for its own binding, which is the one that ended
+        // (loft#3661).
+        if self.is_argument(var_nr) {
             return false;
         }
         let cur = &v.type_def;
@@ -4000,7 +4041,12 @@ impl Function {
             matches!(t, Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(..))
                 || crate::data::is_collection(t)
         };
-        if (shaped(cur) && shaped(type_def)) || data.same_nullable_struct(cur, type_def).is_some() {
+        // (Two whose parts are all known are told apart below, loft#3661.)
+        let open =
+            |t: &Type| matches!(t, Type::Iterator(..)) || t.any_node(&mut |n| n.is_unknown());
+        if (shaped(cur) && shaped(type_def) && (open(cur) || open(type_def)))
+            || data.same_nullable_struct(cur, type_def).is_some()
+        {
             return false;
         }
         !cur.is_equal(type_def)
@@ -6017,6 +6063,13 @@ impl Function {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].amp_link
     }
 
+    /// Is `var_nr` a `&` the author wrote: to a scalar's place, a record's or a whole collection's?
+    pub fn is_written_link(&self, var_nr: u16) -> bool {
+        matches!(self.tp(var_nr).base(), Type::RefVar(_))
+            || self.is_amp_link(var_nr)
+            || self.is_amp_container_link(var_nr)
+    }
+
     /// Record that a `&` names narrow local `var_nr` (see `Variable::linked_narrow`).  A local
     /// whose type is not narrow takes no flag: it links as the 8-byte slot it is.
     pub fn set_linked_narrow(&mut self, var_nr: u16) {
@@ -6389,7 +6442,7 @@ impl Function {
             && data.definitions[d_nr as usize]
                 .attributes()
                 .iter()
-                .any(|a| !a.hidden && a.name == name)
+                .any(|a| !a.hidden && !a.name_made && a.name == name)
     }
 
     pub fn test_used(&self, lexer: &mut Lexer, data: &Data, body: &Value, d_nr: u32) {
@@ -6593,7 +6646,10 @@ impl Function {
     /// `(reads, write_targets)` [`crate::use_analysis::debug_dead_store_dump`] classified.
     pub(crate) fn print_dead_store_accesses(&self, fn_name: &str, acc: &[(u16, u16)]) {
         for (i, var) in self.variables.iter().enumerate() {
-            if Self::made_var(var) || var.name.contains('#') || var.argument {
+            if Self::made_var(var)
+                || without_binding_number(&var.name).contains('#')
+                || var.argument
+            {
                 continue;
             }
             let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
@@ -6621,11 +6677,11 @@ impl Function {
                 || var.const_binding
                 || var.value_const
                 || var.name.starts_with('_')
-                || var.name.contains('#')
+                || without_binding_number(&var.name).contains('#')
             {
                 continue;
             }
-            if !is_upper_case_name(&var.name) {
+            if !is_upper_case_name(without_binding_number(&var.name)) {
                 continue;
             }
             // A variable the emitted body never NAMES is a pass-1 leftover, not a local —
@@ -6649,7 +6705,7 @@ impl Function {
                 Level::Advice,
                 code = "upper-case-local",
                 "Variable '{}' is UPPER_CASE — that style is reserved for constants",
-                var.name,
+                without_binding_number(&var.name),
             );
             lexer.fix_last(crate::diagnostics::Fix {
                 kind: crate::diagnostics::FixKind::Conditional,
@@ -7832,6 +7888,21 @@ impl Function {
     /// a user's variable to every bind that reads it.
     pub fn is_compiler_generated(&self, v: u16) -> bool {
         self.label(v).starts_with('_') && !self.is_value_param_shadow(v)
+    }
+
+    /// `@FR-H-Drop` — does temporary `v` hold the whole list a call answers while a part
+    /// of it is read (`f()[0]!.l`)?  It views the call's buffer, `__ref_N`, and nothing else, so it
+    /// is released where its scope ends, as a local the program wrote (`v = f()`) is.
+    #[must_use]
+    pub fn holds_answer(&self, v: u16) -> bool {
+        let deps = self.tp(v).depend();
+        crate::keys::answer_holder_enabled()
+            && self.label(v).starts_with("__ref_p2_")
+            && matches!(self.tp(v).base(), Type::Vector(_, _))
+            && !deps.is_empty()
+            && deps
+                .iter()
+                .all(|&d| d < self.count() && self.label(d).starts_with("__ref_"))
     }
 
     /// `@FR-B-Disturb` — is `v` a container no statement of the author's can name?  A temp of

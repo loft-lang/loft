@@ -115,7 +115,7 @@ fn scan_loops(b: ir::Bundle, w: W, f: ir::Function, v: ir::Node, cands: vector<b
 // calls through a function value, owned plainly by this frame, every other mention an argument
 // of a call that keeps nothing of it.
 pub fn fnref_kept(x: Cx, w: W) -> vector<integer> {
-  def = x.b.data.definitions[w.index]!;
+  def = x.b.data.bodies[w.index]!;
   f = def.variables;
   count = len(f.variables);
   out: vector<integer> = [for _ in 0..count { -1 }];

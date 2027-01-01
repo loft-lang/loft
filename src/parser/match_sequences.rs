@@ -80,6 +80,7 @@ impl Parser {
         let mut has_wildcard = false;
         // An unguarded `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
         let mut null_arm_unguarded = false;
+        let mut absent_left = subject_nullable;
         // `(M-Total)`'s vector clause — each arm's length shape beside whether it is guarded, in
         // the arms' order, so the set can be asked whether it covers every length.
         let mut shapes: Vec<(Option<SliceShape>, bool)> = Vec::new();
@@ -112,13 +113,20 @@ impl Parser {
             // arm head matched none of `[`, `_` or a bare name, and the match did not parse
             // (loft#2427).  The null arm tests the subject's sentinel; on a dense subject it
             // never matches.
-            let mut null_head = false;
+            let (lists_null, only_null) = self.peek_null_alternatives();
+            self.match_takes_null |= lists_null;
+            let mut whole = None;
             // A pattern already refused is no rest-only arm (`[..a, ..b]`): its arms after it
             // are not reported a second time.
             let errors_before_pattern = self.lexer.diagnostics().error_count();
-            if self.lexer.has_token("null") {
-                null_head = true;
-                self.match_takes_null = true;
+            let named = self.lexer.peek_named_arg().is_some();
+            // `@FR-G-Pat-Group` — `([1] | null) =>`.
+            let grouped = !named && !only_null && self.lexer.has_token("(");
+            if lists_null && !only_null {
+                self.skip_null_patterns();
+            }
+            if only_null && !named {
+                self.skip_null_arm_head();
                 if !self.first_pass {
                     cond = self.null_test(Value::Var(v), subject_type, false);
                 }
@@ -153,6 +161,7 @@ impl Parser {
                 alternatives = self.parse_pattern_alternatives(
                     first_names,
                     &mut bindings,
+                    lists_null,
                     |p| p.lexer.has_token("["),
                     |p, binds, conds| {
                         let mut cond_i = None;
@@ -168,6 +177,19 @@ impl Parser {
                         conds.extend(cond_i);
                     },
                 );
+                if grouped {
+                    self.lexer.token(")");
+                }
+                let absent = lists_null.then(|| {
+                    arm_shapes.push(None);
+                    let test = if self.first_pass {
+                        None
+                    } else {
+                        self.null_test(Value::Var(v), subject_type, false)
+                    };
+                    let (binds, _) = alternatives.pop().unwrap_or_default();
+                    (binds, vec![test.unwrap_or(Value::Boolean(false))])
+                });
                 // `@FR-M-Absent` (@C210): an absent subject matches `null` and `_` only.  A
                 // slice pattern asks for a length, and an absent vector reads as length 0, so
                 // without this `[]` took it; every slice pattern of a `vector?` arm first asks
@@ -184,14 +206,17 @@ impl Parser {
                         }
                     }
                 }
+                alternatives.extend(absent);
             } else if let Some(id) = self.lexer.has_identifier() {
                 if id == "_" {
                     is_total = true;
                 } else {
                     // bare name — wildcard binding; `name: _` is the same capture spelled with
                     // its pattern (`@FR-P-Cap`).
-                    let bind_nr = self.pattern_binding(&id, subject_type);
+                    let bind_nr = self.subject_binding(&id, subject_type, absent_left);
+                    whole = Some(bind_nr);
                     self.vars.defined(bind_nr);
+                    self.mark_capture_view(bind_nr);
                     // A KEYED subject's capture is a view of its store, bound once ahead of the
                     // arm chain: first bound inside an arm, it was pre-inited to null there, and
                     // a keyed null-init mints a store the view then overwrote — one orphaned
@@ -201,8 +226,13 @@ impl Parser {
                     } else {
                         prechain.push(v_set(bind_nr, Value::Var(v)));
                     }
-                    is_total = true;
-                    if self.lexer.has_token(":")
+                    is_total = !only_null;
+                    if self.lexer.has_token(":") && only_null {
+                        self.skip_null_arm_head();
+                        if !self.first_pass {
+                            cond = self.null_test(Value::Var(v), subject_type, false);
+                        }
+                    } else if named
                         && self.lexer.has_identifier().as_deref() != Some("_")
                         && !self.first_pass
                     {
@@ -262,7 +292,7 @@ impl Parser {
             // name, `x: _`).  An arm after a `_` is reported by the `has_wildcard` exit below.
             if after_rest
                 && !has_wildcard
-                && !(subject_nullable && !null_arm_unguarded && (null_head || is_total))
+                && !(subject_nullable && !null_arm_unguarded && (lists_null || is_total))
                 && !self.first_pass
             {
                 diagnostic!(
@@ -286,7 +316,8 @@ impl Parser {
                         total: true
                     })]
                 );
-            null_arm_unguarded |= null_head && guard_opt.is_none();
+            null_arm_unguarded |= lists_null && guard_opt.is_none();
+            absent_left &= !self.takes_absent(lists_null, whole, guard_opt.as_ref());
             // The arm's shapes, one per alternative, in the order the arms are pushed below.
             if arm_shapes.is_empty() {
                 shapes.push((None, guard_opt.is_some()));
@@ -551,7 +582,8 @@ impl Parser {
             } else {
                 None
             };
-            if self.lexer.has_token("..") {
+            let open_start = self.peek_open_start();
+            if !open_start && self.lexer.has_token("..") {
                 // @PLN35 Phase 2 (P-Rest) — `..name` with the name ADJACENT to `..` (no
                 // comma) captures the tail sub-slice as a FRESH vector. `.., x` (a comma
                 // before the name) stays a bare gap plus a tail binding. Named rest is
@@ -635,7 +667,7 @@ impl Parser {
                 );
                 seg_start = head.len();
             } else if self.pattern_variant_enum(elm_tp).is_none()
-                && let Some(is_rep) = self.peek_scalar_type_capture()
+                && let Some(is_rep) = self.peek_scalar_type_capture(elm_tp)
             {
                 // @PLN35 slice 1 — a scalar type-annotated capture `name:Type` (single —
                 // a type-as-match that always holds for the element type) OR its
@@ -962,7 +994,8 @@ impl Parser {
                 } else {
                     head.push("_".to_string());
                 }
-            } else if self.peek_is_slice_literal()
+            } else if open_start
+                || self.peek_is_slice_literal()
                 || self.lexer.peek_token("[")
                 || self.lexer.peek_token("null")
                 || self.peek_constant_pattern(elm_tp)
@@ -980,7 +1013,8 @@ impl Parser {
                 } else {
                     (head.len() - seg_start) as i32
                 };
-                if self.peek_constant_pattern(elm_tp)
+                if open_start
+                    || self.peek_constant_pattern(elm_tp)
                     || self.lexer.peek_token("[")
                     || self.lexer.peek_token("null")
                     || (self.pattern_variant_enum(elm_tp).is_none() && self.peek_literal_goes_on())
@@ -989,8 +1023,8 @@ impl Parser {
                     // alternatives of ONE element and `[7..9]` is one element in that range,
                     // the reading a field and an arm take (`parse_field_sub_pattern`).  Read
                     // as an expression, `7 | 8` was the bitwise or (15), and `7..9` stopped at
-                    // the `..`, which the loop then took for a rest: a rest is `..` after a
-                    // comma.
+                    // the `..`, which the loop then took for a rest: a rest is a `..`
+                    // with a name or nothing behind it (`peek_open_start`).
                     let read = self.read_slice_elem(v, elm_size, elm_tp, Value::Int(position));
                     let mut sub_conds: Vec<Value> = Vec::new();
                     let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
@@ -1291,9 +1325,18 @@ impl Parser {
     ) -> Option<Value> {
         let mut test: Option<Value> = None;
         let mut listed = false;
+        let over_list = matches!(tp.peel_link().base(), Type::Vector(..));
         loop {
             let mut binds: Vec<Value> = Vec::new();
-            let one = if self.lexer.peek_token("[") {
+            let one = if self.lexer.has_token("null") {
+                // `@FR-M-Absent` — `null` among the alternatives takes the absent value.
+                Some(self.null_pattern_test(value.clone(), tp))
+            } else if over_list && self.lexer.has_token("(") {
+                // `@FR-G-Pat-Group` — over a tuple, `( … )` is the tuple's own pattern.
+                let group = self.parse_nested_sequences(value, tp, &mut binds);
+                self.lexer.token(")");
+                group
+            } else if over_list || self.lexer.peek_token("[") {
                 Some(self.parse_nested_slice(value, tp, &mut binds))
             } else {
                 self.parse_nested_tuple(value, tp, &mut binds)
@@ -1466,7 +1509,7 @@ impl Parser {
             // `)`, rather than letting it fall through to the literal branch
             // below, where `expression` consumes the `..` but leaves the `)`
             // unclaimed and the arm loop spinning (loft#832).
-            if self.lexer.peek_token("..") || self.lexer.peek_token("..=") {
+            if self.lexer.peek_token("..") && !self.peek_open_start() {
                 bad_pattern = true;
                 if !self.first_pass {
                     diagnostic!(
@@ -1477,7 +1520,6 @@ impl Parser {
                          using `_` for the ones you do not bind"
                     );
                 }
-                self.lexer.has_token("..=");
                 self.lexer.has_token("..");
                 self.lexer.recover_to(&[")"]);
                 break;
@@ -1518,6 +1560,7 @@ impl Parser {
                 || (!matches!(elem_type.base(), Type::Tuple(_))
                     && (self.lexer.peek_token("null")
                         || self.peek_literal_goes_on()
+                        || self.peek_open_start()
                         || self.peek_constant_pattern(&elem_type)))
             {
                 // `@FR-P-Position` — `@FR-P-Alt`, `@FR-P-Range`, `@FR-G-Pat-Group` at a tuple
@@ -1633,6 +1676,7 @@ impl Parser {
         let alternatives = self.parse_pattern_alternatives(
             first_names,
             first_bindings,
+            false,
             |p| p.lexer.has_token("("),
             |p, binds, conds| {
                 rows.push(p.peek_tuple_row(elem_types));
@@ -1655,11 +1699,13 @@ impl Parser {
     /// `τ?` and null in the others (`@FR-P-Alt-Diff`); `first_bindings` gains those nulls for
     /// the first pattern.  `first_names` is where the first pattern's names start in
     /// `pattern_binds_pending`.  Answers each alternative's `(bindings, conditions)`; an empty
-    /// list is a single-pattern arm.
+    /// list is a single-pattern arm.  Where the arm lists `null` (`lists_null`, `@FR-M-Absent`),
+    /// that one is the last of the answer, its condition left to the caller: it binds no name.
     pub(super) fn parse_pattern_alternatives(
         &mut self,
         first_names: usize,
         first_bindings: &mut Vec<Value>,
+        lists_null: bool,
         opens: impl Fn(&mut Self) -> bool,
         mut parse_one: impl FnMut(&mut Self, &mut Vec<Value>, &mut Vec<Value>),
     ) -> Vec<(Vec<Value>, Vec<Value>)> {
@@ -1679,6 +1725,9 @@ impl Parser {
             let at = self.lexer.link();
             self.lexer.has_token("|");
             self.lexer.has_token(",");
+            if lists_null && self.lexer.has_token("null") {
+                continue;
+            }
             if !opens(self) {
                 self.lexer.revert(at);
                 break;
@@ -1712,6 +1761,9 @@ impl Parser {
                 }
             }
             alternatives.push((binds_i, conds_i, names_i));
+        }
+        if lists_null {
+            alternatives.push((Vec::new(), Vec::new(), HashSet::new()));
         }
         if alternatives.is_empty() {
             return Vec::new();
@@ -1799,6 +1851,7 @@ impl Parser {
                 );
             }
 
+            let arm_pos = *self.lexer.peek_pos();
             let mut is_wildcard = false;
             // A pattern that was REFUSED binds nothing and tests nothing, which reads
             // exactly like `(_, _, _)` at the classification below — and a wildcard arm
@@ -1946,8 +1999,13 @@ impl Parser {
             if bad_pattern {
                 // Refused by name already: what it takes is not known, so nothing is said of it.
                 rows.push(Cover::Every);
-            } else if guard_opt.is_none() {
-                rows.append(&mut arm_rows);
+            } else {
+                if !after_total {
+                    self.warn_unreachable(&rows, &arm_rows, &arm_pos);
+                }
+                if guard_opt.is_none() {
+                    rows.append(&mut arm_rows);
+                }
             }
             after_total |= guard_opt.is_none()
                 && (is_wildcard

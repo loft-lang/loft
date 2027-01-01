@@ -597,7 +597,7 @@ impl FnWriter<'_> {
             .map(|(v, w)| {
                 // `(H-Drop)`: the drop routine the local's scope end runs
                 // (`gen_facts::stopped_cascade`), ahead of the free.
-                let cascade = crate::gen_facts::stopped_cascade(data, data.def(self.d), v)
+                let cascade = crate::gen_facts::stopped_cascade(data, data.body(self.d), v)
                     .map(|d| format!("{}(cx, fr->{}); ", crate::c::c_name(data, d), name(v)))
                     .unwrap_or_default();
                 (name(v), w.map(name), cascade)
@@ -642,9 +642,26 @@ impl FnWriter<'_> {
                 ),
             };
         }
-        // `@FR-G-Call` — the closure a fn local holds, its captures with it.
         let data = self.cx.data;
-        for v in crate::gen_facts::stopped_fn_locals(data, data.def(self.d)) {
+        // `@FR-T-Record` — the stores the members of a tuple local hold.
+        let def_body = data.body(self.d);
+        for (v, i) in crate::gen_facts::stopped_members(data, def_body) {
+            if let CType::Tuple(id) = self.shapes[v as usize]
+                && !self.links[v as usize]
+                && self.cx.tuple_shapes(id).get(usize::from(i)) == Some(&CType::Ref)
+            {
+                let at = format!("fr->{}.f{i}", super::var_name(self.cx, self.d, v));
+                let cascade = crate::gen_facts::stopped_member_cascade(data, def_body, (v, i))
+                    .map(|d| format!("{}(cx, {at}); ", crate::c::c_name(data, d)))
+                    .unwrap_or_default();
+                let _ = writeln!(
+                    bodies,
+                    "        if ({at}.rec != 0) {{ {cascade}loft_free_ref(cx, {at}); {at} = loft_ref_null(cx); }}"
+                );
+            }
+        }
+        // `@FR-G-Call` — the closure a fn local holds, its captures with it.
+        for v in crate::gen_facts::stopped_fn_locals(data, data.body(self.d)) {
             if self.shapes[v as usize] == CType::Fn && !self.links[v as usize] {
                 let n = super::var_name(self.cx, self.d, v);
                 let _ = writeln!(

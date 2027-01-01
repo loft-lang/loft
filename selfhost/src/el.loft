@@ -63,6 +63,9 @@ pub struct Capture {
   // A `const` name whose value the closure shares (loft#1540), bound here or relayed from one:
   // the record's field is read-only.
   pub constant: boolean = false,
+  // `@FR-H-WriteLocked-Static`: the top-level constant the value lies in (the variable of a loop over
+  // one), bound here or relayed.
+  pub of_constant: text = "",
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false,
   // `@FR-B-Scope`: the captured variable's own name (`q#300091`).
@@ -398,11 +401,18 @@ pub struct QualNote {
   pub pos: integer
 }
 
+// What ended a proof about `v` (`@FR-N-Guard`): a write to its place, or `v = &E`, which only points
+// it elsewhere (`@FR-B-Ref-Lvalue`).
+pub struct ProofWrite {
+  pub v: integer,
+  pub place: boolean
+}
+
 // The names a construct's code writes, which run before code written ahead of them
 // (`El::writes_ahead`).
 pub struct WritesAhead {
   pub key: text,
-  pub vars: vector<integer>
+  pub vars: vector<ProofWrite>
 }
 
 // A loop open on the first pass (`El::loop_writes_open`): its function, its key and the names its
@@ -410,7 +420,7 @@ pub struct WritesAhead {
 pub struct LoopWrites {
   pub ctx: integer,
   pub key: text,
-  pub vars: vector<integer>
+  pub vars: vector<ProofWrite>
 }
 
 // P17-D6 — one value pass 2 handed on that may carry a closure record in a field or a variant's
@@ -451,7 +461,23 @@ pub struct OpenAssign {
   pub root: integer,
   pub steps: vector<integer>,
   pub compound: boolean,
-  pub written: boolean
+  pub written: boolean,
+  // The right side is the place again: its node, else -1.
+  pub same: integer = -1
+}
+
+// `Parser::whole_divisions`: a division of whole numbers as the function wrote it (`el_fraction`).
+pub struct WholeDivision {
+  // The place its code carries, and the token of its `/`.
+  pub at: ir::Position,
+  pub sign: integer,
+  // The text on each side of it, "a value" where a side is not on its line.
+  pub left: text,
+  pub right: text,
+  pub nullable: boolean,
+  // The type a conversion gives its answer: "" while none does.
+  pub becomes: text = "",
+  pub told: boolean = false
 }
 
 // `Parser::answer_flows`: how a body's answer comes about.  Step 0 is the return, and each edge
@@ -745,6 +771,18 @@ pub struct ForwardGenericSite {
   pub args: vector<ir::TypeT>,
 }
 
+// A name the file of `source` declares, under `key(source, name)` (`Data::own_names`).
+pub struct OwnName {
+  pub key: text
+}
+
+// One name that a wildcard import left out, because the importing file declares it.
+pub struct HiddenImport {
+  pub into: integer,
+  pub name: text,
+  pub lib: integer
+}
+
 pub struct AmbigImport {
   pub into: integer,
   pub key: text,
@@ -809,6 +847,14 @@ pub struct DenseHeadLink {
   pub ctx: integer,
   pub link: integer,
   pub head_name: text
+}
+
+// A call in the function `caller` that hands on the loop cursor `cursor`.
+pub struct CursorCall {
+  pub caller: integer,
+  pub cursor: text,
+  pub callee_name: text,
+  pub param_idx: integer
 }
 
 pub struct CursorBreakEdge {
@@ -915,6 +961,9 @@ pub struct El {
   // number here — an operator over two values of one enum, which the standard library answers
   // through their numbers.  Anywhere else a plain enum is no integer (`el_convert::convert_value`).
   pub enum_number_asked: boolean = false,
+  // `Parser::character_number_asked` (`@FR-C-Only`): an operator of the standard library reads a
+  // character among numbers by its code point (`'a' + 1`, `c < 128`).
+  pub character_number_asked: boolean = false,
   // `Parser::header_sweep` (`@FR-F-Order`, @PLN250): pass 1 walks the program twice — 1 the
   // header sweep, which declares every item and steps over each function body; 2 the body
   // sweep, which reads each body into the definition the header sweep made; 0 otherwise.
@@ -1050,6 +1099,12 @@ pub struct El {
   pub guard_checks: vector<GuardCheck> = [],
   pub par_body_checks: vector<ParBodyCheck> = [],
   pub open_assigns: vector<OpenAssign> = [],
+  pub whole_divisions: vector<WholeDivision> = [],
+  // A candidate of an operator is being tried (`el_fraction::tried`).
+  pub trying_operator: boolean = false,
+  // The field read last: its record and its number (`Parser::member_read`).
+  pub read_record: integer = -1,
+  pub read_member: integer = -1,
   pub compound_checks: vector<CompoundCheck> = [],
   pub key_write_checks: vector<KeyWriteCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],
@@ -1328,6 +1383,8 @@ pub struct El {
   pub registry: el_ask_registry::Registry,
   // The program runs open (`@FR-Disp-World`): its functions may be replaced and overloads added.
   pub open_dispatch: boolean = false,
+  // It is read for a program that uses it, so what only its author can mend is not told.
+  pub for_a_user: boolean = false,
   // The text of files that are read from here and not from where they are.
   pub overlays: vector<Overlay> = [],
   // The file `source_line` was asked about last, and its lines.
@@ -1369,6 +1426,8 @@ pub struct El {
   // answers one of them, named again by its own field, as it stands and lays nothing out.
   pub instances_minting: vector<integer> = [],
   pub ambiguous_imports: vector<AmbigImport> = [],
+  pub own_names: hash<OwnName[key]> = [],
+  pub hidden_imports: vector<HiddenImport> = [],
   pub skip_next_vis: boolean = false,
   pub dollar_record: integer = -1,
   pub base_def_count: integer = 0,
@@ -1385,6 +1444,9 @@ pub struct El {
   pub minted_heads: vector<MintedHead> = [],
   pub dense_head_links: vector<DenseHeadLink> = [],
   pub cursor_param_edges: vector<CursorBreakEdge> = [],
+  // `@FR-I-Break`: the calls handed a loop cursor, and of those the ones that break it.
+  pub cursor_calls: vector<CursorCall> = [],
+  pub breaking_calls: vector<CursorCall> = [],
   pub placed: per_file::PlacedState = per_file::empty_placed_state(),
   pub given_homes: vector<program_layouts::GivenHome> = [],
   pub late_stub_keys: vector<text> = [],
@@ -1911,7 +1973,7 @@ pub fn name_tok(el: El, from: integer, name: text) -> integer {
 
 // ── the definition table (the Rust `Data`) ────────────────────────────────────────────────
 
-fn key(source: integer, name: text) -> text {
+pub fn key(source: integer, name: text) -> text {
   ir_base_names::key(source, name)
 }
 
@@ -2134,6 +2196,7 @@ pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
   e.lib_dirs = [for x in base.lib_dirs { x }];
   e.flag_lib_dirs = [for x in base.flag_lib_dirs { x }];
   e.b.data.definitions = [for d in base.b.data.definitions { d }];
+  e.b.data.bodies = [for d in base.b.data.bodies { d }];
   e.b.types = [for t in base.b.types { t }];
   e.b.c_libraries = [for cl in base.b.c_libraries { cl }];
   e.b.cwd = base.b.cwd;
@@ -2231,21 +2294,54 @@ pub fn get_source(el: El, name: text) -> integer {
   if u == null { -1 } else { u.source }
 }
 
-// `Data::use_add`: a library's source, the next after the program's (`use_names` holds the
-// standard library and every library name and alias, never the program), made current.
-pub fn use_add(el: El, short: text) {
-  n = len(el.use_names) + 1;
-  el.use_names += [UseSource { name: short, source: n }];
-  known = false;
+fn has_source_label(el: El, source: integer) -> boolean {
   for l in el.b.data.source_labels {
-    if l.source == n {
-      known = true;
+    if l.source == source {
+      return true;
     }
   }
-  if !known {
+  false
+}
+
+// `Data::use_add_as`: number library `short` at `at` when >= 0 (the source number the first pass
+// gave the file it is read from), else at the next free source number no library holds yet.
+pub fn use_add_as(el: El, short: text, at: integer) {
+  n = at;
+  if n < 0 {
+    n = len(el.use_names) + 1;
+    #ends "each increment advances past one held entry in the finite `source_labels` vector"
+    while has_source_label(el, n) {
+      n += 1;
+    }
+  }
+  el.use_names[short] = null;
+  el.use_names += [UseSource { name: short, source: n }];
+  if !has_source_label(el, n) {
     el.b.data.source_labels += [ir::UseName { name: short, source: n }];
   }
   el.source = n;
+}
+
+// `Data::use_add`: a library's source, the next after the program's (`use_names` holds the
+// standard library and every library name and alias, never the program), made current.
+pub fn use_add(el: El, short: text) {
+  use_add_as(el, short, -1);
+}
+
+// `Parser::use_add_file`: load library `short` from file `f`, keeping on later passes the source
+// number the declaration pass gave `f` so one file never changes source number across passes.
+pub fn use_add_file(el: El, short: text, f: text) {
+  at = -1;
+  if !declares(el) && f != "" {
+    canon = place(f);
+    for sf in el.source_files {
+      if sf.source != MAIN_SOURCE && sf.source != STD_SOURCE && place(sf.name) == canon {
+        at = sf.source;
+        break;
+      }
+    }
+  }
+  use_add_as(el, short, at);
 }
 
 // `Data::use_alias`: another qualifier for a loaded library (`use lib as m;`).
@@ -2545,9 +2641,143 @@ pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> 
   r
 }
 
+// `@FR-F-Hide` (@C98) — does the file of `into` hide `k`, which a wildcard of `lib` offers as `d`?  Its
+// own function, type or constant wins over the library's of that name.  An overload set of the
+// library's is joined by an own definition with parameters of other types and hidden by one with
+// the same (`el_own_names::hide_overload_set`, noted there).  A method belongs to its type: it is
+// hidden with the type, never by a function's name (`@FR-F-OneBody`).
+fn hides(el: El, k: text, into: integer, lib: integer, d: integer) -> boolean {
+  // (A stub is a name the library's file only mentions: the importer's own definition fills it.)
+  if into == STD_SOURCE || def(el, d).def_type == DT_UNKNOWN {
+    return false;
+  }
+  parts = key_parts(k);
+  if parts.of != "" && !k.starts_with("f_") {
+    return spells_an_own(el, into, parts.of);
+  }
+  name = if parts.of != "" { parts.rest } else if k.starts_with("n_") { k[2..] } else { k };
+  // A made type (`vector<Rec>`) has no declaration of its own.
+  if len([for c in name if !name_char(c) { 1 }]) > 0 {
+    return spells_an_own(el, into, name);
+  }
+  if !owns(el, into, name) {
+    return false;
+  }
+  set = source_nr(el, lib, name);
+  if set >= 0 && def(el, set).def_type == DT_DYNAMIC && !is_hidden(el, into, name, lib) {
+    return false;
+  }
+  if def(el, d).source != into {
+    note_hidden(el, into, name, lib);
+  }
+  true
+}
+
+pub struct KeyParts {
+  // The type a method belongs to, or the spelling of a free overload's parameters; "" for a key of neither.
+  pub of: text,
+  pub rest: text
+}
+
+// `Data::split_key`: a `t_`, `f_` or `i_` key, `t_<LEN><of>_<rest>`, in its two parts.
+fn key_parts(k: text) -> KeyParts {
+  none = KeyParts { of: "", rest: "" };
+  if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
+    return none;
+  }
+  digits = 0;
+  #decreases size(k) - (digits + 2)
+  while digits + 2 < size(k) && k[digits + 2] >= '0' && k[digits + 2] <= '9' {
+    digits += 1;
+  }
+  n = k[2..2 + digits] as integer ?? -1;
+  if digits == 0 || n < 0 || 2 + digits + n >= size(k) || k[2 + digits + n] != '_' {
+    return none;
+  }
+  KeyParts { of: k[2 + digits..2 + digits + n], rest: k[3 + digits + n..] }
+}
+
+fn name_char(c: character) -> boolean {
+  is_alphanumeric(c) || c == '_'
+}
+
+// Is a name in the type `spelling` (`vector<Rec>`) one that the file of `source` declares?  The library's
+// type of that spelling is another one.
+fn spells_an_own(el: El, source: integer, spelling: text) -> boolean {
+  word = "";
+  for c in spelling {
+    if name_char(c) {
+      word += c;
+    } else {
+      if word != "" && owns(el, source, word) {
+        return true;
+      }
+      word = "";
+    }
+  }
+  word != "" && owns(el, source, word)
+}
+
+// Does the file of `source` declare `name` as a function, a type or a constant?  Asked of the names
+// it was read with (`el_own_names::claim`) and, for a file placed from its header, of its definitions.
+fn owns(el: El, source: integer, name: text) -> boolean {
+  if el.own_names[key(source, name)] != null {
+    return true;
+  }
+  if name.starts_with("__") {
+    return false;
+  }
+  for k in [name, "n_{name}"] {
+    d = source_nr(el, source, k);
+    if d < 0 || def(el, d).source != source {
+      continue;
+    }
+    t = def(el, d).def_type;
+    if t == DT_DYNAMIC {
+      for a in def(el, d).attributes {
+        m = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: r } => r, _ => -1 };
+        if m >= 0 && m < len(el.b.data.definitions) && !def(el, m).name.starts_with("t_") {
+          return true;
+        }
+      }
+    } else if t != DT_UNKNOWN && t != DT_ENUM_VALUE {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_hidden(el: El, into: integer, name: text, lib: integer) -> boolean {
+  for h in el.hidden_imports {
+    if h.into == into && h.lib == lib && h.name == name {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn note_hidden(el: El, into: integer, name: text, lib: integer) {
+  if !is_hidden(el, into, name, lib) {
+    el.hidden_imports += [HiddenImport { into: into, name: name, lib: lib }];
+  }
+}
+
+// The name under `k` in `source` given up again (`def_names.remove`), a private import's record with it.
+pub fn unbind_name(el: El, source: integer, name: text) {
+  k = key(source, name);
+  if el.names[k] != null {
+    el.names[k] = null;
+    el.private[k] = null;
+    note_source_key_removed(el, source);
+  }
+}
+
 // `Data::import_all`: everything `lib` makes importable to `into`, bound in `into`.
 pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stub: boolean = false) {
   for n in importable_names(el, lib, into) {
+    if hides(el, n.key, into, lib, n.nr) {
+      continue;
+    }
     // Rebinding over a forward stub (`Data::import_all_overwrite`) is no second import:
     // what it replaces declares nothing, so no rival is noted.
     if !over_stub {
@@ -2744,6 +2974,11 @@ pub fn variant_of(el: El, d: integer, name: text) -> integer {
 // is not `pub` is the compiler's, so it wins over a definition of the same name the current
 // source made for itself.
 pub fn def_nr(el: El, name: text) -> integer {
+  // `@FR-F-Std` — a struct or enum it keeps without `pub` is in no program's namespace, and
+  // nothing is lowered to it by its name.
+  if el.source != STD_SOURCE && std_private_type(el, name) {
+    return source_nr(el, el.source, name);
+  }
   d = own_or_std(el, name);
   if d < 0 && len(env_variable("LOFT_NAME_KIND") ?? "") > 0 && made_family(name) && own_or_std(el, made_key(name, true)) >= 0 {
     name_kind(el, "written lookup of a made definition", name);
@@ -2755,6 +2990,22 @@ pub fn def_nr(el: El, name: text) -> integer {
     }
   }
   d
+}
+
+// `Data::is_std_private_type`: is `name` a struct or an enum the standard library declares
+// without `pub`?  One the compiler made (`main_vector<T>`) has a name that no declaration can
+// give.
+fn std_private_type(el: El, name: text) -> boolean {
+  d = source_nr(el, STD_SOURCE, name);
+  if d < 0 || def(el, d).pub_visible || (def(el, d).def_type != DT_STRUCT && def(el, d).def_type != DT_ENUM) {
+    return false;
+  }
+  for c in name {
+    if !c.is_alphanumeric() {
+      return false;
+    }
+  }
+  true
 }
 
 // `Data::own_or_std`: the current source's own binding of `name`, else the standard library's.
@@ -2778,6 +3029,12 @@ pub fn written_nr(el: El, name: text) -> integer {
   }
   s = source_nr(el, STD_SOURCE, name);
   if s >= 0 && def(el, s).pub_visible { s } else { -1 }
+}
+
+// The function that the program names `name`, -1 for none (`@FR-F-Std`): its own before a library routine of that name that is
+// not `pub`, which `def_nr` answers, the lookup of the compiler for a routine of its own (loft#3689).
+pub fn named_fn(el: El, name: text) -> integer {
+  written_nr(el, "n_{name}")
 }
 
 // `Parser::written_def` (`@FR-F-Std`): a lookup of a name the source WROTE, in `source` when
@@ -2811,8 +3068,26 @@ pub fn prelude_shadowed(el: El, name: text) -> boolean {
   p >= 0 && def(el, p).def_type != DT_UNKNOWN && !(def(el, p).def_type == DT_TYPE && def(el, p).source == STD_SOURCE)
 }
 
+// The entry of `e.instance_origins` for instance `d` of a generic function, -1 for any other.  The
+// entries stand in the order the instances were made, so in that of their numbers.
+pub fn instance_origin(e: El, d: integer) -> integer {
+  lo = 0;
+  hi = len(e.instance_origins);
+  #ends "each round halves what is left between lo and hi"
+  while lo < hi {
+    mid = (lo + hi) / 2;
+    if e.instance_origins[mid]!.d < d { lo = mid + 1; } else { hi = mid; }
+  }
+  if lo < len(e.instance_origins) && e.instance_origins[lo]!.d == d { lo } else { -1 }
+}
+
 pub fn def(el: El, d: integer) -> &ir::Definition {
   el.b.data.definitions[d]!
+}
+
+// The IR of definition `d`: what no other file may ask for.
+pub fn body(el: El, d: integer) -> &ir::Body {
+  el.b.data.bodies[d]!
 }
 
 // `Data::method_family`: the definition a type's methods belong to — the template of an
@@ -2838,6 +3113,10 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
     el.names += [DefName { key: k, nr: rec }];
     note_source_key(el, el.source, mk);
   }
+  el.b.data.bodies += [ir::Body {
+    code: [ir::NdNull],
+    variables: ir::Function { name: name, file: position.file, variables: [], names: [], inline_refs: [] }
+  }];
   el.b.data.definitions += [ir::Definition {
     name: name,
     source: el.source,
@@ -2845,14 +3124,12 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
     parent: NONE,
     position: position,
     attributes: [],
-    code: [ir::NdNull],
     returned: [ir::TyUnknown { n: rec }],
     returned_not_null: false,
     rust: "",
     native: "",
     op_code: NO_TYPE,
     known_type: NO_TYPE,
-    variables: ir::Function { name: name, file: position.file, variables: [], names: [], inline_refs: [] },
     pub_visible: false,
     null_safe: false,
     closure_record: NONE,
@@ -3285,5 +3562,5 @@ pub fn interface_extends(e: El, sub: integer, sup: integer) -> boolean {
 // `Data::loft_defined`'s body half, asked by a CALLER: callee `d` has a loft body here, or the
 // header sweep read one the body sweep has not reached yet (`@FR-F-Order`).
 pub fn bodied(el: El, d: integer) -> boolean {
-  !((def(el, d).code[0] ?? ir::NdNull) is NdNull) || el.bodied_ahead.contains(d)
+  !((body(el, d).code[0] ?? ir::NdNull) is NdNull) || el.bodied_ahead.contains(d)
 }

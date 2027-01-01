@@ -39,7 +39,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         return;
     }
     let ops = Ops::new(data);
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     // Cheap exit: a rebuild needs the parser's field-rebind snapshot or a local's fresh
     // store, both of which append from a local — no `OpAppendVector`, no rebuild.
     if code.any_node(&mut |n| matches!(n, Value::Call(d, _) if *d == ops.append_vector)) {
@@ -53,7 +53,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         visit(&mut fresh, &mut cx);
         code = fresh;
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// The def numbers of every op the matcher names, looked up once.
@@ -229,7 +229,7 @@ fn guarded(r: Rebuild, original: Vec<Value>, cx: &Cx) -> Value {
         eprintln!(
             "[compact] fn={} t={} ADMITTED: the rebuild is one in-place keep of [lo, hi)",
             cx.data.def(cx.d_nr).name(),
-            cx.data.def(cx.d_nr).variables().name(r.t)
+            cx.data.body(cx.d_nr).variables().name(r.t)
         );
     }
     let len = Value::Call(ops.length_vector, vec![r.place.clone()]);
@@ -265,7 +265,7 @@ fn prepended(place: Value, g: Value, elem_tp: i32, t: u16, original: Vec<Value>,
         eprintln!(
             "[compact] fn={} t={} ADMITTED: the rebuild is one in-place prepend",
             cx.data.def(cx.d_nr).name(),
-            cx.data.def(cx.d_nr).variables().name(t)
+            cx.data.body(cx.d_nr).variables().name(t)
         );
     }
     let done = Value::Call(ops.prepend, vec![place, g, Value::Int(elem_tp)]);
@@ -676,14 +676,14 @@ fn trace_decline(cx: &Cx, t: u16, why: impl Into<crate::rewrite_census::Refusal>
     crate::rewrite_census::declined_in(
         "R-Compact",
         cx.data.def(cx.d_nr).name(),
-        cx.data.def(cx.d_nr).variables().name(t),
+        cx.data.body(cx.d_nr).variables().name(t),
         why.clause,
     );
     if crate::keys::trace_compact() {
         eprintln!(
             "[compact] fn={} t={} DECLINED: {why}",
             cx.data.def(cx.d_nr).name(),
-            cx.data.def(cx.d_nr).variables().name(t)
+            cx.data.body(cx.d_nr).variables().name(t)
         );
     }
 }

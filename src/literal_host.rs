@@ -93,7 +93,7 @@ struct Plan {
 
 /// Rewrite every admitted literal of function `d_nr`; a no-op under the switch.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
-    if !crate::keys::literal_host_enabled() || !data.def(d_nr).is_loft_defined() {
+    if !crate::keys::literal_host_enabled() || !data.def(d_nr).is_loft_defined(data.body(d_nr)) {
         return;
     }
     let Some(ops) = Ops::lookup(data) else {
@@ -103,11 +103,11 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     if plans.is_empty() {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     for p in &plans {
         apply(&mut code, p, &ops);
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     crate::rewrite_census::fired("R-MoveLast/host", plans.len());
 }
 
@@ -164,8 +164,9 @@ fn top_list(code: &Value) -> Option<&[Value]> {
 
 fn admitted(data: &Data, d_nr: u32, ops: &Ops) -> Vec<Plan> {
     let def = data.def(d_nr);
-    let function = def.variables();
-    let code = def.code();
+    let def_body = data.body(d_nr);
+    let function = def_body.variables();
+    let code = def_body.code();
     let Some(list) = top_list(code) else {
         return Vec::new();
     };

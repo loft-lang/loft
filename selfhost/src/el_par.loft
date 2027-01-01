@@ -26,6 +26,8 @@ use opt_length;
 use el_vp_census;
 use el_ex_closure;
 use el_ex_walk;
+use el_dispatch;
+use el_ex_iter_attr;
 use el_ex_substitute;
 use el_ex_literal;
 use el_ex_vector;
@@ -155,7 +157,7 @@ fn refuse_body_writing_worker_input(e: el::El, vars: el_vars::Vars, at: integer,
     }
   }
   written: vector<boolean> = [for _ in 0..n + 1 { false }];
-  opt_length::written_vars(e.b, el::def(e, e.context), body, written, opt_length::new_cache(e.b));
+  opt_length::written_vars(e.b, el::body(e, e.context), body, written, opt_length::new_cache(e.b));
   closure = runs_a_closure(vars, body);
   hit = -1;
   for nm in names {
@@ -239,22 +241,34 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   // (Form 2, `a.method()` on the element: the element's struct's method, no extra arguments.)
   md = if destr { -1 } else { method_worker_def(e, worker, w.src_id, elem) };
   is_method = md != -1;
-  d = if is_method { md } else { worker_def(e, worker, elem) };
   w_at = match e.p.nodes[worker] { SCall { at: ca } => ca, SMember { at: ma } => ma, _ => match e.p.nodes[par] { SPar { at: pa } => pa, _ => e.at } };
   w_label = worker_label(e, worker, is_method);
   worker_invalid = false;
-  // (On the first pass a worker declared further down is not known yet: its result is unknown
-  // there, as Rust's `(u32::MAX, Unknown)`, and the second pass resolves it.)
-  if d < 0 && !e.first_pass {
-    report_bad_worker_head(e, vars, worker, w.src_id, elem, d, w_at);
-    worker_invalid = true;
-  }
-  if d < 0 && !is_method && !(e.p.nodes[worker] is SCall) && e.first_pass {
-    return void;
-  }
   args = [for a in match e.p.nodes[worker] { SCall { at: _, f: _, args: a } => a, _ => [] } { positional(e, a) }];
   if args.contains(-1) {
     el::refuse(e, "a `par` worker called with a named argument");
+    return void;
+  }
+  // (The arguments are read before the worker is chosen: where its name has several forms, their
+  // types decide which.)
+  user_vals: vector<ir::Node> = [];
+  user_tps: vector<ir::TypeT> = [];
+  for ua in args {
+    uex = el_ex_assign::expression(e, vars, ua);
+    user_vals += [uex.code];
+    user_tps += [uex.tp];
+  }
+  asked = if destr { user_tps } else { [elem] + [for ut in user_tps if ut#index > 0 { ut }] };
+  d = if is_method { md } else { worker_def(e, worker, elem, asked, w_at) };
+  // (On the first pass a worker declared further down is not known yet: its result is unknown
+  // there, as Rust's `(u32::MAX, Unknown)`, and the second pass resolves it.)
+  if d < 0 && !e.first_pass {
+    if d != WORKER_TOLD {
+      report_bad_worker_head(e, vars, worker, w.src_id, elem, d, w_at);
+    }
+    worker_invalid = true;
+  }
+  if d < 0 && !is_method && !(e.p.nodes[worker] is SCall) && e.first_pass {
     return void;
   }
   extras: vector<ir::Node> = [];
@@ -263,13 +277,6 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   // so a compound step on its result is not pinned to `integer` (loft#988).
   ret = if d < 0 { ir::TyUnknown { n: if e.first_pass { 4294967295 } else { 0 } } } else { el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 } };
   if destr {
-    user_vals: vector<ir::Node> = [];
-    user_tps: vector<ir::TypeT> = [];
-    for da in args {
-      dex = el_ex_assign::expression(e, vars, da);
-      user_vals += [dex.code];
-      user_tps += [dex.tp];
-    }
     vis_d = if d >= 0 { visible_params(e, d) } else { [] };
     if d >= 0 {
       rdeps = el_types::deps(ret);
@@ -308,16 +315,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   } else {
     given = lv;
     if !is_method {
-      if len(args) > 0 {
-        first = el_ex_assign::expression(e, vars, args[0]!);
-        for a in args {
-          if a#index > 0 {
-            ex_a = el_ex_assign::expression(e, vars, a);
-            extras += [ex_a.code];
-            extra_tps += [ex_a.tp];
-          }
-        }
-        given = match el_ir::unspan(first.code) { NdVar { n } => n, _ => -1 };
+      if len(user_vals) > 0 {
+        extras = [for uv3 in user_vals if uv3#index > 0 { uv3 }];
+        extra_tps = [for ut3 in user_tps if ut3#index > 0 { ut3 }];
+        given = match el_ir::unspan(user_vals[0]!) { NdVar { n } => n, _ => -1 };
       } else {
         given = -1;
       }
@@ -421,7 +422,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass && !defer && !destr && d >= 0 && !worker_invalid {
     d = maybe_wrap_par_elem_worker(e, par, w_label, elem, d, ret);
   }
-  if !e.first_pass && d >= 0 && (el_types::base(ret) is TyFunction) && worker_returns_capturing_closure(el::def(e, d).code[0] ?? ir::NdNull) {
+  if !e.first_pass && d >= 0 && (el_types::base(ret) is TyFunction) && worker_returns_capturing_closure(el::body(e, d).code[0] ?? ir::NdNull) {
     el::diag_error(e, match e.p.nodes[par] { SPar { at: pa2 } => pa2, _ => w_at }, "a parallel worker cannot return a capturing closure — its captured state lives in the worker thread's store and cannot cross back.  Return a non-capturing function reference, or compute the result directly in the worker.");
     worker_invalid = true;
   }
@@ -767,10 +768,77 @@ fn rewrite_whole_binds(e: el::El, n: ir::Node, var: integer, accessor: ir::Node,
   }
 }
 
+// No worker, and that is told, or on the first pass a form of its name is still to come.
+WORKER_TOLD = -3;
+
+// `Parser::par_worker_def` (`@FR-C-Det`, `@FR-Disp-Select`): the definition that `name(element, …)` of a
+// `par` clause reaches: where the name has several forms, the one the same call takes in the
+// sequential loop.  -1 for a name that is unknown here.
+fn par_worker_def(e: el::El, name: text, types: vector<ir::TypeT>, w_at: integer) -> integer {
+  named = el::named_fn(e, name);
+  set = el_dispatch::scope_set(e, name);
+  if e.first_pass && (named >= 0 || set >= 0) && el_dispatch::file_has_pending_fn(e, name) {
+    return WORKER_TOLD;
+  }
+  if set < 0 {
+    if named < 0 {
+      return el::def_nr(e, name);
+    }
+    beside = par_worker_beside(e, name, types);
+    return if beside < 0 { named } else { beside };
+  }
+  given = [for t in types { as_given(e, t) }];
+  one = el_dispatch::select_static(e, set, el_dispatch::routed(given), name: name);
+  // A worker of the dense element takes a nullable one too: it is given the value in it.
+  if one == -1 && len(given) > 0 {
+    match given[0]! {
+      TyOptional { inner } => { given[0] = inner; },
+      _ => {}
+    }
+    one = el_dispatch::select_static(e, set, el_dispatch::routed(given), name: name);
+  }
+  beside = if one == -1 { par_worker_beside(e, name, given) } else { -1 };
+  if beside >= 0 {
+    return beside;
+  }
+  if one == -1 && named >= 0 {
+    return named;
+  }
+  if len([for g in given if el_types::is_unknown(g) { 1 }]) > 0 {
+    return if named >= 0 || !e.first_pass { named } else { WORKER_TOLD };
+  }
+  d = el_dispatch::select(e, set, name, given, el_ex_walk::after_call_paren(e, w_at));
+  if d < 0 { WORKER_TOLD } else { d }
+}
+
+// The program's method `name` of the element's type, which is no member of a set: it stands beside a
+// free function of that name (`@FR-F-Recv`).  -1 for none.
+fn par_worker_beside(e: el::El, name: text, types: vector<ir::TypeT>) -> integer {
+  d = el_dispatch::ladder(e, name, types);
+  if d < 0 || el::def(e, d).source == el::STD_SOURCE {
+    return -1;
+  }
+  kind = el::def(e, d).def_type;
+  if kind == el::DT_FUNCTION || kind == el::DT_GENERIC { d } else { -1 }
+}
+
+// The type of an argument as a call holds it: `S?` for a slot of one (`Data::held_types`).
+// (A tuple's record is spelled as the tuple is where a form is chosen, `@FR-T-Record`.)
+fn as_given(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match el_types::base(t) {
+    TyEnum { n } => {
+      sd = el_ex_iter_attr::nullable_payload_struct(e, n);
+      if sd != n { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } } } else { t }
+    },
+    _ => t
+  }
+}
+
 // The worker of `par(b = f(e, …), …)`: `n_f`, a function or a template, or -1.  A function value
 // travels anywhere (`@FR-L-Escape`) but is no worker: a worker is named at the call, where its
 // safety is checked, and a value chosen at run time is refused (loft#1958).
-fn worker_def(e: el::El, worker: integer, elem: ir::TypeT) -> integer {
+// `asked`: the types of the element and of the other arguments.
+fn worker_def(e: el::El, worker: integer, elem: ir::TypeT, asked: vector<ir::TypeT>, w_at: integer) -> integer {
   match e.p.nodes[worker] {
     SCall { at: _, f } => {
       if f == null {
@@ -781,9 +849,9 @@ fn worker_def(e: el::El, worker: integer, elem: ir::TypeT) -> integer {
           if member != "" {
             return -1;
           }
-          d = el::def_nr(e, "n_{name}");
-          if d < 0 {
-            d = el::def_nr(e, name);
+          d = par_worker_def(e, name, asked, w_at);
+          if d == WORKER_TOLD {
+            return d;
           }
           if d < 0 {
             tname = match el_types::base(elem) {
@@ -920,6 +988,13 @@ fn method_worker_def(e: el::El, worker: integer, elem_name: text, elem: ir::Type
       d = el::def_nr(e, "t_{len(tname)}{tname}_{mname}");
       if d < 0 {
         d = el::def_nr(e, mname);
+        // (A form of an overload set is filed under all its parameters.)
+        if d >= 0 && el::def(e, d).def_type == el::DT_DYNAMIC {
+          d = par_worker_def(e, mname, [elem], worker);
+          if d == WORKER_TOLD {
+            return d;
+          }
+        }
       }
       if d < 0 || el::def(e, d).def_type != el::DT_FUNCTION {
         return -2;
@@ -1431,8 +1506,8 @@ fn synth_nullable_par_wrapper(e: el::El, par: integer, label: text, elem: ir::Ty
   copy_worker_tail_params(e, worker_d_nr, w_d_nr, wvars, call_args);
   call = ir::NdCall { def_nr: worker_d_nr, args: call_args };
   ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: call }] };
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "nullable_par_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block(ops, ret, "nullable_par_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1451,8 +1526,8 @@ fn synth_linked_array_par_wrapper(e: el::El, par: integer, label: text, elem: ir
   copy_worker_tail_params(e, worker_d_nr, w_d_nr, wvars, call_args);
   call = ir::NdCall { def_nr: worker_d_nr, args: call_args };
   ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: call }] };
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "linked_par_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block(ops, ret, "linked_par_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1482,8 +1557,8 @@ fn synth_narrow_int_par_wrapper_at(e: el::El, par: integer, label: text, elem: i
   copy_worker_tail_params(e, worker_d_nr, w_d_nr, wvars, call_args);
   call = ir::NdCall { def_nr: worker_d_nr, args: call_args };
   ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: call }] };
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "narrow_par_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block(ops, ret, "narrow_par_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1543,8 +1618,8 @@ fn synth_tuple_ret_par_wrapper(e: el::El, par: integer, worker_d_nr: integer, td
   e.context = w_d_nr;
   boxed = el_expressions::boxed_tail_into(e, wvars, call, w_ref, td) ?? call;
   e.context = saved_ctx;
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block([boxed], boxed_ret, "tuple_par_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block([boxed], boxed_ret, "tuple_par_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1651,8 +1726,8 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
   }
   body_call = ir::NdCall { def_nr: work_d_nr, args: w_call_args };
   ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [body_call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: body_call }] };
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "destructure_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block(ops, ret, "destructure_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1744,7 +1819,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
   if marker < 0 || len(e.par_deferred) == 0 {
     return;
   }
-  code0 = el::def(e, d_nr).code[0] ?? ir::NdNull;
+  code0 = el::body(e, d_nr).code[0] ?? ir::NdNull;
   sites: vector<DeferredSite> = [];
   collect_deferred_par_sites(code0, marker, sites);
   if len(sites) == 0 {
@@ -1811,7 +1886,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     rets += [ret_tp];
     elems += [elem_tp];
   }
-  vars = el_vars::load(el::def(e, d_nr).variables);
+  vars = el_vars::load(el::body(e, d_nr).variables);
   before_work = [for bw in vars.work_texts { bw }];
   ids: vector<integer> = [];
   built: vector<ir::Node> = [];
@@ -1894,7 +1969,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     built += [el_ex_base::text_dest(e, vars, el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"))];
   }
   new_work = [for nw in vars.work_texts if !before_work.contains(nw) { nw }];
-  e.b.data.definitions[d_nr].variables = el_vars::stored(vars);
+  e.b.data.bodies[d_nr].variables = el_vars::stored(vars);
   code1 = replace_deferred_par_sites(code0, marker, ids, built);
   match code1 {
     NdBlock { block: cb } => {
@@ -1908,5 +1983,5 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     },
     _ => {}
   }
-  e.b.data.definitions[d_nr].code = [code1];
+  e.b.data.bodies[d_nr].code = [code1];
 }

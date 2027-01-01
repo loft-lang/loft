@@ -24,6 +24,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_left_values;
 use el_group;
 use el_group_several;
 use el_vp_census;
@@ -41,6 +42,7 @@ use diagnostics;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_member;
+use el_ex_null;
 use el_ex_object;
 use el_ex_vector;
 use el_ex_tuple;
@@ -111,7 +113,8 @@ pub fn size_call(e: el::El, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
 // the lowering is each instance's (`tvinsert`, loft#1537).  An element that reads the vector it
 // is inserted into is staged first, a vector of vectors appends, a linked group links the
 // record: not carried.
-pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+// `value` is the syntax node of what is stored: a warning about it points there (`@FR-N-Store`).
+pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>, value: integer) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_insert");
   }
@@ -124,7 +127,13 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
       if el_types::type_var(e, el_types::base(inner)) >= 0 {
         return ex(el_ir::v_block(list, types[0] ?? ir::TyVoid, "tvinsert"), ir::TyVoid);
       }
+      prev_what = e.nstore_what;
+      prev_from = e.nstore_at;
+      e.nstore_what = "the element `insert` stores";
+      e.nstore_at = if value >= 0 { el_ex_null::value_start(e, value) } else { -1 };
       w = vector_insert(e, vars, list[0]!, list[1]!, ex(list[2]!, types[2] ?? ir::TyVoid), inner, types[0] ?? ir::TyVoid);
+      e.nstore_what = prev_what;
+      e.nstore_at = prev_from;
       if w != null {
         return ex(w!, ir::TyVoid);
       }
@@ -153,8 +162,10 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
 // growth.
 struct StagedInsert { steps: vector<ir::Node>, index: ir::Node, elem: ir::Node, staged: boolean }
 
-fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, root: integer, index: ir::Node, elem: ir::Node, elm_tp: ir::TypeT) -> StagedInsert {
-  if root < 0 || !el_ir::reads_var(elem, root) {
+fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, place: ir::Node, index: ir::Node, elem: ir::Node, elm_tp: ir::TypeT) -> StagedInsert {
+  root = place_root(e, el_ir::unspan(place));
+  // A list in what a call answers a link to lies in something the call was handed.
+  if !(if root >= 0 { el_ir::reads_var(elem, root) } else { reads_what_a_link_call_reads(e, place, elem) }) {
     return StagedInsert { steps: [], index: index, elem: elem, staged: false };
   }
   steps: vector<ir::Node> = [];
@@ -194,6 +205,40 @@ fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, root: integer, index: 
   StagedInsert { steps: steps, index: idx, elem: elem, staged: false }
 }
 
+// Does `elem` read a variable that a call in `n` which answers a link is handed?
+fn reads_what_a_link_call_reads(e: el::El, n: ir::Node, elem: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && el::def(e, def_nr).returned_ref {
+        for a in args {
+          if shares_a_variable(a, elem) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if reads_what_a_link_call_reads(e, c, elem) {
+      return true;
+    }
+  }
+  false
+}
+
+fn shares_a_variable(n: ir::Node, elem: ir::Node) -> boolean {
+  if match n { NdVar { n: v } => el_ir::reads_var(elem, v), _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if shares_a_variable(c, elem) {
+      return true;
+    }
+  }
+  false
+}
+
 // The record definition of a record element — a struct, or a struct enum held as its record — or
 // -1 for any other element.
 fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
@@ -227,12 +272,12 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
   opened = el_group::open_checked(e, vars, into, vec_tp, beside: [index, elem.code]);
   vec = opened.place;
   grouped = !e.first_pass && el_group::grouped(e, vars, el_ir::unspan(vec));
-  write = insert_at(e, vars, opened.ahead, vec, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, true);
+  write = insert_at(e, vars, opened.ahead, into, vec, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, true);
   if write == null {
     return null;
   }
   if grouped && el_group::needs_alone_form(e, vars, into, [index, val0!]) {
-    alone = insert_at(e, vars, [], into, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, false);
+    alone = insert_at(e, vars, [], into, into, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, false);
     if alone != null {
       return el_group::wrap_group_write(into, [index, val0!], write!, alone!, ir::TyVoid);
     }
@@ -240,9 +285,10 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
   write
 }
 
-fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, vec: ir::Node, index: ir::Node, val0: ir::Node, xel_tp: ir::TypeT, it: ir::TypeT, ib: ir::TypeT, vec_tp: ir::TypeT, stride: integer, db: integer, ed: integer, grouped: boolean) -> ir::Node? {
+// `place` is the list as it was written, `vec` where the write reads it from.
+fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, place: ir::Node, vec: ir::Node, index: ir::Node, val0: ir::Node, xel_tp: ir::TypeT, it: ir::TypeT, ib: ir::TypeT, vec_tp: ir::TypeT, stride: integer, db: integer, ed: integer, grouped: boolean) -> ir::Node? {
   root = place_root(e, el_ir::unspan(vec));
-  staged = stage_insert_arguments(e, vars, root, index, val0, it);
+  staged = stage_insert_arguments(e, vars, place, index, val0, it);
   val = staged.elem;
   vdeps: vector<integer> = [for vd in el_types::deps(vec_tp) { vd }];
   match el_ir::unspan(vec) {
@@ -286,13 +332,13 @@ fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, vec: ir::N
       }
     }
   }
-  // (`type_info` of a stack tuple is no row: the insert names none, as Rust's does.)
-  idb = if ib is TyTuple { 65535 } else { db };
+  // The new slot is set to the defaults of its row, a tuple's too: it holds the bytes of the element that stood there,
+  // and a hash written over them would release that element's.
   hs: vector<el_group::Holder> = if grouped { el_group::holders(e, vars, el_ir::unspan(vec)) } else { [] };
   if len(hs) > 0 && !(hs[0]!.link is NdNull) {
     return el_ir::v_block(ahead + staged.steps + el_group_several::inserted(e, vars, hs[0]!, staged.index, tmp, set), ir::TyVoid, "insert");
   }
-  ops = staged.steps + [el_ir::v_set(tmp, el::cl(e, "OpInsertVector", [vec, ir::NdInt { n: stride }, staged.index, ir::NdInt { n: idb }])), set];
+  ops = staged.steps + [el_ir::v_set(tmp, el::cl(e, "OpInsertVector", [vec, ir::NdInt { n: stride }, staged.index, ir::NdInt { n: db }])), set];
   // `@FR-Col-Group`: a record entering through any member is in every member.  An insert
   // reaches no `OpFinishRecord`, so the new element is handed to the keyed siblings here, once
   // its fields (and so its key) are written (`group_elem_write`'s relink, loft#1670).
@@ -376,8 +422,14 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
 // One statement's expression, and its store `else` arm when it has one (`parse_store_else`).
 pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?, tail: boolean = false) -> Ex {
   told = len(vars.ranges.advice);
-  x = el_ex_assign::expression(e, vars, se);
-  code = if orelse == null { x.code } else { store_else(e, vars, x.code, orelse!, se, told) };
+  // (`@FR-E-Asgn` — the steps that make the value first are no store: the arm is asked of the write.)
+  ahead = if orelse == null { null } else { el_left_values::value_first(e, vars, se) };
+  store = if ahead == null { se } else { ahead!.write };
+  x = el_ex_assign::expression(e, vars, store);
+  code = if orelse == null { x.code } else { store_else(e, vars, x.code, orelse!, store, told) };
+  if ahead != null {
+    code = ir::NdInsert { items: ahead!.steps + [code] };
+  }
   if !tail {
     tell_range_advice(e, vars, told);
   }

@@ -1939,6 +1939,26 @@ impl Parser {
             && bl.name == Self::TV_FIELD
             && let [Value::Int(open), Value::Int(f_nr), receiver] = &bl.operators[..]
         {
+            // `@FR-G-Gen` — the instances store what the body wrote, so what `q.n += x` may ask
+            // of a `T` is judged here, as the written-out `q.n + x` is.  An element added to a
+            // list asks nothing of it.
+            if !self.first_pass
+                && op != "="
+                && !crate::data::is_collection(f_type.base())
+                && [f_type, src_tp]
+                    .iter()
+                    .any(|t| self.generic_type_name(t.base()).is_some())
+            {
+                let step = op.trim_end_matches('=');
+                let read = [to.clone(), val.clone()];
+                self.call_op_as(
+                    &mut Value::Null,
+                    step,
+                    &format!("{step}="),
+                    &read,
+                    &[f_type.clone(), src_tp.clone()],
+                );
+            }
             return v_block(
                 vec![
                     Value::Int(*open),
@@ -3526,6 +3546,7 @@ use #count instead"
         {
             // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps.
             self.lexer.has_token("break");
+            self.value_left(None);
             *code = self.cursor_break(name, cursor);
             *t = Type::Never;
         } else if self.lexer.has_token("break") {
@@ -3547,7 +3568,10 @@ use #count instead"
             // length, from a walk with no not-found answer) underflowed `Scopes::scan`'s
             // `loops.len() - lv - 1` into an internal compiler error.
             *code = match self.vars.loop_nr(VarName::written(name)) {
-                Some(lv) => Value::Break(lv),
+                Some(lv) => {
+                    self.value_left(Some(lv));
+                    Value::Break(lv)
+                }
                 None => self.not_a_loop_variable(name, "break"),
             };
             // A labelled jump leaves as the plain word does, so it is the same `Never` and fits
@@ -3559,7 +3583,10 @@ use #count instead"
                 diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
             }
             *code = match self.vars.loop_nr(VarName::written(name)) {
-                Some(lv) => Value::Continue(lv),
+                Some(lv) => {
+                    self.value_left(Some(lv));
+                    Value::Continue(lv)
+                }
                 None => self.not_a_loop_variable(name, "continue"),
             };
             *t = Type::Never;
@@ -3694,6 +3721,13 @@ use #count instead"
             // value-const value it is a write through a read-only name, as `ps.remove(i)` is.
             // Asked of the loop variable (a view the loop marked) and of the collection
             // variable itself, because a loop over scalars marks no view.
+            if !self.first_pass
+                && let Some(name) = self.constant_loops.get(&(self.context, index_var)).cloned()
+            {
+                self.refuse_constant_write(&name);
+                *t = Type::Void;
+                return;
+            }
             if !self.first_pass {
                 let coll = self.vars.loop_coll_var(index_var);
                 let place = if let Some(p) = self.const_views.get(&(self.context, index_var)) {
@@ -6212,11 +6246,10 @@ use #count instead"
             let slice_subj = self.last_slice_subject.take();
             self.bind_loop_variable(&iterable_fact, for_var);
             // loft#1540 — a loop variable over a value-const value's elements is a view of it.
-            self.mark_const_view(
-                for_var,
-                slice_subj.as_ref().unwrap_or(&orig_coll_expr),
-                true,
-            );
+            let walked = slice_subj.as_ref().unwrap_or(&orig_coll_expr);
+            self.mark_const_view(for_var, walked, true);
+            // `@FR-H-WriteLocked-Static` — and one over a constant's elements names places in it.
+            self.mark_constant_view(for_var, walked);
             // loft#762 — `_` names THIS loop's binding while its body is parsed, and
             // the outer one again afterwards, so a later `_ = call()` keeps its own
             // slot instead of retyping the loop's.
@@ -6843,15 +6876,6 @@ use #count instead"
             }
             return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
         };
-        let work_d_nr = {
-            let prefixed = format!("n_{work_id}");
-            let nr = self.data.def_nr(&prefixed);
-            if nr == u32::MAX {
-                self.data.def_nr(&work_id)
-            } else {
-                nr
-            }
-        };
         if !self.lexer.has_token("(") {
             if !self.first_pass {
                 diagnostic!(
@@ -6875,6 +6899,10 @@ use #count instead"
         }
         self.lexer.token(")");
 
+        let given: Vec<Type> = user_args.iter().map(|(_, t)| t.clone()).collect();
+        let Some(work_d_nr) = self.par_worker_def(&work_id, &given) else {
+            return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
+        };
         if work_d_nr == u32::MAX {
             if !self.first_pass {
                 diagnostic!(self.lexer, Level::Error, "Unknown function '{work_id}'");
@@ -7150,7 +7178,7 @@ use #count instead"
             vec![Value::Return(Box::new(body_call))]
         };
         let body = v_block(ops, ret_type.clone(), "destructure_wrapper");
-        self.data.definitions[wrapper_d_nr as usize].code = body;
+        self.data.bodies[wrapper_d_nr as usize].code = body;
         self.data.set_body(wrapper_d_nr, wrapper_vars);
         self.data.def_used(wrapper_d_nr);
 
@@ -7538,7 +7566,7 @@ use #count instead"
             if is_fn_ref
                 && !self.first_pass
                 && fn_d_nr != u32::MAX
-                && worker_returns_capturing_closure(self.data.def(fn_d_nr).code())
+                && worker_returns_capturing_closure(self.data.body(fn_d_nr).code())
             {
                 diagnostic!(
                     self.lexer,
@@ -9062,9 +9090,7 @@ use #count instead"
             } else {
                 placeholder
             };
-            self.stage_cursor("map", list, types);
-            *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
-            return predicted;
+            return self.predict_stage("map", val, list, types, predicted);
         }
         if list.len() != 2 {
             diagnostic!(
@@ -9211,6 +9237,7 @@ use #count instead"
                 continue;
             }
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             let Some((slot, item)) = def
                 .attributes()
                 .iter()
@@ -9223,11 +9250,11 @@ use #count instead"
                 || matches!(item.typedef.peel_link().base(), Type::Vector(..))
                 || crate::data::is_keyed(item.typedef.peel_link());
             // A `const` parameter's write is refused where it is written.
-            let declared_const = def
+            let declared_const = def_body
                 .variables
                 .arguments()
                 .get(slot)
-                .is_some_and(|p| def.variables.is_const_any(*p));
+                .is_some_and(|p| def_body.variables.is_const_any(*p));
             if !heap || declared_const || !crate::parser::callee_writes_param(d, &self.data, slot) {
                 continue;
             }
@@ -9365,9 +9392,7 @@ use #count instead"
                 } else {
                     placeholder
                 };
-            self.stage_cursor("filter", list, types);
-            *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
-            return predicted;
+            return self.predict_stage("filter", val, list, types, predicted);
         }
         let in_elem_type = match self.parse_filter_validate(list, types) {
             Ok((elem, _)) => elem,
@@ -9443,6 +9468,24 @@ use #count instead"
             &pos,
         );
         matches!(stage_tp.base(), Type::Iterator(..)).then_some((stage, stage_tp))
+    }
+
+    /// The first pass's answer for a stage: the vector `predicted`, with the stage's cursor kept
+    /// beside it as [`Self::collect_stage`] keeps it.  Both passes so walk one thing, and a loop
+    /// variable has the type of what the cursor yields: a tuple is a value there, and a view of
+    /// its stored form in a vector (`@FR-T-Cons`).
+    fn predict_stage(
+        &mut self,
+        name: &'static str,
+        val: &mut Value,
+        list: &[Value],
+        types: &[Type],
+        predicted: Type,
+    ) -> Type {
+        let stage = self.stage_cursor(name, list, types);
+        *val = v_block(Vec::new(), predicted.clone(), "Vector comprehension");
+        self.collected_chain = stage.map(|(cursor, tp)| (val.clone(), cursor, tp));
+        predicted
     }
 
     /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a `for` or a comprehension over a chain walks
@@ -10223,6 +10266,7 @@ use #count instead"
         let grouped = !self.first_pass && self.in_group(&self.group_holders(&opened, None));
         let write = self.insert_at(
             ahead,
+            &list[0],
             &[opened, list[1].clone(), elem.clone()],
             &types[0],
             &elm_tp,
@@ -10237,6 +10281,7 @@ use #count instead"
                 |p| {
                     p.insert_at(
                         Vec::new(),
+                        &place,
                         &[place.clone(), list[1].clone(), elem],
                         &types[0],
                         &elm_tp,
@@ -10252,10 +10297,12 @@ use #count instead"
     }
 
     /// The write of `insert(list, index, elem)`, behind the steps `ahead`: `elem` is converted to the
-    /// element type `elm_tp`.  `grouped` hands the new record to the members that share it.
+    /// element type `elm_tp`.  `grouped` hands the new record to the members that share it; `place` is
+    /// the list as it was written.
     fn insert_at(
         &mut self,
         ahead: Vec<Value>,
+        place: &Value,
         list: &[Value; 3],
         list_tp: &Type,
         elm_tp: &Type,
@@ -10263,10 +10310,15 @@ use #count instead"
     ) -> Value {
         let elem = list[2].clone();
         let elm_size = Value::Int(self.element_store_size(elm_tp));
-        let db_tp = self.type_info(elm_tp);
+        // The new slot is set to the defaults of this row: it holds the bytes of the element that
+        // stood there, and a hash written over them would release that element's.
+        let db_tp = if matches!(elm_tp.base(), Type::Tuple(_)) && !self.first_pass {
+            Value::Int(self.append_elem_tp(elm_tp))
+        } else {
+            self.type_info(elm_tp)
+        };
         let ed_nr = self.data.type_def_nr(elm_tp);
-        let (mut steps, index, elem) =
-            self.stage_insert_arguments(&list[0], &list[1], elem, elm_tp);
+        let (mut steps, index, elem) = self.stage_insert_arguments(place, &list[1], elem, elm_tp);
         // Create a temp var with dependency on the vector to prevent premature free
         let ref_tp = Type::Reference(ed_nr, crate::data::Deps::frame(list_tp.depend()));
         let tmp = self.create_unique("ins", &ref_tp);
@@ -10342,10 +10394,17 @@ use #count instead"
                 crate::use_analysis::projection_container_place(&self.data, other).map(|p| p.0)
             }
         };
-        let Some(root) = root else {
-            return (Vec::new(), index.clone(), elem);
+        let shared = match root {
+            Some(root) => elem.reads_var(root),
+            // A list in what a call answers a link to lies in something the call was handed.
+            None => container.any_node(&mut |n| {
+                matches!(n, Value::Call(d, args) if self.data.def(*d).returned_ref
+                && args.iter().any(|a| {
+                    a.any_node(&mut |v| matches!(v, Value::Var(v) if elem.reads_var(*v)))
+                }))
+            }),
         };
-        if !elem.reads_var(root) {
+        if !shared {
             return (Vec::new(), index.clone(), elem);
         }
         let mut steps = Vec::new();

@@ -2,26 +2,32 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your five cures (#3517, #3518, #3519, #3575, #3601) are joined**, and their cells stand in the language suite.  Merge
-`origin/tuxedo-merger` before you go on.  Two things changed on the way: the comparison of two reads of a place is
-`crate::data::same_read_place` now, since `src/data` may not name the parser, and the port cites the rules it carries.
-So run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too; both were red.  A new
-`LOFT_NO_` switch needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
+**Please push what you have of issue #3320 now**, half done as well, with a line in the commit text that says where it stands and what
+holds it up.  It is one of the five oldest without a cure.  If it is larger than it looked, say so: then it is cut smaller.
+
+**Your cures of #3667 and #3666 are joined**, and their five cells stand in the language suite.  Merge
+`origin/tuxedo-merger` before you go on.  Your cell of R-LentAnswer stood there already, by `speed`, with its receipt.
+A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`, as that one does.
+
+Run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too.  A new `LOFT_NO_` switch
+needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
 
 Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_walker_audit.py optional
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
-The order: #3606 with #3604 first, since a store that is made although the program skips it is a wrong answer; offer it on
-its own.  Then #3171, whose design is read and may be built.
+**Shared from now on:** `views_of`, `Uses`, `live_range` and `disturbs` of `src/lent_answer.rs`, with their twins in
+`selfhost/src/scope_lent_answer.loft`, also answer for R-CopyView (`src/copy_view.rs`): is a value only read for as long as it
+lives.  `speed` makes them visible and builds on them.  Go on changing what is inside as your work needs, and keep what they
+answer; where that has to change, say so in the offer.
+
+`speed` has your list of programs whose answer stayed lent in your form; `own_part` holds most of them now.  The last form of
+issue #3171, an answer that is one record, goes to `speed` with its views for the answers of calls: you need not build it.
 
 | Order | Work | Done when |
 |---|---|---|
-| second, keep what you have on your branch | **#3606**, a local built into a place whose store does not run, and **#3604**: a `break`, `continue` or `return` inside the value of an assignment leaves the half that was built (`v += [x, if x == 3 { continue; } else { 9 }]` keeps a lone 3). (E-Asgn) and (E-Asgn-Compound) settle it: the value comes first, and nothing is written when it is left. Each rewrite that builds in place says when it holds, and none asks whether the value can leave the statement: one question for all of them, asked in one place, not a test per rewrite. A value that cannot be left keeps its rewrite, so no program gets slower | all rows of the issue's table right in both halves and on both backends; the expected text of `I-Break/a-break-ends-the-loop-walking-the-cursor` corrected to ` 5:a 4:a 3`; the C of programs without such a value unchanged |
-| after the programs of row 1 | **Hand-written lists of reads that miss the silent ones.** One such list (`arm_holders` in `el_ex_slot.loft`) released a list twice; the cure asks `own::is_projection_op`, as the Rust half does. These places in `selfhost/src` name `OpGetField` and `OpGetVector` without the twins that report nothing (line numbers may have moved). Asked about a value that is read: `el_ex_tail_view` 66 79, `el_ex_return` 1092, `el_ex_base` 387 1593 1736, `el_held_args` 123 212, `el_materialize` 601, `el_refhome` 3672, `el_expressions` 2642 2738 3148 3184, `el_ex_deliver` 1070, `el_ex_closure` 2351 2396, `el_ex_into` 219, `el_ex_member` 548 613 1236, `el_ex_cast` 561 584, `el_ex_assign` 4679, `scope_args` 1521 2866, `scope_free_vars` 1275, `scope_join_rewrite` 245, `store_records_eval` 1105; for a message only: `el_amp_advice` 182, `el_diag` 3515. Probably about a place that is written, and then right: `el_ex_place`, `el_ex_link`, `el_ex_append` 191, `el_ex_assign` 3769, `el_ex_assign_link` 477. Look per place at what the Rust half asks, and ask the same; a program for each place that changes an answer. First see whether one of your three programs comes from such a place | each place asks what its Rust twin asks, or has a word why the written list is right |
-| third, one of the oldest | **#3171**: build step 1 of the design on the issue, an answer that is a place in one argument is handed up as a view when the caller only reads it. The rule is right: it is (B-Copy) and (F-Ret) left out where no program can see it, decided at compile time. Four conditions. The body `f@ln<mask>` is asked for only where `variants::in_reach` allows a body today, so a file built alone never needs the inside of another file. A fact the caller needs about a function of another file comes from that file's header, and where the header does not say it the call keeps its copy. A body is made only for a call that uses it. `param_writes` answers for a plain parameter in `copy_view::disturbs` too, as you propose. Step 2 (A or B) waits for numbers | P1 to P5 are cells, right in both halves and on both backends; the table of the issue measured again; on the issue, for `lil_middle`: its build time, the size of its C and the number of extra bodies, before and after |
-| fourth | **What is left of #3516**, two places that still read a program in the scope of the standard library. `src/live_reload.rs`, where it parses its shadow of the program: a program that takes a name of the standard library may lose live reload; found by reading, so try it first. And the loft half of `loft debug --native`: the Rust half built its unit in that scope, found no routine and ran everything interpreted; that is cured, the loft half was not looked at | each is tried with a program that defines a name of the standard library; what is wrong is cured in both halves with a test |
-| last | **#3609**: `x is Variant { field }` reads a field that its library did not declare `pub`, where `match` refuses it | both spellings refuse with the same words, in both halves |
+| **now**; #3698 is joined with its cells | **#3320**, one of the five oldest. Decided by the owner, in a comment there: a tuple prints the way it is written, `(1,"a")`, at any depth, also in a list and in a field of a record; `:j` keeps the object with `_0` and `_1`; and the plain form is read back, as for a list. Claim it first. Look for every reader of the old form, the libraries and games among them, and name what you find | the programs of the issue and a round trip, in both halves, with cells; the rule row in `formal/formatting.md`, `TUPLES.md` and `INCONSISTENCIES.md` § 28 say it |
+| then | **#3709**: a function answers differently, or is refused, when it stands in a used file instead of the main one. Every library can meet it, and two of its four cases are silent. Look for the one cause first: who looks a name up from the program's own file (`Data::fn_def_nr` and its like, in the parser and in the passes), where the function at hand has a file of its own. The captures released twice are cured by `projects` in its work for #2749: leave `capture_builds`, `rebound_captures`, `Data::fn_def_nr` in `src/data/lookup.rs` and the cascade lookup in `src/store_records/ends.rs` to it.  With that work 31 of the 55 cells are left, so merge it first; `param_aliases` (case 2) is yours. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart, or case 2 is offered by itself later | the four cases in both halves, with cells that have a library beside them; the 55 cells of the issue run again as a library, and each that still differs is named with its reason |
 
 ## Where new cells go
 

@@ -20,8 +20,8 @@
 //! elements — both materialize identically.
 
 use crate::data::{
-    Attribute, Block, Data, DefType, Definition, ImpureCategory, LinkedFieldGroup, LinkedFieldKind,
-    Purity, Type, Value,
+    Attribute, Block, Body, Data, DefType, Definition, ImpureCategory, LinkedFieldGroup,
+    LinkedFieldKind, Purity, Type, Value,
 };
 use crate::data_store::{self as ds, RecVector, Record, Value as Node, ValuesVector};
 use crate::database::{Field as SchemaField, Parts, Stores, Type as SchemaType};
@@ -481,7 +481,9 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
 fn write_definition(
     stores: &mut Stores,
     r: &Record,
+    body: &Record,
     d: &Definition,
+    d_body: &Body,
     width32: bool,
     value_struct: bool,
 ) {
@@ -490,7 +492,7 @@ fn write_definition(
     r.set_field_bool(stores, ds::DEF_CONST_LINKED, d.literal_const != u32::MAX); // @PLN91
     // @PLN91 `Function::ref_evacuations`, four integers each.
     let evs = r.field_recvec(ds::DEF_REF_EVACUATIONS, ds::INT_STRIDE);
-    for e in d.variables.ref_evacuations() {
+    for e in d_body.variables.ref_evacuations() {
         for x in e {
             evs.push(stores).set_field_int(stores, 0, i64::from(*x));
         }
@@ -516,7 +518,7 @@ fn write_definition(
         d.position.file.as_str(),
     );
     materialize_attributes(stores, r, ds::DEF_ATTRIBUTES, &d.attributes);
-    node_child(stores, r, ds::DEF_CODE, &d.code);
+    node_child(stores, body, ds::BODY_CODE, &d_body.code);
     type_child(stores, r, ds::DEF_RETURNED, &d.returned);
     r.set_field_bool(stores, ds::DEF_RETURNED_NOT_NULL, d.returned_not_null);
     r.set_field_str(stores, ds::DEF_RUST, &d.rust);
@@ -532,7 +534,7 @@ fn write_definition(
         ds::DEF_NATIVE_ANSWER_TP,
         i64::from(d.native_answer_tp),
     ); // loft#2227
-    write_function(stores, r, ds::DEF_VARIABLES, &d.variables);
+    write_function(stores, body, ds::BODY_VARIABLES, &d_body.variables);
     r.set_field_bool(stores, ds::DEF_PUB_VISIBLE, d.pub_visible);
     r.set_field_bool(stores, ds::DEF_NULL_SAFE, d.null_safe); // @PLN46 W2
     r.set_field_bool(stores, ds::DEF_BUILTIN, d.builtin); // @PLN165 arc E
@@ -616,12 +618,16 @@ pub fn materialize_data_at(stores: &mut Stores, root: DbRef, data: &Data) {
     let r = Record::new(root);
     r.set_field_int(stores, ds::DATA_SOURCE, i64::from(data.source));
     let defs = r.field_recvec(ds::DATA_DEFINITIONS, ds::DEFINITION_STRIDE);
+    let bodies = r.field_recvec(ds::DATA_BODIES, ds::BODY_STRIDE);
     for (nr, d) in data.definitions.iter().enumerate() {
         let dr = defs.push(stores);
+        let br = bodies.push(stores);
         write_definition(
             stores,
             &dr,
+            &br,
             d,
+            data.body(nr as u32),
             data.body_width32(nr as u32),
             data.is_value_struct(nr as u32),
         );
@@ -1045,6 +1051,7 @@ pub fn materialize_bundle(
 }
 
 /// The facts a C unit of one file needs about functions it does not hold: which callees it copies,
+/// what the functions placed from headers call,
 /// the sources of its package, and the return class of each function.
 fn materialize_call_facts(stores: &mut Stores, root: DbRef, data: &Data) {
     if data.per_file {
@@ -1056,7 +1063,17 @@ fn materialize_call_facts(stores: &mut Stores, root: DbRef, data: &Data) {
             .filter(|def| data.file_shares_package(def.position.file.as_str()))
             .map(|def| def.source)
             .collect();
-        let lists: [(u32, Vec<i64>); 2] = [
+        let mut placed: Vec<_> = crate::headers::placed_calls(data).into_iter().collect();
+        placed.sort_by_key(|&(d, _)| d);
+        let calls: Vec<i64> = placed
+            .into_iter()
+            .flat_map(|(d, to)| {
+                to.into_iter()
+                    .map(move |c| (i64::from(d) << 32) + i64::from(c))
+            })
+            .collect();
+        let lists: [(u32, Vec<i64>); 3] = [
+            (ds::BUNDLE_CALLS_ELSEWHERE, calls),
             (
                 ds::BUNDLE_COPIED_CALLEES,
                 callees.into_iter().map(i64::from).collect(),
@@ -1614,7 +1631,8 @@ fn run_image_c_call(data: &Data, name: &str) -> Option<String> {
         return None;
     }
     let def = data.def(d);
-    if def.c_sig.is_empty() || *def.code() != Value::Null {
+    let def_body = data.body(d);
+    if def.c_sig.is_empty() || *def_body.code() != Value::Null {
         return None;
     }
     let sig = crate::c_signature::of(data, d, crate::c_signature::CTarget::host())?.ok()?;
@@ -2002,7 +2020,7 @@ pub fn run_image_store_insts(data: &Data) -> Vec<i64> {
 pub fn run_image_workers(data: &Data, program: &Stores) -> Vec<RunWorkerShape> {
     let mut defs: Vec<u32> = Vec::new();
     for d in 0..data.definitions() {
-        data.def(d).code.walk(&mut |v| {
+        data.body(d).code.walk(&mut |v| {
             if let Value::Call(c, args) = v {
                 let at = match data.def(*c).name.as_str() {
                     "n_parallel_queue"
@@ -2140,10 +2158,11 @@ fn minted_as(
 fn minted_roots(data: &Data, program: &Stores, scratch: &mut Option<Stores>, tps: &mut Vec<u16>) {
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function || def.is_stdlib() {
             continue;
         }
-        let vars = def.variables();
+        let vars = def_body.variables();
         let held = (0..vars.count()).map(|v| vars.tp(v));
         for t in held.chain(std::iter::once(def.returned())) {
             let tp = minted_as(data, program, scratch, def.source(), t);
@@ -2152,6 +2171,14 @@ fn minted_roots(data: &Data, program: &Stores, scratch: &mut Option<Stores>, tps
             }
         }
     }
+}
+
+/// The root types [`minted_roots`] finds in the program's own functions.
+#[must_use]
+pub fn minted_types(data: &Data, program: &Stores) -> Vec<u16> {
+    let mut tps = Vec::new();
+    minted_roots(data, program, &mut None, &mut tps);
+    tps
 }
 
 /// Every root type a store is persisted, loaded or verified as: the type the C backend reads
@@ -2164,8 +2191,9 @@ pub fn sidecar_roots(data: &Data, program: &Stores) -> Vec<u16> {
     let mut scratch: Option<Stores> = None;
     for d in 0..data.definitions() {
         let def = data.def(d);
-        let vars = def.variables();
-        def.code.walk(&mut |v| {
+        let def_body = data.body(d);
+        let vars = def_body.variables();
+        def_body.code.walk(&mut |v| {
             let Value::Call(c, args) = v else {
                 return;
             };
@@ -2294,22 +2322,23 @@ pub fn run_image_gens(data: &Data) -> Vec<RunGenShape> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if !matches!(def.def_type(), DefType::Function)
-            || matches!(def.code, Value::Null)
+            || matches!(def_body.code, Value::Null)
             || !matches!(def.returned().base(), Type::Iterator(..))
         {
             continue;
         }
         out.push(RunGenShape {
             def: d,
-            zone2: u32::try_from(gf::zone2_size(def)).unwrap_or(0),
+            zone2: u32::try_from(gf::zone2_size(def_body)).unwrap_or(0),
             text_args: gf::text_arg_offsets(def),
             ref_args: gf::ref_arg_offsets(def),
-            text_locals: gf::text_local_slots(def)
+            text_locals: gf::text_local_slots(def_body)
                 .into_iter()
                 .map(u32::from)
                 .collect(),
-            owned_locals: gf::owned_store_local_slots(data, def)
+            owned_locals: gf::owned_store_local_slots(data, def_body)
                 .into_iter()
                 .map(u32::from)
                 .collect(),
@@ -2327,6 +2356,7 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if !matches!(def.def_type(), DefType::Function) {
             continue;
         }
@@ -2358,7 +2388,7 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
                 _ => {}
             }
         }
-        let kind = if matches!(def.code, Value::Null) {
+        let kind = if matches!(def_body.code, Value::Null) {
             1
         } else if matches!(def.returned().base(), Type::Iterator(..)) {
             2
@@ -3450,14 +3480,17 @@ mod tests {
             );
             saw_attrs |= !d.attributes.is_empty();
 
-            let vars = dr.field_recvec(ds::DEF_VARIABLES + ds::FN_VARIABLES, ds::VARIABLE_STRIDE);
+            let br = r
+                .field_recvec(ds::DATA_BODIES, ds::BODY_STRIDE)
+                .get(i as u32, &ir);
+            let vars = br.field_recvec(ds::BODY_VARIABLES + ds::FN_VARIABLES, ds::VARIABLE_STRIDE);
             assert_eq!(
                 vars.len(&ir) as usize,
-                d.variables.snapshot_len(),
+                data.bodies[i].variables.snapshot_len(),
                 "def {i} ({}) variable count",
                 d.name
             );
-            saw_vars |= d.variables.snapshot_len() > 0;
+            saw_vars |= data.bodies[i].variables.snapshot_len() > 0;
         }
         assert!(saw_attrs, "some stdlib def should have attributes");
         assert!(saw_vars, "some stdlib def should have variables");

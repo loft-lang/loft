@@ -46,14 +46,16 @@ fn owner_witness(f: ir::Function, v: integer) -> integer {
 // The facts every check reads: the free ops and `OpGetField`.
 pub fn new_cx(b: ir::Bundle) -> Cx {
   gf = own::def_nr(b, "OpGetField");
-  Cx { frees: free_ops(b), get_field: if gf < len(b.data.definitions) { gf } else { -1 } }
+  Cx { frees: free_ops(b), get_field: if gf < len(b.data.definitions) { gf } else { -1 }, variants: [] }
 }
 
 // (The bundle and the frame are handed as parameters: a struct field takes a COPY of what it is
 // given, and the frame's types are written in place.)
 pub struct Cx {
   pub frees: vector<integer>,
-  pub get_field: integer
+  pub get_field: integer,
+  // `own::variant_index`, built when a type is first asked what it can hold.
+  pub variants: vector<integer>
 }
 
 // The ops that release a buffer, by def number: a mention inside one is not a use.
@@ -218,33 +220,40 @@ pub fn find_bind(n: ir::Node, t: integer) -> Found? {
   null
 }
 
-// Can a value of `t` hold a record of type `rd`?
-pub fn reaches(b: ir::Bundle, t: ir::TypeT, rd: integer, seen: vector<integer>) -> boolean {
-  match t {
-    TyOptional { inner } => return reaches(b, inner, rd, seen),
-    TyRefVar { inner } => return reaches(b, inner, rd, seen),
-    TyVector { inner } => return reaches(b, inner, rd, seen),
+// Can a write through a value of `t` be seen through a record of type `rd`?  It can where the value
+// holds such a record, and where it names a part of one: an inner record, a list of it, a `&` link
+// to one of its fields, at any depth.  Both directions are asked of the one walk that knows what a
+// type can hold: it follows an enum into its variants, and a type it does not know — a function,
+// whose captures it does not name — holds any record.  `variants` keeps the index that walk reads.
+pub fn reaches(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, rd: integer) -> boolean {
+  match binds::base(t) {
+    TyInteger => return false,
+    TyBoolean => return false,
+    TyFloat => return false,
+    TySingle => return false,
+    TyCharacter => return false,
     TyText => return false,
+    TyEnum { is_ref } => if !is_ref { return false; },
     _ => {}
   }
-  d = heap_def_nr(t);
-  if d < 0 {
-    // A keyed collection or any other heap shape this does not name: reaches.
-    return has_heap_dep(t);
+  if len(variants) == 0 {
+    variants += own::variant_index(b);
   }
-  if d == rd {
-    return true;
+  own::type_reaches_indexed(b, variants, t, rd, []) || own::names_a_part(b, variants, t, rd)
+}
+
+// The one direction: can a value of `t` hold a record of type `rd` itself?
+pub fn holds(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, rd: integer) -> boolean {
+  if len(variants) == 0 {
+    variants += own::variant_index(b);
   }
-  if own::has(seen, d) {
-    return false;
-  }
-  seen += [d];
-  for a in b.data.definitions[d]!.attributes {
-    if reaches(b, a.typedef[0] ?? ir::TyVoid, rd, seen) {
-      return true;
-    }
-  }
-  false
+  own::type_reaches_indexed(b, variants, t, rd, [])
+}
+
+// Can a value of `t` carry a function, or another value whose captures the type does not name?
+// A `const` parameter of such a type writes nothing itself, and what it calls may.
+pub fn carries_a_function(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT) -> boolean {
+  reaches(b, variants, t, -1)
 }
 
 // The record definition a heap type names, through `base()`; -1 for none.
@@ -271,35 +280,72 @@ pub fn has_heap_dep(t: ir::TypeT) -> boolean {
   }
 }
 
-pub fn returns_heap(b: ir::Bundle, d: integer) -> boolean {
-  x = b.data.definitions[d];
-  x != null && has_heap_dep(x!.returned[0] ?? ir::TyVoid)
-}
-
-// Does argument `a` of an operation reach a record of type `rd`?
-pub fn arg_reaches(b: ir::Bundle, f: ir::Function, cx: Cx, a: ir::Node, rd: integer) -> boolean {
+// Can operand `a` name a record of type `rd`?  The precise type of a computed heap operand is not
+// known here (an operator answers any record), so a call answering one counts; a choice reaches
+// what either arm reaches, a block what it answers, a tuple what one of its elements does.
+pub fn arg_reaches(b: ir::Bundle, f: ir::Function, variants: vector<integer>, a: ir::Node, rd: integer) -> boolean {
   match unspan(a) {
-    NdVar { n: x } => reaches(b, tp(f, x), rd, []),
-    NdCall { def_nr } => returns_heap(b, def_nr),
+    NdVar { n: x } => reaches(b, variants, tp(f, x), rd),
+    NdCall { def_nr } => {
+      x = b.data.definitions[def_nr];
+      x != null && (has_heap_dep(x!.returned[0] ?? ir::TyVoid) || reaches(b, variants, x!.returned[0] ?? ir::TyVoid, rd))
+    },
+    NdIf { t: yes, f: no } => arg_reaches(b, f, variants, yes, rd) || arg_reaches(b, f, variants, no, rd),
+    NdBlock { block } => reaches(b, variants, block[0]!.result[0] ?? ir::TyVoid, rd),
+    NdLoop { block } => reaches(b, variants, block[0]!.result[0] ?? ir::TyVoid, rd),
+    NdTuple { items } => {
+      for i in items {
+        if arg_reaches(b, f, variants, i, rd) {
+          return true;
+        }
+      }
+      false
+    },
+    NdInsert => true,
+    NdSet => true,
+    NdTupleGet { var: whole, idx } => match binds::base(tp(f, whole)) {
+      TyTuple { elems } => reaches(b, variants, elems[idx] ?? ir::TyVoid, rd),
+      _ => true
+    },
+    NdCallRef => true,
+    NdFnRef => true,
+    NdIter => true,
     _ => false
   }
+}
+
+// Is `nm` an operator that only reads the records it is handed?
+pub fn reads_store(nm: text) -> boolean {
+  nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpSize") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpEqRef" || nm == "OpNeRef"
+}
+
+pub LINK_WRITE = "a link that may name its record is written in its live range";
+
+// Does node `n` itself write through a `&` link that may name a record of type `rd` or a part of it
+// (`i = 5` with `i: &integer`)?  That write is a set of the link, and no operation.
+pub fn writes_through_link(b: ir::Bundle, f: ir::Function, variants: vector<integer>, n: ir::Node, rd: integer) -> boolean {
+  x = match n {
+    NdSet { var } => var,
+    NdTuplePut { var } => var,
+    _ => -1
+  };
+  x >= 0 && tp(f, x) is TyRefVar && reaches(b, variants, tp(f, x), rd)
 }
 
 // The `Call` arm of `disturbs`, for one call node.
 pub fn disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args: vector<ir::Node>, rd: integer) -> text {
   def = b.data.definitions[op]!;
   nm = def.name;
-  reader = nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpSize") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpEqRef" || nm == "OpNeRef";
-  if reader {
+  if reads_store(nm) {
     return "";
   }
   loft_fn = binds::loft_defined(b, op) && !nm.starts_with("Op");
   for i in 0..len(args) {
-    if !arg_reaches(b, f, cx, args[i]!, rd) {
+    if !arg_reaches(b, f, cx.variants, args[i]!, rd) {
       continue;
     }
     at = def.attributes[i];
-    to_const = loft_fn && at != null && at!.value_const;
+    to_const = loft_fn && at != null && at!.value_const && !carries_a_function(b, cx.variants, at!.typedef[0] ?? ir::TyVoid);
     if !to_const {
       return if loft_fn { "a call in its live range can write a record of its type" } else { "an operation in its live range can write a record of its type" };
     }
@@ -617,7 +663,7 @@ pub fn walk_disturbs(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, wx: Wa
     NdCallRef => return "a function value is called in its live range",
     NdYield => return "its live range suspends or forks",
     NdParallel => return "its live range suspends or forks",
-    _ => {}
+    _ => if writes_through_link(b, f, cx.variants, n, wx.rd) { return LINK_WRITE; }
   }
   match n {
     NdSpan { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
@@ -656,7 +702,7 @@ pub fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, a
   owners_only = !binds::loft_defined(b, op) || nm.starts_with("Op");
   reaching: vector<ir::Node> = [];
   for a in args {
-    if arg_reaches(b, f, cx, a, wx.rd) {
+    if arg_reaches(b, f, cx.variants, a, wx.rd) {
       reaching += [a];
     }
   }
@@ -946,18 +992,19 @@ pub fn walks_into_return(b: ir::Bundle, d_nr: integer) -> integer {
     return -1;
   }
   def = &b.data.definitions[d_nr]!;
-  if len(def.code) == 0 || len(def.returned) == 0 {
+  def_body = &b.data.bodies[d_nr]!;
+  if len(def_body.code) == 0 || len(def.returned) == 0 {
     return -1;
   }
   // Asked first: `body_statements` answers a copy of the body.
-  tail = tail_var(def.code[0]!);
-  if tail < 0 || own::is_argument(def.variables, tail) || len(own::depend_of(def.returned[0]!)) == 0 {
+  tail = tail_var(def_body.code[0]!);
+  if tail < 0 || own::is_argument(def_body.variables, tail) || len(own::depend_of(def.returned[0]!)) == 0 {
     return -1;
   }
-  if walk_record(tp(def.variables, tail)) < 0 || !binds_argument(b, def.variables, def.code[0]!, tail) {
+  if walk_record(tp(def_body.variables, tail)) < 0 || !binds_argument(b, def_body.variables, def_body.code[0]!, tail) {
     return -1;
   }
-  ops = body_statements(def.code[0]!);
+  ops = body_statements(def_body.code[0]!);
   if ops == null || len(ops!) == 0 {
     return -1;
   }
@@ -967,7 +1014,7 @@ pub fn walks_into_return(b: ir::Bundle, d_nr: integer) -> integer {
     NdReturn { inner } => match unspan(inner) { NdVar { n } => n, _ => -1 },
     _ => -1
   };
-  f = &def.variables;
+  f = &def_body.variables;
   rdeps = own::depend_of(def.returned[0]!);
   if t < 0 || own::is_argument(f, t) || len(rdeps) == 0 {
     return -1;

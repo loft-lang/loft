@@ -13,8 +13,10 @@ use el_vars;
 use el_types;
 use el_length;
 use el_ex_call;
+use el_ex_copy;
 use el_ex_vector;
 use el_link_records;
+use el_captured_slot;
 
 // Does the struct hold a keyed collection (whose views a clear of a sibling resets)?
 pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
@@ -72,6 +74,25 @@ pub fn names_one_of(e: el::El, vars: el_vars::Vars, n: integer, vs: vector<integ
   for c in el_length::children(e, n) {
     if names_one_of(e, vars, c, vs) {
       return true;
+    }
+  }
+  false
+}
+
+// Does a field of an enum with field-carrying variants — `T?` of a record among them — take a value
+// that names `root`, or a local that may view its store?  Such a field is written through its place,
+// its variant zeroed first, so the literal is built apart (loft#3278).
+pub fn variant_field_reads(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, root: integer) -> boolean {
+  watch = el_ex_copy::store_viewers(vars, root) + [root];
+  for fi in fields {
+    match e.p.nodes[fi] {
+      SFieldInit { name, e: fe } => {
+        a = attr_nr(el::def(e, d), name);
+        if a >= 0 && fe != null && el_types::struct_enum_def(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid) >= 0 && names_one_of(e, vars, fe!, watch) {
+          return true;
+        }
+      },
+      _ => {}
     }
   }
   false
@@ -332,16 +353,33 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         if crt != null {
           return crt!;
         }
+        // (The slot of a captured collection names its element's record: the type is the capture's.)
+        held = el_captured_slot::slot_capture(e, n);
+        if held != null && (el_types::base(held!.tp) is TyVector || keyed_kind(el_types::base(held!.tp))) {
+          return held!.tp;
+        }
       }
       if (nm == "OpGetField" && len(args) == 3) || (nm == "OpGetDbRef" && len(args) == 2) {
-        rd = holder_record_def(e, place_type(e, vars, args[0]));
+        whole = place_type(e, vars, args[0]);
+        rd = holder_record_def(e, whole);
         pos = match el_ir::unspan(args[1]) { NdInt { n: k } => k, _ => -1 };
+        // (An element that is itself a list, `vv[0]`, is read as the field at 0 of its slot.)
+        if nm == "OpGetField" && pos == 0 && el_types::base(whole) is TyVector {
+          return whole;
+        }
         if rd >= 0 && el::def(e, rd).def_type == el::DT_ENUM && pos == 0 {
           return el::def(e, rd).returned[0] ?? ir::TyVoid;
         }
         if rd >= 0 && pos >= 0 {
           for a in el::def(e, rd).attributes {
             if field_position(e, rd, a.name) == pos {
+              if nm == "OpGetDbRef" {
+                for sv in e.shared_vecs {
+                  if sv.rec == rd && sv.name == a.name {
+                    return el_types::peel_link(sv.tp);
+                  }
+                }
+              }
               return a.typedef[0] ?? ir::TyVoid;
             }
           }

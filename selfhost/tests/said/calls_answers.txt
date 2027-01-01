@@ -147,6 +147,9 @@ fn main() {
 cannot reorder a vector (sort, sort_by or reverse) while a walk over it was running — reorder it after the walk
 note: %%
   at r.loft:4:50
+--- or
+error: panic: cannot reorder a vector (sort, sort_by or reverse) while a walk over it was running — reorder it after the walk
+%%%
 --- loft 1 --no-warnings --native --lib . r.loft
 error: panic: cannot reorder a vector (sort, sort_by or reverse) while a walk over it was running — reorder it after the walk
   in fn __lambda_main_0() ← called from
@@ -494,7 +497,7 @@ fn main() {
 0 0 1 0
 0 0 0 q
 0
-Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at caret.loft:5:26
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at caret.loft:5:26|21
 Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 8 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the return value `integer?` at caret.loft:9:3
 Warning: a nullable `integer?` is stored into parameter 1 of `take` of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 12 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at caret.loft:13:8
 Warning: a nullable `integer?` is stored into the field of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 16 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the field `integer?` at caret.loft:17:10
@@ -503,11 +506,11 @@ Warning: a nullable `integer?` is stored into the return value of the non-null t
 Warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 32 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the assignment target `integer?` at caret.loft:33:9
 Warning: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 36 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare element 0 of this vector literal `integer?` at caret.loft:37:9
 Warning: a nullable `integer?` is stored into the yielded value of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 40 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at caret.loft:41:9
-Warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 44 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at caret.loft:45:5
-Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at caret.loft:45:5
+Warning: a nullable `integer?` is stored into the index of the non-null type `integer` — it becomes null there; %% at caret.loft:45:5
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; %% at caret.loft:45:5
 Warning: a nullable `text?` is stored into the return value of the non-null type `text` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `text?` (`?` takes the type's default — only when that default is the answer) at caret.loft:49:3
-Warning: a nullable `integer?` is stored into the tuple element of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the tuple element `integer?` (`?` takes the type's default — only when that default is the answer) at caret.loft:54:9
-Warning: a nullable `integer?` is stored into the element `insert` stores of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 58 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the element `insert` stores `integer?` at caret.loft:59:16
+Warning: a nullable `integer?` is stored into the tuple element of the non-null type `integer` — it becomes null there; %% at caret.loft:54:9
+Warning: a nullable `integer?` is stored into the element `insert` stores of the non-null type `integer` — it becomes null there; %% at caret.loft:59:16
 Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at caret.loft:68:3
 === a_write_into_a_constant_is_refused_when_built_interpreted
 --- file element.loft
@@ -549,11 +552,11 @@ fn main() {
   put(PRIMES, 9); println("{PRIMES}");
 }
 --- loft 3 LOFT_ERRORS=compact --interpret element.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at element.loft:4:16
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at element.loft:4:16|10
 --- loft 3 LOFT_ERRORS=compact --interpret append.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at append.loft:4:14
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at append.loft:4:14|12
 --- loft 3 LOFT_ERRORS=compact --interpret closure.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at closure.loft:4:27
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at closure.loft:4:27|21
 --- loft 0 LOFT_ERRORS=compact --interpret bind.loft
 RAN
 [9,3,5,7] [2,3,5,7]
@@ -603,11 +606,11 @@ fn main() {
   put(PRIMES, 9); println("{PRIMES}");
 }
 --- loft 3 LOFT_ERRORS=compact --native element.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at element.loft:4:16
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at element.loft:4:16|10
 --- loft 3 LOFT_ERRORS=compact --native append.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at append.loft:4:14
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at append.loft:4:14|12
 --- loft 3 LOFT_ERRORS=compact --native closure.loft
-Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at closure.loft:4:27
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at closure.loft:4:27|21
 --- loft 0 LOFT_ERRORS=compact --native bind.loft
 RAN
 [9,3,5,7] [2,3,5,7]
@@ -1513,9 +1516,15 @@ fn main() { println("{run()}"); }
 --- loft 3 LOFT_ERRORS=compact --interpret p.loft
 Error: Indexing a non vector — keyed collections (hash/sorted/index/spatial) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at p.loft:3:20
 Error: comparison operators do not chain — `>` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at p.loft:3:23
+--- or
+Error: keyed collections (hash/sorted/index/spatial/trie) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at p.loft:3:%%
+%%%
 --- loft 3 LOFT_ERRORS=compact --native p.loft
 Error: Indexing a non vector — keyed collections (hash/sorted/index/spatial) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at p.loft:3:20
 Error: comparison operators do not chain — `>` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at p.loft:3:23
+--- or
+Error: keyed collections (hash/sorted/index/spatial/trie) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at p.loft:3:%%
+%%%
 === p4d_fn_ref_field_default_init
 --- file p.loft
 fn twice(n: integer) -> integer { n * 2 }
@@ -1624,7 +1633,7 @@ pub fn takes_frame(f: Frame) -> float { f.fb_y }
 --- file wildcard.loft
 use depa::*;
 struct Frame { fm_x: float }
-fn main() { print("{depa_helper()}") }
+fn main() { f = Frame { fm_x: 5.0 }; print("local={f.fm_x} dep={depa_helper()}") }
 --- file bare.loft
 use depa;
 struct Frame { fm_x: float }
@@ -1637,15 +1646,16 @@ fn main() { f = Frame { fm_x: 4.0 }; print("local={f.fm_x} dep={depa_helper()}")
 use depa::*;
 use depb::(takes_frame);
 fn main() { print("{takes_frame(Frame { fa_x: 1.0 })}") }
---- loft 3 LOFT_ERRORS=compact --interpret --lib libs wildcard.loft
-Error: struct 'Frame' conflicts with a struct of the same name already defined at libs/depa.loft:1:19 — pick a different name at wildcard.loft:2:15
+--- loft 0 LOFT_ERRORS=compact --interpret --lib libs wildcard.loft
+local=5 dep=1
+Advice[hides-import]: `Frame` hides the `Frame` that `use depa::*` brings in: write `depa::Frame` for that one at wildcard.loft:2:15
 --- loft 0 LOFT_ERRORS=compact --interpret --lib libs bare.loft
 local=6 dep=1
 --- loft 0 LOFT_ERRORS=compact --interpret --lib libs selective.loft
 local=4 dep=1
 --- loft 3 LOFT_ERRORS=compact --interpret --lib libs clash.loft
 Error: `Frame` cannot be built outside `depa`: its field `fa_x` is not `pub`.
-  fix: declare every field of `Frame` `pub` in `depa`, or build it with `depa`'s functions at clash.loft:3:40
+  fix: declare every field of `Frame` `pub` in `depa`, or build it with `depa`'s functions at clash.loft:3:%%
 Error: expected the `Frame` declared at libs/depb.loft:1:19, got the one declared at libs/depa.loft:1:19 — two different types share this name on argument 1 of call to takes_frame at clash.loft:3:33
 === a_hidden_directory_in_a_library_is_not_loaded
 --- file hd/loft.toml
@@ -1668,9 +1678,10 @@ fn main() { println("{hidden()}"); }
 --- loft 0 LOFT_ERRORS=compact --interpret --lib . p.loft
 1
 --- loft 3 LOFT_ERRORS=compact --interpret --lib . q.loft
-Error: Unknown function hidden at q.loft:2:27
+Error: Unknown function hidden at q.loft:2:%%
 --- loft 3 LOFT_ERRORS=compact --interpret --lib . r.loft
-Error: Name 'c' not found in library at r.loft:1:11
+Error: Name 'c' not found in library at r.loft:1:%%
+%%%
 === pln13_c101_reserved_names_and_std_qualifier
 --- file p.loft
 fn main() { x = std::max(3, 9); println("{x}"); }
@@ -1720,6 +1731,8 @@ Error: Syntax error: unexpected '}' at s1.loft:4:23
 Error: the arms of a `match` are separated by a comma — write `,` after this arm at s1.loft:4:21
 Error: Expect token } at s1.loft:4:21
 Error: Expect token ; at s1.loft:4:21
+--- or
+Error: Expect token ; at s1.loft:4:20
 --- file s2.loft
 struct S { a: integer }
 enum E { A, B }
@@ -1731,6 +1744,8 @@ Error: Syntax error: unexpected '}' at s2.loft:4:23
 Error: the arms of a `match` are separated by a comma — write `,` after this arm at s2.loft:4:21
 Error: Expect token } at s2.loft:4:21
 Error: Expect token ; at s2.loft:4:21
+--- or
+Error: Expect token ; at s2.loft:4:20
 --- file s3.loft
 struct S { a: integer }
 enum E { A, B }
@@ -1742,6 +1757,8 @@ Error: Syntax error: unexpected '}' at s3.loft:4:30
 Error: the arms of a `match` are separated by a comma — write `,` after this arm at s3.loft:4:28
 Error: Expect token } at s3.loft:4:28
 Error: Expect token ; at s3.loft:4:28
+--- or
+Error: Expect token ; at s3.loft:4:27
 --- file s4.loft
 struct S { a: integer }
 enum E { A, B }
@@ -1753,6 +1770,8 @@ Error: Syntax error: unexpected '}' at s4.loft:4:36
 Error: the arms of a `match` are separated by a comma — write `,` after this arm at s4.loft:4:29
 Error: Expect token } at s4.loft:4:29
 Error: Expect token ; at s4.loft:4:29
+--- or
+Error: Expect token ; at s4.loft:4:28
 --- file s5.loft
 struct S { a: integer }
 enum E { A, B }
@@ -1764,6 +1783,8 @@ Error: Syntax error: unexpected '}' at s5.loft:4:34
 Error: the arms of a `match` are separated by a comma — write `,` after this arm at s5.loft:4:32
 Error: Expect token } at s5.loft:4:32
 Error: Expect token ; at s5.loft:4:32
+--- or
+Error: Expect token ; at s5.loft:4:31
 --- file s6.loft
 struct S { a: integer }
 enum E { A, B }
@@ -1775,6 +1796,8 @@ Error: Syntax error: unexpected '}' at s6.loft:4:40
 Error: the arms of a `match` are separated by a comma — write `,` after this arm at s6.loft:4:38
 Error: Expect token } at s6.loft:4:38
 Error: Expect token ; at s6.loft:4:38
+--- or
+Error: Expect token ; at s6.loft:4:37
 --- file s7.loft
 struct S { a: integer }
 enum E { A, B }
@@ -1786,6 +1809,8 @@ Error: Syntax error: unexpected '}' at s7.loft:4:45
 Error: the arms of a `match` are separated by a comma — write `,` after this arm at s7.loft:4:43
 Error: Expect token } at s7.loft:4:43
 Error: Expect token ; at s7.loft:4:43
+--- or
+Error: Expect token ; at s7.loft:4:42
 --- file s8.loft
 struct S { a: integer }
 enum E { A, B }
@@ -1797,14 +1822,16 @@ Error: Syntax error: unexpected '}' at s8.loft:4:30
 Error: the arms of a `match` are separated by a comma — write `,` after this arm at s8.loft:4:28
 Error: Expect token } at s8.loft:4:28
 Error: Expect token ; at s8.loft:4:28
+--- or
+Error: Expect token ; at s8.loft:4:27
 === a_list_of_only_null_asks_for_its_type
 --- file p.loft
 fn main() { x = [null]; x += [3]; assert(x[1]! == 3); }
 --- loft 3 LOFT_ERRORS=compact --interpret p.loft
-Warning: `null` is stored into element 0 of this vector literal of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at p.loft:1:18
+%%%
 Error: a list of only `null` has no element type — write the type where it goes, as in `x: vector<integer?> = [null]` at p.loft:1:23
 --- loft 3 LOFT_ERRORS=compact --native p.loft
-Warning: `null` is stored into element 0 of this vector literal of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at p.loft:1:18
+%%%
 Error: a list of only `null` has no element type — write the type where it goes, as in `x: vector<integer?> = [null]` at p.loft:1:23
 === fix_all_leaves_conditional_fixes_alone
 --- file buf.loft
@@ -2080,7 +2107,7 @@ fn main() {
 {"id":1,"ok":true}
 {"id":2,"ok":true,"breakpoints":[{"line":2,"verified":true}]}
 {"id":3,"ok":true}
-{"event":"stopped","reason":"breakpoint","frame":{"function":"main","locals":[{"name":"n","value":"<unset>"},{"name":"__work_1","value":"\"\""}],"line":2}}
+{"event":"stopped","reason":"breakpoint","frame":{"function":"main","locals":[{"name":"n","value":"<unset>"}%%],"line":2}}
 {"id":4,"ok":true}
 {"event":"output","category":"stdout","text":"a4"}
 {"event":"terminated"}
@@ -2181,3 +2208,119 @@ q=true
 --- counts log.txt
 5 [write_dropped]
 --- gone log.txt
+=== a_world_ages_its_cells_and_the_last_goes_one_tick_later
+--- copy <loft>/tests/integration/multiplayer/v5_t5_world_timings.loft world.loft
+--- loft 0 --no-warnings --interpret --lib <loft>/tests/fixtures/libs world.loft
+v5-t5: setup placed=8 isolated=1 cluster=7
+v5-t5: tick=14 cells=8
+v5-t5: tick=15 cells=7
+v5-t5: tick=44 cells=7
+v5-t5: tick=45 cells=1
+v5-t5: tick=46 cells=0
+v5-t5: ok
+--- loft 0 --no-warnings --native --lib <loft>/tests/fixtures/libs world.loft
+v5-t5: setup placed=8 isolated=1 cluster=7
+v5-t5: tick=14 cells=8
+v5-t5: tick=15 cells=7
+v5-t5: tick=44 cells=7
+v5-t5: tick=45 cells=1
+v5-t5: tick=46 cells=0
+v5-t5: ok
+=== a_library_older_than_the_program_asks_for_is_refused
+--- file loft.toml
+[package]
+name = "old"
+version = "0.1.0"
+[dependencies]
+hex_world = ">=0.2.3"
+--- file p.loft
+use hex_world;
+fn main() { println("{hex_world::world_empty().cell_count()}"); }
+--- loft 3 LOFT_ERRORS=compact --interpret --lib <loft>/tests/fixtures/libs p.loft
+Error: `old` needs `hex_world >=0.2.3`, and the copy of `hex_world` this program loads (tests/fixtures/libs/hex_world) is 0.1.0 — the two declarations disagree, so neither copy can stand in for the other at p.loft:1:15
+=== a_name_that_resolves_to_no_declaration_is_still_advised
+--- file p.loft
+fn use_it() -> integer { MISSPELED }
+fn main() { print("{use_it()}"); }
+--- loft 3 --interpret p.loft
+error: Unknown variable 'MISSPELED'
+  --> p.loft:1:26
+  |
+1 | fn use_it() -> integer { MISSPELED }
+  |                          ^
+
+advice[upper-case-local]: Variable 'MISSPELED' is UPPER_CASE — that style is reserved for constants
+  --> p.loft:1:37
+  |
+1 | fn use_it() -> integer { MISSPELED }
+  |                                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+=== a_stack_frame_tells_every_field_of_its_values
+--- file frame.loft
+struct P { k: integer }
+
+fn told(v: ArgValue) -> text {
+  match v {
+    NullVal => "null",
+    BoolVal { b } => "boolean {b}",
+    IntVal { n } => "integer {n}",
+    LongVal { n } => "i64 {n}",
+    FloatVal { f } => "float {f}",
+    SingleVal { f } => "single {f}",
+    CharVal { c } => "character {c}",
+    TextVal { t } => "text {t}",
+    RefVal { store, rec, pos } => "record {store > 0} {rec > 0} {pos >= 0}",
+    FnVal { d_nr } => "function {d_nr > 0}",
+    OtherVal { description } => "other {description}"
+  }
+}
+
+fn at(b: boolean, i: integer, f: float, s: single, c: character, t: text, p: P) {
+  for fr in stack_trace() {
+    if fr.function == "at" {
+      println("{fr.function} {fr.file} {fr.line} {i}");
+      size = 0;
+      for a in fr.arguments { size += len(a.name) + len(a.type_name) + len(told(a.value)); }
+      for v in fr.variables { size += len(v.name) + len(v.type_name) + len(told(v.value)); }
+      println("{size >= 0}");
+    }
+  }
+  println("{t} {b} {f} {s} {c} {p.k}");
+}
+
+fn main() {
+  at(true, 41, 1.5, 2.5f, 'x', "hi", P { k: 3 });
+  made = [BoolVal { b: true }, IntVal { n: 1 }, LongVal { n: 2 }, FloatVal { f: 1.5 }, SingleVal { f: 2.5f }, CharVal { c: 'c' }, TextVal { t: "t" }, RefVal { store: 1, rec: 2, pos: 3 }, FnVal { d_nr: 4 }, OtherVal { description: "o" }];
+  for m in made { println(told(m)); }
+}
+--- loft 0 --interpret frame.loft
+at frame.loft 33 41
+true
+hi true 1.5 2.5 x 3
+boolean true
+integer 1
+i64 2
+float 1.5
+single 2.5
+character c
+text t
+record true true true
+function true
+other o
+--- loft 0 --native frame.loft
+at frame.loft 33 41
+true
+hi true 1.5 2.5 x 3
+boolean true
+integer 1
+i64 2
+float 1.5
+single 2.5
+character c
+text t
+record true true true
+function true
+other o

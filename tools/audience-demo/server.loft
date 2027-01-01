@@ -198,12 +198,12 @@ fn main() {
       } else if ev.msg_id == 3 {
         // color_select: "color"
         c = ev.payload as integer ?? 0;
-        p = &world.players[ev.cid];
-        if p == null {
+        if world.players[ev.cid] == null {
           world.players += [Player{pk: ev.cid, color: c, lq: 0, lr: 0}];
         } else {
-          p.color = c;
+          world.players[ev.cid].color = c;
         }
+        p = world.players[ev.cid];
         // Emit active-player signal so other clients' jump-to-active
         // button can flash toward this player.  Use the player's
         // last-active hex; if they haven't painted yet, use (0, 0).

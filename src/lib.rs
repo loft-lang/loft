@@ -267,6 +267,7 @@ macro_rules! loft_eprintln {
 
 #[macro_use]
 pub mod diagnostics;
+pub(crate) mod answer_copies;
 pub mod api_diff;
 pub mod api_surface;
 pub mod arena;
@@ -340,6 +341,8 @@ pub mod leaf_inline;
 pub mod leaf_shape;
 pub mod lease;
 pub mod ledger;
+pub mod lent_answer;
+pub mod lent_parts;
 mod lexer;
 /// Where a library RUNS (in-process or a worker process).  Distinct from
 /// [`placement`], which is where a keyed collection puts an entry on disk.
@@ -351,6 +354,7 @@ pub mod literal_host;
 pub mod live_buffer;
 pub mod loop_kernel_rewrite;
 pub mod loop_kernels;
+pub(crate) mod lost_parameter;
 pub mod lsp;
 pub mod narrow;
 pub mod native;
@@ -398,6 +402,7 @@ pub mod text_len;
 pub mod text_run;
 pub mod tuple_links;
 pub mod twins;
+mod unseen_code;
 pub mod use_analysis;
 pub mod value_record;
 mod variables;

@@ -131,7 +131,7 @@ fn trace_call_facts(
         format!(
             "adopt={}",
             u8::from(crate::use_analysis::adopts_minted_at_bind(
-                data, function, v, value
+                data, d_nr, function, v, value
             ))
         ),
     ]
@@ -336,7 +336,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
         }
         if data.def(fn_nr).return_adopts_fresh_store()
             || function.is_view_elided(v)
-            || crate::use_analysis::adopts_minted_at_bind(data, function, v, value)
+            || crate::use_analysis::adopts_minted_at_bind(data, d_nr, function, v, value)
         {
             return FirstArm::CallAdopt;
         }
@@ -781,7 +781,7 @@ pub(crate) fn rhs_reads_a_view_of(
     let binds = crate::use_analysis::view_binds(data, d_nr, || {
         let mut binds: Vec<(u16, u16)> = Vec::new();
         if d_nr != u32::MAX && (d_nr as usize) < data.definitions() as usize {
-            data.def(d_nr).code().walk(&mut |nd| {
+            data.body(d_nr).code().walk(&mut |nd| {
                 if let Value::Set(w, val) = nd
                     && let Some(root) = crate::use_analysis::projection_container_var(data, val)
                     && root != *w
@@ -1183,7 +1183,13 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     } else if owned_ref && (rhs_reads_v || rhs_is_new_record || nullable_local || reads_view) {
         DisplacedFree::Stash
     } else if let Some(witness) = pre {
-        DisplacedFree::Pre { witness }
+        // `@FR-E-Asgn` — where a `break`, `continue` or `return` can leave the value, `v` keeps
+        // what it held: released first, the next free of `v` would release that store again.
+        if crate::ir_shape::can_leave(value) {
+            DisplacedFree::Stash
+        } else {
+            DisplacedFree::Pre { witness }
+        }
     } else {
         DisplacedFree::None
     };
@@ -1281,34 +1287,44 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         && entry_w.is_none()
         && !function.is_captured(v)
         && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT")
-        && stash_carrier(function, v, value, rb.buffer_witness)
-            .is_none_or(|w| witness_is_this_statements(data, d_nr, function, v, value, w));
+        && stash_carriers(data, function, v, value, rb.buffer_witness)
+            .into_iter()
+            .all(|w| witness_is_this_statements(data, d_nr, function, v, value, w));
     rb
 }
 
-/// The compiler temporary whose store `v = value` hands `v`, which `v` may already hold from an
+/// The compiler temporaries whose stores `v = value` may hand `v`, one for each arm of a choice,
+/// which `v` may already hold from an
 /// earlier pass of the frame: a call's return buffer (`buffer_witness`), or the local a value
 /// answers as its tail — a record literal built in a buffer of its own (`{#Object …;
 /// __ref_p2_N}`), as an arm of a choice that may answer null builds it.  The frame re-uses that
 /// buffer, so in a loop the stash and the new value can be one store, and a plain free of the
 /// stash released the value just bound (`@FR-H-FreeTwice`).  `LOFT_NO_STASH_DISTINCT_TAIL=1`
 /// reads only the call's buffer, as before.
-fn stash_carrier(
+fn stash_carriers(
+    data: &Data,
     function: &Function,
     v: u16,
     value: &Value,
     buffer_witness: Option<u16>,
-) -> Option<u16> {
-    buffer_witness.or_else(|| match delivered_tail(value) {
-        Value::Var(w)
-            if *w != v
-                && function.is_compiler_generated(*w)
-                && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT_TAIL") =>
-        {
-            Some(*w)
-        }
-        _ => None,
-    })
+) -> Vec<u16> {
+    if let Some(w) = buffer_witness {
+        return vec![w];
+    }
+    if crate::keys::env_set("LOFT_NO_STASH_DISTINCT_TAIL") {
+        return Vec::new();
+    }
+    match delivered_tail(value).unspan() {
+        Value::Var(w) if *w != v && function.is_compiler_generated(*w) => vec![*w],
+        Value::If(_, yes, no) => [yes, no]
+            .into_iter()
+            .flat_map(|arm| {
+                let buffer = function.displaced_buffer_witness(v, arm, data);
+                stash_carriers(data, function, v, arm, buffer)
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Can the store `w` holds reach `v` only through the bind `v = value` itself, and has that bind
@@ -1406,7 +1422,7 @@ fn sole_uses(data: &Data, d_nr: u32) -> HashMap<u16, crate::use_analysis::SoleUs
         data,
         uses: HashMap::new(),
     };
-    cx.walk(data.def(d_nr).code(), None, false, false);
+    cx.walk(data.body(d_nr).code(), None, false, false);
     cx.uses
 }
 
@@ -1552,7 +1568,10 @@ fn released_binds(data: &Data, d_nr: u32, function: &Function) -> HashMap<u16, V
         function,
         binds: HashMap::new(),
     };
-    cx.walk(data.def(d_nr).code(), &mut std::collections::HashSet::new());
+    cx.walk(
+        data.body(d_nr).code(),
+        &mut std::collections::HashSet::new(),
+    );
     cx.binds
 }
 
@@ -1613,7 +1632,7 @@ fn bound_once_locals(
     if d_nr == u32::MAX || d_nr as usize >= data.definitions() as usize {
         return std::collections::HashSet::new();
     }
-    walk(data, function, data.def(d_nr).code(), false, &mut stores);
+    walk(data, function, data.body(d_nr).code(), false, &mut stores);
     if stores.contains_key(&u16::MAX) {
         return std::collections::HashSet::new();
     }
@@ -1860,7 +1879,7 @@ fn re_arm(
         // pairs the local with it.  `LOFT_NO_REBIND_ADOPTS_MINTED=1` adopts at a deferred first
         // bind only and copies at a rebind.
         && !((function.is_deferred_first_bind(v) || !crate::keys::rebind_adopts_minted_off())
-            && crate::use_analysis::adopts_minted_at_bind(data, function, v, value))
+            && crate::use_analysis::adopts_minted_at_bind(data, d_nr, function, v, value))
     {
         return ReArm::CallCopy { d_nr: rec, fn_nr };
     }
@@ -2175,7 +2194,7 @@ fn only_null_or_borrowed(data: &Data, d_nr: u32, v: u16) -> bool {
         node.for_each_child(&mut |c| walk(data, d_nr, v, c, ok));
     }
     let mut ok = true;
-    walk(data, d_nr, v, data.def(d_nr).code(), &mut ok);
+    walk(data, d_nr, v, data.body(d_nr).code(), &mut ok);
     ok
 }
 

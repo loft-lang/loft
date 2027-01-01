@@ -79,18 +79,28 @@ fn collect_callees(n: ir::Node, out: &vector<integer>, from: integer) {
 }
 
 pub fn static_calls(b: ir::Bundle, st: per_file::PlacedState) -> CallGraph {
+  graph_with(b, per_file::packed_calls(st))
+}
+
+// The graph of the bodies in `b`, and of the calls `elsewhere` lists for the functions whose bodies
+// are in other files (`per_file::packed_calls`).
+fn graph_with(b: ir::Bundle, elsewhere: vector<integer>) -> CallGraph {
+  next = 0;
   starts: vector<integer> = [];
   callees: vector<integer> = [];
-  for d in b.data.definitions {
+  for d in b.data.bodies {
     from = len(callees);
     starts += [from];
     if len(d.code) > 0 {
       collect_callees(d.code[0]!, callees, from);
     }
-    for ec in per_file::callees_elsewhere(st, d#index) {
-      if !contains_from(callees, from, ec) {
+    #ends "each step passes one call of `elsewhere`"
+    while next < len(elsewhere) && per_file::caller_of(elsewhere[next]!) <= d#index {
+      ec = per_file::callee_of(elsewhere[next]!);
+      if per_file::caller_of(elsewhere[next]!) == d#index && !contains_from(callees, from, ec) {
         callees += [ec];
       }
+      next += 1;
     }
   }
   starts += [len(callees)];
@@ -156,9 +166,10 @@ pub fn graph_reaches(calls: CallGraph, from: integer, to: integer) -> boolean {
 // The definitions in groups, callees first:
 // each group is a strongly connected part of the call graph, and every definition a group
 // calls outside itself is in an earlier group.  Members keep definition order.  Tarjan's
-// algorithm, kept iterative.
+// algorithm, kept iterative.  The calls of the functions placed from their headers are `b`'s own
+// list, filled once the front end is done (`front_bundle::built_apart`).
 pub fn callee_first_groups(b: ir::Bundle) -> vector<Group> {
-  callee_first_groups_placed(b, per_file::empty_placed_state())
+  callee_first_groups_from(graph_with(b, b.calls_elsewhere), len(b.data.definitions))
 }
 
 pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> vector<Group> {
@@ -167,7 +178,7 @@ pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> v
 }
 
 // `work_buffer::on_file_circles`: by definition number, is the function on a circle of calls that
-// passes through more than one file?  Its members read each other before the scope pass is done
+// passes through more than one file, its partners' bodies here or elsewhere?  Its members read each other before the scope pass is done
 // with them (`own::pin_return_classes`).
 pub fn on_file_circles(b: ir::Bundle) -> vector<boolean> {
   on: vector<boolean> = [for _ in b.data.definitions { false }];
@@ -183,7 +194,7 @@ pub fn on_file_circles(b: ir::Bundle) -> vector<boolean> {
 // By definition number: does the function, from `from` on, call itself?
 pub fn self_callers(b: ir::Bundle, from: integer) -> vector<boolean> {
   on: vector<boolean> = [];
-  for d in b.data.definitions {
+  for d in b.data.bodies {
     called: vector<integer> = [];
     if d#index >= from && len(d.code) > 0 {
       collect_callees(d.code[0]!, called, 0);

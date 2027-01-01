@@ -20,9 +20,11 @@ use el_walk_rec;
 use ir_pass_tree;
 use own;
 use per_file;
+use scope_acting_links;
 use scope_by_index;
 use scope_fn;
 use scope_held_places;
+use scope_tuple_slots;
 use scope_pure_reuse;
 
 // The index of an element that is gone: below every position from either end.
@@ -35,6 +37,9 @@ const ABSENT = -2147483647;
 // never before the operands (`scope_args::lift_indices`).
 const FOLLOW_AT = "follow_at";
 
+// The prefix of the variable that holds the index a capture was found by.
+pub const HELD_INDEX = "_follow_at_held_";
+
 const WHY = "a place-followed form (@FR-E-Place)";
 
 struct Writes {
@@ -44,7 +49,9 @@ struct Writes {
   has_at: boolean,
   at: ir::Position,
   body: FollowBody,
-  changed: boolean
+  changed: boolean,
+  // A group write that stands in the list walked last was followed with the record it lies in.
+  group_done: boolean
 }
 
 fn op(e: el::El, name: text, args: vector<ir::Node>) -> ir::Node {
@@ -80,6 +87,17 @@ fn position_in(e: el::El, at: ir::Node, list: ir::Node, more: integer) -> ir::No
 }
 
 fn condition(e: el::El, c: Cond) -> ir::Node {
+  if c.by_key {
+    return match c.tp[0]! {
+      TyText => op(e, "OpEqText", [c.at, c.named]),
+      TyFloat => op(e, "OpEqFloat", [c.at, c.named]),
+      TySingle => op(e, "OpEqSingle", [c.at, c.named]),
+      TyBoolean => op(e, "OpEqBool", [c.at, c.named]),
+      TyCharacter => op(e, "OpEqInt", [op(e, "OpConvIntFromCharacter", [c.at]), op(e, "OpConvIntFromCharacter", [c.named])]),
+      TyEnum => op(e, "OpEqInt", [op(e, "OpConvIntFromEnum", [c.at]), op(e, "OpConvIntFromEnum", [c.named])]),
+      _ => op(e, "OpEqInt", [c.at, c.named])
+    };
+  }
   op(e, "OpEqInt", [position_in(e, c.at, c.list, 0), node_var(c.index)])
 }
 
@@ -179,6 +197,73 @@ pub fn fix_up(e: el::El, f: &ir::Function, code: ir::Node, follow: el_walk_rec::
     return node;
   }
   ev = event_of(e, f, node, follow, body);
+  if !holds_open(ev.conds) && len([for h in ev.handed if holds_open(h.conds) { 1 }]) == 0 {
+    return fix_up_event(e, f, node, ev, follow, body);
+  }
+  // Each key of the moved list's place is worked out once, where it stands.
+  front: vector<ir::Node> = [];
+  node = hoist_keys(e, f, node, front);
+  answer = if ev.kind == EV_CALL { returned_type(e, ev.d) } else if ev.kind == EV_REMOVE { ir::TyBoolean } else { ir::TyVoid };
+  front += [fix_up_event(e, f, node, event_of(e, f, node, follow, body), follow, body)];
+  if answer is TyVoid { ir::NdInsert { items: front } } else { el_ir::v_block(front, answer, "place follow") }
+}
+
+// `node` with each key that is no literal and no variable in a variable on `front`, in every place it is handed.
+fn hoist_keys(e: el::El, f: &ir::Function, node: ir::Node, front: &vector<ir::Node>) -> ir::Node {
+  match node {
+    NdSet { var, inner } => ir::NdSet { var: var, inner: hoist_keys(e, f, inner, front) },
+    NdSpan { inner } => el_ir::respan(node, hoist_keys(e, f, inner, front)),
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { hoist_place_keys(e, f, a, front) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { hoist_place_keys(e, f, a, front) }] },
+    _ => node
+  }
+}
+
+// `hoist_keys` of one place, the element reads nearest its root first.
+fn hoist_place_keys(e: el::El, f: &ir::Function, place: ir::Node, front: &vector<ir::Node>) -> ir::Node {
+  if is_unwrapped(place) {
+    return match el_ir::unspan(place) {
+      NdBlock { block: b } => {
+        bl = b[0]!;
+        bl.operators[0] = hoist_first(e, f, bl.operators[0]!, front);
+        el_ir::respan(place, ir::NdBlock { block: [bl] })
+      },
+      _ => place
+    };
+  }
+  match el_ir::unspan(place) {
+    NdInsert { items } => if len(items) == 0 { place } else { el_ir::respan(place, ir::NdInsert { items: with_arg(items, 0, hoist_first(e, f, items[0]!, front)) }) },
+    NdCall { def_nr, args } => {
+      nm = op_name(e, def_nr);
+      if len(args) == 0 || !nm.starts_with("Op") {
+        return place;
+      }
+      new = with_arg(args, 0, hoist_place_keys(e, f, args[0]!, front));
+      if nm == "OpGetRecord" {
+        types = key_types(e, row_of(args));
+        for k in 3..len(new) {
+          if k - 3 < len(types) && !simple(new[k]!) {
+            v = new_var(f, "follow_key", types[k - 3]!);
+            front += [el_ir::v_set(v, new[k]!)];
+            new[k] = node_var(v);
+          }
+        }
+      }
+      el_ir::respan(place, ir::NdCall { def_nr: def_nr, args: new })
+    },
+    _ => place
+  }
+}
+
+fn hoist_first(e: el::El, f: &ir::Function, first: ir::Node, front: &vector<ir::Node>) -> ir::Node {
+  match first {
+    NdSet { var, inner } => ir::NdSet { var: var, inner: hoist_place_keys(e, f, inner, front) },
+    _ => first
+  }
+}
+
+// `node` with the fix-up of `ev`, which is what it does (`fix_up`).
+fn fix_up_event(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow: el_walk_rec::FollowPlace, body: FollowBody) -> ir::Node {
   if ev.kind == EV_NONE {
     return node;
   }
@@ -209,9 +294,10 @@ pub fn fix_up(e: el::El, f: &ir::Function, code: ir::Node, follow: el_walk_rec::
 fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow: el_walk_rec::FollowPlace, body: FollowBody) -> ir::Node {
   args: vector<ir::Node> = match node { NdCall { args } => args, NdCallRef { args } => args, _ => return node };
   // A callee that leaves the lists as they are stays as it is.
-  none: vector<integer?> = [for _ in args { null }];
+  gives = given_nothing(len(args));
+  gives.functions = handed_functions(e, ev.d, args, follow, body);
   seen: vector<text> = [];
-  does = callee_effect(e, ev.d, none, ev.handed, seen);
+  does = callee_effect(e, ev.d, gives, ev.handed, seen);
   if does.why != "" {
     note_unwritten(f, does.why);
     return node;
@@ -221,7 +307,7 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
   }
   match node {
     NdCallRef { var } => {
-      record = el_walk_places::lookup_fnref_targets(body.targets, var)[0]!.clos_var;
+      record = el_walk_places::lookup_fnref_targets(body.targets, var)[0].clos_var ?? 65535;
       if record != 65535 {
         args += [node_var(record)];
       }
@@ -235,35 +321,37 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
     }
   }
   given = [for l in follow.levels if l#index >= from && l.index >= 0 { l.index }];
+  keys = [for k in open_keys(e, follow.levels, from) { k.key }];
   behind = written_params(el::def(e, ev.d));
   list = list_form_serves(e, ev.d, ev.handed);
   form = -1;
   if list != null {
     // Where the element is gone, what lay in it is not found behind it.
     given = given[0..1];
+    keys = [];
     form = list_form(e, ev.d, list!);
   } else {
-    form = followed_form(e, ev.d, ev.handed, follow, from);
+    form = followed_form(e, ev.d, ev.handed, follow, from, does.by_handed, gives.functions);
   }
   if follow_report() {
     eprintln("[place follow] {op_name(e, form)} of {el::def(e, form).position.file}");
   }
-  call_form(e, f, form, args[0..behind], args[behind..len(args)], given, ev.handed[0]!.conds)
+  call_form(e, f, form, args[0..behind], args[behind..len(args)], given, keys, ev.handed[0]!.conds)
 }
 
 fn by_link(e: el::El, f: ir::Function, v: integer) -> ir::Node {
   if el_types::base(el_walk_places::fn_var_tp(f, v)) is TyRefVar { node_var(v) } else { op(e, "OpCreateStack", [node_var(v)]) }
 }
 
-// `form(args, &index…)`.  Where the callee has the element only under a condition, it gets a copy of each
+// `form(args, &index…, key…)`.  Where the callee has the element only under a condition, it gets a copy of each
 // index, handed back when the condition held.
-fn call_form(e: el::El, f: &ir::Function, form: integer, args: vector<ir::Node>, hidden: vector<ir::Node>, given: vector<integer>, conds: vector<Cond>) -> ir::Node {
+fn call_form(e: el::El, f: &ir::Function, form: integer, args: vector<ir::Node>, hidden: vector<ir::Node>, given: vector<integer>, keys: vector<ir::Node>, conds: vector<Cond>) -> ir::Node {
   handed = [for a in args { a }];
   if len(conds) == 0 {
     for v in given {
       handed += [by_link(e, f, v)];
     }
-    return ir::NdCall { def_nr: form, args: handed + hidden };
+    return ir::NdCall { def_nr: form, args: handed + keys + hidden };
   }
   same = new_var(f, "follow", ir::TyBoolean);
   out: vector<ir::Node> = [el_ir::v_set(same, ir::NdBoolean { b: true })];
@@ -279,7 +367,7 @@ fn call_form(e: el::El, f: &ir::Function, form: integer, args: vector<ir::Node>,
   }
   result = returned_type(e, form);
   answer = if el_types::base(result) is TyVoid { -1 } else { new_var(f, "follow", result) };
-  call = ir::NdCall { def_nr: form, args: handed + hidden };
+  call = ir::NdCall { def_nr: form, args: handed + keys + hidden };
   out += [if answer < 0 { call } else { el_ir::v_set(answer, call) }];
   out += [el_ir::v_if(node_var(same), block(back), ir::NdNull)];
   if answer >= 0 {
@@ -290,21 +378,30 @@ fn call_form(e: el::El, f: &ir::Function, form: integer, args: vector<ir::Node>,
 
 // The form of `d` that keeps the indices of the place it reaches through `handed`: they arrive by `&` behind
 // the parameters the program wrote, one for each level from `from` on.
-fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) -> integer {
+fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer, by_handed: boolean, functions: vector<integer>) -> integer {
   name = "{el::def(e, d).name}@pf";
   for h in handed {
     name += spelled(h);
   }
-  form_named(e, d, name, handed, follow, from)
+  // A function handed to `d` that makes a move is called by its own followed form, so the form of `d` is one
+  // for that function.
+  if by_handed {
+    for g in functions {
+      if g >= 0 {
+        name += "_g{g#index}_" + (if g == REACHES_NOTHING { "any" } else { el::def(e, g).name });
+      }
+    }
+  }
+  form_named(e, d, name, handed, follow, from, functions)
 }
 
 // The form of `d` that follows an element of `list`, made where it is not there yet.
 pub fn list_form(e: el::El, d: integer, list: Handed) -> integer {
-  form_named(e, d, list_form_name(e, d, list), [list], list.below, 0)
+  form_named(e, d, list_form_name(e, d, list), [list], list.below, 0, [])
 }
 
 // The form of `d` called `name`, made where it is not there yet.
-fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) -> integer {
+fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer, functions: vector<integer>) -> integer {
   orig = el::def(e, d);
   known = el::source_nr(e, orig.source, el::made_key(name, orig.made));
   if known >= 0 {
@@ -322,9 +419,16 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
     given += [scope_pure_reuse::insert_param(e.b, form, at, ir::TyRefVar { inner: scope_by_index::i32_type() })];
     at += 1;
   }
+  keys = open_keys(e, follow.levels, from);
+  key_params: vector<integer> = [];
+  for k in keys {
+    key_params += [scope_pure_reuse::insert_param(e.b, form, at, k.tp)];
+    at += 1;
+  }
   code = el_ir::clone_node(body_of(e, form));
-  vars = scope_fn::copy_function(el::def(e, form).variables);
+  vars = scope_fn::copy_function(el::body(e, form).variables);
   body = body_facts(e, vars, code);
+  body.functions = given_functions(el_walk_places::fn_arguments(vars)[0..first], functions);
   for h in handed {
     under = h.below;
     if under.root >= first {
@@ -332,11 +436,16 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
     }
     for k in 0..len(under.levels) {
       under.levels[k]!.index = given[h.from - from + k]!;
+      for o in keys {
+        if o.level == h.from - from + k {
+          under.levels[k]!.keys[o.nth] = node_var(key_params[o#index]!);
+        }
+      }
     }
     code = fix_up(e, vars, code, under, body);
   }
-  e.b.data.definitions[form].variables = vars;
-  e.b.data.definitions[form].code = [code];
+  e.b.data.bodies[form].variables = vars;
+  e.b.data.bodies[form].code = [code];
   form
 }
 
@@ -352,7 +461,8 @@ pub fn follow_written_places(e: el::El) {
   #ends "each round looks at the next definition, and a form is made once for each function and place"
   while d < len(e.b.data.definitions) {
     def = el::def(e, d);
-    if def.def_type == el::DT_FUNCTION && !el_walk_effects::is_def_done(e, d) && len(def.code) > 0 && may_write_a_moved_place(e, def.code[0]!) {
+    def_body = el::body(e, d);
+    if def.def_type == el::DT_FUNCTION && !el_walk_effects::is_def_done(e, d) && len(def_body.code) > 0 && may_write_a_moved_place(e, def_body.code[0]!) {
       follow_function(e, d);
     }
     d += 1;
@@ -361,21 +471,22 @@ pub fn follow_written_places(e: el::El) {
 
 fn follow_function(e: el::El, d: integer) {
   def = el::def(e, d);
-  body = body_facts(e, def.variables, def.code[0]!);
+  def_body = el::body(e, d);
+  body = body_facts(e, def_body.variables, def_body.code[0]!);
   // Most functions move nothing beside a write: they are read, and stay as they are.
-  if !has_a_moved_place(e, def.variables, def.code[0]!, body) {
+  if !has_a_moved_place(e, def_body.variables, def_body.code[0]!, body) {
     return;
   }
-  vars = scope_fn::copy_function(def.variables);
-  w = Writes { function: d, line: def.position.line, has_at: false, at: ir::Position { ..def.position }, body: body, changed: false };
+  vars = scope_fn::copy_function(def_body.variables);
+  w = Writes { function: d, line: def.position.line, has_at: false, at: ir::Position { ..def.position }, body: body, changed: false, group_done: false };
   before: vector<ir::Node> = [];
-  code = follow_writes_in(e, vars, el_ir::clone_node(def.code[0]!), before, true, w);
+  code = follow_writes_in(e, vars, el_ir::clone_node(def_body.code[0]!), before, true, w);
   if w.changed {
     if follow_report() {
       eprintln("[place follow] {vars.name} of {def.position.file} follows");
     }
-    e.b.data.definitions[d].variables = vars;
-    e.b.data.definitions[d].code = [code];
+    e.b.data.bodies[d].variables = vars;
+    e.b.data.bodies[d].code = [code];
   }
 }
 
@@ -429,10 +540,13 @@ fn has_a_moved_place(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) 
     }
   }
   match n {
-    NdSet { var, inner } => (is_link(f, var)) && may_move(effect_of_indices(e, f, inner, body)),
+    NdSet { var, inner } => is_link(f, var) && (owes_a_path(e, f, inner, [], body) || may_move(effect_of_indices(e, f, inner, body))),
     NdCall => write_may_move(e, f, n, body),
     NdBlock { block: b } => {
       list = b[0]!.operators;
+      if scope_tuple_slots::is_tuple_write(b[0]!) {
+        return tuple_may_move(e, f, list, body);
+      }
       holds_a_moved_place(e, f, list, body) || files_a_group(e, list) || (b[0]!.name == "insert" && write_may_move(e, f, n, body))
     },
     NdLoop { block: b } => holds_a_moved_place(e, f, b[0]!.operators, body),
@@ -442,7 +556,7 @@ fn has_a_moved_place(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) 
 }
 
 fn is_link(f: ir::Function, v: integer) -> boolean {
-  (el_types::base(el_walk_places::fn_var_tp(f, v)) is TyRefVar) || (f.variables[v]?.amp_link ?? false)
+  (el_types::base(el_walk_places::fn_var_tp(f, v)) is TyRefVar) || (f.variables[v]?.amp_link ?? false) || (f.variables[v]?.amp_container_link ?? false)
 }
 
 fn write_may_move(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) -> boolean {
@@ -471,6 +585,10 @@ fn write_may_move(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) -> 
 fn holds_a_moved_place(e: el::El, f: ir::Function, list: vector<ir::Node>, body: FollowBody) -> boolean {
   for s in list {
     held = held_place(f, s);
+    called = called_record(f, s);
+    if called >= 0 && owes_a_path(e, f, called_path(e, s), list[s#index + 1..len(list)], body) {
+      return true;
+    }
     if held >= 0 && owes_a_path(e, f, held_value(s), list[s#index + 1..last_use(list, held) + 1], body) {
       return true;
     }
@@ -499,10 +617,15 @@ fn follow_writes_in(e: el::El, f: &ir::Function, n: ir::Node, before: &vector<ir
     },
     NdBlock { block: b } => {
       nm = b[0]!.name;
+      if scope_tuple_slots::is_tuple_write(b[0]!) {
+        tuple = b[0]!;
+        tuple.operators = follow_tuple(e, f, follow_in_members(e, f, tuple.operators, w), w);
+        return ir::NdBlock { block: [tuple] };
+      }
       ops = follow_list(e, f, b[0]!.operators, w);
-      done = GroupWrite { list: ops, why: "", made: false };
-      if nm == "insert" || nm == "group_elem_remove" {
-        done = follow_group(e, f, ops, w);
+      done = GroupWrite { list: ops, why: "", made: w.group_done };
+      if !done.made && (nm == "insert" || nm == "group_elem_remove") {
+        done = follow_group(e, f, ops, false, w);
       }
       bl = b[0]!;
       bl.operators = done.list;
@@ -514,7 +637,10 @@ fn follow_writes_in(e: el::El, f: &ir::Function, n: ir::Node, before: &vector<ir
       bl.operators = follow_list(e, f, b[0]!.operators, w);
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: follow_group(e, f, follow_list(e, f, items, w), w).list },
+    NdInsert { items } => {
+      ops = follow_list(e, f, items, w);
+      ir::NdInsert { items: if w.group_done { ops } else { follow_group(e, f, ops, false, w).list } }
+    },
     NdIf { cond, t, f: other } => {
       test = follow_writes_in(e, f, cond, before, false, w);
       then = follow_arm(e, f, t, w);
@@ -560,13 +686,13 @@ fn follow_list(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes) -
   }
   w.has_at = outer;
   w.at = outer_at;
-  follow_held_places(e, f, out, w)
+  follow_held_places(e, f, name_called_records(e, f, out, w), w)
 }
 
 // A place with its indices in variables, or the reason it has none.
-struct Settled {
-  node: ir::Node,
-  why: text
+pub struct Settled {
+  pub node: ir::Node,
+  pub why: text
 }
 
 fn not_settled(node: ir::Node, why: text) -> Settled {
@@ -576,7 +702,7 @@ fn not_settled(node: ir::Node, why: text) -> Settled {
 // Puts each index of `place` in a variable on `front`, in the order they are written, each later one followed
 // over the earlier.  With `ends`, `x!` is asked there as well, and the place itself then answers an absent
 // element.  `given`: the variable of each element read, -1 for one by key.
-fn settle(e: el::El, f: &ir::Function, place: ir::Node, ends: boolean, front: &vector<ir::Node>, given: &vector<integer>, body: FollowBody) -> Settled {
+pub fn settle(e: el::El, f: &ir::Function, place: ir::Node, ends: boolean, front: &vector<ir::Node>, given: &vector<integer>, body: FollowBody) -> Settled {
   if is_unwrapped(place) {
     ops = match el_ir::unspan(place) { NdBlock { block: b } => b[0]!.operators, _ => [] };
     return settle_unwrapped(e, f, place, ops, ends, front, given, body);
@@ -634,7 +760,7 @@ fn settle_unwrapped(e: el::El, f: &ir::Function, place: ir::Node, ops: vector<ir
 }
 
 // `read`, an element read under `x!`, as the read an absent element may answer.
-fn plain_read(e: el::El, read: ir::Node) -> ir::Node {
+pub fn plain_read(e: el::El, read: ir::Node) -> ir::Node {
   match el_ir::unspan(read) {
     NdCall { def_nr, args } => {
       nm = op_name(e, def_nr);
@@ -674,12 +800,9 @@ fn settle_call(e: el::El, f: &ir::Function, place: ir::Node, d: integer, args: v
   }
   over = at_given(follow_of(e, f, under.node, body), given);
   if at < 0 {
-    for k in 3..len(new) {
-      key = settle_key(e, f, new[k]!, over, front, body);
-      if key.why != "" {
-        return key;
-      }
-      new[k] = key.node;
+    new = settle_keys(e, f, new, over, front, body);
+    if len(new) == 0 {
+      return not_settled(place, "a key of another shape");
     }
     given += [-1];
     return not_settled(el_ir::respan(place, ir::NdCall { def_nr: d, args: new }), "");
@@ -687,6 +810,15 @@ fn settle_call(e: el::El, f: &ir::Function, place: ir::Node, d: integer, args: v
   x = new[at]!;
   if over.valid {
     x = fix_up(e, f, x, over, body);
+  }
+  // The index a capture was found by keeps its name: a later write through the capture reads it too.
+  match el_ir::unspan(x) {
+    NdVar { n: held } => if scope_fn::is_compiler_generated(f, held) && scope_fn::fn_label(f, held).starts_with(HELD_INDEX) {
+      given += [held];
+      new[at] = x;
+      return not_settled(el_ir::respan(place, ir::NdCall { def_nr: d, args: new }), "");
+    },
+    _ => {}
   }
   i = new_var(f, FOLLOW_AT, scope_by_index::i32_type());
   front += [el_ir::v_set(i, x)];
@@ -703,24 +835,34 @@ fn settle_call(e: el::El, f: &ir::Function, place: ir::Node, d: integer, args: v
   not_settled(el_ir::respan(place, ir::NdCall { def_nr: d, args: new }), "")
 }
 
-// `key` in a variable on `front`, the moves in it followed.
-fn settle_key(e: el::El, f: &ir::Function, key: ir::Node, follow: el_walk_rec::FollowPlace, front: &vector<ir::Node>, body: FollowBody) -> Settled {
-  if simple(key) {
-    return not_settled(key, "");
+// The operands `args` of a keyed read with each key in a variable on `front`, the moves in it followed: one the value
+// changes, or works out anew, is the key the place was found by.  Empty where a key is of another shape.
+fn settle_keys(e: el::El, f: &ir::Function, args: vector<ir::Node>, follow: el_walk_rec::FollowPlace, front: &vector<ir::Node>, body: FollowBody) -> vector<ir::Node> {
+  out = [for a in args { a }];
+  types: vector<ir::TypeT> = [];
+  for k in 3..len(args) {
+    key = args[k]!;
+    if literal(key) {
+      continue;
+    }
+    if len(types) == 0 {
+      types = key_types(e, row_of(args));
+    }
+    if k - 3 >= len(types) {
+      if simple(key) {
+        continue;
+      }
+      none: vector<ir::Node> = [];
+      return none;
+    }
+    made = if follow.valid { fix_up(e, f, key, follow, body) } else { key };
+    v = new_var(f, "follow_key", types[k - 3]!);
+    front += [el_ir::v_set(v, made)];
+    out[k] = node_var(v);
   }
-  tp = match el_ir::unspan(key) {
-    NdCall { def_nr } => returned_type(e, def_nr),
-    NdBlock { block: b } => b[0]!.result[0] ?? ir::TyVoid,
-    _ => return not_settled(key, "a key of another shape")
-  };
-  if !el_ex_base::is_scalar(el_types::base(tp)) {
-    return not_settled(key, "a key that is no number");
-  }
-  made = if follow.valid { fix_up(e, f, key, follow, body) } else { key };
-  k = new_var(f, "follow_key", tp);
-  front += [el_ir::v_set(k, made)];
-  not_settled(node_var(k), "")
+  out
 }
+
 
 fn names_var(n: ir::Node, v: integer) -> boolean {
   if match n { NdVar { n: x } => x == v, _ => false } {
@@ -770,6 +912,72 @@ fn effect_of_held(e: el::El, f: ir::Function, list: vector<ir::Node>, at: intege
   }
   body.held = -1;
   out
+}
+
+// The name a group write behind a call that answers a link holds its record in
+// (`el_group::hold_calling_place`), where `s` sets one; -1 for none.
+fn called_record(f: ir::Function, s: ir::Node) -> integer {
+  match el_ir::unspan(s) { NdSet { var } => if scope_fn::fn_label(f, var).starts_with(scope_acting_links::HELD) { var } else { -1 }, _ => -1 }
+}
+
+// The path to the record `s` holds: the record itself, not a first field of it.
+fn called_path(e: el::El, s: ir::Node) -> ir::Node {
+  path = held_value(s);
+  match el_ir::unspan(path) {
+    NdCall { def_nr, args } => if op_name(e, def_nr) == "OpGetField" && len(args) > 1 && match el_ir::unspan(args[1]!) { NdInt { n } => n == 0, _ => false } { args[0]! } else { path },
+    _ => path
+  }
+}
+
+// `called_record`: written as its path where the call is owed its turn or the record moves, so every member
+// finds it where it is then.
+fn name_called_records(e: el::El, f: &ir::Function, given_list: vector<ir::Node>, w: Writes) -> vector<ir::Node> {
+  list = given_list;
+  at = 0;
+  w.group_done = false;
+  #ends "each round goes past the statement it looked at, or past what it put in its place"
+  while at < len(list) {
+    held = called_record(f, list[at]!);
+    if held < 0 {
+      at += 1;
+      continue;
+    }
+    front: vector<ir::Node> = [];
+    behind = list[at + 1..len(list)];
+    named = linked_place(e, f, called_path(e, list[at]!), behind, front, w);
+    if named.why != "" {
+      at += 1;
+      continue;
+    }
+    // What the write binds by that record names its place from here on.
+    holds_now(e, f, w.body, held, named.node);
+    // A group write that stands in this list itself begins behind what finds the record.
+    until = last_use(behind, held) + 1;
+    behind = [for s in behind { if el_ir::reads_var(s, held) { named_group(e, f, el_ir::replace_var(s, held, named.node), w) } else { s } }];
+    write = follow_group(e, f, behind[0..until], true, w);
+    if write.made {
+      w.group_done = true;
+    }
+    list = list[0..at] + front + write.list + behind[until..len(behind)];
+    at += len(front);
+  }
+  list
+}
+
+// `n`, walked before the record it writes to had a path.
+fn named_group(e: el::El, f: &ir::Function, n: ir::Node, w: Writes) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: named_group(e, f, inner, w) },
+    NdInsert { items } => ir::NdInsert { items: follow_group(e, f, items, true, w).list },
+    NdBlock { block: b } => {
+      bl = b[0]!;
+      if bl.name == "insert" || bl.name == "group_elem_remove" {
+        bl.operators = follow_group(e, f, bl.operators, true, w).list;
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    _ => n
+  }
 }
 
 // `__place = <the place>; …`, a place its write names more than once: found again at each use where what runs
@@ -858,7 +1066,7 @@ pub fn needs_whole(e: el::El, function: text, why: text) {
 }
 
 // A write that keeps naming its element by the position it had.
-fn note(e: el::El, f: ir::Function, why: text) {
+pub fn note(e: el::El, f: ir::Function, why: text) {
   needs_whole(e, f.name, why);
   if follow_report() {
     eprintln("[place follow] {f.name}: not followed: {why}");
@@ -879,10 +1087,15 @@ fn no_group(list: vector<ir::Node>, why: text) -> GroupWrite {
 // `list` as one write to a member of a linked group (`@FR-Col-Group`), which names the record the group lies in
 // once for each member.  The path to that record is found once, in front, and a value that moves it is made
 // before the element it goes to is looked for.
-fn follow_group(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes) -> GroupWrite {
+// `named`: the path was what a call answered.
+fn follow_group(e: el::El, f: &ir::Function, list: vector<ir::Node>, named: boolean, w: Writes) -> GroupWrite {
   out = if files_a_group(e, list) { group_followed(e, f, list, w) } else { no_group(list, "") };
   if out.why != "" {
     note(e, f, out.why);
+  }
+  // The value may give the list, or what that lies in, new contents: the element is found behind it.
+  if named && !out.made && files_a_group(e, list) && makes_a_call(e, list) {
+    out = value_ahead(e, f, list, list);
   }
   if out.made {
     w.changed = true;
@@ -939,32 +1152,14 @@ fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes
     seen: vector<text> = [];
     join_effect(does, effect_of(e, f, s, over, w.body, seen));
   }
-  if does.why != "" || !does.moves {
+  if does.why != "" {
     return no_group(list, does.why);
+  }
+  if !does.moves {
+    return no_group(list, "");
   }
   if write_is_lost(does) {
     tell_lost(e, w);
-  }
-  // The element, where the write names one by position: `el = list[own]`.
-  el_var = -1;
-  own_at: ir::Node = ir::NdNull;
-  for s in list {
-    match el_ir::unspan(s) {
-      NdSet { var, inner } => match el_ir::unspan(inner) {
-        NdCall { def_nr, args } => {
-          nm = op_name(e, def_nr);
-          if nm.starts_with("OpVectorRef") || nm.starts_with("OpGetVector") {
-            el_var = var;
-            own_at = args[if nm.starts_with("OpVectorRef") { 1 } else { 2 }]!;
-          }
-        },
-        _ => {}
-      },
-      _ => {}
-    }
-    if el_var >= 0 {
-      break;
-    }
   }
   out: vector<ir::Node> = [];
   given: vector<integer> = [];
@@ -977,39 +1172,94 @@ fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes
     return no_group(list, SHAPE);
   }
   new = [for s in new { group_slot(e, fix_up(e, f, s, settled, w.body), [path.node]).op }];
-  // The value of the element, made in front of the search for it.
-  at = -1;
+  ahead = value_ahead(e, f, list, new);
+  if ahead.why != "" {
+    return no_group(list, ahead.why);
+  }
+  GroupWrite { list: out + ahead.list, why: "", made: true }
+}
+
+// Does what follows the search for the element call a function?
+fn makes_a_call(e: el::El, list: vector<ir::Node>) -> boolean {
+  el_var = element_of(e, list).var;
+  behind = false;
+  for s in list {
+    if behind && calls_a_function(e, s) {
+      return true;
+    }
+    behind = behind || match el_ir::unspan(s) { NdSet { var } => var == el_var, _ => false };
+  }
+  false
+}
+
+fn calls_a_function(e: el::El, n: ir::Node) -> boolean {
+  if match n { NdCallRef => true, NdCall { def_nr } => !op_name(e, def_nr).starts_with("Op"), _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if calls_a_function(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// The element, where the write names one by position: `el = list[own]`; -1 for none.
+struct GroupElement { var: integer, own: ir::Node }
+
+fn element_of(e: el::El, list: vector<ir::Node>) -> GroupElement {
+  for s in list {
+    match el_ir::unspan(s) {
+      NdSet { var, inner } => match el_ir::unspan(inner) {
+        NdCall { def_nr, args } => {
+          nm = op_name(e, def_nr);
+          if nm.starts_with("OpVectorRef") || nm.starts_with("OpGetVector") {
+            return GroupElement { var: var, own: args[if nm.starts_with("OpVectorRef") { 1 } else { 2 }]! };
+          }
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+  }
+  GroupElement { var: -1, own: ir::NdNull }
+}
+
+// `new`, the statements of `list` as they stand now, with the value of the element made in front of the search for it.
+fn value_ahead(e: el::El, f: &ir::Function, list: vector<ir::Node>, new: vector<ir::Node>) -> GroupWrite {
+  element = element_of(e, list);
+  if element.var < 0 {
+    return no_group(new, "");
+  }
+  out: vector<ir::Node> = [];
   made: vector<ir::Node> = [];
-  if el_var >= 0 {
-    for s in list {
-      if match el_ir::unspan(s) { NdSet { var } => var == el_var, _ => false } {
-        at = s#index;
-        break;
-      }
-    }
-    for s in new {
-      value = value_of(e, s, el_var);
-      if value is NdNull {
-        continue;
-      }
-      if !simple(value) {
-        if !simple(own_at) {
-          return no_group(list, SHAPE);
-        }
-        first = value_first(f, value, el_var);
-        made = [first.op];
-        new[s#index] = with_value(s, first.record);
-      }
-      break;
-    }
-  }
+  at = -1;
+  valued = false;
   for s in new {
-    if s#index == at {
-      out += made;
+    if at < 0 && match el_ir::unspan(list[s#index]!) { NdSet { var } => var == element.var, _ => false } {
+      at = s#index;
     }
-    out += [s];
+    value = if valued { ir::NdNull } else { value_of(e, s, element.var) };
+    if value is NdNull {
+      out += [s];
+      continue;
+    }
+    valued = true;
+    if simple(value) {
+      out += [s];
+      continue;
+    }
+    if !simple(element.own) {
+      return no_group(new, SHAPE);
+    }
+    first = value_first(f, value, element.var);
+    made = [first.op];
+    out += [with_value(s, first)];
   }
-  GroupWrite { list: out, why: "", made: true }
+  if len(made) == 0 || at < 0 {
+    return no_group(new, "");
+  }
+  GroupWrite { list: out[0..at] + made + out[at..], why: "", made: true }
 }
 
 // The value `s` copies into the element `el_var`; null for any other statement.
@@ -1025,8 +1275,19 @@ fn value_of(e: el::El, s: ir::Node, el_var: integer) -> ir::Node {
   ir::NdNull
 }
 
-fn with_value(s: ir::Node, value: ir::Node) -> ir::Node {
-  match el_ir::unspan(s) { NdCall { def_nr, args } => el_ir::respan(s, ir::NdCall { def_nr: def_nr, args: with_arg(args, 0, value) }), _ => s }
+// The copy `s`, which reads what `value_first` made.  A value that got a name is released at that name's end, so the
+// copy does not release it (`@FR-H-FreeTwice`).
+fn with_value(s: ir::Node, made: GroupSlot) -> ir::Node {
+  match el_ir::unspan(s) {
+    NdCall { def_nr, args } => {
+      copy = with_arg(args, 0, made.record);
+      if len(copy) > 2 && (made.op is NdSet) {
+        match el_ir::unspan(args[2]!) { NdInt { n } => { copy[2] = ir::NdInt { n: n & 32767 }; }, _ => {} }
+      }
+      el_ir::respan(s, ir::NdCall { def_nr: def_nr, args: copy })
+    },
+    _ => s
+  }
 }
 
 // The statement that makes `value`, in `op`, and what the copy into the element `el_var` then reads.
@@ -1096,7 +1357,9 @@ fn put_back(s: ir::Node, d: integer, args: vector<ir::Node>, by: vector<ir::Node
 }
 
 // A place bound to a link: only its own indices run beside it.
-fn follow_place_alone(e: el::El, f: &ir::Function, place: ir::Node, before: &vector<ir::Node>, w: Writes) -> ir::Node {
+fn follow_place_alone(e: el::El, f: &ir::Function, bound: ir::Node, before: &vector<ir::Node>, w: Writes) -> ir::Node {
+  named = linked_place(e, f, bound, [], before, w);
+  place = if named.why == "" { named.node } else { bound };
   does = effect_of_indices(e, f, place, w.body);
   if does.why != "" {
     note(e, f, does.why);
@@ -1263,12 +1526,9 @@ fn follow_one(e: el::El, f: &ir::Function, write: ir::Node, nth: integer, whole:
     match el_ir::unspan(look) {
       NdCall { def_nr, args: of } => {
         keys = with_arg(of, 0, path.node);
-        for k in 3..len(keys) {
-          key = settle_key(e, f, keys[k]!, over, front, w.body);
-          if key.why != "" {
-            return no_group([write], key.why);
-          }
-          keys[k] = key.node;
+        keys = settle_keys(e, f, keys, over, front, w.body);
+        if len(keys) == 0 {
+          return no_group([write], "a key of another shape");
         }
         new = with_place(new, 1, el_ir::respan(look, ir::NdCall { def_nr: def_nr, args: keys }));
       },
@@ -1279,6 +1539,146 @@ fn follow_one(e: el::El, f: &ir::Function, write: ir::Node, nth: integer, whole:
     new = ir_pass_tree::with_children(new, kids);
   }
   GroupWrite { list: [with_place(new, nth, path.node)], why: "", made: true }
+}
+
+// ── A tuple written into a list (`place_follow/tuple_writes`, `@FR-E-Place`) ──
+//
+// `v.one[i]! = (f(v), 7)` is a block with a write per member, each with its own copy of the place.  Where a member's
+// value moves the list, the indices of the place go into variables once and every member is written through them.
+
+// The writes inside the values of the tuple write `ops`, the members' own writes aside.
+fn follow_in_members(e: el::El, f: &ir::Function, ops: vector<ir::Node>, w: Writes) -> vector<ir::Node> {
+  first = scope_tuple_slots::first_write(e.b, ops);
+  if first < 0 {
+    return ops;
+  }
+  out: vector<ir::Node> = [];
+  for s in ops {
+    front: vector<ir::Node> = [];
+    new = if s#index < first {
+      follow_writes_in(e, f, s, front, true, w)
+    } else {
+      made = [for v in scope_tuple_slots::values(e.b, [s]) { follow_writes_in(e, f, v, front, false, w) }];
+      scope_tuple_slots::with_values(e.b, [s], made)[0]!
+    };
+    out += front;
+    out += [new];
+  }
+  out
+}
+
+// What a tuple's write comes apart in; no `places` where it is of another shape.
+struct TupleParts {
+  ahead: vector<ir::Node>,
+  writes: vector<ir::Node>,
+  places: vector<ir::Node>,
+  values: vector<ir::Node>
+}
+
+fn tuple_parts(e: el::El, ops: vector<ir::Node>) -> TupleParts {
+  first = scope_tuple_slots::first_write(e.b, ops);
+  if first < 0 {
+    return TupleParts { ahead: [], writes: [], places: [], values: [] };
+  }
+  out = scope_tuple_slots::index_in_place(e.b, ops, first);
+  first -= len(ops) - len(out);
+  writes = out[first..];
+  TupleParts { ahead: out[..first], writes: writes, places: scope_tuple_slots::slots(e.b, writes), values: scope_tuple_slots::values(e.b, writes) }
+}
+
+// What finding the place of `parts` and making its values does to the element `follow` names.
+fn effect_beside(e: el::El, f: ir::Function, parts: TupleParts, follow: el_walk_rec::FollowPlace, body: FollowBody) -> FollowEffect {
+  does = effect_of_indices(e, f, parts.places[0]!, body);
+  for s in parts.ahead + parts.values {
+    if does.why != "" {
+      return does;
+    }
+    x = match el_ir::unspan(s) { NdSet { inner } => inner, _ => s };
+    seen: vector<text> = [];
+    join_effect(does, effect_of(e, f, x, follow, body, seen));
+  }
+  does
+}
+
+fn tuple_may_move(e: el::El, f: ir::Function, ops: vector<ir::Node>, body: FollowBody) -> boolean {
+  parts = tuple_parts(e, ops);
+  if len(parts.places) == 0 {
+    return false;
+  }
+  follow = follow_of(e, f, parts.places[0]!, body);
+  follow.valid && may_move(effect_beside(e, f, parts, follow, body))
+}
+
+// The variables `front` binds, in order.
+fn bound_in(front: vector<ir::Node>, out: &vector<integer>) {
+  for s in front {
+    match s { NdSet { var } => { if !out.contains(var) { out += [var]; } }, _ => {} }
+    bound_in(el_ir::children(s), out);
+  }
+}
+
+// The tuple write `ops` with its place following the element; as it was where nothing moves it.
+fn follow_tuple(e: el::El, f: &ir::Function, ops: vector<ir::Node>, w: Writes) -> vector<ir::Node> {
+  parts = tuple_parts(e, ops);
+  if len(parts.places) == 0 {
+    note(e, f, "a tuple's write of another shape");
+    return ops;
+  }
+  follow = follow_of(e, f, parts.places[0]!, w.body);
+  if !follow.valid {
+    return ops;
+  }
+  does = effect_beside(e, f, parts, follow, w.body);
+  if does.why != "" {
+    note(e, f, does.why);
+    return ops;
+  }
+  if !does.moves {
+    return ops;
+  }
+  front: vector<ir::Node> = [];
+  given: vector<integer> = [];
+  settled: vector<ir::Node> = [];
+  for place in parts.places {
+    mine: vector<ir::Node> = [];
+    found: vector<integer> = [];
+    path = settle(e, f, place, does.ends, mine, found, w.body);
+    if path.why != "" {
+      note(e, f, path.why);
+      return ops;
+    }
+    new = path.node;
+    if place#index == 0 {
+      front = mine;
+      given = found;
+    } else {
+      from: vector<integer> = [];
+      bound_in(mine, from);
+      to: vector<integer> = [];
+      bound_in(front, to);
+      if len(from) != len(to) || len(found) != len(given) {
+        note(e, f, "a tuple's members in two places");
+        return ops;
+      }
+      for x in from {
+        new = el_ir::replace_var(new, x, ir::NdVar { n: to[x#index]! });
+      }
+    }
+    settled += [new];
+  }
+  over = at_given(follow_of(e, f, settled[0]!, w.body), given);
+  if !over.valid {
+    note(e, f, "a place of another shape");
+    return ops;
+  }
+  if write_is_lost(does) {
+    tell_lost(e, w);
+  }
+  front += [for s in parts.ahead { fix_up(e, f, s, over, w.body) }];
+  fixed = [for x in parts.values { fix_up(e, f, x, over, w.body) }];
+  front += scope_tuple_slots::with_slots(e.b, scope_tuple_slots::with_values(e.b, parts.writes, fixed), settled);
+  w.changed = true;
+  front
 }
 
 // ── The walks (`el_walk_call_follow`) ──
@@ -1321,9 +1721,9 @@ fn no_link(why: text) -> LinkPath {
   LinkPath { param: -1, path: ir::NdNull, holes: [], why: why }
 }
 
-struct LinkCall {
-  def_nr: integer,
-  args: vector<ir::Node>
+pub struct LinkCall {
+  pub def_nr: integer,
+  pub args: vector<ir::Node>
 }
 
 fn no_call() -> LinkCall {
@@ -1352,7 +1752,7 @@ fn held_call(e: el::El, n: ir::Node) -> LinkCall {
 }
 
 // The link call the place `n` starts at.
-fn root_call(e: el::El, n: ir::Node) -> LinkCall {
+pub fn root_call(e: el::El, n: ir::Node) -> LinkCall {
   held = held_call(e, n);
   if held.def_nr >= 0 {
     return held;
@@ -1513,7 +1913,7 @@ fn link_acts_beside(e: el::El, path: ir::Node, beside: vector<ir::Node>) -> bool
 
 // `path` with the link call it starts at written as a path of its own.  With `makes`, the call's form is made and
 // its call put on `front`; without, only the path is wanted.
-fn past_link_call(e: el::El, f: &ir::Function, path: ir::Node, makes: boolean, front: &vector<ir::Node>, depth: integer) -> Settled {
+pub fn past_link_call(e: el::El, f: &ir::Function, path: ir::Node, makes: boolean, front: &vector<ir::Node>, depth: integer) -> Settled {
   call = root_call(e, path);
   if call.def_nr < 0 {
     return not_settled(path, "");
@@ -1578,16 +1978,17 @@ fn link_path(e: el::El, d: integer, depth: integer) -> LinkPath {
     return no_link("a link through too many calls");
   }
   def = el::def(e, d);
+  def_body = el::body(e, d);
   code = body_of(e, d);
   if el_ir::is_null(el_ir::unspan(code)) {
-    return no_link(OTHER_FILE);
+    return placed_link_path(e, d);
   }
   for a in def.attributes {
     if a.hidden || a.name == "__closure" {
       return no_link(LINK_SHAPE);
     }
   }
-  vars = scope_fn::copy_function(def.variables);
+  vars = scope_fn::copy_function(def_body.variables);
   x = Exits { found: no_link(LINK_SHAPE), out: [], depth: depth, why: "" };
   _ = answer_paths(e, vars, el_ir::clone_node(code), x);
   if x.why != "" {
@@ -1597,6 +1998,61 @@ fn link_path(e: el::El, d: integer, depth: integer) -> LinkPath {
     return no_link("a link into a parameter that is given another value");
   }
   x.found
+}
+
+// The path `d`, placed from its header, answers, as its file wrote it in `d@At` (`link_place`).
+fn placed_link_path(e: el::El, d: integer) -> LinkPath {
+  def = el::def(e, d);
+  at = el::source_nr(e, def.source, el::made_key("{def.name}@At", def.made));
+  if at < 0 {
+    return no_link(LINK_SHAPE);
+  }
+  first = len(def.attributes);
+  path = match body_of(e, at) { NdBlock { block: b } => b[0]!.operators[0] ?? ir::NdNull, _ => ir::NdNull };
+  param = path_root(e, path);
+  if param < 0 {
+    return no_link(LINK_SHAPE);
+  }
+  holes = [for a in el::def(e, at).attributes[first..] { a.typedef[0] ?? ir::TyVoid }];
+  LinkPath { param: param, path: moved_vars(path, first, HOLE - first), holes: holes, why: "" }
+}
+
+// `path` with each variable from `first` on numbered `by` further.
+fn moved_vars(path: ir::Node, first: integer, by: integer) -> ir::Node {
+  match path { NdVar { n: v } => { return if v >= first { node_var(v + by) } else { path }; }, _ => {} }
+  kids = [for c in el_ir::children(path) { moved_vars(c, first, by) }];
+  if len(kids) == 0 { path } else { ir_pass_tree::with_children(path, kids) }
+}
+
+// For the callers in other files of the `-> &T` function `d`: its form `d@pl` (`link_form`), and `d@At`, whose
+// body is the place `d` answers with the positions and keys that form hands out as parameters.
+pub fn make_link_forms(e: el::El, d: integer) {
+  if !el::def(e, d).returned_ref {
+    return;
+  }
+  link = link_path(e, d, 0);
+  if link.why == "" && link_form(e, d, link, 0).why == "" {
+    link_place(e, d, link);
+  }
+}
+
+fn link_place(e: el::El, d: integer, link: LinkPath) {
+  name = "{el::def(e, d).name}@At";
+  at = el_walk_places::add_form(e, d, name, LINK_WHY);
+  vars = ir::Function { name: name, file: "", variables: [], names: [], inline_refs: [] };
+  for a in el::def(e, at).attributes {
+    v = ir_pass_tree::add_unique(vars, "link", a.typedef[0] ?? ir::TyVoid, 65535);
+    vars.variables[v].argument = true;
+    vars.variables[v].stack_allocated = true;
+  }
+  e.b.data.bodies[at].variables = vars;
+  e.b.data.bodies[at].code = [ir::NdNull];
+  first = len(el::def(e, at).attributes);
+  for tp in link.holes {
+    _ = scope_pure_reuse::insert_param(e.b, at, first + tp#index, tp);
+  }
+  result = el::def(e, at).returned[0] ?? ir::TyVoid;
+  e.b.data.bodies[at].code = [el_ir::v_block([moved_vars(link.path, HOLE, first - HOLE)], result, "place follow")];
 }
 
 fn writes_var(n: ir::Node, v: integer) -> boolean {
@@ -1626,14 +2082,14 @@ fn link_form(e: el::El, d: integer, link: LinkPath, depth: integer) -> LinkPath 
   for tp in link.holes {
     out += [scope_pure_reuse::insert_param(e.b, form, first + tp#index, ir::TyRefVar { inner: tp })];
   }
-  vars = scope_fn::copy_function(el::def(e, form).variables);
+  vars = scope_fn::copy_function(el::body(e, form).variables);
   x = Exits { found: no_link(LINK_SHAPE), out: out, depth: depth, why: "" };
   code = answer_paths(e, vars, el_ir::clone_node(body_of(e, form)), x);
   if x.why != "" {
     return no_link(x.why);
   }
-  e.b.data.definitions[form].variables = vars;
-  e.b.data.definitions[form].code = [code];
+  e.b.data.bodies[form].variables = vars;
+  e.b.data.bodies[form].code = [code];
   e.b.data.definitions[form].returned = [ir::TyVoid];
   e.b.data.definitions[form].returned_ref = false;
   LinkPath { param: form, path: ir::NdNull, holes: [], why: "" }
@@ -1740,7 +2196,24 @@ fn name_linked_place(e: el::El, f: &ir::Function, n: ir::Node, nth: integer, bef
     return n;
   }
   done = linked_place(e, f, path, operands(with_place(n, nth, ir::NdNull)), before, w);
-  if done.why == "" { with_place(n, nth, done.node) } else { n }
+  if done.why != "" {
+    return n;
+  }
+  new = with_place(n, nth, done.node);
+  match new {
+    NdCall { def_nr, args } => if op_name(e, def_nr) == "OpHashRemove" {
+      // `c[k] = null` names its list twice: the second time it looks the record up.
+      match el_ir::unspan(args[1] ?? ir::NdNull) {
+        NdCall { def_nr: look, args: of } => if len(of) > 0 {
+          again = ir::NdCall { def_nr: look, args: with_arg(of, 0, done.node) };
+          return ir::NdCall { def_nr: def_nr, args: with_arg(args, 1, el_ir::respan(args[1]!, again)) };
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  new
 }
 
 // Does `path` start at a link call that cannot stay: one owed its turn, or whose place moves?

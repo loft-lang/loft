@@ -31,6 +31,7 @@ use el_ex_object;
 use el_closure_flow;
 use el_ex_member;
 use el_ex_generic;
+use el_ex_instance;
 use el_ex_store;
 use el_ex_null;
 use el_ex_operator;
@@ -659,7 +660,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
   if !(el_types::base(ret) is TyText) {
     return;
   }
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   bl = match code {
     NdBlock { block } => block[0],
     _ => {
@@ -671,7 +672,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
   if n == 0 {
     return;
   }
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = el_vars::load(el::body(e, d).variables);
   ctx = e.context;
   e.context = d;
   tail = l[n - 1]!;
@@ -708,8 +709,8 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
     return;
   }
   e.context = ctx;
-  e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [ir::NdBlock { block: [bl] }];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
   if !e.tret_instances.contains(d) {
     e.tret_instances += [d];
   }
@@ -722,14 +723,14 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
 // verdict (`return_ownership`), the rebind of a `T`-typed local (`rewrite_generic_vector_binds`)
 // and the copy of a returned view (`owned_return_views`) are not carried.
 pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   bl = match code {
     NdBlock { block } => block[0],
     _ => {
       return;
     }
   };
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = el_vars::load(el::body(e, d).variables);
   ctx0 = e.context;
   e.context = d;
   views = el_ex_generic::owned_return_views(e, vars, d, g, code);
@@ -764,8 +765,8 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
   bl = fill_return_copy(e, vars, bl, owned, yielded, views);
   e.context = ctx;
   e.b.data.definitions[d].returned = [if ret_whole is TyOptional && !(owned is TyOptional) { ir::TyOptional { inner: owned } } else { owned }];
-  e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [ir::NdBlock { block: [bl] }];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
 }
 
 // The body `bl` with each local of `yielded` it answers, every other vector local answered there,
@@ -997,11 +998,12 @@ fn yields_leaf(n: ir::Node, x: integer, tail: boolean) -> boolean {
   match el_ir::unspan(n) {
     NdReturn { inner } => yields_leaf(inner, x, true),
     NdVar { n: y } => tail && y == x,
-    NdIf { cond: _, t, f } => yields_leaf(t, x, tail) || yields_leaf(f, x, tail),
+    NdIf { cond, t, f } => yields_leaf(cond, x, false) || yields_leaf(t, x, tail) || yields_leaf(f, x, tail),
     NdBlock { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
     NdLoop { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
     NdInsert { items } => { for o in items { if yields_leaf(o, x, tail && o#index == len(items) - 1) { return true; } } false },
-    _ => false
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => { for c in el_ir::children(n) { if yields_leaf(c, x, false) { return true; } } false }
   }
 }
 
@@ -1025,7 +1027,7 @@ fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, p
       }
       n
     },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_into(e, vars, t, x, params, copy, rec, tail, other, owned), f: copy_returned_into(e, vars, f, x, params, copy, rec, tail, other, owned) },
+    NdIf { cond, t, f } => ir::NdIf { cond: copy_returned_into(e, vars, cond, x, params, copy, rec, false, other, owned), t: copy_returned_into(e, vars, t, x, params, copy, rec, tail, other, owned), f: copy_returned_into(e, vars, f, x, params, copy, rec, tail, other, owned) },
     NdBlock { block } => {
       b = block[0]!;
       bo: vector<ir::Node> = [];
@@ -1057,7 +1059,8 @@ fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, p
       }
       ir::NdInsert { items: out }
     },
-    _ => n
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_into(e, vars, c, x, params, copy, rec, false, other, owned) }]) } else { n }
   }
 }
 

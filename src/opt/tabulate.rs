@@ -42,6 +42,7 @@ pub fn table(data: &Data, d: u32) -> Option<Vec<i64>> {
         return None;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     let decline = |why: crate::rewrite_census::Refusal| -> Option<Vec<i64>> {
         crate::rewrite_census::declined("R-Tabulate", def.name(), why.clause);
         if trace() {
@@ -49,7 +50,7 @@ pub fn table(data: &Data, d: u32) -> Option<Vec<i64>> {
         }
         None
     };
-    let Value::Block(_) = def.code() else {
+    let Value::Block(_) = def_body.code() else {
         return None;
     };
     if !def.rust().is_empty() {
@@ -61,12 +62,12 @@ pub fn table(data: &Data, d: u32) -> Option<Vec<i64>> {
     if param.hidden || !plain_integer(&param.typedef) || !plain_integer(def.returned()) {
         return None;
     }
-    let p = def.variables().var(param.var_name());
+    let p = def_body.variables().var(param.var_name());
     if p == u16::MAX {
         return None;
     }
     let mut branches = 0usize;
-    def.code().walk(&mut |v| {
+    def_body.code().walk(&mut |v| {
         if matches!(v, Value::If(..)) {
             branches += 1;
         }
@@ -81,7 +82,7 @@ pub fn table(data: &Data, d: u32) -> Option<Vec<i64>> {
     let mut out = Vec::with_capacity(DOMAIN as usize);
     for x in 0..DOMAIN {
         let mut env: HashMap<u16, i64> = HashMap::from([(p, x)]);
-        let answer = match eval(&ops, def.code(), &mut env) {
+        let answer = match eval(&ops, def_body.code(), &mut env) {
             Some(Out::Int(v) | Out::Return(v)) => v,
             _ => {
                 return decline(crate::rewrite_census::Refusal::about(

@@ -13,6 +13,7 @@ use el_vars;
 use el_types;
 use binds;
 use ir_pass_tree;
+use scope_displaced_closure;
 use el_ex_generic;
 use el_ex_instance;
 use el_ex_instance_rewrite;
@@ -43,8 +44,8 @@ fn holds_a_list(t: ir::TypeT) -> boolean {
 // type variable says nothing about whose store it answers.  (A record a name is bound to is copied by
 // the bind itself.)  `LOFT_NO_HANDED_COPY=1` leaves the instance as it is.
 pub fn own_handed_values(e: el::El, d: integer) {
-  code = el::def(e, d).code[0] ?? ir::NdNull;
-  vars = el_vars::load(el::def(e, d).variables);
+  code = el::body(e, d).code[0] ?? ir::NdNull;
+  vars = el_vars::load(el::body(e, d).variables);
   lists = len([for v in vars.vars if holds_a_list(v.type_def[0] ?? ir::TyVoid) { 1 }]) > 0;
   if !(lists || may_lend(e, code)) || env_variable("LOFT_NO_HANDED_COPY") != null {
     return;
@@ -82,8 +83,8 @@ pub fn own_handed_values(e: el::El, d: integer) {
   }
   e.context = ctx;
   e.first_pass = fp;
-  e.b.data.definitions[d].code = [code];
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [code];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
 }
 
 // Does `n` hold a call that lends its answer, a name taken out of a tuple, or a member's copy?
@@ -113,7 +114,7 @@ fn lends_its_answer(e: el::El, n: ir::Node) -> boolean {
   def = el::def(e, called);
   ret = def.returned[0] ?? ir::TyVoid;
   rb = el_types::base(ret);
-  if def.returned_ref || rb is TyText || rb is TyTuple || !el_ex_tuple::has_lifetime_concern(ret) {
+  if def.returned_ref || rb is TyText || rb is TyTuple || !el_types::has_lifetime_concern(ret) {
     return false;
   }
   for i in el_types::deps(ret) {
@@ -366,7 +367,7 @@ fn with_backings(tp: ir::TypeT, part: ir::TypeT, backings: vector<integer>) -> i
       return ir::TyTuple { elems: [for t in elems { if t#index < len(from) { with_backings(t, from[t#index]!, backings) } else { t } }] };
     }
   }
-  if len(el_types::deps(tp)) > 0 || !el_ex_tuple::has_lifetime_concern(tp) {
+  if len(el_types::deps(tp)) > 0 || !el_types::has_lifetime_concern(tp) {
     return tp;
   }
   for w in el_types::deps(part) {
@@ -443,10 +444,14 @@ fn handed_up(n: ir::Node) -> ir::Node {
 }
 
 // `names_stores`: is every value the branches of `n` end in a name, or a member of a named tuple?  They
-// go into `out`.  Any other value may be a store that a copy would leave behind.
-fn names_stores(n: ir::Node, out: &vector<integer>) -> boolean {
+// go into `out`.  Any other value may be a store that a copy would leave behind; a branch that leaves
+// hands up none.
+fn names_stores(e: el::El, n: ir::Node, out: &vector<integer>) -> boolean {
+  if scope_displaced_closure::leaves(n, [el::def_nr(e, "n_exit"), el::def_nr(e, "n_panic")]) {
+    return true;
+  }
   match handed_up(n) {
-    NdIf { t, f } => names_stores(t, out) && names_stores(f, out),
+    NdIf { t, f } => names_stores(e, t, out) && names_stores(e, f, out),
     NdVar { n: x } => {
       out += [x];
       true
@@ -508,7 +513,7 @@ fn names_to_own(e: el::El, vars: el_vars::Vars, code: ir::Node, rebound: vector<
       continue;
     }
     named: vector<integer> = [];
-    if lends_its_answer(e, s.rhs) || (handed_up(s.rhs) is NdIf && names_stores(s.rhs, named)) {
+    if lends_its_answer(e, s.rhs) || (handed_up(s.rhs) is NdIf && names_stores(e, s.rhs, named)) {
       out += [v];
     }
   }
@@ -546,7 +551,7 @@ fn own_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer, rhs: ir::No
   // is written again.
   owning = hd.owning.contains(v);
   named: vector<integer> = [];
-  if (owning || handed_up(rhs) is NdIf) && names_stores(rhs, named) {
+  if (owning || handed_up(rhs) is NdIf) && names_stores(e, rhs, named) {
     foreign = len([for dp in el_types::deps(el_vars::tp(vars, v)) if !named.contains(dp) { 1 }]) > 0;
     again = hd.rebound.contains(v) || len([for x in named if hd.rebound.contains(x) { 1 }]) > 0;
     if (owning || !foreign) && again {

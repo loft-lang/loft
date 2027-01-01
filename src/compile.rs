@@ -7,7 +7,7 @@
 pub use crate::const_literal::{
     ConstElement, ConstField, const_vector_blocker, extract_literal_values_public,
 };
-use crate::data::{Data, DefType, Type};
+use crate::data::{Data, DefType, Type, Value};
 use crate::keys::DbRef;
 use crate::log_config::LogConfig;
 use crate::native;
@@ -33,6 +33,63 @@ pub fn byte_code_with_store(
     program_store: Option<&(crate::database::Stores, crate::keys::DbRef)>,
 ) {
     byte_code_from(state, data, 0, program_store);
+}
+
+/// Everything a compiled writer reads of the program, without the bytecode it does not: the
+/// program closed, its natives known, the types its bodies mint registered and its constant
+/// vectors built.  [`generate_bodies`] adds the bytecode where the run is interpreted after
+/// all (a program the writer refuses, a machine without a C compiler).
+///
+/// A frame past the most one holds is refused on every backend, and the generator is
+/// what measures the values that wait in an expression.  So a program with a function that could
+/// pass it has its bytecode generated here; answers whether it was.
+pub fn prepare_compiled(
+    state: &mut State,
+    data: &mut Data,
+    program_store: Option<&(crate::database::Stores, crate::keys::DbRef)>,
+) -> bool {
+    prepare(state, data, 0, program_store.is_some());
+    build_const_vectors(state, data, program_store);
+    let judged = (0..data.definitions())
+        .any(|d| generates_code(data, d) && crate::stack::may_pass_frame(data, d));
+    if judged {
+        generate_bodies(state, data, program_store);
+    }
+    judged
+}
+
+/// Does this run listen to the bytecode generator itself: a trace, a dump or a census of what
+/// it decides?  Such a run generates the bytecode also where only a compiled writer runs.
+#[must_use]
+pub fn generation_is_observed() -> bool {
+    [
+        "LOFT_IR",
+        "LOFT_LOG",
+        "LOFT_TRACE_BIND",
+        "LOFT_TRACE_START_STEP",
+        "LOFT_TRACE_BYTECODE",
+        "LOFT_TRACE_BYTECODE_RAW",
+        "LOFT_WIDTH_ASSERT",
+        "LOFT_COPY_MANIFEST",
+        "LOFT_REWRITE_CENSUS",
+        "LOFT_REWRITE_CENSUS_FN",
+        "LOFT_DECLINE_CENSUS",
+        "LOFT_DECLINE_CENSUS_FN",
+    ]
+    .iter()
+    .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+}
+
+/// The bytecode of a program [`prepare_compiled`] readied, for the interpreter to run.
+pub fn generate_bodies(
+    state: &mut State,
+    data: &mut Data,
+    program_store: Option<&(crate::database::Stores, crate::keys::DbRef)>,
+) {
+    generate_code(state, data, 0, program_store);
+    lock_constants(state);
+    bytecode_trace(state, data);
+    report_code(state, data);
 }
 
 /// Close the program: the whole-program rewrites, once per `Data`.  `@FR-R-ValueRecord`
@@ -257,6 +314,51 @@ pub fn byte_code_from(
     // `wasm32-unknown-unknown`.
     let timing = std::env::var("LOFT_TIMING").is_ok();
     let t_init = timing.then(std::time::Instant::now);
+    prepare(state, data, start_d_nr, warm_store.is_some());
+    let init_ms = t_init.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+    let t_codegen = timing.then(std::time::Instant::now);
+    // @PLN11 G2/M2/M6 — codegen body source:
+    //  * `warm_store` (M6): a pre-loaded mmap'd cache bundle — read bodies
+    //    straight from it (no materialise, no `read_data` body rebuild).
+    //  * else `LOFT_CODEGEN_STORE` (M2/M5 proof): materialise the whole `Data`
+    //    into a fresh store once.
+    //  * else None → native lowering (default, unchanged).
+    let cold_materialized;
+    let program_store: Option<&(crate::database::Stores, DbRef)> = if warm_store.is_some() {
+        warm_store
+    } else if std::env::var_os("LOFT_CODEGEN_STORE").is_some() {
+        let mut stores = crate::database::Stores::new();
+        let root = crate::ir_store::materialize_data(&mut stores, data);
+        cold_materialized = (stores, root);
+        Some(&cold_materialized)
+    } else {
+        None
+    };
+    generate_code(state, data, start_d_nr, program_store);
+    if start_d_nr == 0 {
+        build_const_vectors(state, data, program_store);
+        lock_constants(state);
+        bytecode_trace(state, data);
+    }
+    if let Some(t_codegen) = t_codegen {
+        eprintln!(
+            "LOFT_TIMING byte_code_from start={start_d_nr} native_init={init_ms:.2}ms codegen={:.2}ms",
+            t_codegen.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    report_code(state, data);
+}
+
+/// The constant store takes no write once every text and vector of the program is in it.
+fn lock_constants(state: &mut State) {
+    state.database.allocations[crate::database::CONST_STORE as usize]
+        .lock_with_origin("compile.rs::compile (CONST_STORE init)");
+}
+
+/// What every backend needs of the program before any code is made of it: closed (unless
+/// `warm`, a program read from its image, which holds the closed bodies), its instances named,
+/// its natives registered and the types its bodies mint in the type table.
+fn prepare(state: &mut State, data: &mut Data, start_d_nr: u32, warm: bool) {
     // #682 — the interpreter's closure-record schema was laid out during parse,
     // before scope analysis knew which captures the record actually owns.  Carry
     // that verdict in now, while `Data` and the live schema are both in hand; this
@@ -264,7 +366,7 @@ pub fn byte_code_from(
     crate::typedef::sync_capture_ownership(data, &mut state.database);
     // Close the program if no one has (`close_program`).  A warm start that reads its bodies
     // from the cached store reads them as the image holds them: already closed.
-    if start_d_nr == 0 && warm_store.is_none() {
+    if start_d_nr == 0 && !warm {
         close_program(data, &mut state.database);
     }
     // @PLN165 D10 — an instance's literal names its template (`Stores::shown`).
@@ -285,25 +387,51 @@ pub fn byte_code_from(
         #[cfg(feature = "native-extensions")]
         crate::c_call::register(state, data);
     }
-    let init_ms = t_init.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
-    let t_codegen = timing.then(std::time::Instant::now);
-    // @PLN11 G2/M2/M6 — codegen body source:
-    //  * `warm_store` (M6): a pre-loaded mmap'd cache bundle — read bodies
-    //    straight from it (no materialise, no `read_data` body rebuild).
-    //  * else `LOFT_CODEGEN_STORE` (M2/M5 proof): materialise the whole `Data`
-    //    into a fresh store once.
-    //  * else None → native lowering (default, unchanged).
-    let cold_materialized;
-    let program_store: Option<&(crate::database::Stores, DbRef)> = if warm_store.is_some() {
-        warm_store
-    } else if std::env::var_os("LOFT_CODEGEN_STORE").is_some() {
-        let mut stores = crate::database::Stores::new();
-        let root = crate::ir_store::materialize_data(&mut stores, data);
-        cold_materialized = (stores, root);
-        Some(&cold_materialized)
-    } else {
-        None
-    };
+    register_keyed_locals(&mut state.database, data, start_d_nr);
+}
+
+/// Register the type of every keyed collection a body mints for a local of its own, in the
+/// order of the definitions.  A type no field of a struct names is known only here, and both
+/// the bytecode and a compiled writer name it by its number.
+fn register_keyed_locals(stores: &mut crate::database::Stores, data: &Data, start_d_nr: u32) {
+    use crate::type_schema::StoreTypeOf as _;
+    for d_nr in start_d_nr..data.definitions() {
+        if !generates_code(data, d_nr) {
+            continue;
+        }
+        let body = data.body(d_nr);
+        let vars = body.variables();
+        let keyed = |v: u16| crate::parser::vectors::owns_keyed_store(vars.tp(v));
+        if !(0..vars.next_var()).any(keyed) {
+            continue;
+        }
+        body.code().walk(&mut |n| {
+            if let Value::Set(v, value) = n
+                && *value.unspan() == Value::Null
+                && keyed(*v)
+                && crate::bind_lowering::keyed_null_mints(vars, *v)
+            {
+                stores.keyed_type_registered(data, vars.tp(*v));
+            }
+        });
+    }
+}
+
+/// Is `d_nr` a function whose body becomes code?  A placeholder instance stands for its
+/// template and is never code — on this backend as on `--native` (@FR-G-Mono).
+fn generates_code(data: &Data, d_nr: u32) -> bool {
+    matches!(data.def(d_nr).def_type(), DefType::Function)
+        && !data.def(d_nr).is_operator()
+        && !data.is_placeholder_instance(d_nr)
+}
+
+/// The bytecode of every function from `start_d_nr` on.
+fn generate_code(
+    state: &mut State,
+    data: &mut Data,
+    start_d_nr: u32,
+    program_store: Option<&(crate::database::Stores, DbRef)>,
+) {
     // The callee facts the generator asks per assignment (`bind_lowering`'s ownership and
     // parameter-write questions), once for the program (loft#2620).  Generating a body changes
     // no body: `def_code` writes only a function's code position and its own locals'
@@ -311,12 +439,7 @@ pub fn byte_code_from(
     let param_writes = crate::parser::param_writes_summary(data);
     let own_memo = crate::use_analysis::ownership_memo_scope(data);
     for d_nr in start_d_nr..data.definitions() {
-        // A placeholder instance stands for its template and is never code — on this backend
-        // as on `--native` (@FR-G-Mono).
-        if !matches!(data.def(d_nr).def_type(), DefType::Function)
-            || data.def(d_nr).is_operator()
-            || data.is_placeholder_instance(d_nr)
-        {
+        if !generates_code(data, d_nr) {
             continue;
         }
         crate::data::checkpoint_def("codegen-bytecode", data, d_nr);
@@ -332,18 +455,10 @@ pub fn byte_code_from(
     }
     drop(own_memo);
     drop(param_writes);
-    if start_d_nr == 0 {
-        build_const_vectors(state, data, program_store);
-        state.database.allocations[crate::database::CONST_STORE as usize]
-            .lock_with_origin("compile.rs::compile (CONST_STORE init)");
-        bytecode_trace(state, data);
-    }
-    if let Some(t_codegen) = t_codegen {
-        eprintln!(
-            "LOFT_TIMING byte_code_from start={start_d_nr} native_init={init_ms:.2}ms codegen={:.2}ms",
-            t_codegen.elapsed().as_secs_f64() * 1000.0
-        );
-    }
+}
+
+/// What is told of the generated code: the copies it writes and the store instruments' names.
+fn report_code(state: &mut State, data: &Data) {
     // @PLN130 — interpreter codegen is done, so every copy IT writes is now on the manifest.
     // Reports (and drains) the ones no diagnostic accounts for; native generation records its
     // own sites later and reports them separately.  A no-op unless `LOFT_COPY_MANIFEST` is set.
@@ -394,7 +509,7 @@ fn store_trace_names(
         let Some(len) = instruction_len(bytecode, pc as usize, data) else {
             continue;
         };
-        let var_name = data.def(owner[&start]).variables().name(v).to_string();
+        let var_name = data.body(owner[&start]).variables().name(v).to_string();
         names.add_var(pc, var_name, len as u32);
     }
     names
@@ -428,20 +543,25 @@ fn bytecode_trace(state: &State, data: &Data) {
     ops.sort_unstable();
     for (code, d) in ops {
         let def = data.def(d);
+        let def_body = data.body(d);
         let class = ["hot", "normal", "cold"][usize::from(def.op_priority)];
         let args: Vec<String> = def
             .attributes()
             .iter()
             .map(|a| {
                 let kind = if a.mutable { "m" } else { "c" };
-                format!("{}:{kind}:{}", a.name, a.typedef.show(data, &def.variables))
+                format!(
+                    "{}:{kind}:{}",
+                    a.name,
+                    a.typedef.show(data, &def_body.variables)
+                )
             })
             .collect();
         let _ = writeln!(
             out,
             "op\t{code}\t{}\t{class}\t{}\t{}",
             def.name(),
-            def.returned().show(data, &def.variables),
+            def.returned().show(data, &def_body.variables),
             args.join(" ")
         );
     }
@@ -648,8 +768,8 @@ pub fn show_ir_only(writer: &mut dyn Write, data: &Data, config: &LogConfig) -> 
             continue;
         }
         write!(writer, "{} ", data.def(d_nr).header(data, d_nr))?;
-        let mut vars = Function::copy(data.def(d_nr).variables());
-        data.show_code(writer, &mut vars, data.def(d_nr).code(), 0, false)?;
+        let mut vars = Function::copy(data.body(d_nr).variables());
+        data.show_code(writer, &mut vars, data.body(d_nr).code(), 0, false)?;
         writeln!(writer, "\n")?;
     }
     Ok(())
@@ -799,8 +919,8 @@ pub fn show_code(
         }
         if config.phases.ir {
             write!(writer, "{} ", data.def(d_nr).header(data, d_nr))?;
-            let mut vars = Function::copy(data.def(d_nr).variables());
-            data.show_code(writer, &mut vars, data.def(d_nr).code(), 0, false)?;
+            let mut vars = Function::copy(data.body(d_nr).variables());
+            data.show_code(writer, &mut vars, data.body(d_nr).code(), 0, false)?;
             writeln!(writer, "\n")?;
         }
         if config.phases.bytecode {
@@ -810,7 +930,7 @@ pub fn show_code(
         if config.show_variables {
             write!(writer, "variables for {}:", data.def(d_nr).position().file)?;
             writeln!(writer, "{}", data.def(d_nr).header(data, d_nr))?;
-            dump_variables(writer, data.def(d_nr).variables(), data)?;
+            dump_variables(writer, data.body(d_nr).variables(), data)?;
         }
     }
     Ok(())
@@ -844,9 +964,10 @@ pub fn disassemble(
     data: &Data,
 ) -> Result<(), Error> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let start = def.code_position as usize;
     let end = start + def.code_length as usize;
-    let vars = def.variables();
+    let vars = def_body.variables();
 
     let targets = collect_jump_targets(bytecode, start, end, data);
     writeln!(writer, "--- {} ---", def.name())?;
@@ -1136,7 +1257,7 @@ pub(crate) fn escape_text(s: &str) -> String {
 }
 
 /// Inverse of [`escape_text`].
-fn unescape_text(s: &str) -> String {
+pub(crate) fn unescape_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
@@ -1533,10 +1654,10 @@ mod decode_tests {
             let mut code = Vec::new();
             let _ = state.dump_code(&mut code, d, data, false);
             let _ = crate::file_access::write(format!("{dir}/{side}_bc.txt"), code);
-            let def = data.def(d);
+            let def_body = data.body(d);
             let _ = crate::file_access::write(
                 format!("{dir}/{side}.txt"),
-                format!("{:#?}\n{:#?}", def.variables, def.code),
+                format!("{:#?}\n{:#?}", def_body.variables, def_body.code),
             );
         }
     }

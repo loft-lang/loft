@@ -161,7 +161,10 @@ a record before `front` ran, and names the new one afterwards. The element lies 
 A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes, so no address of it
 stands. There the position moves with the element, as a walk's `x#index` does ((I-Index), iteration.md): the
 compiler keeps it in a local and writes its change beside the insert or the removal. A function that makes the
-move runs in a form that is handed the position and moves it (`parser::place_follow`). For a function of another
+move runs in a form that is handed the position and moves it (`parser::place_follow`). Behind a key,
+`g.nums[k]!.items[0]!.n = num(g, j)`, the two keys say whether it is the same list: `k` is kept as it was where the place
+is written, and the position moves where the key of the move is equal to it. Where it calls a function
+it was handed (`run(e, front)`), the call says which one that is, and the form is one for that function. For a function of another
 file that form is in the file's header, one for each list in plain fields of a parameter that the function's own body
 moves (`parser::place_follow::list_forms`); for any other the program is built whole. A write whose operands
 move nothing has no such local. What is not followed yet is D-op-29.
@@ -184,9 +187,12 @@ list that shares its records with a hash is filed there too, so for these the va
 `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` with a `pick` that answers no one path is refused, and
 `v = grow(e, 9);` goes first.
 
-A name that a pattern captured, `c` in `if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }`, is no path
-that can be written again: it names the list where the pattern found it. `c[0]` is addressed before `grow`
-runs, and the write lands in the element, which keeps its place when the outer list moves.
+A name that a pattern captured, `c` in `if e.ds[0]!.s is Box { c } { c += [grow(e)] }`, stands for the path
+it was found by, `e.ds[0].s.c`, in a statement that writes through it and moves the list itself. The
+position is taken where the pattern binds `c`, and follows its element; after the statement `c` names the
+element where it stands. An operand that takes the element away or gives it a new value ends the capture as
+(P-Cap-View) says: the write lands nowhere, and `c` keeps what it matched (`parser::place_follow::captures`,
+`scopes::capture_writes`).
 
 An element handed to a function is held while that function runs, and no address taken before it
 survives the list's move. `f(e, def(e, 0).list[1]!)`, with `f` growing the list, gives `f` a copy
@@ -238,7 +244,8 @@ hands every such element over in place
                               named struct, generic-struct (interfaces.md (G-Type)), or enum-variant
                               literal or update (not in an anonymous `{ … }`); reduce e₁ … eₙ (after
                               `..base` when present, binding.md (B-Copy), ownership.md (O-Move)) in
-                              the order they are WRITTEN, each once, then build the record; a field
+                              the order they are WRITTEN, each once, then build the record; the
+                              names f₁ … fₙ differ, so a field given twice is refused; a field
                               left out without `..base` takes its declared default.
 ```
 
@@ -375,9 +382,10 @@ by the compiler: that two operands are one record answers `true` at once, and a 
 because a pair already under comparison counts as equal.  A program that asks whether two names
 are ONE record says so, `&a == &b`.  There is no `===`.  `!=` answers the complement of whatever
 `==` answers, a type's own `OpEq` included — at a concrete site as inside a `<T: Equatable>` body
-(loft#1581).  (E-Eq-Key) keeps a keyed collection from disagreeing with `==`: a `hash` that held
-`0.0` and `-0.0` as two entries while `0.0 == -0.0` answered true would be two answers to one
-question.
+(issue #1581).  One place on both sides (`p.y == p.y`) has one answer whatever it holds, so the
+comparison is warned (`self-compare`), and so is an order that is not the type's own.
+(E-Eq-Key) keeps a keyed collection from disagreeing with `==`: a `hash` that held `0.0` and
+`-0.0` as two entries while `0.0 == -0.0` answered true would be two answers to one question.
 
 **`boolean` has equality but no ordering, and the ordering clause used to claim it anyway.**
 `null == null`, `null == false` and `!=` all answer per the rule on a `boolean?`, but `<` on two
@@ -619,8 +627,15 @@ E-Uncomp's mode-independence.
 **In words.** A variable steps to its stored value; an assignment reduces its left-hand
 place first (left-to-right), then its right side, then updates the store; a sequence drops a
 finished statement; an `if` picks the branch
-its (already-evaluated) condition selected. Standard — pinned here only so both backends
+its (already-evaluated) condition selected.  A place given the value it holds (`p.x = p.x;`)
+changes nothing, and is warned (`self-assign`). Standard — pinned here only so both backends
 share them.
+
+A right side that a `break`, `continue` or `return` leaves has no value `v`, so the step that
+updates the store is never taken: the place holds what it held, whatever part of the value was
+made by then.  The same goes for `op=`, whose step 5 is the only write.  Guards:
+`loft-suite/rules/operational/E-Asgn/3604-a-value-that-is-left-writes-nothing.loft` and its twin
+under `E-Asgn-Compound/`.
 
 ### Compound assignment — the place evaluates exactly once
 
@@ -743,12 +758,12 @@ drift apart; verified both backends —
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
 
-- **D-op-29** *(loft#3532, loft#3533)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
+- **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
   the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
   `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
-  called; and where the operand moves the list a member of a linked group is itself written in.  Behind a `-> &τ`
-  call with an effect of its own these are refused instead of followed, where the key or the value moves the list:
-  a removal by key (`pick(e, 0).h[grow(e, 1)] = null`), a link to the place, and a write into a list of a linked group.
+  called, is a closure that captured the list, or is a closure handed on that moves the list it is given
+  (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); and where the operand moves the list a member of a linked
+  group is itself written in.  A `-> &τ` call with an effect of its own that answers no one path is refused there.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

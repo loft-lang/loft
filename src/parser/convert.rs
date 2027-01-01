@@ -909,7 +909,7 @@ impl Parser {
         if op_stage == u32::MAX {
             return;
         }
-        let Some(&c_var) = self.data.def(d).variables.arguments().first() else {
+        let Some(&c_var) = self.data.body(d).variables.arguments().first() else {
             return;
         };
         let coll_tp = source.without_deps();
@@ -917,9 +917,9 @@ impl Parser {
         if coll_db_tp == u16::MAX {
             return;
         }
-        let mut code = std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
         inject_keyed_stage_before_yield(&mut code, op_stage, c_var, coll_db_tp);
-        self.data.definitions[d as usize].code = code;
+        self.data.bodies[d as usize].code = code;
     }
 
     /// The generator lambda [`Self::keyed_cursor_cast`] calls: parsed from its source by a lexer
@@ -1304,6 +1304,15 @@ impl Parser {
             return self.data.fewer_parameters_cure(from, to);
         }
         let from = from.peel_link();
+        match (from, to.peel_link()) {
+            (Type::Character, Type::Integer(_)) => {
+                return " — write `as integer` for the character's number".to_string();
+            }
+            (Type::Integer(_), Type::Character) => {
+                return " — write `as character` for the character of that number".to_string();
+            }
+            _ => {}
+        }
         if !matches!(from.base(), Type::Enum(_, false, _))
             || !matches!(to.base(), Type::Integer(..) | Type::Float | Type::Single)
         {
@@ -1411,6 +1420,17 @@ impl Parser {
             && !self.first_pass
             && matches!(is_type.base(), Type::Enum(_, false, _))
             && matches!(should.base(), Type::Integer(..))
+        {
+            return false;
+        }
+        // `@FR-C-Only` — a number is a character, and a character a number, only by an `as`.
+        if !self.first_pass
+            && !self.character_number_asked
+            && !self.in_explicit_cast
+            && matches!(
+                (is_type.peel_link(), should.peel_link()),
+                (Type::Character, Type::Integer(_)) | (Type::Integer(_), Type::Character)
+            )
         {
             return false;
         }
@@ -2537,6 +2557,7 @@ impl Parser {
                     *code = Value::Int(*cp);
                     return true;
                 }
+                self.fraction_lost(dnr, code);
                 // Stdlib primitive conversions (attributes() == 1) keep the direct Call.
                 *code = Value::Call(dnr, vec![code.clone()]);
                 return true;

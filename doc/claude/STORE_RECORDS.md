@@ -57,7 +57,8 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   one hold the call hands over (`@FR-G-Hold`).  Two releases, or a read after one, is a finding;
   a frame live at an exit is not, as a holder's cascade may release it.  A step (`g#next`)
   answers a record or vector the consumer owns; a look (`peek(g)`) answers a view of the
-  cursor's store.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
+  cursor's store, and what a tuple with a closure or a keyed member holds stays the generator's
+  (`…_NO_KEPT_ADVANCE=1`).  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
   A step after the end of a closure the frame reads is one too (`@FR-G-Call`, `…_NO_FRAME_CLOSURE=1`).
 - **Call, factory** — a call to a function answering a closure that captures some of its
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
@@ -89,7 +90,8 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   whatever the value's type says it borrows: a caller that binds or lifts the answer and frees
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
   whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
-  borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).
+  borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).  Bound to a
+  `__lift_N`, which releases it, the answer of a known target is a store of its own too.
 - **A body a call through a value reaches, a record** (a lambda, a value body `__vb_…`)
   answers in the call's buffer, never a store a parameter holds: the caller frees the
   answer (`variants::value_call_answers_owned`), so such an answer is a `wrong-end` finding
@@ -142,8 +144,9 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `…_NO_FN_YIELD=1`, `…_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
   handed is held by it (`(G-Hold)`): its free there releases that hold, never the caller's store,
   and the stop leaves it to that cascade.  The stop runs each local's drop routine before its free
-  (`gen_facts::stopped_cascade`), a fn local's closure with it (`stopped_fn_locals`); what it leaves
-  live is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
+  (`gen_facts::stopped_cascade`), a fn local's closure with it (`stopped_fn_locals`), and the
+  members of its tuple locals (`stopped_members`; an advance that answers a tuple mints a store
+  per heap member, `advanced_members`).  What it leaves live is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
@@ -362,7 +365,7 @@ not hold.  Reported as `hook-twice`: a hook on a live store whose hook
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
-loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end, except where the backing is the store a closure record's slot holds, whose cascade runs them (`LOFT_RECORDS_NO_SLOT_OWES_HOOK=1`); the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`); as `parameter-answer`: a function that delivers into its buffer answers a list of a parameter its signature does not name, as an absent element handed back as it stands (`LOFT_RECORDS_NO_PARAMETER_ANSWER=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end, except where the backing is the store a closure record's slot holds, whose cascade runs them (`LOFT_RECORDS_NO_SLOT_OWES_HOOK=1`); the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`); as `parameter-answer`: a function that delivers into its buffer answers a list of a parameter its signature does not name, as an absent element handed back as it stands (`LOFT_RECORDS_NO_PARAMETER_ANSWER=1`, `@FR-F-Ret`); as `leak`, besides a store no exit releases: a body a call through a function value reaches answers a list of its own beside the buffer it was handed (`LOFT_RECORDS_NO_LIST_BESIDE_BUFFER=1`, `@FR-O-Buffer`).  And as `copied-lease`: an `OpFreeRef` of
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
@@ -489,8 +492,8 @@ A tuple member's free retires every work-ref an assignment made that member's cl
 still names the store (a loop drops the per-assignment claimant, `tuple_claimants`;
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it), and runs ahead of its claimants' releases
 (`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  What a call answers in a tuple INSIDE a
-tuple, and what it may only hand back in any tuple, belongs to the work ref that holds it, never
-to the tuple (`LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves it without an owner).
+tuple, and what it or a choice of calls may only hand back in any tuple, belongs to the work ref
+that holds it, never to the tuple (`LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves it without an owner).
 A keyed walk's snapshot release (`OpFreeScratch`) is a use of the store the snapshot names, and
 the scope sweep releases every snapshot before anything else it frees; `LOFT_NO_SCRATCH_FIRST=1`
 keeps the registration order, which freed a walked `__lift_N` ahead of its snapshot on a `return`

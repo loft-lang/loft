@@ -72,6 +72,7 @@ fn load_library_bundle(std: ir::Bundle, pkg_dir: text, err_out: &text) -> ir::Bu
   vpath = "{abs_pkg}/__placement_worker__.loft";
   rep = lil_test_run::program_report(vpath);
   rep.open_calls = true;
+  rep.for_a_user = true;
   bases: vector<lil_test_run::TestBaseSlot> = [];
   placed = per_file::empty_placed_state();
   ann = lil_test_ann::parse_annotations(consumer_src);

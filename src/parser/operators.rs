@@ -1,6 +1,7 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+use super::left_values::IN_JOIN;
 use super::{
     AmpHead, Data, IntegerSpec, Level, OPERATORS, Parser, Position, Type, VOID_LEFT_OPERATORS,
     Value, diagnostic_format, rename, to_default, v_block, v_if, v_set,
@@ -436,6 +437,10 @@ impl Parser {
         }
         // The declaration's own initialising bind (`x: const T = …`) sets the value.
         if op == "=" && nr == self.declaring_const {
+            return false;
+        }
+        // (A bind after the block of a `const` name is another variable's, `@FR-B-Scope`.)
+        if op == "=" && self.bind_after_end.is_some_and(|(v, _)| v == nr) {
             return false;
         }
         // `@FR-I-LoopWord` — a loop word is a look at the loop's state: no write reaches it.
@@ -1037,12 +1042,14 @@ impl Parser {
         match val.unspan() {
             Value::Call(fn_nr, args) => {
                 let def = &self.data.def(*fn_nr);
+                let def_body = &self.data.body(*fn_nr);
                 // User function with code (not a built-in op)
                 // A body placed from its file's header (@PLN249) is one too: it holds no code
                 // here, and `Data::has_loft_body` is the spelling that knows.
                 def.name().starts_with("n_")
                     && !def.returned_ref
-                    && (*def.code() != Value::Null || self.data.bodied_elsewhere.contains(fn_nr))
+                    && (*def_body.code() != Value::Null
+                        || self.data.bodied_elsewhere.contains(fn_nr))
                     && !self.answers_caller_buffer(*fn_nr, args)
             }
             // Struct constructor blocks allocate a store too — when assigned
@@ -3045,8 +3052,11 @@ impl Parser {
         let operand_pos = *self.lexer.peek_pos();
         let assigned = self.first_operand();
         let mut current_type = self.parse_primary(var_tp, code, parent_tp);
-        if assigned && let Some((_, next)) = self.peek_binary_operator() {
-            self.opens_with_place(code, next);
+        if assigned {
+            match self.peek_binary_operator() {
+                Some((_, next)) => self.opens_with_place(code, next),
+                None => self.warn_given_itself(code, &current_type, &operand_pos),
+            }
         }
         let mut ceiling = OPERATORS.len();
         loop {
@@ -3318,6 +3328,9 @@ impl Parser {
     ) -> Type {
         // The levels the run's operators took (`enter_depth`) end with the run.
         let depth = self.parse_depth;
+        let sign = self
+            .peek_binary_operator()
+            .map(|(_, op)| (op, *self.lexer.peek_pos(), operand_pos));
         let t = self.level_run_inner(
             var_tp,
             code,
@@ -3328,6 +3341,7 @@ impl Parser {
             orig_dest,
             operand_pos,
         );
+        self.last_operator = sign;
         self.parse_depth = depth;
         t
     }
@@ -3660,12 +3674,14 @@ impl Parser {
                 // …also inside parentheses and in the arms of an `if` or a `match`, which read
                 // the expected type as a bound local's do.
                 let outer = of_left.then(|| std::mem::replace(&mut self.expected, left_tp.clone()));
+                let around = self.stands_in(IN_JOIN);
                 let mut tp = self.parse_operators(
                     operand_tp,
                     &mut second_code,
                     operand_parent,
                     precedence + 1,
                 );
+                self.stands_again(around);
                 if let Some(outer) = outer {
                     self.expected = outer;
                 }
@@ -3741,6 +3757,17 @@ impl Parser {
                         *self.lexer.peek_pos(),
                     )
                 });
+                let asks_absence = !self.first_pass && matches!(operator, "??" | "==" | "!=");
+                let left_chain = self
+                    .take_defaulted_chain(&operand_pos, op_start)
+                    .filter(|_| asks_absence);
+                let right_from = *self.lexer.peek_pos();
+                // (A text's own position is behind its quote.)
+                let sign_end = Position {
+                    line: op_start.0,
+                    pos: op_start.1 + operator.len() as u32,
+                    ..operand_pos
+                };
                 let handled = self.handle_operator(
                     var_tp,
                     code,
@@ -3752,7 +3779,48 @@ impl Parser {
                 );
                 let right_fact = std::mem::take(&mut self.operand_fact);
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
+                self.warn_compared_with_itself(operator, code);
+                if asks_absence {
+                    let right_to = *self.lexer.peek_pos();
+                    let written = self.lexer.consumed_end();
+                    let right = self.lexer.text_between(&sign_end, &written).or_else(|| {
+                        // The operand stands on a line of its own.
+                        let quote = Position {
+                            pos: right_from.pos.saturating_sub(1),
+                            ..right_from
+                        };
+                        self.lexer
+                            .text_between(&quote, &written)
+                            .filter(|t| t.starts_with('"'))
+                            .or_else(|| self.lexer.text_between(&right_from, &written))
+                    });
+                    if let Some(chain) = left_chain {
+                        if operator == "??" || right.as_deref() == Some("null") {
+                            self.warn_absence_lost(&chain, operator, right.as_deref());
+                        }
+                    } else if operator != "??"
+                        && let Some(chain) =
+                            self.take_defaulted_chain(&right_from, (right_to.line, right_to.pos))
+                    {
+                        let sign = Position {
+                            line: op_start.0,
+                            pos: op_start.1,
+                            ..operand_pos
+                        };
+                        if self.lexer.text_between(&operand_pos, &sign).as_deref() == Some("null") {
+                            self.warn_absence_lost(&chain, operator, None);
+                        }
+                    }
+                }
                 if let Some((left, right_start)) = divided {
+                    if operator == "/" {
+                        let sign = Position {
+                            line: op_start.0,
+                            pos: op_start.1,
+                            ..operand_pos
+                        };
+                        self.note_whole_division(code, &current_type, left.as_deref(), sign);
+                    }
                     self.refuse_defaulted_divisor(operator, left, &right_start, false);
                 }
                 if let Some(value) = handled {
@@ -3850,6 +3918,7 @@ impl Parser {
         // --show-types --trace: log the type after the initial
         // `parse_single` (variable, literal, parenthesised expr).
         self.record_type_trace(&t);
+        let mut links = super::absence_lost::DefaultLinks::default();
         while self.lexer.peek_token(".")
             // `[` postfix-indexes a VALUE, and a `Void` subject produced none — so the
             // bracket opens the next expression instead.  `if` is the construct that
@@ -3910,6 +3979,7 @@ impl Parser {
                 self.lexer.revert(saved);
             }
             self.last_called = u32::MAX;
+            self.member_read = None;
             // @PLN116 — postfix default-fallback `x?`.  Handled first (a default-
             // fallback never faults, so it skips the `.`/`[]` span-wrapping below),
             // then re-enter the loop so a following `.`/`[]` chains onto the
@@ -3920,10 +3990,12 @@ impl Parser {
                 self.handle_default_fallback(var_tp, code, &mut t);
                 let after = *self.lexer.peek_pos();
                 self.defaulted = Some((operand_start, mark, after, t.without_deps()));
+                links.defaulted(mark);
                 self.check_postfix(&recv, step, false, &Value::Null);
                 self.record_type_trace(&t);
                 continue;
             }
+            links.step(self.lexer.peek_token("."));
             if self.lexer.peek_token("!") {
                 let at = *self.lexer.peek_pos();
                 let shown = self
@@ -4460,6 +4532,17 @@ impl Parser {
                     ));
                     if self.first_pass {
                         self.note_fn_value_hand_ons(&param_types, &list);
+                        // The copy of a constant's argument is named on both passes.
+                        for (i, expected) in param_types.iter().enumerate() {
+                            if let Some(arg) = list.get_mut(i) {
+                                self.copy_constant_fn_value_arg(
+                                    arg,
+                                    &types[i],
+                                    expected,
+                                    fn_consts.is(i),
+                                );
+                            }
+                        }
                     }
                     if !self.first_pass {
                         if list.len() != param_types.len() {
@@ -4496,6 +4579,12 @@ impl Parser {
                                 expected,
                                 (i, "a function value"),
                                 arg_pos.get(i),
+                            );
+                            self.copy_constant_fn_value_arg(
+                                &mut converted[i],
+                                &types[i],
+                                expected,
+                                fn_consts.is(i),
                             );
                         }
                         self.push_fnref_text_buffers(&mut converted, &work_vars);
@@ -4553,6 +4642,7 @@ impl Parser {
             // like `a.v.0` — the shape that hid the P197 dep loss.
             self.record_type_trace(&t);
         }
+        self.chain_read(&links, operand_start, code, &t);
         // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
         // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
         // A capture is a field of the closure record: on pass 1 its name is a placeholder
@@ -4898,7 +4988,7 @@ impl Parser {
     /// specific site (`sqrt(a*a + b*b)`), but a `??` / `== null` guarding it is still a
     /// real defense of a declared-nullable op, never "redundant".  Distinct from a bare
     /// non-null field (`s.nn ?? d`), which IS redundant and still warns.
-    fn call_declares_nullable(&self, code: &Value) -> bool {
+    pub(super) fn call_declares_nullable(&self, code: &Value) -> bool {
         matches!(code.unspan(), Value::Call(d, _)
             if matches!(self.data.def(*d).returned(), Type::Optional(_)))
     }
@@ -5410,6 +5500,7 @@ impl Parser {
     /// A bare `?? return` in a function with a value answers the return type's null — the one
     /// spelling the statement `return;` refuses there, kept for it.
     fn build_null_coalesce_return(&mut self, code: &mut Value, ctp: &mut Type, lhs_type: &Type) {
+        self.value_left(None);
         let mut ret_stmt = Value::Null;
         let r_type = self.data.def(self.context).returned().clone();
         if self.control_value_follows() && r_type == Type::Void {
@@ -5448,8 +5539,15 @@ impl Parser {
         exit: Value,
     ) {
         let ret_stmt = exit;
-        // `@FR-N-Coal` (loft#3253): a collection literal is present, so the exit never runs.
-        if Self::is_collection_literal(code, lhs_type) {
+        // `@FR-N-Coal` (loft#3253): a collection literal is present, so the exit never runs, and
+        // so is a record that an inner `!` has asked about (`(ident(V { … })!)!`): asked again, its
+        // store went through a second temporary, and the buffer behind the first released it too.
+        if Self::is_collection_literal(code, lhs_type)
+            || (matches!(
+                lhs_type.base(),
+                Type::Reference(..) | Type::Enum(_, true, _)
+            ) && Self::is_asked_about(code))
+        {
             let unused = self.create_unique("ncr", lhs_type.peel_rewritten());
             self.vars.set_skip_free(unused);
             *ctp = lhs_type.clone();
@@ -6424,6 +6522,19 @@ impl Parser {
     fn is_never_absent(code: &Value) -> bool {
         match code.unspan() {
             Value::Block(bl) => matches!(bl.name, "ncr" | "Object" | "EnumUnitLit"),
+            _ => false,
+        }
+    }
+
+    /// Has a `!` or a `?? return` asked about `code` already: its "ncr" block, or a `??` whose
+    /// default is one (`f() ?? g()!`)?
+    fn is_asked_about(code: &Value) -> bool {
+        match code.unspan() {
+            Value::Block(bl) if bl.name == "ncc" => {
+                matches!(bl.operators.last().map(Value::unspan),
+                    Some(Value::If(_, _, default)) if Self::is_asked_about(default))
+            }
+            Value::Block(bl) => bl.name == "ncr",
             _ => false,
         }
     }
@@ -7936,8 +8047,10 @@ impl Parser {
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
             let rhs_bracket = self.lexer.peek_token("[");
+            let around = self.stands_in(IN_JOIN);
             let mut second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, precedence + 1);
+            self.stands_again(around);
             if let Some(e) = outer_expected {
                 self.expected = e;
             }
@@ -7958,6 +8071,7 @@ impl Parser {
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
             self.warn_ordering_of_a_nullable(operator, ctp, &second_type, op_pos);
+            self.note_compared_twice(code, &second_code, &second_pos);
             let right_amp = self.amp_identity.take().and_then(|amp| {
                 let end = self.lexer.peek_pos();
                 if amp.start == (second_pos.line, second_pos.pos) && amp.end == (end.line, end.pos)
@@ -8331,8 +8445,10 @@ impl Parser {
             let rhs_at = *self.lexer.peek_pos();
             let outer_cmp =
                 (operator == "<=>").then(|| self.cmp_rhs_at.replace((rhs_at.line, rhs_at.pos)));
+            let around = self.stands_in(IN_JOIN);
             let second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, rhs_precedence);
+            self.stands_again(around);
             if let Some(o) = outer_cmp {
                 self.cmp_rhs_at = o;
             }
@@ -8760,7 +8876,7 @@ impl Parser {
         // would otherwise point at the next function's start.
         let fn_pos = self.data.definitions[self.context as usize].position;
         ctx.last_pos = Some(fn_pos);
-        let body = &self.data.definitions[self.context as usize].code;
+        let body = &self.data.bodies[self.context as usize].code;
         Self::walk_for_warnings(&self.data, &mut self.lexer, body, &mut ctx);
     }
 
@@ -8848,7 +8964,7 @@ impl Parser {
             // asks what a callee displaces — answers for the callees.
             let mut reassigned = false;
             let mut cache = crate::parser::ParamWalk::default();
-            let body = &self.data.definitions[self.context as usize].code;
+            let body = &self.data.bodies[self.context as usize].code;
             let data = &self.data;
             body.walk(&mut |node| {
                 if crate::parser::closures::writes_whole(node, data, var) {
@@ -9135,7 +9251,7 @@ impl Parser {
         if params.is_empty() {
             return;
         }
-        let body = &self.data.definitions[self.context as usize].code;
+        let body = &self.data.bodies[self.context as usize].code;
         let guarded = leading_null_guards(&self.data, body);
         if params.iter().all(|p| guarded.contains(p)) {
             self.data.definitions[self.context as usize].null_safe = true;

@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — every function of the standard library that loft does not write itself has a C form (`cgen_natives`), so a
+// new one cannot arrive with an interpreter's half alone.
+//
+// CHANNEL: the names without one, against the three that are refused on purpose.
+// WITNESS: the count of functions asked: a list that is empty since none was found would pass otherwise.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/process/src --lib lib/loft_testkit/src
+use cgen_natives;
+use ir;
+use load;
+use process;
+use said;
+
+// The kind of a definition that is an interface.
+const INTERFACE = 10;
+
+// `parallel_for` is written per loop, and the two guards of a store have no unit that asks for them.
+const REFUSED = ["n_protect_store_frees", "n_unprotect_store_frees", "n_parallel_for"];
+
+#test
+fn test_every_function_without_a_body_has_a_c_form() {
+  at = "{temp_dir() ?? "."}/loft-c-forms-{ticks()}";
+  _ = file("{at}.loft").write("fn main() {{}}\n");
+  c: process::Command = "{process::path(said::beside())} --emit-image {process::path("{at}.image")} {process::path("{at}.loft")}";
+  c.refused = "";
+  r = c.run(timeout: 60000);
+  assert(r.ok, "{r.stdout}{r.stderr}");
+  b = load::load("{at}.image")!;
+  for end in [".loft", ".image"] { _ = delete("{at}{end}"); }
+  asked = 0;
+  without: vector<text> = [];
+  for d in b.data.definitions {
+    bodyless = (b.data.bodies[d#index]!.code[0] ?? ir::NdNull) is NdNull;
+    // (A method of an interface, or of a type variable (`#`), is the type's own by the time code is written.)
+    owner = if d.parent >= 0 && d.parent < len(b.data.definitions) { b.data.definitions[d.parent]!.def_type } else { -1 };
+    if d.def_type != 1 || !bodyless || d.c_sig != "" || d.native != "" || d.name.starts_with("Op") || d.name.contains("#") || owner == INTERFACE { continue; }
+    asked += 1;
+    if cgen_natives::native_c(d.name) == null { without += [d.name]; }
+  }
+  assert(asked > 100, "{asked} functions asked");
+  assert(without.join(" ") == REFUSED.join(" "), "{len(without)} of {asked} without a C form: {without.join(" ")}");
+}

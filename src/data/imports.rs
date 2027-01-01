@@ -475,6 +475,9 @@ impl Data {
     pub fn import_all(&mut self, lib_source: u16, into_source: u16, public: bool) {
         self.remember_import(lib_source, into_source, None, public);
         for (name, def_nr) in self.importable_names(lib_source, into_source) {
+            if self.hides(&name, into_source, lib_source, def_nr) {
+                continue;
+            }
             self.note_ambiguity(&name, into_source, def_nr);
             self.bind_import(&name, (into_source, lib_source), def_nr, public, false);
         }
@@ -712,6 +715,8 @@ impl Data {
             || self.file_shares_package(def.position.file.as_str())
             || self.dispatches_callable(d)
             || def.is_list_form()
+            || def.is_link_form()
+            || def.is_owning_version()
     }
 
     /// Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants'
@@ -749,7 +754,7 @@ impl Data {
             .collect();
         let workers = self.def_number_args();
         while let Some(d) = work.pop() {
-            self.def(d).code.walk(&mut |v| {
+            self.body(d).code.walk(&mut |v| {
                 let mut name = |f: u32, value: bool| {
                     if f < self.definitions()
                         && self.def(f).def_type == DefType::Function
@@ -1210,6 +1215,9 @@ impl Data {
     /// to A's real definition.
     pub fn import_all_overwrite(&mut self, lib_source: u16, into_source: u16, public: bool) {
         for (name, def_nr) in self.importable_names(lib_source, into_source) {
+            if self.hides(&name, into_source, lib_source, def_nr) {
+                continue;
+            }
             self.bind_import(&name, (into_source, lib_source), def_nr, public, true);
         }
     }

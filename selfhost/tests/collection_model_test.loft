@@ -68,7 +68,7 @@ fn test_a_table_of_numbers() {
     q = d.roll(700) - 350;
     found = at_num(m, q);
     want = if found < 0 { -1 } else { m[found]!.v };
-    for got in [h[q]?.v ?? -1, i[q]?.v ?? -1, o[q]?.v ?? -1] { assert_eq(if found < 0 { -1 } else { got }, want, "{n}: {q}"); }
+    for got in [h[q].v ?? -1, i[q].v ?? -1, o[q].v ?? -1] { assert_eq(if found < 0 { -1 } else { got }, want, "{n}: {q}"); }
     assert((h[q] == null) == (found < 0) && (i[q] == null) == (found < 0) && (o[q] == null) == (found < 0), "{n}: is {q} there");
     assert(len(h) == len(m) && len(i) == len(m) && len(o) == len(m), "{n}: {len(h)} {len(i)} {len(o)}, not {len(m)}");
     if n % 50 == 0 {

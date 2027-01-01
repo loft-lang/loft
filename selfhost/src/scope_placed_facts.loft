@@ -20,6 +20,7 @@ use ir_elem_pairs;
 use ir_loop_records;
 use scope_args;
 use scope_capture_takeover;
+use scope_held_places;
 use scope_host_store;
 use scope_link_reaim;
 use scope_nested_refs;
@@ -28,6 +29,8 @@ use scope_par_writes;
 use scope_place_result;
 use scope_rebind_place;
 use scope_view_walk;
+use scope_fn;
+use unseen_code;
 
 pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
 pub const FACT_APPENDS_ONLY = "appends_only";
@@ -51,6 +54,8 @@ pub const FACT_REMOVES = "removes";
 // (`scope_call_writes::hand_ons`): which function runs is no fact of its body, so the caller counts
 // what it handed over as written (`@FR-B-Copy`).
 pub const FACT_HANDS_ON = "hands_on";
+// A call of the function may run code no body names (`unseen_code`).
+pub const FACT_RUNS_UNSEEN = "runs_unseen";
 pub const FACT_REASSIGNS_REF = "reassigns_ref";
 pub const FACT_FRAME_RECORDS = "frame_records";
 // The function got its text buffer after the second pass, when its callers were already read
@@ -65,6 +70,9 @@ pub const FACT_KEEPS_OFFERED = "keeps_offered";
 pub const FACT_WALK_EFFECTS = "walk_effects";
 // What the followed form of a function does to the element it follows, and which it removes (`@FR-E-Place`).
 pub const FACT_LIST_FORM = "list_form";
+// Running the function has no effect but its answer (`scope_held_places::place_call_repeats`): how many
+// calls one under another it runs.
+pub const FACT_ONLY_READS = "only_reads";
 pub const FACT_BUFFER_EXITS = "buffer_exits";
 pub const FACT_FILLS_BUFFER = "fills_buffer";
 pub const FACT_C_REFUSES = "c_refuses";
@@ -98,12 +106,14 @@ pub const ALL_FACT_NAMES = [
   "vector_writes",
   "walk_effects",
   "list_form",
+  "only_reads",
   "buffer_exits",
   "fills_buffer",
   "returns_non_sentinel",
   "tuple_reads",
   "keeps_closure",
   "hands_on",
+  "runs_unseen",
   "removes",
   "par_write",
   "c_refuses",
@@ -216,7 +226,8 @@ pub fn compute_c_refuses(b: ir::Bundle, st: per_file::PlacedState) -> vector<tex
   }
   graph: vector<call_groups::Callees> = [];
   for d in b.data.definitions {
-    cs = call_groups::callees_of(d.code[0] ?? ir::NdNull);
+    d_body = &b.data.bodies[d#index]!;
+    cs = call_groups::callees_of(d_body.code[0] ?? ir::NdNull);
     for ec in per_file::callees_elsewhere(st, d#index) {
       if !cs.contains(ec) {
         cs += [ec];
@@ -253,10 +264,8 @@ pub fn compute_c_refuses(b: ir::Bundle, st: per_file::PlacedState) -> vector<tex
 
 // The `@writes` line of function `d`: the parameters it writes through, its callees' writes
 // included, in order (`headers::written_params`, `@FR-R-ValueRecord`'s pointer-passing fact).
-pub fn writes_of_fn(b: ir::Bundle, d: integer, memo: &vector<written_params::WrittenParamsMemo>) -> vector<integer> {
-  ps = [for p in written_params::callee_written_params(b, d, memo, []) { p }];
-  ps.sort();
-  ps
+pub fn writes_of_fn(b: ir::Bundle, d: integer, memo: written_params::WrittenParamsMemo) -> vector<integer> {
+  written_params::callee_written_params(b, d, memo.done, memo.mask)
 }
 
 // The answers one header write computes for every function at once (`Compute::All`), by definition
@@ -273,6 +282,7 @@ pub struct ProgramFacts {
   pub list_forms: vector<text>,
   pub compound: vector<text>,
   pub stored_pairs: vector<text>,
+  pub unseen: vector<boolean>,
   // The walk that judges a parameter dead at a disturbance, and what it keeps per callee.
   pub walker: scope_view_walk::VWCache,
 }
@@ -290,7 +300,8 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     list_forms: st.list_forms,
     compound: st.compound,
     stored_pairs: el_refhome::pair_facts(b),
-    walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b)),
+    unseen: unseen_code::of_program(b, scope_fn::kids_of(b)).runs,
+    walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b)),
   }
 }
 
@@ -310,7 +321,8 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     return out;
   }
   def = b.data.definitions[d]!;
-  if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
+  def_body = b.data.bodies[d]!;
+  if def.def_type != 1 || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
     return out;
   }
   if scope_par_safety::sub_rule_is_pure(b, d) {
@@ -374,6 +386,9 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   }
   add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
   add_answer(out, FACT_LIST_FORM, program.list_forms, d);
+  if scope_held_places::only_reads(b, d) {
+    out += [FactPair { name: FACT_ONLY_READS, answer: "1" }];
+  }
   exits = el_buffer_exits::callee_buffer_exits(b, null, d, []);
   if exits != null {
     out += [FactPair { name: FACT_BUFFER_EXITS, answer: if exits! { "exits" } else { "fills" } }];
@@ -391,6 +406,9 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   }
   if len(hands_on) > 0 {
     out += [FactPair { name: FACT_HANDS_ON, answer: [for p in hands_on { "{p}" }].join(" ") }];
+  }
+  if program.unseen[d]! {
+    out += [FactPair { name: FACT_RUNS_UNSEEN, answer: "" }];
   }
   add_answer(out, FACT_REMOVES, program.removes, d);
   add_answer(out, FACT_PAR_WRITE, program.par_write, d);

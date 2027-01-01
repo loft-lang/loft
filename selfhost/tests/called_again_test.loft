@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a program that was compiled before answers, and what a compiled run adds.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// A program that is kept compiled answers as it did cold, until something it was made from changes.
+fn test_a_kept_program() { called::holds("calls_kept_programs", 22); }
+
+// What `--native` hands a test, and what the C compiler refuses; a walk over a range of a sorted list.
+fn test_what_a_native_run_adds() { called::holds("calls_natively", 3); }

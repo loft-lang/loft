@@ -1409,6 +1409,37 @@ fn not_indexed(e: el::El, t: ir::TypeT) -> text {
   } else { "" }
 }
 
+// The call buffers a list comes from, where a choice (`if`, `match`), a block, a check (`f()!`) or a
+// default (`f() ?? g()`) answers it out of such buffers alone: it is held whole, as a plain call's list
+// is, while a part of it is read (`@FR-H-Drop`).  Each buffer holds the list whole: one that holds a
+// record the list is a field of is that record's.  Empty for any other list.
+fn delivering_buffers(vars: el_vars::Vars, x: Ex) -> vector<integer> {
+  buffers: vector<integer> = [];
+  joined = match el_ir::unspan(x.code) {
+    NdIf { cond: _ } => true,
+    NdBlock { block: _ } => true,
+    _ => false
+  };
+  if env_variable("LOFT_NO_ANSWER_HOLDER") != null || !joined || !(el_types::base(x.tp) is TyVector) {
+    return buffers;
+  }
+  for d in el_types::deps(x.tp) {
+    // The value a `??` checks stands in a temporary, a view of the buffer it came through.
+    if starts_with(el_vars::label(vars, d), "__ncc_") {
+      buffers += el_types::deps(el_vars::tp(vars, d));
+    } else {
+      buffers += [d];
+    }
+  }
+  for b in buffers {
+    name = el_vars::label(vars, b);
+    if !starts_with(name, "__ref_") || starts_with(name, "__ref_p2_") || !(el_types::base(el_vars::tp(vars, b)) is TyVector) {
+      return [];
+    }
+  }
+  buffers
+}
+
 #long "inherited"
 pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vector<integer>, ranged: boolean, hi: vector<integer> = [], limit: integer? = null) -> Ex {
   // (Read before the collection is: elaborating that moves the site.)
@@ -1530,6 +1561,11 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     // The place lies in what `cw` holds: read where it is.
   } else if cw >= 0 {
     x = ex(el_ex_assign::bind_root(e, x.code, cw, el_vars::tp(vars, cw)), x.tp);
+  } else if len(delivering_buffers(vars, x)) > 0 {
+    held = el_types::with_deps(el_types::without_deps(x.tp), delivering_buffers(vars, x));
+    cw = el_vars::work_ref_p2(vars, held);
+    el_vars::mark_inline(vars, cw, "bind_inline_container");
+    x = ex(el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(el_types::without_deps(x.tp), [cw]), "inline_container"), x.tp);
   } else if el_ex_assign::minting_call(e, x.code) {
     // `container_dep`'s own case: the subscript is on a loft function's fresh result, bound to
     // a `__ref_p2_N` the element then borrows (`bind_inline_container`, on both passes) — the
@@ -1542,15 +1578,19 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   i = el_ex_assign::expression(e, vars, keys[0]);
   // (A NULLABLE integer indexes as it is — `self.types[in_type]` with `in_type: u16?`: a
   // null index names no element, as an index past the end does.)
-  // `@FR-Op-EnumNum`: a plain enum is no index — its number is asked for by `as`.
-  if !(i.tp is TyOptional) && el_convert::plain_enum(el_types::base(i.tp)) {
+  // `@FR-Op-EnumNum`, `@FR-C-Only`: a plain enum and a character are no index — the number is asked for by `as`.
+  number = ir::TyInteger { spec: el_ex_base::wide_spec() };
+  if i.tp is TyNull {
     if !e.first_pass {
-      el::diag_error(e, -1, "Invalid index type {el_convert::source_type_name(e, el_types::base(i.tp))} on vector{el_convert::enum_number_cure(e, i.tp, ir::TyInteger { spec: el_ex_base::wide_spec() })}");
+      _ = el_convert::nstore_null_report(e, number, "the index", el_ex_null::node_start(e, keys[0]));
     }
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    i = ex(el_convert::null_of(e, number) ?? ir::NdNull, number);
   }
   if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {
-    el::refuse(e, "an index that is not an integer: {type_kind(i.tp)}");
+    if !e.first_pass {
+      cure = el_convert::enum_number_cure(e, i.tp, number);
+      el::error_past(e, el::past_node(e, keys[0]), "Invalid index type {el_convert::source_type_name(e, i.tp)} on vector{cure}");
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   kf = el_ex_null::node_start(e, keys[0]);
@@ -3524,6 +3564,19 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
     return ex(ir::NdInsert { items: adopt }, ir::TyRewritten { inner: atp });
   }
   target = if dest >= 0 { dest } else { el_vars::create_unique(vars, "vec", vt) };
+  // `@FR-O-Detach` — an operand that reads the local this value replaces reads a copy taken ahead of
+  // the mint (`g = if c { [8] } else { g + [i] }` in a loop, loft#3679).
+  if dest < 0 {
+    reading = [acode] + [for rp in rparts { rp.code }];
+    before = el_ex_loop::loop_build_snapshot(e, vars, reading);
+    if len(before) > 0 {
+      trail_ops += before;
+      acode = reading[0]!;
+      for rp in rparts {
+        rp.code = reading[rp#index + 1]!;
+      }
+    }
+  }
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   w = ir::NdVar { n: target };
   ls: vector<ir::Node> = trail_ops + [

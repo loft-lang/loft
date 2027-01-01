@@ -84,7 +84,9 @@ class SlowPrograms(unittest.TestCase):
                 lil_check.RUN_TOOLS["LOFT_LIL_CGEN"] = "the-writer"
                 self.assertEqual(run()[:2], (0, "the-writer\n"))
                 self.assertTrue(os.path.exists(os.path.join(d, "kept.zp")))
-        kept = {"a": {"v": "differ silent-pass (oracle exit -9)"}, "b": {"fr": "oracle-fail exit 1"},
+        self.assertEqual([lil_check._of_oracle_exit(-9, True), lil_check._of_oracle_exit(1, True), lil_check._of_oracle_exit(1, False)],
+                         ["not measured (the Rust loft was stopped: timeout or out of memory)", "differ silent-pass (oracle exit 1)", "oracle-fail exit 1"])
+        kept = {"a": {"v": "not measured (the Rust loft was stopped: timeout or out of memory)"}, "b": {"fr": "oracle-fail exit 1"},
                 "c": {"v": "agree"}, "d": {"fr": "fault exit 2"}, "e": {"co": "pass"},
                 "f": {"co": "nobuild cc error"}, "g": {"stop": "exit 2"}, "h": {"stop": ""},
                 "i": {"v": "refused a form"}, "j": {"v": "refused (exit 2)"}}
@@ -225,6 +227,16 @@ class CutOff(unittest.TestCase):
                                    "== one: --native p.loft: exit 1, not 0\nsaid:\nno clang\nnot:\nok\n")
         self.assertEqual(said, ["FAIL c.loft::t — assertion failed: 1 of the 2 of calls_x differ: one",
                                 "== one: --native p.loft: exit 1, not 0", "said:", "no clang", "not:", "ok"])
+
+    def test_a_held_call_keeps_the_lines_that_are_said_twice(self):
+        text = "FAIL t\n== one: p.loft\nsaid:\nfree 1\nfree 1\nnot:\nfree 1\n"
+        lil_check.SAID.begin()
+        for _ in range(2):
+            lil_check.SAID.note("interpreter", 1, text, "")
+        self.assertEqual(lil_check.SAID.lines(), [f"interpreter: {x}" for x in text.splitlines()])
+        cut = lil_check.SAID.told("== one: p.loft\n" + "free 1\n" * 60)
+        self.assertEqual(len(cut), lil_check.SAID.HELD + 1)
+        self.assertEqual(cut[-1], "… cut here, 21 more lines")
 
     def test_the_table_of_steps_is_there_while_the_run_goes_on(self):
         steps = lil_check.step_timings

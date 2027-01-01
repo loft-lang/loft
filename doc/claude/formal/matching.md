@@ -89,7 +89,9 @@ question now).
                the match answers null, its type is `τ?`, and `(N-Store)` reports it at the slot
                it reaches.  A `null` arm tests absence and nothing else.  Below the arm `null`
                says the same of the value at its position (a field, a tuple element, a slice
-               element), alone or as one alternative.
+               element).  Everywhere it may stand alone, in a group or as one alternative
+               (`1 | null`, P-Alt), where it binds none of the names the others bind, and behind
+               a name, which is `τ?` where its pattern lists `null`: `w: null`, `w: R | null`.
 ```
 
 **In words.**  Absence is a value of its own, as `==` already says (`null == false` is
@@ -217,16 +219,19 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              A NAME alone is read by its case, as everywhere in the language: a lower_case name
              binds the value, a CamelCase name is a variant or a struct, an UPPER_CASE name is
              the constant and the value is compared with it; a capitalised name that is none of
-             these is refused, it never binds.  A slice pattern's rest is `..`
-             after a comma or first in the brackets, so a range is never two elements around a
-             rest.  A sequence pattern, `[ … ]` over a vector or `(p, q)` over a tuple, stands
+             these is refused, it never binds.  A slice pattern's rest is a `..` with a
+             lower_case name or nothing behind it and no value before it; a `..` beside a value is
+             a range, open on its other side where nothing stands (`[..3, x]` is two elements,
+             `[.., 3]` a rest and one).  A sequence pattern, `[ … ]` over a vector or `(p, q)` over a tuple, stands
              below the arm as any other.  What a position cannot take is REFUSED there by name,
              never given another meaning: a name before one of an arm's LATER alternatives (it
              belongs before the first), and a name bound inside a pattern that is itself one of
              several alternatives below the arm.
-  (P-Range)  a RANGE pattern over a SCALAR value v (a non-enum subject — integer / character):
+  (P-Range)  a RANGE pattern over a SCALAR value v (integer, float, single or character):
              `a..=b` (inclusive) matches iff a ≤ v ≤ b; `a..b` (half-open) matches iff a ≤ v < b —
-             the upper bound is EXCLUSIVE.  A POINT pattern (one value, no extra cursor advance);
+             the upper bound is EXCLUSIVE.  One end may be left open: `a..` matches iff a ≤ v, the
+             largest value too, and `..b` / `..=b` iff v is present and v < b / v ≤ b.  No range
+             matches null.  Ranges never make a scalar's arms total (M-Total).  A POINT pattern (one value, no extra cursor advance);
              Fail otherwise.  Verified both backends: `2..=5` matches 2 and 5; `2..5` excludes 5.
   (P-Seq)    ⟨[p₁ … pₙ], κ⟩: run p₁ from κ→κ₁, …, pₙ from κ_{n-1}→κₙ; ANY pᵢ ⇓ Fail ⟹ the whole
              sequence ⇓ Fail (κ unchanged).  binds = ⋃ᵢ binds_i.

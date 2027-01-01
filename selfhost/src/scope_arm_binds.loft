@@ -57,20 +57,21 @@ pub fn bind_in_arms(b: ir::Bundle, from: integer) {
   replace = scope_fn::def_nr(b, "OpReplaceVector");
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 {
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type != 1 || len(d_body.code) == 0 {
         continue;
       }
-      asked = [for x in d.variables.variables { is_asked(b, d.variables, x#index) }];
+      asked = [for x in d_body.variables.variables { is_asked(b, d_body.variables, x#index) }];
       // A literal of droppables an arm appends has no local but its own temporary.
-      if len([for a in asked if a { 1 }]) == 0 && len([for x in d.variables.variables if holds_droppables(b, scope_fn::tp(d.variables, x#index)) { 1 }]) == 0 {
+      if len([for a in asked if a { 1 }]) == 0 && len([for x in d_body.variables.variables if holds_droppables(b, scope_fn::tp(d_body.variables, x#index)) { 1 }]) == 0 {
         continue;
       }
       by_parser: vector<integer> = [];
       if env_variable("LOFT_NO_OWNED_LIST") == null {
-        owned_by_parser(d.code[0]!, by_parser);
+        owned_by_parser(d_body.code[0]!, by_parser);
       }
-      arms = Arms { owned_by_parser: by_parser, append: append, replace: replace, copy: scope_fn::def_nr(b, "OpCopyRecord"), asked: asked, named: [for _ in d.variables.variables { false }], get_field: get_field, minted: [] };
-      d.code = [declared(walk(b, d.code[0]!, d.variables, arms), arms.minted)];
+      arms = Arms { owned_by_parser: by_parser, append: append, replace: replace, copy: scope_fn::def_nr(b, "OpCopyRecord"), asked: asked, named: [for _ in d_body.variables.variables { false }], get_field: get_field, minted: [] };
+      d_body.code = [declared(walk(b, d_body.code[0]!, d_body.variables, arms), arms.minted)];
     }
   }
 }
@@ -166,7 +167,7 @@ fn asks(arms: Arms, q: integer) -> boolean {
 
 fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   // A closure's record takes the store over: its release is `@FR-L-CapOwn`'s.
-  scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && !scope_fn::is_captured(f, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
+  scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && (!scope_fn::is_compiler_generated(f, v) || scope_fn::holds_answer(f, v)) && !scope_fn::is_captured(f, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
 }
 
 fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {

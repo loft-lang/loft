@@ -628,7 +628,8 @@ fn producer_buffer(x: Cx, caller: integer, f: integer, args: vector<ir::Node>) -
     return -1;
   }
   def = b.data.definitions[f]!;
-  if !def.name.starts_with("n_") || len(def.code) == 0 || (def.code[0]! is NdNull) {
+  def_body = b.data.bodies[f]!;
+  if !def.name.starts_with("n_") || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
     return -1;
   }
   k = binds::hidden_return_buffer_attr(def) ?? -1;
@@ -749,7 +750,7 @@ fn only_witnesses(b: ir::Bundle, n: ir::Node, wv: integer, dead: vector<boolean>
   }
 }
 
-fn dead_witnesses(b: ir::Bundle, def: ir::Definition, nodes: vector<ir::Node>, tf: TrFn) {
+fn dead_witnesses(b: ir::Bundle, def: ir::Body, nodes: vector<ir::Node>, tf: TrFn) {
   code = def.code[0] ?? ir::NdNull;
   saved: vector<integer> = [];
   for n in nodes {
@@ -791,10 +792,12 @@ fn mentions_var(n: ir::Node, v: integer) -> boolean {
 #long "inherited"
 pub fn site_plan(x: Cx, d: integer) -> TrFn {
   def0 = &x.b.data.definitions[d]!;
-  if def0.c_symbol == "" && len(def0.code) > 0 && def0.code[0] != NdNull {
+  def0_body = &x.b.data.bodies[d]!;
+  if def0.c_symbol == "" && len(def0_body.code) > 0 && def0_body.code[0] != NdNull {
     cgen_vr::mark(x, d);
     def1 = &x.b.data.definitions[d]!;
-    ret0 = if len(def1.returned) == 0 { "" } else { cgen_types::return_ctype(def1, 0) ?? "" };
+    def1_body = &x.b.data.bodies[d]!;
+    ret0 = if len(def1.returned) == 0 { "" } else { cgen_types::return_ctype(def1, def1_body, 0) ?? "" };
     vr_d0 = -1;
     vr_k0 = cgen_vr::callee(x, d, vr_d0);
     if vr_k0 >= 0 {
@@ -804,7 +807,7 @@ pub fn site_plan(x: Cx, d: integer) -> TrFn {
       _ = tuple_id(x, ret0);
     }
     why0 = "";
-    sh0 = cgen_types::variable_shapes(def1, why0);
+    sh0 = cgen_types::variable_shapes(def1, def1_body, why0);
     if sh0 != null {
       sh = sh0!;
       for s0 in sh {
@@ -823,7 +826,7 @@ pub fn site_plan(x: Cx, d: integer) -> TrFn {
   if !enabled() {
     return no_fn();
   }
-  def = &x.b.data.definitions[d]!;
+  def = &x.b.data.bodies[d]!;
   if len(def.code) == 0 {
     return no_fn();
   }
@@ -1100,7 +1103,7 @@ pub struct TwinText {
   pub inner: text,
 }
 
-fn var_type(def: ir::Definition, v: integer) -> ir::TypeT {
+fn var_type(def: ir::Body, v: integer) -> ir::TypeT {
   def.variables.variables[v]!.type_def[0] ?? ir::TyVoid
 }
 
@@ -1110,7 +1113,8 @@ fn var_type(def: ir::Definition, v: integer) -> ir::TypeT {
 fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, why: &text) -> TwinText {
   out = TwinText { sig: "", body: "", inner: "" };
   def = x.b.data.definitions[d]!;
-  if len(def.code) == 0 || (def.code[0]! is NdNull) || !def.name.starts_with("n_") {
+  def_body = x.b.data.bodies[d]!;
+  if len(def_body.code) == 0 || (def_body.code[0]! is NdNull) || !def.name.starts_with("n_") {
     why = "not a loft function";
     return out;
   }
@@ -1119,7 +1123,7 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
     return out;
   }
   args: vector<integer> = [];
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     if v.argument {
       args += [v#index];
     }
@@ -1136,7 +1140,7 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
     return out;
   }
   vr_locals: vector<integer> = if opt_vr_facts::has_any(vr) { opt_vr_facts::facts(x.b, x.ops, vr, d).locals } else { [] };
-  nv = len(def.variables.variables);
+  nv = len(def_body.variables.variables);
   tf = new_fn(nv);
   tf.builds = true;
   groups: vector<boolean> = [for _ in x.b.types { false }];
@@ -1153,7 +1157,7 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
     }
     bv = args[ri]!;
     g = -1;
-    k = tr_var(x, var_type(def, bv), g);
+    k = tr_var(x, var_type(def_body, bv), g);
     if k == 0 {
       why = "a transient result that is not a record";
       return out;
@@ -1170,7 +1174,7 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   for a in args {
     if (params >> a#index) & 1 == 1 {
       g = -1;
-      k = tr_var(x, var_type(def, a), g);
+      k = tr_var(x, var_type(def_body, a), g);
       if k == 0 {
         why = "a transient parameter that is not a record";
         return out;
@@ -1181,10 +1185,10 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
     }
   }
   nodes: vector<ir::Node> = [];
-  walk_nodes(def.code[0]!, nodes);
+  walk_nodes(def_body.code[0]!, nodes);
   dead_buffers(x, d, nodes, tf, groups);
-  dead_witnesses(x.b, def, nodes, tf);
-  for v in def.variables.variables {
+  dead_witnesses(x.b, def_body, nodes, tf);
+  for v in def_body.variables.variables {
     if v.argument || tf.dead[v#index]! {
       continue;
     }
@@ -1195,14 +1199,14 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
       tf.g[v#index] = g;
     }
   }
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     if tf.kind[v#index]! > 0 && opt_vr_shape::at(vr_locals, v#index) >= 0 {
       why = "`{v.name}` a value record";
       return out;
     }
   }
   // Owned: every binding a mint, or a field of an owned local — a fixpoint that only removes.
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     tf.owned[v#index] = tf.kind[v#index]! > 0 && (!v.argument || tf.phantom == v#index);
   }
   for _ in 0..nv + 1 {
@@ -1240,7 +1244,7 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   ranks = cgen_fn::c_ranks(x, d);
   for a in args {
     if a != tf.phantom {
-      names += [var_name(def.variables.variables[a]!.name, a, ranks[a]!)];
+      names += [var_name(def_body.variables.variables[a]!.name, a, ranks[a]!)];
     }
   }
   call = "{inner_name}({cx_args(names)})";
@@ -1311,7 +1315,7 @@ fn void_e() -> E {
 }
 
 fn vname(x: Cx, w: W, v: integer) -> text {
-  x.b.data.definitions[w.index]!.variables.variables[v]!.name
+  x.b.data.bodies[w.index]!.variables.variables[v]!.name
 }
 
 // Does `link` name the variable of a transient value?  Such a value is a plain struct pointer, which
@@ -2262,7 +2266,7 @@ fn touches_root(x: Cx, n: ir::Node, roots: vector<boolean>, buffer: integer) -> 
 }
 
 fn find_lifts(x: Cx, w: W) {
-  def = x.b.data.definitions[w.index]!;
+  def = x.b.data.bodies[w.index]!;
   code = def.code[0]!;
   nv = len(def.variables.variables);
   sets: vector<integer> = [for _ in 0..nv { 0 }];

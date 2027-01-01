@@ -134,7 +134,6 @@ pub struct TagPrelude {
 }
 
 struct CScan {
-  b: ir::Bundle,
   plan: PsPlan,
   p: Producer,
   pd: integer,
@@ -157,18 +156,18 @@ fn fail(s: CScan, why: text) {
   }
 }
 
-fn name(s: CScan, v: integer) -> text {
-  var_name(s.b, s.d, v)
+fn name(b: ir::Bundle, s: CScan, v: integer) -> text {
+  var_name(b, s.d, v)
 }
 
 fn rep(s: CScan, v: integer) -> integer {
   rep_of_var(s.c, v)
 }
 
-fn read(s: CScan, v: integer) {
+fn read(b: ir::Bundle, s: CScan, v: integer) {
   at = if v >= 0 && v < len(s.depth_of) { s.depth_of[v]! } else { -1 };
   if at >= 0 && at < s.depth {
-    fail(s, "`{name(s, v)}` is read inside a loop it was not made in");
+    fail(s, "`{name(b, s, v)}` is read inside a loop it was not made in");
   }
 }
 
@@ -180,14 +179,14 @@ fn set_depth(s: CScan, v: integer, depth: integer) {
 
 // (6) READ ONCE (`hand_on`): the position `expr` names is handed on here; a second hand-off is
 // a second walk of the same encoding.
-fn hand_on(s: CScan, expr: ir::Node) {
+fn hand_on(b: ir::Bundle, s: CScan, expr: ir::Node) {
   var = -1;
   off = -1;
   u = loop_shape::unspan(expr);
   match u {
     NdVar { n } => var = n,
     NdCall { def_nr, args } => {
-      if op_name(s.b, def_nr) == "OpGetField" && len(args) == 3 {
+      if op_name(b, def_nr) == "OpGetField" && len(args) == 3 {
         o = int_of(args[1]!);
         if o == null {
           return;
@@ -200,7 +199,7 @@ fn hand_on(s: CScan, expr: ir::Node) {
           hit = false;
           for i in rev(0..len(s.active_walks)) {
             aw = s.active_walks[i]!;
-            if indexed_elem(s.b, args[0]!, aw.vv, aw.at) {
+            if indexed_elem(b, args[0]!, aw.vv, aw.at) {
               hit = true;
             }
           }
@@ -214,7 +213,7 @@ fn hand_on(s: CScan, expr: ir::Node) {
         for i in rev(0..len(s.active_walks)) {
           aw = s.active_walks[i]!;
           el = elem_of(s.p, aw.vtp);
-          if el != null && el.whole && indexed_elem(s.b, expr, aw.vv, aw.at) {
+          if el != null && el.whole && indexed_elem(b, expr, aw.vv, aw.at) {
             var = 65535;
             off = -1;
           }
@@ -228,7 +227,7 @@ fn hand_on(s: CScan, expr: ir::Node) {
       for i in rev(0..len(s.active_walks)) {
         aw = s.active_walks[i]!;
         el = elem_of(s.p, aw.vtp);
-        if el != null && el.whole && indexed_elem(s.b, expr, aw.vv, aw.at) {
+        if el != null && el.whole && indexed_elem(b, expr, aw.vv, aw.at) {
           var = 65535;
           off = -1;
         }
@@ -241,7 +240,7 @@ fn hand_on(s: CScan, expr: ir::Node) {
   for u0 in s.uses {
     if u0.var == var && u0.off == off {
       s.uses[u0#index].count = u0.count + 1;
-      who = if var == 65535 { "element" } else { name(s, var) };
+      who = if var == 65535 { "element" } else { name(b, s, var) };
       fail(s, "`{who}` is handed on twice: read once (6) does not hold");
       return;
     }
@@ -286,12 +285,12 @@ pub fn variant_fields(b: ir::Bundle, t_tp: integer, tag: integer) -> VFields {
 }
 
 // The enclosing arm proved `expr`'s variant (`proven`): its fields, `ok` false where none did.
-fn proven(s: CScan, expr: ir::Node) -> VFields {
+fn proven(b: ir::Bundle, s: CScan, expr: ir::Node) -> VFields {
   u = loop_shape::unspan(expr);
   for i in rev(0..len(s.arms)) {
     a = s.arms[i]!;
     if loop_shape::unspan(a.subject) == u {
-      return variant_fields(s.b, s.p.t_tp, a.tag);
+      return variant_fields(b, s.p.t_tp, a.tag);
     }
   }
   match u {
@@ -299,7 +298,7 @@ fn proven(s: CScan, expr: ir::Node) -> VFields {
       for i in rev(0..len(s.arm_vars)) {
         av = s.arm_vars[i]!;
         if av.var == v {
-          return variant_fields(s.b, s.p.t_tp, av.tag);
+          return variant_fields(b, s.p.t_tp, av.tag);
         }
       }
     },
@@ -317,24 +316,24 @@ fn has_field(f: VFields, off: integer, content: integer) -> boolean {
   false
 }
 
-fn variant_field(s: CScan, base: ir::Node, off: integer, vtp_arg: ir::Node) -> integer {
+fn variant_field(b: ir::Bundle, s: CScan, base: ir::Node, off: integer, vtp_arg: ir::Node) -> integer {
   vtp = int_of(vtp_arg);
   if vtp == null || vtp < 0 || vtp > 65535 || !has_elem(s.p, vtp) || walked_key(s.p, off, vtp) < 0 {
     return R_NONE;
   }
-  pf = proven(s, base);
-  if !pf.ok || !has_field(pf, off, vtp) || len(s.b.types) <= vtp {
+  pf = proven(b, s, base);
+  if !pf.ok || !has_field(pf, off, vtp) || len(b.types) <= vtp {
     return R_NONE;
   }
   rep_v(vtp)
 }
 
 // A position expression (`t_expr`): its rep, `R_NONE` for none.
-fn t_expr(s: CScan, v: ir::Node) -> integer {
+fn t_expr(b: ir::Bundle, s: CScan, v: ir::Node) -> integer {
   for i in rev(0..len(s.active_walks)) {
     aw = s.active_walks[i]!;
     el = elem_of(s.p, aw.vtp);
-    if el != null && el.whole && indexed_elem(s.b, v, aw.vv, aw.at) {
+    if el != null && el.whole && indexed_elem(b, v, aw.vv, aw.at) {
       return R_T;
     }
   }
@@ -344,17 +343,17 @@ fn t_expr(s: CScan, v: ir::Node) -> integer {
       if r == R_NONE {
         return R_NONE;
       }
-      read(s, n);
+      read(b, s, n);
       r
     },
     NdCall { def_nr, args } => {
-      nm = op_name(s.b, def_nr);
+      nm = op_name(b, def_nr);
       if !nm.starts_with("Op") && def_nr != s.pd && opt_decode_structure::producer_of(s.plan, def_nr) == null {
-        r = rep_of(s.b, s.p, returned(s.b, def_nr));
+        r = rep_of(b, s.p, returned(b, def_nr));
         if r == R_NONE {
           return R_NONE;
         }
-        consumer_call(s, def_nr, args, true, "");
+        consumer_call(b, s, def_nr, args, true, "");
         return r;
       }
       if nm != "OpGetField" || len(args) != 3 {
@@ -366,20 +365,20 @@ fn t_expr(s: CScan, v: ir::Node) -> integer {
       }
       expr_v = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
       if expr_v < 0 {
-        if off == s.p.vo && t_expr(s, args[0]!) == R_D {
+        if off == s.p.vo && t_expr(b, s, args[0]!) == R_D {
           return R_T;
         }
-        if off != s.p.vo && call_name(s.b, args[0]!) == "OpGetField" && t_expr(s, args[0]!) == R_T {
-          return variant_field(s, args[0]!, off, args[2]!);
+        if off != s.p.vo && call_name(b, args[0]!) == "OpGetField" && t_expr(b, s, args[0]!) == R_T {
+          return variant_field(b, s, args[0]!, off, args[2]!);
         }
         for i in rev(0..len(s.active_walks)) {
           aw = s.active_walks[i]!;
-          if indexed_elem(s.b, args[0]!, aw.vv, aw.at) {
+          if indexed_elem(b, args[0]!, aw.vv, aw.at) {
             el = elem_of(s.p, aw.vtp);
             if el == null || el.whole {
               return R_NONE;
             }
-            fs = fields(s.b, el.etp) ?? return R_NONE;
+            fs = fields(b, el.etp) ?? return R_NONE;
             for f in fs {
               if f.position == off {
                 return R_T;
@@ -392,12 +391,12 @@ fn t_expr(s: CScan, v: ir::Node) -> integer {
       }
       r = rep(s, expr_v);
       if r == R_D && off == s.p.vo {
-        read(s, expr_v);
+        read(b, s, expr_v);
         return R_T;
       }
       if is_e(r) {
-        read(s, expr_v);
-        fs = fields(s.b, rep_tp(r)) ?? return R_NONE;
+        read(b, s, expr_v);
+        fs = fields(b, rep_tp(r)) ?? return R_NONE;
         for f in fs {
           if f.position == off {
             return R_T;
@@ -406,11 +405,11 @@ fn t_expr(s: CScan, v: ir::Node) -> integer {
         return R_NONE;
       }
       if r == R_T {
-        rv = variant_field(s, args[0]!, off, args[2]!);
+        rv = variant_field(b, s, args[0]!, off, args[2]!);
         if rv == R_NONE {
           return R_NONE;
         }
-        read(s, expr_v);
+        read(b, s, expr_v);
         return rv;
       }
       R_NONE
@@ -480,7 +479,7 @@ pub fn rep_of(b: ir::Bundle, p: Producer, tp: ir::TypeT) -> integer {
 }
 
 // An expression mentioning positions in plain code (`expr`), at path `p`.
-fn expr(s: CScan, v: ir::Node, p: text) {
+fn expr(b: ir::Bundle, s: CScan, v: ir::Node, p: text) {
   if s.why != "" {
     return;
   }
@@ -488,27 +487,27 @@ fn expr(s: CScan, v: ir::Node, p: text) {
   match loop_shape::unspan(v) {
     NdVar { n } => {
       if rep(s, n) != R_NONE {
-        fail(s, "`{name(s, n)}` is used whole");
+        fail(s, "`{name(b, s, n)}` is used whole");
       }
     },
-    NdCall { def_nr, args } => call(s, def_nr, args, up),
-    NdSet { var, inner } => set(s, p, var, inner, child(up, 0)),
-    NdBlock { block } => block_(s, v, p, block[0], up),
+    NdCall { def_nr, args } => call(b, s, def_nr, args, up),
+    NdSet { var, inner } => set(b, s, p, var, inner, child(up, 0)),
+    NdBlock { block } => block_(b, s, v, p, block[0], up),
     NdInsert { items } => {
       for o in items {
-        expr(s, o, child(up, o#index));
+        expr(b, s, o, child(up, o#index));
       }
     },
-    NdIf { cond, t, f } => if_(s, v, p, cond, t, f, up),
+    NdIf { cond, t, f } => if_(b, s, v, p, cond, t, f, up),
     NdLoop { block } => {
       s.depth += 1;
       for o in block[0].operators {
-        expr(s, o, child(up, o#index));
+        expr(b, s, o, child(up, o#index));
       }
       s.depth -= 1;
     },
-    NdReturn { inner } => ret(s, inner, child(up, 0)),
-    NdDrop { inner } => expr(s, inner, child(up, 0)),
+    NdReturn { inner } => ret(b, s, inner, child(up, 0)),
+    NdDrop { inner } => expr(b, s, inner, child(up, 0)),
     NdYield { inner: _ } => {
       if opt_decode_structure::mentions_any(v, rep_vars(s)) {
         fail(s, "a position reaches a yield or a function reference");
@@ -542,20 +541,20 @@ fn expr(s: CScan, v: ir::Node, p: text) {
   }
 }
 
-fn call(s: CScan, callee: integer, args: vector<ir::Node>, up: text) {
-  nm = op_name(s.b, callee);
-  if position_read(s, nm, args) {
+fn call(b: ir::Bundle, s: CScan, callee: integer, args: vector<ir::Node>, up: text) {
+  nm = op_name(b, callee);
+  if position_read(b, s, nm, args) {
     return;
   }
   if nm.starts_with("Op") {
     // An operator over plain values: what it reads of a position was matched above.
     for a in args {
-      expr(s, a, child(up, a#index));
+      expr(b, s, a, child(up, a#index));
     }
     return;
   }
   if callee == s.pd {
-    producer_call(s, args, up);
+    producer_call(b, s, args, up);
     return;
   }
   if opt_decode_structure::producer_of(s.plan, callee) != null {
@@ -568,18 +567,18 @@ fn call(s: CScan, callee: integer, args: vector<ir::Node>, up: text) {
       hands = true;
     }
   }
-  answers = rep_of(s.b, s.p, returned(s.b, callee)) != R_NONE;
+  answers = rep_of(b, s.p, returned(b, callee)) != R_NONE;
   if hands || answers {
-    consumer_call(s, callee, args, answers, up);
+    consumer_call(b, s, callee, args, answers, up);
     return;
   }
   for a in args {
-    expr(s, a, child(up, a#index));
+    expr(b, s, a, child(up, a#index));
   }
 }
 
 // A read the encoding answers, or a release of a position (`position_read`).
-fn position_read(s: CScan, nm: text, args: vector<ir::Node>) -> boolean {
+fn position_read(b: ir::Bundle, s: CScan, nm: text, args: vector<ir::Node>) -> boolean {
   n = len(args);
   if (nm == "OpGetBoolean" || nm == "OpGetInt") && n == 2 {
     rec = match args[0]! { NdVar { n: x } => x, _ => -1 };
@@ -587,27 +586,27 @@ fn position_read(s: CScan, nm: text, args: vector<ir::Node>) -> boolean {
       if scalar_index(s.p, int_of(args[1]!)) < 0 {
         fail(s, "a field of the decoded record that is no scalar");
       }
-      read(s, rec);
+      read(b, s, rec);
       return true;
     }
   }
   if nm == "OpConvIntFromEnum" && n == 1 {
     inner = args[0]!;
     ga = call_args(inner);
-    return call_name(s.b, inner) == "OpGetEnum" && len(ga) == 2 && int_of(ga[1]!) == 0 && t_expr(s, ga[0]!) == R_T;
+    return call_name(b, inner) == "OpGetEnum" && len(ga) == 2 && int_of(ga[1]!) == 0 && t_expr(b, s, ga[0]!) == R_T;
   }
   if nm == "OpGetEnum" && n == 2 {
-    return int_of(args[1]!) == 0 && t_expr(s, args[0]!) == R_T;
+    return int_of(args[1]!) == 0 && t_expr(b, s, args[0]!) == R_T;
   }
   // A number, boolean or text field of a value: the shape's slot, inside the arm that proved
   // the variant.
-  if (nm == "OpGetInt" || nm == "OpGetBoolean" || nm == "OpGetText") && n == 2 && t_expr(s, args[0]!) == R_T {
+  if (nm == "OpGetInt" || nm == "OpGetBoolean" || nm == "OpGetText") && n == 2 && t_expr(b, s, args[0]!) == R_T {
     want_name = if nm == "OpGetInt" { "integer" } else if nm == "OpGetBoolean" { "boolean" } else { "text" };
-    want = types::named(s.b.types, want_name) ?? -1;
+    want = types::named(b.types, want_name) ?? -1;
     off = int_of(args[1]!);
     ok = false;
     if off != null {
-      pf = proven(s, args[0]!);
+      pf = proven(b, s, args[0]!);
       ok = pf.ok && has_field(pf, off, want);
     }
     if !ok {
@@ -615,7 +614,7 @@ fn position_read(s: CScan, nm: text, args: vector<ir::Node>) -> boolean {
     }
     return true;
   }
-  if (nm == "OpRefIsNull" || nm == "OpConvBoolFromRef") && n == 1 && t_expr(s, args[0]!) == R_T {
+  if (nm == "OpRefIsNull" || nm == "OpConvBoolFromRef") && n == 1 && t_expr(b, s, args[0]!) == R_T {
     return true;
   }
   // Releases, clears and buffer mints of positions: nothing to release.
@@ -636,9 +635,10 @@ fn position_read(s: CScan, nm: text, args: vector<ir::Node>) -> boolean {
 }
 
 // A position handed to, or answered by, another consumer (`consumer_call`).
-fn consumer_call(s: CScan, callee: integer, args: vector<ir::Node>, answers: boolean, up: text) {
-  def = s.b.data.definitions[callee]!;
-  if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
+fn consumer_call(b: ir::Bundle, s: CScan, callee: integer, args: vector<ir::Node>, answers: boolean, up: text) {
+  def = b.data.definitions[callee]!;
+  def_body = b.data.bodies[callee]!;
+  if def.def_type != 1 || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
     fail(s, "a position reaches `{def.name}`, which is no loft function");
     return;
   }
@@ -653,21 +653,21 @@ fn consumer_call(s: CScan, callee: integer, args: vector<ir::Node>, answers: boo
     if i == rb {
       continue;
     }
-    want = if i < len(def.attributes) { rep_of(s.b, s.p, def.attributes[i]!.typedef[0] ?? ir::TyVoid) } else { R_NONE };
+    want = if i < len(def.attributes) { rep_of(b, s.p, def.attributes[i]!.typedef[0] ?? ir::TyVoid) } else { R_NONE };
     if want == R_NONE {
-      expr(s, a, child(up, i));
+      expr(b, s, a, child(up, i));
       continue;
     }
-    hand_on(s, a);
+    hand_on(b, s, a);
     got = R_NONE;
     v = match loop_shape::unspan(a) { NdVar { n } => n, _ => -1 };
     if v >= 0 {
       got = rep(s, v);
       if got != R_NONE {
-        read(s, v);
+        read(b, s, v);
       }
     } else {
-      got = t_expr(s, a);
+      got = t_expr(b, s, a);
     }
     if got != want {
       fail(s, "a call is handed something other than a position where it takes one");
@@ -675,10 +675,10 @@ fn consumer_call(s: CScan, callee: integer, args: vector<ir::Node>, answers: boo
   }
 }
 
-fn producer_call(s: CScan, args: vector<ir::Node>, up: text) {
-  def = s.b.data.definitions[s.pd]!;
+fn producer_call(b: ir::Bundle, s: CScan, args: vector<ir::Node>, up: text) {
+  def = b.data.definitions[s.pd]!;
   for a in args {
-    pv = var_named(s.b, s.pd, def.attributes[a#index]!.name);
+    pv = var_named(b, s.pd, def.attributes[a#index]!.name);
     if pv == s.p.frame {
       if s.c.frame < 0 || !is_var(a, s.c.frame) || !(match loop_shape::unspan(a) { NdVar { n: _ } => true, _ => false }) {
         fail(s, "the producer is handed another frame");
@@ -686,7 +686,7 @@ fn producer_call(s: CScan, args: vector<ir::Node>, up: text) {
     } else if pv == s.p.retbuf {
       // The buffer: a position local, or anything that names no position.
     } else {
-      expr(s, a, child(up, a#index));
+      expr(b, s, a, child(up, a#index));
     }
   }
 }
@@ -697,16 +697,16 @@ fn skip_at(s: CScan, p: text) {
   }
 }
 
-fn set(s: CScan, p: text, x: integer, rhs: ir::Node, rp: text) {
+fn set(b: ir::Bundle, s: CScan, p: text, x: integer, rhs: ir::Node, rp: text) {
   want = rep(s, x);
   if want == R_NONE {
     // A plain value computed from positions: a tag, a field, a call's answer.
-    expr(s, rhs, rp);
+    expr(b, s, rhs, rp);
     return;
   }
   set_depth(s, x, s.depth);
   got = R_NONE;
-  nm = call_name(s.b, rhs);
+  nm = call_name(b, rhs);
   cd = call_def(rhs);
   match loop_shape::unspan(rhs) {
     NdNull => {
@@ -720,24 +720,24 @@ fn set(s: CScan, p: text, x: integer, rhs: ir::Node, rp: text) {
     return;
   }
   if cd >= 0 && cd == s.pd {
-    expr(s, rhs, rp);
+    expr(b, s, rhs, rp);
     got = R_D;
   } else if nm == "OpPlaceRecord" && !any_mentions_rep(s, call_args(rhs)) {
     skip_at(s, p);
     return;
   } else if cd >= 0 && !nm.starts_with("Op") {
-    expr(s, rhs, rp);
-    got = rep_of(s.b, s.p, returned(s.b, cd));
-  } else if unit_literal(s.b, rhs) >= 0 {
+    expr(b, s, rhs, rp);
+    got = rep_of(b, s.p, returned(b, cd));
+  } else if unit_literal(b, rhs) >= 0 {
     got = R_T;
   } else if opt_decode_view::block_name(rhs) == "Object" {
-    got = if object(s, rhs, under(rp, rhs)) { R_D } else { R_NONE };
+    got = if object(b, s, rhs, under(rp, rhs)) { R_D } else { R_NONE };
   } else {
-    hand_on(s, rhs);
-    got = t_expr(s, rhs);
+    hand_on(b, s, rhs);
+    got = t_expr(b, s, rhs);
   }
   if got != want {
-    fail(s, "`{name(s, x)}` is assigned something other than a position");
+    fail(s, "`{name(b, s, x)}` is assigned something other than a position");
   }
 }
 
@@ -752,7 +752,7 @@ fn any_mentions_rep(s: CScan, xs: vector<ir::Node>) -> boolean {
 
 // The decoder's own record literal (`object`): `{ OpDatabase(x); OpSetInt4(x, 0, 0);
 // OpCopyRecord(<unit literal>, OpGetField(x, vo)); OpSetInt/OpSetBoolean(x, off, scalar)…; x }`.
-fn object(s: CScan, rhs: ir::Node, up: text) -> boolean {
+fn object(b: ir::Bundle, s: CScan, rhs: ir::Node, up: text) -> boolean {
   ops = opt_decode_view::block_ops(rhs);
   if len(ops) == 0 {
     return false;
@@ -769,7 +769,7 @@ fn object(s: CScan, rhs: ir::Node, up: text) -> boolean {
       NdCall { def_nr: _, args: _ } => {},
       _ => return false,
     }
-    nm = call_name(s.b, o);
+    nm = call_name(b, o);
     args = call_args(o);
     n = len(args);
     if (nm == "OpDatabase" || nm == "OpDatabaseNP") && n == 2 && is_var(args[0]!, x) {
@@ -778,17 +778,17 @@ fn object(s: CScan, rhs: ir::Node, up: text) -> boolean {
     if nm == "OpSetInt4" && n == 3 && is_var(args[0]!, x) && int_of(args[1]!) == 0 && int_of(args[2]!) == 0 {
       continue;
     }
-    if nm == "OpCopyRecord" && n == 3 && unit_literal(s.b, args[0]!) >= 0 {
+    if nm == "OpCopyRecord" && n == 3 && unit_literal(b, args[0]!) >= 0 {
       dst = args[1]!;
       da = call_args(dst);
-      if call_name(s.b, dst) == "OpGetField" && len(da) >= 2 && is_var(da[0]!, x) && int_of(da[1]!) == s.p.vo {
+      if call_name(b, dst) == "OpGetField" && len(da) >= 2 && is_var(da[0]!, x) && int_of(da[1]!) == s.p.vo {
         value = true;
         continue;
       }
     }
     if (nm == "OpSetInt" || nm == "OpSetBoolean") && n == 3 && is_var(args[0]!, x) && scalar_index(s.p, int_of(args[1]!)) >= 0 {
       scalars += 1;
-      expr(s, args[2]!, child(under(child(up, o#index), o), 2));
+      expr(b, s, args[2]!, child(under(child(up, o#index), o), 2));
       continue;
     }
     return false;
@@ -796,7 +796,7 @@ fn object(s: CScan, rhs: ir::Node, up: text) -> boolean {
   value && scalars == len(s.p.scalars)
 }
 
-fn ret(s: CScan, r: ir::Node, rp: text) {
+fn ret(b: ir::Bundle, s: CScan, r: ir::Node, rp: text) {
   if s.in_walk > 0 && s.c.returns == R_NONE {
     fail(s, "a walk is left by a return of a function that answers no position");
     return;
@@ -806,14 +806,14 @@ fn ret(s: CScan, r: ir::Node, rp: text) {
     if mentions_rep(s, r) {
       fail(s, "a position is returned from a function that answers none");
     }
-    expr(s, r, rp);
+    expr(b, s, r, rp);
     return;
   }
   rup = under(rp, r);
   match loop_shape::unspan(r) {
     NdIf { cond, t, f } => {
-      expr(s, cond, child(rup, 0));
-      tp = tag_test_with_prelude(s.b, cond);
+      expr(b, s, cond, child(rup, 0));
+      tp = tag_test_with_prelude(b, cond);
       if tp.ok {
         read_vars: vector<integer> = [];
         opt_decode_view::vars_read(tp.subject, read_vars);
@@ -829,19 +829,19 @@ fn ret(s: CScan, r: ir::Node, rp: text) {
         if tp.alias >= 0 {
           s.arm_vars += [ArmVar { var: tp.alias, tag: tp.tag }];
         }
-        ret(s, t, child(rup, 1));
+        ret(b, s, t, child(rup, 1));
         if tp.alias >= 0 {
           s.arm_vars.remove(len(s.arm_vars) - 1);
         }
         s.arms.remove(len(s.arms) - 1);
       } else {
-        ret(s, t, child(rup, 1));
+        ret(b, s, t, child(rup, 1));
       }
-      ret(s, f, child(rup, 2));
+      ret(b, s, f, child(rup, 2));
       return;
     },
     NdBlock { block } => {
-      if unit_literal(s.b, r) < 0 {
+      if unit_literal(b, r) < 0 {
         ops = block[0].operators;
         if len(ops) == 0 {
           fail(s, "a return of an empty block");
@@ -849,44 +849,44 @@ fn ret(s: CScan, r: ir::Node, rp: text) {
         }
         for o in ops {
           if o#index < len(ops) - 1 {
-            stmt(s, o, child(rup, o#index));
+            stmt(b, s, o, child(rup, o#index));
           }
         }
-        ret(s, ops[len(ops) - 1]!, child(rup, len(ops) - 1));
+        ret(b, s, ops[len(ops) - 1]!, child(rup, len(ops) - 1));
         return;
       }
     },
     _ => {},
   }
-  hand_on(s, r);
+  hand_on(b, s, r);
   got = R_NONE;
   v = match loop_shape::unspan(r) { NdVar { n } => n, _ => -1 };
   cd = call_def(r);
-  cnm = call_name(s.b, r);
-  ret_tp = returned(s.b, s.d);
-  nullable_ret = ret_tp is TyOptional || (match ret_tp { TyRefVar { inner } => inner is TyOptional, _ => false }) || s.b.data.definitions[s.d]!.returned_ref;
+  cnm = call_name(b, r);
+  ret_tp = returned(b, s.d);
+  nullable_ret = ret_tp is TyOptional || (match ret_tp { TyRefVar { inner } => inner is TyOptional, _ => false }) || b.data.definitions[s.d]!.returned_ref;
   if v >= 0 && rep(s, v) != R_NONE {
-    read(s, v);
+    read(b, s, v);
     got = rep(s, v);
-  } else if opt_decode_view::is_block(r) && unit_literal(s.b, r) >= 0 {
+  } else if opt_decode_view::is_block(r) && unit_literal(b, r) >= 0 {
     got = R_T;
   } else if cd >= 0 && !cnm.starts_with("Op") {
-    cr = rep_of(s.b, s.p, returned(s.b, cd));
-    consumer_call(s, cd, call_args(r), cr != R_NONE, rup);
+    cr = rep_of(b, s.p, returned(b, cd));
+    consumer_call(b, s, cd, call_args(r), cr != R_NONE, rup);
     got = cr;
-  } else if opt_decode_structure::null_position(s.b, r) && nullable_ret {
+  } else if opt_decode_structure::null_position(b, r) && nullable_ret {
     got = R_T;
   } else {
-    got = t_expr(s, r);
+    got = t_expr(b, s, r);
   }
   if got != want {
     fail(s, "a return of something other than a position");
   }
 }
 
-fn block_(s: CScan, v: ir::Node, p: text, bl: ir::Block, up: text) {
+fn block_(b: ir::Bundle, s: CScan, v: ir::Node, p: text, bl: ir::Block, up: text) {
   if bl.name == "For block" {
-    found = walk(s, bl, p);
+    found = walk(b, s, bl, p);
     if found != null {
       wk = found!;
       s.c.walks += [wk];
@@ -912,7 +912,7 @@ fn block_(s: CScan, v: ir::Node, p: text, bl: ir::Block, up: text) {
       }
       for o in lops {
         if o#index >= wk.body_from {
-          expr(s, o, child(lup, o#index));
+          expr(b, s, o, child(lup, o#index));
         }
       }
       if wk.indexed_at >= 0 {
@@ -924,7 +924,7 @@ fn block_(s: CScan, v: ir::Node, p: text, bl: ir::Block, up: text) {
       return;
     }
   }
-  if unit_return(s.b, v) >= 0 {
+  if unit_return(b, v) >= 0 {
     // `return VNull` written inside the literal's own block.
     if s.c.returns != R_T {
       fail(s, "a unit literal returned from a function that answers no value");
@@ -936,17 +936,17 @@ fn block_(s: CScan, v: ir::Node, p: text, bl: ir::Block, up: text) {
   }
   if bl.name == "materialized_view_return" {
     // `return e.value` written into the caller's buffer: the position is the answer.
-    view_return(s, p, bl);
+    view_return(b, s, p, bl);
     return;
   }
   for o in bl.operators {
-    stmt(s, o, child(up, o#index));
+    stmt(b, s, o, child(up, o#index));
   }
 }
 
 // `{#materialized_view_return OpDatabase(rb); OpCopyRecord(<position>, rb, tp); frees; return
 // rb }` (`view_return`).
-fn view_return(s: CScan, p: text, bl: ir::Block) {
+fn view_return(b: ir::Bundle, s: CScan, p: text, bl: ir::Block) {
   rb = s.c.retbuf;
   if rb < 0 {
     fail(s, "a view return without a buffer");
@@ -970,7 +970,7 @@ fn view_return(s: CScan, p: text, bl: ir::Block) {
         return;
       },
     }
-    nm = call_name(s.b, o);
+    nm = call_name(b, o);
     args = call_args(o);
     if (nm == "OpDatabase" || nm == "OpDatabaseNP") && len(args) == 2 && is_var(args[0]!, rb) {
       continue;
@@ -988,8 +988,8 @@ fn view_return(s: CScan, p: text, bl: ir::Block) {
   }
   ok = false;
   if has_src {
-    hand_on(s, src);
-    ok = t_expr(s, src) == R_T;
+    hand_on(b, s, src);
+    ok = t_expr(b, s, src) == R_T;
   }
   if ok {
     at = -1;
@@ -1006,39 +1006,39 @@ fn view_return(s: CScan, p: text, bl: ir::Block) {
   }
 }
 
-fn stmt(s: CScan, o: ir::Node, p: text) {
+fn stmt(b: ir::Bundle, s: CScan, o: ir::Node, p: text) {
   if s.why != "" {
     return;
   }
-  if release_only(s, o) {
+  if release_only(b, s, o) {
     skip_at(s, p);
     return;
   }
-  expr(s, o, p);
+  expr(b, s, o, p);
 }
 
 // A statement that only releases, clears or mints buffers of positions (`release_only`).
-fn release_only(s: CScan, o: ir::Node) -> boolean {
+fn release_only(b: ir::Bundle, s: CScan, o: ir::Node) -> boolean {
   if !mentions_rep(s, o) {
     return false;
   }
-  !kept_effect(s, o)
+  !kept_effect(b, s, o)
 }
 
-fn kept_effect(s: CScan, x: ir::Node) -> boolean {
+fn kept_effect(b: ir::Bundle, s: CScan, x: ir::Node) -> boolean {
   match x {
-    NdSpan { pos: _, inner } => return kept_effect(s, inner),
+    NdSpan { pos: _, inner } => return kept_effect(b, s, inner),
     NdReturn { inner: _ } => return true,
     NdBreak { n: _ } => return true,
     NdContinue { n: _ } => return true,
     NdSet { var, inner } => {
-      nm = call_name(s.b, inner);
+      nm = call_name(b, inner);
       if !(rep(s, var) != R_NONE && (nm == "OpDatabase" || nm == "OpDatabaseNP" || nm == "OpPlaceRecord")) {
         return true;
       }
     },
     NdCall { def_nr, args: _ } => {
-      nm = op_name(s.b, def_nr);
+      nm = op_name(b, def_nr);
       if nm != "OpFreeRef" && nm != "OpFreeRefIfDistinct" && nm != "OpClear" && nm != "OpDatabase" && nm != "OpDatabaseNP" && nm != "OpPlaceRecord" && nm != "OpRefIsNull" && nm != "OpConvBoolFromRef" && nm != "OpDistinctStore" {
         return true;
       }
@@ -1046,20 +1046,20 @@ fn kept_effect(s: CScan, x: ir::Node) -> boolean {
     _ => {},
   }
   for c in el_ir::children(x) {
-    if kept_effect(s, c) {
+    if kept_effect(b, s, c) {
       return true;
     }
   }
   false
 }
 
-fn if_(s: CScan, node: ir::Node, p: text, cond: ir::Node, then: ir::Node, otherwise: ir::Node, up: text) {
-  if release_only(s, node) {
+fn if_(b: ir::Bundle, s: CScan, node: ir::Node, p: text, cond: ir::Node, then: ir::Node, otherwise: ir::Node, up: text) {
+  if release_only(b, s, node) {
     skip_at(s, p);
     return;
   }
-  expr(s, cond, child(up, 0));
-  tp = tag_test_with_prelude(s.b, cond);
+  expr(b, s, cond, child(up, 0));
+  tp = tag_test_with_prelude(b, cond);
   if tp.ok {
     // The arm's value may not change inside the arm.
     read_vars: vector<integer> = [];
@@ -1076,15 +1076,15 @@ fn if_(s: CScan, node: ir::Node, p: text, cond: ir::Node, then: ir::Node, otherw
     if tp.alias >= 0 {
       s.arm_vars += [ArmVar { var: tp.alias, tag: tp.tag }];
     }
-    expr(s, then, child(up, 1));
+    expr(b, s, then, child(up, 1));
     if tp.alias >= 0 {
       s.arm_vars.remove(len(s.arm_vars) - 1);
     }
     s.arms.remove(len(s.arms) - 1);
   } else {
-    expr(s, then, child(up, 1));
+    expr(b, s, then, child(up, 1));
   }
-  expr(s, otherwise, child(up, 2));
+  expr(b, s, otherwise, child(up, 2));
 }
 
 // The parts of a walk the loop's head names (`WalkHead`).
@@ -1097,7 +1097,7 @@ struct WalkHead {
 
 // `for e in v { body }` over a position vector, in either form the parser writes (`walk`).
 #long "inherited"
-fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
+fn walk(b: ir::Bundle, s: CScan, bl: ir::Block, p: text) -> Walk? {
   ops: vector<ir::Node> = [];
   for o in bl.operators {
     match loop_shape::unspan(o) {
@@ -1118,9 +1118,9 @@ fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
     i_init = opt_decode_view::set_rhs(ops[1]!);
     i_lb = ops[2]!;
     i_la = call_args(i_lr);
-    i_vv = if call_name(s.b, i_lr) == "OpLengthVector" && len(i_la) == 1 { var_of(i_la[0]!) } else { -1 };
+    i_vv = if call_name(b, i_lr) == "OpLengthVector" && len(i_la) == 1 { var_of(i_la[0]!) } else { -1 };
     if i_len >= 0 && i_idx >= 0 && i_vv >= 0 && is_v(rep(s, i_vv)) && int_of(i_init) == -1 && (i_lb is NdLoop) {
-      iw = indexed_walk(s, i_lb, i_vv, i_idx, i_len, rep_tp(rep(s, i_vv)));
+      iw = indexed_walk(b, s, i_lb, i_vv, i_idx, i_len, rep_tp(rep(s, i_vv)));
       if iw != null {
         iout = iw!;
         iout.path = p;
@@ -1162,7 +1162,7 @@ fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
       return null;
     }
     la = call_args(lr);
-    if call_name(s.b, lr) != "OpLengthVector" || len(la) != 1 || !is_var(la[0]!, vv) {
+    if call_name(b, lr) != "OpLengthVector" || len(la) != 1 || !is_var(la[0]!, vv) {
       return null;
     }
   } else {
@@ -1178,19 +1178,19 @@ fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
   }
   // The owner: `src` is a vector field read inside the arm that proved it.
   set_depth(s, vv, s.depth);
-  hand_on(s, src);
+  hand_on(b, s, src);
   owner = false;
   local = match loop_shape::unspan(src) { NdVar { n } => n, _ => -1 };
   if local >= 0 && rep(s, local) == rep_v(vtp) {
-    read(s, local);
+    read(b, s, local);
     owner = true;
   } else {
-    owner = t_expr(s, src) == rep_v(vtp);
+    owner = t_expr(b, s, src) == rep_v(vtp);
   }
   if !owner {
     return null;
   }
-  off = vector_field(s, src, vtp);
+  off = vector_field(b, s, src, vtp);
   if off == null {
     return null;
   }
@@ -1207,7 +1207,7 @@ fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
     }
   }
   head = WalkHead { vv: vv, idx: idx, off: off, vtp: vtp };
-  w = if len_var >= 0 { counted_walk(s, loop_ops, loop_at, head, len_var) } else { next_walk(s, loop_ops, loop_at, len(lops), head) };
+  w = if len_var >= 0 { counted_walk(b, s, loop_ops, loop_at, head, len_var) } else { next_walk(b, s, loop_ops, loop_at, len(lops), head) };
   if w == null {
     return null;
   }
@@ -1218,7 +1218,7 @@ fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
 
 // `loop { e = {#iter next idx += 1; OpGetVectorNullable(_vector, size, idx)}; if len(_vector) <=
 // idx break; if idx < 0 break; body… }` (`next_walk`).
-fn next_walk(s: CScan, ops: vector<ir::Node>, at: vector<integer>, total: integer, head: WalkHead) -> Walk? {
+fn next_walk(b: ir::Bundle, s: CScan, ops: vector<ir::Node>, at: vector<integer>, total: integer, head: WalkHead) -> Walk? {
   if len(ops) < 3 {
     return null;
   }
@@ -1245,7 +1245,7 @@ fn next_walk(s: CScan, ops: vector<ir::Node>, at: vector<integer>, total: intege
     return null;
   }
   step = opt_decode_view::set_rhs(nops[0]!);
-  if stepped != head.idx || !steps(s, step, head.idx) || !reads_element(s, nops[1]!, head.vv, head.idx) || !exits(ops[1]!, head) || !exits(ops[2]!, head) {
+  if stepped != head.idx || !steps(b, s, step, head.idx) || !reads_element(b, s, nops[1]!, head.vv, head.idx) || !exits(ops[1]!, head) || !exits(ops[2]!, head) {
     return null;
   }
   body_from = if len(ops) > 3 { at[3]! } else { total };
@@ -1260,7 +1260,7 @@ fn next_walk(s: CScan, ops: vector<ir::Node>, at: vector<integer>, total: intege
 
 // `loop { at = {#Iter range idx += 1; if len <= idx break; idx }; e =
 // OpGetVectorNullable(_vector, size, at); body… }` (`counted_walk`).
-fn counted_walk(s: CScan, ops: vector<ir::Node>, at: vector<integer>, head: WalkHead, len_var: integer) -> Walk? {
+fn counted_walk(b: ir::Bundle, s: CScan, ops: vector<ir::Node>, at: vector<integer>, head: WalkHead, len_var: integer) -> Walk? {
   if len(ops) < 2 {
     return null;
   }
@@ -1294,7 +1294,7 @@ fn counted_walk(s: CScan, ops: vector<ir::Node>, at: vector<integer>, head: Walk
   step = opt_decode_view::set_rhs(rops[0]!);
   cond = match rops[1]! { NdIf { cond, t: _, f: _ } => cond, _ => return null };
   last = match rops[2]! { NdVar { n } => n, _ => return null };
-  if stepped != head.idx || last != head.idx || !steps(s, step, head.idx) || !opt_decode_view::mentions_read(cond, len_var) || !reads_element(s, get, head.vv, at_v) {
+  if stepped != head.idx || last != head.idx || !steps(b, s, step, head.idx) || !opt_decode_view::mentions_read(cond, len_var) || !reads_element(b, s, get, head.vv, at_v) {
     return null;
   }
   body_from = if len(ops) > 2 { at[2]! } else { at[1]! + 1 };
@@ -1308,16 +1308,16 @@ fn counted_walk(s: CScan, ops: vector<ir::Node>, at: vector<integer>, head: Walk
 }
 
 // `idx = OpAddInt(idx, 1)` (`steps`).
-fn steps(s: CScan, step: ir::Node, idx: integer) -> boolean {
+fn steps(b: ir::Bundle, s: CScan, step: ir::Node, idx: integer) -> boolean {
   a = call_args(step);
-  call_name(s.b, step).starts_with("OpAddInt") && len(a) >= 2 && is_var(a[0]!, idx) && int_of(a[1]!) == 1
+  call_name(b, step).starts_with("OpAddInt") && len(a) >= 2 && is_var(a[0]!, idx) && int_of(a[1]!) == 1
 }
 
 // `OpGetVectorNullable(vv, size, at)`, through an enum element's field read (`reads_element`).
-fn reads_element(s: CScan, get: ir::Node, vv: integer, at: integer) -> boolean {
-  e = element_read(s.b, get);
+fn reads_element(b: ir::Bundle, s: CScan, get: ir::Node, vv: integer, at: integer) -> boolean {
+  e = element_read(b, get);
   a = call_args(e);
-  call_name(s.b, e) == "OpGetVectorNullable" && len(a) >= 3 && is_var(a[0]!, vv) && is_var(a[2]!, at)
+  call_name(b, e) == "OpGetVectorNullable" && len(a) >= 3 && is_var(a[0]!, vv) && is_var(a[2]!, at)
 }
 
 // An element read seen through the `OpGetField(…, 0, T)` a vector of enum values wraps it in.
@@ -1385,7 +1385,7 @@ fn walk_tail(s: CScan, elem: integer, rest: vector<ir::Node>, own: vector<intege
 }
 
 // `for i in 0..len(vv) { … vv[i] … }` (`indexed_walk`).
-fn indexed_walk(s: CScan, lb: ir::Node, vv: integer, idx: integer, len_v: integer, vtp: integer) -> Walk? {
+fn indexed_walk(b: ir::Bundle, s: CScan, lb: ir::Node, vv: integer, idx: integer, len_v: integer, vtp: integer) -> Walk? {
   lops = opt_decode_view::block_ops(lb);
   loop_ops: vector<ir::Node> = [];
   loop_at: vector<integer> = [];
@@ -1431,20 +1431,20 @@ fn indexed_walk(s: CScan, lb: ir::Node, vv: integer, idx: integer, len_v: intege
       other_cond = true;
     }
   }
-  if stepped != idx || last != idx || !steps(s, step, idx) || !cond_vars.contains(len_v) || other_cond || !has_elem(s.p, vtp) {
+  if stepped != idx || last != idx || !steps(b, s, step, idx) || !cond_vars.contains(len_v) || other_cond || !has_elem(s.p, vtp) {
     return null;
   }
   for o in loop_ops {
-    if o#index >= 1 && !valid_indexed_body(s.b, o, vv, at_v, idx, len_v) {
+    if o#index >= 1 && !valid_indexed_body(b, o, vv, at_v, idx, len_v) {
       return null;
     }
   }
-  off = vector_field(s, ir::NdVar { n: vv }, vtp);
+  off = vector_field(b, s, ir::NdVar { n: vv }, vtp);
   if off == null {
     return null;
   }
-  read(s, vv);
-  hand_on(s, ir::NdVar { n: vv });
+  read(b, s, vv);
+  hand_on(b, s, ir::NdVar { n: vv });
   body_from = if len(loop_at) > 1 { loop_at[1]! } else { loop_at[0]! + 1 };
   Walk { path: "", elem: 65535, vec: vv, indexed_at: at_v, off: off!, vtp: vtp, body_from: body_from }
 }
@@ -1480,13 +1480,13 @@ fn valid_indexed_body(b: ir::Bundle, node: ir::Node, vv: integer, at: integer, i
 
 // The offset a vector position names: its `OpGetField`, through copies of position locals, or
 // the unique walked vector field of `vtp` for a parameter (`vector_field`); null for none.
-fn vector_field(s: CScan, src: ir::Node, vtp: integer) -> integer? {
-  if call_name(s.b, src) == "OpGetField" {
+fn vector_field(b: ir::Bundle, s: CScan, src: ir::Node, vtp: integer) -> integer? {
+  if call_name(b, src) == "OpGetField" {
     a = call_args(src);
     return if len(a) > 1 { int_of(a[1]!) } else { null };
   }
   local = match loop_shape::unspan(src) { NdVar { n } => n, _ => return null };
-  found = last_field_set(s.b, s.b.data.definitions[s.d]!.code[0] ?? ir::NdNull, local, null);
+  found = last_field_set(b, b.data.bodies[s.d]!.code[0] ?? ir::NdNull, local, null);
   if found == null {
     only = -1;
     count = 0;
@@ -1631,8 +1631,9 @@ pub fn tag_test_with_prelude(b: ir::Bundle, cond: ir::Node) -> TagPrelude {
 fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, root: boolean, why: &text) -> Consumer {
   p = opt_decode_structure::producer_of(plan, pd)!;
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   c = Consumer { d: d, producer: pd, reps: [], skip: [], walks: [], retbuf: -1, returns: R_NONE, frame: -1, callees: [] };
-  s = CScan { b: b, plan: plan, p: p, pd: pd, d: d, c: c, depth_of: [for _ in def.variables.variables { -1 }], depth: 0, arms: [], arm_vars: [], active_walks: [], callees: [], why: "", in_walk: 0, uses: [] };
+  s = CScan { plan: plan, p: p, pd: pd, d: d, c: c, depth_of: [for _ in def_body.variables.variables { -1 }], depth: 0, arms: [], arm_vars: [], active_walks: [], callees: [], why: "", in_walk: 0, uses: [] };
   frames = opt_decode_view::bparams(dv, d);
   if root {
     s.c.frame = opt_decode_view::root_of(dv, d);
@@ -1661,7 +1662,7 @@ fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, ro
     }
   }
   any = false;
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     r = rep_of(b, p, v.type_def[0] ?? ir::TyVoid);
     s.c.reps += [r];
     if r != R_NONE {
@@ -1672,16 +1673,16 @@ fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, ro
     why = "holds no decoded value";
     return copy_consumer(s.c);
   }
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     if v.argument {
       s.depth_of[v#index] = 0;
     }
   }
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   match code {
     NdBlock { block } => {
       for o in block[0].operators {
-        stmt(s, o, child("", o#index));
+        stmt(b, s, o, child("", o#index));
       }
     },
     _ => {

@@ -26,6 +26,20 @@ pub struct Carried {
 // No file above this size is read for the names of others.
 const READ_FOR_NAMES = 1048576;
 
+// Whether `bytes` are UTF-8: a picture or a store names no file, and read as a text it would be told of.
+fn is_text(bytes: const vector<u8>) -> boolean {
+  owed = 0; // the bytes that the letter at hand still has
+  for b in bytes {
+    if owed > 0 {
+      if b < 128 || b > 191 { return false; }
+      owed -= 1;
+    } else if b >= 128 {
+      owed = if b >= 194 && b <= 223 { 1 } else if b >= 224 && b <= 239 { 2 } else if b >= 240 && b <= 244 { 3 } else { return false; };
+    }
+  }
+  owed == 0
+}
+
 fn under(dir: text, before: text, out: &vector<text>) {
   for name in list_dir(dir) ?? [] {
     if name.starts_with(".") {
@@ -338,7 +352,7 @@ pub fn named_by(dir: text, c: text) -> vector<Carried> {
         continue;
       }
       from += [o.rel];
-      t = if (file(o.path).size) > READ_FOR_NAMES { "" } else { file(o.path).content() ?? "" };
+      t = if (file(o.path).size) > READ_FOR_NAMES || !is_text(read_bytes(o.path) ?? []) { "" } else { file(o.path).content() ?? "" };
       read += [t];
       grew = grew || t != "";
     }

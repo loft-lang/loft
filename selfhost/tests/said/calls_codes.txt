@@ -1595,3 +1595,53 @@ warning[index-bounds-other-vector]: index `i` is bounded by `len(...)` of a diff
   |                                                                ^
   fix  bound the loop by the vector it indexes   needs: the two vectors are not guaranteed the same length   [vector · @F6]
 --- loft 0 LOFT_LINT_STRICT_INDEX=1 fix e.loft
+=== fraction_lost
+--- file e.loft
+fn main() { h: float = 7 / 2; print("{h}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[fraction-lost]: This `/` divides whole numbers and its answer becomes a float, so the fraction is gone — write `7 as float / 2` to keep it, or `(7 / 2) as float` when the whole number is meant
+  --> e.loft:1:26
+  |
+1 | fn main() { h: float = 7 / 2; print("{h}"); }
+  |                          ^
+  fix  write `7 as float / 2`   needs: the fraction belongs to the answer   [operators · @F37]
+  fix  write `(7 / 2) as float`   needs: the whole number is the answer   [operators · @F37]
+--- loft 0 fix e.loft
+=== self_compare
+--- file e.loft
+fn main() { n = 3; print("{n == n}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[self-compare]: `n` is compared with itself, so the answer is always the same — write `n != null` to test that a value is there
+  --> e.loft:1:33
+  |
+1 | fn main() { n = 3; print("{n == n}"); }
+  |                                 ^
+  fix  write `n != null`   needs: the test was meant to ask whether a value is there   [nullable values · @F1]
+--- loft 0 fix e.loft
+=== self_assign
+--- file e.loft
+struct P { x: integer } fn main() { p = P { x: 3 }; p.x = p.x; print("{p.x}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[self-assign]: `p.x` is assigned to itself, which changes nothing
+  --> e.loft:1:59
+  |
+1 | struct P { x: integer } fn main() { p = P { x: 3 }; p.x = p.x; print("{p.x}"); }
+  |                                                           ^
+  fix  delete the statement, or name the other value   needs: only you know which value was meant   [assignment · @F15]
+--- loft 0 fix e.loft
+=== absence_lost
+--- file e.loft
+struct P { n: integer }
+fn main() { v = [P { n: 1 }]; print("{v[5]?.n ?? 7}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[absence-lost]: This `?` gives an empty value where `v[5]` is absent, so this `?? 7` is not reached — write `v[5].n ?? 7`
+  --> e.loft:2:43
+  |
+2 | fn main() { v = [P { n: 1 }]; print("{v[5]?.n ?? 7}"); }
+  |                                           ^
+  fix  write `v[5].n ?? 7`   needs: an absent value should be seen here   [null coalescing · @F2]
+--- loft 0 fix e.loft

@@ -116,7 +116,8 @@ impl Limits {
 }
 
 /// The deepest expression tree the recursive passes after the parser accept (the scope pass,
-/// `scopes/scan.rs`, and the live-interval pass, `variables/intervals.rs`): past it they stop
+/// `scopes/scan.rs`, the live-interval pass, `variables/intervals.rs`, and the bytecode generator,
+/// `state/codegen.rs`): past it they stop
 /// with an internal error rather than overflow the stack.  A program within [`LIMIT`] never
 /// reaches it — measured, every form builds at most two tree levels per level of depth, and
 /// the scope pass's rewrites (a method receiver into a temporary) at most double that — so it

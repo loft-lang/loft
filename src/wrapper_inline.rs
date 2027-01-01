@@ -36,11 +36,14 @@ fn trace() -> bool {
 
 /// Replace every admitted one-op wrapper call of function `d_nr` by its op.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
-    if !enabled() || data.def_type(d_nr) != DefType::Function || !data.def(d_nr).is_loft_defined() {
+    if !enabled()
+        || data.def_type(d_nr) != DefType::Function
+        || !data.def(d_nr).is_loft_defined(data.body(d_nr))
+    {
         return;
     }
     let get_field = data.def_nr("OpGetField");
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let mut fired = 0usize;
     {
         let data: &Data = data;
@@ -117,7 +120,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
             fired += 1;
         });
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     crate::rewrite_census::fired("R-Wrapper", fired);
 }
 

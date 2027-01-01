@@ -130,12 +130,14 @@ struct Pass {
   early: boolean,
   // The definitions before this one have their walks decided.
   upto: integer,
-  // The parameter that is the function's hidden VECTOR result buffer, -1 for none.
-  result_buffer: integer,
+  // The parameters that are the function's hidden result buffers (`result_buffers`).
+  result_buffers: vector<integer>,
   recvs: vector<Recv>,
   // What each function writes through its parameters, asked once a function.
   cw_done: vector<boolean>,
-  cw_mask: vector<integer>
+  cw_mask: vector<integer>,
+  // `own::variant_index`, built when a type is first asked what it can hold.
+  variants: vector<integer>
 }
 
 struct Param {
@@ -603,22 +605,28 @@ fn yielded_var(b: ir::Bundle, yielded: ir::Node) -> integer {
 
 // Does loft function `f` only READ the heap value it is handed at position `i`?  It, and what
 // it calls, write nothing through that parameter, and it is no `&` link.  A function without
-// a loft body is taken to write: every fallback here keeps the copy.
+// a loft body is taken to write: every fallback here keeps the copy.  So is one handed a value
+// that can carry a function: calling it is no write through the parameter, and its captures are
+// written.  And so is one that hands the argument to a function value, or to a closure of its own
+// that writes it.
 fn reads_argument(b: ir::Bundle, p: Pass, f: integer, i: integer) -> boolean {
   def = b.data.definitions[f]!;
-  if def.name.starts_with("Op") || !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
+  def_body = b.data.bodies[f]!;
+  if def.name.starts_with("Op") || !binds::is_loft_defined(def, def_body) || !ir_pass_tree::has_body(def, def_body) {
     return false;
   }
-  params = arguments(def.variables);
+  params = arguments(def_body.variables);
   if i >= len(params) {
     return false;
   }
   pv = params[i]!;
-  if scope_fn::base(scope_fn::tp(def.variables, pv)) is TyRefVar {
+  pt = scope_fn::tp(def_body.variables, pv);
+  if scope_fn::base(pt) is TyRefVar || walk_view::carries_a_function(b, p.variants, pt) {
     return false;
   }
   // A parameter past the mask's width is taken to be written.
   pv < 60 && ((scope_call_writes::callee_written_mask(b, f, p.cw_done, p.cw_mask, []) >> pv) & 1) == 0
+    && !scope_call_writes::hands_on(b, f, pv, p.cw_done, p.cw_mask)
 }
 
 // The variable whose value expression `e` is: itself, or a block of that one expression (a
@@ -851,17 +859,17 @@ fn received(b: ir::Bundle, r: Recv) -> ir::Node {
 
 // The consumer's places that hold a store the walked vector is not in: its owner locals
 // (`@FR-R-CopyView`'s walk clause: two owners an activation holds never share a store), and
-// its hidden result buffer (`@FR-O-Buffer`, `@FR-R-AppendTwin`: a caller never hands a buffer
+// its hidden result buffers (`@FR-O-Buffer`, `@FR-R-AppendTwin`: a caller never hands a buffer
 // one of its other arguments reaches).  `barred` holds the walk's sources with everything
 // they depend on, and the item's names; `on` is false where the question is not asked.
 struct Apart {
   on: boolean,
   d: integer,
   barred: vector<integer>,
-  result_buffer: integer
+  result_buffers: vector<integer>
 }
 
-fn apart_of(b: ir::Bundle, d: integer, sources: vector<integer>, names: vector<integer>, result_buffer: integer) -> Apart {
+fn apart_of(b: ir::Bundle, d: integer, sources: vector<integer>, names: vector<integer>, result_buffers: vector<integer>) -> Apart {
   barred: vector<integer> = [for n in names { n }];
   stack: vector<integer> = [for s in sources { s }];
   i = 0;
@@ -871,12 +879,12 @@ fn apart_of(b: ir::Bundle, d: integer, sources: vector<integer>, names: vector<i
     i += 1;
     if !barred.contains(x) {
       barred += [x];
-      for dep in scope_fn::deps(b.data.definitions[d]!.variables, x) {
+      for dep in scope_fn::deps(b.data.bodies[d]!.variables, x) {
         stack += [dep];
       }
     }
   }
-  Apart { on: true, d: d, barred: barred, result_buffer: result_buffer }
+  Apart { on: true, d: d, barred: barred, result_buffers: result_buffers }
 }
 
 // The local an operand names a record through: itself, or the root of a field read, a child
@@ -910,12 +918,12 @@ fn holds(b: ir::Bundle, ap: Apart, a: ir::Node) -> boolean {
   while i < len(stack) {
     x = stack[i]!;
     i += 1;
-    if ap.barred.contains(x) || (scope_fn::is_argument(b.data.definitions[ap.d]!.variables, x) && ap.result_buffer != x) {
+    if ap.barred.contains(x) || (scope_fn::is_argument(b.data.bodies[ap.d]!.variables, x) && !ap.result_buffers.contains(x)) {
       return false;
     }
     if !seen.contains(x) {
       seen += [x];
-      for dep in scope_fn::deps(b.data.definitions[ap.d]!.variables, x) {
+      for dep in scope_fn::deps(b.data.bodies[ap.d]!.variables, x) {
         stack += [dep];
       }
     }
@@ -929,39 +937,22 @@ fn reads_store(nm: text) -> boolean {
   nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpSize") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpEqRef" || nm == "OpNeRef"
 }
 
-// Can operand `a` name a record of type `rd`?  A computed heap operand's precise type is not
-// known here, so a call answering one counts; a choice reaches what either arm reaches.
-fn operand_reaches(b: ir::Bundle, f: ir::Function, a: ir::Node, rd: integer) -> boolean {
-  match scope_fn::unspan(a) {
-    NdVar { n } => walk_view::reaches(b, scope_fn::tp(f, n), rd, []),
-    NdCall { def_nr } => walk_view::returns_heap(b, def_nr),
-    NdIf { t, f: other } => operand_reaches(b, f, t, rd) || operand_reaches(b, f, other, rd),
-    _ => false
-  }
-}
-
 // Why node `n`, or one under it, can change, move or free a record of type `rd`; "" for none.
 fn disturbed_in(b: ir::Bundle, p: Pass, d: integer, n: ir::Node, rd: integer, ap: Apart) -> text {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => {
       def = b.data.definitions[def_nr]!;
+      def_body = b.data.bodies[def_nr]!;
       nm = def.name;
       if !reads_store(nm) {
-        operation = !binds::is_loft_defined(def) || nm.starts_with("Op");
+        operation = !binds::is_loft_defined(def, def_body) || nm.starts_with("Op");
         for a in args {
           i = a#index;
           if (nm == "OpCopyRecord" && i == 0) || (operation && ap.on && holds(b, ap, a)) {
             continue;
           }
-          reaches = match scope_fn::unspan(a) {
-            NdBlock { block } => walk_view::reaches(b, block[0]!.result[0] ?? ir::TyVoid, rd, []),
-            NdLoop { block } => walk_view::reaches(b, block[0]!.result[0] ?? ir::TyVoid, rd, []),
-            NdInsert => true,
-            NdSet => true,
-            _ => operand_reaches(b, b.data.definitions[d]!.variables, a, rd)
-          };
-          if reaches && !reads_argument(b, p, def_nr, i) {
+          if walk_view::arg_reaches(b, b.data.bodies[d]!.variables, p.variants, a, rd) && !reads_argument(b, p, def_nr, i) {
             return WHY_WRITES;
           }
         }
@@ -970,7 +961,9 @@ fn disturbed_in(b: ir::Bundle, p: Pass, d: integer, n: ir::Node, rd: integer, ap
     NdCallRef => return WHY_CALLS,
     NdYield => return WHY_FORKS,
     NdParallel => return WHY_FORKS,
-    _ => {}
+    // The caller's own text, which a turn adds to, is a field of no record.
+    NdSet { var } if ap.on && ap.result_buffers.contains(var) => {},
+    _ => if walk_view::writes_through_link(b, b.data.bodies[d]!.variables, p.variants, u, rd) { return WHY_WRITES; }
   }
   for c in scope_fn::children(u) {
     why = disturbed_in(b, p, d, c, rd, ap);
@@ -993,9 +986,9 @@ fn undisturbed(b: ir::Bundle, p: Pass, rd: integer, ri: integer, sources: vector
   #ends "each round moves to the receiver around this one, and the chain of receivers ends"
   while at >= 0 {
     code = received(b, p.recvs[at]!);
-    ap = Apart { on: false, d: p.recvs[at]!.d, barred: [], result_buffer: -1 };
+    ap = Apart { on: false, d: p.recvs[at]!.d, barred: [], result_buffers: [] };
     if p.recvs[at]!.outer < 0 && known {
-      ap = apart_of(b, p.recvs[at]!.d, sources, item_names(code, p.recvs[at]!.x), p.result_buffer);
+      ap = apart_of(b, p.recvs[at]!.d, sources, item_names(code, p.recvs[at]!.x), p.result_buffers);
     }
     why = disturbed_in(b, p, p.recvs[at]!.d, code, rd, ap);
     if why != "" {
@@ -1158,7 +1151,7 @@ struct Stmts { ok: boolean, list: vector<ir::Node> }
 
 // The callee's statements, its last `return e` read as `e` and a closing `return null`
 // dropped: what is left of a `return` is an early one.
-fn callee_statements(def: ir::Definition) -> Stmts {
+fn callee_statements(def: ir::Body) -> Stmts {
   match scope_fn::unspan(def.code[0] ?? ir::NdNull) {
     NdBlock { block } => {
       stmts: vector<ir::Node> = [for o in block[0]!.operators if !(o is NdLine) { o }];
@@ -1311,7 +1304,8 @@ fn closure_made(arg: ir::Node) -> Closure {
 // function value, whose every call the turn's questions take to write.
 fn calls_with_record(b: ir::Bundle, p: Pass, d: integer) -> boolean {
   def = b.data.definitions[d];
-  if capture_off() || def == null || d == p.cur || !ir_pass_tree::has_body(def!) {
+  def_body = b.data.bodies[d];
+  if capture_off() || def == null || d == p.cur || !ir_pass_tree::has_body(def!, def_body!) {
     return false;
   }
   record = -1;
@@ -1430,7 +1424,8 @@ fn item_in_place(b: ir::Bundle, p: Pass, callee: ir::Function, params: vector<in
 // the receiver of its items among the pass's receivers, `depth` the generators around it.
 fn plan(b: ir::Bundle, p: Pass, f: integer, args: vector<ir::Node>, exits: boolean, depth: integer, ri: integer) -> Plan {
   def = b.data.definitions[f]!;
-  if !ir_pass_tree::has_body(def) {
+  def_body = b.data.bodies[f]!;
+  if !ir_pass_tree::has_body(def, def_body) {
     return refused("the generator is no loft function");
   }
   // Its own statements are being rewritten: a copy of them would hold this very site.
@@ -1457,20 +1452,20 @@ fn plan(b: ir::Bundle, p: Pass, f: integer, args: vector<ir::Node>, exits: boole
   if depth >= MAX_CHAIN {
     return refused("the chain of generators is too long");
   }
-  st = callee_statements(def);
+  st = callee_statements(def_body);
   if !st.ok {
     return refused("the generator's body is no block");
   }
   body = ir::NdInsert { items: st.list };
-  params = arguments(def.variables);
+  params = arguments(def_body.variables);
   if len(params) != len(args) {
     return refused("the call does not give every parameter");
   }
-  sh = body_shape(b, p, def.variables, params, st.list);
+  sh = body_shape(b, p, def_body.variables, params, st.list);
   if sh.why != "" {
     return refused(sh.why);
   }
-  directs = direct_params(b, p, def.variables, params, args, body);
+  directs = direct_params(b, p, def_body.variables, params, args, body);
   out: vector<Param> = [];
   for pv in params {
     k = param_kind(b, p, f, pv, args[pv#index]!, body, st.list, exits || sh.early, directs, ri, depth + 1);
@@ -1481,7 +1476,7 @@ fn plan(b: ir::Bundle, p: Pass, f: integer, args: vector<ir::Node>, exits: boole
   }
   found = -1;
   if viewed {
-    it = item_in_place(b, p, def.variables, params, out, st.list, sh.yielded, item, ri);
+    it = item_in_place(b, p, def_body.variables, params, out, st.list, sh.yielded, item, ri);
     if it.why == "" {
       found = it.v;
     } else if !own_text(item) {
@@ -1579,7 +1574,7 @@ fn function_kind(b: ir::Bundle, p: Pass, pv: integer, arg: ir::Node, body: ir::N
 // left before the generator's end (by the consuming body or the generator itself), `directs`
 // its directly called parameters and `ri` who takes its items.
 fn param_kind(b: ir::Bundle, p: Pass, f: integer, pv: integer, arg: ir::Node, body: ir::Node, stmts: vector<ir::Node>, leaves_early: boolean, directs: vector<Direct>, ri: integer, depth: integer) -> Param {
-  callee = b.data.definitions[f]!.variables;
+  callee = b.data.bodies[f]!.variables;
   // A nullable parameter has its type's own shape (`@FR-N-Shape`).
   tp = scope_fn::base(scope_fn::tp(callee, pv));
   if scope_fn::is_null(arg) {
@@ -1785,7 +1780,7 @@ fn once_loop(operators: vector<ir::Node>, scope: integer) -> ir::Node {
 // receiver's element variable it then is; under it a variable `named` does not name gets no
 // local.
 fn import_vars(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, pl: Plan, item_v: integer, item_x: integer, named: vector<ir::Node>) -> Renames {
-  callee = b.data.definitions[pl.f]!.variables;
+  callee = b.data.bodies[pl.f]!.variables;
   params = arguments(callee);
   m = Renames { map: [for _v in callee.variables { -1 }], direct: [] };
   for pv in params {
@@ -1939,7 +1934,7 @@ fn at_yield(v: ir::Node, d: integer, y: Yielded) -> ir::Node {
 // (the loop's statements after its header) at the yield and `x` bound to the yielded value.
 // The arguments' bindings go to `prologue`.
 fn expand(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, body_scope: integer, pl: Plan, x: integer, body: vector<ir::Node>, prologue: vector<ir::Node>) -> ir::Node {
-  def = b.data.definitions[pl.f]!;
+  def = b.data.bodies[pl.f]!;
   params = arguments(def.variables);
   stmts = callee_statements(def).list;
   if pl.item >= 0 {
@@ -2172,20 +2167,20 @@ fn rewrite_in(b: ir::Bundle, p: Pass, f: ir::Function, rc: Roots, v: ir::Node, c
   }
 }
 
-// The parameter that is the hidden VECTOR result buffer of definition `d`, -1 for none.  A
-// vector buffer only: a record buffer may be the record a by-value parameter names
-// (`@FR-H-CopySelf`, `x = f(x)`).
-fn result_buffer(d: ir::Definition) -> integer {
-  idx = binds::hidden_return_buffer_attr(d);
-  if idx == null {
-    return -1;
+// The hidden parameters `d` delivers a list or a text into.  None for a record, whose buffer may be
+// the record a by-value parameter names (`@FR-H-CopySelf`, `x = f(x)`).
+fn result_buffers(d: ir::Definition, d_body: ir::Body) -> vector<integer> {
+  idx = binds::hidden_return_buffer_attr(d) ?? -1;
+  out: vector<integer> = [];
+  for a in d.attributes {
+    if (a#index == idx && (scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyVector)) || is_text_buffer(a) {
+      v = binds::var_named(d_body.variables, a.name);
+      if v != own::MAX {
+        out += [v];
+      }
+    }
   }
-  a = d.attributes[idx!];
-  if a == null || !(scope_fn::base(a!.typedef[0] ?? ir::TyVoid) is TyVector) {
-    return -1;
-  }
-  v = binds::var_named(d.variables, a!.name);
-  if v == own::MAX { -1 } else { v }
+  out
 }
 
 fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_entries: boolean) -> integer {
@@ -2203,11 +2198,12 @@ fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_ent
   }
   total = 0;
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     d_nr = d#index;
-    if !ir_pass_tree::has_body(d) || (early && d_nr < upto) || !calls(d.code[0]!, next) {
+    if !ir_pass_tree::has_body(d, d_body) || (early && d_nr < upto) || !calls(d_body.code[0]!, next) {
       continue;
     }
-    f = &b.data.definitions[d_nr].variables;
+    f = &b.data.bodies[d_nr].variables;
     if f == null {
       continue;
     }
@@ -2220,19 +2216,20 @@ fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_ent
       fname: d.name,
       early: early,
       upto: upto,
-      result_buffer: result_buffer(d),
+      result_buffers: result_buffers(d, d_body),
       recvs: [],
       cw_done: scope_call_writes::memo_done(b),
-      cw_mask: scope_call_writes::memo_mask(b)
+      cw_mask: scope_call_writes::memo_mask(b),
+      variants: []
     };
-    rc = Roots { code: d.code[0]!, count: len(f.variables) };
+    rc = Roots { code: d_body.code[0]!, count: len(f.variables) };
     c = Count { n: 0 };
     // The loops of the code before the rewrite keep their ranges, as the function's own loop
     // record does when its intervals are computed again.
-    loops = if early { ir_pass_tree::LoopRanges { rows: [] } } else { ir_pass_tree::LoopRanges { rows: [ir_pass_tree::saved_loops(d_nr, scope::intervals(d.code[0]!, f, scope::ops_of(b)))] } };
-    nc = rewrite_in(b, p, f, rc, d.code[0]!, c);
+    loops = if early { ir_pass_tree::LoopRanges { rows: [] } } else { ir_pass_tree::LoopRanges { rows: [ir_pass_tree::saved_loops(d_nr, scope::intervals(d_body.code[0]!, f, scope::ops_of(b)))] } };
+    nc = rewrite_in(b, p, f, rc, d_body.code[0]!, c);
     if c.n > 0 {
-      b.data.definitions[d_nr].code = [nc];
+      b.data.bodies[d_nr].code = [nc];
       if !early {
         ir_pass_tree::relayout_with(b, d_nr, loops);
       }

@@ -4,6 +4,7 @@
 //! The forms a call takes in the source: `assert` and `panic`, a call by name, a call through a
 //! function value, `reduce`, and a generator's step.
 
+use super::left_values::IN_CALL;
 use super::{
     Level, Parser, Position, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };
@@ -340,6 +341,26 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Std` — the free function `name` a call reaches: [`Self::written_def`] for a bare
+    /// call (`source` is `u16::MAX`), that library's for a qualified one.  Asked of
+    /// [`crate::data::Data::def_nr`], a private routine of the standard library answered before the
+    /// program's own function (loft#3689).
+    pub(crate) fn called_def(&self, source: u16, name: &str) -> u32 {
+        let key = format!("n_{name}");
+        if source == u16::MAX {
+            self.written_def(&key)
+        } else {
+            self.data.source_nr(source, &key)
+        }
+    }
+
+    /// Does a call of `name` reach a function outside the standard library by that name alone?
+    fn names_program_fn(&self, source: u16, name: &str) -> bool {
+        let d = self.called_def(source, name);
+        d != u32::MAX
+            && !crate::file_access::is_stdlib_source(self.data.def(d).position().file.as_str())
+    }
+
     pub(crate) fn parse_call(
         &mut self,
         val: &mut Value,
@@ -350,7 +371,9 @@ impl Parser {
         // loft#2409 — the arguments are read with expectations of their own; the caller's
         // (an `if` arm's, a return's) is what it was once the call is read.
         let ambient = self.expected.clone();
+        let around = self.stands_in(IN_CALL);
         let t = self.parse_call_inner(val, source, name, name_pos);
+        self.stands_again(around);
         self.expected = ambient;
         t
     }
@@ -468,12 +491,7 @@ impl Parser {
         let fn_def_nr = if self.first_pass {
             None
         } else {
-            let key = format!("n_{name}");
-            let d_nr = if source == u16::MAX {
-                self.written_def(&key)
-            } else {
-                self.data.source_nr(source, &key)
-            };
+            let d_nr = self.called_def(source, name);
             (d_nr != u32::MAX).then_some(d_nr)
         };
         let mut arg_idx = 0usize;
@@ -920,6 +938,34 @@ impl Parser {
         None
     }
 
+    /// [`Self::dispatch_call_inner`], and what a call lowered in place became: a statement that is
+    /// only `v.map(…)` drops that call's answer (`@FR-F-Unread`), and nothing in the code says so.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dispatch_call(
+        &mut self,
+        val: &mut Value,
+        source: u16,
+        name: &str,
+        list: &[Value],
+        types: &[Type],
+        named_args: &[(String, Value, Type)],
+        call_pos: &Position,
+        arg_pos: &[Position],
+        name_pos: &Position,
+    ) -> Type {
+        let t = self.dispatch_call_inner(
+            val, source, name, list, types, named_args, call_pos, arg_pos, name_pos,
+        );
+        if !self.first_pass && !self.default && !matches!(t, Type::Void | Type::Never) {
+            self.lowered_call = match val.unspan() {
+                Value::Call(d, _) if !self.data.def(*d).name().starts_with("Op") => None,
+                Value::CallRef(..) => None,
+                made => Some((name.to_string(), made.clone())),
+            };
+        }
+        t
+    }
+
     /// Dispatch a parsed call to the appropriate handler: diagnostics, special
     /// forms (`map/filter/reduce/sort/parallel_for`), fn-ref calls, or normal calls.
     #[allow(clippy::too_many_arguments)]
@@ -927,7 +973,7 @@ impl Parser {
         clippy::too_many_lines,
         reason = "one list of the call names with a lowering of their own, tried in order before a normal call"
     )]
-    pub(crate) fn dispatch_call(
+    fn dispatch_call_inner(
         &mut self,
         val: &mut Value,
         source: u16,
@@ -946,6 +992,8 @@ impl Parser {
         // Pass 1 cannot see a definition below the call yet, so there the file's own
         // declarations defer the special form to pass 2, as any later definition is deferred.
         let special = if self.program_definition_applies(source, name, types)
+            // (`types` are those given by place: no built-in form takes an argument by its name.)
+            || (!named_args.is_empty() && self.names_program_fn(source, name))
             || (self.first_pass && self.file_has_pending_fn(name))
         {
             ""
@@ -1610,7 +1658,13 @@ impl Parser {
                     callref_pres.extend(setup);
                 }
             }
-            *val = Value::CallRef(v_nr, list.to_vec());
+            let mut handed = list.to_vec();
+            for (i, expected) in param_types.iter().enumerate() {
+                if let Some(arg) = handed.get_mut(i) {
+                    self.copy_constant_fn_value_arg(arg, &types[i], expected, param_consts.is(i));
+                }
+            }
+            *val = Value::CallRef(v_nr, handed);
             if let Some(p) = slot_ret_param {
                 return Some(self.wrap_slot_place_call(val, p, ret_type.as_ref(), callref_pres));
             }
@@ -1690,6 +1744,12 @@ impl Parser {
                     expected,
                     (i, name),
                     arg_pos.get(i),
+                );
+                self.copy_constant_fn_value_arg(
+                    &mut converted[i],
+                    &types[i],
+                    expected,
+                    param_consts.is(i),
                 );
             }
             // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
@@ -2506,6 +2566,13 @@ impl Parser {
     }
 
     pub(crate) fn parse_parameters(&mut self) -> (Vec<Type>, Vec<Value>) {
+        let around = self.stands_in(IN_CALL);
+        let read = self.parse_parameters_inner();
+        self.stands_again(around);
+        read
+    }
+
+    fn parse_parameters_inner(&mut self) -> (Vec<Type>, Vec<Value>) {
         let mut list = vec![];
         let mut types = vec![];
         if self.lexer.has_token(")") {

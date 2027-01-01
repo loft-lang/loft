@@ -84,9 +84,8 @@ make suite ARGS="@FR-B-Copy --mode both-c" # the LANGUAGE SUITE (loft-lang/loft-
                                          #   tests/common/corpus.rs — the one list
 make release-gate                        # every nightly against THIS commit in ONE CI run, one
                                          #   verdict — the release evidence (`release-checklist`
-                                         #   reads it by HEAD's sha).  The 03:00 daily starts
-                                         #   03:34–14:45 UTC on whatever main was; this does not
-                                         #   excuse a red nightly — fix those the day they appear
+                                         #   reads it by HEAD's sha).  This does not excuse a red
+                                         #   nightly run (`nightly.yml`, 20:00 UTC) — fix it the same day
 scripts/weekly.py                        # the work that is due every week: what is overdue, and its command
 scripts/integration.py update            # merge integration-ready and the suite commit it pins,
                                          #   then fetch its loft and check tools; `check` checks
@@ -94,6 +93,9 @@ scripts/integration.py update            # merge integration-ready and the suite
                                          #   checked, pushed commit to the queue, `offers` lists
                                          #   what is offered and what the queue says of it —
                                          #   DEVELOPMENT.md § The integration branch
+scripts/cargo_turn.py run -- cargo build … # a build that starts when there is room for it: at most
+                                         #   two at once, oldest first, as far as memory goes; the
+                                         #   short check and our scripts stand there too; `list` shows it
 scripts/lil_tools_fetch.py loft          # target/release/loft for these sources from GitHub, no
                                          #   Rust build, where `integration` had the same ones
 scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools from GitHub's build
@@ -116,6 +118,10 @@ scripts/chain_times.py keep --run ID     # what a pass of tools-build.yml cost, 
                                          #   built file.  Its own last job runs it; add `--dry-run --out DIR`
                                          #   to look at a run here
 selfhost/bench/lil_check.py --tools      # per check tool: ready, being built, or what differs
+make self-compile [ARGS="cgen --self"]   # elaborate, close, write C and build a self-host tool (`cgen`,
+                                         #   `lil_vm`, `lil_middle`, `lil_elab`) with `cc`, then compare byte
+                                         #   for byte over ten corpus programs (`--self`: also over its own
+                                         #   source), naming any differing line and what did not run
 make falsify GUARD=<guard.loft> [REF=<commit>]  # does this guard FAIL on the build it was
                                          #   written to catch?  Compares exit/asserts/leak/
                                          #   panic apart and names the channel that moved.
@@ -162,11 +168,11 @@ make alloc-census                        # what each bench routine asks of the O
                                          #   with the loft line that calls; 20 s, in `make ci` and on
                                          #   the PR.  ARGS="--libs" adds the library benches;
                                          #   `-bless` rewrites the table (PERFORMANCE.md)
-make walk-census                         # which LOOPS still step plainly: each selfhost entry
-                                         #   program's walks left on the run-time table against
-                                         #   `bench/portal/walk_census.tsv` — a new one fails (a change
-                                         #   proves less; R-WalkPlain); two minutes, on the PR.
-                                         #   `-bless` records a deliberate loss
+make walk-census                         # which LOOPS still step plainly: main's compiler and this one
+                                         #   read the same selfhost entry programs, and a walk only
+                                         #   this one leaves on the run-time table fails (a change
+                                         #   proves less; R-WalkPlain); on the PR, and nothing to do
+                                         #   without a change of the compiler.  ARGS="--base <ref>"
 scripts/return_matrix.py run --backend both # THE RETURN MATRIX (@PLN236): each way of returning with
                                          #   each kind of `T?` result, the answer from a model;
                                          #   `cell <kind.origin.way>` one cell alone, `gate` against

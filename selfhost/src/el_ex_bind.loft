@@ -504,7 +504,7 @@ pub fn linked_tuple_record_member(e: el::El, vars: el_vars::Vars, target: intege
 // return handed a caller buffer: no keyed result has one.)
 pub fn struct_returning_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "n_") && !el_ir::is_null(el::def(e, def_nr).code[0] ?? ir::NdNull),
+    NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "n_") && !el_ir::is_null(el::body(e, def_nr).code[0] ?? ir::NdNull),
     NdBlock { block } => block[0].name == "Object",
     _ => false
   }
@@ -799,9 +799,10 @@ pub fn vec_copy_ops(e: el::El, vars: el_vars::Vars, v: integer, src: ir::Node, e
 // `jo_copy_borrowed_arm_yield` (@PLN85 match_return): an enum arm that YIELDS a borrowed vector
 // capture (`Filled { items } => items`) yields an owned copy instead — `_mvcopy_N` in a store of
 // its own, cleared and appended to — so the value escapes owned.  An arm that yields nothing
-// yields no view; only the single-yield shape is rewritten.  Null where the arm is not one.
+// yields no view; only the single-yield shape is rewritten.  Null where the arm is not one, and
+// where `LOFT_NO_JOIN_OWN` asks for the borrow as it was written.
 pub fn jo_arm_copy(e: el::El, vars: el_vars::Vars, b: Ex) -> Ex? {
-  if b.tp is TyVoid || b.tp is TyNever {
+  if b.tp is TyVoid || b.tp is TyNever || len(env_variable("LOFT_NO_JOIN_OWN")) > 0 {
     return null;
   }
   v = match el_ir::unspan(b.code) {
@@ -1184,7 +1185,7 @@ pub fn rebuild_call_deps(e: el::El, vars: el_vars::Vars, v: integer, op: text, x
     return;
   }
   has_body = match el_ir::unspan(x.code) {
-    NdCall { def_nr } => !el_ir::is_null(el::def(e, def_nr).code[0] ?? ir::NdNull),
+    NdCall { def_nr } => !el_ir::is_null(el::body(e, def_nr).code[0] ?? ir::NdNull),
     _ => false
   };
   cur = el_vars::tp(vars, v);
@@ -1712,13 +1713,14 @@ fn track_write(e: el::El, vars: el_vars::Vars, v: integer, past: integer) {
     return;
   }
   x = vars.vars[v]!;
-  if x.name.starts_with("_") || x.name.contains("#") || x.value_const || vars.const_bindings.contains(v) || el_types::type_owns(e, el_vars::tp(vars, v), []) {
+  written = el_vars::written_name_of(vars, v);
+  if x.name.starts_with("_") || written.contains("#") || x.value_const || vars.const_bindings.contains(v) || el_types::type_owns(e, el_vars::tp(vars, v), []) {
     return;
   }
   now = el_vars::reads(vars, v);
   for w in vars.writes {
     if w.nr == v && w.reads == now && !x.captured && !vars.captured.contains(v) && !e.referenced_locals.contains(e.context * 65536 + v) {
-      el::diag_past(e, diagnostics::DG_WARNING, "dead-assignment", w.past, "Dead assignment — '{x.name}' is overwritten before being read");
+      el::diag_past(e, diagnostics::DG_WARNING, "dead-assignment", w.past, "Dead assignment — '{written}' is overwritten before being read");
     }
   }
   vars.writes = [for k in vars.writes if k.nr != v { k }] + [el_vars::PlainWrite { nr: v, reads: now, past: past }];

@@ -45,7 +45,7 @@ impl Parser {
         if expose == u32::MAX {
             return;
         }
-        let code = self.data.def(self.context).code().clone();
+        let code = self.data.body(self.context).code().clone();
         if !code.any_node(&mut |n| matches!(n, Value::Call(d, _) if *d == expose)) {
             return;
         }

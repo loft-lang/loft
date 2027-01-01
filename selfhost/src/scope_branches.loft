@@ -17,19 +17,64 @@ use scope_phase;
 use binds;
 use type_hooks;
 
-fn leaves_as_value(val: ir::Node, v: integer) -> boolean {
+fn leaves_as_value(val: ir::Node, v: integer, function: ir::Function) -> boolean {
   match val {
-    NdSpan { inner } => leaves_as_value(inner, v),
+    NdSpan { inner } => leaves_as_value(inner, v, function),
     NdBlock { block } => {
       k = len(block[0].operators);
-      k > 0 && !(scope_fn::base(block[0].result[0] ?? ir::TyVoid) is TyVoid) && scope_phase::mentions_of(block[0].operators[k - 1]!, v) > 0
+      if k == 0 || scope_fn::base(block[0].result[0] ?? ir::TyVoid) is TyVoid {
+        return false;
+      }
+      last = scope_fn::unspan(block[0].operators[k - 1]!);
+      // The value of a comprehension or a nested block is its own last value: what it reads on the
+      // way there stays (loft#3301).
+      if last is NdBlock && env_variable("LOFT_NO_COMP_SOURCE_SCOPE") == null {
+        hands_out(last, v, function)
+      } else {
+        scope_phase::mentions_of(last, v) > 0
+      }
     },
     NdInsert { items } => {
       k = len(items);
-      k > 0 && leaves_as_value(items[k - 1]!, v)
+      k > 0 && leaves_as_value(items[k - 1]!, v, function)
     },
-    NdIf { t, f } => leaves_as_value(t, v) || leaves_as_value(f, v),
+    NdIf { t, f } => leaves_as_value(t, v, function) || leaves_as_value(f, v, function),
     _ => false
+  }
+}
+
+// Does the value of the nested block `val` name `v`, or a local whose type borrows from it?
+fn hands_out(val: ir::Node, v: integer, function: ir::Function) -> boolean {
+  match scope_fn::unspan(val) {
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && !(scope_fn::base(block[0].result[0] ?? ir::TyVoid) is TyVoid) && hands_out(block[0].operators[k - 1]!, v, function)
+    },
+    NdInsert { items } => {
+      k = len(items);
+      k > 0 && hands_out(items[k - 1]!, v, function)
+    },
+    NdIf { t, f } => hands_out(t, v, function) || hands_out(f, v, function),
+    _ => {
+      if scope_phase::mentions_of(val, v) > 0 {
+        return true;
+      }
+      // The locals whose types lead back to `v`, by their borrows.
+      viewers: vector<integer> = [v];
+      i = 0;
+      while i < len(viewers) {
+        for x in 0..scope_fn::count(function) {
+          if scope_fn::has(scope_fn::deps(function, x), viewers[i]!) && !scope_fn::has(viewers, x) {
+            if scope_phase::mentions_of(val, x) > 0 {
+              return true;
+            }
+            viewers += [x];
+          }
+        }
+        i += 1;
+      }
+      false
+    }
   }
 }
 
@@ -274,7 +319,7 @@ fn adopt_check(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer
   if scope_fn::is_record(vt) || vt is TyVector {
     scope_scan::oracle_guard(s, found[0]!);
   }
-  if binds::adopts_minted_at_bind(b, s.own_ops, f, v, found[0]!) {
+  if binds::adopts_minted_at_bind(b, s.own_ops, f, v, found[0]!, binds::callee_of(b, scope_scan::defs(s, b), found[0]!)) {
     f.variables[v].deferred_first_bind = true;
   }
 }
@@ -418,7 +463,7 @@ fn confined_among(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::N
   {
     return false;
   }
-  if leaves_as_value(t_val, v) || leaves_as_value(f_val, v)
+  if leaves_as_value(t_val, v, f) || leaves_as_value(f_val, v, f)
     // One a `return` hands out leaves on that path alone (loft#2979).
     || (env_variable("LOFT_NO_RETURNED_ARM_LOCAL") != null && (returned_in(t_val, v) || returned_in(f_val, v)))
   {

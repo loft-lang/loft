@@ -946,7 +946,7 @@ impl Parser {
                     // function whether it's `self:` / `both:` / free-only;
                     // readers who don't know that land on "Unknown field
                     // vector.sum_of" without a hint.
-                    let free_nr = self.data.def_nr(&format!("n_{field}"));
+                    let free_nr = self.called_def(u16::MAX, &field);
                     let has_free_hint = free_nr != u32::MAX
                         && !self.data.def(free_nr).attributes().is_empty()
                         && self.data.attr_type(free_nr, 0).is_equal(&t);
@@ -1284,6 +1284,7 @@ impl Parser {
                 t = t.depending(*nr);
             }
             *code = self.get_field(dnr, fnr, code.clone());
+            self.member_read = Some((dnr, fnr));
             self.refuse_kept_field_closure(dnr, fnr, &t);
             // Plan-07 phase 4h — count this read for the
             // `not null` field-reminder hint.  Skip stdlib (the
@@ -3027,7 +3028,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 self.lexer,
                 Level::Error,
                 "Invalid index type {} on vector{cure}",
-                index_t.show(&self.data, &self.vars)
+                index_t.source_name(&self.data)
             );
         }
         // Linked structs: array stores 4-byte record pointers → OpVectorRef dereferences correctly.
@@ -3797,7 +3798,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
 
     /// Can `v` be evaluated twice with one answer and no effect?  Built-in operators over
     /// locals and constants only: no user function, no fn-ref call, no assignment.
-    fn address_repeatable(&self, v: &Value) -> bool {
+    pub(crate) fn address_repeatable(&self, v: &Value) -> bool {
         let mut ok = true;
         v.walk(&mut |n| match n {
             Value::Call(d, _) => ok &= self.data.def(*d).name().starts_with("Op"),
@@ -4592,6 +4593,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         {
             return Some(*w);
         }
+        // `f()![k]` and `(if c { f() } else { g() })[k]`: the list comes from one call buffer or
+        // another, and is held whole, as a plain call's is (`@FR-H-Drop`).
+        if let Some(buffers) = self.delivering_buffers(code, typedef) {
+            let held = typedef
+                .without_deps()
+                .with_deps(&crate::data::Deps::frame(buffers));
+            return Some(self.bind_inline_container(code, &held));
+        }
         let Value::Call(d_nr, _) = code.unspan() else {
             return None;
         };
@@ -4631,6 +4640,34 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
         }
         self.held_place_root(v)
+    }
+
+    /// The call buffers a list comes from, where a choice (`if`, `match`), a block, a check (`f()!`)
+    /// or a default (`f() ?? g()`) answers it out of such buffers alone.  Each holds the list whole:
+    /// one that holds a record the list is a field of is that record's.
+    fn delivering_buffers(&self, code: &Value, tp: &Type) -> Option<Vec<u16>> {
+        if !crate::keys::answer_holder_enabled()
+            || !matches!(code.unspan(), Value::If(..) | Value::Block(_))
+            || !matches!(tp.base(), Type::Vector(..))
+        {
+            return None;
+        }
+        let mut buffers = Vec::new();
+        for d in tp.depend() {
+            // The value a `??` checks stands in a temporary, a view of the buffer it came through.
+            if self.vars.name(d).starts_with("__ncc_") {
+                buffers.extend(self.vars.tp(d).depend());
+            } else {
+                buffers.push(d);
+            }
+        }
+        let whole = |b: &u16| {
+            let name = self.vars.name(*b);
+            name.starts_with("__ref_")
+                && !name.starts_with("__ref_p2_")
+                && matches!(self.vars.tp(*b).base(), Type::Vector(..))
+        };
+        (!buffers.is_empty() && buffers.iter().all(whole)).then_some(buffers)
     }
 
     /// The innermost base of a chain of field projections, when `code` IS such a chain
@@ -4683,7 +4720,8 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 args.first().is_some_and(|a| self.reads_an_answer(a))
             }
             Value::Call(d, _) => {
-                self.data.def(*d).is_loft_defined() && !self.data.def(*d).returned_ref
+                self.data.def(*d).is_loft_defined(self.data.body(*d))
+                    && !self.data.def(*d).returned_ref
             }
             Value::Block(b) => b
                 .operators

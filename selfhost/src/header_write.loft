@@ -13,6 +13,7 @@ use opt_names;
 use own;
 use param_walk;
 use binds;
+use ir_keys;
 use call_groups;
 use scope_placed_facts;
 use scope_closure_keep;
@@ -107,7 +108,8 @@ pub fn as_parsed(b: ir::Bundle, st: per_file::PlacedState) -> AsParsed {
   out.bodies = parse_bodies(b, st);
   walk = fact_walk(b, st);
   for d in b.data.definitions {
-    if d.def_type == 1 && d.rust == "" && len(d.code) > 0 && !(d.code[0]! is NdNull) {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == 1 && d.rust == "" && len(d_body.code) > 0 && !(d_body.code[0]! is NdNull) {
       facts = facts_at(b, walk, d#index);
       if len(facts) > 0 {
         out.facts += [ParseFacts { d: d#index, facts: facts }];
@@ -153,22 +155,21 @@ fn parse_bodies(b: ir::Bundle, placed: per_file::PlacedState) -> hash<ParseBody[
     out += [ParseBody { d: tb.d, code: tb.code, variables: tb.variables }];
   }
   for d in b.data.definitions {
-    if len(d.code) > 0 && out[d#index] == null && per_file::body_carried(b, d#index) {
-      out += [ParseBody { d: d#index, code: d.code, variables: d.variables }];
+    d_body = &b.data.bodies[d#index]!;
+    if len(d_body.code) > 0 && out[d#index] == null && per_file::body_carried(b, d#index) {
+      out += [ParseBody { d: d#index, code: d_body.code, variables: d_body.variables }];
     }
   }
   out
 }
 
-// `headers::declaration_of`: definition `d` with the body its header holds.
-fn declared_with(b: ir::Bundle, bodies: hash<ParseBody[d]>, d: integer) -> ir::Definition {
-  out = b.data.definitions[d]!;
+// The body of definition `d` its header holds (`headers::declaration_of`).
+fn declared_body(b: ir::Bundle, bodies: hash<ParseBody[d]>, d: integer) -> ir::Body {
   pb = bodies[d];
-  if pb != null {
-    out.code = pb.code;
-    out.variables = pb.variables;
+  if pb == null {
+    return b.data.bodies[d]!;
   }
-  out
+  ir::Body { code: pb.code, variables: pb.variables }
 }
 
 // `own_of`: the definitions belonging to `source`'s own declarations (`0..own` in the header).
@@ -184,7 +185,7 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
     }
     // Skip what the program makes for its own calls — spelled types, their variants and cascades,
     // a generic's instance, a copy for one call shape — and DT_VECTOR (6) and DT_UNKNOWN (0).
-    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || (per_file::is_call_twin(d) && !binds::is_list_form(d)) || per_file::is_cascade_of_spelled_type(b, d#index) || per_file::is_vector_cascade(b, d#index) || d.def_type == 6 || d.def_type == 0 {
+    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || (per_file::is_call_twin(d) && !(binds::is_list_form(d) || ir_keys::is_link_form(d) || ir_keys::is_link_place(d) || ir_keys::is_owning_version(d))) || per_file::is_cascade_of_spelled_type(b, d#index) || per_file::is_vector_cascade(b, d#index) || d.def_type == 6 || d.def_type == 0 {
       continue;
     }
     out += [d#index];
@@ -273,7 +274,7 @@ fn collect_refs_node(n: ir::Node, nums: hash<per_file::NumberArg[op]>, defs: &ve
   }
 }
 
-fn collect_refs_def(d: ir::Definition, keep_body: boolean, nums: hash<per_file::NumberArg[op]>, defs: &vector<integer>, tps: &vector<integer>) {
+fn collect_refs_def(d: ir::Definition, d_body: ir::Body, keep_body: boolean, nums: hash<per_file::NumberArg[op]>, defs: &vector<integer>, tps: &vector<integer>) {
   if d.known_type >= lib_ids::BASE_TYPES && d.known_type != 65535 && !tps.contains(d.known_type) {
     tps += [d.known_type];
   }
@@ -299,14 +300,14 @@ fn collect_refs_def(d: ir::Definition, keep_body: boolean, nums: hash<per_file::
     for at in a.typedef { collect_refs_type(at, defs, tps); }
     for av in a.value { collect_refs_node(av, nums, defs, tps); }
   }
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     if !keep_body && !v.argument {
       continue;
     }
     for vt in v.type_def { collect_refs_type(vt, defs, tps); }
   }
   if keep_body {
-    for c in d.code { collect_refs_node(c, nums, defs, tps); }
+    for c in d_body.code { collect_refs_node(c, nums, defs, tps); }
   }
 }
 
@@ -399,8 +400,8 @@ fn remap_node(n: ir::Node, dm: hash<DefMapEntry[old_d]>, names: per_file::FileNa
   }
 }
 
-fn declaration_copy(b: ir::Bundle, bodies: hash<ParseBody[d]>, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>, nums: hash<per_file::NumberArg[op]>) -> ir::Definition {
-  orig = declared_with(b, bodies, d_nr);
+fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>, nums: hash<per_file::NumberArg[op]>) -> ir::Definition {
+  orig = b.data.definitions[d_nr]!;
   keep_body = per_file::body_carried(b, d_nr);
   out = orig;
   out.source = HEADER_SOURCE;
@@ -429,7 +430,14 @@ fn declaration_copy(b: ir::Bundle, bodies: hash<ParseBody[d]>, d_nr: integer, dm
     attrs += [na];
   }
   out.attributes = attrs;
-  if keep_body {
+  out
+}
+
+// `declaration_copy` for the body: its IR where the body travels, else only the leading arguments.
+fn body_copy(b: ir::Bundle, bodies: hash<ParseBody[d]>, d_nr: integer, dm: hash<DefMapEntry[old_d]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>, nums: hash<per_file::NumberArg[op]>) -> ir::Body {
+  orig = declared_body(b, bodies, d_nr);
+  out = orig;
+  if per_file::body_carried(b, d_nr) {
     out.code = [for c in orig.code { remap_node(type_rows::renumber(c, rows, row_to), dm, names, nums) }];
     fn_copy = orig.variables;
     fn_copy.variables = [for v in orig.variables.variables {
@@ -492,7 +500,7 @@ pub const INSTANCE = "instance:";
 // those met), is one of the function it is a copy of.
 #recursive "a copy enters `read` before its body is read, and is read once"
 fn written_callees(b: ir::Bundle, d: integer, of: integer, open: vector<integer>, read: &vector<integer>, out: &vector<integer>) {
-  for n in b.data.definitions[of]!.code {
+  for n in b.data.bodies[of]!.code {
     for c in call_groups::callees_of(n) {
       o = per_file::origin_of(b, c);
       if o == d && c != d && !open.contains(c) {
@@ -514,7 +522,8 @@ fn callee_key(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer) -> text {
 }
 
 // `headers::instance_template`: the template generic instance `def` was made from
-// (`i_<LEN><bindings>_<template>`, a library's with `@<library>` in its bindings), -1 for none.
+// (`i_<LEN><bindings>_<template>`, a library's with `@<library>` in its bindings, a program's of a
+// standard library's name with `@` alone), -1 for none.
 fn instance_template(tn: lib_ids::TypeNames, b: ir::Bundle, def: ir::Definition) -> integer {
   if !per_file::is_instance(def) {
     return -1;
@@ -526,7 +535,7 @@ fn instance_template(tn: lib_ids::TypeNames, b: ir::Bundle, def: ir::Definition)
     if t.name != name || t.def_type != DT_GENERIC {
       continue;
     }
-    if if at == null { t.source <= MAIN_SOURCE } else { lib_ids::label_of_source(tn, b, t.source) == spelling[at! + 1..] } {
+    if if at == null { t.source <= MAIN_SOURCE } else if t.source == MAIN_SOURCE { at == spelling.size() - 1 } else { lib_ids::label_of_source(tn, b, t.source) == spelling[at! + 1..] } {
       return t#index;
     }
   }
@@ -552,7 +561,6 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
   st = orig;
   st.name = stub_key_of(tn, b, d_nr);
   st.source = STUB_SOURCE;
-  st.code = [];
   st.known_type = 65535;
   // A variant of a made enum is found under the enum its reader makes.
   // An instance keeps its parameter types and names its template, which its reader makes it from.
@@ -587,12 +595,16 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
       }]
     };
   }
-  fn_empty = orig.variables;
-  fn_empty.variables = [];
-  fn_empty.names = [];
-  fn_empty.inline_refs = [];
-  st.variables = fn_empty;
   st
+}
+
+// `make_stub` for the body: a stub has none, and of its variables the function's name and file.
+fn stub_body(b: ir::Bundle, d_nr: integer, names: per_file::FileNames) -> ir::Body {
+  orig = b.data.bodies[d_nr]!;
+  ir::Body {
+    code: [],
+    variables: ir::Function { name: orig.variables.name, file: per_file::file_as(names, orig.variables.file), variables: [], names: [], inline_refs: [] }
+  }
 }
 
 fn fnv64_mix(h_hi: &integer, h_lo: &integer, s: text) {
@@ -623,14 +635,15 @@ fn api_stamp(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedStat
   ref_defs: vector<integer> = [];
   ref_tps: vector<integer> = [];
   for i in shown {
-    def = declared_with(b, bodies, own_defs[i]!);
+    def = b.data.definitions[own_defs[i]!]!;
+    def_body = declared_body(b, bodies, own_defs[i]!);
     carried = per_file::body_carried(b, own_defs[i]!);
-    collect_refs_def(def, carried, nums, ref_defs, ref_tps);
+    collect_refs_def(def, def_body, carried, nums, ref_defs, ref_tps);
     for a in def.attributes {
       for av in a.value { type_rows::collect(av, rows, ref_tps); }
     }
     if carried {
-      for c in def.code { type_rows::collect(c, rows, ref_tps); }
+      for c in def_body.code { type_rows::collect(c, rows, ref_tps); }
     }
   }
   // A number becomes the place of the key it names among the sorted keys: the file's own numbering
@@ -669,7 +682,7 @@ fn api_stamp(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedStat
   lines: sorted<StampLine[line]> = [];
   for i in shown {
     d = own_defs[i]!;
-    shape = stamp_text(declaration_copy(b, bodies, d, dm, tm, names, rows, row_to, nums), per_file::body_carried(b, d));
+    shape = stamp_text(declaration_copy(b, d, dm, tm, names, rows, row_to, nums), body_copy(b, bodies, d, dm, names, rows, row_to, nums), per_file::body_carried(b, d));
     line = "{stub_key_of(tn, b, d)}{facts[i] ?? ""} {shape}";
     if lines[line] == null {
       lines += [StampLine { line: line }];
@@ -724,7 +737,7 @@ fn is_shown(b: ir::Bundle, st: per_file::PlacedState, d: integer) -> boolean {
 // A declaration as the stamp holds it (`comparable`, `without_lines`): no line, no file, and the
 // trailing work buffers in an order of their own, since a build appends them in the order its body
 // numbers their locals.
-fn stamp_text(def: ir::Definition, carried: boolean) -> text {
+fn stamp_text(def: ir::Definition, def_body: ir::Body, carried: boolean) -> text {
   first = 0;
   for a in def.attributes {
     if !a.work_buffer {
@@ -749,10 +762,11 @@ fn stamp_text(def: ir::Definition, carried: boolean) -> text {
   bare.attributes = [];
   bare.store_facts = "";
   bare.ref_evacuations = [];
+  bare_body = def_body;
   if !carried {
-    bare.variables = ir::Function { name: "", file: "", variables: [], names: [], inline_refs: [] };
+    bare_body.variables = ir::Function { name: "", file: "", variables: [], names: [], inline_refs: [] };
   }
-  out = "{bare:j} {attrs.join(" ")}";
+  out = "{bare:j} {bare_body:j} {attrs.join(" ")}";
   for mark in ["\"line\":", "\"pos\":", "{{\"NdLine\":{{\"n\":"] {
     out = without_number(out, mark);
   }
@@ -762,7 +776,7 @@ fn stamp_text(def: ir::Definition, carried: boolean) -> text {
 // `s` with the number after each `mark` left out.
 fn without_number(s: text, mark: text) -> text {
   out = "";
-  for part in s.split_text(mark) {
+  for part in s.split(mark) {
     if part#index == 0 {
       out += part;
       continue;
@@ -781,7 +795,7 @@ fn without_number(s: text, mark: text) -> text {
 fn without_file(s: text) -> text {
   mark = "\"file\":\"";
   out = "";
-  for part in s.split_text(mark) {
+  for part in s.split(mark) {
     if part#index == 0 {
       out += part;
     } else {
@@ -797,7 +811,7 @@ fn stamped_answer(name: text, answer: text) -> text {
   if name != "par_write" && !name.starts_with("par_write@") {
     return answer;
   }
-  [for e in answer.split_text("\u{1e}") { e.split_text("\u{1f}")[0] ?? e }].join(" ")
+  [for e in answer.split("\u{1e}") { e.split("\u{1f}")[0] ?? e }].join(" ")
 }
 
 // The types the bodies of file `source` hold that no declaration of it names: the element type of
@@ -812,6 +826,7 @@ fn held_types(b: ir::Bundle, source: integer) -> HeldTypes {
   vector_keys: vector<text> = [];
   keyed_keys: vector<text> = [];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.source != source {
       continue;
     }
@@ -824,7 +839,7 @@ fn held_types(b: ir::Bundle, source: integer) -> HeldTypes {
     // A template's body travels, and its rows are looked up where it is placed; one typed by a
     // variable gets its row with the instance.
     if d.def_type == DT_FUNCTION || d.def_type == DT_GENERIC {
-      for v in d.variables.variables {
+      for v in d_body.variables.variables {
         t = scope_fn::base(v.type_def[0] ?? ir::TyVoid);
         if is_keyed(t) && !names_type_var(b, t) {
           note_type(t, out.keyed, keyed_keys);
@@ -866,7 +881,7 @@ fn sorted_names(names: vector<text>) -> vector<text> {
 fn reaches_of(b: ir::Bundle, st: per_file::PlacedState, own_defs: vector<integer>, source: integer, used: vector<integer>) -> vector<integer> {
   named: vector<integer> = [for t in st.importer_types if t.source == source { t.def }];
   for d in own_defs {
-    for c in b.data.definitions[d]!.code {
+    for c in b.data.bodies[d]!.code {
       note_static_callees(c, named);
     }
   }
@@ -936,7 +951,7 @@ fn write_header_for_source(
   held = held_types(b, source);
   shared: vector<per_file::SharedAttr> = [];
   for d_nr in own_defs {
-    collect_refs_def(declared_with(b, parsed.bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
+    collect_refs_def(b.data.definitions[d_nr]!, declared_body(b, parsed.bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
     // With the first declaration: a file that declares nothing has no body to hold one.
     if d_nr#index == 0 {
       for t in held.vectors + held.keyed {
@@ -955,9 +970,10 @@ fn write_header_for_source(
   rows = type_rows::row_args(b);
   body_tps: vector<integer> = [];
   for d_nr in own_defs {
-    def = declared_with(b, parsed.bodies, d_nr);
+    def = &b.data.definitions[d_nr]!;
+    def_body = declared_body(b, parsed.bodies, d_nr);
     if per_file::body_carried(b, d_nr) {
-      for c in def.code { type_rows::collect(c, rows, body_tps); }
+      for c in def_body.code { type_rows::collect(c, rows, body_tps); }
     }
     for a in def.attributes {
       for av in a.value { type_rows::collect(av, rows, body_tps); }
@@ -991,8 +1007,9 @@ fn write_header_for_source(
     if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) && is_spelled_def(b.data.definitions[rd]!) {
       // Its key names the stub, so its own type number is not written (`headers::stub`).
       named = b.data.definitions[rd]!;
+      named_body = b.data.bodies[rd]!;
       named.known_type = 65535;
-      collect_refs_def(named, false, nums, ref_defs, ref_tps);
+      collect_refs_def(named, named_body, false, nums, ref_defs, ref_tps);
       of = nullable_of(b, b.data.definitions[rd]!);
       if of >= 0 && !ref_defs.contains(of) {
         ref_defs += [of];
@@ -1048,18 +1065,21 @@ fn write_header_for_source(
   home = per_file::dir_of(hdr_path);
   names = per_file::storing_names(home, src_file);
   hdr_defs: vector<ir::Definition> = [];
+  hdr_bodies: vector<ir::Body> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, parsed.bodies, d_nr, dm, tm, names, rows, row_to, nums)];
+    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names, rows, row_to, nums)];
+    hdr_bodies += [body_copy(b, parsed.bodies, d_nr, dm, names, rows, row_to, nums)];
   }
   for sd in stub_defs {
     stub = make_stub(tn, b, sd, dm, tm);
     stub.position = per_file::position_as(names, stub.position);
-    stub.variables.file = per_file::file_as(names, stub.variables.file);
     hdr_defs += [stub];
+    hdr_bodies += [stub_body(b, sd, names)];
   }
 
   hb = ir::empty_bundle();
   hb.data.definitions = hdr_defs;
+  hb.data.bodies = hdr_bodies;
   hb.data.source = HEADER_SOURCE;
   hb.types = type_table;
   if !load::save(hb, hdr_path) {
@@ -1122,7 +1142,8 @@ fn write_header_for_source(
   file_loads = false;
   for d_nr in own_defs {
     def = b.data.definitions[d_nr]!;
-    if len(def.code) > 0 && calls_loader(b, def.code[0]!) {
+    def_body = b.data.bodies[d_nr]!;
+    if len(def_body.code) > 0 && calls_loader(b, def_body.code[0]!) {
       file_loads = true;
     }
   }
@@ -1143,7 +1164,7 @@ fn write_header_for_source(
     fact_lines += ["@holders {holders.join(" ")}"];
   }
   param_walks = [for kind in 0..3 { param_walk::new(kind) }];
-  written_memo: vector<written_params::WrittenParamsMemo> = [];
+  written_memo = written_params::new_memo(b);
   mint_nothing: vector<text> = [];
   answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;
@@ -1156,7 +1177,8 @@ fn write_header_for_source(
   for i in 0..own_count {
     d_nr = own_defs[i]!;
     def = b.data.definitions[d_nr]!;
-    if def.def_type == 1 && def.rust == "" && len(def.code) > 0 && !(def.code[0]! is NdNull) {
+    def_body = b.data.bodies[d_nr]!;
+    if def.def_type == 1 && def.rust == "" && len(def_body.code) > 0 && !(def_body.code[0]! is NdNull) {
       // (A lambda's instance is compiled by each program that places the file, `body_carried`.)
       if def.synthetic != "lambda_instance" {
         bodied_ix += ["{i}"];

@@ -1136,11 +1136,12 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   answers = !env_set("LOFT_NO_ANSWER_GUARDS");
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || d.name.starts_with("Op") || d.rust != "" || d.native != "" {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) || d.name.starts_with("Op") || d.rust != "" || d.native != "" {
       continue;
     }
     d_nr = d#index;
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     // Without a guard in the body there is none to drop.
     if answers && calls_op(code, guarded) {
       cnt = Count { n: 0, distinct: distinct };
@@ -1149,9 +1150,9 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
         code = drop_live_buffer(b, code, guarded, cnt);
       }
       total += cnt.n;
-      b.data.definitions[d_nr].code = [code];
+      b.data.bodies[d_nr].code = [code];
     }
-    f = b.data.definitions[d_nr]!.variables;
+    f = b.data.bodies[d_nr]!.variables;
     xs: vector<integer> = [];
     ys: vector<integer> = [];
     collect_guard_pairs(code, guarded, xs, ys);
@@ -1195,7 +1196,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     if len(decided) > 0 {
       total += len(decided);
-      b.data.definitions[d_nr].code = [apply_decisions(code, decided, guarded, plain)];
+      b.data.bodies[d_nr].code = [apply_decisions(code, decided, guarded, plain)];
     }
   }
   total

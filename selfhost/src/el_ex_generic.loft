@@ -721,7 +721,12 @@ pub fn instance_name(e: el::El, d: integer, b: Binding, open: boolean = false) -
   // `instance_key`: a library's template names its library (`@<library>`) — a template's name
   // is unique only within its source, the instance lookup program-wide (loft#2435).
   src = el::def(e, d).source;
-  if src != el::STD_SOURCE && src != el::MAIN_SOURCE {
+  if src == el::MAIN_SOURCE {
+    // A program may take a name the library keeps private (`@FR-F-Std`).
+    if el::source_nr(e, el::STD_SOURCE, el::def(e, d).name) >= 0 {
+      spelling = "{spelling}@";
+    }
+  } else if src != el::STD_SOURCE {
     spelling = "{spelling}@{el::source_label(e, src)}";
   }
   "i_{len(spelling)}{spelling}_{el::def(e, d).name}"
@@ -1401,8 +1406,8 @@ pub fn lambda_instance_returns_own(e: el::El, inst: integer) {
     },
     _ => if scope_fn::is_keyed(owned_tp) { keyed_row(e, owned_tp) } else { -2 }
   };
-  vars = el_vars::load(el::def(e, inst).variables);
-  code = el::def(e, inst).code[0] ?? ir::NdNull;
+  vars = el_vars::load(el::body(e, inst).variables);
+  code = el::body(e, inst).code[0] ?? ir::NdNull;
   code = bind_lambda_returns_owned(e, vars, code, owned_tp, vec_row);
   match code {
     NdBlock { block } => {
@@ -1419,8 +1424,8 @@ pub fn lambda_instance_returns_own(e: el::El, inst: integer) {
     },
     _ => {}
   }
-  e.b.data.definitions[inst].variables = el_vars::stored(vars);
-  e.b.data.definitions[inst].code = [code];
+  e.b.data.bodies[inst].variables = el_vars::stored(vars);
+  e.b.data.bodies[inst].code = [code];
 }
 
 pub fn closure_parameter_last(e: el::El, d: integer) {
@@ -1436,7 +1441,7 @@ pub fn closure_parameter_last(e: el::El, d: integer) {
     if ci < 0 || ci + 1 >= len(attrs) {
       return;
     }
-    args: vector<integer> = [for v in el::def(e, d).variables.variables if v.argument { v#index }];
+    args: vector<integer> = [for v in el::body(e, d).variables.variables if v.argument { v#index }];
     if ci + 1 >= len(args) {
       return;
     }
@@ -1452,8 +1457,8 @@ pub fn closure_parameter_last(e: el::El, d: integer) {
       nrds: vector<integer> = [for rd in rds { if rd == ci { ci + 1 } else if rd == ci + 1 { ci } else { rd } }];
       e.b.data.definitions[d].returned = [el_types::with_deps(ret, nrds)];
     }
-    f = el::def(e, d).variables;
-    code = el::def(e, d).code[0] ?? ir::NdNull;
+    f = el::body(e, d).variables;
+    code = el::body(e, d).code[0] ?? ir::NdNull;
     tmp = len(f.variables);
     code = el_tret::renumber(code, va, tmp);
     code = el_tret::renumber(code, vb, va);
@@ -1475,8 +1480,8 @@ pub fn closure_parameter_last(e: el::El, d: integer) {
         f.names[nm#index].nr = va;
       }
     }
-    e.b.data.definitions[d].variables = f;
-    e.b.data.definitions[d].code = [code];
+    e.b.data.bodies[d].variables = f;
+    e.b.data.bodies[d].code = [code];
   }
 }
 
@@ -1620,7 +1625,7 @@ fn views_argument(vars: el_vars::Vars, u: ir::Node) -> boolean {
 pub fn has_view_return_leaf(e: el::El, vars: el_vars::Vars, node: ir::Node, tail: boolean) -> boolean {
   match el_ir::unspan(node) {
     NdReturn { inner } => has_view_return_leaf(e, vars, inner, true),
-    NdIf { t, f } => has_view_return_leaf(e, vars, t, tail) || has_view_return_leaf(e, vars, f, tail),
+    NdIf { cond, t, f } => has_view_return_leaf(e, vars, cond, false) || has_view_return_leaf(e, vars, t, tail) || has_view_return_leaf(e, vars, f, tail),
     NdBlock { block } => {
       ops = block[0].operators;
       n = len(ops);
@@ -1648,7 +1653,12 @@ pub fn has_view_return_leaf(e: el::El, vars: el_vars::Vars, node: ir::Node, tail
       }
       false
     },
-    _ => tail && is_view_return_leaf(e, vars, node)
+    // A `return` inside a value (`z = if c { return q.a; } else { a }`) is an exit too.
+    _ => {
+      if tail && is_view_return_leaf(e, vars, node) { return true; }
+      for c in el_ir::children(node) { if has_view_return_leaf(e, vars, c, false) { return true; } }
+      false
+    }
   }
 }
 
@@ -1723,7 +1733,7 @@ pub fn copy_returned_views_into(e: el::El, vars: el_vars::Vars, node: ir::Node, 
     } else {
       ir::NdReturn { inner: copy_returned_views_into(e, vars, inner, copy, owned, rec_tp, views, true) }
     },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_views_into(e, vars, t, copy, owned, rec_tp, views, tail), f: copy_returned_views_into(e, vars, f, copy, owned, rec_tp, views, tail) },
+    NdIf { cond, t, f } => ir::NdIf { cond: copy_returned_views_into(e, vars, cond, copy, owned, rec_tp, views, false), t: copy_returned_views_into(e, vars, t, copy, owned, rec_tp, views, tail), f: copy_returned_views_into(e, vars, f, copy, owned, rec_tp, views, tail) },
     NdBlock { block } => {
       b0 = block[0];
       n = len(b0.operators);
@@ -1742,7 +1752,8 @@ pub fn copy_returned_views_into(e: el::El, vars: el_vars::Vars, node: ir::Node, 
       n = len(items);
       ir::NdInsert { items: [for op in items { copy_returned_views_into(e, vars, op, copy, owned, rec_tp, views, tail && op#index + 1 == n) }] }
     },
-    _ => node
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => if el_ex_instance::has_return(node) { el_ir::with_kids(node, [for c in el_ir::children(node) { copy_returned_views_into(e, vars, c, copy, owned, rec_tp, views, false) }]) } else { node }
   }
 }
 
@@ -1861,13 +1872,13 @@ fn lambda_instance_delivers(e: el::El, inst: integer, ret: ir::TypeT, a: integer
     return;
   }
   elm = match rb { TyVector { inner: ve } => ve, _ => ir::TyVoid };
-  vars = el_vars::load(el::def(e, inst).variables);
+  vars = el_vars::load(el::body(e, inst).variables);
   buf = el_vars::var(vars, "__retbuf", el_vars::Made);
   if buf < 0 || buf >= len(vars.vars) || !vars.vars[buf]!.argument {
     return;
   }
   cx = Delivery { buf: buf, replace: nullable_place(ret), elm_tp: el_ex_vector::append_row(e, elm), tp: ir::TyVector { inner: elm, dep: [buf] } };
-  code = deliver_returns(e, cx, el::def(e, inst).code[0] ?? ir::NdNull);
+  code = deliver_returns(e, cx, el::body(e, inst).code[0] ?? ir::NdNull);
   match code {
     NdBlock { block } => {
       bl = block[0]!;
@@ -1878,7 +1889,7 @@ fn lambda_instance_delivers(e: el::El, inst: integer, ret: ir::TypeT, a: integer
     },
     _ => {}
   }
-  e.b.data.definitions[inst].code = [code];
+  e.b.data.bodies[inst].code = [code];
   e.b.data.definitions[inst].returned = [el_types::with_deps(ret, [a])];
 }
 

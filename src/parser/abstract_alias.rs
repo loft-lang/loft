@@ -319,7 +319,7 @@ impl Parser {
 
     /// The template a generic instance (`i_7integer_n_sum`) was minted from, else `d`.
     fn template_of(&self, d: u32) -> u32 {
-        let t = self.data.instance_key_target(d);
+        let t = self.instance_template(d);
         if t == u32::MAX { d } else { t }
     }
 
@@ -497,7 +497,7 @@ impl Parser {
             self.pending_lambda_facts = vec![(**inner).clone()];
             return;
         }
-        let mut callee = self.data.def_nr(&format!("n_{name}"));
+        let mut callee = self.called_def(u16::MAX, name);
         if callee == u32::MAX && matches!(before.first(), Some(AliasFact::Vector(_))) {
             callee = self.data.def_nr(&format!("t_6vector_{name}"));
         }

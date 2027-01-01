@@ -352,7 +352,7 @@ impl Drop for Test {
         .err();
         if let Some(spec) = self.expected_slots.as_ref() {
             let test_nr = p.data.def_nr("n_test");
-            let f = &p.data.def(test_nr).variables;
+            let f = &p.data.body(test_nr).variables;
             // Build the full calculated layout, sorted by slot, for diff output.
             let mut all: Vec<(u16, u16, u16)> = (0..f.next_var())
                 .filter(|&v| f.stack(v) != u16::MAX)

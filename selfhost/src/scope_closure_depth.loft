@@ -26,7 +26,7 @@ fn local_of(b: ir::Bundle, g: integer, param: integer) -> integer {
   if param >= len(attrs) {
     return -1;
   }
-  f = b.data.definitions[g]!.variables;
+  f = b.data.bodies[g]!.variables;
   for v in 0..scope_fn::count(f) {
     if scope_fn::is_argument(f, v) && f.variables[v]!.name == attrs[param]!.name {
       return v;
@@ -50,7 +50,7 @@ fn nothing_held(f: ir::Function, v: integer) -> Held {
 // parameter itself or does not hold it.  Two stands for any more.  A function met again on the way
 // (`asked`) adds nothing its other calls do not.
 fn depth_of(b: ir::Bundle, g: integer, param: integer, asked: vector<integer>) -> integer {
-  if scope_fn::has(asked, g) || len(b.data.definitions[g]!.code) == 0 || !is_closure(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
+  if scope_fn::has(asked, g) || len(b.data.bodies[g]!.code) == 0 || !is_closure(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
     return 0;
   }
   v = local_of(b, g, param);
@@ -59,8 +59,8 @@ fn depth_of(b: ir::Bundle, g: integer, param: integer, asked: vector<integer>) -
   }
   on_way = [for x in asked { x }];
   on_way += [g];
-  code = b.data.definitions[g]!.code[0]!;
-  h = nothing_held(b.data.definitions[g]!.variables, v);
+  code = b.data.bodies[g]!.code[0]!;
+  h = nothing_held(b.data.bodies[g]!.variables, v);
   // A name may be bound below its first reader in a loop: the walk goes on while one deepened.
   h.changed = true;
   #ends "each round deepens a local, and two is the deepest"
@@ -106,6 +106,14 @@ fn depth(b: ir::Bundle, n: ir::Node, h: Held, asked: vector<integer>) -> integer
     NdInsert { items } => last_depth(b, items, h, asked),
     NdReturn { inner } => depth(b, inner, h, asked),
     NdCall { def_nr, args } => call_depth(b, def_nr, args, h, asked),
+    // Through a function value nothing says how deep: as deep as can be told.
+    NdCallRef { args } => {
+      d = -1;
+      for a in args {
+        d = max(d, depth(b, a, h, asked));
+      }
+      if d < 0 { -1 } else { 2 }
+    },
     _ => -1
   }
 }
@@ -159,12 +167,12 @@ struct Keeps { held: vector<integer>, lost: vector<integer> }
 // met again on the way (`asked`) is not known to.
 pub fn kept_by_each_exit(b: ir::Bundle, g: integer, param: integer, asked: vector<integer>) -> boolean {
   v = local_of(b, g, param);
-  if v < 0 || scope_fn::has(asked, g) || len(b.data.definitions[g]!.code) == 0 {
+  if v < 0 || scope_fn::has(asked, g) || len(b.data.bodies[g]!.code) == 0 {
     return false;
   }
   on_way = [for x in asked { x }];
   on_way += [g];
-  code = b.data.definitions[g]!.code[0]!;
+  code = b.data.bodies[g]!.code[0]!;
   // A name that does not hold it may be read ahead of the bind that says so, in a loop: the walk
   // starts again without it.
   k = Keeps { held: [v], lost: [] };

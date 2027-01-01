@@ -7,6 +7,7 @@
 // nullable value, record or enum with its default.  The operators a program's own type backs
 // are `el_ex_operator`.
 use diagnostics;
+use el_absence;
 use el_ex_base::*;
 use el_vp_census;
 use ir;
@@ -58,6 +59,8 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
+use el_self;
+use el_fraction;
 use el_ex_deliver_syntax;
 use el_ex_report;
 
@@ -142,7 +145,12 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
       _ => {}
     }
   }
+  // (Asked while the field the chain reads is still the one read last.)
+  left_links = if (op == "==" || op == "!=") && e.p.nodes[r] is SNull { el_absence::links(e, l) } else { [] };
+  el_absence::lost(e, op, l, left_links, a, r);
   b = slot_literal(e, vars, op, a.tp, r) ?? el_ex_assign::expression(e, vars, r);
+  right_links = if (op == "==" || op == "!=") && e.p.nodes[l] is SNull { el_absence::links(e, r) } else { [] };
+  el_absence::lost(e, op, r, right_links, b, l);
   el_ex_vector::check_known_operand(e, vars, b, r);
   refuse_defaulted_divisor(e, op, l, r, at, a.tp, b.tp);
   vars.enum_hint = keep_hint;
@@ -152,7 +160,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if !e.first_pass && (op == "==" || op == "!=") {
     nn_lhs = if (b.tp is TyNull) && !(a.tp is TyOptional) { el_ex_null::not_null_field_name(e, l, a) } else { "" };
     nn_rhs = if (a.tp is TyNull) && !(b.tp is TyOptional) { el_ex_null::not_null_field_name(e, r, b) } else { "" };
-    nn_name = if nn_lhs != "" { nn_lhs } else { nn_rhs };
+    nn_name = if len(left_links) > 0 || len(right_links) > 0 { "" } else if nn_lhs != "" { nn_lhs } else { nn_rhs };
     if nn_name != "" {
       always = if op == "==" { "false" } else { "true" };
       el::diag_warn(e, "redundant-null-check", at, "Redundant null check — '{nn_name}' is 'not null', so this is {always} unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read)");
@@ -166,13 +174,21 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if !e.first_pass && (op == "/" || op == "%") && (el_ir::unspan(b.code) == ir::NdInt { n: 0 } || el_ir::unspan(b.code) == ir::NdLong { n: 0 }) {
     el::diag_past(e, diagnostics::DG_WARNING, "divide-by-constant-zero", el::past_node(e, r), "{if op == "/" { "Division" } else { "Modulo" }} by constant zero — result is always null");
   }
+  twice = is_comparison(op) && op != "<=>" && !e.first_pass && el_self::of_variable(a.code) && el_self::same_named(e, l, r);
   x = el_ex_operator::builtin_op(e, vars, op, a, b);
+  if twice {
+    el_self::compared_with_itself(e, op, r, x.code);
+  }
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
   if !e.first_pass && (op == "<<" || op == ">>") {
     shift_in_range(e, b.code, el::past_node(e, r));
   }
-  el_ex_operator::arithmetic_span(e, at, op, x)
+  x = el_ex_operator::arithmetic_span(e, at, op, x);
+  if op == "/" {
+    el_fraction::note_division(e, at, l, r, x);
+  }
+  x
 }
 
 // An operator that no expression starts with: after a call that answers nothing it is that call's,
@@ -369,6 +385,11 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b, held1));
   }
+  // `@FR-N-Coal`: a record that an inner `!` has asked about is present, so the jump never runs.
+  if (record || senum) && is_asked_about(x.code) {
+    el_vars::set_skip_free(vars, el_vars::create_unique(vars, "ncr", b), "null_coalesce_exit");
+    return ex(x.code, b);
+  }
   code = el_ex_report::silence_guarded(e, x.code);
   held = -1;
   subject = code;
@@ -527,6 +548,8 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     _ = el_ex_assign::expression(e, vars, r);
     return ex(x.code, x.tp);
   }
+  chain_links = el_absence::links(e, l);
+  el_absence::lost(e, "??", l, chain_links, x, r);
   warned_diag = -1;
   // loft#2754: a `??` whose left side is an unparenthesised comparison, `&&` or `||` is a test, never null.
   if !e.first_pass && (el_types::base(x.tp) is TyBoolean) && match e.p.nodes[l] { SBin { op: clop } => is_comparison(clop) || clop == "&&" || clop == "and" || clop == "||" || clop == "or", _ => false } {
@@ -534,7 +557,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     el::diag_warn(e, "coalesce-of-a-test", e.p.nodes[r].at, "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`");
   } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
     // loft#2302: only this `??`'s own left operand, a not-null field read, makes the coalesce redundant.
-    nn_fld = el_ex_null::not_null_field_name(e, l, x);
+    nn_fld = if len(chain_links) > 0 { "" } else { el_ex_null::not_null_field_name(e, l, x) };
     there = if nn_fld != "" { "" } else { always_there(e, l, x.code) };
     if nn_fld != "" || there != "" {
       warned_diag = len(e.diags.entries);
@@ -763,6 +786,26 @@ fn branch_mints_on_every_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boo
 pub fn is_never_absent(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdBlock { block } => block[0].name == "ncr" || block[0].name == "Object" || block[0].name == "EnumUnitLit",
+    _ => false
+  }
+}
+
+// Has a `!` or a `?? return` asked about `n` already: its "ncr" block, or a `??` whose default is one
+// (`f() ?? g()!`)?
+pub fn is_asked_about(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      if block[0].name != "ncc" {
+        return block[0].name == "ncr";
+      }
+      if len(block[0].operators) == 0 {
+        return false;
+      }
+      match el_ir::unspan(block[0].operators[-1]!) {
+        NdIf { f } => is_asked_about(f),
+        _ => false
+      }
+    },
     _ => false
   }
 }

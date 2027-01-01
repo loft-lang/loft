@@ -43,7 +43,6 @@ const COPIED = "inline_container";
 struct Facts {
   walker: scope_view_walk::VWCache,
   defs: own::Defs,
-  memo: vector<written_params::WrittenParamsMemo>,
   // Per function, the parameters it may move a list under (`loosely_moved`).
   loose: vector<Slots>
 }
@@ -75,7 +74,8 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) {
   todo: vector<integer> = [];
   for d in std_end..len(b.data.definitions) {
     def = &b.data.definitions[d]!;
-    if def.def_type == 1 && ir_pass_tree::has_body(def) && calls_a_link(b, def.code[0]!) {
+    def_body = &b.data.bodies[d]!;
+    if def.def_type == 1 && ir_pass_tree::has_body(def, def_body) && calls_a_link(b, def_body.code[0]!) {
       todo += [d];
     }
   }
@@ -83,23 +83,23 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) {
     return;
   }
   ops = own::ops_of(b);
-  facts = Facts { walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b, std_end)), defs: own::new_defs(), memo: [], loose: loosely_moved(b) };
+  facts = Facts { walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b, std_end)), defs: own::new_defs(), loose: loosely_moved(b) };
   for d in todo {
-    f = scope_fn::copy_function(b.data.definitions[d]!.variables);
+    f = scope_fn::copy_function(b.data.bodies[d]!.variables);
     facts.defs = own::function_defs(b, d, ops);
-    code0 = b.data.definitions[d]!.code[0]!;
+    code0 = b.data.bodies[d]!.code[0]!;
     code = marked(b, facts, code0, f, moved_names(b, facts, code0, f));
     code = mark_reads_beside_moves(b, facts, code, f, b.data.definitions[d]!.position.line);
     before = scope_fn::count(f);
     made: vector<Made> = [];
     code = copied(b, code, f, made);
     if scope_fn::count(f) > before {
-      b.data.definitions[d].variables = f;
+      b.data.bodies[d].variables = f;
       for m in made {
         if m.walk >= 0 { walked_copy(code, m, f); }
       }
       // Released at the end of the function, whatever block a copy is made in.
-      b.data.definitions[d].code = [scope_link_reaim::prepend_entry_nulls(code, [for m in made { m.copy }])];
+      b.data.bodies[d].code = [scope_link_reaim::prepend_entry_nulls(code, [for m in made { m.copy }])];
     }
   }
 }
@@ -259,7 +259,7 @@ fn writes(b: ir::Bundle, facts: Facts, d: integer, j: integer) -> boolean {
     return false;
   }
   def = &b.data.definitions[d]!;
-  def.returned_ref || !def.attributes[j]!.constant && written_params::callee_written_params(b, d, facts.memo, []).contains(j)
+  def.returned_ref || !def.attributes[j]!.constant && written_params::callee_written_params(b, d, facts.walker.cw_done, facts.walker.cw_mask).contains(j)
 }
 
 // `n` with the links under an element read marked.  Looks through what hands the element on: a
@@ -404,8 +404,10 @@ fn moves(b: ir::Bundle, facts: Facts, d: integer, args: vector<ir::Node>, but: i
   }
   if !named {
     for slot in facts.loose[d]!.at {
-      // A slot past the arguments is what the function holds itself: its captures.
-      if slot >= len(args) {
+      // A slot past the arguments is what the function holds itself: its captures.  In a function
+      // that has none it is the buffer its answer goes to, which holds nothing of `holds`
+      // (`@FR-O-Buffer`).
+      if slot >= len(args) && has_captures(b.data.definitions[d]!) {
         return true;
       }
       slots += [slot];
@@ -413,6 +415,16 @@ fn moves(b: ir::Bundle, facts: Facts, d: integer, args: vector<ir::Node>, but: i
   }
   for slot in slots {
     if slot >= opt_vr_fnvalue::CAPTURE || slot != but && slot < len(args) && reaches(args[slot]!, holds, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `def` a closure, which reads what it captured out of a parameter of its own?
+fn has_captures(def: ir::Definition) -> boolean {
+  for a in def.attributes {
+    if own::attr_label(a) == "__closure" {
       return true;
     }
   }
@@ -428,16 +440,16 @@ fn loosely_moved(b: ir::Bundle) -> vector<Slots> {
   fed: vector<Fed> = [for _ in b.data.definitions { Fed { by: [] } }];
   work: vector<Todo> = [];
   for def in b.data.definitions {
-    if binds::is_loft_defined(def) {
-      direct_moves(b, def#index, def.code[0]!, def.variables, out, fed, work);
+    def_body = &b.data.bodies[def#index]!;
+    if binds::is_loft_defined(def, def_body) {
+      direct_moves(b, def#index, def_body.code[0]!, def_body.variables, out, fed, work);
     }
   }
   // A function placed from its header has no body here: what it writes stands for what it moves.
-  memo: vector<written_params::WrittenParamsMemo> = [];
   for x in fed {
     d = x#index;
-    if len(x.by) > 0 && (b.data.answers_elsewhere[d] ?? 0) > 0 && !binds::is_loft_defined(b.data.definitions[d]!) {
-      for p in written_params::callee_written_params(b, d, memo, []) {
+    if len(x.by) > 0 && (b.data.answers_elsewhere[d] ?? 0) > 0 && !binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!) {
+      for p in own::placed_numbers(b, d, "writes") ?? [] {
         note_moved(out, work, d, p);
       }
     }
@@ -503,7 +515,7 @@ pub fn moves_the_room(nm: text) -> boolean {
 // through a name of its own?
 pub fn moves_through_a_name(b: ir::Bundle, d: integer, slot: integer, target: integer, seen: vector<integer>) -> boolean {
   key = d * 65536 + slot;
-  if seen.contains(key) || d < 0 || d >= len(b.data.definitions) || !binds::is_loft_defined(b.data.definitions[d]!) {
+  if seen.contains(key) || d < 0 || d >= len(b.data.definitions) || !binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!) {
     return false;
   }
   next_seen = seen + [key];
@@ -513,7 +525,7 @@ pub fn moves_through_a_name(b: ir::Bundle, d: integer, slot: integer, target: in
     grows = "g{slot}=";
     return len([for w in fact!.split(' ') if w.starts_with(grows) { 1 }]) > 0;
   }
-  def = &b.data.definitions[d]!;
+  def = &b.data.bodies[d]!;
   moves_through_in(b, def.code[0]!, def.variables, slot, target, next_seen)
 }
 
@@ -568,7 +580,7 @@ fn mark_reads_beside_moves(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::F
   if len(found_n) == 0 {
     return code;
   }
-  written = scope_acting_links::written_places(b, t, f, facts.memo);
+  written = scope_acting_links::written_places(b, t, f, facts.walker);
   link_holders = [for _ in t.nodes { -1 }];
   any_kept = false;
   for i in 0..len(found_n) {

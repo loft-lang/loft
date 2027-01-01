@@ -18,9 +18,6 @@
 //! Re-capture all baselines:
 //!     UPDATE_GOLDEN=1 cargo test --release --test error_messages
 //!
-//! Suppress suggestions (phase 5):
-//!     LOFT_NO_SUGGESTIONS=1 cargo test --release --test error_messages
-//!
 //! Cases that contain a directory (multi-file scenarios such as
 //! `39_import_circular/`) treat `<dir>/main.loft` as the entry point and
 //! pass `--lib <dir>` so sibling files resolve.

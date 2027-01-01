@@ -113,7 +113,10 @@ RUSTSEC-2020-0077 = "applies: memmap 0.7 is unmaintained — replace with memmap
   byte-identical to the upstream file of that name at `commit` (`renames`, `modified`).
   `scripts/thirdparty.py identify <dir> <url>` finds the commit a copy came from.
 - **Freshness.**  A vendored dependency reports upstream commits since the pin that touch one
-  of our files, until `upstream-reviewed` names the commit they were read up to.  An `sdk`
+  of our files, until `upstream-reviewed` names the commit they were read up to: a review
+  covers everything up to that commit, and a change users need is published right away with the
+  review.  For a published library the line is read from its repository's `main` as well, where
+  a newer pin counts the same, so a change that was read there asks for no release.  An `sdk`
   dependency reports a newer release in its own `major.minor` series as needing action, and a
   newer series as information only.
 
@@ -152,6 +155,7 @@ sent upstream, and dropped once a release carries it.
 ```bash
 make thirdparty                                 # loft + every published library
 make thirdparty ARGS=--check                    # silent unless something needs action
+make thirdparty ARGS="--check --only newer"     # only the versions and upstream changes to read
 make thirdparty ARGS="--repo ../loft-libs-game" # one library checkout (its testbed)
 make thirdparty ARGS="--source main"            # each library repository's main, not its release
 make thirdparty ARGS=--offline                  # the tree checks only

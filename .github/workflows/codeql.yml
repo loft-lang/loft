@@ -32,7 +32,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    # Thursday 05:00 UTC — clear of the 03:00 daily and the 04:00 nightly sanitisers.
+    # Thursday 05:00 UTC, its own clock: GitHub reads this scan, not the nightly run (nightly.yml).
     - cron: '0 5 * * 4'
   workflow_dispatch:
 

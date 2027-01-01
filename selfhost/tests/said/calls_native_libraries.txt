@@ -1026,3 +1026,81 @@ fn main() {
 42
 7
 120
+=== a_shim_of_a_library_named_from_here_is_built_with_its_headers
+--- file pk/loft.toml
+[package]
+name = "pk"
+version = "0.1.0"
+[library]
+entry = "src/pk.loft"
+[c]
+shim = "shim/a.c"
+--- file pk/shim/a.c
+#include "loft_width.h"
+#include <stdint.h>
+int64_t pk_two(void) { return 2; }
+--- file pk/src/pk.loft
+fn c_two() -> integer;
+#c "pk_two" "int64_t()"
+pub fn two() -> integer { c_two() }
+--- file tests/a_test.loft
+// @ARGS: --lib pk/src
+use pk;
+fn test_two() { assert(pk::two() == 2, "two"); }
+--- loft 0 @. LOFT_NO_CACHE=1 test --native tests/a_test.loft
+%%%
+test result: ok. 1 passed%%
+=== a_librarys_loft_code_never_resolves_to_a_rustc_built_artifact
+--- needs node
+--- needs cc
+--- file stubs.mjs
+import {writeFileSync, mkdirSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname;
+mkdirSync(here + 'bin');
+for (const tool of ['cargo', 'rustc']) {
+  writeFileSync(here + 'bin/' + tool, `#!/bin/sh\necho "${tool} $*" >> '${here}calls.log'\nexit 1\n`, {mode: 0o755});
+}
+--- file units.mjs
+import {readdirSync, existsSync} from 'node:fs';
+const here = new URL('.', import.meta.url).pathname;
+for (const name of process.argv.slice(2)) {
+  const at = here + 'lib/' + name + '/native-auto';
+  const all = existsSync(at) ? readdirSync(at, {recursive: true}).map(String) : [];
+  console.log(name, 'C:', all.some(f => f.endsWith('.c')), 'library:', all.some(f => /\.(so|dylib|dll)$/.test(f)));
+}
+console.log('rustc or cargo:', existsSync(here + 'calls.log') ? 'called' : 'not called');
+--- file lib/counts/loft.toml
+[package]
+name = "counts"
+version = "0.1.0"
+
+[library]
+entry = "src/counts.loft"
+--- file lib/counts/src/counts.loft
+pub fn tally(n: integer) -> integer {
+  t = 0;
+  for i in 0..n { t += i % 5; }
+  t
+}
+--- file prog.loft
+use counts;
+fn main() {
+  println("{counts::tally(1000)}");
+}
+--- node 0 <d>/stubs.mjs
+--- loft 0 PATH=<d>/bin:/usr/bin:/bin CARGO=<d>/bin/cargo RUSTC=<d>/bin/rustc LOFT_REQUIRE_NATIVE=1 --interpret --lib lib prog.loft
+2000
+--- node 0 <d>/units.mjs counts
+counts C: true library: true
+rustc or cargo: not called
+--- gone lib/counts/native-auto
+--- loft 0 PATH=<d>/bin:/usr/bin:/bin CARGO=<d>/bin/cargo RUSTC=<d>/bin/rustc LOFT_LIB_BACKEND=rust LOFT_REQUIRE_NATIVE=1 --interpret --lib lib prog.loft
+2000
+--- node 0 <d>/units.mjs
+rustc or cargo: not called
+--- gone lib/counts/native-auto
+--- loft 0 PATH=<d>/bin:/usr/bin:/bin CARGO=<d>/bin/cargo RUSTC=<d>/bin/rustc LOFT_CC=/nonexistent/loft-test-cc --interpret --lib lib prog.loft
+2000
+--- node 0 <d>/units.mjs counts
+counts C: false library: false
+rustc or cargo: not called

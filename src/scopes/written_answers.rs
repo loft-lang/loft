@@ -55,7 +55,7 @@ pub(crate) fn bind_written(data: &mut Data) {
     loop {
         // The first round reads every body, a later one the twins the round before it made.
         for d in read..data.definitions() {
-            if matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done {
+            if matches!(data.def(d).def_type, DefType::Function) && !data.body(d).variables.done {
                 let calls = writing_calls(data, d);
                 if !calls.is_empty() {
                     left.push((d, calls));
@@ -76,7 +76,7 @@ pub(crate) fn bind_written(data: &mut Data) {
 /// The functions `d` calls that have a closure as a `&` parameter.
 fn writing_calls(data: &Data, d: u32) -> Vec<u32> {
     let mut calls: Vec<u32> = Vec::new();
-    data.def(d).code.walk(&mut |n| {
+    data.body(d).code.walk(&mut |n| {
         if let Value::Call(g, _) = n
             && !calls.contains(g)
             && data
@@ -114,26 +114,26 @@ fn bind_in(
         return false;
     }
     let given: HashMap<u32, Given> = writers.values().map(|(t, w)| (*t, w.given)).collect();
-    let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[caller as usize].code, Value::Null);
     let stack = data.def_nr("OpCreateStack");
     let apart = names_apart(
         &mut code,
-        &mut data.definitions[caller as usize].variables,
+        &mut data.bodies[caller as usize].variables,
         &writers,
         stack,
     );
     let changed = Bind {
-        vars: &data.def(caller).variables,
+        vars: &data.body(caller).variables,
         stack,
         writers: &writers,
         apart: &apart,
     }
     .statements(&mut code);
-    let def = &mut data.definitions[caller as usize];
+    let def_body = &mut data.bodies[caller as usize];
     if changed {
-        retype(&code, &given, &mut def.variables);
+        retype(&code, &given, &mut def_body.variables);
     }
-    def.code = code;
+    def_body.code = code;
     changed
 }
 
@@ -153,20 +153,21 @@ fn mentions(n: &Value, v: u16) -> bool {
 /// Is `g` such a function?  No for one no caller may take a twin of.
 fn writer(data: &Data, g: u32) -> Option<Writer> {
     let def = data.def(g);
+    let def_body = data.body(g);
     if !crate::variants::movable_callee(data, g, g)
         || !matches!(def.def_type, DefType::Function)
         || *def.returned().base() != Type::Void
     {
         return None;
     }
-    let Value::Block(body) = &def.code else {
+    let Value::Block(body) = &def_body.code else {
         return None;
     };
     def.attributes().iter().enumerate().find_map(|(at, a)| {
         if a.hidden || !links_a_closure(&a.typedef) {
             return None;
         }
-        let var = def.variables.var(a.var_name());
+        let var = def_body.variables.var(a.var_name());
         let stmt = body.operators.iter().position(|o| mentions(o, var))?;
         let Value::Set(to, rhs) = body.operators[stmt].unspan() else {
             return None;
@@ -179,7 +180,7 @@ fn writer(data: &Data, g: u32) -> Option<Writer> {
         {
             return None;
         }
-        let given = given(data, def, at, rhs)?;
+        let given = given(data, def, def_body, at, rhs)?;
         Some(Writer {
             at,
             var,
@@ -191,8 +192,14 @@ fn writer(data: &Data, g: u32) -> Option<Writer> {
 
 /// What the value `rhs` gives, `None` where the text leaves it open.  `at` is the attribute of the
 /// `&` parameter, which the twin does without.
-fn given(data: &Data, def: &crate::data::Definition, at: usize, rhs: &Value) -> Option<Given> {
-    let vars = &def.variables;
+fn given(
+    data: &Data,
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
+    at: usize,
+    rhs: &Value,
+) -> Option<Given> {
+    let vars = &def_body.variables;
     match rhs.unspan() {
         Value::Block(b) if b.name == "fn_ref_with_closure" => {
             match b.operators.last().map(Value::unspan) {
@@ -203,10 +210,12 @@ fn given(data: &Data, def: &crate::data::Definition, at: usize, rhs: &Value) -> 
             }
         }
         // A call that hands on the closure it was given, and that closure's name.
-        Value::Block(b) if b.name == "given closure" => given(data, def, at, b.operators.last()?),
+        Value::Block(b) if b.name == "given closure" => {
+            given(data, def, def_body, at, b.operators.last()?)
+        }
         Value::Var(v) if is_closure(vars.tp(*v)) => {
             let mut values: Vec<&Value> = Vec::new();
-            def.code.walk(&mut |n| {
+            def_body.code.walk(&mut |n| {
                 if let Value::Set(t, value) = n
                     && t == v
                     && !matches!(value.unspan(), Value::Null)
@@ -224,7 +233,7 @@ fn given(data: &Data, def: &crate::data::Definition, at: usize, rhs: &Value) -> 
             // The one closure of a local, which is no second name itself.
             match values.as_slice() {
                 [one] if !matches!(one.unspan(), Value::Var(_)) && !vars.is_captured(*v) => {
-                    given(data, def, at, one)
+                    given(data, def, def_body, at, one)
                 }
                 _ => None,
             }
@@ -237,7 +246,7 @@ fn given(data: &Data, def: &crate::data::Definition, at: usize, rhs: &Value) -> 
                 [] if makes_a_closure(data.def(*g).returned()) => Some(Given::Made),
                 [] => Some(Given::Call),
                 [p] if !gives.own && !gives.captured => match args.get(usize::from(*p))?.unspan() {
-                    of @ Value::Var(_) => given(data, def, at, of),
+                    of @ Value::Var(_) => given(data, def, def_body, at, of),
                     _ => None,
                 },
                 _ => None,
@@ -269,6 +278,7 @@ fn answering_twin(data: &mut Data, g: u32, w: Writer) -> u32 {
         "a closure written to a `&` parameter is answered (loft#3403)",
     );
     let mut def = data.definitions[t as usize].clone();
+    let mut def_body = data.bodies[t as usize].clone();
     let Type::RefVar(inner) = def.attributes[w.at].typedef.base().clone() else {
         return t;
     };
@@ -282,7 +292,7 @@ fn answering_twin(data: &mut Data, g: u32, w: Writer) -> u32 {
         Given::Made => inner.with_deps(&Deps::callee_frame_seen()),
         Given::Call => inner.without_deps(),
     };
-    if let Value::Block(body) = &mut def.code {
+    if let Value::Block(body) = &mut def_body.code {
         let last = w.stmt + 1 == body.operators.len();
         if let Value::Set(_, rhs) = body.operators[w.stmt].unspan_mut() {
             let value = std::mem::replace(rhs.as_mut(), Value::Null);
@@ -290,7 +300,7 @@ fn answering_twin(data: &mut Data, g: u32, w: Writer) -> u32 {
                 body.operators[w.stmt] = Value::Return(Box::new(value));
             } else {
                 // No name of the program's is spelled with a space.
-                let own = def.variables.add_temp_var("written closure", &held);
+                let own = def_body.variables.add_temp_var("written closure", &held);
                 body.operators[w.stmt] = Value::Set(own, Box::new(value));
                 for o in &mut body.operators[w.stmt + 1..] {
                     o.map_nodes(&mut |n| {
@@ -317,8 +327,9 @@ fn answering_twin(data: &mut Data, g: u32, w: Writer) -> u32 {
     if def.returned_ref_param != u16::MAX && usize::from(def.returned_ref_param) > w.at {
         def.returned_ref_param -= 1;
     }
-    def.variables.drop_argument(w.var);
+    def_body.variables.drop_argument(w.var);
     data.definitions[t as usize] = def;
+    data.bodies[t as usize] = def_body;
     t
 }
 

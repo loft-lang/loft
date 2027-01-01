@@ -421,8 +421,9 @@ impl Data {
             return false;
         }
         let def = self.def(d);
+        let def_body = self.body(d);
         self.def_type(d) == DefType::Function
-            && *def.code() != Value::Null
+            && *def_body.code() != Value::Null
             && !def.returned_ref
             && matches!(def.returned().base(), Type::Vector(_, _))
             && def.returned().depend().is_empty()

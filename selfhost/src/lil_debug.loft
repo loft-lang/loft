@@ -800,7 +800,7 @@ pub fn kept(ses: Session, name: text) -> vector<text>? {
 pub fn declared(ses: Session, f: text, name: text) -> text {
   d = fill_run::def_named(ses.p.b, "n_{f}");
   if d < 0 { return ""; }
-  for v in ses.p.b.data.definitions[d]!.variables.variables {
+  for v in ses.p.b.data.bodies[d]!.variables.variables {
     if v.name == name {
       return if v.type_def[0] == null { "" } else { lil_literal::type_source(ses.p.b, v.type_def[0]!, ses.p.b.data.definitions[d]!.source) };
     }
@@ -827,7 +827,7 @@ pub fn names(ses: Session, f: text, variables: const vector<text>) -> lil_comple
   }
   d = fill_run::def_named(ses.p.b, "n_{f}");
   if d >= 0 {
-    for v in defs[d]!.variables.variables {
+    for v in ses.p.b.data.bodies[d]!.variables.variables {
       if variables.contains(v.name) && v.type_def[0] != null {
         if all[v.name] == null { all += [Named { name: v.name }]; }
         members += [lil_complete::Members { name: v.name, all: members_of(ses, binds::base(v.type_def[0]!)) }];
@@ -1217,6 +1217,8 @@ pub struct Said {
   pub told: text,
   pub value: text,
   pub quit: boolean,
+  // What was asked is a name the stopped function does not have.
+  pub unknown: boolean,
 }
 
 fn telling(t: text) -> Said {
@@ -1305,12 +1307,15 @@ pub fn told(ses: Session) -> text {
   out
 }
 
+// Did the run end in a fault?  A program that calls `exit` did finish.
+pub fn failed(ses: Session) -> boolean { ses.s.fault != "" && !ses.s.fault.starts_with("exit(") }
+
 fn stepped(ses: Session, mode: integer) -> Said {
   on = resume(ses, mode);
   out = told(ses);
   if on && !at_the_end(ses) {
     out += "{paused(ses, false)}\n";
-  } else if ses.s.fault != "" {
+  } else if failed(ses) {
     out += "runtime error in the paused run: {ses.s.fault} at {fault_place(ses)}\n  the debug session ended — step/continue no longer apply; run `loft debug <file>:<line>` again to start a new one\n";
   } else {
     out += "▶ resumed — run finished\n";
@@ -1410,7 +1415,9 @@ pub fn say(ses: Session, typed: text) -> Said {
   if x != null && x!.state != lil_frame::HELD {
     return telling(lil_frame::reason(x!));
   }
-  telling("couldn't evaluate `{t}` at the frame (:step/:next/:finish/:continue, `name = <expr>` to edit, :help){because(why)}")
+  told = telling("couldn't evaluate `{t}` at the frame (:step/:next/:finish/:continue, `name = <expr>` to edit, :help){because(why)}");
+  told.unknown = x == null && is_plain(t);
+  told
 }
 
 fn because(why: text) -> text {

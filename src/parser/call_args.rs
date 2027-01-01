@@ -467,7 +467,13 @@ impl Parser {
                 let asked = self.enum_number_asked;
                 self.enum_number_asked |=
                     self.data.def(d_nr).name().starts_with("Op") && Self::one_plain_enum(types);
+                let outer = self.character_number_asked;
+                self.character_number_asked |= {
+                    let def = self.data.def(d_nr);
+                    def.source == crate::data::STD_SOURCE && def.name().starts_with("Op")
+                };
                 let accepted = self.convert_admitting(&mut actual_code, actual_type, &tp);
+                self.character_number_asked = outer;
                 self.enum_number_asked = asked;
                 accepted
             };
@@ -488,36 +494,18 @@ impl Parser {
             // loft#1729, @FR-R-Const — a top-level constant's use site is a VIEW of the
             // write-locked constant store, and a callee that writes its by-value parameter
             // writes through it: `(R-Const)` makes that hand-off B-Copy's copy.
-            if accepted
-                && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp)
-                && !matches!(tp.base(), Type::Vector(_, _))
-            {
-                // A record read out of the constant (`bump(PTS[0])`): bound to a temp of the
-                // caller's that owns its store, which the element copy fills (`bind_lowering`'s
-                // F4: no deps, a projection of the constant), and handed to the callee.
-                let param = tp.base().without_deps();
-                let tmp = self.create_unique("__blk_val", &param);
-                if tmp != u16::MAX {
-                    self.vars.defined(tmp);
-                    let read = std::mem::replace(&mut actual_code, Value::Null);
-                    actual_code = v_block(
-                        vec![v_set(tmp, read), Value::Var(tmp)],
-                        param,
-                        "Record copy",
-                    );
-                }
-            } else if accepted && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp) {
-                let param = tp.base().without_deps();
-                let tmp = self.materialize_collection_value(&mut actual_code, &param);
-                // A VALUE, typed by the temp's own deps — the buffer the copy lives in — the
-                // way a vector literal argument is a `Vector` block naming its buffer.  A bare
-                // `Insert` gave the scope pass no owner for that buffer inside an `assert`'s
-                // lazily built message, and it placed the buffer's free before its allocation.
-                if tmp != u16::MAX
-                    && let Value::Insert(ops) = &mut actual_code
-                {
-                    let ops = std::mem::take(ops);
-                    actual_code = v_block(ops, self.vars.tp(tmp).clone(), "Vector");
+            // A standard-library method that changes the list it is called on is a write of the
+            // program's own, as `remove` and `sort` are: a copy would lose it without a word.
+            if accepted && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp) {
+                if self.changes_its_list(d_nr, nr) {
+                    if report
+                        && !self.first_pass
+                        && let Some(name) = self.constant_place(&actual_code)
+                    {
+                        self.refuse_constant_write(&name);
+                    }
+                } else {
+                    self.copy_constant_arg(&mut actual_code, actual_type, &tp);
                 }
             }
             if !accepted {
@@ -890,12 +878,13 @@ impl Parser {
             return ret;
         };
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         // A JOIN counts as well as a plain place.  Read as OWNED, the arm that yields the
         // CAPTURE is a use-after-free the moment the caller rebinds (loft#1186's present arm,
         // and loft#1181's mechanism one shape over).  Read as a borrow, the arm that MINTS
         // still has an owner: a caller through a function value owns the answer whichever arm
         // made it (@FR-O-Opaque).  See `formal/closures-history.md` D-clo-13, @PLN150.
-        let place_tail = self.tail_is_a_place(def) || self.tail_joins_with_a_place(def);
+        let place_tail = self.tail_is_a_place(def_body) || self.tail_joins_with_a_place(def_body);
         let copies = self.answers_its_buffer(d_nr);
         let kept: Vec<u16> = dep
             .as_attr_indices()
@@ -943,8 +932,8 @@ impl Parser {
     ///
     /// Reads through the projection ops and `OpGetDbRef`, which is how a capture is read out
     /// of the closure record.
-    pub(super) fn tail_is_a_place(&self, def: &crate::data::Definition) -> bool {
-        self.tail_place_root(def).is_some()
+    pub(super) fn tail_is_a_place(&self, def_body: &crate::data::Body) -> bool {
+        self.tail_place_root(def_body).is_some()
     }
 
     /// Does this body's tail JOIN, with at least one arm a place?
@@ -957,8 +946,8 @@ impl Parser {
     ///
     /// Looks through the value-block wrappers a lowered `??` puts in the way, and asks only
     /// about the ARMS: a join two of whose arms mint is not this question.
-    pub(super) fn tail_joins_with_a_place(&self, def: &crate::data::Definition) -> bool {
-        let Value::Block(bl) = def.code() else {
+    pub(super) fn tail_joins_with_a_place(&self, def_body: &crate::data::Body) -> bool {
+        let Value::Block(bl) = def_body.code() else {
             return false;
         };
         let Some(tail) = bl.operators.last() else {
@@ -1009,8 +998,8 @@ impl Parser {
     }
 
     /// The root variable of a PLACE tail — `None` when the tail is not a place.
-    pub(super) fn tail_place_root(&self, def: &crate::data::Definition) -> Option<u16> {
-        let Value::Block(bl) = def.code() else {
+    pub(super) fn tail_place_root(&self, def_body: &crate::data::Body) -> Option<u16> {
+        let Value::Block(bl) = def_body.code() else {
             return None;
         };
         let tail = bl.operators.last()?;
@@ -1222,6 +1211,7 @@ impl Parser {
             _ => None,
         });
         let level = cursor.and_then(|v| self.vars.loop_of_cursor(v));
+        self.value_left(level);
         // Handed on: `c` is this function's own parameter and it breaks it too
         // (`close_cursor_breaks`, or its type says `#break`) — pass its own flag.
         let own = cursor.filter(|_| level.is_none()).map(|v| {
@@ -1296,11 +1286,21 @@ impl Parser {
     /// `@FR-I-Break` — on pass 1, each argument that is a cursor PARAMETER of this
     /// function, handed on outside any loop of this function that walks it, is an edge for
     /// `close_cursor_breaks`: if `callee` breaks that argument, this function breaks its own.
+    /// Handed the cursor of a loop here, it ends that loop: then the call leaves the assignment
+    /// it stands in (`@FR-E-Asgn`).
     pub(crate) fn note_cursor_hand_on(&mut self, callee: &str, args: &[Value]) {
         if self.context == u32::MAX {
             return;
         }
         for (j, arg) in args.iter().enumerate() {
+            if let Value::Var(v) = *arg.unspan()
+                && self.vars.exists(v)
+            {
+                let level = self.vars.loop_of_cursor(v);
+                if level.is_some() || self.vars.is_argument(v) {
+                    self.value_may_leave(level, callee, j);
+                }
+            }
             if let Value::Var(v) = *arg.unspan()
                 && self.vars.exists(v)
                 && self.vars.is_argument(v)

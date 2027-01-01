@@ -24,6 +24,7 @@ use own;
 use scope_call_writes;
 use scope_par_writes;
 use scope_view_places;
+use unseen_code;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -71,22 +72,32 @@ pub fn no_names() -> Names {
 
 // What the questions about a type and a callee answered, for the whole program: per definition
 // whether a value of it can hold a function value or a generator (`code_in`) and whether a
-// caller can hand it one (`takes`), each 0 not asked yet, 1 no, 2 yes.
+// caller can hand it one (`takes`), each 0 not asked yet, 1 no, 2 yes; and what may run one, or a
+// generator (`unseen`).
 pub struct Facts {
   kids: scope_fn::Kids,
   code_in: vector<integer>,
-  takes: vector<integer>
+  takes: vector<integer>,
+  unseen: unseen_code::Answers
 }
 
 pub fn no_facts() -> Facts {
-  Facts { kids: scope_fn::no_kids(), code_in: [], takes: [] }
+  Facts { kids: scope_fn::no_kids(), code_in: [], takes: [], unseen: unseen_code::no_answers() }
 }
 
-fn settle(b: ir::Bundle, facts: Facts) {
+// Fills `facts` for the program as it stands.  The scope pass asks before it changes a body.
+pub fn settle(b: ir::Bundle, facts: Facts) {
   if len(facts.code_in) < len(b.data.definitions) {
     facts.kids = scope_fn::kids_of(b);
     facts.code_in = [for _ in b.data.definitions { 0 }];
     facts.takes = [for _ in b.data.definitions { 0 }];
+    if len(facts.unseen.runs) == 0 {
+      facts.unseen = unseen_code::of_program(b, facts.kids);
+    }
+    // A function made since has no answer of its own.
+    for _ in len(facts.unseen.runs)..len(b.data.definitions) {
+      facts.unseen.runs += [true];
+    }
   }
 }
 
@@ -806,7 +817,7 @@ fn by_name(f: ir::Function, names: Names, walk: Walk, r: integer, views: vector<
 // The plain binds whose place `stmt` writes by a CALL (`shake_written_by_calls`): a callee that
 // writes through a parameter (`roots`), a closure of this frame that writes what it captured
 // (`by_closures`), and a function value or a generator of another frame, which may write whatever
-// was handed to that frame.
+// was handed to that frame.  A drop hook `stmt` may run is such code too.
 pub fn reached_by_calls(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, walk: Walk, stmt: ir::Node, roots: vector<integer>, by_closures: vector<integer>, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written: vector<integer> = [for r in roots { r }];
   cp = closure_of(f);
@@ -814,10 +825,34 @@ pub fn reached_by_calls(b: ir::Bundle, facts: Facts, f: ir::Function, names: Nam
     written += [cp];
   }
   unseen: vector<integer> = [for r in by_closures { r }];
-  if len(names.foreign) > 0 && runs_foreign_code_in(b, facts, stmt) {
+  if len(names.foreign) > 0 && (runs_foreign_code_in(b, facts, stmt) || releases_unseen(b, facts, f, stmt)) {
     unseen += names.foreign;
   }
   reached_through(b, facts, f, names, walk, written, unseen)
+}
+
+// `@FR-B-View`, `@FR-H-Drop` — does `n` bind a name whose value a drop hook releases, a hook that may
+// run a function value (loft#3627)?  A new value releases the one before it, and the end of the block
+// the last.  That end is no event of its own: it follows the bind, and a place bound between the two
+// ends with the block too.
+pub fn releases_unseen(b: ir::Bundle, facts: Facts, f: ir::Function, n: ir::Node) -> boolean {
+  settle(b, facts);
+  len(facts.unseen.dropped) > 0 && binds_released(b, facts, f, n)
+}
+
+fn binds_released(b: ir::Bundle, facts: Facts, f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdSet { var } => if unseen_code::release_runs(b, facts.unseen, facts.kids, scope_fn::tp(f, var)) {
+      return true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if binds_released(b, facts, f, c) {
+      return true;
+    }
+  }
+  false
 }
 
 // `@FR-G-Arg-Share` — the plain binds a `yield` reaches: a generator's arguments are its
@@ -933,7 +968,8 @@ fn peel_link_type(tp: ir::TypeT) -> ir::TypeT {
 // walk (`view_elision_bind`, a call's answer read as a view of its argument): the locals written
 // through by name, and with them every variable a link written whole stands for, whatever a
 // function value or a generator of another frame may write, and a generator's own arguments,
-// which its consumer writes between two steps (`@FR-G-Arg-Share`).
+// which its consumer writes between two steps (`@FR-G-Arg-Share`), and what a closure built here
+// writes of its captures.
 pub fn frame_writes(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written = scope_call_writes::frame_written_through(b, code, cw_done: cw_done, cw_mask: cw_mask);
   if (env_variable("LOFT_NO_COPY_RULE") ?? "") != "" {
@@ -941,6 +977,17 @@ pub fn frame_writes(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function
   }
   names = names_of(b, facts, code, f, scope_view_places::loop_step_view_places(b, code, f));
   frame_events(b, facts, f, names, code, written);
+  scope_call_writes::closure_written_captures(b, code, cw_done, cw_mask, written);
+  // `@FR-B-View` — a link handed to a callee that writes it writes the place it was bound to, which
+  // the type of one to a number or a text does not name.
+  links = [for v in written if !scope_fn::is_argument(f, v) && (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) { v }];
+  for v in links {
+    for r in vars_of(names, v) {
+      if !scope_fn::has(written, r) {
+        written += [r];
+      }
+    }
+  }
   written
 }
 
@@ -975,7 +1022,8 @@ fn frame_events(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, n: i
   }
 }
 
-// May the call `n` run a function value or step a generator another frame made?
+// May the call `n` run a function value or step a generator another frame made?  One that hands
+// such a value to a function no body of which runs it does not.
 fn runs_foreign_code(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean {
   match n {
     NdSpan { inner } => runs_foreign_code(b, facts, inner),
@@ -984,6 +1032,9 @@ fn runs_foreign_code(b: ir::Bundle, facts: Facts, n: ir::Node) -> boolean {
       nm = scope_args::def_name(b, def_nr);
       if nm.starts_with("Op") {
         return nm == "OpCoroutineNext";
+      }
+      if !facts.unseen.runs[def_nr]! {
+        return false;
       }
       if takes_code(b, facts, def_nr) {
         return true;

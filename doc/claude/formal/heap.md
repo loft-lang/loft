@@ -423,10 +423,18 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 choice, a tuple's member, an optional.  A record that lies in the answer itself
                 goes with it, and lasts as long as the answer: a call's buffer until its next
                 call, a variable that takes the answer over while each later assignment of it
-                is such a call again.  Any other assignment ends the record, so a second name
-                that is still read after it is refused.  A call through a function value answers what its function does;
+                is such a call again, of a function that builds its answer in the buffer it is
+                offered.  Any other assignment ends the record, so a second name
+                that is still read after it is refused, unless that name is copied anew, or
+                its reference written anew, after each such assignment, before anything reads
+                through it.  Where no other assignment can follow, the variable is kept as
+                long as the second name, whatever block declares it.  Each reference of a
+                record is judged apart.  A field, an element or
+                a list takes no answer over: it copies one that ends at its own statement.  A call through a function value answers what its function does;
                 where any function may be meant, it is taken to keep a reference to every
-                argument one could name.  A
+                argument one could name.  Whether the answer of a function handed to a
+                parameter refers to a record in itself is judged where that function is
+                named: if the callee copies the answer, the call is refused.  A
                 record reached through a parameter has its home in the caller.  A local
                 collection a stored reference names into is emptied in place when reassigned.
                 A named local whose own record a stored reference names is reassigned in place,
@@ -521,7 +529,16 @@ through calls: what it cannot see, no `deps` can.
   `carried` for a callee's copy of one argument into another; a return buffer holds only until its
   next call refills it).  An answer that holds a reference into itself is a pair of the buffer with
   itself (`Walk::holds_itself`); `Walk::taken_over` gives it the life of the variable that takes it,
-  and `Walk::assigned_later` asks whether another value may still come.  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
+  and `Walk::assigned_later` asks whether another value may still come.  `Walk::refills` reads
+  whether the callee answers the buffer it is offered (`live_buffer::live_buffer_reason`), and
+  `Walk::read_once_ended` (`src/scopes/stored_refs/ended_reads.rs`) runs over the body once for each
+  reference that lies in the record of the second name (`Walk::slots`), and asks
+  whether anything reads through the second name after its record ended; a use it does not know is a
+  read.  `scopes::keep_answers` (`src/scopes/stored_refs/kept_answers.rs`) gives an answer that a copy
+  or a part of it refers into to a local of the whole body, where the copy, or the end of its block,
+  would release it; where the copied value is a choice (`o.b = f() ?? g()`), the buffer of each arm
+  lasts as long as the body.
+  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
   after the home and admits it to `evacuate`; a hold kept that way carries `evacuated_from`, so
   `Walk::copy` judges a copy taken inside the home's block by the home's life.
@@ -858,8 +875,8 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                  `w.d;`) is no death: its owner still holds it;
                - the end of the EXPRESSION that made it, for a fresh value no name holds and
                  the program only READS — an argument (`len(mk())`, `cnt(mk())`), a
-                 projection's base (`mk()[1].n`, `ms().h.n`), the collection a `for` walks
-                 (once the walk is done), a test (`if len(mk()) > 1`, before an arm runs; a
+                 projection's base (`mk()[1].n`, `ms().h.n`), the collection a `for` or a list built by a walk
+                 reads (once the walk is done), a test (`if len(mk()) > 1`, before an arm runs; a
                  loop's test at each evaluation).  A statement is that expression, and so is
                  a test: the value dies before anything after it runs, as if bound in a
                  block of its own (`x = { t = mk(); len(t) };`), which is how the compiler

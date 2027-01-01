@@ -5,8 +5,7 @@
 //! [`Definition`], one named thing of a program (a function, a struct, an enum, a constant), with
 //! its [`Attribute`]s and [`Argument`]s, its kind ([`DefType`]) and the marks a pass leaves on it.
 
-use super::{Data, Position, Type, Value};
-use crate::variables::Function;
+use super::{Body, Data, Position, Type, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::{Debug, Display, Formatter};
 
@@ -335,6 +334,12 @@ impl Attribute {
         crate::variables::VarName::new(&self.name, self.name_kind())
     }
 
+    /// Is this a hidden `&text` the function writes its text into ([`Definition::text_work_buffers`])?
+    #[must_use]
+    pub fn is_text_buffer(&self) -> bool {
+        self.hidden && matches!(&self.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
+    }
+
     /// C23-R7 — whose name this parameter's is (see [`Self::var_name`]).
     #[must_use]
     pub fn name_kind(&self) -> crate::variables::NameKind {
@@ -600,8 +605,6 @@ pub struct Definition {
     pub attributes: Vec<Attribute>,
     /// Allowed attributes on name
     pub attr_names: HashMap<String, usize>,
-    /// Possible code associated with this definition. The attributes are parameters.
-    pub code: Value,
     /// Related type for fields, and the return type for functions
     pub returned: Type,
     /// Whether the return type was declared `not null` (only meaningful for functions)
@@ -640,8 +643,6 @@ pub struct Definition {
     pub code_length: u32,
     /// Entry in the known types for the database
     pub known_type: u16,
-    /// Known variables inside this definition
-    pub variables: Function,
     /// Whether this definition was declared with `pub`.
     pub pub_visible: bool,
     /// @PLN46 W2 — `#null_safe`: the author asserts every nullable parameter
@@ -820,6 +821,17 @@ pub struct Definition {
     pub synthetic: Option<&'static str>,
 }
 
+/// The closures a function of `params` takes, as a mask, where it answers one.
+pub(crate) fn closures_taken<'a>(params: impl Iterator<Item = &'a Type>, answer: &Type) -> u64 {
+    let closure = |tp: &Type| matches!(tp.base(), Type::Function(..));
+    if !closure(answer) {
+        return 0;
+    }
+    (params.take(64).enumerate())
+        .filter(|(_, tp)| closure(tp))
+        .fold(0, |mask, (i, _)| mask | (1 << i))
+}
+
 impl Definition {
     /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), an arm of a
     /// `parallel` block (`__arm_*`), or a
@@ -864,7 +876,7 @@ impl Definition {
     /// Declared in `default/` — the standard library.
     #[must_use]
     pub fn is_stdlib(&self) -> bool {
-        crate::file_access::is_stdlib_source(self.position.file.as_str())
+        self.position.file.is_stdlib()
     }
 
     #[must_use]
@@ -875,7 +887,7 @@ impl Definition {
         if !self.name.starts_with("n_") || self.is_compiler_written_fn() {
             return false;
         }
-        if crate::file_access::is_stdlib_source(self.position.file.as_str()) {
+        if self.position.file.is_stdlib() {
             return false;
         }
         // Only the AUTHOR's parameters count: `text_return` / `ref_return` add hidden buffers.
@@ -975,11 +987,12 @@ impl Definition {
     /// `contains`.  Used by diagnostics (the @PLN102 arc-C steer + fold lint).
     #[must_use]
     pub fn display_name(&self) -> &str {
-        let mut name = self.name.split('@').next().unwrap_or(self.name.as_str());
+        let mut name = self.name.as_str();
         // An instance displays as its template.
         while let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Instance) {
             name = parts.rest;
         }
+        name = name.split('@').next().unwrap_or(name);
         if let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Method) {
             return Data::form_of_key(parts.rest);
         }
@@ -1006,24 +1019,18 @@ impl Definition {
         &self.attributes
     }
 
-    /// The code body (function body / field default / …).
-    #[must_use]
-    pub fn code(&self) -> &Value {
-        &self.code
-    }
-
     /// A `#c` binding: the C symbol is the whole function, on every backend that calls C.
     /// A `#c_twin` becomes one in the C backend's view (`Data::with_c_twins_bound`).
     #[must_use]
-    pub fn is_c_binding(&self) -> bool {
-        !self.c_sig.is_empty() && self.code == Value::Null
+    pub fn is_c_binding(&self, body: &Body) -> bool {
+        !self.c_sig.is_empty() && body.code == Value::Null
     }
 
     /// A `#c_twin`: a loft body, which the interpreter and the rustc writer run, and a C
     /// routine the C backend calls in its place.
     #[must_use]
-    pub fn is_c_twin(&self) -> bool {
-        !self.c_sig.is_empty() && self.code != Value::Null
+    pub fn is_c_twin(&self, body: &Body) -> bool {
+        !self.c_sig.is_empty() && body.code != Value::Null
     }
 
     /// The related/return type.
@@ -1075,7 +1082,7 @@ impl Definition {
     /// through the shared-store bridge it needs the caller's destination
     /// (`Parser::crosses_text_bridge`).
     #[must_use]
-    pub fn returns_bufferless_text(&self) -> bool {
+    pub fn returns_bufferless_text(&self, body: &Body) -> bool {
         // nwb = a real loft **Block** body that returns text WITHOUT a `RefVar(Text)`
         // work buffer.  The discriminator is the Block body itself, NOT
         // `rust()/native()` emptiness: an auto-native library fn inlined into a
@@ -1086,7 +1093,7 @@ impl Definition {
         // body is correctly excluded here and handled by the other owned-String signals.
         // @PLN25 slice (b): peel `Optional` — a `text?` return uses the same owned-text ABI.
         matches!(self.returned().base(), Type::Text(_))
-            && matches!(self.code(), Value::Block(_))
+            && matches!(body.code, Value::Block(_))
             && !self.name().starts_with("Op")
             // A user `&text` parameter is not a work buffer: the buffered-vs-bufferless
             // shape reads the HIDDEN buffers only (`text_work_buffers`), else a function
@@ -1111,9 +1118,7 @@ impl Definition {
     pub fn text_work_buffers(&self) -> usize {
         self.attributes
             .iter()
-            .filter(|a| {
-                a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
-            })
+            .filter(|a| a.is_text_buffer())
             .count()
     }
 
@@ -1215,12 +1220,12 @@ impl Definition {
     ///
     /// `None` once the return publishes a dep: that is `ref_return`'s promoted-buffer ABI,
     /// where the caller COPIES out of the buffer and the borrow reading is the correct one.
-    fn value_return_buffer_var(&self) -> Option<u16> {
+    fn value_return_buffer_var(&self, body: &Body) -> Option<u16> {
         if !self.returned.depend().is_empty() {
             return None;
         }
         let a = self.hidden_return_buffer_attr()?;
-        let v = self.variables.var(self.attributes[a].var_name());
+        let v = body.variables.var(self.attributes[a].var_name());
         (v != u16::MAX).then_some(v)
     }
 
@@ -1344,9 +1349,9 @@ impl Definition {
     /// wrapper is put on by the same scope pass, and whether that has run yet depends on
     /// which function it reached first. Reading only `Return` nodes therefore answers
     /// "no return sites" for the exact definition being asked about.
-    fn return_sites(&self) -> Vec<Value> {
+    fn return_sites(body: &Body) -> Vec<Value> {
         let mut sites: Vec<Value> = Vec::new();
-        self.code.walk(&mut |v| {
+        body.code.walk(&mut |v| {
             if let Value::Return(inner) = v {
                 sites.push((**inner).clone());
             }
@@ -1355,13 +1360,13 @@ impl Definition {
         // hoists a join's declaration out in front of the body it binds (loft#1872's
         // `___ret_join`).  Read only as a `Block`, such a body had no tail at all, and the
         // proofs that read these sites answered "not proven" for a body ending in a local.
-        let body = match &self.code {
-            Value::Insert(ops) => ops.last().unwrap_or(&self.code),
+        let last = match &body.code {
+            Value::Insert(ops) => ops.last().unwrap_or(&body.code),
             other => other,
         };
         // A `Loop` tail is no value (`(R-TailSelf)`'s frame loop): the function's values are
         // the `return`s inside it, collected above.
-        if let Value::Block(bl) = body
+        if let Value::Block(bl) = last
             && let Some(tail) = bl.operators.last()
             && !matches!(tail.unspan(), Value::Return(_) | Value::Loop(_))
         {
@@ -1390,10 +1395,10 @@ impl Definition {
     /// reads `None` as "no closure involved" gets the unsound half: a body with one
     /// readable fn-ref site and one site this cannot read also answers `None`.
     #[must_use]
-    pub fn monomorph_fnref_return_slots(&self, null_ref: u32) -> Option<Vec<u16>> {
-        let vars = &self.variables;
-        let buf = self.value_return_buffer_var();
-        let sites = self.return_sites();
+    pub fn monomorph_fnref_return_slots(&self, body: &Body, null_ref: u32) -> Option<Vec<u16>> {
+        let vars = &body.variables;
+        let buf = self.value_return_buffer_var(body);
+        let sites = Self::return_sites(body);
         if sites.is_empty() {
             return None;
         }
@@ -1454,10 +1459,14 @@ impl Definition {
     /// target — a body that hands back its own argument must NOT be lifted, or the free
     /// releases the caller's record while the variable holding it is still live.
     #[must_use]
-    pub fn monomorph_direct_call_return_targets(&self, null_ref: u32) -> Option<Vec<u32>> {
-        let vars = &self.variables;
-        let buf = self.value_return_buffer_var();
-        let sites = self.return_sites();
+    pub fn monomorph_direct_call_return_targets(
+        &self,
+        body: &Body,
+        null_ref: u32,
+    ) -> Option<Vec<u32>> {
+        let vars = &body.variables;
+        let buf = self.value_return_buffer_var(body);
+        let sites = Self::return_sites(body);
         if sites.is_empty() {
             return None;
         }
@@ -1492,16 +1501,16 @@ impl Definition {
     /// scope ends. Where this answers `true`, [`Self::monomorph_fnref_return_slots`] plus
     /// the caller's `fnref_target` is the only thing that can settle it.
     #[must_use]
-    pub fn has_fnref_return_site(&self) -> bool {
-        let vars = &self.variables;
-        self.return_sites()
+    pub fn has_fnref_return_site(&self, body: &Body) -> bool {
+        let vars = &body.variables;
+        Self::return_sites(body)
             .iter()
             .any(|site| Self::fnref_param_site(site, vars, &mut Vec::new()))
     }
 
     #[must_use]
-    pub fn monomorph_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
-        self.return_sites_are_fresh(null_ref, self_nr, self.value_return_buffer_var())
+    pub fn monomorph_return_is_fresh(&self, body: &Body, null_ref: u32, self_nr: u32) -> bool {
+        self.return_sites_are_fresh(body, null_ref, self_nr, self.value_return_buffer_var(body))
     }
 
     /// [`Self::monomorph_return_is_fresh`] for this function reached THROUGH A FUNCTION VALUE
@@ -1511,23 +1520,29 @@ impl Definition {
     /// caller copies out of its OWN buffer — is a direct call's; a call through a value has
     /// no buffer of the caller's to copy out of.
     #[must_use]
-    pub fn value_call_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
-        let buf = self.value_return_buffer_var().or_else(|| {
+    pub fn value_call_return_is_fresh(&self, body: &Body, null_ref: u32, self_nr: u32) -> bool {
+        let buf = self.value_return_buffer_var(body).or_else(|| {
             let a = self.hidden_return_buffer_attr()?;
-            let v = self.variables.var(self.attributes[a].var_name());
+            let v = body.variables.var(self.attributes[a].var_name());
             (v != u16::MAX && self.returned.depend() == [u16::try_from(a).ok()?]).then_some(v)
         });
-        self.return_sites_are_fresh(null_ref, self_nr, buf)
+        self.return_sites_are_fresh(body, null_ref, self_nr, buf)
     }
 
-    fn return_sites_are_fresh(&self, null_ref: u32, self_nr: u32, buf: Option<u16>) -> bool {
+    fn return_sites_are_fresh(
+        &self,
+        body: &Body,
+        null_ref: u32,
+        self_nr: u32,
+        buf: Option<u16>,
+    ) -> bool {
         if self.returned_ref {
             return false;
         }
-        let vars = &self.variables;
+        let vars = &body.variables;
         let mut seen_return = false;
         let mut all_fresh = true;
-        let sites = self.return_sites();
+        let sites = Self::return_sites(body);
         for inner in &sites {
             seen_return = true;
             let inner = inner.unspan();
@@ -1544,7 +1559,7 @@ impl Definition {
         // read" are different answers with the same verdict.
         let verdict = seen_return && all_fresh;
         if std::env::var_os("LOFT_TRACE_RETFRESH").is_some() {
-            let tail = match &self.code {
+            let tail = match &body.code {
                 Value::Block(bl) => format!("tail={:?}", bl.operators.last()),
                 other => format!("{other:?}"),
             };
@@ -1582,8 +1597,8 @@ impl Definition {
     /// Cluster A collapsed the ANSWERS into one fact each; this collapses the
     /// question that reaches them.
     #[must_use]
-    pub fn is_loft_defined(&self) -> bool {
-        self.loft_named() && self.code != Value::Null
+    pub fn is_loft_defined(&self, body: &Body) -> bool {
+        self.loft_named() && body.code != Value::Null
     }
 
     /// Is this named as a loft function is — `n_`, `t_`, an instance or a free overload —
@@ -1694,12 +1709,6 @@ impl Definition {
         self.known_type
     }
 
-    /// The per-function variable table.
-    #[must_use]
-    pub fn variables(&self) -> &Function {
-        &self.variables
-    }
-
     /// The kind of definition (function / struct field / enum value / …).
     /// Returned by value (cheap — a unit-variant enum): a store read decodes an
     /// integer discriminant into a fresh `DefType`, never a borrow.
@@ -1806,15 +1815,16 @@ impl Definition {
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
     fn source_name_of_key(key: &str) -> &str {
         // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
-        // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
-        let key = key.split('@').next().unwrap_or(key);
+        // function.  The spelling of an instance's types may hold an `@` too (`@FR-G-Key`), so the
+        // name is cut behind the decoded part only.
+        let unmarked = |name| str::split(name, '@').next().unwrap_or(name);
         if let Some(rest) = key.strip_prefix("n_") {
-            return rest;
+            return unmarked(rest);
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
-            Some(parts) => parts.rest,
-            None => key.get(2..).unwrap_or(key),
+            Some(parts) => unmarked(parts.rest),
+            None => unmarked(key.get(2..).unwrap_or(key)),
         }
     }
 
@@ -1869,6 +1879,38 @@ impl Definition {
         self.def_type == DefType::Function && self.name.contains("@pl_")
     }
 
+    /// Is this the form of a `-> &T` function that hands out the positions and keys its answer
+    /// was found by (`<key>@pl`, `parser/place_links.rs`)?  Its file declares it beside the
+    /// function.
+    #[must_use]
+    pub fn is_link_form(&self) -> bool {
+        self.def_type == DefType::Function && self.name.ends_with("@pl")
+    }
+
+    /// The closures this function takes, as a mask, where it answers one ([`closures_taken`]).
+    #[must_use]
+    pub fn closures_taken(&self) -> u64 {
+        let shown = (self.attributes().iter()).filter(|a| !a.hidden && a.name != "__closure");
+        closures_taken(shown.map(|a| &a.typedef), self.returned())
+    }
+
+    /// Is this the owning version of a function, of closures it takes (`variants::by_value`)?
+    /// Its file declares it beside the function: a call through a value, in any file, may hand
+    /// those closures over.
+    #[must_use]
+    pub fn is_owning_version(&self) -> bool {
+        let mask = self.moved_params();
+        mask != 0 && self.name.matches('@').count() == 1 && mask & !self.closures_taken() == 0
+    }
+
+    /// Is this the place a `-> &T` function answers, written with those positions and keys as
+    /// parameters (`<key>@At`, `parser/place_links.rs`)?  Its body is that one place, which a
+    /// caller writes where it stands: no code is made of it.
+    #[must_use]
+    pub fn is_link_place(&self) -> bool {
+        self.def_type == DefType::Function && self.name.ends_with("@At")
+    }
+
     /// Is this a copy of another function's body, whose calls are those of the function it was
     /// made from?  A group version is read from the text again, and no copy.
     #[must_use]
@@ -1892,10 +1934,13 @@ impl Definition {
     /// The name a trace, a profile or a runtime report shows for this definition: a free
     /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
     /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
-    /// `Money.plus`), any other key as it is.
+    /// `Money.plus`), an instance's as its template's name, any other key as it is.
     #[must_use]
     pub fn trace_name(&self) -> String {
-        if self.name.starts_with("n_") || self.name.starts_with("t_") {
+        if ["n_", "t_", "i_"]
+            .iter()
+            .any(|kind| self.name.starts_with(kind))
+        {
             Self::reader_name_of_key(&self.name)
         } else {
             self.name.clone()

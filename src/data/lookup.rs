@@ -6,8 +6,8 @@
 //! callers, children and variants.
 
 use super::{
-    Argument, Data, DefType, Definition, Deps, LateText, MAIN_SOURCE, Position, STD_SOURCE, Type,
-    Value, builtin_type_alias, made_key,
+    Argument, Body, Data, DefType, Definition, Deps, LateText, MAIN_SOURCE, Position, STD_SOURCE,
+    Type, Value, builtin_type_alias, made_key,
 };
 use crate::lexer::Lexer;
 use crate::variables::Function;
@@ -139,6 +139,12 @@ impl Data {
         if d == u32::MAX {
             return self.crossed(name, true);
         }
+        // `@FR-F-Std` — a struct or enum the stdlib keeps without `pub` is in no program's
+        // namespace, and nothing is lowered to it by its name: the compiler asks the stdlib's
+        // own names for it ([`Self::source_nr`]).
+        if self.source != STD_SOURCE && self.is_std_private_type(name) {
+            return self.source_nr(self.source, name);
+        }
         // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
         // or library may define the same name for itself ([`Self::written_nr`] reaches that),
         // and the compiler's lookup still answers the stdlib's.
@@ -171,7 +177,7 @@ impl Data {
     /// ([`Function::made_def`]), so [`Self::fn_def_nr`] finds `d` again from the body alone.
     pub fn set_body(&mut self, d: u32, mut function: Function) {
         function.made_def = self.definitions[d as usize].made;
-        self.definitions[d as usize].variables = function;
+        self.bodies[d as usize].variables = function;
     }
 
     /// C23-R7 — the definition `function` is the body of, found by its kind.
@@ -236,13 +242,14 @@ impl Data {
         self.def_names.insert(&key, home, d);
     }
 
-    /// The current source's own binding of `name`, else the standard library's — what
-    /// [`Self::def_nr`] answered before a private stdlib item became the compiler's.
-    #[must_use]
-    pub fn own_or_std(&self, name: &str) -> u32 {
-        self.def_names
-            .get_or_std(name, self.source)
-            .unwrap_or(u32::MAX)
+    /// Is `name` a struct or an enum the stdlib declares without `pub`?  One the compiler made
+    /// (`main_vector<T>`) has a name that no declaration can give.
+    fn is_std_private_type(&self, name: &str) -> bool {
+        name.bytes().all(|c| c.is_ascii_alphanumeric())
+            && self.def_names.get(name, STD_SOURCE).is_some_and(|d| {
+                let def = &self.definitions[d as usize];
+                !def.pub_visible && matches!(def.def_type, DefType::Struct | DefType::Enum)
+            })
     }
 
     /// `@FR-F-Std` (C23-R6) — the definition a name a PROGRAM wrote reaches: the current
@@ -486,7 +493,7 @@ impl Data {
     /// (`use_analysis::callee_written_params`).
     #[must_use]
     pub fn is_native_callee(&self, d: u32) -> bool {
-        *self.def(d).code() == Value::Null
+        *self.body(d).code() == Value::Null
             && !self.bodied_elsewhere.contains(&d)
             && !self.bodied_ahead.contains(&d)
     }
@@ -496,7 +503,7 @@ impl Data {
     /// walks the callee's body still asks the definition itself.
     #[must_use]
     pub fn loft_defined(&self, d: u32) -> bool {
-        self.def(d).is_loft_defined()
+        self.def(d).is_loft_defined(self.body(d))
             || self.bodied_elsewhere.contains(&d)
             || (self.bodied_ahead.contains(&d) && self.def(d).loft_named())
     }
@@ -582,9 +589,10 @@ impl Data {
     #[must_use]
     pub fn has_loft_body(&self, d: u32) -> bool {
         let def = self.def(d);
+        let def_body = self.body(d);
         def.def_type() == DefType::Function
             && def.rust().is_empty()
-            && (*def.code() != Value::Null
+            && (*def_body.code() != Value::Null
                 || self.bodied_elsewhere.contains(&d)
                 || self.bodied_ahead.contains(&d))
     }
@@ -755,6 +763,17 @@ impl Data {
         &self.definitions[dnr as usize]
     }
 
+    /// The IR of definition `dnr`.
+    ///
+    /// # Panics
+    /// When there is no such definition, or its body is gone.
+    #[must_use]
+    #[track_caller]
+    pub fn body(&self, dnr: u32) -> &Body {
+        assert_ne!(dnr, u32::MAX, "Unknown definition");
+        &self.bodies[dnr as usize]
+    }
+
     /// Plan-07 phase 5 suggestions.  Find a similar type name —
     /// struct, enum, or enum-value — across all loaded definitions.
     /// Skips synthetic compiler-generated types (`__tuple<…>`,
@@ -824,7 +843,9 @@ impl Data {
             .iter()
             .enumerate()
             .filter_map(|(idx, def)| {
-                if def.def_type == DefType::Function && !matches!(def.code, Value::Null) {
+                if def.def_type == DefType::Function
+                    && !matches!(self.bodies[idx].code, Value::Null)
+                {
                     Some(idx as u32)
                 } else {
                     None
@@ -891,7 +912,7 @@ impl Data {
     fn build_caller_index(&self) -> HashMap<u32, Vec<u32>> {
         let mut edges: Vec<(u32, u32)> = Vec::new(); // (callee, caller)
         for caller_d_nr in self.user_fn_d_nrs() {
-            collect_callees(&self.def(caller_d_nr).code, caller_d_nr, &mut edges);
+            collect_callees(&self.body(caller_d_nr).code, caller_d_nr, &mut edges);
         }
         let mut map: HashMap<u32, Vec<u32>> = HashMap::new();
         for (callee, caller) in edges {
@@ -1293,15 +1314,15 @@ mod caller_graph_tests {
         // n_native: stdlib-style (Value::Null body — excluded)
         let _dn = d.add_def("n_native", &pos, DefType::Function);
         // Set codes.
-        d.definitions[d0 as usize].code = Value::Call(d1, vec![]);
-        d.definitions[d1 as usize].code = Value::Block(Box::new(Block {
+        d.bodies[d0 as usize].code = Value::Call(d1, vec![]);
+        d.bodies[d1 as usize].code = Value::Block(Box::new(Block {
             name: "test",
             operators: vec![Value::Call(d2, vec![]), Value::Call(d2, vec![])],
             result: Type::Void,
             scope: 0,
             var_size: 0,
         }));
-        d.definitions[d2 as usize].code = Value::Int(42);
+        d.bodies[d2 as usize].code = Value::Int(42);
         // n_native stays Value::Null.
         d
     }
@@ -1367,8 +1388,8 @@ mod caller_graph_tests {
             let mut d = Data::new();
             let inner = d.add_def("inner", &pos, DefType::Function);
             let outer = d.add_def("outer", &pos, DefType::Function);
-            d.definitions[inner as usize].code = Value::Int(1);
-            d.definitions[outer as usize].code = wrap(Value::Call(inner, vec![]));
+            d.bodies[inner as usize].code = Value::Int(1);
+            d.bodies[outer as usize].code = wrap(Value::Call(inner, vec![]));
             assert_eq!(
                 d.callers_of(inner),
                 vec![outer],
@@ -1388,8 +1409,8 @@ mod caller_graph_tests {
         let d_inner = d.add_def("inner", &pos, DefType::Function);
         let d_outer = d.add_def("outer", &pos, DefType::Function);
         // outer's body wraps inner's call inside an If condition.
-        d.definitions[d_inner as usize].code = Value::Int(1);
-        d.definitions[d_outer as usize].code = Value::If(
+        d.bodies[d_inner as usize].code = Value::Int(1);
+        d.bodies[d_outer as usize].code = Value::If(
             Box::new(Value::Call(d_inner, vec![])),
             Box::new(Value::Int(0)),
             Box::new(Value::Int(0)),

@@ -51,7 +51,7 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  clause asks about; a difference a rule was read for stands in
                  `scripts/switch_texts.tsv`.  The A/B of a rewrite runs before it lands, by hand
                  (`scripts/switch_ab.py`, or `.github/workflows/switch-ab.yml` with
-                 `switch=`); in the week it is added or changed; and for every
+                 `switch=`); in the gate's weekly run after it changed; and for every
                  release, with every other optimisation.  The A/B
                  compares SEMANTICS, per (R-Escape): an `advice[avoidable-copy]` and a
                  store dump's `bc:` offset report a representation and are not compared.
@@ -184,6 +184,7 @@ below is one of those events ruled out over the binding's live range.
 |---|---|---|---|
 | `(B-View)` (binding.md) | a plain PROJECTION bind (`c = o.inner`, `e = v[i]`, a place return, a value branch's arm) | nothing writes through the binding, nothing writes its place, and its container is not disturbed while it is in use (the view walk, `scopes::view_walk`) | `LOFT_NO_WRITE_ROOT_INDEX` (an index's locals count as written: `stack[base + op.a] = x` writes `op`), `LOFT_NO_WRITE_CALL_ORDER` (a binding read into a scalar argument counts as read after the call's write); `LOFT_NO_COPY_RULE=1` drops the two write events and is the falsifier of the rule's guards |
 | `(R-CopyView)` | the copy of a record VIEW bound once into a local (`t = a`, a join of such views) | `t` is only read, every source closes over parameters, and nothing in `t`'s live range can change, move or free the record | `LOFT_NO_COPY_VIEW_WALK` |
+| `(R-LentAnswer)` | the copy a function answers of a list inside its argument (`(F-Ret)`) | the caller only reads the answer, and nothing it runs up to the last of those reads can write, move or free a record the answer holds, or write a part of one, through a `&` link or another name; and no hook, file position or identity test can tell the place from a copy | `LOFT_NO_LENT_ANSWER` |
 | `(R-DeferredCopy)` | a whole-value bind from a variable that is itself a view, read only | until a statement that may write the source's store: a guard takes the copy before it | `LOFT_NO_DEFERRED_COPY` |
 | `(R-WriteBack)` | a plain bind written through and then written back whole into its own place (`e = v[i]?; …; v[i] = e`) | no exit skips the write-back, no variable of the place changes, no other route reads a field the binding wrote or writes the place | `LOFT_NO_WRITE_BACK_VIEW` |
 | `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST`; `LOFT_NO_LITERAL_HOST_BINDS` and `LOFT_NO_MOVE_ONE_BUILD` admit a local bound more than once (`@FR-H-DropOnce`) |
@@ -283,6 +284,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-KeyList)` | not counted — executor: key descriptors derived once per type |
 | `(R-KeyedEntry)` | `R-KeyedEntry` ir · `/subscript` ir |
 | `(R-LazySplit)` | `R-LazySplit` c |
+| `(R-LentAnswer)` | counted; admitted on no bench program |
 | `(R-LiftReuse)` | `R-LiftReuse` ir |
 | `(R-LitHoist)` | not counted — condition: the invariant-literal analysis R-LoopBuffer's buffer owner reads; counted under it |
 | `(R-LiteralAppend)` | `R-LiteralAppend` ir |
@@ -5099,7 +5101,9 @@ ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-Work
                  witness (`@FR-O-Witness`, it records whether the local owns its copy, so a
                  deferred view is never released); every mention of the local and of each
                  reference derived from it (`op = prog.ops[pc]`) a read (`reads_only`); no
-                 text borrowed from it; a type whose records the remap follows (structs,
+                 text borrowed from it; no bind that steps into the local's own place
+                 (`t = t.kids[0]`), which would lower the flag of a local that still views
+                 the source; a type whose records the remap follows (structs,
                  struct-enum variants, plain vectors).  At the copy point each derived
                  reference LIVE after it (`lease::Frame`'s per-path liveness) moves to the
                  same position in the copy (`loft_dc_remap`), each address held for one is
@@ -5665,7 +5669,11 @@ other, a null end and a parse result's root taking `loft_copy_record`.
                  itself (`s.v = s.v[1..]` slices the field it is about to replace), not
                  a local whose deps reach `a`'s store (`l = a.f; y = [for x in l
                  { … }]` walks the field after the clear emptied it), and no rebind of
-                 `a` (the build would land in the record `a` named before it).  Any of
+                 `a` (the build would land in the record `a` named before it); where
+                 nothing between the build's begin and the assignment reads `a.f` by
+                 another path (E-Seq: until then it holds what it held); and where the
+                 assignment ALWAYS RUNS once the build has begun — not in an arm the
+                 build stands outside of, nor after an exit that skips it.  Any of
                  them keeps the build apart and the copy at the assignment.
   (R-ExitVector) a LOCAL VECTOR whose wrapper is minted once and that reaches the
                  function's exit only inside the literal built into the return
@@ -6060,10 +6068,17 @@ answered here rather than decided in the code.
                  outlives the frame; and (3) nothing in t's live range — the statements
                  from the bind to t's last mention — can change the record's bytes, move
                  it or free it: every operation there whose heap operand's TYPE can
-                 reach the source's record type (through fields and elements) only
-                 reads, and every call to a loft-bodied function handed such an operand
-                 hands it to a `const` parameter.  An operation reaches only the records
-                 its operands' types can hold, so a push into a `vector<integer>` in
+                 reach the source's record type (through fields, elements and an enum's
+                 variants; a function names none of what it captured, so a type that can
+                 carry one reaches every record) only reads, and every call to a
+                 loft-bodied function handed such an operand hands it to a `const`
+                 parameter whose type carries no function.  Reaching runs both ways: a
+                 type that names a PART of the source's record (a record or a list in it,
+                 at any depth, a `&` link of the kind of one of its fields) reaches it too,
+                 since a write there changes the record.  An operand is a choice, a
+                 block or a tuple as often as a name, and reaches what any part of it
+                 does.  An operation reaches only the records its operands' types can
+                 hold or be a part of, so a push into a `vector<integer>` in
                  range cannot disturb a `Coord`, whatever store it lives in — which is
                  why (3) is asked of types and not of stores (`store_viewers` is an upper
                  bound on stores, and a parameter may share the caller's return buffer's
@@ -6091,6 +6106,73 @@ answered here rather than decided in the code.
                  `LOFT_NO_COPY_VIEW_WALK=1`; guards
                  `loft-suite/rules/rewrites/R-CopyView/a-cursor-that-only-walks-is-a-view.loft`,
                  `…/a-walk-over-a-list-is-a-view-of-the-list-it-was-bound-to.loft`.
+  (R-LentAnswer) a call `f(…, buffer)` whose answer is a list of records names another body
+                 of `f`, `f@ln<mask>`, in which an exit that copied a PLACE inside a parameter
+                 of the mask into the return buffer answers that place, and every other exit
+                 builds its answer in the buffer as before.  Only an exit whose VALUE is the
+                 function's answer may do so: an arm that runs as a statement, with the
+                 buffer answered after it, keeps its copy.  The caller frees its buffer and
+                 never the answer, so nothing at run time asks which exit was taken; the
+                 answer's deps name the locals its arguments are places in (O-Borrow).
+                 `for c in children(n) { count(c) }` with `match n { Node { kids } => kids,
+                 _ => [] }` then copies no tree below the nodes it visits.
+                 THE CALLEE: some exit empties the buffer, copies a place rooted in a
+                 parameter into it, releases locals and answers it; no parameter that can
+                 hold a record of the answer's is written, by the body or by what it calls;
+                 it neither suspends, forks nor calls a function value; and no type of the
+                 program with a drop hook can hold such a record, since a hook runs where no
+                 statement shows it.
+                 THE CALLER: the buffer is its own and handed to this call alone; each lent
+                 argument is a place in a local, not a value made for the call or a `&`
+                 parameter's; the answer is bound to a local, or its length read in place;
+                 that local and every local that borrows it are only READ (a getter, a
+                 projection, `len`, a parameter the called function neither writes nor
+                 answers), none of them captured or answered; and from the call to the last
+                 of those reads nothing can write, move or free a record of the answer's
+                 type, asked as (R-CopyView)'s clause (3) asks it, with a loft function's
+                 parameter judged by what it writes rather than by `const`, and no local the
+                 lent places lie in gets a new value.  A local that holds nothing those
+                 borrow is apart: a call may fill it as its buffer, and it may be released.
+                 A part of such a record written under a name of its own (`x = &h.one.k;
+                 x = 9`, `setn(h.one.k)`) writes the record, and a `&` parameter is taken to
+                 be written.  A local of a part's type that is no link and borrows from no
+                 other name is no part: the caller may write its own number, list or record.
+                 In a per-file build a body is asked for only of the caller's own file or of
+                 the standard library, and a function of another file reads none of its
+                 parameters.  A place whose holder is absent reads as the empty list its copy
+                 was.  Decided after every body is settled, on the final IR
+                 (`lent_answer::rewrite_program`).
+                 THE COPY THAT CAN BE TOLD: the answer stays a copy where a program can tell it
+                 from its place without a write.  Its records have a copy or a drop hook, or
+                 hold one that has (H-Copy-Lease); they hold a file, which is read from the
+                 position its record keeps (H-Handle); or an identity test (`&a == &b`, not
+                 against null) compares such a record anywhere in the program.  In a per-file
+                 build the last is read off the caller's file: its own tests, and each record it
+                 hands to a function of another file or to a function value, since the test may
+                 come into that file later.
+                 THE LIST OF PARTS: an exit that builds its answer out of PLACES inside its
+                 parameters (`Bin { l, r } => [l, r]`, `[for k in kids if … { k }]`, `a + b`)
+                 has no place to answer.  A body every exit of which builds such a list, or
+                 answers one that lies in a parameter, gets the other body `f@lp<mask>`: its
+                 buffer holds one LINK to each part, and the caller's loop or index follows
+                 the link where it read the element.  The parameters, the writes and the reads
+                 are asked as above, so no part moves or ends while a link to it is read.  An
+                 element links only where it is a place that is there: a made value
+                 (`[l, Leaf { v: 7 }]`), an element read by an index that no walk gave, and a
+                 nullable member keep the copy of the whole answer, since one list holds
+                 either links or records.  A LIST handed up beside them may have an absent
+                 holder (`b[0].ops`): it gives no links, as its copy gave no elements.
+                 `LOFT_NO_LENT_PARTS=1`.
+                 Switches `LOFT_NO_LENT_ANSWER=1` (both parts),
+                 `LOFT_TRACE_LENT_ANSWER=1`; guards
+                 `loft-suite/rules/rewrites/R-LentAnswer/3171-an-answer-inside-an-argument-is-read-where-it-lies.loft`,
+                 `…/3171-an-answer-the-caller-could-see-change-stays-a-copy.loft`,
+                 `…/3171-a-list-of-parts-is-read-where-the-parts-lie.loft`,
+                 `…/3171-a-list-of-parts-the-caller-could-see-change-stays-a-copy.loft`,
+                 `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`,
+                 `…/3171-a-part-written-under-another-name-while-the-list-lives.loft`,
+                 `…/3171-a-value-of-the-reader-is-no-part-of-the-answer.loft`,
+                 `…/3171-an-answer-whose-copy-can-be-told-is-copied.loft`.
   (R-ValueLocal) a plain local bound from a call R-ValueRecord admits — the result a
                  no-heap record of at most eight scalars, nested or flat — carries the
                  record's fields as its TUPLE in the binding frame too, where every use
@@ -7708,7 +7790,9 @@ fused and kept.
                  a caller never hands a buffer one of the call's other arguments
                  reaches (`(O-Buffer)`), so a chain that IS the function's result
                  (`fn odd(v: vector<P>) -> vector<P> { v.filter(p) }`) reads `v` in
-                 place as well.  A record buffer is not: it may be the record a
+                 place as well.  So is the text buffer the function answers into (`out
+                 += s`), and a `&text` parameter of the program's is not: it may name a
+                 text of the item.  A record buffer is not: it may be the record a
                  by-value parameter names (`(H-CopySelf)`).  (2) is asked for a
                  vector of records whatever the generator yields: its own walk views
                  each element.  A site that fails keeps its copy, and with it the
@@ -9157,9 +9241,9 @@ registers every vector and slice walk (`both-backend` switch A/B); guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,
 `Parser::after_pass2` in `src/parser/passes.rs`.  Its reach is held by the walk census
-(`scripts/walk_census.py`, a PR step): a walk of the self-hosted compiler's entry programs that
-lands on the table and is not in `bench/portal/walk_census.tsv` fails it, since every answer
-stays right and no test can.
+(`scripts/walk_census.py`, a PR step): it gives the self-hosted compiler's entry programs to the
+compiler of `main` and to this one, and a walk that only this one leaves on the table fails it, since
+every answer stays right and no test can.
 
 ### Proposed clauses on existing rules
 

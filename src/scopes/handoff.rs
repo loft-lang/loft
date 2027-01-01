@@ -152,6 +152,94 @@ pub(super) fn var_copy_owns(function: &Function, data: &Data, v: u16, src: u16) 
     data.copies_as(*d_nr, *src_d) && !function.is_captured(v) && !function.is_skip_free(v)
 }
 
+/// The locals `code` gives a value again DEEPER than where it first binds them — in an arm, a
+/// block or a loop inside that scope ([`crate::keys::refill_per_path_off`]).
+///
+/// `(H-Spent)`: a reassignment refills a name its earlier move had spent.  Written in the name's
+/// own scope the refill is certain to run and retires the move while compiling; written deeper it
+/// runs on some paths only, so whether the name owes its release at its scope's end is per path,
+/// as it is for a move written in an arm.  Its copies are then per path wherever they stand
+/// ([`per_path_handoffs`], [`arm_container_handoffs`]).
+pub(super) fn refilled_deeper(code: &Value, function: &Function) -> HashSet<u16> {
+    /// The scope at hand and those around it, on the stack of the walk.
+    #[derive(Clone, Copy)]
+    struct Path<'p> {
+        scope: u32,
+        around: Option<&'p Path<'p>>,
+    }
+    impl Path<'_> {
+        fn within(&self, home: u32) -> bool {
+            self.scope == home || self.around.is_some_and(|p| p.within(home))
+        }
+    }
+    struct Homes<'a> {
+        function: &'a Function,
+        /// The scope that binds each local first, by its number; 0 where none has yet.
+        first: Vec<u32>,
+        scopes: u32,
+        out: HashSet<u16>,
+    }
+    impl Homes<'_> {
+        fn enter<'p>(&mut self, around: Option<&'p Path<'p>>) -> Path<'p> {
+            self.scopes += 1;
+            Path {
+                scope: self.scopes,
+                around,
+            }
+        }
+        fn bound(&mut self, v: u16, path: &Path) {
+            if self.function.is_argument(v) || self.function.is_compiler_generated(v) {
+                return;
+            }
+            let at = usize::from(v);
+            if self.first.len() <= at {
+                let locals = usize::from(self.function.next_var());
+                self.first.resize(locals.max(at + 1), 0);
+            }
+            if self.first[at] == 0 {
+                self.first[at] = path.scope;
+            }
+        }
+    }
+    fn walk(n: &Value, h: &mut Homes, path: &Path) {
+        match n.unspan() {
+            Value::Set(v, rhs) => {
+                walk(rhs, h, path);
+                h.bound(*v, path);
+                let home = h.first.get(usize::from(*v)).copied().unwrap_or(0);
+                if home != 0 && home != path.scope && path.within(home) && **rhs != Value::Null {
+                    h.out.insert(*v);
+                }
+            }
+            Value::If(cond, t, e) => {
+                walk(cond, h, path);
+                for arm in [t, e] {
+                    let inside = h.enter(Some(path));
+                    walk(arm, h, &inside);
+                }
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                let inside = h.enter(Some(path));
+                for op in &b.operators {
+                    walk(op, h, &inside);
+                }
+            }
+            other => other.for_each_child(&mut |c| walk(c, h, path)),
+        }
+    }
+    let mut homes = Homes {
+        function,
+        first: Vec::new(),
+        scopes: 0,
+        out: HashSet::default(),
+    };
+    if !crate::keys::refill_per_path_off() {
+        let body = homes.enter(None);
+        walk(code, &mut homes, &body);
+    }
+    homes.out
+}
+
 /// The `(destination, source)` pairs of whole-value copies written inside a branch ARM.
 ///
 /// A copy that only some runs perform cannot move a release on all of them
@@ -161,7 +249,7 @@ pub(super) fn var_copy_owns(function: &Function, data: &Data, v: u16, src: u16) 
 ///
 /// Only a bare `Var` right-hand side qualifies: anything else is a value with no source
 /// variable whose release could have moved.
-pub(super) fn per_path_handoffs(code: &Value) -> HashSet<(u16, u16)> {
+pub(super) fn per_path_handoffs(code: &Value, refilled: &HashSet<u16>) -> HashSet<(u16, u16)> {
     let mut out: HashSet<(u16, u16)> = HashSet::default();
     fn arm(a: &Value, out: &mut HashSet<(u16, u16)>) {
         a.walk(&mut |m| {
@@ -172,11 +260,19 @@ pub(super) fn per_path_handoffs(code: &Value) -> HashSet<(u16, u16)> {
             }
         });
     }
-    code.walk(&mut |n| {
-        if let Value::If(_, t, e) = n.unspan() {
+    code.walk(&mut |n| match n.unspan() {
+        Value::If(_, t, e) => {
             arm(t, &mut out);
             arm(e, &mut out);
         }
+        Value::Set(v, rhs) => {
+            if let Value::Var(src) = rhs.unspan()
+                && refilled.contains(src)
+            {
+                out.insert((*v, *src));
+            }
+        }
+        _ => {}
     });
     out
 }
@@ -403,13 +499,21 @@ pub(super) fn collection_handoffs(
 /// (`heap.md (H-Spent)`'s per-path clause, D-heap-14).  A compiler temp is left to the static
 /// answer — a construction's work-ref, a call's buffer — because it holds nothing on the paths
 /// that did not fill it; a parameter is the caller's to release in the first place.
-pub(super) fn arm_container_handoffs(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
+///
+/// Beside them, the same copies of a variable in `refilled` ([`refilled_deeper`]), wherever they
+/// stand.
+pub(super) fn arm_container_handoffs(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+    refilled: &HashSet<u16>,
+) -> Vec<u16> {
     let copy_d = data.def_nr("OpCopyRecord");
     let mut out: Vec<u16> = Vec::new();
     if copy_d == u32::MAX {
         return out;
     }
-    let arm = |a: &Value, out: &mut Vec<u16>| {
+    let copies = |a: &Value, only: Option<&HashSet<u16>>, out: &mut Vec<u16>| {
         a.walk(&mut |m| {
             let Value::Call(d, args) = m.unspan() else {
                 return;
@@ -423,6 +527,7 @@ pub(super) fn arm_container_handoffs(code: &Value, function: &Function, data: &D
             if let Some(src) = src
                 && !function.is_compiler_generated(src)
                 && !function.is_argument(src)
+                && only.is_none_or(|o| o.contains(&src))
                 && !out.contains(&src)
             {
                 out.push(src);
@@ -431,10 +536,13 @@ pub(super) fn arm_container_handoffs(code: &Value, function: &Function, data: &D
     };
     code.walk(&mut |n| {
         if let Value::If(_, t, e) = n.unspan() {
-            arm(t, &mut out);
-            arm(e, &mut out);
+            copies(t, None, &mut out);
+            copies(e, None, &mut out);
         }
     });
+    if !refilled.is_empty() {
+        copies(code, Some(refilled), &mut out);
+    }
     out.sort_unstable();
     out
 }
@@ -862,6 +970,7 @@ pub(super) fn drop_handoff_node(
                     out.insert(stopped);
                 }
             }
+            Value::Yield(val) => out.extend(crate::coroutine_layout::emptied_by_yield(data, val)),
             // A CONSTRUCTION block delivers its work-ref's record to the binding rather than
             // copying it, so the two then name ONE record and only the binding owns it.
             // Without this both released it: a struct-enum literal always takes the work-ref
@@ -932,6 +1041,17 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
     }
     let mut cur = dest;
     loop {
+        // `@FR-L-CapOwn` — a place whose closures the write releases first (`{ ___oldrec_N = …; place }`)
+        // is the place the block answers.  Unread, `h.k = z` left both `z` and `h` releasing the
+        // closure of `z` (loft#3565).
+        if let Value::Block(bl) = cur.unspan()
+            && bl.name == "displaced_closures"
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_DISPLACING_WRITE_HANDS_OFF"))
+            && let Some(place) = bl.operators.last()
+        {
+            cur = place;
+            continue;
+        }
         let Value::Call(d, args) = cur.unspan() else {
             // A `&` variable's record is released by whoever holds the place it names (loft#3004),
             // and so is a field or an element a `&` names (loft#3013).

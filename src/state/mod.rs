@@ -1328,7 +1328,16 @@ impl State {
         if d_nr_i64 >= 0
             && let Some(data) = handle.get()
         {
-            let inst = data.store_text_instance(d_nr_i64 as u32, mask);
+            let takes_text = data.def(d_nr_i64 as u32).attributes().iter().any(|a| {
+                matches!(a.typedef.base(), crate::data::Type::RefVar(t)
+                    if matches!(t.base(), crate::data::Type::Text(_)))
+            });
+            // A closure handed over: the owning version (`variants::by_value`).
+            let inst = if takes_text {
+                data.store_text_instance(d_nr_i64 as u32, mask)
+            } else {
+                data.owning_instance(d_nr_i64 as u32, mask)
+            };
             assert!(
                 inst != u32::MAX,
                 "a text field or element cannot be linked through `{}`'s `&text` parameter — it \
@@ -1753,7 +1762,7 @@ impl State {
                         // `stack_trace()` promises "parameters and live locals": a compiler
                         // temporary (`__work_1`, a hidden return buffer) is neither, and a
                         // `_` name the user wrote stays (loft#1834's one predicate).
-                        let fn_vars = data.def(d_nr).variables();
+                        let fn_vars = data.body(d_nr).variables();
                         frame_vars
                             .into_iter()
                             .filter(|fv| fv.live && !fn_vars.is_compiler_generated(fv.var_nr))
@@ -1899,7 +1908,8 @@ impl State {
             return false;
         };
         let def = data.def(d_nr);
-        if !matches!(def.code, crate::data::Value::Null) {
+        let def_body = data.body(d_nr);
+        if !matches!(def_body.code, crate::data::Value::Null) {
             return false;
         }
         let name = def.name().to_string();
@@ -2095,9 +2105,9 @@ impl State {
         let Some(data) = data_ptr.get() else {
             return out;
         };
-        let def = data.def(d_nr);
-        for v in crate::gen_facts::stopped_fn_locals(data, def) {
-            let off = def.variables().stack(v) as usize;
+        let def_body = data.body(d_nr);
+        for v in crate::gen_facts::stopped_fn_locals(data, def_body) {
+            let off = def_body.variables().stack(v) as usize;
             let end = off + 8 + std::mem::size_of::<DbRef>();
             if end > bytes.len() {
                 continue; // no slot, or beyond the yield snapshot — never assigned
@@ -2202,13 +2212,13 @@ impl State {
         let Some(data) = data_ptr.get() else {
             return owned;
         };
-        let Some(def) = data.definitions.get(d_nr as usize) else {
+        let Some(def_body) = data.bodies.get(d_nr as usize) else {
             return owned;
         };
-        // Which locals: `crate::gen_facts::owned_store_local_slots` — a heap local or an iterator
+        // Which: `crate::gen_facts::stopped_stores` — a heap local, an iterator or a tuple's member
         // that owns its store, not the caller's arguments (a generator handle excepted,
         // `@FR-G-Hold`) nor a local a closure record adopted (`@FR-L-CapOwn`).
-        for (v, slot) in crate::gen_facts::owned_store_local_vars(data, def) {
+        for (slot, cascade) in crate::gen_facts::stopped_stores(data, def_body) {
             let off = slot as usize;
             if off + std::mem::size_of::<DbRef>() > bytes.len() {
                 continue; // local beyond the yield snapshot — never assigned
@@ -2226,7 +2236,7 @@ impl State {
             if db.rec == 0 {
                 continue;
             }
-            owned.push((db, crate::gen_facts::stopped_cascade(data, def, v)));
+            owned.push((db, cascade));
         }
         owned
     }
@@ -2243,7 +2253,7 @@ impl State {
         let Some(data) = data_ptr.get() else {
             return 0;
         };
-        data.definitions
+        data.bodies
             .get(d_nr as usize)
             .map_or(0, crate::gen_facts::zone2_size)
     }
@@ -2267,10 +2277,10 @@ impl State {
         let Some(data) = data_ptr.get() else {
             return;
         };
-        let Some(def) = data.definitions.get(d_nr as usize) else {
+        let Some(def_body) = data.bodies.get(d_nr as usize) else {
             return;
         };
-        for slot in crate::gen_facts::text_local_slots(def) {
+        for slot in crate::gen_facts::text_local_slots(def_body) {
             let off = slot as usize;
             if off + std::mem::size_of::<String>() > bytes.len() {
                 continue; // text local beyond yield snapshot — never assigned
@@ -3689,7 +3699,9 @@ impl State {
                 .store_mut(&self.stack_cur)
                 .shadow_kill(at, step as usize);
         }
-        if step != 0 && crate::keys::poison_enabled() {
+        // A generator's frame is left as its first resume zeroed it: a stop before a slot is
+        // written reads those zeros as "nothing held" (`drop_text_locals_in_bytes`).
+        if step != 0 && crate::keys::poison_enabled() && !self.in_generator_frame() {
             const POISON: [u8; 4] = [0xEF, 0xBE, 0xAD, 0xDE];
             let rec = self.stack_cur.rec;
             let field_base = self.stack_cur.pos + base;
@@ -3698,6 +3710,14 @@ impl State {
                 store.write::<u8>(rec, field_base + off, POISON[(off & 3) as usize]);
             }
         }
+    }
+
+    /// Does the running code belong to a generator's own frame, and not to a function it calls?
+    fn in_generator_frame(&self) -> bool {
+        self.active_coroutines
+            .last()
+            .and_then(|&idx| self.coroutines[idx].as_ref())
+            .is_some_and(|f| f.call_depth == self.call_stack.len())
     }
 
     pub(crate) fn copy_result(&mut self, value: u16, pos: u32, fn_stack: u32) {
@@ -4951,7 +4971,7 @@ impl State {
         if frame.d_nr == u32::MAX {
             return None;
         }
-        let vars = &data.def(frame.d_nr).variables;
+        let vars = &data.body(frame.d_nr).variables;
         let i = (0..vars.count()).find(|&i| vars.name(i) == name)?;
         let at = self.stack_cur.pos + frame.args_base + u32::from(vars.stack(i));
         Some((
@@ -4981,7 +5001,7 @@ impl State {
         if frame.d_nr == u32::MAX {
             return None;
         }
-        let vars = &data.def(frame.d_nr).variables;
+        let vars = &data.body(frame.d_nr).variables;
         let i = (0..vars.count()).find(|&i| vars.name(i) == name)?;
         vars.linked_narrow_slot(i)
     }
@@ -6811,8 +6831,9 @@ impl State {
     /// That degrades to the old behaviour rather than to an empty frame.
     fn frame_view(&self, d_nr: u32, pc: u32, data: &crate::data::Data) -> Vec<FrameEntry> {
         let def = data.def(d_nr);
-        let vars = &def.variables;
-        let n = def.variables.count();
+        let def_body = data.body(d_nr);
+        let vars = &def_body.variables;
+        let n = def_body.variables.count();
         let (start, end) = (def.code_position, def.code_position + def.code_length);
         // Per-var bytecode reference range, scanning `self.vars` within this
         // function's bytecode span.  Still reported on every entry (compiler work
@@ -6982,9 +7003,9 @@ impl State {
                 // The decode a LINKED narrow local's slot needs (@PLN167 decision 1).
                 // `FrameEntry` carries the variable number precisely so a reader can ask
                 // this; nothing else in the frame view can.
-                let narrow = data.def(d_nr).variables.linked_narrow_slot(e.var_nr);
+                let narrow = data.body(d_nr).variables.linked_narrow_slot(e.var_nr);
                 // The slot's LAYOUT: a text view (`@FR-R-TextBorrow`) holds a `Str` as an argument does.
-                let str_slot = data.def(d_nr).variables.holds_str(e.var_nr);
+                let str_slot = data.body(d_nr).variables.holds_str(e.var_nr);
                 self.render_frame_local(frame_base, e.slot, &e.tp, str_slot, data, narrow)
             };
             locals.push((e.name, rendered));
@@ -7714,7 +7735,8 @@ impl State {
     /// `String` at `pc` — the selection [`Self::release_halted_texts`] documents.
     fn halted_text_slots(&self, d_nr: u32, pc: u32, data: &crate::data::Data) -> Vec<u16> {
         let def = data.def(d_nr);
-        let vars = &def.variables;
+        let def_body = data.body(d_nr);
+        let vars = &def_body.variables;
         let (start, end) = (def.code_position, def.code_position + def.code_length);
         if !self
             .scope_spans
@@ -10631,7 +10653,7 @@ fn code_out_of_range(pos: u32, size: usize, len: usize) -> ! {
 /// under two names, so in a frame view neither ever takes the bytes over from the other.
 /// Trusted only where the two slots do coincide in the function's own table.
 fn slot_aliases(data: &crate::data::Data, d_nr: u32) -> Vec<(u16, u16)> {
-    let vars = &data.def(d_nr).variables;
+    let vars = &data.body(d_nr).variables;
     let n = vars.count();
     crate::slot_alias::range_slot_aliases(data, d_nr)
         .into_iter()

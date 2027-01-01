@@ -50,10 +50,10 @@ fn test_the_index_is_whole_and_nothing_in_it_is_broken() {
   assert(plans > 20, "the index has {plans} plans");
   assert(stray == 0, "{stray} lines of the index hold a path with a backslash");
   for q in ["broken", "broken-links"] {
-    b = told_by("scripts/idx", q);
+    b = told("python3", "scripts/idx", q);
     assert(b.code == 0 && b.stdout.trim() == "[]", "`idx {q}` ({b.code}): {b.stdout}{b.stderr}");
   }
-  b = told_by("scripts/idx", "next-decision");
+  b = told("python3", "scripts/idx", "next-decision");
   assert(b.code == 0, "a decision is defined twice: {b.stdout}{b.stderr}");
   // Who guards a decision stands in the suite, too.
   if exists("{env_variable("LOFT_SUITE_DIR") ?? "{top()}/../loft-suite"}/rules") { holds("python3", "scripts/decisions.py", "check"); }

@@ -38,6 +38,8 @@ pub struct Options {
   pub beside: vector<lil_release::Pin> = [],
   // Optional C compiler override for install-time shim builds ("-" probes the environment).
   pub cc: text = "-",
+  // A mirror of the pages of loft's own releases (`LOFT_INSTALL_BASE`), "" for GitHub's.
+  pub mirror: text = "",
 }
 
 pub struct Report {
@@ -55,7 +57,7 @@ pub fn day_unknown(running: text) -> boolean { running.ends_with(".99999999") }
 
 // `LOFT_OFFLINE` keeps every command from the network.
 pub fn default_options(running: text) -> Options {
-  Options { home: lil_registry_cache::home(), url: lil_registry_cache::registry_url(), project: ".", allow_unsigned: false, refresh: false, offline: (env_variable("LOFT_OFFLINE") ?? "-") != "-", prereleases: false, allow_stale: false, lock_path: "loft.lock", running: running, keys: lil_integrity::trusted_keys() }
+  Options { home: lil_registry_cache::home(), url: lil_registry_cache::registry_url(), project: ".", allow_unsigned: false, refresh: false, offline: (env_variable("LOFT_OFFLINE") ?? "-") != "-", prereleases: false, allow_stale: false, lock_path: "loft.lock", running: running, keys: lil_integrity::trusted_keys(), mirror: env_variable("LOFT_INSTALL_BASE") ?? "" }
 }
 
 pub fn trust(o: const Options) -> lil_registry_cache::Trust {

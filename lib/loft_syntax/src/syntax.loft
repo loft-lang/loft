@@ -3243,7 +3243,7 @@ fn field_pat(p: Syntax) -> integer? {
 fn tuple_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [LParen, DotDot, Ident { name }, (_c: trailing_comma)?, RParen] =>
+    [LParen, DotDot, _r: rest_here, Ident { name }, (_c: trailing_comma)?, RParen] =>
       add(p, PTuple { at: at, elems: [add(p, PRest { at: at + 1, name: name })] }),
     [LParen, DotDot, Dot, (_c: trailing_comma)?, RParen] =>
       add(p, PTuple { at: at, elems: [add(p, PRest { at: at + 1, name: "" })] }),
@@ -3261,9 +3261,9 @@ fn tuple_pat(p: Syntax) -> integer? {
 fn tuple_pat_elem(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [DotDot, Ident { name }] => add(p, PRest { at: at, name: name }),
+    [DotDot, _r: rest_here, Ident { name }] => add(p, PRest { at: at, name: name }),
     [DotDot, Dot] => add(p, PRest { at: at, name: "" }),
-    [DotDot] => add(p, PRest { at: at, name: "" }),
+    [DotDot, _r: rest_here] => add(p, PRest { at: at, name: "" }),
     [c: alt_pat] => c,
     _ => null
   }
@@ -3274,6 +3274,24 @@ fn more_tuple_pat(p: Syntax) -> integer? {
     [Comma, c: tuple_pat_elem] => c,
     _ => null
   }
+}
+
+// `@FR-P-Range` — behind a `..` in a list or a tuple: a value or a `=` makes it a range without a
+// start, and a name or nothing leaves it the rest.
+fn rest_here(p: Syntax) -> integer? {
+  value = match p.src[p.pos] {
+    Int | Long | Wide | Float | Double | Single | Char | Str | KwTrue | KwFalse | Minus | Assign => true,
+    Ident { name } => is_constant_name(name),
+    _ => false
+  };
+  if value { null } else { p.pos }
+}
+
+fn is_constant_name(name: text) -> boolean {
+  for c in name {
+    if c.is_lowercase() || (c#first && !c.is_uppercase()) { return false; }
+  }
+  true
 }
 
 // Slice <- '[' (SliceElem ','?)* ']'      SliceElem <- '..' Ident? / Cap
@@ -3288,21 +3306,29 @@ fn slice_pat(p: Syntax) -> integer? {
 fn slice_elem(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [DotDot, Ident { name }, (_c: trailing_comma)?] => add(p, PRest { at: at, name: name }),
-    [DotDot, (_c: trailing_comma)?] => add(p, PRest { at: at, name: "" }),
+    [DotDot, _r: rest_here, Ident { name }, (_c: trailing_comma)?] => add(p, PRest { at: at, name: name }),
+    [DotDot, _r: rest_here, (_c: trailing_comma)?] => add(p, PRest { at: at, name: "" }),
     [c: alt_pat, (_c: trailing_comma)?] => c,
     _ => null
   }
 }
 
-// Range <- Bound '..' '='? Bound      Bound <- '-'? (Literal / Operand above the `|` level)
+// Range <- Bound? '..' '='? Bound / Bound '..'      Bound <- '-'? (Literal / Operand above the `|` level)
 fn range_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [lo: bound_pat, DotDot, Assign, hi: bound_pat] => add(p, PRange { at: at, lo: lo, hi: hi, inclusive: true }),
     [lo: bound_pat, DotDot, hi: bound_pat] => add(p, PRange { at: at, lo: lo, hi: hi, inclusive: false }),
+    [lo: bound_pat, DotDot, _e: range_end] => add(p, PRange { at: at, lo: lo, hi: null, inclusive: false }),
+    [DotDot, Assign, hi: bound_pat] => add(p, PRange { at: at, lo: null, hi: hi, inclusive: true }),
+    [DotDot, hi: bound_pat] => add(p, PRange { at: at, lo: null, hi: hi, inclusive: false }),
     _ => null
   }
+}
+
+// Does a range pattern end here, so that its end is open?
+fn range_end(p: Syntax) -> integer? {
+  if p.src[p.pos] is FatArrow | Pipe | KwIf | Comma | RParen | RBracket | RBrace { p.pos } else { null }
 }
 
 // A bound is an operand above the `|` level: in a pattern `|` separates alternatives and is

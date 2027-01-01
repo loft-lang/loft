@@ -725,7 +725,10 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     if len(cond) == 0 {
       return ex(test, ir::TyBoolean);
     }
-    return ex(ir::NdInsert { items: cond + [test] }, ir::TyBoolean);
+    // `@FR-E-Is` — the answer is a value wherever one may stand, so the bind of the subject and
+    // the test are one block.  Where a field is captured they lie in the condition itself: the
+    // branch below reads the subject.
+    return ex(el_ir::v_block(cond + [test], ir::TyBoolean, "is"), ir::TyBoolean);
   }
   if len(resolved) == 1 {
     r0 = resolved[0]!;
@@ -1172,7 +1175,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   // store, `OpConstRef(d)`, borrowing a skip-free `const_view` anchor of this function that is
   // never assigned — nothing in this frame owns what it reads, and every reader of the dep finds
   // a variable of this function, never the constant's own declaration's (loft#1936, loft#666).
-  if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).code) > 0 && el_types::base(el_types::unrewritten(el::def(e, d).returned[0])) is TyVector {
+  if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::body(e, d).code) > 0 && el_types::base(el_types::unrewritten(el::def(e, d).returned[0])) is TyVector {
     vct = el_types::without_deps(el_types::unrewritten(el::def(e, d).returned[0]));
     anchor = el_vars::create_unique(vars, "const_view", vct);
     el_vars::set_skip_free(vars, anchor, "parse_constant_value");
@@ -1183,7 +1186,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   }
   // A constant the first pass could not type yet (its value read at file scope before what it
   // names was complete): untyped there, resolved on the second, as a name declared below is.
-  if e.first_pass && d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && (len(el::def(e, d).code) == 0 || el_types::is_unknown(el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 })) {
+  if e.first_pass && d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && (len(el::body(e, d).code) == 0 || el_types::is_unknown(el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 })) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !e.first_pass && d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT {
@@ -1191,19 +1194,19 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     upos = el::pos_at(e, e.at);
     above_decl = upos.file == dpos.file && (upos.line < dpos.line || (upos.line == dpos.line && upos.pos < dpos.pos));
     cret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 };
-    unresolved_const = len(el::def(e, d).code) == 0 || (!(cret is TyOptional) && !(cret is TyNull) && el_ir::is_null(el_ir::unspan(el::def(e, d).code[0]!))) || el_types::is_unknown(cret) || const_has_slot_var(el::def(e, d).code[0]!);
+    unresolved_const = len(el::body(e, d).code) == 0 || (!(cret is TyOptional) && !(cret is TyNull) && el_ir::is_null(el_ir::unspan(el::body(e, d).code[0]!))) || el_types::is_unknown(cret) || const_has_slot_var(el::body(e, d).code[0]!);
     if above_decl && !(el_types::base(cret) is TyReference) && unresolved_const {
       el::diag_error(e, e.at, "constant '{name}' is read here, above its declaration at {dpos.file}:{dpos.line}:{dpos.pos}, and that declaration reads a name of its own that is only known later — move `{name}`'s declaration above this use");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
   // A constant: its value inlined (whatever its type: a scalar's, a variant's, a null, a tuple's, a function's; a text expression rebinds its scratch `__work_N`, loft#744).
-  if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).code) > 0 {
+  if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::body(e, d).code) > 0 {
     ct = el::def(e, d).returned[0];
-    ccode = el::def(e, d).code[0];
+    ccode = el::body(e, d).code[0];
     if ct is TyText && !(el_ir::unspan(ccode) is NdText) {
       cdeps: vector<integer> = [];
-      for cv_i in 0..len(el::def(e, d).variables.variables) {
+      for cv_i in 0..len(el::body(e, d).variables.variables) {
         if el_ir::reads_var(ccode, cv_i) {
           cwt = el_vars::work_text(vars);
           ccode = el_ex_base::rename_var(ccode, cv_i, cwt);
@@ -1218,7 +1221,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   // (`fn_ref_arg_types`); a name bound as a value shadows it.
   // (`@FR-F-Std`: a function the program names, not a private standard-library item.)
   fd = el::look_written(e, source, "n_{name}");
-  if fd < 0 && source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_DYNAMIC && el_dispatch::own_set(e, name) == d {
+  if fd < 0 && source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_DYNAMIC && el_dispatch::scope_set(e, name) == d && len([for m in el_dispatch::set_members(e, d) if !el::def(e, m).name.starts_with("t_") { 1 }]) > 0 {
     ov = overload_as_value(e, vars, d, name);
     if ov >= 0 {
       fd = ov;
@@ -1658,7 +1661,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // `parse_var_inner`'s struct arm: inside a struct's own declaration (a field's check or
   // default), a bare name no variable or definition takes is that field of the record `$`
   // (`Var(0)`) — `n: integer assert(n > 0)`.
-  if v < 0 && e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) && el::def_nr(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
+  if v < 0 && e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) && el::def_nr(e, name) < 0 && el::named_fn(e, name) < 0 {
     sfa = attr_nr(el::def(e, e.context), name);
     if sfa >= 0 && el_vars::count(vars) > 0 && el_vars::name_of(vars, 0) == "$" {
       sft = el::def(e, e.context).attributes[sfa]!.typedef[0] ?? ir::TyVoid;
@@ -2575,13 +2578,13 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   if rba < 0 {
     return;
   }
-  pv = el_vars::load(el::def(e, d).variables);
+  pv = el_vars::load(el::body(e, d).variables);
   rb = el_vars::var(pv, "__retbuf", el_vars::Made);
   if rb < 0 {
     return;
   }
   ret = el::def(e, d).returned[0] ?? ir::TyVoid;
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   saved_ctx = e.context;
   e.context = d;
   built = el_ex_deliver_exit::build_into_buffer(e, pv, code, rb, ret);
@@ -2589,8 +2592,8 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   if built != null && el_types::base(ret) is TyReference {
     code = el_ex_deliver_exit::stage_exits(e, pv, code, rb);
   }
-  e.b.data.definitions[d].variables = el_vars::stored(pv);
-  e.b.data.definitions[d].code = [code];
+  e.b.data.bodies[d].variables = el_vars::stored(pv);
+  e.b.data.bodies[d].code = [code];
   e.context = saved_ctx;
 }
 
@@ -2611,5 +2614,6 @@ fn receiver_of(key: text) -> text {
   #decreases key.size() - i
   while i < key.size() && (key[i] ?? 'x').is_numeric() { i += 1; }
   n = key[2..i] as integer? ?? 0;
-  key[i..i + n]
+  // (A form of an overload set spells its other parameters behind a `#`.)
+  key[i..i + n].split('#')[0] ?? ""
 }

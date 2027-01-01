@@ -108,6 +108,7 @@ fn wrapped_builds(code: &Value, data: &Data) -> Vec<u16> {
         });
     };
     in_loops(&mut |n| {
+        names.extend(crate::variants::by_value::handed_locals(n));
         if let Value::Call(g, args) = n {
             for p in super::wrapped_builds::wrapped_params(data, *g) {
                 match args.get(p) {
@@ -311,6 +312,7 @@ impl<'a> Pass<'a> {
             return false;
         };
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if *op != self.data.def_nr("OpCreateStack")
             || !matches!(of.first().map(Value::unspan), Some(Value::Var(v)) if self.names.contains(v))
             || def.is_operator()
@@ -320,7 +322,7 @@ impl<'a> Pass<'a> {
         let Some(attr) = def.attributes().get(i) else {
             return false;
         };
-        let param = def.variables.var(attr.var_name());
+        let param = def_body.variables.var(attr.var_name());
         let inside = Pass {
             x: param,
             names: std::iter::once(param).collect(),
@@ -328,8 +330,8 @@ impl<'a> Pass<'a> {
             data: self.data,
         };
         let only = param != u16::MAX
-            && matches!(def.code.unspan(), Value::Block(_))
-            && inside.places_only(&def.code, &mut false);
+            && matches!(def_body.code.unspan(), Value::Block(_))
+            && inside.places_only(&def_body.code, &mut false);
         *read |= only;
         only
     }

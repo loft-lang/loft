@@ -21,6 +21,7 @@
 //! body moved out (a work-text slot) keeps its `static`: it belongs to its function's unit.
 
 use super::{SPLIT_COPY, SPLIT_FN, SPLIT_FN_END, SPLIT_PLACED, SPLIT_SHARED, SPLIT_UNIT};
+use crate::fxhash::FxHashSet;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -106,7 +107,7 @@ fn split_runtime(runtime: &str) -> (String, String, HashSet<String>) {
         function_name(rest).map(str::to_string)
     };
     let mut cold_names: HashSet<String> = HashSet::new();
-    let mut defined: HashSet<&str> = HashSet::new();
+    let mut defined: FxHashSet<&str> = FxHashSet::default();
     for line in &lines {
         // a definition of any form: a body opened on its line (`{` at its end, or a whole body
         // on one line) — everything but a prototype
@@ -171,9 +172,9 @@ fn split_runtime(runtime: &str) -> (String, String, HashSet<String>) {
 /// mentions is no use of it, and taking it would make a unit's text depend on the program's other
 /// files: the copy of a function the program calls elsewhere, named in a string here, would come
 /// along in the whole build's cut and not in the file built alone (@PLN249 B10c).
-fn identifiers(text: &str) -> HashSet<&str> {
+fn identifiers(text: &str) -> FxHashSet<&str> {
     let b = text.as_bytes();
-    let mut out = HashSet::new();
+    let mut out = FxHashSet::default();
     let mut i = 0;
     while i < b.len() {
         match b[i] {
@@ -430,8 +431,15 @@ fn head_items(text: &str) -> Vec<Item> {
 /// that names it declares it (`extern`, no length), so a type added or changed reaches the units
 /// that use that type, not every unit that makes a record.  Its address stays a constant, which
 /// a static table of another unit (an image's sidecar, a query plan) is initialised with.
-fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
-    let mut want: HashSet<String> = names.iter().map(|n| (*n).to_string()).collect();
+///
+/// `uses` are the identifiers of each item's text, read once for all units.
+fn unit_head<'a>(
+    items: &'a [Item],
+    uses: &[FxHashSet<&'a str>],
+    names: FxHashSet<&'a str>,
+    own: bool,
+) -> String {
+    let mut want = names;
     let mut take = vec![false; items.len()];
     let table = |item: &Item| item.defines.iter().any(|d| TABLE.contains(&d.as_str()));
     loop {
@@ -444,11 +452,14 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
             // The owning unit defines every sidecar, whoever names it: its users are the units.
             let owned = own && sidecar(item);
             if !take[k]
-                && (item.always || state || owned || item.defines.iter().any(|d| want.contains(d)))
+                && (item.always
+                    || state
+                    || owned
+                    || item.defines.iter().any(|d| want.contains(d.as_str())))
             {
                 take[k] = true;
                 grew = true;
-                want.extend(identifiers(&item.text).into_iter().map(str::to_string));
+                want.extend(&uses[k]);
             }
         }
         if !grew {
@@ -474,7 +485,7 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
     if !own {
         let declared: String = items
             .iter()
-            .filter(|i| sidecar(i) && i.defines.iter().any(|d| want.contains(d)))
+            .filter(|i| sidecar(i) && i.defines.iter().any(|d| want.contains(d.as_str())))
             .map(|i| table_linkage(&i.text, true))
             .collect();
         head.insert_str(0, &declared);
@@ -486,7 +497,7 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
 /// numbers, which only the unit that owns the type table may write, so that unit defines it
 /// and every other declares it (@PLN249 B10a).
 fn sidecar(item: &Item) -> bool {
-    item.defines.iter().any(|d| d.starts_with("loft_sidecar_"))
+    item.defines.iter().any(|d| d.starts_with("loft_sidecar__"))
 }
 
 /// The names of the program's type table (`Cx::type_table`), which one unit of a split build
@@ -662,6 +673,25 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
     (shared, files, copies)
 }
 
+/// The bodies of `files` divided over `n` units of about one size, the largest file first, each to
+/// the unit that has the least.  The C compiler's memory follows the size of its unit, and it still
+/// inlines between the files of one.
+fn in_parts(files: BTreeMap<String, String>, n: usize) -> BTreeMap<String, String> {
+    let mut largest: Vec<(String, String)> = files.into_iter().collect();
+    largest.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+    let mut parts = vec![String::new(); n];
+    for (_, body) in largest {
+        if let Some(least) = parts.iter_mut().min_by_key(|p| p.len()) {
+            least.push_str(&body);
+        }
+    }
+    let filled = parts.into_iter().filter(|p| !p.is_empty());
+    filled
+        .enumerate()
+        .map(|(i, body)| (format!("part {i:03}"), body))
+        .collect()
+}
+
 /// The unit each function of `bodies` is defined in, and the first line of its definition.  A
 /// function placed from its header (`SPLIT_PLACED`) is its file's unit's, as in the build that
 /// wrote that file.
@@ -755,7 +785,7 @@ fn unshared_statics(hot: &str, kept: &str) -> Vec<String> {
 fn exported_fns(
     bodies: &[&String],
     definer: &HashMap<String, usize>,
-    head_names: &HashSet<&str>,
+    head_names: &FxHashSet<&str>,
     callbacks: &HashSet<String>,
 ) -> HashSet<String> {
     let mut exported: HashSet<String> = HashSet::new();
@@ -781,7 +811,7 @@ fn exported_fns(
 /// `SPLIT_SHARED` mark is returned as it is.  The build calls [`into_units_exporting`].
 #[cfg(test)]
 pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
-    into_units_exporting(unit, runtime_end, &HashSet::new())
+    into_units_exporting(unit, runtime_end, &HashSet::new(), None)
 }
 
 /// The prototypes of the units' functions, by name, taken out of the head `past_runtime`, and
@@ -839,20 +869,83 @@ fn take_directives(head: &mut String) -> String {
     taken
 }
 
+/// `make` of each of `items`, in their order, made on up to four threads: work on the finished
+/// text, a function's or a unit's, which reads nothing another item's makes.
+pub(super) fn in_order<T: Sync, F: Fn(&T) -> String + Sync>(items: &[T], make: F) -> Vec<String> {
+    let width = if cfg!(target_family = "wasm") {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+    };
+    if width == 1 || items.len() < 2 {
+        return items.iter().map(make).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut texts: Vec<(usize, String)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..width.min(items.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(k) else {
+                            return mine;
+                        };
+                        mine.push((k, make(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
+    texts.sort_by_key(|(k, _)| *k);
+    texts.into_iter().map(|(_, text)| text).collect()
+}
+
+/// The prototypes of the `exported` functions that no line of `moved` declares, by name: a
+/// function another unit names that the head declares nowhere (a helper the writer defined
+/// before its callers, as the function-value calls are) is declared from its definition.
+fn undeclared(
+    exported: &HashSet<String>,
+    moved: &[(String, String)],
+    heads: &HashMap<String, String>,
+) -> Vec<(String, String)> {
+    let declared: HashSet<&str> = moved.iter().map(|(n, _)| n.as_str()).collect();
+    let mut out: Vec<(String, String)> = exported
+        .iter()
+        .filter(|n| !declared.contains(n.as_str()))
+        .filter_map(|n| {
+            let def = heads.get(n)?;
+            let proto = format!("{};\n", def.trim_end().trim_end_matches('{').trim_end());
+            Some((n.clone(), proto))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// [`into_units`], with the functions named in `called_elsewhere` given external linkage
 /// whether or not another unit here names them: a per-file build's unit is called from units
-/// other builds write (@PLN249 B10a).
+/// other builds write (@PLN249 B10a).  With `parts` the files share that many units ([`in_parts`]).
 pub(crate) fn into_units_exporting(
     unit: &str,
     runtime_end: &str,
     called_elsewhere: &HashSet<String>,
+    parts: Option<usize>,
 ) -> String {
     let Some(at) = unit.find(SPLIT_SHARED) else {
         return unit.to_string();
     };
+    crate::timeout::checkpoint_phase("codegen-c/units");
     let head = &unit[..at];
     let rest = &unit[at + SPLIT_SHARED.len()..];
-    let (shared, files, copies) = by_file(rest);
+    let (shared, mut files, copies) = by_file(rest);
+    if let Some(n) = parts {
+        files = in_parts(files, n);
+    }
     // The functions each unit defines, and which unit that is.  A copy is no unit's: each unit
     // that reaches it holds its own (@PLN249 B10c).
     let bodies: Vec<&String> = std::iter::once(&shared).chain(files.values()).collect();
@@ -898,20 +991,7 @@ pub(crate) fn into_units_exporting(
             .filter(|n| definer.contains_key(n.as_str()))
             .cloned(),
     );
-    // A function another unit names that the head declares nowhere (a helper the writer defined
-    // before its callers, as the function-value calls are) is declared from its definition.
-    let declared: HashSet<String> = moved.iter().map(|(n, _)| n.clone()).collect();
-    let mut synthesized: Vec<(String, String)> = exported
-        .iter()
-        .filter(|n| !declared.contains(*n))
-        .filter_map(|n| {
-            let def = heads.get(n)?;
-            let proto = format!("{};\n", def.trim_end().trim_end_matches('{').trim_end());
-            Some((n.clone(), proto))
-        })
-        .collect();
-    synthesized.sort();
-    moved.extend(synthesized);
+    moved.extend(undeclared(&exported, &moved, &heads));
     let mut stay = String::new();
     moved.retain(|(n, line)| {
         let named = head_names.contains(n.as_str());
@@ -930,8 +1010,8 @@ pub(crate) fn into_units_exporting(
     // Past the runtime, each unit carries only the head items it names (`unit_head`): a type, a
     // table or a constant changes the units that use it, not every unit.
     let items = head_items(&format!("{}{kept}", give_linkage(&stay, &exported, true)));
-    let mut out = String::new();
-    let mut put = |name: &str, body: &str, own: bool| {
+    let uses: Vec<FxHashSet<&str>> = items.iter().map(|i| identifiers(&i.text)).collect();
+    let unit = |name: &str, body: &str, own: bool| {
         let body = give_linkage(body, &exported, false);
         // In name order: the order the writer declared them follows definition numbers, which
         // change with every other file of the program (@PLN249 B8).
@@ -944,6 +1024,9 @@ pub(crate) fn into_units_exporting(
         let protos: String = called.iter().map(|(_, line)| line.as_str()).collect();
         let mut wanted = names;
         wanted.extend(identifiers(&protos));
+        let head = unit_head(&items, &uses, wanted, own);
+        let mut out =
+            String::with_capacity(hot.len() + head.len() + protos.len() + body.len() + 256);
         out.push_str(SPLIT_UNIT);
         out.push_str(name);
         out.push_str("*/\n");
@@ -951,15 +1034,19 @@ pub(crate) fn into_units_exporting(
         if own {
             out.push_str(&directives);
         }
-        out.push_str(&unit_head(&items, &wanted, own));
+        out.push_str(&head);
         out.push_str(&protos);
         out.push_str(&body);
+        out
     };
-    put("shared", &format!("{called_back}{}", with_copies[0]), true);
     // A file's unit is named by its file, so a build that reaches fewer files (one placed from
     // headers, @PLN249 B8) names the units it shares with a whole build alike.
-    for (file, body) in files.keys().zip(&with_copies[1..]) {
-        put(&format!("file {file}"), body, false);
+    let files: Vec<(&String, &String)> = files.keys().zip(&with_copies[1..]).collect();
+    let mut out = unit("shared", &format!("{called_back}{}", with_copies[0]), true);
+    for text in in_order(&files, |(file, body)| {
+        unit(&format!("file {file}"), body, false)
+    }) {
+        out.push_str(&text);
     }
     // The cold runtime, alone: it names nothing the program wrote.
     out.push_str(SPLIT_UNIT);
@@ -1046,6 +1133,23 @@ mod tests {
                 "{line} in the shared unit: {units}"
             );
         }
+    }
+
+    /// Four files over two units: the largest alone, the three others together, and no unit
+    /// where there are more units than files.
+    #[test]
+    fn files_share_the_units_of_a_shipped_build_by_size() {
+        let files = || {
+            [("a", 2), ("b", 9), ("c", 3), ("d", 2)]
+                .into_iter()
+                .map(|(f, n): (&str, usize)| (f.to_string(), f.repeat(n)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let two = in_parts(files(), 2);
+        assert_eq!(two.keys().collect::<Vec<_>>(), ["part 000", "part 001"]);
+        assert_eq!(two["part 000"], "b".repeat(9));
+        assert_eq!(two["part 001"], "cccaadd");
+        assert_eq!(in_parts(files(), 9).len(), 4);
     }
 
     #[test]
@@ -1248,8 +1352,9 @@ mod tests {
             "{:?}",
             items.iter().map(|i| &i.text).collect::<Vec<_>>()
         );
-        let uses_b: HashSet<&str> = ["lt_B"].into_iter().collect();
-        let got = unit_head(&items, &uses_b, false);
+        let uses_b: FxHashSet<&str> = ["lt_B"].into_iter().collect();
+        let uses: Vec<FxHashSet<&str>> = items.iter().map(|i| identifiers(&i.text)).collect();
+        let got = unit_head(&items, &uses, uses_b, false);
         assert!(
             got.contains("lt_A a;")
                 && got.contains("typedef struct lt_A")
@@ -1268,10 +1373,10 @@ mod tests {
             got.contains("#if defined(X)"),
             "a conditional group is in every unit: {got}"
         );
-        let none: HashSet<&str> = HashSet::new();
-        assert!(!unit_head(&items, &none, false).contains("loft_const_C"));
+        let none: FxHashSet<&str> = FxHashSet::default();
+        assert!(!unit_head(&items, &uses, none.clone(), false).contains("loft_const_C"));
         assert!(
-            unit_head(&items, &none, true).contains("LOFT_STATE loft_ref loft_const_C;"),
+            unit_head(&items, &uses, none, true).contains("LOFT_STATE loft_ref loft_const_C;"),
             "the unit that owns the state declares all of it"
         );
     }

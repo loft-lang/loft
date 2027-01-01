@@ -9,8 +9,8 @@ use super::control::{
     arm_body_is_null, ends_in_halt, give_halt_a_value, is_place, mark_forward_call,
     yields_only_null,
 };
-use super::match_arms::{EnumArm, guarded_arm, set_arm_null_typed};
-use super::match_cover::StructRow;
+use super::match_arms::{EnumArm, StructArmHead, TakenRecords, guarded_arm, set_arm_null_typed};
+use super::match_cover::{Cover, StructRow};
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set,
 };
@@ -123,6 +123,7 @@ impl Parser {
         let outer_subject = std::mem::take(&mut self.match_subject);
         let outer_arm_facts = std::mem::take(&mut self.match_arm_facts);
         let outer_root = std::mem::replace(&mut self.match_subject_root, u16::MAX);
+        let outer_place = std::mem::replace(&mut self.match_place, Value::Null);
         let mut r = self.parse_match_inner(code);
         if std::mem::replace(&mut self.match_takes_null, outer_null)
             && let Value::Block(bl) = code.unspan_mut()
@@ -145,6 +146,7 @@ impl Parser {
         let arm_facts = std::mem::replace(&mut self.match_arm_facts, outer_arm_facts);
         self.match_subject = outer_subject;
         self.match_subject_root = outer_root;
+        self.match_place = outer_place;
         if !matches!(r.base(), Type::Void | Type::Null | Type::Never) {
             self.settle_join(&arm_facts);
         } else if self.abstract_on() {
@@ -251,6 +253,7 @@ impl Parser {
             self.state_route(&format!("match_subject={shown}"));
         }
         self.match_subject_root = self.subject_place_root(&subject);
+        self.match_place = subject.clone();
         // @PLN187 — a tuple subject is inspected position by position, by its patterns; any
         // other abstract subject is read by the match itself.
         let subject_fact = std::mem::take(&mut self.operand_fact);
@@ -480,10 +483,12 @@ impl Parser {
         let mut has_wildcard = false;
         // `@FR-M-Total` over a plain struct: the unguarded patterns' fields, and whether one of
         // them takes every record.
-        let mut open_rows: Vec<StructRow> = Vec::new();
         let mut total = false;
         // A `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
         let mut null_pattern_arm = false;
+        // What the unguarded arms take, as `warn_unreachable` compares it.
+        let mut taken = TakenRecords::default();
+        let mut absent_left = subject_nullable;
         // An arm read as a catch-all only to recover from a bare lowercase name: it covers the
         // rest for the exhaustiveness check, but arms after it are not reported unreachable.
         let mut recovered_catch_all = false;
@@ -499,6 +504,7 @@ impl Parser {
         let mut next_reported = false;
         let mut arm_at = None;
         while self.arm_follows(&mut arm_at) {
+            let arm_pos = *self.lexer.peek_pos();
             if let Some(msg) = &after_total {
                 if next_reported {
                     next_reported = false;
@@ -527,21 +533,38 @@ impl Parser {
             // `Tok` one), so the wrapper is not available to test.  That costs nothing —
             // `OpRefIsNull` is well defined for any heap subject, and on one that cannot be
             // absent the arm is simply never taken, exactly like an unreachable `_`.
-            let heap_null_subject = is_struct && !synth_null_elem;
             // A plain VALUE enum spells absence in its disc byte (0 or 255), which no variant
             // takes, so its `null` arm asks `null_test` too and a variant arm never matches a
             // null.  Without it the arm-head parser read `null` as a variant name (loft#2230).
-            let value_null_subject = !is_struct && !synth_null_elem;
-            if valid_enum
-                && (synth_null_elem || heap_null_subject || value_null_subject)
-                && self.lexer.has_token("null")
-            {
-                null_pattern_arm = true;
-                self.match_takes_null = true;
+            // `@FR-P-Alt` × `@FR-M-Absent` — `null` may also stand among the arm's alternatives
+            // (`R | null`) and after a name (`w: null`).  The arm of nothing else is read here;
+            // beside a variant it is one more alternative of the arm below.
+            let (lists_null, only_null) = if valid_enum {
+                self.peek_null_alternatives()
+            } else {
+                (false, false)
+            };
+            self.match_takes_null |= lists_null;
+            if only_null {
+                let whole = self.root_capture(
+                    &subject_val,
+                    &subject_type,
+                    absent_left,
+                    &mut hoisted_bindings,
+                );
+                self.skip_null_arm_head();
+                let null_guard = self.parse_optional_guard();
+                let absent = [Cover::named("null")];
+                if after_total.is_none() {
+                    self.warn_unreachable(&taken.covers, &absent, &arm_pos);
+                }
+                absent_left &= !self.takes_absent(true, whole, null_guard.as_ref());
                 self.expect_match_arm_arrow();
                 let mut arm_body = Value::Null;
                 let arm_expected = self.match_arm_expected(&result_type);
+                let facts = self.assume_guard(null_guard.as_ref());
                 let mut arm_type = self.parse_match_arm_body(&arm_expected, &mut arm_body);
+                self.forget_facts(facts);
                 // loft#978 — every arm can deliver this match's value, so the result carries
                 // what ANY of them borrows.  A no-op on the first arm (nothing to join with);
                 // on the later ones it stops an owned arm from erasing a borrowed sibling's dep.
@@ -571,32 +594,19 @@ impl Parser {
                 // A `null` arm (disc 0) covers the synth enum's `Null` variant for
                 // exhaustiveness — disc 1 (the vestigial `Null` variant) is never
                 // produced (null is disc 0), so `null` + `Some` IS exhaustive.
-                let null_variant = self.data.variant_of(e_nr, "Null");
-                if null_variant != u32::MAX {
-                    covered.insert(null_variant);
+                if null_guard.is_none() {
+                    null_pattern_arm = true;
+                    taken.covers.extend(absent);
+                    let null_variant = self.data.variant_of(e_nr, "Null");
+                    covered.extend((null_variant != u32::MAX).then_some(null_variant));
                 }
-                // The inline element reads discriminant 0; the heap subject asks its own
-                // sentinel, and covers no variant — an absent subject is not a variant of
-                // anything, which is why exhaustiveness is untouched for it.
-                let (discs, cond) = if heap_null_subject || value_null_subject {
-                    // `null_test` is the one home for "is this absent?": a struct-enum
-                    // subject bound from an `E` slot is a sub-reference whose absence is its
-                    // discriminant, which the bare sentinel test called present, so the
-                    // match fell through every arm.
-                    let is_null = self
-                        .null_test(subject_val.clone(), &subject_type, false)
-                        .unwrap_or_else(|| {
-                            self.cl("OpRefIsNull", std::slice::from_ref(&subject_val))
-                        });
-                    (Vec::new(), Some(is_null))
-                } else {
-                    (vec![0], None)
-                };
+                let (discs, cond) =
+                    self.absent_arm_test(&subject_val, &subject_type, synth_null_elem);
                 arms.push(EnumArm {
                     discs,
                     code: arm_body,
                     tp: arm_type,
-                    guard: None,
+                    guard: null_guard,
                     bindings: Vec::new(),
                     cond,
                 });
@@ -641,11 +651,18 @@ impl Parser {
             }
             // `@FR-P-Cap` at the arm root — `whole: Rect { w, h } => …` binds the matched subject
             // beside the pattern's own names; `other: _ => …` is the catch-all that binds it.
-            let root_capture =
-                self.root_capture(&subject_val, &subject_type, &mut hoisted_bindings);
+            let root_capture = self.root_capture(
+                &subject_val,
+                &subject_type,
+                absent_left,
+                &mut hoisted_bindings,
+            );
             let arm_names = self.pattern_names.clone();
             // `@FR-G-Pat-Group` — `(A | B) =>`: the parentheses group the arm's alternatives.
             let grouped = self.lexer.has_token("(");
+            if lists_null {
+                self.skip_null_patterns();
+            }
             let Some(first_ident) = self.lexer.has_identifier() else {
                 if !self.first_pass {
                     diagnostic!(
@@ -716,6 +733,7 @@ impl Parser {
                     || matches!(result_type.base(), Type::Integer(_) | Type::Single))
                 .then(|| result_type.clone());
                 let (arm, is_exhaustive) = self.parse_match_wildcard_arm(&mut result_type);
+                absent_left &= !self.takes_absent(false, root_capture, arm.guard.as_ref());
                 recovered_catch_all |= recovering;
                 let is_exhaustive = is_exhaustive && !recovering;
                 if before.is_some_and(|b| !b.is_equal(&result_type)) {
@@ -832,13 +850,25 @@ impl Parser {
                         );
                     }
                 }
-                let (mut struct_arms, exhaustive) = self.parse_match_struct_arm(
-                    e_nr,
-                    &subject_val,
+                let absent = lists_null.then(|| {
+                    self.absent_arm_test(&subject_val, &subject_type, false)
+                        .1
+                        .unwrap_or(Value::Boolean(false))
+                });
+                let (mut struct_arms, null_arm, exhaustive) = self.parse_match_struct_arm(
+                    StructArmHead {
+                        e_nr,
+                        subject: &subject_val,
+                        absent,
+                        grouped,
+                        at: after_total.is_none().then_some(&arm_pos),
+                    },
                     &mut result_type,
                     &mut hoisted_bindings,
-                    &mut open_rows,
+                    &mut taken,
                 );
+                null_pattern_arm |= taken.null;
+                absent_left &= !taken.null;
                 total |= exhaustive;
                 // `@FR-M-Absent` (@C210): an absent subject matches `null` and `_` only.  A pattern with no
                 // literal field takes every `R`, and over an `R?` the absent one is no `R`: each
@@ -865,6 +895,9 @@ impl Parser {
                     has_wildcard = exhaustive;
                 }
                 arms.extend(struct_arms);
+                if subject_nullable || !exhaustive {
+                    arms.extend(null_arm);
+                }
                 self.match_arm_separator();
                 // @FR-M-Wild — a pattern with no literal field matches every struct, so an arm
                 // written after it can never be selected: say so, as the `_` arm does, and keep
@@ -991,12 +1024,20 @@ impl Parser {
             // `|` and the multi-pattern loop below takes it with its bindings (`@FR-P-Multi`,
             // where `|` and `,` are the same separator).
             let mut all_discs = vec![disc];
+            // The variants the arm's patterns take whole: they count only where no guard follows.
+            let mut whole_variants: Vec<u32> = Vec::new();
+            // `@FR-M-Total` — what each of the arm's patterns takes, a column for each field.
+            let mut arm_rows: Vec<(u32, StructRow)> =
+                vec![(variant_def_nr, self.peek_struct_row(variant_def_nr))];
             loop {
                 let before_or = self.lexer.link();
                 if !self.lexer.has_token("|") {
                     break;
                 }
                 self.refuse_later_alternative_name(&subject_type);
+                if lists_null && self.lexer.has_token("null") {
+                    continue;
+                }
                 let Some(first_or) = self.lexer.has_identifier() else {
                     if !self.first_pass {
                         diagnostic!(self.lexer, Level::Error, "expect variant name after '|'");
@@ -1061,10 +1102,8 @@ impl Parser {
                         0
                     };
                     all_discs.push(next_disc);
-                    // Each or-pattern variant counts for exhaustiveness.
-                    if !self.first_pass {
-                        covered.insert(next_def_nr);
-                    }
+                    whole_variants.push(next_def_nr);
+                    arm_rows.push((next_def_nr, StructRow::new()));
                 }
             }
 
@@ -1072,12 +1111,7 @@ impl Parser {
             let mut arm_stmts: Vec<Value> = Vec::new();
             let mut field_conditions: Vec<Value> = Vec::new();
             let mut name_aliases: Vec<(String, Option<u16>)> = Vec::new();
-            // `@FR-M-Total` — what each of the arm's patterns takes, a column for each field.
-            let mut arm_rows: Vec<(u32, StructRow)> = Vec::new();
             if is_struct && self.lexer.peek_token("{") {
-                if !self.first_pass {
-                    arm_rows.push((variant_def_nr, self.peek_struct_row(variant_def_nr)));
-                }
                 self.parse_match_enum_field_bindings(
                     variant_def_nr,
                     &pattern_name,
@@ -1099,11 +1133,9 @@ impl Parser {
             // reads them.  A name some pattern lacks is `τ?` (`@FR-P-Alt-Diff`).
             // Emitted as one `if disc==Vi { binds_i; body }` branch per pattern —
             // identical to hand-expanding into separate single-pattern arms.
-            let mut multi_branches: Vec<(i32, Vec<Value>, Vec<Value>)> = Vec::new();
-            // The variants this arm's EXTRA patterns marked covered, so a guard parsed after
-            // them can take the marks back (`@FR-M-Total`: a guarded arm covers nothing).
-            let mut multi_covered: Vec<u32> = Vec::new();
-            if (self.lexer.peek_token(",") || self.lexer.peek_token("|"))
+            // (The `null` of such an arm is the pattern without a variant.)
+            let mut multi_branches: Vec<(Option<i32>, Vec<Value>, Vec<Value>)> = Vec::new();
+            if (self.lexer.peek_token(",") || self.lexer.peek_token("|") || lists_null)
                 && valid_enum
                 && e_nr != u32::MAX
             {
@@ -1121,6 +1153,9 @@ impl Parser {
                         break; // dangling comma / trailing arm separator
                     }
                     self.refuse_later_alternative_name(&subject_type);
+                    if lists_null && self.lexer.has_token("null") {
+                        continue;
+                    }
                     let Some(vid) = self.lexer.has_identifier() else {
                         if !self.first_pass {
                             diagnostic!(
@@ -1155,10 +1190,8 @@ impl Parser {
                     self.pattern_names.clone_from(&arm_names);
                     let mut stmts_i: Vec<Value> = Vec::new();
                     let mut conds_i: Vec<Value> = Vec::new();
+                    arm_rows.push((ev, self.peek_struct_row(ev)));
                     let names_i = if self.lexer.peek_token("{") {
-                        if !self.first_pass {
-                            arm_rows.push((ev, self.peek_struct_row(ev)));
-                        }
                         self.parse_multi_pattern_extra_bindings(
                             ev,
                             &vname,
@@ -1176,10 +1209,20 @@ impl Parser {
                     // toward exhaustiveness, exactly like the `|` or-pattern arm.
                     // A pattern with a field sub-pattern can fail on its field, so, like a
                     // guarded arm, it covers nothing (`@FR-M-Total`).
-                    if !self.first_pass && conds_i.is_empty() && covered.insert(ev) {
-                        multi_covered.push(ev);
+                    if conds_i.is_empty() {
+                        whole_variants.push(ev);
                     }
-                    multi_branches.push((disc, stmts_i, conds_i));
+                    multi_branches.push((Some(disc), stmts_i, conds_i));
+                }
+                // `null` binds none of the names; where there are none and nothing is tested,
+                // it is one more value of the first pattern's own test.
+                if lists_null
+                    && !(multi_branches.is_empty()
+                        && arm_stmts.is_empty()
+                        && field_conditions.is_empty())
+                {
+                    branch_names.push(HashSet::new());
+                    multi_branches.push((None, Vec::new(), Vec::new()));
                 }
                 // `@FR-P-Multi` is `@FR-P-Alt` at arm granularity, so `@FR-P-Alt-Diff` holds: a
                 // name some listed pattern does not bind is `τ?`, and reads null when that
@@ -1214,7 +1257,7 @@ impl Parser {
                 self.lexer.token(")");
             }
             // `w: A | B` names whichever variant matched, so it is proven to hold neither.
-            if all_discs.len() + multi_branches.len() > 1
+            if (all_discs.len() + multi_branches.len() > 1 || lists_null)
                 && let Some(v) = root_capture
             {
                 self.capture_variant.remove(&v);
@@ -1229,33 +1272,43 @@ impl Parser {
             // subject ends the proof as it ends a guard's.
             let arm_facts = self.fact_mark();
             if preamble.is_none()
+                && !lists_null
                 && is_struct
                 && valid_enum
                 && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_VARIANT_PROOF").is_some())
             {
                 let mut discs = all_discs.clone();
-                discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
+                discs.extend(multi_branches.iter().filter_map(|(d, _, _)| *d));
                 self.prove_variant(place.clone(), discs);
             }
             let guard_opt = self.parse_optional_guard();
             // The guard alone, before the field conditions join it: it holds whichever
             // pattern matched, so it is what the body may assume.
             let user_guard = guard_opt.clone();
+            let arm_covers: Vec<Cover> = arm_rows
+                .iter()
+                .map(|(v, row)| Cover::Named(self.data.def(*v).name().to_string(), row.clone()))
+                .chain(lists_null.then(|| Cover::named("null")))
+                .collect();
+            if after_total.is_none() {
+                self.warn_unreachable(&taken.covers, &arm_covers, &arm_pos);
+            }
+            // `@FR-M-Total` — a guard can say no, so a guarded arm covers none of its variants and
+            // makes no later arm unreachable.
             if user_guard.is_none() {
+                null_pattern_arm |= lists_null;
                 variant_rows.extend(arm_rows);
+                taken.covers.extend(arm_covers);
+                if !self.first_pass {
+                    covered.extend(whole_variants);
+                }
             }
             // @FR-P-Guard × @FR-P-Multi, @C162 — a guard on a multi-pattern arm is asked of each
             // listed pattern that matches, in order: each extra pattern's branch below carries a
             // clone of it, run after that branch's own bindings, so a guard that rejects the
             // first pattern's bindings lets the next pattern try.  It was refused ("not yet supported") while the
-            // two rules it composes were each implemented.  A guard can reject, so the arm
-            // covers none of its variants — the extra patterns' coverage marks come back out.
+            // two rules it composes were each implemented.
             let multi_guard = guard_opt.clone().filter(|_| !multi_branches.is_empty());
-            if multi_guard.is_some() {
-                for ev in multi_covered.drain(..) {
-                    covered.remove(&ev);
-                }
-            }
             // L2: combine field sub-pattern conditions with the explicit guard (if any).
             let guard_opt = if field_conditions.is_empty() {
                 guard_opt
@@ -1276,37 +1329,10 @@ impl Parser {
                 Some(combined)
             };
 
-            // Duplicate arm detection.
-            // Guarded arms don't count as covering the variant for exhaustiveness.
-            //
-            // @FR-M-Match — selection takes the FIRST arm whose pattern matches, so a variant
-            // named twice makes the later arm dead; that is what `covered` reports.
-            // @FR-M-Total — and it is the same set that decides coverage, which is why the
-            // guarded arm is excluded from BOTH: a guard can reject, so a guarded arm neither
-            // covers its variant nor makes a later one unreachable.  One test, one insertion,
-            // so the two answers cannot drift apart.
+            // `@FR-M-Total` — the first pattern covers its variant where neither a guard nor a
+            // field sub-pattern can say no.
             if guard_opt.is_none() {
-                if covered.contains(&variant_def_nr) {
-                    if !self.first_pass {
-                        diagnostic!(
-                            self.lexer,
-                            Level::Warning,
-                            code = "unreachable-match-arm",
-                            "unreachable arm: {} already matched",
-                            pattern_name
-                        );
-                        self.lexer.fix_last(crate::diagnostics::Fix {
-                            kind: crate::diagnostics::FixKind::Mechanical,
-                            title: "delete the arm — an earlier one already matches".to_string(),
-                            condition: None,
-                            edit: None,
-                            concept: "pattern matching",
-                            concept_ref: "@F29",
-                        });
-                    }
-                } else {
-                    covered.insert(variant_def_nr);
-                }
+                covered.insert(variant_def_nr);
             }
 
             self.expect_match_arm_arrow();
@@ -1319,18 +1345,20 @@ impl Parser {
             let mut arm_body = Value::Null;
             let arm_expected = self.match_arm_expected(&result_type);
             let facts = self.assume_guard(user_guard.as_ref());
+            absent_left &= !self.takes_absent(lists_null, root_capture, user_guard.as_ref());
             // `@FR-N-Guard` × `@FR-E-Is` — the arm runs only where the subject holds one of the
             // variants its patterns name, as `if s is V { … }` does: a field only those variants
             // declare is read in the arm without asking which one (P17-N1).  A subject bound to
             // a temp has no name the body can read; a write to the subject ends the proof as it
             // ends a guard's.
             if preamble.is_none()
+                && !lists_null
                 && is_struct
                 && valid_enum
                 && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_VARIANT_PROOF").is_some())
             {
                 let mut discs = all_discs.clone();
-                discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
+                discs.extend(multi_branches.iter().filter_map(|(d, _, _)| *d));
                 self.prove_variant(place.clone(), discs);
             }
             let mut arm_type = self.parse_match_arm_body(&arm_expected, &mut arm_body);
@@ -1415,19 +1443,35 @@ impl Parser {
                 )
             };
 
+            let absent = lists_null.then(|| {
+                let (discs, cond) =
+                    self.absent_arm_test(&subject_val, &subject_type, synth_null_elem);
+                cond.unwrap_or_else(|| self.any_disc_test(&disc_expr, &discs))
+            });
+            let cond = absent
+                .clone()
+                .filter(|_| multi_extra.is_none())
+                .map(|absent| {
+                    let named = self.any_disc_test(&disc_expr, &all_discs);
+                    v_if(absent, Value::Boolean(true), named)
+                });
             arms.push(EnumArm {
                 discs: all_discs,
                 code: arm_code,
                 tp: arm_type,
                 guard: guard_opt,
                 bindings: binding_stmts,
-                cond: None,
+                cond,
             });
             // @PLN35 Phase 3: emit one arm per EXTRA listed pattern, each binding
             // the shared slots from its own variant offsets then running a CLONE of
             // the arm body — the hand-expanded form the single arm above equals.
             if let Some((body, tp)) = multi_extra {
                 for (disc, stmts_i, conds_i) in multi_branches {
+                    let (discs, cond) = match disc {
+                        Some(disc) => (vec![disc], None),
+                        None => (Vec::new(), absent.clone()),
+                    };
                     // #673 — the clone carries the FIRST pattern's `text` payload
                     // write-backs, but this branch binds the shared slots from its own
                     // variant's offsets.  Retarget the write-backs to the place this
@@ -1445,12 +1489,12 @@ impl Parser {
                         let mut guard_i = guard.clone();
                         self.retarget_text_payload_writes(&mut guard_i, &stmts_i);
                         arms.push(EnumArm {
-                            discs: vec![disc],
+                            discs,
                             code: body_i,
                             tp: tp.clone(),
                             guard: Some(guard_i),
                             bindings: stmts_i,
-                            cond: None,
+                            cond,
                         });
                         continue;
                     }
@@ -1462,12 +1506,12 @@ impl Parser {
                         v_block(ops, tp.clone(), "match_arm")
                     };
                     arms.push(EnumArm {
-                        discs: vec![disc],
+                        discs,
                         code: code_i,
                         tp: tp.clone(),
                         guard: None,
                         bindings: Vec::new(),
-                        cond: None,
+                        cond,
                     });
                 }
             }
@@ -1586,13 +1630,7 @@ impl Parser {
                 let cmp = if let Some(c) = &arm.cond {
                     c.clone()
                 } else {
-                    let mut cmp =
-                        self.cl("OpEqInt", &[disc_expr.clone(), Value::Int(arm.discs[0])]);
-                    for &d in &arm.discs[1..] {
-                        let next = self.cl("OpEqInt", &[disc_expr.clone(), Value::Int(d)]);
-                        cmp = v_if(cmp, Value::Boolean(true), next);
-                    }
-                    cmp
+                    self.any_disc_test(&disc_expr, &arm.discs)
                 };
                 chain = match &arm.guard {
                     Some(guard) => guarded_arm(
@@ -1647,7 +1685,7 @@ impl Parser {
             self.absent_subject_matches.push(match_pos);
         }
         let hole = if is_plain_struct && !has_wildcard && !total && !recovered_catch_all {
-            self.struct_hole(&open_rows, e_nr)
+            self.struct_hole(&taken.rows, e_nr)
         } else {
             None
         };
@@ -2216,6 +2254,7 @@ impl Parser {
         &mut self,
         subject_val: &Value,
         subject_type: &Type,
+        absent: bool,
         hoisted: &mut Vec<Value>,
     ) -> Option<u16> {
         let name = self.lexer.peek_named_arg()?;
@@ -2224,7 +2263,119 @@ impl Parser {
         }
         self.lexer.has_identifier();
         self.lexer.token(":");
-        self.bind_root_capture(&name, subject_val, subject_type, hoisted)
+        let held = if absent && (self.at_wildcard() || self.peek_null_alternatives().0) {
+            Type::optional(subject_type.clone())
+        } else {
+            subject_type.clone()
+        };
+        self.bind_root_capture(&name, subject_val, &held, hoisted)
+    }
+
+    /// `@FR-P-Alt` × `@FR-M-Absent` — is `null` among the patterns of the arm at the cursor
+    /// (`R | null`, `w: null`, `(null | R)`), and is there no other pattern?  Looks ahead and
+    /// puts the cursor back.
+    pub(super) fn peek_null_alternatives(&mut self) -> (bool, bool) {
+        let at = self.lexer.link();
+        if self.lexer.peek_named_arg().is_some() {
+            self.lexer.has_identifier();
+            self.lexer.token(":");
+        }
+        self.lexer.has_token("(");
+        let mut lists = false;
+        let mut only = true;
+        loop {
+            if self.lexer.has_token("null") {
+                lists = true;
+            } else {
+                only = false;
+            }
+            self.lexer.recover_to(&["|", ",", ")", "=>", "if"]);
+            if !self.lexer.has_token("|") && !self.lexer.has_token(",") {
+                break;
+            }
+        }
+        self.lexer.revert(at);
+        (lists, lists && only)
+    }
+
+    /// Reads the `null` patterns at the cursor, each with the separator after it.
+    pub(super) fn skip_null_patterns(&mut self) {
+        while self.lexer.has_token("null") {
+            if !self.lexer.has_token("|") && !self.lexer.has_token(",") {
+                break;
+            }
+        }
+    }
+
+    /// Reads the head of an arm that takes the absent subject alone: `null`, `(null)`.
+    pub(super) fn skip_null_arm_head(&mut self) {
+        let grouped = self.lexer.has_token("(");
+        self.skip_null_patterns();
+        if grouped {
+            self.lexer.token(")");
+        }
+    }
+
+    /// The test of an enum's or a record's `null` arm, as its discriminants or as a condition.  A
+    /// slot that holds the value inline (`inline`) reads discriminant 0; any other subject asks
+    /// its own null, through `null_test`, the one home for "is this absent?": a struct-enum
+    /// subject bound from an `E` slot is a sub-reference whose absence is its discriminant, which
+    /// the bare sentinel test called present.
+    fn absent_arm_test(
+        &mut self,
+        subject: &Value,
+        tp: &Type,
+        inline: bool,
+    ) -> (Vec<i32>, Option<Value>) {
+        if inline {
+            return (vec![0], None);
+        }
+        let is_null = self
+            .null_test(subject.clone(), tp, false)
+            .unwrap_or_else(|| self.cl("OpRefIsNull", std::slice::from_ref(subject)));
+        (Vec::new(), Some(is_null))
+    }
+
+    /// Is the discriminant one of `discs`?
+    fn any_disc_test(&mut self, disc_expr: &Value, discs: &[i32]) -> Value {
+        let mut any = self.cl("OpEqInt", &[disc_expr.clone(), Value::Int(discs[0])]);
+        for &d in &discs[1..] {
+            let next = self.cl("OpEqInt", &[disc_expr.clone(), Value::Int(d)]);
+            any = v_if(any, Value::Boolean(true), next);
+        }
+        any
+    }
+
+    /// Does the pattern at the cursor take every value (`_`)?
+    pub(super) fn at_wildcard(&self) -> bool {
+        matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
+    }
+
+    /// `@FR-N-Match` — the name a catch-all gives a match's subject.  `absent` says that the
+    /// subject may be null and that no arm before this one took the null: the name then holds
+    /// what the subject holds, a `τ?`.  Behind a `null` arm it is a `τ`.
+    pub(super) fn subject_binding(&mut self, name: &str, tp: &Type, absent: bool) -> u16 {
+        if absent {
+            self.pattern_binding(name, &Type::optional(tp.clone()))
+        } else {
+            self.pattern_binding(name, tp)
+        }
+    }
+
+    /// Does an arm take the absent subject, so that a later catch-all's name is a `τ`?  A `null`
+    /// arm does, and so does a name of the whole subject under `if x == null`: where that guard
+    /// fails the subject is present (`@FR-N-Guard`).  Any other guard may refuse the null.
+    pub(super) fn takes_absent(
+        &self,
+        null_head: bool,
+        whole: Option<u16>,
+        guard: Option<&Value>,
+    ) -> bool {
+        match (guard, whole) {
+            (None, _) => null_head,
+            (Some(g), Some(v)) => self.narrowings_from_condition(g).contains(&(v, false)),
+            (Some(_), None) => false,
+        }
     }
 
     /// Binds `name` to the matched subject itself — the binding half of [`Self::root_capture`].
@@ -2238,6 +2389,7 @@ impl Parser {
         let v = self.pattern_binding(name, subject_type);
         if v != u16::MAX {
             self.vars.defined(v);
+            self.mark_capture_view(v);
             // A record subject is bound through the projection node a view is spelled as
             // (`s = o.inner`, `@FR-R-CopyView`'s `OpGetField(a, 0)`): a plain `Set` from a
             // record variable is a COPY at codegen (`@FR-B-Copy`), and the capture is a view.
@@ -2345,19 +2497,44 @@ impl Parser {
         self.lexer.token("}");
     }
 
+    /// What a plain struct's arm takes, warned about where earlier arms took all of it and kept for
+    /// the arms after it where no guard may refuse it.
+    fn note_taken_records(
+        &mut self,
+        mut rows: Vec<StructRow>,
+        head: &StructArmHead,
+        guarded: bool,
+        taken: &mut TakenRecords,
+    ) {
+        let covers: Vec<Cover> = rows
+            .iter()
+            .map(|row| Cover::Named("_".to_string(), row.clone()))
+            .chain(head.absent.is_some().then(|| Cover::named("null")))
+            .collect();
+        if let Some(at) = head.at {
+            self.warn_unreachable(&taken.covers, &covers, at);
+        }
+        if !guarded {
+            taken.null |= head.absent.is_some();
+            taken.covers.extend(covers);
+            taken.rows.append(&mut rows);
+        }
+    }
+
     /// Parse a plain-struct match arm (field bindings + body).
     /// Returns the arm — one per listed pattern (`@FR-P-Multi`: `P { x: 0, y: v } | P { x: v,
-    /// y: 0 } => v`) — and whether it is exhaustive.  The first pattern's bindings are hoisted
+    /// y: 0 } => v`) — then the arm of a `null` among them, and whether the patterns of the
+    /// record are exhaustive.  The first pattern's bindings are hoisted
     /// ahead of the chain as before; each further pattern is its own arm that runs its bindings,
     /// linked into the first one's slots, ahead of a clone of the body.
     fn parse_match_struct_arm(
         &mut self,
-        e_nr: u32,
-        subject_val: &Value,
+        head: StructArmHead,
         result_type: &mut Type,
         hoisted_bindings: &mut Vec<Value>,
-        open_rows: &mut Vec<StructRow>,
-    ) -> (Vec<EnumArm>, bool) {
+        taken: &mut TakenRecords,
+    ) -> (Vec<EnumArm>, Option<EnumArm>, bool) {
+        let (e_nr, subject_val) = (head.e_nr, head.subject);
         let mut field_conditions: Vec<Value> = Vec::new();
         let first_names = self.pattern_binds_pending.len();
         let mut first_binds: Vec<Value> = Vec::new();
@@ -2369,9 +2546,10 @@ impl Parser {
             &mut field_conditions,
         );
         let struct_name = self.data.def(e_nr).name().to_string();
-        let alternatives = self.parse_pattern_alternatives(
+        let mut alternatives = self.parse_pattern_alternatives(
             first_names,
             &mut first_binds,
+            head.absent.is_some(),
             |p| {
                 let at = p.lexer.link();
                 let named = p.lexer.has_identifier().is_some_and(|id| id == struct_name);
@@ -2385,13 +2563,14 @@ impl Parser {
                 p.parse_struct_pattern_fields(e_nr, subject_val, binds, conds);
             },
         );
+        if head.grouped {
+            self.lexer.token(")");
+        }
         // @FR-P-Guard — `S { x } if x > 0 =>`: the guard reads the pattern's bindings and is
         // ANDed onto the pattern's own tests below, so a false guard fails the arm and
         // selection moves on, exactly as on an enum arm.
         let user_guard = self.parse_optional_guard();
-        if user_guard.is_none() {
-            open_rows.append(&mut rows);
-        }
+        self.note_taken_records(rows, &head, user_guard.is_some(), taken);
         self.expect_match_arm_arrow();
         let mut arm_code = Value::Null;
         let arm_expected = self.match_arm_expected(result_type);
@@ -2424,35 +2603,30 @@ impl Parser {
                 bindings: Vec::new(),
                 cond: None,
             };
-            return (vec![arm], exhaustive);
+            return (vec![arm], None, exhaustive);
         }
         // Several patterns write the same slots, so none is hoisted: each pattern's arm runs
         // its OWN bindings, then its literal-field test, then a clone of the body.
         let pattern_arm = |binds: Vec<Value>, guard: Option<Value>| {
-            if let Some(g) = guard {
-                // `cond: true` takes the chain's tested path, which runs `bindings` before the
-                // guard.
-                EnumArm {
-                    discs: vec![],
-                    code: v_block(vec![arm_code.clone()], arm_type.clone(), "struct_match"),
-                    tp: result_type.clone(),
-                    guard: Some(g),
-                    bindings: binds,
-                    cond: Some(Value::Boolean(true)),
-                }
+            // `cond: true` takes the chain's tested path, which runs `bindings` before the guard.
+            let (stmts, bindings) = if guard.is_some() {
+                (vec![arm_code.clone()], binds)
             } else {
-                let mut stmts = binds;
-                stmts.push(arm_code.clone());
-                EnumArm {
-                    discs: vec![],
-                    code: v_block(stmts, arm_type.clone(), "struct_match"),
-                    tp: result_type.clone(),
-                    guard: None,
-                    bindings: Vec::new(),
-                    cond: None,
-                }
+                ([binds, vec![arm_code.clone()]].concat(), Vec::new())
+            };
+            EnumArm {
+                discs: vec![],
+                code: v_block(stmts, arm_type.clone(), "struct_match"),
+                tp: result_type.clone(),
+                cond: guard.is_some().then_some(Value::Boolean(true)),
+                guard,
+                bindings,
             }
         };
+        let null_arm = head.absent.and_then(|absent| {
+            let (binds, _) = alternatives.pop()?;
+            Some(pattern_arm(binds, and_all(vec![absent])))
+        });
         let mut arms = vec![pattern_arm(first_binds, guard)];
         for (binds_i, conds_i) in alternatives {
             if exhaustive {
@@ -2462,7 +2636,7 @@ impl Parser {
             exhaustive = guard_i.is_none();
             arms.push(pattern_arm(binds_i, guard_i));
         }
-        (arms, exhaustive)
+        (arms, null_arm, exhaustive)
     }
 
     /// The element reads a tuple VALUE read takes over a `&(…)` binding, with the element
@@ -2674,6 +2848,11 @@ impl Parser {
             self.name_capture(name, v);
             self.pattern_binds_pending
                 .push((name.to_string(), (before != u16::MAX).then_some(before)));
+            // A record captured is a place in the subject (`@FR-P-Cap-View`); a `..rest` list is
+            // built apart, so only the capture of a whole list is marked, where it is made.
+            if matches!(tp.base(), Type::Reference(_, _)) {
+                self.mark_capture_view(v);
+            }
         }
         v
     }

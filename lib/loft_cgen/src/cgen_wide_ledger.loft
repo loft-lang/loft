@@ -62,6 +62,7 @@ pub fn held(b: ir::Bundle, fns: vector<integer>, entries: &hash<WideEntry[key]>,
       continue;
     }
     def = b.data.definitions[d]!;
+    def_body = b.data.bodies[d]!;
     if !def.width32 {
       continue;
     }
@@ -70,7 +71,7 @@ pub fn held(b: ir::Bundle, fns: vector<integer>, entries: &hash<WideEntry[key]>,
       rcls = if rdecl == 0 { "undeclared" } else { "declared" };
       add_entry(entries, keys, def.name, rcls, "the result");
     }
-    for v in def.variables.variables {
+    for v in def_body.variables.variables {
       vdecl = wide_by_declaration(v.type_def[0] ?? ir::TyVoid);
       if vdecl >= 0 {
         made = v.name.starts_with("_") || v.name.find("#") != null;
@@ -292,9 +293,13 @@ pub fn crossings(program: text) -> text {
   render_entries(entries, keys)
 }
 
+pub fn active() -> boolean {
+  (env_variable("LOFT_WIDTH") ?? "") == "32" && (env_variable("LOFT_WIDE_LEDGER") ?? "") != ""
+}
+
 // Write the 32-bit wide ledger to `LOFT_WIDE_LEDGER` when `LOFT_WIDTH=32`.
 pub fn write(b: ir::Bundle, fns: vector<integer>, program: text) {
-  if (env_variable("LOFT_WIDTH") ?? "") != "32" {
+  if !active() {
     return;
   }
   path = env_variable("LOFT_WIDE_LEDGER") ?? "";

@@ -11,8 +11,8 @@
 //! file is then built with the file it calls ([`super::OTHER_FILE`]).
 
 use super::{
-    Body, DefType, Effect, Follow, Handed, HashSet, Kinds, Level, Ops, Parser, PlaceStep, Stopped,
-    Value, enabled, spelled, written_params,
+    Body, DefType, Effect, Follow, Given, Handed, HashSet, Kinds, Level, Ops, Parser, PlaceStep,
+    Stopped, Value, enabled, spelled, written_params,
 };
 use crate::scopes::{FACT_LIST_FORM, FACT_WALK_EFFECTS, placed_fact};
 
@@ -47,13 +47,14 @@ impl Parser {
             return None;
         };
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         let list = first_list(h).filter(|l| usize::from(l.param) < written_params(def))?;
-        if matches!(def.code.unspan(), Value::Null) {
+        if matches!(def_body.code.unspan(), Value::Null) {
             return (self.placed_list_form(d, &list).is_some()
                 && self.moves_no_other_list(d, h, &list))
             .then_some(list);
         }
-        let none = vec![None; def.attributes().len()];
+        let none = Given::nothing(def.attributes().len());
         let of = |h: &Handed| {
             let below = Handed {
                 conds: Vec::new(),
@@ -117,6 +118,7 @@ impl Parser {
             moves: true,
             ends: has('e'),
             takes: at.is_some() && at == written,
+            by_handed: false,
             shifts: if has('2') { 2 } else { 1 },
             kinds: Kinds {
                 insert: has('i'),
@@ -152,27 +154,28 @@ impl Parser {
         .filter_map(|(on, c)| on.then_some(c))
         .collect();
         let def = self.data.def(d);
-        let none = vec![None; def.attributes().len()];
-        let takes = |at: i32, numbers: &[Option<i32>]| {
+        let def_body = self.data.body(d);
+        let none = Given::nothing(def.attributes().len());
+        let takes = |at: i32, given: &Given| {
             let mut h = Handed {
                 below: list.below.clone(),
                 conds: Vec::new(),
                 ..*list
             };
             h.below.levels[0].written = Some(at);
-            self.callee_effect(d, numbers, &[h], &mut HashSet::new())
+            self.callee_effect(d, given, &[h], &mut HashSet::new())
                 .is_ok_and(|e| e.takes)
         };
         let mut at = String::new();
         // A number no program is likely to write stands for the argument.
         for p in 0..written_params(def) {
             let mut given = none.clone();
-            given[p] = Some(i32::MAX - 1);
+            given.numbers[p] = Some(i32::MAX - 1);
             if at.is_empty() && takes(i32::MAX - 1, &given) {
                 at = format!(" @{p}");
             }
         }
-        def.code.walk(&mut |n| {
+        def_body.code.walk(&mut |n| {
             if let Value::Call(op, args) = n
                 && self.op_name(*op) == "OpRemoveVector"
                 && let Some(k) = args.get(2).and_then(|k| match k.unspan() {
@@ -193,9 +196,10 @@ impl Parser {
     /// The lists in plain fields of a parameter that the body of `d` moves itself.
     fn own_moved_lists(&self, d: u32, body: &Body) -> Vec<Handed> {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         let first = written_params(def);
         let mut out: Vec<Handed> = Vec::new();
-        def.code.walk(&mut |n| {
+        def_body.code.walk(&mut |n| {
             let Value::Call(op, args) = n else { return };
             if !matches!(
                 self.op_name(*op),
@@ -204,7 +208,7 @@ impl Parser {
                 return;
             }
             let place = (args.first())
-                .and_then(|list| self.replace_place_in(&def.variables, list))
+                .and_then(|list| self.replace_place_in(&def_body.variables, list))
                 .and_then(|p| Self::past_names(&p, body))
                 .map(|(p, _)| p);
             let Some(place) = place else { return };
@@ -224,6 +228,7 @@ impl Parser {
                         pos,
                         index: Some(u16::MAX - 1),
                         keys: Vec::new(),
+                        row: u16::MAX,
                         written: None,
                     }],
                 },
@@ -237,7 +242,7 @@ impl Parser {
         out
     }
 
-    /// In a per-file build: the forms of each function of a file read here that another file can
+    /// In a per-file build: the forms (and [`Self::make_link_forms`]) of each function of a file read here that another file can
     /// call, whether a caller asks for them or not.
     pub(crate) fn make_list_forms(&mut self) {
         if !self.data.per_file || !enabled() {
@@ -248,17 +253,19 @@ impl Parser {
         };
         for d in 0..self.data.definitions() {
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             if !matches!(def.def_type, DefType::Function)
-                || def.variables.done
-                || matches!(def.code.unspan(), Value::Null)
+                || def_body.variables.done
+                || matches!(def_body.code.unspan(), Value::Null)
                 || !def.type_params.is_empty()
                 || def.is_made_for_calls()
                 || !self.data.callable_elsewhere(d)
             {
                 continue;
             }
-            let body = self.body_facts(&def.variables, &def.code);
-            let none = vec![None; def.attributes().len()];
+            let body = self.body_facts(&def_body.variables, &def_body.code);
+            let none = Given::nothing(def.attributes().len());
+            self.make_link_forms(d, ops);
             for list in self.own_moved_lists(d, &body) {
                 let of = std::slice::from_ref(&list);
                 let Ok(e) = self.callee_effect(d, &none, of, &mut HashSet::new()) else {
@@ -274,6 +281,13 @@ impl Parser {
     /// The form of `d` that follows an element of `list`, made where it is not there yet.
     pub(super) fn list_form(&mut self, d: u32, list: &Handed, ops: Ops) -> u32 {
         let name = self.list_form_name(d, list);
-        self.form_named(d, &name, std::slice::from_ref(list), &list.below, 0, ops)
+        self.form_named(
+            d,
+            &name,
+            std::slice::from_ref(list),
+            &list.below,
+            (0, &[]),
+            ops,
+        )
     }
 }

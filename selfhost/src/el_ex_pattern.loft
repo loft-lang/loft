@@ -457,11 +457,27 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
   }
   plain = el::def(e, sed).def_type == el::DT_STRUCT;
   branches: vector<el_ex_match::AltBranch> = [];
+  // `@FR-M-Absent`: `null` among the alternatives takes the absent value, and every other one of a
+  // struct then asks that the value is there, as a variant's tag does by itself.
+  absent_listed = len([for it in items if el_ex_match::pat_is_null(e, it) { 1 }]) > 0;
+  held_tp = if absent_listed && !(elm is TyOptional) { ir::TyOptional { inner: elm } } else { elm };
+  is_absent = if plain { el::cl(e, "OpRefIsNull", [at]) } else if absent_listed { null_pattern_test(e, vars, at, elm) } else { ir::NdBoolean { b: false } };
   for it in items {
     br = el_ex_match::AltBranch { discs: [], caps: [], tests: [] };
     cap = "";
     pn = it;
     match e.p.nodes[it] { PCap { name, pat } => { cap = name; pn = pat ?? -1; }, _ => {} }
+    if pn >= 0 && (e.p.nodes[pn] is PNull) {
+      br.tests += [is_absent];
+      if cap != "" {
+        br.caps += [el_ex_match::AltCap { name: cap, pos: 0, vd: -1, fa: -1, ft: el_types::with_deps(held_tp, if src >= 0 { [src] } else { [] }) }];
+      }
+      branches += [br];
+      continue;
+    }
+    if plain && absent_listed {
+      br.tests += [el::cl(e, "OpNot", [is_absent])];
+    }
     vname = "";
     vfields: vector<integer> = [];
     match e.p.nodes[pn] {
@@ -493,7 +509,7 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
       vd = el::variant_of(e, sed, vname);
     }
     if cap != "" {
-      br.caps += [el_ex_match::AltCap { name: cap, pos: 0, vd: vd, fa: -1, ft: el_types::with_deps(elm, if src >= 0 { [src] } else { [] }) }];
+      br.caps += [el_ex_match::AltCap { name: cap, pos: 0, vd: vd, fa: -1, ft: el_types::with_deps(held_tp, if src >= 0 { [src] } else { [] }) }];
     }
     for f in vfields {
       match e.p.nodes[f] {
@@ -1558,6 +1574,11 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
         }
         c = el_ir::v_if(el::cl(e, "OpRefIsNull", [subj]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [subj, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
         r.cond = if r.cond == null { c } else { el_ir::v_if(r.cond!, ir::NdBoolean { b: true }, c) };
+        // (Beside a pattern that binds, it is a pattern of its own that binds none of the names.)
+        if split {
+          alt_names += [""];
+          r.alts += [VAlt { cond: c, binds: [], fcond: null }];
+        }
       },
       PName { name: pname, member, fields, braces } => {
         // `Enum::V`, `lib::V` and `lib::Enum::V` name the variant by their last name, resolved
@@ -2276,21 +2297,37 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
     },
     // `@FR-P-Range`
     PRange { lo, hi, inclusive } => {
-      if lo == null || hi == null || enum_subject {
-        el::refuse(e, "an open range pattern");
+      first = lo ?? hi;
+      if first == null || enum_subject {
+        el::refuse(e, "a range pattern on an enum");
         return null;
       }
-      l = pattern_literal(e, vars, lo!);
+      b = pattern_literal(e, vars, first!);
+      if !e.first_pass && !(b.tp is TyNull) && el_convert::apart(e, b.tp, st) {
+        el::diag_error(e, el_ex_null::node_start(e, first!), "cannot match {el_convert::source_type_name(e, st)} against pattern of type {el_convert::source_type_name(e, b.tp)}");
+        return ir::NdBoolean { b: false };
+      }
+      subject = ir::NdVar { n: v };
+      upto = if inclusive { "<=" } else { "<" };
+      // A null orders below every value, and `..hi` takes the values there are.
+      if lo == null {
+        hc = call_op(e, vars, upto, [subject, b.code], [st, st]);
+        here = el_ir::v_if(null_pattern_test(e, vars, subject, st), ir::NdBoolean { b: false }, ir::NdBoolean { b: true });
+        return el_ir::v_if(here, hc.code, ir::NdBoolean { b: false });
+      }
+      if hi == null {
+        return call_op(e, vars, "<=", [b.code, subject], [st, st]).code;
+      }
       h = el_ex_assign::expression(e, vars, hi!);
-      lc = call_op(e, vars, "<=", [l.code, ir::NdVar { n: v }], [st, st]);
-      hc = call_op(e, vars, if inclusive { "<=" } else { "<" }, [ir::NdVar { n: v }, h.code], [st, st]);
+      lc = call_op(e, vars, "<=", [b.code, subject], [st, st]);
+      hc = call_op(e, vars, upto, [subject, h.code], [st, st]);
       el_ir::v_if(lc.code, hc.code, ir::NdBoolean { b: false })
     },
     // `parse_scalar_match`'s `null` arm (`@FR-M-Absent`, @C210): `!` tests null on numbers, while
     // a boolean's absence is its own third value (`== null`), and text/char/enum invert their
     // presence conversion.
     PNull => {
-      if st is TyBoolean {
+      if el_types::base(st) is TyBoolean {
         nl = el_convert::null_of(e, ir::TyBoolean) ?? el::cl(e, "OpConvBoolFromNull", []);
         rb = call_op(e, vars, "==", [ir::NdVar { n: v }, nl], [ir::TyBoolean, ir::TyBoolean]);
         return if el_types::is_unknown(rb.tp) { null } else { rb.code };

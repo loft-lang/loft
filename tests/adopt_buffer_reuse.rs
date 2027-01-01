@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: counts the Rust writer's pooled mints — its `--native` runs as `--native-rust`.
 //! @PLN164 B1b (`@FR-O-Buffer`, `@FR-R-Reuse`, `@FR-O-Move`) — A CALLEE HANDED A LIVE BUFFER.
 //! The caller's record-buffer pool takes the buffer of a call whose result a local adopts, so
 //! a callee that promotes a local onto its buffer is handed the caller's store.  The cell

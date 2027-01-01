@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+use cgen_loop_z;
+
+pub fn key(a: integer, b: integer, c: integer) -> text { "{a + cgen_loop_z::zval()}:{b}:{c};" }
+
+pub fn build_keys(xs: vector<integer>) -> text {
+  out = "";
+  for t in xs {
+    out += key(1, t, t#index);
+  }
+  out
+}

@@ -129,7 +129,7 @@ pub fn run_command(verb: text, args: vector<text>, running: text, stdlib: text, 
     "self-update" => run_self_update(args, running, stdlib, o),
     "publish" => lil_publish::run(args, o),
     "yank" => lil_yank::run(args),
-    "maintain-registry" => lil_maintain::run(args, o.home),
+    "maintain-registry" => lil_maintain::run(args, env_variable("HOME") ?? ""),
     _ => {
       // (Never the exit code of a thing done: a script that updates itself must see that it did not.)
       eprintln("loft {verb}: this loft cannot do that yet");

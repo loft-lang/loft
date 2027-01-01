@@ -407,7 +407,7 @@ pub fn note_amp_bind_pass1(e: el::El, vars: el_vars::Vars, link_v: integer, oper
   }
 }
 
-fn find_def_var(def: ir::Definition, name: text) -> integer {
+fn find_def_var(def: ir::Body, name: text) -> integer {
   for vr in def.variables.variables {
     if vr.name == name {
       return vr#index;
@@ -422,8 +422,9 @@ fn late_local_type(e: el::El, ctx: integer, name: text) -> ir::TypeT {
     return ir::TyUnknown { n: 0 };
   }
   def = el::def(e, ctx);
-  v = find_def_var(def, name);
-  own_tp = if v >= 0 { def.variables.variables[v]!.type_def[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } };
+  def_body = el::body(e, ctx);
+  v = find_def_var(def_body, name);
+  own_tp = if v >= 0 { def_body.variables.variables[v]!.type_def[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } };
   own_unknown = match el_types::base(own_tp) { TyUnknown { n } => n == 0, _ => false };
   if !own_unknown {
     return own_tp;
@@ -433,7 +434,7 @@ fn late_local_type(e: el::El, ctx: integer, name: text) -> ir::TypeT {
       continue;
     }
     if fb.kind == FK_CALL {
-      cd = el::def_nr(e, "n_{fb.target}");
+      cd = el::named_fn(e, fb.target);
       if cd >= 0 && el::def(e, cd).def_type == el::DT_FUNCTION {
         rt = el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 };
         if !(el_types::base(rt) is TyUnknown) {
@@ -475,15 +476,16 @@ fn settle_late_links(e: el::El) {
       continue;
     }
     def = el::def(e, lb.ctx);
-    lv = find_def_var(def, lb.link);
-    sv = find_def_var(def, lb.target);
+    def_body = el::body(e, lb.ctx);
+    lv = find_def_var(def_body, lb.link);
+    sv = find_def_var(def_body, lb.target);
     if lv < 0 || sv < 0 {
       continue;
     }
-    cur_base = el_types::base(def.variables.variables[lv]!.type_def[0] ?? ir::TyUnknown { n: 0 });
+    cur_base = el_types::base(def_body.variables.variables[lv]!.type_def[0] ?? ir::TyUnknown { n: 0 });
     is_unk_or_null = (cur_base is TyNull) || match cur_base { TyUnknown { n } => n == 0, _ => false };
     if is_unk_or_null {
-      e.b.data.definitions[lb.ctx].variables.variables[lv].type_def = [ir::TyRefVar { inner: el_types::with_deps(tp, [sv]) }];
+      e.b.data.bodies[lb.ctx].variables.variables[lv].type_def = [ir::TyRefVar { inner: el_types::with_deps(tp, [sv]) }];
     }
   }
   e.late_link_binds = [];
@@ -608,7 +610,7 @@ fn resolve_handed_marks(e: el::El) -> vector<el::HeadMark> {
   for hh in e.head_handed {
     cd = hh.callee_d;
     if cd < 0 && hh.callee_name != "" {
-      cd = el::def_nr(e, "n_{hh.callee_name}");
+      cd = el::named_fn(e, hh.callee_name);
     }
     is_ref_param = false;
     if cd == -2 {
@@ -669,7 +671,7 @@ pub fn mint_head_cells(e: el::El) {
     if hm.ctx < 0 || hm.ctx >= len(e.b.data.definitions) {
       continue;
     }
-    fdef = el::def(e, hm.ctx);
+    fdef = el::body(e, hm.ctx);
     v = find_def_var(fdef, hm.name);
     if v < 0 || fdef.variables.variables[v]!.argument {
       continue;
@@ -1198,9 +1200,13 @@ pub fn note_cursor_hand_on(e: el::El, vars: el_vars::Vars, callee_name: text, ar
   }
   for arg in args {
     v = match el_ir::unspan(arg) { NdVar { n } => n, _ => -1 };
-    if v >= 0 && v < len(vars.vars) && vars.vars[v]!.argument && loop_level_of_cursor(vars, v) < 0 {
+    walked = v >= 0 && v < len(vars.vars) && loop_level_of_cursor(vars, v) >= 0;
+    if walked || (v >= 0 && v < len(vars.vars) && vars.vars[v]!.argument) {
       pnm = el_vars::name_of(vars, v);
       if pnm != "" {
+        e.cursor_calls += [el::CursorCall { caller: e.context, cursor: pnm, callee_name: callee_name, param_idx: arg#index }];
+      }
+      if pnm != "" && !walked {
         e.cursor_param_edges += [el::CursorBreakEdge { caller: e.context, param: pnm, callee_name: callee_name, param_idx: arg#index }];
       }
     }
@@ -1221,9 +1227,6 @@ fn def_has_brk_attr(def: ir::Definition, param: text) -> boolean {
 pub fn close_cursor_breaks(e: el::El) {
   edges = [for ed in e.cursor_param_edges { ed }];
   e.cursor_param_edges = [];
-  if len(edges) == 0 {
-    return;
-  }
   flag_tp = ir::TyRefVar { inner: ir::TyBoolean };
   for _ in 0..32 {
     grown = false;
@@ -1245,17 +1248,24 @@ pub fn close_cursor_breaks(e: el::El) {
       na.hidden = true;
       na.name_made = true;
       e.b.data.definitions[ed.caller].attributes += [na];
-      fvars = el_vars::load(el::def(e, ed.caller).variables);
+      fvars = el_vars::load(el::body(e, ed.caller).variables);
       fv = el_vars::add_variable(fvars, flag_name, flag_tp, el_vars::Made);
       el_vars::become_argument(fvars, fv);
       el_vars::in_use(fvars, fv, true);
-      e.b.data.definitions[ed.caller].variables = el_vars::stored(fvars);
+      e.b.data.bodies[ed.caller].variables = el_vars::stored(fvars);
       grown = true;
     }
     if !grown {
       break;
     }
   }
+  for c in e.cursor_calls {
+    callee = el::def_nr(e, c.callee_name);
+    if callee >= 0 && c.param_idx < len(el::def(e, callee).attributes) && def_has_brk_attr(el::def(e, callee), el::def(e, callee).attributes[c.param_idx]!.name) {
+      e.breaking_calls += [c];
+    }
+  }
+  e.cursor_calls = [];
 }
 
 // refuse_breaking_fn_value
@@ -1287,6 +1297,9 @@ pub fn refuse_breaking_fn_value(e: el::El, d_nr: integer, at: integer) {
 pub fn break_flag_arg(e: el::El, vars: el_vars::Vars, has_arg: boolean, arg: ir::Node, fname: text, param: text, at: integer) -> ir::Node {
   cv = if has_arg { match el_ir::unspan(arg) { NdVar { n } => n, _ => -1 } } else { -1 };
   lv = if cv >= 0 { loop_level_of_cursor(vars, cv) } else { -1 };
+  if e.first_pass && cv >= 0 {
+    e.breaking_calls += [el::CursorCall { caller: e.context, cursor: el_vars::name_of(vars, cv), callee_name: fname, param_idx: 0 }];
+  }
   if lv < 0 && cv >= 0 {
     own_flag = el_vars::var(vars, "__brk_{el_vars::name_of(vars, cv)}", el_vars::Made);
     if own_flag >= 0 {

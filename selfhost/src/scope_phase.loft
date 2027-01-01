@@ -27,6 +27,8 @@ use scope_buffers;
 use scope_drops;
 use scope_handoff;
 use scope_capture_builds;
+use scope_capture_keep;
+use scope_capture_writes;
 use scope_staying_closures;
 use scope_closure_keep;
 use scope_view_walk;
@@ -106,6 +108,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     fn_defs: [],
     owned_refs: [],
     construction_backing: [],
+    arm_backings: [],
     view_backing: [],
     paired_witness: [],
     literal_buffer: [],
@@ -417,7 +420,8 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   // stops its destination (per iteration): one flag per STOPPED variable, minted before the scan
   // so its `false` initialiser can head the body.  The stopped side is the source for a copy
   // that takes its release and the destination for a copy off a parameter (`per_path_stops`).
-  pairs = scope_handoff::per_path_handoffs(held_code);
+  refilled = scope_handoff::refilled_deeper(held_code, function);
+  pairs = scope_handoff::per_path_handoffs(held_code, refilled);
   for p in scope_handoff::loop_self_stopping_copies(s, b, held_code, function) {
     scope_scan::set_add(pairs, p);
   }
@@ -437,7 +441,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   }
   // D-heap-14 — the same per-path fact for a copy that hands a droppable to a CONTAINER inside a
   // branch arm, recorded as the pair `(u16::MAX, source)`.
-  for src in scope_handoff::arm_container_handoffs(s, b, held_code, function) {
+  for src in scope_handoff::arm_container_handoffs(s, b, held_code, function, refilled) {
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, src));
     _ = scope_handoff::mint_handoff_flag(s, function, src);
   }
@@ -915,12 +919,14 @@ fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir
   // loft#1664 `group_write_views` (not in the image): a `_mv_` payload binding some group write
   // names through its element, with the collection type its own bind reads the field as —
   // the `known_tp` / `keyed_known_type` the parser records.
-  for v in 0..scope_fn::count(f) {
-    if scope_fn::fn_label(f, v).starts_with("_mv_") && has_group_write_for(b, code, f, v) {
-      gt = mv_bind_type(b, code, v);
-      if gt >= 0 {
-        scope_scan::put(s.group_write_views, v, gt);
-      }
+  grouped: vector<integer> = [];
+  if scope_capture_writes::has_captures(f) {
+    scope_capture_keep::group_captures(b, f, code, grouped);
+  }
+  for v in grouped {
+    gt = mv_bind_type(b, code, v);
+    if gt >= 0 {
+      scope_scan::put(s.group_write_views, v, gt);
     }
   }
 }
@@ -950,47 +956,6 @@ fn mv_bind_type(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
     }
   }
   -1
-}
-
-// A `OpNewRecord` / `OpFinishRecord` whose element names `v` in its deps, while `args[0]` is not
-// `Var(v)` (`respelled_group_write`'s shape; `Function::group_write_views` is not in the image).
-fn has_group_write_for(b: ir::Bundle, n: ir::Node, f: ir::Function, v: integer) -> boolean {
-  match n { NdSpan { inner } => { return has_group_write_for(b, inner, f, v); }, _ => {} }
-  match n {
-    NdSet { var: elm, inner } => match scope_fn::unspan(inner) {
-      NdCall { def_nr, args } => if len(args) == 3 && b.data.definitions[def_nr]!.name == "OpNewRecord" && scope_fn::has(scope_fn::deps(f, elm), v) {
-        if !(match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false }) {
-          return true;
-        }
-      },
-      _ => {}
-    },
-    NdCall { def_nr, args } => if len(args) == 4 && b.data.definitions[def_nr]!.name == "OpFinishRecord" {
-      elm = match scope_fn::unspan(args[1]!) { NdVar { n: e } => e, _ => -1 };
-      if elm >= 0 && scope_fn::has(scope_fn::deps(f, elm), v) && !(match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false }) {
-        return true;
-      }
-    },
-    _ => {}
-  }
-  match n {
-    NdCall { args } => for kid in args { if has_group_write_for(b, kid, f, v) { return true; } },
-    NdCallRef { args } => for kid in args { if has_group_write_for(b, kid, f, v) { return true; } },
-    NdBlock { block } => for kid in block[0]!.operators { if has_group_write_for(b, kid, f, v) { return true; } },
-    NdLoop { block } => for kid in block[0]!.operators { if has_group_write_for(b, kid, f, v) { return true; } },
-    NdInsert { items } => for kid in items { if has_group_write_for(b, kid, f, v) { return true; } },
-    NdTuple { items } => for kid in items { if has_group_write_for(b, kid, f, v) { return true; } },
-    NdParallel { arms } => for kid in arms { if has_group_write_for(b, kid, f, v) { return true; } },
-    NdSet { inner } => { if has_group_write_for(b, inner, f, v) { return true; } },
-    NdReturn { inner } => { if has_group_write_for(b, inner, f, v) { return true; } },
-    NdDrop { inner } => { if has_group_write_for(b, inner, f, v) { return true; } },
-    NdYield { inner } => { if has_group_write_for(b, inner, f, v) { return true; } },
-    NdTuplePut { inner } => { if has_group_write_for(b, inner, f, v) { return true; } },
-    NdIf { cond: when, t: yes, f: no } => { if has_group_write_for(b, when, f, v) { return true; } if has_group_write_for(b, yes, f, v) { return true; } if has_group_write_for(b, no, f, v) { return true; } },
-    NdIter { create, next, init } => { if has_group_write_for(b, create, f, v) { return true; } if has_group_write_for(b, next, f, v) { return true; } if has_group_write_for(b, init, f, v) { return true; } },
-    _ => {}
-  }
-  false
 }
 
 // Compiler-generated temps whose block ends in them
@@ -1483,7 +1448,7 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
         w.counts[v] = w.counts[v]! + 1;
         literal_buffers_of(b, v, inner, f, w.database, w.buffers);
       }
-      if !literal_owning_bind(b, inner, v, f) {
+      if !literal_owning_bind(b, inner, v, f) || scope_witness::has_an_arm_that_names_its_argument(b, inner) {
         w.owning[v] = false;
       }
     },
@@ -1573,7 +1538,8 @@ fn literal_owning_bind(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function
     NdVar { n: x } => x == v || (x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x) && scope_fn::is_record(scope_fn::tp(f, x))),
     NdCall { def_nr } => {
       d = b.data.definitions[def_nr];
-      d != null && (d!.name == "OpNullRefSentinel" || (d!.name.starts_with("n_") && len(d!.code) > 0 && !(d!.code[0]! is NdNull)))
+      d_body = b.data.bodies[def_nr];
+      d != null && (d!.name == "OpNullRefSentinel" || (d!.name.starts_with("n_") && len(d_body!.code) > 0 && !(d_body!.code[0]! is NdNull)))
     },
     // loft#3293 — a choice owns where every arm of it does: each arm's store is the local's, and an
     // arm's literal is moved out of its buffer as one bound directly is.

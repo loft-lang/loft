@@ -1,0 +1,90 @@
+name: Loft in loft self-compile proof
+
+# @PLN91 L3 — proves that a loft-in-loft tool (`cgen` by default) elaborates through `lil_elab`,
+# closes through `lil_middle`, writes C through `cgen`, builds cleanly under `cc -std=c11`, and
+# produces byte-for-byte identical output to the Rust-built tool over the ten corpus programs and
+# over its own source (`--self`).
+#
+# Runs every night as a part of `nightly.yml` (after `miri.yml` `rest`) and by hand via
+# `workflow_dispatch`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tool:
+        description: 'Tool to self-compile and compare (`self_compile.py --help` lists them)'
+        required: false
+        default: 'cgen'
+      self_source:
+        description: 'Also compare over the tool source itself (--self)'
+        type: boolean
+        default: true
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-compile-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  LOFT_SUITE_DIR: loft-suite
+
+jobs:
+  cgen:
+    # @windows-exempt: proves the Linux loft-in-loft toolchain builds a working cgen matching the Rust-built cgen
+    name: self-compile proof (${{ inputs.tool || 'cgen' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/checkout-suite
+      - name: Unit tests of self_compile.py
+        run: python3 selfhost/bench/self_compile_test.py
+      - name: Fetch prebuilt loft and check tools when available
+        id: fetched
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/lil_tools_fetch.py loft || true
+          python3 scripts/lil_tools_fetch.py || true
+          if [ -x target/release/loft ]; then
+            echo "have_loft=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "have_loft=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.fetched.outputs.have_loft != 'true'
+      - name: Restore cargo registry and build (read-only)
+        if: steps.fetched.outputs.have_loft != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build loft
+        if: steps.fetched.outputs.have_loft != 'true'
+        run: cargo build --release --bin loft
+      - name: Self-compile and compare (${{ inputs.tool || 'cgen' }})
+        run: |
+          ulimit -v 14000000
+          set -o pipefail
+          mkdir -p target
+          make self-compile ARGS="${{ inputs.tool || 'cgen' }} ${{ format('{0}', inputs.self_source) != 'false' && '--self' || ' ' }}" | tee target/self-compile.txt
+      - name: Upload proof log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-compile-${{ github.sha }}
+          path: target/self-compile.txt
+          retention-days: 7

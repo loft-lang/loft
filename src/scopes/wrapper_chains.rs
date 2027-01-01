@@ -28,6 +28,11 @@ fn off() -> bool {
 
 /// The locals the closure that the call `value` answers was made over.
 fn made_over(value: &Value, data: &Data) -> Vec<u16> {
+    // Handed over through a value, it may be: the answer is the only one to hold it.
+    let handed = crate::variants::by_value::handed_locals(value);
+    if !handed.is_empty() {
+        return handed;
+    }
     let Value::Call(g, args) = value.unspan() else {
         return Vec::new();
     };
@@ -111,20 +116,21 @@ pub(super) fn beside_what_it_wraps<'a>(value: &'a Value, data: &Data) -> Option<
 /// first argument that is no constant: a call may change what a later one reads.
 pub(crate) fn name_inner_calls(data: &mut Data, d_nr: u32) {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if off()
         || !matches!(def.def_type, DefType::Function)
-        || !def
+        || !def_body
             .code
-            .any_node(&mut |n| over_a_place(n, &def.variables, data).is_some())
+            .any_node(&mut |n| over_a_place(n, &def_body.variables, data).is_some())
     {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
-    let mut vars = data.definitions[d_nr as usize].variables.clone();
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
+    let mut vars = data.bodies[d_nr as usize].variables.clone();
     name_in_lists(&mut code, false, &mut vars, data);
-    let def = &mut data.definitions[d_nr as usize];
-    def.code = code;
-    def.variables = vars;
+    let def_body = &mut data.bodies[d_nr as usize];
+    def_body.code = code;
+    def_body.variables = vars;
 }
 
 /// `w = wrap; a = w(f)` in a loop: a call through a name that holds one function, or closures of one
@@ -138,8 +144,8 @@ pub(crate) fn call_by_name(data: &mut Data, d_nr: u32) {
         return;
     }
     let mut target: HashMap<u16, (u32, bool)> = HashMap::default();
-    let def = data.def(d_nr);
-    def.code.walk(&mut |n| {
+    let def_body = data.body(d_nr);
+    def_body.code.walk(&mut |n| {
         if let Value::Set(_, rhs) = n
             && let Value::CallRef(w, args) = rhs.unspan()
             && let Some((g, closure)) = called(data, d_nr, *w, args.len())
@@ -149,10 +155,10 @@ pub(crate) fn call_by_name(data: &mut Data, d_nr: u32) {
         }
     });
     if !target.is_empty() {
-        let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
         let half = data.def_nr("OpFnRefClosure");
         by_name(&mut code, false, &target, half);
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }
 

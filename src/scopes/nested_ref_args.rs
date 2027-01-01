@@ -152,11 +152,12 @@ fn swap_step(data: &Data, d: u32) -> SwapStep {
         return step;
     }
     let def = data.def(d);
-    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+    let def_body = data.body(d);
+    if !matches!(def.def_type, DefType::Function) || matches!(def_body.code, Value::Null) {
         return step;
     }
-    let function = &def.variables;
-    def.code.walk(&mut |v| match v {
+    let function = &def_body.variables;
+    def_body.code.walk(&mut |v| match v {
         Value::Set(x, rhs) if !is_repoint(rhs, data) => {
             step.direct.insert(*x);
         }
@@ -227,12 +228,13 @@ pub(super) fn whole_written_ref_params(data: &Data) -> HashMap<u32, HashMap<u16,
     let mut edges: Vec<(u32, u16, u32, u16)> = Vec::new();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
-        if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+        let def_body = data.body(d_nr);
+        if !matches!(def.def_type, DefType::Function) || matches!(def_body.code, Value::Null) {
             continue;
         }
-        let function = &def.variables;
+        let function = &def_body.variables;
         let is_ref_param = |v: u16| function.is_argument(v) && record_link_param(function.tp(v));
-        def.code.walk(&mut |v| match v {
+        def_body.code.walk(&mut |v| match v {
             Value::Set(p, rhs) if is_ref_param(*p) && !is_repoint(rhs, data) => {
                 note(&mut out, d_nr, *p, Whole::Swap);
             }
@@ -684,14 +686,15 @@ fn released_sibling_refusal(
 /// released (`lift(slot, child) { slot = child; }`).  Anything else keeps the refusal.
 fn dead_at_swap(data: &Data, callee: u32, k: usize, j: usize) -> bool {
     let def = data.def(callee);
+    let def_body = data.body(callee);
     let (Some(pk), Some(pj)) = (def.attributes().get(k), def.attributes().get(j)) else {
         return false;
     };
     let (pk, pj) = (
-        def.variables.var(pk.var_name()),
-        def.variables.var(pj.var_name()),
+        def_body.variables.var(pk.var_name()),
+        def_body.variables.var(pj.var_name()),
     );
-    let Value::Block(bl) = def.code.unspan() else {
+    let Value::Block(bl) = def_body.code.unspan() else {
         return false;
     };
     let swap = |op: &Value| matches!(op.unspan(), Value::Set(x, rhs) if *x == pk && !is_repoint(rhs, data));
@@ -703,7 +706,7 @@ fn dead_at_swap(data: &Data, callee: u32, k: usize, j: usize) -> bool {
             Value::Set(x, rhs) => *x == pk && !is_repoint(rhs, data),
             Value::Call(_, args) | Value::CallRef(_, args) => args
                 .iter()
-                .any(|a| passed_param(a, data, &def.variables) == Some(pk)),
+                .any(|a| passed_param(a, data, &def_body.variables) == Some(pk)),
             _ => false,
         })
     };
@@ -764,14 +767,15 @@ pub(super) fn nested_ref_arg_refusals(
         return out;
     }
     let def = data.def(d_nr);
-    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+    let def_body = data.body(d_nr);
+    if !matches!(def.def_type, DefType::Function) || matches!(def_body.code, Value::Null) {
         return out;
     }
-    let function = &def.variables;
-    let env = bound_once(&def.code, function);
+    let function = &def_body.variables;
+    let env = bound_once(&def_body.code, function);
     let file = def.position.file.to_string();
-    let builds = CaptureBuilds::of(&def.code, data);
-    walk_lined(&def.code, def.position.line, &mut |node, line| {
+    let builds = CaptureBuilds::of(&def_body.code, data);
+    walk_lined(&def_body.code, def.position.line, &mut |node, line| {
         let Some((callee, params, args)) = call_site(node, data, function) else {
             return;
         };

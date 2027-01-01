@@ -94,8 +94,8 @@ eliminate it; indexing (`(N-Index)`) is one of the fallible operations that synt
 that never returns is a jump there, by name until a never-returning type is spellable; it
 fits anywhere); tuples element-by-element; a struct used as one
 of an enum's variants (and the nullable/tag duals); and an integer into a *wider* integer.
-`(C-Num)` is the numeric table in [LOFT.md § Type-conversion rules](../LOFT.md) — it was
-promised there and implemented at four of the five store sites before it was written here.
+`(C-Num)` is the numeric table in [LOFT.md § Type-conversion rules](../LOFT.md).  The answer of a
+whole `/` has lost its fraction before it widens, so a program that leaves it to `⤳` is told (`fraction-lost`).
 `(C-Int)` means **width lives inside `⤳`**: an integer flows into another integer iff its
 range fits. There is no separate width authority. `is_equal` answers only the *width-free*
 base-type question ("is this `integer`?" — correctly *yes* for every width); `convert` and
@@ -310,10 +310,10 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                `LOFT_DEV_SOFT_HALT` (opt-in log-and-continue for debugging) a failed assert
                continues, and the null it did not stop flows on as an un-narrowed one would.
   (N-Match)    match e { null ⇒ …,  x: _ ⇒ …(x:τ)… }   eliminates τ?, binds the τ arm.
-               `x: _` binds at every τ (matching.md (P-Cap) at the arm root); the bare
-               `x ⇒` spells it only where no variant or struct name can stand in the arm —
-               a scalar, text or vector subject — and is a refused misspelling on a
-               struct or enum one (matching.md (M-Unit)).
+               A name for the whole subject is a τ only behind an arm that took the null,
+               `null` or `x if x == null`; before one it is a τ?, as the subject is.  `x: _`
+               binds at every τ (matching.md (P-Cap)); the bare `x ⇒` only over a scalar, a
+               text or a vector, and is a refused misspelling on a struct or enum ((M-Unit)).
   (N-Store)    storing  e:τ?  into a  τ  slot without discharge is REJECTED — a WARNING for
                most τ (the null is representable-and-distinct in τ's non-null form), a hard
                ERROR only for narrow widths (u8…u32, § Null-flow below, where the null would
@@ -629,7 +629,7 @@ old auto-`τ?` reading. Design record:
             There is deliberately no null-SAFE navigation spelling.  `a?.b?.c?` parses, but each
             `?` is (N-Default) at that link — "replace THIS structure with an empty one" — so
             the chain answers the default (0) instead of reporting the absence, and the trailing
-            `?? d` is then flagged redundant.  Per-link is the wrong question: a chain is one
+            `?? d` is never reached (`absence-lost`).  Per-link is the wrong question: a chain is one
             projection with one absence, and `a.b.c?` is the spelling that asks it.
 
 (N-Chain-Place)  a chain in PLACE position takes NO discharge and is TOTAL.  An assignment
@@ -920,7 +920,8 @@ one program answers the same on every backend and every processor
 
 ```
   (C-Only)    ⤳ is the only implicit coercion.  Every other type change is an explicit
-              op or cast and appears in the syntax.
+              op or cast in the syntax: a `character` and a number are each other's only by an
+              `as`, wherever a value is given or stored; `'a' + 1` and `c < 128` are (E-Concat)'s.
 ```
 
 ### Recursive types
@@ -968,9 +969,8 @@ and nullable-join `(N-Join)` that already run the integer / nullability model ab
 alternatives bind the same name, the two types are joined (`integer` and `u8` → `integer`; no join
 ⟹ a compile error, exactly like an incompatible integer join). A name only *some* branches bind, or
 a capture inside an optional, becomes nullable (`τ?`) — the same optional-join `(N-Join)` an
-inferred `a = null; a = 5` uses. A repetition or `..rest` collects into a `vector<τ>`. So PEG
-capture typing is a new *source* of the types loft already has; `match` also stays a `τ?` eliminator
-(`(N-Match)` is unchanged — a `null` / `x` arm still discharges an optional).
+inferred `a = null; a = 5` uses. A repetition or `..rest` collects into a `vector<τ>`. `match` stays
+a `τ?` eliminator: a `null` / `x` arm discharges an optional (`(N-Match)`).
 
 ---
 

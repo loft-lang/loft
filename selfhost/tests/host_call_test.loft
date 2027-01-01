@@ -6,68 +6,10 @@
 // arguments, typed answers, narrow-integer cell hygiene, shared definition tables, and caught
 // runtime faults (`selfhost/crt/tests/host_call_live.c`).
 //
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/process/src
-use crt_os;
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/process/src --lib lib/loft_testkit/src
 use load;
 use lil_host_c;
-use process;
-
-fn find_repo_file(rel: text) -> text {
-  pdir = program_directory().replace("\\", "/");
-  for cand in [
-    rel,
-    "../{rel}",
-    "{pdir}/../../{rel}",
-    "{pdir}/../../../{rel}",
-    "{pdir}/../../../../{rel}",
-  ] {
-    if exists(cand) {
-      return crt_os::real_path(cand).replace("\\", "/");
-    }
-  }
-  ""
-}
-
-fn find_cc() -> text {
-  for cc in ["gcc", "cc", "clang"] {
-    c: process::Command = "{cc} {process::flag("--version")}";
-    if c.run().ok {
-      return cc;
-    }
-  }
-  ""
-}
-
-fn find_python() -> text {
-  for py in ["python3", "python"] {
-    c: process::Command = "{py} {process::flag("--version")}";
-    if c.run().ok {
-      return py;
-    }
-  }
-  ""
-}
-
-fn beside_loft() -> text {
-  from_env = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
-  if from_env != "" && exists(from_env) {
-    return from_env;
-  }
-  pdir = program_directory().replace("\\", "/");
-  for cand in [
-    "{pdir}/loft.exe",
-    "{pdir}/loft",
-    "{pdir}/../../release/loft.exe",
-    "{pdir}/../../debug/loft.exe",
-    "{pdir}/../../release/loft",
-    "{pdir}/../../debug/loft",
-  ] {
-    if exists(cand) {
-      return cand;
-    }
-  }
-  ""
-}
+use host_live;
 
 #test
 fn test_host_unit_generator_emits_split_units_and_exports() {
@@ -95,48 +37,4 @@ fn test_host_unit_generator_emits_split_units_and_exports() {
 }
 
 #test
-fn test_c_host_program_loads_and_calls_compiled_loft_units() {
-  live_c = find_repo_file("selfhost/crt/tests/host_call_live.c");
-  lil_py = find_repo_file("selfhost/bench/lil_loft.py");
-  fmt_loft = find_repo_file("tools/fmt/whole.loft");
-  assert(live_c != "" && lil_py != "" && fmt_loft != "", "repo files found: {live_c} / {lil_py} / {fmt_loft}");
-
-  cc = find_cc();
-  py = find_python();
-  if cc == "" || py == "" {
-    assert((env_variable("CI") ?? "") == "", "CI must have C compiler and Python");
-    return;
-  }
-
-  is_win = crt_os::windows();
-  ext = if is_win { ".exe" } else { "" };
-  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-host-c-{now()}-{ticks()}";
-  assert(mkdir_all(d).ok(), d);
-  out_bin = "{d}/host_call_live{ext}";
-
-  build: process::Command = if is_win {
-    "{cc} {process::flag("-O1")} {process::flag("-std=c11")} {process::path(live_c)} {process::flag("-o")} {process::path(out_bin)} {process::flag("-lm")}"
-  } else {
-    "{cc} {process::flag("-O1")} {process::flag("-std=c11")} {process::path(live_c)} {process::flag("-o")} {process::path(out_bin)} {process::flag("-ldl")} {process::flag("-lm")}"
-  };
-  rb = build.run(timeout: 60000);
-  assert(rb.ok, "compile host_call_live.c failed:\n{rb.stderr}");
-
-  prev_cmd = env_variable("LOFT_HOST_EMIT_CMD") ?? "";
-  prev_fast = env_variable("LOFT_HOST_FAST_LOFT") ?? "";
-  crt_os::set_env("LOFT_HOST_EMIT_CMD", "{py} \"{lil_py}\"");
-  bl = beside_loft();
-  if bl != "" {
-    crt_os::set_env("LOFT_HOST_FAST_LOFT", bl);
-  }
-
-  run_c: process::Command = "{process::path(out_bin)} {process::path(fmt_loft)}";
-  rr = run_c.run(timeout: 180000);
-
-  crt_os::set_env("LOFT_HOST_EMIT_CMD", prev_cmd);
-  crt_os::set_env("LOFT_HOST_FAST_LOFT", prev_fast);
-  _ = delete(out_bin);
-  _ = rmdir(d);
-
-  assert(rr.ok && rr.stdout.contains("host_call_live:"), "host_call_live failed ({rr.code}):\n{rr.stdout}\n{rr.stderr}");
-}
+fn test_a_c_program_calls_loft() { host_live::holds("calls"); }

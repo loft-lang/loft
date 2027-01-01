@@ -165,7 +165,7 @@ fn look(e: el::El, w: Walk, n: integer) {
       if member == "" && t != null && t!.nr >= 0 {
         see(w, e, at, name, LOCAL, t!.owner, t!.nr);
       } else if member == "" {
-        d = el::def_nr(e, "n_{name}");
+        d = el::named_fn(e, name);
         if d >= 0 { see(w, e, at, name, GLOBAL, d, 0); }
       } else if via == "" {
         lib = el::get_source(e, name);
@@ -245,7 +245,7 @@ pub fn type_name(e: el::El, all: const vector<Seen>, line: integer, col: integer
   s = at(all, line, col);
   if s == null { return ""; }
   t = match s!.kind {
-    LOCAL => el::def(e, s!.def_nr).variables.variables[s!.nr]!.type_def[0] ?? ir::TyVoid,
+    LOCAL => el::body(e, s!.def_nr).variables.variables[s!.nr]!.type_def[0] ?? ir::TyVoid,
     FIELD => el::def(e, s!.def_nr).attributes[s!.nr]!.typedef[0] ?? ir::TyVoid,
     _ => el::def(e, s!.def_nr).returned[0] ?? ir::TyVoid
   };

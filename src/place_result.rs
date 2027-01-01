@@ -134,22 +134,22 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     // function, and a body taken out for the rewrite would read as no body at all — and
     // the code is taken out only to apply.  The loop clause goes first; the top-level
     // admission then reads the result, so its paths are the ones it applies to.
-    let loop_plans = admitted_loops(data, d_nr, data.def(d_nr).code(), &ops);
+    let loop_plans = admitted_loops(data, d_nr, data.body(d_nr).code(), &ops);
     if !loop_plans.is_empty() {
-        let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
         for plan in &loop_plans {
             apply_loop(&mut code, plan, &ops);
         }
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
-    let plans = admitted(data, d_nr, data.def(d_nr).code(), &ops, Mode::Rewrite);
+    let plans = admitted(data, d_nr, data.body(d_nr).code(), &ops, Mode::Rewrite);
     if !plans.is_empty() {
-        let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
         for plan in &plans {
             let mut path = Path::new();
             apply(&mut code, &mut path, plan, &ops);
         }
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }
 
@@ -165,13 +165,13 @@ pub fn admits(data: &Data, d_nr: u32, v: u16) -> bool {
     let Some(ops) = Ops::lookup(data) else {
         return false;
     };
-    admitted(data, d_nr, data.def(d_nr).code(), &ops, Mode::Preview)
+    admitted(data, d_nr, data.body(d_nr).code(), &ops, Mode::Preview)
         .iter()
         .any(|plan| plan.v == v)
 }
 
 fn admitted(data: &Data, d_nr: u32, code: &Value, ops: &Ops, mode: Mode) -> Vec<Plan> {
-    let function = data.def(d_nr).variables();
+    let function = data.body(d_nr).variables();
     let Value::Block(top) = code.unspan() else {
         return Vec::new();
     };
@@ -291,7 +291,7 @@ fn admit(
     ops: &Ops,
     mode: Mode,
 ) -> Result<Plan, &'static str> {
-    let function = data.def(d_nr).variables();
+    let function = data.body(d_nr).variables();
     // `@FR-N-Shape` — the nullability is read off the marker, not off a missing arm: a
     // `P?` local holds the sentinel on some path and is not this shape.
     let (shape, nullable) = function.tp(v).peel_optional();
@@ -391,9 +391,10 @@ fn admit(
 /// local the parser promoted onto it — when the function answers through one.
 fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
     let name = def.attributes().get(idx)?.var_name();
-    let v = def.variables().var(name);
+    let v = def_body.variables().var(name);
     (v != u16::MAX).then_some(v)
 }
 
@@ -438,13 +439,14 @@ pub(crate) fn callee_keeps_an_offered_record(data: &Data, fn_nr: u32, buf_idx: u
         return false;
     }
     let def = data.def(fn_nr);
+    let def_body = data.body(fn_nr);
     let Some(attr) = def.attributes().get(buf_idx) else {
         return false;
     };
-    let buf = def.variables().var(attr.var_name());
+    let buf = def_body.variables().var(attr.var_name());
     let database = data.def_nr("OpDatabase");
     let offered = data.def_nr("OpConvBoolFromRef");
-    mints_behind_offer(data, def.code(), buf, false, database, offered)
+    mints_behind_offer(data, def_body.code(), buf, false, database, offered)
 }
 
 fn mints_behind_offer(
@@ -512,17 +514,18 @@ fn chain_writes_buffer_inner(
         return ps.contains(&u16::try_from(buf_idx).unwrap_or(u16::MAX));
     }
     let def = data.def(fn_nr);
+    let def_body = data.body(fn_nr);
     let Some(attr) = def.attributes().get(buf_idx) else {
         return false;
     };
     if attr.label() != "__retbuf" && !attr.label().starts_with("__ref_") {
         return false;
     }
-    let buf_var = def.variables().var(attr.var_name());
-    if buf_var == u16::MAX || !def.variables().is_argument(buf_var) {
+    let buf_var = def_body.variables().var(attr.var_name());
+    if buf_var == u16::MAX || !def_body.variables().is_argument(buf_var) {
         return false;
     }
-    let Value::Block(bl) = def.code().unspan() else {
+    let Value::Block(bl) = def_body.code().unspan() else {
         return false;
     };
     let Some(last) = bl.operators.last() else {
@@ -561,7 +564,7 @@ fn chain_writes_buffer_inner(
             }
             return false;
         }
-        cx.check(def.code());
+        cx.check(def_body.code());
     }
     cx.count > 0 && cx.ok
 }
@@ -1157,7 +1160,7 @@ struct LoopPlan {
 }
 
 fn admitted_loops(data: &Data, d_nr: u32, code: &Value, ops: &Ops) -> Vec<LoopPlan> {
-    let function = data.def(d_nr).variables();
+    let function = data.body(d_nr).variables();
     let mut plans = Vec::new();
     let mut path = Path::new();
     find_loop_binds(
@@ -1471,7 +1474,7 @@ fn admit_loop(
     args: &[Value],
     ops: &Ops,
 ) -> Result<LoopPlan, &'static str> {
-    let function = data.def(d_nr).variables();
+    let function = data.body(d_nr).variables();
     let (shape, nullable) = function.tp(v).peel_optional();
     let Type::Reference(td, _) = shape.peel_link() else {
         return Err("the local is not a bare dense record");

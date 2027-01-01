@@ -9,6 +9,7 @@
 // site and `??` are `el_ex_binary`, and a format string's holes, specs and appends are
 // `el_ex_format`.
 use el_binder_refusal;
+use el_constant_place;
 use el_rows;
 use el_link_records;
 use el_held_args;
@@ -304,19 +305,15 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
 // top-level vector constant's view handed to a by-value vector parameter of a loft function that
 // may write it — asked on both passes; a callee parsed at or after the caller is assumed to write.
 //
-// A PART of the constant (`bump(PTS[0])`) is the constant's as the whole is (heap.md
+// A PART of the constant (`bump(PTS[0])`, `bump(PTS[0]!)`) is the constant's as the whole is (heap.md
 // `@FR-H-WriteLocked-Static`): a record element copies as a vector does (`record_arg_copy`).
-fn constant_arg_needs_copy(e: el::El, callee: integer, nr: integer, arg: ir::Node, pt: ir::TypeT) -> boolean {
-  whole = calls(e, el_ir::unspan(arg), "OpConstRef");
-  if !whole && !binds::projection_of_constant(e.b, arg) {
-    return false;
-  }
-  copies = if (el_types::base(pt) is TyVector) { whole } else { el_types::base(pt) is TyReference || el_types::struct_enum_def(pt) >= 0 };
-  if !copies || e.context < 0 {
+fn constant_arg_needs_copy(e: el::El, vars: el_vars::Vars, callee: integer, nr: integer, arg: ir::Node, pt: ir::TypeT) -> boolean {
+  pname = el::def(e, callee).attributes[nr]?.name;
+  if !el_constant_place::reaches(e, vars, arg, pt, argument_syntax(e, vars, nr, pname)) {
     return false;
   }
   cd = el::def(e, callee);
-  loft_defined = (starts_with(cd.name, "n_") || starts_with(cd.name, "t_") || cd.instance_of >= 0) && el::bodied(e, callee);
+  loft_defined = (binds::loft_named(cd.name) || cd.instance_of >= 0) && el::bodied(e, callee);
   if !loft_defined || nr >= len(cd.attributes) || cd.attributes[nr]!.value_const {
     return false;
   }
@@ -341,11 +338,46 @@ fn constant_arg_copy(e: el::El, vars: el_vars::Vars, arg: ir::Node, pt: ir::Type
 // The record arm of `call_args`' constant copy: a record read out of the constant bound to a temp
 // of the caller's that owns its store, which the element copy fills (`FirstArm::ElementCopy`: no
 // deps, a projection of the constant), and handed to the callee.
-fn record_arg_copy(vars: el_vars::Vars, arg: ir::Node, pt: ir::TypeT) -> ir::Node {
+// A discharged element or a choice is bound by a view of it first: the copy is then a plain bind of a
+// variable, which copies whatever the callee behind it does.
+fn record_arg_copy(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT) -> ir::Node {
   param = el_types::without_deps(el_types::base(pt));
+  held = match el_ir::unspan(arg) {
+    NdBlock { block } => el_types::base(block[0].result[0] ?? at),
+    NdIf => el_types::base(at),
+    // A captured variable read whole is the closure's borrow of it.
+    NdCall => if reads_a_capture_whole(e, arg) { el_types::base(at) } else { ir::TyVoid },
+    _ => ir::TyVoid
+  };
+  ops: vector<ir::Node> = [];
+  read = arg;
+  // (The view is named in the second pass alone, which has the code that asks for one.)
+  if !(held is TyVoid) && !e.first_pass {
+    view = el_vars::create_unique(vars, "__blk_view", held);
+    el_vars::set_defined(vars, view);
+    ops += [el_ir::v_set(view, arg)];
+    read = ir::NdVar { n: view };
+  }
   tmp = el_vars::create_unique(vars, "__blk_val", param);
   el_vars::set_defined(vars, tmp);
-  el_ir::v_block([el_ir::v_set(tmp, arg), ir::NdVar { n: tmp }], param, "Record copy")
+  ops += [el_ir::v_set(tmp, read), ir::NdVar { n: tmp }];
+  el_ir::v_block(ops, param, "Record copy")
+}
+
+// `Parser::copy_constant_arg`: the constant's list or record `arg` bound to a local of the caller's that
+// owns a copy (`@FR-B-Copy`).
+fn copy_constant_arg(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT) -> ir::Node {
+  if el_types::base(pt) is TyVector { constant_arg_copy(e, vars, arg, pt) } else { record_arg_copy(e, vars, arg, at, pt) }
+}
+
+// `Parser::copy_constant_fn_value_arg`: an argument of a call to a FUNCTION VALUE.  The body is not known,
+// so a constant's list or record handed to a parameter that is not `const` travels as a copy, as to a
+// declared function that writes it.
+pub fn copy_constant_fn_value_arg(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT, is_const: boolean, written: integer) -> ir::Node {
+  if is_const || env_variable("LOFT_NO_CONSTANT_PLACE") != null || !el_constant_place::reaches(e, vars, arg, pt, written) {
+    return arg;
+  }
+  copy_constant_arg(e, vars, arg, at, pt)
 }
 
 // `Parser::materialize_collection_value`: a collection value copied into a fresh `___blk_val_N`
@@ -488,7 +520,7 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
 // its name (@C112), or "".
 pub fn hidden_function(e: el::El, vars: el_vars::Vars, arg: ir::Node, lambda: boolean = true) -> text {
   nm = match el_ir::unspan(arg) { NdVar { n } => el_vars::written_name_of(vars, n), _ => "" };
-  fd = if nm == "" { -1 } else { el::def_nr(e, "n_{nm}") };
+  fd = if nm == "" { -1 } else { el::named_fn(e, nm) };
   if fd < 0 || el::def(e, fd).def_type != el::DT_FUNCTION {
     return "";
   }
@@ -973,19 +1005,24 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if starts_with(def.name, "Op") && one_plain_enum(types) {
       e.enum_number_asked = true;
     }
+    character_asked = e.character_number_asked;
+    if def.source == el::STD_SOURCE && starts_with(def.name, "Op") {
+      e.character_number_asked = true;
+    }
     c = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name), at: argument_at(e, vars, a#index, a.name));
     e.enum_number_asked = asked;
+    e.character_number_asked = character_asked;
     if c != null {
       // loft#1729, `@FR-R-Const`: a constant's view handed to a parameter the callee may write
       // travels as a copy (`constant_arg_needs_copy`, `materialize_collection_value`).
-      if constant_arg_needs_copy(e, d, a#index, c!, pt) {
-        conv += [if (el_types::base(pt) is TyVector) { constant_arg_copy(e, vars, c!, pt) } else { record_arg_copy(vars, c!, pt) }];
+      if constant_arg_needs_copy(e, vars, d, a#index, c!, pt) {
+        conv += [copy_constant_arg(e, vars, c!, at, pt)];
         continue;
       }
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && !(display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(pt))) {
+    } else if !e.first_pass && !(display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(el_types::base(pt)))) {
       // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -1047,7 +1084,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       } else {
         conv += [arg];
       }
-    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(pt))) {
+    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(el_types::base(pt)))) {
       // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -1086,6 +1123,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         } else if call_site_tok >= 0 { call_site_tok } else { e.at };
         if gk == 0 && len(types) > 0 {
           el_diag::note_list_call(e, vars, d, given[0]!, types[0]!);
+          el_diag::refuse_constant_list(e, vars, d, given[0]!, call_site_tok);
         }
         // (An operator of the standard library's own is asked by the one that wraps it.)
         if !el::is_operator(def) { el_diag::report_const_argument(e, vars, d, gk, def.attributes[gk]!, given[gk]!, arg_tok); }
@@ -1275,7 +1313,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // (`boxed_tuple_return`) — not carried.
   // (A nullable plain scalar carries no lifetime either: `(integer?, integer)` is a value.)
   // (…and nor does a fn member: `has_lifetime_concern`, the rule the declaration boxes by.)
-  plain_tuple = match ret { TyTuple { elems } => len([for t in elems if el_ex_tuple::has_lifetime_concern(t) { t }]) == 0, _ => false };
+  plain_tuple = match ret { TyTuple { elems } => len([for t in elems if el_types::has_lifetime_concern(t) { t }]) == 0, _ => false };
   // (A template's call of another generic answers the tuple of its own type variable as it stands:
   // each instance unboxes the record its callee answers, `unbox_record_answers`.)
   if match el_types::base(ret) { TyTuple { elems } => el_types::any_names_type_var(e, elems), _ => false } {
@@ -1580,10 +1618,10 @@ pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
       last.hidden && !last.work_buffer && el_types::base(last.typedef[0] ?? ir::TyVoid) is TyVector
     },
     NdCallRef { var, args: _ } => {
-      if e.context < 0 || var < 0 || var >= len(el::def(e, e.context).variables.variables) {
+      if e.context < 0 || var < 0 || var >= len(el::body(e, e.context).variables.variables) {
         return true;
       }
-      match el_types::base(el::def(e, e.context).variables.variables[var].type_def[0] ?? ir::TyVoid) {
+      match el_types::base(el::body(e, e.context).variables.variables[var].type_def[0] ?? ir::TyVoid) {
         TyFunction { result, consts } => el_types::base(result) is TyVector && ((consts >> 32) & 1) == 0,
         _ => true
       }

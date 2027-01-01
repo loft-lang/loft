@@ -1,0 +1,155 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — is the place a move builds in read before the store that fills it?  From the build on
+// the place holds the new value, so nothing may read it until the store: not the build itself,
+// not another name of the same record, and not whoever runs while a `yield` waits
+// (`@FR-R-MoveLast`, `@FR-E-Asgn`).  One question for every move rewrite, asked by the walk of
+// `scope_move_reach`.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_alias_partition;
+use scope_move_elide;
+
+// A step into a collection: which element is no fact of the code.
+ELEMENT = -1;
+
+// The place one source is built in: the variable it starts at, the fields and elements from
+// there, and which variables beside it may reach the same record.
+pub struct Place {
+  src: integer,
+  root: integer,
+  steps: vector<integer>,
+  others: vector<boolean>
+}
+
+// What a node names inside one variable's own record (`root` is -1 where it names none), and
+// what else it computes on the way: an element's index.
+pub struct Read {
+  root: integer,
+  steps: vector<integer>,
+  side: vector<ir::Node>
+}
+
+// The variables beside `root` itself and `source` that may reach `root`'s record.
+pub fn others(p: scope_alias_partition::Partition, f: ir::Function, root: integer, source: integer) -> vector<boolean> {
+  class = scope_alias_partition::find(p, root);
+  out: vector<boolean> = [for v in 0..scope_fn::count(f) { scope_alias_partition::find(p, v) == class }];
+  for v in scope_fn::viewers_of(f, root, true) {
+    out[v] = true;
+  }
+  for v in [root, source] {
+    if v >= 0 && v < len(out) {
+      out[v] = false;
+    }
+  }
+  out
+}
+
+pub fn places(p: scope_alias_partition::Partition, b: ir::Bundle, f: ir::Function, dest: scope_move_elide::Dest) -> vector<Place> {
+  out: vector<Place> = [];
+  for i in 0..len(dest.src) {
+    source = dest.src[i];
+    r = place_read(b, dest.slot[i]!);
+    if r.root >= 0 {
+      out += [Place { src: source, root: r.root, steps: r.steps, others: others(p, f, r.root, source) }];
+    }
+  }
+  out
+}
+
+// What follows a pointer is no place inside the record it stands in.
+pub fn place_read(b: ir::Bundle, n: ir::Node) -> Read {
+  r = Read { root: -1, steps: [], side: [] };
+  r.root = spine(b, n, r);
+  r
+}
+
+fn spine(b: ir::Bundle, n: ir::Node, r: Read) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { def_nr: d, args } => {
+      name = b.data.definitions[d]!.name;
+      step = if name == "OpGetVector" || name == "OpGetVectorNullable" || name == "OpVectorRef" || name == "OpVectorRefNullable" || name == "OpGetRecord" {
+        ELEMENT
+      } else if name.starts_with("OpGet") && name != "OpGetDbRef" && name != "OpGetSlotRef" && name != "OpGetStackRef" {
+        field_offset(args)
+      } else {
+        return -1;
+      };
+      if step == NO_FIELD || len(args) == 0 {
+        return -1;
+      }
+      root = spine(b, args[0], r);
+      if root >= 0 {
+        for i in 1..len(args) {
+          r.side += [args[i]];
+        }
+        r.steps += [step];
+      }
+      root
+    },
+    _ => -1
+  }
+}
+
+NO_FIELD = -2;
+
+fn field_offset(args: vector<ir::Node>) -> integer {
+  if len(args) < 2 {
+    return NO_FIELD;
+  }
+  match scope_fn::unspan(args[1]) { NdInt { n } => n, _ => NO_FIELD }
+}
+
+// Can the two be one place, or one hold the other?
+fn meets(a: vector<integer>, c: vector<integer>) -> boolean {
+  for i in 0..min(len(a), len(c)) {
+    if a[i] != c[i]! && a[i] != ELEMENT && c[i]! != ELEMENT {
+      return false;
+    }
+  }
+  true
+}
+
+// Does `n` itself, not what it holds, read one of `names`, or let other code run that may?  (An
+// assignment reads nothing of the name it binds.)
+pub fn names_here(n: ir::Node, names: vector<boolean>) -> boolean {
+  match n {
+    NdVar { n: v } => names[v] ?? false,
+    NdCallRef { var: v } => names[v] ?? false,
+    NdTupleGet { var: v } => names[v] ?? false,
+    NdTuplePut { var: v } => names[v] ?? false,
+    NdFnRef { var: v } => names[v] ?? false,
+    NdFnRefDnr { n: v } => names[v] ?? false,
+    NdIter { var: v } => names[v] ?? false,
+    NdYield => true,
+    _ => false
+  }
+}
+
+// `names_here` of `n` or of anything in it.
+pub fn names_within(n: ir::Node, names: vector<boolean>) -> boolean {
+  if names_here(n, names) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if names_within(c, names) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the place `r` show what the source of `at` builds?
+pub fn shows(at: Place, r: Read) -> boolean {
+  (at.others[r.root] ?? false) || (at.root == r.root && meets(r.steps, at.steps))
+}
+
+// Does `n`, no place itself, show what the source of `at` builds?
+pub fn reaches(at: Place, n: ir::Node) -> boolean {
+  names_here(n, at.others) || match n { NdSet { var: v } => v == at.root, _ => false }
+}

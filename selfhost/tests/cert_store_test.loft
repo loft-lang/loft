@@ -45,7 +45,7 @@ fn test_a_certificate_that_is_skipped_is_said() {
   script = "cd \"$1\"; export PORT={port}; unset SSL_CERT_DIR\n\"$2\" debug p.loft --serve --port $PORT 2> err &\nS=$!\nfor k in $(seq 600); do grep -q 'open http' err && break; kill -0 $S 2>/dev/null || break; sleep 0.1; done\nfor f in missing bad none; do echo \"~~$f\"; SSL_CERT_FILE=\"$1/$f.pem\" \"$2\" --native-c p.loft 2>&1; done\nkill $S; echo \"~~end\"; cat err";
   c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args([script, "sh", d, beside()])}";
   r = c.run(timeout: 250000);
-  parts = r.stdout.split_text("~~");
+  parts = r.stdout.split("~~");
   assert(len(parts) == 5, "{r.stdout}{r.stderr}");
   for p in parts { if p#index > 0 && p#index < 4 { assert(p.contains("read false"), p); } }
   assert(parts[1]!.contains(UNREAD) && !parts[1]!.contains(UNUSABLE), parts[1]!);

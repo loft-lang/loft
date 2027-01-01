@@ -11,11 +11,11 @@
 # (R-Switch)'s both-backend clause (doc/claude/formal/rewrites.md).
 #
 # Which switches: `scripts/switch_kinds.py` reads them, there is no list here.
-#   - Every week, on one machine: the optimisations added or changed in the last seven days, and
-#     one day more, since a scheduled run may start hours late.  A week without any builds
-#     nothing and ends green.
-#   - For a release (`release-gate.yml` calls this with `what: all`): every optimisation, over four
-#     machines.
+#   - Every week, on one machine, in the weekly night of `nightly.yml` (`what: changed`):
+#     the optimisations added or changed in the last ten days, since a scheduled run may start
+#     most of a day late.  A week without any builds nothing and ends green.
+#   - For a release, as a leg of the gate that is started by hand (`what: all`): every optimisation,
+#     over four machines.
 #   - By hand, `switch=`: one switch, or several with a space between them — a rewrite before it
 #     is joined.
 # Up to four switches are off in one run of the corpus, and a program that differs is asked again
@@ -26,8 +26,6 @@
 name: switch-ab
 
 on:
-  schedule:
-    - cron: '45 6 * * 0'   # Sunday, when the machines are free
   workflow_dispatch:
     inputs:
       switch:
@@ -43,11 +41,11 @@ on:
         description: 'How far back a change counts'
         required: false
         type: string
-        default: '8'
+        default: '10'
   workflow_call:
     inputs:
       what:
-        description: 'changed, all, or none (the caller runs beside the weekly run)'
+        description: 'changed or all'
         required: true
         type: string
 
@@ -86,7 +84,7 @@ jobs:
         env:
           SWITCH: ${{ inputs.switch }}
           WHAT: ${{ inputs.what || 'changed' }}
-          DAYS: ${{ inputs.days || '8' }}
+          DAYS: ${{ inputs.days || '10' }}
           PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
@@ -94,19 +92,15 @@ jobs:
             tr -s ' ' '\n' <<< "$SWITCH" | sed '/^$/d' > ../switches
           elif [ "$WHAT" = all ]; then
             python3 scripts/switch_kinds.py all --size 4 --part "$PART" > ../switches
-          elif [ "$WHAT" = changed ]; then
-            python3 scripts/switch_kinds.py changed --days "$DAYS" --size 4 -v > ../switches 2> ../why
           else
-            : > ../switches
+            python3 scripts/switch_kinds.py changed --days "$DAYS" --size 4 -v > ../switches 2> ../why
           fi
           touch ../why
           cat ../why ../switches
           n=$(tr '+' '\n' < ../switches | sed '/^$/d' | wc -l)
           echo "n=$n" >> "$GITHUB_OUTPUT"
           {
-            if [ "$n" = 0 ] && [ "$WHAT" = none ]; then
-              echo "Left to the weekly run."
-            elif [ "$n" = 0 ]; then
+            if [ "$n" = 0 ]; then
               echo "Nothing new: no optimisation was added or changed in the last $DAYS days."
             else
               echo "### $n optimisation(s) on against off, loft@$GITHUB_SHA, part $PART"

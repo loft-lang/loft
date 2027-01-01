@@ -7,9 +7,14 @@
 // CHANNEL: the values, and for a program the text and the exit code.
 // WITNESS: an assertion prints the value that differs.
 // HOLDS: every function; the group `entry_returns` holds its number of cases.
-// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src --lib tests/fixtures/libs
 use said;
 use process;
+use cgen_reexport;
+use cgen_plain;
+use cgen_loop_a;
+use cgen_loop_b;
+use cgen_place_ref;
 
 #test
 fn test_what_a_program_hands_back() { said::holds("entry_returns", 45); }
@@ -108,4 +113,108 @@ fn test_a_json_value_gives_back_what_it_was_made_of() {
     match v { JBool => "boolean", JNumber => "number", JString => "text", _ => "other" }
   }];
   assert("{named}" == "[\"boolean\",\"number\",\"text\",\"other\"]", "the variants: {named}");
+}
+
+struct AmpVecHolder { xs: vector<u32> }
+
+fn fill_amp_vec_field(xs: &vector<u32>) -> AmpVecHolder {
+  out = AmpVecHolder { xs: [] };
+  xs[0] = 99 as u32;
+  out.xs = xs;
+  out
+}
+
+#test
+fn test_amp_vector_bound_to_a_vector_field() {
+  v: vector<u32> = [10 as u32, 20 as u32];
+  s = fill_amp_vec_field(v);
+  assert(len(s.xs) == 2 && s.xs[0] == 99 as u32 && s.xs[1] == 20 as u32, "amp vector field: {s}");
+}
+
+#test
+fn test_transitive_reexport_stays_visible_past_later_use() {
+  assert(cgen_reexport_leaf::val() + cgen_plain::extra() == 43, "reexport visible");
+}
+
+#test
+fn test_loop_index_passed_across_sibling_key_packages() {
+  assert(cgen_loop_b::check_b() == "2:10:0;2:20:1;", "loop index across sibling key: {cgen_loop_b::check_b()}");
+}
+
+#test
+fn test_place_link_lives_across_closure_taking_call() {
+  h = cgen_place_ref::Holder { defs: [cgen_place_ref::Def { sub: cgen_place_ref::Sub { count: 40 }, code: [] }] };
+  v = cgen_place_ref::Node { tag: 1, kids: [] };
+  assert(cgen_place_ref::ref_set(h, 0, v) == 41, "place link across closure call");
+}
+
+fn has_cgen_marker(ln: text) -> boolean {
+  ln.contains("loft_tup@") || ln.contains("lt_@") || ln.contains("static const loft_lazy_driver loft_lazy_driver_table[]")
+}
+
+#test
+fn test_tuple_and_table_markers_inside_string_literals() {
+  assert(
+    has_cgen_marker("loft_tup@x@")
+      && has_cgen_marker("lt_@1@")
+      && has_cgen_marker("static const loft_lazy_driver loft_lazy_driver_table[]")
+      && !has_cgen_marker("plain"),
+    "markers inside string literals"
+  );
+}
+
+struct SliceQueue { q: vector<integer> }
+
+fn bfs_field_slice_pop() -> vector<integer> {
+  seen: vector<integer> = [];
+  st = SliceQueue { q: [0] };
+  #ends "each of 0, 1, 2 is pushed at most once"
+  while len(st.q) > 0 {
+    s = st.q[len(st.q) - 1]!;
+    st.q = [for t in st.q[0..len(st.q) - 1] { t }];
+    if seen.contains(s) {
+      continue;
+    }
+    seen += [s];
+    if s == 0 {
+      st.q += [1, 2];
+    }
+  }
+  seen
+}
+
+#test
+fn test_self_slice_comprehension_keeps_leading_elements() {
+  todo = [10, 20, 30];
+  todo = [for t in todo[0..len(todo) - 1] { t }];
+  assert("{todo}" == "[10,20]", "single self slice pop: {todo}");
+  seen: vector<integer> = [];
+  #ends "each round takes one item off `todo`"
+  while len(todo) > 0 {
+    seen += [todo[len(todo) - 1]!];
+    todo = [for t in todo[0..len(todo) - 1] { t }];
+  }
+  assert("{seen}" == "[20,10]", "self slice pop in a loop: {seen}");
+  got = bfs_field_slice_pop();
+  assert("{got}" == "[0,2,1]", "field slice pop in loop: {got}");
+}
+
+enum CapNode { CapLeaf { v: integer }, CapPair { w: integer } }
+struct CapBucket { tags: vector<integer> }
+
+fn run_cap_step(n: CapNode, f: fn(integer, CapNode)) {
+  f(0, n);
+  f(1, CapPair { w: 9 });
+}
+
+#test
+fn test_captured_nested_vector_element_append() {
+  binds: vector<vector<CapNode>> = [[], []];
+  buckets: vector<CapBucket> = [CapBucket { tags: [] }, CapBucket { tags: [] }];
+  run_cap_step(CapLeaf { v: 7 }, fn(i: integer, node: CapNode) {
+    binds[i] += [node];
+    buckets[i].tags += [i + 10];
+  });
+  assert(len(binds[0]) == 1 && len(binds[1]) == 1, "captured 2d enum append");
+  assert("{buckets[0].tags},{buckets[1].tags}" == "[10],[11]", "captured record-vec field append");
 }

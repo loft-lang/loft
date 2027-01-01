@@ -131,13 +131,18 @@ also pass them on to whoever imports that file (the rustc rule — a package ent
 modules this way), and a bare `pub use lib;` is refused, as is a bare `use self::m;` (a package's own
 module has no qualifier to bind).  An explicitly imported name wins over a
 same-spelled stdlib name, and `as` aliases resolve any clash.  A name that does not resolve
-because of its import form says so and names both cures.  **Why.** A qualifying program cannot
+because of its import form says so and names both cures.  A file's own definition wins over a
+name that `use lib::*` brings in, with one advice that it hides the library's, which stays
+reachable as `lib::name`; against a name imported by itself (`use lib::(a, b)`) it is refused
+(`formal/calls.md` `(F-Hide)`).  **Why.** A qualifying program cannot
 collide with stdlib or library growth, an explicit import keeps its binding forever, and a
 library's own imports do not leak into its consumers' namespace.
 
-**Revisit when.** A wildcard import against the program's own top-level definition is refused
-today (Rust lets the local shadow a glob); relaxing it is open.  Decided 2026-07-15, `pub use`
-and the rustc rule 2026-09-28 (owner) — [record](DESIGN_DECISIONS-history.md#c98--use-lib-binds-only-the-lib-namespace-unqualified-access-is-an-explicit-use-lib--use-lib-where-the-imported-name-wins).
+A library that gains a name breaks no program that imports it with `*`.
+
+**Revisit when.** Programs call their own function where the library's was meant, in spite of the
+advice.  Decided 2026-07-15, `pub use` and the rustc rule 2026-09-28, the own definition over `*`
+2026-12-31 (owner) — [record](DESIGN_DECISIONS-history.md#c98--use-lib-binds-only-the-lib-namespace-unqualified-access-is-an-explicit-use-lib--use-lib-where-the-imported-name-wins).
 **Holds at:** `@C98` — `./scripts/idx tag:@C98`.
 **Catalogue:** @F2 (operators) / modules + naming. The name-resolution HOW that [@C97](#c97--a-librarys-public-symbols-live-under-its-module-not-the-global-namespace-so-the-stdlib-can-grow-without-breaking-a-shipped-lib) deferred — the rule that makes "the stdlib can grow without breaking a program" actually hold.
 
@@ -346,7 +351,7 @@ Decided 2026-10-12 (owner) — [record](DESIGN_DECISIONS-history.md#c149--one-st
 **Holds at:** `tests/scripts/the-variable-limit-arrives-before-the-frame-cap.loft` (the margin),
 `the-counts-within-the-limit-compile.loft` beside `a-count-past-the-limit-is-refused.loft` (the
 count itself) — under lowered limits per commit, and at 300 and 64 KiB in `tests/limits_full/`,
-nightly.
+nightly; `tests/limits.rs` (the frame at 64 KiB, interpreted and compiled).
 **Catalogue:** [LOFT.md § Limits](LOFT.md#limits) · [COMPATIBILITY.md](COMPATIBILITY.md) (the consumer function it refuses).
 
 ## C157 — a name is refused only when two definitions own it and nothing in its context picks one
@@ -572,7 +577,9 @@ Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` § The markers).
 value, and reads nothing of what it answers is warned (`dropped-result`), and the warning
 gates.  The program says the drop is meant by binding the result to `_` (or to a name that
 starts with `_`).  No routine is exempt by its kind: a status, a record, an optional and a
-plain value are all results.  **Why.** A dropped result is reported by nothing else: a failed
+plain value are all results.  A statement that calls nothing and writes nothing (`x == 2;`,
+`x + 1;`, `v[0];`) does nothing and is warned the same way; for `x == 2;` and `x + 1;` the
+message says the write that was meant.  **Why.** A dropped result is reported by nothing else: a failed
 `delete`, a `FileResult` whose `ok` is false, an absent optional and a false status all pass
 silently and the program goes on as if they had worked.  `_ = ` costs four characters at a
 site that means it, and turns every other drop into a finding.
@@ -582,7 +589,8 @@ sites that `_ = ` reads as noise: then such a routine could be declared as answe
 chaining, as `coding-standard-build.md` step 6 allows.
 Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` rule 7).
 **Guard:** `loft-suite/rules/calls/F-Unread/a-dropped-result-is-warned.loft`,
-`…/a-result-dropped-on-purpose-is-quiet.loft`.
+`…/a-result-dropped-on-purpose-is-quiet.loft`,
+`…/3671-a-statement-that-does-nothing-is-warned.loft`.
 **Catalogue:** `formal/calls.md` (F-Unread) · @PLN244.
 
 ## C203 — A loop that cannot be proved to end says so with a checked measure; a counted one says nothing
@@ -715,6 +723,27 @@ the construction states what it answers.
 `loft-suite/rules/operational/E-Asgn-Compound/a-right-side-that-changes-the-place-it-is-added-to-is-refused.loft`,
 `loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
 **Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
+
+## C221 — A name that still exists is not declared again
+
+**Decision.** `x: T = e` is refused where a variable `x` still exists: in the same block and in an inner one, at the
+same type and at another.  The message names both ways out: `x = e` to change the variable that is there, or another
+name for a new one.  After the block that bound `x` has ended the name is free, and two arms may each declare it.  A
+loop variable, a pattern's name and a parameter keep the refusal they have.
+**Why.** The line reads as a new variable and was a write to the outer one: `total: integer = 9` in a block changed the
+`total` around it.  At another type it gave the outer variable that type without a word, so a `u8` held 900.  Making it
+a new variable instead would let one name mean two things a few lines apart, which a loop variable may not either.
+**What it costs.** A program that declares a name twice on purpose, to empty a list again, drops the type from the
+second line.
+**Not decided.** Whether a lambda's local may have the name of a captured one; both compilers refuse the declaration
+today, with a message about the syntax.  And `const x = e`, with no type written, over a live `x`: it is a write to
+that `x` today, with the warning that the value before it is never read.
+Decided 2026-12-31 (owner, loft#3668).
+**Holds at:** `@C221` — `src/parser/binder_assign.rs` (`refuse_redeclared_local`),
+`selfhost/src/el_binder_refusal.loft` (`refuse_redeclared`); `(B-Declare)` in
+[formal/binding.md](formal/binding.md); guard
+`../loft-suite/rules/binding/B-Declare/3668-a-second-declaration-of-a-live-name-is-refused.loft`.
+**Catalogue:** `formal/binding.md` `(B-Declare)`.
 
 ## C220 — What a call puts a closure in does not outlive the closure it calls
 

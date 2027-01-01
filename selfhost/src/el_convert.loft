@@ -17,6 +17,7 @@ use el_ex_base;
 use el_ex_call;
 use el_ex_closure;
 use el_ex_tuple;
+use el_fraction;
 use scope_fn;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either
@@ -672,8 +673,7 @@ pub fn member_changes(e: el::El, from: ir::TypeT, to: ir::TypeT) -> boolean {
   changes_representation(e, from, to) || member_converts(from, to)
 }
 
-// A member declared `boolean` is asked as a flag (loft#3162); an integer and a character are each
-// other's.
+// A member declared `boolean` is asked as a flag (loft#3162).
 pub fn member_converts(from: ir::TypeT, to: ir::TypeT) -> boolean {
   fb = el_types::base(from);
   match el_types::base(to) {
@@ -687,8 +687,6 @@ pub fn member_converts(from: ir::TypeT, to: ir::TypeT) -> boolean {
       TyReference { n: _ } => true,
       _ => false
     },
-    TyCharacter => fb is TyInteger,
-    TyInteger { spec: _ } => fb is TyCharacter,
     _ => false
   }
 }
@@ -777,6 +775,13 @@ pub fn convert(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, s
   guard_range(e, c!, should, guard_source(vars, code, src), should is TyOptional)
 }
 
+// Is one of the two a character and the other an integer?
+fn character_and_number(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  pa = el_types::peel_link(a);
+  pb = el_types::peel_link(b);
+  pa is TyCharacter && pb is TyInteger || pa is TyInteger && pb is TyCharacter
+}
+
 fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, explicit: boolean) -> ir::Node? {
   if src is TyNever {
     return code;
@@ -805,6 +810,10 @@ fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT,
     return null;
   }
   if !plain_scalar(src) || !plain_scalar(should) {
+    return null;
+  }
+  // `@FR-C-Only` — a number is a character, and a character a number, only by an `as`.
+  if !explicit && !e.first_pass && !e.character_number_asked && character_and_number(src, should) {
     return null;
   }
   if !e.first_pass && narrowing_int(src, should) {
@@ -846,6 +855,9 @@ fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT,
           },
           _ => {}
         }
+      }
+      if !explicit {
+        el_fraction::lost(e, def.name, code);
       }
       return ir::NdCall { def_nr: d, args: [code] };
     }
@@ -922,6 +934,10 @@ pub fn converts(e: el::El, src: ir::TypeT, should: ir::TypeT) -> boolean {
   }
   // `@FR-Op-EnumNum`: a plain enum reaches an integer slot only by `as`.
   if plain_enum(src) && el_types::base(should) is TyInteger {
+    return false;
+  }
+  // `@FR-C-Only`: a character and a number are each other's only by `as`.
+  if character_and_number(src, should) {
     return false;
   }
   for d in el::possible(e, "OpConv") {
@@ -1389,6 +1405,9 @@ pub fn operator_form_written(e: el::El, form: text, m: integer) -> text {
 // stands where a number is expected — `as` the number type, which takes the variant number.
 // For a function value, `fewer_parameters_cure`.
 pub fn enum_number_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  if character_and_number(from, to) {
+    return if el_types::peel_link(from) is TyCharacter { " — write `as integer` for the character's number" } else { " — write `as character` for the character of that number" };
+  }
   if el_types::base(from) is TyFunction {
     return fewer_parameters_cure(e, from, to);
   }
@@ -1800,7 +1819,9 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
   cure = if cure_for != "" { cure_for } else if absent != "" { absent } else { "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`{decl_clause}" };
   // The value's own position where it carries one, else the parser's cursor after the store
   // (`past`) or the slot's first token.
-  pos = match code { NdSpan { pos: sp } => sp, _ => if past >= 0 { el::pos_at(e, past) } else { el::start_pos_at(e, at) } };
+  // (A statement's span knows its line alone.)
+  spot = match code { NdSpan { pos: sp } => sp.pos, _ => 0 };
+  pos = match code { NdSpan { pos: sp } if spot > 0 => sp, _ => if past >= 0 { el::pos_at(e, past) } else { el::start_pos_at(e, at) } };
   if narrow_target {
     el::diag_error_pos(e, pos.file, pos.line, pos.pos, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
     return true;

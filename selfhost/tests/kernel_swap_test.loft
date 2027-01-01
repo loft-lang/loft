@@ -1,0 +1,386 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F56 — a program that serves (`engine_host`) and is changed while it runs: its next build starts with the world of the
+// one that ends, a function edited in place counts on, and the debugger speaks through the connection of the game.
+//
+// CHANNEL: the connection itself, and what the program writes beside it (`out`).
+// WITNESS: `#<n>` counts every event of the world, and what is added per event tells which text of the program answers.
+// HOLDS: a machine without bash, where each test stops at its first line; the time a build takes, which only has an
+// upper bound here.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use kernel;
+
+const BOTH = ["--interpret", "--native"];
+const TOKEN = "00112233445566778899aabbccddeeff";
+const CONTROLLED = "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}";
+
+// A game that counts its events, each for `step`.
+fn counting(step: text) -> text {
+  `use engine_host;
+struct W {{ events: integer, ticks: integer }}
+fn bump(w: W) -> integer {{
+  w.events += {step};
+  w.events
+}}
+fn main() {{
+  w = W {{ events: 0, ticks: 0 }};
+  _ = engine_host::swap_world(w);
+  engine_host::run(PORT, 10000, fn(ev: engine_host::Event) {{
+    if ev.kind != 1 {{ return; }}
+    n = bump(w);
+    engine_host::send(ev.cid, "got:{{ev.payload}}#{{n}}");
+  }}, fn() {{ w.ticks += 1; }});
+}}
+`
+}
+
+// A game that is asked over its own connection to build its next self and to hand over; `more` is a field of its world and
+// `reply` an answer of its own.
+fn swapping(name: text, more: text, reply: text) -> text {
+  `use engine_host;
+struct W {{ events: integer, ticks: integer{more} }}
+fn main() {{
+  w = W {{ events: 0, ticks: 0 }};
+  _ = engine_host::swap_world(w);
+  engine_host::run(PORT, 10000, fn(ev: engine_host::Event) {{
+    if ev.kind != 1 {{ return; }}
+    w.events += 1;
+    p = ev.payload;
+    {reply}
+    if p == "rebuild" {{ engine_host::send(ev.cid, "rebuild:{{engine_host::rebuild_start()}}"); return; }}
+    if p == "status" {{ w.events -= 1; engine_host::send(ev.cid, "status:{{engine_host::rebuild_status()}}"); return; }}
+    if p == "artifact" {{ engine_host::send(ev.cid, engine_host::rebuild_artifact()); return; }}
+    if p == "ticks" {{ engine_host::send(ev.cid, "{{w.ticks}}"); return; }}
+    if p == "swap" {{ engine_host::send(ev.cid, "swap:{{engine_host::swap_start(engine_host::rebuild_artifact())}}"); return; }}
+    if p == "nowhere" {{ engine_host::send(ev.cid, "nowhere:{{engine_host::swap_start("/nonexistent/binary")}}"); return; }}
+    if p == "dies" {{ engine_host::send(ev.cid, "dies:{{engine_host::swap_start("{{source_dir()}}/dies.sh")}}"); return; }}
+    engine_host::send(ev.cid, "{name}:{{p}}#{{w.events}}");
+  }}, fn() {{ w.ticks += 1; }});
+}}
+`
+}
+
+const READY = "ready 3 status status:1 status:2\n";
+const REBUILT = "ask 3 'D!:rebuild'; ready 3 'D!:rebuild?' 'D:rebuild 1' 'D:rebuild 2'\n";
+
+// The next build is refused where there is none and taken back where it dies; the one that serves goes on in the world
+// of the one before it, where a field its text adds has the value its default computes.
+#test
+fn test_the_next_build_goes_on_in_the_same_world() {
+  if !kernel::shell() { return; }
+  v2 = swapping("v2", ", bonus: integer = $.events * 10", "if p == \"bonus\" {{ engine_host::send(ev.cid, \"bonus:{{w.bonus}}\"); return; }}");
+  script = `printf '#!/bin/sh\\nexit 1\\n' >dies.sh; chmod +x dies.sh
+open 3 /ws; ask 3 a; ask 3 nowhere; ask 3 dies; ask 3 b; told 'rolled back'
+edit v1.loft; ask 3 rebuild; {READY}ask 3 c; T=$(ask 3 ticks); ask 3 swap; over 3
+again 4 '/ws?t={TOKEN}'; ask 4 d; ask 4 bonus; [ "$(ask 4 ticks)" -ge "$T" ] && echo later
+ask 4 'D!:quit'`;
+  got = kernel::heard(swapping("v1", "", ""), "--native", CONTROLLED, script, [v2]);
+  want = "v1:a#1\nnowhere:false\ndies:true\nv1:b#4\nrebuild:true\nready\nv1:c#6\nswap:true\nv2:d#9\nbonus:80\nlater\nD:quitting\n";
+  assert(got.starts_with(want), got);
+  assert(got.contains("loft-swap: world restored from") && got.contains("loft-swap: handing over"), got);
+}
+
+// A build runs beside the game: its ticks go on, a text that changes under the build is built again, and the same text
+// answers the same program.
+#test
+fn test_a_build_beside_the_game_follows_its_text() {
+  if !kernel::shell() { return; }
+  v1 = swapping("v1", "", "");
+  other = v1.replace("w.ticks += 1", "w.ticks += 2");
+  third = v1.replace("w.ticks += 1", "w.ticks += 3");
+  script = `open 3 /ws; edit v2.loft; ask 3 rebuild; T=$(ask 3 ticks)
+while :; do sleep 0.3; N=$(ask 3 ticks); [ "$N" -gt "$T" ] || {{ echo "stood still at $T"; break; }}; T=$N; S=$(ask 3 status); [ "$S" = status:1 ] || break; done; echo "$S"
+edit v3.loft; ask 3 rebuild; edit v1.loft; {READY}told 'rebuild stale (source changed during build)'
+echo 'fn main( {{' >p.loft; ask 3 rebuild; sleep 2; edit v1.loft; {READY}A=$(ask 3 artifact); test -f "$A" && echo stands
+ask 3 rebuild; {READY}[ "$(ask 3 artifact)" = "$A" ] && echo same`;
+  for b in BOTH {
+    got = kernel::heard(v1, b, "", script, [v1, other, third]);
+    want = "rebuild:true\nstatus:2\nrebuild:true\nready\nrebuild:true\nready\nstands\nrebuild:true\nready\nsame\n";
+    assert(got.starts_with(want), "{b}:\n{got}");
+  }
+}
+
+// An edit of a function applies to the game that runs; one that does not read, or that changes what the function takes,
+// leaves the last good one.
+#test
+fn test_an_edited_function_counts_on() {
+  if !kernel::shell() { return; }
+  wide = counting("extra").replace("fn bump(w: W)", "fn bump(w: W, extra: integer)");
+  script = `open 3 /ws; ask 3 a
+edit v1.loft; for k in $(seq 200); do sleep 0.1; N=$(ask 3 x); [ "${{N#*#}}" -gt 100 ] && break; done
+step() {{ A=$(ask 3 x); B=$(ask 3 x); echo "$1 $((${{B#*#}} - ${{A#*#}}))"; }}
+step good; edit v2.loft; till() {{ for k in $(seq 200); do ask 3 x >/dev/null; grep -qF "$1" out && return; sleep 0.1; done; echo "never: $1"; }}
+till 'kept its old body'; step unread; edit v3.loft; till 'changed its signature'; step wide`;
+  got = kernel::heard(counting("1"), "--interpret", "LOFT_LIVE_RELOAD=1", script, [counting("100"), counting("nosuchvar"), wide]);
+  assert(got.starts_with("got:a#1\ngood 100\nunread 100\nwide 100\n"), got);
+  assert(got.contains("'bump' v1 live"), got);
+}
+
+// A game is held at a function, read, edited and let go; and its next self, interpreted again, is held as it was.
+#test
+fn test_the_debugger_stays_through_a_swap() {
+  if !kernel::shell() { return; }
+  script = `open 3 '/ws?t={TOKEN}'; open 4 /ws; ask 3 'D!:bp bump'; say 4 a; H=$(hear 3); echo "${{H%% w=*}}"; E=$(ask 3 'D!:eval w'); echo "${{E%%=*}}"; case $E in *events*) echo read ;; esac
+edit v1.loft; sleep 0.4; ask 3 'D!:reload'; ask 3 'D!:resume'; hear 4; say 4 b; H=$(hear 3); echo "${{H%% w=*}}"; ask 3 'D!:resume'; hear 4
+{REBUILT}ask 3 'D!:swap auto'; over 3
+again 4 /ws; ask 4 c; open 5 '/ws?t={TOKEN}'; ask 5 'D!:bp bump'; say 4 d; H=$(hear 5); echo "${{H%% w=*}}"; ask 5 'D!:resume'; hear 4; ask 5 'D!:quit'`;
+  got = kernel::heard(counting("1"), "--interpret", "LOFT_LIVE_RELOAD=1 {CONTROLLED}", script, [counting("100")]);
+  want = "D:ok bp bump\nD:hit bump\nD:eval w\nread\nD:reload applied\nD:resumed\ngot:a#1\nD:hit bump\nD:resumed\ngot:b#101\nD:rebuild started\nready\nD:swap true\ngot:c#201\nD:ok bp bump\nD:hit bump\nD:resumed\ngot:d#301\nD:quitting\n";
+  assert(got.starts_with(want), got);
+  assert(got.contains("loft-debug: paused in bump") && got.contains("loft-swap: world restored"), got);
+}
+
+// One connection is enough for a peer to play and to debug, and what the function was given is told where it is held.
+#test
+fn test_a_player_holds_the_game_it_plays() {
+  if !kernel::shell() { return; }
+  src = counting("delta").replace("fn bump(w: W)", "fn bump(w: W, delta: integer)").replace("bump(w);", "bump(w, 7);");
+  script = "open 3 '/ws?t={TOKEN}'; ask 3 'D!:bp bump'; H=$(ask 3 p); case $H in 'D:hit bump'*delta=7*) echo held ;; *) echo \"$H\" ;; esac; ask 3 'D!:eval delta'; ask 3 'D!:resume'; hear 3";
+  got = kernel::heard(src, "--interpret", CONTROLLED, script);
+  assert(got.starts_with("D:ok bp bump\nheld\nD:eval delta=7\nD:resumed\ngot:p#7\n"), got);
+}
+
+// The same game answers the same, interpreted, compiled, and handed over to its next self halfway from either.
+#test
+fn test_a_game_answers_the_same_in_every_state() {
+  if !kernel::shell() { return; }
+  for b in BOTH {
+    got = kernel::heard(counting("1"), b, "", "open 3 /ws; ask 3 a; ask 3 b; ask 3 c; ask 3 d");
+    assert(got.starts_with("got:a#1\ngot:b#2\ngot:c#3\ngot:d#4\n"), "{b}:\n{got}");
+    script = "open 4 /ws; open 3 '/ws?t={TOKEN}'; ask 4 a; ask 4 b; {REBUILT}ask 3 'D!:swap auto'; over 4; again 4 '/ws?t={TOKEN}'; ask 4 c; ask 4 d; ask 4 'D!:quit'";
+    got = kernel::heard(counting("1"), b, CONTROLLED, script);
+    want = "got:a#1\ngot:b#2\nD:rebuild started\nready\nD:swap true\ngot:c#3\ngot:d#4\nD:quitting\n";
+    assert(got.starts_with(want) && got.contains("loft-swap: world restored"), "{b}, handed over:\n{got}");
+  }
+}
+
+// A server and a seat at it, by `ROLE`.
+const PAIR = `use engine_host;
+struct S {{ ticks: integer, sent: boolean }}
+fn main() {{
+  engine_host::sync_class(7);
+  s = S {{ ticks: 0, sent: false }};
+  if (env_variable("ROLE") ?? "") == "client" {{
+    engine_host::run_client(engine_host::default_host(), PORT, 5000, fn(ev: engine_host::Event) {{
+      if ev.kind == 0 {{ engine_host::client_send("ping"); }}
+      if ev.kind == 1 {{
+        println("client got {{ev.payload}}");
+        if ev.payload == "echo:ping" {{ engine_host::client_send("7:pose"); }}
+        if ev.payload == "echo:7:pose" {{ engine_host::http_fetch("GET", "http://127.0.0.1:1/x", "", ""); }}
+      }}
+      if ev.kind == 3 {{ println("fetch {{ev.status < 0}}"); engine_host::client_send("bye"); engine_host::client_stop(); }}
+    }}, fn() {{ }});
+    return;
+  }}
+  engine_host::run(PORT, 5000, fn(ev: engine_host::Event) {{
+    if ev.kind == 0 {{ engine_host::send(ev.cid, "hello {{ev.cid}}"); }}
+    if ev.kind == 1 && ev.payload == "bye" {{ println("server got bye"); }}
+    if ev.kind == 1 && ev.payload != "bye" {{ engine_host::broadcast("echo:{{ev.payload}}"); }}
+    if ev.kind == 2 {{ println("server saw disconnect {{ev.cid}}"); engine_host::stop(); }}
+  }}, fn() {{ s.ticks += 1; }});
+}}
+`;
+
+// A seat and its server, both loft: every line of both, and the seat's last word arrives though it stops at once.
+#test
+fn test_a_seat_talks_with_its_server() {
+  if !kernel::shell() { return; }
+  for b in BOTH {
+    got = kernel::heard(PAIR, b, "ROLE=server", "ROLE=client \"$2\" {b} --no-warnings --lib \"$3\" p.loft; for k in $(seq 100); do kill -0 $G 2>/dev/null || break; sleep 0.1; done");
+    assert(got.starts_with("client got hello 0\nclient got echo:ping\nclient got echo:7:pose\nfetch true\nengine_host: listening on "), "{b}:\n{got}");
+    assert(got.ends_with("\nserver got bye\nserver saw disconnect 0\n"), "{b}:\n{got}");
+  }
+}
+
+// What goes over UDP is sealed in one way on both backends: `7:udp` is sent once that path is open, and so is its answer.
+const SEALED = `use engine_host;
+struct S {{ sent: boolean }}
+fn main() {{
+  engine_host::sync_class(7);
+  s = S {{ sent: false }};
+  if (env_variable("ROLE") ?? "") == "client" {{
+    engine_host::run_client(engine_host::default_host(), PORT, 5000, fn(ev: engine_host::Event) {{
+      if ev.kind == 1 && ev.payload == "7:back" {{ println("client got 7:back"); engine_host::client_send("bye"); engine_host::client_stop(); }}
+    }}, fn() {{
+      if !s.sent && engine_host::client_udp_bound() {{ s.sent = true; engine_host::client_send("7:udp"); }}
+    }});
+    return;
+  }}
+  engine_host::run(PORT, 5000, fn(ev: engine_host::Event) {{
+    if ev.kind == 1 && ev.payload == "7:udp" {{ println("server got 7:udp"); engine_host::send(ev.cid, "7:back"); }}
+    if ev.kind == 1 && ev.payload == "bye" {{ println("server got bye"); }}
+    if ev.kind == 2 {{ engine_host::stop(); }}
+  }}, fn() {{ }});
+}}
+`;
+
+#test
+fn test_a_datagram_of_one_backend_opens_on_the_other() {
+  if !kernel::shell() { return; }
+  for b in BOTH {
+    seat = if b == "--native" { "--interpret" } else { "--native" };
+    got = kernel::heard(SEALED, b, "ROLE=server", "ROLE=client \"$2\" {seat} --no-warnings --lib \"$3\" p.loft; for k in $(seq 100); do kill -0 $G 2>/dev/null || break; sleep 0.1; done");
+    assert(got.starts_with("client got 7:back\nengine_host: listening on "), "server {b}:\n{got}");
+    assert(got.ends_with("\nserver got 7:udp\nserver got bye\n"), "server {b}:\n{got}");
+  }
+}
+
+// A seat with a function to be held at; it goes on in its next self.
+const SEAT = `use engine_host;
+struct C {{ ticks: integer }}
+fn step(c: C) -> integer {{
+  c.ticks += 1;
+  c.ticks
+}}
+fn main() {{
+  c = C {{ ticks: 0 }};
+  if engine_host::swap_world(c) {{ println("resumed {{c.ticks > 0}}"); }}
+  engine_host::run_client(engine_host::default_host(), PORT, 20000, fn(ev: engine_host::Event) {{ }}, fn() {{
+    if step(c) > 12000 {{ engine_host::client_stop(); }}
+  }});
+  if engine_host::swap_retired() {{ println("retired"); }}
+}}
+`;
+
+// `seat <backend>` starts it, and `door <n>` dials what the nth of its lives says it listens to for a debugger; a seat has
+// no port of a game.
+fn seats() -> text {
+  `LOFT=$2; LIB=$3
+seat() {{ {CONTROLLED} "$LOFT" $1 --no-warnings --lib "$LIB" v1.loft >seat 2>&1 & C=$!; }}
+door() {{ for k in $(seq 600); do P=$(sed -n 's/.*debug control on 127.0.0.1:\\([0-9]*\\).*/\\1/p' seat | sed -n "${{1}}p"); [ -n "$P" ] && return; sleep 0.1; done; echo "no door"; P=1; }}
+gone() {{ for k in $(seq 200); do kill -0 $C 2>/dev/null || {{ echo gone; return; }}; sleep 0.1; done; echo "still there"; }}
+`
+}
+
+// A seat is held at its function twice, read where it is held, and ended.
+#test
+fn test_a_seat_is_debugged_at_a_door_of_its_own() {
+  if !kernel::shell() { return; }
+  steps = "{seats()}\nseat --interpret; door 1; open 3 '/ws?t={TOKEN}'; ask 3 'D!:bp step'; H=$(hear 3); echo \"${{H%% c=*}}\"; E=$(ask 3 'D!:eval c'); case $E in 'D:eval c='*ticks*) echo read ;; *) echo \"$E\" ;; esac; ask 3 'D!:resume'; H=$(hear 3); echo \"${{H%% c=*}}\"; ask 3 'D!:quit'; gone; cat seat";
+  got = kernel::heard(counting("1"), "--interpret", "", steps, [SEAT]);
+  assert(got.starts_with("D:ok bp step\nD:hit step\nread\nD:resumed\nD:hit step\nD:quitting\ngone\n"), got);
+  assert(got.contains("loft-debug: paused in step"), got);
+}
+
+// A page of another site and a peer without the run's token find that door shut.  Through it a seat builds its next self
+// and hands over: the old one retires, the new one goes on counting and has a door too.
+#test
+fn test_a_seat_hands_over_to_its_next_self() {
+  if !kernel::shell() { return; }
+  for b in BOTH {
+    steps = `{seats()}
+seat {b}; door 1; open 4 $'/ws?t={TOKEN} HTTP/1.1\\r\\nOrigin: https://attacker.example\\r\\nX-Rest: x' || echo shut; open 4 /ws || echo shut; open 4 '/ws?t=00000000000000000000000000000000' || echo shut
+open 3 '/ws?t={TOKEN}'; sleep 0.3; {REBUILT}ask 3 'D!:swap auto'; gone; door 2; open 5 '/ws?t={TOKEN}'; ask 5 'D!:quit'; grep '^resumed\\|^retired' seat | sort`;
+    got = kernel::heard(counting("1"), "--interpret", "", steps, [SEAT]);
+    want = "shut\nshut\nshut\nD:rebuild started\nready\nD:swap true\ngone\nD:quitting\nresumed true\nretired\n";
+    assert(got.starts_with(want), "{b}:\n{got}");
+  }
+}
+
+// The datagram of a peer, `<kind> <cid> <seq> <payload> <tag>`: the tag is the first half of an HMAC-SHA256 with the key
+// of its connection over the direction (`c` to the server, `s` from it) and what stands before the tag.  All in hex here:
+// `mac <key> <text>`, `sealed <key> <direction> <kind> <seq> <payload>`, `send <text>` over descriptor 7.
+const SEALS = `hex() {{ printf "$(printf %s "$1" | sed 's/../\\\\x&/g')"; }}
+sum() {{ hex "$1" >m; {{ sha256sum m 2>/dev/null || shasum -a 256 m; }} | cut -c1-64; }}
+pad() {{ for i in $(seq 0 2 62); do printf %02x $((16#${{1:$i:2}} ^ $2)); done; for i in $(seq 32); do printf %02x $2; done; }}
+mac() {{ sum "$(pad "$1" 92)$(sum "$(pad "$1" 54)$2")"; }}
+sealed() {{ B="$3$(printf %08x "$CID")$(printf %016x "$4")$(printf %s "$5" | od -An -tx1 -v | tr -d ' \\n')"; M=$(mac "$1" "$2$B"); echo "$B${{M:0:32}}"; }}
+send() {{ hex "$1" >m; cat m >&7; }}
+`;
+
+// The server's half of the seal, from its description: the hello of a peer is acknowledged, a datagram that somebody
+// without the key wrote is passed over — another key, the seal of the other direction, no seal — and the peer's own is
+// played.  The accept value is the one RFC 6455 gives for its sample key.
+#test
+fn test_a_datagram_counts_when_its_seal_holds() {
+  if !kernel::shell() { return; }
+  src = `use engine_host;
+struct W {{ n: integer }}
+fn main() {{
+  w = W {{ n: 0 }};
+  engine_host::sync_class(7);
+  engine_host::run(PORT, 5000, fn(ev: engine_host::Event) {{
+    if ev.kind == 0 {{ engine_host::send(ev.cid, "hello {{ev.cid}}"); }}
+    if ev.kind == 1 {{
+      if ev.payload == "quit" {{ engine_host::stop(); return; }}
+      engine_host::broadcast("echo:{{ev.payload}}");
+    }}
+  }}, fn() {{ w.n += 1; }});
+}}
+`;
+  script = `{SEALS}
+open 3 /ws; echo "$ACCEPT"; hear 3; ask 3 ping; CID=${{UDP%%:*}}; K=${{UDP#*:}}; echo "peer $CID"; exec 7<>"/dev/udp/127.0.0.1/$P"
+send "$(sealed "$K" 63 48 1 '')"; A=$(up dd bs=128 count=1 <&7 2>/dev/null | od -An -tx1 -v | tr -d ' \\n'); N=$((${{#A}} - 32)); M=$(mac "$K" "73${{A:0:$N}}"); [ "${{A:0:2}}" = 41 ] && [ "${{M:0:32}}" = "${{A:$N}}" ] && echo acknowledged
+send "$(sealed "$(printf '55%.0s' $(seq 32))" 63 53 1099511627776 7:forged)"; send "$(sealed "$K" 73 53 1099511627776 7:forged)"; F=$(sealed "$K" 63 53 1099511627776 7:forged); send "${{F%????????????????????????????????}}"
+send "$(sealed "$K" 63 53 50 7:pose)"; hear 3; say 3 quit; wait $G; echo "ended $?"`;
+  for b in BOTH {
+    got = kernel::heard(src, b, "", script);
+    want = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\nhello 0\necho:ping\npeer 0\nacknowledged\necho:7:pose\nended 0\nengine_host: listening on ws://0.0.0.0:";
+    assert(got.starts_with(want) && got.contains("/ (tick every 5000 us)"), "{b}:\n{got}");
+  }
+}
+
+// Datagrams on descriptor 7 are the seat's own; 8 and 6 are other addresses.  `seal <kind> <text>` makes one of the
+// seat's own in `D`, `hears <fd> <start of text>` waits for a datagram with that text whose seal holds, `quiet <fd> <seconds>`
+// tells whether none comes at all.
+const SEATED = `Q=0; seal() {{ Q=$((Q + 1)); D=$(sealed "$K" 63 "$1" $Q "$2"); }}
+to() {{ hex "$2" >m; cat m >&$1; }}
+got() {{ timeout "$2" dd bs=2048 count=1 <&$1 2>/dev/null | od -An -tx1 -v | tr -d ' \\n'; }}
+text() {{ N=$((${{#1}} - 32)); [ $N -gt 26 ] || return 0; M=$(mac "$K" "73${{1:0:$N}}"); [ "${{M:0:32}}" = "${{1:$N}}" ] && hex "${{1:26:$((N - 26))}}"; }}
+hears() {{ for k in $(seq 50); do T=$(text "$(got $1 1)"); case $T in "$2"*) echo "$1 hears $2"; return ;; esac; done; echo "$1 never hears $2"; }}
+quiet() {{ T=$(got $1 $2); [ -z "$T" ] && echo "$1 is quiet" || echo "$1 hears $(text "$T")"; }}
+`;
+
+// A datagram's path belongs to who holds the key: before it stands the connection carries the state, a hello seen and
+// sent again from elsewhere takes nothing, the owner's next datagram from a new address takes the path there, and once
+// the owner is quiet nobody else's keepalive holds it.
+fn test_a_path_follows_only_the_one_with_the_key() {
+  if !kernel::shell() { return; }
+  src = `use engine_host;
+struct W {{ tick: integer }}
+fn main() {{
+  engine_host::sync_class(8);
+  engine_host::sync_class(9);
+  w = W {{ tick: 0 }};
+  engine_host::run(PORT, 100000, fn(ev: engine_host::Event) {{
+    if ev.kind == 0 {{ engine_host::send(ev.cid, "hi:{{ev.cid}}"); }}
+    if ev.kind == 1 {{ engine_host::send(ev.cid, "9:{{ev.payload}}"); }}
+  }}, fn() {{ w.tick += 1; engine_host::send(0, "8:{{w.tick}}"); }});
+}}
+`;
+  script = `{SEALS}
+{SEATED}
+open 3 /ws; hear 3; T=$(hear 3); echo "first ${{T%%:*}}"; CID=${{UDP%%:*}}; K=${{UDP#*:}}
+for f in 7 8 6; do eval "exec $f<>/dev/udp/127.0.0.1/$P"; done
+seal 48 ''; SEEN=$D; to 7 "$D"; hears 7 8:; seal 53 9:mine; to 7 "$D"; hears 7 9:9:mine
+to 8 "$SEEN"; to 8 "$(sealed "$(printf '55%.0s' $(seq 32))" 63 48 1000 '')"; to 8 "$(sealed "$K" 73 48 1000 '')"; quiet 8 1; seal 4b ''; to 7 "$D"; hears 7 8:
+seal 4b ''; to 6 "$D"; hears 6 8:; L=${{T#*:}}; while [ -n "$(got 7 0.3)" ]; do :; done; seal 4b ''; to 6 "$D"; quiet 7 0.8
+seal 4b ''; KEPT=$D; to 6 "$D"; W=$SECONDS
+(R=1000; while :; do R=$((R + 1)); to 6 "$KEPT"; to 6 "$(sealed "$(printf '55%.0s' $(seq 32))" 63 4b $R '')"; to 6 "$(sealed "$K" 73 4b $R '')"; sleep 0.1; done) & F=$!
+while T=$(hear 3); [ -n "$T" ]; do T=${{T#8:}}; case $T in *:*) ;; *) [ "$T" -gt $((L + 20)) ] && break ;; esac; done
+kill $F; wait $F 2>/dev/null; [ -n "$T" ] && [ $((SECONDS - W)) -lt 20 ] && echo "the connection carries it again"`;
+  for b in BOTH {
+    got = kernel::heard(src, b, "", script);
+    want = "hi:0\nfirst 8\n7 hears 8:\n7 hears 9:9:mine\n8 is quiet\n7 hears 8:\n6 hears 8:\n7 is quiet\nthe connection carries it again\n";
+    assert(got.starts_with(want), "{b}:\n{got}");
+  }
+}
+
+// One server, one call that sends: the player that never says hello hears the other's place over its connection, the
+// one that did hears it as a datagram.
+fn test_each_player_is_reached_the_fastest_way_it_has() {
+  if !kernel::shell() { return; }
+  src = file("{source_dir()}/../../tools/audience-demo-50/probe_server_kernel.loft").content() ?? "";
+  assert(src.contains("const PORT: integer = 18084;"), "the demo server");
+  src = src.replace("const PORT: integer = 18084;", "").replace("env_variable(\"LOFT_PROBE_PORT\")", "\"\"");
+  script = `{SEALS}
+{SEATED}
+open 3 /ws; open 4 /ws; CID=${{UDP%%:*}}; K=${{UDP#*:}}; echo "second $CID"; say 3 1:0,0,0,0; say 4 1:1,10,0,0
+exec 7<>"/dev/udp/127.0.0.1/$P"; seal 48 ''; to 7 "$D"; hears 7 2:0,
+for k in $(seq 200); do T=$(hear 3); case $T in 2:1,*) echo "3 hears 2:1,"; break ;; "") break ;; esac; done`;
+  for b in BOTH {
+    got = kernel::heard(src, b, "", script);
+    assert(got.starts_with("second 1\n7 hears 2:0,\n3 hears 2:1,\n"), "{b}:\n{got}");
+  }
+}

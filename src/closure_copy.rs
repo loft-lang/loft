@@ -80,7 +80,7 @@ pub(crate) fn arms<'a>(n: &'a Value, out: &mut Vec<&'a Value>) {
 /// Every value an exit of function `g` answers.
 fn answers(data: &Data, g: u32) -> Vec<&Value> {
     let mut out = Vec::new();
-    let body = data.def(g).code();
+    let body = data.body(g).code();
     body.walk(&mut |n| {
         if let Value::Return(inner) = n {
             arms(inner, &mut out);
@@ -108,8 +108,9 @@ fn given_to(n: &Value, v: u16) -> Vec<&Value> {
 pub(crate) fn gives(data: &Data, g: u32, asked: &mut HashSet<u32>) -> Gives {
     let mut out = Gives::default();
     let d = data.def(g);
+    let d_body = data.body(g);
     if !matches!(d.def_type, DefType::Function)
-        || d.code == Value::Null
+        || d_body.code == Value::Null
         || !is_fn(d.returned())
         || !asked.insert(g)
     {
@@ -117,11 +118,19 @@ pub(crate) fn gives(data: &Data, g: u32, asked: &mut HashSet<u32>) -> Gives {
     }
     let mut seen = HashSet::default();
     for a in answers(data, g) {
-        value_gives(data, &d.variables, d.code(), a, asked, &mut seen, &mut out);
+        value_gives(
+            data,
+            &d_body.variables,
+            d_body.code(),
+            a,
+            asked,
+            &mut seen,
+            &mut out,
+        );
     }
     // The places of the arguments: a twin that dropped a parameter keeps the variables' numbers.
     for p in &mut out.params {
-        let name = d.variables.name(*p);
+        let name = d_body.variables.name(*p);
         if let Some(at) = d.attributes().iter().position(|a| a.name == name) {
             *p = u16::try_from(at).unwrap_or(*p);
         }
@@ -131,15 +140,15 @@ pub(crate) fn gives(data: &Data, g: u32, asked: &mut HashSet<u32>) -> Gives {
 
 /// The closure record of each lambda an exit of function `g` answers, itself or by a local's name.
 pub(crate) fn answered_records(data: &Data, g: u32) -> Vec<u32> {
-    let d = data.def(g);
+    let d_body = data.body(g);
     let record_of = |l: i32| u32::try_from(l).ok().map(|l| data.def(l).closure_record());
     let mut names = HashSet::default();
     let mut todo = answers(data, g);
     let mut out = Vec::new();
     while let Some(n) = todo.pop() {
         match n.unspan() {
-            Value::Var(v) if !d.variables.is_argument(*v) && names.insert(*v) => {
-                for x in given_to(d.code(), *v) {
+            Value::Var(v) if !d_body.variables.is_argument(*v) && names.insert(*v) => {
+                for x in given_to(d_body.code(), *v) {
                     arms(x, &mut todo);
                 }
             }
@@ -161,14 +170,14 @@ pub(crate) fn answered_records(data: &Data, g: u32) -> Vec<u32> {
 
 /// The calls whose answer an exit of function `g` answers, itself or by a local's name.
 pub(crate) fn answering_calls(data: &Data, g: u32) -> Vec<(u32, &[Value])> {
-    let d = data.def(g);
+    let d_body = data.body(g);
     let mut names = HashSet::default();
     let mut todo = answers(data, g);
     let mut out = Vec::new();
     while let Some(n) = todo.pop() {
         match n.unspan() {
-            Value::Var(v) if !d.variables.is_argument(*v) && names.insert(*v) => {
-                for x in given_to(d.code(), *v) {
+            Value::Var(v) if !d_body.variables.is_argument(*v) && names.insert(*v) => {
+                for x in given_to(d_body.code(), *v) {
                     arms(x, &mut todo);
                 }
             }
@@ -182,19 +191,19 @@ pub(crate) fn answering_calls(data: &Data, g: u32) -> Vec<(u32, &[Value])> {
 
 /// Is `v` given a value anywhere in function `g`?
 pub(crate) fn is_given(data: &Data, g: u32, v: u16) -> bool {
-    !given_to(data.def(g).code(), v).is_empty()
+    !given_to(data.body(g).code(), v).is_empty()
 }
 
 /// The one lambda that the values given to the local `v` in `d` are closures of: built there, or
 /// answered by a function whose every exit answers a closure of that lambda.
 pub(crate) fn known_lambda(data: &Data, d: u32, v: u16) -> Option<u32> {
-    let def = data.def(d);
-    if def.variables.is_argument(v) {
+    let def_body = data.body(d);
+    if def_body.variables.is_argument(v) {
         return None;
     }
     let mut todo: Vec<(u32, &Value)> = Vec::new();
     let mut leaves = Vec::new();
-    for x in given_to(def.code(), v) {
+    for x in given_to(def_body.code(), v) {
         arms(x, &mut leaves);
     }
     todo.extend(leaves.into_iter().map(|l| (d, l)));
@@ -214,10 +223,10 @@ pub(crate) fn known_lambda(data: &Data, d: u32, v: u16) -> Option<u32> {
                     _ => return None,
                 }
             }
-            Value::Var(x) if !data.def(at).variables.is_argument(*x) => {
+            Value::Var(x) if !data.body(at).variables.is_argument(*x) => {
                 if names.insert((at, *x)) {
                     let mut more = Vec::new();
-                    for y in given_to(data.def(at).code(), *x) {
+                    for y in given_to(data.body(at).code(), *x) {
                         arms(y, &mut more);
                     }
                     todo.extend(more.into_iter().map(|l| (at, l)));
@@ -242,12 +251,12 @@ pub(crate) fn known_lambda(data: &Data, d: u32, v: u16) -> Option<u32> {
 
 /// The function a call of the local `v` reaches, where every value given to `v` in `d` is that one.
 pub(crate) fn known_target(data: &Data, d: u32, v: u16) -> Option<u32> {
-    let def = data.def(d);
-    if def.variables.is_argument(v) {
+    let def_body = data.body(d);
+    if def_body.variables.is_argument(v) {
         return None;
     }
     let mut leaves = Vec::new();
-    for x in given_to(def.code(), v) {
+    for x in given_to(def_body.code(), v) {
         arms(x, &mut leaves);
     }
     let mut found = None;
@@ -365,14 +374,15 @@ struct Build {
 /// it.
 fn factory(data: &Data, g: u32) -> Option<Build> {
     let d = data.def(g);
+    let d_body = data.body(g);
     if !matches!(d.def_type, DefType::Function)
-        || d.code == Value::Null
+        || d_body.code == Value::Null
         || d.is_copied_body()
         || !is_fn(d.returned())
     {
         return None;
     }
-    let body = d.code();
+    let body = d_body.code();
     let given = answers(data, g);
     // One build in the whole body, so no second closure writes what this one holds.
     let [Value::Block(block)] = given[..] else {
@@ -386,7 +396,7 @@ fn factory(data: &Data, g: u32) -> Option<Build> {
         && out
             .fills
             .iter()
-            .all(|(set, args)| can_copy(data, &d.variables, body, *set, args)))
+            .all(|(set, args)| can_copy(data, &d_body.variables, body, *set, args)))
     .then_some(out)
 }
 
@@ -546,8 +556,9 @@ fn record_type(data: &Data, tp: &Type) -> Value {
 
 fn fill_copier(data: &mut Data, copier: u32, factory: u32, of: &Build, like: &Attribute) {
     let src = data.def(factory);
-    let sf = &src.variables;
-    let body = src.code();
+    let src_body = data.body(factory);
+    let sf = &src_body.variables;
+    let body = src_body.code();
     let mut f = Function::new(&data.def(copier).name, &sf.file);
     // No name of the program's is spelled with a space.
     let arg_name = "copied closure";
@@ -620,12 +631,13 @@ fn fill_copier(data: &mut Data, copier: u32, factory: u32, of: &Build, like: &At
     p.name_made = true;
     p.typedef = arg_type;
     let def = &mut data.definitions[copier as usize];
+    let def_body = &mut data.bodies[copier as usize];
     def.attr_names.clear();
     def.attr_names.insert(p.name.clone(), 0);
     def.attributes = vec![p];
-    def.variables = f;
+    def_body.variables = f;
     def.returned = returned;
-    def.code = code;
+    def_body.code = code;
 }
 
 /// The caller whose arguments are copied: its number, and copies of its variables and body.
@@ -734,4 +746,59 @@ pub(crate) fn copied_call(
         });
     }
     Value::Call(g, out)
+}
+
+/// The one function that made every closure local `v` of `caller` holds.
+fn maker(data: &Data, caller: u32, v: u16) -> Option<u32> {
+    let def_body = data.body(caller);
+    let cx = Caller {
+        nr: caller,
+        vars: &def_body.variables,
+        body: &def_body.code,
+    };
+    let reach = |d: &Data, g: u32| crate::variants::in_reach(d, caller, g);
+    factory_of(data, &cx, v, &reach, &mut vec![v])
+}
+
+/// May releasing the closure local `v` of `caller` holds run a `drop`?  Read off the closures its
+/// maker answers, or off every closure of the program where one is not known or holds another.
+pub(crate) fn release_runs_a_drop(data: &Data, caller: u32, v: u16) -> bool {
+    let runs = |record: u32| record != u32::MAX && crate::scopes::closure_runs_hooks(data, record);
+    let holds_another = |record: u32| {
+        record != u32::MAX
+            && data
+                .def(record)
+                .attributes()
+                .iter()
+                .any(|a| is_fn(&a.typedef))
+    };
+    if !data.any_drop_hook() {
+        return false;
+    }
+    match maker(data, caller, v).map(|g| answered_records(data, g)) {
+        Some(records) if !records.is_empty() && !records.iter().any(|&r| holds_another(r)) => {
+            records.into_iter().any(runs)
+        }
+        _ => (0..data.definitions()).any(|d| runs(data.def(d).closure_record())),
+    }
+}
+
+/// Could a copy be made of the closure local `v` of `caller` holds?
+pub(crate) fn can_copy_local(data: &Data, caller: u32, v: u16) -> bool {
+    !off() && maker(data, caller, v).is_some()
+}
+
+/// The function that copies the closure local `v` of `caller` holds.
+pub(crate) fn copier_of(data: &mut Data, caller: u32, v: u16, made: &mut Vec<u32>) -> Option<u32> {
+    if off() {
+        return None;
+    }
+    let g = maker(data, caller, v)?;
+    // The function the copy goes to takes a closure: a parameter like that one.
+    let mut like = (0..data.definitions())
+        .flat_map(|d| data.def(d).attributes())
+        .find(|a| !a.hidden && is_fn(&a.typedef))?
+        .clone();
+    like.typedef = data.body(caller).variables.tp(v).without_deps();
+    copier(data, g, &like, made)
 }

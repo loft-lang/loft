@@ -76,7 +76,7 @@ fn input_key(x: Cx, w: W, arg: ir::Node, fld: integer, sum: &integer) -> integer
     },
     _ => {
       evict: vector<integer> = [];
-      opt_inputs::path_scalar(x.b, x.b.data.definitions[w.index]!, arg, fld, sum, evict)
+      opt_inputs::path_scalar(x.b, x.b.data.bodies[w.index]!, arg, fld, sum, evict)
     },
   }
 }

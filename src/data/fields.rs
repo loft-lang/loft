@@ -1018,7 +1018,7 @@ impl Data {
                 let body = self
                     .bodies_elsewhere
                     .get(d_nr)
-                    .map_or(self.def(*d_nr).code(), |(code, _)| code);
+                    .map_or(self.body(*d_nr).code(), |(code, _)| code);
                 self.constant_default(body)
             }
             // A struct enum's unit variant, built as a record: the tag it is given.
@@ -1339,6 +1339,7 @@ impl Data {
         match arg.unspan() {
             Value::Call(g, args) => {
                 let def = self.def(*g);
+                let def_body = self.body(*g);
                 if def.returned_ref
                     && matches!(
                         def.returned.base(),
@@ -1366,11 +1367,11 @@ impl Data {
                             Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
                         )
                     {
-                        if def
+                        if def_body
                             .variables
                             .arguments()
                             .get(p)
-                            .is_some_and(|&v| def.variables.is_store_text_link(v))
+                            .is_some_and(|&v| def_body.variables.is_store_text_link(v))
                         {
                             return true;
                         }
@@ -1411,6 +1412,18 @@ impl Data {
         self.def_names
             .get(&made_key(&name, def.made), def.source)
             .unwrap_or(u32::MAX)
+    }
+
+    /// `@FR-L-CapOwn` — the version of `d` that owns the closures at `mask`
+    /// (`variants::by_value`), or `d` itself where its body cannot.
+    #[must_use]
+    pub fn owning_instance(&self, d: u32, mask: u64) -> u32 {
+        let def = self.def(d);
+        let name = format!("{}@mv{mask}", def.name);
+        self.def_names
+            .get(&made_key(&name, def.made), def.source)
+            .or_else(|| self.def_names.get(&name, def.source))
+            .unwrap_or(d)
     }
 
     /// A definition's name as the AUTHOR wrote it, for a diagnostic to say out loud.

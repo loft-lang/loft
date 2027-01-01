@@ -96,8 +96,8 @@ record leaks, and a function answering the local releases the answer twice
 (`heap/H-FreeAll/3499-…`).
 
 **`LOFT_NO_DISCHARGED_LITERAL_MOVE=1`** (`@FR-H-Move`, scope pass, BOTH backends) leaves the buffer of
-a record written out behind `!` or `?? return` naming the store the bound local took: both release it
-(`heap/H-FreeTwice/3525-…`).
+a record written out behind `!` or `?? return`, by itself or as the argument a call hands back, naming the
+store the bound local took: both release it (`heap/H-FreeTwice/3525-…`, `heap/H-FreeTwice/3589-…`).
 
 **`LOFT_NO_TEMP_PART_COPY=1`** (`@FR-O-Move`, parse time, BOTH backends) answers what a call with
 no loft body reads out of a temporary (`json_parse(raw).item(1)`) as the view it is again: the
@@ -193,6 +193,10 @@ rebind of the promoted local (plan 51 cluster 3's shape; native guards that free
 `_rb_w_`), which is the plan's B1b.  **`LOFT_NO_ADOPT_FIRST_BIND=1`** restores the copy and
 is the first bisect step for a leak, a double free or a wrong field out of a local bound
 from such a callee; `LOFT_STRICT_STORES=1` and `LOFT_POISON=1` are the falsifiers.
+A call through a function value whose one function is known adopts as the direct call does: both
+dispatchers hand it a null record buffer, so it mints its answer.  **`LOFT_NO_FN_VALUE_ADOPTS=1`**
+copies that answer and releases the original, and a stored reference the answer holds into itself
+then names the released record (`@FR-H-RefHome`).
 
 **Reuse the adopting call's buffer (@PLN164 B1b, `@FR-O-Buffer`, default-ON, both backends,
 scopes pass):** the record-buffer pool now takes those buffers too, so such a callee is handed
@@ -529,3 +533,7 @@ store was freed twice" in a function that ends in a call.  The guard is
 subject of a returned `??` for handed on where the function copied it into its buffer, so nobody
 releases what the subject's call answered: the first bisect step for a leak in `return f(x) ?? y`.
 The guard is `heap/H-Free/a-coalesce-copied-into-the-answers-buffer-frees-what-its-call-answered`.
+
+**`LOFT_NO_COLLAPSE_BEHIND_CLEAR=1`** (`@FR-O-Buffer`, `return_collapse::nrvo_collapse_tail_set`) leaves the call that a
+one-line lambda opens with (`fn() -> vector<integer> { r = f(3); r }`) a buffer of its own, because the statement stands
+behind the clear of the lambda's buffer.  The first bisect step for one unreleased list per call of a closure.

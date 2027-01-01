@@ -134,7 +134,8 @@ parameters, and calling it stands for that place everywhere. There is no `&` ope
                      `-> &τ` call, B-RefType-Return).  An lvalue asserted present
                      (`x = &v[i]!`, N-Present) is one: the bind links the lvalue, then
                      halts where it is absent, and the rest of the block reads `x`
-                     present, as after a guard (N-Guard).
+                     present, as after a guard (N-Guard).  What lies below one
+                     (`x = &v[i]!.f`) is an lvalue too: the check runs at the bind.
   (B-Ref-Source)     a link is made of a local, of a part, or of a link — never of a
                      parameter that is not `&`, a loop variable or a pattern capture,
                      whole: not by a bind (`l = &p`, `l: &τ = p`), an argument to a `&`
@@ -306,6 +307,16 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                     - a closure that may outlive it captured it (closures.md L-CapOne): the
                       closure keeps the copy, and shares nothing with the place; or
                     - its container is DISTURBED (B-Disturb).
+                  A call counts as one the walk cannot see into only where the function called,
+                  or one below it, runs a function value or a generator, or where neither its
+                  body nor its header is at hand (`unseen_code`).  One that keeps a function
+                  value, or hands it on, writes nothing by that: the call that runs it does.  A
+                  function that runs a parameter of its own counts, also where each caller names
+                  the function it hands over: what that one writes is not looked up.
+                  A drop hook that runs a function value (`(H-Drop)`) is such code too: where the
+                  block that binds its value ends, where a new value takes its place, and in the
+                  function called.  A parameter that a closure made in the function captured,
+                  and writes, counts as written by the call.
                   Every other projection bind stays a view: one only READ, whose source nothing
                   writes while it is live, costs nothing (heap.md H-View).  The decision is the
                   scope pass's view walk (`scopes::view_walk`); `LOFT_NO_COPY_RULE=1` keeps the
@@ -683,7 +694,8 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
                  from there on reaches that kept value only.  A disturbance of the container
                  (B-Disturb) ends the capture in the same way, and there the author is told
                  where a later write through the capture misses the subject
-                 (`advice[view-copied]`); a write ahead of the disturbance reaches it.
+                 (`advice[view-copied]`); a write ahead of the disturbance reaches it, and one in
+                 the statement that disturbs is (E-Place)'s.
                  A new value given through the
                  capture (`k ⊕= e`) is the subject's too, and the capture answers it.  A scalar
                  or `text` capture holds
@@ -715,7 +727,8 @@ avoiding an interior-sub-slice lifetime that neither backend models cleanly.
                  block's `}`.  A read of it after the `}` is refused (`local-out-of-scope`),
                  also when every arm binds it.  A bind after the `}` starts a new binding in
                  the enclosing block, which may have ANOTHER TYPE than the ended one and
-                 ends with that block (owner ruling, loft#1700).  A loop variable (and a destructured `for (a, b)`'s
+                 ends with that block (owner ruling, loft#1700); that the ended one was a
+                 link or `const` is of that one, and not of the new.  A loop variable (and a destructured `for (a, b)`'s
                  binders) is bound by its `for` header into the loop's BODY, and ends with
                  it.  A `match` arm's PATTERN binds its names into that arm — its guard and
                  its body — and they end with it, whatever a later arm or `match` binds
@@ -724,6 +737,16 @@ avoiding an interior-sub-slice lifetime that neither backend models cleanly.
                  statement's right-hand side is refused — `read-in-own-binding` on a first
                  binding, `local-out-of-scope` on a bind after the block ended — while a
                  rebind of a live binding reads the value it holds (loft#1955).
+```
+
+```
+  (B-Declare)    `x: τ = e` declares a variable `x`: it is refused where a variable `x` still
+                 exists, in the same block or an inner one, at the same type or another
+                 (@C221).  `x = e` changes the variable that is there.  Where the block that
+                 bound `x` has ended, `x: τ = e` is a new binding, (B-Scope).  A loop
+                 variable, a pattern's name and a parameter without `&` take no `=` at all
+                 and answer with that refusal: (I-LoopNoAssign), (P-CapNoAssign),
+                 (F-ParamNoAssign).
 ```
 
 **In words.** loft follows rustc here: a local lives in the block that binds it.

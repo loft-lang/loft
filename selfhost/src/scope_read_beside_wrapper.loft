@@ -20,6 +20,7 @@ use ir;
 use scope_fn;
 use scope_wrapped_builds;
 use ir_pass_tree;
+use scope_by_value;
 
 pub fn name_later_reads(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_READ_BESIDE_WRAPPER") != null {
@@ -93,6 +94,9 @@ fn all_captures(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
 // What a loop gives a call that wraps it: the closures' names into `names`, and the captures of
 // one written inside the call into `out`.
 fn wrapped_in(b: ir::Bundle, n: ir::Node, looped: boolean, names: vector<integer>, out: vector<integer>) {
+  if looped && n is NdCallRef {
+    names += scope_by_value::handed_locals(n);
+  }
   match n {
     NdCall { def_nr, args } => if looped {
       for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
@@ -335,15 +339,16 @@ fn lent(b: ir::Bundle, p: Pass, d: integer, i: integer, arg: ir::Node) -> boolea
     _ => false
   };
   def = b.data.definitions[d]!;
-  if !held || ir_pass_tree::is_operator(def) || i >= len(def.attributes) || len(def.code) == 0 {
+  def_body = b.data.bodies[d]!;
+  if !held || ir_pass_tree::is_operator(def) || i >= len(def.attributes) || len(def_body.code) == 0 {
     return false;
   }
-  param = scope_fn::var_by_own_name(def.variables, def.attributes[i]!.name);
-  if param < 0 || !(scope_fn::unspan(def.code[0]!) is NdBlock) {
+  param = scope_fn::var_by_own_name(def_body.variables, def.attributes[i]!.name);
+  if param < 0 || !(scope_fn::unspan(def_body.code[0]!) is NdBlock) {
     return false;
   }
   inside = Pass { x: param, names: [param], read: false };
-  if !places_only(b, inside, def.code[0]!) {
+  if !places_only(b, inside, def_body.code[0]!) {
     return false;
   }
   p.read = true;

@@ -1,0 +1,834 @@
+=== a_program_reads_its_hash_seed_entropy_once
+--- needs cc
+--- file h.loft
+struct E { k: integer, v: integer }
+fn one(i: integer) -> integer {
+  h: hash<E[k]> = [];
+  for j in 0..4 { h += [E { k: i * 10 + j, v: j }]; }
+  e = h[i * 10 + 3];
+  if e { e.v + len(h) } else { -1 }
+}
+fn main() {
+  t = 0;
+  for i in 0..500 { t += one(i); }
+  println("{t}");
+}
+--- file count.c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static int n;
+static void report(void) { fprintf(stderr, "urandom opens %d\n", n); }
+FILE *loft_test_fopen(const char *p, const char *m) {
+    static int armed;
+    if (!armed) { armed = 1; atexit(report); }
+    if (strcmp(p, "/dev/urandom") == 0) n++;
+    return fopen(p, m);
+}
+/* `-Dfopen=` renames stdio's declaration too, and Apple's carries an assembler
+label, so the program calls `loft_test_fopen$DARWIN_EXTSN`: answer under it. */
+#if defined(__APPLE__)
+FILE *loft_test_fopen_darwin(const char *p, const char *m) __asm("_loft_test_fopen$DARWIN_EXTSN");
+FILE *loft_test_fopen_darwin(const char *p, const char *m) { return loft_test_fopen(p, m); }
+#endif
+--- loft 0 --emit-c h.c h.loft 2>said
+--- run 0 cc -std=c11 -O1 -c -o count.o count.c
+--- run 0 cc -std=c11 -O1 -w -Dfopen=loft_test_fopen h.c count.o -o h -lm -ldl -pthread
+--- run 0 <d>/h 2>opens
+3500
+--- run 0 grep -c ^urandom%20opens%20[01]$ opens
+1
+=== a_float_prints_its_shortest_form_with_or_without_printf
+--- needs cc
+--- file ff.loft
+fn bulk() {
+  out = "";
+  st = 12345;
+  for i in 0..20000 {
+    st = (st * 1103515245 + 12345) & 2147483647;
+    a = i as float * 0.1;
+    b = i as float / 3.0;
+    c = 1.0 / (i + 1) as float;
+    d = st as float * 0.00001;
+    e = (st % 100000) as float / 1000.0 - 50.0;
+    f = (st % 1000) as float * 1000000000.0;
+    g = (i as float * 0.37) as single;
+    h = (st % 10000) as single / 100.0f;
+    out += "{a} {b} {c} {d} {e} {f} {g} {h}\n";
+    if i % 2000 == 1999 { print(out); out = ""; }
+  }
+  for k in 0..40 {
+    p = 1.0;
+    for j in 0..k { p = p * 10.0; }
+    print("{p} {1.0 / p} {p * 1.5} {p + 0.5} {0.1 + 0.2} {123456789012345.0} {999999999999999.9}\n");
+  }
+}
+
+fn main() {
+  println("{0.1 + 0.2} {1.0 / 3.0} {2.5} {100.0} {0.000001} {0.0000001} {123456789012345.0}");
+  println("{1500000000000000.0} {0.37f} {1234.56} {-0.25} {1000000000000000000000.0} {-0.0} {0.0}");
+  bulk();
+}
+--- loft 0 --interpret ff.loft >want 2>said
+--- run 0 grep -c ^ want
+20042
+--- run 0 head -2 want
+0.30000000000000004 0.3333333333333333 2.5 100 0.000001 0.0000001 123456789012345
+1500000000000000 0.37 1234.56 -0.25 1000000000000000000000 -0 0
+--- loft 0 --emit-c ff.c ff.loft 2>said
+--- run 0 cc -std=c11 -O1 -DLOFT_STRICT -pedantic -Werror ff.c -o ff -lm
+--- run 0 <d>/ff >got
+--- same want got
+=== a_strict_store_c_build_names_a_use_after_free_and_a_store_never_freed
+--- needs cc
+--- file strict.loft
+struct P { x: integer, name: text }
+fn main() {
+  p = P { x: 41, name: "a" };
+  p.x += 1;
+  println("{p.x} {p.name}");
+}
+--- loft 0 --emit-c unit.c strict.loft 2>said
+--- file main.c
+int main(void) {
+    loft_cx *cx = &loft_main_cx;
+    loft_bind_tables();
+    loft_start(cx, 0, 0);
+    loft_ref r = loft_ref_null(cx);
+    loft_database_typed(cx, &r, 16, TP);
+    loft_ref k = loft_ref_null(cx);
+    loft_database_typed(cx, &k, 16, TP);
+    loft_set_int(cx, r, 0, INT64_C(7));
+    loft_free_ref(cx, r);
+    printf("stale %lld\n", (long long) loft_get_int(cx, r, 0));
+    loft_ref q = loft_ref_null(cx);
+    loft_database_typed(cx, &q, 16, TP);
+    printf("fresh store %u, freed %u\n", (unsigned) q.store_nr, (unsigned) r.store_nr);
+LAST
+    loft_free_ref(cx, k);
+    loft_leak_report(cx);
+    return 0;
+}
+--- file do.sh
+tp=$(sed -n 's/.*loft_database_typed(cx, &v0_p, 16, \([0-9]*\)).*/\1/p' unit.c | head -1)
+sed 's/^int main(int argc, char \*\*argv) {/static int loft_program_main(int argc, char **argv) {/' unit.c > rest.c
+{ cat rest.c; sed "s/TP/$tp/;s/LAST/loft_free_ref(cx, q);/" main.c; } > freed.c
+{ cat rest.c; sed "s/TP/$tp/;s/LAST//" main.c; } > kept.c
+cc -std=c11 -O1 -w freed.c -o plain -lm
+cc -std=c11 -O1 -w -DLOFT_STRICT_STORES freed.c -o uaf -lm
+cc -std=c11 -O1 -w -DLOFT_STRICT_STORES kept.c -o kept -lm
+--- run 0 sh do.sh
+--- run 0 <d>/plain 2>plain.said
+stale 7
+fresh store 0, freed 0
+--- lacks plain.said
+[strict-store]
+--- run 1 <d>/uaf 2>uaf.said
+stale 7
+fresh store 2, freed 0
+--- has uaf.said
+[strict-store] USE AFTER FREE (access) store #0 type=P rec=1 pos=8
+[strict-store] FAILED: 1 store-lifetime violation(s)
+--- run 1 <d>/kept >out 2>kept.said
+--- has kept.said
+[strict-store] NEVER FREED: 1 stores not freed at program exit: kt=
+ P×1
+[strict-store] FAILED: 2 store-lifetime violation(s)
+--- loft 0 LOFT_STRICT_STORES=1 --native-c strict.loft 2>said
+42 a
+--- lacks said
+[strict-store]
+=== a_copy_check_c_build_names_a_copy_that_lost_elements
+--- needs cc
+--- file cp.loft
+struct K { k: integer, v: integer }
+struct In { xs: vector<integer> }
+struct S { name: text, parts: vector<In>, h: hash<K[k]>, tags: vector<text> }
+fn main() {
+  a = S { name: "a", parts: [In { xs: [1, 2, 3] }, In { xs: [4] }], h: [K { k: 1, v: 1 }, K { k: 2, v: 2 }], tags: ["x", "y"] };
+  b = a;
+  b.name = "b";
+  println("{len(a.parts)} {len(b.parts[0].xs)} {len(b.h)} {len(b.tags)} {a.name} {b.name}");
+}
+--- loft 0 --emit-c cp.c cp.loft 2>said
+--- file do.sh
+test $(grep -cF 'loft_copy_bytes(cx, dst_v, 4, src_v, 4, (size_t) len * size + 4);' cp.c) = 1 || exit 1
+sed 's/^        loft_copy_bytes(cx, dst_v, 4, src_v, 4, (size_t) len \* size + 4);$/& if (len == 3) loft_set_u32(cx, loft_store_of(cx, to), into, 4, 2);/' cp.c > broken.c
+cmp -s cp.c broken.c && exit 2
+cc -std=c11 -O1 -w -DLOFT_COPY_CHECK cp.c -o clean -lm
+cc -std=c11 -O1 -w broken.c -o plain -lm
+cc -std=c11 -O1 -w -DLOFT_COPY_CHECK broken.c -o checked -lm
+--- run 0 sh do.sh
+--- run 0 <d>/clean
+2 3 2 2 a b
+--- run 0 <d>/plain
+2 2 2 2 a b
+--- run 0 <d>/checked >out 2>said
+--- has said
+[copy_check] MISMATCH bind_copy.1[].0: src_len=3 dst_len=2
+--- loft 0 LOFT_COPY_CHECK=1 --interpret <loft>/tests/scripts/981-split-ownership-return.loft >out 2>said
+--- lacks said
+[copy_check]
+=== a_library_function_under_a_stdlib_name_keeps_its_own_body
+--- needs cc
+--- file lib/shl.loft
+pub fn ticks() -> integer { 42 }
+pub fn hash_sorted(a: integer, b: integer, c: integer) -> integer { a + b + c }
+--- file p.loft
+use shl;
+fn main() { println("{shl::ticks()} {shl::hash_sorted(1, 2, 3)}"); }
+--- loft 0 --native-c --lib lib p.loft 2>said
+42 6
+--- loft 0 --interpret --lib lib p.loft 2>said
+42 6
+=== a_binding_with_other_pointer_types_than_the_header_is_named
+--- needs cc
+--- file clash.loft
+fn c_memcmp(a: text, b: text, n: integer) -> integer;
+#c "memcmp" "int(const char*, const char*, size_t)"
+fn main() {
+  println("same {c_memcmp("abcd", "abcd", 4)}");
+}
+--- loft 0 --interpret clash.loft 2>said
+same 0
+--- loft 1 --native-c clash.loft >out 2>said
+--- has said
+`#c` binding `c_memcmp` declares `memcmp`
+header's types
+--- lacks said
+a defect of the C backend
+=== a_halted_c_test_releases_the_texts_its_frames_hold
+--- needs asan
+--- file cc.sh
+cc -std=c11 -O1 -g -DLOFT_CALL_CHAIN -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -w -I<loft>/src/c $1.c -o $1 $(sed -n 's,^/[*] link: \(.*\) [*]/$,\1,p' $1.c) -lm -ldl
+--- file halts.loft
+
+fn down(n: integer) -> text {
+  own = "level {n}";
+  if n == 0 {
+    assert(false, "bottom {own}");
+  }
+  r = down(n - 1);
+  "{own}/{r}"
+}
+
+// @EXPECT_FAIL: bottom level 0
+fn test_a_deep_recursion_halts() {
+  x = down(2000);
+  assert(len(x) > 0, "never");
+}
+
+fn pair(k: integer) -> (text, text) {
+  ("left {k}", "right {k}")
+}
+
+// @EXPECT_FAIL: tuple left 7 right 7
+fn test_a_tuple_of_texts_at_a_halt() {
+  p = pair(7);
+  (a, b) = p;
+  assert(len(a) < 0, "tuple {a} {b}");
+}
+
+struct LuPerson { id: integer, nm: text }
+struct LuWorld { people: hash<LuPerson[id]> = [] }
+
+fn lazy_fetch(coll: hash<LuPerson[id]>, source: text, key_int: integer, key_text: text) -> integer {
+  mine = "driver {key_int} {source}";
+  assert(key_int != 1, "driver faults holding {mine}");
+  coll += [LuPerson { id: key_int, nm: "ok-{key_int}" }];
+  1
+}
+
+fn test_a_contained_fault_keeps_the_callers_texts() {
+  outer = "caller {6 * 7}";
+  w = LuWorld { };
+  _ = store_bind_lazy(w.people, "duckdb:unwind");
+  for _i in 0..20 {
+    r = w.people[1];
+    assert(r == null, "a faulted fetch answers null");
+  }
+  after = "{outer} still {len(outer)}";
+  assert(after == "caller 42 still 9", "got {after}");
+  two = w.people[2];
+  assert(two != null && two.nm == "ok-2", "the next fetch inserts");
+}
+
+fn quoted(t: text) -> text {
+  t.replace("'", "\"").replace("<", "{{").replace(">", "}}")
+}
+
+// @EXPECT_FAIL: after quoted {"k":5}
+fn test_a_halt_after_an_answer_written_into_the_callers_buffer() {
+  q = quoted("<'k':5>");
+  assert(len(q) < 0, "after quoted {q}");
+}
+
+fn test_after_them() {
+  s = "after {10 + 1}";
+  assert(s == "after 11", "got {s}");
+}
+
+fn app<U>(v: vector<integer>, f: fn(integer) -> U) -> vector<U> {
+  out: vector<U> = [];
+  for c in v { out += [f(c)]; }
+  out
+}
+
+fn test_a_generic_callback_answers_tuples_of_texts() {
+  t = app([1, 2, 3], |x| { (x, "w{x}") });
+  assert(len(t) == 3 && t[0].1 == "w1" && t[2].1 == "w3" && t[1].0 == 2, "{t[1].1}");
+}
+--- file anchor.loft
+fn main() {
+  println("dir {directory()}");
+}
+--- loft 0 --emit-c guard.c <loft>/tests/scripts/2121-a-halted-frame-releases-the-texts-it-holds.loft 2>said
+--- run 0 sh cc.sh guard
+--- run 0/1 ASAN_OPTIONS=detect_leaks=1 <d>/guard >out 2>said
+--- lacks said
+Sanitizer
+runtime error:
+--- loft 0 --emit-c halts.c halts.loft 2>said
+--- run 0 sh cc.sh halts
+--- run 0/1 ASAN_OPTIONS=detect_leaks=1 <d>/halts >out 2>said
+--- lacks said
+Sanitizer
+runtime error:
+--- loft 0 --emit-c anchor.c anchor.loft 2>said
+--- run 0 sh cc.sh anchor
+--- run 0 sh -c d=$PWD;cd%20/;"$d/anchor"%20|grep%20-qx%20"dir%20$d"
+=== an_absent_text_reaches_no_c_library_call
+--- needs asan
+--- file cc.sh
+cc -std=c11 -O1 -g -DLOFT_CALL_CHAIN -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -w -I<loft>/src/c $1.c -o $1 $(sed -n 's,^/[*] link: \(.*\) [*]/$,\1,p' $1.c) -lm -ldl
+--- file writes.loft
+fn main() {
+  n = env_variable("LOFT_GUARD_NO_SUCH_VARIABLE");
+  print(n);
+  println(n);
+  eprint(n);
+  eprintln(n);
+  host_output(n);
+  e = env_variable(n);
+  println("env [{e}]");
+}
+--- loft 0 --emit-c writes.c writes.loft 2>said
+--- run 0 sh cc.sh writes
+--- run 0 <d>/writes 2>err
+null
+env [null]
+--- run 0 sh -c od%20-An%20-c%20err|tr%20-d%20[:space:]
+null\n\n
+--- file panics.loft
+fn main() {
+  n = env_variable("LOFT_GUARD_NO_SUCH_VARIABLE");
+  panic(n);
+}
+--- loft 0 --emit-c panics.c panics.loft 2>said
+--- run 0 sh cc.sh panics
+--- run 1 <d>/panics >out 2>said
+--- run 0 sh -c head%20-1%20said|cut%20-d:%20-f1,2
+error: panic
+--- lacks said
+runtime error:
+--- file asserts.loft
+fn main() {
+  n = env_variable("LOFT_GUARD_NO_SUCH_VARIABLE");
+  assert(n != null, n);
+}
+--- loft 0 --emit-c asserts.c asserts.loft 2>said
+--- run 0 sh cc.sh asserts
+--- run 1 <d>/asserts >out 2>said
+--- run 0 sh -c head%20-1%20said|cut%20-d:%20-f1,2
+error: assertion failed
+--- lacks said
+runtime error:
+=== a_nest_with_no_thread_for_its_next_stack_is_refused
+--- needs cc
+--- file read.loft
+struct T { n: integer, k: vector<T> }
+fn main() {
+  d = (env_variable("DEPTH") ?? "") as integer ?? 0;
+  s = "";
+  for _ in 0..d { s += "{{\"k\":["; }
+  s += "{{\"n\":7}}";
+  for _ in 0..d { s += "]}}"; }
+  t = s as T?;
+  e = json_errors() ?? "";
+  if e == "" { println("read {d}"); } else { println("{t.n ?? -1} {e}"); }
+}
+--- file render.loft
+struct T { n: integer, k: vector<T> }
+fn main() {
+  d = (env_variable("DEPTH") ?? "") as integer ?? 0;
+  t = T { n: 7, k: [] };
+  for i in 0..d { u = T { n: i, k: [] }; u.k += [t]; t = u; }
+  println("{len("{t}")}");
+}
+--- file thread.c
+#include <pthread.h>
+static void *run(void *p) { return p; }
+int main(void) {
+    pthread_t t;
+    if (pthread_create(&t, 0, run, 0)) return 3;
+    return pthread_join(t, 0);
+}
+--- loft 0 --emit-c read.c read.loft 2>said
+--- run 0 cc -std=c11 -O2 -w -pthread -o read read.c -lm -ldl
+--- loft 0 --emit-c render.c render.loft 2>said
+--- run 0 cc -std=c11 -O2 -w -pthread -o render render.c -lm -ldl
+--- run 0 cc -pthread -o thread thread.c
+--- file nest.sh
+# One process, and so no second thread; root is not held to it, so another user runs it there.
+# The watchdog of a time limit would be a second thread.
+unset LOFT_TIMEOUT
+# Where a program under that limit starts a thread all the same there is nothing to ask.
+as=; [ "$(id -u)" = 0 ] && as="setpriv --reuid 65534 --regid 65534 --clear-groups"
+limited() { $as sh -c '{ ulimit -u 1 || ulimit -p 1; } 2>/dev/null; ulimit -c 0; exec "$@"' sh "$@"; }
+limited ./thread && exit 0
+# (Its own path: a folder on the way there, `a/../b`, may be closed to that user.)
+loft=$(realpath "$1")
+deep='-1 a document nested this deep could not be given a stack to read it in'
+is() { [ "$1" = "$2" ] || echo "$3: $1"; }
+is "$(DEPTH=400 limited ./read 2>&1)" 'read 400' 'the C'
+is "$(DEPTH=40000 limited ./read 2>&1)" "$deep" 'the C'
+# (A build in a folder that is private to the administrator cannot be asked as that user.)
+$as test -x "$loft" || exit 0
+is "$(DEPTH=400 limited "$loft" --interpret --no-warnings read.loft 2>&1)" 'read 400' 'interpreted'
+is "$(DEPTH=40000 limited "$loft" --interpret --no-warnings read.loft 2>&1)" "$deep" 'interpreted'
+DEPTH=3000 limited ./render >out 2>err
+[ -s out ] && echo 'something was rendered'
+grep -q 'no stack to render a value nested this deep' err || cat err
+--- run 0 sh nest.sh <self>
+=== a_released_path_stays_bounded_where_it_used_to_leak
+--- needs cc
+--- file keep.loft
+struct Stroke { pts: vector<integer>, name: text }
+struct H { entries: vector<Stroke>, cursor: integer }
+fn main() {
+  h = H { entries: [], cursor: 0 };
+  total = 0;
+  for k in 0..400000 {
+    for j in 0..4 { h.entries += [Stroke { pts: [k, j, k + j, 1, 2, 3, 4, 5], name: "stroke number {k} {j} with a longer name" }]; }
+    c = 2;
+    t: vector<Stroke> = [];
+    for i in 0..c { t += [h.entries[i]?]; }
+    h.entries = t;
+    total += len(h.entries) + (h.entries[1]?.pts[2] ?? 0);
+  }
+  println("keep {total} {len(h.entries)}");
+}
+--- loft 0 --emit-c keep.c keep.loft 2>said
+--- run 0 cc -std=c11 -O2 -w -pthread -o keep keep.c -lm -ldl
+--- run 0 sh -c ulimit%20-v%2032768%20&&exec%20./keep
+keep 1200000 2
+--- file wrap.loft
+struct S { name: text, xs: vector<integer> }
+struct H { v: vector<S>, n: integer }
+fn mk(k: integer) -> vector<S> { [S { name: "made {k} with a long enough name to claim", xs: [k, 1, 2, 3, 4, 5, 6, 7] }] }
+fn main() {
+  h = H { v: [], n: 0 };
+  total = 0;
+  for k in 0..400000 {
+    h.v = mk(k);
+    total += len(h.v) + (h.v[0]?.xs[0] ?? 0);
+  }
+  println("wrap {total}");
+}
+--- loft 0 --emit-c wrap.c wrap.loft 2>said
+--- run 0 cc -std=c11 -O2 -w -pthread -o wrap wrap.c -lm -ldl
+--- run 0 sh -c ulimit%20-v%2032768%20&&exec%20./wrap
+wrap 80000200000
+--- file file.loft
+fn read_one(p: text) -> integer {
+  f = file(p);
+  f#format = LittleEndian;
+  x = f#read(4) as i32;
+  x ?? -1
+}
+fn main() {
+  p = "leakfile_{ticks()}.bin";
+  b: vector<u8> = [7, 0, 0, 0, 9, 0, 0, 0];
+  assert(write_bytes(p, b), "write");
+  total = 0;
+  for k in 0..200 { total += read_one(p); }
+  // a copy keeps the handle alive after the original dies
+  g = file(p);
+  g#format = LittleEndian;
+  a = g#read(4) as i32;
+  h = g;
+  g = file(p);
+  c = h#read(4) as i32;
+  println("file {total} a={a ?? -1} c={c ?? -1}");
+  delete(p);
+}
+--- loft 0 --emit-c file.c file.loft 2>said
+--- run 0 cc -std=c11 -O2 -w -pthread -o file file.c -lm -ldl
+--- run 0 sh -c ulimit%20-n%2064%20&&exec%20./file
+file 1400 a=7 c=9
+=== a_scratch_past_its_frame_room_and_a_kept_block_answer_as_the_heap_did
+--- needs cc
+--- file p.loft
+pub fn c_strlen(s: text) -> integer;   #c "strlen" "size_t(const char*)"
+struct N1 { x: integer, n: N2 }
+ struct N2 { x: integer, n: N3 }
+struct N3 { x: integer, n: N4 }
+ struct N4 { x: integer, n: N5 }
+struct N5 { x: integer, n: N6 }
+ struct N6 { x: integer, n: N7 }
+struct N7 { x: integer, n: N8 }
+ struct N8 { x: integer, n: N9 }
+struct N9 { x: integer, n: N10 }
+ struct N10 { x: integer }
+pub enum Op { Ins { pub at: integer, pub str: text }, Del { pub from: integer } }
+fn reps(k: integer) -> text {
+  r = "";
+  for _ in 0..k { r += "a"; }
+  return r;
+}
+fn pieces(k: integer) -> text {
+  r = "";
+  for i in 0..k {
+    if i > 0 { r += ","; }
+    r += "p{i}";
+  }
+  return r;
+}
+fn split_ends(t: text) -> text {
+  parts = t.split(',');
+  return "{len(parts)}:{parts[0]}:{parts[-1]}";
+}
+fn grp(k: integer, base: integer) -> vector<Op> {
+  ops: vector<Op> = [];
+  for i in 0..k { ops += [Ins { at: base + i, str: "s{base + i}" }]; }
+  ops
+}
+fn at_of(o: Op) -> integer {
+  if o is Ins { at } { return at; }
+  -1
+}
+fn prepend(k: integer) -> text {
+  result: vector<Op> = [];
+  for round in 0..2 {
+    g = grp(if round == 0 { 3 } else { k }, if round == 0 { 1000 } else { 0 });
+    tmp: vector<Op> = [];
+    tmp += g;
+    tmp += result;
+    result = tmp;
+  }
+  return "{len(result)}:{at_of(result[0])}:{at_of(result[k - 1])}:{at_of(result[k])}:{at_of(result[-1])}";
+}
+fn nest(depth: integer, k: integer) -> text {
+  if k == depth { return "{{\"x\":{k}}}"; }
+  return "{{\"x\":{k},\"n\":" + nest(depth, k + 1) + "}}";
+}
+fn main() {
+  for _ in 0..3 {
+    for k in [0, 511, 512, 513, 9000] { println("strlen {k} {c_strlen(reps(k))}"); }
+    for k in [31, 32, 33, 65, 700] { println("split {k} {split_ends(pieces(k))}"); }
+    for k in [1, 33, 200] { println("prepend {k} {prepend(k)}"); }
+    v = N1.parse(nest(10, 1));
+    println("nest {v.x} {v.n.x} {v.n.n.n.n.n.n.n.n.x} {v.n.n.n.n.n.n.n.n.n.x}");
+  }
+}
+--- loft 0 --emit-c p.c p.loft 2>said
+--- has p.c
+loft_cstr_in(cx
+loft_stab_fill(cx
+loft_vec_prepend(cx
+loft_record_from_text(cx
+--- run 0 cc -std=gnu11 -O2 -w p.c -o p0 -lm -pthread -ldl
+--- run 0 <d>/p0
+strlen 0 0
+strlen 511 511
+strlen 512 512
+strlen 513 513
+strlen 9000 9000
+split 31 31:p0:p30
+split 32 32:p0:p31
+split 33 33:p0:p32
+split 65 65:p0:p64
+split 700 700:p0:p699
+prepend 1 4:0:0:1000:1002
+prepend 33 36:0:32:1000:1002
+prepend 200 203:0:199:1000:1002
+nest 1 2 9 10
+strlen 0 0
+strlen 511 511
+strlen 512 512
+strlen 513 513
+strlen 9000 9000
+split 31 31:p0:p30
+split 32 32:p0:p31
+split 33 33:p0:p32
+split 65 65:p0:p64
+split 700 700:p0:p699
+prepend 1 4:0:0:1000:1002
+prepend 33 36:0:32:1000:1002
+prepend 200 203:0:199:1000:1002
+nest 1 2 9 10
+strlen 0 0
+strlen 511 511
+strlen 512 512
+strlen 513 513
+strlen 9000 9000
+split 31 31:p0:p30
+split 32 32:p0:p31
+split 33 33:p0:p32
+split 65 65:p0:p64
+split 700 700:p0:p699
+prepend 1 4:0:0:1000:1002
+prepend 33 36:0:32:1000:1002
+prepend 200 203:0:199:1000:1002
+nest 1 2 9 10
+--- run 0 cc -std=gnu11 -O2 -w -DLOFT_POISON p.c -o p1 -lm -pthread -ldl
+--- run 0 <d>/p1
+strlen 0 0
+strlen 511 511
+strlen 512 512
+strlen 513 513
+strlen 9000 9000
+split 31 31:p0:p30
+split 32 32:p0:p31
+split 33 33:p0:p32
+split 65 65:p0:p64
+split 700 700:p0:p699
+prepend 1 4:0:0:1000:1002
+prepend 33 36:0:32:1000:1002
+prepend 200 203:0:199:1000:1002
+nest 1 2 9 10
+strlen 0 0
+strlen 511 511
+strlen 512 512
+strlen 513 513
+strlen 9000 9000
+split 31 31:p0:p30
+split 32 32:p0:p31
+split 33 33:p0:p32
+split 65 65:p0:p64
+split 700 700:p0:p699
+prepend 1 4:0:0:1000:1002
+prepend 33 36:0:32:1000:1002
+prepend 200 203:0:199:1000:1002
+nest 1 2 9 10
+strlen 0 0
+strlen 511 511
+strlen 512 512
+strlen 513 513
+strlen 9000 9000
+split 31 31:p0:p30
+split 32 32:p0:p31
+split 33 33:p0:p32
+split 65 65:p0:p64
+split 700 700:p0:p699
+prepend 1 4:0:0:1000:1002
+prepend 33 36:0:32:1000:1002
+prepend 200 203:0:199:1000:1002
+nest 1 2 9 10
+=== destination_admits_early_exit_guard_loops_and_release_probe_omits_call_depth_cap
+--- needs cc
+--- file p.loft
+
+enum Item {
+  INone,
+  IInt { n: integer },
+  IText { s: text },
+  IList { xs: vector<Item> },
+  IMap { pairs: vector<Pair> },
+}
+struct Pair { k: Item, v: Item }
+struct Res { value: Item, next: integer, ok: boolean }
+
+fn dec_one(b: vector<u8>, pos: integer) -> Res {
+  if pos + 1 >= len(b) { return Res { value: INone, next: pos, ok: false }; }
+  tag = b[pos] ?? 0;
+  arg = b[pos + 1] ?? 0;
+  at = pos + 2;
+  if tag == 1 {
+    if at + arg > len(b) { return Res { value: INone, next: pos, ok: false }; }
+    return Res { value: IText { s: text_from_byte_range(b, at, at + arg) }, next: at + arg, ok: true };
+  }
+  if tag == 2 {
+    xs: vector<Item> = [];
+    p = at;
+    aok = true;
+    for _ in 0..arg {
+      sub = dec_one(b, p);
+      if !sub.ok { aok = false; break; }
+      xs += [sub.value];
+      p = sub.next;
+    }
+    if !aok { return Res { value: INone, next: pos, ok: false }; }
+    return Res { value: IList { xs: xs }, next: p, ok: true };
+  }
+  if tag == 3 {
+    pairs: vector<Pair> = [];
+    p = at;
+    mok = true;
+    for _ in 0..arg {
+      kd = dec_one(b, p);
+      if !kd.ok { mok = false; break; }
+      vd = dec_one(b, kd.next);
+      if !vd.ok { mok = false; break; }
+      pairs += [Pair { k: kd.value, v: vd.value }];
+      p = vd.next;
+    }
+    if !mok { return Res { value: INone, next: pos, ok: false }; }
+    return Res { value: IMap { pairs: pairs }, next: p, ok: true };
+  }
+  return Res { value: INone, next: pos, ok: false };
+}
+
+fn summary(r: Res) -> text {
+  if !r.ok { return "err"; }
+  match r.value {
+    IList { xs } => { return "list:{len(xs)}"; },
+    IMap { pairs } => { return "map:{len(pairs)}"; },
+    IText { s } => { return "txt:{s}"; },
+    IInt { n } => { return "int:{n}"; },
+    INone => { return "none"; }
+  }
+}
+
+fn main() {
+  ok_list: vector<u8> = [2, 2, 1, 3, 97 as u8, 98 as u8, 99 as u8, 1, 2, 120 as u8, 121 as u8];
+  bad_list: vector<u8> = [2, 3, 1, 2, 97 as u8, 98 as u8, 1, 9, 99 as u8];
+  ok_map: vector<u8> = [3, 2, 1, 1, 107 as u8, 1, 2, 118 as u8, 49 as u8, 1, 1, 113 as u8, 1, 2, 118 as u8, 50 as u8];
+  // Fails on the SECOND call (`vd`) of entry 2 after `kd` placed heap text "key2" into the element:
+  bad_map_vd: vector<u8> = [3, 2, 1, 1, 107 as u8, 1, 1, 118 as u8, 1, 4, 107 as u8, 101 as u8, 121 as u8, 50 as u8, 1, 9, 120 as u8];
+  println("{summary(dec_one(ok_list, 0))} {summary(dec_one(bad_list, 0))} {summary(dec_one(ok_map, 0))} {summary(dec_one(bad_map_vd, 0))}");
+}
+--- loft 0 LOFT_TRACE_DESTINATION=1 LOFT_NO_TRANSIENT=1 --emit-c dev.c p.loft 2>trace
+--- has trace
+destination: n_dec_one builds 1 call(s) of n_dec_one
+destination: n_dec_one builds 2 call(s) of n_dec_one
+--- has dev.c
+#define LOFT_MAX_CALL_DEPTH
+--- loft 0 LOFT_RELEASE_PASS_PROBE=1 --emit-c ship.c p.loft 2>said
+--- lacks ship.c
+#define LOFT_MAX_CALL_DEPTH
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STRICT_STORES=1 --interpret p.loft 2>said
+list:2 err map:2 err
+--- lacks said
+[strict-store]
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STRICT_STORES=1 --native-c p.loft 2>said
+list:2 err map:2 err
+--- lacks said
+[strict-store]
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STRICT_STORES=1 LOFT_NO_TRANSIENT=1 --native-c p.loft 2>said
+list:2 err map:2 err
+--- lacks said
+[strict-store]
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STRICT_STORES=1 LOFT_NO_TRANSIENT=1 LOFT_NO_DESTINATION=1 --native-c p.loft 2>said
+list:2 err map:2 err
+--- lacks said
+[strict-store]
+=== a_c_twin_runs_its_body_and_the_c_backend_its_routine
+--- needs cc
+--- file p.loft
+use lcshim::*;
+fn main() {
+k = if ticks() >= 0 { 2 } else { 3 };
+v = [10, 20, 30];
+println("{twin_weigh(v, k)} {twin_scale(1.25, k * 3)}");
+}
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg p.loft 2>said
+200 7.5
+--- loft 0 --native-c --lib <loft>/tests/fixtures/c_abi/pkg p.loft 2>said
+200 7.5
+--- loft 0 --emit-c p.c --lib <loft>/tests/fixtures/c_abi/pkg p.loft 2>said
+--- has p.c
+lcs_twin_weigh
+lcs_twin_scale
+=== a_backend_table_crosses_libraries_in_every_build
+--- needs cc
+--- file p.loft
+use lctab;
+use lctab_host;
+use lctab_b;
+fn main() {
+println("none {lctab::apply(4)} {lctab::name()}");
+println("host {lctab_host::open()} {lctab::apply(4)} {lctab::name()}");
+println("b {lctab::use_backend(lctab_b::table())} {lctab::apply(4)} {lctab::name()}");
+println("null {lctab::use_backend(0)} {lctab::apply(4)} {lctab::name()}");
+}
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg p.loft 2>said
+none -1 none
+host true 19 lctab_a
+b true 31 lctab_b
+null false 31 lctab_b
+--- loft 0 --native-c --lib <loft>/tests/fixtures/c_abi/pkg p.loft 2>said
+none -1 none
+host true 19 lctab_a
+b true 31 lctab_b
+null false 31 lctab_b
+--- loft 0 --native-c --ship --lib <loft>/tests/fixtures/c_abi/pkg p.loft 2>said
+none -1 none
+host true 19 lctab_a
+b true 31 lctab_b
+null false 31 lctab_b
+--- loft 0 --native-c --ship --dynamic --lib <loft>/tests/fixtures/c_abi/pkg p.loft 2>said
+none -1 none
+host true 19 lctab_a
+b true 31 lctab_b
+null false 31 lctab_b
+=== loops_at_once_race_on_nothing_under_the_thread_sanitizer
+--- needs tsan
+--- file do.sh
+cc -std=c11 -w -O1 -g -fsanitize=thread -pthread -DLOFT_CALL_CHAIN -DLOFT_POSIX_HOST -I<loft>/src/c parpar.c -o parpar -lm || exit 1
+for run in 1 2 3 4 5; do TSAN_OPTIONS="halt_on_error=1 exitcode=66" ./parpar 2>said; r=$?
+  # Under a limit of memory the sanitizer starts the program again without one, and says so.
+  grep -v 'limited virtual address space\|Re-execing with unlimited' said >&2; [ $r = 0 ] || exit $r; done
+--- file parpar.loft
+struct Score {
+  value: integer,
+}
+
+struct ScoreList {
+  items: vector<Score>,
+}
+
+fn double_score(r: const Score) -> integer {
+  r.value * 2
+}
+
+fn mk(n: integer, base: integer) -> ScoreList {
+  l = ScoreList { items: [] };
+  for i in 0..n {
+    l.items += [Score { value: base + i }];
+  }
+  l
+}
+
+fn inner_sum(r: const Score) -> integer {
+  l = mk(50, r.value);
+  s = 0;
+  for a in l.items par(b = double_score(a), 4) { s += b; }
+  s
+}
+
+fn arm(base: integer) {
+  l = mk(200, base);
+  s = 0;
+  for a in l.items par(b = double_score(a), 4) { s += b; }
+  assert(s == 400 * base + 39800, "arm {base}: {s}");
+}
+
+fn main() {
+  parallel {
+    arm(1000);
+    arm(2000);
+  }
+  outer = mk(8, 10);
+  t = 0;
+  for a in outer.items par(b = inner_sum(a), 4) { t += b; }
+  assert(t == 30400, "nested: {t}");
+  println("parpar ok {t}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit parpar.c parpar.loft
+--- run 0 sh do.sh
+parpar ok 30400
+parpar ok 30400
+parpar ok 30400
+parpar ok 30400
+parpar ok 30400

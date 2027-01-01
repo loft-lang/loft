@@ -21,6 +21,8 @@ it-filter-test	*	s=6
 it-comp-source	*	s=3
 it-comp-test	*	s=3
 it-comp-body	*	s=3
+it-comp-self-slice	*	s=2
+it-concat-self-arm	*	s=87
 it-range-low	*	s=3
 it-range-high	*	s=5
 it-range-incl-high	*	s=1
@@ -126,6 +128,8 @@ op-as	*	s=1
 op-is	*	s=1
 op-is-alt	*	s=1
 op-is-not	*	s=1
+op-is-alt-bind	*	s=1
+op-is-alt-item	*	s=1
 op-and-left	*	s=1
 op-and-right-taken	*	s=1
 op-and-right-skipped	*	-

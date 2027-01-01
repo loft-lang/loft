@@ -45,7 +45,7 @@ fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not 
 
 fn hasnt(whole: text, part: text) { assert(!whole.contains(part), "`{part}` is in:\n{whole}"); }
 
-fn times(whole: text, part: text) -> integer { len(whole.split_text(part)) - 1 }
+fn times(whole: text, part: text) -> integer { len(whole.split(part)) - 1 }
 
 const LOOP = "fn main() {{\n  total = 0;\n  for i in 0..4 {{\n    k = i + 1;\n    step = k * 10;\n    total = total + step;\n  }}\n  assert(total == 100, \"loop\")\n}}\n";
 

@@ -558,7 +558,7 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
       }
       return ex_some(spelled_variant_cast(e, vars, sn, vn, tn, smade));
     }
-    if vn != "" && match el_ir::unspan(x.code) { NdCall { def_nr: sxd } => el::def(e, sxd).name == "OpGetField" || el::def(e, sxd).name == "OpGetVector", _ => false } {
+    if vn != "" && match el_ir::unspan(x.code) { NdCall { def_nr: sxd } => own::is_projection_op(e.b, sxd), _ => false } {
       if !e.first_pass {
         el::warn_past(e, "variant-cast-default", cast_at + 2, "`as {vn}` answers a `{vn}` with every field at its default when the value holds another variant");
         diagnostics::fix_last(e.diags, "check the variant first: `if the value is {vn} {{ … }}`", "the other variants need a path of their own rather than a default `{vn}`", "is variant check · @F30");
@@ -581,7 +581,7 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
   // hands back, `MergeAttr`.)
   // (…and so is a field's or an element's: a `??` / `?` around it holds the read in its
   // `__ncc_N` from the first pass on, as Rust numbers it.)
-  slot_read = match el_ir::unspan(x.code) { NdCall { def_nr: srd } => el::def(e, srd).name == "OpGetField" || el::def(e, srd).name == "OpGetVector", _ => false };
+  slot_read = match el_ir::unspan(x.code) { NdCall { def_nr: srd } => own::is_projection_op(e.b, srd), _ => false };
   if e.first_pass && !(el_ir::unspan(x.code) is NdVar) && !slot_read {
     return ex(ir::NdNull, rt);
   }
@@ -1283,14 +1283,14 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
         op_stage = el::def_nr(e, "OpCursorStageKeyedRemove");
         coll_db_tp = el_schema::keyed_type(e, el_types::without_deps(fb));
         c_var = -1;
-        for kv in el::def(e, kcd).variables.variables {
+        for kv in el::body(e, kcd).variables.variables {
           if c_var < 0 && kv.argument {
             c_var = kv#index;
           }
         }
-        if op_stage >= 0 && coll_db_tp >= 0 && coll_db_tp != el_schema::NO_TYPE && c_var >= 0 && len(el::def(e, kcd).code) > 0 {
-          kdef = &e.b.data.definitions[kcd];
-          new_kcode: vector<ir::Node> = [inject_keyed_stage_before_yield(el::def(e, kcd).code[0]!, op_stage, c_var, coll_db_tp)];
+        if op_stage >= 0 && coll_db_tp >= 0 && coll_db_tp != el_schema::NO_TYPE && c_var >= 0 && len(el::body(e, kcd).code) > 0 {
+          kdef = &e.b.data.bodies[kcd];
+          new_kcode: vector<ir::Node> = [inject_keyed_stage_before_yield(el::body(e, kcd).code[0]!, op_stage, c_var, coll_db_tp)];
           kdef.code = new_kcode;
         }
       }

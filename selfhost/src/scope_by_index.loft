@@ -40,6 +40,7 @@ use own;
 use opt_vr_disturb;
 use scope_reshape_refusals;
 use scope_pure_reuse;
+use scope_capture_ends;
 use scope_view_walk;
 use scope_link_keep;
 
@@ -331,7 +332,8 @@ fn no_shape(why: text) -> Shape {
 // container argument `container`, or its shape.
 fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::Node>, elem: integer, container: integer, links: vector<FormLink>) -> Shape {
   def = b.data.definitions[callee]!;
-  if def.def_type != 1 || !ir_pass_tree::has_body(def) {
+  def_body = b.data.bodies[callee]!;
+  if def.def_type != 1 || !ir_pass_tree::has_body(def, def_body) {
     return no_shape("not a function with a body");
   }
   if callee < std_end {
@@ -339,7 +341,7 @@ fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::N
   }
   // The parameters up to the element and the container are the first variables, in order (a
   // hidden buffer after them may be a local promoted anywhere).
-  params: vector<integer> = [for v in def.variables.variables if v.argument { v#index }];
+  params: vector<integer> = [for v in def_body.variables.variables if v.argument { v#index }];
   upto = if elem > container { elem } else { container };
   bad = len(params) != len(def.attributes) || len(params) <= upto;
   if !bad {
@@ -353,7 +355,7 @@ fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::N
     return no_shape("parameters are not the first variables");
   }
   p = elem;
-  ptp = scope_fn::tp(def.variables, p);
+  ptp = scope_fn::tp(def_body.variables, p);
   inner = match scope_fn::base(ptp) { TyRefVar { inner: i } => i, _ => scope_fn::base(ptp) };
   is_record = match scope_fn::base(inner) {
     TyReference { n: rd } => rd >= 0 && rd < len(b.data.definitions) && b.data.definitions[rd]!.def_type == 5,
@@ -362,7 +364,7 @@ fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::N
   if !is_record {
     return no_shape("the element parameter is no record");
   }
-  if sets_var(def.code[0]!, p) {
+  if sets_var(def_body.code[0]!, p) {
     return no_shape("the callee binds the element parameter again");
   }
   rrp = def.returned_ref_param;
@@ -439,8 +441,9 @@ pub fn i32_type() -> ir::TypeT {
 pub fn add_ir_twin(b: ir::Bundle, of: integer, name: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[of]!];
+  b.data.bodies += [b.data.bodies[of]!];
   b.data.definitions[t].name = name;
-  b.data.definitions[t].variables.name = name;
+  b.data.bodies[t].variables.name = name;
   b.data.definitions[t].parent = 4294967295;
   b.data.definitions[t].pub_visible = false;
   b.data.definitions[t].synthetic = WHY;
@@ -459,9 +462,9 @@ fn build(b: ir::Bundle, callee: integer, shape: Shape, name: text, links: &vecto
   p = j;
   k = if shape.container > j { shape.container + extra } else { shape.container };
   holes: vector<integer> = [for m in 0..len(shape.holes) { p + m }];
-  code = b.data.definitions[form]!.code[0]!;
+  code = b.data.bodies[form]!.code[0]!;
   scope = match code { NdBlock { block } => block[0]!.scope, _ => 0 };
-  vars = scope_fn::copy_function(b.data.definitions[form]!.variables);
+  vars = scope_fn::copy_function(b.data.bodies[form]!.variables);
   orig = vars.variables[p]!.name;
   el_tp = ir_pass_tree::with_deps(match scope_fn::base(scope_fn::tp(vars, p)) { TyRefVar { inner: i } => i, _ => scope_fn::base(scope_fn::tp(vars, p)) }, [k]);
   el = ir_pass_tree::add_unique(vars, "ix", el_tp, scope);
@@ -475,7 +478,7 @@ fn build(b: ir::Bundle, callee: integer, shape: Shape, name: text, links: &vecto
   rename_binding(vars, el, orig, true);
   vars.variables[p].type_def = [i32_type()];
   vars.variables[el].amp_link = true;
-  b.data.definitions[form].variables = vars;
+  b.data.bodies[form].variables = vars;
   b.data.definitions[form].attributes[j].name = index;
   b.data.definitions[form].attributes[j].name_made = true;
   b.data.definitions[form].attributes[j].typedef = [i32_type()];
@@ -487,7 +490,7 @@ fn build(b: ir::Bundle, callee: integer, shape: Shape, name: text, links: &vecto
     },
     _ => code
   };
-  b.data.definitions[form].code = [code];
+  b.data.bodies[form].code = [code];
   links += [FormLink { form: form, var: el, bind: bind }];
   form
 }
@@ -614,11 +617,12 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) -> vector<Made> {
   queue: vector<integer> = [];
   for d in std_end..len(b.data.definitions) {
     def = b.data.definitions[d]!;
-    if def.def_type == 1 && ir_pass_tree::has_body(def) {
+    def_body = b.data.bodies[d]!;
+    if def.def_type == 1 && ir_pass_tree::has_body(def, def_body) {
       queue += [d];
     }
   }
-  dmap = opt_vr_disturb::params_map(b);
+  dmap = opt_vr_disturb::callee_places(b);
   ops = own::ops_of(b);
   drop_defs = scope_reshape_refusals::settled_droppable_defs(b);
   walker = scope_view_walk::new_walker(b, dmap);
@@ -638,7 +642,7 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) -> vector<Made> {
       continue;
     }
     // The calls, decided on the body as it stands, in walk order.
-    nodes = call_nodes(b.data.definitions[caller]!.code[0]!);
+    nodes = call_nodes(b.data.bodies[caller]!.code[0]!);
     to: vector<To> = [];
     for c in hazard_calls(hazards) {
       if c >= len(nodes) {
@@ -685,8 +689,8 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) -> vector<Made> {
       continue;
     }
     kept: vector<KeptCall> = [];
-    nc = retarget(b.data.definitions[caller]!.code[0]!, to, Counter { n: 0 }, kept);
-    b.data.definitions[caller].code = [nc];
+    nc = retarget(b.data.bodies[caller]!.code[0]!, to, Counter { n: 0 }, kept);
+    b.data.bodies[caller].code = [nc];
     scope_view_walk::clear_pd_memo(walker);
     for mi in 0..len(made) {
       mf = made[mi]!.form;
@@ -765,7 +769,7 @@ pub fn withdraw_refused(b: ir::Bundle, made: vector<Made>) {
   more = true;
   #ends "each round withdraws at least one form not yet gone or stops, and there are finitely many"
   while more {
-    dmap = opt_vr_disturb::params_map(b);
+    dmap = opt_vr_disturb::callee_places(b);
     ops = own::ops_of(b);
     drop_defs = scope_reshape_refusals::settled_droppable_defs(b);
     walker_w = scope_view_walk::new_walker(b, dmap);
@@ -792,10 +796,10 @@ pub fn withdraw_refused(b: ir::Bundle, made: vector<Made>) {
       }
       for c in m.callers {
         at = Counter { n: 0 };
-        nc = restore(b.data.definitions[c.caller]!.code[0]!, m.form, c.originals, at);
-        b.data.definitions[c.caller].code = [nc];
+        nc = restore(b.data.bodies[c.caller]!.code[0]!, m.form, c.originals, at);
+        b.data.bodies[c.caller].code = [nc];
       }
-      b.data.definitions[m.form].code = [ir::NdNull];
+      b.data.bodies[m.form].code = [ir::NdNull];
     }
   }
 }
@@ -827,6 +831,6 @@ pub fn rewrite_with_link_reaims(b: ir::Bundle, std_end: integer) {
   scope_link_keep::rewrite_program(b, std_end);
   forms = rewrite_program(b, std_end);
   scope_view_walk::rewrite_link_reaims(b, std_end);
-  scope_view_walk::rewrite_capture_keeps(b, std_end);
+  scope_capture_ends::rewrite_capture_keeps(b, std_end);
   withdraw_refused(b, forms);
 }

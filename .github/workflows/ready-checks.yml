@@ -357,6 +357,9 @@ jobs:
       - name: The script that updates and offers a branch
         if: always()
         run: python3 scripts/integration_test.py
+      - name: The waiting line for the check and for cargo
+        if: always()
+        run: python3 scripts/cargo_turn_test.py
       - name: The queue that checks what is offered
         if: always()
         run: python3 scripts/offer_queue_test.py
@@ -384,6 +387,9 @@ jobs:
       - name: When weekly work is overdue, and that it opens one issue
         if: always()
         run: python3 scripts/weekly_test.py
+      - name: The nightly run by its parts, and its one result
+        if: always()
+        run: python3 scripts/nightly_test.py
       - name: What a combined test must keep, and what counts as a duplicate
         if: always()
         run: python3 scripts/suite_curate_test.py
@@ -402,6 +408,9 @@ jobs:
       - name: What the comparison of the shipped tools with Rust says
         if: always()
         run: python3 scripts/ship_compare_test.py
+      - name: Up to where upstream changes to third-party code count as read
+        if: always()
+        run: python3 scripts/thirdparty_test.py
       - name: Links and references resolve
         run: make index && python3 scripts/pr_checks.py doc-drift
       - name: The programs of the user documentation work
@@ -435,6 +444,7 @@ jobs:
     timeout-minutes: 30
     env:
       LOFT_BIN: ./target/release/loft
+      GH_TOKEN: ${{ github.token }}   # reads the loft of main that the walk census compares with
     strategy:
       fail-fast: false
       matrix:
@@ -560,7 +570,7 @@ jobs:
       # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
       # where a CI run builds its own.
       CI: ''
-      PACKAGES: ca-certificates gcc git libc6-dev make python3
+      PACKAGES: ca-certificates curl gcc git jq libc6-dev make python3 unzip
     steps:
       # The mirror gives these 96 MB in two seconds or in seven minutes.  They are kept under the
       # list of files apt asks for, so a newer version of one is fetched and kept anew.

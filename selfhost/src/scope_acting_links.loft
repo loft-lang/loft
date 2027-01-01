@@ -93,7 +93,8 @@ pub fn choose_group_writes(b: ir::Bundle, std_end: integer) {
   writing: vector<integer> = [];
   for d in std_end..len(b.data.definitions) {
     def = &b.data.definitions[d]!;
-    if def.def_type == 1 && ir_pass_tree::has_body(def) && has_group_write_choice(def.code[0]!) {
+    def_body = &b.data.bodies[d]!;
+    if def.def_type == 1 && ir_pass_tree::has_body(def, def_body) && has_group_write_choice(def_body.code[0]!) {
       writing += [d];
     }
   }
@@ -105,9 +106,9 @@ pub fn choose_group_writes(b: ir::Bundle, std_end: integer) {
   ops = own::ops_of(b);
   seen: vector<scope_link_reaim::SeenCallee> = [];
   for d in writing {
-    f = b.data.definitions[d]!.variables;
+    f = b.data.bodies[d]!.variables;
     defs = if has_fn_var(f) { own::function_defs(b, d, ops) } else { own::new_defs() };
-    b.data.definitions[d].code = [settle_group_write_node(b, b.data.definitions[d]!.code[0]!, f, dist, defs, seen)];
+    b.data.bodies[d].code = [settle_group_write_node(b, b.data.bodies[d]!.code[0]!, f, dist, defs, seen)];
   }
 }
 
@@ -243,7 +244,7 @@ fn var_names_a_place(f: ir::Function, v: integer) -> boolean {
 }
 
 // The operators of `t` that reach a place something writes.
-pub fn written_places(b: ir::Bundle, t: Tree, f: ir::Function, memo: &vector<written_params::WrittenParamsMemo>) -> vector<boolean> {
+pub fn written_places(b: ir::Bundle, t: Tree, f: ir::Function, walker: scope_view_walk::VWCache) -> vector<boolean> {
   out = [for _ in t.nodes { false }];
   names: vector<integer> = [];
   for id in 0..len(t.nodes) {
@@ -263,7 +264,7 @@ pub fn written_places(b: ir::Bundle, t: Tree, f: ir::Function, memo: &vector<wri
             }
           }
         } else if binds::loft_defined(b, d) {
-          written = written_params::callee_written_params(b, d, memo, []);
+          written = written_params::callee_written_params(b, d, walker.cw_done, walker.cw_mask);
           for j in 0..len(ks) {
             if written.contains(j) {
               steps(b, t, ks[j]!, out, names);
@@ -564,8 +565,9 @@ fn group_writes(b: ir::Bundle, t: Tree, op_ids: vector<integer>, f: ir::Function
 pub fn name_idle_paths_again(b: ir::Bundle, std_end: integer) {
   for d in std_end..len(b.data.definitions) {
     def = &b.data.definitions[d]!;
-    f = def.variables;
-    if !ir_pass_tree::has_body(def) {
+    def_body = &b.data.bodies[d]!;
+    f = def_body.variables;
+    if !ir_pass_tree::has_body(def, def_body) {
       continue;
     }
     has_held = false;
@@ -579,11 +581,11 @@ pub fn name_idle_paths_again(b: ir::Bundle, std_end: integer) {
     }
     idle_vars: vector<integer> = [];
     idle_paths: vector<ir::Node> = [];
-    collect_idle_paths(b, def.code[0]!, f, idle_vars, idle_paths);
+    collect_idle_paths(b, def_body.code[0]!, f, idle_vars, idle_paths);
     if len(idle_vars) == 0 {
       continue;
     }
-    b.data.definitions[d].code = [rewrite_idle_paths(def.code[0]!, idle_vars, idle_paths)];
+    b.data.bodies[d].code = [rewrite_idle_paths(def_body.code[0]!, idle_vars, idle_paths)];
   }
 }
 
@@ -698,10 +700,11 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_re
 fn def_refusals(b: ir::Bundle, d_nr: integer, walker: scope_view_walk::VWCache, ops: own::Ops) -> vector<scope_reshape_refusals::ReshapeRefusal> {
   out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
   def = &b.data.definitions[d_nr]!;
-  if def.def_type != 1 || !ir_pass_tree::has_body(def) {
+  def_body = &b.data.bodies[d_nr]!;
+  if def.def_type != 1 || !ir_pass_tree::has_body(def, def_body) {
     return out;
   }
-  t = index_tree(def.code[0]!, def.position.line);
+  t = index_tree(def_body.code[0]!, def.position.line);
   any_beside = false;
   for id in 0..len(t.nodes) {
     if (t.nodes[id]! is NdCall) && beside_id(b, t, id) != null {
@@ -712,9 +715,8 @@ fn def_refusals(b: ir::Bundle, d_nr: integer, walker: scope_view_walk::VWCache, 
   if !any_beside {
     return out;
   }
-  f = def.variables;
-  memo: vector<written_params::WrittenParamsMemo> = [];
-  written = written_places(b, t, f, memo);
+  f = def_body.variables;
+  written = written_places(b, t, f, walker);
   defs = if has_fn_var(f) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
   raw: vector<scope_reshape_refusals::ReshapeRefusal> = [];
   for id in 0..len(t.nodes) {

@@ -1373,7 +1373,7 @@ fn make_store(self: State, at: integer, tp: integer) {
   crt::slot_ref(io, self.stk, at);
   bytes = (self.fact(F_PARENT_SIZE, tp) ?? 0);
   if self.trace_db {
-    eprintln("[db] OpDatabase var={self.stack_pos - at} db_tp={tp} name={self.types[tp]?.name ?? "?"} pc={self.code_pos} db=#{io[0]}@{io[1]},{io[2]} size={bytes}");
+    eprintln("[db] OpDatabase var={self.stack_pos - at} db_tp={tp} name={self.types[tp].name ?? "?"} pc={self.code_pos} db=#{io[0]}@{io[1]},{io[2]} size={bytes}");
   }
   if types::is_vector_wrapper(self.types, tp) {
     self.load_table();
@@ -1783,7 +1783,7 @@ fn new_record_of(self: State, defaults: boolean) {
 pub fn new_record_at(self: State, ptp: integer, fld: integer, defaults: boolean, at: integer) {
   t = self.targets[self.target_of(ptp, fld)]!;
   if !t.ok {
-    self.stop("not carried: a record added to {self.types[t.tp]?.name ?? "a collection"}");
+    self.stop("not carried: a record added to {self.types[t.tp].name ?? "a collection"}");
     return;
   }
   // A keyed collection's routines read its key parts from the loaded table.
@@ -1839,7 +1839,7 @@ pub fn finish_record(self: State) {
 pub fn finish_record_at(self: State, ptp: integer, fld: integer, at: integer) {
   t = self.targets[self.target_of(ptp, fld)]!;
   if !t.ok {
-    self.stop("not carried: a record added to {self.types[t.tp]?.name ?? "a collection"}");
+    self.stop("not carried: a record added to {self.types[t.tp].name ?? "a collection"}");
     return;
   }
   self.load_table();
@@ -2156,7 +2156,7 @@ pub fn get_record(self: State) {
   f = self.keyed_facts(db_tp);
   kind = self.kfacts[f + 1] ?? -1;
   if kind < 0 {
-    self.stop("not carried: a lookup in {self.types[db_tp]?.name ?? "a collection"}");
+    self.stop("not carried: a lookup in {self.types[db_tp].name ?? "a collection"}");
     return;
   }
   // The key parts read off the stack as the old runner reads them (`stack_keys`).
@@ -2498,7 +2498,7 @@ pub fn hash_remove(self: State) {
   } else if self.fact(F_HASH_ELEMENT, tp) != null {
     crt::hash_remove(data.store_nr, data.rec, data.pos, rec.store_nr, rec.rec, rec.pos, self.fact(F_CONTENT, tp) ?? 0, tp, view);
   } else {
-    self.stop("not carried: a removal from {self.types[tp]?.name ?? "a collection"}");
+    self.stop("not carried: a removal from {self.types[tp].name ?? "a collection"}");
   }
 }
 
@@ -2781,7 +2781,7 @@ pub fn fn_call_ref(self: State, fn_var: integer, arg_size: integer) {
 pub fn release_fnref_work(self: State) {
   depth = self.depth;
   #decreases len(self.fn_work)
-  while len(self.fn_work) > 0 && (self.fn_work[len(self.fn_work) - 1]?.depth ?? -1) >= depth {
+  while len(self.fn_work) > 0 && (self.fn_work[len(self.fn_work) - 1].depth ?? -1) >= depth {
     k = len(self.fn_work) - 1;
     b = self.fn_work[k]!;
     held = b.depth;
@@ -3043,7 +3043,7 @@ pub fn set_keyed(self: State) {
   f = self.keyed_facts(tp);
   kind = self.kfacts[f + 1] ?? -1;
   if kind < 0 {
-    self.stop("not carried: a keyed write into {self.types[tp]?.name ?? "a collection"}");
+    self.stop("not carried: a keyed write into {self.types[tp].name ?? "a collection"}");
     return;
   }
   bytes = natives::push_keys(self.key_parts, self.kfacts[f + 2] ?? -1, self.stk, no_keys, self.stack_pos);
@@ -3086,7 +3086,7 @@ pub fn set_stack_ref(self: State) {
 // The frame facts of generator definition `d` (`RunGen`), -1 for none.
 fn gen_of(self: State, d: integer) -> integer {
   for i in 0..len(self.gens) {
-    if (self.gens[i]?.def ?? -1) == d {
+    if (self.gens[i].def ?? -1) == d {
       return i;
     }
   }
@@ -3096,7 +3096,7 @@ fn gen_of(self: State, d: integer) -> integer {
 // Does the handle `(_, r, p)` name the live frame it was made for (`coroutine_slot_matches`)?  The
 // generation tells an exhausted handle from the generator that took its slot (loft#835).
 fn co_matches(self: State, r: integer, p: integer) -> boolean {
-  r > 0 && r < len(self.cos) && (self.cos[r]?.live ?? false) && (self.cos[r]?.generation ?? -1) == p
+  r > 0 && r < len(self.cos) && (self.cos[r]?.live ?? false) && (self.cos[r].generation ?? -1) == p
 }
 
 // Is the handle exhausted: a null or stale one is; a live frame is when it ended (and no peeked
@@ -3108,7 +3108,7 @@ fn co_done(self: State, h: DbRef) -> boolean {
   if self.cos[h.rec]!.stash_state == 1 {
     return false;
   }
-  (self.cos[h.rec]?.status ?? CO_EXHAUSTED) == CO_EXHAUSTED
+  (self.cos[h.rec].status ?? CO_EXHAUSTED) == CO_EXHAUSTED
 }
 
 // What an advance of an exhausted, null or stale handle answers (`push_null_value`), written
@@ -3343,7 +3343,7 @@ pub fn coroutine_create(self: State, d_nr: integer, args_size: integer, to: inte
   self.co_generation = if generation >= 2147483647 { 1 } else { generation + 1 };
   slot = -1;
   for i in 1..len(self.cos) {
-    if slot < 0 && !(self.cos[i]?.live ?? true) {
+    if slot < 0 && !(self.cos[i].live ?? true) {
       slot = i;
     }
   }
@@ -3401,6 +3401,10 @@ pub fn coroutine_next(self: State, value_size: integer) {
   n = len(self.cos[r]!.bytes);
   g = self.cos[r]!.gen;
   zone = if st == CO_CREATED && g >= 0 { self.gens[g]?.zone2 ?? 0 } else { 0 };
+  // (A generator is entered at its first step, not where it is made: `push_frame` has the calls.)
+  if self.elen > 0 && st == CO_CREATED && g >= 0 && self.gens[g]!.def < self.elen {
+    crt::poke_u8(self.ebase, self.gens[g]!.def, 1);
+  }
   // The frame's own height is in reach above it, as a call's is (`fn_call`).
   self.ensure_stack(n + zone + FRAME_HEADROOM);
   crt::stack_code_bytes(self.stk, self.stack_pos, self.cos[r]!.bytes, 0, n);
@@ -3764,7 +3768,7 @@ pub fn insert_vector(self: State) {
   r = self.get_stack_dbref();
   linked = self.types[tp]?.linked ?? false;
   io: vector<integer> = [NULL_STORE, 0, 0];
-  crt::vec_insert(io, r.store_nr, r.rec, r.pos, if linked { self.types[tp]?.size ?? size } else { size }, index, linked);
+  crt::vec_insert(io, r.store_nr, r.rec, r.pos, if linked { self.types[tp].size ?? size } else { size }, index, linked);
   crt::fill(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, self.default_of(tp));
   self.put_stack_dbref(DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 });
 }
@@ -3781,7 +3785,7 @@ pub fn sort_vector(self: State, r: DbRef, tp: integer) {
     PtIntRaw { start: _, nullable: _ } => true,
     _ => false,
   };
-  crt::vec_sort(r.store_nr, r.rec, r.pos, self.types[tp]?.size ?? 8, tp == 2 || tp == 3, tp == 5, raw);
+  crt::vec_sort(r.store_nr, r.rec, r.pos, self.types[tp].size ?? 8, tp == 2 || tp == 3, tp == 5, raw);
   self.check_crt_fault();
 }
 
@@ -3905,7 +3909,7 @@ pub fn link_record(self: State, data: DbRef, rec: DbRef, parent_tp: integer, fld
 pub fn deliver(self: State, tag: integer?, val: DbRef, tp: integer) {
   self.load_table();
   ptypes::prepare(self.types, tp, self.ptold);
-  crt::deliver(tag ?? 0, val.store_nr, val.rec, val.pos, tp, self.types[tp]?.name ?? "#{tp}");
+  crt::deliver(tag ?? 0, val.store_nr, val.rec, val.pos, tp, self.types[tp].name ?? "#{tp}");
 }
 
 // `State::length_character`: a character's UTF-8 length, 0 for the null character.

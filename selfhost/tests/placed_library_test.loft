@@ -194,9 +194,11 @@ fn test_a_library_that_does_not_fit_is_refused() {
   s = serve(d);
   place(d, "remote", one);
   r = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
+  r0 = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}", "LOFT_REQUIRE_PLACEMENT=1"]);
   _ = s.run.stop();
-  // (Run here instead, or refused by the name of the library: loft#3608.)
-  assert(if r.ok { r.stdout == "after 12\n" } else { r.stdout == "" && r.stderr.contains("svc::take") }, "another layout: {r.code}\n{r.stdout}\n{r.stderr}");
+  // The call runs beside the program, unless every call has to cross.
+  assert(r.ok && r.stdout == "after 12\n" && r.stderr.contains("'svc::take' is not placed"), "another layout: {r.code}\n{r.stdout}\n{r.stderr}");
+  refused("another layout", r0, ["LOFT_REQUIRE_PLACEMENT", "'svc::take' is not placed"]);
   s2 = serve(d);
   r2 = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s2.address}"]);
   _ = s2.run.stop();

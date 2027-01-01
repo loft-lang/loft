@@ -32,7 +32,6 @@ struct Jumps { stop: integer, again: integer }
 
 struct Reach {
   f: integer,
-  b: ir::Bundle,
   // The call that hands a record the closure of its first argument, -1 for the calls that make a
   // closure over an argument (`scope_wrapped_builds::wrapped_params`).
   build: integer,
@@ -73,13 +72,13 @@ fn depended_on(f: ir::Function, v: integer) -> boolean {
 }
 
 fn split(b: ir::Bundle, code: ir::Node, v: integer, f: ir::Function, build: integer) -> ir::Node {
-  w = Reach { f: v, b: b, build: build, sets: [], reads: [], loops: [] };
+  w = Reach { f: v, build: build, sets: [], reads: [], loops: [] };
   note_sets(w, code, "");
   count = len(w.sets);
   if count < 2 || count > MOST_SETS {
     return code;
   }
-  _ = step(w, code, "", 0);
+  _ = step(b, w, code, "", 0);
   // The sets a read may see are one value; a read before any set is the first's.
   root = [for i in 0..count { i }];
   for r in w.reads {
@@ -221,21 +220,21 @@ fn names_local(n: ir::Node, v: integer) -> boolean {
 }
 
 // The children of `n` in order, from the sets before them to those after.
-fn steps(w: Reach, kids: vector<ir::Node>, at: text, before: integer) -> integer {
+fn steps(b: ir::Bundle, w: Reach, kids: vector<ir::Node>, at: text, before: integer) -> integer {
   now = before;
   for c in kids {
-    now = step(w, c, "{at}{c#index}.", now);
+    now = step(b, w, c, "{at}{c#index}.", now);
   }
   now
 }
 
 // The sets that may have given the local its value after `n`, from those before it.
-fn step(w: Reach, n: ir::Node, at: text, now: integer) -> integer {
+fn step(b: ir::Bundle, w: Reach, n: ir::Node, at: text, now: integer) -> integer {
   u = scope_fn::unspan(n);
   kids = scope_fn::children(u);
   match u {
     NdSet { var } => {
-      after = steps(w, kids, at, now);
+      after = steps(b, w, kids, at, now);
       if var != w.f {
         return after;
       }
@@ -259,7 +258,7 @@ fn step(w: Reach, n: ir::Node, at: text, now: integer) -> integer {
       now
     },
     NdCallRef { var } => {
-      after = steps(w, kids, at, now);
+      after = steps(b, w, kids, at, now);
       if var == w.f {
         read(w, at, after, false);
       }
@@ -267,7 +266,7 @@ fn step(w: Reach, n: ir::Node, at: text, now: integer) -> integer {
     },
     NdCall { def_nr } => {
       if w.build < 0 {
-        for p in scope_wrapped_builds::wrapped_params(w.b, def_nr) {
+        for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
           if p < len(kids) && names_local(kids[p]!, w.f) {
             read(w, "{at}{p}.", now, true);
           }
@@ -275,21 +274,21 @@ fn step(w: Reach, n: ir::Node, at: text, now: integer) -> integer {
       } else if def_nr == w.build && len(kids) > 0 && names_local(kids[0]!, w.f) {
         read(w, "{at}0.", now, true);
       }
-      steps(w, kids, at, now)
+      steps(b, w, kids, at, now)
     },
     NdIf => {
-      test = step(w, kids[0]!, "{at}0.", now);
-      then = step(w, kids[1]!, "{at}1.", test);
-      then | step(w, kids[2]!, "{at}2.", test)
+      test = step(b, w, kids[0]!, "{at}0.", now);
+      then = step(b, w, kids[1]!, "{at}1.", test);
+      then | step(b, w, kids[2]!, "{at}2.", test)
     },
     NdLoop => {
       w.loops += [Jumps { stop: 0, again: 0 }];
       start = now;
-      next = start | steps(w, kids, at, start) | w.loops[-1]!.again;
+      next = start | steps(b, w, kids, at, start) | w.loops[-1]!.again;
       #ends "each round adds a set, and there are at most `MOST_SETS`"
       while next != start {
         start = next;
-        next = start | steps(w, kids, at, start) | w.loops[-1]!.again;
+        next = start | steps(b, w, kids, at, start) | w.loops[-1]!.again;
       }
       out = w.loops[-1]!.stop;
       w.loops.remove(len(w.loops) - 1);
@@ -308,20 +307,20 @@ fn step(w: Reach, n: ir::Node, at: text, now: integer) -> integer {
       0
     },
     NdReturn => {
-      _ = steps(w, kids, at, now);
+      _ = steps(b, w, kids, at, now);
       0
     },
     // Arms that run beside one another: a read in one may see a set in another.
     NdParallel => {
       all = now;
       for c in kids {
-        all = all | step(w, c, "{at}{c#index}.", all);
+        all = all | step(b, w, c, "{at}{c#index}.", all);
       }
       for c in kids {
-        all = all | step(w, c, "{at}{c#index}.", all);
+        all = all | step(b, w, c, "{at}{c#index}.", all);
       }
       all
     },
-    _ => steps(w, kids, at, now)
+    _ => steps(b, w, kids, at, now)
   }
 }

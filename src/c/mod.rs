@@ -35,7 +35,9 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
-pub use link::{DROP_CLOSURE, NET_DEFINE, TYPE_NAMED, adopt_seed_types, dispatcher_code};
+pub use link::{
+    DROP_CLOSURE, NET_DEFINE, SIDECAR_OPEN, TYPE_NAMED, adopt_seed_types, dispatcher_code,
+};
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -941,17 +943,20 @@ impl<'a> Cx<'a> {
     /// Prepare the sidecar of every root a store named by an untyped `reference` can have
     /// (`ir_store::sidecar_roots`), so the store's own type picks among them at run time as the
     /// interpreter reads it.  A root whose layout this backend cannot copy is left out, and
-    /// `loft_sidecar_open` refuses a store of it aloud.  A per-file build cannot name them: the
-    /// store may be minted in a file it does not see, so the whole build answers.
-    pub(crate) fn open_roots(&self) -> Result<(), String> {
-        if self.data.per_file {
-            return Err("a store whose type only the whole program knows".into());
+    /// `loft_sidecar_open` refuses a store of it aloud.  The store may be minted in another file,
+    /// so in a split build the link unit's chooser answers (`link::SIDECAR_OPEN`).
+    pub(crate) fn open_roots(&self) {
+        if self.open_sidecars.borrow().is_none() {
+            self.open_sidecars_of(crate::ir_store::sidecar_roots(self.data, self.stores));
         }
-        if self.open_sidecars.borrow().is_some() {
-            return Ok(());
-        }
+    }
+
+    /// [`Self::open_roots`] for the root types `roots`.
+    pub(crate) fn open_sidecars_of(&self, roots: Vec<u16>) {
+        // The load or write reads the type table, whatever types this file knows itself.
+        self.name_types();
         let mut open = std::collections::BTreeSet::new();
-        for tp in crate::ir_store::sidecar_roots(self.data, self.stores) {
+        for tp in roots {
             self.name_types();
             self.describe_type(tp);
             if self.copy_type(tp).is_err() {
@@ -962,8 +967,10 @@ impl<'a> Cx<'a> {
             let _ = self.sidecar_of(tp);
             open.insert(tp);
         }
-        *self.open_sidecars.borrow_mut() = Some(open);
-        Ok(())
+        self.open_sidecars
+            .borrow_mut()
+            .get_or_insert_default()
+            .extend(open);
     }
 
     /// The C name of the sidecar a `store_persist_copy` of a store minted as `tp` writes.
@@ -1144,6 +1151,14 @@ impl<'a> Cx<'a> {
                 }
             );
         }
+        out
+    }
+
+    /// The chooser of a store named by an untyped `reference`: the sidecar of the store's own
+    /// type, among every root the program can mint; empty where nothing asks for one.  A split
+    /// build's is the link unit's (`link::SIDECAR_OPEN`).
+    fn sidecar_chooser(&self) -> String {
+        let mut out = String::new();
         if let Some(open) = self.open_sidecars.borrow().as_ref() {
             out.push_str(
                 "static const loft_sidecar *loft_sidecar_open(loft_cx *cx, loft_ref r, const char *who) {\n    \
@@ -1265,6 +1280,7 @@ impl<'a> Cx<'a> {
     /// forwards a stack-backed `&scalar` / `&text` parameter.
     pub(crate) fn return_ctype(&self, d: u32, places: u64) -> Option<CType> {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if let Type::RefVar(inner) = def.returned().base()
             && def.returned_ref
         {
@@ -1279,11 +1295,11 @@ impl<'a> Cx<'a> {
                     || matches!(p_inner.base(), Type::Text(_) | Type::Tuple(_)))
             {
                 let store_param = (p < 64 && places & (1 << p) != 0)
-                    || def
+                    || def_body
                         .variables()
                         .arguments()
                         .get(p)
-                        .is_some_and(|&v| def.variables().is_store_text_link(v));
+                        .is_some_and(|&v| def_body.variables().is_store_text_link(v));
                 if store_param {
                     return Some(CType::Ref);
                 }
@@ -2063,17 +2079,17 @@ impl Cx<'_> {
         if let Some(r) = self.c_ranks.borrow().get(&d) {
             return r.get(v as usize).copied().unwrap_or(Some(v));
         }
-        let def = self.data.def(d);
-        let mut skip = body::fnref_only_texts(def, self.data);
-        let count = def.variables().count();
-        skip.extend((0..count).filter(|&u| def.variables().is_moved_from(u)));
+        let def_body = self.data.body(d);
+        let mut skip = body::fnref_only_texts(def_body, self.data);
+        let count = def_body.variables().count();
+        skip.extend((0..count).filter(|&u| def_body.variables().is_moved_from(u)));
         let mut next = 0u16;
         let ranks: Vec<Option<u16>> = if crate::keys::renumber_vars_enabled() {
             // @PLN253 B7 — ranked by the code: the arguments, then each local where the body
             // first names it, then the ones it never names.  A variable keeps the number pass 1
             // gave it, and pass 1's numbering follows which callees the build had declared, so
             // the same body is numbered one way built whole and another built alone.
-            let vars = def.variables();
+            let vars = def_body.variables();
             let mut order: Vec<u16> = (0..count).filter(|&u| vars.is_argument(u)).collect();
             let mut seen = vec![false; count as usize];
             for &u in &order {
@@ -2081,12 +2097,15 @@ impl Cx<'_> {
             }
             // Ranked by real uses first; a release list stands in an order of its own (the
             // claim order), so a variable only a release names comes after.
-            def.code
-                .frame_vars_by_use(&mut seen, &mut order, &crate::scopes::free_ops(self.data));
-            def.code.frame_vars_by_use(&mut seen, &mut order, &[]);
+            def_body.code.frame_vars_by_use(
+                &mut seen,
+                &mut order,
+                &crate::scopes::free_ops(self.data),
+            );
+            def_body.code.frame_vars_by_use(&mut seen, &mut order, &[]);
             order.retain(|&u| u < count);
             let by_use = order.len();
-            def.code.frame_vars_in_order(&mut seen, &mut order);
+            def_body.code.frame_vars_in_order(&mut seen, &mut order);
             order.retain(|&u| u < count);
             order.extend((0..count).filter(|&u| !seen[u as usize]));
             // The ones the body never reads, by what C writes of them: their number, which
@@ -2188,8 +2207,8 @@ impl Cx<'_> {
             && !apv
             && let Some(params) = vr.params.get(&d)
         {
-            let def = self.data.def(d);
-            let vars = def.variables();
+            let def_body = self.data.body(d);
+            let vars = def_body.variables();
             let args = vars.arguments();
             // In argument order: `vr_ctype` numbers a tuple type the first time it is asked, so a
             // map's order here numbered `loft_tupN` differently from run to run.
@@ -2204,7 +2223,7 @@ impl Cx<'_> {
                 };
                 if self.tuple_shapes(id).len() >= 3
                     && !matches!(vars.tp(a).base(), Type::RefVar(_))
-                    && crate::value_record::vr_param_read_only(self.data, def.code(), a)
+                    && crate::value_record::vr_param_read_only(self.data, def_body.code(), a)
                 {
                     out.push(i);
                 }
@@ -2306,7 +2325,7 @@ impl Cx<'_> {
             if !seen.insert(f) || (f as usize) >= self.data.definitions.len() {
                 continue;
             }
-            self.data.def(f).code().walk(&mut |n| {
+            self.data.body(f).code().walk(&mut |n| {
                 if let Value::Call(c, _) = n
                     && cands.contains(c)
                 {
@@ -2371,25 +2390,41 @@ pub(crate) fn c_ident(name: &str) -> String {
 }
 
 pub fn c_name(data: &Data, d: u32) -> String {
-    let held = data.fn_dups_memo.with(|m: &mut FnDups| m.clone());
-    let dups =
-        held.unwrap_or_else(|| std::sync::Arc::new(crate::opt::names::duplicate_fn_names(data)));
-    crate::opt::names::disambiguated_fn_ident(&dups, data, data.def(d))
+    let ident = |dups: &std::collections::HashSet<String>| {
+        crate::opt::names::disambiguated_fn_ident(dups, data, data.def(d), data.body(d))
+    };
+    let held = data.fn_dups_memo.with(|m: &mut FnDups| {
+        m.as_mut().map(|names| {
+            let dups = &names.shared;
+            names.made.entry(d).or_insert_with(|| ident(dups)).clone()
+        })
+    });
+    held.unwrap_or_else(|| ident(&crate::opt::names::duplicate_fn_names(data)))
 }
 
-/// The function names two definitions share ([`crate::opt::names::duplicate_fn_names`]), kept
-/// on the definitions for the length of one unit's emission ([`FnDupsScope`]).  Emission holds
-/// those definitions borrowed, so no name can change while it runs; outside a scope [`c_name`]
-/// reads the names afresh.  Without it every name written read the whole table (@PLN229).  A
+/// The function names of one unit's emission, kept on the definitions for its length
+/// ([`FnDupsScope`]).  Emission holds those definitions borrowed, so no name can change while
+/// it runs; outside a scope [`c_name`] makes its name afresh.  Without it every name written
+/// read the whole table (@PLN229) and named its file against the program's directories.  A
 /// field of `Data`, not a thread-local (`@PLN226`, THREADING.md § Each thread's own state).
-type FnDups = Option<std::sync::Arc<std::collections::HashSet<String>>>;
+type FnDups = Option<FnNames>;
+
+struct FnNames {
+    /// The names two definitions share ([`crate::opt::names::duplicate_fn_names`]).
+    shared: std::collections::HashSet<String>,
+    /// The identifier of each definition named so far.
+    made: crate::fxhash::FxHashMap<u32, String>,
+}
 
 /// Holds the duplicate names for `data` while it lives, and puts back what was held before.
 struct FnDupsScope<'a>(&'a Data, FnDups);
 
 impl<'a> FnDupsScope<'a> {
     fn enter(data: &'a Data) -> Self {
-        let now = std::sync::Arc::new(crate::opt::names::duplicate_fn_names(data));
+        let now = FnNames {
+            shared: crate::opt::names::duplicate_fn_names(data),
+            made: crate::fxhash::FxHashMap::default(),
+        };
         Self(
             data,
             data.fn_dups_memo.with(|m: &mut FnDups| m.replace(now)),
@@ -2637,25 +2672,26 @@ fn function_rows(tp: u16, functions: &[crate::database::NamedFunction]) -> Strin
     )
 }
 
-/// Is `name` a native that reads a value from a text, a `JsonValue` or a store file, where a
+/// Is `d` a native that reads a value from a text, a `JsonValue` or a store file, where a
 /// function is given by its name (`@FR-D-Function`)?
-fn reads_data(name: &str) -> bool {
+fn reads_data(data: &Data, d: u32) -> bool {
+    let name = runtime_name(data, d);
     matches!(
         name,
         "OpCastVectorFromText"
             | "n_struct_from_jsonvalue"
             | "n_store_parse_ahead"
             | "n_store_parse_ahead_json"
-            | "n_swap_world"
-    ) || name.starts_with("n_store_load")
+    ) || data.def(d).native() == "n_swap_world"
+        || name.starts_with("n_store_load")
         || is_lazy_native(name)
 }
 
-/// Does the unit reach a function whose name `pred` accepts?
+/// Does the unit reach a runtime routine ([`runtime_name`]) whose name `pred` accepts?
 fn reachable_has(data: &Data, roots: &[u32], pred: impl Fn(&str) -> bool) -> bool {
     crate::opt::names::reachable_functions(data, roots)
         .iter()
-        .any(|&d| pred(data.def(d).name()))
+        .any(|&d| pred(runtime_name(data, d)))
 }
 
 /// The C of the JSON natives (`loft_json.h`): the reader, the readers of a JsonValue tree and
@@ -2745,10 +2781,11 @@ pub fn unported_natives(data: &Data) -> Vec<String> {
     let mut out: Vec<String> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
+            let def_body = data.body(d);
             matches!(def.def_type(), DefType::Function)
                 && !is_operator(data, d)
                 && !data.is_interface_or_bound_stub(d)
-                && def.code() == &Value::Null
+                && def_body.code() == &Value::Null
                 && def.c_sig.is_empty()
                 && def.native().is_empty()
                 && native_c(runtime_name(data, d)).is_none()
@@ -2880,7 +2917,7 @@ fn emit_unit_with(
     }
     let from_roots = crate::opt::names::reachable_functions(data, roots);
     // A text or a store file names a function the program itself may not (`@FR-D-Function`).
-    let reads = from_roots.iter().any(|&d| reads_data(data.def(d).name()));
+    let reads = from_roots.iter().any(|&d| reads_data(data, d));
     let readable = if hosted.is_none() && reads {
         stores.functions_read()
     } else {
@@ -3040,6 +3077,8 @@ fn emit_unit_with(
             let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
         }
     }
+    // The rest is the unit's, no one file's.
+    crate::timeout::checkpoint_phase("codegen-c/twins");
     // The place twins the functions call, and the ones those call in turn.
     let mut written = 0;
     write_twins(&cx, &mut written, &mut protos, &mut bodies)?;
@@ -3055,6 +3094,7 @@ fn emit_unit_with(
         }
         write_twins(&cx, &mut written, &mut protos, &mut bodies)?;
     };
+    crate::timeout::checkpoint_phase("codegen-c/assemble");
     // `@FR-R-Inline`'s twin clause, the helper half.
     let (protos, bodies) = resolve_hot_helpers(&cx, &protos, &bodies);
     // `file_map` is the one producer of a foreign store (@PLN174): a unit that does not reach
@@ -3085,6 +3125,9 @@ fn emit_unit_with(
     out.push_str(&c_libraries(data, &cx.ffi_libs.borrow(), cx.open));
     out.push_str(&cx.tr_typedefs()); // runtime types alone; a tuple may point at one
     out.push_str(&cx.typedefs());
+    if !split {
+        out.push_str(&cx.sidecar_chooser());
+    }
     out.push_str(&cx.tr_protos());
     if parses {
         if split && !cx.parse_types.borrow().is_empty() {
@@ -3173,6 +3216,7 @@ fn emit_unit_with(
         if reflects {
             out.push_str(REFLECT_NAMED);
         }
+        out.push_str(&cx.sidecar_chooser());
     }
     out.push_str(&dispatch);
     // The closure release only where something calls it: a unit with no function value
@@ -3236,6 +3280,7 @@ fn emit_unit_with(
     out.push_str(&bind);
     // What the written functions left unnamed — a label, a local, a parameter, a key table — is
     // not written (`tidy.rs`).  The runtime before it is the library's, written as it stands.
+    crate::timeout::checkpoint_phase("codegen-c/tidy");
     if let Some(at) = out.find(RUNTIME_END).map(|a| a + RUNTIME_END.len()) {
         let written = tidy::tidy_unit(&out[at..]);
         out.truncate(at);
@@ -3253,18 +3298,31 @@ fn emit_unit_with(
         })?;
         out.push_str(&written);
     }
+    crate::timeout::checkpoint_phase("codegen-c/tuple-names");
     Ok(cx.name_tuples(out))
 }
 
 /// @PLN229 B1 — the opt-in split build (`LOFT_C_UNITS=1`): one C unit per source file, compiled
 /// apart and linked.  For a development pass of a large program: no inlining between files and no
-/// whole-program optimisation, so it is never the shipped tier (`--ship` keeps one unit), nor a
-/// hosted unit, a page, a wasm module or a fragment another unit includes.
+/// whole-program optimisation, so it is never the shipped tier (`--ship` keeps one unit unless
+/// [`shipped_parts`] asks), nor a hosted unit, a page, a wasm module or a fragment another unit
+/// includes.
 fn split_units_asked(other_kind: bool) -> bool {
     !other_kind
-        && !crate::ship_tier::shipped_units()
+        && (!crate::ship_tier::shipped_units() || shipped_parts().is_some())
         && (crate::per_file::active()
             || crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0")))
+}
+
+/// `LOFT_C_UNITS=<n>` with `n` of 2 or more, for a `--ship` build whose C compile outgrows the
+/// machine as one unit: its files are divided over `n` units ([`units::in_parts`]), each compiled
+/// as `--ship` compiles, with no inlining between them.  `1` leaves a shipped program whole.
+fn shipped_parts() -> Option<usize> {
+    let asked = crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0"));
+    (asked && crate::ship_tier::shipped_units())
+        .then(|| std::env::var("LOFT_C_UNITS").ok()?.parse().ok())
+        .flatten()
+        .filter(|&n| n > 1)
 }
 
 /// Where the split build's shared part starts (`units::into_units`).
@@ -3335,7 +3393,8 @@ pub(crate) fn in_its_unit(cx: &Cx, d: u32, text: &str) -> String {
 /// reaches it holds its own copy, a placed file's too, as no file's unit exports it.
 fn from_declaration(data: &Data, d: u32) -> bool {
     let def = data.def(d);
-    def.is_c_binding() || (def.code() == &Value::Null && !def.native().is_empty())
+    let def_body = data.body(d);
+    def.is_c_binding(def_body) || (def_body.code() == &Value::Null && !def.native().is_empty())
 }
 
 fn split_file(data: &Data, d: u32) -> Option<&str> {
@@ -3473,7 +3532,8 @@ fn c_libraries(
         let mut own: Vec<String> = (0..data.definitions())
             .filter(|&d| {
                 let def = data.def(d);
-                (def.is_c_binding() || def.is_c_twin())
+                let def_body = data.body(d);
+                (def.is_c_binding(def_body) || def.is_c_twin(def_body))
                     && data.c_owner_pkg(def.position().file.as_str()) == Some(pkg)
             })
             .filter_map(|d| {
@@ -3769,7 +3829,7 @@ pub fn host_facts(data: &Data, stores: &Stores) -> crate::ir_store::HostFacts {
     let (mut reflects, mut fetches, mut lazy) = (false, false, false);
     let mut seen = std::collections::HashSet::new();
     for d in 0..data.definitions() {
-        data.def(d).code.walk(&mut |v| {
+        data.body(d).code.walk(&mut |v| {
             let Value::Call(c, _) = v else {
                 return;
             };
@@ -3778,10 +3838,10 @@ pub fn host_facts(data: &Data, stores: &Stores) -> crate::ir_store::HostFacts {
             }
             let name = runtime_name(data, *c);
             reflects |= matches!(
-                data.def(*c).name(),
+                name,
                 "n_reflect_type" | "n_type_named" | "n_reflect_field" | "n_reflect_field_path"
             );
-            lazy |= is_lazy_native(data.def(*c).name());
+            lazy |= is_lazy_native(name);
             fetches |= matches!(name, "n_store_load_url" | "n_store_load_url_trusted")
                 || native_c(name) == Some("loft_pg_load_keys")
                 || in_binary_native(data.def(*c).native()) == Some("loft_kernel_http_fetch");
@@ -3928,15 +3988,10 @@ fn unit_defines(
     if crate::keys::width32_all() {
         out.push_str("#ifndef LOFT_WIDTH32\n#define LOFT_WIDTH32\n#endif\n");
     }
-    // The standard library's `file_map`, not a library's function of the same name (the
-    // self-hosted front end's `crt::file_map` maps through its own shim): a def is named by its
-    // function name alone, so the name test is the stdlib's only with its source.
-    let reaches_std = |name: &str| {
-        reached.iter().any(|&d| {
-            let def = data.def(d);
-            def.name() == name && def.is_stdlib()
-        })
-    };
+    // The standard library's routine, not a library's function of the same name (the self-hosted
+    // front end's `crt::file_map` maps through its own shim) nor a program's of a name the library
+    // keeps private (`@FR-F-Std`).
+    let reaches_std = |name: &str| reached.iter().any(|&d| runtime_name(data, d) == name);
     // A split build (@PLN249 B8) links units written at different times, so the runtime every
     // unit carries cannot depend on what the program's other files reach: each feature that
     // only adds runtime code (and links nothing beyond the C library) is in, and threads are
@@ -4002,9 +4057,9 @@ fn unit_defines(
     // native, the typed walk (`loft_parse.h`) for one that parses a type.
     let json_tree = split
         || reached.iter().any(|&d| {
-            let n = data.def(d).name();
+            let n = runtime_name(data, d);
             n.starts_with("n_json_")
-                || n.starts_with("t_9JsonValue_")
+                || data.def(d).name().starts_with("t_9JsonValue_")
                 || n == "n_struct_from_jsonvalue"
                 || n == "n_store_parse_ahead_json"
         })
@@ -4016,11 +4071,7 @@ fn unit_defines(
                     .get(t as usize)
                     .is_some_and(|t| t.name == "JsonValue")
             });
-    let parses = split
-        || !cx.parse_types.borrow().is_empty()
-        || reached
-            .iter()
-            .any(|&d| data.def(d).name() == "n_parse_errors_of");
+    let parses = split || !cx.parse_types.borrow().is_empty() || reaches_std("n_parse_errors_of");
     if json_tree || parses {
         out.push_str("#define LOFT_JSON 1\n");
     }
@@ -4038,7 +4089,7 @@ fn unit_defines(
     let reflects = split
         || reached.iter().any(|&d| {
             matches!(
-                data.def(d).name(),
+                runtime_name(data, d),
                 "n_reflect_type" | "n_type_named" | "n_reflect_field" | "n_reflect_field_path"
             )
         });
@@ -4303,15 +4354,16 @@ fn dump_ir(data: &Data) {
     let variant = format!("{exact}@");
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
             || !(def.name() == exact || def.name().starts_with(&variant))
         {
             continue;
         }
-        let mut vars = crate::variables::Function::copy(def.variables());
+        let mut vars = crate::variables::Function::copy(def_body.variables());
         let mut s: Vec<u8> = Vec::new();
         if data
-            .show_code(&mut s, &mut vars, def.code(), 0, false)
+            .show_code(&mut s, &mut vars, def_body.code(), 0, false)
             .is_ok()
         {
             eprintln!("{} {}\n", def.header(data, d), String::from_utf8_lossy(&s));
@@ -4364,10 +4416,16 @@ fn emit_program_counted(
         anchor(stores),
     );
     // The finished program names what it uses: what nothing names is not written.
+    crate::timeout::checkpoint_phase("codegen-c/drop-unnamed");
     let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
     // @PLN229 B1: the split build's units are cut last, from the finished unit — after `main` is
     // added and what nothing names is dropped, both of which read the program as one unit.
-    Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
+    Ok(units::into_units_exporting(
+        &out,
+        RUNTIME_END,
+        &keep,
+        shipped_parts(),
+    ))
 }
 
 /// Does this program run other programs, in the runtime library beside it?  `LOFT_MEMORY_LIMIT`
@@ -4508,16 +4566,17 @@ fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
     let program_wide = ["n___upgrade_drain", "n___upgrade_register"]
         .map(|n| data.made_nr(n))
         .into_iter()
-        .filter(|&d| d < data.definitions() && data.def(d).code != Value::Null);
+        .filter(|&d| d < data.definitions() && data.body(d).code != Value::Null);
     (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
+            let def_body = data.body(d);
             d != main
                 && def.def_type == DefType::Function
                 && def.rust.is_empty()
                 // A function with a body: one written from its declaration alone is every
                 // unit's own copy (`from_declaration`, `split_file`).
-                && def.code != Value::Null
+                && def_body.code != Value::Null
                 && def.type_params.is_empty()
                 && !def.is_made_for_calls()
                 && !def.is_stdlib()
@@ -4809,8 +4868,9 @@ fn trace_counters(cx: &Cx, d: u32) {
         return;
     }
     let def = cx.data.def(d);
+    let def_body = cx.data.body(d);
     let mut row: Vec<String> = Vec::new();
-    def.code().walk(&mut |v| {
+    def_body.code().walk(&mut |v| {
         if let Value::Loop(lp) = v
             && let Ok(rc) = crate::loop_shape::range_counters(lp, cx.data)
         {
@@ -4827,7 +4887,7 @@ fn trace_counters(cx: &Cx, d: u32) {
     // The `#index` of every `for e in v` loop its own bound keeps from overflowing
     // (`opt::iteration::bounded_iteration_index`), in the same order: `[iterations]`.
     let mut row: Vec<String> = Vec::new();
-    def.code().walk(&mut |v| {
+    def_body.code().walk(&mut |v| {
         if let Value::Loop(lp) = v
             && let Some(ix) = crate::opt::iteration::bounded_iteration_index(lp, cx.data)
         {
@@ -4876,7 +4936,8 @@ fn trace_shapes(cx: &Cx, d: u32, shapes: &[CType]) {
         return;
     }
     let def = cx.data.def(d);
-    let vars = def.variables();
+    let def_body = cx.data.body(d);
+    let vars = def_body.variables();
     let row: Vec<String> = shapes
         .iter()
         .enumerate()
@@ -5086,6 +5147,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     let _defs_memo = crate::use_analysis::defs_memo_scope(data, d);
     let places = key.assume.place_mask();
     let def = data.def(d);
+    let def_body = data.body(d);
     // `LOFT_C_REFUSE=<fn>`: the writer refuses the function of that name, so the native→
     // interpreter fallback's guards hold a refusal that a growing backend cannot take away
     // (NATIVE.md § Native→interpreter fallback).
@@ -5097,13 +5159,13 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     }
     // A `#c` binding (@PLN24): the C function itself, called by its declared signature — a
     // `#c_twin` too, whose body the C backend's definitions do not hold.
-    if def.is_c_binding() {
+    if def.is_c_binding(def_body) {
         return c_binding(cx, d);
     }
     // A `#native` function of a library the program does not load: the interpreter's stub
     // (`compile.rs`) answers every call with this panic.
-    let unloaded = def.code() == &Value::Null && !def.native().is_empty();
-    if def.code() == &Value::Null && !unloaded {
+    let unloaded = def_body.code() == &Value::Null && !def.native().is_empty();
+    if def_body.code() == &Value::Null && !unloaded {
         return Err(format!("native {}", def.original_name()));
     }
     // `@FR-R-ValueRecord` — an admitted function returns its record's fields as a struct.
@@ -5178,14 +5240,14 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     } else {
         ret
     };
-    let vars = def.variables();
+    let vars = def_body.variables();
     // The parameters are the argument variables, in number order: `ref_return` can promote a
     // local into the return buffer's place, so parameter i is not always variable i.
     let args = vars.arguments();
     if args.len() != def.attributes().len() {
         return Err("parameters that do not match their arguments".into());
     }
-    let mut shapes = variable_shapes(cx, vars, def.code(), &args, data.body_width32(d))?;
+    let mut shapes = variable_shapes(cx, vars, def_body.code(), &args, data.body_width32(d))?;
     if key.is_plain() {
         trace_shapes(cx, d, &shapes);
         trace_counters(cx, d);
@@ -5809,7 +5871,12 @@ fn page_web_native(native: &str) -> Option<&'static str> {
 
 /// Where the runtime ends in a unit and the written code starts: the close of the pragma region
 /// that keeps the runtime's uncalled helpers quiet.
-const RUNTIME_END: &str = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
+///
+/// Behind it, since a pragma ahead of it ends with the region: a `#c` binding states its
+/// function's prototype, as ISO C allows beside the system header's own.  The Windows headers mark
+/// theirs `dllimport`; GCC then warns that the second one is without the mark (`-Wattributes`),
+/// and calls the function through its import stub, which is right.
+const RUNTIME_END: &str = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n#if defined(_WIN32) && defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic ignored \"-Wattributes\"\n#endif\n";
 
 /// What a unit holds of the program itself: all of it behind the runtime's own text.
 #[must_use]
@@ -6582,7 +6649,8 @@ fn forwarded_native(
 #[must_use]
 pub fn native_refusal(data: &Data, d: u32) -> Option<String> {
     let def = data.def(d);
-    if def.code() != &Value::Null
+    let def_body = data.body(d);
+    if def_body.code() != &Value::Null
         || def.native().is_empty()
         || in_binary_native(def.native()).is_some()
         || prebuilt_library(data, def.native()).is_some()
@@ -6809,7 +6877,7 @@ fn direct_callees(cx: &Cx, d: u32) -> Vec<u32> {
     }
     let mut out = Vec::new();
     if d < cx.data.definitions() {
-        cx.data.def(d).code.walk(&mut |v| {
+        cx.data.body(d).code.walk(&mut |v| {
             if let crate::data::Value::Call(c, _) = v
                 && !out.contains(c)
             {
@@ -7303,8 +7371,14 @@ fn emit_tests_shaped(
         .unwrap_or(out.len());
     out.insert_str(at, &format!("\n{wrappers}"));
     // What nothing names is not written; then the split build's units, cut last (B1).
+    crate::timeout::checkpoint_phase("codegen-c/drop-unnamed");
     let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
-    Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
+    Ok(units::into_units_exporting(
+        &out,
+        RUNTIME_END,
+        &keep,
+        shipped_parts(),
+    ))
 }
 
 /// Does a value of type `tp` hold, at some depth, another value of its own type?  Such data

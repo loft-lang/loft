@@ -41,7 +41,8 @@ way — the subject map sends a diff it cannot place to the whole curated set �
 run left red run FIRST next time, and while one still fails the full set is not run: a fix
 that did not work shows in seconds.  `--fresh` runs everything.
 The seconds-long checks that need no binary run concurrently while the dev binary builds;
-the build-dependent steps run one at a time (one cargo at a time on this box).  A red step's
+the build-dependent steps run one at a time, when there is room for this check beside the
+other compiles (`scripts/cargo_turn.py`: one waiting line per machine).  A red step's
 output is kept under `.git/loft-after/` and its tail printed.  The marker advances on green.
 """
 import argparse
@@ -55,6 +56,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cargo_turn
 import pr_checks
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -423,12 +425,11 @@ def main():
             print(f"  runner {name:17}     stale ({why}) — scripts/derive-ci.sh")
         return 0
 
-    others = subprocess.run(["scripts/pgrep_others.sh", "(^|/)cargo (build|test|clippy|check|nextest)", "--count"],
-                            cwd=ROOT, capture_output=True, text=True).stdout.strip()
-    if others not in ("", "0"):
-        print(f"another cargo is running on this box ({others}); one at a time — a build beside "
-              "another took minutes where it takes seconds alone (@PLN194).  Wait, or stop it.")
-        return 2
+    if any(s.phase == "B" and not s.cached for s in steps):
+        os.environ[cargo_turn.PASSED_ON] = cargo_turn.take("check", os.getpid(), f"after.py {args.mode}")
+        # The tests keep to this check's share too: other compiles run beside it.
+        share = str(cargo_turn.threads())
+        os.environ.update({"NEXTEST_TEST_THREADS": share, "LOFT_LANES": share, **cargo_turn.shared(os.environ)})
     t0 = time.monotonic()
     a_steps = [s for s in steps if s.phase == "A"]
     b_steps = [s for s in steps if s.phase == "B"]

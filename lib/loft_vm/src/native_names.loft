@@ -223,7 +223,7 @@ pub fn stdlib_names() -> vector<text> {
     "n_parallel_buf_drop_fn",
     "loft_shared_std__t_4File_lines",
     "loft_shared_std__t_4text_split",
-    "loft_shared_std__t_4text_split_text",
+    "loft_shared_std__t_9text_text_split",
     "loft_shared_std__t_4text_dir",
     "loft_shared_std__t_4text_dir#dest",
     "loft_shared_std__t_4text_basename",

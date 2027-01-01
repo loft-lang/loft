@@ -1,0 +1,194 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-LentAnswer` — what the exits of a function are judged with: which of its locals name a
+// place in a parameter, and the small reads of a tree that the rule's other files share
+// (`scope_lent_answer`, the calls and the body that answers a place; `scope_lent_parts`, the body
+// that answers links).  Part of the scope and lifetime tracker (`@I60`).
+
+use binds;
+use ir;
+use scope_fn;
+use scope_held_places;
+
+// The record a list holds, for a list that can be lent; -1 for none.
+pub fn element_of(t: ir::TypeT) -> integer {
+  match t {
+    TyVector { inner } => match inner {
+      TyReference { n } => n,
+      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+      _ => -1
+    },
+    _ => -1
+  }
+}
+
+pub fn var_of(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => var_of(inner),
+    NdVar { n: x } => x,
+    _ => -1
+  }
+}
+
+pub fn is_null(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => is_null(inner),
+    NdNull => true,
+    _ => false
+  }
+}
+
+// The attribute position of `f`'s hidden return buffer, -1 for none.
+pub fn buffer_at(b: ir::Bundle, f: integer) -> integer {
+  binds::hidden_return_buffer_attr(b.data.definitions[f]!) ?? -1
+}
+
+// Does `f` answer true for `n` or a node below it?  Each node before its children, in order, up to
+// the first yes.  The tree is read in place.
+pub fn any_node(n: ir::Node, f: fn(ir::Node) -> boolean) -> boolean {
+  if f(n) {
+    return true;
+  }
+  match n {
+    NdSpan { inner } => any_node(inner, f),
+    NdSet { inner } => any_node(inner, f),
+    NdReturn { inner } => any_node(inner, f),
+    NdDrop { inner } => any_node(inner, f),
+    NdYield { inner } => any_node(inner, f),
+    NdTuplePut { inner } => any_node(inner, f),
+    NdIf { cond, t, f: other } => any_node(cond, f) || any_node(t, f) || any_node(other, f),
+    NdIter { create, next, init } => any_node(create, f) || any_node(next, f) || any_node(init, f),
+    NdCall { args } => any_of(args, f),
+    NdCallRef { args } => any_of(args, f),
+    NdInsert { items } => any_of(items, f),
+    NdTuple { items } => any_of(items, f),
+    NdParallel { arms } => any_of(arms, f),
+    NdBlock { block } => any_of(block[0]!.operators, f),
+    NdLoop { block } => any_of(block[0]!.operators, f),
+    _ => false
+  }
+}
+
+pub fn any_of(ops: vector<ir::Node>, f: fn(ir::Node) -> boolean) -> boolean {
+  for o in ops {
+    if any_node(o, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// What an exit is judged with: the return buffer, and per local (`local[i]`) the parameters its
+// every bind is a place in (`home[i]`); `bound`, every bind of the body but those of null.
+pub struct Exits {
+  pub clear: integer,
+  pub append: integer,
+  pub replace: integer,
+  pub buf: integer,
+  pub local: vector<integer>,
+  pub home: vector<Home>,
+  pub bound: vector<Bound>
+}
+
+pub struct Home { params: vector<integer> }
+
+// A bind of `var` in the body.
+pub struct Bound {
+  pub var: integer,
+  pub value: ir::Node
+}
+
+pub fn exits_of(b: ir::Bundle, f: integer, buf: integer) -> Exits {
+  def = &b.data.definitions[f]!;
+  body = &b.data.bodies[f]!;
+  vars = &body.variables;
+  e = Exits { clear: scope_fn::def_nr(b, "OpClearVector"), append: scope_fn::def_nr(b, "OpAppendVector"), replace: scope_fn::def_nr(b, "OpReplaceVector"), buf: buf, local: [], home: [], bound: [] };
+  _ = any_node(body.code[0]!, fn(n: ir::Node) -> boolean {
+    match n {
+      NdSet { var, inner } => if !is_null(inner) { e.bound += [Bound { var: var, value: inner }]; },
+      _ => {}
+    }
+    false
+  });
+  names: vector<integer> = [];
+  for x in e.bound {
+    if !scope_fn::has(names, x.var) {
+      names += [x.var];
+    }
+  }
+  // A parameter given a new value names another record from there on.
+  for a in def.attributes? {
+    v = binds::var_named(vars, a.name);
+    if !a.hidden && !(scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar) && !scope_fn::has(names, v) {
+      e.local += [v];
+      e.home += [Home { params: [a#index] }];
+    }
+  }
+  grew = true;
+  #ends "a round that places no local is the last"
+  while grew {
+    grew = false;
+    for x in names {
+      // @FR-O-Proxy asks copy: a local that borrows nothing has no home in a parameter, and its
+      // exit builds the answer in the buffer.
+      if scope_fn::has(e.local, x) || scope_fn::is_argument(vars, x) || len(scope_fn::depend(scope_fn::tp(vars, x))) == 0 {
+        continue;
+      }
+      from: vector<integer> = [];
+      if all_at_home(b, x, e, from) {
+        e.local += [x];
+        e.home += [Home { params: from }];
+        grew = true;
+      }
+    }
+  }
+  e
+}
+
+fn all_at_home(b: ir::Bundle, x: integer, e: Exits, from: vector<integer>) -> boolean {
+  for y in e.bound {
+    if y.var == x && !home_of(b, y.value, e, from) {
+      return false;
+    }
+  }
+  true
+}
+
+// Is `v` a place in a parameter?  The parameters are added to `from`.
+pub fn home_of(b: ir::Bundle, v: ir::Node, e: Exits, from: vector<integer>) -> boolean {
+  match v {
+    NdSpan { inner } => home_of(b, inner, e, from),
+    NdVar { n: x } => {
+      for l in e.local {
+        if l == x {
+          for p in e.home[l#index]!.params {
+            if !scope_fn::has(from, p) {
+              from += [p];
+            }
+          }
+          return true;
+        }
+      }
+      false
+    },
+    NdCall { def_nr, args } => len(args) > 0 && scope_held_places::names_a_place(b, def_nr) && home_of(b, args[0]!, e, from),
+    // `{ x = <place>; if !x { panic }; x }`, an element that must be there, and the step of a walk,
+    // `{ i = i + 1; <list>[i] }`: the element it stands on.
+    NdBlock { block } => {
+      n = len(block[0]!.operators);
+      n > 0 && (block[0]!.name == "iter next" || var_of(block[0]!.operators[n - 1]!) >= 0) && home_of(b, block[0]!.operators[n - 1]!, e, from)
+    },
+    _ => false
+  }
+}
+
+// `op(buf, …)`.
+pub fn on_buffer(e: Exits, n: ir::Node, op: integer) -> boolean {
+  match n {
+    NdSpan { inner } => on_buffer(e, inner, op),
+    NdCall { def_nr, args } => def_nr == op && len(args) > 0 && var_of(args[0]!) == e.buf,
+    _ => false
+  }
+}

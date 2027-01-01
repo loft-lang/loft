@@ -509,6 +509,7 @@ impl Scopes<'_> {
             // has the bare tuple's slots, so it owes the same frees: read through the `?`.
             if let Type::Tuple(elems) = function.tp(v).base() {
                 let elems = elems.clone();
+                let freed = ls.len();
                 ls.extend(tuple_owned_elem_frees(
                     &elems,
                     v,
@@ -522,6 +523,10 @@ impl Scopes<'_> {
                     },
                     None,
                 ));
+                if crate::gen_facts::is_generator(data.def(self.d_nr)) {
+                    let nulled = super::tuple_members::nulled_members(&ls[freed..], data);
+                    ls.extend(nulled);
+                }
                 ls.extend(self.tuple_handle_frees(v, function, data));
                 ls.extend(super::tuple_members::tuple_text_member_frees(
                     &elems, v, data, function,
@@ -1517,7 +1522,7 @@ impl Scopes<'_> {
                 // an earlier one (`s2 = fn…; if c { s2 = s1; }`).
                 let earlier = super::capture_adoption::records_behind(
                     function,
-                    data.def(self.d_nr).code(),
+                    data.body(self.d_nr).code(),
                     v,
                 );
                 let local_records: Vec<u16> = carried
@@ -1537,7 +1542,7 @@ impl Scopes<'_> {
                     && !crate::keys::hand_back_name_off()
                     && !super::capture_adoption::answer_settles_records(
                         function,
-                        data.def(self.d_nr).code(),
+                        data.body(self.d_nr).code(),
                         ret_var,
                     )
                     && local_records.iter().any(|&r| {
@@ -1546,7 +1551,7 @@ impl Scopes<'_> {
                             &Value::Var(ret_var),
                             r,
                             function,
-                            data.def(self.d_nr).code(),
+                            data.body(self.d_nr).code(),
                         )
                     });
                 let arm_released = !left_alone
@@ -1556,7 +1561,7 @@ impl Scopes<'_> {
                         .iter()
                         .all(|r| self.arm_released_records.contains(r))
                     && !local_records.iter().any(|&r| {
-                        self.name_outlives_arm_release(function, data.def(self.d_nr).code(), v, r)
+                        self.name_outlives_arm_release(function, data.body(self.d_nr).code(), v, r)
                     })
                     && !crate::env_once!(
                         std::env::var_os("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN").is_some()
@@ -1576,7 +1581,7 @@ impl Scopes<'_> {
                     );
                     if !records.is_empty()
                         && let Some(made_here) =
-                            records_only_named_by(data.def(self.d_nr).code(), function, v)
+                            records_only_named_by(data.body(self.d_nr).code(), function, v)
                     {
                         let hook = data
                             .any_closure_drop()
@@ -1977,7 +1982,7 @@ impl Scopes<'_> {
             && (self.closure_keep.gated && self.closure_keep.holders.contains(&c)
                 || adoption_build_is_conditional(function, builds, c))
             && !owning_record_locals(data, function, self.d_nr, builds, c).is_empty()
-            && records_only_named_by(data.def(self.d_nr).code(), function, c).is_some()
+            && records_only_named_by(data.body(self.d_nr).code(), function, c).is_some()
     }
 }
 
@@ -2111,7 +2116,7 @@ fn captured_fnref_sets(data: &Data, function: &Function, d_nr: u32) -> CapturedF
     let set_dbref = data.def_nr("OpSetDbRef");
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut sets = Vec::new();
-    data.def(d_nr).code.walk(&mut |n| {
+    data.body(d_nr).code.walk(&mut |n| {
         if let Value::Call(d, args) = n
             && *d == set_dbref
             && let [Value::Var(big), Value::Int(off), held] = args.as_slice()
@@ -2127,7 +2132,7 @@ fn captured_fnref_sets(data: &Data, function: &Function, d_nr: u32) -> CapturedF
     ));
     let mut fn_records: super::HashMap<u16, Vec<u16>> = super::HashMap::default();
     if rebound_fix && !sets.is_empty() {
-        data.def(d_nr).code.walk(&mut |n| {
+        data.body(d_nr).code.walk(&mut |n| {
             if let Value::Set(f, rhs) = n.unspan()
                 && matches!(function.tp(*f).base(), Type::Function(..))
             {
@@ -2227,7 +2232,7 @@ fn captured_record_stand_down(
     let confined = std::cell::OnceCell::new();
     let big_cascades = |big: u16, ls: &[Value]| -> bool {
         let confined = confined.get_or_init(|| {
-            super::closure_keep::pass_confined_records(data, function, &data.def(d_nr).code)
+            super::closure_keep::pass_confined_records(data, function, &data.body(d_nr).code)
         });
         if matches!(function.tp(big).base(), Type::Reference(rec, _) if confined.contains(rec)) {
             return false;

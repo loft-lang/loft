@@ -366,23 +366,25 @@ Guards: `tests/scripts/c98-a-bare-use-brings-in-only-the-qualifier.loft`,
 
 #### The import form decides whether your own name can clash (loft#1094)
 
-**A wildcard `use lib::*;` brings every public name into THIS SOURCE's namespace, so
-declaring one of them yourself is a redefinition and is refused.  A selective
-`use lib::(a, b);` brings in only what it names, and a bare `use lib;` brings in none, so
-every OTHER name in that library stays free for you to declare** — and the two live side
-by side, reached unambiguously in each source that did not import the other (the module
-scoping of @PLN102 @C97).
+**A name you declare wins over the one that a wildcard `use lib::*;` brings in**, in the whole
+file, for a function, a type and a constant (`@FR-F-Hide`, @C98).  The compiler says so once,
+as an advice at your definition (`hides-import`), and the library's stays reached as
+`lib::name`.  A name you import by itself, `use lib::(a, b);`, is not declared again: that is
+refused.  A bare `use lib;` brings in no name at all.
 
 ```
-use hex_body::*;                     struct Frame { … }   // refused: `Frame` came in bare
+use hex_body::*;                     struct Frame { … }   // fine, with an advice: `Frame` is yours
+use hex_body::(Frame);               struct Frame { … }   // refused: this file asked for that `Frame`
 use hex_body::(Rig, rig_world_seg);  struct Frame { … }   // fine: only those two came in
 use hex_body;                        struct Frame { … }   // fine: only `hex_body::` came in
 ```
 
-**A selective or bare import makes you immune to the library GROWING a name.** A
-dependency adding a `Frame` in a later release cannot collide with yours, because you
-never asked for it. With a wildcard import it can, and that refusal is the point of the
-check.
+**A library that gains a name breaks no program**, in any of these forms: with a wildcard your own
+`Frame` keeps winning, and with the others you never asked for it.  Two wildcards that bring in
+the same name are refused where you use it.
+
+An own function with parameters of other types than the library's overload set has joins that set;
+with the parameters of one of its members it hides the set.
 
 Where two same-named types do meet — one module imports the library with a wildcard while
 another declares its own — the mismatch names both DECLARATION sites rather than printing

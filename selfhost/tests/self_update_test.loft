@@ -15,6 +15,9 @@ use lil_install;
 use lil_host;
 use lil_integrity;
 use lil_verify_self;
+use lil_advisory;
+use lil_release;
+use file_paths;
 
 const HERE: text = "x86_64-unknown-linux-gnu";
 fn no_keys() -> vector<vector<integer>> { [] }
@@ -364,7 +367,7 @@ fn test_a_word_it_does_not_know_changes_nothing() {
   root = "{base}/root";
   own = "{root}/default";
   o = options(base);
-  for w in ["--dryrun", "--dry-run=yes", "-n", "2027.1.0", ""] {
+  for w in ["--dryrun", "--dry-run=yes", "-n", "2027.1", "v2027.1.0", "2027.1.0", ""] {
     assert(run(["--from", "{base}/new", w], "2026.12.0", root, own, HERE, o) == 1 && held(root) == "OLD OLD", "after: `{w}`");
     assert(run([w, "--from", "{base}/new", "--force"], "2026.12.0", root, own, HERE, o) == 1 && held(root) == "OLD OLD", "before: `{w}`");
   }
@@ -391,4 +394,259 @@ fn test_the_command_with_a_registry() {
     assert(run(["--allow-unsigned"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "installed");
   }
   scratch::remove_tree(base);
+}
+
+// ---- Daily builds and a version by name ---------------------------------------------------------
+
+#test
+fn test_the_version_tells_the_kind() {
+  for v in ["2026.12.20261231", "2027.1.20270101"] { assert(is_daily(v), v); }
+  for v in ["2026.12.0", "2026.7.2", "2026.12", "2026.12.2026123", "2026.12.2026123x", "2026.12.202612311", "a.b.20261231", "2026.12.99999999", ""] {
+    assert(!is_daily(v), v);
+  }
+}
+
+#test
+fn test_the_newest_of_the_three() {
+  own = "2026.12.20261224";
+  for (daily, release, want) in [
+    ("2026.12.20261231", "2026.12.0", "2026.12.20261231"),
+    ("2026.12.20261231", "2027.1.0", "2027.1.0"),
+    ("2027.1.20270102", "2027.1.0", "2027.1.20270102"),
+    ("2026.12.20261224", "2026.12.0", ""),
+    ("2026.12.20261220", "", ""),
+    ("", "2027.1.0", "2027.1.0"),
+    ("", "", "")
+  ] {
+    assert(newest_of(own, daily, release) == want, "{daily} {release}: {newest_of(own, daily, release)}");
+  }
+}
+
+#test
+fn test_what_the_text_of_a_build_says() {
+  sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  whole = "commit: 12ab\nversion: 2026.12.20261231\nbuilt: 2026-12-31T01:02:03Z\nsources: 77\nsha256: {sum}  loft-{HERE}.zip\nsha256: 11  loft-runtime-{HERE}.tar.gz\n";
+  d = read_daily(whole, "https://e/x", HERE);
+  assert(d.problem == "" && d.version == "2026.12.20261231" && d.sha256 == sum && d.url == "https://e/x/daily-2026.12.20261231/loft-{HERE}.zip", "{d}");
+  for (part, other) in [("version: 2026.12.20261231", "version: ../../x"), ("version: 2026.12.20261231", ""), ("version: 2026.12.20261231", "version: 2026.12.0"), (sum, "12"), ("  loft-{HERE}.zip", "  loft-other.zip")] {
+    assert(read_daily(whole.replace(part, other), "https://e/x", HERE).problem != "", "`{part}` as `{other}`");
+  }
+}
+
+#test
+fn test_the_days_in_a_list_of_releases() {
+  at = fn(tag: text, file: text) -> text { "{{\"tag_name\": \"{tag}\", \"assets\": [{{\"name\": \"a\"}}, {{\"name\": \"{file}\"}}]}}" };
+  own = "loft-{HERE}.txt";
+  all = [at("daily", own), at("daily-2026.12.20261230", own), at("daily-2027.1.20270101", own), at("v2026.12.0", own), at("daily-2026.12.20261229", "loft-aarch64-apple-darwin.txt")];
+  assert(days_in(json_parse("[{all.join(", ")}]"), HERE).join(" ") == "2027.1.20270101 2026.12.20261230", "{all}");
+}
+
+// The page of a build on a mirror in `base`: the bundle of what `new` says, and its text.
+fn served_day(base: text, page: text, version: text) -> boolean {
+  bundle("{base}/{page}-pack", version);
+  zip = zipped("{base}/{page}-pack", ["."]);
+  if zip == "" { return false; }
+  _ = mkdir_all("{base}/mirror/{page}");
+  _ = write_bytes("{base}/mirror/{page}/loft-{HERE}.zip", read_bytes(zip) ?? []);
+  put_file("{base}/mirror/{page}/loft-{HERE}.txt", "commit: 1\nversion: {version}\nsha256: {hash_of(zip)}  loft-{HERE}.zip\n");
+  true
+}
+
+// An installation, a registry with the releases 2026.11.0 and `newest`, and a mirror with the daily builds of two days.
+fn world(name: text, newest: text) -> text {
+  base = pair(name);
+  entries: vector<text> = [];
+  for v in ["2026.11.0", newest] {
+    bundle("{base}/r{v}", v);
+    zip = zipped("{base}/r{v}", ["."]);
+    if zip == "" {
+      scratch::remove_tree(base);
+      return "";
+    }
+    entries += [release(v, [HERE], "").replace("https://example/loft-{v}-{HERE}.zip", "file://{zip}").replace("hash-{v}-{HERE}", hash_of(zip))];
+  }
+  put_file("{base}/served/index.json", "{{\"schema_version\": 1, \"updated\": \"2026-12-01T00:00:00Z\", \"packages\": {{\"loft\": {{\"versions\": {{{entries.join(", ")}}}}}}}}}");
+  put_file("{base}/served/advisories.json", "{{\"schema_version\": 1, \"updated\": \"2026-12-01T00:00:00Z\", \"advisories\": [{advisory("OLD", "security", "<2026.12.0")}]}}");
+  _ = served_day(base, "daily", "2026.12.20261231");
+  _ = served_day(base, "daily-2026.12.20261231", "2026.12.20261231");
+  _ = served_day(base, "daily-2026.12.20261230", "2026.12.20261230");
+  base
+}
+
+fn go(base: text, args: vector<text>, version: text, triple: text = HERE) -> integer {
+  o = options(base);
+  o.running = version;
+  o.mirror = "file://{base}/mirror/";
+  o.allow_stale = true;
+  run(["--allow-unsigned"] + args, version, "{base}/root", "{base}/root/default", triple, o)
+}
+
+#test
+fn test_a_daily_build_follows_the_daily_builds() {
+  base = world("daily", "2026.12.0");
+  if base != "" {
+    root = "{base}/root";
+    assert(go(base, ["--dry-run"], "2026.12.20261224") == 0 && held(root) == "OLD OLD", "looking changes nothing");
+    assert(go(base, [], "2026.12.20261231") == 0 && held(root) == "OLD OLD", "the newest");
+    assert(go(base, [], "2027.1.20270101") == 0 && held(root) == "OLD OLD", "newer than the newest");
+    assert(go(base, [], "2026.12.0") == 0 && held(root) == "OLD OLD", "a release does not move to a daily build");
+    assert(go(base, [], "2026.12.20261224", "sparc-sun-solaris") == 1 && held(root) == "OLD OLD", "no build for this system");
+    // The page `daily` says which day, and the files are those of the day's own page.
+    put_file("{base}/mirror/daily/loft-{HERE}.zip", "in the middle of its replacement");
+    assert(go(base, [], "2026.12.20261224") == 0 && held(root) == "2026.12.20261231 2026.12.20261231", held(root));
+  }
+  scratch::remove_tree(base);
+}
+
+#test
+fn test_a_release_that_is_newer_than_every_daily_build() {
+  base = world("wins", "2027.1.0");
+  if base != "" {
+    assert(go(base, [], "2026.12.20261224") == 0 && held("{base}/root") == "2027.1.0 2027.1.0", held("{base}/root"));
+  }
+  scratch::remove_tree(base);
+}
+
+#test
+fn test_a_daily_build_that_is_not_what_its_page_says() {
+  base = world("wrong", "2026.12.0");
+  if base != "" {
+    root = "{base}/root";
+    put_file("{base}/mirror/daily-2026.12.20261231/loft-{HERE}.zip", "cut short");
+    assert(go(base, [], "2026.12.20261224") == 1 && held(root) == "OLD OLD", "another checksum");
+    put_file("{base}/mirror/daily/loft-{HERE}.txt", "version: 2026.12.0\n");
+    assert(go(base, [], "2026.12.20261224") == 1 && held(root) == "OLD OLD", "a text that names no daily build");
+    put_file("{base}/mirror/daily-2026.12.20261230/loft-{HERE}.txt", body("{base}/mirror/daily-2026.12.20261231/loft-{HERE}.txt"));
+    assert(go(base, ["2026.12.20261230"], "2026.12.20261224") == 1 && held(root) == "OLD OLD", "the page of another day");
+  }
+  scratch::remove_tree(base);
+}
+
+#test
+fn test_a_version_by_name() {
+  base = world("named", "2026.12.0");
+  if base != "" {
+    root = "{base}/root";
+    assert(go(base, ["2026.11.0", "--dry-run"], "2026.12.0") == 0 && held(root) == "OLD OLD", "looking changes nothing");
+    for (to, from) in [("2026.11.0", "2026.12.0"), ("2026.12.20261230", "2026.11.0"), ("2026.12.20261231", "2026.12.20261230"), ("2026.12.0", "2026.12.20261231")] {
+      assert(go(base, [to], from) == 0 && held(root) == "{to} {to}", "{from} to {to}: {held(root)}");
+    }
+    now_there = held(root);
+    for v in ["2026.10.0", "2026.12.20261201", "2025.1.1"] { assert(go(base, [v], "2026.12.0") == 1 && held(root) == now_there, "{v} is not there"); }
+    assert(go(base, ["2026.11.0"], "2026.12.0", "sparc-sun-solaris") == 1 && held(root) == now_there, "not for this system");
+    assert(go(base, ["2026.12.0"], "2026.12.0") == 0 && held(root) == now_there, "the one that runs");
+    assert(go(base, ["2026.11.0", "2026.12.20261230"], "2026.12.0") == 1 && held(root) == now_there, "one version, not two");
+    assert(go(base, ["2026.11.0", "--from", "{base}/new"], "2026.12.0") == 1 && held(root) == now_there, "beside a bundle");
+  }
+  scratch::remove_tree(base);
+}
+
+// An older release has fewer files: what it does not know goes, or the older loft would read it.
+#test
+fn test_what_the_old_release_had_alone_goes() {
+  base = pair("fewer");
+  put_file("{base}/root/default/b.loft", "newer");
+  list("{base}/root", ["bin/loft", "default/a.loft", "default/b.loft"], "");
+  put_file("{base}/root/default/mine.txt", "NOT OURS");
+  done = apply(base, false);
+  assert(done.problem == "" && held("{base}/root") == "NEW NEW", "{done}");
+  assert(!exists("{base}/root/default/b.loft") && body("{base}/root/default/mine.txt") == "NOT OURS", "its own file, and no other");
+  // And it comes back with the rest.
+  bundle("{base}/root", "OLD");
+  put_file("{base}/root/default/b.loft", "newer");
+  list("{base}/root", ["bin/loft", "default/a.loft", "default/b.loft"], "");
+  put_file("{base}/root/default/zz.loft", "stray");
+  assert(apply(base, false).problem.ends_with("— the installation was restored") && body("{base}/root/default/b.loft") == "newer" && held("{base}/root") == "OLD OLD", held("{base}/root"));
+  scratch::remove_tree(base);
+}
+
+// ---- The registry's own files ------------------------------------------------------------------
+
+fn repository() -> text { if exists("default/01_code.loft") { "." } else { "../.." } }
+
+// A registry of files is read by its address, a withdrawn release is not chosen, and an advisory
+// speaks of the releases it names alone.
+#test
+fn test_a_registry_of_files() {
+  from = file_paths::absolute("{repository()}/tests/fixtures/mock-registry");
+  o = lil_install::default_options("2026.12.0");
+  o.home = place("mock_registry");
+  o.url = "file://{from}/index.json";
+  o.allow_unsigned = true;
+  o.allow_stale = true;
+  got = lil_install::load_index(o, false);
+  assert(got.problem == "" && got.raw != "", got.problem);
+  assert(lil_release::package_of(got.index, "test_beta") != null, "both packages");
+  alpha = lil_release::package_of(got.index, "test_alpha")!;
+  assert(len(alpha.releases) == 2, "{alpha}");
+  assert([for r in alpha.releases if r.yanked { r.version }].join(" ") == "0.1.0", "{alpha}");
+  best = lil_release::newest(alpha, "*", lil_release::Rules { running: "", prereleases: false });
+  assert(best >= 0 && alpha.releases[best]!.version == "0.2.0", "{best}");
+  feed = json_parse(file("{from}/advisories.json").content() ?? "");
+  assert(feed.field("advisories").len() == 2, "the feed");
+  said: vector<text> = [for v in ["test_alpha 0.1.0", "test_beta 0.1.0", "test_alpha 0.2.0"] {
+    w = v.split(' ');
+    "{v}:{[for h in lil_advisory::hits(feed, w[0]!, w[1]!) { h.severity }].join(",")}"
+  }];
+  assert(said.join("|") == "test_alpha 0.1.0:security_critical|test_beta 0.1.0:bug|test_alpha 0.2.0:", "{said}");
+  scratch::remove_tree(o.home);
+}
+
+const MADE: text = "2026.7.2";
+const BUILT_FOR = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"];
+
+// A release of small files, and what `gen-toolchain-entry.py` writes of it.
+fn entry_of(dir: text, more: vector<text>) -> process::Run {
+  _ = file("{dir}/loft-{MADE}-src.zip").write("source");
+  for t in BUILT_FOR {
+    zip: process::Command = "python3";
+    zip.argv += ["-c", "import zipfile,sys\nz=zipfile.ZipFile(sys.argv[1],'w')\nz.writestr(sys.argv[2],sys.argv[3])\nz.close()", "{dir}/loft-{MADE}-{t}.zip", "loft-{MADE}-{t}/SHA256SUMS", "{t}  default/a.loft\n"];
+    r = zip.run();
+    assert(r.ok, r.stderr);
+  }
+  c: process::Command = "python3";
+  c.argv += [file_paths::absolute("{repository()}/scripts/gen-toolchain-entry.py"), "--version", MADE, "--dir", dir, "--published", "2026-07-31T00:00:00Z"];
+  c.argv += [for m in more { m }];
+  c.run()
+}
+
+// The entry a release puts in the registry is read by the loft that updates itself from it: every build with the
+// digest of its own manifest, offered to the machine it is for.
+#test
+fn test_the_entry_a_release_writes() {
+  dir = place("toolchain_entry");
+  made = entry_of(dir, []);
+  assert(made.ok, made.stderr);
+  index = json_parse("{{\"schema_version\": 1, \"updated\": \"2026-07-31T00:00:00Z\", \"packages\": {made.stdout}}}");
+  assert(lil_release::index_problem(index) == "", lil_release::index_problem(index));
+  v = index.field("packages").field("loft").field("versions").field(MADE);
+  assert((v.field("url").as_text() ?? "").ends_with("-src.zip") && v.field("size").as_long() == 6, made.stdout);
+  anchors: vector<text> = [];
+  for t in BUILT_FOR {
+    b = v.field("binaries").field(t);
+    assert(!b.has_field("loft_ffi_fp"), "{t}: a fingerprint of a library");
+    a = b.field("manifest_sha256").as_text() ?? "";
+    assert(a.size() == 64 && !anchors.contains(a), "{t}: {a}");
+    anchors += [a];
+  }
+  assert(v.field("binaries").len() == len(BUILT_FOR), made.stdout);
+  o = offer(index, "2026.7.1", HERE);
+  assert(o.verdict == Newer && o.version == MADE && o.url.contains(HERE), "{o}");
+  assert(offer(index, "2026.7.1", "riscv64-unknown-linux-gnu").verdict == NotForHere, "a machine nothing is built for");
+  scratch::remove_tree(dir);
+}
+
+// An entry put into the index later than its release leaves the index's own date as it is.
+#test
+fn test_an_entry_does_not_date_the_index_back() {
+  dir = place("toolchain_splice");
+  newer = "2026-08-29T22:22:51Z";
+  index = "{dir}/index.json";
+  _ = file(index).write("{{\"schema_version\": 1, \"updated\": \"{newer}\", \"packages\": {{}}}}");
+  made = entry_of(dir, ["--splice-into", index]);
+  assert(made.ok, made.stderr);
+  now_there = json_parse(file(index).content() ?? "");
+  assert(lil_release::index_problem(now_there) == "" && now_there.field("updated").as_text() == newer, "{now_there}");
+  assert(now_there.field("packages").field("loft").field("versions").has_field(MADE), "the entry is in it");
+  scratch::remove_tree(dir);
 }

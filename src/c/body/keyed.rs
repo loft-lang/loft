@@ -416,7 +416,7 @@ impl FnWriter<'_> {
         if !matches!(t.base(), crate::data::Type::Reference(..)) {
             return Err(why.into());
         }
-        self.cx.open_roots()?;
+        self.cx.open_roots();
         Ok(None)
     }
 

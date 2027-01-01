@@ -10,17 +10,16 @@
 use ir;
 use own;
 use el_ir;
-use scope_fn;
+use scope_call_writes;
 
+// The memo of `scope_call_writes::callee_written_mask` for a walk that has no walker's own.
 pub struct WrittenParamsMemo {
-  def_nr: integer,
-  vars: vector<integer>
+  done: vector<boolean>,
+  mask: vector<integer>
 }
 
-// Argument `a` of a call is a place in the caller's parameter `b`.
-struct OnwardParam {
-  a: integer,
-  b: integer
+pub fn new_memo(b: ir::Bundle) -> WrittenParamsMemo {
+  WrittenParamsMemo { done: scope_call_writes::memo_done(b), mask: scope_call_writes::memo_mask(b) }
 }
 
 pub fn def_name(b: ir::Bundle, op: integer) -> text {
@@ -172,130 +171,8 @@ pub fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
   out
 }
 
-fn find_field_written_vars_walk(b: ir::Bundle, node: ir::Node, out: &vector<integer>) {
-  u = el_ir::unspan(node);
-  match u {
-    NdCall { def_nr, args } => {
-      nm = def_name(b, def_nr);
-      if is_write_first_arg(b, def_nr) && len(args) > 0 {
-        r = place_root(b, args[0]!);
-        if r >= 0 && !out.contains(r) {
-          out += [r];
-        }
-      } else if (nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup") && len(args) >= 2 {
-        r2 = place_root(b, args[1]!);
-        if r2 >= 0 && !out.contains(r2) {
-          out += [r2];
-        }
-      }
-    },
-    _ => {}
-  }
-  for c in scope_fn::children(u) {
-    find_field_written_vars_walk(b, c, out);
-  }
-}
-
-// links_reach_their_places
-fn links_reach_their_places(f: ir::Function, written: &vector<integer>) {
-  n = scope_fn::count(f);
-  for _ in 0..n + 2 {
-    to_add: vector<integer> = [];
-    for v in written {
-      if v >= 0 && v < n && !scope_fn::is_argument(f, v) {
-        vr = f.variables[v]!;
-        is_gen = !vr.user_named && (vr.made || starts_with(vr.name, "_"));
-        is_lnk = is_gen || vr.amp_link || vr.was_loop_var || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar);
-        if is_lnk {
-          for dv in scope_fn::depend(scope_fn::tp(f, v)) {
-            if dv >= 0 && dv < n && !written.contains(dv) && !to_add.contains(dv) {
-              to_add += [dv];
-            }
-          }
-        }
-      }
-    }
-    if len(to_add) == 0 {
-      break;
-    }
-    written += to_add;
-  }
-}
-
-fn lookup_written_memo(memo: vector<WrittenParamsMemo>, d: integer) -> integer {
-  for m in memo {
-    if m.def_nr == d {
-      return m#index;
-    }
-  }
-  -1
-}
-
-fn collect_onward_param_calls(b: ir::Bundle, f: ir::Function, node: ir::Node, out: &vector<OnwardParam>, callees: &vector<integer>) {
-  u = el_ir::unspan(node);
-  match u {
-    NdCall { def_nr: c, args } => {
-      if !starts_with(def_name(b, c), "Op") {
-        for arg in args {
-          for v in arg_roots(b, arg) {
-            if v >= 0 && v < scope_fn::count(f) && scope_fn::is_argument(f, v) {
-              callees += [c];
-              out += [OnwardParam { a: arg#index, b: v }];
-            }
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  for ch in scope_fn::children(u) {
-    collect_onward_param_calls(b, f, ch, out, callees);
-  }
-}
-
-// callee_written_params
-pub fn callee_written_params(b: ir::Bundle, callee: integer, memo: &vector<WrittenParamsMemo>, visiting: vector<integer>) -> vector<integer> {
-  mi = lookup_written_memo(memo, callee);
-  if mi >= 0 {
-    return memo[mi]!.vars;
-  }
-  if callee < 0 || callee >= len(b.data.definitions) || visiting.contains(callee) {
-    return [];
-  }
-  // A function placed from its header (@PLN249) has no body here: the header says what it writes.
-  placed = own::placed_numbers(b, callee, "writes");
-  if placed != null {
-    return placed!;
-  }
-  def = b.data.definitions[callee]!;
-  body = def.code[0] ?? ir::NdNull;
-  if el_ir::unspan(body) is NdNull {
-    return [];
-  }
-  next_vis = visiting + [callee];
-  raw: vector<integer> = [];
-  find_field_written_vars_walk(b, body, raw);
-  links_reach_their_places(def.variables, raw);
-  written: vector<integer> = [];
-  for v in raw {
-    if v >= 0 && v < scope_fn::count(def.variables) && scope_fn::is_argument(def.variables, v) && !(scope_fn::tp(def.variables, v) is TyRefVar) && !starts_with(scope_fn::fn_label(def.variables, v), "__") {
-      written += [v];
-    }
-  }
-  pairs: vector<OnwardParam> = [];
-  callees: vector<integer> = [];
-  collect_onward_param_calls(b, def.variables, body, pairs, callees);
-  for p in pairs {
-    c_nr = callees[p#index]!;
-    cw = callee_written_params(b, c_nr, memo, next_vis);
-    if cw.contains(p.a) && !written.contains(p.b) {
-      written += [p.b];
-    }
-    // A heap value handed to a native is written there (`scope_fn::native_writes`).
-    if scope_fn::native_writes(b, c_nr, p.a) && !written.contains(p.b) && !(scope_fn::tp(def.variables, p.b) is TyRefVar) && !starts_with(scope_fn::fn_label(def.variables, p.b), "__") {
-      written += [p.b];
-    }
-  }
-  memo += [WrittenParamsMemo { def_nr: callee, vars: written }];
-  written
+// The parameters `callee` writes, by position, from the memo of the program.
+pub fn callee_written_params(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
+  mask = scope_call_writes::callee_written_mask(b, callee, cw_done, cw_mask, []);
+  [for i in 0..60 if ((mask >> i) & 1) != 0 { i }]
 }

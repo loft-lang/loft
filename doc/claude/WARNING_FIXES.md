@@ -82,13 +82,37 @@ person with no age and `p.age >= 18` is false.  Say which answer a missing value
 - **It has a stand-in:** `(age ?? 0) < 18`.
 - **It cannot be missing here:** `v[i]! < x` — an index the code keeps in range, a lookup a
   test just made.
+- **It is the name of a whole `match` subject** (`x if x < 18 =>`): put a `null =>` arm before it.
+  A name behind an arm that took the null is present.
 - **The null-first order is the point** (a sort): spell it, as the standard library's sorts
   do — `if a == null { b != null } else if b == null { false } else { a < b }`.
+
+### A whole division that becomes a float
+
+`fraction-lost`: `7 / 2` is 3, and a float that takes it gets 3.0.
+
+- **The fraction belongs to the answer:** `s as float / len(v)` — one side a float is enough, and `7.0 / 2` for a literal.
+- **The whole number is meant:** `(s / len(v)) as float`, or `as float?` where the divisor may be 0.
+
+### A `??` or a null test that an earlier `?` makes useless
+
+`absence-lost`: in `v[i]?.n ?? 7` the `?` gives an empty record for a missing one, so the answer is 0 and never 7.
+
+- **The absence should be seen:** leave the `?` out, `v[i].n ?? 7`, `v[i].n == null`, `v[i].n ?? return`.  The plain `.`
+  carries the absence to the end of the chain.
+- **The empty record is right:** drop the `?? 7`, or end the chain with the `?`: `v[i].n?`.
 
 ### The null comes from a field of a nullable read
 
 `v[nr].name` warns about the `.name` because `v[nr]` was `τ?`.  Fix the read, not the field:
 one of the index constructions above, or `v[nr]!.name`.
+
+### A parameter that is written and never read
+
+`lost-write`: `fn log(out: text, line: text) { out += line; }` changes nothing for its caller.
+
+- **The caller's value is meant:** declare the parameter `&`: `out: &text`, `t: &(integer, integer)`.
+- **The function makes a new value:** answer it, `fn log(out: text, line: text) -> text { out += line; out }`.
 
 ## The other warnings in an ordinary build
 
@@ -104,7 +128,9 @@ one of the index constructions above, or `v[nr]!.name`.
 | `exposed-write` | Move the write after `release(tag, v)`, or write into a copy (`w = v`) and expose that again when it is done.  To change what the host sees each frame, `release`, write, and `expose` again — or hand it a fresh value with `deliver`. |
 | `view-written-back` | Bind the saved value as a copy, so it keeps what the place held at the bind; the write-back then restores it.  A struct place: `keep = Lib { ..st.lib }`; a struct-enum place the same way, naming the enum: `saved = Ty { ..v.expect }`.  If the view was meant to follow the place, drop the write-back: it copies the place onto itself. |
 | `long-routine` | Split the function into parts of at most 100 lines, each one idea, or say why it is one with `#long "<why>"` on the line above it: a reason a reader can check against the code (*one arm per opcode*, *one table of cases*), never *long*.  `#long "inherited"` marks only a function that was over the bar before the warning (CODE.md § Functions). |
-| `dropped-result` | Read what the call answers — check the `FileResult`, test the optional — or, when the drop is meant, write `_ = ` before the call (`_ = delete(tmp);`).  `loft fix --apply` writes the `_ = ` at every site; read each before taking it, since a drop the program did not mean is what the warning exists for. |
+| `dropped-result` | Read what the call answers — check the `FileResult`, test the optional — or, when the drop is meant, write `_ = ` before the call (`_ = delete(tmp);`).  `loft fix --apply` writes the `_ = ` at every site; read each before taking it, since a drop the program did not mean is what the warning exists for.  A statement that does nothing (`x == 2;`) was meant as something else, mostly a write: `x = 2;`.  Write that, or delete the statement. |
+| `self-compare` | Name the other value: one side is usually a slip (`p.y == p.y` for `p.y == q.y`).  To ask whether a value is there, write `x != null`; `x == x` is true for a null and for a NaN too, so it never asked that. |
+| `self-assign` | Delete the statement, or name the value that was meant.  To keep a parameter from being reported as unread, name it `_x`. |
 | `loop-without-end` | Say what ends the loop, on the line above it: `#decreases <measure>` gives an integer that falls every round, `len(v) - i` or the work left, and it is CHECKED, so it proves the end; `#ends "<what ends it>"` names the variable that reaches its limit or the input that runs out; `#bound <most rounds>` is the same said as a number, and it is CHECKED (past it, a development run halts and names the loop); `#endless "<why it runs on>"` is for a loop meant never to end, a program's main loop.  A loop that can be a `for` over a closed range, or over a collection its body does not add to, needs no marker, and so does a `while` that steps one counter toward a fixed bound every round. |
 | `stale-loop-mark` | Remove the marker line: the loop ends of its own, and the warning names what ends it. |
 | `stale-long-mark` | Remove the `#long` line: the function fits the bar now. |

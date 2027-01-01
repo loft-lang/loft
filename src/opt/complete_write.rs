@@ -48,8 +48,9 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
         {
@@ -67,10 +68,11 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         if fact.is_empty() && c.fresh_fields.is_empty() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         flag_fresh(&mut code, &c.fresh_fields, copy_record);
         let def = &mut data.definitions[d as usize];
-        def.code = code;
+        let def_body = &mut data.bodies[d as usize];
+        def_body.code = code;
         if trace() && !fact.is_empty() {
             eprintln!(
                 "[ir-complete-write] fn={} locals {:?} mints {:?} without the prefill",

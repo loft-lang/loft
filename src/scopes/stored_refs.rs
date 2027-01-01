@@ -27,6 +27,10 @@
 //! cannot see, and is not judged.
 
 mod answer;
+mod ended_reads;
+mod kept_answers;
+
+pub use kept_answers::keep_answers;
 
 use super::reshape_refusals::ReshapeRefusal;
 use crate::data::{Data, DefType, Deps, Type, Value};
@@ -142,11 +146,23 @@ struct Site<'v> {
     value: &'v Value,
 }
 
+/// Does the program declare a `reference<T>` field?  The standard library's record of one link
+/// (`LentPart`) is not asked: no source writes one, and the lists of them are made after the
+/// homes are judged (`lent_parts`), so a program with no other field has nothing to judge.
+fn stores_references(data: &Data, database: &Stores) -> bool {
+    let link = data.source_nr(crate::data::STD_SOURCE, "LentPart");
+    database.has_reference_fields(if link == u32::MAX {
+        u16::MAX
+    } else {
+        data.def(link).known_type()
+    })
+}
+
 /// Every stored-reference write, copy or call in the program whose holder outlives the
 /// record's home: the home moved out to the holder's block, or the write refused.
 #[must_use]
 pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
-    if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
+    if crate::keys::ref_home_disabled() || !stores_references(data, database) {
         return StoredRefs::default();
     }
     crate::timeout::checkpoint_phase("parse/stored-reference-homes");
@@ -173,7 +189,8 @@ fn param_pairs(data: &Data, database: &Stores) -> (Vec<u32>, HashMap<u32, Vec<Pa
     let functions: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
-            matches!(def.def_type, DefType::Function) && !matches!(def.code, Value::Null)
+            let def_body = data.body(d);
+            matches!(def.def_type, DefType::Function) && !matches!(def_body.code, Value::Null)
         })
         .collect();
     let mut pairs: HashMap<u32, Vec<ParamPair>> = HashMap::default();
@@ -212,7 +229,7 @@ fn param_pairs(data: &Data, database: &Stores) -> (Vec<u32>, HashMap<u32, Vec<Pa
 /// The callee summaries as a header carries them, per function with a body: one pair per
 /// entry, `holder,home,root,carried,field`, entries apart by a space.
 pub(super) fn pair_facts(data: &Data, database: &Stores) -> std::collections::HashMap<u32, String> {
-    if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
+    if crate::keys::ref_home_disabled() || !stores_references(data, database) {
         return std::collections::HashMap::new();
     }
     let (functions, pairs) = param_pairs(data, database);
@@ -291,7 +308,7 @@ fn one_holder_per_copied_home(out: &mut StoredRefs) {
 /// reference that may name one of its records, `OpEvacuate(holder, fld, owner, tp)`.  At
 /// run time the copy is made only when the reference still names a record of that store.
 pub fn insert_evacuations(data: &mut Data, d_nr: u32) {
-    let evacuations = data.def(d_nr).variables.ref_evacuations().to_vec();
+    let evacuations = data.body(d_nr).variables.ref_evacuations().to_vec();
     if evacuations.is_empty() {
         return;
     }
@@ -305,11 +322,7 @@ pub fn insert_evacuations(data: &mut Data, d_nr: u32) {
             .filter(|&d| data.is_drop_function(d))
             .collect(),
     };
-    visit_evacuations(
-        &mut data.definitions[d_nr as usize].code,
-        &evacuations,
-        &ops,
-    );
+    visit_evacuations(&mut data.bodies[d_nr as usize].code, &evacuations, &ops);
 }
 
 /// The operations [`insert_evacuations`] writes and reads.
@@ -605,13 +618,13 @@ fn claim_every_mint(node: &mut Value, place: &Place, ops: &PlaceOps) {
 /// `OpFreeRefIfDistinct(x, _)` — would release that whole store.  They go.  Nothing else
 /// names such a variable: the write the call feeds is its one use.
 pub fn keep_placed_results(data: &mut Data, d_nr: u32) {
-    let def = data.def(d_nr);
-    let function = &def.variables;
+    let def_body = data.body(d_nr);
+    let function = &def_body.variables;
     if !(0..function.count()).any(|v| function.is_place_buffer(v)) {
         return;
     }
     let mut bound: Vec<u16> = Vec::new();
-    def.code.walk(&mut |n| {
+    def_body.code.walk(&mut |n| {
         if let Value::Set(x, rhs) = n
             && let Value::Call(_, args) = rhs.unspan()
             && args
@@ -637,7 +650,7 @@ pub fn keep_placed_results(data: &mut Data, d_nr: u32) {
         }
         node.for_each_child_mut(&mut |c| strip(c, is_free));
     }
-    strip(&mut data.definitions[d_nr as usize].code, &is_free);
+    strip(&mut data.bodies[d_nr as usize].code, &is_free);
 }
 
 /// The statement list of a block, a loop body or a spliced list.
@@ -756,11 +769,12 @@ fn run(
     out: &mut StoredRefs,
 ) -> Vec<ParamPair> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut walk = Walk {
         data,
         database,
         d_nr,
-        function: &def.variables,
+        function: &def_body.variables,
         file: def.position.file.to_string(),
         pairs,
         path: Vec::new(),
@@ -772,14 +786,15 @@ fn run(
         last_order: HashMap::default(),
         staged: HashMap::default(),
         replaced: None,
+        copying: None,
         made_in: HashMap::default(),
         binds: std::cell::OnceCell::new(),
         fn_values: std::cell::OnceCell::new(),
         assignments: 0,
         assigned_at: HashMap::default(),
         holds: HashMap::default(),
-        work_buffers: answer::work_buffers(def),
-        own_buffers: answer::own_buffers(data, def),
+        work_buffers: answer::work_buffers(def, def_body),
+        own_buffers: answer::own_buffers(data, def_body),
         found: Vec::new(),
         writes: 0,
         home_removes: 0,
@@ -792,9 +807,9 @@ fn run(
         aliased: HashSet::default(),
         out,
     };
-    walk.node(&def.code, def.position.line);
-    walk.answer(&def.code, def.position.line);
-    walk.resolve_nulls(&def.code);
+    walk.node(&def_body.code, def.position.line);
+    walk.answer(&def_body.code, def.position.line);
+    walk.resolve_nulls(&def_body.code);
     walk.found
 }
 
@@ -822,6 +837,11 @@ struct Hold {
     carried: bool,
     /// The variable whose store the record was built in or copied into: it lasts as long as that.
     kept_in: Option<u16>,
+    /// `home` took over an answer that holds this reference to a record of its own.
+    own: bool,
+    /// The function parameter that answered it, where only the caller knows whether the answer holds
+    /// one ([`Walk::asked_of_caller`]).
+    answered_by: Option<u16>,
 }
 
 /// How long a place lasts: past this frame (a parameter's), or for a block path.
@@ -899,6 +919,9 @@ struct Walk<'a> {
     /// The local whose reference the statement being walked writes anew, with the temporaries
     /// that are refilled nowhere but in that statement ([`Self::refilled_with`]).
     replaced: Option<(u16, Vec<u16>)>,
+    /// The value being copied over a whole variable or a fixed place of one, for
+    /// [`Walk::read_once_ended`].
+    copying: Option<ended_reads::Copied>,
     /// The variable a list literal's element was made in (`_elm_1 = OpNewRecord(k, …)`).  A
     /// literal a function answers is built in its return buffer, while the element's type still
     /// names the temporary the literal was written for.
@@ -949,7 +972,9 @@ impl Walk<'_> {
         let homes = self.refilled_with(v, rhs);
         self.node(rhs, line);
         self.replaced = (!homes.is_empty()).then_some((v, homes));
+        let around_copy = self.copying.replace(ended_reads::Copied::whole(rhs));
         self.bring(v, rhs, line);
+        self.copying = around_copy;
         self.replaced = around;
     }
 
@@ -975,20 +1000,7 @@ impl Walk<'_> {
 
     /// [`Self::bring`] for one value `rhs` may be.
     fn bring_arm(&mut self, v: u16, rhs: &Value, line: u32) {
-        // `h = t` between two records, or two enum values, copies `t` into `h`, references and all.
-        let record = |v: u16| {
-            matches!(
-                self.function.tp(v).base(),
-                Type::Reference(_, _) | Type::Enum(_, true, _)
-            )
-        };
-        // @FR-O-Proxy asks copy — whether `h` is a copy of its own: one with deps views its source.
-        if let Value::Var(w) = rhs.unspan()
-            && record(v)
-            && record(*w)
-            && self.function.tp(v).depend().is_empty()
-            && self.delivers(rhs, 0).is_none()
-        {
+        if self.copies_whole(v, rhs) {
             self.copy(rhs, &Value::Var(v), line);
         }
         // `k = id(h)` with a callee answering its argument: `k` carries what `h` does.
@@ -1008,6 +1020,20 @@ impl Walk<'_> {
         }
     }
 
+    /// `h = t` between two records, or two enum values, copies `t` into `h`, references and all.
+    fn copies_whole(&self, v: u16, rhs: &Value) -> bool {
+        let record = |v: u16| {
+            matches!(
+                self.function.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+        };
+        // @FR-O-Proxy asks copy — whether `h` is a copy of its own: one with deps views its source.
+        matches!(rhs.unspan(), Value::Var(w) if record(v) && record(*w))
+            && self.function.tp(v).depend().is_empty()
+            && self.delivers(rhs, 0).is_none()
+    }
+
     /// `@FR-H-RefHome` — `k = xs[0]!` views a holder and `k = cp(h)` takes the record a call
     /// built in its return buffer: `k` carries what that holder does, for as long as `k` lasts.
     /// A buffer's value ends with the loop pass, while a `k` declared outside the loop is read
@@ -1024,7 +1050,7 @@ impl Walk<'_> {
         if !(own.is_empty() && through.is_empty())
             && let Some(lasts) = self.holder_life(v)
         {
-            if self.keep_own(v, &lasts, rhs, own, line) && !through.is_empty() {
+            if self.keep_own(v, &lasts, rhs, true, own, line) && !through.is_empty() {
                 self.carry(v, &lasts, through, "", false, None, line);
             }
             return;
@@ -1088,6 +1114,19 @@ impl Walk<'_> {
             let buffer = self.delivered_in(rhs).map(Value::Var);
             let direct = buffer.is_some_and(|b| self.answered_args(rhs).contains(&&b));
             self.carry(v, &lasts, holds, "", direct, None, line);
+        }
+    }
+
+    /// The callee fills the return buffer it is handed: the buffer's value begins at the call,
+    /// once per pass in a loop — before what the call writes into it, which a later assignment
+    /// would otherwise forget.
+    fn buffers_begin(&mut self, args: &[Value]) {
+        for a in args {
+            if let Value::Var(w) = a.unspan()
+                && self.function.label(*w).starts_with("__ref")
+            {
+                self.assigned(*w);
+            }
         }
     }
 
@@ -1170,25 +1209,21 @@ impl Walk<'_> {
                     "OpSetDbRef" if args.len() == 3 => {
                         self.reference_write(args, line);
                     }
-                    "OpCopyRecord" if args.len() == 3 => self.copy(&args[0], &args[1], line),
+                    "OpCopyRecord" if args.len() == 3 => {
+                        self.copy_over(&args[0], &args[1], line);
+                    }
                     // A whole collection copied into another — `out.items = v`, `out.items +=
                     // v`, a keyed `out.m = m` — carries the references its elements hold, as a
                     // record copy does: the elements are copied, the records they name are not.
-                    "OpAppendVector" | "OpReplaceVector" if args.len() == 3 => {
-                        self.copy(&args[1], &args[0], line);
+                    "OpAppendVector" if args.len() == 3 => self.copy(&args[1], &args[0], line),
+                    "OpReplaceVector" if args.len() == 3 => {
+                        self.copy_over(&args[1], &args[0], line);
                     }
-                    "OpReplaceKeyed" if args.len() == 3 => self.copy(&args[0], &args[1], line),
+                    "OpReplaceKeyed" if args.len() == 3 => {
+                        self.copy_over(&args[0], &args[1], line);
+                    }
                     _ if !name.starts_with("Op") => {
-                        // The callee fills the return buffer it is handed: the buffer's value
-                        // begins at the call, once per pass in a loop — before what the call
-                        // writes into it, which a later assignment would otherwise forget.
-                        for a in args {
-                            if let Value::Var(w) = a.unspan()
-                                && self.function.label(*w).starts_with("__ref")
-                            {
-                                self.assigned(*w);
-                            }
-                        }
+                        self.buffers_begin(args);
                         self.call_writes(*d, args);
                         self.call(*d, args, line);
                     }
@@ -1229,7 +1264,12 @@ impl Walk<'_> {
             let homes = self.refilled_with(*v, &args[2]);
             self.replaced = (!homes.is_empty()).then_some((*v, homes));
         }
+        let around_copy = self.copying.take();
+        self.copying = self
+            .root(&args[0])
+            .and_then(|h| self.written_ref(&args[0], &args[1], h, &args[2]));
         self.write(&args[0], &args[1], site, line);
+        self.copying = around_copy;
         self.replaced = around;
     }
 
@@ -1265,18 +1305,18 @@ impl Walk<'_> {
         // `v = f(v, …)`: the callee is handed the old value, so its body is asked.
         let kept = match value.unspan() {
             Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
-                let callee = self.data.def(*d);
-                let params = callee.variables.arguments();
+                let callee_body = self.data.body(*d);
+                let params = callee_body.variables.arguments();
                 args.iter().enumerate().any(|(i, a)| match a.unspan() {
                     Value::Var(w) if *w == v => !params
                         .get(i)
-                        .is_some_and(|&p| self.reads_values(callee.code(), p, false, None)),
+                        .is_some_and(|&p| self.reads_values(callee_body.code(), p, false, None)),
                     _ => !self.reads_values(a, v, false, None),
                 })
             }
             other => !self.reads_values(other, v, false, None),
         };
-        let code = self.data.def(self.d_nr).code();
+        let code = self.data.body(self.d_nr).code();
         if leaves || kept || !self.reads_values(code, v, true, Some(value)) {
             return Vec::new();
         }
@@ -1302,6 +1342,29 @@ impl Walk<'_> {
         homes
     }
 
+    /// [`Self::copy`] of `src` over the whole of `dst`: where `dst` is a fixed place, the
+    /// references it held are gone.
+    fn copy_over(&mut self, src: &Value, dst: &Value, line: u32) {
+        let around = self.copying.take();
+        self.copying = self
+            .fixed_place(dst)
+            .map(|_| ended_reads::Copied::whole(src));
+        self.copy(src, dst, line);
+        self.copying = around;
+    }
+
+    /// Is `place` a record reached from `v` through its fields and references (`v.h.doc`)?
+    fn reached_from(&self, place: &Value, v: u16) -> bool {
+        match place.unspan() {
+            Value::Call(g, from) if !from.is_empty() => {
+                matches!(self.data.def(*g).name(), "OpGetDbRef" | "OpGetField")
+                    && (matches!(from[0].unspan(), Value::Var(w) if *w == v)
+                        || self.reached_from(&from[0], v))
+            }
+            _ => false,
+        }
+    }
+
     /// Does `node` read `v` for plain values only, so that no other name gets a reference of
     /// it?  With `through`, a value may be read through such a reference (`v.r.n`).  `skip` is
     /// the assignment being judged.  A call reads values when it answers no record and no other
@@ -1324,11 +1387,7 @@ impl Walk<'_> {
                 args.iter().enumerate().all(|(i, a)| {
                     let read = if is_v(a) {
                         true
-                    } else if let Value::Call(g, from) = a.unspan()
-                        && through
-                        && self.data.def(*g).name() == "OpGetDbRef"
-                        && from.first().is_some_and(is_v)
-                    {
+                    } else if through && self.reached_from(a, v) {
                         plain
                     } else {
                         return self.reads_values(a, v, through, skip);
@@ -1463,8 +1522,8 @@ impl Walk<'_> {
     /// A call that may write through an argument rooted at a local record: any reference field
     /// of it may change, to a record the callee links there (its [`ParamPair`]s) or another.
     fn call_writes(&mut self, callee: u32, args: &[Value]) {
-        let def = self.data.def(callee);
-        let params = def.variables.arguments();
+        let def_body = self.data.body(callee);
+        let params = def_body.variables.arguments();
         let mut written: Option<std::collections::HashSet<u16>> = None;
         for (i, a) in args.iter().enumerate() {
             let Some(h) = self.root(a) else { continue };
@@ -1474,7 +1533,7 @@ impl Walk<'_> {
             let Some(&param) = params.get(i) else {
                 continue;
             };
-            let by_ref = matches!(def.variables.tp(param).base(), Type::RefVar(_));
+            let by_ref = matches!(def_body.variables.tp(param).base(), Type::RefVar(_));
             let written = written.get_or_insert_with(|| {
                 crate::use_analysis::params_written_through(self.data, callee)
                     .into_iter()
@@ -1794,6 +1853,7 @@ impl Walk<'_> {
         }
         let mut own = self.hold_for(v, hold.field.clone())?;
         own.root = hold.root;
+        own.own = true;
         let (refills, others) = self.assignments(v);
         if others > 0 {
             // Kept where it is: moved out of a loop, the next pass would end it.
@@ -1813,7 +1873,7 @@ impl Walk<'_> {
         }
         let at = self.assigned_at.get(&v).map_or(&[][..], Vec::as_slice);
         let mut all = 0usize;
-        self.data.def(self.d_nr).code.walk(&mut |n| {
+        self.data.body(self.d_nr).code.walk(&mut |n| {
             all += usize::from(self.assigns(n) == Some(v));
         });
         let outer: &[u32] = match lasts {
@@ -1856,7 +1916,7 @@ impl Walk<'_> {
             return None;
         }
         let mut from: Vec<Option<u16>> = Vec::new();
-        self.data.def(self.d_nr).code.walk(&mut |n| match n {
+        self.data.body(self.d_nr).code.walk(&mut |n| match n {
             Value::Set(w, rhs) if *w == named && !self.is_null(rhs) => {
                 from.push(self.delivers(rhs, depth + 1));
             }
@@ -1875,7 +1935,7 @@ impl Walk<'_> {
     /// buffer it is offered, and does not read `v` — and how many do anything else.
     fn assignments(&self, v: u16) -> (usize, usize) {
         let (mut refills, mut others) = (0, 0);
-        self.data.def(self.d_nr).code.walk(&mut |n| match n {
+        self.data.body(self.d_nr).code.walk(&mut |n| match n {
             Value::Set(w, rhs) if *w == v => {
                 for arm in answer::arms(rhs) {
                     if self.refills(v, arm) {
@@ -1894,9 +1954,14 @@ impl Walk<'_> {
         let Some(buffer) = self.delivered_in(value) else {
             return false;
         };
+        let Value::Call(callee, _) = value.unspan() else {
+            return false;
+        };
         let mut reads = false;
         value.walk(&mut |n| reads |= matches!(n, Value::Var(w) if *w == v));
         !reads
+            && (crate::live_buffer::live_buffer_reason(self.data, *callee).is_ok()
+                || !crate::keys::answer_home())
             && self
                 .answered_args(value)
                 .iter()
@@ -2057,7 +2122,7 @@ impl Walk<'_> {
         }
         let binds = self.binds.get_or_init(|| {
             let mut all: HashMap<u16, Option<Vec<u16>>> = HashMap::default();
-            self.data.def(self.d_nr).code().walk(&mut |n| {
+            self.data.body(self.d_nr).code().walk(&mut |n| {
                 if let Value::Set(w, rhs) = n
                     && !matches!(rhs.unspan(), Value::Null)
                 {
@@ -2318,6 +2383,8 @@ impl Walk<'_> {
                 target: u16::MAX,
                 evacuated_from: None,
                 kept_in: None,
+                own: false,
+                answered_by: None,
                 carried: false,
             });
         }
@@ -2331,6 +2398,8 @@ impl Walk<'_> {
             target: u16::MAX,
             evacuated_from: None,
             kept_in: None,
+            own: false,
+            answered_by: None,
             carried: false,
         })
     }
@@ -2361,6 +2430,8 @@ impl Walk<'_> {
                 target: u16::MAX,
                 evacuated_from: None,
                 kept_in: None,
+                own: false,
+                answered_by: None,
                 carried: true,
             }],
             Ok(_) => self.holds.get(&v).cloned().unwrap_or_default(),
@@ -2398,6 +2469,38 @@ impl Walk<'_> {
         }
     }
 
+    /// The caller's half of a hold between two parameters.
+    fn pair_found(&mut self, holder: u16, home: u16, hold: &Hold) {
+        if let (Some(holder), Some(home)) = (self.arg_at(holder), self.arg_at(home)) {
+            self.found.push(ParamPair {
+                holder,
+                home,
+                field: hold.field.clone(),
+                root: hold.root,
+                carried: hold.carried,
+            });
+        }
+    }
+
+    /// Does everything that reads through `h` do so before the block of the answer `hold` reaches
+    /// into ends, or after `h` was copied anew?
+    fn read_in_time(&self, h: u16, hold: &Hold, lasts: &Life) -> bool {
+        // A temporary takes one answer in each pass, and its copy follows at once.
+        let named = (!self.hidden(hold.home)).then_some(hold.home);
+        (hold.own || named.is_none())
+            && matches!(lasts, Life::Block(_))
+            && !self.read_once_ended(h, named, Some(&hold.home_path))
+    }
+
+    /// The refusal a placement or a copy-out replaces, kept for a conflict between two of them.
+    fn refusal_at(&self, line: u32, message: String) -> ReshapeRefusal {
+        ReshapeRefusal {
+            file: self.file.clone(),
+            line,
+            message,
+        }
+    }
+
     /// `holds` reach the holder rooted at `h`: keep one whose home ends first where
     /// [`Self::resolve`] can, refuse it otherwise, hand a link between two parameters to the
     /// caller, and remember the rest for the copies made of it.
@@ -2420,30 +2523,34 @@ impl Walk<'_> {
         for hold in holds {
             match (hold.param, lasts) {
                 (Some(home_param), Life::Caller(holder_param)) => {
-                    if let (Some(holder), Some(home)) =
-                        (self.arg_at(*holder_param), self.arg_at(home_param))
-                    {
-                        self.found.push(ParamPair {
-                            holder,
-                            home,
-                            field: hold.field.clone(),
-                            root: hold.root,
-                            carried: hold.carried,
-                        });
-                    }
+                    self.pair_found(*holder_param, home_param, &hold);
                 }
                 (Some(_), Life::Block(_)) => kept.push(hold),
                 // What a holder keeps of itself ends with it.
                 (None, Life::Block(_)) if hold.home == h => kept.push(hold),
                 (None, _) => {
                     let ends = hold.home_path.last() == Some(&u32::MAX);
-                    if ends && !self.assigned_later(hold.home, lasts) {
+                    let later =
+                        (ends || (hold.own && hold.root)) && self.assigned_later(hold.home, lasts);
+                    let renewed =
+                        later && hold.own && !self.read_once_ended(h, Some(hold.home), None);
+                    if ends && (renewed || !later) {
                         // Judged as what it is now; the mark stays for a copy made elsewhere.
                         let now = &hold.home_path[..hold.home_path.len() - 1];
                         if !Self::outlives(lasts, now) {
                             kept.push(hold);
                             continue;
                         }
+                    }
+                    // A copy made anew each pass: the pass that ends the record renews `h` too.
+                    let mut hold = hold;
+                    let root = hold.root;
+                    if ends && (renewed || !later) {
+                        // No assignment is left that ends the record: it lasts as long as its home.
+                        hold.home_path.pop();
+                    }
+                    if renewed {
+                        hold.root = false;
                     }
                     if Self::outlives(lasts, &hold.home_path) {
                         if let Some((v, homes)) = &self.replaced
@@ -2452,8 +2559,11 @@ impl Walk<'_> {
                         {
                             // Only `v` itself may name the record: the path of no block refuses
                             // every other name it is copied to.
-                            let mut hold = hold;
                             hold.home_path.push(u32::MAX);
+                            kept.push(hold);
+                            continue;
+                        }
+                        if self.read_in_time(h, &hold, lasts) {
                             kept.push(hold);
                             continue;
                         }
@@ -2461,6 +2571,10 @@ impl Walk<'_> {
                         let mut kept_in = hold.kept_in;
                         match self.resolve(h, lasts, &hold, site) {
                             Resolution::Refuse => {
+                                if let Some(f) = hold.answered_by {
+                                    self.asked_of_caller(f, &hold.field);
+                                    continue;
+                                }
                                 let msg = self.message(h, &hold, lasts, via, direct);
                                 self.refuse(line, msg);
                                 return;
@@ -2468,21 +2582,13 @@ impl Walk<'_> {
                             Resolution::Hoist => {}
                             Resolution::Place(mut place) => {
                                 let message = self.message(h, &hold, lasts, via, direct);
-                                place.refusal = Some(ReshapeRefusal {
-                                    file: self.file.clone(),
-                                    line,
-                                    message,
-                                });
+                                place.refusal = Some(self.refusal_at(line, message));
                                 self.out.places.push(place);
                                 kept_in = Some(h);
                             }
                             Resolution::Evacuate(mut ev) => {
                                 let message = self.message(h, &hold, lasts, via, direct);
-                                ev.refusal = Some(ReshapeRefusal {
-                                    file: self.file.clone(),
-                                    line,
-                                    message,
-                                });
+                                ev.refusal = Some(self.refusal_at(line, message));
                                 self.out.evacuations.push(ev);
                                 evacuated = true;
                                 kept_in = Some(h);
@@ -2494,13 +2600,17 @@ impl Walk<'_> {
                             self.holds_itself(*p, &hold.field, false);
                         }
                         // The record now lasts as long as the holder.
-                        let home_path = match lasts {
+                        let mut home_path = match lasts {
                             Life::Block(p) => p.clone(),
                             Life::Caller(_) => Vec::new(),
                         };
+                        if renewed {
+                            home_path.push(u32::MAX);
+                        }
                         let evacuated_from = evacuated.then(|| hold.home_path.clone());
                         kept.push(Hold {
                             home_path,
+                            root,
                             evacuated_from,
                             kept_in,
                             ..hold
@@ -2566,7 +2676,7 @@ impl Walk<'_> {
         if !(own.is_empty() && through.is_empty()) {
             if let Some(d) = self.root(dst)
                 && let Some(lasts) = self.holder_life(d)
-                && self.keep_own(d, &lasts, src, own, line)
+                && self.keep_own(d, &lasts, src, false, own, line)
                 && !through.is_empty()
             {
                 self.carry(d, &lasts, through, "", false, None, line);
@@ -2578,6 +2688,13 @@ impl Walk<'_> {
         if !answered.is_empty() {
             for a in answered {
                 self.copy(a, dst, line);
+            }
+            // On another path it answers what it built, in the buffer of the call.
+            if let Some(buffer) = self.delivered_in(src)
+                && let Some(d) = self.root(dst)
+                && self.holds_of(buffer).iter().any(|h| h.home == buffer)
+            {
+                self.copy_from(buffer, d, src, dst, line);
             }
             return;
         }
@@ -2696,6 +2813,15 @@ impl Walk<'_> {
             else {
                 continue;
             };
+            let of_function = self
+                .param_type(callee, link.home)
+                .is_some_and(|t| matches!(t.base(), Type::Function(..)));
+            if of_function && link.holder == link.home {
+                if !self.answer_fits(callee, ma, line) {
+                    return;
+                }
+                continue;
+            }
             let Some(h) = self.root(ha) else {
                 continue;
             };
@@ -2709,10 +2835,7 @@ impl Walk<'_> {
                 .filter_map(|m| self.home(m))
                 .collect();
             let mut holds: Vec<Hold> = Vec::new();
-            if self
-                .param_type(callee, link.home)
-                .is_some_and(|t| matches!(t.base(), Type::Function(..)))
-            {
+            if of_function {
                 if !self.handed_own(h, &lasts, ma, line) {
                     return;
                 }
@@ -2770,8 +2893,7 @@ impl Walk<'_> {
     }
 
     fn callee_name(&self, d: u32) -> String {
-        let n = self.data.def(d).name();
-        n.strip_prefix("n_").unwrap_or(n).to_string()
+        self.data.def(d).display_name().to_string()
     }
 
     /// How a hold that outlives its home is kept, if it can be: a named local's store moves
@@ -2845,7 +2967,11 @@ impl Walk<'_> {
             .chain(hold.home)
             .ok()?
             .into_iter()
-            .filter(|&v| self.function.tp(v).depend().is_empty())
+            .filter(|&v| {
+                // An answer taken over is the home's own, also where the callee may answer an
+                // argument instead.
+                (hold.own && v == hold.home) || self.function.tp(v).depend().is_empty()
+            })
             .collect();
         if owners.is_empty() {
             return None;
@@ -2910,7 +3036,7 @@ impl Walk<'_> {
     /// with nothing else written into it as a whole?  A rebind or a record copied into it
     /// would write through the holder's store once `v` borrows it, so either answers no.
     fn only_literal_mints(&self, v: u16) -> bool {
-        let code = &self.data.def(self.d_nr).code;
+        let code = &self.data.body(self.d_nr).code;
         let on_v = |args: &[Value], i: usize| matches!(args.get(i).map(Value::unspan), Some(Value::Var(w)) if *w == v);
         let mut mints = 0usize;
         let mut other = false;
@@ -3007,7 +3133,11 @@ impl Walk<'_> {
         // where a store is allocated, not whether it is released.
         let owners: Vec<u16> = chain
             .into_iter()
-            .filter(|&v| self.function.tp(v).depend().is_empty())
+            .filter(|&v| {
+                // An answer taken over is the home's own, also where the callee may answer an
+                // argument instead.
+                (hold.own && v == hold.home) || self.function.tp(v).depend().is_empty()
+            })
             .collect();
         if owners.is_empty() {
             return false;
@@ -3075,11 +3205,20 @@ impl Walk<'_> {
             }
             Life::Block(_) => "with its block",
         };
+        // In a loop the next pass gives the value, and a name of its own ends with the pass.
+        let replaced = home_path.last() == Some(&u32::MAX)
+            && matches!(lasts, Life::Block(_))
+            && !self.path.iter().any(|b| self.loops.contains(b));
+        let keep = if replaced {
+            "give that value a name of its own"
+        } else {
+            "keep the record where it lasts as long as the holder (declare its collection beside \
+             the holder)"
+        };
         format!(
             "{holder}{via} would outlive the record it names: that record lives in {home_name}, \
-             which ends {ends}; keep the record where it lasts as long as the holder (declare its \
-             collection beside the holder), or give the field the record type itself so it holds \
-             its own copy"
+             which ends {ends}; {keep}, or give the field the record type itself so it holds its \
+             own copy"
         )
     }
 

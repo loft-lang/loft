@@ -602,3 +602,181 @@ error: `part_list` is declared by more than one module here — dep::catalogue::
 %%^
 
 error: aborting due to 1 previous error
+=== a_library_method_takes_a_nullable_text_where_only_its_dense_form_is_declared
+--- file lib/said.loft
+pub fn loud(self: text) -> text { "{self}!" }
+--- file m.loft
+use said;
+fn own(t: text?) -> text { t.loud() }
+fn main() {
+  words = ["a", "b"];
+  i = 0;
+  while i < 2 {
+    word = words[i];
+    println("{own(word)} {word.loud()} {words[i].loud()}");
+    i += 1;
+  }
+}
+--- loft 0 --no-warnings --interpret --lib lib m.loft
+a! a! a!
+b! b! b!
+--- loft 0 --no-warnings --native --lib lib m.loft
+a! a! a!
+b! b! b!
+=== out_flag_redirects_the_output
+--- file mylib/loft.toml
+[package]
+name = "mylib"
+version = "0.2.0"
+--- file mylib/src/mylib.loft
+// Answer a constant.
+pub fn one() -> integer { 1 }
+--- file do.sh
+"$1" doc mylib -o elsewhere >said 2>&1 || cat said
+test -f elsewhere/index.html && echo placed
+test -e mylib/doc || echo "none beside the source"
+--- run 0 sh do.sh <self>
+placed
+none beside the source
+=== s5_local_swap_hands_over
+--- file p/swap.loft
+use engine_host;
+
+struct World { ticks: integer, gen: integer }
+
+fn main() {
+    w = World { ticks: 0, gen: 1 };
+    resumed = engine_host::swap_world(w);
+    if resumed {
+        println("RESUMED ticks={w.ticks}");
+        w.gen += 1;
+    }
+    started = false;
+    swapped = false;
+    engine_host::run_local(20000,
+        fn(ev: engine_host::Event) {},
+        fn() {
+            w.ticks += 1;
+            if w.ticks == 5 && !started && w.gen == 1 {
+                started = engine_host::rebuild_start();
+            }
+            if started && !swapped && engine_host::rebuild_status() == 2 {
+                swapped = engine_host::swap_start(engine_host::rebuild_artifact());
+            }
+            if w.ticks >= 4000 || w.gen > 1 {
+                engine_host::client_stop();
+            }
+        });
+    println("exited gen={w.gen} retired={engine_host::swap_retired()}");
+}
+--- copy <loft>/lib/engine_host libs/engine_host
+--- loft 0 LOFT_OFFLINE=1 --no-warnings --lib libs p/swap.loft 2>told >said
+--- has said
+RESUMED ticks=
+--- has said
+exited gen=1 retired=true
+--- has said
+exited gen=2 retired=false
+=== s5_c_local_swap_hands_over
+--- file p/swap.loft
+use engine_host;
+
+struct World { ticks: integer, gen: integer }
+
+fn main() {
+    w = World { ticks: 0, gen: 1 };
+    resumed = engine_host::swap_world(w);
+    if resumed {
+        println("RESUMED ticks={w.ticks}");
+        w.gen += 1;
+    }
+    started = false;
+    swapped = false;
+    engine_host::run_local(20000,
+        fn(ev: engine_host::Event) {},
+        fn() {
+            w.ticks += 1;
+            if w.ticks == 5 && !started && w.gen == 1 {
+                started = engine_host::rebuild_start();
+            }
+            if started && !swapped && engine_host::rebuild_status() == 2 {
+                swapped = engine_host::swap_start(engine_host::rebuild_artifact());
+            }
+            if w.ticks >= 4000 || w.gen > 1 {
+                engine_host::client_stop();
+            }
+        });
+    println("exited gen={w.gen} retired={engine_host::swap_retired()}");
+}
+--- copy <loft>/lib/engine_host libs/engine_host
+--- loft 0 LOFT_OFFLINE=1 --no-warnings --native-c --lib libs p/swap.loft 2>told >said
+--- has said
+RESUMED ticks=
+--- has said
+exited gen=1 retired=true
+--- has said
+exited gen=2 retired=false
+=== a_live_rebuild_builds_per_file_and_checks_the_world_in_the_program
+--- file p/main.loft
+use engine_host;
+
+struct World { ticks: integer, gen: integer }
+
+fn main() {
+    w = World { ticks: 0, gen: 1 };
+    resumed = engine_host::swap_world(w);
+    if resumed {
+        println("RESUMED ticks={w.ticks}");
+        w.gen += 1;
+    }
+    started = false;
+    swapped = false;
+    engine_host::run_local(20000,
+        fn(ev: engine_host::Event) {},
+        fn() {
+            w.ticks += 1;
+            if w.ticks == 5 && !started && w.gen == 1 {
+                started = engine_host::rebuild_start();
+            }
+            if started && !swapped && engine_host::rebuild_status() == 2 {
+                swapped = engine_host::swap_start(engine_host::rebuild_artifact());
+            }
+            if w.ticks >= 4000 || w.gen > 1 {
+                engine_host::client_stop();
+            }
+        });
+    println("exited gen={w.gen} retired={engine_host::swap_retired()}");
+}
+--- file do.sh
+test -d p/.loft/per-file/main && echo "a check builds per file"
+--- copy <loft>/lib/engine_host libs/engine_host
+--- loft 0 LOFT_OFFLINE=1 --no-warnings --check --native --lib libs p/main.loft
+ok
+--- run 0 sh do.sh
+a check builds per file
+--- loft 0 LOFT_OFFLINE=1 --no-warnings --native --lib libs p/main.loft 2>told >said
+--- has said
+RESUMED ticks=
+--- has said
+exited gen=1 retired=true
+=== a_package_names_itself_with_another_library_loaded
+--- file loft.toml
+[package]
+name = "glib"
+version = "0.1.0"
+loft = ">=0.8"
+[library]
+entry = "src/glib.loft"
+--- file src/gdep.loft
+pub fn helper(x: integer) -> integer { return x * 2; }
+--- file src/glib.loft
+use gdep;
+pub fn base(x: integer) -> integer { return x + 1; }
+pub fn far(x: integer) -> integer { return glib::base(x) + gdep::helper(x); }
+--- file run.loft
+use glib;
+fn main() { println("{glib::far(4)}"); }
+--- loft 0 --check --lib src src/glib.loft
+ok
+--- loft 0 --interpret run.loft
+13

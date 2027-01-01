@@ -8,6 +8,7 @@
 // fn-ref closures (`fnref_release`), rebound parameters, stand-downs, and literal-buffer ordering
 // (`pair_literal_buffers`).  Part of the scope and dependency/lifetime tracker (@I60).
 
+use gen_facts;
 use ir;
 use type_hooks;
 use scope_fn;
@@ -187,7 +188,11 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     // through `base()`, for a `(τ…)?` has the bare tuple's slots (`@FR-T-Absent`).
     match bt {
       TyTuple { elems } => {
-        ls += scope_tuple_members::tuple_owned_elem_frees(b, elems, v, f, scope_tuple_members::facts_of(s, v), -1);
+        frees = scope_tuple_members::tuple_owned_elem_frees(b, elems, v, f, scope_tuple_members::facts_of(s, v), -1);
+        ls += frees;
+        if gen_facts::is_generator(b.data, s.d_nr) {
+          ls += scope_tuple_members::nulled_members(b, frees);
+        }
         ls += scope_handles::tuple_handle_frees(b, s.owned_handle_members, v, f);
         ls += scope_tuple_members::tuple_text_member_frees(b, elems, v, f);
         continue;
@@ -576,6 +581,7 @@ fn lets_go(s: scope_scan::Scopes, w: integer) -> ir::Node {
 // or adopting closure record owns it, or the return's arms already released it.
 fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, tp: ir::TypeT, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, releases: vector<scope_scan::VarList>) {
   def = b.data.definitions[s.d_nr]!;
+  def_body = b.data.bodies[s.d_nr]!;
   rt = def.returned[0] ?? ir::TyVoid;
   ret_carries = false;
   if !(scope_fn::base(rt) is TyTuple) {
@@ -657,7 +663,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
     if len(records) > 0 {
       hook: ir::Node? = if s.ops.any_closure_drop { ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: v }] } } else { null };
       named = Named { known: true, answered: false, records: [] };
-      closure_sources(f, def.code[0] ?? ir::NdNull, v, named);
+      closure_sources(f, def_body.code[0] ?? ir::NdNull, v, named);
       // A name given several lambdas holds the last build of ONE of these records: its type names
       // the last lambda alone.
       any_of = false;
@@ -719,7 +725,7 @@ fn frame_releases_closure(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
     return false;
   }
   named = Named { known: true, answered: false, records: [] };
-  closure_sources(f, b.data.definitions[s.d_nr]!.code[0] ?? ir::NdNull, c, named);
+  closure_sources(f, b.data.bodies[s.d_nr]!.code[0] ?? ir::NdNull, c, named);
   named.known && !(named.answered && len(named.records) > 0)
 }
 

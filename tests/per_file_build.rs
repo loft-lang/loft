@@ -1207,6 +1207,69 @@ fn main() {
     );
 }
 
+/// `@FR-R-LentAnswer` (loft#3171) — the body that answers a list where it lies is written from its
+/// function's own, so a unit asks for one of its own file's functions alone: `q::sum` walks
+/// `p::parts` and keeps the copy, while `p::count` walks `p::below` and reads it in place.  By
+/// hand: `b` holds 1 and 2 and one below it that holds 3, so `count` is 3 and `sum` 3; `grown`
+/// reads the 1 and 2 it started with while the list gets two more, 304.
+#[test]
+fn a_lent_answer_is_asked_for_in_its_functions_own_unit_alone() {
+    each_member_alone_is_its_cut(
+        "lent_answer",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct P { pub x: integer }
+pub struct Bx { pub ps: vector<P>, pub more: vector<Bx> }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn parts(b: r::Bx) -> vector<r::P> { b.ps }
+fn below(b: r::Bx) -> vector<r::Bx> { b.more }
+pub fn count(b: r::Bx) -> integer {
+  n = len(parts(b));
+  for m in below(b) { n += count(m); }
+  n
+}
+pub fn first(b: r::Bx) -> integer { if q::sum(b) > 0 { 1 } else { 0 } }
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn sum(b: r::Bx) -> integer {
+  n = 0;
+  for x in p::parts(b) { n += x.x; }
+  n
+}
+pub fn grown(b: r::Bx) -> integer {
+  n = 0;
+  for x in p::parts(b) { b.ps += [r::P { x: 9 }]; n += x.x; }
+  n * 100 + len(b.ps)
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+use q;
+fn main() {
+  b = r::Bx { ps: [r::P { x: 1 }, r::P { x: 2 }], more: [r::Bx { ps: [r::P { x: 3 }], more: [] }] };
+  println("{p::count(b)} {q::sum(b)} {p::first(b)} {q::grown(b)}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "3 3 1 304",
+    );
+}
+
 /// `@FR-O-Borrow-Final`, `@FR-F-Ret` (@PLN253, loft#3582) — a list handed on through a circle of
 /// calls over two files: `q::pick` answers `p::hand`, which answers `t.kids` or `q::pick` again.
 /// The late borrow of `t` is added to both between the passes and dropped again, since a list is
@@ -3112,6 +3175,74 @@ fn a_placed_callee_answers_what_it_hands_to_a_function_value() {
         hands[0].ends_with(" hands_on 1") && hands[1].ends_with(" hands_on 0"),
         "each names the parameter it hands on: {hands:?}"
     );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-B-Copy`, `@FR-B-View` — whether a call may run a function value it reached is no fact of
+/// the declaration, so the header of a placed function says it (`runs_unseen`), through a callee
+/// of its own as well: `us`, built alone, takes the copies the whole build takes.  A function
+/// that is handed one and runs none carries no such line.
+/// Answers by hand: `ran` and `deep` answer the 1 that the item held at the bind, and `kept`
+/// answers 1 + 9.
+/// @falsified-at the `runs_unseen` fact left out of the headers: `us`'s unit differs from its
+/// cut.
+#[test]
+fn a_placed_callee_answers_whether_it_runs_a_function_value() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("runs_unseen");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ap.loft",
+            "pub struct Item { pub n: integer }\n\npub struct Shelf { pub one: Item }\n\n\
+             pub fn run(f: fn(integer), n: integer) {\n  f(n);\n}\n\n\
+             pub fn below(f: fn(integer), n: integer) {\n  run(f, n);\n}\n\n\
+             pub fn held(f: fn(integer), n: integer) -> integer {\n  n\n}\n",
+        ),
+        (
+            "lib/us.loft",
+            "use ap;\n\n\
+             pub fn ran(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  ap::run(f, 9);\n  x.n\n}\n\n\
+             pub fn deep(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  ap::below(f, 9);\n  x.n\n}\n\n\
+             pub fn kept(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  a = ap::held(f, 9);\n  x.n + a\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use us;\nuse ap;\n\nfn mk() -> ap::Shelf {\n  ap::Shelf { one: ap::Item { n: 1 } }\n}\n\n\
+             fn main() {\n  s = mk();\n  h = us::kept(s, fn(n: integer) { s.one.n = n; });\n  \
+             a = us::ran(s, fn(n: integer) { s.one.n = n; });\n  t = mk();\n  \
+             b = us::deep(t, fn(n: integer) { t.one.n = n; });\n  \
+             println(\"{h} {a} {s.one.n} {b} {t.one.n}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10 1 9 1 9");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "us", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`us`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let keys: String = fa::read_dir(dir.join("hdr"))
+        .expect("read the headers")
+        .into_iter()
+        .map(|e| e.file_name().unwrap_or_default().to_string())
+        .filter(|n| n.starts_with("ap.hdr") && n.ends_with(".keys"))
+        .map(|n| fa::read_to_string(dir.join("hdr").join(n)).expect("read the keys"))
+        .collect();
+    let runs: Vec<&str> = keys
+        .lines()
+        .filter(|l| l.contains(" runs_unseen"))
+        .collect();
+    assert_eq!(runs.len(), 2, "`run` and `below` alone run one: {runs:?}");
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -7493,7 +7624,13 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
         "{err}"
     );
     // every part of the front end has its own line, so no time stands in none (loft#3597)
-    for part in ["parse", "scope pass", "lints", "bytecode", "C written"] {
+    for part in [
+        "parse",
+        "scope pass",
+        "lints",
+        "program closed",
+        "C written",
+    ] {
         assert!(
             err.lines()
                 .any(|l| l.starts_with(&format!("  {part} ")) && l.ends_with("this process")),

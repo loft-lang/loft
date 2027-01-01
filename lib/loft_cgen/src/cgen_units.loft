@@ -573,7 +573,7 @@ fn is_table_item(item: HeadItem) -> boolean {
 
 fn is_sidecar_item(item: HeadItem) -> boolean {
   for d in item.defines {
-    if d.starts_with("loft_sidecar_") {
+    if d.starts_with("loft_sidecar__") {
       return true;
     }
   }

@@ -1,0 +1,705 @@
+=== every_arm_order_and_spelling_lowers_its_caller_alike
+--- loft 0 introspect <loft>/tests/scripts/a-join-arms-order-does-not-change-the-callers-lowering.loft >ir 2>said
+--- order ir n_run_par_first
+__work_p2_1(1):text = "";
+__work_1(1):text = "";
+OpDatabase(u(1), 
+OpSetInt(u(1), 0i32, 
+OpSetText(u(1), 8i32, "u");
+tot(1):integer = 0i32;
+{#For block(2):void
+_range_end_1(2):integer = n(0);
+i#index(2):integer = -1i32;
+loop {#For loop_3
+i(3):integer = {#Iter range(4):integer
+i#index(2):integer = OpAddInt(i#index(2), 1i32);
+if OpLeInt(_range_end_1(2), i#index(2)) break(0) else null;
+i#index(2);
+}#Iter range(4):integer;
+{#block(5):void
+x(5):ref(S) = {#Object(6):ref(S)["__ref_p2_1"]
+OpDatabase(__ref_p2_1(1), 
+OpSetInt(__ref_p2_1(1), 0i32, 1i32);
+OpSetText(__ref_p2_1(1), 8i32, {#Formatted string(7):text["__work_1"]
+__work_1(1):text = "x";
+OpFormatInt(__work_1(1), i(3), 10i32, 0i32, 32i32, false, false, 2i32);
+__work_1(1);
+}#Formatted string(7):text["__work_1"]);
+__ref_p2_1(1);
+}#Object(6):ref(S)["__ref_p2_1"];
+OpInitRefSentinel(__ref_p2_1(1));
+tot(1):integer = OpAddInt(tot(1), OpGetInt(x(5), 0i32));
+{ !! INSERT
+OpFreeRef(x(5))
+__ref_p2_1(1):ref(S) = OpNullRefSentinel()
+};
+x(5):ref(S) = n_par_first(u(1), i(3), __ref_1(1));
+OpSetInt(x(5), 0i32, OpAddInt(OpGetInt(x(5), 0i32), 1i32));
+tot(1):integer = OpAddInt(tot(1), OpAddInt(OpGetInt(x(5), 0i32), t_4text_len(OpGetText(x(5), 8i32))));
+OpFreeRef(x(5));
+}#block(5):void;
+}#For loop_3;
+}#For block(2):void;
+__ret_1(1):integer = OpAddInt(tot(1), OpGetInt(u(1), 0i32));
+OpFreeRef(u(1));
+OpFreeText(__work_1(1));
+OpFreeText(__work_p2_1(1));
+return __ret_1(1);
+--- has ir n_run_par_first
+__ref_1(1):ref(S) = null;
+__ref_p2_1(1):ref(S) = null;
+u(1):ref(S) = null;
+OpFreeRef(__ref_p2_1(1));
+OpFreeRef(__ref_1(1));
+--- order ir n_run_lit_first
+__work_p2_1(1):text = "";
+__work_1(1):text = "";
+OpDatabase(u(1), 
+OpSetInt(u(1), 0i32, 
+OpSetText(u(1), 8i32, "u");
+tot(1):integer = 0i32;
+{#For block(2):void
+_range_end_1(2):integer = n(0);
+i#index(2):integer = -1i32;
+loop {#For loop_3
+i(3):integer = {#Iter range(4):integer
+i#index(2):integer = OpAddInt(i#index(2), 1i32);
+if OpLeInt(_range_end_1(2), i#index(2)) break(0) else null;
+i#index(2);
+}#Iter range(4):integer;
+{#block(5):void
+x(5):ref(S) = {#Object(6):ref(S)["__ref_p2_1"]
+OpDatabase(__ref_p2_1(1), 
+OpSetInt(__ref_p2_1(1), 0i32, 1i32);
+OpSetText(__ref_p2_1(1), 8i32, {#Formatted string(7):text["__work_1"]
+__work_1(1):text = "x";
+OpFormatInt(__work_1(1), i(3), 10i32, 0i32, 32i32, false, false, 2i32);
+__work_1(1);
+}#Formatted string(7):text["__work_1"]);
+__ref_p2_1(1);
+}#Object(6):ref(S)["__ref_p2_1"];
+OpInitRefSentinel(__ref_p2_1(1));
+tot(1):integer = OpAddInt(tot(1), OpGetInt(x(5), 0i32));
+{ !! INSERT
+OpFreeRef(x(5))
+__ref_p2_1(1):ref(S) = OpNullRefSentinel()
+};
+x(5):ref(S) = n_lit_first(u(1), i(3), __ref_1(1));
+OpSetInt(x(5), 0i32, OpAddInt(OpGetInt(x(5), 0i32), 1i32));
+tot(1):integer = OpAddInt(tot(1), OpAddInt(OpGetInt(x(5), 0i32), t_4text_len(OpGetText(x(5), 8i32))));
+OpFreeRef(x(5));
+}#block(5):void;
+}#For loop_3;
+}#For block(2):void;
+__ret_1(1):integer = OpAddInt(tot(1), OpGetInt(u(1), 0i32));
+OpFreeRef(u(1));
+OpFreeText(__work_1(1));
+OpFreeText(__work_p2_1(1));
+return __ret_1(1);
+--- has ir n_run_lit_first
+__ref_1(1):ref(S) = null;
+__ref_p2_1(1):ref(S) = null;
+u(1):ref(S) = null;
+OpFreeRef(__ref_p2_1(1));
+OpFreeRef(__ref_1(1));
+--- order ir n_run_chain
+__work_p2_1(1):text = "";
+__work_1(1):text = "";
+OpDatabase(u(1), 
+OpSetInt(u(1), 0i32, 
+OpSetText(u(1), 8i32, "u");
+tot(1):integer = 0i32;
+{#For block(2):void
+_range_end_1(2):integer = n(0);
+i#index(2):integer = -1i32;
+loop {#For loop_3
+i(3):integer = {#Iter range(4):integer
+i#index(2):integer = OpAddInt(i#index(2), 1i32);
+if OpLeInt(_range_end_1(2), i#index(2)) break(0) else null;
+i#index(2);
+}#Iter range(4):integer;
+{#block(5):void
+x(5):ref(S) = {#Object(6):ref(S)["__ref_p2_1"]
+OpDatabase(__ref_p2_1(1), 
+OpSetInt(__ref_p2_1(1), 0i32, 1i32);
+OpSetText(__ref_p2_1(1), 8i32, {#Formatted string(7):text["__work_1"]
+__work_1(1):text = "x";
+OpFormatInt(__work_1(1), i(3), 10i32, 0i32, 32i32, false, false, 2i32);
+__work_1(1);
+}#Formatted string(7):text["__work_1"]);
+__ref_p2_1(1);
+}#Object(6):ref(S)["__ref_p2_1"];
+OpInitRefSentinel(__ref_p2_1(1));
+tot(1):integer = OpAddInt(tot(1), OpGetInt(x(5), 0i32));
+{ !! INSERT
+OpFreeRef(x(5))
+__ref_p2_1(1):ref(S) = OpNullRefSentinel()
+};
+x(5):ref(S) = n_chain(u(1), i(3), __ref_1(1));
+OpSetInt(x(5), 0i32, OpAddInt(OpGetInt(x(5), 0i32), 1i32));
+tot(1):integer = OpAddInt(tot(1), OpAddInt(OpGetInt(x(5), 0i32), t_4text_len(OpGetText(x(5), 8i32))));
+OpFreeRef(x(5));
+}#block(5):void;
+}#For loop_3;
+}#For block(2):void;
+__ret_1(1):integer = OpAddInt(tot(1), OpGetInt(u(1), 0i32));
+OpFreeRef(u(1));
+OpFreeText(__work_1(1));
+OpFreeText(__work_p2_1(1));
+return __ret_1(1);
+--- has ir n_run_chain
+__ref_1(1):ref(S) = null;
+__ref_p2_1(1):ref(S) = null;
+u(1):ref(S) = null;
+OpFreeRef(__ref_p2_1(1));
+OpFreeRef(__ref_1(1));
+--- order ir n_run_by_match
+__work_p2_1(1):text = "";
+__work_1(1):text = "";
+OpDatabase(u(1), 
+OpSetInt(u(1), 0i32, 
+OpSetText(u(1), 8i32, "u");
+tot(1):integer = 0i32;
+{#For block(2):void
+_range_end_1(2):integer = n(0);
+i#index(2):integer = -1i32;
+loop {#For loop_3
+i(3):integer = {#Iter range(4):integer
+i#index(2):integer = OpAddInt(i#index(2), 1i32);
+if OpLeInt(_range_end_1(2), i#index(2)) break(0) else null;
+i#index(2);
+}#Iter range(4):integer;
+{#block(5):void
+x(5):ref(S) = {#Object(6):ref(S)["__ref_p2_1"]
+OpDatabase(__ref_p2_1(1), 
+OpSetInt(__ref_p2_1(1), 0i32, 1i32);
+OpSetText(__ref_p2_1(1), 8i32, {#Formatted string(7):text["__work_1"]
+__work_1(1):text = "x";
+OpFormatInt(__work_1(1), i(3), 10i32, 0i32, 32i32, false, false, 2i32);
+__work_1(1);
+}#Formatted string(7):text["__work_1"]);
+__ref_p2_1(1);
+}#Object(6):ref(S)["__ref_p2_1"];
+OpInitRefSentinel(__ref_p2_1(1));
+tot(1):integer = OpAddInt(tot(1), OpGetInt(x(5), 0i32));
+{ !! INSERT
+OpFreeRef(x(5))
+__ref_p2_1(1):ref(S) = OpNullRefSentinel()
+};
+x(5):ref(S) = n_by_match(u(1), i(3), __ref_1(1));
+OpSetInt(x(5), 0i32, OpAddInt(OpGetInt(x(5), 0i32), 1i32));
+tot(1):integer = OpAddInt(tot(1), OpAddInt(OpGetInt(x(5), 0i32), t_4text_len(OpGetText(x(5), 8i32))));
+OpFreeRef(x(5));
+}#block(5):void;
+}#For loop_3;
+}#For block(2):void;
+__ret_1(1):integer = OpAddInt(tot(1), OpGetInt(u(1), 0i32));
+OpFreeRef(u(1));
+OpFreeText(__work_1(1));
+OpFreeText(__work_p2_1(1));
+return __ret_1(1);
+--- has ir n_run_by_match
+__ref_1(1):ref(S) = null;
+__ref_p2_1(1):ref(S) = null;
+u(1):ref(S) = null;
+OpFreeRef(__ref_p2_1(1));
+OpFreeRef(__ref_1(1));
+=== a_tuple_with_a_text_element_is_carried_not_refused
+--- file p.loft
+fn g() -> iterator<(integer, text)> { yield (1, "a".to_uppercase()); }
+fn main() { for t in g() { print("{t.0} {t.1}\n"); } }
+--- loft 0 --interpret --no-warnings p.loft
+1 A
+--- loft 0 --native --no-warnings p.loft
+1 A
+=== the_returned_text_is_read_before_the_free
+--- file p.loft
+fn m1235() -> text {
+  tv: vector<text> = ["a", "b"];
+  return tv[0];
+}
+fn main() { println("{m1235()}"); }
+--- loft 0 --native-emit p.c p.loft
+--- order p.c n_m1235__wr__dvw(loft_cx
+loft_vec_get
+loft_free_var(cx, &v
+--- loft 0 --native p.loft
+a
+=== a_capture_borrows_no_local_of_the_lambda
+--- file p.loft
+fn main() {
+  out = "";
+  for e in ["a", "b"] {
+    f = fn(s: text) -> text { a1 = 1; a2 = 2; a3 = 3; a4 = 4; a5 = 5; a6 = 6; a7 = 7; a8 = 8; a9 = 9; a10 = 10; a11 = 11; "{e}{s}{a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11}" };
+    out += f("y");
+  }
+  println(out);
+}
+--- loft 0 LOFT_STATE_TRACE=1 --interpret --no-warnings p.loft >out 2>err
+--- holds out
+ay66by66
+--- has err
+ var n___lambda_main_0 
+--- counts err
+0  var n___lambda_main_0 %% e + text[
+=== a_read_only_local_keeps_the_view_and_is_freed_by_identity
+--- file p.loft
+struct Pt { ptx: float, pty: float }
+fn ctrl(pts: const vector<Pt>, i: integer) -> Pt { ci = i; if ci < 0 { ci = 0; } pts[ci]? }
+fn c1(v: const vector<Pt>) -> float { a = ctrl(v, 1); a.ptx + a.pty }
+fn c5(v: const vector<Pt>) -> float { a = ctrl(v, 1); a.ptx = 9.0; a.ptx + v[1]?.ptx }
+fn main() {
+  v: vector<Pt> = [Pt{ptx: 1.0, pty: 2.0}, Pt{ptx: 3.0, pty: 5.0}];
+  println("{c1(v)} {c5(v)}");
+}
+--- loft 0 LOFT_NO_IR_VALUE_RECORD=1 introspect p.loft >ir 2>said
+--- has ir n_c1:ir
+a(1):ref(Pt)["v"] = n_ctrl(
+OpFreeRefIfDistinct(a(1), v(0))
+--- lacks ir n_c1
+OpFreeRef(a(1))
+OpCopyRecord(
+OpBindOrCopy
+BindOrCopy
+CopyRecord
+=== a_written_local_keeps_the_copy
+--- file p.loft
+struct Pt { ptx: float, pty: float }
+fn ctrl(pts: const vector<Pt>, i: integer) -> Pt { ci = i; if ci < 0 { ci = 0; } pts[ci]? }
+fn c1(v: const vector<Pt>) -> float { a = ctrl(v, 1); a.ptx + a.pty }
+fn c5(v: const vector<Pt>) -> float { a = ctrl(v, 1); a.ptx = 9.0; a.ptx + v[1]?.ptx }
+fn main() {
+  v: vector<Pt> = [Pt{ptx: 1.0, pty: 2.0}, Pt{ptx: 3.0, pty: 5.0}];
+  println("{c1(v)} {c5(v)}");
+}
+--- loft 0 LOFT_NO_IR_VALUE_RECORD=1 introspect p.loft >ir 2>said
+--- has ir n_c5:ir
+OpFreeRef(a(1))
+--- lacks ir n_c5:ir
+OpFreeRefIfDistinct(a(1)
+=== without_the_view_the_local_owns_its_copy_again
+--- file p.loft
+struct Pt { ptx: float, pty: float }
+fn ctrl(pts: const vector<Pt>, i: integer) -> Pt { ci = i; if ci < 0 { ci = 0; } pts[ci]? }
+fn c1(v: const vector<Pt>) -> float { a = ctrl(v, 1); a.ptx + a.pty }
+fn c5(v: const vector<Pt>) -> float { a = ctrl(v, 1); a.ptx = 9.0; a.ptx + v[1]?.ptx }
+fn main() {
+  v: vector<Pt> = [Pt{ptx: 1.0, pty: 2.0}, Pt{ptx: 3.0, pty: 5.0}];
+  println("{c1(v)} {c5(v)}");
+}
+--- loft 0 LOFT_NO_IR_VALUE_RECORD=1 LOFT_NO_VIEW_ELISION=1 introspect p.loft >ir 2>said
+--- has ir n_c1:ir
+OpFreeRef(a(1))
+--- lacks ir n_c1:ir
+OpFreeRefIfDistinct(a(1)
+=== a_record_set_again_in_a_loop_leaves_its_slot_empty
+--- file p.loft
+struct P { x: integer }
+fn mk(v: integer) -> P { P { x: v } }
+fn main() {
+    p = mk(0);
+    for i in 0..3 { p = mk(i); }
+    println("{p.x}");
+}
+--- loft 0 --introspect p.loft >ir 2>said
+--- has ir
+InitRefSentinel
+--- loft 0 p.loft
+2
+=== nested_tuple_copy_does_not_free_its_source
+--- file p.loft
+fn main() {
+    t = (([1, 2], 1), 5);
+    u = t;
+    println("{len(u.0.0)}");
+}
+--- loft 0 --introspect p.loft >ir 2>said
+--- has ir
+_tuphold
+--- lacks ir
+OpFreeRef(_tuphold
+--- loft 0 LOFT_POISON=1 p.loft
+2
+=== same_lint_reaches_the_library_author_who_can_fix_it
+--- file mylib/loft.toml
+[package]
+name = "mylib"
+version = "0.1.0"
+categories = ["testing"]
+--- file mylib/src/mylib.loft
+pub struct E {
+  id: integer,
+  name: text
+}
+pub struct World {
+  entities: vector<E>,
+  tick: integer,
+  spawn_index: hash<E[id]>
+}
+pub struct Thing {
+  pub a: integer,
+  b: integer,
+  c: integer
+}
+pub fn make() -> Thing {
+  Thing { a: 1 }
+}
+--- file mylib/tests/t.loft
+use mylib;
+fn test_make() {
+  t = mylib::make();
+  assert(t.a == 1, "a");
+}
+--- loft 0 @mylib test >err
+--- has err
+omitted-field-zero
+linked-group-apart
+=== a_length_warning_reaches_a_library_only_once_its_floor_reads_the_marker
+--- file old/loft.toml
+[package]
+name = "longlib"
+version = "0.1.0"
+loft = ">=2026.10.0"
+--- file old/src/longlib.loft
+fn bump(n: integer) -> integer { n + 1 }
+fn spin(n: integer, s: integer) -> integer {
+  k = 0;
+  while k < n { k += s; }
+  k
+}
+pub fn total() -> integer {
+  n = spin(1, 1);
+  bump(n);
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n
+}
+--- file old/tests/t.loft
+use longlib;
+fn test_total() {
+  assert(longlib::total() == 100, "total");
+}
+--- loft 0 @old test >old.err
+--- lacks old.err
+long-routine
+dropped-result
+loop-without-end
+--- file new/loft.toml
+[package]
+name = "longlib"
+version = "0.1.0"
+loft = ">=2026.12.20261212"
+--- file new/src/longlib.loft
+fn bump(n: integer) -> integer { n + 1 }
+fn spin(n: integer, s: integer) -> integer {
+  k = 0;
+  while k < n { k += s; }
+  k
+}
+pub fn total() -> integer {
+  n = spin(1, 1);
+  bump(n);
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n
+}
+--- file new/tests/t.loft
+use longlib;
+fn test_total() {
+  assert(longlib::total() == 100, "total");
+}
+--- loft 0 @new test >new.err
+--- has new.err
+long-routine
+dropped-result
+loop-without-end
+=== a_dependency_nested_below_its_consumer_does_not_reach_it
+--- file app/mylib/loft.toml
+[package]
+name = "mylib"
+version = "0.1.0"
+categories = ["testing"]
+--- file app/mylib/src/mylib.loft
+pub struct E {
+  id: integer,
+  name: text
+}
+pub struct World {
+  entities: vector<E>,
+  tick: integer,
+  spawn_index: hash<E[id]>
+}
+pub struct Thing {
+  pub a: integer,
+  b: integer,
+  c: integer
+}
+pub fn make() -> Thing {
+  Thing { a: 1 }
+}
+--- file app/mylib/tests/t.loft
+use mylib;
+fn test_make() {
+  t = mylib::make();
+  assert(t.a == 1, "a");
+}
+--- file app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+mylib = { path = "mylib" }
+--- file app/app.loft
+use mylib;
+fn main() {
+  t = mylib::make();
+  println("{t.a}");
+}
+--- loft 0 @app --interpret app.loft
+1
+--- loft 0 @app/mylib test >err
+--- has err
+omitted-field-zero
+=== a_dropped_lint_takes_its_fix_lines_with_it
+--- file dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+--- file dep/src/dep.loft
+pub struct H { v: vector<integer> }
+fn u(h: H) -> integer { len(h.v) }
+pub fn run() -> integer {
+  s = [1, 2, 3];
+  h = H { v: s };
+  n = len(s);
+  u(h) + n
+}
+--- file app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../dep" }
+--- file app/app.loft
+use dep;
+struct Own { a: integer, b: integer }
+fn main() {
+  o = Own { a: 1 };
+  println("{o.a} {dep::run()}");
+}
+--- loft 0 @app LOFT_NO_CACHE=1 --interpret --explain app.loft >out 2>err
+--- has err
+omitted-field-zero
+write the field at this literal
+--- counts err
+2   fix  
+--- loft 0 @dep LOFT_NO_CACHE=1 --interpret --explain src/dep.loft >out2 2>err2
+--- has err2
+avoidable-copy
+  fix  
+=== a_value_that_may_be_null_takes_the_road_of_one_that_may_not
+--- needs python3
+--- file road.sh
+python3 <loft>/scripts/nullable_road.py --check >report; r=$?
+grep -o '[0-9]* take two ROADS' report; [ $r = 0 ] || cat report; exit $r
+--- run 0 LOFT_BIN=<self> LOFT_NO_IR_VALUE_RECORD=1 sh road.sh
+0 take two ROADS

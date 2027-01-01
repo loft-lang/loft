@@ -47,6 +47,7 @@ use consts;
 use el_ex_assign;
 use el_ex_into;
 use el_dispatch;
+use el_own_names;
 use el_op_def;
 use el_schema;
 use el_cell;
@@ -89,18 +90,10 @@ use abstract_alias;
 // it would claim and free a store record on every call (loft#808).  A generic template's result
 // is boxed alike where its shape names no type variable (`-> (text, text)`), so its instances
 // inherit the delivery (@PLN85 generic-tuple-return-fix.md).
-pub fn has_lifetime_concern(e: el::El, t: ir::TypeT) -> boolean {
-  b = el_types::base(t);
-  match b {
-    TyTuple { elems } => len([for m in elems if has_lifetime_concern(e, m) { 1 }]) > 0,
-    _ => b is TyText || b is TyReference || b is TyVector || b is TyHash || b is TySorted || b is TyIndex || b is TyRadix || b is TyTrie || b is TyRefVar || (b is TyEnum && el_types::struct_enum_def(b) >= 0)
-  }
-}
-
 pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => {
-      concern = has_lifetime_concern(e, t);
+      concern = el_types::has_lifetime_concern(t);
       td = if concern { el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
       if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
         el_schema::lay_out_late(e, td);
@@ -299,6 +292,7 @@ pub fn elab_file(e: el::El, file: integer) {
           e.placed.package_sources += [e.source];
         }
       }
+      el_own_names::claim(e, items);
       claim_declared_type_names(e, items);
       el_def_package::use_region(e, items);
       el_ex_place_literal::name_aliased_literals(e);
@@ -578,6 +572,7 @@ pub fn finish_deferred_imports(e: el::El) {
   // is whole: each elaboration's sequence ends its second pass here (`Parser::after_pass2`).
   if !e.first_pass {
     el_diag::check_qualifier_reach(e);
+    el_own_names::advise(e);
   }
 }
 
@@ -640,10 +635,10 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
               }
             }
           }
-          if fgs.attr_nr < len(el::def(e, fgs.fn_nr).variables.variables) {
-            rv_fg = rewrite_unknown(e.b.data.definitions[fgs.fn_nr]!.variables.variables[fgs.attr_nr]!.type_def[0] ?? ir::TyVoid, fgs.stub, target_t);
+          if fgs.attr_nr < len(el::body(e, fgs.fn_nr).variables.variables) {
+            rv_fg = rewrite_unknown(e.b.data.bodies[fgs.fn_nr]!.variables.variables[fgs.attr_nr]!.type_def[0] ?? ir::TyVoid, fgs.stub, target_t);
             if rv_fg != null {
-              e.b.data.definitions[fgs.fn_nr].variables.variables[fgs.attr_nr].type_def = [rv_fg!];
+              e.b.data.bodies[fgs.fn_nr].variables.variables[fgs.attr_nr].type_def = [rv_fg!];
             }
           }
         }
@@ -791,10 +786,10 @@ fn rewrite_adopted_stubs(e: el::El) {
   for td0 in 0..len(e.b.data.definitions) {
     td0_pos = ir::Position { ..e.b.data.definitions[td0]!.position };
     td0_ret = el_ir::clone_type(e.b.data.definitions[td0]!.returned[0] ?? ir::TyVoid);
-    el_ex_closure::ensure_tuple_defs(e, td0_ret, td0_pos);
+    el_types::inner_tuple_defs(e, td0_ret, td0_pos);
     for ta0_i in 0..len(e.b.data.definitions[td0]!.attributes) {
       td0_at = el_ir::clone_type(e.b.data.definitions[td0]!.attributes[ta0_i]!.typedef[0] ?? ir::TyVoid);
-      el_ex_closure::ensure_tuple_defs(e, td0_at, td0_pos);
+      el_types::inner_tuple_defs(e, td0_at, td0_pos);
     }
   }
 }
@@ -810,11 +805,11 @@ fn rewrite_stubs_batch(e: el::El, is_stub: vector<boolean>, targets: vector<ir::
         e.b.data.definitions[d].attributes[a].typedef = [r!];
       }
     }
-    n_vars = len(e.b.data.definitions[d]!.variables.variables);
+    n_vars = len(e.b.data.bodies[d]!.variables.variables);
     for v in 0..n_vars {
-      r = rewrite_unknown_batch(e.b.data.definitions[d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid, is_stub, targets);
+      r = rewrite_unknown_batch(e.b.data.bodies[d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid, is_stub, targets);
       if r != null {
-        e.b.data.definitions[d].variables.variables[v].type_def = [r!];
+        e.b.data.bodies[d].variables.variables[v].type_def = [r!];
       }
     }
     // loft#2497: a return that holds an adopted stub inside it (`vector<Memo>`) is rewritten to the type.
@@ -1005,7 +1000,7 @@ fn widen_late_call_joins(e: el::El) {
     if inner is TyVoid {
       continue;
     }
-    fvars = el::def(e, j.ctx).variables.variables;
+    fvars = el::body(e, j.ctx).variables.variables;
     if j.v < 0 || j.v >= len(fvars) {
       continue;
     }
@@ -1013,7 +1008,7 @@ fn widen_late_call_joins(e: el::El) {
     if (cur is TyOptional) || (cur is TyNull) || (cur is TyRefVar) || el_types::is_unknown(cur) || !el_types::is_equal(e, inner, cur) {
       continue;
     }
-    e.b.data.definitions[j.ctx].variables.variables[j.v].type_def = [ir::TyOptional { inner: cur }];
+    e.b.data.bodies[j.ctx].variables.variables[j.v].type_def = [ir::TyOptional { inner: cur }];
     e.late_null_lines += [el::VarNullLine { ctx: j.ctx, v: j.v, line: j.line }];
   }
 }
@@ -1642,6 +1637,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   } else if !std_op {
     // (A made function's key is its own: Rust's `add_made_fn` finds no incumbent to overload.)
     if !made && !builtin_left {
+      if !is_op && !(len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both")) {
+        el_own_names::hide_overload_set(e, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
+      }
       key = el_dispatch::definition_key(e, key, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
     }
   }
@@ -1783,7 +1781,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if is_op && !e.first_pass {
     el_op_def::check_operator_definition(e, after, name_in, arguments, declared);
   }
-  el_vars::take_over(vars, el::def(e, e.context).variables);
+  el_vars::take_over(vars, el::body(e, e.context).variables);
   if !e.first_pass {
     for up in e.unresolved_pass1 {
       if up / 65536 == e.context {
@@ -2183,7 +2181,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if ret_amp && el::def(e, e.context).def_type != el::DT_GENERIC {
       code = el_def_place_return::finalize_place_return(e, vars, code, rt, el_ex_deliver_syntax::last_stmt_syntax(e, body ?? -1));
     }
-    e.b.data.definitions[e.context].code = [code];
+    e.b.data.bodies[e.context].code = [code];
     if made && starts_with(name, "__lambda_") {
       el_variant_answers::settle(e, e.context);
     }
@@ -2290,7 +2288,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       e.fn_link_edges += [el::FnLinkEdge { def_nr: e.context, link: le.link, target: le.target }];
     }
   }
-  e.b.data.definitions[e.context].variables = el_vars::stored(vars);
+  e.b.data.bodies[e.context].variables = el_vars::stored(vars);
   if e.first_pass {
     // A lambda's nested lambdas outlive its body; a function's value captures settle now.
     el_ex_closure::box_nested_capture_attrs(e, vars, e.context);
@@ -2645,7 +2643,7 @@ fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent:
     // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or an
     // arm that returns and the code after it) leave the cell one owner on each run, which is all
     // @C74 asks for (P17-G4): refused where two of them can coexist, at the second.
-    body_c = e.b.data.definitions[parent]!.code[0] ?? ir::NdNull;
+    body_c = e.b.data.bodies[parent]!.code[0] ?? ir::NdNull;
     no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
     second = -1;
     scalar = el_rebind::var_by_own_name(vars, sb.name);
@@ -3051,12 +3049,12 @@ fn promote_forward_ref_tuple_params(e: el::El, adopted: vector<integer>) {
       el_schema::lay_out_late(e, rtd);
       linked = ir::TyRefVar { inner: ir::TyReference { n: rtd, dep: [] } };
       e.b.data.definitions[d].attributes[a].typedef = [linked];
-      vars = el_vars::load(el::def(e, d).variables);
+      vars = el_vars::load(el::body(e, d).variables);
       ra_def = e.b.data.definitions[d]!.attributes[a]!;
       v = el_vars::var(vars, ra_def.name, el_vars::kind_of(ra_def.name_made));
       if v >= 0 {
         el_vars::set_type(vars, v, linked);
-        e.b.data.definitions[d].variables = el_vars::stored(vars);
+        e.b.data.bodies[d].variables = el_vars::stored(vars);
       }
     }
   }
@@ -3075,7 +3073,7 @@ fn promote_forward_value_params(e: el::El) {
     if el::def(e, d).def_type != el::DT_FUNCTION {
       continue;
     }
-    vars = el_vars::load(el::def(e, d).variables);
+    vars = el_vars::load(el::body(e, d).variables);
     grown = false;
     // The DECLARED parameters only, as pass 1 had them: a local the return rewrite has since made
     // the hidden result buffer is an argument too, and keeps its name.
@@ -3094,7 +3092,7 @@ fn promote_forward_value_params(e: el::El) {
       grown = true;
     }
     if grown {
-      e.b.data.definitions[d].variables = el_vars::stored(vars);
+      e.b.data.bodies[d].variables = el_vars::stored(vars);
     }
   }
 }
@@ -3129,13 +3127,14 @@ fn typed_as_result(code: ir::Node, rt: ir::TypeT, deps: vector<integer>) -> ir::
 // pass — borrows included — its variable after the first pass's.
 pub fn reserve_late_return_buffers(e: el::El) {
   for d in e.b.data.definitions {
+    d_body = &e.b.data.bodies[d#index]!;
     // (Any function of the program, not a lambda only: one whose result named a record
     // declared below it — `fn mk(n) -> X { … }` before `struct X` — was the stub's `Unknown` at
     // its signature, so it gets its buffer here, once the stub resolved.)
     // A template whose result's shape names none of its type variables is reserved for as a
     // function is (`is_promotable_generic`): its instances take the buffer with its signature.
     promotable = d.def_type == el::DT_GENERIC && !el_types::shape_mentions_type_var(e, d.returned[0] ?? ir::TyVoid);
-    if (d.def_type != el::DT_FUNCTION && !promotable) || d.returned_ref || !el::is_active_source(e, d.source) || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) {
+    if (d.def_type != el::DT_FUNCTION && !promotable) || d.returned_ref || !el::is_active_source(e, d.source) || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) {
       continue;
     }
     // A `τ?` result's buffer is `τ`'s, the borrows the first pass merged kept.
@@ -3163,17 +3162,18 @@ pub fn reserve_late_return_buffers(e: el::El) {
     a.hidden = true;
     a.name_made = true;
     e.b.data.definitions[d#index].attributes += [a];
-    vars = el_vars::load(d.variables);
+    vars = el_vars::load(d_body.variables);
     v = el_vars::add_variable(vars, "__retbuf", rt, el_vars::Made);
     el_vars::become_argument(vars, v);
     el_vars::in_use(vars, v, true);
-    e.b.data.definitions[d#index].variables = el_vars::stored(vars);
+    e.b.data.bodies[d#index].variables = el_vars::stored(vars);
   }
   for ed in e.b.data.definitions {
-    if ed.synthetic == "enum_dispatcher" && len(ed.attributes) > 0 && ed.attributes[-1]!.hidden && ed.attributes[-1]!.name == "__retbuf" && !(el_ir::is_null(ed.code[0] ?? ir::NdNull)) {
-      rv = len(ed.variables.variables) - 1;
+    ed_body = &e.b.data.bodies[ed#index]!;
+    if ed.synthetic == "enum_dispatcher" && len(ed.attributes) > 0 && ed.attributes[-1]!.hidden && ed.attributes[-1]!.name == "__retbuf" && !(el_ir::is_null(ed_body.code[0] ?? ir::NdNull)) {
+      rv = len(ed_body.variables.variables) - 1;
       if rv >= 0 {
-        e.b.data.definitions[ed#index].code = [forward_enum_dispatch_retbuf(e, ed.code[0]!, rv)];
+        e.b.data.bodies[ed#index].code = [forward_enum_dispatch_retbuf(e, ed_body.code[0]!, rv)];
       }
     }
   }

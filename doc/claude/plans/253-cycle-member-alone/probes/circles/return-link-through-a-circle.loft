@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-RefType-Return`.  `-> &R` stays a link through a circle: no copy.
+// EXPECT: 8 8
+
+struct R { n: integer }
+struct T { rs: vector<R> }
+fn first(t: T, k: integer) -> &R { if k > 0 { return again(t, k - 1); } t.rs[0]! }
+fn again(t: T, k: integer) -> &R { first(t, k) }
+fn main() { t = T { rs: [R { n: 7 }] }; first(t, 3).n += 1; println("{first(t, 1).n} {t.rs[0]!.n}"); }

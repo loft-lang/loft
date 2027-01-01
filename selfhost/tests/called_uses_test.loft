@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — whose store an answer lies in: which copy is moved instead, which borrow is made an owned copy, and what is reported (@FR-O-Proxy).
+// The cases are `said/calls_uses.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the intermediate form with the rewrite and with its switch off, the leak line, and the copy report.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_whose_store_an_answer_lies_in() { called::holds("calls_uses", 4); }

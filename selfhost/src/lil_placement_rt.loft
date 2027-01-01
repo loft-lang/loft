@@ -307,8 +307,8 @@ fn int_elem_type(ts: vector<ir::DbType>, spec: ir::IntegerSpec) -> integer {
 
 fn vector_elem_db_type(b: ir::Bundle, elem: ir::TypeT) -> integer {
   match elem {
-    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
-    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]?.known_type ?? 65535 } else { type_named(b.types, "byte") },
+    TyReference { n, dep: _ } => b.data.definitions[n].known_type ?? 65535,
+    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n].known_type ?? 65535 } else { type_named(b.types, "byte") },
     TyText { dep: _ } => type_named(b.types, "text"),
     TyBoolean => type_named(b.types, "boolean"),
     TySingle => type_named(b.types, "single"),
@@ -322,7 +322,7 @@ fn vector_elem_db_type(b: ir::Bundle, elem: ir::TypeT) -> integer {
 
 pub fn db_type_of(b: ir::Bundle, ty: ir::TypeT) -> integer {
   match ty {
-    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyReference { n, dep: _ } => b.data.definitions[n].known_type ?? 65535,
     TyVector { inner, dep: _ } => {
       mv = lower::main_vector_of(b, [ty]);
       if mv != null && mv! >= 0 && mv! < len(b.types) {
@@ -379,7 +379,7 @@ fn is_synth_buffer(nm: text) -> boolean {
 }
 
 // `use_analysis::heap_return_delivery`: 0 NotHeap, 1 Owned, 2 RetBuf, 3 View.
-pub fn delivery_code(d: ir::Definition) -> integer {
+pub fn delivery_code(d: ir::Definition, d_body: ir::Body) -> integer {
   ret_t = peel_opt(d.returned[0] ?? ir::TyVoid);
   is_heap = match ret_t {
     TyText { dep: _ } => true,
@@ -400,7 +400,7 @@ pub fn delivery_code(d: ir::Definition) -> integer {
   if len(deps) == 0 {
     return 1;
   }
-  vars = d.variables.variables;
+  vars = d_body.variables.variables;
   for dep in deps {
     if dep >= 0 && dep != MAX_DEP && dep < len(vars) {
       v = vars[dep]!;
@@ -435,6 +435,7 @@ fn empty_spec() -> CallSpec {
 
 pub fn classify_def(b: ir::Bundle, d_nr: integer, require_pub: boolean) -> CallSpec {
   d = b.data.definitions[d_nr]!;
+  d_body = b.data.bodies[d_nr]!;
   if d.def_type != DT_FUNCTION || (require_pub && !d.pub_visible) || d.native != "" || d.c_sig != "" {
     return empty_spec();
   }
@@ -476,7 +477,7 @@ pub fn classify_def(b: ir::Bundle, d_nr: integer, require_pub: boolean) -> CallS
   parts: vector<text> = [];
   has_work_buf = false;
   has_ret_buf = false;
-  vars = d.variables.variables;
+  vars = d_body.variables.variables;
   for a in d.attributes {
     ai = a#index;
     aty = a.typedef[0] ?? ir::TyVoid;
@@ -521,7 +522,7 @@ pub fn classify_def(b: ir::Bundle, d_nr: integer, require_pub: boolean) -> CallS
     }
   }
 
-  deliv = delivery_code(d);
+  deliv = delivery_code(d, d_body);
   if require_pub {
     if rkind == RET_TEXT && !has_work_buf {
       return empty_spec();
@@ -852,12 +853,19 @@ pub fn install_slots(b: ir::Bundle, img: ir::RunImage, prog_path: text, run_cwd:
       if spec.carries_compound {
         here = signature_layout(b, d);
         there = crt::pl_layout(w, spec.orig_name);
-        if there == null {
-          eprintln("Warning: '{lib.name}::{spec.orig_name}' is not placed — its worker could not report a layout ({crt::pl_last_error()}); the call runs in-process");
-          continue;
-        }
-        if there! != here {
-          eprintln("Warning: '{lib.name}::{spec.orig_name}' is not placed — this program and its worker lay its struct/vector types out differently ({here} vs {there!}); the call runs in-process");
+        if there == null || there! != here {
+          differs = if there == null {
+            "its worker could not report a layout ({crt::pl_last_error()})"
+          } else {
+            "this program and its worker lay its struct/vector types out differently ({here} vs {there!})"
+          };
+          why = "'{lib.name}::{spec.orig_name}' is not placed — {differs}";
+          if require_placement_on() {
+            s0.free_state();
+            crt::pl_reset();
+            return "LOFT_REQUIRE_PLACEMENT is set, but {why}";
+          }
+          eprintln("Warning: {why}; the call runs in-process");
           continue;
         }
       }

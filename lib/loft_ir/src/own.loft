@@ -82,7 +82,8 @@ pub fn base_of(o: Own) -> integer? {
 // `let Own::Join { base } = own && base != u16::MAX`.
 pub fn named_join_base(o: Own) -> integer? {
   match o {
-    Join { base } => if base == MAX { null } else { base },
+    // (`LOFT_NO_JOIN_OWN`: no bind asks which arm answered, the raw path that the control of the made-up programs needs.)
+    Join { base } => if base == MAX || env_variable("LOFT_NO_JOIN_OWN") != null { null } else { base },
     _ => null,
   }
 }
@@ -542,14 +543,22 @@ pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
     if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) {
       seen += [d];
       for a in b.data.definitions[d]!.attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
-      for cd in b.data.definitions {
-        if cd.parent == d && cd.def_type == 4 {
-          for va in cd.attributes { work += [va.typedef[0] ?? ir::TyVoid]; }
+      if has_variants(b.data.definitions[d]!) {
+        for cd in b.data.definitions {
+          if cd.parent == d && cd.def_type == 4 {
+            for va in cd.attributes { work += [va.typedef[0] ?? ir::TyVoid]; }
+          }
         }
       }
     }
   }
   false
+}
+
+// Can `d` be the parent of variants?  A struct and a variant are not, and no walk of a type looks
+// for theirs in the table of all definitions.
+pub fn has_variants(d: ir::Definition) -> boolean {
+  d.def_type != 5 && d.def_type != 4
 }
 
 pub fn tp_depend(f: ir::Function, v: integer) -> vector<integer> {
@@ -587,8 +596,8 @@ pub fn returns_borrowed_view(d: ir::Definition) -> boolean {
 // buffer of the caller names?  A generic's instance does: its template decided the return before `T`
 // had a shape, so it takes no return buffer.  One that lends names what it lends in its deps, and
 // an operator or a bodiless declaration answers by its own rules.  `LOFT_NO_OWNED_LIST=1` answers no.
-pub fn answers_unnamed_list(d: ir::Definition) -> boolean {
-  if d.def_type != 1 || d.returned_ref || env_variable("LOFT_NO_OWNED_LIST") != null || (d.code[0] ?? ir::NdNull) is NdNull {
+pub fn answers_unnamed_list(d: ir::Definition, d_body: ir::Body) -> boolean {
+  if d.def_type != 1 || d.returned_ref || env_variable("LOFT_NO_OWNED_LIST") != null || (d_body.code[0] ?? ir::NdNull) is NdNull {
     return false;
   }
   ret = d.returned[0] ?? ir::TyVoid;
@@ -1205,16 +1214,21 @@ fn multi_assigned_in(b: ir::Bundle, code: vector<ir::Node>, ops: Ops, defs: Defs
 
 // A function's definitions, fn-ref targets and closure captures, collected over its body.
 pub fn function_defs(b: ir::Bundle, d_nr: integer, ops: Ops) -> Defs {
+  def = &b.data.bodies[d_nr]!;
+  defs_of(b, def.code, def.variables, ops)
+}
+
+// The definitions of `code` alone, a part of a body whose variables are `vars`.
+pub fn defs_of(b: ir::Bundle, code: vector<ir::Node>, vars: ir::Function, ops: Ops) -> Defs {
   defs = new_defs();
-  def = b.data.definitions[d_nr]!;
-  collect_defs(b, def.code, ops, defs);
+  collect_defs(b, code, ops, defs);
   wt = new_walk();
-  wt.vars = fn_vars(def.variables);
-  walk_code(b, def.code, ops, defs, wt, VISIT_FNREF_TARGETS);
+  wt.vars = fn_vars(vars);
+  walk_code(b, code, ops, defs, wt, VISIT_FNREF_TARGETS);
   wc = new_walk();
-  wc.vars = fn_vars(def.variables);
-  walk_code(b, def.code, ops, defs, wc, VISIT_FNREF_CAPTURES);
-  defs.multi_assigned = multi_assigned_in(b, def.code, ops, defs);
+  wc.vars = fn_vars(vars);
+  walk_code(b, code, ops, defs, wc, VISIT_FNREF_CAPTURES);
+  defs.multi_assigned = multi_assigned_in(b, code, ops, defs);
   defs
 }
 
@@ -1540,7 +1554,7 @@ fn closure_vars(f: ir::Function) -> vector<integer> {
 
 // The closure offsets function `callee_d` returns a read of.
 pub fn capture_return_offsets(b: ir::Bundle, callee_d: integer, ops: Ops) -> vector<integer> {
-  def = b.data.definitions[callee_d]!;
+  def = b.data.bodies[callee_d]!;
   w = new_walk();
   w.vars = closure_vars(def.variables);
   walk_code(b, def.code, ops, new_defs(), w, VISIT_CAPTURE_OFFSETS);
@@ -1763,7 +1777,7 @@ pub const BUFFER_LIVE_OR_NULL = 2;
 // The class and the delivery of function `d_nr`, read off its body.
 pub fn answer_of(b: ir::Bundle, st: St, d_nr: integer) -> Answer {
   ask_anew(st);
-  out = Answer { kind: 0, base: 0, delivery: delivery_code(b.data.definitions[d_nr]!), never_mints: false, buffers: 0 };
+  out = Answer { kind: 0, base: 0, delivery: delivery_code(b.data.definitions[d_nr]!, b.data.bodies[d_nr]!), never_mints: false, buffers: 0 };
   match return_ownership(b, st, d_nr) {
     Owned => {},
     Borrowed { base } => {
@@ -1921,7 +1935,7 @@ fn delivered_class(b: ir::Bundle, d_nr: integer, class: integer) -> integer {
     Join { base } => base,
     _ => MAX,
   };
-  f = b.data.definitions[d_nr]!.variables;
+  f = b.data.bodies[d_nr]!.variables;
   if base < len(f.variables) && !is_argument(f, base) && binds::proxy_says_owned(f, base) {
     pack_class(Owned)
   } else {
@@ -1948,8 +1962,9 @@ fn classes_from(b: ir::Bundle, from: integer, asked: vector<boolean>) -> vector<
   st = new_state(ops_of(b));
   out: vector<integer> = [];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     class = 0;
-    if d#index >= from && (asked[d#index] ?? false) && d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) {
+    if d#index >= from && (asked[d#index] ?? false) && d.def_type == 1 && len(d_body.code) > 0 && !(d_body.code[0]! is NdNull) {
       ask_anew(st);
       class = pack_class(return_ownership(b, st, d#index));
     }
@@ -1980,6 +1995,7 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
     return m;
   }
   def = b.data.definitions[d_nr]!;
+  def_body = b.data.bodies[d_nr]!;
   if def.returned_ref {
     base = def.returned_ref_param;
     if base == MAX && len(def.returned) > 0 {
@@ -2011,7 +2027,7 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
     memo_put(st, d_nr, c);
     return c;
   }
-  if !has_body_tail(def.code) || def.def_type != 1 {
+  if !has_body_tail(def_body.code) || def.def_type != 1 {
     c = Owned;
     if returns_borrowed_view(def) {
       base = MAX;
@@ -2045,7 +2061,7 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   outer_cut = st.min_cut;
   st.min_cut = NO_CUT;
   defs = new_defs();
-  collect_defs(b, def.code, st.ops, defs);
+  collect_defs(b, def_body.code, st.ops, defs);
   early = early_return_values(b, st, d_nr);
   so_far = not_yet();
   // The fixpoint: null until two rounds agree.
@@ -2114,7 +2130,7 @@ fn names_param(b: ir::Bundle, st: St, o: Own, func: ir::Function) -> boolean {
 // the tail JOINED with every early `return` (`early`), each of which delivers as the tail does
 // (`@FR-F-Ret`).
 fn return_ownership_round(b: ir::Bundle, st: St, d_nr: integer, so_far: Own, defs: Defs, early: vector<ir::Node>) -> Own {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   if !has_body_tail(def.code) {
     return Unknown;
   }
@@ -2153,7 +2169,8 @@ fn classify_tail(b: ir::Bundle, st: St, code: ir::Node, func: ir::Function, defs
 // leave the function unbuffered and orphan one text per return (loft#1338).
 fn early_return_ownerships(b: ir::Bundle, st: St, d_nr: integer) -> vector<Own> {
   def = b.data.definitions[d_nr]!;
-  if def.def_type != 1 || !has_body_tail(def.code) {
+  def_body = b.data.bodies[d_nr]!;
+  if def.def_type != 1 || !has_body_tail(def_body.code) {
     return [];
   }
   returned = early_return_values(b, st, d_nr);
@@ -2162,7 +2179,7 @@ fn early_return_ownerships(b: ir::Bundle, st: St, d_nr: integer) -> vector<Own> 
   }
   so_far = return_ownership(b, st, d_nr);
   defs = new_defs();
-  collect_defs(b, def.code, st.ops, defs);
+  collect_defs(b, def_body.code, st.ops, defs);
   st.visiting += [d_nr];
   st.frame_d += [d_nr];
   st.frame_own += [so_far];
@@ -2177,7 +2194,7 @@ fn early_return_ownerships(b: ir::Bundle, st: St, d_nr: integer) -> vector<Own> 
 
 // Every value function `d_nr` returns early.
 fn early_return_values(b: ir::Bundle, st: St, d_nr: integer) -> vector<ir::Node> {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   w = new_walk();
   walk_code(b, def.code, st.ops, new_defs(), w, VISIT_EARLY_RETURN);
   w.nodes
@@ -2185,7 +2202,7 @@ fn early_return_values(b: ir::Bundle, st: St, d_nr: integer) -> vector<ir::Node>
 
 // The class of each site's value.
 fn classify_sites(b: ir::Bundle, st: St, sites: vector<ir::Node>, d_nr: integer, defs: Defs) -> vector<Own> {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   out: vector<Own> = [];
   for e in sites {
     st.visiting_vars = [];
@@ -2482,7 +2499,7 @@ fn arg_witness(c: Own) -> integer {
 
 // The caller's base for a borrow of the callee's `__closure`: the capture it reads.
 fn closure_capture_base(b: ir::Bundle, st: St, callee_d: integer, callee_base: integer, fn_var: integer, defs: Defs) -> integer {
-  callee = b.data.definitions[callee_d]!;
+  callee = b.data.bodies[callee_d]!;
   if var_label(callee.variables, callee_base) != "__closure" {
     return MAX;
   }
@@ -2690,14 +2707,15 @@ pub fn return_ownership_now(b: ir::Bundle, d_nr: integer) -> Own {
 // in one place for the promotion oracle and the ownership report (@PLN104).
 pub fn text_return_orphan_risk(b: ir::Bundle, d_nr: integer) -> text {
   def = b.data.definitions[d_nr]!;
+  def_body = b.data.bodies[d_nr]!;
   if !(peel_optional(def.returned[0] ?? ir::TyVoid) is TyText) {
     return "";
   }
   if fills_text_buffer(def) {
     return "";
   }
-  f = def.variables;
-  for c in def.code {
+  f = def_body.variables;
+  for c in def_body.code {
     if text_local_tail(b, f, c) || text_local_return(b, f, c) {
       return "view-of-local";
     }
@@ -2848,7 +2866,7 @@ pub fn ownership_of(b: ir::Bundle, ops: Ops, d_nr: integer, value: ir::Node) -> 
 
 // `ownership_of`, over definitions already collected.
 pub fn ownership_of_with(b: ir::Bundle, ops: Ops, d_nr: integer, value: ir::Node, defs: Defs) -> Own {
-  def = &b.data.definitions[d_nr]!;
+  def = &b.data.bodies[d_nr]!;
   st = new_state(ops);
   class = classify(b, st, value, def.variables, defs);
   keep_fresh(ops, st);
@@ -2908,7 +2926,7 @@ fn own_fn_matches_filter(def_name: text, fn_filter: vector<text>) -> boolean {
 
 // `delivery_code` of `heap_return_delivery`: 0 no heap answer, 1 a fresh store the caller frees,
 // 2 the hidden buffer the caller handed, 3 a view of something the callee did not create.
-fn delivery_code(d: ir::Definition) -> integer {
+fn delivery_code(d: ir::Definition, d_body: ir::Body) -> integer {
   ret_t = d.returned[0] ?? ir::TyVoid;
   if !has_heap_dep(ret_t) {
     return 0;
@@ -2918,7 +2936,7 @@ fn delivery_code(d: ir::Definition) -> integer {
     return 1;
   }
   for dep in deps {
-    if dep != MAX && is_synth_buffer(var_label(d.variables, dep)) {
+    if dep != MAX && is_synth_buffer(var_label(d_body.variables, dep)) {
       return 2;
     }
   }
@@ -2928,7 +2946,7 @@ fn delivery_code(d: ir::Definition) -> integer {
 // The delivery note (`heap_return_delivery`) — how
 // a function delivers a heap return, and so who frees the storage it names (@PLN103 P1.5): read
 // off the return type's deps, the verdict library placement decides from (@PLN119).
-fn heap_delivery_note(d: ir::Definition) -> text {
+fn heap_delivery_note(d: ir::Definition, d_body: ir::Body) -> text {
   ret_t = d.returned[0] ?? ir::TyVoid;
   if !has_heap_dep(ret_t) {
     return "";
@@ -2937,7 +2955,7 @@ fn heap_delivery_note(d: ir::Definition) -> text {
   if len(deps) == 0 {
     return "owned (fresh store)";
   }
-  vars = d.variables;
+  vars = d_body.variables;
   for dep in deps {
     if dep != MAX && is_synth_buffer(var_label(vars, dep)) {
       return "materialised → return buffer";
@@ -3178,7 +3196,7 @@ fn sort_uaf_pairs(xs: vector<UafPair>) -> vector<UafPair> {
 }
 
 pub fn free_before_dependent_read(b: ir::Bundle, d_nr: integer) -> vector<UafPair> {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   if len(def.code) == 0 {
     return [];
   }
@@ -3435,7 +3453,7 @@ pub fn scan_rsf(
 }
 
 pub fn return_source_freed(b: ir::Bundle, d_nr: integer) -> vector<integer> {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   if len(def.code) == 0 {
     return [];
   }
@@ -3535,7 +3553,7 @@ pub fn scan_rpf(
 }
 
 pub fn ref_param_publish_freed(b: ir::Bundle, d_nr: integer) -> vector<integer> {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   if len(def.code) == 0 {
     return [];
   }
@@ -3565,14 +3583,15 @@ pub fn ownership_report_ext(
     dashes += "-";
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
-    if (!all_fns && is_stdlib(d.position.file)) || !own_fn_matches_filter(d.name, fn_filter) || len(d.variables.variables) == 0 {
+    if (!all_fns && is_stdlib(d.position.file)) || !own_fn_matches_filter(d.name, fn_filter) || len(d_body.variables.variables) == 0 {
       continue;
     }
     d_nr = d#index;
-    vars = d.variables;
+    vars = d_body.variables;
     r += "fn {d.name} -> {fmt_own(return_ownership_of(b, ops, d_nr), vars)}:\n";
     if with_overlays {
       risk = text_return_orphan_risk(b, d_nr);
@@ -3608,7 +3627,7 @@ pub fn ownership_report_ext(
         sn = var_name(vars, rp);
         r += "  ⚠ UAF: `{sn}` was PUBLISHED through a `&` parameter, then freed by a plain `OpFreeRef` — the caller reads and writes a freed store (use OpFreeRefIfDistinct); ref-param-publish-free\n";
       }
-      dnote = heap_delivery_note(d);
+      dnote = heap_delivery_note(d, d_body);
       if dnote != "" {
         r += "  delivery: {ret_shows[d_nr] ?? ""}  — {dnote}\n";
       }
@@ -3811,7 +3830,8 @@ fn def_reaches(b: ir::Bundle, idx: vector<integer>, d: integer, target: integer,
   }
   seen += [d];
   for a in b.data.definitions[d]!.attributes {
-    if len(a.typedef) > 0 && type_reaches_indexed(b, idx, a.typedef[0]!, target, seen) {
+    // A type's methods stand among its attributes; a value of it holds none of them.
+    if len(a.typedef) > 0 && !(a.typedef[0]! is TyRoutine) && type_reaches_indexed(b, idx, a.typedef[0]!, target, seen) {
       return true;
     }
   }
@@ -3821,4 +3841,147 @@ fn def_reaches(b: ir::Bundle, idx: vector<integer>, d: integer, target: integer,
     }
   }
   false
+}
+
+// Can a value of `t` name a part of a record of definition `whole`, at any depth: a record in it, a
+// list in it, or through a `&` link one of its fields?  The other direction of `type_reaches`, and
+// as careful: what the walk does not know is a part.
+pub fn names_a_part(b: ir::Bundle, idx: vector<integer>, t: ir::TypeT, whole: integer) -> boolean {
+  if whole < 0 || whole >= len(b.data.definitions) {
+    return false;
+  }
+  match t {
+    TyReference { n } => holds_part(b, idx, whole, n),
+    TyEnum { n, is_ref } => is_ref && holds_part(b, idx, whole, n),
+    TySorted { n } => holds_part(b, idx, whole, n),
+    TyIndex { n } => holds_part(b, idx, whole, n),
+    TyRadix { n } => holds_part(b, idx, whole, n),
+    TyTrie { n } => holds_part(b, idx, whole, n),
+    TyHash { n } => holds_part(b, idx, whole, n),
+    TyOptional { inner } => names_a_part(b, idx, inner, whole),
+    TyRewritten { inner } => names_a_part(b, idx, inner, whole),
+    TyVector { inner } => place_is_a_part(b, idx, inner, whole, true),
+    TyRefVar { inner } => place_is_a_part(b, idx, inner, whole, false),
+    TyTuple { elems } => {
+      for e in elems {
+        if names_a_part(b, idx, e, whole) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `names_a_part` of a place of type `t`: an element (`listed`), or what a `&` link names.
+fn place_is_a_part(b: ir::Bundle, idx: vector<integer>, t: ir::TypeT, whole: integer, listed: boolean) -> boolean {
+  if t is TyTuple { elems } {
+    for e in elems {
+      if place_is_a_part(b, idx, e, whole, false) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if held_by_value(t) { def_has_plain(b, idx, whole, t, listed, []) } else { names_a_part(b, idx, t, whole) }
+}
+
+// Does a record of `whole` hold one of `d`, or of a variant of `d`?
+fn holds_part(b: ir::Bundle, idx: vector<integer>, whole: integer, d: integer) -> boolean {
+  if def_reaches(b, idx, whole, d, []) {
+    return true;
+  }
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  // A record holds a tuple as its members, whatever a name of the tuple itself is typed as.
+  boxed = b.data.definitions[d]!;
+  if boxed.name.starts_with("__tuple<") {
+    for a in boxed.attributes {
+      if len(a.typedef) > 0 && !(a.typedef[0]! is TyRoutine) && place_is_a_part(b, idx, a.typedef[0]!, whole, false) {
+        return true;
+      }
+    }
+  }
+  for k in idx[d]!..idx[d + 1]! {
+    if def_reaches(b, idx, whole, idx[k]!, []) {
+      return true;
+    }
+  }
+  false
+}
+
+// A type whose value lies in the slot that holds it, with no record of its own.
+fn held_by_value(t: ir::TypeT) -> boolean {
+  plain_kind(t) > 0
+}
+
+// The kind of such a type, 0 for any other.
+fn plain_kind(t: ir::TypeT) -> integer {
+  match t {
+    TyInteger => 1,
+    TyBoolean => 2,
+    TyFloat => 3,
+    TySingle => 4,
+    TyCharacter => 5,
+    TyText => 6,
+    TyEnum { is_ref } => if is_ref { 0 } else { 7 },
+    TyOptional { inner } => plain_kind(inner),
+    _ => 0
+  }
+}
+
+// Does a record of `d` hold, at any depth, a field or an element of the kind of `plain` (`listed`:
+// an element only)?
+fn def_has_plain(b: ir::Bundle, idx: vector<integer>, d: integer, plain: ir::TypeT, listed: boolean, seen: vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in b.data.definitions[d]!.attributes {
+    if len(a.typedef) > 0 && !(a.typedef[0]! is TyRoutine) && type_has_plain(b, idx, a.typedef[0]!, plain, listed, seen) {
+      return true;
+    }
+  }
+  for k in idx[d]!..idx[d + 1]! {
+    if def_has_plain(b, idx, idx[k]!, plain, listed, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn type_has_plain(b: ir::Bundle, idx: vector<integer>, t: ir::TypeT, plain: ir::TypeT, listed: boolean, seen: vector<integer>) -> boolean {
+  if held_by_value(t) {
+    return !listed && plain_kind(t) == plain_kind(plain);
+  }
+  match t {
+    TyReference { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyEnum { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TySorted { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyIndex { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyRadix { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyTrie { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyHash { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyVector { inner } => type_has_plain(b, idx, inner, plain, listed && !held_by_value(inner), seen),
+    TyOptional { inner } => type_has_plain(b, idx, inner, plain, listed, seen),
+    TyRefVar { inner } => type_has_plain(b, idx, inner, plain, listed, seen),
+    TyRewritten { inner } => type_has_plain(b, idx, inner, plain, listed, seen),
+    TyTuple { elems } => {
+      for e in elems {
+        if type_has_plain(b, idx, e, plain, listed, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    _ => true
+  }
 }

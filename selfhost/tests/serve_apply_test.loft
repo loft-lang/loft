@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I83 @F56 — the debugger in a browser (`loft debug <file> --serve`) beside a game it started: a saved edit waits for
+// Apply, a build that is ready waits for its swap, the world goes along with a new index and a computed field, and a
+// change the world cannot take is told at the save and never swapped to.
+//
+// CHANNEL: what the game answers a player, what it answers the one who holds the token, and what the page is told.
+// WITNESS: `got <score> <items> …` tells which text of the program answers, and that its world counted on.
+// HOLDS: a machine without bash; on Windows the second half, for a game there does not hand its port over.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use kernel;
+use process;
+use said;
+
+const TOKEN = "00112233445566778899aabbccddeeff";
+
+// `tell <file>` sends the request that file holds, `until <text>` hears the page until it is told that, `game <n> <text>`
+// says and hears; `built` waits until the build beside the game is over.
+const MORE = `tell() {{ n=$(wc -c <"$1"); printf "\\\\x81\\\\xfe\\\\x$(printf %02x $((n / 256)))\\\\x$(printf %02x $((n % 256)))\\\\x00\\\\x00\\\\x00\\\\x00" >&3; cat "$1" >&3; }}
+heard() {{ for k in $(seq 60); do R=$(hear 3); case $R in *"$1"*) return ;; esac; done; echo "never told $1"; }}
+save() {{ tell "$1.write"; heard '"id":7,'; case $R in *'"ok":true'*) ;; *) echo "not saved: $R" ;; esac; tell compile; heard '"event":"diagnostics"'; }}
+built() {{ ask 4 'D!:rebuild'; for k in $(seq 1200); do R=$(ask 4 'D!:rebuild?'); case $R in 'D:rebuild 1'*) sleep 0.2 ;; *) return ;; esac; done; }}
+`;
+
+fn game(score: text, extra: text, before: text, reply: text) -> text {
+  "use engine_host;\nstruct Item {{ id: integer, name: text }}\nstruct W {{ events: integer not null, items: hash<Item[id]>{extra} }}\nfn score(w: W) -> integer {{\n  {score}\n}}\nfn main() {{\n  w = W {{ events: 0 }};\n  _ = engine_host::swap_world(w);\n  engine_host::run(PORT, 10000, fn(ev: engine_host::Event) {{\n    if ev.kind != 1 {{ return; }}\n    w.events += 1;\n    w.items += [Item {{ id: w.events, name: \"i{{w.events}}\" }}];\n    {before}\n    engine_host::send(ev.cid, \"{reply}\");\n  }}, fn() {{ }});\n}}\n"
+}
+
+fn test_an_edit_waits_for_apply_and_a_build_for_its_swap() {
+  if !kernel::shell() { return; }
+  d = "{temp_dir() ?? "."}/loft_serve_apply_{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  port = 20000 + (ticks() % 20000);
+  plain = "got {{score(w)}} {{len(w.items)}} {{w.items[1].name}}";
+  grown = game("w.events * 100", ", by_name: index<Item[name]>, bonus: integer = $.events * 10", "idx = \"\"; for t in w.by_name {{ idx += t.name; }}", "{plain} {{w.bonus}} {{idx}}");
+  other = "use engine_host;\nstruct Item {{ id: integer, name: text }}\nstruct W {{ events: text, items: hash<Item[id]>, by_name: index<Item[name]>, bonus: integer = 0 }}\nfn main() {{\n  w = W {{ events: \"\" }};\n  _ = engine_host::swap_world(w);\n  engine_host::run(PORT, 10000, fn(ev: engine_host::Event) {{\n    if ev.kind != 1 {{ return; }}\n    w.events = \"{{w.events}}x\";\n    engine_host::send(ev.cid, \"v3 {{w.events}}\");\n  }}, fn() {{ }});\n}}\n";
+  versions = [game("w.events", "", "", plain), game("w.events * 100", "", "", plain), grown, other];
+  for v in versions {
+    source = v.replace("PORT", "{port + 1}");
+    if v#index == 0 { _ = file("{d}/p.loft").write(source); }
+    _ = file("{d}/{v#index}.write").write("{{\"id\":7,\"req\":\"writeFile\",\"path\":\"p.loft\",\"content\":{json_string(source).to_json()}}}");
+  }
+  _ = file("{d}/compile").write(`{{"id":8,"req":"compile","file":"p.loft"}}`);
+  _ = file("{d}/launch").write(`{{"id":9,"req":"launchGame","file":"p.loft"}}`);
+  _ = file("{d}/stop").write(`{{"id":10,"req":"stopGame"}}`);
+  script = `P=@P; export LOFT_DEBUG_TOKEN=@T
+"$2" --lib "$3" debug p.loft --serve --port $P 2>err >said & S=$!; trap 'kill $S 2>/dev/null' EXIT
+for k in $(seq 600); do grep -q 'open http' err && break; kill -0 $S 2>/dev/null || break; sleep 0.1; done
+open 3 '/ws?t=@T' || {{ cat err; exit; }}; tell launch; heard '"id":9,'; P=$((P + 1)); again 4 '/ws?t=@T'; open 5 '/ws?t=@T'
+ask 5 a; ask 4 'D!:flip score 1'; save 1; case $R in *layout-upgrade-refused*) echo "$R" ;; esac; sleep 0.8; ask 5 b; ask 4 'D!:apply'; ask 5 c
+save 2; case $R in *layout-upgrade-refused*) echo "$R" ;; esac; built; echo "$R"; ask 5 d
+case $(uname -s) in MINGW*|MSYS*|CYGWIN*) tell stop; exit ;; esac
+ask 4 'D!:swap auto'; over 4; over 5; again 5 '/ws?t=@T'; ask 5 e
+save 3; case $R in *'"code":"layout-upgrade-refused"'*) ;; *) echo "not told: $R" ;; esac
+case $R in *'the running world cannot be carried into this build: W.events'*'"line":3'*|*'"line":3'*'the running world cannot be carried into this build: W.events'*) echo "told at the world" ;; *) echo "$R" ;; esac
+open 4 '/ws?t=@T'; built; case $R in 'D:rebuild 3 '*events*) echo "refused for events" ;; *) echo "$R" ;; esac
+ask 5 f; ask 4 'D!:swap auto'; ask 4 'D!:quit'`.replace("@P", "{port}").replace("@T", TOKEN);
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "{kernel::KNOWS}\n{MORE}\n{script}", "sh", d, said::beside(), "{source_dir()}/../../lib"];
+  c.refused = "";
+  r = c.run(timeout: 280000);
+  said::clear_dir(d);
+  got = "{r.stdout}{r.stderr}";
+  want = "got 1 1 i1\nD:flip true\ngot 2 2 i1\nD:apply queued\ngot 300 3 i1\nD:rebuild started\nD:rebuild 2\ngot 400 4 i1\n";
+  assert(!r.timed_out && got.starts_with(want), got);
+  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  assert(got == "{want}D:swap true\ngot 500 5 i1 40 i1i2i3i4i5\ntold at the world\nD:rebuild started\nrefused for events\ngot 600 6 i1 40 i1i2i3i4i5i6\nD:swap false\nD:quitting\n", got);
+}

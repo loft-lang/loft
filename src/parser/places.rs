@@ -167,6 +167,7 @@ impl Parser {
                     "OpGetField"
                         | "OpGetVector"
                         | "OpVectorRef"
+                        | "OpVectorRefNullable"
                         | "OpGetInt"
                         | "OpGetFloat"
                         | "OpGetSingle"
@@ -198,9 +199,21 @@ impl Parser {
                 // has, refused by a stale list.
                 (listed || crate::data::NarrowIntKind::is_get_op(name))
                     && !args.is_empty()
-                    && Self::is_amp_place(&args[0], data)
+                    && Self::is_amp_receiver(&args[0], data)
             }
             _ => false,
+        }
+    }
+
+    /// Is `val` a place to read below?  `@FR-N-Present`: also one asserted present, as the element
+    /// in `&e.ds[0]!.n`.  The assertion answers the record it tested, so what lies below is a
+    /// place of that record.
+    pub(super) fn is_amp_receiver(val: &Value, data: &Data) -> bool {
+        match val.unspan() {
+            Value::Block(bl) if bl.name == "ncr" => bl.operators.iter().any(
+                |o| matches!(o.unspan(), Value::Set(_, read) if Self::is_amp_receiver(read, data)),
+            ),
+            _ => Self::is_amp_place(val, data),
         }
     }
 
@@ -461,7 +474,7 @@ impl Parser {
         if par_for_d_nr == u32::MAX || self.context == u32::MAX {
             return;
         }
-        let body = self.data.def(self.context).code().clone();
+        let body = self.data.body(self.context).code().clone();
         // Find each (var, par_call_pos) where `Set(var, Call(n_parallel_for, ...))`.
         let mut par_results: Vec<u16> = Vec::new();
         Self::collect_par_assignments(&body, par_for_d_nr, &mut par_results);
@@ -661,13 +674,13 @@ impl Parser {
             let mut grew = false;
             let mut rest = Vec::with_capacity(pending.len());
             for f in pending {
-                let def = self.data.def(f);
+                let def_body = self.data.body(f);
                 let read = self.row_of(f) == super::rows::Row::Final;
                 let finals = &self.param_writes_final_keys;
                 let data = &self.data;
-                let open_callee = def.code().any_node(&mut |v| {
+                let open_callee = def_body.code().any_node(&mut |v| {
                     matches!(v, Value::Call(c, _)
-                        if (*c == f || *data.def(*c).code() != Value::Null) && !finals.contains(c))
+                        if (*c == f || *data.body(*c).code() != Value::Null) && !finals.contains(c))
                 });
                 if read && !open_callee {
                     self.param_writes_final_keys.insert(f);
@@ -913,7 +926,7 @@ impl Parser {
         if asked.is_empty() {
             return;
         }
-        let code = self.data.def(self.context).code().clone();
+        let code = self.data.body(self.context).code().clone();
         // What the callees write is read only where the body itself does not settle it: their
         // facts are the whole call graph's below them, and a function on a call cycle has none
         // to keep ([`Parser::keep_final_param_writes`]).

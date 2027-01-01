@@ -567,6 +567,10 @@ fn last_of(v: vector<integer>) -> integer {
 }
 ```
 
+A declaration (`x: T = e`) of a name that still exists is an error too (`@C221`): it would read
+as a new variable, and there is one name.  Write `x = e` to change the variable that is there,
+or give the new one another name.
+
 Naming a loop variable the same as an existing local of the function is still a
 *compile-time error*, not a silent shadow:
 

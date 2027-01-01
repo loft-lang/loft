@@ -19,7 +19,7 @@ use super::handles::{mixed_handle_views, owned_handle_members};
 use super::handoff::{
     arm_container_handoffs, assigns_a_self_stopping_copy, caller_record_locals,
     collection_handoffs, local_copy_pairs, loop_self_stopping_copies, per_path_handoffs,
-    per_path_stops,
+    per_path_stops, refilled_deeper,
 };
 #[cfg(debug_assertions)]
 use super::leak_check::{check_arg_ref_allocs, check_ref_leaks};
@@ -302,6 +302,7 @@ pub(super) fn run_scan_phase(
         tuple_claimants: super::tuple_members::tuple_claimants_in(orig_code, orig_vars, data),
         view_backing: HashMap::default(),
         construction_backing: HashMap::default(),
+        arm_backings: HashMap::default(),
         bind_backing: HashMap::default(),
         join_holders: HashMap::default(),
         witness_aliases: HashMap::default(),
@@ -581,7 +582,8 @@ pub(super) fn run_scan_phase(
     // loop).  A copy that moves its source's release keeps the loop's early seed.
     crate::data::checkpoint_def("scopes/scan/loop-copies", data, d_nr);
     let loop_copies = loop_self_stopping_copies(orig_code, &function, data);
-    scopes.per_path_pairs = per_path_handoffs(orig_code)
+    let refilled = refilled_deeper(orig_code, &function);
+    scopes.per_path_pairs = per_path_handoffs(orig_code, &refilled)
         .into_iter()
         .chain(loop_copies)
         .filter(|&(dst, src)| per_path_stops(&function, data, dst, src).is_some())
@@ -604,7 +606,7 @@ pub(super) fn run_scan_phase(
     // `(u16::MAX, source)` beside the `Set` pairs above, so the collector keeps the source out of
     // the static set, and the scan sets the source's flag where the copy runs.
     crate::data::checkpoint_def("scopes/scan/handoffs", data, d_nr);
-    for src in arm_container_handoffs(orig_code, &function, data) {
+    for src in arm_container_handoffs(orig_code, &function, data, &refilled) {
         scopes.per_path_pairs.insert((u16::MAX, src));
         scopes.mint_handoff_flag(&mut function, src);
     }
@@ -840,7 +842,7 @@ pub(super) fn run_scan_phase(
     super::capture_builds::insert_lift_let_go(&mut code, &function, data, &scopes.lift_let_go);
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     data.set_body(d_nr, function);
     crate::data::checkpoint_def("scopes/scan/checks", data, d_nr);
     // The locals the exit sweep passes over because their store moved on: to a bind, or (a closure
@@ -851,8 +853,8 @@ pub(super) fn run_scan_phase(
         .collect();
     #[cfg(debug_assertions)]
     check_ref_leaks(
-        &data.definitions[d_nr as usize].code,
-        &data.definitions[d_nr as usize].variables,
+        &data.bodies[d_nr as usize].code,
+        &data.bodies[d_nr as usize].variables,
         data,
         &data.definitions[d_nr as usize].name.clone(),
         &data.definitions[d_nr as usize].returned.clone(),
@@ -861,14 +863,14 @@ pub(super) fn run_scan_phase(
     );
     #[cfg(debug_assertions)]
     check_arg_ref_allocs(
-        &data.definitions[d_nr as usize].code,
-        &data.definitions[d_nr as usize].variables,
+        &data.bodies[d_nr as usize].code,
+        &data.bodies[d_nr as usize].variables,
         &data.definitions[d_nr as usize].name.clone(),
     );
     #[cfg(debug_assertions)]
     check_text_return(
-        &data.definitions[d_nr as usize].code,
-        &data.definitions[d_nr as usize].variables,
+        &data.bodies[d_nr as usize].code,
+        &data.bodies[d_nr as usize].variables,
         &data.definitions[d_nr as usize].name.clone(),
         &data.definitions[d_nr as usize].returned.clone(),
         data,
@@ -879,7 +881,7 @@ pub(super) fn run_scan_phase(
     let late: HashSet<u16> = if crate::keys::late_owner_rescan_off() {
         HashSet::default()
     } else {
-        let vars = &data.definitions[d_nr as usize].variables;
+        let vars = &data.bodies[d_nr as usize].variables;
         scopes
             .skipped_viewers
             .iter()
@@ -890,9 +892,7 @@ pub(super) fn run_scan_phase(
             .collect()
     };
     for (v_nr, scope) in scopes.var_scope {
-        data.definitions[d_nr as usize]
-            .variables
-            .set_scope(v_nr, scope);
+        data.bodies[d_nr as usize].variables.set_scope(v_nr, scope);
     }
     (written_out, late)
 }
@@ -1308,7 +1308,7 @@ pub(crate) fn var_mentions_in(node: &Value) -> HashMap<u16, usize> {
 ///
 /// Which attribute is the buffer is `Definition::hidden_return_buffer_attr`'s question; this
 /// resolves it to the slot the body actually assigns.
-pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Data) -> Option<u16> {
+pub(crate) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Data) -> Option<u16> {
     let def = data.def(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
     let v = function.var(def.attributes().get(idx)?.var_name());
@@ -1441,9 +1441,10 @@ fn literal_owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> boo
         Value::Var(x) => *x == v || copied_whole(*x, vars),
         Value::Call(d, _) => {
             let def = data.def(*d);
+            let def_body = data.body(*d);
             def.name == "OpNullRefSentinel"
                 || (def.name.starts_with("n_")
-                    && (def.code != Value::Null || data.bodied_elsewhere.contains(d)))
+                    && (def_body.code != Value::Null || data.bodied_elsewhere.contains(d)))
         }
         // loft#3293 — a choice owns where every arm of it does: each arm's store is the
         // local's, and an arm's literal is moved out of its buffer as one bound directly is.
@@ -1500,7 +1501,8 @@ fn bound_by_every_arm(n: &Value) -> Option<u16> {
 /// to null behind it: the local is an ordinary owner, each rebind frees what it displaces, and
 /// no pairing with the buffer (its exit compare, its displacement veto, its self-read lift) is
 /// made.  A local with another kind of bind — a projection (`k = h.u`, a view, `@FR-B-View`),
-/// a `??` that lends, a branch with such an arm — keeps the pairing, as does a local bound once,
+/// a `??` that lends, a branch with such an arm, or with one a temp of its own releases
+/// (`witness::has_an_arm_that_names_its_argument`) — keeps the pairing, as does a local bound once,
 /// which keeps the buffer's store reuse across passes.  Decided before the scan because the scan's own type
 /// of the local says whether it owns only after its last bind is read.
 ///
@@ -1537,7 +1539,8 @@ fn literal_moves_in(
         if let Value::Set(v, rhs) = n.unspan()
             && (w.candidate)(*v)
         {
-            let owning = literal_owning_bind(rhs, *v, vars, data);
+            let owning = literal_owning_bind(rhs, *v, vars, data)
+                && !super::witness::has_an_arm_that_names_its_argument(rhs, data);
             let path = w.path.clone();
             let e = w.binds.entry(*v).or_insert((path, 0, true));
             // loft#2688, `(B-Scope)` — a bind outside the block of the local's first bind starts

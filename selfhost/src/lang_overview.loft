@@ -7,10 +7,6 @@
 // pages under `~/.loft/doc`, which every editor can open and follow the links of.
 use catalogue;
 use doc_page;
-use el;
-use el_dispatch;
-use lang_buffer;
-use lil_api_surface;
 use lil_lock;
 use lil_install;
 use lil_registry_cache;
@@ -46,7 +42,12 @@ pub fn shelf() -> Shelf {
   o.offline = true;
   got = lil_install::load_index(o, true);
   if got.problem != "" { return Shelf { libs: [], problem: got.problem, index: json_null() }; }
-  Shelf { libs: site_libs::libraries(got.index, lil_registry_cache::cache_in(o.home), o.running), problem: "", index: got.index }
+  shelf_of(got.index, o.home, o.running)
+}
+
+// The libraries of `index`, with what is installed under `home`.
+pub fn shelf_of(index: JsonValue, home: text, running: text) -> Shelf {
+  Shelf { libs: site_libs::libraries(index, lil_registry_cache::cache_in(home), running), problem: "", index: index }
 }
 
 fn installed() -> vector<lil_registry_cache::Installed> { lil_registry_cache::installed_in(lil_registry_cache::cache_in(lil_registry_cache::home())) }
@@ -122,7 +123,7 @@ fn shelves(all: const vector<site_libs::Library>) -> vector<text> {
   out
 }
 
-// ── What one type can do ──
+// ── What one type can do (found by `lang_caps`) ──
 
 pub struct Operator { pub signs: text, pub signature: text }
 
@@ -131,59 +132,6 @@ pub struct Caps {
   pub operators: vector<Operator>,
   pub index: text,
   pub meets: vector<text>,
-}
-
-fn signs_of(form: text) -> text {
-  match form {
-    "compare" => "<=>  <  <=  >  >=",
-    "plus" => "+  +=",
-    "minus" => "-  -=",
-    "times" => "*  *=",
-    "divided_by" => "/  /=",
-    "remainder" => "%  %=",
-    "negate" => "-x",
-    "next" => "for e in x",
-    "to_text" => "\"{{x}}\"",
-    _ => if form.starts_with("to_") { "x as {form[3..form.size()]}" } else { form }
-  }
-}
-
-fn index_forms(e: el::El, name: text, d: integer) -> text {
-  match name {
-    "vector" => "v[i] an element · v[a..b] a slice",
-    "text" => "s[i] one character · s[a..b] a slice (byte offsets)",
-    "hash" | "sorted" | "index" | "spatial" | "trie" => "c[key] the record with that key",
-    _ => {
-      x = el::def(e, d);
-      if (x.def_type == el::DT_STRUCT || x.def_type == el::DT_ENUM) && x.source != el::STD_SOURCE {
-        "none — a type of its own reads an element through a named method (@F114)"
-      } else {
-        "none"
-      }
-    }
-  }
-}
-
-pub fn capabilities(e: el::El, name: text) -> Caps? {
-  d = el::def_nr(e, name);
-  if name == "" || d < 0 { return null; }
-  if ![el::DT_STRUCT, el::DT_ENUM, el::DT_TYPE].contains(el::def(e, d).def_type) { return null; }
-  head = "t_{name.size()}{name}_";
-  c = Caps { name: name, operators: [], index: index_forms(e, name, d), meets: [] };
-  for x in e.b.data.definitions {
-    if x.def_type == el::DT_INTERFACE {
-      if !x.name.starts_with("__") && el_dispatch::meets(e, x#index, d) && !c.meets.contains(x.name) { c.meets += [x.name]; }
-      continue;
-    }
-    if !x.operator_form || x.def_type != el::DT_FUNCTION || !x.name.starts_with(head) { continue; }
-    rest = x.name[head.size()..x.name.size()];
-    if rest.starts_with("#") { rest = rest[1..rest.size()]; }
-    form = rest.split('#')[0] ?? rest;
-    signature = "operator {form}{lil_api_surface::signature(e.b, x#index, "fn")}";
-    if len([for o in c.operators if o.signature == signature { 1 }]) == 0 { c.operators += [Operator { signs: signs_of(form), signature: signature }]; }
-  }
-  c.meets.sort();
-  c
 }
 
 const EQUALITY = "compare by value — a record field by field; no type redefines them";
@@ -272,13 +220,13 @@ pub fn entry_text(e: const catalogue::Entry) -> text {
   "@{e.tag} — {e.title}\n\n{catalogue::plain(catalogue::blocks(e.body), WIDTH)}\nFull text: {catalogue::page(e)}\n{run}"
 }
 
-// `:doc <query>`: a feature, then what the program has by that name, then a library or its function.
-pub fn doc(all: const vector<catalogue::Entry>, cards: const vector<lang_buffer::Card>, query: text) -> text {
+// `:doc <query>`: a feature, then `own`, what the program has by that name, then a library or its function.
+pub fn doc(all: const vector<catalogue::Entry>, own: text, query: text) -> text {
   entries = found(all, query);
   if len(entries) > 0 { return [for e in entries { entry_text(e) }].join("\n"); }
-  if len(cards) > 0 { return [for c in cards { "{catalogue::item(c.signature, c.doc, WIDTH)}  — {c.place}:{c.line}\n\n" }].join(""); }
+  if own != "" { return own; }
   s = shelf();
-  parts = query.split_text("::");
+  parts = query.split("::");
   if len(parts) == 2 {
     for l in s.libs {
       if l.name != parts[0]! || l.version == "" { continue; }

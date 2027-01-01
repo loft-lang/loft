@@ -11,6 +11,7 @@
 // function by name where its Rust trigger is present in the body; `wrapper_inline` is
 // `scope_wrapper`, the intervals and slots are `scope.loft`'s.
 
+use gen_facts;
 use ir;
 use el_ir;
 use scope_call_writes;
@@ -18,6 +19,7 @@ use scope_displaced_closure;
 use scope_pass_handover;
 use scope_returned_build;
 use scope_fn;
+use scope_copy_events;
 use ir_pass_tree;
 use scope_scan;
 use scope_scan_set;
@@ -30,6 +32,7 @@ use scope;
 use scope_pure;
 use scope_pure_reuse;
 use scope_variants;
+use scope_answer_copies;
 use binds;
 use own;
 use scope_value_struct;
@@ -58,6 +61,7 @@ use scope_move_elide;
 use scope_compact;
 use scope_host_store;
 use scope_host_result;
+use scope_lent_answer;
 use scope_rebind_place;
 use scope_null_exit;
 use scope_stored_refs;
@@ -93,6 +97,7 @@ use scope_held_answer;
 use scope_held_places;
 use store_records;
 use call_groups;
+use frame;
 
 // Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -108,7 +113,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   b.scoped = true;
   ops = scope_scan::ops_of(b);
   iops = scope::ops_of(b);
-  empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, iops);
+  empty_iv = scope::intervals(ir::NdNull, b.data.bodies[0]!.variables, iops);
   free = scope_pure::effect_free(b);
   // `@FR-C-Arms` — an arm of a `parallel` block is a function of its own, before any pass here
   // reads a body or places a release.
@@ -119,6 +124,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
   own::pin_return_classes(b, from, call_groups::on_file_circles(b));
   scope_variants::fill_value_bodies(b, from);
+  // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
+  scope_answer_copies::copy_before_releases(b, from);
   scope_variants::rewrite_program(b, from);
   // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
   scope_tuple_binds::bind_members(b, from);
@@ -157,13 +164,15 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   }
   if env_variable("LOFT_NO_BORROW_ELIDE") == null {
     for d in b.data.definitions {
-      if d.def_type == 1 && len(d.code) > 0 && d#index >= from {
+      d_body = &b.data.bodies[d#index]!;
+      if d.def_type == 1 && len(d_body.code) > 0 && d#index >= from {
         scope_move_elide::elide_borrows(b, uo, d#index);
       }
     }
   }
   for d in b.data.definitions {
-    if d.def_type == 1 && len(d.code) > 0 && d#index >= from {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == 1 && len(d_body.code) > 0 && d#index >= from {
       w = scope_move_elide::move_elide(b, uo, d#index);
       if w != "" && (elide[d#index] ?? "") == "" {
         elide[d#index] = w;
@@ -174,12 +183,13 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // read before any body is laid out (a callee laid out earlier would otherwise answer).
   program: vector<text> = [];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     why = reuse[d#index] ?? "";
     if why == "" {
       why = elide[d#index] ?? "";
     }
-    if why == "" && d.def_type == 1 && len(d.code) > 0 && d#index >= from {
-      why = program_rewrites(b, free, d.code[0]!, d.variables);
+    if why == "" && d.def_type == 1 && len(d_body.code) > 0 && d#index >= from {
+      why = program_rewrites(b, free, d_body.code[0]!, d_body.variables);
     }
     program += [why];
   }
@@ -206,6 +216,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   }
   ops.cw_done = scope_call_writes::memo_done(b);
   ops.cw_mask = scope_call_writes::memo_mask(b);
+  scope_copy_events::settle(b, ops.ev);
   vw = scope_view_walk::new_walker(b, ops.disturbed);
   ops.dmap = vw.dmap;
   ops.dstart = vw.dstart;
@@ -241,15 +252,16 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   guarded = env_variable("LOFT_STORE_GUARD") != null;
   for d_nr in order {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 || d_nr < from {
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type != 1 || len(d_body.code) == 0 || d_nr < from {
         continue;
       }
       // A join copied into a container gives its bare call arms an owner before any analysis.
-      vars = scope_fn::copy_function(d.variables);
+      vars = scope_fn::copy_function(d_body.variables);
       // `@FR-E-Place` — a held place something moves is addressed where it is used.
       standing: vector<integer> = [];
       mdist = scope_held_places::MoveDist { dmap: ops.dmap, dstart: ops.dstart, dend: ops.dend, dhas: ops.disturbs };
-      placed = scope_held_places::address_where_used(b, d_nr, d.code[0]!, vars, mdist, own::ops_of(b), standing);
+      placed = scope_held_places::address_where_used(b, d_nr, d_body.code[0]!, vars, mdist, own::ops_of(b), standing);
       // `@FR-L-CapOne` — each captured value of a rebound fn local has a name of its own.
       named = scope_value_names::one_name_per_value(b, placed, vars);
       // `@FR-L-CapOwn` — a value read after a wrapped closure took it is read by a second name.
@@ -277,7 +289,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // `@FR-G-Call` — a closure a generator reads lives as long as the handle.
       orig_code = scope_called_closures::closures_outlive_their_frames(b, orig_code, vars);
       // `@FR-L-CapKeep` — a tuple local's fn member is mirrored by a fn local of its own.
-      orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(orig_code, vars);
+      orig_code = scope_tuple_fn_mirror::name_yielded_answers(b, d_nr, orig_code, vars);
+      orig_code = scope_tuple_fn_mirror::mirror_tuple_fn_members(b, orig_code, vars);
       // `@FR-H-Drop` — a `return` of another vector releases the elements the buffer still holds.
       orig_code = scope_delivery::release_displaced(b, ops, d_nr, orig_code, vars);
       // `@FR-L-CapOwn` — a closure replaced on some paths is its name's on the others.
@@ -286,7 +299,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       stale = stale_callees(b, from, d_nr, orig_code, refused_nrs);
       // Rust reads the definition's code during a scan (`data.def(d_nr).code()`): the parsed body
       // first, then each scan's result, installed before the next.
-      installed = d.code[0]!;
+      installed = d_body.code[0]!;
       ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], [], [], installed, standing);
       installed = ph.code;
       late = ph.late;
@@ -410,26 +423,26 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       code = pr.code;
       // `@FR-R-ExitVector` (after `place_result`), then its record clause.
-      code = scope_exit_vector::rewrite(b, d, code, ph.function);
-      code = scope_exit_record::rewrite(b, d, code, ph.function);
+      code = scope_exit_vector::rewrite(b, d, d_body, code, ph.function);
+      code = scope_exit_record::rewrite(b, d, d_body, code, ph.function);
       // `@FR-R-ForwardResult` — a returned local bound from a call is built in the return buffer.
       code = scope_forward_result::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-MoveLast`'s host clause, then `@FR-R-LiteralAppend`.
-      code = scope_literal_host::rewrite(b, d, code, ph.function, d.code[0]!, d.variables, d_nr: d_nr, reach_set_ref: ref_reach);
-      code = scope_literal_append::rewrite(b, d, code, ph.function);
+      code = scope_literal_host::rewrite(b, d, d_body, code, ph.function, d_body.code[0]!, d_body.variables, d_nr: d_nr, reach_set_ref: ref_reach);
+      code = scope_literal_append::rewrite(b, d, d_body, code, ph.function);
       // `@FR-R-ReturnField`.
-      code = scope_return_field::rewrite(b, d, code, ph.function);
+      code = scope_return_field::rewrite(b, d, d_body, code, ph.function);
       // `@FR-R-Rebind` (after `return_field`, refused above where it would fire), on the body as
       // it stands: the oracle it asks reads the definition's own code.
       if scope_rebind_place::has_site(b, d, code) {
-        parse_code: vector<ir::Node> = [for c in d.code { c }];
-        parse_fn = scope_fn::copy_function(d.variables);
-        b.data.definitions[d_nr].variables = ph.function;
-        b.data.definitions[d_nr].code = [code];
+        parse_code: vector<ir::Node> = [for c in d_body.code { c }];
+        parse_fn = scope_fn::copy_function(d_body.variables);
+        b.data.bodies[d_nr].variables = ph.function;
+        b.data.bodies[d_nr].code = [code];
         rb = scope_rebind_place::rewrite(b, d_nr, code, ph.function, refused_nrs);
         if rb.why != "" {
-          b.data.definitions[d_nr].code = parse_code;
-          b.data.definitions[d_nr].variables = parse_fn;
+          b.data.bodies[d_nr].code = parse_code;
+          b.data.bodies[d_nr].variables = parse_fn;
           refused += ["{d.name}: {rb.why}"];
           refused_nrs += [d_nr];
           continue;
@@ -438,7 +451,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       // `@FR-N-Road`'s null-arm clause — a `-> vector<T>?` function's null exit answers its
       // buffer marked absent.
-      code = scope_null_exit::rewrite(b, d, code, ph.function);
+      code = scope_null_exit::rewrite(b, d, d_body, code, ph.function);
       // `@FR-R-Const` (after `rebind_place`).
       code = scope_const_fn::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-CopyView` (after `return_field`, `rebind_place` and `const_fn`, refused above
@@ -455,23 +468,23 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // `@FR-R-VecCopy` (after `repeat_run`, refused above where it would fire).
       code = scope_vec_copy::rewrite(b, d, code, ph.function);
       // `@FR-R-SliceArg`'s range clause, then `@FR-R-SliceInto`.
-      code = scope_slice_text::rewrite(b, d, code, ph.function);
-      code = scope_slice_into::rewrite(b, d, code, ph.function);
+      code = scope_slice_text::rewrite(b, d, d_body, code, ph.function);
+      code = scope_slice_into::rewrite(b, d, d_body, code, ph.function);
       // `@FR-R-Wrapper` — decided last, so every rewrite above sees the IR it saw before.
       code = scope_wrapper::rewrite(b, code);
-      b.data.definitions[d_nr].variables = ph.function;
-      b.data.definitions[d_nr].code = [code];
+      b.data.bodies[d_nr].variables = ph.function;
+      b.data.bodies[d_nr].code = [code];
       if guarded { scope_confinement::tell_late(code, ph.function, ops.free_ref, ops.get_field, d.name); }
       // `compute_function_intervals`, `assign_function_slots`.
-      f = &b.data.definitions[d_nr].variables;
+      f = &b.data.bodies[d_nr].variables;
       if f == null {
         continue;
       }
       iv = scope::intervals(code, f, iops);
       ivs_out[d_nr] = iv;
-      scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f), b.open_world);
+      scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f), b.open_world, gen_facts::stopped_slots(b.data, d_nr));
       zcode = scope::zero_var_size(code);
-      b.data.definitions[d_nr].code = [zcode];
+      b.data.bodies[d_nr].code = [zcode];
       scope_view_walk::clear_pd_memo(vw);
       settled[d_nr] = true;
     }
@@ -509,6 +522,17 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       relayout_host_result(b, hs, ivs_out);
     }
     relayout_host_result(b, hd, ivs_out);
+  }
+  // `@FR-R-LentAnswer` — an answer inside an argument is handed up as a view where the caller only
+  // reads it: decided on every body's settled IR, with every release in place.
+  for lt in scope_lent_answer::rewrite_program(b, from, settled) {
+    for _ in len(settled)..len(b.data.definitions) {
+      settled += [true];
+    }
+    for _ in len(ivs_out)..len(b.data.definitions) {
+      ivs_out += [empty_iv];
+    }
+    relayout_host_result(b, lt, ivs_out);
   }
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
   // last of its names to let go, decided by store identity at each let-go point.
@@ -567,6 +591,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
+  lay_out_closure_frames(b, from, settled, ivs_out);
   own::unpin_return_classes(b, from, call_groups::self_callers(b, from));
   if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
     store_records::populate_store_facts(b, from, settled);
@@ -624,10 +649,11 @@ fn reaches_refused(b: ir::Bundle, from: integer, d_nr: integer, c: integer, refu
       return true;
     }
     xd = b.data.definitions[x];
-    if xd == null || xd!.def_type != 1 || x < from || len(xd!.code) == 0 {
+    xd_body = b.data.bodies[x];
+    if xd == null || xd!.def_type != 1 || x < from || len(xd_body!.code) == 0 {
       continue;
     }
-    callees(xd!.code[0]!, todo);
+    callees(xd_body!.code[0]!, todo);
   }
   false
 }
@@ -671,10 +697,51 @@ fn settled_rewrites(b: ir::Bundle, code: ir::Node, f: ir::Function) -> text {
   w.why
 }
 
+// `@FR-H-Free` — lay out again the frame of each function where a closure record's local shares its slot
+// with a local that lives beside it: the passes above read record locals where they place a release,
+// later than the body the first layout saw.  A record local dead by that layout lent its slot to the
+// record a write displaces, so the two compared equal and the displaced one was never released
+// (loft#3470).  Every other frame stays as it was laid out.
+fn lay_out_closure_frames(b: ir::Bundle, from: integer, settled: vector<boolean>, ivs_out: &vector<scope::Intervals>) {
+  if env_variable("LOFT_NO_RECORD_FRAME_LAYOUT") != null {
+    return;
+  }
+  for d_nr in from..len(b.data.definitions) {
+    d = b.data.bodies[d_nr]!;
+    if !(settled[d_nr] ?? false) || len(d.code) == 0 {
+      continue;
+    }
+    records: vector<integer> = [for x in d.variables.variables if scope_capture_builds::is_record_local(d.variables, x#index) { x#index }];
+    if len(records) > 0 && record_shares_a_live_slot(d.variables, scope::intervals(scope::zero_var_size(d.code[0]!), d.variables, scope::ops_of(b)), records) {
+      relayout_host_result(b, d_nr, ivs_out);
+    }
+  }
+}
+
+// Does a closure record's local share stack bytes with a local that is live beside it?
+fn record_shares_a_live_slot(f: ir::Function, iv: scope::Intervals, records: vector<integer>) -> boolean {
+  for r in records {
+    rv = f.variables[r]!;
+    rw = frame::width(rv.type_def[0] ?? ir::TyVoid, false);
+    if rv.stack_pos == 65535 || iv.first_def[r]! == scope::NO_DEF || rw == 0 {
+      continue;
+    }
+    for w in f.variables {
+      ww = frame::width(w.type_def[0] ?? ir::TyVoid, false);
+      if w#index != r && w.stack_pos != 65535 && iv.first_def[w#index]! != scope::NO_DEF && ww > 0
+        && rv.stack_pos < w.stack_pos + ww && w.stack_pos < rv.stack_pos + rw
+        && iv.first_def[r]! <= iv.last_use[w#index]! && iv.first_def[w#index]! <= iv.last_use[r]! {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 fn relayout_host_result(b: ir::Bundle, d_nr: integer, ivs_out: &vector<scope::Intervals>) {
   hiops = scope::ops_of(b);
-  hcode = scope::zero_var_size(b.data.definitions[d_nr]!.code[0]!);
-  hf = &b.data.definitions[d_nr].variables;
+  hcode = scope::zero_var_size(b.data.bodies[d_nr]!.code[0]!);
+  hf = &b.data.bodies[d_nr].variables;
   if hf == null {
     return;
   }
@@ -682,6 +749,6 @@ fn relayout_host_result(b: ir::Bundle, d_nr: integer, ivs_out: &vector<scope::In
   if d_nr < len(ivs_out) {
     ivs_out[d_nr] = hiv;
   }
-  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf), b.open_world);
-  b.data.definitions[d_nr].code = [scope::zero_var_size(hcode)];
+  scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf), b.open_world, gen_facts::stopped_slots(b.data, d_nr));
+  b.data.bodies[d_nr].code = [scope::zero_var_size(hcode)];
 }

@@ -182,7 +182,7 @@ fn scalar_var(f: ir::Function, w: integer) -> boolean {
 }
 
 // `Frame::readers_of`: `var` and every variable that views it, directly or through another view.
-pub fn readers_of(b: ir::Bundle, def: ir::Definition, var: integer) -> vector<boolean> {
+pub fn readers_of(b: ir::Bundle, def: ir::Body, var: integer) -> vector<boolean> {
   readers_in(b, def.variables, def.code[0] ?? ir::NdNull, var)
 }
 
@@ -255,7 +255,6 @@ fn opt_walk(v: ir::Node, f: fn(ir::Node)) {
 // ---- the pass ----------------------------------------------------------------------------
 
 struct Pass {
-  b: ir::Bundle,
   f: ir::Function,
   var: integer,
   uses: vector<boolean>,
@@ -288,21 +287,21 @@ fn takes_snapshot(p: Pass, name: text, args: vector<ir::Node>) -> boolean {
   (name == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) || (name == "OpAppendVector" && names_prefix(p, arg_at(args, 0), "__vsnap_"))
 }
 
-fn is_scaffold(p: Pass, n: ir::Node) -> boolean {
+fn is_scaffold(b: ir::Bundle, p: Pass, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr, args } => {
-      name = def_name(p.b, def_nr);
-      releases_first_arg(p.b, def_nr) || takes_snapshot(p, name, args) || (name == "OpDatabase" && names_prefix(p, arg_at(args, 0), "__disp_"))
+      name = def_name(b, def_nr);
+      releases_first_arg(b, def_nr) || takes_snapshot(p, name, args) || (name == "OpDatabase" && names_prefix(p, arg_at(args, 0), "__disp_"))
     },
     NdSet { var: w, inner } => {
       name = if w >= 0 && w < len(p.f.variables) { own::label_of(p.f.variables[w]!) } else { "" };
-      name.starts_with("__hoff_") || name.starts_with("__disp_") || name.starts_with("__vsnap_") || (match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_name(p.b, def_nr) == "OpNullRefSentinel", _ => false })
+      name.starts_with("__hoff_") || name.starts_with("__disp_") || name.starts_with("__vsnap_") || (match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_name(b, def_nr) == "OpNullRefSentinel", _ => false })
     },
     NdIf { cond, t, f } => {
-      if claimant_disarm(p, cond, t, f) {
+      if claimant_disarm(b, p, cond, t, f) {
         return true;
       }
-      is_guard(p, cond, t, f) && scaffold_or_null(p, t) && scaffold_or_null(p, f) && (has_release(p, t) || has_release(p, f))
+      is_guard(b, p, cond, t, f) && scaffold_or_null(b, p, t) && scaffold_or_null(b, p, f) && (has_release(b, p, t) || has_release(b, p, f))
     },
     NdBlock { block } => {
       ops = block[0].operators;
@@ -310,7 +309,7 @@ fn is_scaffold(p: Pass, n: ir::Node) -> boolean {
         return false;
       }
       for o in ops {
-        if !is_scaffold(p, loop_shape::unspan(o)) {
+        if !is_scaffold(b, p, loop_shape::unspan(o)) {
           return false;
         }
       }
@@ -321,7 +320,7 @@ fn is_scaffold(p: Pass, n: ir::Node) -> boolean {
         return false;
       }
       for o in items {
-        if !is_scaffold(p, loop_shape::unspan(o)) {
+        if !is_scaffold(b, p, loop_shape::unspan(o)) {
           return false;
         }
       }
@@ -331,10 +330,10 @@ fn is_scaffold(p: Pass, n: ir::Node) -> boolean {
   }
 }
 
-fn claimant_disarm(p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
+fn claimant_disarm(b: ir::Bundle, p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
   match loop_shape::unspan(cond) {
     NdCall { def_nr, args } => {
-      if def_name(p.b, def_nr) != "OpDistinctStore" || len(args) != 2 {
+      if def_name(b, def_nr) != "OpDistinctStore" || len(args) != 2 {
         return false;
       }
       if !(loop_shape::unspan(args[1]!) is NdTupleGet) || !(loop_shape::unspan(t) is NdNull) {
@@ -342,7 +341,7 @@ fn claimant_disarm(p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean
       }
       a = match loop_shape::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
       match loop_shape::unspan(f) {
-        NdSet { var: s, inner } => a >= 0 && a == s && (match loop_shape::unspan(inner) { NdCall { def_nr: d2, args: _ } => def_name(p.b, d2) == "OpNullRefSentinel", _ => false }),
+        NdSet { var: s, inner } => a >= 0 && a == s && (match loop_shape::unspan(inner) { NdCall { def_nr: d2, args: _ } => def_name(b, d2) == "OpNullRefSentinel", _ => false }),
         _ => false,
       }
     },
@@ -350,20 +349,20 @@ fn claimant_disarm(p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean
   }
 }
 
-fn scaffold_or_null(p: Pass, n: ir::Node) -> boolean {
+fn scaffold_or_null(b: ir::Bundle, p: Pass, n: ir::Node) -> boolean {
   node = loop_shape::unspan(n);
-  (node is NdNull) || is_scaffold(p, node)
+  (node is NdNull) || is_scaffold(b, p, node)
 }
 
-fn is_guard(p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
+fn is_guard(b: ir::Bundle, p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
   match loop_shape::unspan(cond) {
     NdCall { def_nr, args } => {
-      name = def_name(p.b, def_nr);
+      name = def_name(b, def_nr);
       if name == "OpDistinctStore" {
         for a in args {
           match loop_shape::unspan(a) {
             NdVar { n: w } => {
-              if read(p, w) && !releases(p, t, w) && !releases(p, f, w) {
+              if read(p, w) && !releases(b, p, t, w) && !releases(b, p, f, w) {
                 return false;
               }
             },
@@ -379,12 +378,12 @@ fn is_guard(p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
   }
 }
 
-fn has_release(p: Pass, n: ir::Node) -> boolean {
+fn has_release(b: ir::Bundle, p: Pass, n: ir::Node) -> boolean {
   hit = [false];
   opt_walk(n, fn(m: ir::Node) {
     match m {
       NdCall { def_nr, args } => {
-        if releases_first_arg(p.b, def_nr) || takes_snapshot(p, def_name(p.b, def_nr), args) {
+        if releases_first_arg(b, def_nr) || takes_snapshot(p, def_name(b, def_nr), args) {
           hit[0] = true;
         }
       },
@@ -394,12 +393,12 @@ fn has_release(p: Pass, n: ir::Node) -> boolean {
   hit[0]!
 }
 
-fn releases(p: Pass, n: ir::Node, w: integer) -> boolean {
+fn releases(b: ir::Bundle, p: Pass, n: ir::Node, w: integer) -> boolean {
   hit = [false];
   opt_walk(n, fn(m: ir::Node) {
     match m {
       NdCall { def_nr, args } => {
-        if releases_first_arg(p.b, def_nr) && len(args) > 0 && (match loop_shape::unspan(args[0]!) { NdVar { n: x } => x == w, _ => false }) {
+        if releases_first_arg(b, def_nr) && len(args) > 0 && (match loop_shape::unspan(args[0]!) { NdVar { n: x } => x == w, _ => false }) {
           hit[0] = true;
         }
       },
@@ -409,16 +408,16 @@ fn releases(p: Pass, n: ir::Node, w: integer) -> boolean {
   hit[0]!
 }
 
-fn seq(p: Pass, ops: vector<ir::Node>, after: boolean) -> boolean {
+fn seq(b: ir::Bundle, p: Pass, ops: vector<ir::Node>, after: boolean) -> boolean {
   live = after;
   for i in rev(0..len(ops)) {
-    live = before(p, ops[i]!, live);
+    live = before(b, p, ops[i]!, live);
   }
   live
 }
 
-fn before_part(p: Pass, node: ir::Node, after: boolean) -> boolean {
-  r = before(p, node, after);
+fn before_part(b: ir::Bundle, p: Pass, node: ir::Node, after: boolean) -> boolean {
+  r = before(b, p, node, after);
   r
 }
 
@@ -436,12 +435,12 @@ fn holds_target(p: Pass, node: ir::Node) -> boolean {
 }
 
 // `Pass::before`: liveness before `node`, given liveness after it.
-fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
+fn before(b: ir::Bundle, p: Pass, node: ir::Node, after: boolean) -> boolean {
   if p.target > 0 && dc_id(node) == p.target {
     p.found = if after { 2 } else { 1 };
   }
   n = loop_shape::unspan(node);
-  if is_scaffold(p, n) {
+  if is_scaffold(b, p, n) {
     // A scaffold reads nothing: a site inside it has the liveness after it.
     if p.target > 0 && env_variable("LOFT_NO_SCAFFOLD_SITE") == null && holds_target(p, node) {
       p.found = if after { 2 } else { 1 };
@@ -451,32 +450,32 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
   match n {
     NdVar { n: w } => read(p, w) || after,
     NdTupleGet { var, idx: _ } => read(p, var) || after,
-    NdSet { var: w, inner } => before_part(p, inner, if w == p.var { false } else { after }),
+    NdSet { var: w, inner } => before_part(b, p, inner, if w == p.var { false } else { after }),
     NdCall { def_nr, args } => {
-      if def_name(p.b, def_nr) == "OpDatabase" && len(args) > 0 && (match loop_shape::unspan(args[0]!) { NdVar { n: v } => v == p.var, _ => false }) {
+      if def_name(b, def_nr) == "OpDatabase" && len(args) > 0 && (match loop_shape::unspan(args[0]!) { NdVar { n: v } => v == p.var, _ => false }) {
         return false;
       }
-      seq(p, args, after)
+      seq(b, p, args, after)
     },
     NdCallRef { var: w, args } => {
-      live = seq(p, args, after);
+      live = seq(b, p, args, after);
       read(p, w) || live
     },
-    NdBlock { block } => seq(p, block[0].operators, after),
-    NdInsert { items } => seq(p, items, after),
-    NdTuple { items } => seq(p, items, after),
-    NdParallel { arms } => seq(p, arms, after),
+    NdBlock { block } => seq(b, p, block[0].operators, after),
+    NdInsert { items } => seq(b, p, items, after),
+    NdTuple { items } => seq(b, p, items, after),
+    NdParallel { arms } => seq(b, p, arms, after),
     NdIf { cond, t, f } => {
-      lt = before(p, t, after);
-      lf = before(p, f, after);
-      before_part(p, cond, lt || lf)
+      lt = before(b, p, t, after);
+      lf = before(b, p, f, after);
+      before_part(b, p, cond, lt || lf)
     },
     NdLoop { block } => {
       header = false;
       for _ in 0..4 {
         p.exits += [after];
         p.headers += [header];
-        entry = seq(p, block[0].operators, header);
+        entry = seq(b, p, block[0].operators, header);
         p.exits = p.exits[0..len(p.exits) - 1];
         p.headers = p.headers[0..len(p.headers) - 1];
         if entry == header {
@@ -491,9 +490,9 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
       for _ in 0..4 {
         p.exits += [after];
         p.headers += [header];
-        l = before(p, init, header);
-        l = before(p, next, l);
-        entry = before(p, create, l);
+        l = before(b, p, init, header);
+        l = before(b, p, next, l);
+        entry = before(b, p, create, l);
         p.exits = p.exits[0..len(p.exits) - 1];
         p.headers = p.headers[0..len(p.headers) - 1];
         if entry == header {
@@ -511,10 +510,10 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
       depth = len(p.headers) - 1 - k;
       if depth >= 0 { p.headers[depth]! } else { after }
     },
-    NdReturn { inner } => before_part(p, inner, false),
-    NdDrop { inner } => before_part(p, inner, after),
-    NdYield { inner } => before_part(p, inner, after),
-    NdTuplePut { var, idx: _, inner } => before_part(p, inner, read(p, var) || after),
+    NdReturn { inner } => before_part(b, p, inner, false),
+    NdDrop { inner } => before_part(b, p, inner, after),
+    NdYield { inner } => before_part(b, p, inner, after),
+    NdTuplePut { var, idx: _, inner } => before_part(b, p, inner, read(p, var) || after),
     _ => after,
   }
 }
@@ -522,7 +521,7 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
 // `Frame::read_after` (`itself` false) and `read_itself_after` (true) at the statement whose DC
 // ID is `site`: -1 unreached, 0 not read again, 1 read on some path.  The C's deferred copy
 // reads it (@FR-R-DeferredCopy): it moves only the views read after a copy point.
-pub fn read_after(b: ir::Bundle, def: ir::Definition, site: integer, var: integer, itself: boolean) -> integer {
+pub fn read_after(b: ir::Bundle, def: ir::Body, site: integer, var: integer, itself: boolean) -> integer {
   read_after_in(b, def.variables, def.code[0] ?? ir::NdNull, site, var, itself)
 }
 
@@ -530,14 +529,17 @@ pub fn read_after(b: ir::Bundle, def: ir::Definition, site: integer, var: intege
 pub fn read_after_in(b: ir::Bundle, f: ir::Function, code: ir::Node, site: integer, var: integer, itself: boolean) -> integer {
   count = len(f.variables);
   uses: vector<boolean> = if itself { [for i in 0..count { i == var }] } else { readers_in(b, f, code, var) };
-  p = Pass { b: b, f: f, var: var, uses: uses, target: site, exits: [], headers: [], found: 0 };
-  _ = before(p, code, false);
+  p = Pass { f: f, var: var, uses: uses, target: site, exits: [], headers: [], found: 0 };
+  _ = before(b, p, code, false);
   if p.found == 0 { -1 } else if p.found == 1 { 0 } else { 1 }
 }
 
 // A copy of a value of type `d` takes a lease rather than
 // being refused.
 pub fn leases_whole(b: ir::Bundle, d: integer) -> boolean {
+  if !type_hooks::any_copy_hook(b) {
+    return false;
+  }
   r = type_hooks::copy_reach(b, ir::TyReference { n: d, dep: [] });
   r.leases && !r.refused
 }

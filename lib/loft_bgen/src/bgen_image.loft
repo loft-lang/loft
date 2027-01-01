@@ -21,8 +21,10 @@ use lower;
 use types;
 use frame;
 use bgen;
+use bgen_tuple;
 use consts;
 use crt;
+use yield_hand;
 
 // The stream and each definition's start in it, one more entry for its end; `why` says what
 // stopped the writer where it wrote none.
@@ -183,6 +185,52 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
   out.scopes = t2.scopes;
   out.stores = t2.stores;
   out
+}
+
+// Does definition `d` need a larger frame than there is (`frame::most`) for the values its expressions
+// hold while they run, beside its variables?  A compiled program is refused for it as an interpreted
+// one is.  Only the writer counts it exactly, and is asked only where a sum over the tree can pass the
+// most.
+pub fn holds_too_much(b: ir::Bundle, d: integer, natives: vector<text>) -> boolean {
+  if !coded(b, d) { return false; }
+  def_body = b.data.bodies[d]!;
+  if def_body.code[0] == null { return false; }
+  // (Three quarters: the writer keeps a few values more than the tree has.)
+  held = frame::needed(def_body.variables) + values_held(b, def_body.variables, def_body.code[0]!);
+  if held < frame::most() * 3 / 4 { return false; }
+  why: vector<text> = [""];
+  starts: vector<u32> = [for _ in 0..len(b.data.definitions) + 1 { 0 }];
+  bytes = bgen::function(b, bgen::oracle(b), d, starts, natives, why);
+  bytes == null && why[0] == bgen::TOO_LARGE
+}
+
+// The stack every node of `n` would take, were all of them held at once.
+fn values_held(b: ir::Bundle, fun: ir::Function, n: const ir::Node) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => values_held(b, fun, inner),
+    NdVar { n } => frame::stepped(frame::width(fun.variables[n]?.type_def[0] ?? ir::TyVoid, true)),
+    NdCall { def_nr, args } => frame::stepped(frame::width(b.data.definitions[def_nr]?.returned[0] ?? ir::TyVoid, true)) + all_held(b, fun, args),
+    NdCallRef { var: _, args } => 24 + all_held(b, fun, args),
+    NdInsert { items } => all_held(b, fun, items),
+    NdTuple { items } => all_held(b, fun, items),
+    NdParallel { arms } => all_held(b, fun, arms),
+    NdBlock { block } => all_held(b, fun, block[0]!.operators),
+    NdLoop { block } => all_held(b, fun, block[0]!.operators),
+    NdSet { var: _, inner } => values_held(b, fun, inner),
+    NdReturn { inner } => values_held(b, fun, inner),
+    NdDrop { inner } => values_held(b, fun, inner),
+    NdYield { inner } => values_held(b, fun, inner),
+    NdTuplePut { var: _, idx: _, inner } => values_held(b, fun, inner),
+    NdIf { cond, t, f } => values_held(b, fun, cond) + values_held(b, fun, t) + values_held(b, fun, f),
+    NdIter { var: _, create, next, init } => values_held(b, fun, create) + values_held(b, fun, next) + values_held(b, fun, init),
+    _ => 24,
+  }
+}
+
+fn all_held(b: ir::Bundle, fun: ir::Function, all: const vector<ir::Node>) -> integer {
+  sum = 0;
+  for n in all { sum += values_held(b, fun, n); }
+  sum
 }
 
 // The functions `which` of `b` written behind a stream that ends before `from`, for an image that numbers
@@ -351,6 +399,24 @@ pub fn tables(b: ir::Bundle, img: ir::RunImage) {
       store_insts += [orig, mask, d#index];
     }
   }
+  // `@FR-L-CapOwn` — a call that hands a closure over reaches the owning version of whichever
+  // function the slot holds, or that function where its body cannot own it (`scope_by_value`).
+  handed: vector<integer> = [];
+  for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == 1 && len(d_body.code) > 0 {
+      binds::handed_masks(d_body.code[0]!, handed);
+    }
+  }
+  if len(handed) > 0 {
+    for d in b.data.definitions {
+      if d.def_type == 1 && !d.name.contains("@") && (match binds::base(d.returned[0] ?? ir::TyVoid) { TyFunction => true, _ => false }) {
+        for m in handed {
+          store_insts += [d#index, m, binds::owning_instance(b, d#index, m)];
+        }
+      }
+    }
+  }
   img.types = b.types;
   img.store_insts = store_insts;
   img.ops = ops;
@@ -389,8 +455,11 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     return component_call(b, name);
   }
   def = b.data.definitions[def_nr]!;
-  if def.c_sig == "" || !bgen::body_null(def) {
-    return "";
+  def_body = b.data.bodies[def_nr]!;
+  // (A `#native` without a symbol of its own has the name of its definition; one with a symbol may share it with
+  // the function of the library that calls it.)
+  if !bgen::body_null(def_body) || def.c_sig == "" {
+    return component_call(b, name);
   }
   why = "";
   sig = c_signature::parse(def.c_symbol, def.c_sig, c_signature::host(), why) ?? return "";
@@ -447,7 +516,7 @@ fn trace_name_of(d: ir::Definition) -> text {
   if d.def_type != 1 {
     return "";
   }
-  if d.name.starts_with("t_") {
+  if d.name.starts_with("t_") || d.name.starts_with("i_") {
     return ir::reader_name_of_key(d.name);
   }
   if !d.name.starts_with("n_") {
@@ -510,29 +579,31 @@ pub fn install(b: ir::Bundle, img: ir::RunImage, natives: vector<text>, st: Stre
   img.fnrefs = fnrefs(b);
   img.code = st.code;
   img.starts = st.starts;
-  img.lines = st.lines;
+  img.lines = with_declarations(b, st);
+}
+
+// The line table with an entry at the start of each function that has none of its own, naming its
+// declaration: a one-line lambda, whose fault is told at that line.
+fn with_declarations(b: ir::Bundle, st: Stream) -> vector<u32> {
+  out: vector<u32> = [];
+  k = 0;
+  for def in b.data.definitions {
+    from = (st.starts[def#index] ?? 0) as integer;
+    end = (st.starts[def#index + 1] ?? 0) as integer;
+    if end <= from { continue; }
+    if ((st.lines[k] ?? end) as integer) >= end && def.position.line > 0 {
+      out += [from as u32, def.position.line as u32];
+    }
+    #decreases len(st.lines) - k
+    while k + 1 < len(st.lines) && ((st.lines[k] ?? 0) as integer) < end {
+      out += [st.lines[k] ?? 0, st.lines[k + 1] ?? 0];
+      k += 2;
+    }
+  }
+  out
 }
 
 // ── generators (`ir_store::run_image_gens`) ──
-
-// `data::holds_dbref`: a reference, or a tuple holding one anywhere.
-fn holds_dbref(t: ir::TypeT) -> boolean {
-  bs = bgen::base(t);
-  if own::is_dbref(bs) {
-    return true;
-  }
-  match bs {
-    TyTuple { elems } => {
-      for e in elems {
-        if holds_dbref(e) {
-          return true;
-        }
-      }
-      false
-    }
-    _ => false,
-  }
-}
 
 fn dbref_slot(t: ir::TypeT) -> boolean {
   own::is_dbref(t) || (t is TyIterator)
@@ -557,7 +628,8 @@ fn tuple_refs_at(elems: vector<ir::TypeT>, start: integer, out: vector<integer>)
 // One generator's frame facts (`RunGenShape`).
 fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
   def = b.data.definitions[d]!;
-  f = def.variables;
+  def_body = b.data.bodies[d]!;
+  f = def_body.variables;
   g = ir::RunGen { def: d, zone2: 0, text_args: [], ref_args: [], text_locals: [], owned_locals: [], tuple_refs: [] };
   // `@FR-G-Arg-Share`: the arguments' byte offsets, each after the stepped sizes of those before it (`def_code` /
   // `frame::position`).
@@ -597,14 +669,27 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
       if end > top {
         top = end;
       }
-      if t is TyText {
-        g.text_locals += [v.stack_pos];
+      match gen_facts::peel(t) {
+        TyText => { g.text_locals += [v.stack_pos]; },
+        TyTuple { elems } => if gen_facts::tuple_owns_text(f, v#index) && !gen_facts::stop_own_slot_off() {
+          bgen_tuple::member_texts(elems, v.stack_pos, g.text_locals);
+        },
+        _ => {}
       }
     }
     // `owned_store_local_slots`: the slots of the stores an abandoned suspended frame frees
     // (`gen_facts::owned_store_locals`, the answer the loft VM's release reads beside them).
     if owned.contains(v#index) && slot != 65535 {
       g.owned_locals += [slot];
+    }
+  }
+  // Then the members of its tuple locals (`gen_facts::stopped_members`).
+  held = gen_facts::stopped_members(b.data, d);
+  for k in 0..len(held) / 2 {
+    v = held[2 * k]!;
+    var = f.variables[v]!;
+    if var.stack_pos != 65535 {
+      g.owned_locals += [var.stack_pos + bgen_tuple::local_member_offset(f, v, held[2 * k + 1]!)];
     }
   }
   g.zone2 = top - local_start;
@@ -614,7 +699,7 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
         TyTuple { elems } => {
           any = false;
           for e in elems {
-            if holds_dbref(e) || dbref_slot(bgen::base(e)) {
+            if yield_hand::holds_dbref(e) || dbref_slot(bgen::base(e)) {
               any = true;
             }
           }
@@ -634,7 +719,8 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
 pub fn gens(b: ir::Bundle) -> vector<ir::RunGen> {
   out: vector<ir::RunGen> = [];
   for d in b.data.definitions {
-    body = match d.code[0] {
+    d_body = &b.data.bodies[d#index]!;
+    body = match d_body.code[0] {
       null => false,
       NdNull => false,
       _ => true,
@@ -732,6 +818,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
   }
   out: vector<ir::RunFnRef> = [];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 {
       continue;
     }
@@ -775,7 +862,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
         _ => {}
       }
     }
-    body = match d.code[0] {
+    body = match d_body.code[0] {
       null => false,
       NdNull => false,
       _ => true,
@@ -1025,7 +1112,7 @@ fn worker_input_code(def: ir::Definition) -> integer {
 
 pub fn workers(b: ir::Bundle) -> vector<ir::RunWorker> {
   defs: vector<integer> = [];
-  for d in b.data.definitions {
+  for d in b.data.bodies {
     if len(d.code) > 0 {
       walk_workers(b, d.code[0]!, defs);
     }

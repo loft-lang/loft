@@ -120,14 +120,15 @@ pub fn worker_calls_parent_write_deep(b: ir::Bundle, worker_d_nr: integer) -> te
 // worker's name is put in front of it.
 fn worker_chain(b: ir::Bundle, d: integer, w: DeepWalk) -> text {
   def = &b.data.definitions[d]!;
-  if (def.code[0] ?? ir::NdNull) is NdNull {
+  def_body = &b.data.bodies[d]!;
+  if (def_body.code[0] ?? ir::NdNull) is NdNull {
     return "";
   }
   write_taint = visible_param_bits(def, 0);
   closure_taint = visible_param_bits(def, 1);
-  links = collect_refvar_links(def, b);
+  links = collect_refvar_links(def_body, b);
   walk_root_of(w);
-  walk_deep_parent_write(def.code[0]!, b, d, write_taint, closure_taint, links, w)
+  walk_deep_parent_write(def_body.code[0]!, b, d, write_taint, closure_taint, links, w)
 }
 
 // The header fact, its entries apart by `ENTRY_END`, key and chain by `KEY_END`.
@@ -147,13 +148,14 @@ pub fn par_write_facts(b: ir::Bundle) -> vector<text> {
 
 fn par_write_fact(b: ir::Bundle, d: integer, w: DeepWalk) -> text {
   def = &b.data.definitions[d]!;
-  if !binds::is_loft_defined(def) {
+  def_body = &b.data.bodies[d]!;
+  if !binds::is_loft_defined(def, def_body) {
     return "";
   }
   entries: vector<text> = [];
   add_chain(entries, "W", worker_chain(b, d, w));
-  links = collect_refvar_links(def, b);
-  code = def.code[0]!;
+  links = collect_refvar_links(def_body, b);
+  code = def_body.code[0]!;
   walk_root_of(w);
   add_chain(entries, "n", walk_deep_parent_write(code, b, d, 0, 0, links, w));
   for a in def.attributes {
@@ -307,7 +309,7 @@ fn par_link_repoints(b: ir::Bundle, f: ir::Function, v: integer, rhs: ir::Node) 
 }
 
 // collect_refvar_links (`@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint`)
-fn walk_collect_links(node: ir::Node, def: ir::Definition, b: ir::Bundle, links: &vector<LinkRow>) {
+fn walk_collect_links(node: ir::Node, def: ir::Body, b: ir::Bundle, links: &vector<LinkRow>) {
   match node {
     NdSpan { inner: sub } => { walk_collect_links(sub, def, b, links); },
     NdCall { args: kids } => for kid in kids { walk_collect_links(kid, def, b, links); },
@@ -346,7 +348,7 @@ fn walk_collect_links(node: ir::Node, def: ir::Definition, b: ir::Bundle, links:
   }
 }
 
-fn collect_refvar_links(def: ir::Definition, b: ir::Bundle) -> vector<LinkRow> {
+fn collect_refvar_links(def: ir::Body, b: ir::Bundle) -> vector<LinkRow> {
   links: vector<LinkRow> = [];
   walk_collect_links(def.code[0] ?? ir::NdNull, def, b, links);
   links
@@ -452,25 +454,25 @@ pub fn accessor_root_var(v: ir::Node, b: ir::Bundle) -> integer {
 }
 
 // captured_param_viewed_by
-fn captured_param_viewed_by(def: ir::Definition, links: vector<LinkRow>, root: integer, tainted_attrs: integer) -> text {
+fn captured_param_viewed_by(def: ir::Definition, def_body: ir::Body, links: vector<LinkRow>, root: integer, tainted_attrs: integer) -> text {
   if tainted_attrs == 0 || root < 0 {
     return "";
   }
   stack: vector<integer> = [root];
   seen: vector<integer> = [];
-  limit = scope_fn::count(def.variables) + 32;
+  limit = scope_fn::count(def_body.variables) + 32;
   for _ in 0..limit {
     if len(stack) == 0 {
       break;
     }
     v = stack[-1]!;
     stack = stack[..-1];
-    if seen.contains(v) || v < 0 || v >= scope_fn::count(def.variables) {
+    if seen.contains(v) || v < 0 || v >= scope_fn::count(def_body.variables) {
       continue;
     }
     seen += [v];
-    if scope_fn::is_argument(def.variables, v) {
-      vname = scope_fn::name(def.variables, v);
+    if scope_fn::is_argument(def_body.variables, v) {
+      vname = scope_fn::name(def_body.variables, v);
       matched_attr = -1;
       for a in def.attributes {
         if a.name == vname {
@@ -485,14 +487,14 @@ fn captured_param_viewed_by(def: ir::Definition, links: vector<LinkRow>, root: i
         if (ma.name == "__closure" || (!ma.hidden && !starts_with(own::attr_label(ma), "__"))) && (tainted_attrs & bit_of(matched_attr)) != 0 {
           return vname;
         }
-      } else if !starts_with(scope_fn::fn_label(def.variables, v), "__") && tainted_attrs != 0 {
+      } else if !starts_with(scope_fn::fn_label(def_body.variables, v), "__") && tainted_attrs != 0 {
         return vname;
       }
       continue;
     }
     // A text local holds its own bytes, whatever its text was read from.
-    if !(scope_fn::base(scope_fn::tp(def.variables, v)) is TyText) {
-      for dv in scope_fn::deps(def.variables, v) {
+    if !(scope_fn::base(scope_fn::tp(def_body.variables, v)) is TyText) {
+      for dv in scope_fn::deps(def_body.variables, v) {
         if !seen.contains(dv) {
           stack += [dv];
         }
@@ -507,32 +509,32 @@ fn captured_param_viewed_by(def: ir::Definition, links: vector<LinkRow>, root: i
   ""
 }
 
-fn expr_tainted_param(expr: ir::Node, def: ir::Definition, links: vector<LinkRow>, b: ir::Bundle, tainted_attrs: integer) -> text {
+fn expr_tainted_param(expr: ir::Node, def: ir::Definition, def_body: ir::Body, links: vector<LinkRow>, b: ir::Bundle, tainted_attrs: integer) -> text {
   if tainted_attrs == 0 {
     return "";
   }
   root = accessor_root_var(expr, b);
   if root >= 0 {
-    return captured_param_viewed_by(def, links, root, tainted_attrs);
+    return captured_param_viewed_by(def, def_body, links, root, tainted_attrs);
   }
   match expr {
-    NdSpan { inner } => expr_tainted_param(inner, def, links, b, tainted_attrs),
+    NdSpan { inner } => expr_tainted_param(inner, def, def_body, links, b, tainted_attrs),
     NdBlock { block } => {
       ops = block[0]!.operators;
-      if len(ops) == 0 { "" } else { expr_tainted_param(ops[-1]!, def, links, b, tainted_attrs) }
+      if len(ops) == 0 { "" } else { expr_tainted_param(ops[-1]!, def, def_body, links, b, tainted_attrs) }
     },
     NdInsert { items } => {
-      if len(items) == 0 { "" } else { expr_tainted_param(items[-1]!, def, links, b, tainted_attrs) }
+      if len(items) == 0 { "" } else { expr_tainted_param(items[-1]!, def, def_body, links, b, tainted_attrs) }
     },
     NdIf { t, f } => {
-      rt = expr_tainted_param(t, def, links, b, tainted_attrs);
-      if rt != "" { rt } else { expr_tainted_param(f, def, links, b, tainted_attrs) }
+      rt = expr_tainted_param(t, def, def_body, links, b, tainted_attrs);
+      if rt != "" { rt } else { expr_tainted_param(f, def, def_body, links, b, tainted_attrs) }
     },
     _ => {
       mentioned: vector<integer> = [];
       collect_mentioned_vars(expr, mentioned);
       for mv in mentioned {
-        found = captured_param_viewed_by(def, links, mv, tainted_attrs);
+        found = captured_param_viewed_by(def, def_body, links, mv, tainted_attrs);
         if found != "" {
           return found;
         }
@@ -542,8 +544,8 @@ fn expr_tainted_param(expr: ir::Node, def: ir::Definition, links: vector<LinkRow
   }
 }
 
-fn arg_may_alias_tainted(arg: ir::Node, def: ir::Definition, links: vector<LinkRow>, b: ir::Bundle, tainted_attrs: integer) -> boolean {
-  expr_tainted_param(arg, def, links, b, tainted_attrs) != ""
+fn arg_may_alias_tainted(arg: ir::Node, def: ir::Definition, def_body: ir::Body, links: vector<LinkRow>, b: ir::Bundle, tainted_attrs: integer) -> boolean {
+  expr_tainted_param(arg, def, def_body, links, b, tainted_attrs) != ""
 }
 
 fn first_arg_is_untainted(args: vector<ir::Node>, current_fn: integer, links: vector<LinkRow>, b: ir::Bundle, tainted_attrs: integer) -> boolean {
@@ -555,7 +557,8 @@ fn first_arg_is_untainted(args: vector<ir::Node>, current_fn: integer, links: ve
     return false;
   }
   def = b.data.definitions[current_fn]!;
-  captured_param_viewed_by(def, links, v, tainted_attrs) == ""
+  def_body = b.data.bodies[current_fn]!;
+  captured_param_viewed_by(def, def_body, links, v, tainted_attrs) == ""
 }
 
 fn raw_write_to_captured(callee: integer, args: vector<ir::Node>, current_fn: integer, links: vector<LinkRow>, b: ir::Bundle, tainted_attrs: integer) -> text {
@@ -573,7 +576,8 @@ fn raw_write_to_captured(callee: integer, args: vector<ir::Node>, current_fn: in
     return "";
   };
   def = b.data.definitions[current_fn]!;
-  expr_tainted_param(target, def, links, b, tainted_attrs)
+  def_body = b.data.bodies[current_fn]!;
+  expr_tainted_param(target, def, def_body, links, b, tainted_attrs)
 }
 
 fn callref_parent_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>) -> text {
@@ -581,10 +585,11 @@ fn callref_parent_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, 
     return "";
   }
   def = b.data.definitions[current_fn]!;
+  def_body = b.data.bodies[current_fn]!;
   has_fn_sig = false;
   param_tps: vector<ir::TypeT> = [];
-  if target >= 0 && target < scope_fn::count(def.variables) {
-    match scope_fn::base(scope_fn::tp(def.variables, target)) {
+  if target >= 0 && target < scope_fn::count(def_body.variables) {
+    match scope_fn::base(scope_fn::tp(def_body.variables, target)) {
       TyFunction { args: ps } => {
         has_fn_sig = true;
         param_tps = ps;
@@ -594,11 +599,11 @@ fn callref_parent_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, 
   }
   for a in args {
     can_alias = if has_fn_sig && a#index < len(param_tps) { param_can_alias_store(param_tps[a#index]!) } else { true };
-    if can_alias && arg_may_alias_tainted(a, def, links, b, write_taint) {
+    if can_alias && arg_may_alias_tainted(a, def, def_body, links, b, write_taint) {
       return " calls a function value with captured state";
     }
   }
-  if captured_param_viewed_by(def, links, target, closure_taint) != "" {
+  if captured_param_viewed_by(def, def_body, links, target, closure_taint) != "" {
     return " calls a captured function value";
   }
   ""
@@ -614,18 +619,19 @@ WALK_SNAPSHOTS = ["n_hash_sorted", "n_hash_unsorted", "n_radix_sorted", "n_trie_
 // the captured state goes to.
 fn callref_arm_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, current_fn: integer, write_taint: integer, links: vector<LinkRow>, visited: DeepWalk) -> text {
   def = b.data.definitions[current_fn]!;
+  def_body = b.data.bodies[current_fn]!;
   mask = 0;
   for a in args {
-    if arg_may_alias_tainted(a, def, links, b, write_taint) {
+    if arg_may_alias_tainted(a, def, def_body, links, b, write_taint) {
       mask = mask | bit_of(a#index);
     }
   }
-  shape: vector<ir::TypeT> = match scope_fn::base(scope_fn::tp(def.variables, target)) { TyFunction { args: ps } => ps, _ => [] };
+  shape: vector<ir::TypeT> = match scope_fn::base(scope_fn::tp(def_body.variables, target)) { TyFunction { args: ps } => ps, _ => [] };
   if mask == 0 {
     return "";
   }
   values: vector<integer> = [];
-  for d in b.data.definitions {
+  for d in b.data.bodies {
     if len(d.code) > 0 {
       taken_as_values(d.code[0]!, values);
     }
@@ -633,8 +639,9 @@ fn callref_arm_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, cur
   values.sort();
   for f in values {
     callee = b.data.definitions[f]!;
+    callee_body = b.data.bodies[f]!;
     shown: vector<ir::Attribute> = [for a in callee.attributes if !a.hidden { a }];
-    if len(shown) != len(shape) || len(callee.code) == 0 {
+    if len(shown) != len(shape) || len(callee_body.code) == 0 {
       continue;
     }
     fits = true;
@@ -654,7 +661,7 @@ fn callref_arm_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, cur
     if !enter(visited, f, mask, 0) {
       continue;
     }
-    if walk_deep_parent_write(callee.code[0]!, b, f, tainted, 0, collect_refvar_links(callee, b), visited, arm: true) != "" {
+    if walk_deep_parent_write(callee_body.code[0]!, b, f, tainted, 0, collect_refvar_links(callee_body, b), visited, arm: true) != "" {
       return " calls a function value that writes captured state";
     }
   }
@@ -703,23 +710,24 @@ pub fn arm_write_refusals(b: ir::Bundle, from: integer) -> vector<ArmWrite> {
   out: vector<ArmWrite> = [];
   for d in from..len(b.data.definitions) {
     own_def = b.data.definitions[d]!;
+    own_def_body = b.data.bodies[d]!;
     arms: vector<ir::Node> = [];
-    if len(own_def.code) > 0 {
-      collect_arms(own_def.code[0]!, arms);
+    if len(own_def_body.code) > 0 {
+      collect_arms(own_def_body.code[0]!, arms);
     }
     if len(arms) == 0 {
       continue;
     }
     file = own_def.position.file;
     first_line = own_def.position.line;
-    links = collect_refvar_links(own_def, b);
+    links = collect_refvar_links(own_def_body, b);
     for arm in arms {
-      as_written = scope_fn::copy_function(b.data.definitions[d]!.variables);
+      as_written = scope_fn::copy_function(b.data.bodies[d]!.variables);
       vars = scope_fn::copy_function(as_written);
       for v in enclosing_locals(arm) {
         vars.variables[v].argument = true;
       }
-      b.data.definitions[d].variables = vars;
+      b.data.bodies[d].variables = vars;
       statements = match scope_fn::unspan(arm) { NdBlock { block } => block[0]!.operators, _ => [arm] };
       at = first_line;
       chain = "";
@@ -736,7 +744,7 @@ pub fn arm_write_refusals(b: ir::Bundle, from: integer) -> vector<ArmWrite> {
           break;
         }
       }
-      b.data.definitions[d].variables = as_written;
+      b.data.bodies[d].variables = as_written;
       if chain != "" {
         out += [ArmWrite { file: file, line: at, message: "an arm of this `parallel` block{chain} — an arm runs over its own copy of what is around it, so the write would be lost: write a copy made in the arm, or make the change before or after the block" }];
       }
@@ -783,6 +791,7 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
     return "";
   }
   callee_def = b.data.definitions[callee]!;
+  callee_def_body = b.data.bodies[callee]!;
   pur = callee_def.purity;
   // 1 = Pure, 2 = HostIo, 3 = Prng, 4 = Io, 5 = ParentWrite, 6 = ParCall, 0 = Unknown
   if pur == 1 || pur == 2 || pur == 3 || pur == 4 || pur == 6 {
@@ -799,8 +808,9 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
       root = accessor_root_var(args[0]!, b);
       if root >= 0 {
         def = b.data.definitions[current_fn]!;
-        nm0 = captured_param_viewed_by(def, links, root, write_taint);
-        nm = if nm0 != "" { nm0 } else { scope_fn::name(def.variables, root) };
+        def_body = b.data.bodies[current_fn]!;
+        nm0 = captured_param_viewed_by(def, def_body, links, root, write_taint);
+        nm = if nm0 != "" { nm0 } else { scope_fn::name(def_body.variables, root) };
         return " writes captured `{nm}`";
       }
     }
@@ -809,7 +819,7 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
   // A callee placed from its header answers from the chains its body gave, one per tainted
   // parameter.
   placed = own::placed_fact(b, callee, FACT);
-  callee_body = callee_def.code[0] ?? ir::NdNull;
+  callee_body = callee_def_body.code[0] ?? ir::NdNull;
   if placed == null && (callee_body is NdNull) {
     return "";
   }
@@ -817,14 +827,15 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
   next_c = 0;
   if current_fn >= 0 && current_fn < len(b.data.definitions) && len(callee_def.attributes) > 0 {
     from_def = b.data.definitions[current_fn]!;
+    from_def_body = b.data.bodies[current_fn]!;
     for attr in callee_def.attributes {
       i = attr#index;
       atp = attr.typedef[0] ?? ir::TyVoid;
       if !attr.hidden && !starts_with(own::attr_label(attr), "__") && param_can_alias_store(atp) && i < len(args) {
-        if arg_may_alias_tainted(args[i]!, from_def, links, b, write_taint) {
+        if arg_may_alias_tainted(args[i]!, from_def, from_def_body, links, b, write_taint) {
           next_w = next_w | bit_of(i);
         }
-        if arg_may_alias_tainted(args[i]!, from_def, links, b, closure_taint) {
+        if arg_may_alias_tainted(args[i]!, from_def, from_def_body, links, b, closure_taint) {
           next_c = next_c | bit_of(i);
         }
       }
@@ -837,10 +848,10 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
     return "";
   }
   if !enter(visited, callee, next_w, next_c) {
-    at = visited.entries[callee, next_w, next_c]?.at ?? -1;
+    at = visited.entries[callee, next_w, next_c].at ?? -1;
     if at >= 0 {
       if at < visited.low { visited.low = at; }
-    } else if (visited.entries[callee, next_w, next_c]?.partial ?? -1) == visited.walk {
+    } else if (visited.entries[callee, next_w, next_c].partial ?? -1) == visited.walk {
       visited.low = 0;
     }
     return "";
@@ -851,7 +862,7 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
   visited.low = NOT_STOPPED;
   visited.entries[callee, next_w, next_c].at = depth;
   chain = if placed == null {
-    callee_links = collect_refvar_links(callee_def, b);
+    callee_links = collect_refvar_links(callee_def_body, b);
     walk_deep_parent_write(callee_body, b, callee, next_w, next_c, callee_links, visited, arm: arm)
   } else if placed! == own::ABSENT {
     ""
@@ -915,8 +926,9 @@ fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, w
     NdSet { var: v, inner: rhs } => {
       if write_taint != 0 && current_fn >= 0 && current_fn < len(b.data.definitions) {
         def = b.data.definitions[current_fn]!;
-        if v >= 0 && v < scope_fn::count(def.variables) && (scope_fn::base(scope_fn::tp(def.variables, v)) is TyRefVar) && !scope_fn::link_set_repoints(b, def.variables, v, rhs) {
-          cvar = captured_param_viewed_by(def, links, v, write_taint);
+        def_body = b.data.bodies[current_fn]!;
+        if v >= 0 && v < scope_fn::count(def_body.variables) && (scope_fn::base(scope_fn::tp(def_body.variables, v)) is TyRefVar) && !scope_fn::link_set_repoints(b, def_body.variables, v, rhs) {
+          cvar = captured_param_viewed_by(def, def_body, links, v, write_taint);
           if cvar != "" {
             return " writes captured `{cvar}`";
           }
@@ -937,10 +949,11 @@ fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, w
         return "";
       }
       def = b.data.definitions[current_fn]!;
+      def_body = b.data.bodies[current_fn]!;
       for cname in closure_written_at(b, fd, visited) {
-        for cv in 0..scope_fn::count(def.variables) {
-          if scope_fn::name(def.variables, cv) == cname {
-            cvar = captured_param_viewed_by(def, links, cv, write_taint);
+        for cv in 0..scope_fn::count(def_body.variables) {
+          if scope_fn::name(def_body.variables, cv) == cname {
+            cvar = captured_param_viewed_by(def, def_body, links, cv, write_taint);
             if cvar != "" {
               return " builds a closure that writes captured `{cvar}`";
             }
@@ -977,12 +990,12 @@ struct ClosureWrittenScan {
   every: boolean,
 }
 
-fn walk_closure_written(b: ir::Bundle, def: ir::Definition, links: vector<LinkRow>, clos_taint: integer, visited: DeepWalk, node: ir::Node, sc: ClosureWrittenScan) {
+fn walk_closure_written(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, links: vector<LinkRow>, clos_taint: integer, visited: DeepWalk, node: ir::Node, sc: ClosureWrittenScan) {
   if sc.every {
     return;
   }
   match node {
-    NdSpan { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
+    NdSpan { inner } => walk_closure_written(b, def, def_body, links, clos_taint, visited, inner, sc),
     NdFnRef { def_nr: nd, var: nc } => {
       if nc != 65535 && nc >= 0 && nd >= 0 {
         sc.nested += [nd];
@@ -991,15 +1004,16 @@ fn walk_closure_written(b: ir::Bundle, def: ir::Definition, links: vector<LinkRo
     NdCall { def_nr: f, args } => {
       if f >= 0 && f < len(b.data.definitions) && binds::loft_defined(b, f) {
         callee = &b.data.definitions[f]!;
+        callee_body = &b.data.bodies[f]!;
         // `@FR-C-Arms` — a callee placed from its header answers from the chains its body gave.
         placed = own::placed_fact(b, f, FACT);
         for a in args {
           k = a#index;
-          if !sc.every && k < len(callee.attributes) && !callee.attributes[k]!.hidden && param_can_alias_store(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) && arg_may_alias_tainted(a, def, links, b, clos_taint) {
+          if !sc.every && k < len(callee.attributes) && !callee.attributes[k]!.hidden && param_can_alias_store(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) && arg_may_alias_tainted(a, def, def_body, links, b, clos_taint) {
             writes = if placed != null {
               if placed! == own::ABSENT { "" } else { placed_chain(placed!, bit_of(k), 0) }
             } else {
-              walk_deep_parent_write(callee.code[0] ?? ir::NdNull, b, f, bit_of(k), 0, collect_refvar_links(callee, b), visited)
+              walk_deep_parent_write(callee_body.code[0] ?? ir::NdNull, b, f, bit_of(k), 0, collect_refvar_links(callee_body, b), visited)
             };
             if writes != "" {
               sc.every = true;
@@ -1008,38 +1022,38 @@ fn walk_closure_written(b: ir::Bundle, def: ir::Definition, links: vector<LinkRo
         }
       }
       for c in args {
-        walk_closure_written(b, def, links, clos_taint, visited, c, sc);
+        walk_closure_written(b, def, def_body, links, clos_taint, visited, c, sc);
       }
     },
     NdCallRef { args } => {
       for a in args {
-        if arg_may_alias_tainted(a, def, links, b, clos_taint) {
+        if arg_may_alias_tainted(a, def, def_body, links, b, clos_taint) {
           sc.every = true;
         }
       }
       for c in args {
-        walk_closure_written(b, def, links, clos_taint, visited, c, sc);
+        walk_closure_written(b, def, def_body, links, clos_taint, visited, c, sc);
       }
     },
-    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
-    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
-    NdInsert { items } => { for c in items { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
-    NdTuple { items } => { for c in items { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
-    NdParallel { arms } => { for c in arms { walk_closure_written(b, def, links, clos_taint, visited, c, sc); } },
-    NdSet { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
-    NdReturn { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
-    NdDrop { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
-    NdYield { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
-    NdTuplePut { inner } => walk_closure_written(b, def, links, clos_taint, visited, inner, sc),
+    NdBlock { block } => if len(block) > 0 { for c in block[0]!.operators { walk_closure_written(b, def, def_body, links, clos_taint, visited, c, sc); } },
+    NdLoop { block } => if len(block) > 0 { for c in block[0]!.operators { walk_closure_written(b, def, def_body, links, clos_taint, visited, c, sc); } },
+    NdInsert { items } => { for c in items { walk_closure_written(b, def, def_body, links, clos_taint, visited, c, sc); } },
+    NdTuple { items } => { for c in items { walk_closure_written(b, def, def_body, links, clos_taint, visited, c, sc); } },
+    NdParallel { arms } => { for c in arms { walk_closure_written(b, def, def_body, links, clos_taint, visited, c, sc); } },
+    NdSet { inner } => walk_closure_written(b, def, def_body, links, clos_taint, visited, inner, sc),
+    NdReturn { inner } => walk_closure_written(b, def, def_body, links, clos_taint, visited, inner, sc),
+    NdDrop { inner } => walk_closure_written(b, def, def_body, links, clos_taint, visited, inner, sc),
+    NdYield { inner } => walk_closure_written(b, def, def_body, links, clos_taint, visited, inner, sc),
+    NdTuplePut { inner } => walk_closure_written(b, def, def_body, links, clos_taint, visited, inner, sc),
     NdIf { cond, t, f } => {
-      walk_closure_written(b, def, links, clos_taint, visited, cond, sc);
-      walk_closure_written(b, def, links, clos_taint, visited, t, sc);
-      walk_closure_written(b, def, links, clos_taint, visited, f, sc);
+      walk_closure_written(b, def, def_body, links, clos_taint, visited, cond, sc);
+      walk_closure_written(b, def, def_body, links, clos_taint, visited, t, sc);
+      walk_closure_written(b, def, def_body, links, clos_taint, visited, f, sc);
     },
     NdIter { create, next, init } => {
-      walk_closure_written(b, def, links, clos_taint, visited, create, sc);
-      walk_closure_written(b, def, links, clos_taint, visited, next, sc);
-      walk_closure_written(b, def, links, clos_taint, visited, init, sc);
+      walk_closure_written(b, def, def_body, links, clos_taint, visited, create, sc);
+      walk_closure_written(b, def, def_body, links, clos_taint, visited, next, sc);
+      walk_closure_written(b, def, def_body, links, clos_taint, visited, init, sc);
     },
     _ => {}
   }
@@ -1050,6 +1064,7 @@ fn closure_written_at(b: ir::Bundle, lambda: integer, visited: DeepWalk) -> vect
     return [];
   }
   def = &b.data.definitions[lambda]!;
+  def_body = &b.data.bodies[lambda]!;
   rec = def.closure_record;
   clos_attr = -1;
   for a in def.attributes {
@@ -1065,11 +1080,11 @@ fn closure_written_at(b: ir::Bundle, lambda: integer, visited: DeepWalk) -> vect
   }
   captures: vector<text> = [for ca in b.data.definitions[rec]!.attributes { ca.name }];
   clos_taint = bit_of(clos_attr);
-  links = collect_refvar_links(def, b);
+  links = collect_refvar_links(def_body, b);
   out: vector<text> = [for cap in captures if len([for mc in def.mutated_captures if mc.name == cap || mc.name == scope_fn::spelled(cap) { 1 }]) > 0 { cap }];
   sc = ClosureWrittenScan { nested: [], every: false };
-  if len(def.code) > 0 {
-    walk_closure_written(b, def, links, clos_taint, visited, def.code[0]!, sc);
+  if len(def_body.code) > 0 {
+    walk_closure_written(b, def, def_body, links, clos_taint, visited, def_body.code[0]!, sc);
   }
   if sc.every {
     leave(visited, lambda);

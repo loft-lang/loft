@@ -171,8 +171,10 @@ static void loft_tls_pem(const unsigned char *p, size_t n, void (*each)(void *, 
     loft_tls_buf der = { 0, 0, 0 };
     char name[128] = "";
     size_t off = 0;
-    while (off < n) {
-        off += br_pem_decoder_push(&pc, p + off, n - off);
+    /* (The decoder ends an object at its line end, which the last line of a text may lack: one follows it.) */
+    while (off <= n) {
+        size_t took = off < n ? br_pem_decoder_push(&pc, p + off, n - off) : br_pem_decoder_push(&pc, "\n", 1);
+        off += took;
         switch (br_pem_decoder_event(&pc)) {
         case BR_PEM_BEGIN_OBJ:
             snprintf(name, sizeof name, "%s", br_pem_decoder_name(&pc));
@@ -183,7 +185,7 @@ static void loft_tls_pem(const unsigned char *p, size_t n, void (*each)(void *, 
             if (der.n) each(ctx, name, der.p, der.n);
             break;
         case BR_PEM_ERROR:
-            off = n;
+            off = n + 1;
             break;
         default:
             break;

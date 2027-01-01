@@ -635,6 +635,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     }
     return emit_tests_of_placed(b, st, runtime_text, tests, []);
   }
+  main_body = b.data.bodies[mi]!;
   shipped = ship || ir::shipped_units();
   max_depth = if shipped { 0 } else { MAX_CALL_DEPTH };
   split = !shipped && b.target == ir::HOST && (per_file::c_units_asked() || (st.per_file && per_file::active()));
@@ -686,7 +687,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   }
   if answer != "" { post += "loft_free_ref(cx, loft_main_answer); "; }
   call = "{{ {pre}{answer}{main_c}({cgen_w::cx_args(args)}); {post}}}";
-  if split || !empty_body(main.code) {
+  if split || !empty_body(main_body.code) {
     keep: vector<text> = [];
     a = if st.per_file && split {
       callable = cgen_unit::per_file_roots(b, st, mi, main.source);
@@ -700,15 +701,17 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       return refuse(a.refused);
     }
     bind = bind_tables();
-    if a.written.find("static const uint32_t loft_ntypes =") != null {
+    if has_decl_line(a.written, "static const uint32_t loft_ntypes =") {
       bind = bind.replace("    loft_warn_logger = loft_log_warn;\n", "    loft_warn_logger = loft_log_warn;\n    loft_T = loft_types;\n    loft_T_n = loft_ntypes;\n");
     }
     // A unit that binds a lazy store hands the runtime its drivers.
-    if a.written.find("static const loft_lazy_driver loft_lazy_driver_table[]") != null {
+    if has_decl_line(a.written, "static const loft_lazy_driver loft_lazy_driver_table[]") {
       bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
     }
     prog_body = cgen_tidy::tidy_unit("{a.written}{bind}");
-    cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_body}");
+    if cgen_wide_ledger::active() {
+      cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_body}");
+    }
     unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
     unit += entry(b.target, anchor, call, runs_programs(b));
@@ -720,12 +723,18 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   empty_function(b, main, decls, bodies);
   written = "{cgen_clibs::tables(b, st, [])}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
   prog_empty = cgen_tidy::tidy_unit(written);
-  cgen_wide_ledger::write(b, [mi], "{cgen_tidy::RUNTIME_END}{prog_empty}");
+  if cgen_wide_ledger::active() {
+    cgen_wide_ledger::write(b, [mi], "{cgen_tidy::RUNTIME_END}{prog_empty}");
+  }
   out = "{unit_defines(shipped, b.target)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   out += entry(b.target, anchor, call, runs_programs(b));
   // The finished program names what it uses: what nothing names is not written.
   Unit { code: cgen_tidy::drop_unnamed(out, cgen_tidy::RUNTIME_END), refused: "" }
+}
+
+fn has_decl_line(written: text, prefix: text) -> boolean {
+  written.starts_with(prefix) || written.find("\n{prefix}") != null
 }
 
 fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text> {
@@ -806,10 +815,10 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
     return refuse(a.refused);
   }
   bind = bind_tables();
-  if a.written.find("static const uint32_t loft_ntypes =") != null {
+  if has_decl_line(a.written, "static const uint32_t loft_ntypes =") {
     bind = bind.replace("    loft_warn_logger = loft_log_warn;\n", "    loft_warn_logger = loft_log_warn;\n    loft_T = loft_types;\n    loft_T_n = loft_ntypes;\n");
   }
-  if a.written.find("static const loft_lazy_driver loft_lazy_driver_table[]") != null {
+  if has_decl_line(a.written, "static const loft_lazy_driver loft_lazy_driver_table[]") {
     bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
   }
   prog_tests = cgen_tidy::tidy_unit("{a.written}{bind}");
@@ -926,7 +935,8 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
     out = "";
     wr = opt_writes::new_writes(b);
     for def in b.data.definitions {
-      if def.def_type == 1 && len(def.code) > 0 && def.code[0] != NdNull {
+      def_body = &b.data.bodies[def#index]!;
+      if def.def_type == 1 && len(def_body.code) > 0 && def_body.code[0] != NdNull {
         out += "[writes]\t{def.name}\t{if opt_writes::call_writes_store(b, wr, def#index) { 1 } else { 0 }}\n";
       }
     }
@@ -938,7 +948,8 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
     // the ones the unit wrote).
     out = "";
     for def in b.data.definitions {
-      if def.def_type == 1 && len(def.code) > 0 && def.code[0] != NdNull {
+      def_body = &b.data.bodies[def#index]!;
+      if def.def_type == 1 && len(def_body.code) > 0 && def_body.code[0] != NdNull {
         out += "{cgen_texts::texts_line(b, def#index)}\n";
       }
     }
@@ -949,7 +960,8 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
     calls = opt_range::new_calls();
     facts = "";
     for d in b.data.definitions {
-      if len(d.code) > 0 && d.code[0] != NdNull {
+      d_body = &b.data.bodies[d#index]!;
+      if len(d_body.code) > 0 && d_body.code[0] != NdNull {
         if name == "nn" {
           facts += "{opt_non_sentinel::nn_line(b, proof, d#index)}\n";
         } else {
@@ -964,18 +976,19 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
   }
   out = "";
   for d in b.data.definitions {
-    if len(d.code) == 0 || d.code[0] == NdNull {
+    d_body = &b.data.bodies[d#index]!;
+    if len(d_body.code) == 0 || d_body.code[0] == NdNull {
       continue;
     }
     if name == "iterations" {
-      out += "{opt_iteration::iterations_line(d, b.data.definitions)}\n";
+      out += "{opt_iteration::iterations_line(d, d_body, b.data.definitions)}\n";
       continue;
     }
     if name == "counters" {
-      out += "{loop_shape::counters_line(d, b.data.definitions)}\n";
+      out += "{loop_shape::counters_line(d, d_body, b.data.definitions)}\n";
       continue;
     }
-    line = cgen_types::shapes_line(d) ?? continue;
+    line = cgen_types::shapes_line(d, d_body) ?? continue;
     out += "{line}\n";
   }
   out

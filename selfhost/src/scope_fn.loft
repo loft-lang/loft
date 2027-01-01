@@ -146,6 +146,12 @@ pub fn is_pattern_capture(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.pattern_capture }
 }
 
+// port: `places::is_subject_temp` — is `v` the temp a `match` or an `is` reads its subject from?
+pub fn is_subject_temp(f: ir::Function, v: integer) -> boolean {
+  label = fn_label(f, v);
+  label.starts_with("_match_subj") || label.starts_with("_is_subj")
+}
+
 // `@FR-H-RefHome`, a store a stored reference names.
 pub fn is_ref_home(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
@@ -365,6 +371,17 @@ pub fn through_default(b: ir::Bundle, n: ir::Node) -> ir::Node {
 // parameter's own variable (`is_value_param_shadow`).
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   fn_label(f, v).starts_with("_") && !binds::is_value_param_shadow(f, v)
+}
+
+// `@FR-H-Drop` — does temporary `v` hold the whole list a call answers while a part of
+// it is read (`f()[0]!.l`)?  It views the call's buffer, `__ref_N`, and nothing else, so it is
+// released where its scope ends, as a local the program wrote (`v = f()`) is.
+pub fn holds_answer(f: ir::Function, v: integer) -> boolean {
+  if env_variable("LOFT_NO_ANSWER_HOLDER") != null || !fn_label(f, v).starts_with("__ref_p2_") || !(base(tp(f, v)) is TyVector) {
+    return false;
+  }
+  d = deps(f, v);
+  len(d) > 0 && len([for x in d if x >= count(f) || !fn_label(f, x).starts_with("__ref_") { 1 }]) == 0
 }
 
 // port: fn is_hidden_container (`@FR-B-Disturb`) — is `v` a container no
@@ -595,7 +612,7 @@ pub fn value_call(n: ir::Node) -> integer {
 // (loft#2984), or a generic's (`own::answers_unnamed_list`, loft#3554)?
 pub fn answers_own_list(b: ir::Bundle, n: ir::Node) -> boolean {
   value_call(n) >= 0 || match unspan(n) {
-    NdCall { def_nr } => own::answers_unnamed_list(b.data.definitions[def_nr]!),
+    NdCall { def_nr } => own::answers_unnamed_list(b.data.definitions[def_nr]!, b.data.bodies[def_nr]!),
     _ => false
   }
 }
@@ -799,6 +816,12 @@ pub fn unspan(n: ir::Node) -> ir::Node {
 }
 
 // What `n` is under its spans, read in place: `unspan(n) is …` copies the whole subtree first.
+// Does `cond` ask whether two locals hold different stores, as the compiler's own releases and
+// copies do?
+pub fn compares_stores(b: ir::Bundle, cond: ir::Node) -> boolean {
+  match unspan(cond) { NdCall { def_nr } => own::def_name(b, def_nr) == "OpDistinctStore", _ => false }
+}
+
 pub fn is_null(n: ir::Node) -> boolean {
   match n { NdSpan { inner } => is_null(inner), NdNull => true, _ => false }
 }
@@ -1064,15 +1087,67 @@ pub fn has(v: vector<integer>, x: integer) -> boolean {
   false
 }
 
-// `Data::fn_def_nr` — the definition a body belongs to: its variables carry the name as
-// written, the definition `n_<name>`; a lambda's is a made definition, which the by-name lookup
-// passes over.  -1 for none.
+fn fn_passes_on(d: ir::Definition) -> boolean {
+  d.pub_visible || d.def_type == 0
+}
+
+fn fn_bound_in(b: ir::Bundle, key: text, source: integer, public: boolean, depth: integer) -> integer {
+  for d in b.data.definitions {
+    if !d.made && d.name == key && d.source == source {
+      return if !public || fn_passes_on(d) { d#index } else { -1 };
+    }
+  }
+  if depth > 16 {
+    return -1;
+  }
+  for imp in b.data.imports {
+    if imp.into_source != source || (public && !imp.public) {
+      continue;
+    }
+    lib_key = "";
+    if imp.name == "" {
+      lib_key = key;
+    } else if key == imp.bind {
+      lib_key = imp.name;
+    } else if key == "n_{imp.bind}" {
+      lib_key = "n_{imp.name}";
+    }
+    if lib_key == "" {
+      continue;
+    }
+    d = fn_bound_in(b, lib_key, imp.lib_source, true, depth + 1);
+    if d >= 0 {
+      return d;
+    }
+  }
+  -1
+}
+
+// `Data::fn_def_nr` — the definition a body belongs to in the active source (`b.data.source`) or
+// the standard library: its variables carry the name as written, the definition `n_<name>`; a
+// lambda's is a made definition, which the by-name lookup passes over.  -1 for none.
 pub fn fn_def_nr(b: ir::Bundle, f: ir::Function) -> integer {
-  d = def_nr(b, "n_{f.name}");
+  key = if f.name.starts_with("n_") || f.name.starts_with("t_") || f.name.starts_with("Op") || f.name.starts_with("i_") { f.name } else { "n_{f.name}" };
+  d = fn_bound_in(b, key, b.data.source, false, 0);
+  if d < 0 && b.data.source != 0 {
+    for x in b.data.definitions {
+      if !x.made && x.name == key && x.source == 0 {
+        d = x#index;
+        break;
+      }
+    }
+  }
   if d < 0 {
     for df in b.data.definitions {
-      if d < 0 && df.made && df.name == "n_{f.name}" {
-        d = df#index;
+      if df.made && df.name == key && df.source == b.data.source {
+        return df#index;
+      }
+    }
+    if b.data.source != 0 {
+      for df in b.data.definitions {
+        if df.made && df.name == key && df.source == 0 {
+          return df#index;
+        }
       }
     }
   }
@@ -1187,7 +1262,7 @@ pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -
 
 // The children of every definition (`Data::children_of`: an enum's variants), those of `d` at
 // `list[start[d]..start[d + 1]]`, for a caller that asks `type_may_hold` often.
-pub struct Kids { pub start: vector<integer>, list: vector<integer> }
+pub struct Kids { pub start: vector<integer>, pub list: vector<integer> }
 
 pub fn no_kids() -> Kids {
   Kids { start: [], list: [] }
@@ -1215,7 +1290,7 @@ pub fn kids_of(b: ir::Bundle) -> Kids {
   Kids { start: start, list: list }
 }
 
-fn add_field_types(b: ir::Bundle, d: integer, work: vector<ir::TypeT>) {
+pub fn add_field_types(b: ir::Bundle, d: integer, work: vector<ir::TypeT>) {
   for a in b.data.definitions[d]!.attributes {
     if len(a.typedef) > 0 {
       work += [a.typedef[0]!];

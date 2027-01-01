@@ -66,7 +66,7 @@ fn element_read(x: Cx, w: W, node: ir::Node) -> HeldElem {
       if at < 0 {
         return no_elem();
       }
-      HeldElem { header: header, size: size, index: w.names[at]!, raw: false, ncc: "" }
+      HeldElem { header: header, size: size, index: as_index(w, E { code: w.names[at]!, kind: kind_of(w.shapes[at] ?? "") }), raw: false, ncc: "" }
     },
     _ => no_elem(),
   }
@@ -98,7 +98,7 @@ fn halts_on_null(x: Cx, stmt: ir::Node, ncr: integer) -> boolean {
         _ => false,
       };
       panics = match loop_shape::unspan(arm_value(t)) {
-        NdCall { def_nr: p, args: _ } => cgen_fn::def_name(x.b, p) == "n_panic",
+        NdCall { def_nr: p, args: _ } => p >= 0 && p < len(x.b.data.definitions) && cgen_names::runtime_name(x.b, p) == "n_panic",
         _ => false,
       };
       nothing_else = (loop_shape::unspan(arm_value(f)) is NdNull) || match loop_shape::unspan(f) {
@@ -127,7 +127,7 @@ fn held_element_bind(x: Cx, w: W, op: ir::Node) -> HeldElem {
   }
   value = match loop_shape::unspan(op) {
     NdSet { var: bound, inner } => {
-      if x.b.data.definitions[w.index]!.variables.variables[bound]!.materialised {
+      if x.b.data.bodies[w.index]!.variables.variables[bound]!.materialised {
         return no_elem();
       }
       inner
@@ -231,7 +231,8 @@ fn bind(x: Cx, w: W, r: integer, ops: vector<ir::Node>, from: integer, ind: inte
       line(w, ind, "{pa} = {addr};");
     }
     def = x.b.data.definitions[w.index]!;
-    site = "{cgen_names::original_name(def)}:{def.variables.variables[r]!.name}";
+    def_body = x.b.data.bodies[w.index]!;
+    site = "{cgen_names::original_name(def)}:{def_body.variables.variables[r]!.name}";
     line(w, ind, "LOFT_PROVED({pa} == loft_rec_ptr(cx, {rec}), {c_string(site)});");
   }
   writes = false;

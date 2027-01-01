@@ -317,8 +317,9 @@ pub(crate) fn linked_packages(data: &Data, export_set: &HashSet<u32>) -> Vec<(St
         .filter(|(_, dir)| {
             reach.iter().any(|&d| {
                 let def = data.def(d);
+                let def_body = data.body(d);
                 !def.native().is_empty()
-                    && *def.code() == crate::data::Value::Null
+                    && *def_body.code() == crate::data::Value::Null
                     && crate::file_access::is_under(def.position().file.as_str(), dir)
             })
         })

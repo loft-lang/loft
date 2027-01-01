@@ -17,6 +17,7 @@ use lang_buffer;
 use lang_construct;
 use lang_extract;
 use lang_names;
+use lang_caps;
 use lang_overview;
 use lang_tags;
 use file_uri;
@@ -183,7 +184,7 @@ fn found_wrong(s: Server, uri: text, lines: const vector<text>, d: const diagnos
   for f in d.fixes {
     for x in f.edit {
       condition = if f.condition == "" { "" } else { ",\"condition\":{said(f.condition)}" };
-      concept = (f.door.split_text(" · ")[0] ?? "").trim();
+      concept = (f.door.split(" · ")[0] ?? "").trim();
       fixes += ["{{\"title\":{said(f.title)},\"range\":{range(max(x.line - 1, 0), max(x.col - 1, 0), max(x.col - 1, 0) + x.len)},\"newText\":{said(x.text)},\"mechanical\":{f.condition == ""},\"concept\":{said(concept)}{condition}}}"];
     }
   }
@@ -295,7 +296,7 @@ fn construct(s: Server, lines: const vector<text>, line: integer, col: integer) 
   if ["op:arith", "op:compare", "op:compound"].contains(key) {
     signs = lang_construct::operator_at(l, col);
     left = l.char_slice(0, signs.from).trim_end().len();
-    caps = lang_overview::capabilities(s.read!, kind_at(s, lines, line, left));
+    caps = lang_caps::capabilities(s.read!, kind_at(s, lines, line, left));
     made = if caps == null { "" } else { lang_overview::operator_named(caps!, signs.name) };
     if made != "" { head = "```loft\n{made}\n```\n\n"; }
   }
@@ -514,7 +515,7 @@ fn overview(s: Server, id: text, params: const JsonValue) {
   if is_open(s, uri) && args.len() > 2 {
     look(s, uri);
     w = lang_buffer::word_at(lines_of(source_of(s, uri)), (args.item(1).as_long() ?? 0) + 1, (args.item(2).as_long() ?? 0) + 1);
-    if w != null { caps = lang_overview::capabilities(s.read!, w!.name); }
+    if w != null { caps = lang_caps::capabilities(s.read!, w!.name); }
   }
   o = lang_overview::site(s.root, file_uri::path_of(uri), caps);
   if o.problem != "" { refuse(id, -32603, o.problem); return; }

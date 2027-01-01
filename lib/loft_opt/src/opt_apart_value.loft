@@ -782,10 +782,11 @@ fn find(parent: vector<integer>, x: integer) -> integer {
 // go to `built_rec`/`built_len`.
 fn roles_of(b: ir::Bundle, p: ApPlan, twins: vector<integer>, d: integer, twin_mode: boolean, built_rec: vector<integer>, built_len: vector<text>) -> ApRoles {
   def = b.data.definitions[d]!;
-  nv = len(def.variables.variables);
+  def_body = b.data.bodies[d]!;
+  nv = len(def_body.variables.variables);
   rec: vector<integer> = [];
   any_rec = false;
-  for tv in def.variables.variables {
+  for tv in def_body.variables.variables {
     r = record_of(p, tv.type_def[0] ?? ir::TyVoid);
     rec += [r];
     if r >= 0 {
@@ -796,19 +797,19 @@ fn roles_of(b: ir::Bundle, p: ApPlan, twins: vector<integer>, d: integer, twin_m
     return no_roles();
   }
   rbi = ret_buffer_attr(def);
-  rb = if rbi >= 0 { var_named(def.variables, def.attributes[rbi]!.name) } else { -1 };
+  rb = if rbi >= 0 { var_named(def_body.variables, def.attributes[rbi]!.name) } else { -1 };
   if at(rec, rb) < 0 {
     rb = -1;
   }
   g = Gate { twin_mode: twin_mode, rec: rec, rb: rb, violated: [for _ in 0..nv { false }], union: [], used: [for _ in 0..nv { false }], buffer: [for _ in 0..nv { false }], written: [for _ in 0..nv { false }], profit: [for _ in 0..nv { false }], built_rec: [], built_len: [], bad_return: false };
-  for cv in def.variables.variables {
+  for cv in def_body.variables.variables {
     if cv.captured {
       violate(g, cv#index);
     }
   }
-  walk(b, p, twins, g, def.code[0]!);
+  walk(b, p, twins, g, def_body.code[0]!);
   // A parameter (not the buffer) of the record: apart only in a twin, never written.
-  for pv in def.variables.variables {
+  for pv in def_body.variables.variables {
     i = pv#index;
     if is_r(g, i) && pv.argument && i != rb {
       if !twin_mode || g.written[i]! {
@@ -855,7 +856,7 @@ fn roles_of(b: ir::Bundle, p: ApPlan, twins: vector<integer>, d: integer, twin_m
       if g.profit[vi]! {
         roles.profitable = true;
       }
-    } else if g.buffer[vi]! || !def.variables.variables[vi]!.argument {
+    } else if g.buffer[vi]! || !def_body.variables.variables[vi]!.argument {
       roles.dead[vi] = true;
     }
   }
@@ -945,8 +946,8 @@ fn candidate_types(b: ir::Bundle, cands: vector<ApLayout>, cand_of: vector<integ
   }
 }
 
-fn is_function(b: ir::Bundle, d: ir::Definition) -> boolean {
-  if d.def_type != 1 || len(d.code) == 0 || (d.code[0]! is NdNull) || placeholder_instance(b, d) {
+fn is_function(b: ir::Bundle, d: ir::Definition, d_body: ir::Body) -> boolean {
+  if d.def_type != 1 || len(d_body.code) == 0 || (d_body.code[0]! is NdNull) || placeholder_instance(b, d) {
     return false;
   }
   if len(d.returned) > 0 && (cgen_types::base(d.returned[0]!) is TyIterator) {
@@ -975,7 +976,8 @@ pub fn plan(b: ir::Bundle) -> ApPlan {
   candidate_types(b, cands, cand_of);
   functions: vector<integer> = [];
   for d in b.data.definitions {
-    if is_function(b, d) {
+    d_body = &b.data.bodies[d#index]!;
+    if is_function(b, d, d_body) {
       functions += [d#index];
     }
   }

@@ -90,7 +90,8 @@ pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> integer {
   apr = opt_apart_records::plan(b);
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || ir_pass_tree::is_operator(d) || d.rust != "" || ir_loop_buffer::calls_a_generator(b, d.code[0]!) {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) || ir_pass_tree::is_operator(d) || d.rust != "" || ir_loop_buffer::calls_a_generator(b, d_body.code[0]!) {
       continue;
     }
     total += literal_clause(b, d#index, apr, ops, filled);
@@ -104,9 +105,9 @@ pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> integer {
     }
     hv: vector<integer> = [];
     hs: vector<integer> = [];
-    code = rewrite(d.code[0]!, recs, ops, hv, hs);
-    b.data.definitions[d#index].code = [code];
-    f = &b.data.definitions[d#index].variables;
+    code = rewrite(d_body.code[0]!, recs, ops, hv, hs);
+    b.data.bodies[d#index].code = [code];
+    f = &b.data.bodies[d#index].variables;
     if f == null {
       continue;
     }
@@ -127,7 +128,7 @@ fn admit(b: ir::Bundle, d: integer, found: vector<ir_loop_records::LoopRecord>, 
   complete = ir_loop_records::complete_writes(b, d, 0).db_vars;
   // A record another rule owns is left to it.
   owned = ir_buffer_owner::owners(b, d, apr, filled);
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   out: vector<Rec> = [];
   for lr in found {
     v = lr.v;
@@ -449,7 +450,7 @@ fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: 
   if len(kept) == 0 {
     return 0;
   }
-  b.data.definitions[d].code = [guard_literal_mints(b.data.definitions[d]!.code[0]!, kept, ops)];
+  b.data.bodies[d].code = [guard_literal_mints(b.data.bodies[d]!.code[0]!, kept, ops)];
   len(kept)
 }
 
@@ -736,7 +737,7 @@ fn collect_nodes(n: ir::Node, out: vector<ir::Node>) {
 // The temporaries of function `d` the literal
 // clause keeps.
 fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops, filled: vector<integer>) -> vector<integer> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   f = def.variables;
   nodes: vector<ir::Node> = [];
   collect_nodes(def.code[0]!, nodes);

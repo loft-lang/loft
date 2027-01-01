@@ -21,6 +21,7 @@ use type_json;
 use type_rows;
 use el_def_package;
 use el_dispatch;
+use el_ex_substitute;
 use el_ex_instance;
 use header_write;
 use scope_fn;
@@ -737,7 +738,6 @@ fn placed_declaration(
   decl = hdr.bundle.data.definitions[i]!;
   decl.source = placed_src;
   decl.position.file = if decl.position.file == "" { f } else { per_file::file_as(names, decl.position.file) };
-  decl.variables.file = per_file::file_as(names, decl.variables.file);
   // Map `known_type` via `hdr.type_keys`.
   if decl.known_type >= lib_ids::BASE_TYPES && decl.known_type != 65535 {
     tk_idx = decl.known_type - lib_ids::BASE_TYPES;
@@ -772,7 +772,14 @@ fn placed_declaration(
     na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names, nums) }];
     na
   }];
+  decl
+}
+
+// `placed_declaration` for the body: the IR of one that travels, a function's leading arguments.
+fn placed_body(hdr: LoadedHeader, i: integer, names: per_file::FileNames, nums: hash<per_file::NumberArg[op]>, placed_own: vector<integer>, stub_map: vector<integer>) -> ir::Body {
+  decl = hdr.bundle.data.bodies[i]!;
   fn_copy = decl.variables;
+  fn_copy.file = per_file::file_as(names, decl.variables.file);
   fn_copy.variables = [for v in decl.variables.variables {
     nv = v;
     nv.type_def = [for vt in v.type_def { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }];
@@ -991,7 +998,7 @@ pub fn try_place_library(
 
   // Allocate a fresh source number for this placed file and register its definitions.
   keep_source = e.source;
-  el::use_add(e, id);
+  el::use_add_file(e, id, f);
   placed_src = e.source;
   e.source = keep_source;
   el::note_source_file(e, placed_src, f);
@@ -1033,6 +1040,7 @@ pub fn try_place_library(
     decl = placed_declaration(hdr, i, f, placed_src, names, nums, tp_lu, placed_own, stub_map);
     new_d = len(e.b.data.definitions);
     e.b.data.definitions += [decl];
+    e.b.data.bodies += [placed_body(hdr, i, names, nums, placed_own, stub_map)];
     el::register_placed_def(e, placed_src, decl.name, new_d);
   }
 
@@ -1061,7 +1069,7 @@ pub fn try_place_library(
   for bi in hdr.bodied {
     if bi >= 0 && bi < len(placed_own) {
       pd = placed_own[bi]!;
-      if len(e.b.data.definitions[pd]!.code) == 0 && !e.placed.bodied_elsewhere.contains(pd) {
+      if len(e.b.data.bodies[pd]!.code) == 0 && !e.placed.bodied_elsewhere.contains(pd) {
         e.placed.bodied_elsewhere += [pd];
       }
     }
@@ -1094,6 +1102,7 @@ pub fn try_place_library(
     e.placed_keyed += [map_placed_type_t(kt, hdr.own, placed_own, stub_map)];
   }
   make_vector_wrappers(e, placed_own, [for vt in hdr.vectors { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }]);
+  adopt_methods(e, placed_own);
   for kl in hdr.closure_params {
     if kl.idx >= 0 && kl.idx < len(placed_own) {
       add_fact_line(e, placed_own[kl.idx]!, "{scope_closure_keep::CLOSURE_PARAMS} {kl.bits}");
@@ -1265,10 +1274,10 @@ pub fn settle_rows(e: el::El) {
       }
     }
     for d in pr.from..pr.to {
-      for c in el::def(e, d).code {
+      for c in el::body(e, d).code {
         report_unknown_rows(e, pr, c, rows, to);
       }
-      e.b.data.definitions[d].code = [for c in el::def(e, d).code { type_rows::renumber(c, rows, to) }];
+      e.b.data.bodies[d].code = [for c in el::body(e, d).code { type_rows::renumber(c, rows, to) }];
       e.b.data.definitions[d].attributes = [for a in el::def(e, d).attributes {
         na = a;
         na.value = [for av in a.value { type_rows::renumber(av, rows, to) }];
@@ -1286,6 +1295,43 @@ fn report_unknown_rows(e: el::El, pr: el::PlacedRows, n: ir::Node, rows: hash<ty
   for r in named {
     if to[r] == null {
       el::refuse(e, "a body of `{pr.label}` read from its header names a type this program does not have: {pr.keys[r - lib_ids::BASE_TYPES] ?? "?"}");
+    }
+  }
+}
+
+// A method is a member of its receiver's type: a struct of the file's own has its members in the header, but
+// a method on a type of another file, a built-in one (`fn has(self: sorted<Bag[key]>)`) or a struct of another, adds a
+// member to a definition that the header names by key only.  Each placed method whose receiver lacks it adds it here, a
+// generic one too; where both nullabilities are declared the dense receiver's method has the slot
+// (`@FR-F-Recv`), as the parse gives it.  One whose receiver is not read yet waits for `bind_late`.
+fn adopt_methods(e: el::El, placed: vector<integer>) {
+  for d in placed {
+    def = el::def(e, d);
+    if (def.def_type != el::DT_FUNCTION && def.def_type != el::DT_GENERIC) || len(def.attributes) == 0 || def.attributes[0]!.name != "self" {
+      continue;
+    }
+    // (`@FR-G-Gen-Scope`: what a bound asks of a type variable is a stub, and no member of it.)
+    name = el_ex_substitute::key_rest(def.name);
+    if name == "" || def.name.contains("#g") {
+      continue;
+    }
+    receiver = el_types::unlink(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
+    tn = el_ex_substitute::type_def_nr(e, receiver);
+    if tn < 0 || tn >= len(e.b.data.definitions) || el::def(e, tn).source == def.source {
+      continue;
+    }
+    at = -1;
+    for a in el::def(e, tn).attributes { if a.name == name { at = a#index; } }
+    if at < 0 {
+      m = el::attribute(name, ir::TyRoutine { n: d });
+      m.mutable = false;
+      m.constant = true;
+      e.b.data.definitions[tn].attributes += [m];
+    } else if !(receiver is TyOptional) {
+      held = match el::def(e, tn).attributes[at]!.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
+      if held >= 0 && len(el::def(e, held).attributes) > 0 && el_types::unlink(el::def(e, held).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional {
+        e.b.data.definitions[tn].attributes[at].typedef = [ir::TyRoutine { n: d }];
+      }
     }
   }
 }
@@ -1309,6 +1355,7 @@ pub fn bind_late(e: el::El) {
     nums = per_file::def_number_args(e.b);
     for di in 0..len(e.b.data.definitions) {
       d = e.b.data.definitions[di]!;
+      d_body = e.b.data.bodies[di]!;
       if !e.placed.placed_sources.contains(d.source) {
         continue;
       }
@@ -1330,15 +1377,16 @@ pub fn bind_late(e: el::El) {
         na.value = [for av in a.value { resolve_late_node(av, resolved, nums) }];
         na
       }];
-      fn_copy = d.variables;
-      fn_copy.variables = [for v in d.variables.variables {
+      fn_copy = d_body.variables;
+      fn_copy.variables = [for v in d_body.variables.variables {
         nv = v;
         nv.type_def = [for vt in v.type_def { resolve_late_type(vt, resolved) }];
         nv
       }];
-      d.variables = fn_copy;
-      d.code = [for c in d.code { resolve_late_node(c, resolved, nums) }];
+      d_body.variables = fn_copy;
+      d_body.code = [for c in d_body.code { resolve_late_node(c, resolved, nums) }];
       e.b.data.definitions[di] = d;
+      e.b.data.bodies[di] = d_body;
     }
     for sv in e.shared_vecs {
       e.shared_vecs[sv#index].tp = resolve_late_type(sv.tp, resolved);
@@ -1349,6 +1397,7 @@ pub fn bind_late(e: el::El) {
     for vt in waiting {
       make_wrapper(e, vt);
     }
+    adopt_methods(e, [for d in e.b.data.definitions if e.placed.placed_sources.contains(d.source) { d#index }]);
   }
 
   for edge in e.late_call_edges {
@@ -1529,7 +1578,7 @@ pub fn note_copied_callees(e: el::El) {
   while len(work) > 0 {
     d = work[-1]!;
     work = work[..-1];
-    for c in el::def(e, d).code {
+    for c in el::body(e, d).code {
       note_named(e, c, nums, named, work);
     }
   }

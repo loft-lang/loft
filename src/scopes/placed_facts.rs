@@ -65,6 +65,10 @@ pub(crate) const FACT_REMOVES: &str = "removes";
 /// callee (`use_analysis::hands_to_a_value_call`): which function runs is no fact of its body,
 /// so the caller counts what it handed over as written (`@FR-B-Copy`).
 pub(crate) const FACT_HANDS_ON: &str = "hands_on";
+
+/// A call of the function may run code no body names (`use_analysis::runs_unseen_code`,
+/// `@FR-B-Copy`).  Absent: it runs only what the bodies below it name.
+pub(crate) const FACT_RUNS_UNSEEN: &str = "runs_unseen";
 /// The `&` parameters a body reassigns whole, its own statements only
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
@@ -115,6 +119,9 @@ pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
 /// What the followed form of a function does to the element it follows, and which it removes
 /// (`parser::place_follow::list_forms`, `@FR-E-Place`).
 pub(crate) const FACT_LIST_FORM: &str = "list_form";
+/// Running the function has no effect but its answer (`args::place_call_repeats`, `@FR-E-Place`).
+/// Absent: it may have one.
+pub(crate) const FACT_ONLY_READS: &str = "only_reads";
 /// Whether a function may be handed its caller's place as its return buffer, for `(R-Place)`
 /// (`parser::buffer_exits`): `fills` when every exit answers the buffer, `exits` when some exit
 /// answers a store the caller never owns; absent when it may not be placed.
@@ -379,6 +386,10 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| cx.data.list_forms.get(&d).cloned()),
     },
     Fact {
+        name: FACT_ONLY_READS,
+        compute: Compute::One(|cx, d| super::args::only_reads(cx.data, d).then(|| "1".to_string())),
+    },
+    Fact {
         name: FACT_BUFFER_EXITS,
         compute: Compute::One(|cx, d| {
             // Asked of the finished program: every body is final.
@@ -421,6 +432,10 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| list(crate::use_analysis::hand_ons(cx.data, d).into_iter())),
     },
     Fact {
+        name: FACT_RUNS_UNSEEN,
+        compute: Compute::One(|cx, d| flag(crate::use_analysis::runs_unseen_code(cx.data, d))),
+    },
+    Fact {
         name: FACT_REMOVES,
         compute: Compute::All(|cx| super::disturbance::removes_facts(cx.data)),
     },
@@ -442,7 +457,8 @@ fn c_refuses_facts(cx: &FactCx) -> std::collections::HashMap<u32, String> {
     let mut answers = std::collections::HashMap::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.is_stdlib() || def.is_c_binding() {
+        let def_body = data.body(d);
+        if def.is_stdlib() || def.is_c_binding(def_body) {
             continue;
         }
         if let Some(why) = (cx.hooks.native_refusal)(data, d) {
@@ -543,11 +559,15 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) 
     data.nn_memo = crate::data::PassAny::default();
     data.parse_facts_taken = true;
     data.parse_bodies = (0..data.definitions())
-        .filter(|&d| data.body_carried(d) && *data.def(d).code() != crate::data::Value::Null)
+        .filter(|&d| data.body_carried(d) && *data.body(d).code() != crate::data::Value::Null)
         .map(|d| {
             let before = data.templates_before_late_text.get(&d).cloned();
-            let body = before
-                .unwrap_or_else(|| (data.def(d).code().clone(), data.def(d).variables().clone()));
+            let body = before.unwrap_or_else(|| {
+                (
+                    data.body(d).code().clone(),
+                    data.body(d).variables().clone(),
+                )
+            });
             (d, body)
         })
         .collect();

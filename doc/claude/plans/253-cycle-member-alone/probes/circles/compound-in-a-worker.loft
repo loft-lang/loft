@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Disturb`.  A `par` worker on a circle that builds a value of its own with compound assignments: nothing shared is written.
+// EXPECT: 10
+
+struct Box { n: integer }
+fn add(b: const Box, d: integer) -> integer { t = b.n; if d > 0 { t += more(b, d - 1); } t }
+fn more(b: const Box, d: integer) -> integer { t = 0; if d > 0 { t += add(b, d - 1); } t }
+fn main() {
+  l = [Box { n: 1 }, Box { n: 4 }];
+  t = 0;
+  for b in l par(r = add(b, 2), 2) { t += r; }
+  println("{t}");
+}

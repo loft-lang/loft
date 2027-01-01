@@ -39,6 +39,8 @@ it-filter-test	iteration	I-Filter	step	3	bool	for p in xs if <S> { s += p.k; }
 it-comp-source	iteration	I-Comp	once	1	coll	q = [for p in <S> { p.k }]; s = len(q);
 it-comp-test	iteration	I-Comp	step	3	bool	q = [for p in xs if <S> { p.k }]; s = len(q);
 it-comp-body	iteration	I-Comp	step	3	int	q = [for p in xs { <S> }]; s = len(q);
+it-comp-self-slice	iteration	I-Comp	step	2	int	vk = [4, 5, 6, 7]; for _ in 0..2 { vk = [for n in vk[0..<S>] { n }]; s += len(vk); }
+it-concat-self-arm	iteration	Col-Concat	step	2	int	vk = [4, 5]; for q9 in 0..2 { vk = if q9 > 5 { [8] } else { vk + [<S>] }; s += (vk[0] ?? 0) * 10 + len(vk); }
 it-range-low	iteration	I-Range	once	1	int	for n in <S>..j { s += n; }
 it-range-high	iteration	I-Range	once	1	int	for n in 0..(<S>) { s += 5; }
 it-range-incl-high	iteration	I-RangeIncl	once	1	int	for n in 0..=(<S>) { s += n; }
@@ -146,6 +148,8 @@ op-as	operator	N-Cast	once	1	float	s = <S> as integer;
 op-is	operator	E-Is	once	1	enum	if <S> is Green { s = 1; }
 op-is-alt	operator	E-Is	once	1	enum	if <S> is Red | Green { s = 1; }
 op-is-not	operator	E-Is	once	1	enum	if <S> is not Red | Blue { s = 1; }
+op-is-alt-bind	operator	E-Is	once	1	enum	g0 = s < 0; g0 = <S> is Red | Green; if g0 { s = 1; }
+op-is-alt-item	operator	E-Is	once	1	enum	gs = [<S> is Red | Green]; if gs[0] { s = 1; }
 op-and-left	operator	E-And	once	1	bool	if <S> && b { s = 1; }
 op-and-right-taken	operator	E-And	cond	1	bool	if b && <S> { s = 1; }
 op-and-right-skipped	operator	E-And	cond	0	bool	if nb && <S> { s = 1; }

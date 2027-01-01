@@ -46,6 +46,8 @@ pub struct IrSchemaIds {
     pub dc_single: u16,
     /// `known_type` of `DcStr`.
     pub dc_str: u16,
+    /// `known_type` of `Body`.
+    pub body: u16,
     /// `known_type` of `Definition`.
     pub definition: u16,
     /// `known_type` of `EnumPair`.
@@ -344,6 +346,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     let t78 = db.structure("Function", 0);
     let t79 = db.structure("LinkedFieldGroup", 0);
     let t80 = db.structure("Definition", 0);
+    let body = db.structure("Body", 0);
     let t81 = db.structure("AppliedImport", 0);
     let t82 = db.structure("UseName", 0);
     let t83 = db.structure("TypeVarBound", 0);
@@ -761,8 +764,6 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t80, "position", t11);
     let vec_attributes = db.vector(t76);
     db.field(t80, "attributes", vec_attributes);
-    let vec_code = db.vector(t8);
-    db.field(t80, "code", vec_code);
     let vec_returned = db.vector(t7);
     db.field(t80, "returned", vec_returned);
     db.field(t80, "returned_not_null", t4);
@@ -770,7 +771,6 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t80, "native", t5);
     db.field(t80, "op_code", 0);
     db.field(t80, "known_type", 0);
-    db.field(t80, "variables", t78);
     db.field(t80, "pub_visible", t4);
     db.field(t80, "null_safe", t4);
     db.field(t80, "closure_record", 0);
@@ -816,6 +816,9 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     let _ = t134; // may be unused
     let t135 = db.vector(t79);
     let _ = t135; // may be unused
+    let vec_code = db.vector(t8);
+    db.field(body, "code", vec_code);
+    db.field(body, "variables", t78);
     db.field(t81, "lib_source", 0);
     db.field(t81, "into_source", 0);
     db.field(t81, "name", t5);
@@ -827,6 +830,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t83, "bounds", t5);
     let vec_definitions = db.vector(t80);
     db.field(t84, "definitions", vec_definitions);
+    let vec_bodies = db.vector(body);
+    db.field(t84, "bodies", vec_bodies);
     db.field(t84, "source", 0);
     let vec_imports = db.vector(t81);
     db.field(t84, "imports", vec_imports);
@@ -1068,6 +1073,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t112, "return_classes", vec_return_classes);
     let vec_parsed_classes = db.vector(t0);
     db.field(t112, "parsed_classes", vec_parsed_classes);
+    let vec_calls_elsewhere = db.vector(t0);
+    db.field(t112, "calls_elsewhere", vec_calls_elsewhere);
     db.field(t112, "scoped", t4);
     db.field(t112, "target", 0);
     let t145 = db.vector(t111);
@@ -1309,6 +1316,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
         dc_long: t85,
         dc_single: t87,
         dc_str: t88,
+        body,
         definition: t80,
         enum_pair: t90,
         function: t78,

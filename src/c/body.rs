@@ -57,7 +57,7 @@ pub(crate) fn param_name(name: &str, i: u16) -> String {
 }
 
 pub(crate) fn var_name(cx: &Cx, d: u32, v: u16) -> String {
-    let name = cx.data.def(d).variables().name(v);
+    let name = cx.data.body(d).variables().name(v);
     let clean = |s: &str| -> String {
         s.chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -650,8 +650,8 @@ fn borrowed_texts(
     std::collections::HashMap<u16, Vec<u16>>,
     std::collections::HashSet<u16>,
 ) {
-    let def = cx.data.def(d);
-    let vars = def.variables();
+    let def_body = cx.data.body(d);
+    let vars = def_body.variables();
     let n = vars.count() as usize;
     let mut b = vec![false; n];
     if std::env::var("LOFT_NO_TEXT_BORROW").is_ok_and(|v| v != "0") {
@@ -723,7 +723,7 @@ fn borrowed_texts(
     }
     // Every bind of a candidate, gathered once.
     let mut binds: Vec<(u16, &Value)> = Vec::new();
-    def.code().any_node(&mut |node| {
+    def_body.code().any_node(&mut |node| {
         if let Value::Set(v, x) = node
             && b.get(*v as usize).copied().unwrap_or(false)
         {
@@ -831,8 +831,9 @@ pub(crate) fn trace_texts(cx: &Cx, d: u32) {
         return;
     }
     let def = cx.data.def(d);
+    let def_body = cx.data.body(d);
     let (borrowed, tested, slices) = borrowed_texts(cx, d);
-    let literal = literal_views(def.code(), &borrowed);
+    let literal = literal_views(def_body.code(), &borrowed);
     let list = |it: Vec<u16>| {
         let mut it = it;
         it.sort_unstable();
@@ -993,7 +994,7 @@ pub(super) fn mentions_apart(
 /// Per variable of `d`: whether it is a value-record parameter passed by pointer
 /// (`Cx::vr_ptr_params`).
 fn vr_ptr_flags(cx: &Cx, d: u32) -> Vec<bool> {
-    let vars = cx.data.def(d).variables();
+    let vars = cx.data.body(d).variables();
     let args = vars.arguments();
     let mut p = vec![false; vars.count() as usize];
     for &i in cx.vr_ptr_params(d).iter() {
@@ -1047,6 +1048,7 @@ impl<'a> FnWriter<'a> {
     #[expect(clippy::too_many_lines)]
     pub(crate) fn new(cx: &'a Cx<'a>, d: u32, shapes: Vec<CType>, ret: CType) -> FnWriter<'a> {
         let def = cx.data.def(d);
+        let def_body = cx.data.body(d);
         let (borrowed, tested, slices) = borrowed_texts(cx, d);
         let slice_borrows = slices
             .iter()
@@ -1055,19 +1057,24 @@ impl<'a> FnWriter<'a> {
         let w = FnWriter {
             cx,
             d,
-            vars: def.variables(),
-            code: def.code(),
+            vars: def_body.variables(),
+            code: def_body.code(),
             shapes,
             params: {
-                let vars = def.variables();
+                let vars = def_body.variables();
                 let mut p = vec![false; vars.count() as usize];
                 for a in vars.arguments() {
                     p[a as usize] = true;
                 }
                 p
             },
-            links: (0..def.variables().count())
-                .map(|v| matches!(def.variables().tp(v).base(), crate::data::Type::RefVar(_)))
+            links: (0..def_body.variables().count())
+                .map(|v| {
+                    matches!(
+                        def_body.variables().tp(v).base(),
+                        crate::data::Type::RefVar(_)
+                    )
+                })
                 .collect(),
             vr_ptr: vr_ptr_flags(cx, d),
             dc: deferred::DeferredCopies::default(),
@@ -1076,11 +1083,11 @@ impl<'a> FnWriter<'a> {
             // A store instance's text parameter (`n_app@st1`, `parser/store_text.rs`) is a
             // store link: the IR reads and writes it as the field it names.
             store_links: {
-                let vars = def.variables();
+                let vars = def_body.variables();
                 let seed: Vec<u16> = (0..vars.count())
                     .filter(|&v| vars.is_store_text_link(v))
                     .collect();
-                store_links(cx, def, &seed)
+                store_links(cx, def_body, &seed)
             },
             ret,
             body: String::new(),
@@ -1120,7 +1127,7 @@ impl<'a> FnWriter<'a> {
             table_places: if matches!(def.returned().base(), crate::data::Type::Iterator(..)) {
                 std::collections::HashSet::new()
             } else {
-                table_handle::places(cx, def.code())
+                table_handle::places(cx, def_body.code())
             },
             table_names: std::collections::HashMap::new(),
             widening: None,
@@ -1161,7 +1168,7 @@ impl<'a> FnWriter<'a> {
             wr_call: None,
             cold_on: false,
             cold_arms: std::collections::HashMap::new(),
-            undeclared: unused_texts(def)
+            undeclared: unused_texts(def_body)
                 .into_iter()
                 .chain(cx.c_unwritten(d))
                 .collect(),
@@ -1175,8 +1182,8 @@ impl<'a> FnWriter<'a> {
             hoisted_memos: std::collections::HashSet::new(),
             sticky: Vec::new(),
             sticky_temps: Vec::new(),
-            placed: crate::opt::hoist::placed_locals(def.code(), cx.data),
-            hosts: crate::opt::hoist::placed_hosts(def.code(), cx.data),
+            placed: crate::opt::hoist::placed_locals(def_body.code(), cx.data),
+            hosts: crate::opt::hoist::placed_hosts(def_body.code(), cx.data),
             assumed: Vec::new(),
             range_facts: None,
             cur_line: 0,
@@ -1192,7 +1199,7 @@ impl<'a> FnWriter<'a> {
             in_delivery: 0,
             windows: Vec::new(),
             file_holds: Vec::new(),
-            literal_views: literal_views(def.code(), &borrowed),
+            literal_views: literal_views(def_body.code(), &borrowed),
             borrowed,
             tested,
             slice_borrows,
@@ -1223,7 +1230,7 @@ impl<'a> FnWriter<'a> {
             frees_old_tuple: false,
             // A parameter arrives bound: its first `Set` is a rebind.
             bound: {
-                let vars = def.variables();
+                let vars = def_body.variables();
                 let mut b = vec![false; vars.count() as usize];
                 for a in vars.arguments() {
                     b[a as usize] = true;
@@ -1247,10 +1254,10 @@ impl<'a> FnWriter<'a> {
 /// leaves such a local behind for each assertion it strips (`@FR-E-Assert`, @C202): the work text
 /// its condition or message was formatted into.  Declared, held and freed, it is a cost with
 /// nothing to show for it, so it is not declared at all.
-fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16> {
-    let vars = def.variables();
+fn unused_texts(def_body: &crate::data::Body) -> std::collections::HashSet<u16> {
+    let vars = def_body.variables();
     let mut named = std::collections::HashSet::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Var(x) | Value::Set(x, _) = n {
             named.insert(*x);
         }
@@ -1282,14 +1289,14 @@ fn call_ref_kept(params: &[crate::data::Type]) -> usize {
 /// built alone or with the whole program (@PLN249 Q14).  A tail that holds a call through a
 /// function value of its own declines the function.  `LOFT_NO_FNREF_TEXT_DROP=1` writes them.
 pub(crate) fn fnref_only_texts(
-    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     data: &crate::data::Data,
 ) -> std::collections::HashSet<u16> {
     use std::collections::HashMap;
     if crate::env_once!(std::env::var("LOFT_NO_FNREF_TEXT_DROP").is_ok_and(|v| v != "0")) {
         return std::collections::HashSet::new();
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     // Every mention, the inert ones (a clear, a free) and the ones in a dropped tail.
     let count = |n: &Value, all: &mut HashMap<u16, usize>, inert: &mut HashMap<u16, usize>| {
         n.walk(&mut |m| {
@@ -1310,9 +1317,9 @@ pub(crate) fn fnref_only_texts(
     };
     let mut all = HashMap::new();
     let mut inert = HashMap::new();
-    count(def.code(), &mut all, &mut inert);
+    count(def_body.code(), &mut all, &mut inert);
     let mut tails: Vec<&Value> = Vec::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::CallRef(fv, args) = n
             && let crate::data::Type::Function(params, ..) = vars.tp(*fv).base()
         {
@@ -1393,7 +1400,7 @@ impl FnWriter<'_> {
     /// a store link — a `loft_ref` to the place — as a `&` local bound to a field is.
     pub(crate) fn places(mut self, mask: u64) -> Self {
         if mask != 0 {
-            let def = self.cx.data.def(self.d);
+            let def_body = self.cx.data.body(self.d);
             let mut seed: Vec<u16> = self
                 .vars
                 .arguments()
@@ -1407,7 +1414,7 @@ impl FnWriter<'_> {
                     seed.push(v);
                 }
             }
-            self.store_links = store_links(self.cx, def, &seed);
+            self.store_links = store_links(self.cx, def_body, &seed);
         }
         self
     }
@@ -4659,7 +4666,7 @@ impl FnWriter<'_> {
             return s.clone();
         }
         let mut count: std::collections::HashMap<u16, u32> = std::collections::HashMap::new();
-        self.cx.data.def(self.d).code().walk(&mut |n| {
+        self.cx.data.body(self.d).code().walk(&mut |n| {
             if let Value::Set(v, _) = n {
                 *count.entry(*v).or_default() += 1;
             }
@@ -5159,8 +5166,7 @@ impl FnWriter<'_> {
             && matches!(a[0].unspan(), Value::Call(conv, b) if b.len() == 1
                 && named(*conv, "OpConvBoolFromRef")
                 && matches!(b[0].unspan(), Value::Var(v) if *v == ncr)));
-        let panics =
-            matches!(Self::arm_value(hit).unspan(), Value::Call(p, _) if named(*p, "n_panic"));
+        let panics = matches!(Self::arm_value(hit).unspan(), Value::Call(p, _) if super::runtime_name(data, *p) == "n_panic");
         let nothing_else = matches!(Self::arm_value(miss).unspan(), Value::Null)
             || matches!(miss.unspan(), Value::Block(b) if b.operators.iter().all(|o| matches!(o.unspan(), Value::Line(_))));
         tests_null && panics && nothing_else
@@ -6427,7 +6433,7 @@ impl FnWriter<'_> {
             return 0;
         }
         let data = self.cx.data;
-        let vars = data.def(self.d).variables();
+        let vars = data.body(self.d).variables();
         let mut memo = std::mem::take(&mut self.ap_memo);
         let mut sites: Vec<(u16, u32)> = Vec::new();
         let mut leaves = false;
@@ -6497,7 +6503,7 @@ impl FnWriter<'_> {
             return 0;
         }
         let data = self.cx.data;
-        let vars = data.def(self.d).variables();
+        let vars = data.body(self.d).variables();
         let mut leaves = false;
         let mut stmts: Vec<&Value> = Vec::new();
         for op in &b.operators {
@@ -7029,7 +7035,7 @@ impl FnWriter<'_> {
         }
         if data.def(f).return_adopts_fresh_store()
             || self.vars.is_view_elided(v)
-            || ua::adopts_minted_at_bind(data, self.vars, v, x)
+            || ua::adopts_minted_at_bind(data, self.d, self.vars, v, x)
         {
             return None;
         }
@@ -10209,7 +10215,7 @@ impl FnWriter<'_> {
         };
         let divides = |f: u32| {
             let mut hit = false;
-            data.def(f).code().walk(&mut |v| {
+            data.body(f).code().walk(&mut |v| {
                 if let Value::Call(op, a) = v
                     && (*op as usize) < data.definitions.len()
                     && matches!(data.def(*op).name(), "OpRemInt" | "OpDivInt")
@@ -10223,11 +10229,11 @@ impl FnWriter<'_> {
         let cx = self.cx;
         let worth = divides(d) || {
             let mut hit = false;
-            data.def(d).code().walk(&mut |v| {
+            data.body(d).code().walk(&mut |v| {
                 if !hit
                     && let Value::Call(f, _) = v
                     && (*f as usize) < data.definitions.len()
-                    && matches!(data.def(*f).code(), Value::Block(_))
+                    && matches!(data.body(*f).code(), Value::Block(_))
                     && cx.body_seen(d, *f)
                     && divides(*f)
                 {
@@ -10468,7 +10474,9 @@ impl FnWriter<'_> {
                 }
             } else {
                 values.push(i);
-                modes.push((*c, 0));
+                // A closure handed over reaches each function's owning version (3).
+                let handed = crate::variants::by_value::is_handed(&args[i]);
+                modes.push((*c, if handed { 3 } else { 0 }));
             }
         }
         let ret = if let crate::data::Type::RefVar(inner) = ret.base()
@@ -10545,7 +10553,8 @@ impl FnWriter<'_> {
         ind: usize,
     ) -> Result<(Vec<usize>, u64), String> {
         let def = self.cx.data.def(d);
-        let callee_args = def.variables().arguments();
+        let def_body = self.cx.data.body(d);
+        let callee_args = def_body.variables().arguments();
         let mut values = Vec::new();
         let mut places = 0u64;
         for (i, arg) in args.iter().enumerate() {
@@ -10562,7 +10571,7 @@ impl FnWriter<'_> {
             // function (the IR retargets each such call to its instance).
             if !callee_args
                 .get(i)
-                .is_some_and(|&v| def.variables().is_store_text_link(v))
+                .is_some_and(|&v| def_body.variables().is_store_text_link(v))
             {
                 if matches!(param.peel_link().base(), crate::data::Type::Text(_)) {
                     return Err(format!("a text place handed to {}", def.original_name()));
@@ -10822,6 +10831,17 @@ impl FnWriter<'_> {
             "OpLeInt" | "OpLeLong" => Some("<="),
             _ => None,
         };
+        // Which function a value names: the number is the whole program's, so it is written as a
+        // function value is, by the name a unit compiled apart can use (`Cx::fn_number`).
+        if let Some(op) = cmp
+            && let [f, n] = args
+            && let (Value::FnRefDnr(v), Value::Int(n)) = (f.unspan(), n.unspan())
+            && self.cx.is_function(*n)
+            && self.cx.split_units.get()
+        {
+            let number = self.cx.fn_number(n.unsigned_abs());
+            return Ok(compare(&format!("{}.d", self.var(*v)), op, &number));
+        }
         if let Some(op) = cmp {
             let (a, b) = self.two32(name, args, ind)?;
             // Two 32-bit operands compare as they are: the null is the lowest value in
@@ -11181,17 +11201,17 @@ impl FnWriter<'_> {
         } else {
             {
                 let data = self.cx.data;
-                let def = data.def(self.d);
+                let def_body = data.body(self.d);
                 let nn = crate::opt::non_sentinel::non_sentinel_vars_seeded(
                     data,
-                    def.variables(),
-                    def.code(),
+                    def_body.variables(),
+                    def_body.code(),
                     &self.nn_seed,
                 );
                 let rv = crate::opt::range::range_vars(
                     data,
-                    def.variables(),
-                    def.code(),
+                    def_body.variables(),
+                    def_body.code(),
                     &nn,
                     &self.char_walks,
                     &self.rg_seed,
@@ -11219,7 +11239,7 @@ impl FnWriter<'_> {
             || crate::env_once!(std::env::var("LOFT_NO_RANGE_ARITH").is_ok_and(|v| v != "0"))
             || self.gen_elem.is_some()
             || (d as usize) >= data.definitions.len()
-            || !data.def(d).is_loft_defined()
+            || !data.def(d).is_loft_defined(data.body(d))
             || !self.cx.body_seen(self.d, d)
             || !crate::opt::ranged_call::variant_gains(
                 data,
@@ -14094,13 +14114,13 @@ fn link_kind(tp: &crate::data::Type) -> bool {
 /// element or a field, or another store link (`OpVarRef`), none a variable (`OpCreateStack`),
 /// and the kind has a field operator.  A link to a link follows it, so the answer is the
 /// fixpoint over the binds.
-fn store_links(cx: &Cx, def: &crate::data::Definition, seed: &[u16]) -> Vec<bool> {
+fn store_links(cx: &Cx, def_body: &crate::data::Body, seed: &[u16]) -> Vec<bool> {
     use crate::data::Type;
-    let vars = def.variables();
+    let vars = def_body.variables();
     let n = vars.count() as usize;
     let args = vars.arguments();
     let mut binds: Vec<Vec<&Value>> = vec![Vec::new(); n];
-    def.code().walk(&mut |node| {
+    def_body.code().walk(&mut |node| {
         if let Value::Set(v, x) = node
             && !args.contains(v)
             && matches!(vars.tp(*v).base(), Type::RefVar(_))
@@ -14201,6 +14221,7 @@ fn shape_of_kind(k: K) -> Option<CType> {
 /// rather than a stack pointer?
 fn call_returns_store_place_in(cx: &Cx, d: u32, xs: &[Value], store: &[bool]) -> bool {
     let def = cx.data.def(d);
+    let def_body = cx.data.body(d);
     if !def.returned_ref || !matches!(def.returned().base(), crate::data::Type::RefVar(_)) {
         return false;
     }
@@ -14217,11 +14238,11 @@ fn call_returns_store_place_in(cx: &Cx, d: u32, xs: &[Value], store: &[bool]) ->
                 crate::data::Type::Text(_) | crate::data::Type::Tuple(_)
             ))
     {
-        if def
+        if def_body
             .variables()
             .arguments()
             .get(p)
-            .is_some_and(|&v| def.variables().is_store_text_link(v))
+            .is_some_and(|&v| def_body.variables().is_store_text_link(v))
         {
             return true;
         }

@@ -171,9 +171,10 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
   }
   // `@FR-N-Coal` — `?? null` keeps the value nullable.  The null of a record, a payload enum, a
   // list or a keyed collection is the reference that names no store, so the default is that one,
-  // of the value's own type.
+  // of the value's own type.  (Of a type variable's value it is the null of the type that stands
+  // for it, `@FR-G-Mono`: `null_of`'s marker, written in each instance.)
   if d.tp is TyNull && names_a_store(e, lhs) {
-    no_store = ex(el::cl(e, "OpNullRefSentinel", []), ir::TyOptional { inner: el_types::without_deps(lhs) });
+    no_store = ex(if el_types::type_var(e, lhs) >= 0 { el_convert::null_value(e, lhs) ?? ir::NdNull } else { el::cl(e, "OpNullRefSentinel", []) }, ir::TyOptional { inner: el_types::without_deps(lhs) });
     kept = coalesce_with(e, vars, x, no_store, default_at);
     if kept.tp is TyOptional || el_types::is_unknown(kept.tp) {
       return kept;
@@ -1854,6 +1855,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     }
     return ex(ir::NdNull, bt1);
   }
+  // `@FR-N-Coal`: a record that an inner `!` has asked about (`(ident(V { … })!)!`) is present.  Asked
+  // again, its store went through a second temporary, and the buffer behind the first released it too.
+  if (record || el_convert::struct_enum(b)) && el_ex_binary::is_asked_about(x.code) {
+    el_vars::set_skip_free(vars, el_vars::create_unique(vars, "ncr", b), "null_coalesce_exit");
+    return ex(x.code, b);
+  }
   // A vector or keyed collection is tested with `OpVectorIsNull`, held as read.
   vec = b is TyVector || keyed_kind(b);
   // A struct enum is tested by its own null test (`null_test`'s enum arm), held as read.
@@ -2117,8 +2124,8 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems
 }
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.
-pub fn loft_defined(d: ir::Definition) -> boolean {
-  (starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "f_") || d.instance_of >= 0) && len(d.code) > 0 && d.code[0]! is NdBlock
+pub fn loft_defined(d: ir::Definition, d_body: ir::Body) -> boolean {
+  (binds::loft_named(d.name) || d.instance_of >= 0) && len(d_body.code) > 0 && d_body.code[0]! is NdBlock
 }
 
 // The line a token starts on.
@@ -2141,6 +2148,7 @@ pub fn scalar_default(e: el::El, t: ir::TypeT) -> ir::Node {
 pub fn node_start(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SStmt { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    SArg { e: x } => if x == null { 0 } else { node_start(e, x!) },
     SPostfix { e: x } => if x == null { 0 } else { node_start(e, x!) },
     SMember { e: x } => if x == null { 0 } else { node_start(e, x!) },
     STupleGet { e: x } => if x == null { 0 } else { node_start(e, x!) },
@@ -2184,6 +2192,31 @@ pub fn node_start(e: el::El, n: integer) -> integer {
     SWide { at } => at,
     SDouble { at } => at,
     _ => 0
+  }
+}
+
+// The first token of the value `n` hands on: of an `if`, the first arm that ends in no plain literal, for that is
+// the one a report about the value is about.
+pub fn value_start(e: el::El, n: integer) -> integer {
+  found = arm_start(e, n);
+  if found > 0 { found } else { node_start(e, n) }
+}
+
+// The same, 0 where every arm ends in a literal.
+fn arm_start(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SStmt { e: x } => if x == null { 0 } else { arm_start(e, x!) },
+    SArg { e: x } => if x == null { 0 } else { arm_start(e, x!) },
+    SBlock { stmts } => if len(stmts) == 0 { 0 } else { arm_start(e, stmts[-1]!) },
+    SIf { then, other } => {
+      first = arm_start(e, then);
+      if first > 0 || other == null { first } else { arm_start(e, other!) }
+    },
+    SInt { at: _ } => 0,
+    SFloat { at: _ } => 0,
+    SBool { at: _ } => 0,
+    SText { at: _ } => 0,
+    _ => node_start(e, n)
   }
 }
 

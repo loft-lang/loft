@@ -206,7 +206,32 @@ fn switch_of(code: text) -> text {
 
 pub fn switched_off(name: text) -> boolean { name != "" && env_variable(name) != null }
 
-pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_file: text, ln: integer, cl: integer) {
+fn of_word(c: character?) -> boolean { c != null && (c!.is_alphanumeric() || c == '_') }
+
+// A message with every name as the program wrote it: a second binding of one name is a variable of its own, which the
+// compiler numbers (`q#b1`, `q#600022`), and no written name holds a `#` before a digit.  Said here, where every message
+// passes, and not at each place that prints a name.  What stands between double quotes is a text of the program, and is
+// left alone.
+fn as_written(msg: text) -> text {
+  out = "";
+  from = 0;
+  #decreases size(msg) - from
+  while from < size(msg) {
+    at = from + (msg[from..].find("#") ?? size(msg));
+    if at >= size(msg) { break; }
+    out += msg[from..at];
+    from = at + 1;
+    end = if msg[from] == 'b' { from + 1 } else { from };
+    digits = end;
+    #decreases size(msg) - end
+    while end < size(msg) && (msg[end] ?? ' ').is_numeric() { end += 1; }
+    if end > digits && !of_word(msg[end]) && at > 0 && of_word(msg[at - 1]) && len(out.split('"')) % 2 == 1 { from = end; } else { out += "#"; }
+  }
+  out + msg[from..]
+}
+
+pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, raw: text, target_file: text, ln: integer, cl: integer) {
+  msg = if raw.contains("#") { as_written(raw) } else { raw };
   drop_it = if lvl == DG_ADVICE || lvl == DG_WARNING { switched_off(switch_of(code)) || !reaches_author(d, target_file) } else { said_already(d, lvl, msg, target_file, ln, cl) };
   d.last_dropped = drop_it;
   if drop_it {
@@ -233,8 +258,9 @@ pub fn fix_last(d: Diagnostics, title: text, condition: text, door: text) {
   if d.last_dropped || len(d.entries) == 0 {
     return;
   }
-  if [for f in d.entries[-1]!.fixes { f.title }].contains(title) { return; }
-  d.entries[-1]!.fixes += [Fix { title: title, condition: condition, door: door }];
+  written = as_written(title);
+  if [for f in d.entries[-1]!.fixes { f.title }].contains(written) { return; }
+  d.entries[-1]!.fixes += [Fix { title: written, condition: as_written(condition), door: door }];
 }
 
 // The same with the rewrite itself.
@@ -243,8 +269,8 @@ pub fn fix_last_at(d: Diagnostics, title: text, condition: text, door: text, ln:
     return;
   }
   d.entries[-1]!.fixes += [Fix {
-    title: title,
-    condition: condition,
+    title: as_written(title),
+    condition: as_written(condition),
     door: door,
     edit: [Edit { line: ln, col: cl, len: length, text: write }],
   }];
@@ -267,7 +293,7 @@ pub fn add_plain(d: Diagnostics, lvl: integer, msg: text) {
   d.entries += [DiagEntry {
     level: lvl,
     code: "",
-    message: msg,
+    message: as_written(msg),
     file: "",
     line: 0,
     col: 0,
@@ -310,6 +336,17 @@ pub fn error_count(d: Diagnostics) -> integer {
     }
   }
   n
+}
+
+// Was an error told at a place of `file` from `from` up to `to`, each a line and a column?  What stands there is
+// refused already, so what it leaves undone is not told beside that.
+pub fn error_between(d: Diagnostics, file: text, from: (integer, integer), to: (integer, integer)) -> boolean {
+  for e in d.entries {
+    after = e.line > from.0 || e.line == from.0 && e.col >= from.1;
+    before = e.line < to.0 || e.line == to.0 && e.col < to.1;
+    if e.level >= DG_ERROR && e.file == file && after && before { return true; }
+  }
+  false
 }
 
 // `Diagnostics::order_by_walk` (@PLN251 O4): the entries in walk-key order, stably — what a

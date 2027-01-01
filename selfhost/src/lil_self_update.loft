@@ -2,16 +2,17 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I77 — `loft self-update`: replace this installation by a newer release of the signed registry, or by a
-// bundle its user has (`--from <dir>`).
+// @I77 — `loft self-update`: replace this installation by the newest build of its own kind (a release of the
+// signed registry, or a daily build), by the version its user names, or by a bundle its user has (`--from <dir>`).
 //
 // The unit is the files a bundle says it has (its `SHA256SUMS`), never a directory: an installation may
 // live in `/usr/local`, beside every other program of the machine.  Such a set cannot be replaced in one
 // step.  So nothing moves before the bundle agrees with its own manifest, and each file replaced is kept
 // until all are there and the result is checked: whatever fails before that puts the old ones back.
 //
-// An update goes upwards only.  A registry rolled back, by mistake or by somebody, must not walk a user
-// onto a release an advisory covers.
+// Without a version an update goes upwards only.  A registry rolled back, by mistake or by somebody, must
+// not walk a user onto a release an advisory covers.  A version that is named is the user's own choice, also
+// when it is older; an advisory against it is told first.
 
 use scratch;
 use crt_os;
@@ -97,6 +98,114 @@ pub fn possible_flags(feed: const JsonValue, running: text) -> vector<lil_adviso
   [for h in flags(feed, first) if !sure.contains(h.id) { h }]
 }
 
+// The newest release there is, "" where there is none.
+fn newest_release(index: const JsonValue) -> text {
+  pkg = lil_release::package_of(index, TOOLCHAIN);
+  if pkg == null { return ""; }
+  best = lil_release::newest(pkg!, "*", lil_release::Rules { running: "", prereleases: false });
+  if best < 0 { "" } else { pkg!.releases[best]!.version }
+}
+
+// ---- A daily build (@C222) --------------------------------------------------------------------
+
+// Where the pages of the releases are.  `LOFT_INSTALL_BASE` names a mirror, as it does for
+// `scripts/install.sh`; one that has a `releases.json` (GitHub's list of releases) can say which days it has.
+const PAGES: text = "https://github.com/loft-lang/loft/releases/download";
+const LIST: text = "https://api.github.com/repos/loft-lang/loft/releases?per_page=100";
+
+// The address of the pages at `mirror`, "" for GitHub's.
+fn pages(mirror: text) -> text {
+  if mirror == "" { PAGES } else if mirror.ends_with("/") { mirror[0..size(mirror) - 1] } else { mirror }
+}
+
+fn digits(t: text) -> boolean {
+  for i in 0..size(t) {
+    if t.byte_at(i) < 48 || t.byte_at(i) > 57 { return false; }
+  }
+  t != ""
+}
+
+// `X.Y.Z`, in digits.
+fn is_full_version(t: text) -> boolean {
+  parts = t.split('.');
+  len(parts) == 3 && digits(parts[0]!) && digits(parts[1]!) && digits(parts[2]!)
+}
+
+// Is it the version of a daily build, whose last part is its day, `2026.12.20261231`?  (`scripts/install.sh` reads it
+// the same way.)
+pub fn is_daily(version: text) -> boolean {
+  is_full_version(version) && size(version.split('.')[2]!) == 8 && !lil_install::day_unknown(version)
+}
+
+pub struct Daily {
+  pub version: text,
+  pub url: text,
+  pub sha256: text,
+  pub problem: text,
+  // The page was asked for and has no build for this system.
+  pub absent: boolean,
+}
+
+// What a `loft-<triple>.txt` says of its build: `version: <v>`, and `sha256: <sum>  <file>` for each file.
+pub fn read_daily(told: text, base: text, triple: text) -> Daily {
+  out = Daily { version: "", url: "", sha256: "", problem: "", absent: false };
+  zip = "loft-{triple}.zip";
+  for l in told.split('\n') {
+    line = l.trim();
+    if line.starts_with("version: ") { out.version = line[9..].trim(); }
+    if line.starts_with("sha256: ") && line.ends_with(" {zip}") { out.sha256 = line[8..].trim().split(' ')[0]!; }
+  }
+  // (It becomes a part of an address and of a directory's name.)
+  if !is_daily(out.version) {
+    out.problem = "loft-{triple}.txt names no daily build";
+  } else if size(out.sha256) != 64 {
+    out.problem = "loft-{triple}.txt names no checksum of {zip}";
+  }
+  // The page of the version itself: its files never change, where those of `daily` may be replaced meanwhile.
+  out.url = "{base}/daily-{out.version}/{zip}";
+  out
+}
+
+// The build that the page `page` has for `triple`: `daily` for the newest, `daily-<version>` for one day.
+pub fn daily_on(page: text, triple: text, mirror: text) -> Daily {
+  base = pages(mirror);
+  tmp = scratch::place("self-update-daily");
+  got = lil_registry_cache::ask("{base}/{page}/loft-{triple}.txt", tmp, 60);
+  scratch::remove_tree(tmp);
+  if got.problem != "" {
+    return Daily { version: "", url: "", sha256: "", problem: "fetching {base}/{page}/loft-{triple}.txt: {got.problem}", absent: got.absent };
+  }
+  read_daily(text_from_bytes(got.bytes), base, triple)
+}
+
+// The daily builds for `triple` in GitHub's list of releases, the newest first.
+pub fn days_in(list: const JsonValue, triple: text) -> vector<text> {
+  out: vector<text> = [];
+  for i in 0..list.len() {
+    tag = list.item(i).field("tag_name").as_text() ?? "";
+    if !tag.starts_with("daily-") || !is_daily(tag[6..]) { continue; }
+    files = list.item(i).field("assets");
+    for k in 0..files.len() {
+      if files.item(k).field("name").as_text() == "loft-{triple}.txt" {
+        out += [tag[6..]];
+        break;
+      }
+    }
+  }
+  out.sort();
+  [for v in rev(out) { v }]
+}
+
+// Which of the newest daily build and the newest release a daily build of version `running` moves to: the newest
+// of the three.  "" for the one that is not there, and as the answer where it stays.
+pub fn newest_of(running: text, daily: text, release: text) -> text {
+  best = running;
+  for v in [daily, release] {
+    if v != "" && lil_release::compare(v, best) > 0 { best = v; }
+  }
+  if best == running { "" } else { best }
+}
+
 // ---- Fetching a release -----------------------------------------------------------------------
 
 pub struct Staged {
@@ -156,10 +265,10 @@ fn unpack(zip: text, to: text) -> process::Run {
   c.run(timeout: 600000)
 }
 
-// Fetch the bundle at `url` and unpack it in the new directory `tmp`.  `sha256` is what the signed index
-// says of it, so it is compared before the archive is opened: one that differs is refused and not looked
-// into.
-pub fn fetch_bundle(url: text, sha256: text, tmp: text) -> Staged {
+// Fetch the bundle at `url` and unpack it in the new directory `tmp`.  `sha256` is what `named_by` says of it (the
+// signed index, or the page of a daily build), so it is compared before the archive is opened: one that differs is
+// refused and not looked into.
+pub fn fetch_bundle(url: text, sha256: text, tmp: text, named_by: text = "the hash the signed index publishes") -> Staged {
   out = Staged { dir: "", problem: "" };
   if !private_dir(tmp) {
     out.problem = "cannot create the staging directory {tmp}; if it exists, it is not ours to unpack into.  Nothing was installed.";
@@ -172,7 +281,7 @@ pub fn fetch_bundle(url: text, sha256: text, tmp: text) -> Staged {
   }
   wrong = lil_integrity::sha256_problem(got.bytes, sha256);
   if wrong != "" {
-    out.problem = "the downloaded bundle does not match the hash the signed index publishes ({wrong}).  Nothing was installed.";
+    out.problem = "the downloaded bundle does not match {named_by} ({wrong}).  Nothing was installed.";
     return out;
   }
   zip = "{tmp}/bundle.zip";
@@ -300,7 +409,21 @@ pub fn apply_bundle(root: text, staged: text, loaded: text, force: boolean, keys
   moved: vector<Moved> = [];
   placed: vector<text> = [];
   why = "";
+  if own.described {
+    // The library files that the old release had and this one has not: one that stays would be loaded too.
+    for e in lil_verify_self::entries(file("{root}/{lil_verify_self::MANIFEST}").content() ?? "") {
+      to = "{root}/{e.path}";
+      if !e.path.starts_with("default/") || lil_verify_self::escapes(e.path) || own.files.contains(e.path) || !is_file(to) { continue; }
+      kept = "{aside}/{len(moved)}";
+      if !move(to, kept).ok() {
+        why = "cannot move {e.path} aside";
+        break;
+      }
+      moved += [Moved { to: to, kept: kept }];
+    }
+  }
   for f in own.files {
+    if why != "" { break; }
     to = "{root}/{f}";
     from = "{staged}/{f}";
     if !is_file(from) {
@@ -361,6 +484,8 @@ struct Install {
   label: text,
   // It came from the registry, with the hash its index names.
   released: boolean,
+  // It came from the page of a daily build, with the checksum that page names.
+  daily: boolean = false,
   // The index was taken without asking for its signature.
   unsigned: boolean,
   dry_run: boolean,
@@ -376,6 +501,7 @@ fn install_staged(a: const Install, root: text, loaded: text, keys: const vector
   println("loft self-update {a.label}");
   println("  target  {root}");
   if a.released { println("  ok      {a.label} downloaded and matches the {if a.unsigned { "registry index, whose signature was not asked for" } else { "signed registry index" }}"); }
+  if a.daily { println("  ok      {a.label} downloaded and matches the checksum on its page"); }
   contradicts = false;
   checked = false;
   for c in lil_verify_self::local_checks(a.staged, "{a.staged}/default", keys) {
@@ -429,6 +555,8 @@ fn install_staged(a: const Install, root: text, loaded: text, keys: const vector
       "\nInstalled.  Every file is the one the index names, but --allow-unsigned took that index at its word:\nnothing says who wrote it."
     } else if a.released {
       "\nInstalled.  The chain held end to end: the signed index named this bundle's hash, the download\nmatched it, and every file matches the manifest inside it."
+    } else if a.daily {
+      "\nInstalled.  The download matched the checksum on the page of this daily build, and every file matches the\nmanifest inside it."
     } else if !checked {
       "\nInstalled.  Nothing could be checked: {a.staged} carries no SHA256SUMS, so this was your artifact\ntaken at your word."
     } else {
@@ -455,7 +583,7 @@ fn tell_flags(o: const lil_install::Options) {
   }
 }
 
-const USAGE = "usage: loft self-update [--dry-run] [--refresh] [--allow-unsigned]\n       loft self-update --from <dir> [--dry-run] [--force]";
+const USAGE = "usage: loft self-update [VERSION] [--dry-run] [--refresh] [--allow-unsigned]\n       loft self-update --from <dir> [--dry-run] [--force]";
 
 // The first word this command does not know, null when there is none.  (What takes a loft's place asks to be
 // understood whole: a misspelled `--dry-run` would be an update, loft#3353.)
@@ -463,12 +591,166 @@ fn unknown_word(args: const vector<text>) -> text? {
   for a in args {
     if ["--dry-run", "--refresh", "--allow-unsigned", "--force", "--from"].contains(a) { continue; }
     if a#index > 0 && args[a#index - 1] == "--from" { continue; }
+    if a#index == named_at(args) { continue; }
     return a;
   }
   null
 }
 
-// `loft self-update [--dry-run] [--refresh] [--allow-unsigned] [--from <dir> [--force]]`.  `root` is the
+// The place of the version among the words, -1 where none is named.  A second one is a word too many.
+fn named_at(args: const vector<text>) -> integer {
+  for a in args {
+    if is_full_version(a) && (a#index == 0 || args[a#index - 1] != "--from") { return a#index; }
+  }
+  -1
+}
+
+// A build that is chosen: where it comes from, and what vouches for it.
+struct Chosen {
+  version: text,
+  url: text,
+  sha256: text,
+  daily: boolean,
+}
+
+struct Place {
+  root: text,
+  loaded: text,
+  dry_run: boolean,
+  force: boolean,
+  unsigned: boolean,
+}
+
+// Fetch `c` and install it, or only show what that would be.
+fn take(c: const Chosen, at: const Place, keys: const vector<vector<integer>>) -> integer {
+  if c.daily { println("  --      a daily build is checked against its checksum, not against the signed index"); }
+  if at.dry_run {
+    println("            url     {c.url}\n            sha256  {c.sha256}\n\n--dry-run: nothing was changed.");
+    return 0;
+  }
+  tmp = scratch::place("self-update-{c.version}");
+  staged = fetch_bundle(c.url, c.sha256, tmp, if c.daily { "the checksum on its page" } else { "the hash the signed index publishes" });
+  rc = 1;
+  if staged.problem != "" {
+    eprintln("loft self-update: {staged.problem}");
+  } else {
+    rc = install_staged(Install { staged: staged.dir, label: c.version, released: !c.daily, daily: c.daily, unsigned: at.unsigned, dry_run: false, force: at.force }, at.root, at.loaded, keys);
+  }
+  scratch::remove_tree(tmp);
+  rc
+}
+
+// A daily build that is asked for its newest: a newer daily build or a release that is newer than both.
+fn follow_daily(index: const JsonValue, new: const Offer, running: text, triple: text, o: const lil_install::Options, at: const Place) -> integer {
+  if o.offline {
+    eprintln("loft self-update: LOFT_OFFLINE keeps this from asking for the newest daily build; nothing was changed");
+    return 1;
+  }
+  d = daily_on("daily", triple, o.mirror);
+  if d.problem != "" && !d.absent {
+    eprintln("loft self-update: {d.problem}\nNothing was changed.");
+    return 1;
+  }
+  day = if d.problem == "" { d.version } else { "" };
+  best = newest_of(running, day, if new.verdict == Newer { new.version } else { "" });
+  if best == "" {
+    if d.absent {
+      eprintln("loft self-update: no daily build for {triple} is published, and no newer release; nothing was changed");
+      return 1;
+    }
+    newest = newest_release(index);
+    println("  {running} is the newest daily build (newest release: {if newest == "" { "none" } else { newest }})");
+    return 0;
+  }
+  if best == day {
+    println("  {running} is a daily build; the newest is {day}");
+  } else {
+    println("  {running} is a daily build; the release {best} is newer");
+  }
+  println("  ok      {best} is available (running {running})");
+  take(if best == day { Chosen { version: day, url: d.url, sha256: d.sha256, daily: true } } else { Chosen { version: best, url: new.url, sha256: new.sha256, daily: false } }, at, o.keys)
+}
+
+// What there is to name on `triple`, where the version that was named is not there.
+fn tell_versions(index: const JsonValue, triple: text, o: const lil_install::Options) {
+  pkg = lil_release::package_of(index, TOOLCHAIN);
+  there: vector<text> = [];
+  if pkg != null {
+    all: vector<text> = [for r in pkg!.releases if !r.yanked && len([for b in r.binaries if b.triple == triple { 1 }]) > 0 { r.version }];
+    for _ in 0..len(all) {
+      best = "";
+      for v in all { if !there.contains(v) && (best == "" || lil_release::compare(v, best) > 0) { best = v; } }
+      there += [best];
+    }
+  }
+  eprintln("  releases for {triple}: {if len(there) == 0 { "(none)" } else { there.join(", ") }}");
+  if o.offline { return; }
+  tmp = scratch::place("self-update-list");
+  got = lil_registry_cache::ask(if o.mirror == "" { LIST } else { "{pages(o.mirror)}/releases.json" }, tmp, 60);
+  scratch::remove_tree(tmp);
+  if got.problem != "" {
+    eprintln("  daily builds: could not be asked for ({got.problem})");
+    return;
+  }
+  days = days_in(json_parse(text_from_bytes(got.bytes)), triple);
+  eprintln("  daily builds for {triple}: {if len(days) == 0 { "(none)" } else { days.join(", ") }}");
+}
+
+// The version its user names, from the signed index or from the page of that day.
+fn take_named(version: text, o: const lil_install::Options, index: const JsonValue, running: text, triple: text, at: const Place) -> integer {
+  if version == running {
+    println("  {version} is the loft that runs; nothing was changed");
+    return 0;
+  }
+  c = Chosen { version: version, url: "", sha256: "", daily: is_daily(version) };
+  why = "";
+  yanked = false;
+  if c.daily {
+    if o.offline {
+      eprintln("loft self-update: LOFT_OFFLINE keeps this from asking for the daily build {version}; nothing was changed");
+      return 1;
+    }
+    d = daily_on("daily-{version}", triple, o.mirror);
+    if d.absent {
+      why = "there is no daily build {version} for {triple}";
+    } else if d.problem != "" || d.version != version {
+      eprintln("loft self-update: {if d.problem != "" { d.problem } else { "the page of {version} holds {d.version}" }}\nNothing was changed.");
+      return 1;
+    }
+    c.url = d.url;
+    c.sha256 = d.sha256;
+  } else {
+    why = "there is no release {version}";
+    pkg = lil_release::package_of(index, TOOLCHAIN);
+    if pkg != null {
+      for r in pkg!.releases {
+        if r.version != version { continue; }
+        yanked = r.yanked;
+        why = "the release {version} is not built for {triple}";
+        for b in r.binaries {
+          if b.triple != triple { continue; }
+          why = "";
+          c.url = b.url;
+          c.sha256 = b.sha256;
+        }
+      }
+    }
+  }
+  if why != "" {
+    eprintln("loft self-update: {why}; nothing was changed");
+    tell_versions(index, triple, o);
+    return 1;
+  }
+  println("  ok      {version} is available (running {running})");
+  if yanked { println("  --      {version} was withdrawn from the registry"); }
+  got = lil_install::load_feed(o);
+  if got.there {
+    for h in flags(got.feed, version) { tell_flag(h, " (against {version})"); }
+  }
+  take(c, at, o.keys)
+}
+
+// `loft self-update [VERSION] [--dry-run] [--refresh] [--allow-unsigned] [--from <dir> [--force]]`.  `root` is the
 // installation, `loaded` where its standard library is read, `version` this loft's as it says it.
 pub fn run(args: const vector<text>, version: text, root: text, loaded: text, triple: text, given: const lil_install::Options) -> integer {
   if args.contains("--help") || args.contains("-h") {
@@ -485,6 +767,11 @@ pub fn run(args: const vector<text>, version: text, root: text, loaded: text, tr
   from = -1;
   for a in args {
     if a == "--from" { from = a#index; }
+  }
+  named = if named_at(args) < 0 { "" } else { args[named_at(args)]! };
+  if from >= 0 && named != "" {
+    eprintln("loft self-update: --from names the bundle, so a version ({named}) has no place beside it; nothing was changed\n{USAGE}");
+    return 1;
   }
   if from >= 0 {
     dir = args[from + 1] ?? "";
@@ -506,11 +793,14 @@ pub fn run(args: const vector<text>, version: text, root: text, loaded: text, tr
   if got.warning != "" { eprintln("{got.warning}"); }
   println("loft self-update — running {version} ({triple})");
   tell_flags(o);
+  at = Place { root: root, loaded: loaded, dry_run: dry_run, force: force, unsigned: o.allow_unsigned };
+  if named != "" { return take_named(named, o, got.index, version, triple, at); }
   new = offer(got.index, o.running, triple);
   if new.problem != "" {
     eprintln("loft self-update: {new.problem}");
     return 1;
   }
+  if is_daily(version) { return follow_daily(got.index, new, version, triple, o, at); }
   match new.verdict {
     Unpublished => println("  no releases published to compare against"),
     Newest => println("  {version} is the newest release"),
@@ -518,20 +808,7 @@ pub fn run(args: const vector<text>, version: text, root: text, loaded: text, tr
     NotForHere => println("  --      {new.version} is published, but not built for {triple}\n          built for: {if len(new.built_for) == 0 { "(none)" } else { new.built_for.join(", ") }}"),
     Newer => {
       println("  ok      {new.version} is available (running {version})");
-      if dry_run {
-        println("            url     {new.url}\n            sha256  {new.sha256}\n\n--dry-run: nothing was changed.");
-        return 0;
-      }
-      tmp = scratch::place("self-update-{new.version}");
-      staged = fetch_bundle(new.url, new.sha256, tmp);
-      rc = 1;
-      if staged.problem != "" {
-        eprintln("loft self-update: {staged.problem}");
-      } else {
-        rc = install_staged(Install { staged: staged.dir, label: new.version, released: true, unsigned: o.allow_unsigned, dry_run: false, force: force }, root, loaded, given.keys);
-      }
-      scratch::remove_tree(tmp);
-      return rc;
+      return take(Chosen { version: new.version, url: new.url, sha256: new.sha256, daily: false }, at, given.keys);
     }
   }
   0

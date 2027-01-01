@@ -132,7 +132,7 @@ pub(super) fn producer_owned_vectors(
         if data.drop_cascade_nr(data.collection_def_nr(elem)) == u32::MAX
             || function.is_argument(v)
             || function.is_captured(v)
-            || function.is_compiler_generated(v)
+            || function.is_compiler_generated(v) && !function.holds_answer(v)
         {
             continue;
         }
@@ -371,7 +371,9 @@ pub(super) fn outer_collection_backing(
     on_this_path: Option<u16>,
 ) -> Option<u16> {
     if !matches!(function.tp(v).base(), Type::Vector(_, _))
-        || function.is_compiler_generated(v) && !function.is_captured(v)
+        || function.is_compiler_generated(v)
+            && !function.is_captured(v)
+            && !function.holds_answer(v)
     {
         return None;
     }
@@ -522,6 +524,7 @@ fn handed_back_arg<'v>(rhs: &'v Value, data: &Data) -> Option<&'v Value> {
         return None;
     }
     let def = data.def(*d);
+    let def_body = data.body(*d);
     // Only a function whose body hands a PARAMETER back WHOLE delivers that argument's
     // record.  A projection op (`OpGetField`) also names its argument in its return deps,
     // and so does a function whose promoted local IS the hidden return buffer — and read
@@ -530,7 +533,7 @@ fn handed_back_arg<'v>(rhs: &'v Value, data: &Data) -> Option<&'v Value> {
     if def.def_type != DefType::Function || def.name().starts_with("Op") {
         return None;
     }
-    let mut body = def.code.unspan();
+    let mut body = def_body.code.unspan();
     loop {
         match body {
             Value::Block(bl) => body = bl.operators.last()?.unspan(),
@@ -551,7 +554,7 @@ fn handed_back_arg<'v>(rhs: &'v Value, data: &Data) -> Option<&'v Value> {
     // `LOFT_NO_DELIVERED_EVERY_RETURN=1` reads the tail alone again.
     if crate::keys::delivered_every_return() {
         let mut other_return = false;
-        def.code.walk(&mut |n| {
+        def_body.code.walk(&mut |n| {
             if let Value::Return(r) = n
                 && !matches!(r.unspan(), Value::Var(x) if x == returned)
             {

@@ -40,7 +40,7 @@
 //! that size, `0` never.  A budget asked for ([`everywhere`]) writes the parts alone.  The
 //! statements are the same in both arms, so no answer can differ.
 
-use std::collections::{HashMap, HashSet};
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::fmt::Write as _;
 
 /// Runtime-call sites per function above which `cl /O1`'s time stops being linear (@PLN212 P0).
@@ -670,8 +670,8 @@ fn split_at(
     // The members: every parameter, every top-level local (name, declaration).  The static
     // slots move out.
     let mut members: Vec<(String, String)> = Vec::new();
-    let mut param_names: HashSet<String> = HashSet::new();
-    let mut names: HashMap<String, String> = HashMap::new();
+    let mut param_names: HashSet<String> = HashSet::default();
+    let mut names: HashMap<String, String> = HashMap::default();
     let mut statics: Vec<String> = Vec::new();
     let mut moved: Vec<Stmt> = Vec::new();
     let mut moved_cost: Vec<usize> = Vec::new();
@@ -688,7 +688,7 @@ fn split_at(
     }
     // A local declared inside a conditional region: the directives its declaration keeps,
     // wherever it is written (the frame struct or the one part that uses it).
-    let mut guards: HashMap<String, (Vec<String>, String)> = HashMap::new();
+    let mut guards: HashMap<String, (Vec<String>, String)> = HashMap::default();
     let mut slot_renames: Vec<(String, String)> = Vec::new();
     for (s, c) in stmts.into_iter().zip(cost) {
         // A conditional region: one that only acts moves as one unit, its condition with it;
@@ -817,7 +817,7 @@ fn split_at(
     let void = ret.trim() == "void";
     let lifted: Vec<Option<(Stmt, bool)>> = stmts.iter().map(|s| lift_returns(s, void)).collect();
     // Labels and gotos: a goto and its label land in one unit.
-    let mut label_at: HashMap<String, usize> = HashMap::new();
+    let mut label_at: HashMap<String, usize> = HashMap::default();
     for (k, s) in stmts.iter().enumerate() {
         for b in &s.bare {
             if let Some(l) = label_of(b) {
@@ -903,7 +903,7 @@ fn split_at(
     // compiler keeps every access in memory, and a function of thousands of temporaries
     // compiled 38 times slower with all of them there.  Every other local, and every
     // parameter, is a frame member.
-    let mut used: HashMap<&str, HashSet<Option<usize>>> = HashMap::new();
+    let mut used: HashMap<&str, HashSet<Option<usize>>> = HashMap::default();
     let member_names: HashSet<&str> = members.iter().map(|(n, _)| n.as_str()).collect();
     for (k, s) in stmts.iter().enumerate() {
         let bare = s.bare_text();
@@ -915,7 +915,7 @@ fn split_at(
     }
     // A local whose address is taken stays in the frame too: a link holding it may be read by
     // a later part, after its own part's frame is gone.
-    let mut addr_taken: HashSet<&str> = HashSet::new();
+    let mut addr_taken: HashSet<&str> = HashSet::default();
     for s in &stmts {
         let bare = s.bare_text();
         for (a, e) in idents(&bare) {
@@ -1039,7 +1039,7 @@ fn split_at(
             }
         }
     }
-    let mut called: HashSet<usize> = HashSet::new();
+    let mut called: HashSet<usize> = HashSet::default();
     for (k, s) in stmts.iter().enumerate() {
         match in_part[k] {
             Some(pi) => {

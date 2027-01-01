@@ -229,6 +229,7 @@ fn resolve_ids(
     kinds: &mut [Kind],
     ret: &mut Kind,
     def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     stores: &mut Stores,
     data: &Data,
 ) {
@@ -239,7 +240,7 @@ fn resolve_ids(
                 // `const` on a parameter is a compile-time promise, not a hint:
                 // every mutation THROUGH the name is rejected, so there is
                 // nothing for the copy-back to bring home.
-                *written = !def.variables.is_value_const(i as u16);
+                *written = !def_body.variables.is_value_const(i as u16);
             }
             Kind::RetBuf(id) => *id = type_id(stores, data, &a.typedef),
             _ => {}
@@ -352,7 +353,7 @@ pub fn mark_exports(data: &mut Data, pkg_dir: &str) -> Vec<(u32, String, String)
         }
         let sym = format!(
             "loft_placed_{}",
-            crate::opt::names::disambiguated_fn_ident(&dups, data, data.def(d))
+            crate::opt::names::disambiguated_fn_ident(&dups, data, data.def(d), data.body(d))
         );
         data.def_mut(d).native.clone_from(&sym);
         marked.push((d, sym, name));
@@ -360,9 +361,21 @@ pub fn mark_exports(data: &mut Data, pkg_dir: &str) -> Vec<(u32, String, String)
     marked
 }
 
-/// Start a worker for each placed library and point its marked functions at it.
+/// Is `def` a function [`mark_exports`] marked in the library at `pkg_dir`?
+fn is_marked(def: &crate::data::Definition, pkg_dir: &str) -> bool {
+    matches!(def.def_type(), DefType::Function)
+        && crate::file_access::is_under(def.position().file.as_str(), pkg_dir)
+        && def.native().starts_with("loft_placed_")
+}
+
+/// The started workers, in the order of the placed libraries; [`install`] takes them.
+pub struct Workers(Vec<Worker>);
+
+/// Start a worker for each placed library, and take the mark from every function whose
+/// struct and vector types the two sides lay out differently: it runs in-process.
 ///
-/// Call after `byte_code`, which is what registers the stubs this replaces.
+/// Call **before `byte_code`**: a call to a marked function compiles to a stub, and only a
+/// worker can take that over.
 ///
 /// `cwd` is where the CALLER will run — see [`Worker::spawn`]. Pass an empty
 /// path to inherit this process's current directory.
@@ -371,25 +384,22 @@ pub fn mark_exports(data: &mut Data, pkg_dir: &str) -> Vec<(u32, String, String)
 /// The first library whose worker will not start, named. A placed library that
 /// cannot run is not degraded to in-process silently: its whole reason for the
 /// declaration is isolation, and quietly withdrawing that would leave no trace
-/// in any output.
-pub fn install(
-    state: &mut State,
-    data: &Data,
+/// in any output.  With `required` (`LOFT_REQUIRE_PLACEMENT=1`) a function that is
+/// not placed is an error too.
+pub fn start(
+    stores: &mut Stores,
+    data: &mut Data,
     libs: &[(String, String, crate::lib_placement::Placement)],
     stdlib_dir: &std::path::Path,
     cwd: &std::path::Path,
-) -> Result<usize, String> {
-    let mut reg = Registry {
-        workers: Vec::new(),
-        calls: HashMap::new(),
-    };
-    let dups = crate::opt::names::duplicate_fn_names(data);
-    let mut wired = 0usize;
+    required: bool,
+) -> Result<Workers, String> {
+    let mut workers = Vec::new();
     for (name, pkg_dir, placement) in libs {
         // The one place the two transports are chosen between. A local worker is
         // this process's to START; a remote server is already running and is
         // only CONNECTED to — the asymmetry is real and is not smoothed over.
-        let worker = match placement {
+        let mut worker = match placement {
             crate::lib_placement::Placement::Remote => {
                 let address = crate::lib_placement::Placement::address_for(name)?;
                 Worker::connect(name, &address).map_err(|e| e.to_string())?
@@ -397,21 +407,58 @@ pub fn install(
             _ => Worker::spawn(name, std::path::Path::new(pkg_dir), stdlib_dir, cwd)
                 .map_err(|e| e.to_string())?,
         };
-        let w_idx = reg.workers.len();
-        reg.workers.push(worker);
-
         for d in 0..data.definitions() {
             let def = data.def(d);
-            if !matches!(def.def_type(), DefType::Function)
-                || !crate::file_access::is_under(def.position().file.as_str(), pkg_dir.as_str())
-                || !def.native().starts_with("loft_placed_")
-            {
+            if !is_marked(def, pkg_dir) {
                 continue;
             }
-            let sym = format!(
-                "loft_placed_{}",
-                crate::opt::names::disambiguated_fn_ident(&dups, data, def)
-            );
+            // Only a signature with something compound in it has anything to disagree
+            // about, so the round trip is skipped where it could only ever agree.
+            let here = signature_layout_here(stores, data, def);
+            if here.chars().all(|c| matches!(c, '.' | ',')) {
+                continue;
+            }
+            let func = def.original_name();
+            let why = match worker.layout(&func) {
+                Ok(there) if there == here => continue,
+                Ok(there) => format!(
+                    "'{name}::{func}' is not placed — this program and its worker lay its \
+                     struct/vector types out differently ({here} vs {there})"
+                ),
+                Err(e) => format!(
+                    "'{name}::{func}' is not placed — its worker could not report a layout ({e})"
+                ),
+            };
+            if required {
+                return Err(format!("LOFT_REQUIRE_PLACEMENT is set, but {why}"));
+            }
+            // In-process it is the same program, by the invariant.  Saying so is the
+            // point: a silent skip would look like the library simply not being placed.
+            eprintln!("Warning: {why}; the call runs in-process");
+            data.def_mut(d).native.clear();
+        }
+        workers.push(worker);
+    }
+    Ok(Workers(workers))
+}
+
+/// Point the marked functions of `libs` at their `workers`.
+///
+/// Call after `byte_code`, which is what registers the stubs this replaces.
+pub fn install(
+    state: &mut State,
+    data: &Data,
+    libs: &[(String, String, crate::lib_placement::Placement)],
+    workers: Workers,
+) {
+    let mut calls = HashMap::new();
+    for (worker, (_, pkg_dir, _)) in libs.iter().enumerate() {
+        for d in 0..data.definitions() {
+            let def = data.def(d);
+            if !is_marked(def, pkg_dir) {
+                continue;
+            }
+            let sym = def.native().to_string();
             let Some(&lib_idx) = state.library_names.get(&sym) else {
                 continue;
             };
@@ -420,57 +467,33 @@ pub fn install(
             else {
                 continue;
             };
-            resolve_ids(&mut params, &mut ret, def, &mut state.database, data);
+            resolve_ids(
+                &mut params,
+                &mut ret,
+                def,
+                data.body(d),
+                &mut state.database,
+                data,
+            );
             let func = def.original_name().clone();
-            // The layout gate. Only a signature with something compound in it
-            // has anything to disagree about, so the round trip is skipped
-            // where it could only ever agree.
-            let carries_compound = matches!(ret, Kind::Compound { .. })
-                || params
-                    .iter()
-                    .any(|k| matches!(k, Kind::Compound { .. } | Kind::RetBuf(_)));
-            if carries_compound {
-                let here = signature_layout_here(&mut state.database, data, def);
-                match reg.workers[w_idx].layout(&func) {
-                    Ok(there) if there == here => {}
-                    // Not an error, a refusal: the function runs in-process,
-                    // which by the invariant is the same program. Saying so is
-                    // the point — a silent skip would look like the library
-                    // simply not being placed.
-                    Ok(there) => {
-                        eprintln!(
-                            "Warning: '{name}::{func}' is not placed — this program and its \
-                             worker lay its struct/vector types out differently ({here} vs \
-                             {there}); the call runs in-process"
-                        );
-                        continue;
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "Warning: '{name}::{func}' is not placed — its worker could not \
-                             report a layout ({e}); the call runs in-process"
-                        );
-                        continue;
-                    }
-                }
-            }
-            reg.calls.insert(
+            calls.insert(
                 lib_idx,
                 Placed {
-                    worker: w_idx,
+                    worker,
                     func,
                     params,
                     ret,
                 },
             );
             state.replace_static_fn(&sym, placed_dispatch);
-            wired += 1;
         }
     }
     *PLACEMENT
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reg);
-    Ok(wired)
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Registry {
+        workers: workers.0,
+        calls,
+    });
 }
 
 /// Shut every worker down. Called at the end of a run so a worker never

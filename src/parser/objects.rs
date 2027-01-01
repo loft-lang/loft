@@ -1,6 +1,7 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+use super::left_values::{IN_RECORD, IN_TEXT};
 use super::{
     AmpHead, DefType, HashSet, IntegerSpec, Level, LexItem, LexResult, Mode, OUTPUT_DEFAULT,
     OutputState, Parser, Position, RebuildWatch, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
@@ -189,13 +190,19 @@ impl Parser {
         Some(format!("`{name}` is a type, not a value{cure}"))
     }
 
+    /// Has the program a free function `name` beside a set of several forms by that name, which the
+    /// standard library has?
+    fn own_beside_a_set(&self, name: &str) -> bool {
+        self.data.has_overload_set(name) && self.called_def(u16::MAX, name) != u32::MAX
+    }
+
     /// The refusal for a GENERIC function named where a value is wanted (`f = idf`), or
     /// `None` when `name` names no generic.  A template has a body only once a call has
     /// fixed its type variables, so there is no one function to bind; one call of it
     /// wrapped in a lambda is.  The cure is the `fn(…)` form, because naming a type inside
     /// the `|x|` shorthand is refused (@C62).
     pub(crate) fn generic_value_refusal(&self, name: &str) -> Option<String> {
-        let g = self.data.def_nr(&format!("n_{name}"));
+        let g = self.called_def(u16::MAX, name);
         (g != u32::MAX && self.data.def_type(g) == DefType::Generic).then(|| {
             format!(
                 "`{name}` is a generic function, and a generic is not a function VALUE — it has \
@@ -220,7 +227,14 @@ impl Parser {
                 && key.kind == crate::data::KeyKind::Method
                 && key.rest == name
             {
-                out.push(key.spelling.to_string());
+                // (A form of an overload set spells its other parameters behind a `#`.)
+                out.push(
+                    key.spelling
+                        .split('#')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
+                );
             }
         }
         out.sort_unstable();
@@ -330,7 +344,7 @@ impl Parser {
             return None;
         };
         let nm = self.vars.name(*v);
-        let d_nr = self.data.def_nr(&format!("n_{nm}"));
+        let d_nr = self.called_def(u16::MAX, nm);
         if d_nr == u32::MAX || !matches!(self.data.def_type(d_nr), DefType::Function) {
             return None;
         }
@@ -757,7 +771,7 @@ impl Parser {
         if self.took_part_in_a_closure(old) {
             return true;
         }
-        if tp.is_unknown() || self.vars.is_declared(old) {
+        if tp.is_unknown() || self.vars.is_argument(old) {
             return false;
         }
         if self.first_pass {
@@ -767,6 +781,32 @@ impl Parser {
             &self.rebind_names(old).1,
             self.vars.name_kind(old),
         )) != u16::MAX
+    }
+
+    /// The type a binding of its own starts with where its value is a `tp`: that type, and none for
+    /// a `&` to anything but a record, a link whose own type its bind makes.
+    pub(crate) fn type_before_link(link: bool, tp: &Type) -> Type {
+        match tp.base() {
+            _ if !link => tp.clone(),
+            Type::Reference(..) | Type::Enum(_, true, _) => tp.clone(),
+            _ => Type::Unknown(0),
+        }
+    }
+
+    /// `@FR-B-Scope` — is a bind after the binding `v` has ended, a `&` one where `link` says so, a
+    /// variable of its own by how the two are spelled?  Being a link is of the binding
+    /// (`@FR-B-Ref-Alias`), and so is being `const`: where either is one, the later bind takes
+    /// nothing over (loft#3693, loft#3694).  Two links to a text stay one variable, which keeps
+    /// the kind of place it names across the arms of an `if` (`@FR-B-Ref-Repoint`); `tp` is the
+    /// type of the later bind.  `LOFT_NO_LINK_SPLIT=1` keeps the one variable always.
+    pub(crate) fn spelled_apart(&self, v: u16, link: bool, tp: &Type) -> bool {
+        let is_text = |t: &Type| matches!(t.peel_link(), Type::Text(_));
+        let texts = is_text(tp) && is_text(self.vars.tp(v));
+        !crate::keys::env_set("LOFT_NO_LINK_SPLIT")
+            && self
+                .bound_as
+                .get(&(self.context, v))
+                .is_some_and(|(linked, constant)| *constant || *linked != link || link && !texts)
     }
 
     /// Did a closure capture binding `v`, or did `v` hold one?  Asked on pass 1; pass 2 finds the
@@ -945,7 +985,39 @@ impl Parser {
     /// known value type.
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
         self.took_part_in_a_closure(old)
-            || self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
+            || self.first_pass && !self.vars.is_argument(old) && self.vars.tp(old).is_unknown()
+    }
+
+    /// `body_local_binding` for the ended binding `old` (loft#1145): this loop's own binding of the
+    /// name, at type `tp`, bound here.
+    pub(crate) fn loop_rebind(&mut self, old: u16, tp: &Type) -> u16 {
+        // The SOURCE spelling, not the bound one.  A variable already split once is
+        // named `e#b1`, and registering the next split under that would key the third
+        // loop by a name no `names` lookup ever asks for — measured: two loops worked
+        // and the third re-typed the second's binding.  `#` cannot occur in a loft
+        // identifier, so the prefix before `#b` is exactly what the program wrote.
+        self.rebound_at.remove(&(self.context, old));
+        let bound = self.vars.name(old).to_string();
+        let name = bound.split("#b").next().unwrap_or(&bound).to_string();
+        let v = self.vars.body_local_binding(
+            crate::variables::VarName::new(&name, self.vars.name_kind(old)),
+            old,
+            tp,
+            &mut self.lexer,
+        );
+        // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
+        // binding never ended, and a later loop could not take the spelling for its
+        // variable ("shadows a local still in scope").
+        self.record_binding(v);
+        // The store's target from here on, so it is the one this `=` defines.  The write
+        // below marks the name's FIRST resolution, which is the ended binding: a split
+        // first met on pass 2 — two loops whose values differ only in absence, which pass
+        // 1 cannot see yet — left the new binding undefined, and every read of it was
+        // "Unknown variable 'l#b1'".
+        if !self.first_pass {
+            self.vars.defined(v);
+        }
+        v
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
@@ -1851,6 +1923,8 @@ impl Parser {
             }
         } else if self.data.def_nr(name) != u32::MAX
             && !self.at_binding_name()
+            // `@FR-F-Std` — the program's own function, beside a set of the library's.
+            && !self.own_beside_a_set(name)
             && !matches!(
                 self.data.def_type(self.data.def_nr(name)),
                 // @PLN22 Phase 1 — exclude EnumValue: a bare variant used as a
@@ -3736,7 +3810,7 @@ impl Parser {
                 }
                 self.lexer.revert(link);
             } else if self.data.def_type(d_nr) == DefType::Constant {
-                let mut const_code = self.data.def(d_nr).code().clone();
+                let mut const_code = self.data.body(d_nr).code().clone();
                 let const_tp = self.data.def(d_nr).returned().clone();
                 self.read_untyped_constant = self.first_pass && const_tp.has_unknown();
                 // loft#962 — a constant reached before pass 2 has re-read its own
@@ -4508,6 +4582,7 @@ impl Parser {
             // arguments, and those do target (`"{take("x{n}")}"`).
             let saved_in_fmt = self.in_format_expr;
             self.in_format_expr = true;
+            let around = self.stands_in(IN_TEXT);
             let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
             // `@FR-F-Interp` — a hole holds an expression.  An empty one (`"{}"`) is almost always
             // a literal pair of braces the author meant; parsed as an expression it reported
@@ -4531,6 +4606,7 @@ impl Parser {
                 self.expression(&mut format)
             };
             self.expected = saved_expected;
+            self.stands_again(around);
             self.in_format_expr = saved_in_fmt;
             // `@FR-F-FaultSafe` (@C142) — formatting never traps: a fault in the hole yields
             // the null VALUE (no op halts, @C80) and the hole renders it as a plain `null`.
@@ -5347,7 +5423,7 @@ impl Parser {
                         || self.names_a_variable(s)
                         || self.capture_context.iter().any(|(n, _)| n == s)
                         || self.data.def_nr(s) != u32::MAX
-                        || self.data.def_nr(&format!("n_{s}")) != u32::MAX)
+                        || self.called_def(u16::MAX, s) != u32::MAX)
             }
             LexItem::Integer(_, _) | LexItem::Float(..) => true,
             _ => false,
@@ -5629,6 +5705,7 @@ impl Parser {
             // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
             Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();
+            let slice_subj = self.slice_source(&expr);
             let walk_src = self.extract_walk_source(&expr, &in_type);
             // A keyed source is walked through its snapshot here as in a `for` statement and a
             // comprehension (`keyed_snapshot`, the one home).  Without it `"{for e in h {…}}"`
@@ -5657,6 +5734,7 @@ impl Parser {
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
             }
             self.vars.defined(for_var);
+            self.mark_constant_view(for_var, slice_subj.as_ref().unwrap_or(&orig_coll_expr));
             let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
             let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
@@ -7655,6 +7733,20 @@ impl Parser {
         )
     }
 
+    /// `@FR-E-Record` — a literal gives each field once: a second value under the same name
+    /// replaced the first, or joined it in a list, without a word (loft#3674).
+    fn refuse_field_given_twice(&mut self, given: bool, field: &str, pos: &crate::lexer::Position) {
+        if given && !self.first_pass {
+            self.lexer.pos_diagnostic(
+                Level::Error,
+                pos,
+                &format!(
+                    "the field `{field}` is given twice in this literal — keep one of the two"
+                ),
+            );
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_object_field(
         &mut self,
@@ -7668,6 +7760,7 @@ impl Parser {
         // Accept bare identifiers (`field: expr` and `@FR-E-Record` shorthand `field`) and
         // JSON-style quoted strings (`"field": expr`) as field names.
         let field_link = self.lexer.link();
+        let field_pos = self.lexer.peek().position;
         let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
             (id, true)
         } else if let Some(s) = self.lexer.has_cstring() {
@@ -7689,6 +7782,7 @@ impl Parser {
         if nr != usize::MAX {
             self.check_visibility("literal-field", td_nr, nr);
         }
+        self.refuse_field_given_twice(found_fields.contains(&field), &field, &field_pos);
         if nr == usize::MAX {
             if self.default_awaits_field_of(td_nr) {
                 self.default_reads_later = true;
@@ -7935,14 +8029,23 @@ impl Parser {
                 // — is written through its field after the re-init, so the #330 hoist below
                 // cannot reach it: watch for the author naming the local, or a view of it,
                 // inside it (see `Parser::rebuild_watch`).
+                // A field of an enum with field-carrying variants, `T?` of a record among them, is
+                // written through its field too, its variant zeroed first: `q = Arm { t: q.t }`
+                // read the zeroed variant (loft#3278).  In a place that is no whole local
+                // (`v[0] = Arm { t: v[0]!.t }`) the literal is built apart as well.
                 // Any other member runs before the re-init, so it reads the old record; but a
                 // lambda in it that captures the local holds that record on, and `@FR-L-CapRebind`
                 // moves the local to a fresh store instead of refilling the one it holds.
-                let collection_member = primed && crate::parser::vectors::is_collection(&td_base);
+                let variant_field = primed && matches!(td_base, Type::Enum(_, true, _));
+                let placed_member =
+                    variant_field || primed && crate::parser::vectors::is_collection(&td_base);
                 let watch = match self_read_root {
+                    Some((xv, off)) if variant_field && off == crate::use_analysis::ANY_FIELD => {
+                        Some(xv)
+                    }
                     Some((xv, off))
                         if off == crate::use_analysis::ANY_FIELD
-                            && (collection_member || crate::keys::caprebind_mint())
+                            && (placed_member || crate::keys::caprebind_mint())
                             && (matches!(self.vars.tp(xv).base(), Type::Reference(d, _) if *d == td_nr)
                                 || self.is_variant_of_local(xv, td_nr)) =>
                     {
@@ -7951,7 +8054,7 @@ impl Parser {
                     _ => None,
                 };
                 let outer_watch = watch.map(|xv| {
-                    if collection_member {
+                    if placed_member {
                         self.arm_rebuild_watch(xv)
                     } else {
                         self.arm_capture_watch(xv)
@@ -7967,6 +8070,10 @@ impl Parser {
                     if self.rebuild_watch_hit {
                         sinks.build_apart = true;
                         sinks.apart_reason = "rebuild_watch";
+                        if variant_field {
+                            sinks.decline_place = true;
+                            sinks.decline_reason = "rebuild_watch";
+                        }
                     }
                     self.rebuild_watch = w;
                     self.rebuild_watch_hit = hit;
@@ -8893,7 +9000,9 @@ impl Parser {
         if !self.enter_depth() {
             return Type::Unknown(0);
         }
+        let around = self.stands_in(IN_RECORD);
         let t = self.parse_object_inner(td_nr, code);
+        self.stands_again(around);
         self.leave_depth();
         t
     }
@@ -9223,7 +9332,7 @@ impl Parser {
                 || declined_place
                 || !Self::reads_only_value(&self.data, code))
             && (!self.is_captured_dbref(code) || self.reads_a_pointer_field(code))
-            && !self.builds_into_element(code, td_nr)
+            && (declined_place || !self.builds_into_element(code, td_nr))
         {
             new_object = true;
             self.data.set_referenced(td_nr, self.context, Value::Null);
@@ -9759,6 +9868,7 @@ impl Parser {
         let mut staged_values: Vec<Value> = Vec::new();
         let mut stage_temps: Vec<u16> = Vec::new();
         let mut reads_dest = false;
+        let mut named: HashSet<String> = HashSet::new();
         loop {
             if self.lexer.peek_token("..") {
                 break;
@@ -9778,6 +9888,7 @@ impl Parser {
                 return Type::Never;
             }
             let field_link = self.lexer.link();
+            let field_pos = self.lexer.peek().position;
             let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
                 (id, true)
             } else if let Some(s) = self.lexer.has_cstring() {
@@ -9798,6 +9909,7 @@ impl Parser {
                 self.lexer.token(":");
                 false
             };
+            self.refuse_field_given_twice(!named.insert(field.clone()), &field, &field_pos);
             let nr = self.data.attr(td_nr, &field);
             if nr == usize::MAX {
                 if !self.first_pass {

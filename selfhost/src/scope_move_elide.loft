@@ -17,6 +17,9 @@ use scope_fn;
 use ir_pass_tree;
 use scope_use_analysis;
 use scope_construct_elide;
+use scope_alias_partition;
+use scope_move_reach;
+use scope_move_seen;
 
 // ── elide_borrows ──
 
@@ -25,14 +28,15 @@ use scope_construct_elide;
 // source's base (`@FR-O-Borrow`), so the free pass leaves it alone.
 pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
   d = b.data.definitions[d_nr]!;
-  if d.def_type != 1 || len(d.code) == 0 {
+  d_body = b.data.bodies[d_nr]!;
+  if d.def_type != 1 || len(d_body.code) == 0 {
     return;
   }
-  f = &b.data.definitions[d_nr].variables;
+  f = &b.data.bodies[d_nr].variables;
   if f == null {
     return;
   }
-  plans = scope_use_analysis::elision_plans(b, o, d_nr, d.code[0]!, f);
+  plans = scope_use_analysis::elision_plans(b, o, d_nr, d_body.code[0]!, f);
   if len(plans) == 0 {
     return;
   }
@@ -60,8 +64,8 @@ pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
     srcs: srcs,
     evdb: evdb
   };
-  nc = elide_rewrite(d.code[0]!, x);
-  b.data.definitions[d_nr].code = [nc];
+  nc = elide_rewrite(d_body.code[0]!, x);
+  b.data.bodies[d_nr].code = [nc];
 }
 
 // `v`'s deps become exactly `[on]` (`Type::depending`).
@@ -204,16 +208,17 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
     return "";
   }
   d = b.data.definitions[d_nr]!;
-  if d.def_type != 1 || len(d.code) == 0 {
+  d_body = b.data.bodies[d_nr]!;
+  if d.def_type != 1 || len(d_body.code) == 0 {
     return "";
   }
   mo = move_ops(b);
   co = scope_construct_elide::construct_ops(b);
-  f = &b.data.definitions[d_nr].variables;
+  f = &b.data.bodies[d_nr].variables;
   if f == null {
     return "";
   }
-  orig = d.code[0]!;
+  orig = d_body.code[0]!;
   plans = scope_use_analysis::move_plans(b, uo, orig, f);
   code = orig;
   skip: vector<integer> = [];
@@ -238,6 +243,9 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
     collect_move_dest(code, mo, f, rec_sources, bad, order_v, order_i, dest, ambiguous);
     disturbed: vector<integer> = [];
     collect_move_disturbed(code, mo, mo.op_copy_record, 0, dest, disturbed);
+    names = scope_alias_partition::partition_but([code], f, b, co.op_append);
+    stored = scope_move_reach::Store { mint: mo.op_database, op: mo.op_copy_record, src_arg: 0 };
+    disturbed += scope_move_reach::not_built_in_place(b, [code], rec_sources, stored, scope_move_seen::places(names, b, f, dest));
     ready: vector<integer> = [];
     for s in dest.src {
       if !scope_fn::has(ambiguous, s) && !scope_fn::has(disturbed, s) && !record_escapes(code, s, mo) {
@@ -273,7 +281,7 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
     }
     moved_src: vector<integer> = [];
     moved_into: vector<integer> = [];
-    code = scope_construct_elide::construct_move_rewrite(code, con_sources, co, mo, bad, escaping, skip, moved_src, moved_into);
+    code = scope_construct_elide::construct_move_rewrite(b, f, code, con_sources, co, mo, bad, escaping, skip, moved_src, moved_into);
     // A retargeted source is erased: re-point what viewed it at the container, since a dep is
     // the fact every store-lifetime decision reads (`@FR-O-Deps`); a stale one names a local that
     // is not there, which @PLN120 A's store-span check reports.
@@ -288,20 +296,20 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
       }
     }
     // B1.3c — fresh construction; `written` off the function's body as it stood.
-    written = scope_use_analysis::written_vars(b, b.data.definitions[d_nr]!, orig, scope_fn::count(f));
-    r = scope_construct_elide::construct_fresh_rewrite(code, con_sources, co, f, written, bad, escaping, skip);
+    written = scope_use_analysis::written_vars(b, b.data.bodies[d_nr]!, orig, scope_fn::count(f));
+    r = scope_construct_elide::construct_fresh_rewrite(b, code, con_sources, co, f, written, bad, escaping, skip);
     code = r.code;
     if r.why != "" {
       why = r.why;
     }
   }
   // B1.3d — the `a.field = base` whole-vector replacement, structural.
-  r2 = scope_construct_elide::construct_replace_rewrite(code, co, f, skip);
+  r2 = scope_construct_elide::construct_replace_rewrite(b, code, co, f, skip);
   code = r2.code;
   if why == "" {
     why = r2.why;
   }
-  b.data.definitions[d_nr].code = [code];
+  b.data.bodies[d_nr].code = [code];
   for s in skip {
     f.variables[s].skip_free = true;
   }

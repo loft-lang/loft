@@ -1,0 +1,219 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — the scope and lifetime tracker.  `@FR-F-Ret`, `@FR-H-Drop` — an answer is the value its
+// last expression had, and a drop hook runs after that expression.  A function that answers a part
+// of a parameter hands up a view, which its caller copies; a hook that writes that part between the
+// two would show in the answer (loft#3632).  Such a function answers a copy in its return buffer
+// instead (`scope_variants::copy_in_place`), made before the first release.
+//
+// Which functions, by what the compiler can see of the releases.  A released value reaches the
+// answer only by what it holds: a function value or a generator, whose captures may lead anywhere,
+// or a stored `reference<T>` where a `T` and the answer may hold one another.  So: one whose
+// released local holds such a thing, and has a hook that runs code no body names
+// (`unseen_code::release_runs`) or writes through that reference; and one that hands such an answer
+// on as its own, since the buffer it was given ends with its frame.  Every other function keeps its
+// view: a hook that hands a native a number writes nothing here.  `LOFT_NO_ANSWER_COPY=1` keeps them
+// all.  The twin of `answer_copies`.
+
+use ir;
+use own;
+use scope_fn;
+use scope_variants;
+use type_hooks;
+use unseen_code;
+use written_params;
+
+// `DefType` numbers.
+const ENUM = 3;
+const ENUM_VALUE = 4;
+const STRUCT = 5;
+
+// A type whose drop hook writes through a stored reference (a variant with its enum, which is how a
+// local spells it), and the types that reference names.
+struct Writer { of: vector<ir::TypeT>, into: vector<ir::TypeT> }
+
+// Give each function from `from` on whose releases may write what it answers a copy to answer.
+pub fn copy_before_releases(b: ir::Bundle, from: integer) {
+  hooks = type_hooks::hooks_of(b);
+  if len(hooks.drops) == 0 || env_variable("LOFT_NO_ANSWER_COPY") != null {
+    return;
+  }
+  borrows: vector<integer> = [];
+  for d in from..len(b.data.definitions) {
+    if scope_variants::answers_a_part(b, d) {
+      borrows += [d];
+    }
+  }
+  if len(borrows) == 0 {
+    return;
+  }
+  kids = scope_fn::kids_of(b);
+  unseen = unseen_code::of_program(b, kids);
+  writers = writers_of(b, kids);
+  if len(unseen.dropped) == 0 && len(writers) == 0 {
+    return;
+  }
+  wanted: vector<integer> = [for d in borrows if release_may_write_the_answer(b, d, unseen, writers, kids) { d }];
+  if len(wanted) == 0 {
+    return;
+  }
+  before = 0;
+  #ends "each round that goes on adds a function of `borrows` that `wanted` had not"
+  while before < len(wanted) {
+    before = len(wanted);
+    known: vector<integer> = [for d in wanted { d }];
+    for d in borrows {
+      if !known.contains(d) && hands_on(scope_variants::body_of(b, d), known) {
+        wanted += [d];
+      }
+    }
+  }
+  scope_variants::copy_in_place(b, wanted);
+}
+
+// Does an exit of `code` answer what a call of one of `known` answered?
+fn hands_on(code: ir::Node, known: vector<integer>) -> boolean {
+  arm_hands_on(code, known) || return_hands_on(code, known)
+}
+
+fn arm_hands_on(n: ir::Node, known: vector<integer>) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { t, f } => arm_hands_on(t, known) || arm_hands_on(f, known),
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      k > 0 && arm_hands_on(block[0]!.operators[k - 1]!, known)
+    },
+    NdCall { def_nr } => known.contains(def_nr),
+    _ => false
+  }
+}
+
+fn return_hands_on(n: ir::Node, known: vector<integer>) -> boolean {
+  match n {
+    NdReturn { inner } => if arm_hands_on(inner, known) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if return_hands_on(c, known) {
+      return true;
+    }
+  }
+  false
+}
+
+// Has `d` a local whose release may write what `d` answers?
+fn release_may_write_the_answer(b: ir::Bundle, d: integer, unseen: unseen_code::Answers, writers: vector<Writer>, kids: scope_fn::Kids) -> boolean {
+  def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
+  answer = def.returned[0] ?? ir::TyVoid;
+  for v in 0..scope_fn::count(def_body.variables) {
+    tp = scope_fn::tp(def_body.variables, v);
+    if scope_fn::is_argument(def_body.variables, v) || !type_hooks::owns_droppable(b, tp) {
+      continue;
+    }
+    // (With nothing to look for, `type_may_hold_in` finds a function value or a generator.)
+    if unseen_code::release_runs(b, unseen, kids, tp)
+      && (scope_fn::type_may_hold_in(b, tp, [], kids) || overlaps(b, stored_references(b, tp, kids), answer, kids)) {
+      return true;
+    }
+    for w in writers {
+      if scope_fn::type_may_hold_in(b, tp, w.of, kids) && overlaps(b, w.into, answer, kids) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// May a value of one of `types` hold an `answer`, or an `answer` hold one of them?
+fn overlaps(b: ir::Bundle, types: vector<ir::TypeT>, answer: ir::TypeT, kids: scope_fn::Kids) -> boolean {
+  if scope_fn::type_may_hold_in(b, answer, types, kids) {
+    return true;
+  }
+  for t in types {
+    if scope_fn::type_may_hold_in(b, t, [answer], kids) {
+      return true;
+    }
+  }
+  false
+}
+
+// Each type whose drop hook writes its value, with the records that value names by a stored
+// reference: a hook that writes no further than the value itself is none.
+fn writers_of(b: ir::Bundle, kids: scope_fn::Kids) -> vector<Writer> {
+  out: vector<Writer> = [];
+  memo = written_params::new_memo(b);
+  for r in 0..len(b.data.definitions) {
+    kind = b.data.definitions[r]!.def_type;
+    if kind != ENUM && kind != ENUM_VALUE && kind != STRUCT {
+      continue;
+    }
+    hook = type_hooks::drop_hook_nr(b, r);
+    if hook == type_hooks::NONE || !written_params::callee_written_params(b, hook, memo.done, memo.mask).contains(0) {
+      continue;
+    }
+    into = stored_references(b, ir::TyReference { n: r, dep: [] }, kids);
+    if len(into) > 0 {
+      of: vector<ir::TypeT> = [ir::TyReference { n: r, dep: [] }];
+      if kind == ENUM_VALUE {
+        of += [ir::TyReference { n: b.data.definitions[r]!.parent, dep: [] }];
+      }
+      out += [Writer { of: of, into: into }];
+    }
+  }
+  out
+}
+
+// The records a value of type `from` names by a stored `reference<T>`, directly or through what it
+// holds.
+fn stored_references(b: ir::Bundle, from: ir::TypeT, kids: scope_fn::Kids) -> vector<ir::TypeT> {
+  out: vector<ir::TypeT> = [];
+  seen: vector<integer> = [];
+  work: vector<ir::TypeT> = [from];
+  at = 0;
+  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
+  while at < len(work) {
+    t = work[at]!;
+    at += 1;
+    match t {
+      TyRefVar { inner } => { work += [inner]; continue; },
+      TyRewritten { inner } => { work += [inner]; continue; },
+      TyOptional { inner } => { work += [inner]; continue; },
+      _ => {}
+    }
+    d = -1;
+    match scope_fn::base(t) {
+      TyReference { n, dep } => {
+        if dep.contains(own::MAX) {
+          out += [scope_fn::base(t)];
+        }
+        d = n;
+      },
+      TyEnum { n, is_ref, dep } => if is_ref {
+        if dep.contains(own::MAX) {
+          out += [scope_fn::base(t)];
+        }
+        d = n;
+      },
+      TyVector { inner } => { work += [inner]; },
+      TyTuple { elems } => { work += elems; },
+      TySorted { n } => { d = n; },
+      TyIndex { n } => { d = n; },
+      TyHash { n } => { d = n; },
+      TyRadix { n } => { d = n; },
+      TyTrie { n } => { d = n; },
+      _ => {}
+    }
+    if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
+      continue;
+    }
+    seen += [d];
+    scope_fn::add_field_types(b, d, work);
+    for k in kids.start[d]!..kids.start[d + 1]! {
+      scope_fn::add_field_types(b, kids.list[k]!, work);
+    }
+  }
+  out
+}

@@ -56,9 +56,10 @@ pub fn bind_written(b: ir::Bundle, from: integer) {
     // The first round reads every body, a later one the twins the round before it made.
     for d_nr in read..len(b.data.definitions) {
       d = b.data.definitions[d_nr]!;
-      if d.def_type == 1 && len(d.code) > 0 {
+      d_body = b.data.bodies[d_nr]!;
+      if d.def_type == 1 && len(d_body.code) > 0 {
         of: vector<integer> = [];
-        writing_calls(b, d.code[0]!, of);
+        writing_calls(b, d_body.code[0]!, of);
         if len(of) > 0 {
           left += [Calls { caller: d_nr, of: of }];
         }
@@ -103,10 +104,10 @@ fn bind_in(b: ir::Bundle, from: integer, caller: integer, calls: vector<integer>
   st = Changed { any: false };
   stack = scope_fn::def_nr(b, "OpCreateStack");
   apart: vector<integer> = [];
-  named = names_apart(b.data.definitions[caller]!.code[0]!, b.data.definitions[caller]!.variables, stack, twins, apart);
-  code = statements(named, b.data.definitions[caller]!.variables, stack, twins, apart, st);
+  named = names_apart(b.data.bodies[caller]!.code[0]!, b.data.bodies[caller]!.variables, stack, twins, apart);
+  code = statements(named, b.data.bodies[caller]!.variables, stack, twins, apart, st);
   if st.any {
-    b.data.definitions[caller].code = [code];
+    b.data.bodies[caller].code = [code];
     retype(b, caller, twins);
   }
   st.any
@@ -141,15 +142,16 @@ fn writer(b: ir::Bundle, from: integer, g: integer) -> Writer {
     return none;
   }
   def = b.data.definitions[g]!;
+  def_body = b.data.bodies[g]!;
   if !((def.returned[0] ?? ir::TyVoid) is TyVoid) {
     return none;
   }
-  ops = match def.code[0]! { NdBlock { block } => block[0]!.operators, _ => { return none; } };
+  ops = match def_body.code[0]! { NdBlock { block } => block[0]!.operators, _ => { return none; } };
   for a in def.attributes {
     if a.hidden || !links_a_closure(a.typedef[0] ?? ir::TyVoid) {
       continue;
     }
-    v = variable_of(def.variables, a.name);
+    v = variable_of(def_body.variables, a.name);
     with = [for o in ops if scope_fn::names_var(o, v) { o#index }];
     if len(with) != 1 || len([for o in ops if o#index <= with[0]! && has_return(o) { 1 }]) > 0 {
       continue;
@@ -158,7 +160,7 @@ fn writer(b: ir::Bundle, from: integer, g: integer) -> Writer {
     if scope_fn::is_null(rhs) || scope_fn::names_var(rhs, v) {
       continue;
     }
-    what = given(b, def, a#index, rhs);
+    what = given(b, def, def_body, a#index, rhs);
     if what.kind != 0 {
       return Writer { of: g, at: a#index, var: v, stmt: with[0]!, given: what };
     }
@@ -197,9 +199,9 @@ fn makes_a_closure(returned: ir::TypeT) -> boolean {
 
 // What the value `rhs` gives; kind 0 where the text leaves it open.  `at` is the attribute of the `&`
 // parameter, which the twin does without.
-fn given(b: ir::Bundle, def: ir::Definition, at: integer, rhs: ir::Node) -> Given {
+fn given(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, at: integer, rhs: ir::Node) -> Given {
   none = Given { kind: 0 };
-  f = def.variables;
+  f = def_body.variables;
   match scope_fn::unspan(rhs) {
     NdBlock { block } => {
       last = block[0]!.operators[-1] ?? ir::NdNull;
@@ -210,14 +212,14 @@ fn given(b: ir::Bundle, def: ir::Definition, at: integer, rhs: ir::Node) -> Give
         };
       }
       // A call that hands on the closure it was given, and that closure's name.
-      if block[0]!.name == "given closure" { given(b, def, at, last) } else { none }
+      if block[0]!.name == "given closure" { given(b, def, def_body, at, last) } else { none }
     },
     NdVar { n: v } => {
       if !is_closure(scope_fn::tp(f, v)) {
         return none;
       }
       values: vector<ir::Node> = [];
-      values_of(def.code[0]!, v, values);
+      values_of(def_body.code[0]!, v, values);
       if scope_fn::is_argument(f, v) {
         q = -1;
         for a in def.attributes {
@@ -231,7 +233,7 @@ fn given(b: ir::Bundle, def: ir::Definition, at: integer, rhs: ir::Node) -> Give
       if len(values) != 1 || scope_fn::is_var(values[0]!) || scope_fn::is_captured(f, v) {
         return none;
       }
-      given(b, def, at, values[0]!)
+      given(b, def, def_body, at, values[0]!)
     },
     NdCall { def_nr, args } => {
       if !(scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyFunction) {
@@ -246,7 +248,7 @@ fn given(b: ir::Bundle, def: ir::Definition, at: integer, rhs: ir::Node) -> Give
         return none;
       }
       of = args[gives.params[0]!] ?? ir::NdNull;
-      if scope_fn::is_var(of) { given(b, def, at, of) } else { none }
+      if scope_fn::is_var(of) { given(b, def, def_body, at, of) } else { none }
     },
     NdInt => Given { kind: CALL },
     _ => none
@@ -278,7 +280,7 @@ fn answering_twin(b: ir::Bundle, g: integer, w: Writer) -> integer {
   // What a caller reads of a closure record of the frame: its variable, with the sixteenth bit set.
   returned = if w.given.kind == BUILD { ir_pass_tree::with_deps(inner, [32768 + w.given.v]) } else if w.given.kind == MADE { ir_pass_tree::with_deps(inner, [65534]) } else { ir_pass_tree::without_deps(inner) };
   held = if w.given.kind == MADE { returned } else if w.given.kind == CALL { ir_pass_tree::without_deps(inner) } else { ir_pass_tree::with_deps(inner, [w.given.v]) };
-  code = b.data.definitions[t]!.code[0]!;
+  code = b.data.bodies[t]!.code[0]!;
   ops = scope_fn::children(code);
   value = scope_fn::children(scope_fn::unspan(ops[w.stmt]!))[0]!;
   out = [for o in ops if o#index < w.stmt { o }];
@@ -286,7 +288,7 @@ fn answering_twin(b: ir::Bundle, g: integer, w: Writer) -> integer {
     out += [ir::NdReturn { inner: value }];
   } else {
     // No name of the program's is spelled with a space.
-    own = scope_fn::add_temp_var(b.data.definitions[t].variables, "written closure", held);
+    own = scope_fn::add_temp_var(b.data.bodies[t].variables, "written closure", held);
     out += [ir::NdSet { var: own, inner: value }];
     for o in ops {
       if o#index > w.stmt {
@@ -297,10 +299,10 @@ fn answering_twin(b: ir::Bundle, g: integer, w: Writer) -> integer {
   }
   block = match ir_pass_tree::with_children(code, out) { NdBlock { block: bl } => bl, _ => { return -1; } };
   block[0].result = [if w.given.kind == BUILD { ir_pass_tree::with_deps(inner, [65534]) } else { returned }];
-  b.data.definitions[t].code = [ir::NdBlock { block: block }];
+  b.data.bodies[t].code = [ir::NdBlock { block: block }];
   b.data.definitions[t].returned = [returned];
   b.data.definitions[t].attributes = [for a in def.attributes if a#index != w.at { a }];
-  b.data.definitions[t].variables.variables[w.var].argument = false;
+  b.data.bodies[t].variables.variables[w.var].argument = false;
   t
 }
 
@@ -458,11 +460,11 @@ fn note_last(n: ir::Node, out: vector<Last>) {
 // A local's type says whose closure it holds after its last bind, as for one the text writes.
 fn retype(b: ir::Bundle, caller: integer, twins: vector<Writer>) {
   last: vector<Last> = [];
-  note_last(b.data.definitions[caller]!.code[0]!, last);
+  note_last(b.data.bodies[caller]!.code[0]!, last);
   for l in last {
     match scope_fn::unspan(l.rhs) {
       NdCall { def_nr, args } => for w in twins {
-        t = scope_fn::tp(b.data.definitions[caller]!.variables, l.var);
+        t = scope_fn::tp(b.data.bodies[caller]!.variables, l.var);
         if w.twin != def_nr || !is_closure(t) {
           continue;
         }
@@ -474,7 +476,7 @@ fn retype(b: ir::Bundle, caller: integer, twins: vector<Writer>) {
         } else {
           ir_pass_tree::without_deps(t)
         };
-        b.data.definitions[caller].variables.variables[l.var].type_def = [now];
+        b.data.bodies[caller].variables.variables[l.var].type_def = [now];
       },
       _ => {}
     }

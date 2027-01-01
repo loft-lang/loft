@@ -896,6 +896,8 @@ pub struct Refill {
 }
 
 pub struct HostedIn { record: integer, h: integer, slot: integer }
+// The site of the store member `member` of the tuple that advance `nid` hands over.
+pub struct AdvanceSite { nid: integer, member: integer, site: integer }
 pub struct FieldTook { h: integer, slot: integer, sk: integer, ends: boolean }
 
 pub struct SiteRec {
@@ -953,6 +955,11 @@ pub struct ParQueue {
 pub struct FnRecEntry {
   pub fn_var: integer,
   pub rec_var: integer,
+}
+
+pub struct FnBorrowed {
+  pub fn_var: integer,
+  pub stores: vector<integer>
 }
 
 pub struct PlacePair {
@@ -1046,6 +1053,7 @@ pub struct Run {
   // The struct and field each closure record built in a field stands in, and the stores those
   // records hold, with whether the record releases each.
   pub hosted_in: vector<HostedIn>,
+  pub advance_sites: vector<AdvanceSite>,
   // `Run::refilled`: what the last call left in the buffer it was handed (`@FR-H-RefHome`), or
   // none.
   pub refilled: vector<Refill>,
@@ -1068,6 +1076,10 @@ pub struct Run {
   // its source through a closure's captures (`@FR-L-CapOwn`, loft#2879); the heap graphs veto no
   // finding about one.
   pub copy_shared: vector<integer>,
+  // `Run.factory_shared` — the sites of the closures a call through a function value was lent
+  // (`@FR-L-CapOwn`, `store_records_call::lent_to`): its answer may hold them, which the heap graphs
+  // do not follow, so they veto no finding about one.
+  pub factory_shared: vector<integer>,
   // `@FR-L-CapOwn` (loft#2961) — what the cascade of a record copied from another frees: the slots
   // its source's does, by the copy's site.  `known: false` where a source's is unknown.
   pub copied_cascades: vector<CopiedCascade>,
@@ -1105,6 +1117,8 @@ pub struct Run {
   pub standdown_drops: vector<boolean>,
   pub released_records: vector<integer>,
   pub fn_record: vector<FnRecEntry>,
+  // `@FR-L-CapOwn` — per fn local, the stores the closure in it may hold for another name.
+  pub fn_borrowed: vector<FnBorrowed>,
   // The closure records that leave the frame; such a record adopts what it captures
   // (`@FR-L-CapOwn`).
   pub leaving: vector<integer>,

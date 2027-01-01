@@ -70,7 +70,9 @@ list, `pick(e, 0).h[grow(e, 1)]`, where `pick` has an effect of its own.
 an element with the value read before the place's index (`h.ps[next(h)] = made(h)` runs `made`
 first).  With it off, an index that runs code or that the value can change is taken into an
 `__index_N` ahead of the write (`Parser::record_place_turn`), and so are a call or a choice the place starts at
-and the indices below it (`scopes::place_turn`).  A local the value writes is
+and the indices below it (`scopes::place_turn`).  Behind a `!` the indices and the test itself go ahead there
+too: `v.rows[i(v)]![j(v)] = made(v)`.  A tuple's members all read the temps of one place; with the switch each runs
+the indices again.  A local the value writes is
 `fix_place_before_value`'s, which no switch turns off.
 
 **`LOFT_NO_PLACE_HOLDER=1`** (`@FR-B-View`, parse time) types the name a write's place is bound to
@@ -82,6 +84,11 @@ temp (`Parser::held_answer`) otherwise; without it the scope pass releases the a
 in every step, the clear, the tag and the payload: `slot(h) = null` calls `slot` twice, a present
 value three times.  With it off, a place whose address runs code is bound to a view first
 (`Parser::held_slot`).
+
+**`LOFT_NO_CONSTANT_PLACE=1`** (`@FR-H-WriteLocked-Static`, parse time) knows a constant only by its name
+and an element read off it: `ROWS[0]!.n = 9`, `PRIMES.remove(0)`, `for e in ROWS { e.n = 9 }` and `f(ROWS[0]!)`
+with a function value that writes change the constant.  With it off one question answers for every
+spelling (`Parser::constant_place`): a write is refused, a writing parameter gets a copy.
 
 **`LOFT_NO_GROUP_VERSIONS=1`** (`@FR-Col-Group`, after parsing) calls the function as it was written where
 it is handed a member of a linked group by `&`: `add(s.es, 2)` appends to the list and the hash beside

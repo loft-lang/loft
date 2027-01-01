@@ -236,12 +236,12 @@ impl Parser {
     /// Points each marked call at the followed form of the function it calls.
     pub(super) fn follow_marked_calls(&mut self) {
         for (d, at, follow) in std::mem::take(&mut self.walk_marked) {
-            let mut code = self.data.def(d).code.clone();
-            let mut vars = self.data.def(d).variables.clone();
+            let mut code = self.data.body(d).code.clone();
+            let mut vars = self.data.body(d).variables.clone();
             self.follow_marked(&mut vars, &mut code, at, &follow);
-            let def = &mut self.data.definitions[d as usize];
-            def.code = code;
-            def.variables = vars;
+            let def_body = &mut self.data.bodies[d as usize];
+            def_body.code = code;
+            def_body.variables = vars;
         }
     }
 

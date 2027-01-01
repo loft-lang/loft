@@ -286,12 +286,13 @@ fn composed(base: Place, inner: Place) -> Place {
 pub fn callee_return_places(b: ir::Bundle, d: integer, nullable: boolean, depth: integer) -> vector<Place> {
   out: vector<Place> = [];
   cdef = b.data.definitions[d]!;
+  cdef_body = b.data.bodies[d]!;
   p = returned_param(cdef);
   fact = own::placed_fact(b, d, "return_places");
   if fact != null {
     decode_return_places(fact!, nullable, p, out);
-  } else if len(cdef.code) > 0 {
-    collect_callee_places(b, cdef.code[0]!, p, nullable, depth, out);
+  } else if len(cdef_body.code) > 0 {
+    collect_callee_places(b, cdef_body.code[0]!, p, nullable, depth, out);
   }
   out
 }
@@ -301,15 +302,16 @@ pub fn callee_return_places(b: ir::Bundle, d: integer, nullable: boolean, depth:
 // at call depth 1; null for a function that answers no place.
 pub fn return_places_fact(b: ir::Bundle, d: integer) -> text? {
   def = b.data.definitions[d]!;
-  if !def.returned_ref || len(def.code) == 0 {
+  def_body = b.data.bodies[d]!;
+  if !def.returned_ref || len(def_body.code) == 0 {
     return null;
   }
-  "{places_text(b, def, false)}/{places_text(b, def, true)}"
+  "{places_text(b, def, def_body, false)}/{places_text(b, def, def_body, true)}"
 }
 
-fn places_text(b: ir::Bundle, def: ir::Definition, nullable: boolean) -> text {
+fn places_text(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, nullable: boolean) -> text {
   places: vector<Place> = [];
-  collect_callee_places(b, def.code[0]!, returned_param(def), nullable, 1, places);
+  collect_callee_places(b, def_body.code[0]!, returned_param(def), nullable, 1, places);
   leaves = [for p in places {
     at = if p.at.idx == NO_IDX { "-" } else { "{p.at.run}:{p.at.idx}" };
     "{p.f},{p.depth},{at},{p.near}"
@@ -1166,9 +1168,9 @@ fn add_span(out: vector<integer>, p: Place, cause: integer, span: integer) {
 // Only a VISIBLE argument slot's places are kept: the hidden return buffer is the caller's store,
 // and the value it is built into becomes the caller's only at the bind (`@FR-O-Buffer`), so the
 // callee building its result disturbs no view of the caller's.
-fn visible(def: ir::Definition, v: integer) -> boolean {
-  x = def.variables.variables[v]!;
-  if !x.argument || binds::is_compiler_generated(def.variables, v) {
+fn visible(def: ir::Definition, def_body: ir::Body, v: integer) -> boolean {
+  x = def_body.variables.variables[v]!;
+  if !x.argument || binds::is_compiler_generated(def_body.variables, v) {
     return false;
   }
   for a in def.attributes {
@@ -1223,7 +1225,7 @@ fn reached_from(b: ir::Bundle, from: integer) -> vector<boolean> {
   live: vector<boolean> = [for d in 0..nd { d >= from }];
   todo: vector<integer> = [];
   for d in from..nd {
-    if binds::is_loft_defined(b.data.definitions[d]!) {
+    if binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!) {
       todo += [d];
     }
   }
@@ -1232,10 +1234,11 @@ fn reached_from(b: ir::Bundle, from: integer) -> vector<boolean> {
     d = todo[len(todo) - 1]!;
     todo.remove(len(todo) - 1);
     def = &b.data.definitions[d]!;
-    if d < from && !opt_vr_fnvalue::any_caller(def) && has_fn_param(def.variables) {
+    def_body = &b.data.bodies[d]!;
+    if d < from && !opt_vr_fnvalue::any_caller(def) && has_fn_param(def_body.variables) {
       return [for _ in 0..nd { true }];
     }
-    for c in def.code {
+    for c in def_body.code {
       mark_called(b, c, live, todo);
     }
   }
@@ -1345,15 +1348,16 @@ pub fn removes_facts(b: ir::Bundle) -> vector<text> {
   removes: vector<vector<integer>> = [for _ in b.data.definitions { [] }];
   fwd: vector<integer> = [];
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     d = def#index;
     fact = own::placed_fact(b, d, "removes");
     if fact != null {
       if fact! != own::ABSENT {
         removes[d] = [for x in fact!.split(' ') { x as integer ?? continue }];
       }
-    } else if binds::is_loft_defined(def) && len(def.attributes) > 0 && len(def.code) > 0 {
+    } else if binds::is_loft_defined(def, def_body) && len(def.attributes) > 0 && len(def_body.code) > 0 {
       found: vector<integer> = [];
-      removes_walk(b, def, d, def.code[0]!, found, fwd);
+      removes_walk(b, def, d, def_body.code[0]!, found, fwd);
       removes[d] = found;
     }
   }
@@ -1376,6 +1380,28 @@ pub fn removes_facts(b: ir::Bundle) -> vector<text> {
   }]
 }
 
+// `@FR-B-Disturb` — does a view end where a function it is handed to disturbs its place?  `LOFT_NO_CALLEE_DISTURB`
+// withholds that half of the rule, so that a program can be run without it.
+pub fn enabled() -> boolean {
+  env_variable("LOFT_NO_CALLEE_DISTURB") == null
+}
+
+// `params_map` for the passes that refuse a program or keep a capture or a link: without the callee's half the
+// removals through a `&` parameter stay, which end a view all the same.
+pub fn callee_places(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> vector<DPlace> {
+  if enabled() {
+    return params_map(b, from, nulls: nulls);
+  }
+  out = Found { all: [], head: [for _ in b.data.definitions { -1 }], next: [] };
+  for ps in removes_facts(b) {
+    for p in ps.split(' ') {
+      slot = p as integer ?? continue;
+      _ = record(out, ps#index, slot, ANY, 0, 0, REMOVED, false, -1, false, false, false, ElemIdx {});
+    }
+  }
+  out.all
+}
+
 // `disturbed_params_map`: per loft function, the parameter places it disturbs, closed over the
 // call graph.  `from`: a pass that asks only about the calls made by the functions from there on
 // leaves out the functions no such call reaches.  `nulls`: with the slots a null is written into
@@ -1392,6 +1418,7 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
   targets = opt_vr_fnvalue::Targets { callee: [], caller: [], start: [], count: [], codes: [], taken: [] };
   ops = own::ops_of(b);
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     d = def#index;
     if !live[d]! {
       continue;
@@ -1403,21 +1430,21 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
       placed_disturbs(fact!, d, nulls, out, work);
       continue;
     }
-    if !binds::is_loft_defined(def) {
+    if !binds::is_loft_defined(def, def_body) {
       continue;
     }
-    if len(def.attributes) > 0 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
+    if len(def.attributes) > 0 && len(def_body.code) > 0 && !(def_body.code[0]! is NdNull) {
       raw: vector<integer> = [];
-      producers(b, def.variables, def.code[0]!, raw);
+      producers(b, def_body.variables, def_body.code[0]!, raw);
       if env_variable("LOFT_NO_CAPTURE_KEEP") == null {
-        values_in_place(b, def.variables, def.code[0]!, raw);
+        values_in_place(b, def_body.variables, def_body.code[0]!, raw);
       }
-      released_slots(b, def.code[0]!, false, raw);
+      released_slots(b, def_body.code[0]!, false, raw);
       // `disturbed_param_places` records the growths, then the removals, then the overwrites:
       // a place two events reach keeps the first one's cause unless the other is a removal.
       for cause in RECORDED {
         for r in raw {
-          if r#index % RAW == 0 && raw[r#index + 3]! == cause && visible(def, r) {
+          if r#index % RAW == 0 && raw[r#index + 3]! == cause && visible(def, def_body, r) {
             dp = raw[r#index + 2]!;
             if record(out, d, r, raw[r#index + 1]!, dp, dp, recorded_cause(cause), false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED || cause == CLEARED + REBUILT, cause == CLEARED + REBUILT || cause == REBUILT_KEYED, ElemIdx { run: raw[r#index + 5]!, idx: raw[r#index + 6]! }) {
               work += [d, r, raw[r#index + 1]!];
@@ -1427,9 +1454,9 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
       }
       if nulls {
         nulled: vector<integer> = [];
-        nulled_slots(b, def.code[0]!, false, nulled);
+        nulled_slots(b, def_body.code[0]!, false, nulled);
         for n in nulled {
-          if n#index % 6 == 0 && visible(def, n) {
+          if n#index % 6 == 0 && visible(def, def_body, n) {
             dp = nulled[n#index + 2]!;
             if record(out, d, n + NULLED, nulled[n#index + 1]!, dp, dp, OVERWRITTEN, false, nulled[n#index + 3]!, false, false, false, ElemIdx { run: nulled[n#index + 4]!, idx: nulled[n#index + 5]! }) {
               work += [d, n + NULLED, nulled[n#index + 1]!];
@@ -1437,11 +1464,11 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
           }
         }
       }
-      fw_walk(b, def, d, def.code[0]!, fwd);
+      fw_walk(b, def_body, d, def_body.code[0]!, fwd);
       if def.closure_record >= 0 && def.closure_record < opt_vr_fnvalue::NONE {
         capture_places(b, d, out, work, fwd);
       }
-      if has_fn_var(def.variables) {
+      if has_fn_var(def_body.variables) {
         if !have_targets {
           targets = opt_vr_fnvalue::targets_of(b, live);
           ops = own::ops_of(b);
@@ -1494,7 +1521,8 @@ pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> v
   if env_variable("LOFT_TRACE_DISTURB") != null {
     for e in out.all {
       def = b.data.definitions[e.d]!;
-      pname = if e.slot >= opt_vr_fnvalue::CAPTURE { "capture+{(e.slot - opt_vr_fnvalue::CAPTURE) * 4}" } else { def.variables.variables[slot_of(e.slot)]!.name };
+      def_body = b.data.bodies[e.d]!;
+      pname = if e.slot >= opt_vr_fnvalue::CAPTURE { "capture+{(e.slot - opt_vr_fnvalue::CAPTURE) * 4}" } else { def_body.variables.variables[slot_of(e.slot)]!.name };
       field = if e.f == ANY { "whole" } else { "+{e.f}" };
       via_txt = if e.via >= 0 { ", via {b.data.definitions[e.via]!.name}" } else { "" };
       eprintln("[disturb] {def.name} {cause_name(e.cause)} through parameter `{pname}` ({field}, depth {e.depth}){via_txt}");
@@ -1735,7 +1763,7 @@ fn cap_fw_walk(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, d: integer, n: ir::No
 // the ones a closure captured; a value that may hold any may grow or remove from every heap
 // value it is handed, so each place rooted at `d`'s own parameter is answered, opaque.
 fn through_fn_values(b: ir::Bundle, d: integer, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: Found, work: vector<integer>, fwd: vector<integer>) {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   fv_walk(b, def, d, def.code[0]!, defs, targets, out, work, fwd);
 }
 
@@ -1748,7 +1776,7 @@ fn forward_args(b: ir::Bundle, f: ir::Function, t: integer, d: integer, args: ve
   }
 }
 
-fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: Found, work: vector<integer>, fwd: vector<integer>) {
+fn fv_walk(b: ir::Bundle, def: ir::Body, d: integer, n: ir::Node, defs: own::Defs, targets: opt_vr_fnvalue::Targets, out: Found, work: vector<integer>, fwd: vector<integer>) {
   match n { NdSpan { inner } => { fv_walk(b, def, d, inner, defs, targets, out, work, fwd); return; }, _ => {} }
   match n {
     NdCallRef { var: fv, args } => {
@@ -1812,7 +1840,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
   }
 }
 
-fn fw_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, fwd: vector<integer>) {
+fn fw_walk(b: ir::Bundle, def: ir::Body, d: integer, n: ir::Node, fwd: vector<integer>) {
   match n { NdSpan { inner } => { fw_walk(b, def, d, inner, fwd); return; }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
@@ -1878,7 +1906,8 @@ fn in_place_or_getter(nm: text) -> boolean {
 // copy it stands for would not (`@FR-O-ViewField`).
 pub fn namings_avoid_place(b: ir::Bundle, dmap: vector<DPlace>, d: integer, stmt: ir::Node, root: integer, watch_off: integer) -> boolean {
   def = b.data.definitions[d]!;
-  parent = type_def_nr(def.variables.variables[root]!.type_def[0] ?? ir::TyVoid);
+  def_body = b.data.bodies[d]!;
+  parent = type_def_nr(def_body.variables.variables[root]!.type_def[0] ?? ir::TyVoid);
   ptp = if parent >= 0 { b.data.definitions[parent]!.known_type } else { -1 };
   top_w = top_of(b, ptp, parent, watch_off);
   ok = [true];

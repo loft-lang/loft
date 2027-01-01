@@ -691,8 +691,9 @@ impl Parser {
     /// [`text_calls::is_cdylib_text_call`]: crate::text_calls::is_cdylib_text_call
     pub(crate) fn crosses_text_bridge(&self, d_nr: u32) -> bool {
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         crate::text_calls::is_cdylib_text_call(def)
-            || (def.returns_bufferless_text()
+            || (def.returns_bufferless_text(def_body)
                 && def.native().is_empty()
                 && def.c_sig.is_empty()
                 && (self.compiled_bridges.contains(def.name())
@@ -1123,7 +1124,7 @@ impl Parser {
                 self.pass2_bodies.insert(self.context);
             }
             self.row_walked();
-            self.data.definitions[self.context as usize].code = v;
+            self.data.bodies[self.context as usize].code = v;
         }
         result
     }
@@ -1791,6 +1792,7 @@ impl Parser {
             if !self.in_loop {
                 diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
             }
+            self.value_left(Some(0));
             *val = Value::Continue(0);
             Type::Never
         } else if self.lexer.has_token("break") {
@@ -1825,8 +1827,10 @@ impl Parser {
                         ret_tp.source_name(&self.data)
                     );
                 }
+                self.value_left(None);
                 *val = Value::Return(Box::new(break_val));
             } else {
+                self.value_left(Some(0));
                 *val = Value::Break(0);
             }
             Type::Never
@@ -2622,7 +2626,7 @@ use a separate collection or add after the loop"
             return Some(VecBind::NotABind);
         };
         let n_params = self.data.def(d).attributes.len();
-        let body = &self.data.def(d).code;
+        let body = &self.data.body(d).code;
         if matches!(body, Value::Null) {
             if n_params > 0
                 && let Some(arg) = args.first()
@@ -4847,6 +4851,71 @@ use a separate collection or add after the loop"
         }
     }
 
+    /// @FR-N-Decl — an assignment's TARGET is a PLACE, not a value read, so a flow
+    /// narrowing has nothing to say about it: the proof describes what the slot currently
+    /// HOLDS and it dies at this write (`parse_assign_op_inner` drops it once the store is
+    /// built).  The target was parsed as an expression, which peels a proven-non-null
+    /// variable to its base — so a declared `τ?` slot answered `τ`, and writing a `τ?` into
+    /// its own declared type was reported as a nullable reaching a non-null slot.  Restoring
+    /// just the marker keeps the deps and the reference spelling the read derived.
+    pub(super) fn declared_face(
+        &self,
+        to: &Value,
+        f_type: &Type,
+        parent_tp: &Type,
+    ) -> Option<Type> {
+        match to.unspan() {
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && matches!(self.vars.tp(*v_nr), Type::Optional(_))
+                    && !matches!(f_type, Type::Optional(_)) =>
+            {
+                Some(Type::Optional(Box::new(f_type.clone())))
+            }
+            // The same through a link (`@FR-B-Ref-Write`): `s = null` inside `if s != null` writes
+            // the `S?` that `s: &S?` names.
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_DECLARED_FACE"))
+                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(d) if d.is_optional())
+                    && matches!(f_type.base(), Type::RefVar(n) if !n.is_optional()) =>
+            {
+                match f_type.base() {
+                    Type::RefVar(n) => Some(Type::RefVar(Box::new(Type::optional((**n).clone())))),
+                    _ => None,
+                }
+            }
+            // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
+            // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
+            // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
+            // absent keyed destination is materialised by the write itself, which
+            // is what makes the bare `h[k] = v` and the discharged `h?[k] = v` agree.  Carried
+            // into the place, the receiver's `?` left the target unrecognised as one and the
+            // write lowered to a READ, losing it in silence.
+            Value::Call(d_nr, _)
+                if self.data.def(*d_nr).name() == "OpGetRecord"
+                    && matches!(f_type, Type::Optional(_)) =>
+            {
+                Some(f_type.base().clone())
+            }
+            // The same for a VECTOR element place and for a field reached through one: the `?`
+            // an untrusted index puts on the READ (`@FR-N-Domain`, @C80 — an overrun reads null)
+            // says nothing about the SLOT, whose type is what the collection or the record
+            // declares.  Carried into the place it made the target `τ?`, so `@FR-N-Store` was
+            // never asked: `v[i] = x as integer?` stored the null with no warning, and a narrow
+            // `v[i] = 300 as u8?` stored the default `0` where `v[0] = …` is refused — the
+            // check hung on how the index was SPELLED.
+            _ if matches!(f_type, Type::Optional(_))
+                && self.element_slot_is_non_null(to, parent_tp) =>
+            {
+                Some(f_type.base().clone())
+            }
+            _ => None,
+        }
+    }
+
     /// Apply the operator `op` to an already-parsed LHS and parse the RHS, then rewrite
     /// `code` into the assignment IR.  Returns `Type::Void`.
     // threads LHS context (to, f_type, parent_tp, var_nr) alongside op and &mut self
@@ -5626,6 +5695,11 @@ use a separate collection or add after the loop"
             let place = std::mem::take(&mut self.divided_place);
             ((!place.is_empty()).then_some(place), *self.lexer.peek_pos())
         });
+        let right_at = *self.lexer.peek_pos();
+        let mut place = to.clone();
+        let before = self.value_before_place(op, f_type, &parent_tp, &mut place, &right_at);
+        let made_before = before.as_ref().map(|(name, steps)| (steps.len(), *name));
+        let to = &place;
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
         if let Some((place, right_start)) = divided {
             self.refuse_defaulted_divisor(op, place, &right_start, true);
@@ -5634,6 +5708,11 @@ use a separate collection or add after the loop"
         // still comes into existence with its first bind.
         if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
             *code = self.maybe_prepend_cell_alloc(std::mem::replace(code, Value::Null), to);
+        }
+        self.steps_before = made_before;
+        if let Some((_, mut steps)) = before {
+            steps.push(std::mem::replace(code, Value::Null));
+            *code = Value::Insert(steps);
         }
         self.refuse_chained_assignment(op);
         tp
@@ -5701,63 +5780,7 @@ use a separate collection or add after the loop"
                 return Type::Void;
             }
         }
-        // @FR-N-Decl — an assignment's TARGET is a PLACE, not a value read, so a flow
-        // narrowing has nothing to say about it: the proof describes what the slot currently
-        // HOLDS and it dies at this write (`parse_assign_op_inner` drops it once the store is
-        // built).  The target was parsed as an expression, which peels a proven-non-null
-        // variable to its base — so a declared `τ?` slot answered `τ`, and writing a `τ?` into
-        // its own declared type was reported as a nullable reaching a non-null slot.  Restoring
-        // just the marker keeps the deps and the reference spelling the read derived.
-        let declared_face = match to.unspan() {
-            Value::Var(v_nr)
-                if self.vars.exists(*v_nr)
-                    && self.narrowed_non_null.contains(v_nr)
-                    && matches!(self.vars.tp(*v_nr), Type::Optional(_))
-                    && !matches!(f_type, Type::Optional(_)) =>
-            {
-                Some(Type::Optional(Box::new(f_type.clone())))
-            }
-            // The same through a link (`@FR-B-Ref-Write`): `s = null` inside `if s != null` writes
-            // the `S?` that `s: &S?` names.
-            Value::Var(v_nr)
-                if self.vars.exists(*v_nr)
-                    && self.narrowed_non_null.contains(v_nr)
-                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_DECLARED_FACE"))
-                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(d) if d.is_optional())
-                    && matches!(f_type.base(), Type::RefVar(n) if !n.is_optional()) =>
-            {
-                match f_type.base() {
-                    Type::RefVar(n) => Some(Type::RefVar(Box::new(Type::optional((**n).clone())))),
-                    _ => None,
-                }
-            }
-            // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
-            // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
-            // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
-            // absent keyed destination is materialised by the write itself, which
-            // is what makes the bare `h[k] = v` and the discharged `h?[k] = v` agree.  Carried
-            // into the place, the receiver's `?` left the target unrecognised as one and the
-            // write lowered to a READ, losing it in silence.
-            Value::Call(d_nr, _)
-                if self.data.def(*d_nr).name() == "OpGetRecord"
-                    && matches!(f_type, Type::Optional(_)) =>
-            {
-                Some(f_type.base().clone())
-            }
-            // The same for a VECTOR element place and for a field reached through one: the `?`
-            // an untrusted index puts on the READ (`@FR-N-Domain`, @C80 — an overrun reads null)
-            // says nothing about the SLOT, whose type is what the collection or the record
-            // declares.  Carried into the place it made the target `τ?`, so `@FR-N-Store` was
-            // never asked: `v[i] = x as integer?` stored the null with no warning, and a narrow
-            // `v[i] = 300 as u8?` stored the default `0` where `v[0] = …` is refused — the
-            // check hung on how the index was SPELLED.
-            _ if matches!(f_type, Type::Optional(_))
-                && self.element_slot_is_non_null(to, &parent_tp) =>
-            {
-                Some(f_type.base().clone())
-            }
-            _ => None,
-        };
+        let declared_face = self.declared_face(to, f_type, &parent_tp);
         let f_type = declared_face.as_ref().unwrap_or(f_type);
         let group_parent = parent_tp.clone();
         let group_to = to.clone();
@@ -6175,28 +6198,18 @@ use a separate collection or add after the loop"
             // (`ro_first(s).hp = 99`), where no local binding holds `foreign_bound`.
             let mut cur = to.unspan();
             loop {
+                // `@FR-H-WriteLocked-Static` — a write whose place is inside a constant
+                // (`NAMES[0] = …`, `ROWS[0]!.n = …`, `NAMES += …`, a write through the variable
+                // of a loop over it) is refused when the program is built.  A bind copies
+                // (`v = NAMES`), and so does a writing parameter, so neither reaches here; nor
+                // does the loop variable itself as the target, which is a name of its own.
+                if !matches!(to.unspan(), Value::Var(_))
+                    && let Some(name) = self.constant_place(cur)
+                {
+                    self.refuse_constant_write(&name);
+                    break;
+                }
                 match cur {
-                    // `@FR-H-WriteLocked-Static` — a write whose place is inside a constant
-                    // (`NAMES[0] = …`, `NAMES += …`, the same in a closure body) is refused when
-                    // the program is built: the constant store is never written.  A bind copies
-                    // (`v = NAMES`), and so does a writing parameter, so neither reaches here.
-                    Value::Call(d, args)
-                        if (*d as usize) < self.data.definitions.len()
-                            && self.data.def(*d).name() == "OpConstRef" =>
-                    {
-                        let name = match args.first().map(Value::unspan) {
-                            Some(Value::Int(c)) => self.data.def(*c as u32).original_name(),
-                            _ => "the constant".to_string(),
-                        };
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "Cannot modify constant '{name}': a constant is read-only — bind it \
-                             to a local first (`v = {name}`), which copies, and write through \
-                             the local"
-                        );
-                        break;
-                    }
                     Value::Call(d, args) => {
                         if (*d as usize) < self.data.definitions.len()
                             && self.data.def(*d).returned_ref
@@ -6306,8 +6319,12 @@ use a separate collection or add after the loop"
                     .is_some_and(|d| crate::lease::leases_whole(&self.data, d)))
         {
             let link = self.lexer.link();
+            let rhs_at = *self.lexer.peek_pos();
             self.lexer.cont();
             if self.lexer.peek_token(";") {
+                if !self.first_pass {
+                    self.warn_self_assign(&rhs_at);
+                }
                 // Nothing is left for the copy census to find, so tell it here (@PLN163).
                 if !self.first_pass {
                     crate::copy_manifest::note_self_bind(
@@ -6636,6 +6653,32 @@ use a separate collection or add after the loop"
                     || !(now.is_some() && ended_in.is_some() && now != *ended_in)
             })
             .map(|(v, _)| v);
+        // A list written out after the block of a list ended is a binding of its own
+        // (`@FR-B-Scope`), and may hold another type of element: it is made in a variable of its
+        // own from the start, for its elements are checked as it is built (loft#3661).
+        let (list_binding, list_type);
+        let (to, f_type, ended_bind, ended_any) = if op == "="
+            && var_nr != u16::MAX
+            && ended_any == Some(var_nr)
+            && !self.vars.was_loop_var(var_nr)
+            && crate::parser::vectors::is_collection(self.vars.tp(var_nr).base())
+            && self.lexer.peek_token("[")
+            && self.declaring_typed != var_nr
+        {
+            var_nr = if ended_bind.is_some() {
+                self.rebind_after_block(var_nr, &Type::Unknown(0))
+            } else {
+                self.loop_rebind(var_nr, &Type::Unknown(0))
+            };
+            list_binding = Value::Var(var_nr);
+            list_type = self.vars.tp(var_nr).clone();
+            *code = list_binding.clone();
+            parent_tp = Type::Null;
+            self.expected = self.assignment_expects(&list_type, var_nr);
+            (&list_binding, &list_type, None, None)
+        } else {
+            (to, f_type, ended_bind, ended_any)
+        };
         // A literal builds INTO the value it starts from, and retypes it on the way: into
         // an ended SCALAR binding that retype is the refusal this split exists to lift, so
         // it starts from nothing.  A heap or text binding keeps building in place, which is
@@ -6959,13 +7002,20 @@ use a separate collection or add after the loop"
                 // Nor is a second link the one a closure captured (loft#3017).
                 || self.amp_pending && self.captured_vars.contains(&(self.context, var_nr)))
             && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
-            && !crate::keys::env_set("LOFT_NO_LINK_SPLIT");
+            && !crate::keys::env_set("LOFT_NO_LINK_SPLIT")
+            || op == "="
+                && var_nr != u16::MAX
+                && ended_any == Some(var_nr)
+                && !self.vars.was_loop_var(var_nr)
+                && self.spelled_apart(var_nr, self.amp_pending, &s_type);
         let (new_binding, new_binding_type);
         let (to, f_type) = if link_changes
             || op == "="
                 && !self.amp_pending
                 && var_nr != u16::MAX
                 && ended_bind == Some(var_nr)
+                // (A declared type is the binding's, whatever the value's is: `x: float = 1`.)
+                && self.declaring_typed != var_nr
                 && (ended_loop_var
                     || (!s_type.is_unknown()
                         && (self
@@ -6981,7 +7031,8 @@ use a separate collection or add after the loop"
                         || self.vars.rebind_views_another_base(var_nr, &s_type))))
         {
             let ended = var_nr;
-            var_nr = self.rebind_after_block(var_nr, &s_type);
+            let starts_as = Self::type_before_link(self.amp_pending, &s_type);
+            var_nr = self.rebind_after_block(var_nr, &starts_as);
             // The value was parsed before the split, and a literal builds IN PLACE into the
             // variable its bind named (`OpDatabase(jt)`, `OpSetInt(jt, …)`): the ended one.  The
             // value cannot READ the ended binding (`@FR-B-Scope` refuses that), so every mention
@@ -7004,6 +7055,10 @@ use a separate collection or add after the loop"
             && let Value::Var(v) = to
         {
             self.check_bind_spelling(*v, &s_type);
+            let constant = self.in_const_decl || self.declaring_const == *v;
+            self.bound_as
+                .entry((self.context, *v))
+                .or_insert((self.amp_pending, constant));
         }
         // `@FR-O-Detach` — a tuple LITERAL rebinding the tuple it reads (`t = (t.1, t.0)`,
         // `t = ([for x in t.0 { x + 1 }], t.1)`) reads a snapshot taken first.  Each member's
@@ -7810,6 +7865,7 @@ use a separate collection or add after the loop"
         // (`@FR-L-FieldCall`).
         if op == "="
             && var_nr != u16::MAX
+            && !self.first_pass
             && matches!(&s_type, Type::Function(..))
             && matches!(code.unspan(), Value::Block(b) if b.name == "fn_ref_field_read")
         {
@@ -8210,7 +8266,8 @@ use a separate collection or add after the loop"
             match code.unspan() {
                 Value::Call(d, _) => {
                     let def = self.data.def(*d);
-                    if *def.code() == Value::Null
+                    let def_body = self.data.body(*d);
+                    if *def_body.code() == Value::Null
                         && !def.native().is_empty()
                         && let Type::Vector(elm, _) = def.returned()
                     {
@@ -8946,6 +9003,7 @@ use a separate collection or add after the loop"
             // TInt { min: 50 } }`) became a binding of that block, and the read after the
             // block was refused as out of scope.
             && ended_any == Some(var_nr)
+            && self.declaring_typed != var_nr
             && (self
                 .vars
                 .retype_would_be_refused(var_nr, &s_type, &self.data)
@@ -8960,32 +9018,7 @@ use a separate collection or add after the loop"
                 // pass 2's `start_loop` hands each loop the binding pass 1 gave it.
                 || self.loop_split_unforced(var_nr))
         {
-            // The SOURCE spelling, not the bound one.  A variable already split once is
-            // named `e#b1`, and registering the next split under that would key the third
-            // loop by a name no `names` lookup ever asks for — measured: two loops worked
-            // and the third re-typed the second's binding.  `#` cannot occur in a loft
-            // identifier, so the prefix before `#b` is exactly what the program wrote.
-            self.rebound_at.remove(&(self.context, var_nr));
-            let bound = self.vars.name(var_nr).to_string();
-            let name = bound.split("#b").next().unwrap_or(&bound).to_string();
-            var_nr = self.vars.body_local_binding(
-                crate::variables::VarName::new(&name, self.vars.name_kind(var_nr)),
-                var_nr,
-                &s_type,
-                &mut self.lexer,
-            );
-            // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
-            // binding never ended, and a later loop could not take the spelling for its
-            // variable ("shadows a local still in scope").
-            self.record_binding(var_nr);
-            // The store's target from here on, so it is the one this `=` defines.  The write
-            // below marks the name's FIRST resolution, which is the ended binding: a split
-            // first met on pass 2 — two loops whose values differ only in absence, which pass
-            // 1 cannot see yet — left the new binding undefined, and every read of it was
-            // "Unknown variable 'l#b1'".
-            if !self.first_pass {
-                self.vars.defined(var_nr);
-            }
+            var_nr = self.loop_rebind(var_nr, &s_type);
             rebound_to = Value::Var(var_nr);
             &rebound_to
         } else {
@@ -9265,7 +9298,7 @@ use a separate collection or add after the loop"
             Value::Call(d, _) => {
                 // Asked on pass 2, where pass 1 has given every callee its body, one the walk
                 // reads after this body too: so a placed callee has its own.
-                !matches!(self.data.def(*d).code(), Value::Null)
+                !matches!(self.data.body(*d).code(), Value::Null)
                     || self.data.bodied_elsewhere.contains(d)
             }
             _ => false,
@@ -11068,7 +11101,7 @@ use a separate collection or add after the loop"
     }
 
     /// [`Self::lift_index_temps`] for the indices `lifts` picks.
-    fn lift_index_temps_where(
+    pub(super) fn lift_index_temps_where(
         &mut self,
         chain: &mut Value,
         lifts: &dyn Fn(&Self, &Value) -> bool,
@@ -11170,13 +11203,14 @@ use a separate collection or add after the loop"
     pub(crate) fn addressing_only_reads(&self, v: &Value) -> bool {
         let reads = |d: u32| -> bool {
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             if crate::pure_reuse::reads_only(def.name())
                 || crate::shared_call::pure_native(&self.data, d)
             {
                 return true;
             }
-            !matches!(def.code(), Value::Null)
-                && !def.code().any_node(&mut |n| match n {
+            !matches!(def_body.code(), Value::Null)
+                && !def_body.code().any_node(&mut |n| match n {
                     Value::Call(c, _) => !crate::pure_reuse::reads_only(self.data.def(*c).name()),
                     Value::Set(..) | Value::CallRef(..) | Value::Yield(_) => true,
                     _ => false,
@@ -11194,9 +11228,12 @@ use a separate collection or add after the loop"
         })
     }
 
+    /// Does working `v` out do more than read: a call, a bind, a block that writes, or a removal
+    /// that answers (`w[if v.remove(0) { 1 } else { 0 }]`, loft#3685)?
     pub(crate) fn addressing_has_effects(&self, v: &Value) -> bool {
         self.ir_has_user_call(v)
             || v.any_node(&mut |n| match n {
+                Value::Call(d, _) => (self.data.def(*d).name()).starts_with("OpRemove"),
                 Value::Block(bl) => bl.operators.iter().any(|op| self.writes(op)),
                 Value::Insert(ops) => ops.iter().any(|op| self.writes(op)),
                 _ => false,
@@ -11722,7 +11759,7 @@ use a separate collection or add after the loop"
         if self.first_pass || self.data.def(self.context).returned_const {
             return;
         }
-        let code = self.data.def(self.context).code();
+        let code = self.data.body(self.context).code();
         let mut foreign = match code.unspan() {
             Value::Block(b) => b
                 .operators
@@ -12649,6 +12686,11 @@ use a separate collection or add after the loop"
             if let Some(tp) = self.parse_type_full(u32::MAX, false)
                 && self.lexer.peek_token("=")
             {
+                if self.refuse_redeclared_local(v_nr, vars_before_lhs, &stmt_start_pos) {
+                    // (Read on as a variable of its own, so the declared type is told no second time.)
+                    v_nr = self.rebind_after_block(v_nr, &tp);
+                    *code = Value::Var(v_nr);
+                }
                 self.declare_local_alias(v_nr);
                 // @PLN25 E2/E3 — the nullable-element rewrite now happens at the
                 // vector-type-resolution chokepoint (definitions.rs `sub_type`
@@ -12681,14 +12723,20 @@ use a separate collection or add after the loop"
                 };
                 // loft#1700 — a DECLARED bind after the name's block ended, at a type the
                 // ended binding refuses, is a new binding like the undeclared one.
-                if !is_ref
-                    && self.bind_after_end.is_some_and(|(v, _)| v == v_nr)
-                    && (self.vars.was_loop_var(v_nr)
+                if self.bind_after_end.is_some_and(|(v, _)| v == v_nr)
+                    && (is_ref
+                        || self.spelled_apart(v_nr, is_ref, &tp)
+                        || self.vars.was_loop_var(v_nr)
                         || self.vars.retype_would_be_refused(v_nr, &tp, &self.data)
+                        || self.vars.rebind_differs_in_absence(v_nr, &tp)
+                        // (A width is part of a written type: a `u8` is no `integer`.)
+                        || self.vars.tp(v_nr).source_name(&self.data) != tp.source_name(&self.data)
                         || self.rebind_split_unforced(v_nr, &tp))
                 {
                     self.bind_after_end = None;
-                    v_nr = self.rebind_after_block(v_nr, &tp);
+                    // (A link starts as the first bind of its name does: below, its type is made.)
+                    let as_first = if is_ref { &Type::Unknown(0) } else { &tp };
+                    v_nr = self.rebind_after_block(v_nr, as_first);
                     lhs_rebound = Some(v_nr);
                     *code = Value::Var(v_nr);
                 }
@@ -12726,6 +12774,7 @@ use a separate collection or add after the loop"
                 if !head_cell {
                     self.vars.set_annotated(v_nr);
                 }
+                self.declaring_typed = v_nr;
                 if is_value_const {
                     self.vars.set_value_const(v_nr);
                     // `@FR-Const-ConstructExempt` — the declaration's own initialising bind
@@ -13228,7 +13277,26 @@ use a separate collection or add after the loop"
                 None
             };
             let rhs_at = *self.lexer.peek_pos();
-            let mut rhs_tp = self.expression(&mut rhs);
+            // `@FR-E-Asgn` — a value the statement can leave is made ahead of the write.
+            let first = member_for_null
+                .clone()
+                .and_then(|m| self.value_ahead("=", &m, true, &rhs_at));
+            let mut value_bind = None;
+            let mut rhs_tp = if let Some((name, bind, tp)) = first {
+                value_bind = Some(bind);
+                rhs = Value::Var(name);
+                tp
+            } else {
+                let place = if lhs.chain.is_empty() {
+                    Value::TupleGet(lhs.root, lhs.leaf_idx)
+                } else {
+                    Value::Null
+                };
+                self.open_assign(&place, "=");
+                let tp = self.expression(&mut rhs);
+                self.close_assign(&rhs, "=", &rhs_at);
+                tp
+            };
             if let Some(prev) = saved_expected {
                 self.expected = prev;
             }
@@ -13364,10 +13432,17 @@ use a separate collection or add after the loop"
                 fill = Some(pre.clone());
                 rhs = Value::Var(*w);
             }
-            self.hold_unowned_members(&mut rhs, &rhs_tp, !lhs.chain.is_empty());
+            // `@FR-H-Free` — a member that is a view of its owner's record (a branch bound to a
+            // local first) releases nothing, so what a call writes there gets an owner too.
+            let owned_apart = member_for_null
+                .as_ref()
+                // @FR-O-Proxy asks free — the member names the local that releases it.
+                .is_some_and(|m| !m.depend().is_empty());
+            self.hold_unowned_members(&mut rhs, &rhs_tp, owned_apart || !lhs.chain.is_empty());
             self.member_names_its_list(&lhs, &rhs, &rhs_tp);
             let write = build_nested_tuple_assign(code, &lhs, rhs);
-            let mut ops: Vec<Value> = member_snapshot.into_iter().collect();
+            let mut ops: Vec<Value> = value_bind.into_iter().collect();
+            ops.extend(member_snapshot);
             ops.extend(fill);
             *code = if ops.is_empty() {
                 write
@@ -13400,6 +13475,9 @@ use a separate collection or add after the loop"
             }
             let mut discard = Value::Null;
             self.expression(&mut discard);
+            return Type::Void;
+        }
+        if self.refuse_scalar_constant_write(&stmt_start_pos, code) {
             return Type::Void;
         }
         let mut to = code.clone();
@@ -13780,6 +13858,7 @@ use a separate collection or add after the loop"
                             elem_tp = elem_tp.depending(holder);
                         }
                         let elem_var = self.create_unique("_place", &elem_tp);
+                        self.mark_constant_view(elem_var, &accessor);
                         f2_setup = vec![v_set(elem_var, accessor)];
                         let mut rebuilt_args = vec![Value::Var(elem_var), offset];
                         rebuilt_args.extend(field_tp);
@@ -13895,6 +13974,7 @@ use a separate collection or add after the loop"
                     ));
                 }
                 self.declaring_const = u16::MAX;
+                self.declaring_typed = u16::MAX;
                 if first_bind.is_some() {
                     self.first_bind_targets.pop();
                 }
@@ -13985,7 +14065,11 @@ use a separate collection or add after the loop"
                     self.end_proofs_of(h);
                 }
                 if var_nr != u16::MAX {
-                    self.end_proofs_of(var_nr);
+                    if self.assign_rhs_link && !self.vars.is_argument(var_nr) {
+                        self.end_proofs_of_pointed(var_nr);
+                    } else {
+                        self.end_proofs_of(var_nr);
+                    }
                 }
                 if var_nr != u16::MAX && matches!(self.vars.tp(var_nr).base(), Type::Function(..)) {
                     // The lambda the local holds is the one the ASSIGNED VALUE answers, never
@@ -14048,6 +14132,7 @@ use a separate collection or add after the loop"
             }
         }
         self.declaring_const = u16::MAX;
+        self.declaring_typed = u16::MAX;
         // @PLN87 D-bind-7 — a statement that BEGAN with `&` whose `&` was not
         // consumed by an assignment: a bare `&a;` statement or a block-final
         // `{ &a }`.  Both are non-binding positions the VITAL rule (binding.md
@@ -17218,9 +17303,10 @@ pub(crate) fn buffer_exits(
         };
     }
     let callee = data.def(d_nr);
-    let cvars = &callee.variables;
+    let callee_body = data.body(d_nr);
+    let cvars = &callee_body.variables;
     let mint = data.def_nr("OpDatabase");
-    if callee.code.any_node(&mut |n| {
+    if callee_body.code.any_node(&mut |n| {
         matches!(n, Value::Call(d, a) if *d == mint
             && matches!(a.first().map(Value::unspan), Some(Value::Var(w)) if cvars.is_argument(*w))
             && !matches!(a.get(1).map(Value::unspan),
@@ -17233,12 +17319,12 @@ pub(crate) fn buffer_exits(
         .and_then(|i| callee.attributes().get(i))
         .map(|a| cvars.var(a.var_name()))
         .filter(|&v| v != u16::MAX)?;
-    let Value::Block(body) = callee.code.unspan() else {
+    let Value::Block(body) = callee_body.code.unspan() else {
         return None;
     };
     let mut assigns: std::collections::HashMap<u16, Vec<&Value>> = std::collections::HashMap::new();
     let mut exits: Vec<&Value> = Vec::new();
-    callee.code.any_node(&mut |n| {
+    callee_body.code.any_node(&mut |n| {
         match n {
             Value::Set(v, val) => assigns.entry(*v).or_default().push(val),
             Value::Return(e) => exits.push(e),

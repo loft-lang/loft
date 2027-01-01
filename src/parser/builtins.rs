@@ -115,14 +115,18 @@ impl Parser {
         };
         // Method internal name: t_<len><TypeName>_<method>
         let internal = crate::data::Data::mangle_method(&type_name, &method_name);
-        let d_nr = {
-            let nr = self.data.def_nr(&internal);
-            if nr == u32::MAX {
-                self.data.def_nr(&method_name)
-            } else {
-                nr
+        let mut d_nr = self.data.def_nr(&internal);
+        if d_nr == u32::MAX {
+            d_nr = self.data.def_nr(&method_name);
+            // (A form of an overload set is filed under all its parameters.)
+            if d_nr != u32::MAX && self.data.def_type(d_nr) == DefType::Dynamic {
+                let Some(d) = self.par_worker_def(&method_name, std::slice::from_ref(elem_tp))
+                else {
+                    return (u32::MAX, Type::Unknown(0));
+                };
+                d_nr = d;
             }
-        };
+        }
         if d_nr == u32::MAX {
             if !self.first_pass {
                 diagnostic!(
@@ -325,16 +329,6 @@ impl Parser {
         elem_var_nr: u16,
         elem_tp: &Type,
     ) -> (u32, Type, Vec<Value>, Vec<Type>) {
-        // Resolve function name: try n_<name> first (user function convention).
-        let mut d_nr = {
-            let prefixed = format!("n_{first_id}");
-            let nr = self.data.def_nr(&prefixed);
-            if nr == u32::MAX {
-                self.data.def_nr(first_id)
-            } else {
-                nr
-            }
-        };
         // Parse the argument list — skip first arg (element), collect extras.
         let mut extra_vals = Vec::new();
         let mut extra_types = Vec::new();
@@ -366,6 +360,11 @@ impl Parser {
                 "Expect '(' after function name '{first_id}' in parallel clause"
             );
         }
+        let mut given = vec![elem_tp.clone()];
+        given.extend(extra_types.iter().cloned());
+        let Some(mut d_nr) = self.par_worker_def(first_id, &given) else {
+            return (u32::MAX, Type::Unknown(0), extra_vals, extra_types);
+        };
         // loft#1803 — a `self` function has both spellings everywhere, so `get_value(a)` is
         // `a.get_value()` here too: the worker is called with the element first, which is
         // exactly the receiver.  The method is filed under the element type's key
@@ -431,7 +430,7 @@ impl Parser {
         if !self.first_pass && matches!(self.data.def_type(d_nr), DefType::Generic) {
             let mut types = vec![elem_tp.clone()];
             types.extend(extra_types.iter().cloned());
-            let inst = self.try_generic_instantiation(u16::MAX, first_id, &types);
+            let inst = self.try_generic_instantiation(d_nr, first_id, &types);
             if inst != u32::MAX {
                 d_nr = inst;
             }
@@ -617,7 +616,7 @@ impl Parser {
         let ret_type = if matches!(self.data.def_type(d_nr), DefType::Generic) {
             let mut types = vec![elem_tp.clone()];
             types.extend(extra_types.iter().cloned());
-            let predicted = self.predict_generic_return_type(u16::MAX, first_id, &types);
+            let predicted = self.predict_generic_return_type(d_nr, first_id, &types);
             if predicted.is_unknown() {
                 self.data.def(d_nr).returned().clone()
             } else {
@@ -789,7 +788,7 @@ impl Parser {
             vec![Value::Return(Box::new(call))]
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "nullable_par_wrapper");
-        self.data.definitions[w_d_nr as usize].code = body;
+        self.data.bodies[w_d_nr as usize].code = body;
         self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr
@@ -857,7 +856,7 @@ impl Parser {
             vec![Value::Return(Box::new(call))]
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "linked_par_wrapper");
-        self.data.definitions[w_d_nr as usize].code = body;
+        self.data.bodies[w_d_nr as usize].code = body;
         self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr
@@ -940,7 +939,7 @@ impl Parser {
             vec![Value::Return(Box::new(call))]
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "narrow_par_wrapper");
-        self.data.definitions[w_d_nr as usize].code = body;
+        self.data.bodies[w_d_nr as usize].code = body;
         self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr

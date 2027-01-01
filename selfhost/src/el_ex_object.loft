@@ -6,6 +6,7 @@
 // access and calls are `el_ex_member`, argument hints and generic instances `el_ex_generic`,
 // statements and the collection builtins `el_ex_store`.
 use el_binder_refusal;
+use el_constant_place;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -1244,7 +1245,7 @@ pub fn unnamed_function(e: el::El, name: text, t: ir::TypeT) -> boolean {
     return false;
   }
   tn = display_type_name(e, t);
-  el::diag_error(e, -1, "field `{name}: {tn}` is a function with no default — specify it in the constructor, or give it `= <function>`");
+  el::error_past(e, el::past_statement(e), "field `{name}: {tn}` is a function with no default — specify it in the constructor, or give it `= <function>`");
   true
 }
 
@@ -2311,6 +2312,9 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         el_vp_census::member_assignment(e, vars, e.at, pl);
       }
     }
+  }
+  if len([for pl in places if el_constant_place::refuse_write(e, vars, pl, el::past_node(e, pl)) { 1 }]) > 0 {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 };

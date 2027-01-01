@@ -82,9 +82,9 @@ case "${1:-status}" in
       done
       if [ -z "${CI_NO_TRACE:-}" ] && command -v strace >/dev/null 2>&1; then
         mkdir -p target
-        strace -o target/gate-signals.log -tt -e trace=none -e signal=all make ci > /dev/null 2>&1
+        strace -o target/gate-signals.log -tt -e trace=none -e signal=all scripts/cargo_turn.py run -- make ci > /dev/null 2>&1
       else
-        make ci > /dev/null 2>&1
+        scripts/cargo_turn.py run -- make ci > /dev/null 2>&1
       fi
       rc=$?
       # Whatever ended the run, its passes on this tree are kept (a no-op when make recorded
@@ -254,6 +254,8 @@ case "${1:-status}" in
       if "$@" >> .ci-recheck.log 2>&1; then printf "  ok    %-13s %4ss\n" "$name" $((SECONDS - t0))
       else printf "  FAIL  %-13s %4ss  (.ci-recheck.log)\n" "$name" $((SECONDS - t0)); fails+=("$name"); fi
     }
+    LOFT_CARGO_TURN=$(scripts/cargo_turn.py take --for $$ --what "ci-run.sh recheck"); export LOFT_CARGO_TURN
+    CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$(scripts/cargo_turn.py threads)}; export CARGO_BUILD_JOBS
     run pre-flight env CI_NO_PREFLIGHT= scripts/gate_preflight.sh
     if ! git diff --quiet "$base" -- '*.rs' Cargo.toml Cargo.lock; then
       run clippy cargo clippy -- -D warnings

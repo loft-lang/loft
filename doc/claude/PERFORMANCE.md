@@ -578,8 +578,8 @@ both backends, six days on main, seen by nothing in this suite.  What sees it is
 switch A/B (`scripts/switch_ab.py`): the script corpus and the language suite run with the
 rewrite on and with it off, and any output difference is a defect by
 definition — @C122, a rewrite is free only where its conditions hold.  It runs by hand before
-the rewrite is joined, in the week the rewrite is added or changed
-(`.github/workflows/switch-ab.yml`), and over every optimisation for a release.  The landing rule is in
+the rewrite is joined, in the release gate's weekly run after the rewrite is added or changed
+(its `switch-ab.yml` leg), and over every optimisation for a release.  The landing rule is in
 [formal/rewrites.md § Every rewrite is switchable and
 falsifiable](formal/rewrites.md#every-rewrite-is-switchable-and-falsifiable).
 

@@ -193,6 +193,9 @@ pub struct CaptureBuilds {
   // The closure record TYPES built in a fn field of a local struct the frame hands to a call
   // (loft#2885): they borrow every capture.
   pub handed_host: vector<integer>,
+  // The closure record LOCALS the body never builds a record in (loft#3642): what the first reading of
+  // a literal the parser reads twice left behind.  They took no store over.
+  pub never_built: vector<integer>,
   // `record type * 65536 + capture`: a record that stays in the frame over a local that another
   // record, which may leave, captured too (`scope_staying_closures`).
   pub stays_beside_a_leaver: vector<integer>,
@@ -245,7 +248,7 @@ pub struct ExitHand {
 pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], built_backing: [], join_bound_builds: [], reassigned_after_build: [],
-    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], stays_beside_a_leaver: [], branch_shared: [], assigned: [],
+    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], never_built: [], stays_beside_a_leaver: [], branch_shared: [], assigned: [],
     built_conditionally: [], adopted: [], relayed: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], branch_bound: [], exit_hands: [], pass_hosts: []
   }
 }
@@ -507,6 +510,13 @@ fn frame_ids(b: ir::Bundle, f: ir::Function) -> vector<integer> {
 
 // The definition whose name the variable table `f` carries, -1 for none.
 pub fn frame_def(b: ir::Bundle, f: ir::Function) -> integer {
+  // (Of two functions of one name, the one of the file the table is from: a program may take the name of a library's
+  // private function, `@FR-F-Std`.)
+  for dn in b.data.definitions {
+    if !dn.made && dn.name == "n_{f.name}" && dn.position.file == f.file {
+      return dn#index;
+    }
+  }
   d = scope_fn::def_nr(b, "n_{f.name}");
   if d >= 0 {
     return d;
@@ -1551,6 +1561,9 @@ pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: i
   captures_rebound_in_a_loop(code, set_dbref, fn_closure, out.rebound_in_loop);
   out.pass_confined = scope_closure_keep::pass_confined_records(b, f, code);
   out.handed_host = scope_capture_adoption::handed_host_records(s.ops, b, f, code);
+  if builds_records {
+    out.never_built = scope_capture_adoption::never_built_records(s.ops, b, f, code);
+  }
   captures_built_conditionally(code, set_dbref, fn_closure, false, out.built_conditionally);
   captures_of_displaced_records(f, code, set_dbref, out.built_conditionally);
   build_walk(b, set_dbref, f, code, out, w);

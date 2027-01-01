@@ -9,7 +9,7 @@
 //
 //   __keep_capture_1 = k;  k = __keep_capture_1;  b.k = mk(50)
 //
-// The view walk finds the statements (`scope_view_walk::rewrite_capture_keeps`): the ones that
+// The view walk finds the statements (`scope_capture_ends::rewrite_capture_keeps`): the ones that
 // end a capture a later statement reads.  An arm that gives the place no new value, or reads the
 // capture no more, gets nothing.
 //
@@ -26,6 +26,7 @@ use scope_link_reaim;
 use scope_inline_returns;
 use ir_fill_loop;
 use ir_pass_tree;
+use vp_census;
 
 // The prefix of the local that holds a capture's copy.
 const KEEP = "__keep_capture_";
@@ -336,6 +337,11 @@ pub fn end(k: Keeps, v: integer) {
   }
 }
 
+// The statements that ended `v` on a path to this point.
+pub fn enders(k: Keeps, v: integer) -> vector<integer> {
+  if k.on { k.ended[v]!.at } else { [] }
+}
+
 // A bind of `v` starts it anew.
 pub fn begin(k: Keeps, v: integer, inner: integer) {
   k.ended[v] = Ended { at: [], always: false };
@@ -479,7 +485,7 @@ pub fn group_append(b: ir::Bundle, f: ir::Function, n: ir::Node) -> GroupAppend 
       } else if nm == "OpFinishRecord" && len(args) == 4 {
         made = named_var(args[1]!);
       }
-      if made < 0 {
+      if made < 0 || !names_a_member(args) {
         return none;
       }
       for v in scope_fn::deps(f, made) {
@@ -490,6 +496,23 @@ pub fn group_append(b: ir::Bundle, f: ir::Function, n: ir::Node) -> GroupAppend 
       none
     },
     _ => none
+  }
+}
+
+// Does the append `args` belong to name the member of a group the element goes to?  One to a list by its own
+// place names none: the capture, or the place a write through it is given (`el_place_captures`).
+fn names_a_member(args: vector<ir::Node>) -> boolean {
+  match scope_fn::unspan(args[len(args) - 1]!) { NdInt { n: member } => member != 65535, _ => true }
+}
+
+// The captures `n` appends to a linked group through (`Function::group_write_views`, which the image does not hold).
+pub fn group_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<integer>) {
+  a = group_append(b, f, n);
+  if a.v >= 0 && !out.contains(a.v) {
+    out += [a.v];
+  }
+  for c in scope_fn::children(n) {
+    group_captures(b, f, c, out);
   }
 }
 
@@ -578,8 +601,8 @@ pub fn write_through_places(b: ir::Bundle, d: integer, idt: scope_link_reaim::Id
   row = b.data.definitions[cell]!.known_type;
   get_field = scope_fn::def_nr(b, "OpGetField");
   get_text = scope_fn::def_nr(b, "OpGetText");
-  code = b.data.definitions[d]!.code[0]!;
-  f = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  code = b.data.bodies[d]!.code[0]!;
+  f = scope_fn::copy_function(b.data.bodies[d]!.variables);
   for v in 0..scope_fn::count(f) {
     if !any_of(keeps.halves, v) {
       continue;
@@ -614,8 +637,8 @@ pub fn write_through_places(b: ir::Bundle, d: integer, idt: scope_link_reaim::Id
     }
     code = write_back_to(code, idt, v, place, keeps.past);
   }
-  b.data.definitions[d].variables = f;
-  b.data.definitions[d].code = [code];
+  b.data.bodies[d].variables = f;
+  b.data.bodies[d].code = [code];
   plan
 }
 
@@ -712,7 +735,7 @@ fn write_back_to(n: ir::Node, idt: scope_link_reaim::IdTree, v: integer, place: 
 }
 
 // The capture a `text_mirror` block writes back, -1 for another node.
-fn mirrored(n: ir::Node) -> integer {
+pub fn mirrored(n: ir::Node) -> integer {
   match n {
     NdBlock { block } => if len(block[0]!.operators) == 1 {
       match block[0]!.operators[0]! {
@@ -728,8 +751,8 @@ fn mirrored(n: ir::Node) -> integer {
 // Give each capture of `found` its local, and write `keep = capture; capture = keep` in front of
 // each statement that ends it.
 pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, found: vector<Kept>, planned: Plan) {
-  code = b.data.definitions[d]!.code[0]!;
-  f = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  code = b.data.bodies[d]!.code[0]!;
+  f = scope_fn::copy_function(b.data.bodies[d]!.variables);
   keeps: vector<integer> = [];
   plan = planned.stmts;
   get_field = scope_fn::def_nr(b, "OpGetField");
@@ -739,6 +762,11 @@ pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, fou
       if x.v == v {
         t = scope_fn::tp(f, v);
         if k < 0 {
+          // As a view copied at its bind tells it (`scope_phase`).
+          if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
+            place = scope_fn::depend(t)[0];
+            eprintln("[materialise] {b.data.definitions[d]!.name[2..]} `{vp_census::author_spelling(scope_fn::name(f, v))}` out of `{if place != null { scope_fn::name(f, place!) } else { "" }}`");
+          }
           k = scope_fn::add_temp_var(f, "{KEEP}{scope_fn::count(f)}", scope_fn::without_deps(t));
           f.variables[v].type_def = [scope_inline_returns::with_deps(t, scope_fn::depend(t) + [k])];
           keeps += [k];
@@ -747,8 +775,8 @@ pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, fou
       }
     }
   }
-  b.data.definitions[d].variables = f;
-  b.data.definitions[d].code = [scope_link_reaim::prepend_entry_nulls(insert_before(code, idt, plan), keeps + planned.nulls)];
+  b.data.bodies[d].variables = f;
+  b.data.bodies[d].code = [scope_link_reaim::prepend_entry_nulls(insert_before(code, idt, plan), keeps + planned.nulls)];
 }
 
 // A record copies at the bind, and the capture is a place in the copy; a collection's copy is

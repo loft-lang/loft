@@ -85,7 +85,9 @@ Assignment operators: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
 **dividend** (`-7 % 2 == -1`, `7 % -2 == 1`) — the C/Rust convention, so `a == (a / b) * b + a % b`
 holds. When you want a remainder that wraps into `[0, n)` (the sign of the *divisor*, for
 circular indexing), use `floor_mod`: `(-1).floor_mod(3) == 2`. Division or `%` by zero is a
-**null**, never a fault (@C80) — discharge it with `?? default`.
+**null**, never a fault (@C80) — discharge it with `?? default`.  An integer division whose answer becomes a float by
+itself has lost its fraction first, so `half: float = 7 / 2` is 3 and warns (`fraction-lost`): write `7 as float / 2`
+for 3.5, or `(7 / 2) as float` where the whole number is meant.
 
 ## Operators on your own type — `operator compare`, `plus`, `minus`, `times`, …
 
@@ -237,6 +239,11 @@ Precedence: `?` binds **tightest** (like `.`/`[]`), tighter than `as` and every 
 so `a.b?` is `(a.b)?`, `x? as T` is `(x?) as T`, and — because `??` lexes greedily over `?` —
 `a ?? b?` is `a ?? (b?)`. Chaining works: `points[i]?.x` discharges then reads the field.
 
+**A `?` inside a chain ends the question whether anything was there.**  In `points[i]?.x ?? 7` the `?` gives an empty
+`Point` for a missing one, and its `x` is 0: the 7 is never used.  Other languages spell a null-safe step `?.`; in loft
+the plain `.` is that step, and the absence travels to the end of the chain: `points[i].x ?? 7`.  A `??`, a `?? return`
+and a test against null behind such a `?` warn (`absence-lost`), unless the `??` gives what the `?` gives (`?? 0`).
+
 The **default** is the one `has_default(T)` / `construct_default(T)` predicate that also backs the
 `S{}` zero value (one home per fact, [Goal E](GOALS.md)): scalar → `0`/`0.0`/`false`/`'\0'`,
 `text` → `""`, collection → empty, a **bare** enum → its first-defined variant, record → `S{}` with
@@ -339,7 +346,7 @@ do by looking up the pair in this table:
 | `float` → integer                  | Explicit `as` | `pi as integer` truncates toward zero; preserves the current sentinel semantics |
 | `text` → integer / float / single  | Explicit `as ?? d` or `as τ?` — **a PARSE** | `s as integer` is a fallible parse, so the bare cast is refused (`text-parse-may-fail`). Say what a bad parse becomes: `s as integer ?? 0` (a default) or `s as integer?` (`integer?`, null on a bad parse). This is `(N-Cast)` — a bad parse is a reachable fault, exactly like `÷0` and out-of-bounds indexing. Contrast the *numeric* casts above (`float`→`integer`, width narrowing), which reinterpret an existing number rather than parse text |
 | Integer / float / boolean → `text` | **Format-only** | `"n={m}"` renders the value inline; `t = m` with `t: text` is a compile error.  If you want the rendered form as a standalone text value, assign through interpolation: `t = "{m}"` |
-| `character` → `integer` (codepoint)| Explicit `as` | `'a' as integer` yields 97 |
+| `character` ↔ `integer` (codepoint)| Explicit `as` | `'a' as integer` yields 97 and `98 as character` is `'b'`.  An argument, a field, an element, a key, a default and an answer refuse one where the other is declared; an operator reads the character's number by itself (`'a' + 1`, `c < 128`) |
 | `character` ↔ `text`               | See § String literals | Indexing vs. slicing asymmetry; concatenation via interpolation |
 | Plain enum → integer (its variant number) | Explicit `as` | `Cold as integer` is 2: variants count from 1.  No position converts one unasked — an argument, an operand beside a number, a declared local, a field, an element, an index, a range bound and a return each refuse it, naming the `as`.  Two values of one enum compare and order with no `as` (`d > North`) (`(Op-EnumNum)`) |
 | Integer → plain enum               | Explicit `as` | `2 as Kind` is the variant numbered 2; a number outside `1..=n` is null |

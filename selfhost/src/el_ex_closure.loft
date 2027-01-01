@@ -6,6 +6,7 @@
 // names it captures (`writes_a_name`, `captured_names`, `reads_view_of`).
 // A part of `el_ex_assign`.
 use el_given_answers;
+use el_constant_place;
 use el_fn_sources;
 use el_held_defaults;
 use el_ex_base::*;
@@ -75,22 +76,6 @@ use el_ex_slot;
 // (`vars.lambdas`, on both passes), and on the first pass its definition `n___lambda_<fn>_<N>`
 // and, where it captures a name, its closure record `__closure_<fn>_<N>` — the body is never
 // elaborated, the refusal stands.
-// `Data::ensure_tuple_defs`: the `__tuple<…>` record of every tuple `t` holds, inner first.
-pub fn ensure_tuple_defs(e: el::El, t: ir::TypeT, pos: ir::Position) {
-  match t {
-    TyTuple { elems } => {
-      for m in elems {
-        ensure_tuple_defs(e, m, pos);
-      }
-      _ = el_types::tuple_def(e, elems, pos);
-    },
-    TyVector { inner } => ensure_tuple_defs(e, inner, pos),
-    TyRefVar { inner } => ensure_tuple_defs(e, inner, pos),
-    TyOptional { inner } => ensure_tuple_defs(e, inner, pos),
-    _ => {}
-  }
-}
-
 fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<integer>, names: vector<text>, body: integer?, why: text, ret: integer? = null, ret_at: integer? = null) -> Ex {
   if e.context < 0 || body == null {
     el::refuse(e, why);
@@ -143,7 +128,7 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
       for cn in cnames {
         cv = el_vars::var(vars, cn);
         if cv >= 0 {
-          ensure_tuple_defs(e, el_vars::tp(vars, cv), rpos);
+          el_types::inner_tuple_defs(e, el_vars::tp(vars, cv), rpos);
         }
       }
     }
@@ -519,7 +504,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         if p1_rec >= 0 {
           p1_own: vector<text> = [for rc in raw_caps { el_captured_slot::own_slot(e, p1_lam, rc) }];
           raw_caps = [for rc in raw_caps if len([for ra in el::def(e, p1_rec).attributes if ra.name == p1_own[rc#index]! || starts_with(ra.name, "{p1_own[rc#index]!}__") || ends_with(ra.name, "__{p1_own[rc#index]!}") { 1 }]) > 0 { rc }];
-        } else if p1_lam >= 0 && !el_ir::is_null(el::def(e, p1_lam).code[0] ?? ir::NdNull) {
+        } else if p1_lam >= 0 && !el_ir::is_null(el::body(e, p1_lam).code[0] ?? ir::NdNull) {
           raw_caps = [];
         }
       }
@@ -711,6 +696,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         lc.own = if lv >= 0 || loc == null { el_rebind::own_here(vars, lc.name) } else { loc!.own };
         lc.linked = if lv >= 0 { el_vars::tp(vars, lv) is TyRefVar } else { loc != null && loc!.linked };
         lc.constant = if lv >= 0 { el_types::names_callers_value(el_vars::tp(vars, lv)) && (vars.vars[lv].value_const || vars.const_view_vars.contains(lv)) } else { loc != null && loc!.constant };
+        lc.of_constant = if lv >= 0 { el_constant_place::view_of(vars, lv) } else if loc != null { loc!.of_constant } else { "" };
         el_link_records::note_capture(e, vars, lc, loc);
         lc.present = !lc.linked && if lv >= 0 { vars.present.contains(lv) } else { loc != null && el_ex_proof::capture_present(e, vars, loc!) };
       }
@@ -850,7 +836,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             // it is written in holds the capture.)
             rfr = el::lambda_frame(e, e.context);
             if rfr < 0 {
-              rfr = el::def_nr(e, "n_{el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made)}");
+              rfr = el::named_fn(e, el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made));
             }
             if rfr >= 0 {
               written += [mc];
@@ -896,14 +882,15 @@ fn refuse_function_write(e: el::El, vars: el_vars::Vars, at: integer, name: text
 // (`writes_a_name`), and, with `called`, a captured function it calls.
 fn rust_mutated_captures(e: el::El, d: integer, caps: vector<el::Capture>, body: integer, called: boolean = true) -> vector<text> {
   def = el::def(e, d);
-  code = def.code[0] ?? ir::NdNull;
+  def_body = el::body(e, d);
+  code = def_body.code[0] ?? ir::NdNull;
   // (The captures the body writes — Rust's placeholders, which this port does not make — asked
   // by name, then the variables the walk finds written.)
   out: vector<text> = [for mc in caps if writes_rooted(e, body, mc.name, keyed_only: keyed_kind(el_types::base(mc.tp)) && !(el_types::base(mc.tp) is TyVector)) || (called && el_types::base(mc.tp) is TyFunction && calls_name(e, body, mc.name)) || writes_a_link(e, body, mc.name) { mc.name }];
   if el_ir::is_null(code) {
     return out;
   }
-  f = def.variables;
+  f = def_body.variables;
   cand: vector<text> = [for cc in caps { cc.name }];
   cp = -1;
   for x in f.variables {
@@ -1146,7 +1133,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
   el_rebind::note_captured_own(e, vars, d, caps);
   for c in caps {
-    ensure_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
+    el_types::inner_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
     ft = if cells[c#index]! >= 0 { ir::TyReference { n: cells[c#index]!, dep: [el_types::MARKER] } } else { capture_storage(e, d, c.name, c.tp) };
     // A text capture's field keeps the borrows (and nullability) of the local it was captured from.
     if cells[c#index]! < 0 && el_types::base(c.tp) is TyText && el_vars::program_var(vars, c.name) >= 0 {
@@ -1637,7 +1624,8 @@ pub fn heap_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: inte
   match el_ir::unspan(x.code) {
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
-      if starts_with(d.name, "n_") && !el_ir::is_null(d.code[0] ?? ir::NdNull) && !returns_argument_view(d) {
+      d_body = el::body(e, def_nr);
+      if starts_with(d.name, "n_") && !el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !returns_argument_view(d) {
         bit = 32768;
       }
     },
@@ -2061,23 +2049,24 @@ fn note_value_capture_writes(e: el::El, d: integer, caps: vector<el::Capture>, b
     return;
   }
   def = el::def(e, d);
-  code = def.code[0] ?? ir::NdNull;
+  def_body = el::body(e, d);
+  code = def_body.code[0] ?? ir::NdNull;
   cand: vector<text> = [for cc in caps { cc.name }];
   handed: vector<text> = [];
   if !el_ir::is_null(code) {
     cp = -1;
-    for x in def.variables.variables {
+    for x in def_body.variables.variables {
       if own::label_of(x) == "__closure" {
         cp = x#index;
       }
     }
-    walk_handoffs(e, code, cand, cp, def.variables, opt_length::new_cache(e.b), handed);
+    walk_handoffs(e, code, cand, cp, def_body.variables, opt_length::new_cache(e.b), handed);
     // (A link handed over is its place handed over, `through_the_links`.)
     for c in caps {
       ls = links_of(e, body, c.name);
       through: vector<text> = [];
       if len(ls) > 0 {
-        walk_handoffs(e, code, ls, -1, def.variables, opt_length::new_cache(e.b), through);
+        walk_handoffs(e, code, ls, -1, def_body.variables, opt_length::new_cache(e.b), through);
       }
       if len(through) > 0 {
         mark_mutated(c.name, cand, handed);
@@ -2254,9 +2243,10 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
   match t {
     TyFunction { args, result, dep, consts } => {
       def = el::def(e, d);
+      def_body = el::body(e, d);
       // (`published_ret_type`: the closure is a borrow only where the tail READS it — a place,
       // or a join with a place arm, `tail_is_a_place` / `tail_joins_with_a_place`.)
-      ptail = !(el_types::base(result) is TyText) && tail_place(e, def.code[0] ?? ir::NdNull);
+      ptail = !(el_types::base(result) is TyText) && tail_place(e, def_body.code[0] ?? ir::NdNull);
       copies = answers_its_buffer(def);
       kept = [for x in el_types::deps(result) if (def.attributes[x] == null && ptail || def.attributes[x] != null && (!def.attributes[x]!.hidden && own::attr_label(def.attributes[x]!) != "__closure" && !copies || (own::attr_label(def.attributes[x]!) == "__closure" && ptail))) { x }];
       if len(kept) == len(el_types::deps(result)) {
@@ -2329,8 +2319,8 @@ pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
   }
   el::set_returned(e, t, ret);
   e.b.data.definitions[t].synthetic = "value_body";
-  e.b.data.definitions[t].code = [el_ir::v_block([ir::NdReturn { inner: ir::NdCall { def_nr: d, args: args } }], ret, "value_body")];
-  e.b.data.definitions[t].variables = el_vars::stored(tvars);
+  e.b.data.bodies[t].code = [el_ir::v_block([ir::NdReturn { inner: ir::NdCall { def_nr: d, args: args } }], ret, "value_body")];
+  e.b.data.bodies[t].variables = el_vars::stored(tvars);
   t
 }
 
@@ -2429,17 +2419,18 @@ pub fn closure_fn_type(e: el::El, d: integer) -> ir::TypeT {
 }
 
 // `Function::retype_would_be_refused`: would binding `t` to the inferred `nr` be refused as a
-// type change?  An annotated local and a parameter are no candidates; an unknown or null type on
-// either side, two collection shapes, and a `τ?` slot given its `τ` are accepted.
+// type change?  A parameter is no candidate; an unknown or null type on either side, two collection
+// shapes of which one is not known whole, and a `τ?` slot given its `τ` are accepted.
 pub fn retype_refused(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   cur = el_vars::tp(vars, nr);
   if el_types::is_unknown(cur) || el_types::is_unknown(t) || cur is TyNull || t is TyNull {
     return false;
   }
-  if shaped(cur) && shaped(t) {
+  // (Two collections whose parts are all known are told apart below, loft#3661.)
+  if shaped(cur) && shaped(t) && (cur is TyIterator || t is TyIterator || el_types::type_has_unresolved(cur) || el_types::type_has_unresolved(t)) {
     return false;
   }
   if el_types::is_equal(e, cur, t) {
@@ -2457,7 +2448,7 @@ fn shaped(t: ir::TypeT) -> boolean {
 // `Function::rebind_differs_in_absence`: does `t` differ from the inferred `nr`'s type only in
 // absence — one `τ?`, the other `τ`?
 pub fn differs_in_absence(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   cur = el_vars::tp(vars, nr);
@@ -2477,7 +2468,7 @@ pub fn differs_in_absence(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::Ty
 // block ended VIEW a different value than the ended binding did — both name a base in their
 // deps, and the two dep sets share none?  Then it is another binding, of its own type.
 pub fn views_another_base(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   old = el_types::deps(el_vars::tp(vars, nr));
@@ -3076,7 +3067,7 @@ pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: in
   if !e.first_pass || parent < 0 || (env_variable("LOFT_NO_VALUE_CAPTURE_SHARE") ?? "") != "" {
     return;
   }
-  code = el::def(e, parent).code[0] ?? ir::NdNull;
+  code = el::body(e, parent).code[0] ?? ir::NdNull;
   if el_ir::is_null(code) {
     return;
   }
@@ -3094,6 +3085,7 @@ pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: in
     }
   }
   pd = el::def(e, parent);
+  pd_body = el::body(e, parent);
   for nm in names {
     v = el_rebind::var_by_own_name(vars, nm);
     if v < 0 || vars.vars[v]!.argument || vars.promoted_shadows.contains(v) || capture_written(e, parent, scope_fn::spelled(nm)) || len(el_types::deps(el_vars::tp(vars, v))) > 0 {
@@ -3110,7 +3102,7 @@ pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: in
         break;
       }
       after: vector<boolean> = [for _ in 0..len(vars.vars) + 1 { false }];
-      collect_after(e, pd, code, bl, after, opt_length::new_cache(e.b));
+      collect_after(e, pd_body, code, bl, after, opt_length::new_cache(e.b));
       if after[v] ?? false {
         unchanged = false;
         break;
@@ -3273,7 +3265,7 @@ fn builds_lambda(n: ir::Node, lam: integer) -> boolean {
 // `writes_after_build`: mark in `out` the variables a write can reach after lambda `lam`'s build
 // in `n` — every later statement of each block around it, everything in a loop around it, the
 // rest of the statement that holds it.  Whether `n` holds the build.
-fn collect_after(e: el::El, d: ir::Definition, n: ir::Node, lam: integer, out: vector<boolean>, c: opt_length::Cache) -> boolean {
+fn collect_after(e: el::El, d: ir::Body, n: ir::Node, lam: integer, out: vector<boolean>, c: opt_length::Cache) -> boolean {
   if !builds_lambda(n, lam) {
     return false;
   }
@@ -3404,8 +3396,9 @@ pub fn check_closure_keeps(e: el::El) {
   fwd_from: vector<integer> = [];
   fwd_to: vector<integer> = [];
   for def in e.b.data.definitions {
+    def_body = &e.b.data.bodies[def#index]!;
     d = def#index;
-    body = def.code[0] ?? ir::NdNull;
+    body = def_body.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || (body is NdNull) {
       continue;
     }
@@ -3414,7 +3407,7 @@ pub fn check_closure_keeps(e: el::El) {
         continue;
       }
       v_nr = -1;
-      for fv in def.variables.variables {
+      for fv in def_body.variables.variables {
         if fv.argument && fv.name == a.name {
           v_nr = fv#index;
           break;
@@ -3426,7 +3419,7 @@ pub fn check_closure_keeps(e: el::El) {
       key = d * 256 + a#index;
       dnr_temps: vector<integer> = [];
       collect_dnr_temps(body, v_nr, dnr_temps);
-      if fn_param_kept_here(e, def.variables, body, v_nr, dnr_temps) && !keeps.contains(key) {
+      if fn_param_kept_here(e, def_body.variables, body, v_nr, dnr_temps) && !keeps.contains(key) {
         keeps += [key];
       }
       f_callees: vector<integer> = [];
