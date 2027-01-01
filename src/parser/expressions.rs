@@ -8362,8 +8362,8 @@ use a separate collection or add after the loop"
             *code = Value::Insert(ls);
             return Type::Void;
         }
-        // Same materialisation, but the LHS is a struct field
-        // (`s.v = slice`) so var_nr is u16::MAX.  Three-step lower:
+        // Same materialisation, but the LHS is a struct field (`s.v = slice`), or a list a
+        // closure captured, so var_nr is u16::MAX.  Three-step lower:
         //  (1) allocate a temp local vector,
         //  (2) materialise the iterator into the temp via the existing
         //      `materialize_iterator` helper,
@@ -8376,7 +8376,9 @@ use a separate collection or add after the loop"
             && var_nr == u16::MAX
             && op == "="
             && !self.first_pass
-            && (self.is_field(to) || Self::open_field_place(to).is_some())
+            && (self.is_field(to)
+                || self.is_captured_dbref(to)
+                || Self::open_field_place(to).is_some())
         {
             let iter_tp = Type::Iterator(
                 Box::new(elm_tp.clone()),

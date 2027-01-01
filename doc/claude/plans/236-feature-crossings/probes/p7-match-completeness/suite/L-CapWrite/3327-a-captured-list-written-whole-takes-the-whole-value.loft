@@ -1,0 +1,155 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A LIST A CLOSURE WRITES WHOLE TAKES THE WHOLE VALUE (`@FR-L-CapWrite`, `@FR-Col-Concat`, loft#3327):
+// `v = <value>` in a closure gives the `v` outside what the same line gives a local.  A literal the value
+// starts with is a part of it: the first list of a `+` chain, the receiver of `.map`, the list a slice is
+// taken of.
+//
+// VARIED: what stands after the literal (another list, the written list itself, a second literal, a method,
+// a slice), the type of the items (numbers, texts, records, tuples, and `u8` and `float`, which a plain
+// number takes), `=` and `+=`, the closure in a loop, in a closure and over a `&` parameter.
+// HELD: one list, one closure, one call.  Values hand-computed.
+//
+// @falsified-at: eae5f7867a — a `+` chain that starts with a literal keeps that literal alone, `+=` adds it
+//   twice, `.map` and `.filter` of a literal leave the list empty, and the two slices are refused.
+//   CHANNEL: the asserts, on both backends; the slices at compile.
+//   WITNESS: the text of the list after the call.
+struct Rec { n: integer, t: text }
+
+fn same(got: text, want: text, what: text) { assert_eq(got, want, what); }
+
+#test
+fn a_literal_at_the_head_of_a_chain() {
+  a = [1];
+  w = [5];
+  f1 = fn() { a = [9] + w; };
+  f1();
+  same("{a}", "[9,5]", "another list");
+  b = [1];
+  f2 = fn() { b = [9] + b; };
+  f2();
+  same("{b}", "[9,1]", "the list itself");
+  c = [1];
+  f3 = fn() { c = [9] + c + [8]; };
+  f3();
+  same("{c}", "[9,1,8]", "the list itself and a literal");
+  d = [1];
+  f4 = fn() { d = [9, 7] + [d[0] ?? -1]; };
+  f4();
+  same("{d}", "[9,7,1]", "a literal that reads the list");
+  e = [1];
+  f5 = fn() { e = ([9]) + e; };
+  f5();
+  same("{e}", "[9,1]", "the literal in parentheses");
+  g = [1];
+  f6 = fn() { g = [2; 3] + g; };
+  f6();
+  same("{g}", "[2,2,2,1]", "a repeated item");
+  same("{w}", "[5]", "the list that was read stays as it was");
+}
+
+#test
+fn an_append_of_a_chain() {
+  a = [1];
+  f = fn() { a += [9] + a; };
+  f();
+  same("{a}", "[1,9,1]", "the list as it was before the append");
+}
+
+#test
+fn a_literal_that_is_read_through() {
+  a = [1];
+  f1 = fn() { a = [3, 4].map(|x| { x * 2 }); };
+  f1();
+  same("{a}", "[6,8]", "map");
+  b = [5];
+  f2 = fn() { b = [b[0] ?? 0, 2, 7].filter(|x| { x > 3 }); };
+  f2();
+  same("{b}", "[5,7]", "filter, over an item of the list");
+  c = [1];
+  f3 = fn() { c = [3, 4][1..]; };
+  f3();
+  same("{c}", "[4]", "a slice of a literal");
+}
+
+#test
+fn a_slice() {
+  a = [1];
+  w = [5, 6, 7];
+  f1 = fn() { a = w[1..]; };
+  f1();
+  w[2] = 0;
+  same("{a}", "[6,7]", "of another list, which changes after it");
+  b = [1, 2, 3];
+  f2 = fn() { b = b[1..]; };
+  f2();
+  same("{b}", "[2,3]", "of the list itself");
+}
+
+#test
+fn other_items() {
+  a = ["a"];
+  f1 = fn() { a = ["z"] + a; };
+  f1();
+  same("{a}", `["z","a"]`, "texts");
+  b = [Rec { n: 1, t: "a" }];
+  f2 = fn() { b = [Rec { n: 9, t: "z" }] + b; };
+  f2();
+  same("{len(b)} {b[0].n}{b[0].t} {b[1].n}{b[1].t}", "2 9z 1a", "records");
+  c = [(1, "a")];
+  f3 = fn() { c = [(2, "b")] + c; };
+  f3();
+  same("{len(c)} {c[0].0}{c[0].1} {c[1].0}{c[1].1}", "2 2b 1a", "tuples");
+  d = "a";
+  f4 = fn() { d = "z" + d; };
+  f4();
+  same(d, "za", "a text written whole");
+}
+
+#test
+fn a_number_takes_the_type_of_the_items() {
+  a: vector<u8> = [1];
+  f1 = fn() { a = [9, 8]; };
+  f1();
+  same("{a}", "[9,8]", "a literal of `u8`");
+  f2 = fn() { a = [7] + a; };
+  f2();
+  same("{a}", "[7,9,8]", "a chain of `u8`");
+  b = [1.5];
+  f3 = fn() { b = [2] + b; };
+  f3();
+  same("{b}", "[2,1.5]", "a chain of `float`");
+  c: vector<u8> = [1];
+  yes = len(b) == 2;
+  f4 = fn() { c = if yes { [9, 8] } else { [7] }; };
+  f4();
+  same("{c}", "[9,8]", "a choice of two");
+  d: vector<integer>? = [1];
+  f5 = fn() { d = [9] + (d ?? []); };
+  f5();
+  same("{d}", "[9,1]", "a list that may be absent");
+}
+
+fn lead(v: &vector<integer>) {
+  f = fn() { v = [9] + v; };
+  f();
+}
+
+#test
+fn a_closure_elsewhere() {
+  a = [1];
+  f1 = fn() { for i in 0..3 { a = [i] + a; } };
+  f1();
+  same("{a}", "[2,1,0,1]", "in a loop");
+  b = [1];
+  f2 = fn() {
+    g = fn() { b = [9] + b; };
+    g();
+  };
+  f2();
+  same("{b}", "[9,1]", "in a closure of its own");
+  c = [1];
+  lead(c);
+  same("{c}", "[9,1]", "over a `&` parameter");
+}
