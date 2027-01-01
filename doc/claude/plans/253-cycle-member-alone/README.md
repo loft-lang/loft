@@ -43,7 +43,7 @@ same C as before or has each difference explained, and brings its own check into
 
 The parser's group of step 5 is not moved before the trials of step 3 are shown to the owner.
 
-1. The sum for a circle and the written places, as they are being finished.
+1. The sum of the closures that several files put in one field, and the written places, as they are being finished.
 2. The inventory: for each strict rule, every place that breaks it, in both halves; and each second form of a
    function, as made for speed or for the answer ([strict-rules.md](strict-rules.md) § Under S12).
 3. Two trials.  One small group of the compiler's own files untangled: the work it takes, and what a function handed
@@ -60,7 +60,7 @@ The parser's group of step 5 is not moved before the trials of step 3 are shown 
 7. The fallback goes (S9), and the programs that need it are cured with it.
 8. Libraries from their headers, each file parsed once (S2 to S4), the first build included; then the IR of generics
    and of sandboxed functions from a mapped image.
-9. Circles inside one file by the sum (S8); the walks and the lists of calls go (S5).
+9. Circles of calls inside one file by one flat sum of the fields they change (S8), which is measured and not built; the walks and the lists of calls go (S5).
 10. The IR goes with its function (S6), and the memory is measured again.  The plan closes when every file, in any
     order the tree allows, gives the same C.
 
