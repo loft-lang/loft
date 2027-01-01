@@ -18,7 +18,7 @@ carried is nearly empty.  Before it:
    - N-Chain 3678: the three `absence-lost` warnings for `?? "no"`, `?? return -1` and `?? break` are missing.
    - F-Visible 3620: an assertion fails in the interpreter half only.
    - P-Rep-Scalar, a typed capture binds its element: the C writer says "i_4text_n_generic: a text expected, a Ref found".
-   Leave L-CapWrite alone (a lambda's own scalar that a closure nested in it writes): `speed` has it.
+   Your cure of a list inside an element is on the line, with its cell in the suite: L-CapWrite is done.
 2. Merge `origin/tuxedo-merger`, run `python3 doc/claude/plans/253-cycle-member-alone/probes/use_groups.py --cuts`, and
    start with `cgen_fn`.
 3. Your cut of the C writer (`C_WRITER_CUT.md`) is read and is right: every function keeps one home, and seven are handed
