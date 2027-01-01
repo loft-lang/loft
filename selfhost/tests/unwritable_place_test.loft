@@ -12,11 +12,18 @@ use process;
 use said;
 
 // `mk <folder> <answer>` writes a program whose library answers that; `go <folder> <caches> [NAME=value]` runs it.
-const START = `loft=$1; W=$2; mkdir -p "$W/temp" "$W/cache"; chmod 755 "$W"; chmod 777 "$W/temp" "$W/cache"
+// An administrator becomes a user with no rights, who must reach both `loft` and the folder: a folder for temporary
+// files that is private to the administrator is passed over for one that is not.
+const START = `loft=$1; W=$2
 as=; if [ "$(id -u)" = 0 ]; then
   as="setpriv --reuid=65534 --regid=65534 --clear-groups"
   $as test -x "$loft" 2>/dev/null || {{ echo "not held here"; exit 0; }}
+  for at in "$2" "/tmp/${{2##*/}}" "/var/tmp/${{2##*/}}" none; do
+    [ "$at" = none ] && {{ echo "not held here"; exit 0; }}
+    mkdir -p "$at" && chmod 755 "$at" && $as test -x "$at" && {{ W=$at; break; }}; rmdir "$at"
+  done
 fi
+mkdir -p "$W/temp" "$W/cache"; chmod 755 "$W"; chmod 777 "$W/temp" "$W/cache"
 mk() {{
   mkdir -p "$W/$1/lib"; chmod 755 "$W/$1" "$W/$1/lib"
   echo "pub fn answer() -> integer {{ $2 }}" >"$W/$1/lib/q.loft"
