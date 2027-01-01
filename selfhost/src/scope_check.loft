@@ -27,6 +27,7 @@ use scope_phase;
 use scope_args;
 use scope_wrapper;
 use scope_join_rewrite;
+use scope_own_tail;
 use scope_unnamed_vectors;
 use scope;
 use scope_pure;
@@ -261,10 +262,12 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       // A join copied into a container gives its bare call arms an owner before any analysis.
       vars = scope_fn::copy_function(d_body.variables);
+      // `@FR-H-Move` — a rebind that ends in the local itself is its block's statements.
+      parsed = scope_own_tail::as_statements(b, d_body.code[0]!, vars);
       // `@FR-E-Place` — a held place something moves is addressed where it is used.
       standing: vector<integer> = [];
       mdist = scope_held_places::MoveDist { dmap: ops.dmap, dstart: ops.dstart, dend: ops.dend, dhas: ops.disturbs };
-      placed = scope_held_places::address_where_used(b, d_nr, d_body.code[0]!, vars, mdist, own::ops_of(b), standing);
+      placed = scope_held_places::address_where_used(b, d_nr, parsed, vars, mdist, own::ops_of(b), standing);
       // `@FR-L-CapOne` — each captured value of a rebound fn local has a name of its own.
       named = scope_value_names::one_name_per_value(b, placed, vars);
       // `@FR-L-CapOwn` — a value read after a wrapped closure took it is read by a second name.
