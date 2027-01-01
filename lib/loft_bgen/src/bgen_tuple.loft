@@ -12,6 +12,7 @@
 //
 // A member that may be held narrow (`tuple_links::member_slot`) stops the function: the
 // narrow links of a tuple's members are not ported yet.
+use gen_facts;
 use ir;
 use frame;
 use binds;
@@ -32,16 +33,7 @@ fn owned(g: bgen::Gen, v: integer) -> boolean {
   if v < 0 {
     return false;
   }
-  owns_texts(g.b.data.bodies[g.d]!.variables, v)
-}
-
-fn owns_texts(f: ir::Function, v: integer) -> boolean {
-  var = f.variables[v]!;
-  tuple = match bgen::base(var.type_def[0] ?? ir::TyVoid) {
-    TyTuple { elems: _ } => true,
-    _ => false,
-  };
-  tuple && !var.argument && (!binds::is_compiler_generated(f, v) || (var.made && var.name.starts_with("__tp_")))
+  gen_facts::tuple_owns_text(g.b.data.bodies[g.d]!.variables, v)
 }
 
 // `element_stack_offsets_in`: where member `idx` starts.
@@ -58,8 +50,20 @@ fn offset(elems: vector<ir::TypeT>, idx: integer, own: boolean) -> integer {
 // Where member `idx` of tuple local `v` of `f` stands in the local's slot.
 pub fn local_member_offset(f: ir::Function, v: integer, idx: integer) -> integer {
   match bgen::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
-    TyTuple { elems } => offset(elems, idx, owns_texts(f, v)),
+    TyTuple { elems } => offset(elems, idx, gen_facts::tuple_owns_text(f, v)),
     _ => 0
+  }
+}
+
+// The slots of the texts of a tuple at `at` that owns them, in nested tuples too.
+pub fn member_texts(elems: vector<ir::TypeT>, at: integer, out: vector<integer>) {
+  for e in elems {
+    slot = at + offset(elems, e#index, true);
+    match bgen::base(e) {
+      TyText => { out += [slot]; },
+      TyTuple { elems: inner } => member_texts(inner, slot, out),
+      _ => {}
+    }
   }
 }
 

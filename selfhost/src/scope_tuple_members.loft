@@ -7,6 +7,7 @@
 // tuple owns alone.  Facts keyed by member are kept as `t * 65536 + i` (`scope_scan::TMap`).
 // Part of the scope and lifetime tracker (`@I60`).
 
+use gen_facts;
 use ir;
 use type_hooks;
 use scope_fn;
@@ -63,19 +64,11 @@ fn carries_text(t: ir::TypeT) -> boolean {
   }
 }
 
-// A tuple local the author named (or a parameter's
-// promoted copy, `__tp_<name>`) owns its text members.
-pub fn tuple_owns_text(f: ir::Function, v: integer) -> boolean {
-  v < scope_fn::count(f) && !scope_fn::is_argument(f, v)
-    && (!scope_fn::is_compiler_generated(f, v) || scope_fn::fn_label(f, v).starts_with("__tp_"))
-    && scope_fn::base(scope_fn::tp(f, v)) is TyTuple
-}
-
 // `@FR-T-Record`: one
 // `OpFreeText(TupleGet(v, i))` per member that is text or a tuple carrying text, in reverse.
 pub fn tuple_text_member_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: integer, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
-  if !tuple_owns_text(f, v) || scope_fn::is_skip_free(f, v) {
+  if !gen_facts::tuple_owns_text(f, v) || scope_fn::is_skip_free(f, v) {
     return out;
   }
   free_text = scope_fn::def_nr(b, "OpFreeText");
@@ -96,6 +89,30 @@ fn owned_elements(elems: vector<ir::TypeT>) -> vector<integer> {
     bt = scope_fn::base(e);
     if scope_fn::is_dbref(bt) || bt is TyText {
       out += [e#index];
+    }
+  }
+  out
+}
+
+// `@FR-G-Hold`: a generator may be stopped at a later yield, and the stop releases what the members of
+// its tuples name (`gen_facts::stopped_members`), so each member that `frees` releases is null from
+// there on, as `OpFreeRef(x)` leaves a local.  `LOFT_NO_STOP_OWN_SLOT=1` writes none.
+pub fn nulled_members(b: ir::Bundle, frees: vector<ir::Node>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  if gen_facts::stop_own_slot_off() {
+    return out;
+  }
+  free_ref = scope_fn::def_nr(b, "OpFreeRef");
+  none = scope_fn::def_nr(b, "OpNullRefSentinel");
+  for n in frees {
+    match n {
+      NdCall { def_nr, args } => if def_nr == free_ref && len(args) == 1 {
+        match args[0]! {
+          NdTupleGet { var, idx } => { out += [ir::NdTuplePut { var: var, idx: idx, inner: ir::NdCall { def_nr: none, args: [] } }]; },
+          _ => {}
+        }
+      },
+      _ => {}
     }
   }
   out

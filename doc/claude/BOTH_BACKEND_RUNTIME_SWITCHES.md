@@ -394,6 +394,13 @@ its drop routine (`gen_facts::stopped_members`): the first bisect step for a sto
 a consumer stops a generator that takes tuples early (guard:
 `loft-suite/rules/coroutines/G-Hold/3688-a-generator-left-early-releases-what-its-tuples-hold.loft`).
 
+**`LOFT_NO_STOP_OWN_SLOT=1`** (`@FR-G-Hold`, `@FR-H-FreeTwice`, default-ON, compile time, BOTH backends) lets the
+locals that a stop releases share their frame slots with others (`gen_facts::stopped_slots`), leaves a tuple's member
+as it was after its block released it (`scopes::tuple_members::nulled_members`), withholds the drop routine where a
+`yield` lies outside the local's block, and leaves the texts of a tuple allocated in the interpreter: the first bisect
+step for a store freed twice, or a hook that did not run, when a consumer stops a generator after one of its inner
+blocks (guard: `loft-suite/rules/coroutines/G-Hold/3713-a-generator-left-after-a-block-ended-releases-what-it-still-holds.loft`).
+
 ## Instrument: the test ledger
 
 **`LOFT_LEDGER=<file>`** makes a run record, per fault site, how often it ran and how often the
