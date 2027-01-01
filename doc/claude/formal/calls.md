@@ -749,7 +749,7 @@ choice made in this file, so a second one of that name is a contradiction, not a
 `Data::import_all`; the names of a file are read before its `use`s are applied
 (`libscan::scan_own_names`); `Parser::advise_hidden_imports`.  Loft in loft:
 `selfhost/src/el_own_names.loft`, `el::hides`.  Guards:
-`doc/claude/plans/254-rust-out/cells/rules/calls/F-Hide/`.
+`../loft-suite/rules/calls/F-Hide/`.
 
 ### Where an item is declared changes nothing a program can observe
 
