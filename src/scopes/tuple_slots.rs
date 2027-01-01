@@ -101,7 +101,9 @@ fn place_names(ops: &[Value], data: &Data) -> Vec<u16> {
         }
     }
     let mut names = Vec::new();
-    ops.iter().for_each(|op| bound(op, &mut names));
+    for op in ops {
+        bound(op, &mut names);
+    }
     if names.is_empty() {
         return names;
     }
