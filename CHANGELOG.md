@@ -252,7 +252,7 @@ an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three 
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
 A function that is handed a function and calls it, `v[1].n = g(v, one)`, is followed where the call names that function.
 Not covered: a function value the program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
-the list.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
+the list and is handed on.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
 
 **A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
 with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and

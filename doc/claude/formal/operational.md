@@ -756,7 +756,7 @@ drift apart; verified both backends —
 - **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
   the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
   `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
-  called, is a closure that captured the list, or is a closure handed on that moves the list it is given
+  called, is a closure handed on that captured the list, or one handed on that moves the list it is given
   (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); and where the operand moves the list a member of a linked
   group is itself written in.  A `-> &τ` call with an effect of its own that answers no one path is refused there.
 
