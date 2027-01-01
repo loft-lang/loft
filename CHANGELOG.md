@@ -1251,6 +1251,10 @@ A closure that ends in the name of a list a call filled no longer loses a list a
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
 
+A tuple written into a list goes whole to the element its index named, also where making one of its members moves that
+list.  `v.pairs[0] = (add_in_front(v), 7)` wrote both members to the element that had arrived at 0, or one member there
+and the other to the right one (#3684).
+
 A tuple written into a place reached through a list or a key runs each index once. `v.rows[next(v)]![0] = (8, 9)`
 ran `next` for every member, so the members of one tuple went to different elements; a tuple that is a field,
 `v.rows[next(v)]!.at = (8, 9)`, did the same (#3681).

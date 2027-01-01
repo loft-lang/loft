@@ -1,0 +1,216 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Once`, `@FR-E-Place` — what the write of a tuple comes apart in (`scopes::tuple_slots`).
+//
+// `v.ts[i]! = (a, b)` is a block with a write per member, and each holds its own copy of the place: as an operand, once
+// per step of a member that may be absent, or behind a name the block binds.  All of them are one place, which is found
+// once (`scope_place_turn`) and followed once (`el_place_fixup`).
+// Part of the scope pass (`@I60`).
+use ir;
+use binds;
+use el_ir;
+use scope_fn;
+
+// The parts of a tuple's write in the order they stand, and what replaces them: a part past the end of `new_slots`
+// (`new_values`) stays as it is.
+struct Parts {
+  slots: vector<ir::Node>,
+  values: vector<ir::Node>,
+  new_slots: vector<ir::Node>,
+  new_values: vector<ir::Node>,
+  known: boolean
+}
+
+fn no_parts() -> Parts {
+  Parts { slots: [], values: [], new_slots: [], new_values: [], known: true }
+}
+
+// Is `b` the write of a tuple, member by member?
+pub fn is_tuple_write(b: ir::Block) -> boolean {
+  b.name == "tuple_elem_index_set" || b.name == "tuple_field_set_via_assign"
+}
+
+// Which operand of a member's write is the place?  -1 for a call that is none.
+fn slot_at(name: text, operands: integer) -> integer {
+  at = if name == "OpCopyRecord" || name == "OpReplaceKeyed" {
+    1
+  } else if name.starts_with("OpSet") || name == "OpReplaceVector" || name == "OpClearKeyed" || name == "OpClearVector" || name == "OpAppendVector" {
+    0
+  } else {
+    -1
+  };
+  if at < operands { at } else { -1 }
+}
+
+// The name `slot` is, or is a field of; -1 for a path with an index or a call in it, which has a turn of its own.
+fn root_of(b: ir::Bundle, slot: ir::Node) -> integer {
+  match scope_fn::unspan(slot) {
+    NdVar { n } => n,
+    NdCall { def_nr: d, args } => if b.data.definitions[d]!.name == "OpGetField" { root_of(b, args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+fn a_slot(b: ir::Bundle, p: Parts, slot: ir::Node, names: vector<integer>) -> ir::Node {
+  if names.contains(root_of(b, slot)) {
+    return slot;
+  }
+  p.slots += [slot];
+  p.new_slots[len(p.slots) - 1] ?? slot
+}
+
+fn a_value(p: Parts, value: ir::Node) -> ir::Node {
+  p.values += [value];
+  p.new_values[len(p.values) - 1] ?? value
+}
+
+// `op` with its parts replaced; `p.known` ends where it is no write.
+fn parts_of(b: ir::Bundle, op: ir::Node, p: Parts, names: vector<integer>) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => {
+      made = parts_of(b, inner, p, names);
+      ir::NdSpan { pos: pos, inner: made }
+    },
+    NdNull => op,
+    NdSet { var, inner } => {
+      made = if names.contains(var) { a_slot(b, p, inner, []) } else { a_value(p, inner) };
+      ir::NdSet { var: var, inner: made }
+    },
+    NdCall { def_nr: d, args } => {
+      at = slot_at(b.data.definitions[d]!.name, len(args));
+      if at < 0 {
+        p.known = false;
+        return op;
+      }
+      out: vector<ir::Node> = [];
+      for a in args {
+        out += [if a#index == at { a_slot(b, p, a, names) } else { a_value(p, a) }];
+      }
+      ir::NdCall { def_nr: d, args: out }
+    },
+    NdIf { cond, t, f } => {
+      test = a_value(p, cond);
+      then = parts_of(b, t, p, names);
+      ir::NdIf { cond: test, t: then, f: parts_of(b, f, p, names) }
+    },
+    NdInsert { items } => {
+      out: vector<ir::Node> = [];
+      for s in items { out += [parts_of(b, s, p, names)]; }
+      ir::NdInsert { items: out }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "fn_number_write" && bl.name != "nullable_elem_set_null" {
+        p.known = false;
+        return op;
+      }
+      out: vector<ir::Node> = [];
+      for s in block[0]!.operators { out += [parts_of(b, s, p, names)]; }
+      bl.operators = out;
+      ir::NdBlock { block: [bl] }
+    },
+    _ => {
+      p.known = false;
+      op
+    }
+  }
+}
+
+// The names `op` binds.
+fn bound_in(op: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(op) {
+    NdSet { var } => { out += [var]; },
+    NdInsert { items } => { for i in items { bound_in(i, out); } },
+    _ => {}
+  }
+}
+
+// The names of the place the writes in `ops` go through: a slot that is a variable `ops` binds, or a
+// field of one.
+fn place_names(b: ir::Bundle, ops: vector<ir::Node>) -> vector<integer> {
+  bound: vector<integer> = [];
+  for op in ops { bound_in(op, bound); }
+  if len(bound) == 0 {
+    return bound;
+  }
+  p = no_parts();
+  for op in ops { parts_of(b, op, p, []); }
+  read = [for s in p.slots { root_of(b, s) }];
+  [for n in bound if read.contains(n) { n }]
+}
+
+// The first statement of a tuple's write that holds the place; -1 where there is none, or where a statement behind it
+// is of another shape, so that a place may stand in it unseen.
+pub fn first_write(b: ir::Bundle, ops: vector<ir::Node>) -> integer {
+  names = place_names(b, ops);
+  first = -1;
+  for op in ops {
+    other = match scope_fn::unspan(op) { NdSet { var } => !names.contains(var), _ => false };
+    if other {
+      continue;
+    }
+    p = no_parts();
+    parts_of(b, op, p, names);
+    if p.known {
+      if first < 0 { first = op#index; }
+    } else if first >= 0 {
+      return -1;
+    }
+  }
+  first
+}
+
+// `ops` with its parts gathered in `p` and replaced.
+fn each_part(b: ir::Bundle, ops: vector<ir::Node>, p: Parts) -> vector<ir::Node> {
+  names = place_names(b, ops);
+  [for op in ops { parts_of(b, op, p, names) }]
+}
+
+// The places in the tuple's write `ops`, in the order they stand.
+pub fn slots(b: ir::Bundle, ops: vector<ir::Node>) -> vector<ir::Node> {
+  p = no_parts();
+  each_part(b, ops, p);
+  p.slots
+}
+
+// The values in it: what is put in the places, or asked on the way.
+pub fn values(b: ir::Bundle, ops: vector<ir::Node>) -> vector<ir::Node> {
+  p = no_parts();
+  each_part(b, ops, p);
+  p.values
+}
+
+// `ops` with `by` for its places.
+pub fn with_slots(b: ir::Bundle, ops: vector<ir::Node>, by: vector<ir::Node>) -> vector<ir::Node> {
+  p = no_parts();
+  p.new_slots = by;
+  each_part(b, ops, p)
+}
+
+// `ops` with `by` for its values.
+pub fn with_values(b: ir::Bundle, ops: vector<ir::Node>, by: vector<ir::Node>) -> vector<ir::Node> {
+  p = no_parts();
+  p.new_values = by;
+  each_part(b, ops, p)
+}
+
+// `ops` with the last index of the slot back where each write reads its name.  The front end names it ahead of the
+// block's writes, so ahead of the indices before it too.
+pub fn index_in_place(b: ir::Bundle, ops: vector<ir::Node>, first: integer) -> vector<ir::Node> {
+  as_is: vector<ir::Node> = [for o in ops { o }];
+  if first == 0 {
+    return as_is;
+  }
+  places = slots(b, ops[first..]);
+  match scope_fn::unspan(ops[0]!) {
+    NdSet { var, inner } => {
+      if !el_ir::reads_var(places[0] ?? return as_is, var) {
+        return as_is;
+      }
+      ops[1..first] + with_slots(b, ops[first..], [for s in places { el_ir::replace_var(s, var, inner) }])
+    },
+    _ => as_is
+  }
+}

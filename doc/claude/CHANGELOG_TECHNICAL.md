@@ -10,14 +10,23 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A tuple's members are written to one element (loft#3684)
+
+`(E-Place)`, both halves.  `parser::place_follow` followed the place of each member's write by itself, so a member written
+ahead of the call that moves the list went to the index as it was written and the later ones to the element.  The write is
+followed as one now (`place_follow::tuple_writes`): one position, the values that may move the list ahead of every
+write, then the writes.  `scopes::tuple_slots` says what a tuple's write comes apart in, for this pass and for
+`scopes::place_turn`, and covers the members written in steps or through a name of their own (a list, a hash, a function,
+a record that may be absent); a write of another shape is left whole.  Port: `scope_tuple_slots`, `el_place_fixup`.
+`LOFT_NO_PLACE_FOLLOW=1` is the bisect step.
+
 ### A tuple's write runs its place once (loft#3681)
 
 `(E-Once)`, both halves.  A tuple is written member by member, each write with a copy of the place, and only the last
 index had a name.  `place_turn::turned_tuple` takes what the place starts at, its indices and its tests ahead of the
 value and lets every member's write read the same temps (`tuple_elem_index_set`, `tuple_field_set_via_assign`; the
 turned block is `tuple_set_in_turn`).  The port wrote the members through one held address; it builds the front end's
-shape now.  A place whose index is followed is left as it was: there the members do not follow together
-(loft#3684).  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.
+shape now.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.
 
 ### A `!` in a place is tested ahead of the value (loft#3316)
 

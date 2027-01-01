@@ -24,6 +24,7 @@ use scope_fn;
 use scope_held_places;
 use scope_link_keep;
 use scope_scan;
+use scope_tuple_slots;
 
 // What goes ahead of a value: `link` is the type of the place a `-> &T` call answers, null where
 // `scope_held_places::lift_indices` takes the start.
@@ -221,7 +222,7 @@ pub fn turn_copied_place(s: scope_scan::Scopes, b: ir::Bundle, written: ir::Node
 pub fn turned_slot_write(b: ir::Bundle, bl: ir::Block, f: ir::Function, disturbs: vector<boolean>) -> ir::Block? {
   last = len(bl.operators) - 1;
   // (The new name says it had its turn: the block is scanned again.)
-  if bl.name == "tuple_elem_index_set" || bl.name == "tuple_field_set_via_assign" {
+  if scope_tuple_slots::is_tuple_write(bl) {
     ops = turned_tuple(b, bl.operators, f, disturbs);
     if ops == null {
       return null;
@@ -283,35 +284,34 @@ pub fn turned_slot_write(b: ir::Bundle, bl: ir::Block, f: ir::Function, disturbs
 }
 
 // port: turned_tuple — the writes of a tuple's members, `[<an index temp>, t = <value>, <a write per
-// member>]`: every write names the slot by its own copy of the path, so what the path starts at, its
-// indices and its tests run once, ahead of the value.  Where the value moves the list a `-> &T` call's
+// member>]` (`scope_tuple_slots`): every write names the slot by its own copy of the path, so what the path starts at,
+// its indices and its tests run once, ahead of the value.  Where the value moves the list a `-> &T` call's
 // place may lie in, the start runs after the value.  A block with a followed index stays: it is moved
 // where the value moves the list.
 fn turned_tuple(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, disturbs: vector<boolean>) -> vector<ir::Node>? {
   if env_variable("LOFT_NO_RECORD_PLACE_TURN") != null {
     return null;
   }
-  first = -1;
   for o in ops {
     if scope_held_places::is_followed(o, f) {
       return null;
     }
-    if first < 0 && slot_at(b, o) >= 0 {
-      first = o#index;
-    }
   }
+  first = scope_tuple_slots::first_write(b, ops);
   if first < 0 {
     return null;
   }
-  start = path_start(b, written_slot(b, ops[first]!) ?? return null);
+  places = scope_tuple_slots::slots(b, ops[first..]);
+  start = path_start(b, places[0] ?? return null);
   spelled = "{start}";
-  for o in ops[first..] {
-    if "{path_start(b, written_slot(b, o) ?? return null)}" != spelled {
+  for s in places {
+    if "{path_start(b, s)}" != spelled {
       return null;
     }
   }
-  out = index_in_place(b, ops, first);
+  out = scope_tuple_slots::index_in_place(b, ops, first);
   first -= len(ops) - len(out);
+  places = scope_tuple_slots::slots(b, out[first..]);
   held: vector<ir::Node> = [];
   after = false;
   if scope_held_places::runs_a_call(b, start) {
@@ -324,24 +324,23 @@ fn turned_tuple(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, disturbs:
     tp = link ?? scope_held_places::receiver_type(b, start, f) ?? return null;
     at = scope_held_places::new_temp(null, f, tp);
     f.variables[at].skip_free = true;
-    for k in first..len(out) {
-      out[k] = with_slot(b, out[k]!, started_at(b, written_slot(b, out[k]!)!, at));
-    }
+    places = [for s in places { started_at(b, s, at) }];
     // (Declared null first: a bind that is a name's first copies the record a call answers.)
     held = [scope_fn::v_set(at, ir::NdNull), scope_fn::v_set(at, start)];
   }
   runs = false;
-  for o in out {
-    runs = runs || if o#index < first { scope_held_places::runs_a_call(b, o) } else { written_value_runs(b, o) };
+  for o in out[..first] + scope_tuple_slots::values(b, out[first..]) {
+    runs = runs || scope_held_places::runs_a_call(b, o);
   }
   ahead: vector<ir::Node> = [];
   temps: vector<integer> = [];
-  for k in first..len(out) {
+  turned: vector<ir::Node> = [];
+  for s in places {
     mine: vector<ir::Node> = [];
     again: vector<integer> = [for t in temps { t }];
-    slot = scope_held_places::lift_indices(null, b, written_slot(b, out[k]!)!, mine, f, runs, tests: runs && !after, reuse: again);
-    out[k] = with_slot(b, out[k]!, slot);
-    if k == first {
+    slot = scope_held_places::lift_indices(null, b, s, mine, f, runs, tests: runs && !after, reuse: again);
+    turned += [slot];
+    if s#index == 0 {
       ahead = mine;
       temps = temps_of(mine);
     } else if spelled_binds(mine) != spelled_binds(ahead) {
@@ -352,81 +351,8 @@ fn turned_tuple(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, disturbs:
     return null;
   }
   done: vector<ir::Node> = if after { ahead + out[..first] + held } else { held + ahead + out[..first] };
-  done += out[first..];
+  done += scope_tuple_slots::with_slots(b, out[first..], turned);
   done
-}
-
-// port: index_in_place — `ops` with the last index of the slot back where each write reads its name.
-// The front end names it ahead of the block's writes, so ahead of the indices before it too.
-fn index_in_place(b: ir::Bundle, ops: vector<ir::Node>, first: integer) -> vector<ir::Node> {
-  as_is: vector<ir::Node> = [for o in ops { o }];
-  if first == 0 {
-    return as_is;
-  }
-  match scope_fn::unspan(ops[0]!) {
-    NdSet { var, inner } => {
-      if !el_ir::reads_var(written_slot(b, ops[first]!)!, var) {
-        return as_is;
-      }
-      out: vector<ir::Node> = [];
-      for o in ops[1..] {
-        out += [if o#index + 1 < first { o } else { with_slot(b, o, el_ir::replace_var(written_slot(b, o)!, var, inner)) }];
-      }
-      out
-    },
-    _ => as_is
-  }
-}
-
-// port: slot_at — which argument of a member's write is the slot; -1 for another statement.
-fn slot_at(b: ir::Bundle, op: ir::Node) -> integer {
-  match scope_fn::unspan(op) {
-    NdCall { def_nr: d, args } => {
-      nm = b.data.definitions[d]!.name;
-      if nm == "OpCopyRecord" && len(args) > 1 { 1 } else if nm.starts_with("OpSet") && len(args) > 0 { 0 } else { -1 }
-    },
-    _ => -1
-  }
-}
-
-// port: written_slot
-fn written_slot(b: ir::Bundle, op: ir::Node) -> ir::Node? {
-  at = slot_at(b, op);
-  if at < 0 {
-    return null;
-  }
-  match scope_fn::unspan(op) { NdCall { args } => args[at], _ => null }
-}
-
-// port: written_slot_mut — the write `op` with `slot` for its place.
-fn with_slot(b: ir::Bundle, op: ir::Node, slot: ir::Node) -> ir::Node {
-  match op {
-    NdSpan { pos, inner } => {
-      r = with_slot(b, inner, slot);
-      ir::NdSpan { pos: pos, inner: r }
-    },
-    NdCall { def_nr: d, args } => {
-      at = slot_at(b, op);
-      ir::NdCall { def_nr: d, args: [for a in args { if a#index == at { slot } else { a } }] }
-    },
-    _ => op
-  }
-}
-
-// port: written_value_runs — does what a member's write puts in its slot run a call?
-fn written_value_runs(b: ir::Bundle, op: ir::Node) -> boolean {
-  at = slot_at(b, op);
-  match scope_fn::unspan(op) {
-    NdCall { args } => {
-      for a in args {
-        if a#index != at && scope_held_places::runs_a_call(b, a) {
-          return true;
-        }
-      }
-      false
-    },
-    _ => false
-  }
 }
 
 fn temps_of(ops: vector<ir::Node>) -> vector<integer> {

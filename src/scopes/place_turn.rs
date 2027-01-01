@@ -19,6 +19,7 @@ use super::args::{
     held_bind_at, held_element, lift_indices, may_move_here, moves_an_argument, receiver_type,
     runs_a_call,
 };
+use super::tuple_slots::{each_slot, first_write, index_in_place, is_tuple_write, slots};
 use super::{DisturbedParams, Scopes};
 use crate::data::{Block, Data, Type, Value, v_set};
 use crate::variables::Function;
@@ -237,7 +238,7 @@ pub(super) fn turned_slot_write(
             turned_nullable(&bl.operators, function, data, disturbed)?,
         ),
         // (The name says it had its turn: the block is scanned again.)
-        "tuple_elem_index_set" | "tuple_field_set_via_assign" => (
+        _ if is_tuple_write(bl) => (
             "tuple_set_in_turn",
             turned_tuple(&bl.operators, function, data, disturbed)?,
         ),
@@ -324,18 +325,14 @@ fn turned_tuple(
     if kept_in_order() || ops.iter().any(|op| super::args::is_followed(op, function)) {
         return None;
     }
-    let first = ops.iter().position(|op| written_slot(op, data).is_some())?;
-    let slots: Vec<&Value> = ops[first..]
-        .iter()
-        .map(|op| written_slot(op, data))
-        .collect::<Option<_>>()?;
-    let start = path_start(slots[0], data)?.clone();
-    if !slots.iter().all(|p| path_start(p, data) == Some(&start)) {
+    let first = first_write(ops, data)?;
+    let places = slots(&ops[first..], data);
+    let start = path_start(places.first()?, data)?.clone();
+    if !places.iter().all(|p| path_start(p, data) == Some(&start)) {
         return None;
     }
     let mut out = ops.to_vec();
-    let named = index_in_place(&mut out, first, data)?;
-    let first = first - named;
+    let first = first - index_in_place(&mut out, first, data);
     let mut held = Vec::new();
     let mut after = false;
     if runs_a_call(&start, data) {
@@ -347,13 +344,16 @@ fn turned_tuple(
         let tp = link.or_else(|| receiver_type(&start, function, data))?;
         let at = at_temp(function, &tp);
         function.set_skip_free(at);
-        for op in &mut out[first..] {
-            *path_start_mut(written_slot_mut(op, data)?, data)? = Value::Var(at);
-        }
+        each_slot(&mut out[first..], data, &mut |slot| {
+            if let Some(start) = path_start_mut(slot, data) {
+                *start = Value::Var(at);
+            }
+        });
         held = viewed(v_set(at, start));
     }
-    let runs = out[..first].iter().any(|op| runs_a_call(op, data))
-        || out[first..].iter().any(|op| written_value_runs(op, data));
+    let mut beside = out.clone();
+    each_slot(&mut beside[first..], data, &mut |slot| *slot = Value::Null);
+    let runs = beside.iter().any(|op| runs_a_call(op, data));
     let ahead = one_turn(&mut out[first..], (runs, runs && !after), function, data)?;
     if held.is_empty() && ahead.is_empty() {
         return None;
@@ -367,64 +367,8 @@ fn turned_tuple(
     Some(out)
 }
 
-/// The parser names the last index of a slot ahead of the block's writes (`Parser::hoist_index_arg`),
-/// so ahead of the indices before it too.  Puts it back where each write reads the name, for the
-/// indices to run in the order they stand; answers how many binds went.
-fn index_in_place(out: &mut Vec<Value>, first: usize, data: &Data) -> Option<usize> {
-    let slot = written_slot(&out[first], data)?;
-    let Value::Set(name, index) = out[0].unspan() else {
-        return Some(0);
-    };
-    let name = *name;
-    if first == 0 || !slot.any_node(&mut |n| matches!(n, Value::Var(v) if *v == name)) {
-        return Some(0);
-    }
-    let index = index.as_ref().clone();
-    for op in &mut out[first..] {
-        super::args::replace_name(written_slot_mut(op, data)?, name, &index, &mut false);
-    }
-    out.remove(0);
-    Some(1)
-}
-
-/// Which argument of a member's write is the slot?
-fn slot_at(op: &Value, data: &Data) -> Option<usize> {
-    let Value::Call(d, args) = op.unspan() else {
-        return None;
-    };
-    let name = data.def(*d).name();
-    if name == "OpCopyRecord" && args.len() > 1 {
-        Some(1)
-    } else {
-        (name.starts_with("OpSet") && !args.is_empty()).then_some(0)
-    }
-}
-
-fn written_slot<'v>(op: &'v Value, data: &Data) -> Option<&'v Value> {
-    let at = slot_at(op, data)?;
-    match op.unspan() {
-        Value::Call(_, args) => args.get(at),
-        _ => None,
-    }
-}
-
-fn written_slot_mut<'v>(op: &'v mut Value, data: &Data) -> Option<&'v mut Value> {
-    let at = slot_at(op, data)?;
-    match op.unspan_mut() {
-        Value::Call(_, args) => args.get_mut(at),
-        _ => None,
-    }
-}
-
-/// Does what a member's write puts in its slot run a call?
-fn written_value_runs(op: &Value, data: &Data) -> bool {
-    let slot = slot_at(op, data);
-    matches!(op.unspan(), Value::Call(_, args)
-        if args.iter().enumerate().any(|(i, a)| Some(i) != slot && runs_a_call(a, data)))
-}
-
-/// The indices and the tests of the slot `writes` share, to run once: each write reads the temps of
-/// the first.  `None` where two of them do not have the same indices.
+/// The indices and the tests of the slots of a tuple's `writes`, to run once: each slot reads the
+/// temps of the first.  `None` where two of them do not have the same indices.
 fn one_turn(
     writes: &mut [Value],
     which: (bool, bool),
@@ -432,27 +376,27 @@ fn one_turn(
     data: &Data,
 ) -> Option<Vec<Value>> {
     let mut temps = Vec::new();
-    let mut ahead = Vec::new();
-    for (n, op) in writes.iter_mut().enumerate() {
-        let slot = written_slot_mut(op, data)?;
+    let mut ahead: Option<Vec<Value>> = None;
+    let mut alike = true;
+    each_slot(writes, data, &mut |slot| {
         let mut mine = Vec::new();
         let mut next = 0;
+        let again = ahead.is_some();
         lift_indices(slot, &mut mine, function, data, which, &mut |f, tp| {
             next += 1;
-            if n > 0 && next <= temps.len() {
+            if again && next <= temps.len() {
                 return temps[next - 1];
             }
             let temp = at_temp(f, tp);
             temps.push(temp);
             temp
         });
-        if n == 0 {
-            ahead = mine;
-        } else if !binds(&mine).eq(binds(&ahead)) {
-            return None;
+        match &ahead {
+            None => ahead = Some(mine),
+            Some(first) => alike = alike && binds(&mine).eq(binds(first)),
         }
-    }
-    Some(ahead)
+    });
+    ahead.filter(|_| alike)
 }
 
 fn binds(ops: &[Value]) -> impl Iterator<Item = (u16, &Value)> {
