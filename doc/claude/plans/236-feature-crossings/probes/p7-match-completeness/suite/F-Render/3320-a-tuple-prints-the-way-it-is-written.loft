@@ -89,3 +89,33 @@ fn test_under_a_spec() {
   same("{h:j}", `{{"t":{{"_0":1,"_1":"a"}},"n":2}}`, "JSON of a record");
   same("{Dot { at: (4, 5) }:j}", `{{"Dot":{{"at":{{"_0":4,"_1":5}}}}}}`, "JSON of a variant");
 }
+
+// A list read past its end answers no tuple, which prints as an absent record does; a tuple that is
+// there prints its members, null ones too.
+fn at(v: vector<(integer, text)>, i: integer) -> text { "{v[i]}" }
+
+fn kept(v: vector<(integer, text)>, i: integer) -> text { c = v[i]; "{c}" }
+
+fn any_at<T: Printable>(v: vector<T>, i: integer) -> text { "{v[i]}" }
+
+fn any_kept<T: Printable>(v: vector<T>, i: integer) -> text { c = v[i]; "{c}" }
+
+fn test_one_that_is_absent() {
+  v = [(1, "a"), (2, "b")];
+  same("{v[1]} {v[9]}", `(2,"b") null`, "an element");
+  same("{at(v, 1)} {at(v, 5)}", `(2,"b") null`, "by an index");
+  same("{kept(v, 1)} {kept(v, 5)}", `(2,"b") null`, "held first");
+  same("{any_at(v, 1)} {any_at(v, 5)}", `(2,"b") null`, "of a type variable");
+  same("{any_kept(v, 1)} {any_kept(v, 5)}", `(2,"b") null`, "of a type variable, held first");
+  f = fn(n: integer) -> text { "{v[n]}" };
+  same("{f(1)} {f(9)}", `(2,"b") null`, "in a lambda");
+  said = "";
+  i = 3;
+  while i > 0 {
+    i -= 1;
+    c = v[i];
+    said += "{c}";
+  }
+  same(said, `null(2,"b")(1,"a")`, "by turns in a loop");
+  same("{v[9]:>6}|{v[9]:j}", "  null|null", "a width, and as data");
+}

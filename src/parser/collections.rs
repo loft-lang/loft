@@ -4409,14 +4409,18 @@ use #count instead"
         v
     }
 
-    /// `@FR-F-Render` — a tuple on the stack renders as the record it is stored as: the value is
-    /// put in a fresh one, appended to `list`, and the record and its type are the answer.  `None`
-    /// while a member has no type yet, and for a tuple with a `drop` hook below it, whose copy
-    /// would release it once more.
+    /// `@FR-F-Render` — a tuple renders as the record it is stored as, so a list and a field of a
+    /// record write it the same way: the value to format and its type, with what has to be done
+    /// first in `list`.  An element of a list is that record already, and absent (`@FR-N-Index`)
+    /// it renders as an absent record does.  Any other tuple is put in a record of its own, which
+    /// stays absent where the tuple `may_miss` and does (`@FR-T-Absent`).  `None` while a member
+    /// has no type yet, and for a tuple with a `drop` hook below it, whose copy would release it
+    /// once more.
     fn tuple_to_render(
         &mut self,
         elems: &[Type],
         value: &Value,
+        may_miss: bool,
         list: &mut Vec<Value>,
     ) -> Option<(Value, Type)> {
         let d = self.data.tuple_def(&mut self.lexer, elems);
@@ -4424,6 +4428,14 @@ use #count instead"
             return None;
         }
         let record = Type::Reference(d, crate::data::Deps::none());
+        if let Some(element) = self.tuple_element_ref(value)
+            && !self.data.is_open_instance(d)
+        {
+            if !self.first_pass {
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, d);
+            }
+            return Some((element, record));
+        }
         if !self.first_pass {
             if self.data.type_owns_droppable_anywhere(&record) {
                 diagnostic!(
@@ -4441,7 +4453,26 @@ use #count instead"
         let w = self.vars.work_refs(&record, &mut self.lexer);
         let row = i32::from(self.data.def(d).known_type());
         list.push(v_set(w, Value::Null));
-        list.push(self.cl("OpDatabase", &[Value::Var(w), Value::Int(row)]));
+        let mut fill = vec![self.cl("OpDatabase", &[Value::Var(w), Value::Int(row)])];
+        if may_miss && !self.first_pass && !self.data.is_open_instance(d) {
+            let tuple = Type::Tuple(elems.to_vec());
+            let held = match value.unspan() {
+                Value::Var(v) => *v,
+                _ => self.bind_tuple_operand(value, &tuple, elems, "__shown", list),
+            };
+            let there = self.coalesce_not_null(&Value::Var(held), &tuple);
+            fill.extend(self.emit_tuple_set_ops(&Value::Var(w), 0, elems, Value::Var(held)));
+            // (In a loop the record of an earlier round is still there.)
+            let ended = self.cl("OpFreeRef", &[Value::Var(w)]);
+            let none = v_set(w, self.cl("OpNullRefSentinel", &[]));
+            list.push(v_if(
+                there,
+                v_block(fill, Type::Void, "shown_tuple"),
+                v_block(vec![ended, none], Type::Void, "shown_tuple_none"),
+            ));
+            return Some((Value::Var(w), record));
+        }
+        list.append(&mut fill);
         list.extend(self.emit_tuple_set_ops(&Value::Var(w), 0, elems, value.clone()));
         Some((Value::Var(w), record))
     }
@@ -4460,6 +4491,7 @@ use #count instead"
         // `s: text?`) to its base, matching index/method dispatch which already
         // peel; inert gate-OFF (no `Optional` is ever constructed). A null-holding
         // value formats via its base-text/scalar sentinel exactly as gate-OFF.
+        let may_miss = tp.is_optional();
         let tp = match tp {
             Type::Optional(inner) => *inner,
             other => other,
@@ -4489,7 +4521,7 @@ use #count instead"
         };
         self.sandbox_read_whole(&tp, format);
         if let Type::Tuple(elems) = tp.base() {
-            if let Some((record, rec_tp)) = self.tuple_to_render(elems, format, list) {
+            if let Some((record, rec_tp)) = self.tuple_to_render(elems, format, may_miss, list) {
                 self.append_data(rec_tp, list, append, append_value, &record, state);
             }
             return;
@@ -4523,7 +4555,9 @@ use #count instead"
                     )),
                     Value::Int(Self::FORMAT_PENDING),
                     Value::Int(tv as i32),
-                    Value::Int(i32::from(append_value)),
+                    Value::Int(
+                        i32::from(append_value) | if may_miss { Self::FORMAT_MAY_MISS } else { 0 },
+                    ),
                     Value::Int(state.radix),
                     Value::Boolean(state.plus),
                     Value::Boolean(state.note),

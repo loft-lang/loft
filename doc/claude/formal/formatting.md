@@ -174,8 +174,10 @@ two forms are the same text.  Inside a record or a vector a null of every type i
 list (`[(1,"a"),(2,"b")]`), as a field of a record (`{t:(1,"a"),n:2}`) and as a member of another
 tuple.  The names `_0` and `_1` are its keys under `:j`, where a document has no other way to name a
 place.  Both texts read back: `text as (integer, text)`, `text as vector<(integer, text)>` and a
-record with a tuple field each take `(1,"a")` and the object.  A member the text leaves out takes its
-type's default, and a member too many is a misfit, as for the fields of a struct.
+record with a tuple field each take `(1,"a")` and the object.  A tuple that is absent (`T-Absent`:
+an index past the end of a list) prints `null`, as an absent record does; one that is there prints
+its members, `(null,null)` too.  A member the text leaves out takes its type's default, and a member
+too many is a misfit, as for the fields of a struct.
 
 ### An out-of-line child renders as its value
 
