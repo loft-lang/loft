@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: a frameless helper is the Rust writer's leaf inlining — its `--native` runs as `--native-rust`.
 //! Chains of helper calls on the compiled tiers: the cells
 //! (`plans/157-native-4x-drawing/bytecode-comparisons/N4b-leaf-chain-cells.loft`) carry one
 //! call-tree shape per case.  These tests pin that the lean build (`--ship`) answers what the

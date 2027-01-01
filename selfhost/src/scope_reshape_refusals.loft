@@ -398,7 +398,7 @@ fn arg_references_element_in_at(b: ir::Bundle, arg: ir::Node, pv: integer, pf: i
       break;
     }
     cur = tr.queue[len(tr.queue) - 1]!;
-    tr.queue = [for q in tr.queue[0..len(tr.queue) - 1] { q }];
+    tr.queue.remove(len(tr.queue) - 1);
     for s in all.vars {
       rhs = all.rhs[s#index]!;
       if s != cur || (scope_fn::is_null(rhs)) {

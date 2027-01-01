@@ -42,10 +42,8 @@ on:
         required: false
         default: ''
         type: string
-  # Weekly, not nightly: the answer only changes when a release does, and each job pays
+  # A part of the weekly night of nightly.yml, not of every night: the answer only changes when a release does, and each job pays
   # a full cold build of loft.
-  schedule:
-    - cron: '0 6 * * 1'
   # …and on any PR that touches the reproducibility contract itself.  The published-release
   # jobs below cannot run here (there is no release for a PR), but `roundtrip` can, and this
   # is the only moment a break is attributable: the weekly job reports it days later, on a

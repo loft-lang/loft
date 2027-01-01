@@ -11,6 +11,7 @@
 // needs beyond a scalar, a text or an already laid-out record is refused by name.
 // @I70 — the database subsystem's schema: the store types, their fields and their layout.
 use ir;
+use own;
 use el;
 use el_types;
 use el_diag;
@@ -1454,22 +1455,32 @@ fn holds_record(e: el::El, d: integer, host: integer, seen: vector<integer>) -> 
     return false;
   }
   seen += [d];
-  for x in e.b.data.definitions {
-    if x#index == d || x.parent == d && x.def_type == el::DT_ENUM_VALUE {
-      if x#index == host {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return false;
+  }
+  if fields_hold(e, el::def(e, d), host, seen) {
+    return true;
+  }
+  if own::has_variants(el::def(e, d)) {
+    for x in e.b.data.definitions {
+      if x.parent == d && x.def_type == el::DT_ENUM_VALUE && (x#index == host || fields_hold(e, x, host, seen)) {
         return true;
       }
-      for a in x.attributes {
-        t = a.typedef[0] ?? ir::TyVoid;
-        inner = match el_types::base(t) {
-          TyReference { n, dep } => if dep.contains(el_types::MARKER) { -1 } else { n },
-          TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-          _ => -1
-        };
-        if inner >= 0 && holds_record(e, inner, host, seen) {
-          return true;
-        }
-      }
+    }
+  }
+  false
+}
+
+fn fields_hold(e: el::El, x: ir::Definition, host: integer, seen: vector<integer>) -> boolean {
+  for a in x.attributes {
+    t = a.typedef[0] ?? ir::TyVoid;
+    inner = match el_types::base(t) {
+      TyReference { n, dep } => if dep.contains(el_types::MARKER) { -1 } else { n },
+      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+      _ => -1
+    };
+    if inner >= 0 && holds_record(e, inner, host, seen) {
+      return true;
     }
   }
   false

@@ -733,14 +733,14 @@ scripts/claim.py mine              # what THIS checkout holds and has pushed no 
   over only when that agent can cut a clean fix, one commit that applies alone without its
   branch's other unmerged work; otherwise the PR's stream fixes it itself.  An automated issue
   (the advisory list, a `nightly-failure`) is first checked against what `main` and the open
-  PR already fix.  The same sweep reads `main`'s latest scheduled CI run (`gh run list --branch
-  main --event schedule`) — the aim is a GREEN daily run, now that loft is stabilising — and
+  PR already fix.  The same sweep reads `main`'s latest nightly run (`nightly.yml`, one run for
+  every check on a clock) — the aim is a GREEN one, now that loft is stabilising — and
   fixes each red job on the `-next` branch, as an issue without an issue: a red the waiting
   branch already fixes is noted, and a runner lost or out of disk, or a job past its time
   limit, is read as a cause to find (its annotations), not a flake to re-run.  The sweep covers
   every workflow, not only CI: the post-merge phase (each workflow that ran on `main`'s latest
-  merge commit, `gh run list --commit <sha>`) and each scheduled workflow's latest run on
-  `main`, the weekly ones included — and beyond loft: the open PR's runs and the latest runs of
+  merge commit, `gh run list --commit <sha>`) and each part of the nightly run, a library's
+  or a game's too, which does not make that run red — and beyond loft: the open PR's runs and the latest runs of
   the `loft-libs-*` and `loft-suite` repos, whose reds this stream fixes too (a library's
   through its own branch and PR).  It also reads each job's
   `Flaky test (passed only on retry)` annotations, on that run and on main's push runs: a pass

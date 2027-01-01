@@ -19,7 +19,6 @@ use scope_fn;
 use scope_loop_names;
 
 struct Span {
-  b: ir::Bundle,
   f: ir::Function,
   set_ref: integer,
   // How often the whole body names each local.
@@ -42,8 +41,8 @@ pub fn declare_with_holder(b: ir::Bundle, from: integer) {
       // A closure may hold another: each round moves what one of them holds a step out.
       moved = true;
       while moved {
-        s = Span { b: b, f: d_body.variables, set_ref: set_ref, all: mentions(d_body.code[0]!, d_body.variables) };
-        done = declare(s, d_body.code[0]!, []);
+        s = Span { f: d_body.variables, set_ref: set_ref, all: mentions(d_body.code[0]!, d_body.variables) };
+        done = declare(b, s, d_body.code[0]!, []);
         moved = done.moved;
         if moved {
           d_body.code = [done.node];
@@ -118,15 +117,15 @@ struct Moved { node: ir::Node, moved: boolean }
 
 // `n` with the first local that must live longer declared in the innermost list that can.  `pass`
 // counts the mentions in the innermost loop, empty outside any.
-fn declare(s: Span, n: ir::Node, pass: const vector<integer>) -> Moved {
+fn declare(b: ir::Bundle, s: Span, n: ir::Node, pass: const vector<integer>) -> Moved {
   if n is NdSpan { pos, inner } {
-    a = declare(s, inner, pass);
+    a = declare(b, s, inner, pass);
     return if a.moved { Moved { node: ir::NdSpan { pos: pos, inner: a.node }, moved: true } } else { a };
   }
   here = if n is NdLoop { mentions(n, s.f) } else { pass };
   kids = scope_fn::children(n);
   for c in kids {
-    a = declare(s, c, here);
+    a = declare(b, s, c, here);
     if a.moved {
       return Moved { node: ir_pass_tree::with_children(n, [for k in kids { if k#index == c#index { a.node } else { k } }]), moved: true };
     }
@@ -136,13 +135,13 @@ fn declare(s: Span, n: ir::Node, pass: const vector<integer>) -> Moved {
   }
   match n {
     NdBlock { block } => {
-      ops = declared_in(s, block[0].operators, here);
+      ops = declared_in(b, s, block[0].operators, here);
       if len(ops) > 0 {
         return Moved { node: ir::NdBlock { block: [with_ops(block[0], ops)] }, moved: true };
       }
     },
     NdLoop { block } => {
-      ops = declared_in(s, block[0].operators, here);
+      ops = declared_in(b, s, block[0].operators, here);
       if len(ops) > 0 {
         return Moved { node: ir::NdLoop { block: [with_ops(block[0], ops)] }, moved: true };
       }
@@ -158,9 +157,9 @@ fn with_ops(bl: ir::Block, ops: vector<ir::Node>) -> ir::Block {
 
 // `ops` with a captured local of a deeper list declared ahead of the statement that fills it, empty
 // where none has to be.
-fn declared_in(s: Span, ops: vector<ir::Node>, pass: const vector<integer>) -> vector<ir::Node> {
+fn declared_in(b: ir::Bundle, s: Span, ops: vector<ir::Node>, pass: const vector<integer>) -> vector<ir::Node> {
   for op in ops {
-    q = outlived(s, ops, op#index, pass);
+    q = outlived(b, s, ops, op#index, pass);
     if q >= 0 {
       // A record literal starts with the null that declares it: that one moves.
       filled = undeclare(op, q).node;
@@ -253,9 +252,9 @@ fn names(n: ir::Node, x: integer) -> boolean {
 
 // The local that only statement `i` of `ops` names, in a list below it, where a closure over it is
 // bound to a local of the pass that another statement of `ops` names; -1 for none.
-fn outlived(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integer>) -> integer {
+fn outlived(b: ir::Bundle, s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integer>) -> integer {
   held: vector<integer> = [];
-  below(s, ops, i, pass, ops[i]!, true, held);
+  below(b, s, ops, i, pass, ops[i]!, true, held);
   if len(held) == 0 {
     return -1;
   }
@@ -270,32 +269,32 @@ fn outlived(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integ
 
 // What each bind in a list below statement `n` may hold, up to the next loop: that one ends what
 // its own pass declares.
-fn below(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integer>, n: ir::Node, top: boolean, held: vector<integer>) {
+fn below(b: ir::Bundle, s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integer>, n: ir::Node, top: boolean, held: vector<integer>) {
   match n {
-    NdSpan { inner } => { below(s, ops, i, pass, inner, top, held); return; },
+    NdSpan { inner } => { below(b, s, ops, i, pass, inner, top, held); return; },
     _ => {}
   }
   match n {
     NdLoop { block } => return,
-    NdSet { var: k, inner } => if !top && outlives(s, ops, i, pass, k) { held_by(s, inner, held); },
+    NdSet { var: k, inner } => if !top && outlives(s, ops, i, pass, k) { held_by(b, s, inner, held); },
     _ => {}
   }
   match n {
-    NdSpan { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
-    NdCall { args: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
-    NdCallRef { args: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { below(s, ops, i, pass, kid, false, held); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { below(s, ops, i, pass, kid, false, held); },
-    NdInsert { items: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
-    NdTuple { items: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
-    NdParallel { arms: kids } => for kid in kids { below(s, ops, i, pass, kid, false, held); },
-    NdSet { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
-    NdReturn { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
-    NdDrop { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
-    NdYield { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
-    NdTuplePut { inner: sub } => { below(s, ops, i, pass, sub, false, held); },
-    NdIf { cond: when, t: yes, f: no } => { below(s, ops, i, pass, when, false, held); below(s, ops, i, pass, yes, false, held); below(s, ops, i, pass, no, false, held); },
-    NdIter { create: made, next: walked, init: start } => { below(s, ops, i, pass, made, false, held); below(s, ops, i, pass, walked, false, held); below(s, ops, i, pass, start, false, held); },
+    NdSpan { inner: sub } => { below(b, s, ops, i, pass, sub, false, held); },
+    NdCall { args: kids } => for kid in kids { below(b, s, ops, i, pass, kid, false, held); },
+    NdCallRef { args: kids } => for kid in kids { below(b, s, ops, i, pass, kid, false, held); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { below(b, s, ops, i, pass, kid, false, held); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { below(b, s, ops, i, pass, kid, false, held); },
+    NdInsert { items: kids } => for kid in kids { below(b, s, ops, i, pass, kid, false, held); },
+    NdTuple { items: kids } => for kid in kids { below(b, s, ops, i, pass, kid, false, held); },
+    NdParallel { arms: kids } => for kid in kids { below(b, s, ops, i, pass, kid, false, held); },
+    NdSet { inner: sub } => { below(b, s, ops, i, pass, sub, false, held); },
+    NdReturn { inner: sub } => { below(b, s, ops, i, pass, sub, false, held); },
+    NdDrop { inner: sub } => { below(b, s, ops, i, pass, sub, false, held); },
+    NdYield { inner: sub } => { below(b, s, ops, i, pass, sub, false, held); },
+    NdTuplePut { inner: sub } => { below(b, s, ops, i, pass, sub, false, held); },
+    NdIf { cond: when, t: yes, f: no } => { below(b, s, ops, i, pass, when, false, held); below(b, s, ops, i, pass, yes, false, held); below(b, s, ops, i, pass, no, false, held); },
+    NdIter { create: made, next: walked, init: start } => { below(b, s, ops, i, pass, made, false, held); below(b, s, ops, i, pass, walked, false, held); below(b, s, ops, i, pass, start, false, held); },
     _ => {}
   }
 }
@@ -315,11 +314,11 @@ fn outlives(s: Span, ops: vector<ir::Node>, i: integer, pass: const vector<integ
 
 // The locals whose store the closure `n` answers may read: what a record built in it captures, and
 // each function value it names.
-fn held_by(s: Span, n: ir::Node, out: vector<integer>) {
+fn held_by(b: ir::Bundle, s: Span, n: ir::Node, out: vector<integer>) {
   match n {
     NdCall { def_nr: d, args } => if d == s.set_ref && len(args) > 2 {
       q = match scope_fn::unspan(args[2]!) { NdVar { n: v } => v, _ => -1 };
-      if q >= 0 && owns_a_store(s, q) {
+      if q >= 0 && owns_a_store(b, s, q) {
         out += [q];
       }
     },
@@ -328,21 +327,21 @@ fn held_by(s: Span, n: ir::Node, out: vector<integer>) {
     _ => {}
   }
   match n {
-    NdSpan { inner: sub } => { held_by(s, sub, out); },
-    NdCall { args: kids } => for kid in kids { held_by(s, kid, out); },
-    NdCallRef { args: kids } => for kid in kids { held_by(s, kid, out); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { held_by(s, kid, out); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { held_by(s, kid, out); },
-    NdInsert { items: kids } => for kid in kids { held_by(s, kid, out); },
-    NdTuple { items: kids } => for kid in kids { held_by(s, kid, out); },
-    NdParallel { arms: kids } => for kid in kids { held_by(s, kid, out); },
-    NdSet { inner: sub } => { held_by(s, sub, out); },
-    NdReturn { inner: sub } => { held_by(s, sub, out); },
-    NdDrop { inner: sub } => { held_by(s, sub, out); },
-    NdYield { inner: sub } => { held_by(s, sub, out); },
-    NdTuplePut { inner: sub } => { held_by(s, sub, out); },
-    NdIf { cond: when, t: yes, f: no } => { held_by(s, when, out); held_by(s, yes, out); held_by(s, no, out); },
-    NdIter { create: made, next: walked, init: start } => { held_by(s, made, out); held_by(s, walked, out); held_by(s, start, out); },
+    NdSpan { inner: sub } => { held_by(b, s, sub, out); },
+    NdCall { args: kids } => for kid in kids { held_by(b, s, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { held_by(b, s, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { held_by(b, s, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { held_by(b, s, kid, out); },
+    NdInsert { items: kids } => for kid in kids { held_by(b, s, kid, out); },
+    NdTuple { items: kids } => for kid in kids { held_by(b, s, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { held_by(b, s, kid, out); },
+    NdSet { inner: sub } => { held_by(b, s, sub, out); },
+    NdReturn { inner: sub } => { held_by(b, s, sub, out); },
+    NdDrop { inner: sub } => { held_by(b, s, sub, out); },
+    NdYield { inner: sub } => { held_by(b, s, sub, out); },
+    NdTuplePut { inner: sub } => { held_by(b, s, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { held_by(b, s, when, out); held_by(b, s, yes, out); held_by(b, s, no, out); },
+    NdIter { create: made, next: walked, init: start } => { held_by(b, s, made, out); held_by(b, s, walked, out); held_by(b, s, start, out); },
     _ => {}
   }
 }
@@ -353,7 +352,7 @@ fn is_fn(s: Span, v: integer) -> boolean {
 
 // Is local `v` released where its block ends?  The backing of a vector whose elements run no hook
 // is the function's.
-fn owns_a_store(s: Span, v: integer) -> boolean {
+fn owns_a_store(b: ir::Bundle, s: Span, v: integer) -> boolean {
   tp = scope_fn::tp(s.f, v);
-  !(scope_fn::base(tp) is TyVector) || type_hooks::owns_droppable(s.b, tp)
+  !(scope_fn::base(tp) is TyVector) || type_hooks::owns_droppable(b, tp)
 }
