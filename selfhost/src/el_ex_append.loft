@@ -1283,7 +1283,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   } else {
     ls
   };
-  vars.staging.keyed = if kstage_len > 0 { len(snap_lead) + kstage_len } else { 0 };
+  // (`@FR-E-Asgn`: what is read ahead of the first element leads an `=`'s clear as well.)
+  vars.staging.keyed = if kstage_len > 0 || (replaces && to_keyed) { len(snap_lead) + kstage_len } else { 0 };
   if !e.first_pass && !replaces && len(items) > 0 && !to_keyed {
     snap_lead += room_through_link(e, vars, rec, inner, len(items));
   }

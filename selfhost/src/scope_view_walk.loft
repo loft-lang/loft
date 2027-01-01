@@ -448,7 +448,8 @@ pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<op
 }
 
 // The locals `@FR-B-Copy` copies at a plain bind (@C181): written through, written by a closure,
-// reached by a link's write, compared by identity, or read as a file from a position of their own.
+// reached by a link's write, compared by identity, read as a file from a position of their own, or
+// named by a stored reference (`@FR-H-RefSet`: that record is the local's own, now and later).
 fn copy_rule_set(cache: VWCache, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   wt = scope_call_writes::written_through_locals(b, code, cache.cw_done, cache.cw_mask);
   if env_variable("LOFT_NO_CLOSURE_WRITE_THROUGH") == null {
@@ -459,6 +460,11 @@ fn copy_rule_set(cache: VWCache, b: ir::Bundle, code: ir::Node, f: ir::Function)
   // `@FR-L-CapOwn` (loft#3007): a kept closure's captures hold copies.
   for v in scope_call_writes::kept_plain_captures(b, code, f) + scope_told_copies::file_binds(b, cache.told, code, f) {
     if !scope_fn::has(wt, v) {
+      wt += [v];
+    }
+  }
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::is_ref_home(f, v) && !scope_fn::has(wt, v) {
       wt += [v];
     }
   }

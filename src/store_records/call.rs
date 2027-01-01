@@ -2471,6 +2471,9 @@ impl Run<'_> {
                     // struct enum's variant inline in it, is written there too.
                     if let Some(h) = self.holder_root(args.first()) {
                         uncover_all(&mut s, &pointed);
+                        if self.writes_its_only_reference(args.first()) {
+                            s.points.remove(&h);
+                        }
                         s.points.entry(h).or_default().extend(pointed);
                         // A parameter's own record written into the holder: the caller's
                         // argument store is what the holder names (`State::linked`).
