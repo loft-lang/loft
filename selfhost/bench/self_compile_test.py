@@ -36,9 +36,9 @@ class SelfCompileUnitTests(unittest.TestCase):
     def test_finish_report_fails_on_missing_or_differing_and_prints_not_run(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = sc.finish_report("cgen", [("lil_elab(cgen)", 1.0, 128.0, 0)], [], ["cgen (--self: selfhost/front/cgen.loft) (pass --self)"], 0.0, False)
+            rc = sc.finish_report("cgen", [("lil_elab(cgen)", 1.0, 128.0, 0)], [], [f"cgen (--self: {sc.TOOLS['cgen'][0]}) (pass --self)"], 0.0, False)
         self.assertEqual(rc, 0)
-        self.assertIn("not run: cgen (--self: selfhost/front/cgen.loft) (pass --self)", buf.getvalue())
+        self.assertIn(f"not run: cgen (--self: {sc.TOOLS['cgen'][0]}) (pass --self)", buf.getvalue())
 
         buf2 = io.StringIO()
         with redirect_stdout(buf2):
@@ -47,7 +47,7 @@ class SelfCompileUnitTests(unittest.TestCase):
         self.assertIn("not run: slice-value (missing)", buf2.getvalue())
 
     def test_cli_accepts_each_tool_and_self_switch(self):
-        for t in ("cgen", "lil_vm", "lil_middle", "lil_elab"):
+        for t in sc.TOOLS:
             o = sc.parse_args([t, "--self"])
             self.assertEqual(o.tool, t)
             self.assertTrue(o.self_source)

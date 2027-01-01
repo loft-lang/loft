@@ -72,7 +72,7 @@ BOUND_SECS = 600
 # The words say what else compiles the program.
 TOOLS, NOTHING = "built by the tools build", "compiled by no check"
 TOO_LARGE = {
-    "selfhost/bench/lil_elab.loft": TOOLS, "selfhost/bench/lil_middle.loft": TOOLS, "selfhost/bench/lil_vm.loft": TOOLS,
+    **{scratch.tools()[stage]["source"]: TOOLS for stage in scratch.STAGES},
     "selfhost/front/loft.loft": "its types are checked by `port-command`",
     "selfhost/front/elab.loft": "built by the workflow elab-gate.yml, which is started by hand",
     "selfhost/front/create.loft": NOTHING, "selfhost/bench/run_front.loft": NOTHING,
