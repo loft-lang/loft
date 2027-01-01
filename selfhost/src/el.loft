@@ -2995,6 +2995,17 @@ pub fn def_nr(el: El, name: text) -> integer {
   d
 }
 
+// `Data::def_nr_seen_by`: `name` as the file that declares definition `d` sees it.  A step that runs
+// over every file at once asks this: the elaborator then stands in the program's own file, where a
+// name of a used file is not known.
+pub fn def_nr_seen_by(el: El, d: integer, name: text) -> integer {
+  here = el.source;
+  el.source = def(el, d).source;
+  nr = def_nr(el, name);
+  el.source = here;
+  nr
+}
+
 // `Data::is_std_private_type`: is `name` a struct or an enum the standard library declares
 // without `pub`?  One the compiler made (`main_vector<T>`) has a name that no declaration can
 // give.

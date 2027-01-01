@@ -68,6 +68,16 @@ Two older defects stood on that road: `held_discard` binds a discarded closure t
 answers a value and again at the function's, and a closure a block holds
 beside another call is bound under one name (`bound_callee`, `closure_bound_once`): called on the spot it was never released.  The C writer takes a member read that stands as a statement (`pair().1;`) for nothing.
 
+### The parts of a list literal are taken ahead where a call may write the list (loft#3745)
+
+`(E-Asgn-Compound)`, both halves.  `written_by_another_name` left numbers and texts out, as values "evaluated before they
+are pushed"; that is true of one part, and with two the first stood in the list when the second was read.  It asks the
+number of parts now.  Where every part is a value of its own (`parts_are_own_values`: a number, a text, or the answer of
+a call that borrows nothing it was given) and there are at most `STAGED_PARTS`, `stage_literal_parts` takes them into
+temps, in place of a list built apart.  The temp of a call that gives its store away is in `staged_answers`: the copy into
+the element carries the source-free bit the built-apart list had there, and the temp names nothing after it.  A longer
+literal, and one whose elements run a hook, is built apart as before, which has the same order.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement

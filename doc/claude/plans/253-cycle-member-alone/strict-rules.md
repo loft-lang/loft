@@ -3,7 +3,7 @@
 These rules have no exceptions beside the ones written here.  Low memory, a file that compiles on
 its own, and loft without Rust are out of reach as soon as one of them gives way (owner: "we have to
 be stict in some of our internal designs or otherwise our goals here are totally out of reach").
-They bind both halves.  A change that breaks one is not joined.  Where a rule cannot hold for a
+They bind both halves, but for S3, S6 and S7, which are [built in loft only](#built-in-loft-only).  A change that breaks one is not joined.  Where a rule cannot hold for a
 program, that program is brought to the owner; the code gets no second road for it.
 
 | # | Rule | The only exceptions | Checked by |
@@ -23,6 +23,13 @@ program, that program is brought to the owner; the code gets no second road for 
 
 `--ship` and `--production` build the program whole, so S5 and S6 save them nothing; S1, S3, S7,
 S11 and S12 bind them too.
+
+### Built in loft only
+
+S3, S6 and S7 save memory and time and change no answer: a source parsed once, the IR of a function released, the C
+never read again.  The Rust leaves, so they are built in loft in loft and not in the Rust (owner).  The proof is the C,
+byte for byte the same as the Rust's.  A step that changes an answer, a message or which programs build is still made
+in both halves.
 
 **Under S12: a second form of a function never decides an answer** (owner).  The compiler makes specialised
 copies of a function (`src/twins.rs`, `@FR-Fact-Twin`).  Those made for speed are fine and stay inside their file

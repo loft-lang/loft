@@ -795,9 +795,10 @@ reason to reorder the program.
 frame-top declarations in `Parser::parse_code` (`src/parser/expressions.rs`); for a tuple
 signature naming a type declared below it, `Parser::promote_forward_tuple_returns` and
 `promote_forward_ref_tuple_params` (`src/parser/passes.rs`), which settle it between the
-passes and lay its record out before pass 2 reads it.  Guards:
-`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order, and a `use`
-cycle entered from either file), `tests/repl.rs::one_input_reads_every_body_after_every_header`
+passes and lay its record out before pass 2 reads it; a step over every file's definitions looks a
+name up as the definition's own file does, `Data::def_nr_seen_by`.  Guards:
+`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order, a `use`
+cycle entered from either file, and functions in a used file), `tests/repl.rs::one_input_reads_every_body_after_every_header`
 for one REPL input, and for a
 callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
 and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.

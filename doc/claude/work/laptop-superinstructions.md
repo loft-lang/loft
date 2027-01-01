@@ -2,9 +2,8 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your cures of #3320, #3302 and #3723 are joined**, and their five cells stand in the language suite; the two cells
-that held the refusal of a tuple's text are gone.  Merge `origin/tuxedo-merger` before you go on.
-A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`, as that one does.
+Merge `origin/tuxedo-merger` before you go on.
+A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`.
 
 Run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too.  A new `LOFT_NO_` switch
 needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
@@ -23,9 +22,10 @@ issue #3171, an answer that is one record, goes to `speed` with its views for th
 
 | Order | Work | Done when |
 |---|---|---|
-| **now** | **#3709**: a function answers differently, or is refused, when it stands in a used file instead of the main one. Every library can meet it, and two of its four cases are silent. Look for the one cause first: who looks a name up from the program's own file (`Data::fn_def_nr` and its like, in the parser and in the passes), where the function at hand has a file of its own. The captures released twice are cured by `projects` in its work for #2749: leave `capture_builds`, `rebound_captures`, `Data::fn_def_nr` in `src/data/lookup.rs` and the cascade lookup in `src/store_records/ends.rs` to it.  With that work 31 of the 55 cells are left, so merge it first; `param_aliases` (case 2) is yours. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart, or case 2 is offered by itself later | the four cases in both halves, with cells that have a library beside them; the 55 cells of the issue run again as a library, and each that still differs is named with its reason |
-| 2 | **#3327**: a closure that writes a captured list whole, with a `+` chain that starts with a literal (`v = [9] + w`), keeps only the literal and says nothing. The same write to a local or a field is right, so look at the captured destination first. `fixer` has an offer on the way that touches closures: merge the line before you start | the six forms of the issue and a captured text, in both halves, with cells under L-CapWrite |
-| 3 | **#3324**: a `return` inside the right side of a text `+=` keeps a copy of the text on the interpreter. The release on that path names the variable and not the lifted work text | the four forms of the issue release it, in both halves; a cell that the leak check reads |
+| **now** | **#3327**: a closure that writes a captured list whole, with a `+` chain that starts with a literal (`v = [9] + w`), keeps only the literal and says nothing. The same write to a local or a field is right, so look at the captured destination first. The offer of `fixer` that touches closures is joined: merge the line first | the six forms of the issue and a captured text, in both halves, with cells under L-CapWrite |
+| 2 | **#3324**: a `return` inside the right side of a text `+=` keeps a copy of the text on the interpreter. The release on that path names the variable and not the lifted work text | the four forms of the issue release it, in both halves; a cell that the leak check reads |
+| 3 | **#3328**: a closure that writes `null` to a captured `vector<T>?` changes its own copy only, and leaves a store behind. A captured `hash`, text or record is right, so the vector's way to its cell is the one to look at; it may be one cause with #3327 | the null is seen outside on both backends and nothing is left behind, in both halves, with a cell under L-CapWrite |
+| waits | **#3709**, what is left: case 2, a walk over a list that another parameter shrinks (`param_aliases`). It needs `Data::fn_def_nr` to find a function in its own file, which is in the work of `projects` for #2749, and so do the captures released twice. Cases 1, 3 and 4 are cured, and a default member that calls another member with them. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart | case 2 in both halves, with a cell that has a library beside it; the cells of the issue run again as a library |
 
 ## Where new cells go
 

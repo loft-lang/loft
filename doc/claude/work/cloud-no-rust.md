@@ -2,6 +2,31 @@
 
 How to work, offer and claim: [README.md](README.md).
 
+**Your next task, ahead of all below: untangle the compiler's own files, the C writer first, then the scope pass** (the
+owner's order, in [untangling.md](../plans/253-cycle-member-alone/untangling.md): what holds each group together, and the
+rules for a cut).  It is the largest brake on every agent and on the compile of a single file, and the test ledger that you
+carried is nearly empty.  Before it:
+
+1. Offer what you have in hand now: the last reds of the corpus and the traces that are finished.  The cures of #3704,
+   #3684, #3171 and the lent value (H-Copy-Lease) in it are all four still wrong on the line, so the offer is wanted soon.
+   These are wrong on the line too, run with the tools of GitHub, and are yours; put their cures in the same offer:
+   - **A program's own `split` beside the two forms of the library (#3672), one cause, six programs**: "no definition of
+     `split` takes (Score) — declared: split(text, character), split(text, text)".  In F-Std (a program function beside the
+     forms of the library), C-Det (a par worker with several forms; it also says "expected Score, got Score?"),
+     L-OutOfLine (a tuple member of a recursive type), M-Total (3385), R-MaskRange (a mask goes only where) and Disp-Key
+     (3672b: "`split` is a dynamic function").
+   - N-Chain 3678: the three `absence-lost` warnings for `?? "no"`, `?? return -1` and `?? break` are missing.
+   - F-Visible 3620: an assertion fails in the interpreter half only.
+   - P-Rep-Scalar, a typed capture binds its element: the C writer says "i_4text_n_generic: a text expected, a Ref found".
+2. Merge `origin/tuxedo-merger`, run `python3 doc/claude/plans/253-cycle-member-alone/probes/use_groups.py --cuts`, and
+   start with `cgen_fn`.
+3. Write here, before you move the first function, how you cut the C writer: which functions go to which file, and how
+   `expr` is handed down.  Push that, and go on; it is read while you work.
+4. The scope pass begins once the offers that change `scope_*` are joined; this page will say so.
+
+The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
+of a pass that are yours come in between.
+
 **Your offer of the declared type, the names in messages and issues #3675, #3689, #3693 and #3694 is joined**, with its
 cells in the language suite: merge `origin/tuxedo-merger` before you go on.  Offer the later ones the same way.  You need not
 build loft in loft first: the type check and the quick checks are enough, and the commit says what has not run.
@@ -45,7 +70,7 @@ refusal turned round, and the build.
 
 **No row of the test ledger is open any more; 399 wait for something.**  139 of them wait for one thing, row 45 of
 [PORT_WORK](../plans/254-rust-out/PORT_WORK.md): the switches and traces of the rewrites that the Rust reads and loft in loft does
-not.  127 wait for the build of a file alone (`projects` has it).  So row 45 is yours now, and the porter leaves it to you.
+not.  127 wait for the build of a file alone (`projects` has it).  Row 45 is yours, after the files, and the porter leaves it to you.
 
 After those of the parser, in this order:
 1. **Row 45.**  Start with the off switches and traces that most ledger rows wait for, and offer about every thirty rows closed.

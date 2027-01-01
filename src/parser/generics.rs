@@ -3282,6 +3282,10 @@ impl Parser {
                 if tmpl_code == Value::Null {
                     continue;
                 }
+                // (Every file is read by now: the instance is built again as it was the first
+                // time, in the file that asked for it.)
+                let home = self.data.def(d_nr).source;
+                let here = std::mem::replace(&mut self.data.source, home);
                 let tmpl_vars = self.data.bodies[g_nr as usize].variables.clone();
                 let mut code = tmpl_code;
                 code = self.substitute_bindings_in_value(code, &bindings, &tmpl_vars);
@@ -3312,6 +3316,7 @@ impl Parser {
                     self.promote_monomorph_text_return(d_nr);
                 }
                 self.warn_instance_tail(d_nr, g_nr, &bindings);
+                self.data.source = here;
             }
         }
         self.complete_unbuffered_calls();

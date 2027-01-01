@@ -9388,7 +9388,7 @@ pub fn warn_dead_stores(
                 || name.contains('#')
                 || func.is_argument(v)
                 || func.is_captured(v)
-                || data.def_nr(name) != u32::MAX
+                || data.def_nr_seen_by(d_nr, name) != u32::MAX
             {
                 continue;
             }

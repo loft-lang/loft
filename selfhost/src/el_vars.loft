@@ -195,6 +195,17 @@ pub struct CapturePairs {
   pub v: vector<integer>
 }
 
+// What a list literal reads ahead of its first element.
+pub struct Staging {
+  // `Parser::build_snapshot_len` at a keyed destination, which takes no snapshot
+  // (`keyed_stage_end`, `@FR-E-Asgn`, loft#2008): how many leading ops of the last `keyed_items`
+  // list are the staged reads of the destination, which the `=` clear goes after.
+  pub keyed: integer = 0,
+  // `Parser::staged_answers`: the temps of a literal that hold the answer of a call whose store
+  // nobody else names, which the copy into the element gives up.
+  pub answers: vector<integer> = [],
+}
+
 // The rebound heap parameters and the entry witness of each, pairwise.
 pub struct RebindWitness {
   pub params: vector<integer>,
@@ -583,10 +594,8 @@ pub struct Vars {
   // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
   // local made — the names `same_place_names` joins.
   pub link_edges: vector<LinkEdge> = [],
-  // `Parser::build_snapshot_len` at a keyed destination, which takes no snapshot
-  // (`keyed_stage_end`, `@FR-E-Asgn`, loft#2008): how many leading ops of the last `keyed_items`
-  // list are the staged reads of the destination, which the `=` clear goes after.
-  pub keyed_stage_len: integer = 0,
+  // What a list literal reads ahead of its first element.
+  pub staging: Staging = Staging {},
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
   // compared by their IR without spans.
   pub present_exprs: vector<ir::Node>,
@@ -2175,6 +2184,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.work_fmt = 0;
   v.work_ref = 0;
   v.work_ref_p2 = 0;
+  v.staging.answers = [];
   v.work_refs = [];
   v.work_claims = [];
   v.ref_sites = [];

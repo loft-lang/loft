@@ -1384,6 +1384,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
+uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold
+nulls, two functions of one name on the variants of an enum, `&` to a tuple, `c#break` in a function the loop
+calls, an interface that extends one declared below it, and a default member that calls another member (#3709).
+
 **A nullable record read into a tuple is looked up once.**  In `t = (3, ws[at(c, 0)])`, with `ws` a list of
 records, `at` ran twice; so did a call in an `if`, a `??` or a block that stands there (#3723).
 
@@ -1418,6 +1423,11 @@ silence.  The members are made left to right and then the one is read (loft#3317
 
 **A closure that a call answers and nothing takes is released once.**  `a = { mk(1); 6 }` released what the closure had
 captured twice, and `(g(), mk(2)).1(3)`, which calls one on the spot, never did.
+
+**A list literal whose calls add to the same list keeps its order.**  `v += [f(b), f(b)]`, where `v` is `b.nums` and `f`
+adds to `b.nums`, put the first answer in before the second call ran, so the second saw it: `[5,100,2,100,4]` for
+`[5,100,100,2,3]`.  All parts are worked out first now, for numbers and texts as they were for records.  A literal of
+up to 32 calls is no longer built apart and copied, so leaving out `const` costs nothing there (loft#3745).
 
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
