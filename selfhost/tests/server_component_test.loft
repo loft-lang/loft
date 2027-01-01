@@ -13,6 +13,7 @@
 use kernel;
 use process;
 use said;
+use shell;
 
 const PROGRAM = `use server_natives;
 
@@ -147,7 +148,7 @@ suite() {{ if openssl s_client -connect 127.0.0.1:$1 -tls1_2 -cipher "$2:@SECLEV
 `;
 
 const SCRIPT = `for t in openssl mkfifo; do command -v $t >/dev/null || {{ echo "not run: this machine has no $t"; exit; }}; done
-"$2-components" net >made 2>&1; cp "$3"/tests/fixtures/server_natives/tls/*.pem .
+"${{2%.exe}}-components" net >made 2>&1; cp "$3"/tests/fixtures/server_natives/tls/*.pem .
 export SN_PORT=$P SN_QUIET=$((P + 1)) SN_TPORT=$((P + 2)) SN_RPORT=$((P + 3)) SN_EC_CERT="$(cat ec-cert.pem)" SN_EC_KEY="$(cat ec-key.pem)" SN_RSA_CERT="$(cat rsa-cert.pem)" SN_RSA_KEY="$(cat rsa-key.pem)"
 "$2" $4 --no-warnings --lib "$3/tests/fixtures" p.loft >out 2>&1 & G=$!; trap 'kill $G 2>/dev/null; cat out' EXIT
 for k in $(seq 900); do grep -q QUIET out && break; kill -0 $G 2>/dev/null || exit; sleep 0.1; done
@@ -243,14 +244,14 @@ TLSPUMP c0 m0:t1 d0
 DONE`;
 
 fn test_the_serving_component_answers_the_wire() {
-  if !kernel::shell() || (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("its bash has no named pipe that openssl can read") { return; }
   for b in ["--interpret", "--native"] {
     d = "{temp_dir() ?? "."}/loft_server_component_{ticks()}";
     assert(mkdir_all(d).ok(), d);
     _ = file("{d}/p.loft").write(PROGRAM);
     port = 20000 + (ticks() % 20000);
     c: process::Command = "x";
-    c.argv = ["bash", "-c", "{kernel::KNOWS}\n{WORDS}\nP={port}\n{SCRIPT}", "sh", d, said::beside(), "{source_dir()}/../..", b];
+    c.argv = [shell::bash(), "-c", "{kernel::KNOWS}\n{WORDS}\nP={port}\n{SCRIPT}", "sh", d, said::beside(), "{source_dir()}/../..", b];
     c.refused = "";
     r = c.run(timeout: 140000);
     said::clear_dir(d);

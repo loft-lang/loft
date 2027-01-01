@@ -9,9 +9,9 @@
 // HOLDS: the program that lives on, started apart on purpose, is seen by the same question.
 // @falsified-by: `test_what_is_started_apart_lives_on`, where the question must answer that it runs.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
-use lil_bash;
 use process;
 use said;
+use shell;
 
 // `$L` is the running loft, `$R` the root of the repository; `beats` answers `lives` or `gone`, `until_it_beats`
 // waits for the first number.  What still runs at the end is told to leave, by the file `leave`.
@@ -62,14 +62,12 @@ fn of_script(script: text) -> text {
     _ = file("{d}/{f.0}").write(f.1);
   }
   c: process::Command = "x";
-  c.argv = [lil_bash::program(), "-c", "cd '{d}' || exit 9; L='{said::beside()}'; R='{top()}'; {HEAD}\n{script}"];
+  c.argv = [shell::bash(), "-c", "cd '{d}' || exit 9; L='{said::beside()}'; R='{top()}'; {HEAD}\n{script}"];
   c.refused = "";
   r = c.run(timeout: 600000);
   said::clear_dir(d);
   "{r.stdout}{r.stderr}"
 }
-
-fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
 
 // Killed from outside, with no time to say a word to what it started.
 fn test_a_killed_program_takes_what_it_started() {
@@ -90,7 +88,7 @@ fn test_a_stopped_program_takes_what_it_started() {
 
 // The C compiler that a build started: here one that writes numbers.  (It is a script, which Windows starts none of.)
 fn test_a_killed_build_takes_its_compiler() {
-  if on_windows() { return; }
+  if shell::left_out_on_windows("the slow compiler is a script, which Windows starts none of") { return; }
   got = of_script("chmod +x slow; LOFT_NO_CACHE=1 LOFT_CC=\"$PWD/slow\" \"$L\" --native one.loft > out 2>&1 & p=$!; until_it_beats; kill -9 $p; beats; cat out");
   assert(got.starts_with("gone\n"), got);
 }

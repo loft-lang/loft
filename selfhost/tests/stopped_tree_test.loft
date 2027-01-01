@@ -9,9 +9,9 @@
 //        asked first, by the program itself.
 // @falsified-by: hand — a grandchild started through `setsid`, which no stop reaches, counts on and the test says so.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
-use lil_bash;
 use process;
 use said;
+use shell;
 
 // The program: starts the child, waits until the count has moved, stops the child.
 const OUTER = `use process::*;
@@ -43,20 +43,18 @@ fn main() {{
 const COUNT = "n=0; while [ $n -lt 1200 ] && [ ! -e end ]; do n=$((n + 1)); echo $n > beat; sleep 0.1; done";
 
 fn rest(seconds: text) {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["sleep {seconds}"])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["sleep {seconds}"])}";
   _ = c.run();
 }
 
 fn test_a_stop_takes_what_the_child_started() {
-  shell: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
-  if !shell.run().ok { return; }
   own = said::beside().replace("\\", "/");
   root = if exists("{program_directory()}/../../lib/process") { "{program_directory()}/../../lib" } else { "{program_directory()}/../../../lib" };
   for way in ["--interpret", "--native"] {
     for host in ["", "windows"] {
       d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-tree-{ticks()}";
       assert(mkdir_all(d).ok() && file("{d}/outer.loft").write(OUTER).ok() && file("{d}/inner.loft").write(INNER).ok(), d);
-      c: process::Command = "env LOFT_POISON_HOST={host} LOFT_TIMEOUT=240 {process::args(["TREE_LOFT={own}", "TREE_LIB={root}", "TREE_SHELL={lil_bash::program()}", "TREE_COUNT={COUNT}"])} {process::path(own)} {process::flag(way)} --no-warnings --lib {process::path(root)} {process::path("{d}/outer.loft")}";
+      c: process::Command = "env LOFT_POISON_HOST={host} LOFT_TIMEOUT=240 {process::args(["TREE_LOFT={own}", "TREE_LIB={root}", "TREE_SHELL={shell::bash()}", "TREE_COUNT={COUNT}"])} {process::path(own)} {process::flag(way)} --no-warnings --lib {process::path(root)} {process::path("{d}/outer.loft")}";
       r = c.run(timeout: 200000);
       before = file("{d}/beat").content() ?? "none";
       rest("1");

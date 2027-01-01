@@ -6,10 +6,10 @@
 // no report.
 //
 // CHANNEL: how the interpreted program ends, what it says, and what the file holds.
-// @ARGS: --lib lib/process/src
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 // Needs a C compiler, and signals: it ends at its first line on Windows.
-use crt;
 use process;
+use shell;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
@@ -24,7 +24,7 @@ fn run(d: text, report: text, more: text) -> process::Run {
 }
 
 fn test_a_crash_names_the_line_and_is_kept_in_a_file() {
-  if crt::windows() { return; }
+  if shell::left_out_on_windows("a crash is reported through POSIX signals") { return; }
   d = "{temp_dir() ?? "."}/loft-crash-test-{now()}-{ticks()}";
   _ = mkdir_all("{d}/lib/boom/src");
   _ = mkdir_all("{d}/lib/boom/c");
