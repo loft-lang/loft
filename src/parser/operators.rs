@@ -3782,9 +3782,18 @@ impl Parser {
                 self.warn_compared_with_itself(operator, code);
                 if asks_absence {
                     let right_to = *self.lexer.peek_pos();
-                    let right = self
-                        .lexer
-                        .text_between(&sign_end, &self.lexer.consumed_end());
+                    let written = self.lexer.consumed_end();
+                    let right = self.lexer.text_between(&sign_end, &written).or_else(|| {
+                        // The operand stands on a line of its own.
+                        let quote = Position {
+                            pos: right_from.pos.saturating_sub(1),
+                            ..right_from
+                        };
+                        self.lexer
+                            .text_between(&quote, &written)
+                            .filter(|t| t.starts_with('"'))
+                            .or_else(|| self.lexer.text_between(&right_from, &written))
+                    });
                     if let Some(chain) = left_chain {
                         if operator == "??" || right.as_deref() == Some("null") {
                             self.warn_absence_lost(&chain, operator, right.as_deref());
