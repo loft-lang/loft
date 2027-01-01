@@ -1334,6 +1334,8 @@ struct Ops {
     unconditional: BTreeSet<u32>,
     conditional: BTreeSet<u32>,
     text_free: u32,
+    /// The functions some body takes as a value, read once where a check first asks.
+    taken_as_values: std::cell::OnceCell<Vec<u32>>,
 }
 
 impl Ops {
@@ -1362,6 +1364,7 @@ impl Ops {
             unconditional: s.unconditional_ref_frees.iter().copied().collect(),
             conditional: s.conditional_ref_frees.iter().copied().collect(),
             text_free: s.text_free,
+            taken_as_values: std::cell::OnceCell::new(),
         }
     }
 }

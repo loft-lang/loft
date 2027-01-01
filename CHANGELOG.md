@@ -1353,6 +1353,12 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A function that answers the list behind its `&` parameter answers a copy.**  After `fn add(c: &vector<integer>,
+k: integer) -> vector<integer> { c += [k]; c }` and `s = add(list, 1)`, a write into `s` changed `list` too, in silence;
+through a function value it also stopped with a store freed twice, and so did a record.  The answer is now a value of its
+own, as it is for a parameter without `&`; a function that is to hand out the caller's own list says `-> &vector<integer>`
+(loft#3716).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 

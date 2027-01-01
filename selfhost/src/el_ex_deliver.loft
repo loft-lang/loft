@@ -115,7 +115,7 @@ fn ncr_local_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 // -1.
 fn param_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> integer {
   match tail {
-    NdVar { n } => if vars.vars[n].argument && !hidden_param(e, vars, n) && (el_types::base(el_vars::tp(vars, n)) is TyVector) { n } else { -1 },
+    NdVar { n } => if vars.vars[n].argument && !hidden_param(e, vars, n) && stands_for_a_list(e, vars, n) { n } else { -1 },
     _ => -1
   }
 }

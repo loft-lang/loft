@@ -73,8 +73,8 @@ impl Parser {
     /// The parser names it as a body that calls `d_nr`, whose final body may not be parsed
     /// yet; [`crate::variants::fill_value_bodies`] gives it `d_nr`'s body, its borrowing exits
     /// copying, before the scope pass.  Answers `d_nr` itself for a lambda (its body is only
-    /// ever called through a value), for a function another load already compiled, for one
-    /// with a `&` parameter, and under `LOFT_NO_VALUE_BODY=1`.
+    /// ever called through a value), for a function another load already compiled, and under
+    /// `LOFT_NO_VALUE_BODY=1`; `LOFT_NO_LINK_VALUE_BODY=1` leaves out one with a `&` parameter.
     fn value_body(&mut self, d_nr: u32) -> u32 {
         let def = self.data.def(d_nr);
         let def_body = self.data.body(d_nr);
@@ -93,16 +93,18 @@ impl Parser {
                         .get(usize::from(d))
                         .is_some_and(|a| !a.hidden)
             });
+        let links = def
+            .attributes
+            .iter()
+            .any(|a| !a.hidden && matches!(a.typedef.base(), Type::RefVar(_)));
+        let links_off = crate::env_once!(std::env::var_os("LOFT_NO_LINK_VALUE_BODY").is_some());
         if self.first_pass
             || !borrows
             || def_body.variables.done && !vector
             || def.name.starts_with("n___lambda")
             || def.closure_record() != u32::MAX
             || def.returned_ref
-            || def
-                .attributes
-                .iter()
-                .any(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+            || links && links_off
             || crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
         {
             return d_nr;

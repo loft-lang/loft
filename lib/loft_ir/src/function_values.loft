@@ -1,0 +1,39 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which functions a program takes as a value (`@FR-O-Opaque`): the port of
+// `par_writes::functions_taken_as_values`.  A call through a value may reach any of them.
+// One answer, read by the par-worker check and the store records.
+// Part of store ownership and lifetime (`@I60`).
+use ir;
+
+// The functions some body takes as a value.
+pub fn taken_as_values(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdFnRef { def_nr } => {
+      if def_nr >= 0 && !out.contains(def_nr) {
+        out += [def_nr];
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => { taken_as_values(sub, out); },
+    NdCall { args: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { taken_as_values(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { taken_as_values(kid, out); },
+    NdInsert { items: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdTuple { items: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { taken_as_values(kid, out); },
+    NdSet { inner: sub } => { taken_as_values(sub, out); },
+    NdReturn { inner: sub } => { taken_as_values(sub, out); },
+    NdDrop { inner: sub } => { taken_as_values(sub, out); },
+    NdYield { inner: sub } => { taken_as_values(sub, out); },
+    NdTuplePut { inner: sub } => { taken_as_values(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { taken_as_values(when, out); taken_as_values(yes, out); taken_as_values(no, out); },
+    NdIter { create: made, next: walked, init: start } => { taken_as_values(made, out); taken_as_values(walked, out); taken_as_values(start, out); },
+    _ => {}
+  }
+}

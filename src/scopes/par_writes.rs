@@ -638,7 +638,7 @@ fn enclosing_locals(arm: &Value) -> Vec<u16> {
 }
 
 /// The functions some body takes as a value.
-fn functions_taken_as_values(data: &Data) -> Vec<u32> {
+pub(crate) fn functions_taken_as_values(data: &Data) -> Vec<u32> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
         data.body(d).code.walk(&mut |n| {

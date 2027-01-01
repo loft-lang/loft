@@ -1002,6 +1002,18 @@ pub fn view_tail(e: el::El, to: ir::Node, view: ir::Node, row: integer, own: ir:
   copied
 }
 
+// `@FR-F-Ret`, `Parser::names_a_linked_list` — does `v` stand for a list: its own, or the caller's
+// behind a `&` parameter?  Answered by value, both are copied into the buffer.
+// `LOFT_NO_LINKED_LIST_COPY=1` answers the caller's list.
+pub fn stands_for_a_list(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  t = el_types::base(el_vars::tp(vars, v));
+  if t is TyVector {
+    return true;
+  }
+  linked = match t { TyRefVar { inner } => el_types::base(inner) is TyVector, _ => false };
+  linked && vars.vars[v]!.argument && !hidden_param(e, vars, v) && env_variable("LOFT_NO_LINKED_LIST_COPY") == null
+}
+
 // `Parser::views_a_parameter`: is `n` a by-value parameter the source names, or a member read
 // out of one?
 pub fn views_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {

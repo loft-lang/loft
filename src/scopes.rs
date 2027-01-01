@@ -227,6 +227,7 @@ use last_use::{
 };
 use move_elide::{elide_borrows, move_elide};
 pub use par_safety::sub_rule_is_pure;
+pub(crate) use par_writes::functions_taken_as_values;
 pub use par_writes::{
     arm_write_refusals, closure_written_captures, worker_calls_parent_write_deep,
 };

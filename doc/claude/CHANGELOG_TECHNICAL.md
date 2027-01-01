@@ -10,6 +10,16 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### The list behind a `&` parameter is answered as a copy (loft#3716)
+
+`(F-Ret)` copies a by-value list parameter into the return buffer where the body answers it.  The sites that decide this
+(`tail_whole_arg_vector`, `tail_is_struct_field_read`, the arm walk `materialize_vector_arms_into` and `parse_return`)
+compared the name's type with a list, and a `&` parameter's type is a link to one: the caller's list was answered as it
+lay.  `names_a_linked_list` and `reads_a_linked_list` ask it there; `LOFT_NO_LINKED_LIST_COPY=1` switches it off.  A
+function with a `&` parameter that answers a record now has a value body (`@PLN239` P4 S7), which was refused to it while
+every call through a function value trusted the answer to be owned; `LOFT_NO_LINK_VALUE_BODY=1` switches that off.  The
+copies are unconditional: no test at run time was added.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement
