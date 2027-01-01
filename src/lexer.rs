@@ -1518,6 +1518,12 @@ impl Lexer {
         self.name_pos
     }
 
+    /// Where the source consumed so far ends.
+    #[must_use]
+    pub fn consumed_end(&self) -> Position {
+        self.prev_end
+    }
+
     /// The line the last consumed token ended on — a body's closing `}` once it is read.
     #[must_use]
     pub fn prev_end_line(&self) -> u32 {

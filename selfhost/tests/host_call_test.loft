@@ -6,7 +6,7 @@
 // arguments, typed answers, narrow-integer cell hygiene, shared definition tables, and caught
 // runtime faults (`selfhost/crt/tests/host_call_live.c`).
 //
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/process/src
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/process/src --lib lib/loft_testkit/src
 use load;
 use lil_host_c;
 use host_live;

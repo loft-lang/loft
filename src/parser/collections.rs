@@ -6883,14 +6883,6 @@ use #count instead"
             }
             return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
         };
-        let work_d_nr = {
-            let nr = self.called_def(u16::MAX, &work_id);
-            if nr == u32::MAX {
-                self.data.def_nr(&work_id)
-            } else {
-                nr
-            }
-        };
         if !self.lexer.has_token("(") {
             if !self.first_pass {
                 diagnostic!(
@@ -6914,6 +6906,10 @@ use #count instead"
         }
         self.lexer.token(")");
 
+        let given: Vec<Type> = user_args.iter().map(|(_, t)| t.clone()).collect();
+        let Some(work_d_nr) = self.par_worker_def(&work_id, &given) else {
+            return (u32::MAX, Type::Unknown(0), Vec::new(), Vec::new());
+        };
         if work_d_nr == u32::MAX {
             if !self.first_pass {
                 diagnostic!(self.lexer, Level::Error, "Unknown function '{work_id}'");

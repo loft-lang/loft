@@ -32,6 +32,11 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
+the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
+`v[i]?.n ?? return`.  They are told now (`absence-lost`).  Leave the `?` out: the plain `.` carries the absence, so
+`v[i].n ?? 7` gives 7.  No answer changes (#3678).
+
 **A write into a text or a tuple parameter that nothing reads warns.**  `fn log(out: text, line: text) { out += line; }`
 changes nothing for its caller: the parameter is the argument's value.  It is told now (`lost-write`), as for a value struct;
 so is `t.0 = 9` for a tuple.  Declare the parameter `&text` or `&(…)`, or answer the new value.  No answer changes (#3677).
@@ -1188,6 +1193,10 @@ tuple no longer misses `[1]`, and `l: ([1])` no longer frees a list twice (loft#
 
 **`split` takes a text as its separator.**  `"a, b".split(", ")` gives `a` and `b`; a character still works as it
 did.  `split_text` is the older name of the same and keeps working (#3672).
+
+**A `par` worker may have several forms.**  `par(r = w(s), 4)` takes the form of `w` that `w(s)` takes in an
+ordinary loop, chosen by the element and the other arguments; a name with more than one form was refused there
+(`'w' is not a function`).
 
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
