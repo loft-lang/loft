@@ -448,7 +448,9 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 refused; its fields are written as any record's.
   (H-RefSet)    assigning to a `reference<T>` field re-points it: `h.r = x` makes the field
                 name `x`'s record, whether `x` is a place, a variable, a record literal or a
-                call, and never writes into the record the field named before.
+                call, and never writes into the record the field named before.  A variable
+                bound plainly holds a copy (B-Copy): its record is that copy, and not
+                the place it was read from, whatever is written or compared through `h.r`.
 ```
 
 **In words.** A store keeps no back references: nothing records who points at what, so the
@@ -540,13 +542,22 @@ through calls: what it cannot see, no `deps` can.
   lasts as long as the body.
   `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
-  after the home and admits it to `evacuate`; a hold kept that way carries `evacuated_from`, so
-  `Walk::copy` judges a copy taken inside the home's block by the home's life.
+  after the home and admits it to `evacuate`, as `Walk::holds_a_copy` does a home that is a copy,
+  which each pass of a loop fills anew; a hold kept that way carries `evacuated_from`, also where
+  the holder is a parameter, so `Walk::holds_of` judges a copy of the holder, or a reference taken
+  over from it, inside the home's block by the home's life.
+- *A copy.* A local whose every bind is a plain one of a place is its record's home
+  (`Walk::holds_a_copy`), not the variable the place lies in: it is marked as one, and the scope
+  pass gives it its copy (`scopes::view_walk::copy_rule_locals`).  A value that owns a droppable
+  cannot be copied, and stays a name of its place; a list the function builds (`o = [..]`) is no
+  copy of a place.  What a copy refers to in its turn is what its source refers to: the
+  reference inside `k = b.k` is judged as `b`'s (`Walk::holds_of`), beside those given to `k`.
 - *The placement.* `scopes::apply_places` claims the record in the holder's store
   (`OpPlaceRecord`) for a variable borrowing the holder; `scopes::keep_placed_results` drops the
   free of a placed call result (callee test: `place_result::callee_keeps_an_offered_record`).
 - *The copy-out.* `scopes::insert_evacuations` puts `OpEvacuate` (`Stores::evacuate`) before
-  each free of the home's owner; `(R-Place)` and `(R-ExitVector)` leave such an owner unplaced.
+  each free of the home's owner, and of a store that owner views since the scope pass put its copy
+  there (an arm's temporary, a list's backing) or that the other arm of a choice made; `(R-Place)` and `(R-ExitVector)` leave such an owner unplaced.
 - *The move.* The parser marks each store owner on the home's dep chain (`mark_ref_home`),
   which store confinement and last-use reclaim leave in place, and null-inits one assigned
   deeper in the holder's block (`scopes::insert_hoists`), where the scope pass then scopes it.

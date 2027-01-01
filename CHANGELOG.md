@@ -32,6 +32,15 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A `reference<T>` to a name that holds a copy names that copy.**  `q = h.c` is a copy, yet `r = R { r: &q }` stored a reference to
+`h.c`, so a write through `r.r` changed `h.c` too.  The reference names `q`'s own record now, and the copy goes along with the holder
+that a function answers.  Where it cannot go along the program is refused, as it is for a record the function makes: in a list the
+function answers or adds to, in a tuple, and for two holders of one copy.  To name the place itself, write `q = &h.c` (#3722, #3731).
+
+**A reference taken over from a parameter's field no longer names a freed record.**  `rt.r = &p; s.r = rt.r` with `rt` and `s`
+parameters left `s.r` on `p`'s record, which ends with the function.  A second field of `rt` names the record where it goes; another
+holder is refused, also by way of a function, a list or the answer (#3722).
+
 **A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
 the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
 `v[i]?.n ?? return`.  They are told now (`absence-lost`).  Leave the `?` out: the plain `.` carries the absence, so
@@ -1423,6 +1432,11 @@ silence.  The members are made left to right and then the one is read (loft#3317
 
 **A closure that a call answers and nothing takes is released once.**  `a = { mk(1); 6 }` released what the closure had
 captured twice, and `(g(), mk(2)).1(3)`, which calls one on the spot, never did.
+
+**A list literal whose calls add to the same list keeps its order.**  `v += [f(b), f(b)]`, where `v` is `b.nums` and `f`
+adds to `b.nums`, put the first answer in before the second call ran, so the second saw it: `[5,100,2,100,4]` for
+`[5,100,100,2,3]`.  All parts are worked out first now, for numbers and texts as they were for records.  A literal of
+up to 32 calls is no longer built apart and copied, so leaving out `const` costs nothing there (loft#3745).
 
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.

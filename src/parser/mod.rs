@@ -974,6 +974,8 @@ pub struct Parser {
     /// The literal being built takes its elements' values ahead of the first element
     /// (`written_by_another_name`): set by `parse_vector`, taken by `new_record`.
     pub(crate) stage_before_elements: bool,
+    /// The temps of a literal that hold the answer of a call whose store nobody else names.
+    pub(crate) staged_answers: Vec<u16>,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -3159,6 +3161,7 @@ impl Parser {
             build_snapshot_len: 0,
             keyed_stage_end: None,
             stage_before_elements: false,
+            staged_answers: Vec::new(),
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,

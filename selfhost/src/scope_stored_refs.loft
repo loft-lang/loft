@@ -97,9 +97,24 @@ struct EvacOps {
 // Every free of a copied-out home's owner is
 // preceded by the copy-out of each reference that may name one of its records,
 // `OpEvacuate(holder, fld, owner, tp)`; `evs` is `Function::ref_evacuations`, flattened.
-pub fn insert_evacuations(b: ir::Bundle, code: ir::Node, evs: vector<integer>) -> ir::Node {
-  if len(evs) < 4 {
+//
+// The scope pass may have put the copy an owner holds (`@FR-B-Copy`) in a store of another name:
+// an arm's temporary (`q = h.l[0]!`), a list's backing.  The owner views that one now, and its
+// free is the one to stand before.
+pub fn insert_evacuations(b: ir::Bundle, code: ir::Node, f: ir::Function, recorded: vector<integer>) -> ir::Node {
+  if len(recorded) < 4 {
     return code;
+  }
+  evs = [for x in recorded { x }];
+  next = 0;
+  #ends "next advances one record per round, and each (holder, field, owner, type) enters evs once"
+  while next + 3 < len(evs) {
+    for d in lies_in(code, scope_fn::deps(f, evs[next + 2]!), evs[next + 2]!) {
+      if d >= 0 && d < scope_fn::count(f) && !scope_fn::is_argument(f, d) && !names_evacuation(evs, next, d) {
+        evs += [evs[next]!, evs[next + 1]!, d, evs[next + 3]!];
+      }
+    }
+    next += 4;
   }
   ops = EvacOps {
     free_ref: scope_fn::def_nr(b, "OpFreeRef"),
@@ -110,6 +125,52 @@ pub fn insert_evacuations(b: ir::Bundle, code: ir::Node, evs: vector<integer>) -
     drops: [for d in b.data.definitions if d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) { d#index }]
   };
   visit_evacuations(code, evs, ops)
+}
+
+// `deps`, and with them every local a value bound to `v` in `code` may lie in.
+fn lies_in(code: ir::Node, deps: vector<integer>, v: integer) -> vector<integer> {
+  found = [for d in deps { d }];
+  bound_from(code, v, found);
+  found
+}
+
+fn bound_from(n: ir::Node, v: integer, out: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if var == v {
+      tails: vector<ir::Node> = [];
+      scope_fn::value_tails(inner, tails);
+      for t in tails {
+        locals_read(t, out);
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    bound_from(c, v, out);
+  }
+}
+
+fn locals_read(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdVar { n: local } => { out += [local]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    locals_read(c, out);
+  }
+}
+
+// Does `evs` hold the evacuation at `at` with `owner` for its owner?
+fn names_evacuation(evs: vector<integer>, at: integer, owner: integer) -> boolean {
+  k = 0;
+  #decreases len(evs) - k
+  while k + 3 < len(evs) {
+    if evs[k]! == evs[at]! && evs[k + 1]! == evs[at + 1]! && evs[k + 2]! == owner && evs[k + 3]! == evs[at + 3]! {
+      return true;
+    }
+    k += 4;
+  }
+  false
 }
 
 // The statement list of a block, a loop body or a spliced list, through spans; null for none.

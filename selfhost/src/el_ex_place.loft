@@ -921,11 +921,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "=" && keyed_kind(p.tp) && !(p.tp is TyOptional) && el_ex_place_literal::vec_lit_len(e, rhs) > 0 && calls(e, el_ir::unspan(p.code), "OpGetField") {
     kfa = el_ex_append::field_append(e, vars, p, rhs, replaces: true);
     // (A literal built apart is cleared for as it is filed.)
-    if e.first_pass || vars.keyed_stage_len < 0 {
+    if e.first_pass || vars.staging.keyed < 0 {
       return kfa;
     }
     kclears = el_group::group_clear(e, vars, el_ir::unspan(p.code));
-    if vars.keyed_stage_len > 0 {
+    if vars.staging.keyed > 0 {
       match kfa.code {
         NdInsert { items: kfi } => { return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, kclears, kfi) }, ir::TyVoid); },
         _ => {}

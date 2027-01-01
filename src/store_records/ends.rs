@@ -1753,6 +1753,11 @@ impl Run<'_> {
         if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PENDING_VALUE").is_some()) {
             named.extend(self.pending.iter().flat_map(Self::stores_of));
         }
+        // A store a holder's stored reference names is read through that holder later
+        // (`@FR-H-RefHome`, `use_points`), also past the join of a path that made no such store.
+        if pointed_store_kept() {
+            named.extend(st.points.values().flat_map(Self::stores_of));
+        }
         let mut queue: Vec<SKey> = named.iter().copied().collect();
         let mut i = 0;
         while i < queue.len() {
@@ -1785,6 +1790,12 @@ impl Run<'_> {
 /// `LOFT_RECORDS_NO_SLOT_STORE_KEPT=1`.
 fn slot_store_kept() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SLOT_STORE_KEPT").is_some())
+}
+
+/// [`Run::normalize`] keeps an ended store that a holder's stored reference names; off with
+/// `LOFT_RECORDS_NO_POINTED_STORE_KEPT=1`.
+fn pointed_store_kept() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_POINTED_STORE_KEPT").is_some())
 }
 
 /// Does function `d` write a closure through its `&` parameter `i` on every run, itself or by a
