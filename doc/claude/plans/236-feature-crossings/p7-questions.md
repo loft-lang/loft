@@ -23,6 +23,7 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 | P7-Q8 | `A \| w: B => …`, and a name inside only one of several nested alternatives | refused: the name would be unbound in the other | keep |
 | P7-Q9 | Arms that split a variant by its fields: `Pin { c: R }`, `Pin { c: G }`, no `_` | counted together, as tuples and structs are; a value left out is named, `missing: Pin { c: Green }` (`(M-Total)`) | decided by the owner; C6 and C17 of the [bar](../../bars/OCAML_BAR_PATTERNS.md) |
 | P7-Q17 | What the braces after `is V` may bind: `is Val { v: w }` and `is Box { s: Circle { r } }` | a field named alone is bound, `field: pattern` tests it, and a name inside the pattern is refused, naming `match` | bind them, so that the braces read as in an arm: one sentence to learn in place of two, and C21b and C31 of the bar need the other name.  `{ n: integer = 3; … }` stays a block: no pattern holds a `=` |
+| P7-Q18 | The body of a `par` loop hands a value its workers read to a function value nobody can name there: a parameter, an element of a list, the answer of a call (loft#3771) | accepted, and no worker sees the write if it makes one | refuse it, as a write that may happen; the ways out are the copy the message names, or a parameter typed `fn(const Bag)`, which is checked where it is handed over.  It refuses programs that are right today |
 
 ## Values that may be absent
 

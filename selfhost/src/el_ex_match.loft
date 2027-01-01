@@ -960,6 +960,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         ug: ir::Node? = null;
         if guard != null {
+          // What an `is V { f }` in the guard binds ends with the arm (`@FR-E-Is`).
           g = el_ex_name::guard_expr(e, vars, guard!, aliases);
           if !e.first_pass && !(g.tp is TyBoolean) && !el_types::is_unknown(g.tp) {
             el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");

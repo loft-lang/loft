@@ -322,8 +322,8 @@ impl<'a> Frame<'a> {
         let roots = |a: Option<&Value>| {
             a.map_or_else(Vec::new, |a| crate::use_analysis::arg_roots(data, a))
         };
-        let linked = |tp: Option<&Type>| matches!(tp.map(Type::base), Some(Type::RefVar(_)));
-        match n {
+        let linked = |tp: Option<&Type>| tp.is_some_and(|t| matches!(t.base(), Type::RefVar(_)));
+        match n.unspan() {
             Value::Call(op, args) if data.def(*op).name().starts_with("Op") => {
                 let name = data.def(*op).name();
                 let mut out = Vec::new();
@@ -380,7 +380,7 @@ impl<'a> Frame<'a> {
         data: &Data,
         visiting: &mut Vec<u32>,
     ) -> Vec<u16> {
-        let (params, args) = match n {
+        let (params, args) = match n.unspan() {
             Value::CallRef(f, args) => {
                 let mut params = FxHashSet::default();
                 for d in self.named_functions(*f, given, data, &mut Vec::new()).known {
@@ -833,7 +833,9 @@ impl Parser {
         } else {
             self.capture_at(frame, v).map(|a| &a.typedef)
         };
-        matches!(tp.map(Type::base), Some(Type::Reference(d, _))
-            if self.data.def(*d).name().starts_with("__cell_"))
+        tp.is_some_and(|t| {
+            matches!(t.base(), Type::Reference(d, _)
+                if self.data.def(*d).name().starts_with("__cell_"))
+        })
     }
 }

@@ -1225,6 +1225,10 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**A `par` body may not hand what its workers read to a function value that writes it.**  `add(bag)` with `add = fn(b: Bag)
+{ b.n += 1; }` ran, and no worker saw the write; so did `h.f(bag)` and `apply(|b| { b.n += 1; }, bag)`.  They are refused as
+a function called by its own name is (#3771).
+
 **A field that `is` binds stands in the rest of the condition.**  `if a is Val { v } and v > 3 { … }` and `if a is Val { v } and
 b is Txt { t } { … }` work, in an `if`, a `while`, the filter of a loop and a `boolean` of its own.  A guard binds for its
 arm: `match n { k if a is Val { v } and v > k => v + k, _ => 0 }`.  Before, the tests had to be nested.
@@ -1430,6 +1434,12 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 **A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
 showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
 also in an arm and in a block (#3761).
+
+**In a closure a pattern keeps what it matched.**  `f = fn() { if a is Lst { l } { a = Nope; … l … } }` read the new value of
+`a` through `l`, also in a `match` and where a function with a `&` parameter writes `a` (#3770).
+
+**A pattern inside an `is` keeps what it matched.**  In `if a is Sub { e } { if e is In { l } { a = Nope; … l … } }` the name `l`
+showed the new value; inside a `match` it did not (#3769).
 
 **A `par` body may read what its workers read.**  `o[k] = r` counted as a write of `k`, and a call of any closure as a
 write of every value that some closure writes, so right programs were refused (#3335).

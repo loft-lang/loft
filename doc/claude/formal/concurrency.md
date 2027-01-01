@@ -74,8 +74,11 @@ escapes.
                context argument, by any name of the place (a link, a `&` hand-off, a field or
                element write, the variable of a loop over it, a `match` capture, a closure it
                calls that writes a name held in a cell or a record it captured, reached through
-               a call, an argument or a function field): such a program is refused, in a closure
-               over the values it captured as in a function.  The element of the round may be
+               a call, an argument or a function field, a function value that writes what it is
+               handed, where the functions it may be are known there: by a local, a record's
+               field, a branch or an argument): such a program is refused, in a closure
+               over the values it captured as in a function.  A function value that is a
+               parameter, an element or the answer of a call is not known, and passes.  The element of the round may be
                written, unless a worker is handed the whole source.  The context arguments are evaluated once, before the
                workers run, so one that names the loop's element is refused too: there is an
                element for every row.  Together with (C-Par) this is what makes (C-Det) hold: the
