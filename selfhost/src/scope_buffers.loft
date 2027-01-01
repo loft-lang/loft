@@ -620,14 +620,20 @@ fn frees_unguarded(b: ir::Bundle, op: ir::Node, local: integer, buffer: integer)
         },
         _ => false
       };
-      (!asks && frees_unguarded(b, t, local, buffer)) || frees_unguarded(b, f, local, buffer)
+      frees_unguarded(b, cond, local, buffer) || (!asks && frees_unguarded(b, t, local, buffer)) || frees_unguarded(b, f, local, buffer)
     },
+    NdCallRef { args } => any_unguarded(b, args, local, buffer),
     NdBlock { block } => any_unguarded(b, block[0].operators, local, buffer),
     NdLoop { block } => any_unguarded(b, block[0].operators, local, buffer),
     NdInsert { items } => any_unguarded(b, items, local, buffer),
+    NdTuple { items } => any_unguarded(b, items, local, buffer),
+    NdParallel { arms } => any_unguarded(b, arms, local, buffer),
     NdSet { inner } => frees_unguarded(b, inner, local, buffer),
     NdReturn { inner } => frees_unguarded(b, inner, local, buffer),
     NdDrop { inner } => frees_unguarded(b, inner, local, buffer),
+    NdYield { inner } => frees_unguarded(b, inner, local, buffer),
+    NdTuplePut { inner } => frees_unguarded(b, inner, local, buffer),
+    NdIter { create, next, init } => frees_unguarded(b, create, local, buffer) || frees_unguarded(b, next, local, buffer) || frees_unguarded(b, init, local, buffer),
     _ => false
   }
 }

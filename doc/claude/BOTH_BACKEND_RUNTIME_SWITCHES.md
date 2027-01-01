@@ -340,6 +340,12 @@ reads without it.
 **`LOFT_NO_STAGED_REFERENCE=1`** stages a literal's `reference<T>` field as any record field is, a
 copy of the record its value names (`Parser::stage_reference`, `@FR-H-RefSet`): `k = Held { doc: d };
 k` then answers a reference to a record that ended with the callee's frame.
+**`LOFT_NO_ANSWER_HOME=1`** takes every callee for one that builds its answer in the buffer it is
+offered (`Walk::refills`), and a field or an element for a holder that takes an answer over: a
+second name for a record in that answer then compiles and reads a released record.
+**`LOFT_NO_KEPT_ANSWER=1`** leaves an answer that is copied, whole or in part, to the copy or to the
+end of its block although a reference in the copy names a record of that answer (`o.b = lit(1)`,
+`if q { v = lit(1).h; }`, `scopes::keep_answers`): `o.b.h.doc` then reads a released record.
 **`LOFT_NO_HELPER_LINKS=1`** reads a callee's links without the helper
 links: a parameter's variable number read as its argument position (wrong for a helper whose
 return buffer was renamed onto a hidden parameter), and no `&` parameter's link followed.  A
@@ -378,6 +384,15 @@ being released beside the answer itself.
   buffer pairing it had (`Scopes::move_buffer_pairing`).
 With one of them on, the store is released twice or read after its release; the switches exist so
 the store checker can be shown to report that (`own_sweep.py --cell`).
+
+## Runtime: a generator stopped early
+
+**`LOFT_NO_STOP_TUPLE_MEMBERS=1`** (`@FR-G-Hold`, `@FR-T-Record`, default-ON, run time and the C
+writer, BOTH backends) leaves the records and lists that the tuple locals of a stopped generator
+hold allocated, where each member the body's own end releases is released at the stop too, after
+its drop routine (`gen_facts::stopped_members`): the first bisect step for a store freed twice when
+a consumer stops a generator that takes tuples early (guard:
+`loft-suite/rules/coroutines/G-Hold/3688-a-generator-left-early-releases-what-its-tuples-hold.loft`).
 
 ## Instrument: the test ledger
 

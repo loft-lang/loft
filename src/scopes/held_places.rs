@@ -75,10 +75,17 @@ pub(super) fn address_where_used(
             {
                 let mut path = path;
                 let mut indices = Vec::new();
-                lift_indices(&mut path, &mut indices, vars, data, true, &mut |f, tp| {
-                    let nr = f.next_var();
-                    f.add_temp_var(&format!("__at_{nr}"), tp)
-                });
+                lift_indices(
+                    &mut path,
+                    &mut indices,
+                    vars,
+                    data,
+                    (true, false),
+                    &mut |f, tp| {
+                        let nr = f.next_var();
+                        f.add_temp_var(&format!("__at_{nr}"), tp)
+                    },
+                );
                 for op in &mut ops[at + 1..] {
                     op.map_nodes(&mut |u| {
                         if matches!(u, Value::Var(v) if *v == held) {

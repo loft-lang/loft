@@ -313,7 +313,9 @@ The closed entries are in the companion [coroutines-history.md](coroutines-histo
   stopped early releases the closures its own locals hold, a captured drop hook once:
   `loft-suite/rules/coroutines/G-Hold/a-generator-stopped-before-its-end-releases-the-closure-a-local-holds.loft`.
   One local is left out: one whose closure another name may hold too, asked at its end by
-  store identity; a stopped frame cannot ask, and leaves that closure allocated.
+  store identity; a stopped frame cannot ask, and leaves that closure allocated.  It releases what
+  the members of its tuple locals hold by the same reading:
+  `loft-suite/rules/coroutines/G-Hold/3688-a-generator-left-early-releases-what-its-tuples-hold.loft`.
 - **Stackful (`G-YieldDepth`)** — a nested non-yielding CALL active across a suspension is
   preserved with the frame and resumes correctly past it, on both backends.  A `yield` inside a
   helper that is not itself a generator is REFUSED, identically on both backends — *"yield is

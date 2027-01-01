@@ -414,7 +414,7 @@ CI_LIVE_GATES = $$( n=0; seen=""; for f in .ci-running ../*/.ci-running; do [ -f
 # mostly contention), best of two runs, and prints what drifted.  `speed-discover`
 # is the wide parallel pass that finds which tests deserve an annotation.
 # Nothing here fails: correctness fails a build, speed is what you read.
-.PHONY: lil-diff wide-ledger wide-ledger-bless c-sweep c-lint-census seed seed-check gate-census speed profile profile-corpus speed-gate interp-gap janitor-install reason-census rewrite-census rewrite-census-bless alloc-census alloc-census-bless walk-census decline-census speed-discover speed-bless sweep-scratch sweep-target claims fences sections
+.PHONY: lil-diff wide-ledger wide-ledger-bless c-sweep c-lint-census seed seed-check self-compile gate-census speed profile profile-corpus speed-gate interp-gap janitor-install reason-census rewrite-census rewrite-census-bless alloc-census alloc-census-bless walk-census decline-census speed-discover speed-bless sweep-scratch sweep-target claims fences sections
 
 sweep-scratch:  ## Reclaim loft's scratch: dead-process native artefacts, aged test caches, old sessions
 	@# What loft writes to a temp dir and what removes it — RUN_BOUNDS.md § Scratch hygiene.
@@ -953,6 +953,9 @@ seed-check:  ## A fresh seed equals SEED= (a dir or .tar.gz), then target/seed b
 	@if [ -n "$(SEED)" ]; then python3 selfhost/seed/make_seed.py --check "$(SEED)"; fi
 	python3 selfhost/seed/make_seed.py
 	python3 selfhost/seed/make_seed.py --build $(ARGS)
+self-compile:  ## Build a self-host tool (`cgen` by default) through loft in loft + cc and compare over 10 corpus programs (@PLN91 L3; ARGS="cgen --self")
+	@if [ ! -x target/release/loft ]; then cargo build --release --bin loft -q; fi
+	python3 selfhost/bench/self_compile.py $(ARGS)
 c-lint-census:  ## The C compiler's warnings on the C the backend writes, over the corpus; exit 1 on any (ARGS="--sample 200", "--unused")
 	cargo build --release --bin loft -q
 	python3 scripts/c_lint_census.py $(ARGS)

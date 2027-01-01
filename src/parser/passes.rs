@@ -1091,6 +1091,7 @@ impl Parser {
     pub(crate) fn after_pass2(&mut self) {
         // `@FR-F-Reach` — the `use` graph is whole now.
         self.check_qualifier_reach();
+        self.advise_hidden_imports();
         // `@FR-Col-Group` — first: a version is a function as any other to all that follows.
         self.mint_group_versions();
         crate::typedef::fold_late_defaults(&self.data, &mut self.database);
@@ -2102,7 +2103,7 @@ impl Parser {
         let Some((_, fn_name)) = Self::h5_split_mangled(name) else {
             return false;
         };
-        let g_nr = self.data.def_nr(&format!("n_{fn_name}"));
+        let g_nr = self.called_def(u16::MAX, fn_name);
         if g_nr != u32::MAX && matches!(self.data.def_type(g_nr), DefType::Generic) {
             return true;
         }

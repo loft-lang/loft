@@ -13,7 +13,6 @@ use own;
 use binds;
 use held;
 use scope_fn;
-use scope_by_value;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -2685,7 +2684,7 @@ pub fn take_handed(args: vector<ir::Node>, vals: vector<Val>, st: State) {
 // them, whichever function `g` is.  `LOFT_RECORDS_NO_LENT_CLOSURES=1` names none.
 pub fn lent_to(r: Run, g: integer, args: vector<ir::Node>, vals: vector<Val>) -> vector<Pt> {
   out: vector<Pt> = [];
-  taken = scope_by_value::taken_through(r.b.data.bodies[r.d_nr]!.variables, g);
+  taken = binds::taken_through(r.b.data.bodies[r.d_nr]!.variables, g);
   if taken == 0 || env_variable("LOFT_RECORDS_NO_LENT_CLOSURES") != null {
     return out;
   }
@@ -2699,6 +2698,9 @@ pub fn lent_to(r: Run, g: integer, args: vector<ir::Node>, vals: vector<Val>) ->
         out = pts_add(out, p);
       }
     }
+  }
+  for sk in stores_of(out) {
+    r.factory_shared = iset_add(r.factory_shared, skey_site(sk));
   }
   out
 }

@@ -234,7 +234,7 @@ impl Data {
 
     /// The full spelling of a registered definition's declared parameters.
     #[must_use]
-    fn def_full_spelling(&self, d_nr: u32) -> Option<String> {
+    pub(super) fn def_full_spelling(&self, d_nr: u32) -> Option<String> {
         self.full_spelling(
             self.def(d_nr)
                 .attributes
@@ -653,6 +653,16 @@ impl Data {
                 data.written_nr(nm)
             }
         };
+        // `@FR-F-Hide` — an overload set that a wildcard brought in, with a member of these very
+        // parameters, is hidden by the file's own function.
+        if !(is_both || is_self)
+            && self.source != STD_SOURCE
+            && let Some(set) = self.def_names.get(fn_name, self.source)
+            && self.def(set).def_type == DefType::Dynamic
+            && let Some(full) = self.full_spelling(arguments.iter().map(|a| &a.typedef))
+        {
+            self.hide_overload_set(fn_name, &full);
+        }
         let o_nr = own(self, fn_name);
         // A `Dynamic` def under the bare name is the DISPATCHER a `both:`/`self` function registers
         // its type-overloads against — so a same-named def is not always a redefinition. It is when
@@ -1347,7 +1357,7 @@ impl Data {
         } else {
             // The definition being declared: the source's own first (`@FR-F-Std` — a program's
             // `fn` under a private stdlib name is its own, not the stdlib's).
-            let d_nr = self.own_or_std(&format!("n_{fn_name}"));
+            let d_nr = self.written_nr(&format!("n_{fn_name}"));
             if d_nr != u32::MAX {
                 return d_nr;
             }

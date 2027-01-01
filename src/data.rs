@@ -46,6 +46,7 @@ mod lookup;
 mod names;
 mod operators;
 mod other_files;
+mod own_names;
 mod sources;
 mod types;
 mod value;
@@ -780,6 +781,11 @@ pub struct Data {
     /// breaks). What is not well-defined is the bare name, and that is exactly
     /// where this is consulted.
     ambiguous: HashMap<(String, u16), Vec<u32>>,
+    /// `@FR-F-Hide` — what each file that is being read declares ([`Self::claim_own_names`]):
+    /// a wildcard import leaves those names out.
+    own_names: HashMap<u16, std::collections::HashSet<String>>,
+    /// The names the wildcards left out ([`own_names::HiddenImport`]), for the advice.
+    hidden_imports: Vec<own_names::HiddenImport>,
     /// loft#874 — key fields named by a keyed collection that its ELEMENT type does
     /// not have: `(declaring def, attribute nr, element def, the name)`.
     ///
@@ -806,6 +812,9 @@ pub struct Data {
     /// the scope pass ([`crate::variants::fill_value_bodies`]), which gives each the origin's
     /// body with every exit answering in the return buffer.
     pub value_bodies: Vec<(u32, u32)>,
+    /// `@FR-F-Ret` — the functions that answer a copy of a part of a parameter, made before their
+    /// releases (`answer_copies`): a call of one answers in the buffer it is handed.
+    pub copied_answers: crate::fxhash::FxHashSet<u32>,
     /// Current source file
     pub source: u16,
     /// @PLN101 — struct def_nrs declared `value struct`: a value (copy) type stored inline
@@ -1284,10 +1293,13 @@ impl Data {
             package_files: HashSet::new(),
             source_labels: HashMap::new(),
             ambiguous: HashMap::new(),
+            own_names: HashMap::new(),
+            hidden_imports: Vec::new(),
             unknown_key_fields: Vec::new(),
             adopted_stubs: Vec::new(),
             twins: crate::twins::Twins::default(),
             value_bodies: Vec::new(),
+            copied_answers: crate::fxhash::FxHashSet::default(),
             source: STD_SOURCE,
             value_structs: HashSet::new(),
             stored_ref_targets: HashSet::new(),

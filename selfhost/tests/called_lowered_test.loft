@@ -11,5 +11,5 @@
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
 use called;
 
-fn test_what_a_program_is_lowered_to() { called::part_holds("calls_lowered", 13, 0, 2); }
-fn test_what_a_program_is_lowered_to_second() { called::part_holds("calls_lowered", 13, 1, 2); }
+fn test_what_a_program_is_lowered_to() { called::part_holds("calls_lowered", 14, 0, 2); }
+fn test_what_a_program_is_lowered_to_second() { called::part_holds("calls_lowered", 14, 1, 2); }

@@ -118,6 +118,10 @@ scripts/chain_times.py keep --run ID     # what a pass of tools-build.yml cost, 
                                          #   built file.  Its own last job runs it; add `--dry-run --out DIR`
                                          #   to look at a run here
 selfhost/bench/lil_check.py --tools      # per check tool: ready, being built, or what differs
+make self-compile [ARGS="cgen --self"]   # elaborate, close, write C and build a self-host tool (`cgen`,
+                                         #   `lil_vm`, `lil_middle`, `lil_elab`) with `cc`, then compare byte
+                                         #   for byte over ten corpus programs (`--self`: also over its own
+                                         #   source), naming any differing line and what did not run
 make falsify GUARD=<guard.loft> [REF=<commit>]  # does this guard FAIL on the build it was
                                          #   written to catch?  Compares exit/asserts/leak/
                                          #   panic apart and names the channel that moved.

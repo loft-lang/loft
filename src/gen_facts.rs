@@ -127,9 +127,12 @@ pub fn owned_store_locals(data: &crate::data::Data, def_body: &crate::data::Body
     if by_scope {
         yields_by_scope(def_body.code(), &mut stops);
     }
+    let handed = handed_to_members(data, def_body);
     (0..vars.count())
         .filter(|&v| {
-            if !vars.is_argument(v) && stops.get(&vars.scope(v)) == Some(&false) {
+            if (!vars.is_argument(v) && stops.get(&vars.scope(v)) == Some(&false))
+                || handed.contains(&v)
+            {
                 return false;
             }
             let tp = vars.tp(v);
@@ -169,7 +172,30 @@ pub fn stopped_cascade(
     def_body: &crate::data::Body,
     v: u16,
 ) -> Option<u32> {
+    cascade_on(data, def_body, v, None)
+}
+
+/// [`stopped_cascade`] of a member of a tuple local ([`stopped_members`]).
+#[must_use]
+pub fn stopped_member_cascade(
+    data: &crate::data::Data,
+    def_body: &crate::data::Body,
+    (v, member): (u16, u16),
+) -> Option<u32> {
+    cascade_on(data, def_body, v, Some(member))
+}
+
+fn cascade_on(
+    data: &crate::data::Data,
+    def_body: &crate::data::Body,
+    v: u16,
+    member: Option<u16>,
+) -> Option<u32> {
     use crate::data::Value;
+    let named = match member {
+        Some(i) => Value::TupleGet(v, i),
+        None => Value::Var(v),
+    };
     if crate::env_once!(std::env::var_os("LOFT_NO_STOPPED_FRAME_CASCADE").is_some()) {
         return None;
     }
@@ -186,7 +212,7 @@ pub fn stopped_cascade(
         if found.is_none()
             && let Value::Call(d, args) = n
             && let [a] = args.as_slice()
-            && matches!(a.unspan(), Value::Var(x) if *x == v)
+            && *a.unspan() == named
             && data.is_drop_function(*d)
             && !data.def(*d).name().ends_with("_OpDropAllExcept")
         {
@@ -196,11 +222,84 @@ pub fn stopped_cascade(
     found
 }
 
+/// `@FR-G-Hold`, `@FR-T-Record` — the members of tuple locals whose stores an abandoned
+/// suspended frame frees, as (local, member): those the body's own end releases plainly
+/// (`OpFreeRef(t.0)`), by the same reading as [`owned_store_locals`].  One it releases only after
+/// asking for a witness is left out: a stopped frame cannot ask.  So is one whose type names
+/// what it may view: bound from a call's buffer on one line and a literal on another, it is
+/// released by the reference that holds the store.  `LOFT_NO_STOP_TUPLE_MEMBERS=1`
+/// answers none.
+#[must_use]
+pub fn stopped_members(data: &crate::data::Data, def_body: &crate::data::Body) -> Vec<(u16, u16)> {
+    use crate::data::Value;
+    let vars = &def_body.variables();
+    // @FR-O-Proxy asks free
+    let owns = |v: u16, i: u16| {
+        !vars.is_argument(v)
+            && matches!(vars.tp(v).base(), Type::Tuple(elems)
+                if elems.get(usize::from(i)).is_some_and(|e| e.depend().is_empty()))
+    };
+    let tuple = |v: u16| matches!(vars.tp(v).base(), Type::Tuple(_));
+    if crate::env_once!(std::env::var_os("LOFT_NO_STOP_TUPLE_MEMBERS").is_some())
+        || !(0..vars.count()).any(tuple)
+    {
+        return Vec::new();
+    }
+    let free_ref = data.def_nr("OpFreeRef");
+    let mut stops: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
+    yields_by_scope(def_body.code(), &mut stops);
+    let mut out: Vec<(u16, u16)> = Vec::new();
+    def_body.code().walk(&mut |n| {
+        if let Value::Call(d, args) = n
+            && *d == free_ref
+            && let [a] = args.as_slice()
+            && let Value::TupleGet(v, i) = a.unspan()
+            && owns(*v, *i)
+            && stops.get(&vars.scope(*v)) != Some(&false)
+            && !out.contains(&(*v, *i))
+        {
+            out.push((*v, *i));
+        }
+    });
+    out.sort_unstable();
+    out
+}
+
+/// `@FR-H-Move` — the work references whose store a tuple's member took over: `t = (R { … }, 3)`
+/// builds the record in a reference of its own, and the member is its owner from the bind on
+/// (the body releases `t.0` and nulls the reference beside it).  Released at a stop by both
+/// names, the store ended twice.
+fn handed_to_members(data: &crate::data::Data, def_body: &crate::data::Body) -> Vec<u16> {
+    use crate::data::Value;
+    let members = stopped_members(data, def_body);
+    let mut out: Vec<u16> = Vec::new();
+    if members.is_empty() {
+        return out;
+    }
+    def_body.code().walk(&mut |n| {
+        if let Value::Set(v, val) = n
+            && let Value::Tuple(items) = val.tail().unspan()
+        {
+            for (i, item) in (0u16..).zip(items) {
+                if members.contains(&(*v, i))
+                    && let Value::Var(w) = item.tail().unspan()
+                    && !out.contains(w)
+                {
+                    out.push(*w);
+                }
+            }
+        }
+    });
+    out
+}
+
 /// `@FR-G-Call` — the fn locals whose closure an abandoned suspended frame releases: those the
 /// body's own end releases plainly (`OpDropFnRef(f); OpFreeRef(f)`), by the same reading as
 /// [`owned_store_locals`].  One the body releases only after asking whether another name holds
-/// its closure is left out: a stopped frame cannot ask, and the closure stays allocated.
-/// `LOFT_NO_STOP_FN_LOCALS=1` answers none.
+/// its closure is left out: a stopped frame cannot ask, and the closure stays allocated.  A rebind
+/// that compares the closure it displaces with the new one (`__fkeep_N = f; f = …`) asks about `f`
+/// alone: the kept one is null again wherever the frame stops, and `f` stays in.
+/// `LOFT_NO_STOP_FN_LOCALS=1` answers none, `LOFT_NO_STOP_REBOUND_FN=1` leaves such a local out.
 #[must_use]
 pub fn stopped_fn_locals(data: &crate::data::Data, def_body: &crate::data::Body) -> Vec<u16> {
     use crate::data::Value;
@@ -216,6 +315,19 @@ pub fn stopped_fn_locals(data: &crate::data::Data, def_body: &crate::data::Body)
     let detach = data.def_nr("OpFnRefDetachShared");
     let mut released: Vec<u16> = Vec::new();
     let mut asked: Vec<u16> = Vec::new();
+    // What each rebind's displaced closure was the closure of.
+    let mut displaced: std::collections::HashMap<u16, u16> = std::collections::HashMap::new();
+    if !crate::env_once!(std::env::var_os("LOFT_NO_STOP_REBOUND_FN").is_some()) {
+        def_body.code().walk(&mut |n| {
+            if let Value::Set(k, v) = n
+                && let Value::Var(v) = v.unspan()
+                && vars.is_compiler_generated(*k)
+                && vars.name(*k).starts_with("__fkeep_")
+            {
+                displaced.insert(*k, *v);
+            }
+        });
+    }
     def_body.code().walk(&mut |n| {
         let Value::Call(d, args) = n else { return };
         if *d == free_ref {
@@ -223,12 +335,17 @@ pub fn stopped_fn_locals(data: &crate::data::Data, def_body: &crate::data::Body)
                 released.push(*v);
             }
         } else if *d == distinct || *d == detach {
+            let mut of: Vec<u16> = Vec::new();
             for a in args {
                 a.walk(&mut |m| {
                     if let Value::Var(v) = m {
-                        asked.push(*v);
+                        of.push(displaced.get(v).copied().unwrap_or(*v));
                     }
                 });
+            }
+            let itself = of.len() == 2 && of[0] == of[1];
+            if !itself {
+                asked.append(&mut of);
             }
         }
     });
@@ -287,19 +404,41 @@ fn every_yield_inside(code: &crate::data::Value, scope: u16, inside: bool) -> bo
     }
 }
 
-/// The slots of [`owned_store_locals`]: what the interpreter reads out of a suspended frame.
+/// The slots of [`stopped_stores`]: what the interpreter reads out of a suspended frame.
 #[must_use]
 pub fn owned_store_local_slots(data: &crate::data::Data, def_body: &crate::data::Body) -> Vec<u16> {
-    owned_store_local_vars(data, def_body)
+    stopped_stores(data, def_body)
         .into_iter()
-        .map(|(_, slot)| slot)
+        .map(|(slot, _)| slot)
         .collect()
 }
 
-/// [`owned_store_locals`] with each one's slot, for a reader that also asks a local's
-/// [`stopped_cascade`].
+/// Each store a suspended frame owns, as its slot and the drop routine that runs ahead of its
+/// free: the locals of [`owned_store_locals`], then the tuple members of [`stopped_members`].
 #[must_use]
-pub fn owned_store_local_vars(
+pub fn stopped_stores(
+    data: &crate::data::Data,
+    def_body: &crate::data::Body,
+) -> Vec<(u16, Option<u32>)> {
+    let vars = &def_body.variables();
+    let mut out: Vec<(u16, Option<u32>)> = owned_store_local_vars(data, def_body)
+        .into_iter()
+        .map(|(v, slot)| (slot, stopped_cascade(data, def_body, v)))
+        .collect();
+    for (v, i) in stopped_members(data, def_body) {
+        if let Type::Tuple(elems) = vars.tp(v).base()
+            && vars.stack(v) != u16::MAX
+        {
+            let offsets = crate::data::element_stack_offsets_in(elems, vars.tuple_owns_text(v));
+            let at = vars.stack(v) + offsets[usize::from(i)] as u16;
+            out.push((at, stopped_member_cascade(data, def_body, (v, i))));
+        }
+    }
+    out
+}
+
+/// [`owned_store_locals`] with each one's slot.
+fn owned_store_local_vars(
     data: &crate::data::Data,
     def_body: &crate::data::Body,
 ) -> Vec<(u16, u16)> {

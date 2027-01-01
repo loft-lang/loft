@@ -161,9 +161,10 @@ pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
   if (env_variable("LOFT_NO_STOP_ENDED_LOCALS") ?? "") == "" {
     yields_by_scope(def.code[0] ?? ir::NdNull, stops);
   }
+  handed = handed_to_members(data, d);
   for v in f.variables {
     i = v#index;
-    if !v.argument && (stops[v.scope] ?? 0) == 1 {
+    if !v.argument && (stops[v.scope] ?? 0) == 1 || has_int(handed, i) {
       continue;
     }
     t = v.type_def[0] ?? ir::TyVoid;
@@ -181,11 +182,131 @@ pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
   out
 }
 
+// `stopped_members` (`@FR-G-Hold`, `@FR-T-Record`): the members of tuple locals whose stores an abandoned
+// suspended frame frees, as pairs (local, member) in that order — those the body's own end releases plainly
+// (`OpFreeRef(t.0)`), by the same reading as `owned_store_locals`.  One it releases only after
+// asking for a witness is left out: a stopped frame cannot ask.  So is one whose type names what
+// it may view: bound from a call's buffer on one line and a literal on another, it is released by
+// the reference that holds the store.  `LOFT_NO_STOP_TUPLE_MEMBERS=1` answers none.
+pub fn stopped_members(data: ir::Data, d: integer) -> vector<integer> {
+  def = data.bodies[d]!;
+  out: vector<integer> = [];
+  // Per variable the tuple's member count, 0 for one that holds no tuple of its own.
+  counts = [for v in def.variables.variables { if v.argument { 0 } else { match peel(v.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => len(elems), _ => 0 } } }];
+  if len([for c in counts if c > 0 { 1 }]) == 0 || (env_variable("LOFT_NO_STOP_TUPLE_MEMBERS") ?? "") != "" {
+    return out;
+  }
+  code = def.code[0] ?? ir::NdNull;
+  freed: vector<integer> = [];
+  member_frees(data, code, freed);
+  stops: vector<integer> = [];
+  _ = yields_by_scope(code, stops);
+  for c in counts {
+    v = c#index;
+    if c == 0 || (stops[def.variables.variables[v]!.scope] ?? 0) == 1 {
+      continue;
+    }
+    for i in 0..c {
+      // @FR-O-Proxy asks free
+      if has_int(freed, v * MEMBER_STEP + i) && member_owns(def.variables.variables[v]!.type_def[0] ?? ir::TyVoid, i) {
+        out += [v, i];
+      }
+    }
+  }
+  out
+}
+
+fn member_owns(t: ir::TypeT, i: integer) -> boolean {
+  deps: vector<integer> = [];
+  match peel(t) {
+    TyTuple { elems } => collect_depend(elems[i]!, deps),
+    _ => {}
+  }
+  len(deps) == 0
+}
+
+// A (local, member) pair as one number: a tuple has fewer members than this.
+const MEMBER_STEP = 65536;
+
+fn member_frees(data: ir::Data, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => {
+      if len(args) == 1 && (data.definitions[def_nr]?.name ?? "") == "OpFreeRef" {
+        match loop_shape::unspan(args[0]!) {
+          NdTupleGet { var, idx } => { out += [var * MEMBER_STEP + idx]; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in node_children(n) {
+    member_frees(data, c, out);
+  }
+}
+
+// `handed_to_members` (`@FR-H-Move`): the work references whose store a tuple's member took over:
+// `t = (R { … }, 3)` builds the record in a reference of its own, and the member is its owner from
+// the bind on (the body releases `t.0` and nulls the reference beside it).
+fn handed_to_members(data: ir::Data, d: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  held = stopped_members(data, d);
+  if len(held) > 0 {
+    handed_in(data.bodies[d]!.code[0] ?? ir::NdNull, held, out);
+  }
+  out
+}
+
+fn handed_in(n: ir::Node, held: const vector<integer>, out: vector<integer>) {
+  match n {
+    NdSet { var: set_v, inner } => {
+      match tail(inner) {
+        NdTuple { items } => {
+          for k in 0..len(held) / 2 {
+            it = items[held[2 * k + 1]!];
+            if held[2 * k]! == set_v && it != null {
+              w = loop_shape::var_of(tail(it!));
+              if w >= 0 && !has_int(out, w) {
+                out += [w];
+              }
+            }
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in node_children(n) {
+    handed_in(c, held, out);
+  }
+}
+
+// `Value::tail`: what a block or an insert ends in.
+fn tail(n0: ir::Node) -> ir::Node {
+  n = loop_shape::unspan(n0);
+  ops = match n {
+    NdBlock { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => { return n; }
+  };
+  i = len(ops) - 1;
+  while i >= 0 {
+    if !(loop_shape::unspan(ops[i]!) is NdLine) {
+      return tail(ops[i]!);
+    }
+    i -= 1;
+  }
+  n
+}
+
 // `stopped_fn_locals` (`@FR-G-Call`): the fn locals whose closure an abandoned suspended frame
 // releases — those the body's own end releases plainly (`OpDropFnRef(f); OpFreeRef(f)`), by the
 // same reading as `owned_store_locals`.  One the body releases only after asking whether another
 // name holds its closure is left out: a stopped frame cannot ask, and the closure stays
-// allocated.  `LOFT_NO_STOP_FN_LOCALS=1` answers none.
+// allocated.  A rebind that compares the closure it displaces with the new one (`__fkeep_N = f;
+// f = …`) asks about `f` alone: the kept one is null again wherever the frame stops, and `f` stays
+// in.  `LOFT_NO_STOP_FN_LOCALS=1` answers none, `LOFT_NO_STOP_REBOUND_FN=1` leaves such a local out.
 pub fn stopped_fn_locals(data: ir::Data, d: integer) -> vector<integer> {
   def = data.bodies[d]!;
   out: vector<integer> = [];
@@ -196,7 +317,11 @@ pub fn stopped_fn_locals(data: ir::Data, d: integer) -> vector<integer> {
   code = def.code[0] ?? ir::NdNull;
   // 1 a plain release, 2 a question about its store, 3 both.
   seen: vector<integer> = [for _ in def.variables.variables { 0 }];
-  fn_releases(data, code, seen);
+  displaced = [for v in def.variables.variables { v#index }];
+  if (env_variable("LOFT_NO_STOP_REBOUND_FN") ?? "") == "" {
+    note_displaced(def.variables, code, displaced);
+  }
+  fn_releases(data, code, displaced, seen);
   stops: vector<integer> = [];
   _ = yields_by_scope(code, stops);
   for v in fns {
@@ -207,7 +332,23 @@ pub fn stopped_fn_locals(data: ir::Data, d: integer) -> vector<integer> {
   out
 }
 
-fn fn_releases(data: ir::Data, n: ir::Node, seen: vector<integer>) {
+// What each rebind's displaced closure was the closure of: `of[__fkeep_N] = f`.
+fn note_displaced(f: ir::Function, n: ir::Node, of: vector<integer>) {
+  match n {
+    NdSet { var: k, inner } => {
+      v = loop_shape::var_of(loop_shape::unspan(inner));
+      if v >= 0 && k >= 0 && k < len(of) && f.variables[k]!.name.starts_with("__fkeep_") {
+        of[k] = v;
+      }
+    },
+    _ => {}
+  }
+  for c in node_children(n) {
+    note_displaced(f, c, of);
+  }
+}
+
+fn fn_releases(data: ir::Data, n: ir::Node, of: vector<integer>, seen: vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
       name = data.definitions[def_nr]?.name ?? "";
@@ -217,25 +358,31 @@ fn fn_releases(data: ir::Data, n: ir::Node, seen: vector<integer>) {
           seen[v] += 1;
         }
       } else if name == "OpDistinctStore" || name == "OpFnRefDetachShared" {
+        asked: vector<integer> = [];
         for a in args {
-          asked_of(a, seen);
+          asked_of(a, of, asked);
+        }
+        if !(len(asked) == 2 && asked[0]! == asked[1]!) {
+          for v in asked {
+            if seen[v]! < 2 { seen[v] += 2; }
+          }
         }
       }
     },
     _ => {}
   }
   for c in node_children(n) {
-    fn_releases(data, c, seen);
+    fn_releases(data, c, of, seen);
   }
 }
 
-fn asked_of(n: ir::Node, seen: vector<integer>) {
+fn asked_of(n: ir::Node, of: vector<integer>, asked: vector<integer>) {
   match n {
-    NdVar { n: v } => if v >= 0 && v < len(seen) && seen[v]! < 2 { seen[v] += 2; },
+    NdVar { n: v } => if v >= 0 && v < len(of) { asked += [of[v]!]; },
     _ => {}
   }
   for c in node_children(n) {
-    asked_of(c, seen);
+    asked_of(c, of, asked);
   }
 }
 
@@ -299,6 +446,15 @@ fn body_released(data: ir::Data, n: ir::Node, out: vector<integer>) {
 // scope holds every yield: one that may have ended before the stop is freed plainly.  -1 for
 // none, and throughout under `LOFT_NO_STOPPED_FRAME_CASCADE=1`.
 pub fn stopped_cascade(data: ir::Data, d: integer, v: integer) -> integer {
+  cascade_on(data, d, v, -1)
+}
+
+// `stopped_member_cascade`: the same of member `member` of a tuple local (`stopped_members`).
+pub fn stopped_member_cascade(data: ir::Data, d: integer, v: integer, member: integer) -> integer {
+  cascade_on(data, d, v, member)
+}
+
+fn cascade_on(data: ir::Data, d: integer, v: integer, member: integer) -> integer {
   if (env_variable("LOFT_NO_STOPPED_FRAME_CASCADE") ?? "") != "" {
     return -1;
   }
@@ -310,7 +466,7 @@ pub fn stopped_cascade(data: ir::Data, d: integer, v: integer) -> integer {
   if !every_yield_inside(code, def.variables.variables[v]!.scope, false) {
     return -1;
   }
-  drop_call_on(data, code, v)
+  drop_call_on(data, code, v, member)
 }
 
 // `every_yield_inside`: does every `yield` under `n` lie inside a block of scope `scope`
@@ -348,11 +504,11 @@ fn every_yield_inside(n0: ir::Node, scope: integer, inside: boolean) -> boolean 
 }
 
 // The first drop routine (`Data::is_drop_function`, not `…_OpDropAllExcept`) the body calls with
-// local `v` alone; -1 for none.
-fn drop_call_on(data: ir::Data, n: ir::Node, v: integer) -> integer {
+// local `v` alone, or with member `member` of it where that is not -1; -1 for none.
+fn drop_call_on(data: ir::Data, n: ir::Node, v: integer, member: integer) -> integer {
   match n {
     NdCall { def_nr, args } => {
-      if len(args) == 1 && loop_shape::var_of(loop_shape::unspan(args[0]!)) == v && def_nr >= 0 && def_nr < len(data.definitions) {
+      if len(args) == 1 && names_it(loop_shape::unspan(args[0]!), v, member) && def_nr >= 0 && def_nr < len(data.definitions) {
         dd = data.definitions[def_nr]!;
         if dd.def_type == 1 && (dd.name.ends_with("_#drop") || dd.name.ends_with("_OpDropAll")) {
           return def_nr;
@@ -362,10 +518,17 @@ fn drop_call_on(data: ir::Data, n: ir::Node, v: integer) -> integer {
     _ => {}
   }
   for c in node_children(n) {
-    fd = drop_call_on(data, c, v);
+    fd = drop_call_on(data, c, v, member);
     if fd >= 0 {
       return fd;
     }
   }
   -1
+}
+
+fn names_it(n: ir::Node, v: integer, member: integer) -> boolean {
+  match n {
+    NdTupleGet { var, idx } => var == v && idx == member,
+    _ => member < 0 && loop_shape::var_of(n) == v
+  }
 }

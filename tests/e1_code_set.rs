@@ -349,6 +349,8 @@ const CODES: &[(&str, &str)] = &[
         "stale-loop-mark",
         "fn main() { n = 0;\n#ends \"three rounds\"\nfor i in 0..3 { n += i; }\nprint(\"{n}\"); }",
     ),
+    ("self-compare", "fn main() { n = 3; print(\"{n == n}\"); }"),
+    ("self-assign", "fn main() { n = 3; n = n; print(\"{n}\"); }"),
     (
         "dropped-result",
         "fn f() -> integer { 3 }\nfn main() { f(); }",
@@ -518,6 +520,10 @@ const CODES: &[(&str, &str)] = &[
         "fn main() { print(\"needs a project manifest and an installed registry package\"); }",
     ),
     (
+        "hides-import",
+        "fn main() { print(\"needs a library, a wildcard import and an own definition\"); }",
+    ),
+    (
         "lib-flag-override",
         "fn main() { print(\"needs a pinned library and a --lib directory that provides it\"); }",
     ),
@@ -638,6 +644,12 @@ const NO_MINIMAL_TRIGGER: &[(&str, &str)] = &[
         // which builds both and pins the declared / undeclared pair.
         "undeclared-dependency",
         "requires a project manifest plus a registry-resolved package",
+    ),
+    (
+        // `@FR-F-Hide` — needs a library and a file that imports it with `*`.  Covered instead by
+        // `tests/imports.rs` and the cells under `F-Hide`.
+        "hides-import",
+        "requires a library whose names a wildcard import brings in",
     ),
     (
         // `@C173` — fires only when a `--lib` directory provides a name the project pins or
@@ -772,6 +784,10 @@ const EDIT_BLOCKED: &[(&str, &str)] = &[
     (
         "undeclared-dependency",
         "the cure is running `loft install <pkg>`, which edits the manifest rather than the source",
+    ),
+    (
+        "hides-import",
+        "nothing to cure when the own definition was meant; `lib::name` reaches the library's",
     ),
     (
         "lib-flag-override",

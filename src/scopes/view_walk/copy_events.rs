@@ -858,7 +858,7 @@ impl ViewWalk<'_> {
 /// argument): the locals written through by name, and with them every variable a link written
 /// whole stands for, whatever a function value or a generator of another frame may write, and a
 /// generator's own arguments, which its consumer writes between two steps
-/// (`@FR-G-Arg-Share`).
+/// (`@FR-G-Arg-Share`), and what a closure built here writes of its captures.
 pub(in crate::scopes) fn frame_writes(
     code: &Value,
     function: &Function,
@@ -884,6 +884,17 @@ pub(in crate::scopes) fn frame_writes(
         _ if runs_foreign_code(n, data) => written.extend(names().foreign.iter().copied()),
         _ => {}
     });
+    written.extend(crate::use_analysis::closure_written_captures(code, data));
+    // `@FR-B-View` — a link handed to a callee that writes it writes the place it was bound to,
+    // which the type of one to a number or a text does not name.
+    let links: Vec<u16> = written
+        .iter()
+        .copied()
+        .filter(|&v| !function.is_argument(v) && matches!(function.tp(v).base(), Type::RefVar(_)))
+        .collect();
+    for v in links {
+        written.extend(names().vars_of(v, false));
+    }
     written
 }
 

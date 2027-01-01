@@ -262,6 +262,19 @@ that is released too early.  Guard for the three:
 
 **`LOFT_NO_TUPLE_FN_HOIST=1`** (`@FR-L-CapOwn`, `@FR-T-Ret`, BOTH backends) computes a tuple with a closure in it
 after the frame's releases, where a bare closure is computed ahead of them (`returns::answers_a_function`).
+**`LOFT_NO_LENT_MEMBER=1`** (`@FR-L-CapOwn`, `@FR-G-Own`, both backends) takes a tuple local to own each closure it
+is given (`scopes/tuple_fn_mirror.rs`, `lenders_of`).  A closure of a parameter (`t = (f, 4)`) is then released by the
+function and by its caller, and one in a tuple that a generator keeps by the consumer and by the generator.
+
+**`LOFT_NO_STOP_REBOUND_FN=1`** (`@FR-G-Hold`, run time and the C writer, both backends) leaves allocated, in a
+generator stopped early, a closure local whose rebind compares the closure it displaces with the new one
+(`gen_facts::stopped_fn_locals`).
+
+**`LOFT_NO_MEMBER_RECORDS=1`** (`@FR-L-CapOwn`, both backends) takes a closure read out of a tuple (`t.0`, a name given
+it, the whole tuple) to hold no closure record of the frame.  `if c { t.0 } else { <other> }` then lets go of the record
+it answers, or leaks it where the other arm runs.  The first bisect step for a closure out of a tuple that reads another
+record's fields.
+
 **`LOFT_NO_TUPLE_ARM_DELIVERY=1`** takes an arm that answers a tuple to hand out every record of the frame, whichever
 closure is in it (`capture_adoption::arm_value_delivers_record`), so the arm's own releases are left out.  Guard for
 both: `L-CapOwn/3260-a-tuple-with-a-closure-in-it-is-answered-before-the-releases.loft`.

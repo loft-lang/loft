@@ -233,14 +233,10 @@ pub fn split(self: text, separator: character) -> vector<text> {
   result
 }
 #pure
-/// Split on a multi-character text separator.  `"a, b, c".split_text(", ")`
-/// returns `["a", "b", "c"]`.  Edge cases:
-///   - empty self → empty result
-///   - empty separator → returns `[self]` unchanged (no infinite-split)
-///   - separator never matches → returns `[self]`
-///   - separator at start / end → produces empty boundary entries
-
-pub fn split_text(self: text, separator: text) -> vector<text> {
+/// Splits self on every occurrence of a text: `"a, b, c".split(", ")` returns `["a", "b", "c"]`.
+/// An empty text has no parts at all, and an empty separator gives the whole text as one part.
+/// A separator at the start or the end leaves an empty part there, as the `character` form does.
+pub fn split(self: text, separator: text) -> vector<text> {
   out: vector<text> = [];
   n = self.size();
   if n == 0 { return out; }
@@ -260,6 +256,12 @@ pub fn split_text(self: text, separator: text) -> vector<text> {
   out += [self[p..n]];
   out
 }
+#pure
+/// The older name of `split` with a text; it keeps working.
+pub fn split_text(self: text, separator: text) -> vector<text> {
+  self.split(separator)
+}
+#superseded "split"
 #pure
 // --- Files and directories ---
 /// The separator of a loft path: '/' on every platform.  A path a program hands loft may

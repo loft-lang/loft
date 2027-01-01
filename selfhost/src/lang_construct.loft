@@ -254,7 +254,7 @@ fn signs(l: const Line, i: integer, kind_at: fn(integer) -> text) -> text {
   // Between words, `<` and `>` hold the parameters of a type.
   if (name == "<" || name == ">") && behind_word && upto < len(l.cs) && (in_word(l.cs[upto]!) || l.cs[upto]! == ']') { return ""; }
   if name == "?" && behind_word && before(l, word_start(l, from)) == ':' { return "type:nullable"; }
-  if name == "|" && from > 0 && from < part(l, 0, len(l.cs)).split_text("=>")[0]!.len() && l.whole.contains("=>") { return "pattern:or"; }
+  if name == "|" && from > 0 && from < part(l, 0, len(l.cs)).split("=>")[0]!.len() && l.whole.contains("=>") { return "pattern:or"; }
   if name == "+=" {
     left = from - 1;
     #decreases left + 1

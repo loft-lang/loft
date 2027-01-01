@@ -537,6 +537,9 @@ pub struct Parser {
     /// bind sets the value and is not a write `const` forbids (`@FR-Const-ConstructExempt`).
     /// `u16::MAX` outside one.
     pub(crate) declaring_const: u16,
+    /// The variable the statement being parsed declares with a type (`x: T = …`), `u16::MAX`
+    /// outside one: its type is `T`, whatever the value's is (`@FR-B-Declare`).
+    pub(crate) declaring_typed: u16,
     /// True while parsing a `const x = …` statement.
     pub(crate) in_const_decl: bool,
     /// @PLN86 — the host-supplied sandbox policy (profiles + designations).
@@ -2084,6 +2087,9 @@ pub struct Parser {
     pub(crate) captured_names: Vec<(String, Type)>,
     /// `@FR-B-Scope` — the `(function, variable)` pairs a closure captured, noted on pass 1.
     pub(crate) captured_vars: HashSet<(u32, u16)>,
+    /// `@FR-B-Scope` — how the first bind of each `(function, variable)` was spelled: as a link
+    /// (`&`), and as `const`.  Both are of that binding, and end with it.
+    pub(crate) bound_as: std::collections::HashMap<(u32, u16), (bool, bool)>,
     /// `(lambda, spelling)` — the name of its own the captured variable has, where its spelling
     /// named another variable before it (`q#300091`).
     pub(crate) captured_own: std::collections::HashMap<(u32, String), String>,
@@ -2295,6 +2301,9 @@ pub struct Parser {
     /// an operator over two values of one enum, which the standard library answers through
     /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
     pub(crate) enum_number_asked: bool,
+    /// `@FR-C-Only` — an operator of the standard library reads a character among numbers by its
+    /// code point (`'a' + 1`, `c < 128`).  Elsewhere a character and a number are not each other's.
+    pub(crate) character_number_asked: bool,
     pub(crate) init_dollar_field_reads: u32,
     /// `@FR-F-Default-Field` — how the last `$` below a lambda in that default reads the record:
     /// there it is a capture, where anywhere else it is `Var(0)`.
@@ -2451,6 +2460,15 @@ pub struct Parser {
     pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
     /// The place `/=` or `%=` writes, as written, for the same refusal.
     pub(crate) divided_place: String,
+    /// The outermost binary operator read last: its text, where it stands, and where its left
+    /// operand starts ([`Parser::statement_without_effect`]).
+    pub(crate) last_operator: Option<(&'static str, Position, Position)>,
+    /// The comparison just parsed has one place on both sides: how it is written, and where the
+    /// second stands (`Parser::warn_compared_with_itself`).
+    pub(super) compared_twice: Option<(String, Position)>,
+    /// The call lowered in place of a call read last (`v.map(…)`): the name it was called by and
+    /// what it became, for `@FR-F-Unread` to know the statement that is nothing else.
+    pub(crate) lowered_call: Option<(String, Value)>,
     /// loft#1023 — definitions whose BODY has been parsed in the current second pass.
     ///
     /// A generic instantiated before its own template appears in this set was built from
@@ -2467,6 +2485,10 @@ pub struct Parser {
     /// loft#1023 — `(monomorph, template, bindings)` for each monomorph built
     /// from a template whose pass-2 body had not been parsed yet.
     pub(crate) stale_monomorphs: Vec<(u32, u32, Vec<(u32, Type)>)>,
+    /// `(caller, callee)` for each call an instance makes of a text function that had no hidden
+    /// `&text` buffer yet: two generic functions that call each other are built one inside the
+    /// other, and the outer one gets its buffer last ([`Parser::complete_unbuffered_calls`]).
+    pub(crate) unbuffered_calls: std::collections::BTreeSet<(u32, u32)>,
     /// Generic templates refused at their own declaration (loft#1538): a call to one is
     /// already an error the declaration names, so the call adds no second message.
     pub(crate) refused_templates: std::collections::HashSet<u32>,
@@ -3023,6 +3045,7 @@ impl Parser {
             update_staged_next: false,
             update_place: None,
             declaring_const: u16::MAX,
+            declaring_typed: u16::MAX,
             in_const_decl: false,
             sandbox: crate::sandbox::SandboxConfig::default(),
             def_sandbox: HashMap::new(),
@@ -3382,6 +3405,7 @@ impl Parser {
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             captured_vars: HashSet::new(),
+            bound_as: std::collections::HashMap::new(),
             captured_own: std::collections::HashMap::new(),
             split_at: std::collections::HashMap::new(),
             assign_at: (0, 0),
@@ -3436,6 +3460,7 @@ impl Parser {
             init_reads_record: false,
             init_dollar_uses: 0,
             enum_number_asked: false,
+            character_number_asked: false,
             init_dollar_field_reads: 0,
             init_captured_record: None,
             dollar_record: None,
@@ -3485,10 +3510,14 @@ impl Parser {
             tuple_read: None,
             defaulted: None,
             divided_place: String::new(),
+            last_operator: None,
+            compared_twice: None,
+            lowered_call: None,
             pass2_bodies: std::collections::HashSet::new(),
             param_writes_final: crate::fxhash::FxHashMap::default(),
             param_writes_final_keys: crate::fxhash::FxHashSet::default(),
             stale_monomorphs: Vec::new(),
+            unbuffered_calls: std::collections::BTreeSet::new(),
             refused_templates: std::collections::HashSet::new(),
             conv_owned_result: None,
             trace_types: false,
@@ -4424,7 +4453,7 @@ impl Parser {
                                 key.clear();
                                 key.push_str("n_");
                                 key.push_str(f);
-                                self.data.def_nr(&key) == u32::MAX
+                                self.written_def(&key) == u32::MAX
                             })
                             .map(str::to_string)
                             .collect();
@@ -5245,6 +5274,12 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         || name == "OpNewRecord"
         || name == "OpAppendCopy"
         || name == "OpAppendVector"
+        // A part appended in one block (`v += w[a..b]`) and a part kept in place
+        // (`v = v[a..b]`, `(Slice-Value)`): a view written so is a copy (`(B-Copy)`).
+        || name == "OpSliceVector"
+        || name == "OpKeepRange"
+        || name == "OpKeepVectorRange"
+        || name == "OpPrependVector"
         || name == "OpClearVector"
         || name == "OpClearKeyed"
         || name == "OpSetKeyed"

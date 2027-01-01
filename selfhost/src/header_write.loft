@@ -869,7 +869,7 @@ fn stamp_text(def: ir::Definition, def_body: ir::Body, carried: boolean) -> text
 // `s` with the number after each `mark` left out.
 fn without_number(s: text, mark: text) -> text {
   out = "";
-  for part in s.split_text(mark) {
+  for part in s.split(mark) {
     if part#index == 0 {
       out += part;
       continue;
@@ -888,7 +888,7 @@ fn without_number(s: text, mark: text) -> text {
 fn without_file(s: text) -> text {
   mark = "\"file\":\"";
   out = "";
-  for part in s.split_text(mark) {
+  for part in s.split(mark) {
     if part#index == 0 {
       out += part;
     } else {
@@ -904,7 +904,7 @@ fn stamped_answer(name: text, answer: text) -> text {
   if name != "par_write" && !name.starts_with("par_write@") {
     return answer;
   }
-  [for e in answer.split_text("\u{1e}") { e.split_text("\u{1f}")[0] ?? e }].join(" ")
+  [for e in answer.split("\u{1e}") { e.split("\u{1f}")[0] ?? e }].join(" ")
 }
 
 // The types the bodies of file `source` hold that no declaration of it names: the element type of
@@ -1261,7 +1261,7 @@ fn write_header_for_source(
     fact_lines += ["@holders {holders.join(" ")}"];
   }
   param_walks = [for kind in 0..3 { param_walk::new(kind) }];
-  written_memo: vector<written_params::WrittenParamsMemo> = [];
+  written_memo = written_params::new_memo(b);
   mint_nothing: vector<text> = [];
   answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;

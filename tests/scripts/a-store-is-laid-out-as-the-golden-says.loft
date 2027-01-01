@@ -46,7 +46,7 @@ fn the_layout_is_the_one_that_is_held() {
   all.l.items += [Item { ik: 3 }];
   assert(store_persist_copy(all, path), "the store is written");
   said = file("{path}.dschema").content() ?? "";
-  held = (file("../golden/layout/corpus.txt").content() ?? file("tests/golden/layout/corpus.txt").content() ?? "").split_text("=== F9")[0] ?? "";
+  held = (file("../golden/layout/corpus.txt").content() ?? file("tests/golden/layout/corpus.txt").content() ?? "").split("=== F9")[0] ?? "";
   lines = said.split('\n');
   moved = [for l in held.split('\n') if l != "" && !lines.contains(l) { l }];
   assert(len(held) > 2000 && len(moved) == 0, "no longer laid out so: {moved}\n{said}");

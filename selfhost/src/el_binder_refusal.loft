@@ -44,6 +44,10 @@ pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target:
   if name == "" {
     return;
   }
+  refuse_binder_name(e, vars, at, named, name, rhs);
+}
+
+fn refuse_binder_name(e: el::El, vars: el_vars::Vars, at: integer, named: integer, name: text, rhs: integer?) {
   binder = el_vp_census::binder(e, vars, named);
   // A written text parameter arrives as its shadow; the message names the parameter.
   v = el_vp_census::declared(vars, named);
@@ -144,5 +148,25 @@ pub fn refuse_binder_link(e: el::El, vars: el_vars::Vars, v: integer, how: text,
   }
   cures += [if how == "return" { "return by value (`-> {shown}`)" } else { "give a copy a name of its own (`copy = {name}`)" }];
   el::diag_error(e, at, "`{name}` is {kind} and {what}: {cures.join(", or ")}");
+  true
+}
+
+// `@FR-B-Declare` (@C221): `x: T = …` declares a variable, so it is refused where a variable `x` still exists; read as a
+// write to that one it would give it the new type without a word (loft#3668).  A parameter, a loop variable and a
+// pattern capture have the refusal above; a `&` parameter has none, and is refused here.  Asked on the first pass: the
+// second knows every local before its bind.
+pub fn refuse_redeclared(e: el::El, vars: el_vars::Vars, at: integer, name: text) -> boolean {
+  if name == "" || name == "_" { return false; }
+  v = el_vars::program_var(vars, name);
+  if v < 0 || el_vars::binding_ended(vars, v) { return false; }
+  binder = el_vp_census::binder(e, vars, v);
+  if !e.first_pass {
+    if binder == "capture" || binder == "loopvar" || binder == "param" { refuse_binder_name(e, vars, at, v, name, null); }
+    return false;
+  }
+  if binder == "" && vars.vars[v].argument { return false; }
+  if binder != "" && binder != "linkparam" { return false; }
+  shown = el_vp_census::author_spelling(name);
+  el::diag_error(e, at, "`{shown}` is declared already and still exists here: write `{shown} = …` to change it, or give the new variable a name of its own");
   true
 }

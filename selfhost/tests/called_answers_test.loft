@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a program of its own answers.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// One by one again: a constant that is written, an elided copy with its hooks, an overflow nobody defends, writes that
+// land nowhere, a fault without a place, a default of a function, a name of two libraries, and what is misspelt.
+fn test_what_a_program_of_its_own_answers() { called::part_holds("calls_answers", 48, 0, 4); }
+fn test_what_a_program_of_its_own_answers_next() { called::part_holds("calls_answers", 48, 1, 4); }
+fn test_what_a_program_of_its_own_answers_last() { called::part_holds("calls_answers", 48, 2, 4); }
+fn test_what_a_program_of_its_own_answers_at_the_end() { called::part_holds("calls_answers", 48, 3, 4); }

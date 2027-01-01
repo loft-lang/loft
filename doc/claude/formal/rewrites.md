@@ -184,7 +184,7 @@ below is one of those events ruled out over the binding's live range.
 |---|---|---|---|
 | `(B-View)` (binding.md) | a plain PROJECTION bind (`c = o.inner`, `e = v[i]`, a place return, a value branch's arm) | nothing writes through the binding, nothing writes its place, and its container is not disturbed while it is in use (the view walk, `scopes::view_walk`) | `LOFT_NO_WRITE_ROOT_INDEX` (an index's locals count as written: `stack[base + op.a] = x` writes `op`), `LOFT_NO_WRITE_CALL_ORDER` (a binding read into a scalar argument counts as read after the call's write); `LOFT_NO_COPY_RULE=1` drops the two write events and is the falsifier of the rule's guards |
 | `(R-CopyView)` | the copy of a record VIEW bound once into a local (`t = a`, a join of such views) | `t` is only read, every source closes over parameters, and nothing in `t`'s live range can change, move or free the record | `LOFT_NO_COPY_VIEW_WALK` |
-| `(R-LentAnswer)` | the copy a function answers of a list inside its argument (`(F-Ret)`) | the caller only reads the answer, and nothing it runs up to the last of those reads can write, move or free a record the answer holds | `LOFT_NO_LENT_ANSWER` |
+| `(R-LentAnswer)` | the copy a function answers of a list inside its argument (`(F-Ret)`) | the caller only reads the answer, and nothing it runs up to the last of those reads can write, move or free a record the answer holds, or write a part of one, through a `&` link or another name | `LOFT_NO_LENT_ANSWER` |
 | `(R-DeferredCopy)` | a whole-value bind from a variable that is itself a view, read only | until a statement that may write the source's store: a guard takes the copy before it | `LOFT_NO_DEFERRED_COPY` |
 | `(R-WriteBack)` | a plain bind written through and then written back whole into its own place (`e = v[i]?; …; v[i] = e`) | no exit skips the write-back, no variable of the place changes, no other route reads a field the binding wrote or writes the place | `LOFT_NO_WRITE_BACK_VIEW` |
 | `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST`; `LOFT_NO_LITERAL_HOST_BINDS` and `LOFT_NO_MOVE_ONE_BUILD` admit a local bound more than once (`@FR-H-DropOnce`) |
@@ -6072,10 +6072,13 @@ answered here rather than decided in the code.
                  variants; a function names none of what it captured, so a type that can
                  carry one reaches every record) only reads, and every call to a
                  loft-bodied function handed such an operand hands it to a `const`
-                 parameter whose type carries no function.  An operand is a choice, a
+                 parameter whose type carries no function.  Reaching runs both ways: a
+                 type that names a PART of the source's record (a record or a list in it,
+                 at any depth, a `&` link of the kind of one of its fields) reaches it too,
+                 since a write there changes the record.  An operand is a choice, a
                  block or a tuple as often as a name, and reaches what any part of it
-                 does.  An operation reaches only the records
-                 its operands' types can hold, so a push into a `vector<integer>` in
+                 does.  An operation reaches only the records its operands' types can
+                 hold or be a part of, so a push into a `vector<integer>` in
                  range cannot disturb a `Coord`, whatever store it lives in — which is
                  why (3) is asked of types and not of stores (`store_viewers` is an upper
                  bound on stores, and a parameter may share the caller's return buffer's
@@ -6130,15 +6133,37 @@ answered here rather than decided in the code.
                  parameter judged by what it writes rather than by `const`, and no local the
                  lent places lie in gets a new value.  A local that holds nothing those
                  borrow is apart: a call may fill it as its buffer, and it may be released.
+                 A part of such a record written under a name of its own (`x = &h.one.k;
+                 x = 9`, `setn(h.one.k)`) writes the record, and a `&` parameter is taken to
+                 be written.  A local of a part's type that is no link and borrows from no
+                 other name is no part: the caller may write its own number, list or record.
                  In a per-file build a body is asked for only of the caller's own file or of
                  the standard library, and a function of another file reads none of its
                  parameters.  A place whose holder is absent reads as the empty list its copy
                  was.  Decided after every body is settled, on the final IR
-                 (`lent_answer::rewrite_program`).  `LOFT_NO_LENT_ANSWER=1`,
+                 (`lent_answer::rewrite_program`).
+                 THE LIST OF PARTS: an exit that builds its answer out of PLACES inside its
+                 parameters (`Bin { l, r } => [l, r]`, `[for k in kids if … { k }]`, `a + b`)
+                 has no place to answer.  A body every exit of which builds such a list, or
+                 answers one that lies in a parameter, gets the other body `f@lp<mask>`: its
+                 buffer holds one LINK to each part, and the caller's loop or index follows
+                 the link where it read the element.  The parameters, the writes and the reads
+                 are asked as above, so no part moves or ends while a link to it is read.  An
+                 element links only where it is a place that is there: a made value
+                 (`[l, Leaf { v: 7 }]`), an element read by an index that no walk gave, and a
+                 nullable member keep the copy of the whole answer, since one list holds
+                 either links or records.  A LIST handed up beside them may have an absent
+                 holder (`b[0].ops`): it gives no links, as its copy gave no elements.
+                 `LOFT_NO_LENT_PARTS=1`.
+                 Switches `LOFT_NO_LENT_ANSWER=1` (both parts),
                  `LOFT_TRACE_LENT_ANSWER=1`; guards
                  `loft-suite/rules/rewrites/R-LentAnswer/3171-an-answer-inside-an-argument-is-read-where-it-lies.loft`,
                  `…/3171-an-answer-the-caller-could-see-change-stays-a-copy.loft`,
-                 `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`.
+                 `…/3171-a-list-of-parts-is-read-where-the-parts-lie.loft`,
+                 `…/3171-a-list-of-parts-the-caller-could-see-change-stays-a-copy.loft`,
+                 `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`,
+                 `…/3171-a-part-written-under-another-name-while-the-list-lives.loft`,
+                 `…/3171-a-value-of-the-reader-is-no-part-of-the-answer.loft`.
   (R-ValueLocal) a plain local bound from a call R-ValueRecord admits — the result a
                  no-heap record of at most eight scalars, nested or flat — carries the
                  record's fields as its TUPLE in the binding frame too, where every use

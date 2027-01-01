@@ -176,7 +176,7 @@ names agree with every other unit's.
   | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; an edit of the type's own file builds every file again where the hook is the program's |
   | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
   | the closure record beside a fn field of another file's type | every file that writes a capturing lambda into it, each noted in its header (`@fills`) | handed to the job (`program.fills`), compared; the record's release is in the link unit (`Parser::settle_field_fills`) |
-  | the body a call through a value hands a closure to | the file of the function the value names | that file always writes the version that owns them, its header names it, and the dispatcher in the link unit calls it (`by_value::is_owning_version`) |
+  | the body a call through a value hands a closure to | the file of the function the value names | that file always writes the version that owns them, its header names it, and the dispatcher in the link unit calls it (`Definition::is_owning_version`) |
   | the record behind an untyped `reference` that is stored or loaded | the caller, in any file | the link unit tells the store's sidecar by its type (`c::sidecar_chooser`) |
   | type numbers, function values, dispatchers | the program | constants the link unit defines (`src/c/link.rs`) |
   | a function no one file owns | the files that reach it | copies compared (`check_copies`) |

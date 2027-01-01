@@ -96,7 +96,7 @@ fn test_a_name_that_is_not_text_is_listed_and_never_reached() {
   for way in WAYS {
     r = told(d, "HELD=\"$d/held\" \"$loft\" {way} \"$d/l.loft\"");
     assert(r.code == 0 && r.stdout == want, "{way}: {r.code}\n{r.stdout}{r.stderr}\nnot\n{want}");
-    assert(len(r.stderr.split_text("holds a name that is not valid text")) == 2, "one line names the folder ({way}): {r.stderr}");
+    assert(len(r.stderr.split("holds a name that is not valid text")) == 2, "one line names the folder ({way}): {r.stderr}");
   }
   left = told(d, "cd \"$d/held\"; cat \"$(printf 'a\\200.txt')\" \"$(printf 'a\\201.txt')\"; ls | wc -l");
   assert(left.stdout.starts_with("onetwo") && left.stdout.trim().ends_with("4"), "a file it could not name was changed: {left.stdout}{left.stderr}");

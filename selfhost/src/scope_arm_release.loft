@@ -13,6 +13,7 @@ use scope_free_vars;
 use scope_get_free_vars;
 use scope_handles;
 use scope_scan;
+use scope_tuple_fn_mirror;
 
 // One capture slot of a released record: whether the record adopted it (`known`), the local it
 // captured, the records that hold the same store, and whether this record releases it where the
@@ -156,8 +157,7 @@ pub fn records_behind(f: ir::Function, code: ir::Node, c: integer) -> vector<int
     if v < 0 || v >= scope_fn::count(f) || scope_fn::is_argument(f, v) || !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) {
       return [];
     }
-    rhs: vector<ir::Node> = [];
-    binds_of(code, v, rhs);
+    rhs = scope_tuple_fn_mirror::given_to(f, code, v);
     for bound in rhs {
       if !closure_leaves(bound, out, work) {
         return [];
@@ -274,8 +274,7 @@ pub fn captured_record(f: ir::Function, code: ir::Node, c: integer) -> integer {
     if at < 0 || at >= scope_fn::count(f) || !(scope_fn::base(scope_fn::tp(f, at)) is TyFunction) {
       return -1;
     }
-    rhs: vector<ir::Node> = [];
-    binds_of(code, at, rhs);
+    rhs = scope_tuple_fn_mirror::given_to(f, code, at);
     if len(rhs) != 1 {
       return -1;
     }
@@ -307,8 +306,7 @@ fn lambdas_of(f: ir::Function, code: ir::Node, c: integer) -> vector<integer> {
   if c < 0 || c >= scope_fn::count(f) || !(scope_fn::base(scope_fn::tp(f, c)) is TyFunction) {
     return out;
   }
-  rhs: vector<ir::Node> = [];
-  binds_of(code, c, rhs);
+  rhs = scope_tuple_fn_mirror::given_to(f, code, c);
   for bound in rhs {
     known = match scope_fn::unspan(scope_free_vars::tail(bound)) {
       NdNull => true,
@@ -337,20 +335,6 @@ fn tail_of(v: ir::Node) -> ir::Node {
   }
 }
 
-// Every value but null that local `v` is assigned in `n`.
-fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
-  u = scope_fn::unspan(n);
-  match u {
-    NdSet { var: x, inner } => if x == v && !(scope_fn::is_null(inner)) {
-      out += [inner];
-    },
-    _ => {}
-  }
-  for ch in scope_fn::children(u) {
-    binds_of(ch, v, out);
-  }
-}
-
 // The walk behind `possible_records`: a name to follow, and the place in the text its value was
 // taken at.
 struct Holding {
@@ -358,6 +342,8 @@ struct Holding {
   f: ir::Function,
   looped: boolean,
   place: integer,
+  // Does the name followed now take a member of a tuple?
+  member: boolean,
   vars: vector<integer>,
   before: vector<integer>,
   records: vector<integer>
@@ -366,7 +352,7 @@ struct Holding {
 // Every closure record captured fn local `c` may hold on some run.  A bind further on in the text
 // cannot be the value taken, unless a loop comes round.
 pub fn possible_records(f: ir::Function, code: ir::Node, c: integer) -> vector<integer> {
-  h = Holding { code: code, f: f, looped: has_loop(code), place: 0, vars: [c], before: [LAST], records: [] };
+  h = Holding { code: code, f: f, looped: has_loop(code), place: 0, member: false, vars: [c], before: [LAST], records: [] };
   k = 0;
   // A name is followed once per place, and a program has finitely many of both.
   for _i in 0..LAST {
@@ -376,7 +362,11 @@ pub fn possible_records(f: ir::Function, code: ir::Node, c: integer) -> vector<i
     v = h.vars[k]!;
     if v >= 0 && v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction {
       h.place = 0;
+      h.member = scope_tuple_fn_mirror::is_mirror(f, v);
       follow(h, code, v, h.before[k]!);
+      if h.member {
+        for value in scope_tuple_fn_mirror::given_to(f, code, v) { add_tails(h, value, LAST); }
+      }
     }
     k += 1;
   }
@@ -447,6 +437,7 @@ fn follow(h: Holding, n: ir::Node, v: integer, before: integer) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: x, inner } => if x == v && h.place < before {
+      h.member = h.member || scope_fn::unspan(tail_of(inner)) is NdTupleGet;
       add_tails(h, inner, if h.looped { LAST } else { h.place });
     },
     _ => {}

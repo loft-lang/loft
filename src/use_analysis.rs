@@ -6128,8 +6128,14 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
 /// replace the caller's reused buffer, `143-plan51-cluster3-mixed-lit-call`), which is why the
 /// answer is per SITE and reads the destination.  A return that borrows a visible parameter
 /// (`returns_borrowed_view`), a closure returning a capture (the dep names `__closure`, not
-/// the buffer), a fn-ref call (`@FR-O-Opaque`: empty deps cannot license an adopt) and a
-/// nullable return (a synthetic enum with its own delivery, no buffer attribute) all decline.
+/// the buffer) and a nullable return (a synthetic enum with its own delivery, no buffer
+/// attribute) all decline.
+///
+/// A call through a function value is the same call in its other spelling where the one function
+/// it can hold is known ([`callee_of`]).  Both dispatchers hand that callee a null record buffer,
+/// so it mints what it answers.  Copied and released instead, a reference the answer holds into
+/// itself named the released record (`@FR-H-RefHome`).  An unknown target declines
+/// (`@FR-O-Opaque`: empty deps cannot license an adopt).
 ///
 /// ONE home for the three readers: `scopes::scan_set` pairs the
 /// local with the call's buffer so its free is guarded by store identity, and the two backends'
@@ -6140,12 +6146,13 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
 #[must_use]
 pub fn adopts_minted_at_bind(
     data: &Data,
+    d_nr: u32,
     function: &crate::variables::Function,
     v: u16,
     value: &Value,
 ) -> bool {
     crate::keys::adopt_first_bind_enabled()
-        && binds_the_callees_minted_store(data, function, v, value)
+        && binds_the_callees_minted_store(data, d_nr, function, v, value)
 }
 
 /// The SHAPE half of [`adopts_minted_at_bind`], without its switch: the callee returns the
@@ -6159,17 +6166,25 @@ pub fn adopts_minted_at_bind(
 #[must_use]
 pub fn binds_the_callees_minted_store(
     data: &Data,
+    d_nr: u32,
     function: &crate::variables::Function,
     v: u16,
     value: &Value,
 ) -> bool {
-    let Value::Call(fn_nr, args) = value.unspan() else {
-        return false;
+    let (fn_nr, args) = match value.unspan() {
+        Value::Call(fn_nr, args) if (*fn_nr as usize) < data.definitions.len() => {
+            (*fn_nr, Some(args))
+        }
+        // Below, a return that names its buffer alone is neither a capture nor a borrow.
+        Value::CallRef(..) if crate::keys::fn_value_adopts() => {
+            match callee_of(data, d_nr, value) {
+                Some(fn_nr) => (fn_nr, None),
+                None => return false,
+            }
+        }
+        _ => return false,
     };
-    if (*fn_nr as usize) >= data.definitions.len() {
-        return false;
-    }
-    let def = data.def(*fn_nr);
+    let def = data.def(fn_nr);
     // `@FR-N-Shape` — read the nullability marker rather than fall through a missing arm: a
     // `-> S?` return is a synthetic enum with its own delivery and no buffer attribute.
     // Asked FIRST: the ownership reads below are defined for a heap return only, and a callee
@@ -6184,8 +6199,7 @@ pub fn binds_the_callees_minted_store(
     {
         return false;
     }
-    if !data.loft_defined(*fn_nr) || def.return_adopts_fresh_store() || def.returns_borrowed_view()
-    {
+    if !data.loft_defined(fn_nr) || def.return_adopts_fresh_store() || def.returns_borrowed_view() {
         return false;
     }
     let Some(buf) = def.hidden_return_buffer_attr() else {
@@ -6199,7 +6213,7 @@ pub fn binds_the_callees_minted_store(
     // (`@FR-O-Oracle`).  A `return a` beside a copy materialised into the buffer keeps a dep
     // naming only the buffer, and adopted plainly the caller freed its own record on the run
     // that answered `a`.  A borrow on any path is the copy-or-adopt split's.
-    if may_hand_back_a_caller_store(data, *fn_nr) {
+    if may_hand_back_a_caller_store(data, fn_nr) {
         return false;
     }
     if function.is_argument(v) || function.is_caller_hidden_buf(v) || function.is_skip_free(v) {
@@ -6216,7 +6230,7 @@ pub fn binds_the_callees_minted_store(
         return false;
     }
     !args
-        .get(buf)
+        .and_then(|args| args.get(buf))
         .is_some_and(|a| matches!(a.unspan(), Value::Var(w) if *w == v))
 }
 
@@ -9249,7 +9263,7 @@ pub fn warn_dead_stores(
                 );
                 continue;
             }
-            let name = func.name(v);
+            let name = func.written_name(v);
             // C23-R12 — a `_` name is unused on purpose; the lint reads the spelling.
             if name.starts_with('_')
                 || name.contains('#')
@@ -10222,18 +10236,30 @@ impl PathLive<'_> {
 
     /// Liveness before a statement that jumps from inside an expression — a `for` header's
     /// `i = {… if done break …}`.  One that never names the copy is live where its successors
-    /// are: after it, at each loop it breaks or continues, and nowhere past a `return`.  One
-    /// that names the copy, or holds a loop of its own (whose jumps count from it), counts as
-    /// a read: the walk cannot follow it, so it keeps every write before it quiet.
+    /// are: after it, at each loop it breaks or continues, and nowhere past a `return`.  A jump
+    /// to a loop of the statement itself (`"{[for d in ds { d.n }]}"`) stays inside it.  One that
+    /// names the copy counts as a read: the walk cannot follow it, so it keeps every write before
+    /// it quiet.
     fn jump_live(&self, node: &Value, out: bool) -> bool {
-        let mut live = out || mentions_any(node, self.group);
-        node.walk(&mut |n| match n {
-            Value::Loop(_) | Value::Iter(..) | Value::Yield(_) => live = true,
-            Value::Break(k) => live |= Self::jump(&self.breaks, *k),
-            Value::Continue(k) => live |= Self::jump(&self.continues, *k),
-            _ => {}
-        });
-        live
+        /// `inner`: how many loops of the statement itself stand around `n`.
+        fn leaves(walk: &PathLive, n: &Value, inner: u16) -> bool {
+            let past = |targets: &[bool], k: u16| {
+                k.checked_sub(inner)
+                    .is_some_and(|k| PathLive::jump(targets, k))
+            };
+            let n = n.unspan();
+            let here = match n {
+                Value::Iter(..) | Value::Yield(_) => true,
+                Value::Break(k) => past(&walk.breaks, *k),
+                Value::Continue(k) => past(&walk.continues, *k),
+                _ => false,
+            };
+            let inner = inner + u16::from(matches!(n, Value::Loop(_)));
+            let mut live = here;
+            n.for_each_child(&mut |c| live = live || leaves(walk, c, inner));
+            live
+        }
+        out || mentions_any(node, self.group) || leaves(self, node, 0)
     }
 
     /// Does `node` act on the copy and on nothing else (`@FR-B-Copy`)?  A statement that writes
@@ -10889,7 +10915,7 @@ impl DoubleMove<'_> {
                 || self.func.holds_caller_record(v))
             && !self.func.is_captured(v)
             && !self.func.label(v).starts_with('_')
-            && !self.func.name(v).contains('#')
+            && !self.func.written_name(v).contains('#')
     }
 
     /// Is a member of `root` released by something other than the container it is copied into?
@@ -10992,7 +11018,7 @@ impl DoubleMove<'_> {
             && (root as usize) < self.func.count() as usize
             && !self.func.is_captured(root)
             && !self.func.label(root).starts_with('_')
-            && !self.func.name(root).contains('#')
+            && !self.func.written_name(root).contains('#')
             && copied_record_releases(self.data, &args[2])
             && self.member_released_elsewhere(root, 0)
         {
@@ -11032,7 +11058,7 @@ impl DoubleMove<'_> {
         // Only a variable the AUTHOR wrote can be acted on. A compiler temp handed off twice
         // (`__lift_N`, `__ref_N`, `_elm_N`) is either impossible or our own bug, and either
         // way names nothing the reader can edit.
-        if self.func.label(src).starts_with('_') || self.func.name(src).contains('#') {
+        if self.func.label(src).starts_with('_') || self.func.written_name(src).contains('#') {
             return;
         }
         let Some(at) = self.cur else { return };
@@ -12200,23 +12226,19 @@ pub(crate) fn callee_written_params(
     let mut written = write_through_params(data, callee);
     let func = &def_body.variables;
     let mut onward: Vec<(u32, usize, u16)> = Vec::new();
+    let mut names = NamedParams::of(def_body, data);
     def_body.code().any_node(&mut |n| {
         if let Value::Call(c, args) = n
             && !data.def(*c).name().starts_with("Op")
         {
             for (i, arg) in args.iter().enumerate() {
-                for v in arg_roots(data, arg) {
-                    if !func.is_argument(v) {
-                        continue;
-                    }
-                    onward.push((*c, i, v));
-                }
+                names.each_handed(data, arg, |v| onward.push((*c, i, v)));
             }
         }
         false
     });
     for (c, i, v) in onward {
-        if native_writes(data, c, i)
+        if writes_unread(data, c, i)
             && !matches!(func.tp(v).base(), Type::RefVar(_))
             && !func.label(v).starts_with("__")
         {
@@ -12229,6 +12251,18 @@ pub(crate) fn callee_written_params(
     visiting.pop();
     memo.insert(callee, written.clone());
     written
+}
+
+/// Does `c` write what it is handed at position `i` without its body being read for it: through
+/// a `&` parameter (`@FR-F-ParamRef`), which its own row leaves out as the alias the caller spelled,
+/// or as a native ([`native_writes`])?
+fn writes_unread(data: &Data, c: u32, i: usize) -> bool {
+    native_writes(data, c, i)
+        || data
+            .def(c)
+            .attributes
+            .get(i)
+            .is_some_and(|at| !at.constant && matches!(at.typedef.base(), Type::RefVar(_)))
 }
 
 /// Does native `c` write the heap value it is handed at position `i`: a vector, a record or a
@@ -12277,16 +12311,17 @@ pub(crate) fn hands_to_a_value_call(
     visiting.push((callee, param));
     let mut onward: Vec<(u32, u16)> = Vec::new();
     let mut direct = false;
+    let mut names = NamedParams::of(def_body, data);
     def_body.code().any_node(&mut |n| {
         match n {
             Value::CallRef(_, args) => {
-                if args.iter().any(|a| arg_roots(data, a).contains(&param)) {
+                if args.iter().any(|a| names.handed(data, a).contains(&param)) {
                     direct = true;
                 }
             }
             Value::Call(c, args) if !data.def(*c).name().starts_with("Op") => {
                 for (i, a) in args.iter().enumerate() {
-                    if arg_roots(data, a).contains(&param) {
+                    if names.handed(data, a).contains(&param) {
                         onward.push((*c, i as u16));
                     }
                 }
@@ -12304,6 +12339,22 @@ pub(crate) fn hands_to_a_value_call(
             .any(|(c, i)| hands_to_a_value_call(data, c, i, visiting))
 }
 
+/// Is local `v` a link: does a write through it reach the place it names?
+fn is_place_link(func: &crate::variables::Function, v: u16) -> bool {
+    // A table the scope pass holds out of `data` while it rewrites that function reads
+    // empty: nothing to follow there.
+    v < func.count()
+        && !func.is_argument(v)
+        && (func.is_compiler_generated(v)
+            || func.is_amp_link(v)
+            || func.is_amp_container_link(v)
+            // `@FR-I-Item` — a loop variable is a view of the element it was given
+            || func.was_loop_var(v)
+            // `@FR-P-Cap-View` — and a pattern's capture one of the part it names
+            || func.pattern_captures.contains(&v)
+            || matches!(func.tp(v).base(), Type::RefVar(_)))
+}
+
 /// `@FR-B-View` — a write through a LINK local reaches the place the link names
 /// (`cur = &t.left; cur = Tree {…}` writes `t`): every written local that is a link — one the
 /// compiler made (`_slot_cur_1`, a field temp), a `&` binding, a `RefVar` — adds the variables
@@ -12315,23 +12366,11 @@ pub(crate) fn links_reach_their_places(
 ) {
     // Allocation-free (the summary walks every function of every compile): each pass adds
     // one variable a written link reaches, until none is left; the sets are small.
-    let is_link = |v: u16| {
-        // A table the scope pass holds out of `data` while it rewrites that function reads
-        // empty: nothing to follow there.
-        v < func.count()
-            && !func.is_argument(v)
-            && (func.is_compiler_generated(v)
-                || func.is_amp_link(v)
-                || func.is_amp_container_link(v)
-                // `@FR-I-Item` — a loop variable is a view of the element it was given
-                || func.was_loop_var(v)
-                || matches!(func.tp(v).base(), Type::RefVar(_)))
-    };
     loop {
         let reached = written
             .iter()
             .copied()
-            .filter(|&v| is_link(v))
+            .filter(|&v| is_place_link(func, v))
             .find_map(|v| {
                 direct_deps(func.tp(v))
                     .and_then(|deps| deps.iter().copied().find(|d| !written.contains(d)))
@@ -12382,6 +12421,84 @@ fn names_reach_their_places(def_body: &crate::data::Body, data: &Data, written: 
         if written.len() == before {
             return;
         }
+    }
+}
+
+/// The parameters of one body that its names stand for, asked once per name: what a write
+/// through a name writes, as [`names_reach_their_places`] closes it for the body as a whole.
+struct NamedParams<'a> {
+    func: &'a crate::variables::Function,
+    /// Each local link with what it was bound to.
+    bound: Vec<(u16, Vec<u16>)>,
+    known: HashMap<u16, Vec<u16>>,
+}
+
+impl<'a> NamedParams<'a> {
+    fn of(def: &'a crate::data::Body, data: &Data) -> NamedParams<'a> {
+        let func = def.variables();
+        let mut bound: Vec<(u16, Vec<u16>)> = Vec::new();
+        let is_link = |v: u16| !func.is_argument(v) && matches!(func.tp(v).base(), Type::RefVar(_));
+        if (0..func.count()).any(is_link) {
+            def.code().walk(&mut |n| {
+                if let Value::Set(v, rhs) = n
+                    && *v < func.count()
+                    && is_link(*v)
+                    && crate::scopes::link_set_repoints(data, func, *v, rhs)
+                {
+                    bound.push((*v, arg_roots(data, rhs)));
+                }
+            });
+        }
+        NamedParams {
+            func,
+            bound,
+            known: HashMap::default(),
+        }
+    }
+
+    /// The parameters a write through `v` writes: itself, or those it is a name for.
+    fn behind(&mut self, v: u16) -> &[u16] {
+        if !self.known.contains_key(&v) {
+            let mut reached: HashSet<u16> = std::iter::once(v).collect();
+            loop {
+                links_reach_their_places(self.func, &mut reached);
+                let before = reached.len();
+                for (link, roots) in &self.bound {
+                    if reached.contains(link) {
+                        reached.extend(roots.iter().copied());
+                    }
+                }
+                if reached.len() == before {
+                    break;
+                }
+            }
+            let mut params: Vec<u16> = reached
+                .into_iter()
+                .filter(|&p| self.func.is_argument(p))
+                .collect();
+            params.sort_unstable();
+            self.known.insert(v, params);
+        }
+        &self.known[&v]
+    }
+
+    /// The parameters a callee that writes what it is handed as `arg` writes; one may come twice.
+    /// A name that is a parameter, and one that is no link, are answered without a memo: the
+    /// summary asks this of every argument of every call.
+    fn each_handed(&mut self, data: &Data, arg: &Value, mut each: impl FnMut(u16)) {
+        for v in arg_roots(data, arg) {
+            if self.func.is_argument(v) {
+                each(v);
+            } else if is_place_link(self.func, v) {
+                self.behind(v).iter().copied().for_each(&mut each);
+            }
+        }
+    }
+
+    fn handed(&mut self, data: &Data, arg: &Value) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        self.each_handed(data, arg, |p| out.push(p));
+        out
     }
 }
 
@@ -14491,34 +14608,30 @@ fn written_params_of(data: &Data) -> WrittenParams {
         unseen.body(data, d);
         let func = &def_body.variables;
         let mut on = Vec::new();
+        let mut names = NamedParams::of(def_body, data);
         def_body.code().any_node(&mut |n| {
             if let Value::CallRef(_, args) = n {
-                for v in args.iter().flat_map(|a| arg_roots(data, a)) {
-                    if func.is_argument(v) {
+                for a in args {
+                    names.each_handed(data, a, |v| {
                         handed.entry(d).or_default().insert(v);
-                    }
+                    });
                 }
             }
             if let Value::Call(c, args) = n
                 && !data.def(*c).name().starts_with("Op")
             {
                 for (i, arg) in args.iter().enumerate() {
-                    for v in arg_roots(data, arg) {
-                        if !func.is_argument(v) {
-                            continue;
-                        }
-                        on.push((*c, i, v));
-                    }
+                    names.each_handed(data, arg, |v| on.push((*c, i, v)));
                 }
             }
             false
         });
-        // A heap value handed to a native is written there (`native_writes`), as
-        // `callee_written_params` counts it.
+        // What a native or a `&` parameter takes is written there, as `callee_written_params`
+        // counts it.
         let natively: Vec<u16> = on
             .iter()
             .filter(|&&(c, i, v)| {
-                native_writes(data, c, i)
+                writes_unread(data, c, i)
                     && !matches!(func.tp(v).base(), Type::RefVar(_))
                     && !func.label(v).starts_with("__")
             })
@@ -14566,9 +14679,10 @@ pub(crate) fn release_runs_unseen_code(data: &Data, tp: &Type) -> bool {
         .unwrap_or_else(|| data.any_drop_hook() && crate::data::type_may_hold(data, tp, &[]))
 }
 
-/// `@FR-L-CapWrite` — a parameter that a closure built in the body captured, and writes, counts
-/// as handed to the closure: `fn f(s: S) { h = fn() { s.n = 1; }; h(); }` writes `s` where the
-/// closure runs, in the body or in a drop hook at the end of a block.  What a closure writes may
+/// `@FR-L-CapWrite` — a parameter that a closure built in the body captured, itself or by a link
+/// into it, and writes, counts as handed to the closure:
+/// `fn f(s: S) { h = fn() { s.n = 1; }; h(); }` writes `s` where the closure runs, in the body or
+/// in a drop hook at the end of a block.  What a closure writes may
 /// hang on what the functions it calls do with theirs, so the rows are read and closed until none
 /// grows.
 fn hand_to_closures(
@@ -14581,13 +14695,12 @@ fn hand_to_closures(
         .copied()
         .filter(|&d| {
             let def_body = data.body(d);
+            let mut names = NamedParams::of(def_body, data);
             def_body.code().any_node(&mut |n| {
                 closure_build(n, data).is_some_and(|(_, fills)| {
-                    fills.iter().any(|(_, fill)| {
-                        arg_roots(data, fill)
-                            .iter()
-                            .any(|&v| def_body.variables.is_argument(v))
-                    })
+                    fills
+                        .iter()
+                        .any(|(_, fill)| !names.handed(data, fill).is_empty())
                 })
             })
         })
@@ -14603,11 +14716,12 @@ fn hand_to_closures(
                 .open(crate::data::Lazy::Ready(rows.clone()));
             for &d in &builders {
                 let def_body = data.body(d);
-                let mut by_closure = closure_written_captures(def_body.code(), data);
-                by_closure.retain(|&v| {
-                    def_body.variables.is_argument(v)
-                        && !rows.handed.get(&d).is_some_and(|h| h.contains(&v))
-                });
+                let mut names = NamedParams::of(def_body, data);
+                let mut by_closure: HashSet<u16> = HashSet::default();
+                for v in closure_written_captures(def_body.code(), data) {
+                    by_closure.extend(names.behind(v));
+                }
+                by_closure.retain(|v| !rows.handed.get(&d).is_some_and(|h| h.contains(v)));
                 if !by_closure.is_empty() {
                     more.push((d, by_closure));
                 }

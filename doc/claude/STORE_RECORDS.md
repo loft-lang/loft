@@ -57,7 +57,8 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   one hold the call hands over (`@FR-G-Hold`).  Two releases, or a read after one, is a finding;
   a frame live at an exit is not, as a holder's cascade may release it.  A step (`g#next`)
   answers a record or vector the consumer owns; a look (`peek(g)`) answers a view of the
-  cursor's store.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
+  cursor's store, and a closure in a tuple that a step answers stays the generator's
+  (`…_NO_KEPT_ADVANCE=1`).  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
   A step after the end of a closure the frame reads is one too (`@FR-G-Call`, `…_NO_FRAME_CLOSURE=1`).
 - **Call, factory** — a call to a function answering a closure that captures some of its
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
@@ -143,8 +144,9 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `…_NO_FN_YIELD=1`, `…_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
   handed is held by it (`(G-Hold)`): its free there releases that hold, never the caller's store,
   and the stop leaves it to that cascade.  The stop runs each local's drop routine before its free
-  (`gen_facts::stopped_cascade`), a fn local's closure with it (`stopped_fn_locals`); what it leaves
-  live is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
+  (`gen_facts::stopped_cascade`), a fn local's closure with it (`stopped_fn_locals`), and the
+  members of its tuple locals (`stopped_members`; an advance that answers a tuple mints a store
+  per heap member, `advanced_members`).  What it leaves live is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
@@ -490,8 +492,8 @@ A tuple member's free retires every work-ref an assignment made that member's cl
 still names the store (a loop drops the per-assignment claimant, `tuple_claimants`;
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it), and runs ahead of its claimants' releases
 (`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  What a call answers in a tuple INSIDE a
-tuple, and what it may only hand back in any tuple, belongs to the work ref that holds it, never
-to the tuple (`LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves it without an owner).
+tuple, and what it or a choice of calls may only hand back in any tuple, belongs to the work ref
+that holds it, never to the tuple (`LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves it without an owner).
 A keyed walk's snapshot release (`OpFreeScratch`) is a use of the store the snapshot names, and
 the scope sweep releases every snapshot before anything else it frees; `LOFT_NO_SCRATCH_FIRST=1`
 keeps the registration order, which freed a walked `__lift_N` ahead of its snapshot on a `return`

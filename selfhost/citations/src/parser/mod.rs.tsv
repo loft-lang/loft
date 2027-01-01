@@ -26,6 +26,7 @@ port	selfhost/src/el_auto_use.loft
 port	selfhost/src/el_ask_registry.loft
 port	selfhost/src/lil_auto_install.loft
 port	selfhost/src/el_ex_record_answers.loft
+port	selfhost/src/el_idle.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@C202	the port has no shipped tier, so a marker is always checked
@@ -110,3 +111,4 @@ registered	loft#1281	A captured heap parameter a lambda rebinds whole is refused
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft
 registered	@C127	The port keeps the ranges a statement's comprehensions may leave with its variables.	selfhost/src/el_vars.loft
+port	selfhost/src/el_rebind.loft

@@ -76,22 +76,6 @@ use el_ex_slot;
 // (`vars.lambdas`, on both passes), and on the first pass its definition `n___lambda_<fn>_<N>`
 // and, where it captures a name, its closure record `__closure_<fn>_<N>` — the body is never
 // elaborated, the refusal stands.
-// `Data::ensure_tuple_defs`: the `__tuple<…>` record of every tuple `t` holds, inner first.
-pub fn ensure_tuple_defs(e: el::El, t: ir::TypeT, pos: ir::Position) {
-  match t {
-    TyTuple { elems } => {
-      for m in elems {
-        ensure_tuple_defs(e, m, pos);
-      }
-      _ = el_types::tuple_def(e, elems, pos);
-    },
-    TyVector { inner } => ensure_tuple_defs(e, inner, pos),
-    TyRefVar { inner } => ensure_tuple_defs(e, inner, pos),
-    TyOptional { inner } => ensure_tuple_defs(e, inner, pos),
-    _ => {}
-  }
-}
-
 fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<integer>, names: vector<text>, body: integer?, why: text, ret: integer? = null, ret_at: integer? = null) -> Ex {
   if e.context < 0 || body == null {
     el::refuse(e, why);
@@ -144,7 +128,7 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
       for cn in cnames {
         cv = el_vars::var(vars, cn);
         if cv >= 0 {
-          ensure_tuple_defs(e, el_vars::tp(vars, cv), rpos);
+          el_types::inner_tuple_defs(e, el_vars::tp(vars, cv), rpos);
         }
       }
     }
@@ -852,7 +836,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             // it is written in holds the capture.)
             rfr = el::lambda_frame(e, e.context);
             if rfr < 0 {
-              rfr = el::def_nr(e, "n_{el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made)}");
+              rfr = el::named_fn(e, el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made));
             }
             if rfr >= 0 {
               written += [mc];
@@ -1149,7 +1133,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
   el_rebind::note_captured_own(e, vars, d, caps);
   for c in caps {
-    ensure_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
+    el_types::inner_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
     ft = if cells[c#index]! >= 0 { ir::TyReference { n: cells[c#index]!, dep: [el_types::MARKER] } } else { capture_storage(e, d, c.name, c.tp) };
     // A text capture's field keeps the borrows (and nullability) of the local it was captured from.
     if cells[c#index]! < 0 && el_types::base(c.tp) is TyText && el_vars::program_var(vars, c.name) >= 0 {
@@ -2435,17 +2419,18 @@ pub fn closure_fn_type(e: el::El, d: integer) -> ir::TypeT {
 }
 
 // `Function::retype_would_be_refused`: would binding `t` to the inferred `nr` be refused as a
-// type change?  An annotated local and a parameter are no candidates; an unknown or null type on
-// either side, two collection shapes, and a `τ?` slot given its `τ` are accepted.
+// type change?  A parameter is no candidate; an unknown or null type on either side, two collection
+// shapes of which one is not known whole, and a `τ?` slot given its `τ` are accepted.
 pub fn retype_refused(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   cur = el_vars::tp(vars, nr);
   if el_types::is_unknown(cur) || el_types::is_unknown(t) || cur is TyNull || t is TyNull {
     return false;
   }
-  if shaped(cur) && shaped(t) {
+  // (Two collections whose parts are all known are told apart below, loft#3661.)
+  if shaped(cur) && shaped(t) && (cur is TyIterator || t is TyIterator || el_types::type_has_unresolved(cur) || el_types::type_has_unresolved(t)) {
     return false;
   }
   if el_types::is_equal(e, cur, t) {
@@ -2463,7 +2448,7 @@ fn shaped(t: ir::TypeT) -> boolean {
 // `Function::rebind_differs_in_absence`: does `t` differ from the inferred `nr`'s type only in
 // absence — one `τ?`, the other `τ`?
 pub fn differs_in_absence(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   cur = el_vars::tp(vars, nr);
@@ -2483,7 +2468,7 @@ pub fn differs_in_absence(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::Ty
 // block ended VIEW a different value than the ended binding did — both name a base in their
 // deps, and the two dep sets share none?  Then it is another binding, of its own type.
 pub fn views_another_base(e: el::El, vars: el_vars::Vars, nr: integer, t: ir::TypeT) -> boolean {
-  if vars.vars[nr].argument || vars.annotated.contains(nr) {
+  if vars.vars[nr].argument {
     return false;
   }
   old = el_types::deps(el_vars::tp(vars, nr));

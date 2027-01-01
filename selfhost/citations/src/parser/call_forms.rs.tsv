@@ -18,3 +18,4 @@ registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the deci
 registered	@FR-E-Assert	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
 registered	loft#2090	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
 registered	@PLN196	The port finds these when a layout is asked for, in its layout commands, and not while it parses.	selfhost/src/lil_layout_base.loft
+port	selfhost/src/el.loft

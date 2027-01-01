@@ -435,7 +435,7 @@ fn late_local_type(e: el::El, ctx: integer, name: text) -> ir::TypeT {
       continue;
     }
     if fb.kind == FK_CALL {
-      cd = el::def_nr(e, "n_{fb.target}");
+      cd = el::named_fn(e, fb.target);
       if cd >= 0 && el::def(e, cd).def_type == el::DT_FUNCTION {
         rt = el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 };
         if !(el_types::base(rt) is TyUnknown) {
@@ -611,7 +611,7 @@ fn resolve_handed_marks(e: el::El) -> vector<el::HeadMark> {
   for hh in e.head_handed {
     cd = hh.callee_d;
     if cd < 0 && hh.callee_name != "" {
-      cd = el::def_nr(e, "n_{hh.callee_name}");
+      cd = el::named_fn(e, hh.callee_name);
     }
     is_ref_param = false;
     if cd == -2 {

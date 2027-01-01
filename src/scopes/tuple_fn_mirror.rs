@@ -24,7 +24,7 @@
 //!
 //! `LOFT_NO_TUPLE_FN_MIRROR=1` leaves every tuple local as the parser built it.
 
-use crate::data::{Type, Value, v_set};
+use crate::data::{Data, Type, Value, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
 
@@ -32,13 +32,23 @@ use crate::variables::Function;
 pub(super) const MIRROR_PREFIX: &str = "__tfn_";
 
 /// Is `v` a mirror of a tuple member?
-pub(super) fn is_mirror(function: &Function, v: u16) -> bool {
+pub(crate) fn is_mirror(function: &Function, v: u16) -> bool {
     function.is_compiler_generated(v) && function.name(v).starts_with(MIRROR_PREFIX)
 }
 
 /// Whether `tp` is a tuple with a fn member: only such a local is given mirrors.
 fn holds_fn_member(tp: &Type) -> bool {
     matches!(tp.base(), Type::Tuple(members) if members.iter().any(|m| matches!(m.base(), Type::Function(..))))
+}
+
+/// The mirror of the member that `value` reads out of a tuple local.
+pub(super) fn mirror_read(function: &Function, value: &Value) -> Option<u16> {
+    let Value::TupleGet(t, i) = value.unspan() else {
+        return None;
+    };
+    mirrors_of(function, *t)
+        .into_iter()
+        .find(|&m| member_of(function, m) == Some((*t, *i)))
 }
 
 /// The mirrors of the tuple local `t`, in member order.
@@ -52,9 +62,176 @@ pub(super) fn mirrors_of(function: &Function, t: u16) -> Vec<u16> {
         .collect()
 }
 
+/// The tuple local and the member that the mirror `v` stands for.
+fn member_of(function: &Function, v: u16) -> Option<(u16, u16)> {
+    if v >= function.count() || !is_mirror(function, v) {
+        return None;
+    }
+    let (t, i) = function.name(v)[MIRROR_PREFIX.len()..].split_once('_')?;
+    Some((t.parse().ok()?, i.parse().ok()?))
+}
+
+/// A member of a tuple local: the local, and the member's place in it from the inside out (`t.1.0`
+/// is `[0, 1]`).
+type Member = (u16, Vec<u16>);
+
+/// `@FR-L-CapOwn` — every value but null that fn local `v` is given in `code`, and where `v` stands
+/// for a member of a tuple, or takes one, what that member was given: the closure a tuple was
+/// written with is one the name may hold.  A write this does not see through (a call's tuple) is
+/// answered as it stands.  `LOFT_NO_MEMBER_RECORDS=1` answers the read of the member itself.
+pub(super) fn given_to<'a>(function: &Function, code: &'a Value, v: u16) -> Vec<&'a Value> {
+    let through = !crate::env_once!(std::env::var_os("LOFT_NO_MEMBER_RECORDS").is_some());
+    let mut given = Given::default();
+    if let Some((t, i)) = member_of(function, v).filter(|_| through) {
+        given.members.push((t, vec![i]));
+    } else {
+        let mut binds = Vec::new();
+        super::branches::binds_of(code, v, &mut binds);
+        for b in binds {
+            if through {
+                given.take(b, &[]);
+            } else if !matches!(b.unspan(), Value::Null) {
+                given.values.push(b);
+            }
+        }
+    }
+    let mut at = 0;
+    while let Some((t, path)) = given.members.get(at).cloned() {
+        at += 1;
+        given.written(code, t, &path);
+    }
+    given.values
+}
+
+/// What a name is given: values, and members of tuples still to be followed.
+#[derive(Default)]
+struct Given<'a> {
+    values: Vec<&'a Value>,
+    members: Vec<Member>,
+}
+
+impl<'a> Given<'a> {
+    /// What `value` gives the member at `path` in it; the value itself for an empty path.
+    fn take(&mut self, value: &'a Value, path: &[u16]) {
+        let mut follow = |t: u16, path: Vec<u16>| {
+            // A tuple is no deeper than its type, and a longer path comes of no program.
+            if path.len() <= 16 && !self.members.iter().any(|(x, p)| *x == t && *p == path) {
+                self.members.push((t, path));
+            }
+        };
+        match value.tail().unspan() {
+            Value::Null => {}
+            Value::TupleGet(t, i) => {
+                let mut inner = path.to_vec();
+                inner.push(*i);
+                follow(*t, inner);
+            }
+            Value::Var(t) if !path.is_empty() => follow(*t, path.to_vec()),
+            Value::If(_, a, b) if !path.is_empty() => {
+                self.take(a, path);
+                self.take(b, path);
+            }
+            Value::Tuple(ms) => match path.split_last() {
+                Some((i, rest)) if usize::from(*i) < ms.len() => {
+                    self.take(&ms[usize::from(*i)], rest);
+                }
+                _ => self.values.push(value),
+            },
+            _ => self.values.push(value),
+        }
+    }
+
+    /// What the writes of tuple local `t` in `node` give its member at `path`.
+    fn written(&mut self, node: &'a Value, t: u16, path: &[u16]) {
+        match node.unspan() {
+            Value::Set(x, value) if *x == t => self.take(value, path),
+            Value::TuplePut(x, i, value) if *x == t => {
+                if let Some((at, rest)) = path.split_last()
+                    && at == i
+                {
+                    self.take(value, rest);
+                }
+            }
+            _ => {}
+        }
+        node.for_each_child(&mut |c| self.written(c, t, path));
+    }
+}
+
+/// `@FR-G-Own` — a generator keeps the closure of a tuple that `yield_handed_over` refuses, and
+/// one that a call answers (`yield mk(i)`, `yield (made(i), i)`) has no name to be released by: it is bound to a local
+/// first (`u = mk(i); yield u`), whose mirror lets go of it after the step.
+pub(super) fn name_yielded_answers(
+    d_nr: u32,
+    code: &mut Value,
+    function: &mut Function,
+    data: &Data,
+) {
+    let Type::Iterator(item, ..) = data.def(d_nr).returned().base() else {
+        return;
+    };
+    if !holds_fn_member(item)
+        || crate::coroutine_layout::yield_handed_over(item)
+        || crate::env_once!(std::env::var_os("LOFT_NO_LENT_MEMBER").is_some())
+    {
+        return;
+    }
+    name_yielded(code, &item.without_deps(), function);
+}
+
+/// The walk of [`name_yielded_answers`]: a yield that is a statement of a block becomes two.
+fn name_yielded(node: &mut Value, item: &Type, function: &mut Function) {
+    let bind = |op: &mut Value, function: &mut Function| -> Option<Value> {
+        let Value::Yield(value) = op.unspan_mut() else {
+            return None;
+        };
+        if !gives_an_answer(value) {
+            return None;
+        }
+        let u = function.add_temp_var(&format!("__yielded_{}", function.count()), item);
+        Some(v_set(u, std::mem::replace(&mut **value, Value::Var(u))))
+    };
+    if let Value::Block(bl) = node.unspan_mut() {
+        let mut ops = Vec::with_capacity(bl.operators.len());
+        for mut op in std::mem::take(&mut bl.operators) {
+            name_yielded_kids(&mut op, item, function);
+            ops.extend(bind(&mut op, function));
+            ops.push(op);
+        }
+        bl.operators = ops;
+        return;
+    }
+    name_yielded_kids(node, item, function);
+    if let Some(set) = bind(node, function) {
+        let step = std::mem::replace(node, Value::Null);
+        *node = Value::Insert(vec![set, step]);
+    }
+}
+
+fn name_yielded_kids(node: &mut Value, item: &Type, function: &mut Function) {
+    if matches!(node.unspan(), Value::Block(_)) {
+        name_yielded(node, item, function);
+    } else {
+        node.unspan_mut()
+            .for_each_child_mut(&mut |c| name_yielded(c, item, function));
+    }
+}
+
+/// Does `value`, or an arm of it, end in the answer of a call, or in a tuple with such a member?
+fn gives_an_answer(value: &Value) -> bool {
+    match value.tail().unspan() {
+        Value::Call(..) | Value::CallRef(..) => true,
+        Value::If(_, a, b) => gives_an_answer(a) || gives_an_answer(b),
+        Value::Tuple(ms) => ms
+            .iter()
+            .any(|m| gives_an_answer(backing_of(m).map_or(m, |(_, src)| src))),
+        _ => false,
+    }
+}
+
 /// Give each fn member of every tuple local a mirror, re-read after each write of the tuple,
 /// and read the mirror wherever the body reads the member.
-pub(super) fn mirror_tuple_fn_members(code: &mut Value, function: &mut Function) {
+pub(super) fn mirror_tuple_fn_members(code: &mut Value, function: &mut Function, data: &Data) {
     if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_FN_MIRROR").is_some()) {
         return;
     }
@@ -86,8 +263,16 @@ pub(super) fn mirror_tuple_fn_members(code: &mut Value, function: &mut Function)
             }
             let own = m.without_deps();
             plain[i] = own.clone();
-            let tp = param.map_or_else(|| own.clone(), |p| own.depending(p));
             let i = i as u16;
+            let lenders = param.map_or_else(
+                || lenders_of(function, data, code, (t, vec![i])).unwrap_or_default(),
+                |p| vec![p],
+            );
+            let tp = if lenders.is_empty() {
+                own
+            } else {
+                own.with_deps(&crate::data::Deps::frame(lenders))
+            };
             let mirror = function.add_temp_var(&format!("{MIRROR_PREFIX}{t}_{i}"), &tp);
             mirrors.insert((t, i), mirror);
         }
@@ -106,6 +291,74 @@ pub(super) fn mirror_tuple_fn_members(code: &mut Value, function: &mut Function)
     rewrite(code, &mirrors, function);
 }
 
+/// The names that lend `member` its closure, where every write of it gives a lent one; `None`
+/// where it may hold anything else.  The member is then a view of those names, and what they
+/// stand for releases the closure: the caller for a fn parameter (`t = (f, 4)`), and
+/// (`@FR-G-Own`) the generator for a tuple its advance keeps (`for t in g()`, where `g` yields
+/// `(fn…, 1)`: `yield_handed_over` answers no).  `LOFT_NO_LENT_MEMBER=1` finds none.
+fn lenders_of(function: &Function, data: &Data, code: &Value, member: Member) -> Option<Vec<u16>> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_LENT_MEMBER").is_some()) {
+        return None;
+    }
+    let mut given = Given::default();
+    given.members.push(member);
+    let (mut lenders, mut names) = (Vec::new(), Vec::new());
+    let (mut member_at, mut value_at) = (0, 0);
+    loop {
+        if let Some((t, path)) = given.members.get(member_at).cloned() {
+            member_at += 1;
+            if function.is_argument(t) {
+                return None;
+            }
+            given.written(code, t, &path);
+        } else if let Some(value) = given.values.get(value_at).copied() {
+            value_at += 1;
+            match value.tail().unspan() {
+                Value::Null => {}
+                Value::If(_, a, b) => {
+                    given.take(a, &[]);
+                    given.take(b, &[]);
+                }
+                Value::Var(v) if function.is_argument(*v) => {
+                    if !matches!(function.tp(*v).base(), Type::Function(..)) {
+                        return None;
+                    }
+                    if !lenders.contains(v) {
+                        lenders.push(*v);
+                    }
+                }
+                Value::Var(v) => {
+                    if !names.contains(v) {
+                        names.push(*v);
+                        let mut binds = Vec::new();
+                        super::branches::binds_of(code, *v, &mut binds);
+                        for b in binds {
+                            given.take(b, &[]);
+                        }
+                    }
+                }
+                Value::Call(d, args) if *d == data.def_nr("OpCoroutineNext") => {
+                    let Some(Value::Var(g)) = args.first().map(Value::unspan) else {
+                        return None;
+                    };
+                    if !matches!(function.tp(*g).base(), Type::Iterator(item, ..)
+                        if !crate::coroutine_layout::yield_handed_over(item))
+                    {
+                        return None;
+                    }
+                    if !lenders.contains(g) {
+                        lenders.push(*g);
+                    }
+                }
+                _ => return None,
+            }
+        } else {
+            break;
+        }
+    }
+    (!lenders.is_empty()).then_some(lenders)
+}
+
 /// The mirror refreshes after a write of `t`: one `mirror = t.i` per mirrored member.
 fn refreshes(t: u16, only: Option<u16>, mirrors: &HashMap<(u16, u16), u16>) -> Vec<Value> {
     let mut out: Vec<(u16, Value)> = mirrors
@@ -120,21 +373,28 @@ fn refreshes(t: u16, only: Option<u16>, mirrors: &HashMap<(u16, u16), u16>) -> V
 /// A literal member handed in through a per-literal backing (`{ __tuple_fn_N = src; __tuple_fn_N }`)
 /// as its source alone: the mirror takes the record over.
 fn fold_backing(member: &mut Value, function: &Function) {
-    let Value::Block(bl) = member.unspan() else {
+    let Some((w, src)) = backing_of(member) else {
         return;
+    };
+    if !function.label(w).starts_with("__tuple_fn") {
+        return;
+    }
+    let src = src.clone();
+    *member.unspan_mut() = src;
+}
+
+/// The backing a literal member is handed in through, and its source.
+fn backing_of(member: &Value) -> Option<(u16, &Value)> {
+    let Value::Block(bl) = member.unspan() else {
+        return None;
     };
     if bl.name != "tuple_member_copy" || bl.operators.len() != 2 {
-        return;
+        return None;
     }
-    let (Value::Set(w, src), Value::Var(r)) = (bl.operators[0].unspan(), bl.operators[1].unspan())
-    else {
-        return;
-    };
-    if w != r || !function.label(*w).starts_with("__tuple_fn") {
-        return;
+    match (bl.operators[0].unspan(), bl.operators[1].unspan()) {
+        (Value::Set(w, src), Value::Var(r)) if w == r => Some((*w, src)),
+        _ => None,
     }
-    let src = (**src).clone();
-    *member.unspan_mut() = src;
 }
 
 /// A write of a mirrored tuple — `Set` or `TuplePut` — with its backings folded, and the

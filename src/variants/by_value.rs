@@ -14,7 +14,7 @@
 //! `LOFT_NO_VALUE_HAND_OVER=1` lends at every call.
 
 use super::{LET_GO, SiteCx, is_fn_ref, owns_store};
-use crate::data::{Data, Type, Value, v_block};
+use crate::data::{Data, Type, Value, closures_taken, v_block};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
 
@@ -62,34 +62,9 @@ pub(crate) fn handed_mask<'a>(args: impl Iterator<Item = &'a Value>) -> u64 {
         .fold(0, |mask, (i, _)| mask | (1 << i))
 }
 
-/// The closures a function of `params` takes, as a mask, where it answers one.
-fn closures_taken<'a>(params: impl Iterator<Item = &'a Type>, answer: &Type) -> u64 {
-    if !is_fn_ref(answer) {
-        return 0;
-    }
-    params
-        .take(64)
-        .enumerate()
-        .filter(|(_, tp)| is_fn_ref(tp))
-        .fold(0, |mask, (i, _)| mask | (1 << i))
-}
-
-/// [`closures_taken`] of function `f`.
+/// The closures function `f` takes ([`closures_taken`]).
 pub(crate) fn taken_by(data: &Data, f: u32) -> u64 {
-    let def = data.def(f);
-    let shown = def
-        .attributes()
-        .iter()
-        .filter(|a| !a.hidden && a.name != "__closure");
-    closures_taken(shown.map(|a| &a.typedef), def.returned())
-}
-
-/// Is `f` the owning version of a function, of closures it takes?  Its file declares it beside the
-/// function: a call through a value, in any file, may hand those closures over.
-pub(crate) fn is_owning_version(data: &Data, f: u32) -> bool {
-    let def = data.def(f);
-    let mask = def.moved_params();
-    mask != 0 && def.name.matches('@').count() == 1 && mask & !taken_by(data, f) == 0
+    data.def(f).closures_taken()
 }
 
 /// The closures any function read here can be handed, each way a call may hand them (every mask

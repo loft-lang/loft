@@ -168,24 +168,24 @@ fn run_c() -> integer {
 }
 --- check 3
 Error: Expect token ; at inc30_typo_comma_without_colon_is_rejected.loft:5:17|22
-=== inc31_open_end_range_is_rejected
-fn bucket_c(n_c: integer) -> text {
-    match n_c {
-        10.. => "ten-plus",
-        _    => "other"
+=== inc31_a_range_without_bounds_is_rejected
+fn bucket_e(n_e: integer) -> text {
+    match n_e {
+        .. => "any",
+        _  => "other"
     }
 }
 --- check 3
-Error: open-ended range pattern `lo..` is not supported in match arms — write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), or use a guard like `n if n >= lo` at inc31_open_end_range_is_rejected.loft:3:16|13
-=== inc31_open_start_range_is_rejected
-fn bucket_d(n_d: integer) -> text {
-    match n_d {
-        ..10 => "below-ten",
-        _    => "other"
+Error: `..` alone is no range — write `_` for any value, or give the range a start or an end at inc31_a_range_without_bounds_is_rejected.loft:3:9
+=== inc31_a_closed_range_without_an_end_is_rejected
+fn bucket_f(n_f: integer) -> text {
+    match n_f {
+        10..= => "ten-plus",
+        _     => "other"
     }
 }
 --- check 3
-Error: open-ended range pattern `..hi` is not supported in match arms — write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), or use a guard like `n if n < hi` at inc31_open_start_range_is_rejected.loft:3:9
+Error: `..=` needs the value the range ends with — write `lo..` for a range without an end at inc31_a_closed_range_without_an_end_is_rejected.loft:3:11
 === issue_1867_a_closure_written_into_an_argument_struct_keeps_its_capture
 struct Counter { n: integer }
 struct K { cb: fn() -> integer }

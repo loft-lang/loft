@@ -8,6 +8,32 @@
 
 use super::{Level, Parser, Type, Value, diagnostic_format};
 
+/// `LOFT_NO_SELF_PLACE=1` switches `self-compare` and `self-assign` off.
+fn told_of_itself() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_SELF_PLACE").is_none())
+}
+
+/// Do `a` and `b` name one variable, or one field, element or tuple member of it?
+pub(super) fn same_named(data: &crate::data::Data, a: &Value, b: &Value) -> bool {
+    fn of_variable(v: &Value) -> bool {
+        match v.unspan() {
+            Value::Var(_) => true,
+            Value::Call(_, args) => args.first().is_some_and(of_variable),
+            _ => false,
+        }
+    }
+    match (a.unspan(), b.unspan()) {
+        (x @ Value::TupleGet(..), y) => x == y,
+        // (`fit::same_place` has no read of a character of a text.)
+        (Value::Call(d, xs), Value::Call(e, ys))
+            if d == e && data.def(*d).name() == "OpTextCharacter" =>
+        {
+            same_named(data, &xs[0], &ys[0]) && super::fit::same_place(data, &xs[1], &ys[1])
+        }
+        (x, y) => of_variable(x) && super::fit::same_place(data, x, y),
+    }
+}
+
 impl Parser {
     /// @PLN110 3a — warn on `for i in 0..len(s) { … s.byte_at(i) … }`.
     ///
@@ -226,6 +252,232 @@ impl Parser {
             concept: "functions",
             concept_ref: "@F16",
         });
+    }
+
+    /// `@FR-F-Unread` (@C201, loft#3671) — a statement whose value nothing reads and whose code
+    /// calls nothing and writes nothing does nothing.  Where it reads as a write misspelled
+    /// (`x == 2;`, `x + 1;`) the message says the write.
+    pub(super) fn warn_idle_statement(&mut self, at: &crate::lexer::Position) {
+        if !crate::cs_census::dropped_result_warned()
+            || !crate::cs_census::package_meets_standard(at.file.as_str())
+        {
+            return;
+        }
+        let meant = self.write_meant(at);
+        let hint = match &meant {
+            Some((place, write)) => format!(" — write `{write}` to change `{place}`"),
+            None => String::new(),
+        };
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "dropped-result",
+            "this statement does nothing: its value is dropped, and nothing reads it{hint}"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: match meant {
+                Some((_, write)) => format!("write `{write}`"),
+                None => "delete the statement, or read its value".to_string(),
+            },
+            condition: Some("only you know what the statement was meant to do".to_string()),
+            edit: None,
+            concept: "functions",
+            concept_ref: "@F16",
+        });
+    }
+
+    /// The two sides of a comparison are parsed, the second from `at` to the cursor: do they name
+    /// one place?  Asked before either is converted for the operator.
+    pub(super) fn note_compared_twice(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        at: &crate::lexer::Position,
+    ) {
+        self.compared_twice = (!self.first_pass && same_named(&self.data, left, right))
+            .then(|| self.lexer.text_between(at, self.lexer.peek_pos()))
+            .flatten()
+            .map(|name| (name, *at));
+    }
+
+    /// `@FR-E-Eq` (loft#3675) — a value compared with itself has one answer, whatever the value
+    /// is: a null equals a null, and a NaN is one.  `code` is the comparison as it became: one that
+    /// calls an operator of the program's own is the program's to answer.
+    pub(super) fn warn_compared_with_itself(&mut self, operator: &str, code: &Value) {
+        let Some((name, at)) = self.compared_twice.take().filter(|_| told_of_itself()) else {
+            return;
+        };
+        if code.any_node(&mut |n| match n {
+            Value::Call(d, _) => self.data.def(*d).source != crate::data::STD_SOURCE,
+            Value::CallRef(..) => true,
+            _ => false,
+        }) {
+            return;
+        }
+        let equality = matches!(operator, "==" | "!=");
+        let hint = if equality {
+            format!(" — write `{name} != null` to test that a value is there")
+        } else {
+            String::new()
+        };
+        diagnostic_at!(
+            self.lexer,
+            &at,
+            Level::Warning,
+            code = "self-compare",
+            "`{name}` is compared with itself, so the answer is always the same{hint}"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: if equality {
+                format!("write `{name} != null`")
+            } else {
+                "name the other value".to_string()
+            },
+            condition: Some(if equality {
+                "the test was meant to ask whether a value is there".to_string()
+            } else {
+                "only you know which value was meant".to_string()
+            }),
+            edit: None,
+            concept: "nullable values",
+            concept_ref: "@F1",
+        });
+    }
+
+    /// `@FR-E-Asgn` (loft#3675) — the right side, from `at` to the cursor, is the place it is
+    /// written to.
+    pub(super) fn warn_self_assign(&mut self, at: &crate::lexer::Position) {
+        let Some(name) = self.lexer.text_between(at, self.lexer.peek_pos()) else {
+            return;
+        };
+        // A record written out is built in the place itself, so its value IS the place; and a
+        // write with an `else` arm asks whether it can take.
+        if name.contains('{') || self.lexer.peek_token("else") || !told_of_itself() {
+            return;
+        }
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "self-assign",
+            "`{name}` is assigned to itself, which changes nothing"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "delete the statement, or name the other value".to_string(),
+            condition: Some("only you know which value was meant".to_string()),
+            edit: None,
+            concept: "assignment",
+            concept_ref: "@F15",
+        });
+    }
+
+    /// The write a statement from `at` to the cursor was meant as: the place and the write, where
+    /// it is `place == value` or `place + value`.
+    fn write_meant(&self, at: &crate::lexer::Position) -> Option<(String, String)> {
+        let (op, sign, left) = self.last_operator?;
+        let write = match op {
+            "==" => "=",
+            "+" => "+=",
+            _ => return None,
+        };
+        if left != *at {
+            return None;
+        }
+        let place = self.lexer.text_between(at, &sign)?;
+        let mut value_at = sign;
+        value_at.pos += u32::try_from(op.len()).ok()?;
+        let value = self.lexer.text_between(&value_at, self.lexer.peek_pos())?;
+        let root: String = place
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let written = place
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '[' | ']' | '!'));
+        let known = self.vars.var(crate::variables::VarName::written(&root)) != u16::MAX;
+        (written && known && !value.is_empty()).then(|| {
+            let write = format!("{place} {write} {value}");
+            (place, write)
+        })
+    }
+
+    /// Does the code of a statement only work a value out: no call of a routine, and no write but to
+    /// the variables of its own and the stores it makes?  Anything not known to be so answers `false`.
+    ///
+    /// `tp` is the value's type: one whose release runs an `OpDrop` hook is made to be released, and a
+    /// statement that is refused already has none.
+    pub(super) fn has_no_effect(&self, code: &Value, tp: &Type) -> bool {
+        if tp.is_unknown() || self.data.type_owns_droppable_anywhere(tp) {
+            return false;
+        }
+        let own = |v: u16| {
+            !self.vars.label(v).is_empty()
+                || self.vars.written_name(v).contains('#')
+                || self.vars.was_loop_var(v)
+        };
+        let made = self.made_within(code);
+        !code.any_node(&mut |n| match n {
+            Value::Set(v, _) => !own(*v),
+            Value::Call(d, args) => {
+                let def = self.data.def(*d);
+                let made_here = args
+                    .first()
+                    .and_then(|a| self.named_first(a))
+                    .is_some_and(|v| made.contains(&v));
+                !def.name().starts_with("Op")
+                    || def.source != crate::data::STD_SOURCE
+                    || !(crate::pure_reuse::reads_only(def.name()) || made_here)
+            }
+            Value::CallRef(..)
+            | Value::Yield(_)
+            | Value::Parallel(_)
+            | Value::Return(_)
+            | Value::TuplePut(..)
+            | Value::RawExpr(_) => true,
+            _ => false,
+        })
+    }
+
+    /// The compiler's variables that hold a store `code` makes, a place in one, or a text: never a
+    /// place of the program's, as the name a `match` or a walk gives one does.
+    fn made_within(&self, code: &Value) -> crate::fxhash::FxHashSet<u16> {
+        let mut made = crate::fxhash::FxHashSet::default();
+        let mut elsewhere = crate::fxhash::FxHashSet::default();
+        code.walk(&mut |n| match n {
+            Value::Call(d, args) if self.data.def(*d).name() == "OpDatabase" => {
+                made.extend(args.first().and_then(|a| self.named_first(a)));
+            }
+            Value::Set(v, to) => {
+                let holds = matches!(self.vars.tp(*v).base(), Type::Text(_))
+                    || matches!(to.unspan(), Value::Null)
+                    || self
+                        .named_first(to)
+                        .is_some_and(|from| made.contains(&from));
+                if holds {
+                    made.insert(*v);
+                } else {
+                    elsewhere.insert(*v);
+                }
+            }
+            _ => {}
+        });
+        made.retain(|v| !self.vars.label(*v).is_empty() && !elsewhere.contains(v));
+        made
+    }
+
+    /// The variable an operand starts from, through the first operand of each operator.
+    fn named_first(&self, v: &Value) -> Option<u16> {
+        match v.unspan() {
+            Value::Var(v) => Some(*v),
+            Value::Call(d, args) if self.data.def(*d).name().starts_with("Op") => {
+                args.first().and_then(|a| self.named_first(a))
+            }
+            _ => None,
+        }
     }
 
     /// `@FR-F-Ends` (@C199) — a loop with no end of its own says what ends it: a `while`, a

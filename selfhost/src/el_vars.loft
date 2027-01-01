@@ -178,7 +178,9 @@ pub struct LoopReach {
 // of the loop that binding was made in, read before this bind records it.
 pub struct LoopSplit {
   pub old: integer,
-  pub was: integer
+  pub was: integer,
+  // Locals a bind spelled `&`, to a place of any kind (`Parser::bound_as`).
+  pub links: vector<integer> = []
 }
 
 // The tuple member an assignment writes: its subject node, or -1, and whether the element may be null.

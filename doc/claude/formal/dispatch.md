@@ -36,15 +36,16 @@ pairs of `Disp-Specific` and `D-Rank`, `Disp-Exhaustive` and `Disp-Hint` are thi
                     dependency list are a redefinition.  One SOURCE is one set; a library's set reaches
                     every import spelling of its consumers whole, and a consumer's definition of
                     ANOTHER spelling joins it, while one the set already carries is a
-                    redefinition.  The joined set is what a BARE call reaches; a call QUALIFIED
-                    with the package (`kd::hit(b)`) names the package whose definition it means,
-                    and reaches only the definitions that package declares, whatever the import
-                    spelling.
+                    redefinition of a name imported by itself (`use lib::(hit)`) and hides the
+                    whole set of a wildcard's (F-Hide).  The joined set is what a BARE call
+                    reaches; a call QUALIFIED with the package (`kd::hit(b)`) names the package
+                    whose definition it means, and reaches only the definitions that package
+                    declares, whatever the import spelling.
 
   (Disp-Applicable) a definition takes a call when every argument may satisfy its parameter, as
                     the call's own argument check decides for a lone definition — the
                     conversions that emit nothing and the stdlib's implicit ones (`integer` into
-                    `float`, `single`, `character` or `boolean`, …) alike — after (F-Recv)'s
+                    `float` or `single`, a `τ?` into `boolean`, …) alike — after (F-Recv)'s
                     nullability routing, so a nullable argument reaches the `τ?` member where
                     one is declared.  A trailing parameter with a default may be omitted.
                     An argument the call names is held against the parameter of that name: a

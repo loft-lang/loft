@@ -607,7 +607,8 @@ fn yielded_var(b: ir::Bundle, yielded: ir::Node) -> integer {
 // it calls, write nothing through that parameter, and it is no `&` link.  A function without
 // a loft body is taken to write: every fallback here keeps the copy.  So is one handed a value
 // that can carry a function: calling it is no write through the parameter, and its captures are
-// written.
+// written.  And so is one that hands the argument to a function value, or to a closure of its own
+// that writes it.
 fn reads_argument(b: ir::Bundle, p: Pass, f: integer, i: integer) -> boolean {
   def = b.data.definitions[f]!;
   def_body = b.data.bodies[f]!;
@@ -625,6 +626,7 @@ fn reads_argument(b: ir::Bundle, p: Pass, f: integer, i: integer) -> boolean {
   }
   // A parameter past the mask's width is taken to be written.
   pv < 60 && ((scope_call_writes::callee_written_mask(b, f, p.cw_done, p.cw_mask, []) >> pv) & 1) == 0
+    && !scope_call_writes::hands_on(b, f, pv, p.cw_done, p.cw_mask)
 }
 
 // The variable whose value expression `e` is: itself, or a block of that one expression (a
@@ -959,7 +961,7 @@ fn disturbed_in(b: ir::Bundle, p: Pass, d: integer, n: ir::Node, rd: integer, ap
     NdCallRef => return WHY_CALLS,
     NdYield => return WHY_FORKS,
     NdParallel => return WHY_FORKS,
-    _ => {}
+    _ => if walk_view::writes_through_link(b, b.data.bodies[d]!.variables, p.variants, u, rd) { return WHY_WRITES; }
   }
   for c in scope_fn::children(u) {
     why = disturbed_in(b, p, d, c, rd, ap);

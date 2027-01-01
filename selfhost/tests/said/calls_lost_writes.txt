@@ -1420,10 +1420,11 @@ dead-store-dbg: fn=t_6vector_sort_by var=pos uses=6 reads=5 write_targets=1
 dead-store-dbg: fn=t_6vector_sort_by var=i uses=%% reads=1 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=width uses=3 reads=4 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=kd uses=4 reads=3 write_targets=0
-dead-store-dbg: fn=t_6vector_sort_by var=pd uses=4 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=pd uses=4 reads=1 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=lo uses=4 reads=4 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=mid uses=3 reads=3 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=hi uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=i#%% uses=7 reads=8 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=j uses=7 reads=8 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=out uses=3 reads=2 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=p uses=2 reads=2 write_targets=0
@@ -1453,11 +1454,11 @@ dead-store-dbg: fn=t_4File_lines var=e uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=t_4text_split var=result uses=4 reads=5 write_targets=0
 dead-store-dbg: fn=t_4text_split var=p uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=t_4text_split var=c uses=3 reads=1 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=out uses=7 reads=9 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=n uses=3 reads=3 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=sl uses=4 reads=4 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=p uses=3 reads=3 write_targets=0
-dead-store-dbg: fn=t_4text_split_text var=i uses=6 reads=6 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=out uses=7 reads=9 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=n uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=sl uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=p uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_9text#text_split var=i uses=6 reads=6 write_targets=0
 dead-store-dbg: fn=n_move var=there uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=t_12Release#text_#compare var=p uses=7 reads=3 write_targets=0
 dead-store-dbg: fn=t_12Release#text_#compare var=major uses=2 reads=2 write_targets=0
@@ -1506,6 +1507,7 @@ dead-store-dbg: fn=n___cursor_slice var=hi uses=2 reads=2 write_targets=0
 dead-store-dbg: fn=n___cursor_slice var=t0 uses=3 reads=3 write_targets=0
 dead-store-dbg: fn=n___cursor_slice var=t1 uses=3 reads=3 write_targets=0
 dead-store-dbg: fn=n___cursor_slice var=e uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=e#1 uses=3 reads=1 write_targets=0
 dead-store-dbg: fn=n___cursor_text var=c uses=3 reads=1 write_targets=0
 dead-store-dbg: fn=n___cursor_text_plain var=c uses=1 reads=1 write_targets=0
 dead-store-dbg: fn=n___cursor_text_slice var=c uses=3 reads=1 write_targets=0

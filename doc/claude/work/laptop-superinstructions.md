@@ -2,25 +2,30 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your cures of #3639, #3640, #3609 and #3516 are joined**, and the four cells stand in the language suite.  Merge
-`origin/tuxedo-merger` before you go on.
+**Your cures of #3667 and #3666 are joined**, and their five cells stand in the language suite.  Merge
+`origin/tuxedo-merger` before you go on.  Your cell of R-LentAnswer stood there already, by `speed`, with its receipt.
+A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`, as that one does.
 
-**Your five cures (#3517, #3518, #3519, #3575, #3601) are joined**, and their cells stand in the language suite.  Merge
-`origin/tuxedo-merger` before you go on.  Two things changed on the way: the comparison of two reads of a place is
-`crate::data::same_read_place` now, since `src/data` may not name the parser, and the port cites the rules it carries.
-So run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too; both were red.  A new
-`LOFT_NO_` switch needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
+Run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too.  A new `LOFT_NO_` switch
+needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
 
 Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_walker_audit.py optional
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
+**Shared from now on:** `views_of`, `Uses`, `live_range` and `disturbs` of `src/lent_answer.rs`, with their twins in
+`selfhost/src/scope_lent_answer.loft`, also answer for R-CopyView (`src/copy_view.rs`): is a value only read for as long as it
+lives.  `speed` makes them visible and builds on them.  Go on changing what is inside as your work needs, and keep what they
+answer; where that has to change, say so in the offer.
+
+`speed` has your list of programs whose answer stayed lent in your form; `own_part` holds most of them now.  The last form of
+issue #3171, an answer that is one record, goes to `speed` with its views for the answers of calls: you need not build it.
+
 | Order | Work | Done when |
 |---|---|---|
-| **now** | **#3171, step 2: A.**  The other body answers a list of links to the parts, and the loop of the caller follows them.  B is out: the owner does not want the code of loft in loft rewritten for what the compiler can do, since every programmer would have to write it so too.  Four things hold.  The proof is the one of step 1 and is made at compile time.  A file built alone needs nothing of another file but its header, and keeps the copy where the header does not say enough.  The plain loop keeps its spelling.  Where a part is not a place (a value made in the arm) the copy stays.  Give the calls that change in `lil_middle`, and the instructions of a run, before and after | `Bin { l, r } => [l, r]` in the table of the issue grows with the number of nodes on both backends, with the same answers.  `copy_view::Reach`, which your rule also asks, is being widened by the agent `speed` (issue #3686): leave `copy_view` to that agent |
-| once the loft of `integration-ready` that can be downloaded has the cure of #3665 | put the comprehension back on the lines of `selfhost/` and `lib/` whose comment names #3665. Not before: the check tools are built by the downloaded loft, and one without the cure loses the items in silence | no comment names #3665 as the reason for a loop |
-| after step 2 | **#3667**, a guard of a `match` that orders a value that may be null gives no warning, where an `if` does. It is beside your #3669 | both halves warn in the guard, not where an arm before it takes `null` and not where the guard asks `x != null` first |
-| after that | **#3666**, a range with one open end in `match` (`10..`, `..0`, `..=0`). Decided: build it; the issue says what each form takes, and that a number still needs its catch-all arm. Your warning of #3669 then also knows these ranges | the program of the issue prints `minus small big` on both backends and through both halves, with a cell for each form |
+| **now** | **#3698**, `null` among the alternatives of an arm (`1 \| null`, `R \| null`, `w: null`) is refused with a message about `OpEqInt`, where `null` as an arm of its own is taken. Claim it first. It is the same code as #3667, so look at both before you close either | the program of the issue answers `1 1 1 1 1` in both halves, with a cell |
+| then | **#3320**, one of the five oldest. Decided by the owner, in a comment there: a tuple prints the way it is written, `(1,"a")`, at any depth, also in a list and in a field of a record; `:j` keeps the object with `_0` and `_1`; and the plain form is read back, as for a list. Claim it first. Look for every reader of the old form, the libraries and games among them, and name what you find | the programs of the issue and a round trip, in both halves, with cells; the rule row in `formal/formatting.md`, `TUPLES.md` and `INCONSISTENCIES.md` § 28 say it |
+| then | **#3709**: a function answers differently, or is refused, when it stands in a used file instead of the main one. Every library can meet it, and two of its four cases are silent. Look for the one cause first: who looks a name up from the program's own file (`Data::fn_def_nr` and its like, in the parser and in the passes), where the function at hand has a file of its own. The captures released twice are cured by `projects` in its work for #2749: leave `capture_builds` and `rebound_captures` to it. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart, or case 2 is offered by itself later | the four cases in both halves, with cells that have a library beside them; the 55 cells of the issue run again as a library, and each that still differs is named with its reason |
 
 ## Where new cells go
 

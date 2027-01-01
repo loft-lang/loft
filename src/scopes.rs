@@ -184,7 +184,9 @@ mod text_replace;
 mod text_return_check;
 mod tuple_binds;
 mod tuple_fn_mirror;
+pub(crate) use tuple_fn_mirror::is_mirror;
 mod tuple_members;
+pub(crate) mod tuple_slots;
 mod unnamed_vectors;
 mod value_names;
 mod value_struct;
@@ -233,7 +235,7 @@ pub use reshape_refusals::{ReshapeRefusal, reshape_refusals};
 pub(crate) use returns::return_has_null_arm;
 pub use stored_refs::{
     Evacuation, Hoist, HomeRemoval, Place, PlaceOps, apply_places, borrowing, insert_evacuations,
-    insert_hoists, insert_home_removals, keep_placed_results, stored_reference_homes,
+    insert_hoists, insert_home_removals, keep_answers, keep_placed_results, stored_reference_homes,
 };
 use value_struct::value_struct_copy;
 pub(crate) use view_walk::{hands_to_code, link_set_repoints, plain_bind};
@@ -1009,6 +1011,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
+    // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
+    crate::answer_copies::copy_before_releases(data, &fresh);
     fresh.extend(crate::variants::rewrite_program(data, database, &fresh));
     // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
     // the passes below bind the author's names apart, and add reads of their own (releases,
@@ -1148,7 +1152,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
-        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
+        tuple_fn_mirror::name_yielded_answers(d_nr, &mut orig_code, &mut orig_vars, data);
+        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars, data);
         delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
         replaced_builds::let_go_where_kept(&mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
@@ -1470,7 +1475,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::host_store::rewrite_program(data, &fresh);
     // `@FR-R-LentAnswer` — an answer inside an argument is handed up as a view where the caller
     // only reads it: decided on every body's settled IR, with every release in place.
-    crate::lent_answer::rewrite_program(data, &fresh);
+    crate::lent_answer::rewrite_program(data, database, &fresh);
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);

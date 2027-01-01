@@ -12,21 +12,21 @@
 // parameter.
 
 use ir;
+use binds;
 use scope_fn;
 use ir_pass_tree;
-
-MIRROR_PREFIX = "__tfn_";
+use scope_tuple_members;
 
 // One mirror: tuple local `t`, member `i`, the mirror local `m`.
 struct Mirror { t: integer, i: integer, m: integer }
 
 pub fn is_mirror(f: ir::Function, v: integer) -> boolean {
-  scope_fn::is_compiler_generated(f, v) && scope_fn::name(f, v).starts_with(MIRROR_PREFIX)
+  binds::is_mirror(f, v)
 }
 
 // The mirrors of `t`, in member order.
 pub fn mirrors_of(f: ir::Function, t: integer) -> vector<integer> {
-  prefix = "{MIRROR_PREFIX}{t}_";
+  prefix = "{binds::MIRROR_PREFIX}{t}_";
   [for v in 0..scope_fn::count(f) if scope_fn::is_compiler_generated(f, v) && scope_fn::name(f, v).starts_with(prefix) { v }]
 }
 
@@ -57,7 +57,226 @@ fn written(n: ir::Node, out: &vector<integer>) {
   }
 }
 
-pub fn mirror_tuple_fn_members(code: ir::Node, f: ir::Function) -> ir::Node {
+// A member of tuple local `t`, and its place in it from the inside out (`t.1.0` is `[0, 1]`).
+struct Member {
+  t: integer,
+  path: vector<integer>
+}
+
+// What a name is given: values, and members of tuples still to be followed.
+struct Given {
+  values: vector<ir::Node>,
+  members: vector<Member>
+}
+
+// The tuple local and the member that the mirror `v` stands for.
+fn member_of(f: ir::Function, v: integer) -> Member? {
+  if v < 0 || v >= scope_fn::count(f) || !is_mirror(f, v) {
+    return null;
+  }
+  parts = scope_fn::name(f, v)[len(binds::MIRROR_PREFIX)..].split('_');
+  Member { t: parts[0]! as integer ?? return null, path: [parts[1]! as integer ?? return null] }
+}
+
+// The mirror of the member that `value` reads out of a tuple local; -1 for any other value.
+pub fn mirror_read(f: ir::Function, value: ir::Node) -> integer {
+  match scope_fn::unspan(value) {
+    NdTupleGet { var: t, idx } => {
+      for m in mirrors_of(f, t) {
+        if member_of(f, m)!.path[0]! == idx {
+          return m;
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// The value a block or an insert ends in.
+fn tail_of(v: ir::Node) -> ir::Node {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => if len(block[0]!.operators) == 0 { v } else { tail_of(block[0]!.operators[-1]!) },
+    NdInsert { items } => if len(items) == 0 { v } else { tail_of(items[-1]!) },
+    _ => v
+  }
+}
+
+// `@FR-L-CapOwn` — every value but null that fn local `v` is given in `code`, and where `v` stands for a
+// member of a tuple, or takes one, what that member was given: the closure a tuple was written with is one
+// the name may hold.  A write this does not see through (a call's tuple) is answered as it stands.
+// `LOFT_NO_MEMBER_RECORDS=1` answers the read of the member itself.
+pub fn given_to(f: ir::Function, code: ir::Node, v: integer) -> vector<ir::Node> {
+  through = env_variable("LOFT_NO_MEMBER_RECORDS") == null;
+  g = Given { values: [], members: [] };
+  mirrored = if through { member_of(f, v) } else { null };
+  if mirrored != null {
+    g.members += [mirrored!];
+  } else {
+    given_to_name(code, v, through, g);
+  }
+  // Each member joins once, so what the code names bounds the walk.
+  k = 0;
+  while k < len(g.members) {
+    t = g.members[k]!.t;
+    path = [for i in g.members[k]!.path { i }];
+    k += 1;
+    written_to(code, t, path, g);
+  }
+  g.values
+}
+
+fn given_to_name(n: ir::Node, v: integer, through: boolean, g: Given) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x, inner } => if x == v {
+      if through {
+        take(inner, [], g);
+      } else if !scope_fn::is_null(inner) {
+        g.values += [inner];
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) { given_to_name(ch, v, through, g); }
+}
+
+fn follow_member(t: integer, path: vector<integer>, g: Given) {
+  // A tuple is no deeper than its type, and a longer path comes of no program.
+  if len(path) > 16 {
+    return;
+  }
+  for m in g.members {
+    if m.t == t && m.path == path {
+      return;
+    }
+  }
+  g.members += [Member { t: t, path: path }];
+}
+
+// What `value` gives the member at `path` in it; the value itself for an empty path.
+fn take(value: ir::Node, path: vector<integer>, g: Given) {
+  end = scope_fn::unspan(tail_of(value));
+  match end {
+    NdNull => { return; },
+    NdTupleGet { var: t, idx } => {
+      follow_member(t, path + [idx], g);
+      return;
+    },
+    NdVar { n: t } => if len(path) > 0 {
+      follow_member(t, path, g);
+      return;
+    },
+    NdIf { t, f: e } => if len(path) > 0 {
+      take(t, path, g);
+      take(e, path, g);
+      return;
+    },
+    NdTuple { items } => if len(path) > 0 && path[-1]! < len(items) {
+      take(items[path[-1]!]!, path[..len(path) - 1], g);
+      return;
+    },
+    _ => {}
+  }
+  g.values += [value];
+}
+
+// What the writes of tuple local `t` in `n` give its member at `path`.
+fn written_to(n: ir::Node, t: integer, path: vector<integer>, g: Given) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x, inner } => if x == t { take(inner, path, g); },
+    NdTuplePut { var: x, idx, inner } => if x == t && len(path) > 0 && path[-1]! == idx { take(inner, path[..len(path) - 1], g); },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) { written_to(ch, t, path, g); }
+}
+
+// `@FR-G-Own` — a generator keeps the closure of a tuple that its yield does not hand over, and one that a call
+// answers (`yield mk(i)`, `yield (made(i), i)`) has no name to be released by: it is bound to a local first (`u = mk(i); yield u`), whose
+// mirror lets go of it after the step.
+pub fn name_yielded_answers(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_LENT_MEMBER") != null {
+    return code;
+  }
+  item = match scope_fn::base(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) {
+    TyIterator { step } => step,
+    _ => ir::TyVoid
+  };
+  holds_fn = match scope_fn::base(item) {
+    TyTuple { elems } => {
+      found = false;
+      for e in elems { if scope_fn::base(e) is TyFunction { found = true; } }
+      found
+    },
+    _ => false
+  };
+  if !holds_fn || scope_tuple_members::yield_handed_over(item) {
+    return code;
+  }
+  name_yielded(code, ir_pass_tree::without_deps(item), f)
+}
+
+// The bind and the yield of a yielded answer; empty for any other node.
+fn yielded_by_name(op: ir::Node, item: ir::TypeT, f: ir::Function) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  match scope_fn::unspan(op) {
+    NdYield { inner } => if gives_an_answer(inner, f) {
+      u = scope_fn::add_temp_var(f, "__yielded_{scope_fn::count(f)}", item);
+      out += [ir::NdSet { var: u, inner: inner }, respan(op, ir::NdYield { inner: ir::NdVar { n: u } })];
+    },
+    _ => {}
+  }
+  out
+}
+
+// The walk of `name_yielded_answers`: a yield that is a statement of a block becomes two.
+fn name_yielded(node: ir::Node, item: ir::TypeT, f: ir::Function) -> ir::Node {
+  u = scope_fn::unspan(node);
+  match u {
+    NdBlock { block } => {
+      ops: vector<ir::Node> = [];
+      for op in block[0]!.operators {
+        o = name_yielded_kids(op, item, f);
+        two = yielded_by_name(o, item, f);
+        ops += if len(two) == 0 { [o] } else { two };
+      }
+      return respan(node, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, ops)] });
+    },
+    _ => {}
+  }
+  o = name_yielded_kids(node, item, f);
+  two = yielded_by_name(o, item, f);
+  if len(two) == 0 { o } else { ir::NdInsert { items: two } }
+}
+
+fn name_yielded_kids(n: ir::Node, item: ir::TypeT, f: ir::Function) -> ir::Node {
+  u = scope_fn::unspan(n);
+  if u is NdBlock {
+    return name_yielded(n, item, f);
+  }
+  kids = scope_fn::children(u);
+  if len(kids) == 0 {
+    return n;
+  }
+  respan(n, ir_pass_tree::with_children(u, [for c in kids { name_yielded(c, item, f) }]))
+}
+
+// Does `value`, or an arm of it, end in the answer of a call, or in a tuple with such a member?
+fn gives_an_answer(value: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(tail_of(value)) {
+    NdCall => true,
+    NdCallRef => true,
+    NdTuple { items } => {
+      for m in items { if gives_an_answer(fold_backing(m, f), f) { return true; } }
+      false
+    },
+    NdIf { t: then, f: other } => gives_an_answer(then, f) || gives_an_answer(other, f),
+    _ => false
+  }
+}
+
+pub fn mirror_tuple_fn_members(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_TUPLE_FN_MIRROR") != null {
     return code;
   }
@@ -87,8 +306,9 @@ pub fn mirror_tuple_fn_members(code: ir::Node, f: ir::Function) -> ir::Node {
           changed = true;
         }
         plain += [own];
-        mt = if is_param { ir_pass_tree::with_deps(own, [param]) } else { own };
-        mv = scope_fn::add_temp_var(f, "{MIRROR_PREFIX}{t}_{m#index}", mt);
+        lenders = if is_param { [param] } else { lenders_of(b, f, code, t, m#index) };
+        mt = if len(lenders) > 0 { ir_pass_tree::with_deps(own, lenders) } else { own };
+        mv = scope_fn::add_temp_var(f, "{binds::MIRROR_PREFIX}{t}_{m#index}", mt);
         mirrors += [Mirror { t: t, i: m#index, m: mv }];
       } else {
         plain += [m];
@@ -103,6 +323,75 @@ pub fn mirror_tuple_fn_members(code: ir::Node, f: ir::Function) -> ir::Node {
     return code;
   }
   rewrite(code, mirrors, f)
+}
+
+// The names that lend member `i` of tuple local `t` its closure, where every write of it gives a lent one; empty
+// where it may hold anything else.  The member is then a view of those names, and what they stand for releases the
+// closure: the caller for a fn parameter (`t = (f, 4)`), and (`@FR-G-Own`) the generator for a tuple its advance
+// keeps (`for t in g()`, where `g` yields `(fn…, 1)`).  `LOFT_NO_LENT_MEMBER=1` finds none.
+fn lenders_of(b: ir::Bundle, f: ir::Function, code: ir::Node, t: integer, i: integer) -> vector<integer> {
+  none: vector<integer> = [];
+  if env_variable("LOFT_NO_LENT_MEMBER") != null {
+    return none;
+  }
+  g = Given { values: [], members: [Member { t: t, path: [i] }] };
+  lenders: vector<integer> = [];
+  names: vector<integer> = [];
+  k = 0;
+  n = 0;
+  while k < len(g.members) || n < len(g.values) {
+    if k < len(g.members) {
+      of = g.members[k]!.t;
+      path = [for x in g.members[k]!.path { x }];
+      k += 1;
+      if scope_fn::is_argument(f, of) {
+        return none;
+      }
+      written_to(code, of, path, g);
+      continue;
+    }
+    value = scope_fn::unspan(tail_of(g.values[n]!));
+    n += 1;
+    match value {
+      NdNull => {},
+      NdIf { t: then, f: other } => {
+        take(then, [], g);
+        take(other, [], g);
+      },
+      NdVar { n: v } => if scope_fn::is_argument(f, v) {
+        if !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) {
+          return none;
+        }
+        if !lenders.contains(v) {
+          lenders += [v];
+        }
+      } else if !names.contains(v) {
+        names += [v];
+        given_to_name(code, v, true, g);
+      },
+      NdCall { def_nr, args } => {
+        if b.data.definitions[def_nr]!.name != "OpCoroutineNext" || len(args) == 0 {
+          return none;
+        }
+        cursor = match scope_fn::unspan(args[0]!) {
+          NdVar { n: c } => c,
+          _ => return none
+        };
+        kept = match scope_fn::base(scope_fn::tp(f, cursor)) {
+          TyIterator { step } => !scope_tuple_members::yield_handed_over(step),
+          _ => false
+        };
+        if !kept {
+          return none;
+        }
+        if !lenders.contains(cursor) {
+          lenders += [cursor];
+        }
+      },
+      _ => return none
+    }
+  }
+  lenders
 }
 
 fn mirror_of(ms: vector<Mirror>, t: integer, i: integer) -> integer {

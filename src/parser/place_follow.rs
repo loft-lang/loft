@@ -22,6 +22,7 @@
 //! stderr, each write that a move reached and what stopped the follow.
 
 mod list_forms;
+mod tuple_writes;
 pub(crate) use list_forms::Forms;
 
 use super::walk_replace::collect_fnref_targets;
@@ -1343,6 +1344,10 @@ impl Parser {
                 w.at = outer.or(Some(b.0));
                 self.follow_writes_in(vars, &mut b.1, before, whole, w);
                 w.at = outer;
+            }
+            Value::Block(b) if crate::scopes::tuple_slots::is_tuple_write(b) => {
+                self.follow_in_members(vars, &mut b.operators, w);
+                self.follow_tuple(vars, &mut b.operators, w);
             }
             Value::Block(_) | Value::Loop(_) | Value::Insert(_) => {
                 let list = match v {

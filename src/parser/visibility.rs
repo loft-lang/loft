@@ -458,10 +458,46 @@ impl Parser {
             .lexer
             .source_text(file)
             .map_or_else(|| self.read_source(file), str::to_string);
+        // `@FR-F-Hide` — what the file declares wins over what a `use lib::*` brings in.
+        if src.contains("::*") || self.data.has_wildcard(self.data.source) {
+            let own = crate::libscan::scan_own_names(&src);
+            self.data.claim_own_names(self.data.source, &own);
+        }
         for name in crate::libscan::scan_type_declarations(&src) {
             if self.prelude_shadowed(&name) {
                 self.data.add_def(&name, self.lexer.pos(), DefType::Unknown);
             }
+        }
+    }
+
+    /// `@FR-F-Hide` (@C98) — one advice for each name of a file that hides what a wildcard
+    /// import brings in, at the file's own definition; `LOFT_NO_HIDES_IMPORT` silences it.
+    pub(super) fn advise_hidden_imports(&mut self) {
+        if std::env::var_os("LOFT_NO_HIDES_IMPORT").is_some() {
+            return;
+        }
+        for (d, name, libs) in self.data.hidden_by_file() {
+            let uses: Vec<String> = libs.iter().map(|(q, _)| format!("`use {q}::*`")).collect();
+            let reached: Vec<String> = libs
+                .iter()
+                .filter(|(_, writable)| *writable)
+                .map(|(q, _)| format!("`{q}::{name}`"))
+                .collect();
+            let way = if reached.len() == libs.len() {
+                format!("write {} for that one", reached.join(" or "))
+            } else {
+                "give this one another name to reach both".to_string()
+            };
+            let pos = *self.data.def(d).position();
+            self.lexer.pos_diagnostic_coded(
+                Level::Advice,
+                &pos,
+                "hides-import",
+                &format!(
+                    "`{name}` hides the `{name}` that {} brings in: {way}",
+                    uses.join(" and ")
+                ),
+            );
         }
     }
 }

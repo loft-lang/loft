@@ -2304,7 +2304,7 @@ fn arms_call_for(e: el::El, n: integer, td: integer) -> boolean {
     SParen { e: pe } => pe != null && arms_call_for(e, pe!, td),
     SCall { f } => {
       nm = if f == null { "" } else { match e.p.nodes[f!] { SName { name, member } => if member == "" { name } else { "" }, _ => "" } };
-      d = if nm == "" { -1 } else { el::def_nr(e, "n_{nm}") };
+      d = if nm == "" { -1 } else { el::named_fn(e, nm) };
       d >= 0 && match el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) { TyReference { n: rd } => rd == td, _ => false }
     },
     _ => false
@@ -2987,10 +2987,15 @@ fn materialize_view_route(e: el::El, vars: el_vars::Vars) {
 // Is the branch `n` one the exit copies into the buffer `buf`: a leaf views a local, or every leaf
 // is a record of its own and none is the buffer?  Where one is the buffer itself (`__tp_p`, a
 // value struct parameter's copy) and the others own theirs, the branch is answered as it stands —
-// copied, a call of the function itself would no longer be its tail (`@FR-R-TailSelf`).
+// copied, a call of the function itself would no longer be its tail (`@FR-R-TailSelf`), and a
+// reference the record holds into itself would name the released original (`SkipJoinArm`).
 fn views_or_apart(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer) -> boolean {
   views = el_ex_copy::branch_view_leaves(e, vars, n, true);
-  views > 0 || (views == 0 && !leaf_locals(vars, n).contains(buf))
+  leaves = leaf_locals(vars, n);
+  if leaves.contains(buf) {
+    return views > 0 && len([for v in leaves if v != buf && len(el_types::deps(el_vars::tp(vars, v))) > 0 { 1 }]) > 0;
+  }
+  views >= 0
 }
 
 // `@FR-O-Borrow-Final` — does a branch whose site read a return nobody had settled go into the

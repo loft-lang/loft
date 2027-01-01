@@ -333,7 +333,51 @@ fn branch_ends_in_tuples_rec(r: Run, v: ir::Node, branched: boolean) -> integer 
       branch_ends_in_tuples_rec(r, ops[at]!, branched)
     }
     NdTuple { items: _ } => if branched { 1 } else { 0 },
+    NdVar { n: t } => if !is_tuple_local(r, t) { -1 } else if branched { 1 } else { 0 },
     _ => -1,
+  }
+}
+
+// Is `t` a tuple this frame holds, with members the records follow by name?
+fn is_tuple_local(r: Run, t: integer) -> boolean {
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
+  t >= 0 && t < len(vars) && !vars[t]!.argument && binds::base(vars[t]!.type_def[0] ?? ir::TyVoid) is TyTuple
+}
+
+// Each member of tuple local `t` named as the same member of tuple local `from` is.
+fn bind_members_of(r: Run, st: State, t: integer, from: integer) {
+  n = match binds::base(r.b.data.bodies[r.d_nr]!.variables.variables[from]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => len(elems), _ => 0 };
+  named = [for m in members_of(st, from) { m.v }];
+  for i in 0..n {
+    k = member_key(t, i);
+    f = member_key(from, i);
+    if k == null || f == null {
+      return;
+    }
+    bind_var(r, st, k!, if named.contains(f!) { read_var(st, f!) } else { val_unknown() });
+  }
+}
+
+// `@FR-L-CapOwn` — a tuple's fn member is released by its mirror (`__tfn_2_0 = t.0`), so from that bind on the mirror
+// holds the closure record and the member only names it: held by both, a release of the mirror on some paths
+// (`if c { out = t.0 }`) ended the record on none.
+fn mirror_takes_over(r: Run, st: State, x: integer, val: ir::Node) {
+  k = match binds::unspan_node(val) { NdTupleGet { var: t, idx: i } => member_key(t, i), _ => null };
+  if k == null || !binds::is_mirror(r.b.data.bodies[r.d_nr]!.variables, x) {
+    return;
+  }
+  for info in st.stores {
+    if iset_has(info.live, k!) {
+      info.live = iset_add(iset_rem(info.live, k!), x);
+    }
+    for a in info.alts {
+      if iset_has(a.vars, k!) {
+        a.vars = iset_add(iset_rem(a.vars, k!), x);
+      }
+    }
+    if info.has_cover && iset_has(info.cover, k!) {
+      info.cover = iset_add(iset_rem(info.cover, k!), x);
+    }
   }
 }
 
@@ -681,6 +725,93 @@ fn member_is_heap(r: Run, t: integer, i: integer) -> boolean {
     }
     _ => false,
   }
+}
+
+// `@FR-G-Own`, `@FR-T-Record` — an advance that answers a tuple hands the consumer each store its
+// members hold, fresh, or null once the cursor is exhausted: the member is released by whoever
+// took the tuple.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as no store.
+fn advanced_members(r: Run, x: integer, val: ir::Node, nid: integer, st: State) {
+  match binds::unspan_node(val) {
+    NdBlock { block } => {
+      if block[0]!.name == "next_tuple" {
+        handed_members(r, x, block[0]!.operators, st);
+      }
+    }
+    NdCall { def_nr, args } => {
+      f = r.b.data.bodies[r.d_nr]!.variables;
+      if x < 0 || x >= len(f.variables) || (r.b.data.definitions[def_nr]?.name ?? "") != "OpCoroutineNext"
+          || env_on("LOFT_RECORDS_NO_ADVANCE_MINT") {
+        return;
+      }
+      count = match binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => len(elems), _ => 0 };
+      // A closure in a tuple the yield does not hand over stays the generator's: the member names the cursor's own.
+      cursor = first_var(args, 0);
+      if cursor != null && !env_on("LOFT_RECORDS_NO_KEPT_ADVANCE") {
+        kept = match binds::base(f.variables[cursor!]!.type_def[0] ?? ir::TyVoid) {
+          TyIterator { step } => !sr_yield_handed_over(step),
+          _ => false
+        };
+        for i in 0..count {
+          k = member_key(x, i);
+          if kept && k != null && member_is_fn(r, x, i) {
+            bind_var(r, st, k!, Val { pts: [pt_param(cursor!)], corr: [] });
+          }
+        }
+      }
+      for i in 0..count {
+        k = member_key(x, i);
+        if k == null || !member_is_heap(r, x, i) {
+          continue;
+        }
+        site = advance_site(r, nid, i, def_nr);
+        from = first_var(args, 0);
+        if from != null {
+          sr = r.sites[site]!;
+          sr.has_advances = true;
+          sr.advances = from!;
+          r.sites[site] = sr;
+        }
+        sk = fresh_store(st, site);
+        bind_var(r, st, k!, Val { pts: pts_add([pt_store(sk)], pt_null()), corr: [sk] });
+      }
+    }
+    _ => {}
+  }
+}
+
+// `p = g#next` takes its tuple through a local of the block that asks for the end
+// (`_next_val_1`): each member of `p` names what that local's member does, or null.
+fn handed_members(r: Run, x: integer, ops: vector<ir::Node>, st: State) {
+  for op in ops {
+    match binds::unspan_node(op) {
+      NdSet { var: step, inner: _ } => {
+        for i in 0..16 {
+          k = member_key(x, i);
+          from = member_key(step, i);
+          if k == null || from == null || !(member_is_heap(r, x, i) || member_is_fn(r, x, i)) {
+            continue;
+          }
+          value = read_var(st, from!);
+          if len(value.pts) > 0 {
+            bind_var(r, st, k!, Val { pts: pts_add(value.pts, pt_null()), corr: value.corr });
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+// One site per member however often the loop is walked (Rust keys it beside the advance's node).
+fn advance_site(r: Run, nid: integer, member: integer, d: integer) -> integer {
+  for a in r.advance_sites {
+    if a.nid == nid && a.member == member {
+      return a.site;
+    }
+  }
+  site = add_site(r, -1, OR_CALL, d);
+  r.advance_sites += [AdvanceSite { nid: nid, member: member, site: site }];
+  site
 }
 
 fn join_witness_has_members(f: ir::Function, base_var: integer) -> boolean {
@@ -2143,6 +2274,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     taken_by: r.taken_by,
     taken: [for x in r.taken { x }],
     hosted_in: [for x in r.hosted_in { x }],
+    advance_sites: [for x in r.advance_sites { x }],
     refilled: [for x in r.refilled { x }],
     fields_took: [for x in r.fields_took { x }],
     answer: r.answer,
@@ -2580,6 +2712,11 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         read_into(st, x, ret_temp);
       }
       store_records_shapes::shapes_set_var_result(r, st, x);
+      // A branch arm answering another tuple local for a tuple local: its members.
+      if r.has_tuple_target && is_tuple_local(r, x) {
+        bind_members_of(r, st, r.tuple_target, x);
+        return StepOut { st: st, val: val_null() };
+      }
       val = read_var(st, x);
       npts = val.pts;
       for m in members_of(st, x) {
@@ -2643,7 +2780,11 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       };
       r.refilled = [];
       r.answers_into = if var_name(r, x).starts_with("__ret_") { x } else { -1 };
+      // A bind inside a branch arm is no tail of that arm.
+      outer_has = r.has_tuple_target;
+      r.has_tuple_target = false;
       asg = assign_var(r, v, nid, x, val, val_nid, st);
+      r.has_tuple_target = outer_has;
       r.answers_into = -1;
       if asg == null {
         return null;
@@ -2651,7 +2792,9 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       refilled = [for rf in r.refilled { rf }];
       r.refilled = [];
       s = asg!.st;
+      advanced_members(r, x, val, unspan_nid(val, val_nid), s);
       out_val = asg!.val;
+      mirror_takes_over(r, s, x, val);
       if child_rec {
         hp = store_records_hosted::hosted_place(r, val, "OpChildRec");
         if hp != null {
@@ -2940,6 +3083,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       for fe in r.fn_record {
         if fe.fn_var == g { wv = fe.rec_var; }
       }
+      // A closure a function answered holds the arguments it keeps: calling it reads them, and it
+      // calls a closure kept behind its own.
+      if wv == null { use_var(r, s, g, "a closure call"); }
+      use_points(r, s, g);
       if wv != null {
         for sk in stores_of(store_records_pairs::held_by_called(s, g, wv!)) {
           site = skey_site(sk);

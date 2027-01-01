@@ -1888,6 +1888,22 @@ pub fn tuple_spelling(elems: vector<ir::TypeT>, sep: text) -> text {
   r
 }
 
+// `Data::ensure_tuple_defs`: the `__tuple<…>` record of every tuple `t` holds, inner first.
+pub fn inner_tuple_defs(e: el::El, t: ir::TypeT, pos: ir::Position) {
+  match t {
+    TyTuple { elems } => {
+      for m in elems {
+        inner_tuple_defs(e, m, pos);
+      }
+      _ = tuple_def(e, elems, pos);
+    },
+    TyVector { inner } => inner_tuple_defs(e, inner, pos),
+    TyRefVar { inner } => inner_tuple_defs(e, inner, pos),
+    TyOptional { inner } => inner_tuple_defs(e, inner, pos),
+    _ => {}
+  }
+}
+
 // The synthetic struct a tuple shape is stored as (P189): `__tuple<…>` named by its members'
 // `Type::name`, with members `_0`, `_1`, … in element order — registered in the standard
 // library's source so every file shares it, a member nullable only where its type says so, its
@@ -1908,6 +1924,11 @@ pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> inte
   }
   if d >= 0 {
     return d;
+  }
+  // The tuples inside come first, whoever asks: a member without a record of its own has no
+  // layout, and the field was left out of this one.
+  for t in elems {
+    inner_tuple_defs(e, t, pos);
   }
   d = el::add_def(e, nm, pos, el::DT_STRUCT);
   el::make_global(e, d);

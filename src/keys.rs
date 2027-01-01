@@ -1747,6 +1747,32 @@ pub fn adopt_first_bind_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ADOPT_FIRST_BIND"))
 }
 
+/// `@FR-O-Move` — a local bound from a call through a function value takes over the record the
+/// callee minted, as it does from the direct call ([`adopt_first_bind_enabled`]).  Opt OUT with
+/// `LOFT_NO_FN_VALUE_ADOPTS=1`: the bind copies the answer and releases it, and a reference the
+/// answer holds into itself then names a released record.
+pub fn fn_value_adopts() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_FN_VALUE_ADOPTS"))
+}
+
+/// `@FR-H-RefHome` — an assignment keeps the record a variable had only where the callee builds
+/// its answer in the buffer it is offered, and an answer copied into a field or an element ends
+/// at its own statement.  `LOFT_NO_ANSWER_HOME=1` takes every call for the first and the holder
+/// for the second: no refusal, and the reference names a released record.
+pub fn answer_home() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ANSWER_HOME"))
+}
+
+/// `@FR-H-RefHome` — a copy does not release the answer it was made from where a stored reference
+/// names a record in it (`o.b = lit(1)`).  `LOFT_NO_KEPT_ANSWER=1` lets it: the reference in the
+/// copy names a released record.
+pub fn kept_answer() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_ANSWER"))
+}
+
 /// `@FR-O-Detach` on a moved call (`variants`): a rebind whose call moves the local in
 /// (`t = f@mv(t)`) and copies the answer (the copy arm, `LOFT_NO_ADOPT_FIRST_BIND=1` or a
 /// callee that does not mint) resets the local after the call and copies into a fresh store,
@@ -2191,6 +2217,13 @@ pub fn copy_view_enabled() -> bool {
 pub fn lent_answer_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LENT_ANSWER"))
+}
+
+/// `LOFT_NO_LENT_PARTS=1` — a function that builds a list of parts of its argument answers copies
+/// of them also where the caller only reads it (`@FR-R-LentAnswer`, `src/lent_parts.rs`).
+pub fn lent_parts_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LENT_PARTS"))
 }
 
 /// `LOFT_TRACE_LENT_ANSWER=1` — name each call whose answer is lent, and each one that keeps
@@ -4437,6 +4470,13 @@ pub fn frame_capture_slots() -> bool {
 #[must_use]
 pub fn handed_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
+}
+
+/// `@FR-H-Drop` — `LOFT_NO_ANSWER_HOLDER=1` holds no list a call answers as an owner while a part of
+/// it is read (`f()[0]!.l`): its records run no hook, and one a choice answers is released as the part.
+#[must_use]
+pub fn answer_holder_enabled() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_ANSWER_HOLDER").is_some())
 }
 
 /// `@FR-H-Drop` — `LOFT_NO_COMP_SOURCE_SCOPE=1` leaves the walk of a comprehension over a value no

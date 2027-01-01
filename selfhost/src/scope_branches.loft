@@ -319,7 +319,7 @@ fn adopt_check(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer
   if scope_fn::is_record(vt) || vt is TyVector {
     scope_scan::oracle_guard(s, found[0]!);
   }
-  if binds::adopts_minted_at_bind(b, s.own_ops, f, v, found[0]!) {
+  if binds::adopts_minted_at_bind(b, s.own_ops, f, v, found[0]!, binds::callee_of(b, scope_scan::defs(s, b), found[0]!)) {
     f.variables[v].deferred_first_bind = true;
   }
 }

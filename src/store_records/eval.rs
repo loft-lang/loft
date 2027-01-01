@@ -343,6 +343,13 @@ impl Run<'_> {
                     Self::read_into(&mut st, x0, ret);
                 }
                 self.shapes_value(&mut st, |_, g| vec![g.get_pub(x0)]);
+                // A branch arm answering another tuple local for a tuple local: its members.
+                if let Some(t) = self.tuple_target
+                    && is_tuple_local(&self.data.body(self.d_nr).variables, x0)
+                {
+                    self.bind_members_of(&mut st, t, x0);
+                    return Some((st, Val::null()));
+                }
                 let mut val = Self::read(&st, *x);
                 // A tuple carries its members: handed on, copied or returned, they go with it.
                 for (_, p) in Self::members(&st, *x) {
@@ -1303,7 +1310,7 @@ impl Run<'_> {
         if !matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
             || matches!(val.unspan(), Value::Tuple(_))
             || self.tail_is_tuple(val)
-            || branch_ends_in_tuples(self.data, val)
+            || branch_ends_in_tuples(self.data, function, val)
         {
             return st;
         }
@@ -1329,13 +1336,144 @@ impl Run<'_> {
         val: &Value,
         st: State,
     ) -> Option<(State, Val)> {
+        // A bind inside a branch arm is no tail of that arm.
+        let target = self.tuple_target.take();
         let viewed = self.viewed_members(x, val, &st);
         let st = self.forget_members(x, val, st);
-        let (mut s, out) = self.assign_bound(node, x, val, st)?;
+        let bound = self.assign_bound(node, x, val, st);
+        self.tuple_target = target;
+        let (mut s, out) = bound?;
         for (k, value) in &viewed {
             self.bind(&mut s, *k, value);
         }
+        self.mirror_takes_over(&mut s, x, val);
+        self.advanced_members(x, val, &mut s);
         Some((s, out))
+    }
+
+    /// Each member of tuple local `t` named as the same member of tuple local `from` is.
+    fn bind_members_of(&mut self, st: &mut State, t: u16, from: u16) {
+        let crate::data::Type::Tuple(ms) =
+            self.data.body(self.d_nr).variables.tp(from).base().clone()
+        else {
+            return;
+        };
+        for i in 0..ms.len() {
+            let Ok(i) = u16::try_from(i) else { return };
+            let (Some(k), Some(f)) = (member_key(t, i), member_key(from, i)) else {
+                return;
+            };
+            let value = if st.vars.contains_key(&f) {
+                Self::read(st, f)
+            } else {
+                Val::unknown()
+            };
+            self.bind(st, k, &value);
+        }
+    }
+
+    /// `@FR-L-CapOwn` — a tuple's fn member is released by its mirror (`__tfn_2_0 = t.0`), so from
+    /// that bind on the mirror holds the closure record and the member only names it: held by
+    /// both, a release of the mirror on some paths (`if c { out = t.0 }`) ended the record on none.
+    fn mirror_takes_over(&self, st: &mut State, x: u16, val: &Value) {
+        let Value::TupleGet(t, i) = val.unspan() else {
+            return;
+        };
+        let function = &self.data.body(self.d_nr).variables;
+        let Some(k) = member_key(*t, *i).filter(|_| crate::scopes::is_mirror(function, x)) else {
+            return;
+        };
+        for info in st.stores.values_mut() {
+            if info.live.remove(&k) {
+                info.live.insert(x);
+            }
+            for a in &mut info.alts {
+                if a.remove(&k) {
+                    a.insert(x);
+                }
+            }
+            if let Some(c) = info.cover.as_mut()
+                && c.remove(&k)
+            {
+                c.insert(x);
+            }
+        }
+    }
+
+    /// `p = g#next` takes its tuple through a local of the block that asks for the end
+    /// (`_next_val_1`): each member of `p` names what that local's member does, or null.
+    fn handed_members(&mut self, x: u16, ops: &[Value], st: &mut State) {
+        for op in ops {
+            let Value::Set(step, _) = op.unspan() else {
+                continue;
+            };
+            for i in 0..16 {
+                if (self.member_is_heap(x, i) || self.member_is_fn(x, i))
+                    && let (Some(k), Some(from)) = (member_key(x, i), member_key(*step, i))
+                    && st.vars.contains_key(&from)
+                {
+                    let mut value = Self::read(st, from);
+                    value.pts.insert(Pt::Null);
+                    self.bind(st, k, &value);
+                }
+            }
+        }
+    }
+
+    /// `@FR-G-Own`, `@FR-T-Record` — an advance that answers a tuple hands the consumer each store
+    /// its members hold, fresh, or null once the cursor is exhausted: the member is released by
+    /// whoever took the tuple.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as no store.  A closure
+    /// in a tuple the yield does not hand over (`yield_handed_over`) stays the generator's: the
+    /// member names the cursor's own (`Pt::Param`), and a release of it here is the second one.
+    /// `LOFT_RECORDS_NO_KEPT_ADVANCE=1` reads that member as no store.
+    fn advanced_members(&mut self, x: u16, val: &Value, st: &mut State) {
+        if let Value::Block(b) = val.unspan()
+            && b.name == "next_tuple"
+        {
+            self.handed_members(x, &b.operators, st);
+            return;
+        }
+        let Value::Call(d, args) = val.unspan() else {
+            return;
+        };
+        let function = &self.data.body(self.d_nr).variables;
+        let crate::data::Type::Tuple(elems) = function.tp(x).base() else {
+            return;
+        };
+        if self.data.def(*d).name() != "OpCoroutineNext"
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ADVANCE_MINT").is_some())
+        {
+            return;
+        }
+        if let Some(g) = Self::first_var(args, 0)
+            && matches!(function.tp(g).base(), crate::data::Type::Iterator(item, ..)
+                if !crate::coroutine_layout::yield_handed_over(item))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_KEPT_ADVANCE").is_some())
+        {
+            for i in 0..elems.len().min(16) as u16 {
+                if let Some(k) = member_key(x, i).filter(|_| self.member_is_fn(x, i)) {
+                    let value = Val {
+                        pts: [Pt::Param(g)].into(),
+                        corr: BTreeSet::new(),
+                    };
+                    self.bind(st, k, &value);
+                }
+            }
+        }
+        // A key of its own per member, beside the advance's: the node's address and up.
+        let node = std::ptr::from_ref(val.unspan()) as usize;
+        for (i, tp) in (0u16..).zip(elems) {
+            if let Some(k) = member_key(x, i).filter(|_| crate::data::is_dbref(tp.base())) {
+                let site = self.site_at(node + 1 + usize::from(i), Origin::Call(*d));
+                self.sites[site as usize].advances = Self::first_var(args, 0);
+                let store = Self::fresh(st, site);
+                let value = Val {
+                    pts: [Pt::Store(store), Pt::Null].into(),
+                    corr: [store].into(),
+                };
+                self.bind(st, k, &value);
+            }
+        }
     }
 
     /// `@FR-B-Copy` — a tuple local bound from another one (`__ref_1 = t`, what a destructure
@@ -1460,7 +1598,7 @@ impl Run<'_> {
         if !matches!(lit.unspan(), Value::Tuple(_))
             && matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
             && member_key(x, 15).is_some()
-            && branch_ends_in_tuples(self.data, val)
+            && branch_ends_in_tuples(self.data, function, val)
         {
             let prev = self.tuple_target.replace(x);
             let out = self.eval(val, st);
@@ -3270,6 +3408,19 @@ impl Run<'_> {
                         | crate::data::Type::Character))
     }
 
+    /// The heap members of this generator's tuple locals, released at a stop or not: a frame with
+    /// one is judged at each yield, so that a member the release passes over is a leak there.
+    fn held_members(&self) -> Vec<u16> {
+        let function = &self.data.body(self.d_nr).variables;
+        (0..function.count())
+            .filter(|&v| {
+                !function.is_argument(v)
+                    && matches!(function.tp(v).base(), crate::data::Type::Tuple(elems)
+                        if elems.iter().any(crate::data::holds_dbref))
+            })
+            .collect()
+    }
+
     /// `@FR-H-FreeTwice` — the consumer may stop the generator at this yield, and its frame
     /// then releases what its locals hold (`gen_facts::stopped_frame_release`, the one answer
     /// the code generator's release reads).  That release runs here over a copy of the state,
@@ -3294,7 +3445,8 @@ impl Run<'_> {
             !function.is_argument(v)
                 && matches!(function.tp(v).base(), crate::data::Type::Function(..))
         });
-        if release.is_empty() && !holds_a_closure {
+        let members = self.held_members();
+        if release.is_empty() && members.is_empty() && !holds_a_closure {
             return;
         }
         let before: BTreeSet<Finding> = self.findings.keys().cloned().collect();
@@ -3320,6 +3472,21 @@ impl Run<'_> {
                 ),
                 None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
             };
+        }
+        // `@FR-T-Record` — the stores the members of a tuple local hold.
+        for (v, i) in crate::gen_facts::stopped_members(self.data, self.data.body(self.d_nr)) {
+            let member = Value::TupleGet(v, i);
+            if let Some(d) = crate::gen_facts::stopped_member_cascade(
+                self.data,
+                self.data.body(self.d_nr),
+                (v, i),
+            ) {
+                let keep = stop.clone();
+                stop = self
+                    .eval(&Value::Call(d, vec![member.clone()]), stop)
+                    .map_or(keep, |(s, _)| s);
+            }
+            stop = self.free_op(self.ops.free_ref, &[member], stop);
         }
         // `@FR-G-Call` — the closure a fn local holds, its captures with it.
         let drop_fn = self.data.def_nr("OpDropFnRef");

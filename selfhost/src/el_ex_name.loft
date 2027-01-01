@@ -725,7 +725,10 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     if len(cond) == 0 {
       return ex(test, ir::TyBoolean);
     }
-    return ex(ir::NdInsert { items: cond + [test] }, ir::TyBoolean);
+    // `@FR-E-Is` — the answer is a value wherever one may stand, so the bind of the subject and
+    // the test are one block.  Where a field is captured they lie in the condition itself: the
+    // branch below reads the subject.
+    return ex(el_ir::v_block(cond + [test], ir::TyBoolean, "is"), ir::TyBoolean);
   }
   if len(resolved) == 1 {
     r0 = resolved[0]!;
@@ -1658,7 +1661,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // `parse_var_inner`'s struct arm: inside a struct's own declaration (a field's check or
   // default), a bare name no variable or definition takes is that field of the record `$`
   // (`Var(0)`) — `n: integer assert(n > 0)`.
-  if v < 0 && e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) && el::def_nr(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
+  if v < 0 && e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) && el::def_nr(e, name) < 0 && el::named_fn(e, name) < 0 {
     sfa = attr_nr(el::def(e, e.context), name);
     if sfa >= 0 && el_vars::count(vars) > 0 && el_vars::name_of(vars, 0) == "$" {
       sft = el::def(e, e.context).attributes[sfa]!.typedef[0] ?? ir::TyVoid;
@@ -2611,5 +2614,6 @@ fn receiver_of(key: text) -> text {
   #decreases key.size() - i
   while i < key.size() && (key[i] ?? 'x').is_numeric() { i += 1; }
   n = key[2..i] as integer? ?? 0;
-  key[i..i + n]
+  // (A form of an overload set spells its other parameters behind a `#`.)
+  key[i..i + n].split('#')[0] ?? ""
 }

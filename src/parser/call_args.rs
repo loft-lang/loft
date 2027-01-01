@@ -467,7 +467,13 @@ impl Parser {
                 let asked = self.enum_number_asked;
                 self.enum_number_asked |=
                     self.data.def(d_nr).name().starts_with("Op") && Self::one_plain_enum(types);
+                let outer = self.character_number_asked;
+                self.character_number_asked |= {
+                    let def = self.data.def(d_nr);
+                    def.source == crate::data::STD_SOURCE && def.name().starts_with("Op")
+                };
                 let accepted = self.convert_admitting(&mut actual_code, actual_type, &tp);
+                self.character_number_asked = outer;
                 self.enum_number_asked = asked;
                 accepted
             };

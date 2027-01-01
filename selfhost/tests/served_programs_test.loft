@@ -63,7 +63,7 @@ fn answers(start: text, paths: vector<text>) -> vector<text> {
     println(server);
     return [];
   }
-  parts = r.stdout.split_text("@@@@ ");
+  parts = r.stdout.split("@@@@ ");
   assert(len(parts) == len(paths) + 1, "{r.stdout}{r.stderr}\n{server}");
   [for p in parts if p#index > 0 { p }] + [server]
 }
@@ -89,7 +89,7 @@ fn test_a_page_of_markdown_is_html() {
   ] {
     assert(body.contains(want), "no {want} in\n{body}\n{got[1]}");
   }
-  quotes = len(body.split_text("<blockquote>")) - 1;
+  quotes = len(body.split("<blockquote>")) - 1;
   assert(quotes == 2, "{quotes} block quotes");
   assert(!body.contains("———"), "a dash of three bytes is one dash");
 }

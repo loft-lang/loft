@@ -1,0 +1,150 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F16 — Functions & declarations, part: a statement that does nothing (`@FR-F-Unread`, @C201,
+// loft#3671).  Its value is read by nobody, and its code calls no routine and writes nothing but what
+// the compiler made for it.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_null;
+use scope_pure;
+use diagnostics;
+
+// `Parser::has_no_effect`: does the code of a statement of type `t` only work a value out, with no call of a routine
+// and no write but to variables of its own and the stores it makes?  A value whose release runs an `OpDrop` hook is
+// made to be released, and a statement that is refused already has no type.  Anything not known to be so is no.
+pub fn has_no_effect(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir::TypeT) -> boolean {
+  if el_types::is_unknown(t) || el_types::type_owns(e, t, []) { return false; }
+  made: vector<integer> = [];
+  elsewhere: vector<integer> = [];
+  made_within(e, vars, code, made, elsewhere);
+  quiet(e, vars, code, [for v in made if el_vars::label(vars, v) != "" && !elsewhere.contains(v) { v }])
+}
+
+fn quiet(e: el::El, vars: el_vars::Vars, code: ir::Node, made: const vector<integer>) -> boolean {
+  n = el_ir::unspan(code);
+  mine = match n {
+    NdSet { var: sv, inner: _ } => own(vars, sv),
+    NdCall { def_nr, args } => {
+      df = el::def(e, def_nr);
+      df.name.starts_with("Op") && df.source == el::STD_SOURCE && (scope_pure::reads_only(df.name) || made.contains(named_first(e, args)))
+    },
+    NdCallRef { var: _, args: _ } => false,
+    NdYield { inner: _ } => false,
+    NdParallel { arms: _ } => false,
+    NdReturn { inner: _ } => false,
+    NdTuplePut { var: _, idx: _, inner: _ } => false,
+    NdRawExpr { s: _ } => false,
+    _ => true
+  };
+  if !mine {
+    return false;
+  }
+  for c in el_ir::children(n) {
+    if !quiet(e, vars, c, made) {
+      return false;
+    }
+  }
+  true
+}
+
+// The variables that hold a store `code` makes, a place in one, or a text, in `made`; those that are given a place of
+// the program's, as the name a `match` or a walk gives one is, in `elsewhere`.
+fn made_within(e: el::El, vars: el_vars::Vars, code: ir::Node, made: &vector<integer>, elsewhere: &vector<integer>) {
+  n = el_ir::unspan(code);
+  match n {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpDatabase" {
+        made += [named_first(e, args)];
+      }
+    },
+    NdSet { var: sv, inner } => {
+      to = el_ir::unspan(inner);
+      holds = el_types::base(el_vars::tp(vars, sv)) is TyText || to is NdNull || made.contains(named_first(e, [to]));
+      if holds { made += [sv]; } else { elsewhere += [sv]; }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    made_within(e, vars, c, made, elsewhere);
+  }
+}
+
+// The variable the first of `args` starts from, through the first operand of each operator; -1 for none.
+fn named_first(e: el::El, args: vector<ir::Node>) -> integer {
+  if len(args) == 0 { return -1; }
+  match el_ir::unspan(args[0]!) {
+    NdVar { n } => n,
+    NdCall { def_nr, args: inner } => if el::def(e, def_nr).name.starts_with("Op") { named_first(e, inner) } else { -1 },
+    _ => -1
+  }
+}
+
+// A variable the compiler made, or the one of a comprehension's own loop.
+fn own(vars: el_vars::Vars, v: integer) -> boolean {
+  el_vars::label(vars, v) != "" || el_vars::written_name_of(vars, v).contains("#") || el_vars::was_loop_var(vars, v)
+}
+
+// The name of the call that statement `n` is, for a call lowered in place (`v.map(…)`); "" for any other
+// statement.
+pub fn called_name(e: el::El, n: integer) -> text {
+  match e.p.nodes[n] {
+    SMember { name, call } => if call { name } else { "" },
+    SCall { f: cf } => match e.p.nodes[cf ?? -1] { SName { name } => name, _ => "" },
+    _ => ""
+  }
+}
+
+// `Parser::warn_idle_statement`: statement `n` starts at token `at`.
+pub fn warn(e: el::El, vars: el_vars::Vars, n: integer, at: integer) {
+  meant = write_meant(e, vars, n);
+  hint = if len(meant) == 0 { "" } else { " — write `{meant[1]!}` to change `{meant[0]!}`" };
+  el::diag_warn(e, "dropped-result", at, "this statement does nothing: its value is dropped, and nothing reads it{hint}");
+  diagnostics::fix_last(e.diags, if len(meant) == 0 { "delete the statement, or read its value" } else { "write `{meant[1]!}`" }, "only you know what the statement was meant to do", "functions · @F16");
+}
+
+// `Parser::write_meant`: the place and the write `place == value` or `place + value` was meant as; empty for
+// any other statement.
+fn write_meant(e: el::El, vars: el_vars::Vars, n: integer) -> vector<text> {
+  match e.p.nodes[n] {
+    SBin { at: sign, op, l, r: _ } => {
+      write = if op == "==" { "=" } else if op == "+" { "+=" } else { "" };
+      first = first_sign(e, l, op, sign);
+      place = el_ex_null::source_between(e, el_ex_null::node_start(e, n), first);
+      value = el_ex_null::source_between(e, first + 1, el::past_node(e, n));
+      root = plain_root(place);
+      if write == "" || root == "" || value == "" || value == "a value" || el_vars::var(vars, root) < 0 { [] } else { [place, "{place} {write} {value}"] }
+    },
+    _ => []
+  }
+}
+
+// The first `op` of a run of them (`x + 1 + 2`), whose last stands at `sign`.
+fn first_sign(e: el::El, l: integer, op: text, sign: integer) -> integer {
+  match e.p.nodes[l] {
+    SBin { at: lat, op: lop, l: ll, r: _ } => if lop == op { first_sign(e, ll, op, lat) } else { sign },
+    _ => sign
+  }
+}
+
+// The variable at the head of a place written as one (`p.a`, `v[1]`), "" for other text.
+fn plain_root(place: text) -> text {
+  root = "";
+  headed = true;
+  for c in place {
+    named = c.is_alphanumeric() || c == '_';
+    if !named && c != '.' && c != '[' && c != ']' && c != '!' {
+      return "";
+    }
+    headed = headed && named;
+    if headed {
+      root += c;
+    }
+  }
+  root
+}

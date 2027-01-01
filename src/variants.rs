@@ -1690,6 +1690,56 @@ pub fn fill_value_bodies(data: &mut Data) {
     }
 }
 
+/// Does `d` answer a part of a parameter, by a view every exit of its body could copy instead?
+pub(crate) fn answers_a_part(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    let def_body = data.body(d);
+    !def.returned_ref
+        && def.type_params.is_empty()
+        && !matches!(def_body.code, Value::Null)
+        && copied_record(&def.returned).is_some()
+        && returns_a_parameter(data, d)
+        && retbuf_var(data, d).is_some()
+}
+
+/// Let each of `functions` answer a copy in its return buffer, in its own body
+/// ([`crate::answer_copies`]).  One whose exits cannot all be copied keeps its body, and so does
+/// one that hands on what such a one answers: each counts on the others
+/// ([`Data::copied_answers`]).
+pub(crate) fn copy_in_place(data: &mut Data, functions: &[u32]) {
+    let report = crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report"));
+    data.copied_answers = functions.iter().copied().collect();
+    let masks = loop {
+        let mut masks: Vec<(u32, u64)> = Vec::new();
+        for &d in functions {
+            if !data.copied_answers.contains(&d) {
+                continue;
+            }
+            match value_mask(data, d) {
+                Ok(mask) => masks.push((d, mask)),
+                Err(why) => {
+                    if report {
+                        eprintln!("answer before a release {}: kept, {why}", data.def(d).name);
+                    }
+                }
+            }
+        }
+        if masks.len() == data.copied_answers.len() {
+            break masks;
+        }
+        data.copied_answers = masks.iter().map(|&(d, _)| d).collect();
+    };
+    for (d, mask) in masks {
+        if report {
+            eprintln!(
+                "answer copied before a release {}: @cp{mask}",
+                data.def(d).name
+            );
+        }
+        copy_body(data, d, mask, d);
+    }
+}
+
 /// Give value body `t` its origin `of`'s body, each exit answering a parameter copying it
 /// ([`copy_body`]).
 fn fill_record_value_body(data: &mut Data, t: u32, of: u32) {
@@ -2515,13 +2565,17 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
 fn copies_call_leaf(data: &Data, f: u32, g: u32, args: &[Value]) -> bool {
     let w = retbuf_var(data, f);
     let name = &data.def(f).name;
-    (name.starts_with("__vb_") || name.starts_with("n___lambda"))
+    (name.starts_with("__vb_")
+        || name.starts_with("n___lambda")
+        || data.copied_answers.contains(&f) && data.copied_answers.contains(&g))
         && !data.def(f).is_copied_body()
         && copied_record(&data.def(f).returned).is_some()
         && (!matches!(data.def(f).returned, Type::Optional(_)) || chainable(data, g))
-        && !args
-            .iter()
-            .any(|a| matches!(a.unspan(), Value::Var(x) if Some(*x) == w))
+        // (A callee that answers in the buffer it is handed reads nothing the copy writes.)
+        && (data.copied_answers.contains(&g)
+            || !args
+                .iter()
+                .any(|a| matches!(a.unspan(), Value::Var(x) if Some(*x) == w)))
         && !crate::env_once!(std::env::var_os("LOFT_NO_CALL_LEAF_COPY").is_some())
 }
 
@@ -2567,6 +2621,8 @@ fn chain_targets(
         };
         let target = if g == of {
             v
+        } else if data.copied_answers.contains(&g) {
+            g
         } else if every && chainable(data, g) {
             // The parser files a value body under the source that made the value, so the name
             // is looked up over every definition, not in one source's names.
@@ -2595,7 +2651,8 @@ fn chain_targets(
 }
 
 /// The functions `f`'s body calls that may answer a borrow: itself, or a callee answering an
-/// argument.
+/// argument — one that answers a copy of it in its buffer ([`Data::copied_answers`]) included,
+/// since that buffer has to be `f`'s own.
 fn borrowing_calls(data: &Data, f: u32) -> Vec<u32> {
     let mut calls = Vec::new();
     data.body(f).code.walk(&mut |n| {
@@ -2603,7 +2660,9 @@ fn borrowing_calls(data: &Data, f: u32) -> Vec<u32> {
             && !calls.contains(g)
             && !is_projection(data, *g)
             && data.loft_defined(*g)
-            && (*g == f || crate::use_analysis::may_return_a_borrow(data, *g))
+            && (*g == f
+                || crate::use_analysis::may_return_a_borrow(data, *g)
+                || data.copied_answers.contains(&f) && data.copied_answers.contains(g))
         {
             calls.push(*g);
         }

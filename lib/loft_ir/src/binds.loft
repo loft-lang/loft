@@ -459,6 +459,15 @@ pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   own::label_of(f.variables[v]!).starts_with("_") && !is_value_param_shadow(f, v)
 }
 
+// The prefix of a mirror's name, the fn local a fn member of a tuple local is re-read into
+// (`__tfn_<t>_<i>`, `scope_tuple_fn_mirror`).
+pub MIRROR_PREFIX = "__tfn_";
+
+// Is `v` a mirror of a tuple member?
+pub fn is_mirror(f: ir::Function, v: integer) -> boolean {
+  in_range(f, v) && own::var_label(f, v).starts_with("_") && f.variables[v]!.name.starts_with(MIRROR_PREFIX)
+}
+
 // `@FR-F-ParamValue` (@C198): a value-struct
 // parameter's shadow, `__tp_<name>` of a record type beside the argument `<name>`: the
 // parameter's value under another name, no compiler temporary.  (The image carries no
@@ -2732,20 +2741,29 @@ pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::D
 // callee minted?  `LOFT_NO_ADOPT_FIRST_BIND` unset (`keys::adopt_first_bind_enabled`, default
 // ON), so it is the shape half alone (@PLN164 B1).  The answer holds whichever way the bind is lowered: the
 // adopt takes the callee's store, and the `@FR-R-Switch` off form copies it into one `v` owns.
-// Only a direct call adopts: a fn-ref call's empty deps cannot license it (`@FR-O-Opaque`).
-pub fn adopts_minted_at_bind(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node) -> boolean {
-  binds_the_callees_minted_store(b, ops, f, v, value)
+// A call through a function value is the same call in its other spelling where `callee`, the one
+// function it can hold (`callee_of`), is known: both dispatchers hand it a null record buffer, so it
+// mints what it answers.  Copied and released instead, a reference the answer holds into itself named
+// the released record (`@FR-H-RefHome`).  An unknown one declines (`@FR-O-Opaque`).
+pub fn adopts_minted_at_bind(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node, callee: integer?) -> boolean {
+  binds_the_callees_minted_store(b, ops, f, v, value, callee)
 }
 
-// A direct call to a loft-defined
+// A call to a loft-defined
 // callee returning exactly its promoted buffer, bound to a plain local that is not that buffer.
 // A `-> S?` return is read by its nullability marker, never by a missing arm (`@FR-N-Shape`).
-fn binds_the_callees_minted_store(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+fn binds_the_callees_minted_store(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node, callee: integer?) -> boolean {
   match value {
-    NdSpan { pos: _, inner } => binds_the_callees_minted_store(b, ops, f, v, inner),
+    NdSpan { pos: _, inner } => binds_the_callees_minted_store(b, ops, f, v, inner, callee),
     NdCall { def_nr, args } => binds_the_minted_store_of_call(b, ops, f, v, def_nr, args),
+    NdCallRef => callee != null && fn_value_adopts() && binds_the_minted_store_of_call(b, ops, f, v, callee!, []),
     _ => false,
   }
+}
+
+// `keys::fn_value_adopts`: `LOFT_NO_FN_VALUE_ADOPTS=1` copies the answer and releases it.
+fn fn_value_adopts() -> boolean {
+  len(env_variable("LOFT_NO_FN_VALUE_ADOPTS")) == 0
 }
 
 // The `Call` arm of `binds_the_callees_minted_store`, a function of its own: written inline, the
@@ -3167,6 +3185,13 @@ pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
   match unspan_node(value) {
     NdBlock { block } => {
       ops = block[0]!.operators;
+      if block[0]!.name == "ncr" && len(ops) > 0 {
+        // A discharge whose temporary took the store of a record written out.
+        held = match unspan_node(ops[-1]!) { NdVar { n } => n, _ => -1 };
+        if held >= 0 && in_range(f, held) && f.variables[held]!.join_moved {
+          return true;
+        }
+      }
       if block[0]!.name != "ncc" {
         return a_statement_binds_a_moved_join(f, ops);
       }
@@ -3402,6 +3427,36 @@ pub const HANDED: text = "handed_closure";
 // Is `a`, an argument of a call through a value, the callee's from the call on?
 pub fn is_handed(a: ir::Node) -> boolean {
   match a { NdSpan { inner } => is_handed(inner), NdBlock { block } => block[0]!.name == HANDED, _ => false }
+}
+
+// The closures a function of parameter types `params` takes, as a mask, where it answers one
+// (`closures_taken`).
+pub fn closures_taken(params: vector<ir::TypeT>, answer: ir::TypeT) -> integer {
+  mask = 0;
+  if base(answer) is TyFunction {
+    for p in params {
+      if p#index <= 62 && base(p) is TyFunction {
+        mask += 1 << p#index;
+      }
+    }
+  }
+  mask
+}
+
+// The closures a call of the function value `w` takes, as a mask, where it answers one.
+pub fn taken_through(f: ir::Function, w: integer) -> integer {
+  match base(tp(f, w)) {
+    TyFunction { args, result } => {
+      // A `&` parameter picks a body of its own (`Data::store_text_instance`).
+      for p in args {
+        if base(p) is TyRefVar {
+          return 0;
+        }
+      }
+      closures_taken(args, result)
+    },
+    _ => 0
+  }
 }
 
 // The arguments a call through a value hands over, as a parameter mask.
@@ -4294,7 +4349,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
       rb.base = call_base!;
       return rb;
     }
-    if !return_adopts_fresh_store(b.data.definitions[callee!]!) && !adopts_minted_at_bind(b, own_ops, f, v, value) {
+    if !return_adopts_fresh_store(b.data.definitions[callee!]!) && !adopts_minted_at_bind(b, own_ops, f, v, value, callee) {
       rb.arm = "R2b";
       rb.rec = own::heap_def_nr_bare(shape)!;
       return rb;
@@ -4351,7 +4406,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
         // `@FR-B-RefType-Return` — a place call (`-> &S`) bound into a local that keeps its deps
         // is a view, as at a first bind: its witness takes no store from it.
         && !(cd.returned_ref && !owned_r && !has_no_deps(tp))
-        && !adopts_minted_at_bind(b, own_ops, f, v, value) {
+        && !adopts_minted_at_bind(b, own_ops, f, v, value, callee) {
       rb.arm = "R2b";
       rb.rec = record;
       return rb;

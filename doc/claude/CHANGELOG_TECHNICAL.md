@@ -10,6 +10,101 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A closure lent to a tuple local is a view (loft#3699, loft#3704)
+
+A fn member of a tuple local has a mirror that releases the closure (`scopes::tuple_fn_mirror`).  Two kinds of closure
+are not the local's to release: one that a fn parameter stands for (`t = (f, 4)`), which the caller releases, and one in
+a tuple that a generator yields and keeps (`yield_handed_over` answers no), which the generator releases at its next
+step.  `lenders_of` follows the writes of a member, through names, other tuples and a choice, and where each of them
+gives a lent closure the mirror depends on the lenders.  A member that is lent a closure on one path and given one of
+its own on another is taken as before (loft#3374).  `LOFT_NO_LENT_MEMBER=1` is the bisect step.  In the generator a yielded
+answer (`yield mk(i)`, `yield (made(i), i)`) is bound to a local first (`name_yielded_answers`), so its closure has a name
+that lets go of it.  A generator stopped early gives back a closure local that a rebind compared with itself
+(`gen_facts::stopped_fn_locals`; `LOFT_NO_STOP_REBOUND_FN=1`).  The store records name
+the generator as the owner of such a member (`advanced_members`; `LOFT_RECORDS_NO_KEPT_ADVANCE=1`), so a release by the
+consumer is a wrong end.
+
+### A tuple's members are written to one element (loft#3684)
+
+`(E-Place)`, both halves.  `parser::place_follow` followed the place of each member's write by itself, so a member written
+ahead of the call that moves the list went to the index as it was written and the later ones to the element.  The write is
+followed as one now (`place_follow::tuple_writes`): one position, the values that may move the list ahead of every
+write, then the writes.  `scopes::tuple_slots` says what a tuple's write comes apart in, for this pass and for
+`scopes::place_turn`, and covers the members written in steps or through a name of their own (a list, a hash, a function,
+a record that may be absent); a write of another shape is left whole.  Port: `scope_tuple_slots`, `el_place_fixup`.
+`LOFT_NO_PLACE_FOLLOW=1` is the bisect step.
+
+### A closure out of a tuple names the record it holds (loft#3441)
+
+`(L-CapOwn)`, both halves.  A tuple's fn member is released by a mirror of it (`scopes::tuple_fn_mirror`), and a mirror's
+type names no closure record.  The walks that ask which records an answer hands out (`captured_record`,
+`possible_records`, `arm_value_delivers_record`, `returned_closure_records`, the writes through a link) read the type, so
+a member was taken to hold none.  They ask `given_to` now: what the tuple was written with, through other tuples, names
+and arms.  `LOFT_NO_MEMBER_RECORDS=1` is the bisect step.  The store records read a tuple local that one arm answers as
+they read a tuple literal, and take the mirror as the holder of the member's record, so that the cell is clean there and
+is reported with the cure off.
+
+### A tuple's write runs its place once (loft#3681)
+
+`(E-Once)`, both halves.  A tuple is written member by member, each write with a copy of the place, and only the last
+index had a name.  `place_turn::turned_tuple` takes what the place starts at, its indices and its tests ahead of the
+value and lets every member's write read the same temps (`tuple_elem_index_set`, `tuple_field_set_via_assign`; the
+turned block is `tuple_set_in_turn`).  The port wrote the members through one held address; it builds the front end's
+shape now.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.
+
+### A `!` in a place is tested ahead of the value (loft#3316)
+
+`(E-Asgn)`, both halves.  `Parser::record_place_turn` gives the indices of a place their turn up to the first `!`, which
+is a block of its own; behind it nothing moved.  `turn_copied_place` and `turned_slot_write` now also take a place that
+goes through a `!`, a `?` or the pick of a slot that may be absent.  The indices go into temps, each test runs ahead of
+the value on the element those temps name (`presence_test`), and the place is found again behind the value, as the value
+may move the list.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.
+
+### The slot an insert opens for a tuple is set to its defaults (loft#3696)
+
+Both halves.  `insert_at` handed `OpInsertVector` the row `type_info` has, and a tuple has none there, so
+`insert_vector_element` left the slot as the move had left it: the bytes of the element now one further on.  A hash
+written over them (`OpReplaceKeyed`) released that element's hash.  The row is `append_elem_tp`'s, the one an append of
+the same tuple uses.
+
+### The call a one-line lambda opens with fills its buffer (loft#3692)
+
+`(O-Buffer)`, both halves.  The buffer's clear on entry is wrapped around the body's first statement, so where that
+statement is the call the tail's local is bound from, `nrvo_collapse_tail_set` saw no bind and the call kept a buffer
+nobody releases.  The statement is taken out of the wrapper while the collapse reads the body.  Calls that bind the local
+with other statements between them are each handed the buffer, and what an earlier exit binds is not counted as a bind that
+reaches the tail.  In the port the lambda's buffer was looked up by the name it had taken over from that local
+(`lambda_exits`), which no attribute has.  `LOFT_NO_COLLAPSE_BEHIND_CLEAR=1` is the bisect step.
+
+### A lambda's early exit leaves the buffer to its tail (loft#3319)
+
+`(F-Ret)`.  The Rust half was cured with the buffer a lambda waits for (loft#3312) and had no guard.  In the port a
+lambda with an early exit through the buffer and a tail local bound to a call (`r = f(3); r`) handed that call a buffer of
+its own, which nobody released: `collapse_tail_calls` is the fast path of `nrvo_collapse_tail_set`.
+
+### A list without a name is held whole while a part of it is read (loft#3287)
+
+`(H-Drop)`, both halves.  `for x in f()[0]!.l` binds the list `f` answers to a temporary (`__ref_p2_N`), which views the
+call's buffer.  The release pass asked no temporary for its hooks; one that views nothing but call buffers is an owner
+like a local the program wrote (`Function::holds_answer`).  A choice, a block, a `!` or a `??` hands the list on out of
+several buffers and had no such temporary, so the loop's source was released as the list it is a part of; it gets one
+where every dep of the list is a buffer that holds a list whole (`Parser::delivering_buffers`).
+`LOFT_NO_ANSWER_HOLDER=1` holds none.
+
+### `lost-write` follows a jump to the loop it belongs to (loft#3649, the warning)
+
+`(B-Copy)`, both halves.  `PathLive` read every loop inside an expression as a way back to the copy, so one
+`"{[for d in ds { d.n }]}"` after a write kept it quiet.  A jump is now counted from the loops of the statement
+itself, and only one that leaves the statement asks what is read where it lands.  No program of the suite, the examples,
+the libraries and the consumers' sources (6644 files) gets a new warning.
+
+### An instance made inside another gets its caller's text buffer (loft#3658)
+
+`(G-Mono)`, `(O-Buffer)`: `right<text>` is made while the body of `left<text>` is, before `left` has its hidden `&text`
+parameter, so the call of `left` in it stayed one argument short.  Such a call is noted as it is made
+(`Parser::unbuffered_calls`) and completed when the instances are settled, by the code that already does so for a caller
+parsed ahead of its callee (`patch_tret_caller`).  Loft in loft completed them already (`el_tret::tret_instances`).
+
 ### The walk census compares two compilers, not today's sources with a table (@PLN241)
 
 `scripts/walk_census.py` gives the self-hosted compiler's entry programs, as they are in the tree, to the loft of the

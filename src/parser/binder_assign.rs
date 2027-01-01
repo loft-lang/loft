@@ -60,6 +60,32 @@ impl Parser {
         }
     }
 
+    /// `@FR-B-Declare` (@C221) — `x: T = …` declares a variable, so it is refused where a local
+    /// `x` still exists (`v`, made before this left-hand side: below `made`).  Read as a write to
+    /// that local it would give it the new type without a word, whatever its own type had promised
+    /// (loft#3668).  A parameter, a loop variable and a pattern capture have their own refusal,
+    /// [`Self::refuse_binder_assign`]; a `&` parameter has none, and is refused here.  Asked on pass 1: pass 2 knows
+    /// every local before its bind.
+    pub(crate) fn refuse_redeclared_local(&mut self, v: u16, made: u16, pos: &Position) -> bool {
+        if !self.first_pass
+            || v >= made
+            || self.bind_after_end.is_some_and(|(ended, _)| ended == v)
+            || self.binder_assign_refused(v, "=")
+            || (self.vars.is_argument(v) && self.vp_binder(v).is_none())
+        {
+            return false;
+        }
+        let name = crate::variables::author_spelling(self.vars.written_name(v));
+        crate::diagnostic_at!(
+            self.lexer,
+            pos,
+            Level::Error,
+            "`{name}` is declared already and still exists here: write `{name} = …` to change it, \
+             or give the new variable a name of its own"
+        );
+        true
+    }
+
     fn refuse_capture_assign(&mut self, name: &str, pos: &Position) {
         crate::diagnostic_at!(
             self.lexer,

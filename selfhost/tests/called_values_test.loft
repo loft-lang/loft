@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what values become that cross a file, a closure, a cast or a format.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// Values that cross a file, a delivery, a closure, a cast, a format or a log, on both backends.
+fn test_what_values_become() { called::part_holds("calls_values", 32, 0, 2); }
+fn test_what_values_become_too() { called::part_holds("calls_values", 32, 1, 2); }
