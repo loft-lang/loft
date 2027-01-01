@@ -137,7 +137,7 @@ jobs:
   self-compile:
     name: self-compile.yml
     needs: [which, rest]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !contains(needs.which.outputs.kept, 'rest') }}
     uses: ./.github/workflows/self-compile.yml
 
   # ── beside them, a few jobs at a time ──

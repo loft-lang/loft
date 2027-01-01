@@ -80,7 +80,7 @@ jobs:
           ulimit -v 14000000
           set -o pipefail
           mkdir -p target
-          make self-compile ARGS="${{ inputs.tool || 'cgen' }} ${{ inputs.self_source == false && '' || '--self' }}" | tee target/self-compile.txt
+          make self-compile ARGS="${{ inputs.tool || 'cgen' }} ${{ format('{0}', inputs.self_source) != 'false' && '--self' || ' ' }}" | tee target/self-compile.txt
       - name: Upload proof log
         if: always()
         uses: actions/upload-artifact@v4
