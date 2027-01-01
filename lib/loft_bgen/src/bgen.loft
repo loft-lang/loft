@@ -3402,6 +3402,8 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
         // scope pass wrapped with its preamble answers `Void` as its statements do: the yielded
         // value is the generator's element, the type the parser converted it to (`@FR-G-Yield`).
         TyVoid => step,
+        // (So is a tuple with such a member: sized by its parts, the function counted for nothing.)
+        TyTuple { elems: _ } => if (base(step) is TyTuple) { step } else { t },
         _ => t,
       };
       size = frame::width(value_tp, true);

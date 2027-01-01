@@ -6,7 +6,8 @@
 // a keyed member is that keyed list.
 //
 // Axes this file MOVES:  the place (an element, an item of `+=`, an `insert`, a local bound before, an element
-//                        behind `!`); the member (a short lambda, a name of two definitions, a list for a hash).
+//                        behind `!`); the member (a short lambda, a name of two definitions, a list for a hash);
+//                        a function that is an item itself.
 // Axes it HOLDS FIXED:   the tuple has two members, the first a number.
 //
 // @falsified-at: c9aacebd8 — loft in loft: refused ("Cannot infer type for lambda parameter", "has 2 definitions").
@@ -16,12 +17,12 @@
 
 struct K { k: text, n: integer }
 struct Named { log: text }
-struct Q { l: vector<(integer, hash<K[k]>)>, f: vector<(integer, fn(integer) -> integer)>, p: vector<(integer, integer)> }
+struct Q { l: vector<(integer, hash<K[k]>)>, f: vector<(integer, fn(integer) -> integer)>, p: vector<(integer, integer)>, g: vector<fn(integer) -> integer> }
 
 fn one(n: integer) -> integer { n }
 fn two(n: integer) -> integer { n * 2 }
 fn two(v: Named) -> (integer, integer) { v.log += "v"; (8, 9) }
-fn made() -> Q { Q { l: [(1, [K { k: "a", n: 1 }])], f: [(1, one)], p: [(1, 2)] } }
+fn made() -> Q { Q { l: [(1, [K { k: "a", n: 1 }])], f: [(1, one)], p: [(1, 2)], g: [one] } }
 
 fn test_an_element() {
   q = made();
@@ -40,6 +41,13 @@ fn test_an_item_added() {
   q.l += [(4, [K { k: "b", n: 5 }])];
   assert("{q.f[0]!.1(3)} {q.f[1]!.1(3)} {q.f[2]!.1(3)}" == "3 4 6", "got {q.f[0]!.1(3)} {q.f[1]!.1(3)} {q.f[2]!.1(3)}");
   assert("{q.l[0]!.1["a"]!.n} {q.l[1]!.1["b"]!.n}" == "1 5", "got {q.l[0]!.1["a"]!.n} {q.l[1]!.1["b"]!.n}");
+}
+
+fn test_a_function_added() {
+  q = made();
+  q.g += [|x| { x + 1 }];
+  q.g += [two];
+  assert("{q.g[0]!(3)} {q.g[1]!(3)} {q.g[2]!(3)}" == "3 4 6", "got {q.g[0]!(3)} {q.g[1]!(3)} {q.g[2]!(3)}");
 }
 
 fn test_an_insert() {

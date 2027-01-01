@@ -10,6 +10,7 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_ex_base;
+use el_ex_if;
 use el_ex_object;
 use el_expressions;
 
@@ -35,7 +36,7 @@ pub fn tuple_place_write(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT
     if stored == null || e.first_pass {
       return stored;
     }
-    return el_ir::v_block([el_ir::v_set(tmp, val)] + writes_of(stored!, name), ir::TyVoid, name);
+    return el_ir::v_block([el_ir::v_set(tmp, el_ex_if::convert_tuple_nulls(e, val, vt, held))] + writes_of(stored!, name), ir::TyVoid, name);
   }
   td = el_types::tuple_def_of(e, elems);
   if td < 0 || el_types::is_open_instance(e, td) {

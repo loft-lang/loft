@@ -4118,6 +4118,34 @@ fn literal_hint_member(e: el::El, m: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// The item `it` of a list whose elements are `want`.  A tuple literal reads the declared element as its
+// expected type (`tuple_hint_type`), so a lambda, an empty or a keyed `[…]` among its members knows what
+// it builds — `[(1, [])]`, `q.f += [(2, |x| { x + 1 })]`.  The same of an item that is a lambda or a
+// function's name itself, unless the caller said already what is asked of it.
+pub fn item_for(e: el::El, vars: el_vars::Vars, it: integer, want: ir::TypeT) -> Ex {
+  kept_node = vars.expect_node;
+  kept = ex(ir::NdNull, vars.expect);
+  kept_lambda = vars.lambda_node;
+  kept_hint = ex(ir::NdNull, vars.lambda_hint);
+  if vars.lambda_node != it && el_types::base(want) is TyFunction && (e.p.nodes[it] is SLambda || e.p.nodes[it] is SName) {
+    vars.lambda_node = it;
+    vars.lambda_hint = el_types::base(want);
+  }
+  if e.p.nodes[it] is STupleLit {
+    placed = if el_types::base(want) is TyTuple { el_types::base(want) } else { tuple_literal_hint(e, want) };
+    if !(placed is TyVoid) {
+      vars.expect_node = it;
+      vars.expect = placed;
+    }
+  }
+  x = el_ex_assign::expression(e, vars, it);
+  vars.expect_node = kept_node;
+  vars.expect = kept.tp;
+  vars.lambda_node = kept_lambda;
+  vars.lambda_hint = kept_hint.tp;
+  x
+}
+
 // The expected type a declared result or parameter `tp` gives a tuple literal: the members as the
 // record stores them, so a literal of `S` in a `S?` member is built as its tagged slot, as it is
 // for a declared local.  Void for a type that is no tuple.

@@ -805,7 +805,8 @@ fn breaks(n: ir::Node) -> boolean {
 // `slot_alias::range_slot_aliases`: a range loop's variable shares its index's slot where both
 // are one kind, the variable is set only by the iterator and the index is written by no body
 // statement — and neither has its address taken.  `LOFT_NO_LOOP_VAR_ALIAS=1` keeps every copy;
-// `LOFT_TRACE_LOOP_VAR_ALIAS=1` names each pair, and each loop that keeps its copy with the reason.
+// `LOFT_TRACE_LOOP_VAR_ALIAS=1` names each pair, and each loop that keeps its copy with the reason,
+// where `fname` names the function.
 pub fn range_aliases(code: ir::Node, f: ir::Function, ops: Ops, fname: text) -> vector<Alias> {
   if env_variable("LOFT_NO_LOOP_VAR_ALIAS") != null {
     return [];
@@ -823,7 +824,7 @@ pub fn range_aliases(code: ir::Node, f: ir::Function, ops: Ops, fname: text) -> 
     vl = f.variables[lv];
     vi = f.variables[ix];
     why = alias_declined(code, lp, lv, ix, vl, vi, out, ops);
-    if env_variable("LOFT_TRACE_LOOP_VAR_ALIAS") != null {
+    if fname != "" && env_variable("LOFT_TRACE_LOOP_VAR_ALIAS") != null {
       said = if why == "" { "shares {name_or_number(f, ix)}" } else { "declined — {why}" };
       eprintln("loop-var-alias: {fname} {name_or_number(f, lv)} {said}");
     }

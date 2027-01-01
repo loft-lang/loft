@@ -1024,18 +1024,18 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   // `ensure_io_type`, on both passes: a narrow integer's row registered before the read's own.
   el_ex_literal::io_rows(e, dense);
   // A text is read into a work text, any other value into a fresh `_read_N`.
-  tmp = if rt is TyText { el_vars::work_text(vars) } else { el_vars::create_unique(vars, "read", rt) };
+  tmp = if dense is TyText { el_vars::work_text(vars) } else { el_vars::create_unique(vars, "read", rt) };
   if e.first_pass {
     return ex(ir::NdNull, rt);
   }
   row = if whole8 { el_schema::schema_type(e, "integer") } else if forced == 1 || forced == 2 || forced == 4 { el_schema::io_int_part(e, spec, forced) } else { match dense { TyInteger { spec: sp } => el_schema::int_part(e, sp, el::NONE, false), _ => el_schema::content_type(e, dense) } };
-  nl = el_convert::null_of(e, rt);
+  nl = el_convert::null_of(e, dense);
   if row < 0 || nl == null {
     el::refuse(e, "a file read of a value with no byte layout: {type_kind(rt)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   read = el::cl(e, "OpReadFile", [ir::NdVar { n: fv }, el::cl(e, "OpCreateStack", [ir::NdVar { n: tmp }]), n_code, ir::NdInt { n: row }]);
-  ops: vector<ir::Node> = if rt is TyText { [] } else { [el_ir::v_set(tmp, nl!)] };
+  ops: vector<ir::Node> = if dense is TyText { [] } else { [el_ir::v_set(tmp, nl!)] };
   ex(el_ir::v_block(ops + [read, ir::NdVar { n: tmp }], rt, "reading file"), rt)
 }
 

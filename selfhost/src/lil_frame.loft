@@ -127,7 +127,7 @@ pub fn view(b: ir::Bundle, st: const bgen_image::Stream, d: integer, args_base: 
     }
     k += 3;
   }
-  same = if def.code[0] == null { [] } else { scope::range_aliases(def.code[0]!, def.variables, scope::ops_of(b), def.name) };
+  same = if def.code[0] == null { [] } else { scope::range_aliases(def.code[0]!, def.variables, scope::ops_of(b), "") };
   out: vector<Local> = [];
   arg_at = 0;
   for v in vars {

@@ -1671,7 +1671,8 @@ pub fn arm_takes_record(e: el::El, tp: ir::TypeT, joined: ir::TypeT) -> boolean 
   el_types::base(tp) is TyTuple || (own_d >= 0 && own_d != el_ex_tuple::record_tuple_def(e, joined))
 }
 
-fn convert_tuple_nulls(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::TypeT) -> ir::Node {
+// The tuple literal `code` with each bare `null` in it the null of the member of `to` it goes to.
+pub fn convert_tuple_nulls(e: el::El, code: ir::Node, from: ir::TypeT, to: ir::TypeT) -> ir::Node {
   fe = match el_types::base(from) { TyTuple { elems } => elems, _ => return code };
   te = match el_types::base(to) { TyTuple { elems } => elems, _ => return code };
   items = match el_ir::unspan(code) { NdTuple { items: its } => its, _ => return code };
