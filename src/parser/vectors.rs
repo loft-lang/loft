@@ -841,6 +841,7 @@ impl Parser {
         // non-zero, a sign, a variant.  `i < len(v) && v[i] == x` is the guard `if` already
         // trusts, written as one condition.
         let facts = self.assume_condition(code, !is_or);
+        let left_names = self.names_of_left_operand(is_or);
         let mut second_code = Value::Null;
         let mut parent_tp = Type::Unknown(0);
         let second_pos = *self.lexer.peek_pos();
@@ -893,6 +894,7 @@ impl Parser {
         {
             second_code = self.cl("OpEqBool", &[second_code, Value::Boolean(true)]);
         }
+        self.names_of_both_operands(left_names, &mut second_code, is_or);
         *code = v_if(
             code.clone(),
             if is_or {

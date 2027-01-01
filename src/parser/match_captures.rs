@@ -2038,6 +2038,7 @@ impl Parser {
         }
         let mut test = Value::Null;
         let at = self.lexer.peek().position;
+        self.names_for_body = true;
         let tp = self.expression(&mut test);
         self.convert_condition_at(&mut test, &tp, "the filter of a loop", Some(&at));
         self.refuse_negated_captures();
@@ -2087,13 +2088,91 @@ impl Parser {
         {
             bl.operators.splice(0..0, captures.bindings);
         }
-        for (name, old) in &captures.aliases {
+        for (name, old) in captures.aliases.iter().rev() {
             if let Some(old_nr) = old {
                 self.vars.set_name(VarName::written(name), *old_nr);
             } else {
                 self.vars.remove_name(VarName::written(name));
             }
         }
+    }
+
+    /// `@FR-E-Is` — the fields the left operand of `and` binds are bound where it holds, which is
+    /// before the right one runs (`a is V { f } and f > 3`): taken here and handed back with the
+    /// right operand's own by [`Self::names_of_both_operands`].  Beside an `or` they are refused,
+    /// as beside a `??`:
+    /// what follows it also runs where the test does not hold.
+    pub(crate) fn names_of_left_operand(&mut self, is_or: bool) -> IsCaptures {
+        if is_or {
+            self.refuse_names_beside("or");
+        }
+        self.take_is_captures()
+    }
+
+    /// The right operand `right` has been read: it runs behind the binds of `left`, and the names
+    /// of both stand for what follows the condition.
+    pub(crate) fn names_of_both_operands(
+        &mut self,
+        left: IsCaptures,
+        right: &mut Value,
+        is_or: bool,
+    ) {
+        if is_or {
+            self.refuse_names_beside("or");
+        } else if !self.first_pass && !self.is_neg_captures.is_empty() {
+            let names: Vec<&str> = self.is_neg_captures.iter().map(|(n, _)| &**n).collect();
+            let names = names.join(", ");
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`is not … {{ {names} }}` cannot stand behind `and` — it binds its fields where the \
+                 condition fails, and that is also where the other side of the `and` fails.  Nest \
+                 the tests, or write the condition the other way round with `is` and its fields \
+                 for the body"
+            );
+        }
+        if !left.bindings.is_empty() {
+            let mut bound = left.bindings;
+            bound.push(std::mem::replace(right, Value::Null));
+            *right = Value::Insert(bound);
+        }
+        let twice = left
+            .aliases
+            .iter()
+            .find(|(n, _)| self.is_capture_aliases.iter().any(|(m, _)| m == n));
+        if let Some((name, _)) = twice
+            && !self.first_pass
+        {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{name}` is bound twice in one condition — use a `match`, which names a field \
+                 itself: `match (a, b) {{ (V {{ {name} }}, V {{ {name}: other }}) => …, _ => … }}`"
+            );
+        }
+        let mut names = left.aliases;
+        names.append(&mut self.is_capture_aliases);
+        self.is_capture_aliases = names;
+    }
+
+    /// The fields bound by a test on either side of `op`, an `or` or a `??`, are refused.
+    pub(crate) fn refuse_names_beside(&mut self, op: &str) {
+        if self.first_pass || self.is_capture_aliases.is_empty() {
+            return;
+        }
+        let names: Vec<&str> = self
+            .is_capture_aliases
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect();
+        let names = names.join(", ");
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "a field capture cannot be combined with `{op}` — `{{ {names} }}` is bound only where \
+             its test holds, and what stands behind the `{op}` also runs where it does not.  Nest \
+             the tests, or use a `match`"
+        );
     }
 
     fn push_is_capture_var(
@@ -2128,10 +2207,15 @@ impl Parser {
         let names: Vec<&str> = arm.fields.iter().map(|(n, _)| n.as_str()).collect();
         let captured = names.join(", ");
         let is_kw = if negated { "is not" } else { "is" };
-        if ["and", "or", "&&", "||"]
+        let joined = ["and", "or", "&&", "||"]
             .iter()
-            .any(|op| self.lexer.peek_token(op))
-        {
+            .any(|op| self.lexer.peek_token(op));
+        // What a guard binds is the arm's, and what stands beside `and` or `or` is asked there
+        // (`names_of_left_operand`).
+        if !negated && (joined || self.lexer.peek_token("=>")) {
+            return;
+        }
+        if joined {
             let subject = match stable_subject.unspan() {
                 Value::Var(v) if !self.vars.label(*v).starts_with('_') => {
                     self.vars.name(*v).to_string()
@@ -2223,8 +2307,8 @@ impl Parser {
 /// What the `is V { f }` of a condition binds for the body behind it: each name with the variable
 /// it hid, and the reads that fill them.
 pub(crate) struct IsCaptures {
-    aliases: Vec<(String, Option<u16>)>,
-    bindings: Vec<Value>,
+    pub(super) aliases: Vec<(String, Option<u16>)>,
+    pub(super) bindings: Vec<Value>,
 }
 
 struct IsVariantArm {

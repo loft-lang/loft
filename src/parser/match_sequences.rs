@@ -262,7 +262,9 @@ impl Parser {
             let mut guard_opt = if self.lexer.has_token("if") {
                 let at = *self.lexer.pos();
                 let mut guard = Value::Null;
-                let gt = self.in_guard(|p| p.outside_cursor_mode(|p| p.expression(&mut guard)));
+                let gt = self.in_guard(&mut guard, |p, g| {
+                    p.outside_cursor_mode(|p| p.expression(g))
+                });
                 self.record_guard(&guard, at);
                 if !self.first_pass && gt != Type::Boolean {
                     self.convert_condition_at(&mut guard, &gt, "a guard", Some(&at));
@@ -1978,7 +1980,7 @@ impl Parser {
             let guard_opt = if self.lexer.has_token("if") {
                 let at = *self.lexer.pos();
                 let mut g = Value::Null;
-                let gt = self.in_guard(|p| p.expression(&mut g));
+                let gt = self.in_guard(&mut g, |p, g| p.expression(g));
                 self.record_guard(&g, at);
                 if !self.first_pass && gt != Type::Boolean {
                     diagnostic!(

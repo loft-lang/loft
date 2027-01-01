@@ -2528,6 +2528,9 @@ pub struct Parser {
     /// Drained by `parse_if` and prepended to the if-body so they only
     /// execute when the discriminant matches.
     pub(crate) is_capture_bindings: Vec<Value>,
+    /// `@FR-E-Is` — the expression read next is a condition whose body sees the fields its tests
+    /// bind.  Anywhere else the names of `a is V { f } and …` end with the expression.
+    pub(crate) names_for_body: bool,
     /// Deferred `(field_name, var_nr)` captures from `expr is not Variant { field }`.
     pub(crate) is_neg_captures: Vec<(String, u16)>,
     /// Deferred field-binding statements from `expr is not Variant { field }`.
@@ -3506,6 +3509,7 @@ impl Parser {
             assign_rhs_link: false,
             assign_target_taken: false,
             is_capture_bindings: Vec::new(),
+            names_for_body: false,
             is_neg_captures: Vec::new(),
             is_neg_capture_bindings: Vec::new(),
             is_neg_capture_pos: None,

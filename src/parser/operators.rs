@@ -3777,6 +3777,9 @@ impl Parser {
                     operator,
                     &op_pos,
                 );
+                if operator == "??" {
+                    self.refuse_names_beside("??");
+                }
                 let right_fact = std::mem::take(&mut self.operand_fact);
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
                 self.warn_compared_with_itself(operator, code);

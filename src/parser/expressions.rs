@@ -1633,7 +1633,12 @@ impl Parser {
         // argument, a group or a statement inside that operand is an expression of its own: it
         // reads none of the `&` (a plain bind there copies), and takes none of it away.
         let amp_outside = std::mem::take(&mut self.amp_pending);
+        let for_body = std::mem::take(&mut self.names_for_body);
         let result = self.expression_inner(val);
+        if !for_body && !self.is_capture_aliases.is_empty() {
+            let names = self.take_is_captures();
+            self.place_is_captures(names, &mut Value::Null);
+        }
         self.amp_pending = amp_outside;
         self.leave_depth();
         result
@@ -2192,6 +2197,7 @@ impl Parser {
         let cond_at = self.lexer.peek().position;
         // `@FR-F-Target-Pos` — a condition is no destination (as `parse_if_expecting`'s).
         let outer_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
+        self.names_for_body = true;
         let cond_tp = self.expression(&mut cond);
         self.expected = outer_expected;
         self.in_control_head = outer_head;

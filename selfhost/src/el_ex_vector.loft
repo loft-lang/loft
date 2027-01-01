@@ -2470,16 +2470,42 @@ pub fn constant(i: ir::Node) -> boolean {
   }
 }
 
+// `@FR-E-Is` — the names both operands of `and` bind stand for what follows the condition, `left`
+// in front; those beside an `or`, and those an `is not` behind `and` binds, are refused.
+fn names_of_both(e: el::El, vars: el_vars::Vars, left: vector<el_vars::CaptureAlias>, is_or: boolean, past: integer) {
+  if is_or {
+    el_ex_name::refuse_names_beside(e, "or", vars.is_aliases, past);
+  } else if !e.first_pass && len(vars.is_neg_captures) > 0 {
+    names = [for n in vars.is_neg_captures { n.name }].join(", ");
+    el::diag_error(e, past, "`is not … {{ {names} }}` cannot stand behind `and` — it binds its fields where the condition fails, and that is also where the other side of the `and` fails.  Nest the tests, or write the condition the other way round with `is` and its fields for the body");
+  }
+  twice = [for n in left if len([for m in vars.is_aliases if m.name == n.name { 1 }]) > 0 { n.name }];
+  if !e.first_pass && len(twice) > 0 {
+    name = twice[0]!;
+    el::diag_error(e, past, "`{name}` is bound twice in one condition — use a `match`, which names a field itself: `match (a, b) {{ (V {{ {name} }}, V {{ {name}: other }}) => …, _ => … }}`");
+  }
+  vars.is_aliases = left + vars.is_aliases;
+}
+
 // `Parser::boolean_operator`: both operands are truthiness positions (`convert_condition`, which
 // leaves a boolean as it is); `a && b` is `if a { b } else { false }` and `a || b` is
 // `if a { true } else { b }`, a `boolean?` right operand made definite by `== true` (truthiness
 // coerces null to false, @C73), the result a boolean on both passes.  An operand of another type
 // is refused by name.
 pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: integer) -> Ex {
-  was_cap_ok = vars.capture_ok;
-  alias_mark = len(vars.is_aliases);
-  vars.capture_ok = false;
+  // `@FR-E-Is` — the fields the left operand of `and` binds are bound where it holds, before the
+  // right one runs, and both operands' names reach what the condition guards.
+  for_body = vars.capture_ok;
+  vars.capture_ok = true;
   a = el_ex_assign::expression(e, vars, l);
+  vars.capture_ok = false;
+  left_binds = vars.is_bindings;
+  left_names = vars.is_aliases;
+  vars.is_bindings = [];
+  vars.is_aliases = [];
+  if is_or {
+    el_ex_name::refuse_names_beside(e, "or", left_names, el::past_node(e, l) + 1);
+  }
   if a.tp is TyVoid {
     el_ex_binary::no_left_value(e, l, if is_or { "||" } else { "&&" });
     return ex(ir::NdNull, ir::TyBoolean);
@@ -2487,16 +2513,15 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   // `@FR-N-Guard`: the right operand runs where the left one decided it — `a && b` where `a`
   // holds, `a || b` where it fails — and reads with what that side proves.
   facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);
-  vars.capture_ok = was_cap_ok;
+  vars.capture_ok = true;
   b = el_ex_assign::expression(e, vars, r);
   vars.capture_ok = false;
   forget_facts(vars, facts);
-  if !was_cap_ok && len(vars.is_aliases) > alias_mark {
-    for lai in rev(alias_mark..len(vars.is_aliases)) {
-      lal = vars.is_aliases[lai]!;
-      el_vars::restore_name(vars, lal.name, lal.nr);
-    }
-    vars.is_aliases = vars.is_aliases[0..alias_mark];
+  names_of_both(e, vars, left_names, is_or, el::past_node(e, r));
+  if !for_body {
+    el_ex_name::end_names(vars, vars.is_aliases);
+    vars.is_aliases = [];
+    vars.is_bindings = [];
   }
   // `@FR-E-Truthy`: an operand with a `?` is its presence (a vector by `OpNot(OpVectorIsNull)`, a
   // record by its reference, a text by `OpConvBoolFromText`); one without is refused.
@@ -2532,6 +2557,9 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   second = b.code;
   if b.tp is TyOptional {
     second = el::cl(e, "OpEqBool", [second, ir::NdBoolean { b: true }]);
+  }
+  if len(left_binds) > 0 {
+    second = ir::NdInsert { items: left_binds + [second] };
   }
   code = if is_or {
     el_ir::v_if(a.code, ir::NdBoolean { b: true }, second)

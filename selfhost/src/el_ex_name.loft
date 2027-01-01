@@ -570,10 +570,69 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   ex(read!, ft)
 }
 
-// Does a body, or a condition it cannot be combined with, follow the last arm of an `is`?
+// Does `and` or `or` follow the last arm of an `is`?
+fn joined_captures(e: el::El, arm: integer) -> boolean {
+  e.p.src[el::past_node(e, arm)] is AndAnd | KwAnd | OrOr | KwOr
+}
+
+// Does a body, the arm of a guard, or an operator of a condition follow the last arm of an `is`?
 fn follows_captures(e: el::El, arm: integer) -> boolean {
-  next = e.p.src[el::past_node(e, arm)];
-  next is LBrace | AndAnd | KwAnd | OrOr | KwOr
+  joined_captures(e, arm) || e.p.src[el::past_node(e, arm)] is LBrace | FatArrow
+}
+
+// `@FR-E-Is` — an expression that hands the names its tests bind to the body behind it: the test
+// itself, and the operators of a condition, which ask it of their operands.
+pub fn hands_names_on(n: syntax::Syn) -> boolean {
+  match n {
+    SIs => true,
+    SBin { op } => op == "&&" || op == "and" || op == "||" || op == "or",
+    _ => false
+  }
+}
+
+// `@FR-E-Is` — the fields bound by a test on either side of `op`, an `or` or a `??`, are refused:
+// what stands behind it also runs where the test does not hold.
+pub fn refuse_names_beside(e: el::El, op: text, names: vector<el_vars::CaptureAlias>, past: integer) {
+  if e.first_pass || len(names) == 0 {
+    return;
+  }
+  bound = [for n in names { n.name }].join(", ");
+  el::diag_error(e, past, "a field capture cannot be combined with `{op}` — `{{ {bound} }}` is bound only where its test holds, and what stands behind the `{op}` also runs where it does not.  Nest the tests, or use a `match`");
+}
+
+// The names the tests of a condition bind, `n` an operand of it.
+pub fn bound_names(e: el::El, n: integer) -> vector<el_vars::CaptureAlias> {
+  match e.p.nodes[n] {
+    SIs { caps, negated } => if negated { [] } else { [for c in caps { el_vars::CaptureAlias { name: c, nr: -1 } }] },
+    SBin { op, l, r } => if op == "??" || hands_names_on(e.p.nodes[n]) { bound_names(e, l) + bound_names(e, r) } else { [] },
+    _ => []
+  }
+}
+
+// The names of `names` stand for what they named before the tests that bound them.
+pub fn end_names(vars: el_vars::Vars, names: vector<el_vars::CaptureAlias>) {
+  for al in rev(names) {
+    el_vars::restore_name(vars, al.name, al.nr);
+  }
+}
+
+// `@FR-P-Guard` — the guard of a match arm.  The fields an `is V { f }` in it takes are bound where
+// it holds, and their names end with the arm: added to `names`, which the arm gives back.
+pub fn guard_expr(e: el::El, vars: el_vars::Vars, guard: integer, names: &vector<el_vars::VarName>) -> Ex {
+  vars.capture_ok = true;
+  g = el_ex_assign::expression(e, vars, guard);
+  vars.capture_ok = false;
+  el_ex_if::refuse_negated_captures(e, vars, guard);
+  for al in vars.is_aliases {
+    names += [el_vars::VarName { name: al.name, nr: al.nr }];
+  }
+  vars.is_aliases = [];
+  if len(vars.is_bindings) > 0 {
+    held = ir::NdInsert { items: vars.is_bindings + [ir::NdBoolean { b: true }] };
+    vars.is_bindings = [];
+    return ex(el_ir::v_if(g.code, held, ir::NdBoolean { b: false }), g.tp);
+  }
+  g
 }
 
 // `Parser::parse_is_variant`: `x is [not] V1 [{ f }] | V2 [{ f }] …`, the variant test of
@@ -585,7 +644,6 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     el::refuse(e, "an `is` with no subject");
     return ex(ir::NdNull, ir::TyBoolean);
   }
-  capture_ok = vars.capture_ok;
   vars.capture_ok = false;
   arm_quals: vector<text> = [];
   arm_names: vector<text> = [];
@@ -625,7 +683,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   x = el_ex_assign::expression(e, vars, ie!);
   if e.first_pass && el_types::is_unknown(x.tp) {
     // loft#2326.
-    if captures && capture_ok {
+    if captures {
       for bf0 in first_caps {
         ci0 = bf0.find(":");
         bf = if ci0 != null { bf0[ci0! + 1..] } else { bf0 };
@@ -646,12 +704,12 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   stp = el_types::peel_link(x.tp);
   sd = el_ex_match::struct_enum_of(e, stp);
   en = if sd >= 0 { sd } else if el_convert::plain_enum(stp) { match stp { TyEnum { n } => n, _ => -1 } } else { -1 };
-  if captures && !e.first_pass && len(arms) > 0 && len(arm_tests[-1]!) > 0 && len(arm_caps_list[-1]!) > 0 && !follows_captures(e, arms[-1]!) {
+  if captures && !e.first_pass && len(arms) > 0 && len(arm_caps_list[-1]!) > 0 && !follows_captures(e, arms[-1]!) {
     bvn = arm_names[-1]!;
     bcaps = arm_caps_list[-1]!.join(", ");
     b_kw = if negated { "is not" } else { "is" };
     el::diag_error(e, el::past_node(e, arms[-1]!), "`{{ {bcaps} }}` after `{b_kw} {bvn}` is the field-capture list, not the body — a block has to follow it. Write `{b_kw} {bvn} {{ {bcaps} }} {{ … }}`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression");
-  } else if captures && sd >= 0 && !capture_ok && len(arm_names) > 0 && len(first_caps) > 0 {
+  } else if captures && sd >= 0 && negated && len(arms) > 0 && len(first_caps) > 0 && joined_captures(e, arms[-1]!) {
     if e.first_pass || sd > e.context {
       lvn = arm_names[-1]!;
       raw_last = arm_caps_list[-1]!;

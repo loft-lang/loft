@@ -1235,6 +1235,74 @@ fn open_guard_captures(w: VW, b: ir::Bundle, cond: ir::Node) {
   }
 }
 
+// Is `held` the side of a condition that binds fields and then asks more of them: an insert whose
+// last entry is the rest of the condition?  One that ends in a plain `true` only binds.
+fn binds_before_more(held: ir::Node) -> boolean {
+  match scope_fn::unspan(held) {
+    NdInsert { items } => {
+      n = len(items);
+      n > 1 && !(scope_fn::unspan(items[n - 1]) is NdBoolean) && len([for s in items if s#index + 1 < n && scope_fn::unspan(s) is NdSet { 1 }]) > 0
+    },
+    _ => false
+  }
+}
+
+fn holds_bind_before_more(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { cond, t, f } => binds_before_more(t) || holds_bind_before_more(cond) || holds_bind_before_more(t) || holds_bind_before_more(f),
+    NdCall { args } => len([for a in args if holds_bind_before_more(a) { 1 }]) > 0,
+    _ => false
+  }
+}
+
+// `@FR-B-Disturb`, `@FR-E-Is` — a condition that binds fields and then runs more (`a is V { l } and
+// change(a)`) is walked in the order it is evaluated: the test, the binds, what stands behind them.
+// Read as one step, a change behind the bind was no change to `l`, and the body read the new value.
+// The binds are views of the frame the `if` stands in, which its body is walked under; every other
+// condition is one step.
+fn walk_condition_ids(w: VW, cache: VWCache, b: ir::Bundle, cond: ir::Node, idt: scope_link_reaim::IdTree) {
+  uid = scope_link_reaim::unwrap_id(cond, idt);
+  kids = uid.kids;
+  match scope_fn::unspan(cond) {
+    NdIf { cond: test, t: held, f: other } if holds_bind_before_more(cond) && len(kids) > 2 => {
+      walk_condition_ids(w, cache, b, test, kids[0]!);
+      if binds_before_more(held) {
+        held_uid = scope_link_reaim::unwrap_id(held, kids[1]!);
+        match scope_fn::unspan(held) {
+          NdInsert { items } => {
+            last = len(items) - 1;
+            walk_block_ids(w, cache, b, items[0..last], held_uid.kids);
+            // What a change in the rest asks for — a copy of a field read after it — is written
+            // in front of the rest, behind the binds.
+            walk_operand_ids(w, cache, b, items[last]!, if last < len(held_uid.kids) { held_uid.kids[last]! } else { scope_link_reaim::empty_id_tree() });
+          },
+          _ => {}
+        }
+      } else {
+        walk_operand_ids(w, cache, b, held, kids[1]!);
+      }
+      walk_operand_ids(w, cache, b, other, kids[2]!);
+    },
+    NdCall { def_nr, args } if holds_bind_before_more(cond) && ir_same_read::pure(b, ir::NdCall { def_nr: def_nr, args: [] }) => {
+      for a in args {
+        walk_condition_ids(w, cache, b, a, if a#index < len(kids) { kids[a#index]! } else { scope_link_reaim::empty_id_tree() });
+      }
+    },
+    _ => {
+      leaf_id(w, cache, b, cond, -1);
+      open_guard_captures(w, b, cond);
+    }
+  }
+}
+
+// An operand of a condition, the statement a capture's copy is written in front of.
+fn walk_operand_ids(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node, idt: scope_link_reaim::IdTree) {
+  outer = w.keeps.at;
+  w.keeps.at = idt.id;
+  walk_condition_ids(w, cache, b, n, idt);
+  w.keeps.at = outer;
+}
+
 // One arm's statements, `uid` the id of `arm` under its spans.
 fn walk_arm_body(w: VW, cache: VWCache, b: ir::Bundle, arm: ir::Node, uid: scope_link_reaim::IdTree) {
   match arm {
@@ -1270,9 +1338,8 @@ fn walk_if_arm(w: VW, cache: VWCache, b: ir::Bundle, raw_br: ir::Node, arm_i: in
 fn walk_if_ids(w: VW, cache: VWCache, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node, uid: scope_link_reaim::IdTree) {
   outer_tail = w.wb.in_set_tail;
   w.wb.in_set_tail = false;
-  leaf_id(w, cache, b, cond, -1);
+  walk_condition_ids(w, cache, b, cond, if len(uid.kids) > 0 { uid.kids[0]! } else { scope_link_reaim::empty_id_tree() });
   w.wb.in_set_tail = outer_tail;
-  open_guard_captures(w, b, cond);
   before = snap(w);
   binds_before = if w.reaim.on { scope_link_reaim::clone_binds(w.reaim.binds) } else { [] };
   ends: vector<Snap> = [];

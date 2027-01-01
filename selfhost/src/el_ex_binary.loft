@@ -100,7 +100,12 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   }
   vars.capture_ok = false;
   if op == "??" {
-    return coalesce(e, vars, l, r);
+    x = coalesce(e, vars, l, r);
+    el_ex_name::refuse_names_beside(e, "??", el_ex_name::bound_names(e, l) + el_ex_name::bound_names(e, r), el::past_node(e, r));
+    el_ex_name::end_names(vars, vars.is_aliases);
+    vars.is_aliases = [];
+    vars.is_bindings = [];
+    return x;
   }
   if (op == "==" || op == "!=") && amp_operand(e, l) >= 0 && amp_operand(e, r) >= 0 {
     return identity_compare(e, vars, at, op, amp_operand(e, l), amp_operand(e, r));

@@ -1338,6 +1338,8 @@ pub fn expression(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // left operand); the node's own token otherwise (a `match`, an `if`, a literal start there).
   first = el_ex_null::node_start(e, n);
   e.at = if first > 0 { first } else { e.p.nodes[n].at };
+  // `@FR-E-Is`: the names of a binding test reach the body through an `and` alone.
+  vars.capture_ok = vars.capture_ok && el_ex_name::hands_names_on(e.p.nodes[n]);
   x = expression_node(e, vars, n);
   e.at = outer;
   if e.telling && !e.first_pass { tell_node(e, vars, n, x.tp); }

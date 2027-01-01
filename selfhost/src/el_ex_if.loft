@@ -330,7 +330,7 @@ pub fn place_captures(vars: el_vars::Vars, bindings: vector<ir::Node>, aliases: 
       _ => {}
     }
   }
-  for al in aliases {
+  for al in rev(aliases) {
     el_vars::restore_name(vars, al.name, al.nr);
   }
   b

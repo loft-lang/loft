@@ -327,12 +327,28 @@ impl Parser {
     /// `@FR-P-Guard` — read an arm's guard, which stands between the pattern and the `=>` that
     /// seals the pattern's names.  A `match` inside the guard seals arms of its own, so the outer
     /// arm's names are kept out of its reach.  What the guard binds is no part of the pattern.
-    pub(super) fn in_guard<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+    /// The fields an `is V { f }` in it takes (`@FR-E-Is`) are bound where the guard holds, and
+    /// their names end with the arm, as the pattern's do.
+    pub(super) fn in_guard(
+        &mut self,
+        guard: &mut Value,
+        read: impl FnOnce(&mut Self, &mut Value) -> Type,
+    ) -> Type {
         self.pattern_names.clear();
         let held = std::mem::take(&mut self.pattern_binds_pending);
-        let r = read(self);
+        self.names_for_body = true;
+        let tp = read(self, guard);
         self.pattern_binds_pending = held;
-        r
+        self.refuse_negated_captures();
+        let names = self.take_is_captures();
+        self.pattern_binds_pending.extend(names.aliases);
+        if !names.bindings.is_empty() {
+            let mut bound = names.bindings;
+            bound.push(Value::Boolean(true));
+            let test = std::mem::replace(guard, Value::Null);
+            *guard = v_if(test, Value::Insert(bound), Value::Boolean(false));
+        }
+        tp
     }
 
     /// Parse an optional `if <expr>` guard clause.
@@ -340,7 +356,7 @@ impl Parser {
         if self.lexer.has_token("if") {
             let at = *self.lexer.pos();
             let mut guard_code = Value::Null;
-            let guard_type = self.in_guard(|p| p.expression(&mut guard_code));
+            let guard_type = self.in_guard(&mut guard_code, |p, g| p.expression(g));
             self.record_guard(&guard_code, at);
             if !self.first_pass && guard_type != Type::Boolean {
                 diagnostic!(

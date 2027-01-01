@@ -1718,6 +1718,49 @@ impl ViewWalk<'_> {
         }
     }
 
+    /// `@FR-B-Disturb`, `@FR-E-Is` — a condition that binds fields and then runs more (`a is V { l }
+    /// and change(a)`) is walked in the order it is evaluated: the test, the binds, what stands
+    /// behind them.  Read as one step, a change behind the bind was no change to `l`, and the body
+    /// read the new value.  The binds are views of the frame the `if` stands in, which its body is
+    /// walked under; every other condition is one step, as before.
+    fn walk_condition(&mut self, cond: &Value) {
+        match cond.unspan() {
+            Value::If(test, held, other) if holds_bind_before_more(cond) => {
+                self.walk_condition(test);
+                match held.unspan() {
+                    Value::Insert(ops) if binds_before_more(held) => {
+                        let (last, binds) = ops.split_last().expect("a bind and the rest");
+                        self.walk_block(binds);
+                        // What a change in the rest asks for — a copy of a field read after it —
+                        // is written in front of the rest, behind the binds.
+                        self.walk_operand(last);
+                    }
+                    _ => self.walk_operand(held),
+                }
+                self.walk_operand(other);
+            }
+            Value::Call(d, args)
+                if holds_bind_before_more(cond)
+                    && crate::same_read::pure(self.data, &Value::Call(*d, Vec::new())) =>
+            {
+                for a in args {
+                    self.walk_condition(a);
+                }
+            }
+            _ => {
+                self.leaf(cond);
+                self.open_guard_captures(cond);
+            }
+        }
+    }
+
+    /// An operand of a condition, the statement a capture's copy is written in front of.
+    fn walk_operand(&mut self, operand: &Value) {
+        let outer = self.enter_statement(operand);
+        self.walk_condition(operand);
+        self.leave_statement(outer);
+    }
+
     /// An `if`: the condition, then each arm from the state before the `if`, then the state
     /// either path leaves.
     #[expect(
@@ -1726,8 +1769,7 @@ impl ViewWalk<'_> {
     )]
     fn walk_if(&mut self, cond: &Value, t: &Value, e: &Value) {
         // The condition is evaluated before either branch and is not part of one.
-        self.leaf(cond);
-        self.open_guard_captures(cond);
+        self.walk_condition(cond);
         // The arms are ALTERNATIVES (`(B-Disturb)` holds per path), so each starts from
         // the views open before the `if`, and a rebind in one arm does not end a view
         // the other arm binds.  What is open or shaken afterwards is what EITHER path
@@ -4579,6 +4621,24 @@ fn written_value<'v>(stmt: &'v Value, data: &Data) -> Option<(&'v Value, Option<
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Is `held` the side of a condition that binds fields and then asks more of them: an insert
+/// whose last entry is the rest of the condition?  One that ends in a plain `true` only binds.
+fn binds_before_more(held: &Value) -> bool {
+    matches!(held.unspan(), Value::Insert(ops) if ops.len() > 1
+        && ops.last().is_some_and(|l| !matches!(l.unspan(), Value::Boolean(_)))
+        && ops[..ops.len() - 1].iter().any(|s| matches!(s.unspan(), Value::Set(_, _))))
+}
+
+fn holds_bind_before_more(n: &Value) -> bool {
+    match n.unspan() {
+        Value::If(c, t, f) => {
+            binds_before_more(t) || [c, t, f].iter().any(|k| holds_bind_before_more(k))
+        }
+        Value::Call(_, args) => args.iter().any(holds_bind_before_more),
+        _ => false,
     }
 }
 

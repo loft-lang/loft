@@ -960,7 +960,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         ug: ir::Node? = null;
         if guard != null {
-          g = el_ex_assign::expression(e, vars, guard!);
+          g = el_ex_name::guard_expr(e, vars, guard!, aliases);
           if !e.first_pass && !(g.tp is TyBoolean) && !el_types::is_unknown(g.tp) {
             el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
           }
@@ -1706,7 +1706,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         }
         tg: ir::Node? = null;
         if guard != null {
-          tgx = el_ex_assign::expression(e, vars, guard!);
+          tgx = el_ex_name::guard_expr(e, vars, guard!, arm_names);
           if !e.first_pass && !(tgx.tp is TyBoolean) && !el_types::is_unknown(tgx.tp) {
             el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, tgx.tp)}");
           }
@@ -2266,7 +2266,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         }
         ug: ir::Node? = null;
         if guard != null {
-          g = el_ex_assign::expression(e, vars, guard!);
+          g = el_ex_name::guard_expr(e, vars, guard!, arm_names);
           if !e.first_pass && !(g.tp is TyBoolean) && !el_types::is_unknown(g.tp) {
             el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
           }
@@ -3101,7 +3101,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           }
           ag: ir::Node? = null;
           if guard != null {
-            agx = el_ex_assign::expression(e, vars, guard!);
+            agx = el_ex_name::guard_expr(e, vars, guard!, arm_names);
             if !e.first_pass && !(agx.tp is TyBoolean) {
               agx = el_ex_pattern::condition(e, vars, agx, "a guard", el_ex_null::node_start(e, guard!)) ?? agx;
             }
@@ -3246,7 +3246,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         // A guard is tested after the pattern, the arm's bindings made in its own block
         // (`match_guard`); a guarded arm covers no length, and a guarded `_` is its guard alone.
         if guard != null {
-          g = el_ex_assign::expression(e, vars, guard!);
+          g = el_ex_name::guard_expr(e, vars, guard!, names);
           if !e.first_pass && !(g.tp is TyBoolean) {
             g = el_ex_pattern::condition(e, vars, g, "a guard", el_ex_null::node_start(e, guard!)) ?? g;
           }

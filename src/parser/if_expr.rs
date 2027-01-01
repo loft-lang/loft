@@ -310,6 +310,7 @@ impl Parser {
         // `@FR-F-Target-Pos` — a condition is no destination: a literal in it is text, never a
         // value the enclosing return position builds (`if t != "" {…}` in a `-> SqlText` body).
         let outer_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
+        self.names_for_body = true;
         let tp = self.expression(&mut test);
         self.expected = outer_expected;
         let cond_fact = std::mem::take(&mut self.operand_fact);
