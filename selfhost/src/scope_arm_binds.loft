@@ -21,6 +21,7 @@ use ir_pass_tree;
 use scope_backings;
 use scope_fn;
 use scope_move_elide;
+use scope_tuple_members;
 
 struct Arms {
   append: integer,
