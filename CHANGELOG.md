@@ -1319,6 +1319,10 @@ variant only.  It is given now for a number, text, character, boolean, decimal o
 takes, a value or range inside an earlier range, and the same in a tuple, a record or a variant's fields.  The
 message names the pattern: `an earlier arm already takes `2..=4`` (loft#3669).
 
+**The answer of `f(x) is A | B` can be stored.**  A test for several variants was right in a condition, and
+wrong where its answer was bound or stored while the value tested was a call or an item: `ok = false;
+ok = f(x) is A | B` stayed `false`, a list got `null`, and a new local stopped the compiler (loft#3691).
+
 **A list taken out of a field and cut to a part leaves the field alone.**  After
 `cut = way.steps`, the line `cut = cut[1..2]` also shortened `way.steps`, and
 `cut += way.steps[1..2]` also lengthened it, with no message.  Both now change only `cut`, as every

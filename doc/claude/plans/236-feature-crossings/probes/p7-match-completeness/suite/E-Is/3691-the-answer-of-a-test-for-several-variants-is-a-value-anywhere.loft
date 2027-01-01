@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3691, `@FR-E-Is` — `e is A | B` answers a boolean wherever a value may stand, also where `e` is no
+// plain place and is so reduced into a local of the compiler's first.
+//
+// The subject a call, a call in a call, an element and a field; the answer bound to a new local, to one
+// that has a value, to a typed one and to a field, as an item, an argument, an answer, an operand, a
+// default and an arm; `is not`; in a loop, where each round reduces the subject again; once per test.
+//
+// HOLDS: the answer is that of the one variant the subject holds.
+// CHANNEL: the asserts, on both backends and through both halves of loft in loft.
+// RECEIPT: refused on main @ eae5f7867a ("`o = …` binds nothing"); without the arm of a branch the bind
+// to a new local stops the compiler there, a second value is `false` and an item `null`.
+
+enum E { A { n: integer }, B { b: vector<integer> }, C, S { inner: E } }
+struct H { e: E, v: vector<E>, on: boolean }
+struct Count { calls: integer }
+
+fn peel(e: E) -> E { match e { S { inner } => peel(inner), _ => e } }
+fn counted(c: Count, e: E) -> E { c.calls += 1; peel(e) }
+fn as_int(b: boolean) -> integer { if b { 1 } else { 0 } }
+fn answers(e: E) -> boolean { peel(e) is A | B }
+fn answers_late(e: E) -> boolean { on = true; r = peel(e) is C | S; on && r }
+
+fn test_a_local_takes_the_answer() {
+  e = S { inner: B { b: [2] } };
+  x = peel(e) is A | B;
+  y: boolean = peel(S { inner: C }) is A | B;
+  z = (peel(e) is not A | B);
+  assert(x && !y && !z, "{x} {y} {z}");
+  w = len("{e}") == 0;
+  assert(!w, "a first value: {w}");
+  w = peel(e) is A | B;
+  assert(w, "a local that had a value: {w}");
+  w = peel(peel(e)) is C | S | A;
+  assert(!w, "three names: {w}");
+}
+
+fn test_the_answer_is_stored() {
+  e = S { inner: A { n: 1 } };
+  v = [peel(e) is A | B, peel(e) is B | C];
+  assert("{v}" == "[true,false]", "{v}");
+  h = H { e: e, v: [A { n: 1 }, C], on: peel(e) is A | B };
+  assert(h.on, "{h.on}");
+  h.on = h.v[1]! is A | B;
+  assert(!h.on && (h.e is A | S), "{h.on}");
+  v += [h.v[0]! is C | A];
+  assert(len(v) == 3 && v[2]!, "{v}");
+}
+
+fn test_the_answer_is_used() {
+  e = S { inner: B { b: [2, 3] } };
+  assert(as_int(peel(e) is A | B) == 1 && answers(e) && !answers_late(e), "an argument and an answer");
+  o = if answers(e) { peel(e) is C | S } else { true };
+  m = match e { S { inner } => peel(inner) is B | C, _ => false };
+  n: boolean? = null;
+  assert(!o && m && (n ?? (peel(e) is A | B)), "{o} {m}");
+  assert("{peel(e) is A | B}" == "true" && (peel(e) is A | B) == m, "a text and a comparison");
+}
+
+fn test_each_round_reduces_the_subject_once() {
+  c = Count { calls: 0 };
+  found = "";
+  for e in [A { n: 1 }, S { inner: B { b: [4] } }, C, S { inner: C }] {
+    hit = counted(c, e) is A | B;
+    found += if hit { "y" } else { "n" };
+  }
+  assert(found == "yynn" && c.calls == 4, "{found} {c.calls}");
+}
