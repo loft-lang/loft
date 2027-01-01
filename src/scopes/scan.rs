@@ -1033,6 +1033,11 @@ impl Scopes<'_> {
                 }
             }
             Value::Call(d_nr, args) => {
+                if let Some(turned) =
+                    super::place_turn::turned_removal(std::slice::from_ref(val), function, data)
+                {
+                    return self.scan(&Value::Insert(turned), function, data);
+                }
                 // loft#1510 / D-heap-4 — an IN-PLACE literal rebuild (`parse_object`'s
                 // in-place arm) reaches the scan as a bare `OpDatabase` on the local, never
                 // as a `Set`, so the owner witness would keep naming the store this clears

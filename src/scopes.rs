@@ -167,6 +167,7 @@ mod owner_handover;
 mod par_safety;
 mod pass_handover;
 mod place_turn;
+pub(crate) use place_turn::KEYED_REMOVAL;
 mod placed_facts;
 mod returned_build;
 pub(crate) use placed_facts::*;

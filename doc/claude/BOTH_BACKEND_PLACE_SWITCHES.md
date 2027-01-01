@@ -75,6 +75,10 @@ too: `v.rows[i(v)]![j(v)] = made(v)`.  A tuple's members all read the temps of o
 the indices again.  A local the value writes is
 `fix_place_before_value`'s, which no switch turns off.
 
+**`LOFT_NO_REMOVAL_PATH_ONCE=1`** (`@FR-E-Once`) leaves the path of a removal by key written at each place that
+names it, `coll` and the lookup beside it: an index in it that runs a call runs twice, and once more for each
+release of a generator the record holds (`scopes::place_turn::turned_removal`).
+
 **`LOFT_NO_PLACE_HOLDER=1`** (`@FR-B-View`, parse time) types the name a write's place is bound to
 (`mk().y[1] = [9]`) without the temp that holds the call's answer.  The name views that
 temp (`Parser::held_answer`) otherwise; without it the scope pass releases the answer twice

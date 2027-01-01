@@ -17,7 +17,7 @@
 
 use super::args::{
     held_bind_at, held_element, lift_indices, may_move_here, moves_an_argument, receiver_type,
-    runs_a_call,
+    runs_a_call, unchecked,
 };
 use super::tuple_slots::{each_slot, first_write, index_in_place, is_tuple_write, slots};
 use super::{DisturbedParams, Scopes};
@@ -242,6 +242,10 @@ pub(super) fn turned_slot_write(
             "tuple_set_in_turn",
             turned_tuple(&bl.operators, function, data, disturbed)?,
         ),
+        KEYED_REMOVAL => (
+            "keyed_removal_in_turn",
+            turned_removal(&bl.operators, function, data)?,
+        ),
         _ => return None,
     };
     Some(Block {
@@ -249,6 +253,81 @@ pub(super) fn turned_slot_write(
         operators,
         ..bl.clone()
     })
+}
+
+/// The block of a removal by key whose record holds a generator: the release of its frames, the removal.
+pub(crate) const KEYED_REMOVAL: &str = "keyed_removal";
+
+/// `@FR-E-Once`, `@FR-Col-Remove` — the statements of `coll[key] = null`, the removal last: it names the
+/// path to the collection beside the record the key finds in it, and the release of the generators that
+/// record holds ahead of it names both again.  An index in the path that runs a call is taken into a temp
+/// ahead of them all, and with it every index and test of the path where the key runs a call too.
+/// `None` where nothing runs twice.  `LOFT_NO_REMOVAL_PATH_ONCE=1` runs it at each name.
+pub(super) fn turned_removal(
+    ops: &[Value],
+    function: &mut Function,
+    data: &Data,
+) -> Option<Vec<Value>> {
+    let (removal, release) = ops.split_last()?;
+    let Value::Call(d, args) = removal.unspan() else {
+        return None;
+    };
+    let [path, record, _] = args.as_slice() else {
+        return None;
+    };
+    if *d != data.def_nr("OpHashRemove")
+        || crate::env_once!(std::env::var_os("LOFT_NO_REMOVAL_PATH_ONCE").is_some())
+    {
+        return None;
+    }
+    let keys = match record.unspan() {
+        Value::Call(_, found) if found.first().map(Value::unspan) == Some(path.unspan()) => {
+            found[1..].to_vec()
+        }
+        _ => return None,
+    };
+    let key_runs = keys.iter().any(|k| runs_a_call(k, data));
+    if !runs_a_call(&unchecked(path, data), data) && (release.is_empty() || !key_runs) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut held = path.clone();
+    lift_indices(
+        &mut held,
+        &mut out,
+        function,
+        data,
+        (key_runs, key_runs),
+        &mut at_temp,
+    );
+    if runs_a_call(&unchecked(&held, data), data) {
+        return None;
+    }
+    // (A path that stays as written is left alone: replaced by itself behind its span, it would be met again.)
+    let mut once = Vec::new();
+    if held.unspan() != path.unspan() {
+        once.push((path.unspan().clone(), held));
+    }
+    if !release.is_empty() {
+        for key in keys.iter().filter(|k| runs_a_call(k, data)) {
+            let tp = Scopes::operand_value_type(key, function, data)?;
+            let temp = at_temp(function, &tp);
+            out.push(v_set(temp, key.clone()));
+            once.push((key.unspan().clone(), Value::Var(temp)));
+        }
+    }
+    for op in ops {
+        let mut op = op.clone();
+        for (written, held) in &once {
+            op.map_nodes(&mut |n| {
+                if n.unspan() == written {
+                    *n = held.clone();
+                }
+            });
+        }
+        out.push(op);
+    }
+    Some(out)
 }
 
 /// The bind of a name that views a place.  Declared null first: a bind that is a name's first copies the

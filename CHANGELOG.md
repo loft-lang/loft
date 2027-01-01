@@ -1373,6 +1373,10 @@ through a function value it also stopped with a store freed twice, and so did a 
 own, as it is for a parameter without `&`; a function that is to hand out the caller's own list says `-> &vector<integer>`
 (loft#3716).
 
+**A removal by key runs the path to its collection once.**  `e.ds[at(e, 0)]!.c[1] = null` called `at` twice, and where
+the second call answered another index the removal looked in one collection for a record of another; a record that holds a
+generator ran its key several times too (loft#3717).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 
