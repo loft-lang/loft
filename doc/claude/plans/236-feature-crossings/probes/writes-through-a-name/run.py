@@ -1,6 +1,7 @@
 """`python3 run.py --interpret|--native LOFT [TEXT]` — run the programs of `gen.py` (from the folder that
 holds `mx/`) with the leak check and strict stores on, and name each that answers wrong."""
 import sys,os,subprocess,collections,concurrent.futures as cf
+if '--help' in sys.argv: print(__doc__); sys.exit(0)
 from gen import *
 mode,B=sys.argv[1:3]; F=sys.argv[3] if len(sys.argv)>3 else ''
 env=dict(os.environ,LOFT_NO_WARNINGS='1',LOFT_ERRORS='compact',LOFT_TIMEOUT='60',LOFT_LEAK_CHECK='1',LOFT_NATIVE_LEAK_CHECK='1',LOFT_STRICT_STORES='1')

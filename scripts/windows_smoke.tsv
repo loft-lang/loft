@@ -404,3 +404,5 @@ doc/claude/plans/253-cycle-member-alone/probes/move_bodies.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/move_bodies_loft.py	--help
 selfhost/bench/self_compile.py	--help
 selfhost/bench/self_compile_test.py	--help
+doc/claude/plans/236-feature-crossings/probes/writes-through-a-name/gen.py	--help
+doc/claude/plans/236-feature-crossings/probes/writes-through-a-name/run.py	--help

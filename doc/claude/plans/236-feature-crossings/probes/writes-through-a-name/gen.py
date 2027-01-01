@@ -5,7 +5,7 @@ is used after that: it must still answer 1.  `C` holds the ways a CALLED functio
 ways the value was read; `HE` and `HB` are the same two where the reader makes the link itself.
 `python3 gen.py` writes the programs into `mx/`, `run.py` runs them.
 """
-import os
+import sys,os
 T='''struct P { k: integer, t: text }
 enum E { A { p: P }, B }
 struct H { l: vector<P>, p: P, n: integer, e: E }
@@ -72,9 +72,10 @@ def expect(a,c):
     if a in('local','const','const2'): wrote=1
     return f'={want(a,c)} {wrote} 2='
 if __name__=='__main__':
+    if '--help' in sys.argv: print(__doc__); sys.exit(0)
     os.makedirs('mx', exist_ok=True)
     for a in A:
-        for c in C: open(f'mx/{a}-{c}.loft','w').write(prog(a,c))
+        for c in C: open(f'mx/{a}-{c}.loft','w',encoding='utf-8').write(prog(a,c))
     for a in HB:
-        for e in HE: open(f'mx/H{a}-{e}.loft','w').write(hprog(a,e))
+        for e in HE: open(f'mx/H{a}-{e}.loft','w',encoding='utf-8').write(hprog(a,e))
     print(len(A)*len(C)+len(HB)*len(HE))
