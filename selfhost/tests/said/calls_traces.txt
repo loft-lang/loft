@@ -1406,3 +1406,41 @@ in-range: n_update i — 1 discharge(s) dropped
 --- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_CTOR_LITERAL=1 LOFT_NO_CTOR_LITERAL=1 --no-warnings --interpret <loft>/tests/scripts/157-a-constructor-call-builds-its-literal-in-place.loft >out1 2>said1
 --- lacks said1
 ctor-literal:
+=== a_buffer_handed_down_climbs_and_a_caller_takes_it_once
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_WORK_BUFFER=1 --no-warnings --interpret <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >out 2>said
+--- has out
+done
+--- counts said
+8 fn=n_%% PROMOTED onward
+1 [work-buffer] fn=n_c21o call of n_c21 takes its buffers:
+1 [work-buffer] fn=n_c21o call of n_c21 takes its buffers: 1 → 3 of 3
+--- has said
+[work-buffer] fn=n_c15 ref=__ref_2 PROMOTED onward
+[work-buffer] fn=n_c17 ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c17o ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c18 ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c19 ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c2 ref=__ref_2 stays a local: its callee is on a cycle with this function
+[work-buffer] fn=n_c20w ref=__ref_1 stays a local: its callee is on a cycle with this function
+[work-buffer] fn=n_c21 ref=__ref_2 PROMOTED onward
+[work-buffer] fn=n_c21o ref=__ref_1 PROMOTED onward
+[work-buffer] fn=n_c21o ref=__ref_2 PROMOTED onward
+[work-buffer] fn=n_c1 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c12 local=out PROMOTED to a caller buffer
+[work-buffer] fn=n_c13 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c15 local=acc PROMOTED to a caller buffer
+[work-buffer] fn=n_c16 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c17leaf local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c2 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c20c local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c21 local=w PROMOTED to a caller buffer
+[work-buffer] fn=n_c3 local=ks PROMOTED to a caller buffer
+[work-buffer] fn=n_c3 local=xs PROMOTED to a caller buffer
+[work-buffer] fn=n_c5 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c6 local=t PROMOTED to a caller buffer
+[work-buffer] fn=n_c7 local=v PROMOTED to a caller buffer
+[work-buffer] fn=n_c7b local=v PROMOTED to a caller buffer
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_WORK_BUFFER=1 LOFT_NO_WORK_BUFFER=1 --no-warnings --interpret <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >out1 2>said1
+--- lacks said1
+fn=n_c1 local=
+PROMOTED onward

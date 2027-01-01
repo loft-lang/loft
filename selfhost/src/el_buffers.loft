@@ -41,6 +41,17 @@ pub struct Pools {
   pub group: vector<integer>
 }
 
+// `LOFT_TRACE_WORK_BUFFER=1` names each local, result and handed-down buffer promoted, each one that stays, and
+// each call that takes its callee's buffers.  (Why a local or a result stays is told by the Rust alone so far.)
+fn trace() -> boolean {
+  env_variable("LOFT_TRACE_WORK_BUFFER") != null
+}
+
+fn told(e: el::El, d: integer, what: text) {
+  fname = e.b.data.definitions[d]!.name;
+  eprintln("[work-buffer] fn={fname} {what}");
+}
+
 // The whole pass, over the program's definitions (the standard library's came promoted).
 // None in a program that is edited while it runs: a saved body that builds one list more would take
 // a frame its call sites do not make, and be refused as another signature.
@@ -320,12 +331,16 @@ fn promote_in(e: el::El, d: integer) -> integer {
     if db < 0 {
       continue;
     }
+    lname = el_vars::name_of(vars, v);
     if !admit(e, code, vars, v, db) {
+      if trace() { told(e, d, "local={lname} keeps its store"); }
       continue;
     }
     if dead_store(e, vars, code, v) {
+      if trace() { told(e, d, "local={lname} keeps its store: a dead store (written, never read)"); }
       continue;
     }
+    if trace() { told(e, d, "local={lname} PROMOTED to a caller buffer"); }
     if args_after(vars, v) {
       moved = past_arguments(vars, code, v);
       vars = moved.vars;
@@ -997,6 +1012,7 @@ fn patch_node(e: el::El, ctx: integer, vars: el_vars::Vars, n: ir::Node, promote
       }
       if promoted.contains(def_nr) {
         def = el::def(e, def_nr);
+        before = len(na);
         for at in def.attributes {
           if at#index >= len(na) {
             if !at.work_buffer {
@@ -1005,6 +1021,9 @@ fn patch_node(e: el::El, ctx: integer, vars: el_vars::Vars, n: ir::Node, promote
             }
             na += [ir::NdVar { n: pooled(ctx, vars, def, def_nr, at#index, pool) }];
           }
+        }
+        if len(na) > before && trace() {
+          told(e, ctx, "call of {def.name} takes its buffers: {before} → {len(na)} of {len(def.attributes)}");
         }
       }
       ir::NdCall { def_nr: def_nr, args: na }
@@ -1096,16 +1115,23 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_gr
     r = r0;
     x = vars.vars[r]!;
     t = x.type_def[0] ?? ir::TyVoid;
-    if t is TyOptional || !(t is TyVector) {
+    why = if t is TyOptional { "a nullable buffer" } else if !(t is TyVector) { "not a vector" }
+      else if top_null_inits(code, r) != 1 || el_ex_base::sets(code, r) != 1 { "assigned other than by its entry null-init" }
+      else { "" };
+    if why == "" {
+      handed = handed_down(e, d, code, r, calls);
+      if handed < 0 {
+        why = if trace() { misused(e, d, code, r, calls) } else { "handed elsewhere" };
+      } else if handed == 0 || handed != el_ir::mentions(code, r) {
+        why = "mentioned outside a work-buffer argument";
+      }
+    }
+    rname = el_vars::name_of(vars, r);
+    if why != "" {
+      if trace() { told(e, d, "ref={rname} stays a local: {why}"); }
       continue;
     }
-    if top_null_inits(code, r) != 1 || el_ex_base::sets(code, r) != 1 {
-      continue;
-    }
-    handed = handed_down(e, d, code, r, calls);
-    if handed <= 0 || handed != el_ir::mentions(code, r) {
-      continue;
-    }
+    if trace() { told(e, d, "ref={rname} PROMOTED onward"); }
     if args_after(vars, r) {
       moved = past_arguments(vars, code, r);
       vars = moved.vars;
@@ -1141,6 +1167,31 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_gr
   e.b.data.bodies[d].variables = el_vars::stored(vars);
   keep_claims(e, d, vars);
   promoted
+}
+
+// The first place a buffer is handed to that `handed_down` does not admit, in words.
+fn misused(e: el::El, d: integer, n: ir::Node, r: integer, calls: call_groups::CallGraph) -> text {
+  match n {
+    NdCall { def_nr, args } => for a in args {
+      if tracked_db(a, r) {
+        at = e.b.data.definitions[def_nr]!.attributes[a#index];
+        if at == null || !at!.work_buffer {
+          return "handed to other than a work-buffer parameter";
+        }
+        if call_groups::graph_reaches(calls, def_nr, d) {
+          return "its callee is on a cycle with this function";
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(n) {
+    found = misused(e, d, ch, r, calls);
+    if found != "" {
+      return found;
+    }
+  }
+  ""
 }
 
 fn handed_down_list(e: el::El, d: integer, list: vector<ir::Node>, r: integer, calls: call_groups::CallGraph) -> integer {
@@ -1306,14 +1357,28 @@ fn looped(n: ir::Node, in_loop: boolean, out: vector<boolean>) {
 // `promote_result_refs_in`: the result refs of definition `d` promoted, counted.
 fn promote_result_refs_in(e: el::El, d: integer, again: boolean, calls: call_groups::CallGraph) -> integer {
   refs = result_refs(e, d);
-  if len(refs) == 0 || !again {
+  if len(refs) == 0 {
     return 0;
   }
   vars = with_claims(e, d);
+  if !again {
+    if trace() {
+      for x in el_vars::in_claim_order(vars, refs) {
+        rname = el_vars::name_of(vars, x);
+        told(e, d, "result={rname} keeps its mint: no call of this function stands in a loop");
+      }
+    }
+    return 0;
+  }
   code = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   n = 0;
   for r in el_vars::in_claim_order(vars, refs) {
     elem = admit_result_ref(e, d, vars, code, r, calls);
+    if trace() {
+      rname = el_vars::name_of(vars, r);
+      said = if elem == null { "keeps its mint" } else { "PROMOTED to a caller buffer" };
+      told(e, d, "result={rname} {said}");
+    }
     if elem != null {
       at = r;
       if args_after(vars, r) {
