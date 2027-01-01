@@ -4136,6 +4136,12 @@ impl Parser {
                             let unspanned = code.unspan().clone();
                             if let Value::Var(var_nr) = unspanned {
                                 *code = Value::TupleGet(var_nr, idx as u16);
+                            } else if let Value::Tuple(members) = &unspanned
+                                && !self.other_members_only_read(members, idx)
+                            {
+                                // `(f(), 5).1`: a member that runs code is not dropped.
+                                *code =
+                                    self.member_after_others(members.clone(), &elems, idx, &mut t);
                             } else if let Value::Tuple(elems_v) = unspanned {
                                 // P197: code is already a literal tuple of
                                 // per-element reads (e.g. produced by
@@ -4148,7 +4154,12 @@ impl Parser {
                                 // consumed.  Short-circuit: take the
                                 // already-built element read directly.
                                 if idx < elems_v.len() {
-                                    *code = elems_v[idx].clone();
+                                    let (member, member_tp) =
+                                        Self::out_of_the_tuple(elems_v[idx].clone(), &elems[idx]);
+                                    if matches!(member_tp.base(), Type::Function(..)) {
+                                        t = member_tp;
+                                    }
+                                    *code = member;
                                     self.note_nested_tuple_read(idx);
                                     // A member out of a record no variable names is held as a
                                     // field out of one is (`@FR-B-View`); a place written is not.

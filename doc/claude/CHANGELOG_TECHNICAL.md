@@ -53,6 +53,15 @@ answer their own, and pins the class "owned" where every member says yes.  Membe
 the class they had.  2026.12.0 left the record behind in one order of the two functions and not in the other.
 `LOFT_NO_CIRCLE_OWNS=1` switches it off.
 
+### A member read off a tuple literal is the tail of a block that runs the others (loft#3317)
+
+`(T-Cons)`, both halves.  The arm for `(a, b).1` answered the built member and left the others out of the code.  Where another
+member does more than read, `member_after_others` writes the block a programmer would: the others as discarded statements, the
+member as the tail, held in a local when something runs behind it.  A closure member loses the local the tuple had bound it to.
+Two older defects stood on that road: `held_discard` binds a discarded closure too, which was released at the end of a block that
+answers a value and again at the function's, and `release_unnamed_answers` reads through a block to the call that made the
+closure.  The C writer takes a member read that stands as a statement (`pair().1;`) for nothing.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement

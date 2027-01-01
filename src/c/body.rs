@@ -6778,6 +6778,7 @@ impl FnWriter<'_> {
             Value::Null
             | Value::Line(_)
             | Value::Var(_)
+            | Value::TupleGet(..)
             | Value::Int(_)
             | Value::Long(_)
             | Value::Boolean(_)
