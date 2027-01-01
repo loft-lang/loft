@@ -58,15 +58,22 @@ fn written(n: ir::Node, out: &vector<integer>) {
 }
 
 // A member of tuple local `t`, and its place in it from the inside out (`t.1.0` is `[0, 1]`).
-struct Member {
-  t: integer,
-  path: vector<integer>
+pub struct Member {
+  pub t: integer,
+  pub path: vector<integer>
+}
+
+// A member that holds a closure some of its writes make, and the names it views it of (`scope_made_closures`).
+pub struct View {
+  pub t: integer,
+  pub path: vector<integer>,
+  pub of: vector<integer>
 }
 
 // What a name is given: values, and members of tuples still to be followed.
-struct Given {
-  values: vector<ir::Node>,
-  members: vector<Member>
+pub struct Given {
+  pub values: vector<ir::Node>,
+  pub members: vector<Member>
 }
 
 // The tuple local and the member that the mirror `v` stands for.
@@ -94,7 +101,7 @@ pub fn mirror_read(f: ir::Function, value: ir::Node) -> integer {
 }
 
 // The value a block or an insert ends in.
-fn tail_of(v: ir::Node) -> ir::Node {
+pub fn tail_of(v: ir::Node) -> ir::Node {
   match scope_fn::unspan(v) {
     NdBlock { block } => if len(block[0]!.operators) == 0 { v } else { tail_of(block[0]!.operators[-1]!) },
     NdInsert { items } => if len(items) == 0 { v } else { tail_of(items[-1]!) },
@@ -276,7 +283,9 @@ fn gives_an_answer(value: ir::Node, f: ir::Function) -> boolean {
   }
 }
 
-pub fn mirror_tuple_fn_members(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+// `views` are the members that hold a closure some of their writes make, each with its owners
+// (`scope_made_closures::own_the_made`).
+pub fn mirror_tuple_fn_members(b: ir::Bundle, code: ir::Node, f: ir::Function, views: vector<View>) -> ir::Node {
   if env_variable("LOFT_NO_TUPLE_FN_MIRROR") != null {
     return code;
   }
@@ -306,7 +315,7 @@ pub fn mirror_tuple_fn_members(b: ir::Bundle, code: ir::Node, f: ir::Function) -
           changed = true;
         }
         plain += [own];
-        lenders = if is_param { [param] } else { lenders_of(b, f, code, t, m#index) };
+        lenders = if is_param { [param] } else { viewed(views, t, m#index) ?? lenders_of(b, f, code, t, m#index) };
         mt = if len(lenders) > 0 { ir_pass_tree::with_deps(own, lenders) } else { own };
         mv = scope_fn::add_temp_var(f, "{binds::MIRROR_PREFIX}{t}_{m#index}", mt);
         mirrors += [Mirror { t: t, i: m#index, m: mv }];
@@ -334,64 +343,91 @@ fn lenders_of(b: ir::Bundle, f: ir::Function, code: ir::Node, t: integer, i: int
   if env_variable("LOFT_NO_LENT_MEMBER") != null {
     return none;
   }
-  g = Given { values: [], members: [Member { t: t, path: [i] }] };
   lenders: vector<integer> = [];
-  names: vector<integer> = [];
+  names = [Member { t: t, path: [i] }];
+  // Each name joins once, so what the code names bounds the walk.
   k = 0;
-  n = 0;
-  while k < len(g.members) || n < len(g.values) {
-    if k < len(g.members) {
-      of = g.members[k]!.t;
-      path = [for x in g.members[k]!.path { x }];
-      k += 1;
-      if scope_fn::is_argument(f, of) {
+  while k < len(names) {
+    if scope_fn::is_argument(f, names[k]!.t) {
+      return none;
+    }
+    from = sources(f, code, names[k]!);
+    k += 1;
+    for value in from.values {
+      l = lender(b, f, value);
+      if l < 0 {
         return none;
       }
-      written_to(code, of, path, g);
-      continue;
+      if !lenders.contains(l) {
+        lenders += [l];
+      }
     }
-    value = scope_fn::unspan(tail_of(g.values[n]!));
-    n += 1;
-    match value {
+    for n in from.members {
+      if len([for m in names if m.t == n.t && m.path == n.path { 1 }]) == 0 {
+        names += [Member { t: n.t, path: [for x in n.path { x }] }];
+      }
+    }
+  }
+  lenders
+}
+
+// The one that `value` borrows its closure from: a fn parameter, or the cursor of a step whose tuple the generator
+// keeps.  -1 for any other value.
+pub fn lender(b: ir::Bundle, f: ir::Function, value: ir::Node) -> integer {
+  match scope_fn::unspan(tail_of(value)) {
+    NdVar { n: v } => if scope_fn::is_argument(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction { v } else { -1 },
+    NdCall { def_nr, args } => {
+      if b.data.definitions[def_nr]!.name != "OpCoroutineNext" || len(args) == 0 {
+        return -1;
+      }
+      cursor = match scope_fn::unspan(args[0]!) {
+        NdVar { n: c } => c,
+        _ => return -1
+      };
+      match scope_fn::base(scope_fn::tp(f, cursor)) {
+        TyIterator { step } => if scope_tuple_members::yield_handed_over(step) { -1 } else { cursor },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+// One step of `lenders_of`: what fn local `m.t` (an empty path), or the member of tuple local `m.t` at the path, is
+// given in `code`: other names, a local one with an empty path, and every other value but null.
+pub fn sources(f: ir::Function, code: ir::Node, m: Member) -> Given {
+  g = Given { values: [], members: [] };
+  if len(m.path) == 0 {
+    given_to_name(code, m.t, true, g);
+  } else {
+    written_to(code, m.t, m.path, g);
+  }
+  out = Given { values: [], members: [] };
+  // `take` of a choice adds its arms, each a smaller node.
+  k = 0;
+  while k < len(g.values) {
+    value = g.values[k]!;
+    k += 1;
+    match scope_fn::unspan(tail_of(value)) {
       NdNull => {},
       NdIf { t: then, f: other } => {
         take(then, [], g);
         take(other, [], g);
       },
-      NdVar { n: v } => if scope_fn::is_argument(f, v) {
-        if !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) {
-          return none;
-        }
-        if !lenders.contains(v) {
-          lenders += [v];
-        }
-      } else if !names.contains(v) {
-        names += [v];
-        given_to_name(code, v, true, g);
-      },
-      NdCall { def_nr, args } => {
-        if b.data.definitions[def_nr]!.name != "OpCoroutineNext" || len(args) == 0 {
-          return none;
-        }
-        cursor = match scope_fn::unspan(args[0]!) {
-          NdVar { n: c } => c,
-          _ => return none
-        };
-        kept = match scope_fn::base(scope_fn::tp(f, cursor)) {
-          TyIterator { step } => !scope_tuple_members::yield_handed_over(step),
-          _ => false
-        };
-        if !kept {
-          return none;
-        }
-        if !lenders.contains(cursor) {
-          lenders += [cursor];
-        }
-      },
-      _ => return none
+      NdVar { n: v } => if scope_fn::is_argument(f, v) { out.values += [value]; } else { out.members += [Member { t: v, path: [] }]; },
+      _ => { out.values += [value]; }
     }
   }
-  lenders
+  out.members += g.members;
+  out
+}
+
+// The names that member `i` of `t` views its closure of; null where `own_the_made` left it.
+fn viewed(views: vector<View>, t: integer, i: integer) -> vector<integer>? {
+  for x in views {
+    if x.t == t && x.path == [i] { return [for o in x.of { o }]; }
+  }
+  null
 }
 
 fn mirror_of(ms: vector<Mirror>, t: integer, i: integer) -> integer {
@@ -454,7 +490,7 @@ fn fold_backing(member: ir::Node, f: ir::Function) -> ir::Node {
 }
 
 // `*node.unspan_mut() = inner`: `inner` under `node`'s spans.
-fn respan(node: ir::Node, inner: ir::Node) -> ir::Node {
+pub fn respan(node: ir::Node, inner: ir::Node) -> ir::Node {
   match node {
     NdSpan { pos, inner: x } => ir::NdSpan { pos: pos, inner: respan(x, inner) },
     _ => inner
@@ -468,6 +504,10 @@ struct Write { node: ir::Node, after: vector<ir::Node> }
 fn mirrored_write(node: ir::Node, ms: vector<Mirror>, f: ir::Function) -> Write? {
   match scope_fn::unspan(node) {
     NdSet { var: t, inner: rhs } => {
+      if scope_fn::is_null(rhs) && binds::is_closure_owner(f, t) && mirrors_tuple(ms, t) {
+        // An owner's mirror starts where the owner does.
+        return Write { node: node, after: [for x in ms if x.t == t { scope_fn::v_set(x.m, ir::NdNull) }] };
+      }
       if scope_fn::is_null(rhs) || !mirrors_tuple(ms, t) {
         return null;
       }

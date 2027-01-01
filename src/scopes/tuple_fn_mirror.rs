@@ -306,16 +306,10 @@ pub(super) fn mirror_tuple_fn_members(
 
 /// The names that lend `member` its closure, where every write of it gives a lent one; `None`
 /// where it may hold anything else.  The member is then a view of those names, and what they
-/// stand for releases the closure: the caller for a fn parameter (`t = (f, 4)`), (`@FR-G-Own`)
-/// the generator for a tuple its advance keeps (`for t in g()`, where `g` yields `(fn…, 1)`:
-/// `yield_handed_over` answers no), and the local a made closure was given beside a lent one
-/// (`made_closures`).  `LOFT_NO_LENT_MEMBER=1` finds none.
-pub(super) fn lenders_of(
-    function: &Function,
-    data: &Data,
-    code: &Value,
-    member: Member,
-) -> Option<Vec<u16>> {
+/// stand for releases the closure: the caller for a fn parameter (`t = (f, 4)`), and
+/// (`@FR-G-Own`) the generator for a tuple its advance keeps (`for t in g()`, where `g` yields
+/// `(fn…, 1)`: `yield_handed_over` answers no).  `LOFT_NO_LENT_MEMBER=1` finds none.
+fn lenders_of(function: &Function, data: &Data, code: &Value, member: Member) -> Option<Vec<u16>> {
     if crate::env_once!(std::env::var_os("LOFT_NO_LENT_MEMBER").is_some()) {
         return None;
     }
@@ -324,12 +318,6 @@ pub(super) fn lenders_of(
     let mut at = 0;
     while let Some(name) = names.get(at).cloned() {
         at += 1;
-        if super::made_closures::is_owner(function, name.0) {
-            if !lenders.contains(&name.0) {
-                lenders.push(name.0);
-            }
-            continue;
-        }
         if function.is_argument(name.0) {
             return None;
         }

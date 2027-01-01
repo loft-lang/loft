@@ -216,15 +216,19 @@ impl Parser {
                 [one] => (one.clone(), "holds"),
                 [first @ .., last] => (format!("{} and {last}", first.join(", ")), "hold"),
             };
+            let made = if held.line == 0 {
+                "one this function makes".to_string()
+            } else {
+                format!("one that line {} makes", held.line)
+            };
             let given = vars.name(held.given);
             let way_out = self.calls_it(given, vars.tp(held.given));
             found.push((
                 def.position,
                 format!(
-                    "{who} {verb} on to the closure in `{given}` or to one that line {} makes, while \
-                     a loop makes the next: no text says when to release it. In place of \
-                     `{given}`, use what a function `own({given})` answers: {way_out}",
-                    held.line
+                    "{who} {verb} on to the closure in `{given}` or to {made}, while a loop gives \
+                     them the next: no text says when to release it. In place of `{given}`, use what a \
+                     function `own({given})` answers: {way_out}"
                 ),
             ));
         }
