@@ -152,6 +152,15 @@ def download(asset, dest, replaced=False, base=None):
     return True
 
 
+def version_of(asset):
+    """What tells one content of a replaced name from the next, or `None` where nothing is offered."""
+    answer = _open(f"{OFFERS}/{asset}")
+    if answer is None:
+        return None
+    with answer:
+        return answer.headers.get("ETag") or answer.headers.get("Last-Modified") or ""
+
+
 def linux():
     """Whether this machine is of the one kind the pre-release has files for."""
     return (platform.system(), platform.machine()) == ("Linux", "x86_64")
