@@ -722,7 +722,7 @@ fn lendable(b: ir::Bundle, k: Known, f: integer, masked: vector<integer>) -> tex
     return "the function builds its answer in no buffer";
   }
   e = exits_of(b, f, binds::var_named(b.data.bodies[f]!.variables, def.attributes[at]!.name));
-  _ = lend_exits(b, b.data.bodies[f]!.code[0]!, e, masked);
+  _ = lend_exits(b, b.data.bodies[f]!.code[0]!, true, e, masked);
   if len(masked) == 0 {
     return "no exit answers a place in a parameter";
   }
@@ -884,21 +884,28 @@ fn on_buffer(e: Exits, n: ir::Node, op: integer) -> boolean {
 
 // `n` with every exit that empties the buffer, copies a place into it and answers it answering the
 // place; the parameters they lie in are added to `masked`.
-fn lend_exits(b: ir::Bundle, n: ir::Node, e: Exits, masked: vector<integer>) -> ir::Node {
+//
+// `answers`: the value of `n` is the function's answer.  A body that releases a local of its own at
+// its end runs its arms as a statement and then answers the buffer, and an arm there that left the
+// buffer empty would answer nothing.
+fn lend_exits(b: ir::Bundle, n: ir::Node, answers: boolean, e: Exits, masked: vector<integer>) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lend_exits(b, inner, e, masked) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lend_exits(b, inner, answers, e, masked) },
     NdBlock { block } => {
-      ops = lend_list(b, block[0]!.operators, e, masked);
-      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for o in ops { lend_exits(b, o, e, masked) }])] }
+      ops = lend_list(b, block[0]!.operators, answers, e, masked);
+      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, lend_each(b, ops, answers, e, masked))] }
     },
     NdInsert { items } => {
-      ops = lend_list(b, items, e, masked);
-      ir::NdInsert { items: [for o in ops { lend_exits(b, o, e, masked) }] }
+      ops = lend_list(b, items, answers, e, masked);
+      ir::NdInsert { items: lend_each(b, ops, answers, e, masked) }
     },
+    NdIf => {
+      arms = scope_fn::children(n);
+      ir_pass_tree::with_children(n, [for c in arms { lend_exits(b, c, answers && c#index > 0, e, masked) }])
+    },
+    NdReturn => ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { lend_exits(b, c, true, e, masked) }]),
     NdLoop => below(b, n, e, masked),
-    NdIf => below(b, n, e, masked),
     NdSet => below(b, n, e, masked),
-    NdReturn => below(b, n, e, masked),
     NdCall => below(b, n, e, masked),
     NdDrop => below(b, n, e, masked),
     NdTuple => below(b, n, e, masked),
@@ -911,11 +918,16 @@ fn lend_exits(b: ir::Bundle, n: ir::Node, e: Exits, masked: vector<integer>) -> 
   }
 }
 
-fn below(b: ir::Bundle, n: ir::Node, e: Exits, masked: vector<integer>) -> ir::Node {
-  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { lend_exits(b, c, e, masked) }])
+// The statements of a list, the last of which answers what the list does.
+fn lend_each(b: ir::Bundle, ops: vector<ir::Node>, answers: boolean, e: Exits, masked: vector<integer>) -> vector<ir::Node> {
+  [for o in ops { lend_exits(b, o, answers && o#index + 1 == len(ops), e, masked) }]
 }
 
-fn lend_list(b: ir::Bundle, ops: vector<ir::Node>, e: Exits, masked: vector<integer>) -> vector<ir::Node> {
+fn below(b: ir::Bundle, n: ir::Node, e: Exits, masked: vector<integer>) -> ir::Node {
+  ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { lend_exits(b, c, false, e, masked) }])
+}
+
+fn lend_list(b: ir::Bundle, ops: vector<ir::Node>, answers: boolean, e: Exits, masked: vector<integer>) -> vector<ir::Node> {
   at = -1;
   for o in ops {
     if on_buffer(e, o, e.append) || on_buffer(e, o, e.replace) {
@@ -935,7 +947,7 @@ fn lend_list(b: ir::Bundle, ops: vector<ir::Node>, e: Exits, masked: vector<inte
   if !home_of(b, place, e, from) {
     return ops;
   }
-  after = answers_after(b, ops[at + 1..len(ops)], e, place);
+  after = answers_after(b, ops[at + 1..len(ops)], answers, e, place);
   if after == null {
     return ops;
   }
@@ -949,7 +961,7 @@ fn lend_list(b: ir::Bundle, ops: vector<ir::Node>, e: Exits, masked: vector<inte
 
 // `after` releases what the body made and answers the buffer: with `place` as its answer; null
 // where it does anything else.
-fn answers_after(b: ir::Bundle, after: vector<ir::Node>, e: Exits, place: ir::Node) -> vector<ir::Node>? {
+fn answers_after(b: ir::Bundle, after: vector<ir::Node>, answers: boolean, e: Exits, place: ir::Node) -> vector<ir::Node>? {
   n = len(after);
   if n == 0 {
     return null;
@@ -959,7 +971,7 @@ fn answers_after(b: ir::Bundle, after: vector<ir::Node>, e: Exits, place: ir::No
       return null;
     }
   }
-  last = answer_place(b, after[n - 1]!, e, place);
+  last = answer_place(b, after[n - 1]!, answers, e, place);
   if last == null {
     return null;
   }
@@ -976,18 +988,18 @@ fn releases(b: ir::Bundle, n: ir::Node) -> boolean {
   }
 }
 
-fn answer_place(b: ir::Bundle, n: ir::Node, e: Exits, place: ir::Node) -> ir::Node? {
+fn answer_place(b: ir::Bundle, n: ir::Node, answers: boolean, e: Exits, place: ir::Node) -> ir::Node? {
   match n {
     NdSpan { pos, inner } => {
-      at = answer_place(b, inner, e, place);
+      at = answer_place(b, inner, answers, e, place);
       if at == null { null } else { ir::NdSpan { pos: pos, inner: at! } }
     },
     NdInsert { items } => {
-      ops = answers_after(b, items, e, place);
+      ops = answers_after(b, items, answers, e, place);
       if ops == null { null } else { ir::NdInsert { items: ops! } }
     },
     NdReturn { inner } => if var_of(inner) == e.buf { ir::NdReturn { inner: place } } else { null },
-    NdVar { n: x } => if x == e.buf { place } else { null },
+    NdVar { n: x } => if answers && x == e.buf { place } else { null },
     _ => null
   }
 }
@@ -1011,7 +1023,7 @@ fn twin_for(b: ir::Bundle, k: Known, f: integer) -> integer {
   buf = binds::var_named(b.data.bodies[t]!.variables, def.attributes[at]!.name);
   params = [for p in mask { binds::var_named(b.data.bodies[t]!.variables, def.attributes[p]!.name) }];
   moved: vector<integer> = [];
-  code = name_parameters(lend_exits(b, b.data.bodies[t]!.code[0]!, exits_of(b, f, buf), moved), buf, params);
+  code = name_parameters(lend_exits(b, b.data.bodies[t]!.code[0]!, true, exits_of(b, f, buf), moved), buf, params);
   b.data.bodies[t].code = [code];
   returned = b.data.definitions[t]!.returned[0] ?? ir::TyVoid;
   b.data.definitions[t].returned = [ir_pass_tree::with_deps(returned, [at] + mask)];
