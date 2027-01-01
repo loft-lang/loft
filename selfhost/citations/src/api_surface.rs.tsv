@@ -4,3 +4,4 @@ port	selfhost/src/lil_api_layout.loft
 registered	@PLN102	A plan tag on the surface's origin; the port cites the doc that states the levels (COMPATIBILITY.md).
 registered	@PLN165	A plan tag on what a generic type's instances are; the port leaves them out in `classify`.
 registered	@PLN187	A plan tag beside the rule and the decision the port cites; no plan file is in the repo.
+registered	loft#3756	The port leaves every name the compiler made (`__…`) out where a build is refused, in `el_diag`.
