@@ -320,6 +320,19 @@ impl Parser {
         if declared.contains(name) {
             return String::new();
         }
+        // A file of a package this one depends on is that package's own (`@FR-F-Lookup`).
+        let mut deps: Vec<String> = declared.iter().cloned().collect();
+        deps.sort();
+        for dep in deps {
+            let entry = self.lib_path(&dep);
+            let beside = format!("{}/{name}.loft", super::packages::script_dir(&entry));
+            if file_exists(&entry) && file_exists(&beside) {
+                return format!(
+                    "; `{name}.loft` is a file of `{dep}`: let `{dep}` hand its names on \
+                     (`pub use {name}::*;`), and write `use {dep};` here"
+                );
+            }
+        }
         let package = self.name_of_package(&root);
         format!("; declare `{name}` under `[dependencies]` in the `loft.toml` of `{package}`")
     }

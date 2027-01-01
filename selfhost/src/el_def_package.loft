@@ -194,11 +194,20 @@ fn undeclared_in(e: el::El, f: text, name: text) -> text {
 
 // What a `use name;` of `f` needs where no library answers it: the entry its package's manifest
 // lacks.  "" for a file of no package, or one that declares it.
-fn declare_here(f: text, name: text) -> text {
+fn declare_here(e: el::El, f: text, name: text) -> text {
   root = package_root(el::place(f));
   toml = "{root}/loft.toml";
   if root == "" || toml_keys(toml, "[dependencies]").contains(name) {
     return "";
+  }
+  // A file of a package this one depends on is that package's own (`@FR-F-Lookup`).
+  deps = toml_keys(toml, "[dependencies]");
+  deps.sort();
+  for dep in deps {
+    entry = lib_path(e, dep);
+    if entry != "" && exists("{script_dir(entry)}/{name}.loft") {
+      return "; `{name}.loft` is a file of `{dep}`: let `{dep}` hand its names on (`pub use {name}::*;`), and write `use {dep};` here";
+    }
   }
   package = toml_unquote(toml_raw(toml, "[package]", 0, "name"));
   "; declare `{name}` under `[dependencies]` in the `loft.toml` of `{package}`"
@@ -361,7 +370,7 @@ fn use_decl(e: el::El, it: integer) {
       for d in [for f in e.flag_lib_dirs { f }] + [for l in e.lib_dirs { l }] + [root] {
         if d != "" { tell_faults(e, "{d}/{lib}/loft.toml"); }
       }
-      tell_once(e, use_at, missing, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages{declare_here(e.file, lib)}" }}");
+      tell_once(e, use_at, missing, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages{declare_here(e, e.file, lib)}" }}");
       return;
     }
     if refused_by_its_floor(e, lib, road.entry, use_at) {
