@@ -414,7 +414,7 @@ CI_LIVE_GATES = $$( n=0; seen=""; for f in .ci-running ../*/.ci-running; do [ -f
 # mostly contention), best of two runs, and prints what drifted.  `speed-discover`
 # is the wide parallel pass that finds which tests deserve an annotation.
 # Nothing here fails: correctness fails a build, speed is what you read.
-.PHONY: lil-diff wide-ledger wide-ledger-bless c-sweep c-lint-census seed seed-check gate-census speed profile profile-corpus speed-gate interp-gap janitor-install reason-census rewrite-census rewrite-census-bless alloc-census alloc-census-bless walk-census walk-census-bless decline-census speed-discover speed-bless sweep-scratch sweep-target claims fences sections
+.PHONY: lil-diff wide-ledger wide-ledger-bless c-sweep c-lint-census seed seed-check gate-census speed profile profile-corpus speed-gate interp-gap janitor-install reason-census rewrite-census rewrite-census-bless alloc-census alloc-census-bless walk-census decline-census speed-discover speed-bless sweep-scratch sweep-target claims fences sections
 
 sweep-scratch:  ## Reclaim loft's scratch: dead-process native artefacts, aged test caches, old sessions
 	@# What loft writes to a temp dir and what removes it — RUN_BOUNDS.md § Scratch hygiene.
@@ -482,12 +482,9 @@ alloc-census:  ## Fail when a bench routine asks more of the OS heap once warm t
 alloc-census-bless:  ## Record what every bench routine asks of the OS heap as the table (in-repo and library benches)
 	cargo build --release --bin loft -q
 	python3 bench/portal/alloc_steady.py --libs --bless
-walk-census:  ## Fail when a selfhost entry program leaves a loop on the walk table it did not before (R-WalkPlain; a PR step)
+walk-census:  ## Fail when this compiler leaves a loop of a selfhost entry program on the walk table that main's steps plainly (R-WalkPlain; a PR step; ARGS="--base <ref>")
 	cargo build --release --bin loft -q
-	python3 scripts/walk_census.py
-walk-census-bless:  ## Record the walks each selfhost entry program leaves on the table as the baseline (a deliberate loss)
-	cargo build --release --bin loft -q
-	python3 scripts/walk_census.py --bless
+	python3 scripts/walk_census.py $(ARGS)
 bind-census:  ## Fail when the C writer lowers an assignment with another store effect than the interpreter (STORE_RECORDS.md; ARGS="--examples 3", "--out f.tsv")
 	cargo build --release --bin loft -q
 	python3 scripts/bind_census.py --loft target/release/loft --suite "$$(python3 scripts/suite_pin.py 2>/dev/null || echo ../loft-suite)" --writer c --check $(ARGS)

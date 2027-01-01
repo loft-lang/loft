@@ -444,6 +444,7 @@ jobs:
     timeout-minutes: 30
     env:
       LOFT_BIN: ./target/release/loft
+      GH_TOKEN: ${{ github.token }}   # reads the loft of main that the walk census compares with
     strategy:
       fail-fast: false
       matrix:

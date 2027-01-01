@@ -361,7 +361,7 @@ scripts/integration.py offers                      # each offer: waiting, checke
 `check` ends with `green on <commit>` or `red: <the steps>`.  `offer` takes only a commit that is
 pushed, with its suite commit, and whose last `check` was green.  Commit first: a check of uncommitted
 files is refused.  `check --all` runs here what the queue runs on GitHub: the changed programs through
-`lil_check.py`, and besides them the changed suite rules and the walk census.
+`lil_check.py`, and besides them the changed suite rules and, after a change of the compiler, the walk census.
 
 - **A worktree without a branch** offers with `offer --as NAME`; the commit is kept as `refs/keep/NAME`.
 - **The suite commit of an offer** stands on a branch of loft-suite, such as `agents-work`: the queue
