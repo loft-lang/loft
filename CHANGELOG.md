@@ -1426,6 +1426,11 @@ record that may be null stopped the interpreter.  Each value is released once (#
 `v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
 that took it.  The item now moves to the list (#3739, #3741).
 
+**`loft compat` holds each form of a name against its own twin.**  A library with two operators of one name on one
+type, as `DateTime - DateTime` and `DateTime - Duration`, was told that it had broken what it had not touched; two
+methods of one name had the same, and a function that gained a second form read as gone.  A form that is gone or
+answers another type is still a break, and is named by its types: `DateTime.minus(DateTime, Duration)` (loft#3765).
+
 **A used file without a `use` loads the library it names.**  A program without a `use` could write
 `regex::…` or `line.matches(p)` and have the library loaded; the same lines in a file the program uses were
 refused.  Both load now.  In a library package that holds for its own modules and for what its `loft.toml`

@@ -38,6 +38,7 @@
 //!   points C-app later intersects with a consumer's usage).
 
 use crate::api_surface::{Member, Tier};
+use crate::data::Data;
 use std::collections::HashMap;
 
 /// The result of diffing an old surface against a new one.
@@ -70,18 +71,26 @@ pub fn diff(old: &[Member], new: &[Member]) -> Verdict {
         .collect();
     let old_pub = inlined_public(old);
     let new_pub = inlined_public_also(new, &published);
-    let new_map: HashMap<(&str, &str), &str> = new_pub
-        .iter()
-        .map(|(n, k, s)| ((n.as_str(), *k), s.as_str()))
-        .collect();
+    let twins = twins(&old_pub, &new_pub);
 
     let mut breaks = Vec::new();
-    for (name, kind, marked) in &old_pub {
+    for (i, (name, kind, marked)) in old_pub.iter().enumerate() {
         let (sig, old_pub_fields) = split_pub(marked);
-        let Some(new_marked) = new_map.get(&(name.as_str(), *kind)) else {
+        // One of several forms is named by the types that tell it from the others.
+        let forms = old_pub.iter().filter(|o| o.0 == *name && o.1 == *kind);
+        let name = if forms.count() > 1 {
+            format!(
+                "{name}({})",
+                parameter_types(marked).unwrap_or_default().join(", ")
+            )
+        } else {
+            name.clone()
+        };
+        let Some(twin) = twins[i] else {
             breaks.push(format!("removed {kind} `{name}`"));
             continue;
         };
+        let new_marked = &new_pub[twin].2;
         let (new_sig, mut new_pub_fields) = split_pub(new_marked);
         // A field that LOST `pub` breaks every reader outside its file (@C140); gaining it
         // is additive.
@@ -115,6 +124,90 @@ pub fn diff(old: &[Member], new: &[Member]) -> Verdict {
     } else {
         Verdict::Break(breaks)
     }
+}
+
+/// The new form each old item is held against.  A function, a method and an operator may have
+/// several forms of one name, told apart by the types of their parameters
+/// (`@FR-Op-Name`, `@FR-Disp-Trigger`): a form's twin is the one of the same types, else one
+/// that every call of it still reaches, else the only one left of its name.  `None`: it is gone.
+fn twins(
+    old: &[(String, &'static str, String)],
+    new: &[(String, &'static str, String)],
+) -> Vec<Option<usize>> {
+    let mut twins: Vec<Option<usize>> = vec![None; old.len()];
+    let mut free: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+    for (i, (name, kind, _)) in new.iter().enumerate() {
+        free.entry((name.as_str(), *kind)).or_default().push(i);
+    }
+    let same_types = |o: &str, n: &str| parameter_types(o) == parameter_types(n);
+    let still_called = |o: &str, n: &str| signature_break(o, n).is_none();
+    for alike in [&same_types as &dyn Fn(&str, &str) -> bool, &still_called] {
+        for (i, (name, kind, sig)) in old.iter().enumerate() {
+            if twins[i].is_none()
+                && let Some(left) = free.get_mut(&(name.as_str(), *kind))
+                && let Some(at) = left.iter().position(|n| alike(sig, &new[*n].2))
+            {
+                twins[i] = Some(left.swap_remove(at));
+            }
+        }
+    }
+    for (i, (name, kind, _)) in old.iter().enumerate() {
+        let alone = |t: &[Option<usize>]| {
+            old.iter()
+                .zip(t)
+                .filter(|(o, twin)| o.0 == *name && o.1 == *kind && twin.is_none())
+                .count()
+                == 1
+        };
+        if twins[i].is_none()
+            && let Some(left) = free.get_mut(&(name.as_str(), *kind))
+            && left.len() == 1
+            && alone(&twins)
+        {
+            twins[i] = left.pop();
+        }
+    }
+    twins
+}
+
+/// The types of a function's parameters, `None` for an item that is no function.
+fn parameter_types(sig: &str) -> Option<Vec<String>> {
+    let (params, _) = split_signature(sig)?;
+    let of = |p: &String| {
+        let tp = p.split_once(':').map_or(p.as_str(), |(_, tp)| tp);
+        tp.trim_end_matches(" = default").trim().to_string()
+    };
+    Some(params.iter().map(of).collect())
+}
+
+/// The name and the kind a caller knows a member by.  A surface may hold the key of a form
+/// instead: `f_12text#integer_pick` for a function of several forms, and in one an older loft
+/// wrote `D#text.show` for a method and `D.#minus`, a method, for an operator.  `None`: the
+/// entry a set of functions is chosen through, which is no form of its own.
+fn known_by(m: &Member) -> Option<(String, &'static str)> {
+    if m.kind == "fn" {
+        if m.signature == "() -> unknown" {
+            return None;
+        }
+        let name = Data::split_key(&m.name)
+            .filter(|k| m.name.starts_with("f_") && !k.rest.is_empty())
+            .map_or(m.name.as_str(), |k| k.rest);
+        return Some((name.to_string(), m.kind));
+    }
+    if !matches!(m.kind, "method" | "operator") {
+        return Some((m.name.clone(), m.kind));
+    }
+    let Some((owner, form)) = m.name.rsplit_once('.') else {
+        return Some((m.name.clone(), m.kind));
+    };
+    // The receiver's whole type is the first parameter's.
+    let owner = owner.split(['#', '<', '?']).next().unwrap_or(owner);
+    let kind = if form.starts_with('#') {
+        "operator"
+    } else {
+        m.kind
+    };
+    Some((format!("{owner}.{}", Data::form_of_key(form)), kind))
 }
 
 /// Why a FUNCTION signature changed in a way a caller can observe, or `None` when the change
@@ -421,7 +514,10 @@ fn inlined_public_also(surface: &[Member], also: &[&str]) -> Vec<(String, &'stat
     surface
         .iter()
         .filter(|m| m.tier == Tier::Public)
-        .map(|m| (m.name.clone(), m.kind, inline(&m.signature, &sealed, 0)))
+        .filter_map(|m| {
+            let (name, kind) = known_by(m)?;
+            Some((name, kind, inline(&m.signature, &sealed, 0)))
+        })
         .collect()
 }
 
@@ -480,6 +576,94 @@ mod tests {
     }
     fn is_break(v: &Verdict) -> bool {
         matches!(v, Verdict::Break(_))
+    }
+
+    /// loft#3765 (`@FR-Op-Name`) — each form of a name is held against its own twin, by the
+    /// types of all its parameters, whatever order the surfaces list them in and however an
+    /// older loft named them.
+    #[test]
+    fn each_form_of_a_name_has_its_own_twin() {
+        let items = |lines: &[&str]| -> Vec<Member> {
+            lines
+                .iter()
+                .map(|l| {
+                    let mut it = l.splitn(3, ' ');
+                    let (name, kind) = (it.next().unwrap(), it.next().unwrap());
+                    let kind = ["fn", "method", "operator"]
+                        .into_iter()
+                        .find(|k| *k == kind)
+                        .unwrap();
+                    pubm(name, kind, it.next().unwrap())
+                })
+                .collect()
+        };
+        let holds = |old: &[&str], new: &[&str], want: &str| {
+            let got = match diff(&items(old), &items(new)) {
+                Verdict::Break(why) => why.join(" | "),
+                Verdict::Superset => String::new(),
+            };
+            assert_eq!(got, want, "{old:?} -> {new:?}");
+        };
+        let by = "D.minus operator (self: D, by: S) -> D";
+        let other = "D.minus operator (self: D, other: D) -> S";
+        holds(&[by, other], &[other, by], "");
+        holds(&[by, other], &[by], "removed operator `D.minus(D, D)`");
+        holds(
+            &[by, other],
+            &[by, "D.minus operator (self: D, other: D) -> D"],
+            "changed operator `D.minus(D, D)` — return type `S` became `D`",
+        );
+        holds(
+            &[by, other],
+            &[by, "D.minus operator (self: D, other: text) -> S"],
+            "changed operator `D.minus(D, D)` — parameter 2 `other: D` became `other: text`",
+        );
+        holds(&[by], &[other, by], "");
+        // What an older loft wrote: the types of a form in its name, an operator as a method.
+        holds(
+            &[
+                "D#S.#minus method (self: D, by: S) -> D",
+                "D.#minus method (self: D, other: D) -> S",
+            ],
+            &[by, other],
+            "",
+        );
+        let listed = "D.show method (self: D, v: vector<text>) -> text";
+        let counted = "D.show method (self: D, n: integer) -> text";
+        holds(
+            &[
+                "D#vector<text>.show method (self: D, v: vector<text>) -> text",
+                counted,
+            ],
+            &[counted, listed],
+            "",
+        );
+        holds(
+            &[
+                "vector<K>.up method (self: vector<K>) -> text",
+                "vector.up method (self: vector<D>) -> text",
+            ],
+            &["vector.up method (self: vector<K>) -> text"],
+            "removed method `vector.up(vector<D>)`",
+        );
+        // A function that gains a second form keeps the first.
+        let set = [
+            "pick fn () -> unknown",
+            "f_12text#integer_pick fn (a: text, b: integer) -> text",
+            "f_7integer_pick fn (a: integer) -> text",
+        ];
+        let alone = "pick fn (a: text, b: integer) -> text";
+        holds(&[alone], &set, "");
+        holds(&set, &[alone], "removed fn `pick(integer)`");
+        holds(
+            &["pick fn (a: text) -> text"],
+            &[
+                "pick fn () -> unknown",
+                "f_12text#integer_pick fn (a: text, b: integer = default) -> text",
+                "f_7integer_pick fn (a: integer) -> text",
+            ],
+            "",
+        );
     }
 
     /// The reason an added field breaks is what a whole-record read writes, not construction:
