@@ -823,6 +823,7 @@ fn par_worker_beside(e: el::El, name: text, types: vector<ir::TypeT>) -> integer
 }
 
 // The type of an argument as a call holds it: `S?` for a slot of one (`Data::held_types`).
+// (A tuple's record is spelled as the tuple is where a form is chosen, `@FR-T-Record`.)
 fn as_given(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match el_types::base(t) {
     TyEnum { n } => {
