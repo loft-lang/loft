@@ -470,7 +470,7 @@ fn as_written(message: &str) -> String {
         if end.len() < number.len()
             && !end.starts_with(word)
             && out.ends_with(word)
-            && out.matches('"').count() % 2 == 0
+            && out.matches('"').count().is_multiple_of(2)
         {
             rest = end;
         } else {

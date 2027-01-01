@@ -310,10 +310,10 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                `LOFT_DEV_SOFT_HALT` (opt-in log-and-continue for debugging) a failed assert
                continues, and the null it did not stop flows on as an un-narrowed one would.
   (N-Match)    match e { null ⇒ …,  x: _ ⇒ …(x:τ)… }   eliminates τ?, binds the τ arm.
-               `x: _` binds at every τ (matching.md (P-Cap) at the arm root); the bare
-               `x ⇒` spells it only where no variant or struct name can stand in the arm —
-               a scalar, text or vector subject — and is a refused misspelling on a
-               struct or enum one (matching.md (M-Unit)).
+               A name for the whole subject is a τ only behind an arm that took the null,
+               `null` or `x if x == null`; before one it is a τ?, as the subject is.  `x: _`
+               binds at every τ (matching.md (P-Cap)); the bare `x ⇒` only over a scalar, a
+               text or a vector, and is a refused misspelling on a struct or enum ((M-Unit)).
   (N-Store)    storing  e:τ?  into a  τ  slot without discharge is REJECTED — a WARNING for
                most τ (the null is representable-and-distinct in τ's non-null form), a hard
                ERROR only for narrow widths (u8…u32, § Null-flow below, where the null would

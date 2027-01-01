@@ -296,8 +296,10 @@ fn handed_to_members(data: &crate::data::Data, def_body: &crate::data::Body) -> 
 /// `@FR-G-Call` — the fn locals whose closure an abandoned suspended frame releases: those the
 /// body's own end releases plainly (`OpDropFnRef(f); OpFreeRef(f)`), by the same reading as
 /// [`owned_store_locals`].  One the body releases only after asking whether another name holds
-/// its closure is left out: a stopped frame cannot ask, and the closure stays allocated.
-/// `LOFT_NO_STOP_FN_LOCALS=1` answers none.
+/// its closure is left out: a stopped frame cannot ask, and the closure stays allocated.  A rebind
+/// that compares the closure it displaces with the new one (`__fkeep_N = f; f = …`) asks about `f`
+/// alone: the kept one is null again wherever the frame stops, and `f` stays in.
+/// `LOFT_NO_STOP_FN_LOCALS=1` answers none, `LOFT_NO_STOP_REBOUND_FN=1` leaves such a local out.
 #[must_use]
 pub fn stopped_fn_locals(data: &crate::data::Data, def_body: &crate::data::Body) -> Vec<u16> {
     use crate::data::Value;
@@ -313,6 +315,19 @@ pub fn stopped_fn_locals(data: &crate::data::Data, def_body: &crate::data::Body)
     let detach = data.def_nr("OpFnRefDetachShared");
     let mut released: Vec<u16> = Vec::new();
     let mut asked: Vec<u16> = Vec::new();
+    // What each rebind's displaced closure was the closure of.
+    let mut displaced: std::collections::HashMap<u16, u16> = std::collections::HashMap::new();
+    if !crate::env_once!(std::env::var_os("LOFT_NO_STOP_REBOUND_FN").is_some()) {
+        def_body.code().walk(&mut |n| {
+            if let Value::Set(k, v) = n
+                && let Value::Var(v) = v.unspan()
+                && vars.is_compiler_generated(*k)
+                && vars.name(*k).starts_with("__fkeep_")
+            {
+                displaced.insert(*k, *v);
+            }
+        });
+    }
     def_body.code().walk(&mut |n| {
         let Value::Call(d, args) = n else { return };
         if *d == free_ref {
@@ -320,12 +335,17 @@ pub fn stopped_fn_locals(data: &crate::data::Data, def_body: &crate::data::Body)
                 released.push(*v);
             }
         } else if *d == distinct || *d == detach {
+            let mut of: Vec<u16> = Vec::new();
             for a in args {
                 a.walk(&mut |m| {
                     if let Value::Var(v) = m {
-                        asked.push(*v);
+                        of.push(displaced.get(v).copied().unwrap_or(*v));
                     }
                 });
+            }
+            let itself = of.len() == 2 && of[0] == of[1];
+            if !itself {
+                asked.append(&mut of);
             }
         }
     });

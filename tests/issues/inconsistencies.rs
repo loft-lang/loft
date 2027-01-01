@@ -301,19 +301,8 @@ fn run_c() -> integer {
 
 // ── INC#31: open-ended range patterns in match arms ────────────────────
 //
-// The parser previously accepted `10..` (open-end) and `..10`
-// (open-start) in match arms.  Under the interpreter these
-// silently never matched (the absent endpoint encoded as null);
-// under the native compiler they crashed rustc with an E0308
-// `()` vs i32 type error.  Either failure mode is worse than
-// "unsupported syntax".
-//
-// The fix emits a useful compile-time diagnostic pointing at
-// the two-sided forms or a guard clause.  These tests lock
-// three shapes:
-//   - two-sided exclusive `lo..hi`  — works
-//   - two-sided inclusive `lo..=hi` — works
-//   - open-end `lo..` and open-start `..hi` — rejected
+// `@FR-P-Range` — a range pattern takes the values from its start up to its end, and an end left
+// open takes every value on that side.
 #[test]
 fn inc31_two_sided_exclusive_range_matches() {
     code!(
@@ -343,7 +332,7 @@ fn inc31_two_sided_inclusive_range_matches() {
 }
 
 #[test]
-fn inc31_open_end_range_is_rejected() {
+fn inc31_open_end_range_matches() {
     code!(
         "fn bucket_c(n_c: integer) -> text {
     match n_c {
@@ -352,15 +341,12 @@ fn inc31_open_end_range_is_rejected() {
     }
 }"
     )
-    .error(
-        "open-ended range pattern `lo..` is not supported in match arms — \
-write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), \
-or use a guard like `n if n >= lo` at inc31_open_end_range_is_rejected:3:16",
-    );
+    .expr("\"{bucket_c(10)} {bucket_c(9)}\"")
+    .result(Value::str("ten-plus other"));
 }
 
 #[test]
-fn inc31_open_start_range_is_rejected() {
+fn inc31_open_start_range_matches() {
     code!(
         "fn bucket_d(n_d: integer) -> text {
     match n_d {
@@ -369,10 +355,39 @@ fn inc31_open_start_range_is_rejected() {
     }
 }"
     )
+    .expr("\"{bucket_d(9)} {bucket_d(10)}\"")
+    .result(Value::str("below-ten other"));
+}
+
+#[test]
+fn inc31_a_range_without_bounds_is_rejected() {
+    code!(
+        "fn bucket_e(n_e: integer) -> text {
+    match n_e {
+        .. => \"any\",
+        _  => \"other\"
+    }
+}"
+    )
     .error(
-        "open-ended range pattern `..hi` is not supported in match arms — \
-write the two-sided form `lo..hi` (exclusive) or `lo..=hi` (inclusive), \
-or use a guard like `n if n < hi` at inc31_open_start_range_is_rejected:3:9",
+        "`..` alone is no range — write `_` for any value, \
+or give the range a start or an end at inc31_a_range_without_bounds_is_rejected:3:9",
+    );
+}
+
+#[test]
+fn inc31_a_closed_range_without_an_end_is_rejected() {
+    code!(
+        "fn bucket_f(n_f: integer) -> text {
+    match n_f {
+        10..= => \"ten-plus\",
+        _  => \"other\"
+    }
+}"
+    )
+    .error(
+        "`..=` needs the value the range ends with — \
+write `lo..` for a range without an end at inc31_a_closed_range_without_an_end_is_rejected:3:11",
     );
 }
 

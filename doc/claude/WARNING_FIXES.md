@@ -82,6 +82,8 @@ person with no age and `p.age >= 18` is false.  Say which answer a missing value
 - **It has a stand-in:** `(age ?? 0) < 18`.
 - **It cannot be missing here:** `v[i]! < x` — an index the code keeps in range, a lookup a
   test just made.
+- **It is the name of a whole `match` subject** (`x if x < 18 =>`): put a `null =>` arm before it.
+  A name behind an arm that took the null is present.
 - **The null-first order is the point** (a sort): spell it, as the standard library's sorts
   do — `if a == null { b != null } else if b == null { false } else { a < b }`.
 
