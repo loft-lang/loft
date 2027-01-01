@@ -3444,6 +3444,19 @@ impl Stores {
         }
     }
 
+    /// The size and the alignment of what lies in `field` of `tp`.
+    #[must_use]
+    pub fn field_extent(&self, tp: u16, field: &str) -> (u16, u8) {
+        if let Some(t) = self.types.get(usize::from(tp))
+            && let Parts::Struct(f) | Parts::EnumValue(_, f) = &t.parts
+            && let Some(fld) = f.iter().find(|fld| fld.name == field)
+        {
+            let align = self.types[usize::from(fld.content)].align();
+            return (self.size(fld.content), align);
+        }
+        (0, 1)
+    }
+
     /// The byte offset of field number `idx` in struct type `tp` — [`Self::position`]'s twin,
     /// asked by INDEX rather than by name.
     ///

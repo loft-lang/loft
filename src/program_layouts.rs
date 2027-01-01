@@ -188,7 +188,14 @@ fn layouts(data: &Data, stores: &Stores) -> BTreeMap<String, (u16, String)> {
                 if let Parts::EnumValue(tag, _) = &row.parts {
                     let _ = write!(text, " #{tag}");
                 }
+                // A slot of a record that closures of several files share has another name and
+                // type in a process that does not read its file (`field_fills`).
+                let shared = defs[t].is_some_and(|d| data.def(d).is_program_record());
                 for f in fields {
+                    if shared {
+                        let _ = write!(text, " @{}/{}", f.position, stores.size(f.content));
+                        continue;
+                    }
                     let _ = write!(
                         text,
                         " {}@{}:{}/{}",

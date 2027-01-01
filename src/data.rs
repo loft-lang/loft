@@ -600,6 +600,11 @@ pub struct Data {
     /// `@FR-E-Place` — what the files of this process ask of other files' functions, and answer
     /// of their own (`parser::place_follow::list_forms`).
     pub asks: crate::program_asks::Asks,
+    /// `@FR-L-Escape` — in a per-file build, each closure a file read here writes into a function
+    /// field, by field and file, once the fields are settled (`Parser::settle_field_fills`).
+    pub field_fills: Vec<crate::program_fills::FieldFill>,
+    /// Those of the files placed from their headers, until then.
+    pub placed_fills: Vec<crate::program_fills::FieldFill>,
     /// @PLN249 B6 — the bodies that travel ([`Self::body_travels`]) as the parse left them,
     /// with their variable tables: what a header carries for them.
     pub parse_bodies: HashMap<u32, (Value, crate::variables::Function)>,
@@ -1244,6 +1249,8 @@ impl Data {
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
             asks: crate::program_asks::Asks::default(),
+            field_fills: Vec::new(),
+            placed_fills: Vec::new(),
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             copied_callees: HashSet::new(),

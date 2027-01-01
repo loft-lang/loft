@@ -367,6 +367,10 @@ impl Attribute {
 /// also the start of every closure record of a function called `u`.
 pub const UNION_RECORD: &str = "__closure_0u_";
 
+/// The name of a union record that closures of several files share starts so: the program's, no
+/// one file's (`Parser::settle_field_fills`).
+pub const PROGRAM_RECORD: &str = "__closure_0u_0p_";
+
 /// What follows a capture's name in the name of its EXIT slot, the hidden slot of a fn field's
 /// closure record by which that record takes the frame's store over (`@FR-L-CapOwn`).  A `#` is
 /// in no name a program writes, so no captured variable is taken for one.
@@ -915,6 +919,12 @@ impl Definition {
     #[must_use]
     pub fn is_union_record(&self) -> bool {
         self.label().starts_with(UNION_RECORD)
+    }
+
+    /// Is this a union record closures of several files share ([`PROGRAM_RECORD`])?
+    #[must_use]
+    pub fn is_program_record(&self) -> bool {
+        self.label().starts_with(PROGRAM_RECORD)
     }
 
     /// `#native "symbol"` extern symbol, or empty.

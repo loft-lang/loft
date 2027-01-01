@@ -547,6 +547,8 @@ fn per_program(data: &Data, d: u32) -> bool {
         || def.is_instance()
         || def.is_group_version()
         || data.is_cascade_of_spelled_type(d)
+        || def.is_program_record()
+        || data.is_cascade_of_program_record(d)
         || (data.twins.origin_of(d) != d
             && !(def.is_list_form()
                 || def.is_link_form()
@@ -769,6 +771,10 @@ pub struct Header {
     /// (`Data::closure_shared_vectors`): the record's drop walks the vector, and only the
     /// body that made the record knows it is one.
     pub shared: Vec<(u32, String, Type)>,
+    /// `@FR-L-Escape` — each closure the file writes into a function field: the closure, its own
+    /// record and the function it is written in, by place, then the key of the type that declares
+    /// the field (`program_fills::host_key`) and the field.
+    pub fills: Vec<(u32, u32, u32, String, String)>,
     /// The element type of each vector the file's bodies hold (`Data::vector_def` keeps the
     /// asking file's source on the `vector<T>` definition).  A program that places the file
     /// makes their store wrappers (`main_vector<T>`) again: the file's unit names their type
@@ -832,8 +838,18 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         } else {
             header_stub(data, &keys, stubs[at - own.len()])
         };
+        let of = own.get(at).copied().unwrap_or(u32::MAX);
+        if of != u32::MAX {
+            fills_apart(data, of, &mut decl);
+        }
         at += 1;
         let mut def_fn = |n: u32| {
+            let program = n < data.definitions() && data.def(n).is_program_record();
+            let n = if program {
+                own_record(data, source, of, n).unwrap_or(n)
+            } else {
+                n
+            };
             if let Some(&l) = local.get(&n) {
                 return l;
             }
@@ -974,6 +990,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         never_mints: never_mints_of(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
+        fills: fills_of(data, source, &local),
         vectors,
         keyed,
         closure_params: closure_params_of(data, &own),
@@ -1062,6 +1079,62 @@ fn shared_by_place<'a>(
         }
     }
     out
+}
+
+/// [`Header::fills`]: the closures of file `source` among the program's (`Data::field_fills`).
+fn fills_of(
+    data: &Data,
+    source: u16,
+    local: &HashMap<u32, u32>,
+) -> Vec<(u32, u32, u32, String, String)> {
+    (data.field_fills.iter())
+        .filter(|f| data.def(f.lambda).source == source)
+        .filter_map(|f| {
+            let (lambda, own) = (*local.get(&f.lambda)?, *local.get(&f.own)?);
+            let frame = local.get(&f.frame).copied().unwrap_or(u32::MAX);
+            Some((lambda, own, frame, f.host.clone(), f.field.clone()))
+        })
+        .collect()
+}
+
+/// Closure `d` of file `source` has a record of its own, and is built as `record`, a record of
+/// the program: a header names the closure's own.
+fn own_record(data: &Data, source: u16, d: u32, record: u32) -> Option<u32> {
+    (data.field_fills.iter())
+        .filter(|f| f.record == record && data.def(f.lambda).source == source)
+        .max_by_key(|f| f.lambda == d)
+        .map(|f| f.own)
+}
+
+/// What a header says of definition `d` where a closure written into a function field is part of
+/// it: the field of a record of the program holds no closure yet, since each program that places
+/// the file adds them up (`Parser::settle_field_fills`), and a slot of a closure's own record is
+/// owned or borrowed as the scope pass marked the slot it is built as.
+fn fills_apart(data: &Data, d: u32, decl: &mut Definition) {
+    for a in &mut decl.attributes {
+        let lambda = a.assigned_lambda_d_nr;
+        if lambda < data.definitions() && data.def(lambda).is_program_record() {
+            a.assigned_lambda_d_nr = u32::MAX;
+        }
+    }
+    for f in data
+        .field_fills
+        .iter()
+        .filter(|f| f.own == d && f.record != d)
+    {
+        for (slot, at) in &f.slots {
+            let (Some(&i), at) = (decl.attr_names.get(slot), data.attr(f.record, at)) else {
+                continue;
+            };
+            if at != usize::MAX
+                && let Type::Reference(_, held) = data.attr_type(f.record, at)
+                && held.is_borrowed_share()
+                && let Type::Reference(_, deps) = &mut decl.attributes[i].typedef
+            {
+                *deps = crate::data::Deps::borrowed_share_sentinel();
+            }
+        }
+    }
 }
 
 /// Does `d`'s body call a store loader?  A placed function answers from its header.
@@ -1186,6 +1259,17 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         .extend(header.bodied.iter().map(|&i| placed[i as usize]));
     data.value_structs
         .extend(header.value_structs.iter().map(|&i| placed[i as usize]));
+    for (lambda, own, frame, host, field) in &header.fills {
+        data.placed_fills.push(crate::program_fills::FieldFill {
+            host: host.clone(),
+            field: field.clone(),
+            lambda: placed[*lambda as usize],
+            own: placed[*own as usize],
+            record: u32::MAX,
+            frame: placed.get(*frame as usize).copied().unwrap_or(u32::MAX),
+            slots: Vec::new(),
+        });
+    }
     for &i in &header.holders {
         data.mark_bound_holder(placed[i as usize]);
     }
@@ -2336,6 +2420,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
             crate::ir_schema::type_to_json(tp)
         );
     }
+    for (lambda, own, frame, host, field) in &header.fills {
+        let _ = writeln!(keys, "@fills {lambda}\t{own}\t{frame}\t{host}\t{field}");
+    }
     for tp in &header.vectors {
         let _ = writeln!(keys, "@vector {}", crate::ir_schema::type_to_json(tp));
     }
@@ -2442,6 +2529,7 @@ fn load_as_stored(path: &str) -> std::io::Result<Header> {
         facts: Vec::new(),
         loads: false,
         shared: Vec::new(),
+        fills: Vec::new(),
         vectors: Vec::new(),
         keyed: Vec::new(),
         buffers: Vec::new(),
@@ -2587,6 +2675,15 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
     } else if let Some(s) = line.strip_prefix("@keyed ") {
         if let Ok(tp) = crate::ir_schema::type_from_json(s) {
             header.keyed.push(tp);
+        }
+    } else if let Some(s) = line.strip_prefix("@fills ") {
+        let f: Vec<&str> = s.splitn(5, '\t').collect();
+        if let [lambda, own, frame, host, field] = f[..]
+            && let (Ok(l), Ok(o), Ok(w)) = (lambda.parse(), own.parse(), frame.parse())
+        {
+            header
+                .fills
+                .push((l, o, w, host.to_string(), field.to_string()));
         }
     } else if let Some(s) = line.strip_prefix("@shared ") {
         let f: Vec<&str> = s.splitn(3, '\t').collect();
@@ -3481,6 +3578,7 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
     if let Some(dir) = &write_dir
         && crate::per_file::unit_ids().is_empty()
         && let Err(e) = crate::program_layouts::store_links(dir, data, stores)
+            .and_then(|()| crate::program_fills::store(dir, data, stores))
     {
         out.push(format!("the program's linked types: not written: {e}"));
     }

@@ -3344,7 +3344,8 @@ pub(crate) const SPLIT_COPY: &str = "@copy";
 ///
 /// A function the program makes from every file — the upgrade drain, which calls each file's
 /// fills, and the register of its upgrade routines — is a fact of the whole program: its body
-/// goes to the link unit (`None`, B9), and each unit that calls it declares it.
+/// goes to the link unit (`None`, B9), and each unit that calls it declares it.  So does the
+/// release of a record that closures of several files share (`@FR-L-CapOwn`).
 /// @PLN249 — the helpers written while one function's body was (`bodies` past `from`): its
 /// `parallel` arms and closures, its `par` workers, its cold exits, its lazy fetchers, each
 /// named for its site and called from that body only.  Each run without a file mark goes to
@@ -3398,7 +3399,10 @@ fn from_declaration(data: &Data, d: u32) -> bool {
 
 fn split_file(data: &Data, d: u32) -> Option<&str> {
     let def = data.def(d);
-    if data.per_file && matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register") {
+    if data.per_file
+        && (matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register")
+            || data.is_cascade_of_program_record(d))
+    {
         None
     } else if data.per_file
         && (def.is_stdlib()
@@ -4442,34 +4446,6 @@ fn runs_programs(data: &Data) -> bool {
     (0..data.definitions()).any(|d| data.def(d).c_symbol == "loft_crt_enter_source_dir")
 }
 
-/// @PLN249, `@FR-L-Escape` — a fn field that a capturing lambda is assigned to holds the
-/// lambda's closure record beside it (`typedef::fill_database`), so the layout of the field's
-/// type follows from the file that writes the lambda.  A unit built apart lays each type out
-/// from its own file, and a file that only declares the type would lay it out without the
-/// record: a per-file build that sees such an assignment across files is refused, and the
-/// whole build answers.  The first such field, as the refusal.
-fn layout_from_another_file(data: &Data) -> Option<Refusal> {
-    (0..data.definitions()).find_map(|t| {
-        let def = data.def(t);
-        if !matches!(def.def_type, DefType::Struct | DefType::EnumValue) {
-            return None;
-        }
-        def.attributes().iter().find_map(|a| {
-            let lambda = a.assigned_lambda_d_nr;
-            (lambda != u32::MAX
-                && data.def(lambda).closure_record != u32::MAX
-                && data.def(lambda).position.file.as_str() != def.position.file.as_str())
-            .then(|| Refusal {
-                function: def.name().to_string(),
-                why: format!(
-                    "a capturing closure held in field `{}`, which another file declares",
-                    a.name
-                ),
-            })
-        })
-    })
-}
-
 /// @PLN249 — a per-file unit: `own` are the roots the program itself runs (its `main`, the
 /// tests), `callable` and `seeded` the ones written because another file's unit may call or
 /// name them.  A function the C backend refuses is no refusal of the build while nothing in
@@ -4488,9 +4464,6 @@ fn emit_per_file(
     seeded: &[u32],
     shape: &UnitShape,
 ) -> Result<(String, std::collections::HashSet<u32>), Refusal> {
-    if let Some(refusal) = layout_from_another_file(data) {
-        return Err(refusal);
-    }
     if let Some(function) = &data.whole_only {
         return Err(Refusal {
             function: function.clone(),

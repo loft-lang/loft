@@ -116,6 +116,17 @@ impl Data {
                 .any(|m| def.name.ends_with(m))
     }
 
+    /// Is `d_nr` the cascade of a record that closures of several files share
+    /// (`Definition::is_program_record`)?  What it releases is a fact of them all.
+    #[must_use]
+    pub fn is_cascade_of_program_record(&self, d_nr: u32) -> bool {
+        self.is_synthesized_cascade(d_nr)
+            && self.def(d_nr).attributes.first().is_some_and(|a| {
+                let t = self.type_def_nr(a.typedef.base());
+                (t as usize) < self.definitions.len() && self.def(t).is_program_record()
+            })
+    }
+
     /// Is `d_nr` the cascade of a type no file declares — the `__nullable<S>` a `S?` field
     /// is stored as or one of its two variants, a tuple's record, a generic type's instance, the
     /// captures of a lambda in a generic's instance?  Whichever file names such a
