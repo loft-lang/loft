@@ -346,7 +346,11 @@ static disjointness proof over arguments and reachable fields.
              stands for that place rather than returning a fresh value.
              A result that BORROWS a visible argument — the `{Attr(param)}` return of (O-Move) —
              is not fresh, and (B-Copy) copies it at the bind that takes it, reassigned or
-             chosen by an `if`, on both backends (O-NoDiverge); a return that borrows a
+             chosen by an `if`, on both backends (O-NoDiverge).  Where a drop hook of the
+             callee's own locals may write what is borrowed, the copy is made in the return
+             buffer before the first release instead, so the answer is the value the last
+             expression had (heap.md H-Drop); a function that hands such an answer on does
+             the same.  A return that borrows a
              closure's own capture
              is declined rather than copied (loft#1353).  The return is the JOIN of every
              delivery site, each early `return` and the tail, per specialisation (G-Mono): a

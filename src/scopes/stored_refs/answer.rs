@@ -140,7 +140,7 @@ impl Walk<'_> {
         for one in yielded {
             for v in self.answers(one) {
                 let own = self.function_value_own(&v);
-                if !self.keep_own(buffer, &Life::Caller(buffer), &v, own, line) {
+                if !self.keep_own(buffer, &Life::Caller(buffer), &v, true, own, line) {
                     continue;
                 }
                 let mut holds = self.function_value_holds(&v);
@@ -359,17 +359,20 @@ impl Walk<'_> {
 
     /// `h` takes `value`, an answer (or a part of one) that holds the references `own` into
     /// itself.  The answer lies in a temporary of the call: a variable takes the whole of it
-    /// over, while a part, and an answer copied on to the caller, name a record that ends
-    /// with this block.  Answers whether `h` may keep it.
+    /// over (`bound`), while a part, an answer copied into a field or an element, and one copied
+    /// on to the caller, name a record that ends with this block: kept where nothing reads it after that
+    /// ([`Walk::read_once_ended`]).  Answers whether `h` may keep it.
     pub(super) fn keep_own(
         &mut self,
         h: u16,
         lasts: &Life,
         value: &Value,
+        bound: bool,
         own: Vec<String>,
         line: u32,
     ) -> bool {
-        let whole = matches!(value.unspan(), Value::CallRef(..));
+        let whole =
+            (bound || !crate::keys::answer_home()) && matches!(value.unspan(), Value::CallRef(..));
         let by_param = function_value_call(value, self.data)
             .is_some_and(|(f, _)| self.function.is_argument(f));
         for field in own {
@@ -386,12 +389,19 @@ impl Walk<'_> {
                 continue;
             };
             hold.root = true;
-            if !whole && Self::outlives(lasts, &self.path) {
+            let passes = !whole && Self::outlives(lasts, &self.path);
+            if passes && self.read_once_ended(h, None, Some(&self.path)) {
                 let msg = self.ends_here(h, &hold.field, lasts);
                 self.refuse(line, msg);
                 return false;
             }
-            hold.home_path.push(u32::MAX);
+            hold.own = true;
+            if passes {
+                // Another name for it lasts as long as this pass.
+                hold.home_path.clone_from(&self.path);
+            } else {
+                hold.home_path.push(u32::MAX);
+            }
             self.remember(h, &[hold]);
         }
         true
@@ -409,6 +419,7 @@ impl Walk<'_> {
             target: u16::MAX,
             evacuated_from: None,
             kept_in: None,
+            own: false,
             carried: false,
         };
         self.message(h, &hold, lasts, "", false)

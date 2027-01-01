@@ -32,6 +32,22 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A second name for a record inside a function's answer is refused where it is read after that answer ended.**  With a `reference<T>` that
+a function's answer holds into itself, this compiled and printed `35`, the newer record, or read a released one:
+
+```loft
+c = pick(2);          // pick(i) answers a Bag whose `h.doc` names a record of its own
+b = c;
+c = pick(1);          // ends the record that `b.h.doc` names
+println("{b.h.doc.n}");
+```
+
+It is refused now, with the reason and the way out: give the second answer a name of its own (`d = pick(1)`), or give the
+field the record type itself, so that it holds its own copy.  Where nothing reads through `b` after `c` got its next value,
+the program stays accepted, and so it does where the reference is written anew first (`b.h.doc = &c.h.doc`).  In a loop, an answer copied into an element or added to a list (`o[0] = f(i)`, `o += [f(i)]`)
+is refused for a function value too, as it was for a function called by its name; one copied into a field (`o.b = f(i)`)
+is accepted for both where it is read in the same pass only (loft#3603).
+
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
 With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
@@ -1268,6 +1284,25 @@ variant only.  It is given now for a number, text, character, boolean, decimal o
 takes, a value or range inside an earlier range, and the same in a tuple, a record or a variant's fields.  The
 message names the pattern: `an earlier arm already takes `2..=4`` (loft#3669).
 
+**A list taken out of a field and cut to a part leaves the field alone.**  After
+`cut = way.steps`, the line `cut = cut[1..2]` also shortened `way.steps`, and
+`cut += way.steps[1..2]` also lengthened it, with no message.  Both now change only `cut`, as every
+other write of it did (loft#3682).
+
+**A function value's answer keeps the records it refers to.**  `g = fn(q: integer) -> Bag { lit(q) }; b = g(2);` read a
+released record through a `reference<T>` that the answer holds into itself; it gives what `b = lit(2)` gives now
+(loft#3603).
+
+**An answer copied into a field or an element keeps the records it refers to.**  With a `reference<T>` that a function's
+answer holds into itself, `o.b = lit(1); println("{o.b.h.doc.n}")` read a released record, and so did `o[0] = lit(1)` and
+`l = [lit(1)]`, or a part of an answer in an `if` (`if q { v = lit(1).h; }`), or an answer with a default
+(`if q { o.b = f(0) ?? lit(2); }`), or that of a function which may hand back its argument.  They read the record that the answer
+holds now (loft#3603).
+
+**A copy of an answer out of an inner block is accepted whatever made the answer.**  `b = lit(0); if q { c = f(2); b = c; }`
+was refused where `f` is a function value, and where the answer comes from a choice or a `??`, and accepted for a function
+called by its name.  `c` gets one value only, so the record that `b` refers to is kept for all of them (loft#3603).
+
 **A long chain of `else if` runs interpreted as it does compiled.**  From 1,000 arms on the interpreter
 stopped with an internal error; the compiler refuses such a chain past 1,200.
 
@@ -1409,6 +1444,19 @@ handed to a function that copies it was released twice in the same way (loft#362
 `operator drop` of each row when the function ended, so a file or a lock stayed open longer than the program says; the
 same walk as a `for` statement was right.  Now both end the rows once the walk is done, also in an arm of an `if` and
 over a part of an answer, `made().rows[0..2]` (loft#3301).
+
+**A function answers the value it had before its `operator drop` hooks run.**  With `operator drop(self: Mark) {
+self.s.one.n = 77; }`, this program printed `77 77` and prints `1 77` now:
+
+```loft
+fn first(s: Shelf) -> Item { m = Mark { s: s }; assert(m.s.one.n == 1, ""); s.one }
+fn main() { s = Shelf { one: Item { n: 1 } }; x = first(s); println("{x.n} {s.one.n}"); }
+```
+
+The caller read what the hook had written after the answer was given; `x = s.one; x` at the end of `first` always gave
+`1`.  It holds for a record, an enum value and a `T?`, also from an early `return` and through a function that hands the
+answer on.  A `text` answered straight from a field still shows the hook's write: name it first, `t = s.name; t`
+(loft#3632).
 
 **A function may name a record with an `operator drop` and a closure in a field before it answers it.**  In
 `fn make() -> Guard { s = Shelf { … }; gd = Guard { g: fn() { … s.n … }, … }; gd }` the function released `s` although the

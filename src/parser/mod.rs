@@ -5241,6 +5241,12 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         || name == "OpNewRecord"
         || name == "OpAppendCopy"
         || name == "OpAppendVector"
+        // A part appended in one block (`v += w[a..b]`) and a part kept in place
+        // (`v = v[a..b]`, `(Slice-Value)`): a view written so is a copy (`(B-Copy)`).
+        || name == "OpSliceVector"
+        || name == "OpKeepRange"
+        || name == "OpKeepVectorRange"
+        || name == "OpPrependVector"
         || name == "OpClearVector"
         || name == "OpClearKeyed"
         || name == "OpSetKeyed"

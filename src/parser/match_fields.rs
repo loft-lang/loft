@@ -2267,6 +2267,48 @@ impl Parser {
             }
             crate::scopes::insert_hoists(&mut def_body.code, &inserts);
         }
+        // Last: what comes before counts the blocks and the statements the walk saw.
+        self.keep_named_answers(&found.named);
+    }
+
+    /// `@FR-H-RefHome` — see [`crate::scopes::keep_answers`].
+    fn keep_named_answers(&mut self, named: &[(u32, u16)]) {
+        if !crate::keys::kept_answer() {
+            return;
+        }
+        let mut bodies: Vec<u32> = named.iter().map(|&(d, _)| d).collect();
+        bodies.sort_unstable();
+        bodies.dedup();
+        for d in bodies {
+            if self.data.body(d).variables.done {
+                continue;
+            }
+            let here: Vec<u16> = named
+                .iter()
+                .filter_map(|&(of, v)| (of == d).then_some(v))
+                .collect();
+            let def_body = self.data.body(d);
+            let first = def_body.variables.count();
+            let mut code = def_body.code.clone();
+            let kept = crate::scopes::keep_answers(
+                &self.data,
+                &def_body.variables,
+                &mut code,
+                &here,
+                first,
+            );
+            let def_body = &mut self.data.bodies[d as usize];
+            for (answer, tp) in (first..).zip(&kept.answers) {
+                let vars = &mut def_body.variables;
+                let made = vars.add_temp_var(&format!("__answer_{answer}"), tp);
+                debug_assert_eq!(made, answer);
+                vars.mark_ref_home(made);
+            }
+            for v in kept.lasting {
+                def_body.variables.mark_ref_home(v);
+            }
+            def_body.code = code;
+        }
     }
 
     /// The user-facing name of a rule fn (`n_expr` -> `expr`).
