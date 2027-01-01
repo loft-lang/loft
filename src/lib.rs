@@ -534,6 +534,7 @@ pub mod native_gate;
 pub mod package;
 pub mod package_layout;
 pub mod per_file;
+pub mod program_asks;
 pub mod program_layouts;
 #[cfg(feature = "registry")]
 pub mod registry;

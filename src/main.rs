@@ -10208,10 +10208,15 @@ fn main() {
         if layouts != per_file_build::Layouts::Agree {
             // The next build takes the state's lock.
             drop(per_file);
-            std::process::exit(if layouts == per_file_build::Layouts::Moved {
-                run_again(false, false)
-            } else {
-                run_whole("the state of a moved layout cannot be removed")
+            std::process::exit(match layouts {
+                per_file_build::Layouts::Missing(why) => {
+                    eprintln!("loft: a form that one file asks of another is not made\n{why}");
+                    1
+                }
+                per_file_build::Layouts::Stuck => {
+                    run_whole("the state of a moved layout cannot be removed")
+                }
+                _ => run_again(false, false),
             });
         }
     }

@@ -22,6 +22,7 @@
 //! stderr, each write that a move reached and what stopped the follow.
 
 mod list_forms;
+pub(crate) use list_forms::Forms;
 
 use super::walk_replace::collect_fnref_targets;
 use super::{Data, DefType, Parser, Type, Value, v_block, v_if, v_set};
@@ -40,6 +41,12 @@ const ABSENT: i32 = i32::MIN + 1;
 /// The callee's body is in a file built apart: such a program is built whole
 /// ([`crate::data::Data::whole_only`]).
 pub(super) const OTHER_FILE: Stopped = "a function of another file";
+
+/// The function's own file answers that no form of it follows the place ([`list_forms`]).
+const FOLLOWED_ELSEWHERE: Stopped = "a function of another file that is not followed";
+
+/// The function's own file has not answered yet: this file is built again when it has.
+const NOT_ANSWERED: Stopped = "a function of another file that is still to answer";
 
 const WHY: &str = "a place-followed form (@FR-E-Place)";
 
@@ -782,27 +789,28 @@ impl Parser {
         if handed.is_empty() {
             return Event::None;
         }
-        if matches!(def_body.code.unspan(), Value::Null) {
-            if native {
-                return Event::Unknown("a native function");
-            }
-            handed.retain(|h| self.placed_moves(d, h));
-            return if handed.is_empty() {
-                Event::None
-            } else if self.list_form_serves(d, &handed).is_some() {
-                Event::Call(d, handed)
-            } else {
-                Event::Unknown(OTHER_FILE)
-            };
+        let no_body = matches!(def_body.code.unspan(), Value::Null);
+        if no_body && native {
+            return Event::Unknown("a native function");
         }
-        Event::Call(d, handed)
+        // Which calls a file asks after is read off the headers, the same where the body is here.
+        let shared = self.form_is_shared(d);
+        if no_body || shared {
+            handed.retain(|h| self.placed_moves(d, h));
+        }
+        if handed.is_empty() {
+            Event::None
+        } else if no_body && !shared {
+            Event::Unknown(OTHER_FILE)
+        } else {
+            Event::Call(d, handed)
+        }
     }
 
-    /// Does `d`, placed from its header, reorder a list of `handed` or put another record in the
-    /// place of one, as that header says?
+    /// Does `d` reorder a list of `handed` or put another record in the place of one, as its
+    /// header says?
     fn placed_moves(&self, d: u32, handed: &Handed) -> bool {
-        let fact = crate::scopes::placed_fact(&self.data, d, crate::scopes::FACT_WALK_EFFECTS);
-        let Some(fact) = fact else {
+        let Some(fact) = self.moves_fact(d) else {
             return true;
         };
         fact.iter()
@@ -921,11 +929,25 @@ impl Parser {
         handed: &[Handed],
         seen: &mut HashSet<String>,
     ) -> Result<Effect, Stopped> {
+        if self.form_is_shared(d) {
+            self.shared_effect(d, numbers, handed)
+        } else {
+            self.body_effect(d, numbers, handed, seen)
+        }
+    }
+
+    /// [`Self::callee_effect`], read off the body of `d`.
+    fn body_effect(
+        &self,
+        d: u32,
+        numbers: &[Option<i32>],
+        handed: &[Handed],
+        seen: &mut HashSet<String>,
+    ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
         let def_body = self.data.body(d);
         if matches!(def_body.code.unspan(), Value::Null) {
-            let out = self.placed_effect(d, numbers, handed)?;
-            return Self::answer_beside_a_move(def, handed).map(|()| out);
+            return Err(OTHER_FILE);
         }
         let mut out = Effect::default();
         let mut facts = None;
@@ -1049,6 +1071,15 @@ impl Parser {
                     Ok(_) => return,
                     Err(why) => return note_unwritten(vars, why),
                 }
+                let from = handed.iter().map(|h| h.from).min().unwrap_or(0);
+                let form = if self.form_is_shared(d) {
+                    self.shared_form(d, &handed)
+                } else {
+                    Some(self.followed_form(d, &handed, follow, from, ops))
+                };
+                let Some(form) = form else {
+                    return note_unwritten(vars, NOT_ANSWERED);
+                };
                 let (mut args, record) = match std::mem::replace(code, Value::Null) {
                     Value::Call(_, args) => (args, u16::MAX),
                     Value::CallRef(f, args) => (args, body.targets[&f][0].1),
@@ -1057,21 +1088,13 @@ impl Parser {
                 if record != u16::MAX {
                     args.push(Value::Var(record));
                 }
-                let from = handed.iter().map(|h| h.from).min().unwrap_or(0);
                 let conds = handed[0].conds.clone();
-                let mut given: Vec<u16> = follow.levels[from..]
+                let given: Vec<u16> = follow.levels[from..]
                     .iter()
                     .filter_map(|l| l.index)
                     .collect();
                 let behind = written_params(self.data.def(d));
                 let hidden = args.split_off(behind);
-                let form = if let Some(list) = self.list_form_serves(d, &handed) {
-                    // Where the element is gone, what lay in it is not found behind it.
-                    given.truncate(1);
-                    self.list_form(d, &list, ops)
-                } else {
-                    self.followed_form(d, &handed, follow, from, ops)
-                };
                 if report() {
                     let of = self.data.def(form);
                     eprintln!("[place follow] {} of {}", of.name(), of.position.file);
@@ -1182,10 +1205,15 @@ impl Parser {
             name,
             WHY,
         );
+        self.fill_form(form, handed, follow, from, ops);
+        form
+    }
+
+    /// Gives `form` a parameter for the index of each level of `levels`; which one each got.
+    fn index_params(&mut self, form: u32, levels: &[Level]) -> Vec<Option<u16>> {
         let by_ref = Type::RefVar(Box::new(I32.clone()));
-        let first = written_params(self.data.def(form));
-        let mut at = first;
-        let given: Vec<Option<u16>> = follow.levels[from..]
+        let mut at = written_params(self.data.def(form));
+        levels
             .iter()
             .map(|l| {
                 l.index.map(|_| {
@@ -1193,7 +1221,15 @@ impl Parser {
                     crate::shared_call::insert_param(&mut self.data, form, at - 1, &by_ref)
                 })
             })
-            .collect();
+            .collect()
+    }
+
+    /// Writes the indices of `follow` into `form`, a copy of the function that is `handed` them.
+    fn fill_form(&mut self, form: u32, handed: &[Handed], follow: &Follow, from: usize, ops: Ops) {
+        let outer = self.follow_for(form);
+        let first = written_params(self.data.def(form));
+        let given = self.index_params(form, &follow.levels[from..]);
+        let at = first + given.iter().flatten().count();
         let mut vars = self.data.body(form).variables.clone();
         let mut code = self.data.body(form).code.clone();
         let body = self.body_facts(&vars, &code);
@@ -1210,7 +1246,7 @@ impl Parser {
         let def_body = &mut self.data.bodies[form as usize];
         def_body.variables = vars;
         def_body.code = code;
-        form
+        self.follow_for(outer);
     }
 
     // ── The written place ──
@@ -1223,9 +1259,11 @@ impl Parser {
         let Some(ops) = Ops::of(&self.data) else {
             return;
         };
+        self.declare_asked_forms();
         let mut d = 0;
         // A form made on the way is a function like the others.
         while d < self.data.definitions() {
+            self.follow_for(d);
             let def = self.data.def(d);
             let def_body = self.data.body(d);
             if matches!(def.def_type, DefType::Function)
@@ -1261,6 +1299,7 @@ impl Parser {
             }
             d += 1;
         }
+        self.finish_forms(ops);
     }
 
     /// Does `code` read an element by position, and hold a move or a call that may make one?

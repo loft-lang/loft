@@ -1363,6 +1363,8 @@ pub struct Parser {
     pub(crate) walk_calls: Option<walk_call_follow::WalkCalls>,
     /// The calls of walks that were decided, to be pointed at their followed forms.
     pub(crate) walk_marked: Vec<walk_call_follow::MarkedCall>,
+    /// The followed forms asked of other files' functions (`place_follow::list_forms`).
+    pub(crate) forms: std::cell::RefCell<place_follow::Forms>,
     /// The versions made, by function and the fields its parameters are handed.
     pub(crate) group_versions: crate::fxhash::FxHashMap<group_versions::VersionKey, u32>,
     pub(crate) group_version_names: crate::fxhash::FxHashSet<String>,
@@ -3156,6 +3158,7 @@ impl Parser {
             version_links_at: None,
             walk_calls: None,
             walk_marked: Vec::new(),
+            forms: std::cell::RefCell::default(),
             group_versions: crate::fxhash::FxHashMap::default(),
             group_version_names: crate::fxhash::FxHashSet::default(),
             fitted: crate::fxhash::FxHashMap::default(),

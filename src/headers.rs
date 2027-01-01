@@ -447,7 +447,7 @@ pub fn type_names<'a>(data: &'a Data, stores: &'a Stores) -> TypeNames<'a> {
 
 /// The program's files that have a header: its libraries and the program's own file — whose
 /// signatures a build placing the libraries from their headers must reproduce.
-fn files_of(data: &Data) -> Vec<(u16, String)> {
+pub(crate) fn files_of(data: &Data) -> Vec<(u16, String)> {
     let mut files = data.source_label_pairs();
     files.push((crate::data::MAIN_SOURCE, "main".to_string()));
     files
@@ -3444,10 +3444,14 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
         {
             let path = format!("{dir}/{file}.hdr");
             let layouts = format!("{path}.{}", crate::program_layouts::LAYOUTS);
+            let asks = format!("{path}.{}", crate::program_asks::ASKS);
+            let asks_text = crate::program_asks::text_of(data, &files, source);
             let saved = save_in_place(write_with(&mut cx, source), &path, &std_dir)
                 .map_err(|e| e.to_string())
                 .and_then(|()| {
-                    crate::file_access::write(&layouts, &layouts_text).map_err(|e| e.to_string())
+                    crate::file_access::write(&layouts, &layouts_text)
+                        .and_then(|()| crate::file_access::write(&asks, &asks_text))
+                        .map_err(|e| e.to_string())
                 });
             if let Err(e) = saved {
                 out.push(format!("header {label}: not written: {e}"));
