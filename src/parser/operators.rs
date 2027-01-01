@@ -3910,6 +3910,7 @@ impl Parser {
         // Where the operand starts — `e!` quotes it in the halt's message (`@FR-N-Present`).
         let operand_start = *self.lexer.peek_pos();
         self.read_untyped_constant = false;
+        self.written_tuple = None;
         let mut t = self.parse_single(var_tp, code, parent_tp);
         self.settle_operand(code);
         // `@FR-F-Order` — `K(2)` above `const K = f;` above `fn f`: pass 1 has no type for the
@@ -3947,6 +3948,7 @@ impl Parser {
                 return Type::Unknown(0);
             }
             let recv = std::mem::take(&mut self.operand_fact);
+            let written = self.written_tuple.take();
             self.produced = None;
             self.postfix_member.clear();
             self.method_checked = false;
@@ -4134,9 +4136,12 @@ impl Parser {
                             // (step 1.12) don't hide the underlying Var
                             // or Tuple shape of the parent expression.
                             let unspanned = code.unspan().clone();
+                            let literal = written.is_some();
+                            self.written_tuple = written.and_then(|w| w.member(idx));
                             if let Value::Var(var_nr) = unspanned {
                                 *code = Value::TupleGet(var_nr, idx as u16);
-                            } else if let Value::Tuple(members) = &unspanned
+                            } else if literal
+                                && let Value::Tuple(members) = &unspanned
                                 && !self.other_members_only_read(members, idx)
                             {
                                 // `(f(), 5).1`: a member that runs code is not dropped.

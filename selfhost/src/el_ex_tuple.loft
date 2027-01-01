@@ -2698,11 +2698,6 @@ fn tuple_subject(e: el::El, n: integer) -> integer {
   }
 }
 
-// The member `index` of the tuple `te` reads.  A member read is a projection, Borrowed(BASE)
-// (`@FR-O-Oracle`): a heap member borrows the root its read projects from.  A tuple reached
-// with its `?` on — `v[i]` by a variable index, `h[k]` by a key (`@FR-Col-Lookup`) — still
-// answers its members.
-#long "inherited"
 // A discarded statement value holds a FRESH
 // value on every path (`@FR-H-Move`'s first position): a call that is no projection, a
 // construction, a variable the value's own blocks set from a fresh value, an `if` whose arms
@@ -2849,6 +2844,30 @@ fn out_of_the_tuple(member: Ex) -> Ex {
   member
 }
 
+// The tuple literal the syntax `n` is, read through parentheses and through `.0` into a literal in a literal; -1 for any
+// other.  The code of one is a list of values, as that of a tuple read from a record is; there the members are places on
+// one path, and the members beside the one that is read are not run.
+fn literal_written(e: el::El, n: integer) -> integer {
+  at = unparen(e, n);
+  match e.p.nodes[at] {
+    STupleLit => at,
+    STupleGet { e: inner, index } => {
+      if inner == null {
+        return -1;
+      }
+      whole = literal_written(e, inner!);
+      if whole < 0 {
+        return -1;
+      }
+      match e.p.nodes[whole] {
+        STupleLit { elems } => if index >= 0 && index < len(elems) { literal_written(e, elems[index]!) } else { -1 },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
 // Do the members of a tuple literal other than `idx` only read, so that `(a, b).1` may be `b` alone?
 // One that calls, writes or mints a record is made before the member is read.
 fn other_members_only_read(e: el::El, members: vector<ir::Node>, idx: integer) -> boolean {
@@ -2860,6 +2879,11 @@ fn other_members_only_read(e: el::El, members: vector<ir::Node>, idx: integer) -
   true
 }
 
+// The member `index` of the tuple `te` reads.  A member read is a projection, Borrowed(BASE)
+// (`@FR-O-Oracle`): a heap member borrows the root its read projects from.  A tuple reached
+// with its `?` on — `v[i]` by a variable index, `h[k]` by a key (`@FR-Col-Lookup`) — still
+// answers its members.
+#long "inherited"
 // `@FR-T-Paren`: `.<n>` on a scalar is refused with the cure that `(e)` is grouping, not a 1-tuple.
 // loft#1461: `.<n>` on a non-tuple is refused by the receiver's type, with its kind's cure (`[n]`).
 fn read_of_member(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
@@ -3169,7 +3193,7 @@ fn read_of_member(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, 
       // is not dropped: `(f(), 5).1` makes the tuple, then reads it (`@FR-T-Cons`).
       match el_ir::unspan(x.code) {
         NdTuple { items: elems_v } => {
-          if !other_members_only_read(e, elems_v, index) {
+          if literal_written(e, te!) >= 0 && !other_members_only_read(e, elems_v, index) {
             return member_after_others(e, vars, elems_v, ee, index, mt);
           }
           return out_of_the_tuple(ex(elems_v[index] ?? ir::NdNull, mt));

@@ -10,6 +10,17 @@ use super::return_promotion::RetSite;
 use super::{DefType, Level, Parser, Position, Type, Value, diagnostic_format};
 use crate::data::Deps;
 
+/// A tuple literal as it is written: of each member, whether that is a tuple literal too.  The code of
+/// one is a list of values, as that of a tuple read from a record is; there the members are places on
+/// one path, and the members beside the one that is read are not run.
+pub(crate) struct WrittenTuple(pub(super) Vec<Option<WrittenTuple>>);
+
+impl WrittenTuple {
+    pub(super) fn member(mut self, idx: usize) -> Option<WrittenTuple> {
+        self.0.get_mut(idx).and_then(Option::take)
+    }
+}
+
 impl Parser {
     /// `@FR-T-Cons` — the members of a tuple literal are made left to right, and then member `idx`
     /// is read: `(f(), b, g()).1` is the block `{ f(); m = b; g(); m }` a programmer would write.

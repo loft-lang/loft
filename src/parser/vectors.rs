@@ -1193,6 +1193,7 @@ impl Parser {
                 if facts_on {
                     facts.push(fact);
                 }
+                let mut written = vec![self.written_tuple.take()];
                 loop {
                     if self.lexer.peek_token(")") {
                         break;
@@ -1213,6 +1214,7 @@ impl Parser {
                     if facts_on {
                         facts.push(fact);
                     }
+                    written.push(self.written_tuple.take());
                     values.push(v);
                     types.push(t2.unrewritten());
                     if !self.lexer.has_token(",") {
@@ -1285,6 +1287,7 @@ impl Parser {
                     }
                 }
                 *val = Value::Tuple(values);
+                self.written_tuple = Some(super::block_result::WrittenTuple(written));
                 self.settle_tuple_literal(facts);
                 Type::Tuple(types)
             } else if self.lexer.has_token("..") {
