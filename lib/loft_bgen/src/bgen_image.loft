@@ -516,7 +516,7 @@ fn trace_name_of(d: ir::Definition) -> text {
   if d.def_type != 1 {
     return "";
   }
-  if d.name.starts_with("t_") {
+  if d.name.starts_with("t_") || d.name.starts_with("i_") {
     return ir::reader_name_of_key(d.name);
   }
   if !d.name.starts_with("n_") {

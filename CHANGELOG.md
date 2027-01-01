@@ -1353,6 +1353,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
+showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
+
 **A call to a library on a server that holds another layout of its types runs in the program.**  Loft warned that the
 call runs in-process, and then stopped with a panic.  `LOFT_REQUIRE_PLACEMENT=1` refuses the program (loft#3608).
 
