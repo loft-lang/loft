@@ -48,6 +48,12 @@ the program stays accepted, and so it does where the reference is written anew f
 is refused for a function value too, as it was for a function called by its name; one copied into a field (`o.b = f(i)`)
 is accepted for both where it is read in the same pass only (loft#3603).
 
+**The name a `match` gives its whole subject may be null, as the subject may.**  Over an `integer?`, `match n { 1 => 5,
+x => x }` was typed `integer` and answered null without a word, and `x if x < 10` took a missing value as a small one.
+The name is an `integer?` now until an arm took the null, so you get the warnings that `n` itself gives; for a narrow
+type such as `u8` the store is refused, as it is for `n`.  Put a `null =>` arm before it, or `x if x == null =>`.  `x if
+!x =>` is accepted too (loft#3667).
+
 **A number is not taken where a `character` belongs, nor the other way round.**  `f(65)` for a `character` parameter
 answered with `A`, `f(-5)` with no character at all, and `"a1b2".split(1)` split nowhere, all without a word.  An argument,
 a field, an element, a key, an index, a default and an answer refuse it now, as a declared name did, and the message
