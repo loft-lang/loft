@@ -4370,7 +4370,7 @@ use_analysis.rs	construction_copy_is_covered_by_the_verdict	closed: selfhost/tes
 use_analysis.rs	field_return_copy_is_covered_by_the_verdict	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 use_analysis.rs	record_copy_is_covered_by_the_verdict	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 use_analysis.rs	survival_split_bound_vs_unbound_and_internal	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
-use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	output: waits for row 45 of PORT_WORK (TRACE_PLACE)
+use_analysis.rs	the_literal_host_admits_and_declines_where_the_cells_say	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 log_config.rs	preset_phase_properties	closed: selfhost/tests/debug_log_test.loft::test_each_setting_shows_its_parts (`full`)
 log_config.rs	preset_static_only_properties	closed: selfhost/tests/debug_log_test.loft::test_each_setting_shows_its_parts (`static`)
 log_config.rs	preset_minimal_properties	closed: selfhost/tests/debug_log_test.loft::test_each_setting_shows_its_parts (`minimal`)
@@ -4421,7 +4421,7 @@ copy_view.rs	the_switch_keeps_every_copy	closed: selfhost/tests/called_traces_te
 ctor_literal.rs	a_constructor_call_is_its_literal_where_the_cells_say_and_nowhere_else	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 ctor_literal.rs	the_cells_hold_in_every_mode_under_every_switch_and_the_falsifiers	output: waits for row 45 of PORT_WORK (NO_VADD_FITS)
 ctor_literal.rs	the_refill_clause_keeps_the_designed_loop_records	output: waits for row 45 of PORT_WORK (NO_VADD_FITS, TRACE_LOOP_RECORD)
-element_first.rs	the_switch_restores_the_temp_store_build	output: waits for row 45 of PORT_WORK (TRACE_IR_ELEM_FIRST)
+element_first.rs	the_switch_restores_the_temp_store_build	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 enum_record.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_switches_test.loft::test_a_switch_changes_no_answer
 format_append.rs	the_switch_keeps_every_buffer	closed: selfhost/tests/called_switches_test.loft::test_a_switch_gives_back_what_the_rewrite_changed
 fused_append.rs	the_switch_restores_the_four_op_form	output: waits for row 45 of PORT_WORK (NO_FUSED_APPEND)
@@ -4466,7 +4466,7 @@ slice_copy.rs	the_switch_keeps_the_loop_everywhere	output: waits for row 45 of P
 start_step.rs	the_cells_answer_the_same_under_every_switch	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 start_step.rs	the_cells_step_one_counter_where_the_rule_admits	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 start_step.rs	the_switch_and_a_rotation_off_take_no_loop	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
-store_content_eq.rs	the_census_names_no_comparison_by_identity	output: waits for row 45 of PORT_WORK (TRACE_EQ_IDENTITY)
+store_content_eq.rs	the_census_names_no_comparison_by_identity	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 tested_text_borrow.rs	an_arm_writing_only_the_result_borrows_and_one_writing_its_parameter_copies	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 text_set_header.rs	a_loop_that_writes_texts_holds_and_one_that_also_pushes_declines	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell
 versioned_text_walk.rs	a_walk_that_writes_only_the_result_borrows_and_one_that_writes_its_parameter_does_not	closed: selfhost/tests/called_traces_test.loft::test_what_the_traces_tell

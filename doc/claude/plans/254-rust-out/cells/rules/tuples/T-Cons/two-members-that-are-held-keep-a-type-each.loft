@@ -10,10 +10,10 @@
 //
 // Values hand-computed.  Cross-backend; `main` runs every cell twice so the leak gate reads the file.
 //
-// @falsified-at: 1f65681b70 — loft in loft: interpret stops -> 0, native refused -> 0
-// CHANNEL: a program that stops in the interpreter, or that the C writer refuses.
+// @falsified-at: 1f65681b70 — loft in loft: interpret refused -> 0, native refused -> 0
+// CHANNEL: a right program that loft in loft refuses.
 // ARMED: every call writes its number in the log, so a member that is left out shows.
-// WITNESS: on the receipt's build of loft in loft `tuple_then_list` stops with a corrupt reference on the stack.
+// WITNESS: on the receipt's build of loft in loft `three` is refused, "a local that changes type: `b` is vector<integer>".
 // HOLDS: the Rust gives every pair right; the fault was only in loft in loft.
 struct H { log: text }
 struct P { n: integer, why: text }
