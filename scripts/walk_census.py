@@ -36,8 +36,8 @@ with its reason, and the walks of the rest of that program are compared: a compi
 every function it could read.  A program it names no walk of is not compared at all, and so is one that
 neither finishes in time; where that is most of them the census fails, since it says nothing then.
 One that this tree's compiler refuses fails, whatever the older one says: a file they share has changed,
-and nothing else here may compile it.  A tool that uses a library from the registry, which is not installed
-here, is NOT COMPARED.  Where no source of the compiler changed since the older commit there is nothing to
+and nothing else here may compile it.  A tool that uses a library from the registry is compared where loft can
+install it, and is NOT COMPARED where it cannot.  Where no source of the compiler changed since the older commit there is nothing to
 compare, and the programs are only compiled.
 
 The older loft is taken from GitHub (`scripts/lil_tools_fetch.py loft`), in a worktree of its own under
@@ -78,6 +78,12 @@ TOO_LARGE = {
     "selfhost/front/create.loft": NOTHING, "selfhost/bench/run_front.loft": NOTHING,
     "selfhost/bench/run_tests.loft": NOTHING, "selfhost/compare/passed.loft": NOTHING,
 }
+# A program this check cannot build, and why.
+APART = {
+    "tools/misuse/script_cells.loft": "its `script` is the registry's, and a module of the compiler has that name; "
+                                      "`misuse_census.py` runs it",
+    "tools/zt-c-web-staging/": "a library with a native part in Rust, which loft does not load",
+}
 
 
 def programs():
@@ -89,7 +95,7 @@ def programs():
     for rel in sorted(tracked):
         path = ROOT / rel
         apart = rel.startswith("selfhost/front/cells/") or re.match(r"tools/[^/]+/tests/", rel)
-        if apart or rel in TOO_LARGE or not path.is_file():
+        if apart or rel in TOO_LARGE or rel.startswith(tuple(APART)) or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if any(re.match(r"fn main\s*\(", line) for line in text.splitlines()):
@@ -331,6 +337,7 @@ def main():
               f"{at[:10] if not o.base_loft else at}" + (f"; {gone} walk(s) left the table" if gone else ""))
     print("NOT COMPARED, too large for this check:\n"
           + "\n".join(f"  {prog}: {built}" for prog, built in sorted(TOO_LARGE.items())))
+    print("NOT COMPARED, cannot be built here:\n" + "\n".join(f"  {at}: {why}" for at, why in sorted(APART.items())))
     if apart:
         print("NOT COMPARED:\n" + "\n".join(apart))
     if broken:
