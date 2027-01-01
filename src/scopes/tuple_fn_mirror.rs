@@ -37,7 +37,7 @@ pub(crate) fn is_mirror(function: &Function, v: u16) -> bool {
 }
 
 /// Whether `tp` is a tuple with a fn member: only such a local is given mirrors.
-fn holds_fn_member(tp: &Type) -> bool {
+pub(super) fn holds_fn_member(tp: &Type) -> bool {
     matches!(tp.base(), Type::Tuple(members) if members.iter().any(|m| matches!(m.base(), Type::Function(..))))
 }
 
@@ -73,7 +73,7 @@ fn member_of(function: &Function, v: u16) -> Option<(u16, u16)> {
 
 /// A member of a tuple local: the local, and the member's place in it from the inside out (`t.1.0`
 /// is `[0, 1]`).
-type Member = (u16, Vec<u16>);
+pub(super) type Member = (u16, Vec<u16>);
 
 /// `@FR-L-CapOwn` — every value but null that fn local `v` is given in `code`, and where `v` stands
 /// for a member of a tuple, or takes one, what that member was given: the closure a tuple was
@@ -231,7 +231,14 @@ fn gives_an_answer(value: &Value) -> bool {
 
 /// Give each fn member of every tuple local a mirror, re-read after each write of the tuple,
 /// and read the mirror wherever the body reads the member.
-pub(super) fn mirror_tuple_fn_members(code: &mut Value, function: &mut Function, data: &Data) {
+/// `views` are the members that hold a closure some of their writes make, each with its owners
+/// (`made_closures::own_the_made`).
+pub(super) fn mirror_tuple_fn_members(
+    code: &mut Value,
+    function: &mut Function,
+    data: &Data,
+    views: &[super::made_closures::View],
+) {
     if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_FN_MIRROR").is_some()) {
         return;
     }
@@ -265,7 +272,13 @@ pub(super) fn mirror_tuple_fn_members(code: &mut Value, function: &mut Function,
             plain[i] = own.clone();
             let i = i as u16;
             let lenders = param.map_or_else(
-                || lenders_of(function, data, code, (t, vec![i])).unwrap_or_default(),
+                || {
+                    let member = (t, vec![i]);
+                    views.iter().find(|(m, _)| *m == member).map_or_else(
+                        || lenders_of(function, data, code, member).unwrap_or_default(),
+                        |(_, of)| of.clone(),
+                    )
+                },
                 |p| vec![p],
             );
             let tp = if lenders.is_empty() {
@@ -293,70 +306,106 @@ pub(super) fn mirror_tuple_fn_members(code: &mut Value, function: &mut Function,
 
 /// The names that lend `member` its closure, where every write of it gives a lent one; `None`
 /// where it may hold anything else.  The member is then a view of those names, and what they
-/// stand for releases the closure: the caller for a fn parameter (`t = (f, 4)`), and
-/// (`@FR-G-Own`) the generator for a tuple its advance keeps (`for t in g()`, where `g` yields
-/// `(fn…, 1)`: `yield_handed_over` answers no).  `LOFT_NO_LENT_MEMBER=1` finds none.
-fn lenders_of(function: &Function, data: &Data, code: &Value, member: Member) -> Option<Vec<u16>> {
+/// stand for releases the closure: the caller for a fn parameter (`t = (f, 4)`), (`@FR-G-Own`)
+/// the generator for a tuple its advance keeps (`for t in g()`, where `g` yields `(fn…, 1)`:
+/// `yield_handed_over` answers no), and the local a made closure was given beside a lent one
+/// (`made_closures`).  `LOFT_NO_LENT_MEMBER=1` finds none.
+pub(super) fn lenders_of(
+    function: &Function,
+    data: &Data,
+    code: &Value,
+    member: Member,
+) -> Option<Vec<u16>> {
     if crate::env_once!(std::env::var_os("LOFT_NO_LENT_MEMBER").is_some()) {
         return None;
     }
-    let mut given = Given::default();
-    given.members.push(member);
-    let (mut lenders, mut names) = (Vec::new(), Vec::new());
-    let (mut member_at, mut value_at) = (0, 0);
-    loop {
-        if let Some((t, path)) = given.members.get(member_at).cloned() {
-            member_at += 1;
-            if function.is_argument(t) {
-                return None;
+    let mut lenders: Vec<u16> = Vec::new();
+    let mut names = vec![member];
+    let mut at = 0;
+    while let Some(name) = names.get(at).cloned() {
+        at += 1;
+        if super::made_closures::is_owner(function, name.0) {
+            if !lenders.contains(&name.0) {
+                lenders.push(name.0);
             }
-            given.written(code, t, &path);
-        } else if let Some(value) = given.values.get(value_at).copied() {
-            value_at += 1;
-            match value.tail().unspan() {
-                Value::Null => {}
-                Value::If(_, a, b) => {
-                    given.take(a, &[]);
-                    given.take(b, &[]);
-                }
-                Value::Var(v) if function.is_argument(*v) => {
-                    if !matches!(function.tp(*v).base(), Type::Function(..)) {
-                        return None;
-                    }
-                    if !lenders.contains(v) {
-                        lenders.push(*v);
-                    }
-                }
-                Value::Var(v) => {
-                    if !names.contains(v) {
-                        names.push(*v);
-                        let mut binds = Vec::new();
-                        super::branches::binds_of(code, *v, &mut binds);
-                        for b in binds {
-                            given.take(b, &[]);
-                        }
-                    }
-                }
-                Value::Call(d, args) if *d == data.def_nr("OpCoroutineNext") => {
-                    let Some(Value::Var(g)) = args.first().map(Value::unspan) else {
-                        return None;
-                    };
-                    if !matches!(function.tp(*g).base(), Type::Iterator(item, ..)
-                        if !crate::coroutine_layout::yield_handed_over(item))
-                    {
-                        return None;
-                    }
-                    if !lenders.contains(g) {
-                        lenders.push(*g);
-                    }
-                }
-                _ => return None,
+            continue;
+        }
+        if function.is_argument(name.0) {
+            return None;
+        }
+        let from = sources(function, code, &name);
+        for value in from.values {
+            let lender = lender(function, data, value)?;
+            if !lenders.contains(&lender) {
+                lenders.push(lender);
             }
-        } else {
-            break;
+        }
+        for n in from.names {
+            if !names.contains(&n) {
+                names.push(n);
+            }
         }
     }
     (!lenders.is_empty()).then_some(lenders)
+}
+
+/// The one that `value` borrows its closure from: a fn parameter, or the cursor of a step whose
+/// tuple the generator keeps.
+pub(super) fn lender(function: &Function, data: &Data, value: &Value) -> Option<u16> {
+    match value.tail().unspan() {
+        Value::Var(v)
+            if function.is_argument(*v) && matches!(function.tp(*v).base(), Type::Function(..)) =>
+        {
+            Some(*v)
+        }
+        Value::Call(d, args) if *d == data.def_nr("OpCoroutineNext") => {
+            let Some(Value::Var(g)) = args.first().map(Value::unspan) else {
+                return None;
+            };
+            matches!(function.tp(*g).base(), Type::Iterator(item, ..)
+                if !crate::coroutine_layout::yield_handed_over(item))
+            .then_some(*g)
+        }
+        _ => None,
+    }
+}
+
+/// What the writes of a name give it: other names, and every other value but null.
+#[derive(Default)]
+pub(super) struct Sources<'a> {
+    pub(super) names: Vec<Member>,
+    pub(super) values: Vec<&'a Value>,
+}
+
+/// One step of [`lenders_of`]: what fn local `t` (an empty path), or the member of tuple local `t`
+/// at the path, is given in `code`.
+pub(super) fn sources<'a>(function: &Function, code: &'a Value, (t, path): &Member) -> Sources<'a> {
+    let mut given = Given::default();
+    if path.is_empty() {
+        let mut binds = Vec::new();
+        super::branches::binds_of(code, *t, &mut binds);
+        for b in binds {
+            given.take(b, &[]);
+        }
+    } else {
+        given.written(code, *t, path);
+    }
+    let mut out = Sources::default();
+    let mut at = 0;
+    while let Some(value) = given.values.get(at).copied() {
+        at += 1;
+        match value.tail().unspan() {
+            Value::Null => {}
+            Value::If(_, a, b) => {
+                given.take(a, &[]);
+                given.take(b, &[]);
+            }
+            Value::Var(v) if !function.is_argument(*v) => out.names.push((*v, Vec::new())),
+            _ => out.values.push(value),
+        }
+    }
+    out.names.append(&mut given.members);
+    out
 }
 
 /// The mirror refreshes after a write of `t`: one `mirror = t.i` per mirrored member.
@@ -406,7 +455,14 @@ fn mirrored_write(
 ) -> Option<Vec<Value>> {
     let (t, only) = match node.unspan_mut() {
         // A null write is the head's pre-initialisation: the mirror starts null itself, and a
-        // null tuple's fn member is no fn-ref to read.
+        // null tuple's fn member is no fn-ref to read.  An owner's starts where the owner does.
+        Value::Set(t, rhs)
+            if matches!(rhs.unspan(), Value::Null)
+                && super::made_closures::is_owner(function, *t) =>
+        {
+            let of = mirrors.iter().filter(|((x, _), _)| x == t);
+            return Some(of.map(|(_, &m)| v_set(m, Value::Null)).collect());
+        }
         Value::Set(_, rhs) if matches!(rhs.unspan(), Value::Null) => return None,
         Value::Set(t, rhs) if mirrors.keys().any(|(x, _)| x == t) => {
             if let Value::Tuple(members) = rhs.unspan_mut() {
