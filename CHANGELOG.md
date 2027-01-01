@@ -320,13 +320,14 @@ value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> inte
 **A write follows its element when the right side moves the list.**  In `v[1].n = f(v)`, with `f` inserting a record
 in front, the write landed in the record that stood at position 1 afterwards; it goes to the record that
 stood there when the line began.  `v[1] = f(v)`, `v[1].n += f(v)` and `v[1].l.insert(0, f(v))` go the same way,
-for a removal, a reverse and an insert, in the line itself or in the functions it calls.  Where the right side
+for a removal, a reverse and an insert, in the line itself or in the functions it calls.  It does not
+matter how the function got the list: a parameter, a local a call filled, the name of a `for`, a link.  Where the right side
 removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
 an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
 A function that is handed a function and calls it, `v[1].n = g(v, one)`, is followed where the call names that function.
 Not covered: a function value the program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
-the list.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
+the list and is handed on.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
 
 **A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
 with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
@@ -1193,6 +1194,10 @@ tuple no longer misses `[1]`, and `l: ([1])` no longer frees a list twice (loft#
 
 **`split` takes a text as its separator.**  `"a, b".split(", ")` gives `a` and `b`; a character still works as it
 did.  `split_text` is the older name of the same and keeps working (#3672).
+
+**A `par` worker may have several forms.**  `par(r = w(s), 4)` takes the form of `w` that `w(s)` takes in an
+ordinary loop, chosen by the element and the other arguments; a name with more than one form was refused there
+(`'w' is not a function`).
 
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.

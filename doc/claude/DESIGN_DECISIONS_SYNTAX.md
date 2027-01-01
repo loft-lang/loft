@@ -764,7 +764,7 @@ called.  After `cput(a, f, c)` that closure has one owner or two, and the text a
 which.  The way out is the choice at the call, `if c { a = f; }`, or a function that answers the closure.
 A call that never gives it was right, and is refused with the rest.
 **Revisit when.** A closure is a value with a copy of its own (@PLN239 P5).
-Proposed 2026-12-29 (loft#3402); the owner has not ruled on it yet.
+Decided by the owner (loft#3402).
 **Holds at:** `@C220` — `src/scopes/outlived_closures.rs` (`refusals`); `(L-CapOwn)` in
 [formal/closures.md](formal/closures.md); switch `LOFT_NO_OUTLIVED_CLOSURE_REFUSAL=1`; guard
 `loft-suite/rules/closures/L-CapOwn/3402-a-struct-that-outlives-the-closure-it-calls-refused.loft`, and

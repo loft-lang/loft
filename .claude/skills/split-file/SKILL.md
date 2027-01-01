@@ -57,6 +57,14 @@ heuristics for reading this file's subject, not a procedure:
    grammar for `parser/`), those names are usually the right seam — the docs and the tree
    should agree.
 
+**Never cut through a circle.**  The parts form a hierarchy: a part `use`s only parts below it, and
+no two files `use` each other, directly or through others.  So functions that call each other
+in a circle stay in one file.  Where such a circle is larger than a file may be, first find the few
+functions the others call back (`expression` in a parser), keep those in the file at the top, and
+let the parts below get them handed as a function value.  That is no pure move: it is a change of
+its own, made and checked before the split.  After a split of `.loft` files look at the `use`
+lines of each part: a line back to the file it came from means the cut is wrong.
+
 Two or more clusters of comparable size → split.  One cluster is the file and the rest is
 small → carve the small ones out and stop; a file that is one long subject is a long
 chapter, not a defect.

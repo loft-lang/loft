@@ -2,6 +2,10 @@
 
 ## Status
 
+**[The strict rules](../253-cycle-member-alone/strict-rules.md) of @PLN253 bind this plan, and its § The order of the work is the
+one order for the plans 249, 250, 251 and 253.**  The sweep over the headers of ONE file stays.
+A library is placed from its header and is swept no more (S3, S4), and the pair of files that use each other goes (S11).
+
 Open — P0 and P1 built on `firewall02-pln250` (2026-12-18), not merged.  Every probe in
 [probes/](probes/) answers the same in both orders on both backends, the `use`-cycle pair
 from either entry; each is a suite cell under `rules/calls/F-Order/` (P0, below).  The corpus
