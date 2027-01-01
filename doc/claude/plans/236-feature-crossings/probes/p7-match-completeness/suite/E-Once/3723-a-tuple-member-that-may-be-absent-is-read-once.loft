@@ -1,0 +1,95 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A TUPLE MEMBER THAT MAY BE ABSENT IS WORKED OUT ONCE (`@FR-E-Once`, `@FR-T-Cons`): a record read
+// at `ws[at(c, 0)]`, by itself, in a branch, a `??`, a `match` and a block, and the copy the tuple
+// holds is its own.
+//
+// @falsified-at: eae5f7867a — `at` runs twice for a member of a local, a field, a list, a tuple in a
+//   tuple, a branch, a `??`, a block, a `match` and a `yield`; a returned tuple was right.
+//   CHANNEL: assertion, on both backends.
+//   WITNESS: the count of the calls beside the value of the member.
+
+struct W { n: integer, t: text }
+struct H { ws: vector<W>, o: W? }
+struct F { p: (integer, W?) }
+struct C { calls: integer }
+enum S { Dot, Ring { r: integer } }
+
+fn at(c: &integer, i: integer) -> integer { c += 1; i }
+
+fn two() -> H { H { ws: [W { n: 1, t: "a" }, W { n: 2, t: "b" }], o: null } }
+
+fn made(c: C) -> H { c.calls += 1; H { ws: [W { n: 7, t: "m" }], o: W { n: 8, t: "o" } } }
+
+fn fresh(c: &integer) -> W? { c += 10; W { n: 6, t: "f" } }
+
+fn pick(h: H, c: &integer) -> (integer, W?) { (1, h.ws[at(c, 0)]) }
+
+fn walk(h: H, c: C) -> iterator<(integer, W?)> { yield (1, h.ws[{ c.calls += 1; 1 }]); }
+
+fn test_each_place_a_tuple_stands_in() {
+  h = two();
+  c = 0;
+  t = (3, h.ws[at(c, 0)]);
+  assert(c == 1 and t.1.n == 1, "a local: {c} {t.1.n}");
+  t = (3, h.ws[at(c, 9)]);
+  assert(c == 2 and t.1 == null, "absent: {c}");
+  f = F { p: (3, h.ws[at(c, 1)]) };
+  assert(c == 3 and f.p.1.n == 2, "a field: {c} {f.p.1.n}");
+  v = [(3, h.ws[at(c, 1)])];
+  assert(c == 4 and v[0].1.n == 2, "a list: {c} {v[0].1.n}");
+  w = ((1, h.ws[at(c, 1)]), 2);
+  assert(c == 5 and w.0.1.n == 2, "a tuple in a tuple: {c} {w.0.1.n}");
+  u = pick(h, c);
+  assert(c == 6 and u.1.n == 1, "returned: {c} {u.1.n}");
+  q: (integer, W?) = (1, null);
+  q.1 = h.ws[at(c, 1)];
+  assert(c == 7 and q.1.n == 2, "written: {c} {q.1.n}");
+  held = (1, h);
+  x = (2, held.1.ws[at(c, 1)]);
+  assert(c == 8 and x.1.n == 2, "out of a tuple: {c} {x.1.n}");
+  h.ws[0]!.n = 50;
+  assert(t.1 == null and u.1.n == 1 and h.ws[0].n == 50, "the copy is its own: {u.1.n}");
+}
+
+fn test_a_call_that_makes_the_holder() {
+  k = C { calls: 0 };
+  x = (1, made(k).ws[0]);
+  assert(k.calls == 1 and x.1.t == "m", "an element: {k.calls} {x.1.t}");
+  y = (1, made(k).o);
+  assert(k.calls == 2 and y.1.t == "o", "a field: {k.calls} {y.1.t}");
+  e: vector<S> = [Dot, Ring { r: 4 }];
+  c = 0;
+  z = (1, e[at(c, 1)]);
+  assert(c == 1 and "{z.1}" == "Ring {{r:4}}", "a variant: {c} {z.1}");
+}
+
+fn test_a_branch_a_default_and_a_block() {
+  h = two();
+  for i in 0..2 {
+    c = 0;
+    a = (1, if at(c, i) == 1 { h.ws[1] } else { null });
+    assert(c == 1 and (a.1.n ?? 0) == 2 * i, "a branch: {c} {a.1.n}");
+    c = 0;
+    b = (1, if at(c, i) == 1 { h.ws[1] } else { fresh(c) });
+    assert(c == 11 - 10 * i and b.1.n == 6 - 4 * i, "a branch with a call: {c} {b.1.n}");
+    c = 0;
+    d = (1, h.ws[at(c, 7 * i)] ?? fresh(c));
+    assert(c == 1 + 10 * i and d.1.n == 1 + 5 * i, "a default: {c} {d.1.n}");
+    c = 0;
+    g = (1, { j = at(c, i); h.ws[j] });
+    assert(c == 1 and g.1.n == i + 1, "a block: {c} {g.1.n}");
+    c = 0;
+    m = (1, match at(c, i) { 0 => h.ws[i + 1], _ => fresh(c) });
+    assert(c == 1 + 10 * i and m.1.n == 2 + 4 * i, "a match: {c} {m.1.n}");
+  }
+}
+
+fn test_a_yield() {
+  k = C { calls: 0 };
+  s = 0;
+  #ends "the generator yields one tuple"
+  for it in walk(two(), k) { s += it.1.n ?? 0; }
+  assert(k.calls == 1 and s == 2, "a yield: {k.calls} {s}");
+}

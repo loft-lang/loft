@@ -211,8 +211,9 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   x = el_ex_assign::expression(e, vars, ae!);
   tps_name = el_dispatch::source_type_name(e, to);
-  if to is TyTuple { elems: tuple_elems } {
-    return tuple_cast(e, x, to, tuple_elems, cast_at);
+  match to {
+    TyTuple { elems: tuple_elems } => { return tuple_cast(e, x, to, tuple_elems, cast_at); },
+    _ => {}
   }
   // `@C131`: a struct-enum value cast to one of its own variants (`self.code[b] as Block`).
   vc = variant_cast(e, vars, x, to, ae!, tn!, cast_at);

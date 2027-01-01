@@ -1181,6 +1181,10 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**A tuple prints the way you write it.**  `"{t}"` gives `(1,"a")`, also inside a list, a struct and another tuple, and
+where it was refused before.  `"{t:j}"` still writes the object `{"_0":1,"_1":"a"}`.  The text reads back:
+`s as (integer, text)`, `s as vector<(integer, text)>`, and a struct with a tuple field (#3320).
+
 **A range in a `match` may leave one end open**, as a slice and a loop may: `10.. => "big"`, `..0 => "minus"`,
 `..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
 takes a null, and a number still needs its `_` arm (loft#3666).

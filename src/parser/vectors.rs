@@ -12010,6 +12010,30 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         copied.then_some(Type::Tuple(types))
     }
 
+    /// `@FR-E-Once`, `@FR-T-Cons` — the record `src` a member copies, and the bind that reads it
+    /// once: the copy of a nullable record tests it and then reads it, so a call in its index ran
+    /// twice (`(3, h.ws[at(c, 0)])`).  The bind is a view of every local the source may lie in, the
+    /// owner an arm's call is given among them.  A source whose holder nothing names is left as it
+    /// is, since a bind of it would release it.
+    fn member_source_once(&mut self, src: Value, tp: &Type) -> (Option<Value>, Value) {
+        if !matches!(tp, Type::Optional(_)) || !self.addressing_has_effects(&src) {
+            return (None, src);
+        }
+        let mut holders = Vec::new();
+        crate::scopes::projection_roots(&src, &self.data, true, &mut holders);
+        if holders.is_empty() {
+            holders.extend(crate::use_analysis::projection_root(&src, &self.data));
+        }
+        if holders.is_empty() {
+            return (None, src);
+        }
+        let view = tp.with_deps(&Deps::frame(holders));
+        let k = self.create_unique("__tuple_src", &view);
+        self.vars.defined(k);
+        self.change_var_type(k, &view);
+        (Some(v_set(k, src)), Value::Var(k))
+    }
+
     /// The COPY half of [`Self::tuple_member_owned_copy`]: rewrite `val` into a block that
     /// copies `src`, a heap value of type `tp`, into a frame-local backing and answers it,
     /// answering the copy's type.  A keyed collection, a record, a tuple with a heap leaf and
@@ -12094,6 +12118,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             if o == u16::MAX {
                 return None;
             }
+            let (held, src) = self.member_source_once(src, tp);
             let db = self.cl("OpDatabase", &[Value::Var(o), Value::Int(i32::from(kt))]);
             let copy = self.cl(
                 "OpCopyRecord",
@@ -12117,7 +12142,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             } else {
                 crate::data::v_block(vec![db, copy], Type::Void, "tuple_member_copy_fill")
             };
-            let ops = vec![v_set(o, Value::Null), fill, Value::Var(o)];
+            let mut ops = Vec::from_iter(held);
+            ops.extend([v_set(o, Value::Null), fill, Value::Var(o)]);
             let owned_tp = owned_create.depending(o);
             *val.unspan_mut() = crate::data::v_block(ops, owned_tp.clone(), "tuple_member_copy");
             return Some(owned_tp);
@@ -12524,8 +12550,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let db = self.cl("OpDatabase", &[Value::Var(o), Value::Int(i32::from(kt))]);
             // A null yields null: `OpCopyRecord` alone would turn it into a default record.  The
             // test and the copy read ONE value, so what a call answers is held for them.
+            let (held, mut src) = self.member_source_once(src, tp);
             let mut hold = Vec::new();
-            let mut src = src;
             if matches!(tp, Type::Optional(_)) && matches!(src.unspan(), Value::CallRef(..)) {
                 let item = self.create_unique("yielditem", tp);
                 if item != u16::MAX {
@@ -12549,7 +12575,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 v_block(vec![db, copy], Type::Void, "yield_copy_fill")
             };
             let owned_tp = owned_create.depending(o);
-            let mut ops = vec![v_set(o, Value::Null)];
+            let mut ops = Vec::from_iter(held);
+            ops.push(v_set(o, Value::Null));
             ops.append(&mut hold);
             ops.push(fill);
             ops.push(Value::Var(o));

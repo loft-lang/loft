@@ -28,6 +28,7 @@ use el_expressions;
 use el_trace;
 use own;
 use binds;
+use el_ex_place;
 use el_ex_place_type;
 use el_ex_place_compound;
 use el_ex_object;
@@ -1563,6 +1564,30 @@ fn copy_none(e: el::El, w: integer) -> ir::Node {
   el_ir::v_block([el::cl(e, "OpFreeRef", [ir::NdVar { n: w }]), el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", []))], ir::TyVoid, "tuple_member_copy_none")
 }
 
+// `Parser::member_source_once` (`@FR-E-Once`, `@FR-T-Cons`): the record `x` a member copies, and the
+// bind that reads it once.  The copy of a nullable record tests it and then reads it, so a call in its
+// index ran twice (`(3, h.ws[at(c, 0)])`).  The bind is a view of every local the source may lie in,
+// the owner an arm's call is given among them; a source whose holder nothing names is left as it
+// is, since a bind of it would release it.
+pub fn member_source_once(e: el::El, vars: el_vars::Vars, x: Ex) -> (vector<ir::Node>, ir::Node) {
+  none: vector<ir::Node> = [];
+  if !(x.tp is TyOptional) || !el_ex_place::addressing_has_effects(e, x.code) {
+    return (none, x.code);
+  }
+  holders: vector<integer> = [];
+  el_ex_vector::projection_holders(e, x.code, holders);
+  root = if len(holders) == 0 { el_ex_slot::projection_root(e, x.code) } else { -1 };
+  if root >= 0 {
+    holders += [root];
+  }
+  if len(holders) == 0 {
+    return (none, x.code);
+  }
+  k = el_vars::create_unique(vars, "__tuple_src", el_types::with_deps(x.tp, holders));
+  el_vars::set_defined(vars, k);
+  ([el_ir::v_set(k, x.code)], ir::NdVar { n: k })
+}
+
 // Is `m` a tuple's member of an enum with fields that may be absent, whose slot says so by its tag
 // (`@FR-L-Null-Which`)?
 fn absent_enum_member(e: el::El, m: ir::TypeT) -> boolean {
@@ -2568,10 +2593,11 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
       }
       w = el_vars::work_ref_p2(vars, rt);
       // (Absent, the copy is none: in a loop the name still holds the record of an earlier round.)
-      raw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: w }, ir::NdInt { n: kt }])], ir::TyVoid, "tuple_member_copy_fill");
-      fill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), copy_none(e, w), raw_fill) } else { raw_fill };
+      once = member_source_once(e, vars, x);
+      raw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [once.1, ir::NdVar { n: w }, ir::NdInt { n: kt }])], ir::TyVoid, "tuple_member_copy_fill");
+      fill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [once.1]), copy_none(e, w), raw_fill) } else { raw_fill };
       t = el_types::with_deps(rt, [w]);
-      return ex(el_ir::v_block([el_ir::v_set(w, ir::NdNull), fill, ir::NdVar { n: w }], t, "tuple_member_copy"), t);
+      return ex(el_ir::v_block(once.0 + [el_ir::v_set(w, ir::NdNull), fill, ir::NdVar { n: w }], t, "tuple_member_copy"), t);
     },
     TyEnum { n, is_ref } => {
       if is_ref {
@@ -2586,10 +2612,11 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
           return null;
         }
         ew = el_vars::work_ref_p2(vars, et);
-        eraw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: ew }, ir::NdInt { n: ekt }]), el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: ew }, ir::NdInt { n: ekt }])], ir::TyVoid, "tuple_member_copy_fill");
-        efill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), copy_none(e, ew), eraw_fill) } else { eraw_fill };
+        eonce = member_source_once(e, vars, x);
+        eraw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: ew }, ir::NdInt { n: ekt }]), el::cl(e, "OpCopyRecord", [eonce.1, ir::NdVar { n: ew }, ir::NdInt { n: ekt }])], ir::TyVoid, "tuple_member_copy_fill");
+        efill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [eonce.1]), copy_none(e, ew), eraw_fill) } else { eraw_fill };
         etp = el_types::with_deps(et, [ew]);
-        return ex(el_ir::v_block([el_ir::v_set(ew, ir::NdNull), efill, ir::NdVar { n: ew }], etp, "tuple_member_copy"), etp);
+        return ex(el_ir::v_block(eonce.0 + [el_ir::v_set(ew, ir::NdNull), efill, ir::NdVar { n: ew }], etp, "tuple_member_copy"), etp);
       }
     },
     TyTuple { elems } => {
