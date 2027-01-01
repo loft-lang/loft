@@ -569,6 +569,7 @@ pub fn env_signature(key: EnvKey) -> String {
         sig.push_str(&v);
         sig.push(';');
     }
+    sig.push_str(&crate::const_off::signature());
     sig
 }
 

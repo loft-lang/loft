@@ -293,6 +293,21 @@ fn main() {
 }
 ```
 
+### A `?` inside a chain
+
+- says: **A `?` inside a chain hides the absence from what follows** (`absence-lost`)
+- warns: absence-lost
+- answers: 0 7
+
+```loft-claim
+struct Pt { n: integer }
+
+fn main() {
+  v = [Pt { n: 1 }];
+  println("{v[5]?.n ?? 7} {v[5].n ?? 7}");
+}
+```
+
 ### A bare parse is refused
 
 - says: **A bare `text as integer` is refused** (`text-parse-may-fail`)
@@ -355,15 +370,30 @@ enum Kind { Hot, Cold }
 fn main() { println("{Kind.Hot as integer} {Kind.Cold as integer}"); }
 ```
 
-### A tuple is not formatted whole
+### A tuple prints as it is written, and reads back
 
-- says: **No tuple iteration / whole-tuple formatting**
-- refused: Cannot format type
+- says: `"{t}"` writes the tuple as the source does, `(1,"a")`
+- answers: (1,"a") a {"_0":1,"_1":"a"}
 
 ```loft-claim
 fn main() {
-  p = (1, "x");
-  println("{p}");
+  t = (1, "a");
+  back = "{t}" as (integer, text);
+  println("{t} {back.1} {t:j}");
+}
+```
+
+### A tuple is not iterated
+
+- says: **No tuple iteration**
+- refused: Unknown in expression type
+
+```loft-claim
+fn main() {
+  p = (1, 2);
+  for m in p {
+    println("{m}");
+  }
 }
 ```
 

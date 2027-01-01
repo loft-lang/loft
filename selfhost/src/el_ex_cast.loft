@@ -4,6 +4,7 @@
 //
 // Expression elaboration, part: `as` casts — scalar conversions and a struct-enum value cast to one of its variants
 // (`parse_cast`).
+use const_off;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -138,6 +139,32 @@ fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean, cast_at: integer)
   }
 }
 
+// `parse_tuple_cast` (`@FR-F-Render`): `t as (integer, text)`, a text read as the tuple it writes, `(1,"a")`,
+// as `t as vector<integer>` reads a list.  The answer is the record a tuple is stored as, as a call's is.
+fn tuple_cast(e: el::El, x: Ex, to: ir::TypeT, elems: vector<ir::TypeT>, cast_at: integer) -> Ex {
+  from = el_types::base(el_types::peel_link(x.tp));
+  if !(from is TyText) {
+    if !e.first_pass && !el_types::is_unknown(from) && !(from is TyNever) {
+      el::diag_error(e, cast_at, "only a text is read as a tuple: `as {el_dispatch::source_type_name(e, to)}` stands after a {el_dispatch::source_type_name(e, x.tp)}");
+    }
+    return ex(ir::NdNull, to);
+  }
+  td = el_types::tuple_def(e, elems, el::pos_at(e, cast_at));
+  if td < 0 {
+    return ex(x.code, to);
+  }
+  record = ir::TyReference { n: td, dep: [] };
+  if e.first_pass {
+    return ex(x.code, record);
+  }
+  el_schema::lay_out_late(e, td);
+  why = el_ex_member::parse_unfillable(e, record);
+  if why != "" {
+    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {el_dispatch::source_type_name(e, to)}` asserts the text fills every member, and it cannot: {why}");
+  }
+  ex(el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, td).known_type }, ir::NdInt { n: 0 }]), record)
+}
+
 #long "inherited"
 // `@FR-Op-Mark`: an `as` cast finding only an unmarked `fn to_<t>` names it and the `operator` form.
 pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> Ex {
@@ -185,6 +212,10 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   x = el_ex_assign::expression(e, vars, ae!);
   tps_name = el_dispatch::source_type_name(e, to);
+  match to {
+    TyTuple { elems: tuple_elems } => { return tuple_cast(e, x, to, tuple_elems, cast_at); },
+    _ => {}
+  }
   // `@C131`: a struct-enum value cast to one of its own variants (`self.code[b] as Block`).
   vc = variant_cast(e, vars, x, to, ae!, tn!, cast_at);
   if vc != null {
@@ -674,6 +705,10 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
 pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   ux = el_ex_format::un_ref(e, vars, x);
   utp = el_types::peel_link(ux.tp);
+  // (A tuple that may be absent says so as a hole of it does, `tuple_to_render`.)
+  if x.tp is TyOptional && el_types::base(utp) is TyTuple {
+    utp = ir::TyOptional { inner: el_types::base(utp) };
+  }
   w = el_vars::work_text(vars);
   wt = ir::TyText { dep: [w] };
   ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
@@ -846,6 +881,7 @@ fn build_cursor_lambda(e: el::El, vars: el_vars::Vars, snippet: text, snip_tps: 
   if tree == null {
     return -1;
   }
+  const_off::take_out(p, e.file);
   lam_node = -1;
   match p.nodes[tree!] {
     SFile { items } => {
@@ -882,23 +918,17 @@ fn build_cursor_lambda(e: el::El, vars: el_vars::Vars, snippet: text, snip_tps: 
   if lam_node < 0 {
     return -1;
   }
-  keep_p = Syntax { ..e.p };
   keep_file = e.file;
-  keep_lines = e.lines;
   keep_line = e.line;
   keep_at = e.at;
   keep_snip = e.cursor_snippet;
-  e.p = p;
-  e.file = "<cursor>";
-  e.lines = [wrapped];
+  prev_parsed = el::push_temp_syntax(e, p, "<cursor>", [wrapped]);
   e.line = 1;
   e.at = 0;
   e.cursor_snippet = snip_tps;
   made = el_ex_closure::lambda_expr(e, vars, lam_node);
   e.cursor_snippet = keep_snip;
-  e.p = keep_p;
-  e.file = keep_file;
-  e.lines = keep_lines;
+  el::pop_temp_syntax(e, prev_parsed, keep_file);
   e.line = keep_line;
   e.at = keep_at;
   d = match el_ir::unspan(made.code) {

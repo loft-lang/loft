@@ -11,6 +11,7 @@
 // carry yet — a collection, a `&` variable, a function answering a text or a reference — is
 // refused by name.
 
+use gen_facts;
 use ir;
 use frame;
 use scope_wrapper;
@@ -66,7 +67,7 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
     code = scope_wrapper::rewrite(b, code);
     b.data.bodies[d#index].code = [code];
     iv = intervals(code, d_body.variables, ops);
-    assign_slots(d_body.variables, iv, range_aliases(code, d_body.variables, ops), local_start(d_body.variables), b.open_world);
+    assign_slots(d_body.variables, iv, range_aliases(code, d_body.variables, ops), local_start(d_body.variables), b.open_world, gen_facts::stopped_slots(b.data, d#index));
     b.data.bodies[d#index].code = [zero_var_size(code)];
   }
   refused
@@ -1015,9 +1016,10 @@ struct Iv { var_nr: integer, ls: integer, le: integer, size: integer, align: int
 // and gets no interval of its own (@FR-R-LoopSlot).  The algorithm is SPEC.md § 2
 // (doc/claude/plans/finished/04-slot-assignment-redesign/).
 // `apart`: no two locals share a slot — in a program a debugger or a prompt holds, where every local
-// stays one a person may ask for or write.
+// stays one a person may ask for or write.  A local in `own` shares its slot with none: it counts as live
+// in the whole function (`gen_facts::stopped_slots`).
 #long "inherited"
-pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer, apart: boolean) {
+pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer, apart: boolean, own: vector<integer>) {
   kept: vector<Alias> = [];
   for a in aliases {
     v = f.variables[a.ix]!;
@@ -1043,7 +1045,8 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
     if aliased || fd == NO_DEF || sz == 0 {
       continue;
     }
-    ivs += [Iv { var_nr: i, ls: fd, le: iv.last_use[i]!, size: sz, align: align(t), kind: ref_slot(t), slot: 0 }];
+    whole = own.contains(i);
+    ivs += [Iv { var_nr: i, ls: if whole { 0 } else { fd }, le: if whole { NO_DEF } else { iv.last_use[i]! }, size: sz, align: align(t), kind: ref_slot(t), slot: 0 }];
   }
   // Sorted by first definition, then variable number: an insertion sort keeps it plain.
   sorted: vector<Iv> = [];

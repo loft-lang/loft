@@ -123,12 +123,13 @@ pub fn reached(e: el::El, w: Workspace, open: const vector<Open>, path: text, na
 // Every call of the method `key`, in any file: `len` of a text is not `len` of a vector.
 pub fn calls(std: ir::Bundle, w: Workspace, open: const vector<Open>, name: text, key: text, libs: vector<text>, project: text) -> vector<Place> {
   out: vector<Place> = [];
+  pool = el::new_pool();
   // (Only a file that spells the name can call it.)
   for p in in_files(spelled(w, open, name)) {
     source = "";
     for o in open { if o.file == p { source = o.source; } }
     if source == "" { source = file(p).content() ?? ""; }
-    e = lil_test_run::read_in_memory(std, source, p, libs, project, telling: true);
+    e = lil_test_run::read_in_memory_in(pool, std, source, p, libs, project, telling: true);
     for s in lang_names::all(e) {
       if s.kind == lang_names::METHOD && el::def(e, s.def_nr).name == key { out += [Place { file: p, line: s.line, col: s.col }]; }
     }

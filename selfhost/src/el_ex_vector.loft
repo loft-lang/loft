@@ -486,7 +486,7 @@ fn slice_source(e: el::El, vars: el_vars::Vars, site: integer, t: ir::TypeT) -> 
 
 // port: fn projection_roots — the locals a projection chain can be rooted at, through the block of a
 // `!` or a `??` and both arms of a choice; a chain over any other operand names none.
-fn projection_holders(e: el::El, n: ir::Node, out: vector<integer>) {
+pub fn projection_holders(e: el::El, n: ir::Node, out: vector<integer>) {
   match el_ir::unspan(n) {
     NdVar { n: v } => if !out.contains(v) { out += [v]; },
     NdCall { def_nr, args } => if len(args) > 0 && projection_op(el::def(e, def_nr).name) { projection_holders(e, args[0]!, out); },
@@ -1882,10 +1882,10 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
 // each a record literal, one of which reads the destination, stages EVERY element's values ahead
 // of the first mint, in source order (`stage_all`: the second element's read sees what the
 // destination held before the first was filed).  The destination's staged reads lead the list
-// (`keyed_stage_end`), and `vars.keyed_stage_len` counts them: an `=` puts its clear after them,
+// (`keyed_stage_end`), and `vars.staging.keyed` counts them: an `=` puts its clear after them,
 // as `@FR-E-Asgn` reduces the right-hand side before the write (LOFT_NO_KEYED_STAGE_CLEAR).
 fn stage_keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n_items: integer, ls: vector<ir::Node>, pend_at: vector<integer>, pend_flat: vector<ir::Node>, pend_ends: vector<integer>, w: ir::Node, elm: integer, kt: integer, kpos: integer, inner: ir::TypeT) -> vector<ir::Node> {
-  vars.keyed_stage_len = 0;
+  vars.staging.keyed = 0;
   if e.first_pass || len(pend_at) == 0 {
     return ls;
   }
@@ -1896,7 +1896,7 @@ fn stage_keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n_items: intege
   }
   // `@FR-E-Asgn-Compound`: a call that may write the list under another name runs before the
   // first record is made, and so does every value beside it.
-  elsewhere = el_ex_elsewhere::written_by_another_name(e, vars, v, inner, pend_flat);
+  elsewhere = el_ex_elsewhere::written_by_another_name(e, vars, v, inner, pend_flat, n_items);
   any_reads = elsewhere || len([for r in reads if r { 1 }]) > 0;
   stage_all = elsewhere || (n_items > 1 && len(pend_at) == n_items && any_reads);
   head: vector<ir::Node> = [];
@@ -1945,15 +1945,15 @@ fn stage_keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n_items: intege
   }
   out += ls[li..len(ls)];
   if any_reads && env_variable("LOFT_NO_KEYED_STAGE_CLEAR") == null {
-    vars.keyed_stage_len = len(head);
+    vars.staging.keyed = len(head);
   }
   head + out
 }
 
 // The ops of an `=` onto a keyed destination: `clear` after the literal's staged reads of the
-// destination (`vars.keyed_stage_len`, `@FR-E-Asgn`), ahead of its first element.
+// destination (`vars.staging.keyed`, `@FR-E-Asgn`), ahead of its first element.
 pub fn clear_after_stage(vars: el_vars::Vars, clear: vector<ir::Node>, kops: vector<ir::Node>) -> vector<ir::Node> {
-  at = if vars.keyed_stage_len <= len(kops) { vars.keyed_stage_len } else { len(kops) };
+  at = if vars.staging.keyed <= len(kops) { vars.staging.keyed } else { len(kops) };
   kops[0..at] + clear + kops[at..len(kops)]
 }
 
@@ -3175,9 +3175,10 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   // `Value::Insert(elms)` arm).
   a = if lit_first {
     // (A destination that has its element type gives it to the literal: `z: vector<float> = [7] + f`.)
-    held_elm = match el_types::base(el_vars::tp(vars, dest)) { TyVector { inner: he } => if he is TyInteger { ir::TyUnknown { n: 0 } } else { he }, _ => ir::TyUnknown { n: 0 } };
+    held_elm = match el_types::base(el_vars::tp(vars, dest)) { TyVector { inner: he } => if he is TyInteger && !el_types::narrow_vector(el_vars::tp(vars, dest)) { ir::TyUnknown { n: 0 } } else { he }, _ => ir::TyUnknown { n: 0 } };
     flit = if appending { el_ex_literal::vector_append(e, vars, dest, first) } else { el_ex_literal::vector_into(e, vars, dest, first, held_elm) };
-    ex(flit.code, el_vars::tp(vars, dest))
+    // (A literal is there, also where the local it is built into may be absent.)
+    ex(flit.code, match el_vars::tp(vars, dest) { TyOptional { inner: fli } => fli, flt: _ => flt })
   } else {
     el_ex_assign::expression(e, vars, first)
   };

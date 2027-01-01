@@ -34,6 +34,7 @@ use scope_held_places;
 use scope_lease_calls;
 use scope_lent_exits;
 use scope_lent_parts;
+use scope_told_copies;
 use scope_variants;
 use scope_view_tree;
 use type_hooks;
@@ -79,7 +80,7 @@ struct Compared { home: text, records: vector<integer> }
 
 // What this pass knows of the program: what each function writes through its parameters, whether a
 // type has a drop hook (-1: not asked), the functions asked about, and the twins made.
-struct Known {
+pub struct Known {
   // `scope_call_writes`' memo, filled by the first question.
   cw_done: vector<boolean>,
   cw_mask: vector<integer>,
@@ -91,7 +92,7 @@ struct Known {
   // The records identity is asked of, `ANY_RECORD` where an operand has no name, by the home of the
   // function that asks (`binds::home_of`).
   compared: vector<Compared>,
-  file: integer,
+  told: scope_told_copies::Told,
   lends: vector<Lends>,
   // The record of a link, and what each function called can answer links to.
   link_types: scope_lent_parts::Links,
@@ -102,12 +103,16 @@ struct Known {
   twin: vector<integer>
 }
 
+pub fn nothing_known(b: ir::Bundle) -> Known {
+  Known { cw_done: scope_call_writes::memo_done(b), cw_mask: scope_call_writes::memo_mask(b), variants: [], read_key: [], read_ans: [], hooks: [], hooks_known: false, compared: [], told: scope_told_copies::nothing_told(b), lends: [], link_types: link_types(b), parts: [], twin_of: [], twin_links: [], twin: [] }
+}
+
 // Rewrite every admitted call in the settled functions from `from` on; the twins made.
 pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<integer> {
   if (env_variable("LOFT_NO_LENT_ANSWER") ?? "0") != "0" {
     return [];
   }
-  k = Known { cw_done: scope_call_writes::memo_done(b), cw_mask: scope_call_writes::memo_mask(b), variants: [], read_key: [], read_ans: [], hooks: [], hooks_known: false, compared: [], file: own::def_nr(b, "File"), lends: [], link_types: link_types(b), parts: [], twin_of: [], twin_links: [], twin: [] };
+  k = nothing_known(b);
   for d_nr in from..len(b.data.definitions) {
     if !(settled[d_nr] ?? false) || b.data.definitions[d_nr]!.def_type != 1 || len(b.data.bodies[d_nr]!.code) == 0 {
       continue;
@@ -229,9 +234,19 @@ fn admit(b: ir::Bundle, d_nr: integer, c: Found, k: Known) -> Verdict {
   by_place = lends_of(b, c.callee, k);
   by_links = parts_lent(b, c.callee, k);
   if by_place.why == "" || by_links.why == "" {
-    why = told(b, k, d_nr, b.data.definitions[c.callee]!.returned[0] ?? ir::TyVoid, answered(b, c.callee));
+    why = told_by_value(b, k, b.data.definitions[c.callee]!.returned[0] ?? ir::TyVoid, answered(b, c.callee));
     if why != "" {
       return refuse(why);
+    }
+    if c.answer >= 0 {
+      views: vector<integer> = [c.answer];
+      why = views_of(b.data.bodies[d_nr]!.variables, views);
+      if why == "" {
+        why = told_by_identity(b, k, d_nr, views, answered(b, c.callee));
+      }
+      if why != "" {
+        return refuse(why);
+      }
     }
   }
   // A body that builds a list of parts answers links to them all, the places it hands up too.
@@ -277,7 +292,7 @@ fn admit_from(b: ir::Bundle, d_nr: integer, c: Found, k: Known, mask: vector<int
   }
   lists: vector<integer> = [];
   if c.answer >= 0 {
-    why = only_read(b, f, code, c, k, hidden_parameters(b, d_nr, f), buffer, roots, links, lists);
+    why = only_read(b, d_nr, f, code, c, k, buffer, roots, links, lists);
     if why != "" {
       return refuse(why);
     }
@@ -287,7 +302,7 @@ fn admit_from(b: ir::Bundle, d_nr: integer, c: Found, k: Known, mask: vector<int
 
 // Why the local bound to the answer may see it change, or be used other than by reading; "" for no.
 // For an answer of links `lists` gets the locals that are the list.
-fn only_read(b: ir::Bundle, f: ir::Function, code: ir::Node, c: Found, k: Known, buffers: vector<integer>, buffer: integer, roots: vector<integer>, links: boolean, lists: vector<integer>) -> text {
+fn only_read(b: ir::Bundle, d_nr: integer, f: ir::Function, code: ir::Node, c: Found, k: Known, buffer: integer, roots: vector<integer>, links: boolean, lists: vector<integer>) -> text {
   views: vector<integer> = [c.answer];
   why = views_of(f, views);
   if why != "" {
@@ -303,7 +318,7 @@ fn only_read(b: ir::Bundle, f: ir::Function, code: ir::Node, c: Found, k: Known,
   if !live_range(b, k, code, views, c.answer, range) {
     return "a read of it lies outside the block";
   }
-  at = Ground { rd: answered(b, c.callee), views: views, kept: kept_by(f, roots), buffers: buffers };
+  at = Ground { d_nr: d_nr, rd: answered(b, c.callee), views: views, kept: kept_by(f, roots), buffers: hidden_parameters(b, d_nr, f) };
   for s in range {
     why = disturbs(b, f, k, s, at, buffer);
     if why != "" {
@@ -313,22 +328,24 @@ fn only_read(b: ir::Bundle, f: ir::Function, code: ir::Node, c: Found, k: Known,
   ""
 }
 
-// What the statements between an answer and its last read are judged by: the record type it answers,
+// What the statements between an answer and its last read are judged by: the function they stand in,
+// the record type it answers,
 // the locals that view the answer, the ones it lies in, and the function's own buffers among its
 // parameters.
-struct Ground {
-  rd: integer,
-  views: vector<integer>,
-  kept: vector<integer>,
-  buffers: vector<integer>
+pub struct Ground {
+  pub d_nr: integer,
+  pub rd: integer,
+  pub views: vector<integer>,
+  pub kept: vector<integer>,
+  pub buffers: vector<integer>
 }
 
-fn hidden_parameters(b: ir::Bundle, d_nr: integer, f: ir::Function) -> vector<integer> {
+pub fn hidden_parameters(b: ir::Bundle, d_nr: integer, f: ir::Function) -> vector<integer> {
   [for a in b.data.definitions[d_nr]!.attributes if a.hidden { scope_fn::var(f, a.name) }]
 }
 
 // How many calls are handed `buffer`.
-fn calls_handed(code: ir::Node, buffer: integer) -> integer {
+pub fn calls_handed(code: ir::Node, buffer: integer) -> integer {
   hits: vector<integer> = [];
   _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
     match n {
@@ -341,6 +358,9 @@ fn calls_handed(code: ir::Node, buffer: integer) -> integer {
 }
 
 fn hands(args: vector<ir::Node>, v: integer) -> boolean {
+  if v < 0 {
+    return false;
+  }
   for a in args {
     if scope_lent_exits::var_of(a) == v {
       return true;
@@ -351,7 +371,7 @@ fn hands(args: vector<ir::Node>, v: integer) -> boolean {
 
 // The local `a` is a place in, -1 for none: itself, or what a chain of projections starts from.
 // An index in the chain is read when the call is made.
-fn place_root(b: ir::Bundle, a: ir::Node) -> integer {
+pub fn place_root(b: ir::Bundle, a: ir::Node) -> integer {
   match a {
     NdSpan { inner } => place_root(b, inner),
     NdVar { n: x } => x,
@@ -362,7 +382,7 @@ fn place_root(b: ir::Bundle, a: ir::Node) -> integer {
 
 // Add to `views` the locals that borrow one of them, at any depth.  One that is no local record or
 // list, or that a closure holds, would outlive what the reads below are asked of: why, "" for none.
-fn views_of(f: ir::Function, views: vector<integer>) -> text {
+pub fn views_of(f: ir::Function, views: vector<integer>) -> text {
   grew = true;
   #ends "a round that adds no local is the last"
   while grew {
@@ -402,7 +422,7 @@ fn borrows_one(f: ir::Function, x: integer, views: vector<integer>) -> boolean {
 
 // The roots, and everything they borrow: a new value for one of these ends the record the answer
 // lies in.
-fn kept_by(f: ir::Function, roots: vector<integer>) -> vector<integer> {
+pub fn kept_by(f: ir::Function, roots: vector<integer>) -> vector<integer> {
   kept = [for r in roots { r }];
   i = 0;
   #ends "each round reads one more of `kept`, which holds a local once"
@@ -419,7 +439,7 @@ fn kept_by(f: ir::Function, roots: vector<integer>) -> vector<integer> {
 
 // Is every mention of the answer and its views in `n` a read?  `read`: what stands around `n`
 // reads the value `n` answers, or binds it to a view.
-fn reads(b: ir::Bundle, k: Known, views: vector<integer>, n: ir::Node, read: boolean) -> boolean {
+pub fn reads(b: ir::Bundle, k: Known, views: vector<integer>, n: ir::Node, read: boolean) -> boolean {
   match n {
     NdSpan { inner } => reads(b, k, views, inner, read),
     NdVar { n: x } => read || !scope_fn::has(views, x),
@@ -522,9 +542,9 @@ fn reads_parameter_now(b: ir::Bundle, k: Known, f: integer, i: integer) -> boole
 // The statements from the bind of `v` to the last mention of a view, in the innermost list of
 // statements that holds them all and answers none of them; the one that holds the bind is there
 // too, unless it is the bind.  False where there is no such list.
-fn live_range(b: ir::Bundle, k: Known, code: ir::Node, views: vector<integer>, v: integer, out: vector<ir::Node>) -> boolean {
+pub fn live_range(b: ir::Bundle, k: Known, code: ir::Node, views: vector<integer>, v: integer, out: vector<ir::Node>) -> boolean {
   ops: vector<ir::Node> = [];
-  if !innermost(b, k, code, views, mentions(code, views), ops) {
+  if !innermost(b, k, code, views, scope_told_copies::mentions(code, views), ops) {
     return false;
   }
   first = -1;
@@ -534,7 +554,7 @@ fn live_range(b: ir::Bundle, k: Known, code: ir::Node, views: vector<integer>, v
     if bind < 0 && binds_local(o, v) {
       bind = o#index;
     }
-    if mentions(o, views) > 0 {
+    if scope_told_copies::mentions(o, views) > 0 {
       last = o#index;
       if first < 0 {
         first = o#index;
@@ -559,7 +579,7 @@ fn live_range(b: ir::Bundle, k: Known, code: ir::Node, views: vector<integer>, v
     }
     upto = -1;
     for o in tail! {
-      if mentions(o, views) > 0 {
+      if scope_told_copies::mentions(o, views) > 0 {
         upto = o#index;
       }
     }
@@ -603,23 +623,10 @@ fn binds_local(n: ir::Node, v: integer) -> boolean {
   })
 }
 
-fn mentions(n: ir::Node, views: vector<integer>) -> integer {
-  hits: vector<integer> = [];
-  _ = scope_lent_exits::any_node(n, fn(c: ir::Node) -> boolean {
-    match c {
-      NdVar { n: x } => if scope_fn::has(views, x) { hits += [x]; },
-      NdSet { var, inner } => if scope_fn::has(views, var) && !scope_lent_exits::is_null(inner) { hits += [var]; },
-      _ => {}
-    }
-    false
-  });
-  len(hits)
-}
-
 // The innermost list of statements below `n` that holds all `total` mentions, in `out`.
 fn innermost(b: ir::Bundle, k: Known, n: ir::Node, views: vector<integer>, total: integer, out: vector<ir::Node>) -> boolean {
   for c in scope_fn::children(n) {
-    if mentions(c, views) == total {
+    if scope_told_copies::mentions(c, views) == total {
       if innermost(b, k, c, views, total, out) {
         return true;
       }
@@ -645,7 +652,7 @@ fn innermost_here(b: ir::Bundle, k: Known, ops: vector<ir::Node>, views: vector<
 
 // Can statement `s` write, move or free a record that holds one of type `rd`, or end one of
 // `kept`?  Why, "" for no.
-fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, at: Ground, buffer: integer) -> text {
+pub fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, at: Ground, buffer: integer) -> text {
   whys: vector<text> = [];
   _ = scope_lent_exits::any_node(s, fn(n: ir::Node) -> boolean {
     why = match n {
@@ -654,11 +661,12 @@ fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, at: Ground, b
       NdCallRef => "a function value is called before its last read",
       NdYield => "the function suspends or forks before its last read",
       NdParallel => "the function suspends or forks before its last read",
-      // @FR-O-Proxy asks copy: a local that borrows nothing may release what it held, and the call
-      // then keeps its copy.
-      NdSet { var, inner } => if !scope_fn::has(at.views, var) && (scope_fn::has(at.kept, var) || (!scope_lent_exits::is_null(inner) && len(scope_fn::depend(scope_fn::tp(f, var))) == 0 && walk_view::reaches(b, k.variants, scope_fn::tp(f, var), at.rd) && !own_part(b, f, k, var, at))) {
+      // @FR-O-Proxy asks copy: a local that borrows nothing and is bound more than once may release
+      // what it held, and the call then keeps its copy.
+      NdSet { var, inner } => if !scope_fn::has(at.views, var) && (scope_fn::has(at.kept, var) || (!scope_lent_exits::is_null(inner) && len(scope_fn::depend(scope_fn::tp(f, var))) == 0 && walk_view::reaches(b, k.variants, scope_fn::tp(f, var), at.rd) && !own_part(b, f, k, var, at) && !bound_once(b, at.d_nr, var))) {
         "a record of its type is given a new value before its last read"
-      } else if walk_view::writes_through_link(b, f, k.variants, n, at.rd) {
+      } else if !scope_fn::has(at.buffers, var) && walk_view::writes_through_link(b, f, k.variants, n, at.rd) {
+        // A buffer among the parameters is the caller's, and lies in none of their records.
         "a link that may name its record is written before its last read"
       } else {
         ""
@@ -705,6 +713,20 @@ fn call_disturbs(b: ir::Bundle, f: ir::Function, k: Known, op: integer, args: ve
 fn apart(f: ir::Function, a: ir::Node, at: Ground) -> boolean {
   x = scope_lent_exits::var_of(a);
   x >= 0 && !scope_fn::has(at.kept, x) && !scope_fn::has(at.views, x) && !scope_fn::is_argument(f, x)
+}
+
+// Is local `x` given a value at one place only?  Then it held nothing there, or the value that the
+// same place gave it a turn of the loop earlier, which is its own.
+fn bound_once(b: ir::Bundle, d_nr: integer, x: integer) -> boolean {
+  hits: vector<integer> = [];
+  _ = scope_lent_exits::any_node(b.data.bodies[d_nr]!.code[0]!, fn(n: ir::Node) -> boolean {
+    match n {
+      NdSet { var, inner } => if var == x && !scope_lent_exits::is_null(inner) { hits += [x]; },
+      _ => {}
+    }
+    len(hits) > 1
+  });
+  len(hits) == 1
 }
 
 // Is `a` a place in an own part, as `own_part` says?
@@ -862,32 +884,52 @@ const FUNCTION = 1;
 // An operand no name gives a type: the test may be of any record.
 const ANY_RECORD = -2;
 
-// Why a copy of a value of type `t`, whose records are `rd`, can be told in `asker` from the place it
-// was made from where neither is written; "" where it cannot.  A hook runs on a copy or its release
-// (`@FR-H-Copy-Lease`); a file is read from the position its record holds, and a read moves it
-// (`@FR-H-Handle`); and `&a == &b` asks whether two names are one record (`@FR-B-Copy`), which is asked
-// of the types that are compared, not of who compares what: a function that reads its parameter hands
-// it on, and no row says what the last of them asks.
-fn told(b: ir::Bundle, k: Known, asker: integer, t: ir::TypeT, rd: integer) -> text {
+// Why a copy of a value of type `t`, whose records are `rd`, can be told from the place it was made
+// from, whoever reads it and where neither is written; "" where it cannot.  A hook runs on a copy or
+// its release (`@FR-H-Copy-Lease`); a file is read from the position its record holds, and a read
+// moves it (`@FR-H-Handle`).
+pub fn told_by_value(b: ir::Bundle, k: Known, t: ir::TypeT, rd: integer) -> text {
   if scope_lease_calls::copy_observed(b, t) {
     return "a copy or a release of it runs a hook";
   }
-  whole = ir::TyReference { n: rd, dep: [] };
-  if walk_view::holds(b, k.variants, whole, k.file) {
+  if scope_told_copies::holds_a_file(b, k.told, rd) {
     return "a file in it is read from a position of its own";
-  }
-  for c in k.compared[compared_by(b, k, asker)]!.records {
-    if c == ANY_RECORD || walk_view::holds(b, k.variants, whole, c) {
-      return "an identity test may tell it from its copy";
-    }
   }
   ""
 }
 
-// Where `k.compared` has what `asker` may meet a comparison of.  In a per-file build that is read off
-// the asking function's own file, and a record that file hands to another one's function, or to a
-// function value, counts as compared: the other file may change, and the unit that asks is kept.  The
-// standard library compares none.
+// Why an identity test, `&a == &b` (`@FR-B-Copy`), may tell the record `rd`, or a record in it, that
+// `views` name in `asker` from a copy; "" where none does.  Of a name that only its own function
+// reads, that function's tests say it.  One that is handed to another function asks for the types that
+// are compared, not who compares what: a function that reads its parameter hands it on, and no row
+// says what the last of them asks.
+pub fn told_by_identity(b: ir::Bundle, k: Known, asker: integer, views: vector<integer>, rd: integer) -> text {
+  own_tests: vector<integer> = [];
+  tests_in(b, asker, own_tests);
+  if meets(b, k, own_tests, rd) {
+    return "an identity test may tell it from its copy";
+  }
+  if scope_told_copies::handed_on(b, b.data.bodies[asker]!.code[0]!, views) && meets(b, k, k.compared[compared_by(b, k, asker)]!.records, rd) {
+    return "an identity test in a function it is handed to may tell it from its copy";
+  }
+  ""
+}
+
+// Is record `rd` one of `records`, or holds it one?
+fn meets(b: ir::Bundle, k: Known, records: vector<integer>, rd: integer) -> boolean {
+  whole = ir::TyReference { n: rd, dep: [] };
+  for c in records {
+    if c == ANY_RECORD || walk_view::holds(b, k.variants, whole, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Where `k.compared` has the records that the functions `asker` may hand one to compare.  In a per-file
+// build that is read off the asking function's own file, and a record the file hands to another one's
+// function, or to a function value, counts as compared: the other file may change, and the unit that
+// asks is kept.  The standard library compares none.
 fn compared_by(b: ir::Bundle, k: Known, asker: integer) -> integer {
   home = binds::home_of(b, asker);
   for c in k.compared {
@@ -898,38 +940,49 @@ fn compared_by(b: ir::Bundle, k: Known, asker: integer) -> integer {
   records: vector<integer> = [];
   for d in b.data.definitions {
     if d.def_type == FUNCTION && (home == "" || d.position.file == home) {
-      note_compared(b, d#index, home, records);
+      tests_in(b, d#index, records);
+      if home != "" {
+        handed_apart(b, d#index, home, records);
+      }
     }
   }
   k.compared += [Compared { home: home, records: records }];
   len(k.compared) - 1
 }
 
-// Add to `out` the records that function `d_nr` compares.  A test against null asks presence, which a
-// place answers as its copy does; one of a local of the compiler's is for what to release.
-fn note_compared(b: ir::Bundle, d_nr: integer, home: text, out: vector<integer>) {
+// Add to `out` the records that the identity tests of `d_nr` compare.  A test against null asks
+// presence, which a place answers as its copy does; one of a local of the compiler's is for what to
+// release.
+fn tests_in(b: ir::Bundle, d_nr: integer, out: vector<integer>) {
   f = b.data.bodies[d_nr]!.variables;
   eq = own::def_nr(b, "OpEqRef");
   ne = own::def_nr(b, "OpNeRef");
-  if home != "" {
-    for v in f.variables {
-      taken_by(scope_fn::tp(f, v#index), out);
-    }
-  }
   for root in b.data.bodies[d_nr]!.code {
     _ = scope_lent_exits::any_node(root, fn(x: ir::Node) -> boolean {
       if x is NdCall { def_nr, args } {
-        if def_nr == eq || def_nr == ne {
-          if len(args) == 2 && !scope_view_tree::is_null_node(b, args[0]!) && !scope_view_tree::is_null_node(b, args[1]!) && !made(f, args[0]!) && !made(f, args[1]!) {
-            left = record_named(f, args[0]!);
-            add_record(if left != ANY_RECORD { left } else { record_named(f, args[1]!) }, out);
-          }
-        } else if home != "" {
-          for a in b.data.definitions[def_nr]!.attributes {
-            taken_by(a.typedef[0] ?? ir::TyVoid, out);
-            if binds::out_of_home(b, home, def_nr) {
-              records_in(a.typedef[0] ?? ir::TyVoid, out);
-            }
+        if (def_nr == eq || def_nr == ne) && len(args) == 2 && !scope_view_tree::is_null_node(b, args[0]!) && !scope_view_tree::is_null_node(b, args[1]!) && !made(f, args[0]!) && !made(f, args[1]!) {
+          left = record_named(f, args[0]!);
+          scope_told_copies::add_record(if left != ANY_RECORD { left } else { record_named(f, args[1]!) }, out);
+        }
+      }
+      false
+    });
+  }
+}
+
+// Add to `out` the records `d_nr` hands to a function of another file, or to a function value.
+fn handed_apart(b: ir::Bundle, d_nr: integer, home: text, out: vector<integer>) {
+  f = b.data.bodies[d_nr]!.variables;
+  for v in f.variables {
+    taken_by(scope_fn::tp(f, v#index), out);
+  }
+  for root in b.data.bodies[d_nr]!.code {
+    _ = scope_lent_exits::any_node(root, fn(x: ir::Node) -> boolean {
+      if x is NdCall { def_nr } {
+        for a in b.data.definitions[def_nr]!.attributes {
+          taken_by(a.typedef[0] ?? ir::TyVoid, out);
+          if binds::out_of_home(b, home, def_nr) {
+            scope_told_copies::records_in(a.typedef[0] ?? ir::TyVoid, out);
           }
         }
       }
@@ -938,38 +991,13 @@ fn note_compared(b: ir::Bundle, d_nr: integer, home: text, out: vector<integer>)
   }
 }
 
-fn add_record(record: integer, out: vector<integer>) {
-  if !scope_fn::has(out, record) {
-    out += [record];
-  }
-}
-
 // Add to `out` what a function value of type `t` is handed.
 fn taken_by(t: ir::TypeT, out: vector<integer>) {
   match binds::base(t) {
     TyFunction { args } => for p in args {
-      records_in(p, out);
+      scope_told_copies::records_in(p, out);
     },
     TyRefVar { inner } => taken_by(inner, out),
-    _ => {}
-  }
-}
-
-// Add to `out` the records that a value of type `t` names.
-fn records_in(t: ir::TypeT, out: vector<integer>) {
-  match binds::base(t) {
-    TyReference { n } => add_record(n, out),
-    TyEnum { n, is_ref } => if is_ref { add_record(n, out); },
-    TySorted { n } => add_record(n, out),
-    TyIndex { n } => add_record(n, out),
-    TyHash { n } => add_record(n, out),
-    TyRadix { n } => add_record(n, out),
-    TyTrie { n } => add_record(n, out),
-    TyVector { inner } => records_in(inner, out),
-    TyRefVar { inner } => records_in(inner, out),
-    TyTuple { elems } => for m in elems {
-      records_in(m, out);
-    },
     _ => {}
   }
 }
@@ -985,14 +1013,14 @@ fn record_named(f: ir::Function, x: ir::Node) -> integer {
   v = scope_lent_exits::var_of(x);
   named: vector<integer> = [];
   if v >= 0 {
-    records_in(scope_fn::tp(f, v), named);
+    scope_told_copies::records_in(scope_fn::tp(f, v), named);
   }
   named[0] ?? ANY_RECORD
 }
 
 // Is there a type with a drop hook whose values reach a record of type `rd`?  Its hook runs where a
 // value is let go, which no statement shows.
-fn hook_reaches(b: ir::Bundle, k: Known, rd: integer) -> boolean {
+pub fn hook_reaches(b: ir::Bundle, k: Known, rd: integer) -> boolean {
   if !k.hooks_known {
     k.hooks_known = true;
     some = false;

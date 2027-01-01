@@ -1,5 +1,7 @@
 # 253 — A file of a `use` cycle builds alone
 
+**The rules that no step may break: [strict-rules.md](strict-rules.md).**
+
 ## Status
 
 Open, [@PLN253](https://github.com/loft-lang/plans/issues/253).  Built in Rust: P0, P2 (behind
@@ -13,13 +15,54 @@ loads is built again when that module changes (`0a0276fb8b`); generics, linked g
 alone (`fa7da1832f`); a library's generics build in every order (`4a6d718d40`); a default that makes a list
 or a record leaves the numbers of its caller's unit alone (`7a9c6e8fa7`).
 
-**What stands between today and one file per edit, in Rust:** 6a, 6b, 7, 8b, 5o and 8a, in that order.
+**Overtaken by [the strict rules](strict-rules.md):** steps 6a, 6b and 7, the restarts of P1 and the group job.  They
+settle facts around a circle of files, and files do not `use` each other any more (S11).  Their rows stay until the
+group job is gone; nothing more is built for them.  § The order of the work says what comes instead.
+
+**What stands between today and one file per edit, in Rust:** that order, with 8b, 5o and 8a in it.
 8b comes before 8a: a unit that is stale without a word is worse than a slow build.  8d is the proof over
 every file.  5j, 5n, 8c, 4b and the end of 3c do not hold up the switch, only the plan's close.  Loft in
 loft needs the same steps except 6a, and 3a, 3b, 3d–3f, the rest of 5a, 5g, 5i, 5l, 5m and 9.
 
 This plan is @PLN249's open item 4 (an edit inside a `use` cycle), taken out of that plan
 because it changes what a build concludes, not only how it is scheduled.
+
+### The order of the work
+
+Each step is made in both halves, but for what is [built in loft only](strict-rules.md#built-in-loft-only), gives the
+same C as before or has each difference explained, and brings its own check into the nightly run or the gate.
+
+**Four lines go side by side (owner)**, for they do not wait for each other:
+
+| Line | By | Steps |
+|---|---|---|
+| The circle of calls and the facts in a header | `tuxedo-loft2` | 1, 2, 3, then 7 to 10 |
+| The tree of files | the agent `tools` of the merger | 4; the driver and the front end ask it for the order, and nothing else of the build changes with it |
+| The compiler's own files | `cloud-no-rust` for the C writer and the scope pass, [untangling.md](untangling.md) | 5, without the parser's group |
+| A source parsed once, the C not read again, in loft in loft | `tuxedo-porter` | 8 (S3) and S7 |
+
+The parser's group of step 5 is not moved before the trials of step 3 are shown to the owner.
+
+1. The sum of the closures that several files put in one field, and the written places, as they are being finished.
+2. The inventory: for each strict rule, every place that breaks it, in both halves; and each second form of a
+   function, as made for speed or for the answer ([strict-rules.md](strict-rules.md) § Under S12).
+3. Two trials.  One small group of the compiler's own files untangled: the work it takes, and what a function handed
+   down as a value costs while the program runs.  And the list of [kept-references.md](kept-references.md) § To show
+   before it is built.
+4. The tree (S1), with the libraries that load by themselves.  It tells each group of files that `use` each other, as
+   advice.
+5. The compiler's own files untangled, small groups first.  Counted in the headers of `lil_elab`: 278 of its 509 files
+   stand in 11 groups, the largest of 143.  Calls go around in 7 circles over 95 files; five of those fit in one file
+   each, and the two large ones (the expressions, the C writer) hang on few functions, such as `expression` and
+   `expr`, which are handed down from above.  The limit of 5000 lines stays.
+6. The same for the other programs, then the advice becomes an error.  None of the library repositories has such a
+   group; dryopea has two in `src`, and the suite holds cells that ask for it today.
+7. The fallback goes (S9), and the programs that need it are cured with it.
+8. Libraries from their headers, each file parsed once (S2 to S4), the first build included; then the IR of generics
+   and of sandboxed functions from a mapped image.
+9. Circles of calls inside one file by one flat sum of the fields they change (S8), which is measured and not built; the walks and the lists of calls go (S5).
+10. The IR goes with its function (S6), and the memory is measured again.  The plan closes when every file, in any
+    order the tree allows, gives the same C.
 
 ### What is open
 

@@ -108,7 +108,12 @@ C_EXPECTED = {
     ("re", "R2b/*/srcfree=1"): {"call-copy-free"},
     ("re", "R2b/*/srcfree=0"): {"call-copy"},
     ("re", "R2c/*"): {"var-copy"},
-    ("re", "R2d/*"): {"element-copy", "reading-view-copy"},
+    # A function value that answers a place has its answer copied into the local's own store by
+    # the call copy, which leaves the source alone: the element copy's effect
+    # (`@FR-B-RefType-Return`).
+    ("re", "R2d/*"): {"element-copy", "reading-view-copy", "call-copy"},
+    # A text's old content is emptied and the new one appended; no store is made or released.
+    ("re", "text"): {"assign"},
     ("re", "R3/b2=none"): {"assign"},
     ("re", "R3/b2=none/mint=1"): {"vector-null"},
     ("re", "R3/b2=pre"): {"displacing-rebind"},
@@ -149,6 +154,9 @@ def by_site(seq):
 
 
 def run(loft, cell, mode, env_name, trace):
+    # Every generator stays one: the C build runs the body of a generator call as its `for`'s own
+    # loop where a test run on the interpreter steps the generator, and the pairs would be of two
+    # programs.
     # Whole builds only: a program built file by file is open, so the C side would skip the
     # whole-program rewrites the interpreter applies and the pairs would be of two programs.
     env = dict(
@@ -157,6 +165,7 @@ def run(loft, cell, mode, env_name, trace):
         LOFT_TIMEOUT="200",
         LOFT_ALLOW_REFREE="1",
         LOFT_PER_FILE="0",
+        LOFT_NO_GEN_INLINE="1",
     )
     env[env_name] = trace
     if mode == "--native-c":

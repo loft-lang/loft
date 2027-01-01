@@ -987,11 +987,12 @@ impl Definition {
     /// `contains`.  Used by diagnostics (the @PLN102 arc-C steer + fold lint).
     #[must_use]
     pub fn display_name(&self) -> &str {
-        let mut name = self.name.split('@').next().unwrap_or(self.name.as_str());
+        let mut name = self.name.as_str();
         // An instance displays as its template.
         while let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Instance) {
             name = parts.rest;
         }
+        name = name.split('@').next().unwrap_or(name);
         if let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Method) {
             return Data::form_of_key(parts.rest);
         }
@@ -1814,15 +1815,16 @@ impl Definition {
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
     fn source_name_of_key(key: &str) -> &str {
         // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
-        // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
-        let key = key.split('@').next().unwrap_or(key);
+        // function.  The spelling of an instance's types may hold an `@` too (`@FR-G-Key`), so the
+        // name is cut behind the decoded part only.
+        let unmarked = |name| str::split(name, '@').next().unwrap_or(name);
         if let Some(rest) = key.strip_prefix("n_") {
-            return rest;
+            return unmarked(rest);
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
-            Some(parts) => parts.rest,
-            None => key.get(2..).unwrap_or(key),
+            Some(parts) => unmarked(parts.rest),
+            None => unmarked(key.get(2..).unwrap_or(key)),
         }
     }
 
@@ -1901,6 +1903,13 @@ impl Definition {
         mask != 0 && self.name.matches('@').count() == 1 && mask & !self.closures_taken() == 0
     }
 
+    /// Is this the body a function value of another function calls (`Parser::value_body`)?  The
+    /// file that takes the value makes it, whichever programs use that file: each finds it there.
+    #[must_use]
+    pub fn is_value_body(&self) -> bool {
+        self.name.starts_with("__vb_") && !self.name.contains('@')
+    }
+
     /// Is this the place a `-> &T` function answers, written with those positions and keys as
     /// parameters (`<key>@At`, `parser/place_links.rs`)?  Its body is that one place, which a
     /// caller writes where it stands: no code is made of it.
@@ -1932,10 +1941,13 @@ impl Definition {
     /// The name a trace, a profile or a runtime report shows for this definition: a free
     /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
     /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
-    /// `Money.plus`), any other key as it is.
+    /// `Money.plus`), an instance's as its template's name, any other key as it is.
     #[must_use]
     pub fn trace_name(&self) -> String {
-        if self.name.starts_with("n_") || self.name.starts_with("t_") {
+        if ["n_", "t_", "i_"]
+            .iter()
+            .any(|kind| self.name.starts_with(kind))
+        {
             Self::reader_name_of_key(&self.name)
         } else {
             self.name.clone()

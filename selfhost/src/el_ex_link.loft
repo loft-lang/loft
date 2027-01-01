@@ -169,7 +169,8 @@ pub fn record_item_copy(e: el::El, vars: el_vars::Vars, elm: integer, rd: intege
   kt = el::def(e, rd).known_type;
   match el_ir::unspan(x.code) {
     NdVar { n: _ } => {
-      return [el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + 16384 }])];
+      kept = gives_element_its_store(e, vars, x.code);
+      return [el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if kept { 32768 } else { 0 }) + 16384 }])] + disarm_copied_work_ref(e, vars, x.code, kept);
     },
     NdCall { def_nr, args } => {
       // A record with a field no literal writes straight into a fresh element (a collection, a
@@ -217,6 +218,7 @@ pub fn disarm_copied_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, gi
         _ => -1
       }
     } else { -1 },
+    NdVar { n: held } => if vars.staging.answers.contains(held) { held } else { -1 },
     _ => -1
   };
   if ow >= 0 {
@@ -269,6 +271,15 @@ pub fn gives_away_its_store(e: el::El, code: ir::Node, vars: el_vars::Vars? = nu
     },
     NdBlock { block } => block[0].name == "Object",
     _ => false
+  }
+}
+
+// Does the copy of the item `code` into its element give the item's store up: a call that gives
+// it away, or the temp that holds the answer of such a call (`Parser::staged_answers`)?
+pub fn gives_element_its_store(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdVar { n } => !e.first_pass && vars.staging.answers.contains(n),
+    _ => gives_away_its_store(e, code)
   }
 }
 
@@ -911,11 +922,11 @@ pub fn record_forward_ref_tuple_links(e: el::El) {
   pending = e.pending_tuple_args;
   e.pending_tuple_args = [];
   for p in pending {
-    d = el::def_nr(e, p.callee);
+    d = el::def_nr_seen_by(e, p.d, p.callee);
     if d < 0 {
       // (A name with several definitions: one that links the argument is enough, since the choice
       // between them may be made at run time, loft#3259.)
-      d = linking_member(e, el::def_nr(e, p.callee[2..]), p.index);
+      d = linking_member(e, el::def_nr_seen_by(e, p.d, p.callee[2..]), p.index);
     }
     if d < 0 || p.index >= len(el::def(e, d).attributes) {
       continue;

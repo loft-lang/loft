@@ -704,11 +704,13 @@ in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one
   (F-Reach)   a qualifier `L::` written in file F names library L only when F reaches L: F
               names L in a `use` (`use L;`, `use L::…`, `use L as m;` for `m::`,
               `use self::L`), or a library F reaches names L in a `use`, and so on.  A file
-              that writes no `use` reaches the libraries loaded for the qualifiers it names
-              (Disp-Trigger).  F's own package name and the standard library are reached.  A
+              that writes no `use`, the program's or a used one, reaches the libraries loaded
+              for the qualifiers it names (Disp-Trigger); where F belongs to another package
+              than the program's, those are only that package's own modules and the
+              dependencies its manifest declares.  F's own package name and the standard library are reached.  A
               qualifier on a library F does not reach is refused where it is written, naming
-              the cure (`use L;`), whatever other files of the program load L and in whatever
-              order (@C209).
+              the cure (`use L;`, and in such a package the entry in its `loft.toml`),
+              whatever other files of the program load L and in whatever order (@C209).
 ```
 
 **In words.** What a file can name is decided by the file and what it uses, never by the rest
@@ -723,6 +725,21 @@ parser, the two pattern parsers); `Data::reached_from` (`src/data/imports.rs`), 
 `Data::uses_of` and the libraries loaded for a no-`use` file's qualifiers; a file placed from its
 header records its `use`s as its parse would (`Parser::place_header_group`).  Guards:
 `loft-suite/rules/calls/F-Reach/`.
+
+### A name in a `use` is one file
+
+```
+  (F-Lookup)  the file that `use L` in file F means is decided by F, the manifest of F's package,
+              the manifest and the lock of the project, and the library directories of the run, in
+              the order of @C173; never by which files were read before.  What the manifest of
+              another package names is no answer for F.  L has one copy in a program, or the
+              program is refused: a package that names L by a path to another directory than the
+              copy the program holds does not accept that copy, whatever its version.  A copy
+              that a `--lib` directory of the run gives is the copy for every file.
+```
+
+*Anchors:* `Parser::lib_path`, `search_dirs` and `loaded_copy_is_the_declared_one`
+(`src/parser/packages.rs`).  Guard: `tests/use_lookup.rs`.
 
 ### A file's own name wins over one that `use lib::*` brings in
 
@@ -795,9 +812,10 @@ reason to reorder the program.
 frame-top declarations in `Parser::parse_code` (`src/parser/expressions.rs`); for a tuple
 signature naming a type declared below it, `Parser::promote_forward_tuple_returns` and
 `promote_forward_ref_tuple_params` (`src/parser/passes.rs`), which settle it between the
-passes and lay its record out before pass 2 reads it.  Guards:
-`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order, and a `use`
-cycle entered from either file), `tests/repl.rs::one_input_reads_every_body_after_every_header`
+passes and lay its record out before pass 2 reads it; a step over every file's definitions looks a
+name up as the definition's own file does, `Data::def_nr_seen_by`.  Guards:
+`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order, a `use`
+cycle entered from either file, and functions in a used file), `tests/repl.rs::one_input_reads_every_body_after_every_header`
 for one REPL input, and for a
 callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
 and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
@@ -844,7 +862,12 @@ the process: status, output, files, hooks, every depth;
 
 ## Deviations
 
-**OPEN: 0.**  The closed record is in [calls-history.md](calls-history.md).
+**OPEN: 1.**  The closed record is in [calls-history.md](calls-history.md).
+
+- **D-call-39** *(loft#3751)* — (F-Lookup), a `use L` that is read when the program holds L already takes <!-- doc-lint: ok -->
+  that copy without asking whether F can find one.  So a file that reaches L only through another
+  package is accepted where that package is read first, and refused where it is not.  The pass over
+  the `use` lines (@PLN253, strict rule S1) asks for every line, before a file is parsed.
 
 > ⚠ **Both entries stood for three days over a fix that was already merged**, because an entry is
 > flipped by hand and nothing asked.  `rule_tags.py registers --issues` is what asks now: it reads

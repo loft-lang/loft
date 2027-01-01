@@ -7,6 +7,7 @@
 //! its target.
 
 use super::arm_lift::is_discharge_hoist;
+use super::own_tail;
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
@@ -141,7 +142,7 @@ pub(super) fn producer_owned_vectors(
             .tp(v)
             .depend()
             .iter()
-            .all(|d| bufs.contains(d) || lit.contains(d))
+            .all(|d| bufs.contains(d) || lit.contains(d) || own_tail::names_itself(*d, v))
         {
             continue;
         }

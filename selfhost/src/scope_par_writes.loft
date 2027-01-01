@@ -10,6 +10,7 @@ use ir;
 use own;
 use scope_fn;
 use binds;
+use function_values;
 use scope_loop_names;
 use ir_pass_tree;
 
@@ -630,14 +631,7 @@ fn callref_arm_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, cur
   if mask == 0 {
     return "";
   }
-  values: vector<integer> = [];
-  for d in b.data.bodies {
-    if len(d.code) > 0 {
-      taken_as_values(d.code[0]!, values);
-    }
-  }
-  values.sort();
-  for f in values {
+  for f in function_values::taken_as_values(b) {
     callee = b.data.definitions[f]!;
     callee_body = b.data.bodies[f]!;
     shown: vector<ir::Attribute> = [for a in callee.attributes if !a.hidden { a }];
@@ -666,36 +660,6 @@ fn callref_arm_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, cur
     }
   }
   ""
-}
-
-// The functions some body takes as a value.
-fn taken_as_values(n: ir::Node, out: &vector<integer>) {
-  match n {
-    NdFnRef { def_nr } => {
-      if def_nr >= 0 && !out.contains(def_nr) {
-        out += [def_nr];
-      }
-    },
-    _ => {}
-  }
-  match n {
-    NdSpan { inner: sub } => { taken_as_values(sub, out); },
-    NdCall { args: kids } => for kid in kids { taken_as_values(kid, out); },
-    NdCallRef { args: kids } => for kid in kids { taken_as_values(kid, out); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { taken_as_values(kid, out); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { taken_as_values(kid, out); },
-    NdInsert { items: kids } => for kid in kids { taken_as_values(kid, out); },
-    NdTuple { items: kids } => for kid in kids { taken_as_values(kid, out); },
-    NdParallel { arms: kids } => for kid in kids { taken_as_values(kid, out); },
-    NdSet { inner: sub } => { taken_as_values(sub, out); },
-    NdReturn { inner: sub } => { taken_as_values(sub, out); },
-    NdDrop { inner: sub } => { taken_as_values(sub, out); },
-    NdYield { inner: sub } => { taken_as_values(sub, out); },
-    NdTuplePut { inner: sub } => { taken_as_values(sub, out); },
-    NdIf { cond: when, t: yes, f: no } => { taken_as_values(when, out); taken_as_values(yes, out); taken_as_values(no, out); },
-    NdIter { create: made, next: walked, init: start } => { taken_as_values(made, out); taken_as_values(walked, out); taken_as_values(start, out); },
-    _ => {}
-  }
 }
 
 pub struct ArmWrite { pub file: text, pub line: integer, pub message: text }
@@ -848,10 +812,10 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
     return "";
   }
   if !enter(visited, callee, next_w, next_c) {
-    at = visited.entries[callee, next_w, next_c]?.at ?? -1;
+    at = visited.entries[callee, next_w, next_c].at ?? -1;
     if at >= 0 {
       if at < visited.low { visited.low = at; }
-    } else if (visited.entries[callee, next_w, next_c]?.partial ?? -1) == visited.walk {
+    } else if (visited.entries[callee, next_w, next_c].partial ?? -1) == visited.walk {
       visited.low = 0;
     }
     return "";

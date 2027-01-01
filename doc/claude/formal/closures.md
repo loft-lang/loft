@@ -127,6 +127,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  then, as for any local ((H-Drop)), and the call of a closure that writes a place
                  is a write of that place to a view or a bind held across it ((B-Copy),
                  (B-Disturb)).
+                 A captured LIST a closure writes whole takes the whole value, its absence
+                 included, in the store (L-CapHeap) says is shared.
   (L-CapBox)     a captured scalar the closure REASSIGNS keeps its declared type exactly.
                  Its WIDTH, its RANGE and its reserved null sentinel are what the declaration
                  says, whatever storage the write is routed through — so a narrow capture
@@ -205,6 +207,12 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  neither a closure it captured nor one it was given.  The cure is the same for all
                  three, a closure that calls it (`fn() -> integer { f() }`).  A call that always hands
                  back one of its arguments answers that argument's closure under the name it has there.
+                 A LOCAL may be given the caller's closure on one path and one the function makes on
+                 another, by name or as a member of a tuple: each that is made has an owner of its
+                 own, which lives as long as the local, and the local views it.  REFUSED is the
+                 function in which two names hand such closures on while a loop gives them the next:
+                 which of them still holds the last one is a fact of the run.  The cure is
+                 `own(f)`, a function that answers `fn() -> integer { f() }`, in place of `f`.
                  A call through a function value HANDS OVER a closure its caller names where the
                  answer may outlive that name and nothing reads the name after the call: the function
                  the value names lets its answer hold it, or releases it, and the caller does neither.

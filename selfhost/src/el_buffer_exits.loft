@@ -12,21 +12,29 @@ use el_ir;
 use types;
 use binds;
 use own;
+use el_ex_base::*;
 use el_rows;
-use scope_buffer_exits;
+use scope_held_places;
 
+// One assignment `Set(var, val)` of a callee's body, as `Parser::callee_buffer_exits` collects
+// them (`assigns`).
 struct BxAssign {
   var: integer,
   val: ir::Node,
 }
 
+// `Parser::callee_buffer_exits`: the callee half of "the buffer IS
+// the place".  `null` where the callee may not be placed, `false` where every exit answers its
+// hidden buffer, `true` where some exit answers a store the caller never owns instead (a global
+// constant, a parameter, a field of either), which the call site copies in after the call.
+// `active` holds the callees being asked, so a cycle declines.  `@FR-F-Order`: a body this
+// walk has not finished holds the last pass's reading, so it declines too (`Parser::body_final`);
+// asked with no elaborator, of the finished program, every body is final.
 pub fn callee_buffer_exits(b: ir::Bundle, e: el::El?, d_nr: integer, active: vector<integer>) -> boolean? {
-  if e == null {
-    return scope_buffer_exits::callee_buffer_exits(b, d_nr, active);
-  }
-  if active.contains(d_nr) || el_rows::row_of(e!, d_nr) != el_rows::FINAL {
+  if active.contains(d_nr) || (e != null && el_rows::row_of(e!, d_nr) != el_rows::FINAL) {
     return null;
   }
+  // A callee placed from its header (@PLN249 B10) answers as its body did.
   fact = own::placed_fact(b, d_nr, "buffer_exits");
   if fact != null {
     return if fact! == "fills" { false } else if fact! == "exits" { true } else { null };
@@ -34,7 +42,7 @@ pub fn callee_buffer_exits(b: ir::Bundle, e: el::El?, d_nr: integer, active: vec
   d = b.data.definitions[d_nr]!;
   d_body = b.data.bodies[d_nr]!;
   code = d_body.code[0] ?? ir::NdNull;
-  if mints_into_argument(b, d_body, code) {
+  if mints_into_argument(b, e, d_body, code) {
     return null;
   }
   bi = binds::hidden_return_buffer_attr(d);
@@ -71,10 +79,11 @@ pub fn callee_buffer_exits(b: ir::Bundle, e: el::El?, d_nr: integer, active: vec
     }
   }
   active.remove(len(active) - 1);
+  // `LOFT_NO_PLACE_FOREIGN_EXIT` declines the foreign-exit clause (`keys::place_foreign_exit_enabled`).
   if placed && (!foreign || (env_variable("LOFT_NO_PLACE_FOREIGN_EXIT") ?? "0") == "0") { foreign } else { null }
 }
 
-fn mints_into_argument(b: ir::Bundle, d: ir::Body, n: ir::Node) -> boolean {
+fn mints_into_argument(b: ir::Bundle, e: el::El?, d: ir::Body, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr, args } => {
       if b.data.definitions[def_nr]!.name == "OpDatabase" && len(args) > 0 {
@@ -97,7 +106,7 @@ fn mints_into_argument(b: ir::Bundle, d: ir::Body, n: ir::Node) -> boolean {
     _ => {}
   }
   for c in el_ir::children(n) {
-    if mints_into_argument(b, d, c) {
+    if mints_into_argument(b, e, d, c) {
       return true;
     }
   }
@@ -143,11 +152,11 @@ fn exit_kind(b: ir::Bundle, e: el::El?, d: ir::Definition, d_body: ir::Body, buf
       }
       a! || b2!
     },
-    _ => if bx_foreign(b, d_body, buf, assigns, seen, v) { true } else { null }
+    _ => if bx_foreign(b, e, d_body, buf, assigns, seen, v) { true } else { null }
   }
 }
 
-fn bx_foreign(b: ir::Bundle, d: ir::Body, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, v: ir::Node) -> boolean {
+fn bx_foreign(b: ir::Bundle, e: el::El?, d: ir::Body, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, v: ir::Node) -> boolean {
   match el_ir::unspan(v) {
     NdVar { n: x } => {
       if x == buf {
@@ -165,7 +174,7 @@ fn bx_foreign(b: ir::Bundle, d: ir::Body, buf: integer, assigns: vector<BxAssign
       for a in assigns {
         if a.var == x {
           found = true;
-          if !bx_foreign(b, d, buf, assigns, seen, a.val) {
+          if !bx_foreign(b, e, d, buf, assigns, seen, a.val) {
             all = false;
             break;
           }
@@ -179,7 +188,7 @@ fn bx_foreign(b: ir::Bundle, d: ir::Body, buf: integer, assigns: vector<BxAssign
       if nm == "OpConstRef" {
         true
       } else if nm == "OpGetField" {
-        len(args) > 0 && bx_foreign(b, d, buf, assigns, seen, args[0]!)
+        len(args) > 0 && bx_foreign(b, e, d, buf, assigns, seen, args[0]!)
       } else {
         false
       }
@@ -221,6 +230,8 @@ fn bx_answers(b: ir::Bundle, e: el::El?, d: ir::Definition, buf: integer, assign
       if nm == "OpGetField" {
         len(args) > 1 && bx_is_zero(args[1]!) && bx_answers(b, e, d, buf, assigns, seen, active, args[0]!)
       } else if nm.starts_with("n_") {
+        // The argument in the callee's return-buffer slot, not the last: the work buffers
+        // `patch_callers_in` appends come after it once every body is read.
         ci = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!);
         ci != null && ci! >= 0 && ci! < len(args) && bx_answers(b, e, d, buf, assigns, seen, active, args[ci!]!) && callee_buffer_exits(b, e, def_nr, active) == false
       } else {
@@ -238,6 +249,46 @@ fn bx_is_zero(n: ir::Node) -> boolean {
   }
 }
 
+// `Parser::callee_forwards_foreign_store`: the body's tail is a call that answers a heap value
+// (a record, a vector, a struct enum — the declared type itself, no `?`) and is handed no hidden
+// heap buffer: the store it answers is the callee's, not one this function fills.  A callee placed
+// from its header (@PLN249 B10) answers what its body answered.  (Not the port's
+// `el_ex_text_return::forwards_foreign_store`, which follows a tail chain to a native.)
 pub fn callee_forwards_foreign_store(b: ir::Bundle, d: integer) -> boolean {
-  scope_buffer_exits::callee_forwards_foreign_store(b, d)
+  fact = own::placed_fact(b, d, "forwards_foreign");
+  if fact != null {
+    return fact! != own::ABSENT;
+  }
+  code = b.data.bodies[d]!.code[0] ?? ir::NdNull;
+  !(code is NdNull) && tail_forwards(b, code)
+}
+
+fn tail_forwards(b: ir::Bundle, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    // A place of a parameter (`s.l`) is a view: the exit copies it into the buffer (loft#3656).
+    NdCall { def_nr, args } => !scope_held_places::names_a_place(b, def_nr) && !hands_hidden_heap_buffer(b, def_nr, args) && heap_answer(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid),
+    NdBlock { block } => len(block[0].operators) > 0 && tail_forwards(b, block[0].operators[-1]!),
+    NdInsert { items } => len(items) > 0 && tail_forwards(b, items[-1]!),
+    NdReturn { inner } => tail_forwards(b, inner),
+    _ => false
+  }
+}
+
+// `collect_hidden_ref_args` is not empty: a hidden parameter of a heap type handed a variable.
+fn hands_hidden_heap_buffer(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> boolean {
+  for a in b.data.definitions[d]!.attributes {
+    if a.hidden && heap_answer(a.typedef[0] ?? ir::TyVoid) && (args[a#index] ?? ir::NdNull) is NdVar {
+      return true;
+    }
+  }
+  false
+}
+
+fn heap_answer(t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n: _ } => true,
+    TyVector { inner: _ } => true,
+    TyEnum { n: _, is_ref } => is_ref,
+    _ => false
+  }
 }

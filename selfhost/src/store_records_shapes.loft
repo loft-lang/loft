@@ -1571,6 +1571,32 @@ pub fn shapes_args_done(r: Run, st: State, arg_nids: vector<integer>) {
   shapes_finish(r, st, out);
 }
 
+// The operands the calls under way at `st` hold.
+pub fn shapes_operands(st: State) -> vector<integer> {
+  out: vector<integer> = [];
+  if st.shapes.mode == SHAPES_SET {
+    for g in st.shapes.gs {
+      for e in g.args {
+        if !out.contains(e.nid) {
+          out += [e.nid];
+        }
+      }
+    }
+  }
+  out
+}
+
+// An exit leaves the calls it stands in: they take no operand any more, so what an operand held hangs
+// on its own name alone, and is a leak where that name is released on no path (loft#3324).  `held`
+// are the operands of the calls around the loop it ends in.  `LOFT_RECORDS_NO_OPERANDS_LEFT=1` keeps
+// every operand.
+pub fn shapes_operands_left(r: Run, st: State, held: vector<integer>) {
+  left = [for k in shapes_operands(st) if !held.contains(k) { k }];
+  if len(left) > 0 && !env_on("LOFT_RECORDS_NO_OPERANDS_LEFT") {
+    shapes_args_done(r, st, left);
+  }
+}
+
 pub fn shapes_set_const_result(r: Run, st: State, tgt: integer) {
   if st.shapes.mode != SHAPES_SET {
     return;
@@ -2838,6 +2864,7 @@ pub fn shapes_exit(r: Run, st: State) {
   if st.shapes.mode != SHAPES_SET {
     return;
   }
+  shapes_operands_left(r, st, []);
   out: vector<Graph> = [];
   for g0 in st.shapes.gs {
     g = clone_graph(g0);

@@ -98,6 +98,8 @@ of `integer` and `float` everywhere else) keep 64 bits, and `now()` answers an `
   (`integer?`, `text?`, `vector<T>?`).  Storing null into a plain slot warns.
 - **`x ?? d`** supplies the default you give; **`x?`** supplies the type's own (`0`, `""`,
   empty, every field defaulted, an enum's first variant).  `?` binds tightest, `??` loosest.
+- **A `?` inside a chain hides the absence from what follows** (`absence-lost`): `v[i]?.n ?? 7` is 0
+  for a missing element.  There is no `?.`: the plain `.` carries the null, so write `v[i].n ?? 7`.
 - **A text parse is a cast that asserts**: a bare `s as integer` is refused; write
   `s as integer ?? 0`, `(s as integer?)?`, or `s as integer?` to keep it nullable.
   `(s as integer)?` is refused.
@@ -331,8 +333,8 @@ unless a nullable hop or an enum variant ends it.  Building a list by prepending
 ## Tuples
 
 **Read [tuples.md](tuples.md) before writing a tuple** — the type notation, element access and
-assignment, destructuring, nesting, and the five restrictions (no single-element tuple, no
-named fields, no iteration or whole-tuple formatting, non-null scalar elements, no compound
+assignment, destructuring, nesting, printing (`"{t}"` is `(1,"a")`), and the five restrictions (no
+single-element tuple, no named fields, no iteration, non-null scalar elements, no compound
 assignment on a tuple left-hand side).
 
 ---

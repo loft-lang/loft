@@ -48,13 +48,15 @@ inner_second = nested.0.1;       // 2
 flag         = nested.1;          // true
 ```
 
+**Printing:** `"{t}"` writes the tuple as the source does, `(1,"a")`, inside a list and a record
+too, and `s as (integer, text)` reads it back; `"{t:j}"` writes `{"_0":1,"_1":"a"}`.
+
 **Restrictions:**
 - **No single-element tuples** — `(integer)` is just `integer`.
 - **No named tuple fields** — use a struct.
 - **No `reference<T>` member** — a member is a value; put the pair in a struct whose field is the
   reference.
-- **No tuple iteration / whole-tuple formatting** — access elements one
-  by one.
+- **No tuple iteration** — access elements one by one.
 - **Scalar elements are NON-NULL by default (@PLN25 DN1)** — a tuple
   `integer` / `text` / … element is not a slot for `null` (storing one warns,
   as for any plain slot); append `?` to the element type (`(integer?, text)`)

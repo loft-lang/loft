@@ -90,18 +90,10 @@ use abstract_alias;
 // it would claim and free a store record on every call (loft#808).  A generic template's result
 // is boxed alike where its shape names no type variable (`-> (text, text)`), so its instances
 // inherit the delivery (@PLN85 generic-tuple-return-fix.md).
-pub fn has_lifetime_concern(e: el::El, t: ir::TypeT) -> boolean {
-  b = el_types::base(t);
-  match b {
-    TyTuple { elems } => len([for m in elems if has_lifetime_concern(e, m) { 1 }]) > 0,
-    _ => b is TyText || b is TyReference || b is TyVector || b is TyHash || b is TySorted || b is TyIndex || b is TyRadix || b is TyTrie || b is TyRefVar || (b is TyEnum && el_types::struct_enum_def(b) >= 0)
-  }
-}
-
 pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => {
-      concern = has_lifetime_concern(e, t);
+      concern = el_types::has_lifetime_concern(t);
       td = if concern { el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
       if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
         el_schema::lay_out_late(e, td);
@@ -388,9 +380,8 @@ pub fn elab_file(e: el::El, file: integer) {
 // `use` names it may not have bound yet this pass (`el_walk::lend_uses`) — and this file's
 // state back after.
 fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: integer) {
-  keep_p = syntax::Syntax { ..e.p };
+  keep_parsed = e.cur_parsed;
   keep_file = e.file;
-  keep_lines = [for l in e.lines { l }];
   keep_source = e.source;
   keep_line = e.line;
   keep_decl_line = e.decl_line;
@@ -405,9 +396,8 @@ fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: i
         cur_src = -1;
         continue;
       }
-      e.p = syntax::Syntax { ..e.walk_files[w]!.p };
-      e.file = e.walk_files[w]!.file;
-      e.lines = [for l in e.walk_files[w]!.lines { l }];
+      wf = &e.walk_files[w]!;
+      el::switch_parsed(e, wf.parsed_idx, wf.file);
       e.source = source;
       cur_src = source;
       _ = per_file::work_on(e.placed, e.file);
@@ -424,9 +414,7 @@ fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: i
     el_walk::take_back_uses(e);
   }
   _ = per_file::work_on(e.placed, keep_file);
-  e.p = keep_p;
-  e.file = keep_file;
-  e.lines = keep_lines;
+  el::switch_parsed(e, keep_parsed, keep_file);
   e.source = keep_source;
   e.line = keep_line;
   e.decl_line = keep_decl_line;
@@ -579,7 +567,7 @@ pub fn finish_deferred_imports(e: el::El) {
   // `@FR-F-Reach` — after the second pass every file's `use`s are applied, so the `use` graph
   // is whole: each elaboration's sequence ends its second pass here (`Parser::after_pass2`).
   if !e.first_pass {
-    el_diag::check_qualifier_reach(e);
+    el_def_package::refuse_unreached(e);
     el_own_names::advise(e);
   }
 }
@@ -865,7 +853,7 @@ fn settle_late_supers(e: el::El) {
   for ls in e.late_supers {
     resolved: vector<integer> = [];
     for sname in ls.names {
-      sd = el::def_nr(e, sname);
+      sd = el::def_nr_seen_by(e, ls.iface, sname);
       if sd >= 0 && el::def(e, sd).def_type == el::DT_INTERFACE && !el::interface_extends(e, sd, ls.iface) && !resolved.contains(sd) {
         resolved += [sd];
       }
@@ -918,7 +906,7 @@ fn lay_out_deferred(e: el::El) {
       }
     }
     if ok_b && len(el::def(e, fh).bounds) > 0 {
-      _ = bound_stubs(e, fh, ir::Position { ..el::def(e, fh).position });
+      _ = late_bound_stubs(e, fh);
     }
   }
   e.forward_bound_holders = [];
@@ -926,7 +914,7 @@ fn lay_out_deferred(e: el::El) {
   sh_end = len(e.b.data.definitions);
   while sh < sh_end {
     if el::def(e, sh).def_type == el::DT_STRUCT && el::def(e, sh).name.starts_with("Self#") && len(el::def(e, sh).bounds) > 0 {
-      _ = bound_stubs(e, sh, ir::Position { ..el::def(e, sh).position });
+      _ = late_bound_stubs(e, sh);
     }
     sh += 1;
   }
@@ -1646,7 +1634,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // (A made function's key is its own: Rust's `add_made_fn` finds no incumbent to overload.)
     if !made && !builtin_left {
       if !is_op && !(len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both")) {
-        el_own_names::hide_overload_set(e, name, [for a in arguments { a.typedef }]);
+        el_own_names::hide_overload_set(e, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
       }
       key = el_dispatch::definition_key(e, key, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
     }
@@ -2866,6 +2854,16 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
     }
   }
   true
+}
+
+// `bound_stubs` once every file is read: a stub belongs to the file of its holder, where the second
+// pass looks for it.
+fn late_bound_stubs(e: el::El, holder: integer) -> boolean {
+  here = e.source;
+  e.source = el::def(e, holder).source;
+  made = bound_stubs(e, holder, ir::Position { ..el::def(e, holder).position });
+  e.source = here;
+  made
 }
 
 fn fill_bound_stub_sig(e: el::El, sd: integer, child_nr: integer, holder: integer) {

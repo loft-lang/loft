@@ -12,7 +12,8 @@
 // one it filled.
 //
 // A call through a function value is handed no buffer, so its bind gets a producer here
-// (loft#2984): `q = a(1)` is written `q = { __ref_p2_N = a(1); __ref_p2_N }`.  Part of the scope and lifetime tracker (`@I60`).
+// (loft#2984): `q = a(1)` is written `q = { __ref_p2_N = a(1); __ref_p2_N }`.  So does a
+// generator's step (loft#3705).  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use type_hooks;
@@ -20,6 +21,7 @@ use ir_pass_tree;
 use scope_backings;
 use scope_fn;
 use scope_move_elide;
+use scope_tuple_members;
 
 struct Arms {
   append: integer,
@@ -183,7 +185,7 @@ fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {
         arms.minted += sink.minted;
         views(f, q, sink.producers);
       }
-    } else if asks(arms, q) && scope_fn::answers_own_list(b, inner) {
+    } else if asks(arms, q) && makes_own_list(b, inner) {
       own = owned_value_call(f, q, inner);
       mine = ir::NdSet { var: q, inner: own.value };
       changed = true;
@@ -330,10 +332,19 @@ fn is_producer(f: ir::Function, b: integer) -> boolean {
   n.starts_with("__ref_") || n.starts_with("__vdb_")
 }
 
+// `scope_fn::answers_own_list` for the value of a local that holds a list: a generator's step hands
+// one over too (`@FR-G-Own`), in a store that no buffer names.
+fn makes_own_list(b: ir::Bundle, n: ir::Node) -> boolean {
+  scope_fn::answers_own_list(b, n) || match scope_fn::unspan(n) {
+    NdCall { def_nr } => def_nr == scope_fn::def_nr(b, "OpCoroutineNext") && !scope_tuple_members::step_list_hook_off(),
+    _ => false
+  }
+}
+
 // `n`, the value of an arm, as the statement that binds it.
 fn arm(b: ir::Bundle, n: ir::Node, f: ir::Function, s: Sink) -> ir::Node {
   u = scope_fn::unspan(n);
-  if scope_fn::answers_own_list(b, u) {
+  if makes_own_list(b, u) {
     own = owned_value_call(f, s.q, u);
     s.calls = true;
     s.minted += [own.w];
@@ -389,7 +400,7 @@ fn owned_arm(b: ir::Bundle, bl: ir::Block) -> integer {
   }
   held = match scope_fn::unspan(bl.operators[1]!) { NdVar { n } => n, _ => -2 };
   match scope_fn::unspan(bl.operators[0]!) {
-    NdSet { var, inner } => if var == held && scope_fn::answers_own_list(b, inner) { var } else { -1 },
+    NdSet { var, inner } => if var == held && makes_own_list(b, inner) { var } else { -1 },
     _ => -1
   }
 }
@@ -444,7 +455,7 @@ fn holds(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, s: Sink) -> vect
   // was the only one, and the branch was left bound as one value.
   match scope_fn::unspan(ops[0]!) {
     NdSet { inner } => {
-      if scope_fn::answers_own_list(b, inner) {
+      if makes_own_list(b, inner) {
         own = owned_value_call(f, s.q, inner);
         s.calls = true;
         s.minted += [own.w];

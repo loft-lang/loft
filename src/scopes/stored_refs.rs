@@ -127,6 +127,8 @@ pub struct StoredRefs {
     /// A rewrite that moves such a store's records elsewhere moves them out from under the
     /// reference (`@FR-H-RefHome`, loft#2118).
     pub named: Vec<(u32, u16)>,
+    /// Those of `named` that hold a copy of a place (`Walk::holds_a_copy`).
+    pub copies: Vec<(u32, u16)>,
 }
 
 /// How a hold whose home ends before its holder is kept: the home's store moved out to the
@@ -307,10 +309,40 @@ fn one_holder_per_copied_home(out: &mut StoredRefs) {
 /// (`OpFreeRef(owner)`, `OpFreeRefIfDistinct(owner, _)`) is preceded by the copy-out of each
 /// reference that may name one of its records, `OpEvacuate(holder, fld, owner, tp)`.  At
 /// run time the copy is made only when the reference still names a record of that store.
+///
+/// The scope pass may have put the copy an owner holds (`@FR-B-Copy`) in a store of another name:
+/// an arm's temporary (`q = h.l[0]!`), a list's backing, the value a choice made in one arm.  The
+/// free of each store the owner's values may lie in is one to stand before.
 pub fn insert_evacuations(data: &mut Data, d_nr: u32) {
-    let evacuations = data.body(d_nr).variables.ref_evacuations().to_vec();
+    let vars = &data.body(d_nr).variables;
+    let mut evacuations = vars.ref_evacuations().to_vec();
     if evacuations.is_empty() {
         return;
+    }
+    let mut lies_in: HashMap<u16, Vec<u16>> = HashMap::default();
+    data.body(d_nr).code().walk(&mut |n| {
+        if let Value::Set(v, rhs) = n {
+            let mut tails = Vec::new();
+            super::witness::value_tails(rhs, &mut tails);
+            for tail in tails {
+                tail.walk(&mut |x| {
+                    if let Value::Var(x) = x {
+                        lies_in.entry(*v).or_default().push(*x);
+                    }
+                });
+            }
+        }
+    });
+    let mut next = 0;
+    while let Some(&[holder, fld, owner, tp]) = evacuations.get(next) {
+        next += 1;
+        let values = lies_in.get(&owner).into_iter().flatten().copied();
+        for d in vars.tp(owner).depend().into_iter().chain(values) {
+            let behind = [holder, fld, d, tp];
+            if d < vars.count() && !vars.is_argument(d) && !evacuations.contains(&behind) {
+                evacuations.push(behind);
+            }
+        }
     }
     let ops = EvacOps {
         free_ref: data.def_nr("OpFreeRef"),
@@ -789,6 +821,7 @@ fn run(
         copying: None,
         made_in: HashMap::default(),
         binds: std::cell::OnceCell::new(),
+        plain: std::cell::OnceCell::new(),
         fn_values: std::cell::OnceCell::new(),
         assignments: 0,
         assigned_at: HashMap::default(),
@@ -928,6 +961,8 @@ struct Walk<'a> {
     made_in: HashMap<u16, u16>,
     /// Per variable, the variables its values are places of ([`Self::viewed`]), read once.
     binds: std::cell::OnceCell<HashMap<u16, Option<Vec<u16>>>>,
+    /// [`Self::plain_binds`], worked out at the first question.
+    plain: std::cell::OnceCell<HashMap<u16, bool>>,
     /// What the function values of this body can hold ([`answer`]), read once.
     fn_values: std::cell::OnceCell<answer::FnValues>,
     /// The assignments walked so far.
@@ -2018,6 +2053,12 @@ impl Walk<'_> {
     /// `v` and every variable its deps reach, or the parameter among them: then the place
     /// belongs to the caller.
     fn chain(&self, v: u16) -> Result<Vec<u16>, u16> {
+        self.chain_through(v, false)
+    }
+
+    /// [`Self::chain`], with `copies` on through a name that holds a copy, to what it was copied
+    /// from.
+    fn chain_through(&self, v: u16, copies: bool) -> Result<Vec<u16>, u16> {
         let mut seen = vec![v];
         let mut i = 0;
         while i < seen.len() {
@@ -2028,7 +2069,12 @@ impl Walk<'_> {
             let lies_in = match self.made_in.get(&cur) {
                 Some(&within) => vec![within],
                 None if self.own_buffers.contains(&cur) => Vec::new(),
-                None => self.function.tp(cur).depend(),
+                None => {
+                    let copy = !copies && self.holds_a_copy(cur);
+                    let mut of = self.function.tp(cur).depend();
+                    of.retain(|d| !copy || self.hidden(*d));
+                    of
+                }
             };
             for d in lies_in {
                 if d < self.function.count() && !seen.contains(&d) {
@@ -2038,6 +2084,37 @@ impl Walk<'_> {
             i += 1;
         }
         Ok(seen)
+    }
+
+    /// `@FR-B-Copy`, `@FR-H-RefSet` — is every bind of `v` a plain one, and one of them of a place in
+    /// a variable of the program?  Then the record a reference to `v` names is `v`'s own: the scope
+    /// pass gives a local that a stored reference names its copy
+    /// (`scopes::view_walk::copy_rule_locals`), and its store ends with `v`.  A value the function
+    /// makes lies in a store of the compiler's (`xs = [..]`) and is no copy.  One that owns a
+    /// droppable cannot be copied, and stays a name of its place.
+    fn holds_a_copy(&self, v: u16) -> bool {
+        let f = self.function;
+        // @FR-O-Proxy asks copy — whether `v` is bound to another variable's place at all.
+        !f.is_argument(v)
+            && f.tp(v).depend().iter().any(|d| !self.hidden(*d))
+            && self.plain_binds().get(&v) == Some(&true)
+            && !self.data.type_owns_droppable_anywhere(f.tp(v))
+    }
+
+    /// Per variable that is bound to a value, whether each of its binds is a plain one.
+    fn plain_binds(&self) -> &HashMap<u16, bool> {
+        self.plain.get_or_init(|| {
+            let mut all: HashMap<u16, bool> = HashMap::default();
+            self.data.body(self.d_nr).code().walk(&mut |n| {
+                if let Value::Set(v, rhs) = n
+                    && !matches!(rhs.unspan(), Value::Null)
+                {
+                    let plain = super::view_walk::plain_bind(self.function, *v, rhs);
+                    *all.entry(*v).or_insert(true) &= plain;
+                }
+            });
+            all
+        })
     }
 
     /// How long the holder rooted at `h` lasts: as long as the outermost variable it is part
@@ -2304,11 +2381,21 @@ impl Walk<'_> {
         line: u32,
     ) {
         let direct = matches!(holder.unspan(), Value::Var(_));
+        let at = match (self.fixed_place(holder), pos.unspan()) {
+            (Some((v, off)), Value::Int(pos)) => u16::try_from(i64::from(off) + i64::from(*pos))
+                .ok()
+                .map(|o| (v, o)),
+            _ => None,
+        };
         // `h.r = g.r` — the record is the one `g`'s reference names, so `h` takes `g`'s holds.
         if let Some(src) = self.reference_read(value) {
             let mut holds = self.holds_of(src);
-            for hold in holds.iter_mut().filter(|h| h.field.is_empty()) {
-                hold.field.clone_from(&field);
+            for hold in &mut holds {
+                if hold.field.is_empty() {
+                    hold.field.clone_from(&field);
+                }
+                // The place a copy-out re-points is the one written here, not `g`'s.
+                hold.at = at;
             }
             self.carry(h, lasts, holds, "", direct, None, line);
             return;
@@ -2321,11 +2408,7 @@ impl Walk<'_> {
         };
         // A field at a fixed place of the home's record is refilled with it, as the record is.
         hold.root = self.fixed_place(value).is_some();
-        if let (Some((v, off)), Value::Int(pos)) = (self.fixed_place(holder), pos.unspan()) {
-            hold.at = u16::try_from(i64::from(off) + i64::from(*pos))
-                .ok()
-                .map(|o| (v, o));
-        }
+        hold.at = at;
         if let (Some(kt), Value::Int(pos)) = (self.record_type(holder), pos.unspan()) {
             let written = self.record_type(value);
             hold.target = u16::try_from(*pos)
@@ -2418,9 +2501,33 @@ impl Walk<'_> {
     /// recorded.  Only here does a hold become one a parameter [carries](ParamPair::carried):
     /// a reference made to a parameter's OWN record stays that through every copy of its holder
     /// (`Bag { h: held(d) }`), and the call site judges the argument's record for it.
+    ///
+    /// A copy (`k = b.h`) lies in no store of the parameter's, and still names what its source names:
+    /// it carries the parameter's references beside those given to the copy itself.
     fn holds_of(&self, v: u16) -> Vec<Hold> {
-        match self.chain(v) {
-            Err(p) => vec![Hold {
+        let (of, parameter) = match self.chain(v) {
+            Ok(_) => (v, false),
+            Err(p) => (p, true),
+        };
+        let given = self
+            .holds
+            .get(&of)
+            .into_iter()
+            .flatten()
+            .filter_map(|known| {
+                let mut hold = known.clone();
+                match hold.evacuated_from.take() {
+                    // Inside the home's block the evacuation has not run: the reference names the
+                    // home's record, and lasts only as long as it unless a keep of its own applies.
+                    Some(from) if self.path.starts_with(&from) => hold.home_path = from,
+                    // From there on the record lies in the parameter, which the caller judges.
+                    _ if parameter => return None,
+                    _ => {}
+                }
+                Some(hold)
+            });
+        match self.chain_through(v, true) {
+            Err(p) => std::iter::once(Hold {
                 home: p,
                 home_path: Vec::new(),
                 param: Some(p),
@@ -2433,23 +2540,32 @@ impl Walk<'_> {
                 own: false,
                 answered_by: None,
                 carried: true,
-            }],
-            Ok(_) => self.holds.get(&v).cloned().unwrap_or_default(),
+            })
+            .chain(given)
+            .collect(),
+            Ok(_) => given.collect(),
         }
     }
 
     /// The holds of a holder are a set: a copy whose source is the holder itself
     /// (`s.vars = put(s.vars, …)`, a call answering its argument) carries back what is already
     /// there, and appending it doubled the list on every such copy.
+    ///
+    /// Of a parameter only what is copied out into it later is kept: the rest is the caller's.
     fn remember(&mut self, h: u16, holds: &[Hold]) {
-        if let Ok(vars) = self.chain(h) {
-            for v in vars {
-                let known = self.holds.entry(v).or_default();
-                for hold in holds {
-                    // What `h` holds of itself is no other variable's.
-                    if (v == h || hold.home != h) && !known.contains(hold) {
-                        known.push(hold.clone());
-                    }
+        let (vars, parameter) = match self.chain(h) {
+            Ok(vars) => (vars, false),
+            Err(p) => (vec![p], true),
+        };
+        for v in vars {
+            let known = self.holds.entry(v).or_default();
+            for hold in holds {
+                // What `h` holds of itself is no other variable's.
+                if (v == h || hold.home != h)
+                    && (!parameter || hold.evacuated_from.is_some())
+                    && !known.contains(hold)
+                {
+                    known.push(hold.clone());
                 }
             }
         }
@@ -2464,6 +2580,9 @@ impl Walk<'_> {
             for v in vars {
                 if !self.out.named.contains(&(self.d_nr, v)) {
                     self.out.named.push((self.d_nr, v));
+                    if self.holds_a_copy(v) {
+                        self.out.copies.push((self.d_nr, v));
+                    }
                 }
             }
         }
@@ -2730,13 +2849,6 @@ impl Walk<'_> {
         let dst_at = self.fixed_place(dst);
         self.log_copy(dst, dst_at);
         for hold in &mut holds {
-            // Inside the home's block the evacuation has not run: the copy names the home's
-            // record, and lasts only as long as it unless a keep of its own applies.
-            if let Some(from) = hold.evacuated_from.take()
-                && self.path.starts_with(&from)
-            {
-                hold.home_path = from;
-            }
             hold.at = match (whole, hold.at, dst_at) {
                 (true, Some((v, a)), Some((dv, doff))) if v == s => {
                     u16::try_from(u32::from(a) + u32::from(doff))
@@ -2944,7 +3056,9 @@ impl Walk<'_> {
     /// store) or anything the copy cannot follow.  A named LOCAL holder that owns its record
     /// is evacuated into the same way where it took a new value after the home was minted
     /// (`reassigned_after`): no store of the holder's could have held the record from its mint,
-    /// and the copy is taken at the home's free, after the holder's last mint of the pass.  A
+    /// and the copy is taken at the home's free, after the holder's last mint of the pass.  A home
+    /// that holds a copy (`holds_a_copy`) is refilled by each pass of a loop and is no literal
+    /// `place_own` could build in the holder: it is copied out at its free too.  A
     /// view (an element's temporary) is no fixed place: its vector may move it.
     fn evacuate(&self, h: u16, hold: &Hold) -> Option<Evacuation> {
         let (holder, fld) = hold.at?;
@@ -2953,7 +3067,7 @@ impl Walk<'_> {
                 || (holder == h
                     && !self.hidden(holder)
                     && self.owned_record(holder)
-                    && self.reassigned_after(h, hold.home)))
+                    && (self.reassigned_after(h, hold.home) || self.holds_a_copy(hold.home))))
             || hold.target == u16::MAX
             || !self
                 .database
@@ -2970,7 +3084,9 @@ impl Walk<'_> {
             .filter(|&v| {
                 // An answer taken over is the home's own, also where the callee may answer an
                 // argument instead.
-                (hold.own && v == hold.home) || self.function.tp(v).depend().is_empty()
+                (hold.own && v == hold.home)
+                    || self.function.tp(v).depend().is_empty()
+                    || self.holds_a_copy(v)
             })
             .collect();
         if owners.is_empty() {
@@ -3136,7 +3252,9 @@ impl Walk<'_> {
             .filter(|&v| {
                 // An answer taken over is the home's own, also where the callee may answer an
                 // argument instead.
-                (hold.own && v == hold.home) || self.function.tp(v).depend().is_empty()
+                (hold.own && v == hold.home)
+                    || self.function.tp(v).depend().is_empty()
+                    || self.holds_a_copy(v)
             })
             .collect();
         if owners.is_empty() {
@@ -3210,10 +3328,17 @@ impl Walk<'_> {
             && matches!(lasts, Life::Block(_))
             && !self.path.iter().any(|b| self.loops.contains(b));
         let keep = if replaced {
-            "give that value a name of its own"
+            "give that value a name of its own".to_string()
+        } else if !self.is_unwrap(home) && self.holds_a_copy(home) {
+            format!(
+                "{home_name} holds a copy of the place it was read from: name the place itself \
+                 (`{} = &…`)",
+                self.function.name(home)
+            )
         } else {
             "keep the record where it lasts as long as the holder (declare its collection beside \
              the holder)"
+                .to_string()
         };
         format!(
             "{holder}{via} would outlive the record it names: that record lives in {home_name}, \

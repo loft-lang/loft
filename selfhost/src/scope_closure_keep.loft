@@ -760,6 +760,26 @@ pub fn local_only_called(b: ir::Bundle, w: CWalk, n: ir::Node, held: integer) ->
   !escapes_in(b, w, n, held, asked, false, false)
 }
 
+// Is `v` a name that only views its closure: it borrows from the owner of a made one (`scope_made_closures`), or from a
+// fn parameter and the record of a lambda written in place, which is that closure's owner already?
+pub fn views_an_owner(f: ir::Function, v: integer) -> boolean {
+  if binds::is_closure_owner(f, v) {
+    return false;
+  }
+  given = false;
+  record = false;
+  for d in scope_fn::deps(f, v) {
+    if binds::is_closure_owner(f, d) {
+      return true;
+    }
+    if d < scope_fn::count(f) {
+      given = given || (scope_fn::is_argument(f, d) && scope_fn::base(scope_fn::tp(f, d)) is TyFunction);
+      record = record || (!scope_fn::is_argument(f, d) && scope_fn::fn_label(f, d).starts_with("___clos_"));
+    }
+  }
+  given && record
+}
+
 // Does loft function `callee` only call its parameter `arg`?
 pub fn argument_only_called(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> boolean {
   is_loft_fn(b, w, callee) && only_called(b, w, callee, arg)
@@ -1094,12 +1114,17 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
       }
       continue;
     }
+    // A view of a made closure's owner holds nothing; the owner is the name that does.
+    if views_an_owner(f, v) {
+      mirrored = mirrored || scope_tuple_fn_mirror::is_mirror(f, v);
+      continue;
+    }
     match t {
       // A tuple member's mirror is one of the frame's names for its record.
       TyFunction => if scope_tuple_fn_mirror::is_mirror(f, v) {
         out.holders += [v];
         mirrored = true;
-      } else if !scope_fn::is_compiler_generated(f, v) || scope_called_closures::waits(f, v) {
+      } else if !scope_fn::is_compiler_generated(f, v) || scope_called_closures::waits(f, v) || binds::is_closure_owner(f, v) {
         // A displaced closure that waits for a generator's handle is a name like any other.
         out.holders += [v]; },
       TyReference { n: r } => if scope_fn::fn_label(f, v).starts_with("___clos_") {

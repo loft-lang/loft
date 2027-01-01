@@ -3757,6 +3757,17 @@ impl Parser {
                         *self.lexer.peek_pos(),
                     )
                 });
+                let asks_absence = !self.first_pass && matches!(operator, "??" | "==" | "!=");
+                let left_chain = self
+                    .take_defaulted_chain(&operand_pos, op_start)
+                    .filter(|_| asks_absence);
+                let right_from = *self.lexer.peek_pos();
+                // (A text's own position is behind its quote.)
+                let sign_end = Position {
+                    line: op_start.0,
+                    pos: op_start.1 + operator.len() as u32,
+                    ..operand_pos
+                };
                 let handled = self.handle_operator(
                     var_tp,
                     code,
@@ -3769,6 +3780,38 @@ impl Parser {
                 let right_fact = std::mem::take(&mut self.operand_fact);
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
                 self.warn_compared_with_itself(operator, code);
+                if asks_absence {
+                    let right_to = *self.lexer.peek_pos();
+                    let written = self.lexer.consumed_end();
+                    let right = self.lexer.text_between(&sign_end, &written).or_else(|| {
+                        // The operand stands on a line of its own.
+                        let quote = Position {
+                            pos: right_from.pos.saturating_sub(1),
+                            ..right_from
+                        };
+                        self.lexer
+                            .text_between(&quote, &written)
+                            .filter(|t| t.starts_with('"'))
+                            .or_else(|| self.lexer.text_between(&right_from, &written))
+                    });
+                    if let Some(chain) = left_chain {
+                        if operator == "??" || right.as_deref() == Some("null") {
+                            self.warn_absence_lost(&chain, operator, right.as_deref());
+                        }
+                    } else if operator != "??"
+                        && let Some(chain) =
+                            self.take_defaulted_chain(&right_from, (right_to.line, right_to.pos))
+                    {
+                        let sign = Position {
+                            line: op_start.0,
+                            pos: op_start.1,
+                            ..operand_pos
+                        };
+                        if self.lexer.text_between(&operand_pos, &sign).as_deref() == Some("null") {
+                            self.warn_absence_lost(&chain, operator, None);
+                        }
+                    }
+                }
                 if let Some((left, right_start)) = divided {
                     if operator == "/" {
                         let sign = Position {
@@ -3867,6 +3910,7 @@ impl Parser {
         // Where the operand starts — `e!` quotes it in the halt's message (`@FR-N-Present`).
         let operand_start = *self.lexer.peek_pos();
         self.read_untyped_constant = false;
+        self.written_tuple = None;
         let mut t = self.parse_single(var_tp, code, parent_tp);
         self.settle_operand(code);
         // `@FR-F-Order` — `K(2)` above `const K = f;` above `fn f`: pass 1 has no type for the
@@ -3875,6 +3919,7 @@ impl Parser {
         // --show-types --trace: log the type after the initial
         // `parse_single` (variable, literal, parenthesised expr).
         self.record_type_trace(&t);
+        let mut links = super::absence_lost::DefaultLinks::default();
         while self.lexer.peek_token(".")
             // `[` postfix-indexes a VALUE, and a `Void` subject produced none — so the
             // bracket opens the next expression instead.  `if` is the construct that
@@ -3903,6 +3948,7 @@ impl Parser {
                 return Type::Unknown(0);
             }
             let recv = std::mem::take(&mut self.operand_fact);
+            let written = self.written_tuple.take();
             self.produced = None;
             self.postfix_member.clear();
             self.method_checked = false;
@@ -3935,6 +3981,7 @@ impl Parser {
                 self.lexer.revert(saved);
             }
             self.last_called = u32::MAX;
+            self.member_read = None;
             // @PLN116 — postfix default-fallback `x?`.  Handled first (a default-
             // fallback never faults, so it skips the `.`/`[]` span-wrapping below),
             // then re-enter the loop so a following `.`/`[]` chains onto the
@@ -3945,10 +3992,12 @@ impl Parser {
                 self.handle_default_fallback(var_tp, code, &mut t);
                 let after = *self.lexer.peek_pos();
                 self.defaulted = Some((operand_start, mark, after, t.without_deps()));
+                links.defaulted(mark);
                 self.check_postfix(&recv, step, false, &Value::Null);
                 self.record_type_trace(&t);
                 continue;
             }
+            links.step(self.lexer.peek_token("."));
             if self.lexer.peek_token("!") {
                 let at = *self.lexer.peek_pos();
                 let shown = self
@@ -4087,8 +4136,17 @@ impl Parser {
                             // (step 1.12) don't hide the underlying Var
                             // or Tuple shape of the parent expression.
                             let unspanned = code.unspan().clone();
+                            let literal = written.is_some();
+                            self.written_tuple = written.and_then(|w| w.member(idx));
                             if let Value::Var(var_nr) = unspanned {
                                 *code = Value::TupleGet(var_nr, idx as u16);
+                            } else if literal
+                                && let Value::Tuple(members) = &unspanned
+                                && !self.other_members_only_read(members, idx)
+                            {
+                                // `(f(), 5).1`: a member that runs code is not dropped.
+                                *code =
+                                    self.member_after_others(members.clone(), &elems, idx, &mut t);
                             } else if let Value::Tuple(elems_v) = unspanned {
                                 // P197: code is already a literal tuple of
                                 // per-element reads (e.g. produced by
@@ -4101,7 +4159,12 @@ impl Parser {
                                 // consumed.  Short-circuit: take the
                                 // already-built element read directly.
                                 if idx < elems_v.len() {
-                                    *code = elems_v[idx].clone();
+                                    let (member, member_tp) =
+                                        Self::out_of_the_tuple(elems_v[idx].clone(), &elems[idx]);
+                                    if matches!(member_tp.base(), Type::Function(..)) {
+                                        t = member_tp;
+                                    }
+                                    *code = member;
                                     self.note_nested_tuple_read(idx);
                                     // A member out of a record no variable names is held as a
                                     // field out of one is (`@FR-B-View`); a place written is not.
@@ -4546,11 +4609,9 @@ impl Parser {
                         let mut call = Value::CallRef(fn_work, converted);
                         self.wrap_arg_write_backs(&mut call, &ret_type, pres, posts);
                         let orig = std::mem::replace(code, Value::Null);
-                        *code = v_block(
-                            vec![v_set(fn_work, orig), call],
-                            *ret_type.clone(),
-                            "fn_call_tmp",
-                        );
+                        let mut ops = Self::bound_callee(fn_work, orig);
+                        ops.push(call);
+                        *code = v_block(ops, *ret_type.clone(), "fn_call_tmp");
                     }
                     t = *ret_type;
                 } else {
@@ -4595,6 +4656,7 @@ impl Parser {
             // like `a.v.0` — the shape that hid the P197 dep loss.
             self.record_type_trace(&t);
         }
+        self.chain_read(&links, operand_start, code, &t);
         // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
         // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
         // A capture is a field of the closure record: on pass 1 its name is a placeholder
@@ -4729,10 +4791,12 @@ impl Parser {
 
     /// The place of the element a tuple-typed `code` reads out of a vector (`v[5]`), whether
     /// the read stands bare or inside the block that unboxes it; `None` for any other tuple.
-    fn tuple_element_ref(&self, code: &Value) -> Option<Value> {
+    pub(crate) fn tuple_element_ref(&self, code: &Value) -> Option<Value> {
         let read = match code.unspan() {
             Value::Block(b) => match b.operators.first().map(Value::unspan) {
-                Some(Value::Set(_, src)) if b.operators.len() == 2 => src.unspan(),
+                Some(Value::Set(_, src)) if b.name == "tuple_unbox" && b.operators.len() == 2 => {
+                    src.unspan()
+                }
                 _ => return None,
             },
             other => other,
@@ -4781,7 +4845,11 @@ impl Parser {
     fn tuple_subject_is_held(data: &crate::data::Data, code: &Value) -> bool {
         match code.unspan() {
             Value::Var(_) | Value::Tuple(_) | Value::CallRef(..) => true,
-            Value::Call(d, _) => !data.def(*d).is_operator(),
+            // (`t as (integer, text)` is a tuple whatever the text holds.)
+            Value::Call(d, _) => {
+                let op = data.def(*d);
+                !op.is_operator() || op.name() == "OpCastVectorFromText"
+            }
             _ => false,
         }
     }
@@ -4940,7 +5008,7 @@ impl Parser {
     /// specific site (`sqrt(a*a + b*b)`), but a `??` / `== null` guarding it is still a
     /// real defense of a declared-nullable op, never "redundant".  Distinct from a bare
     /// non-null field (`s.nn ?? d`), which IS redundant and still warns.
-    fn call_declares_nullable(&self, code: &Value) -> bool {
+    pub(super) fn call_declares_nullable(&self, code: &Value) -> bool {
         matches!(code.unspan(), Value::Call(d, _)
             if matches!(self.data.def(*d).returned(), Type::Optional(_)))
     }
@@ -7955,6 +8023,8 @@ impl Parser {
                 // (`x as integer as float`) parse left-associatively instead of
                 // stranding the second `as` against an expected `;`.
                 *ctp = rt;
+            } else if self.lexer.peek_token("(") {
+                self.parse_tuple_cast(code, ctp);
             } else {
                 diagnostic!(self.lexer, Level::Error, "Expect type after as");
             }

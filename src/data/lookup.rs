@@ -132,18 +132,29 @@ impl Data {
     #[must_use]
     #[track_caller]
     pub fn def_nr(&self, name: &str) -> u32 {
-        let d = self
-            .def_names
-            .get_or_std(name, self.source)
-            .unwrap_or(u32::MAX);
+        self.def_nr_in(self.source, name)
+    }
+
+    /// `name` as the file that declares definition `d` sees it.  A step that runs over every
+    /// file at once asks this: the parser then stands in the program's own file, where a name of
+    /// a used file is not known, and [`Self::def_nr`] finds nothing or another definition.
+    #[must_use]
+    #[track_caller]
+    pub fn def_nr_seen_by(&self, d: u32, name: &str) -> u32 {
+        self.def_nr_in(self.definitions[d as usize].source, name)
+    }
+
+    #[track_caller]
+    fn def_nr_in(&self, source: u16, name: &str) -> u32 {
+        let d = self.def_names.get_or_std(name, source).unwrap_or(u32::MAX);
         if d == u32::MAX {
             return self.crossed(name, true);
         }
         // `@FR-F-Std` — a struct or enum the stdlib keeps without `pub` is in no program's
         // namespace, and nothing is lowered to it by its name: the compiler asks the stdlib's
         // own names for it ([`Self::source_nr`]).
-        if self.source != STD_SOURCE && self.is_std_private_type(name) {
-            return self.source_nr(self.source, name);
+        if source != STD_SOURCE && self.is_std_private_type(name) {
+            return self.source_nr(source, name);
         }
         // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
         // or library may define the same name for itself ([`Self::written_nr`] reaches that),

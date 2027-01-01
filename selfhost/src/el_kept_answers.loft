@@ -12,41 +12,9 @@
 
 use ir;
 use el_ir;
-use binds;
+use el_types;
 use own;
 use type_hooks;
-
-const KA_MARKER = 65535;
-
-fn ka_deps(t: ir::TypeT) -> vector<integer> {
-  r: vector<integer> = match t {
-    TyText { dep } => dep,
-    TyReference { dep } => dep,
-    TyEnum { dep } => dep,
-    TyIndex { dep } => dep,
-    TyRadix { dep } => dep,
-    TyTrie { dep } => dep,
-    TyHash { dep } => dep,
-    TySorted { dep } => dep,
-    TyVector { dep } => dep,
-    TyFunction { dep } => dep,
-    TyRefVar { inner } => ka_deps(inner),
-    TyOptional { inner } => ka_deps(inner),
-    TyTuple { elems } => {
-      u: vector<integer> = [];
-      for x in elems {
-        for d in ka_deps(x) {
-          if !u.contains(d) {
-            u += [d];
-          }
-        }
-      }
-      u
-    },
-    _ => []
-  };
-  [for d in r if d != KA_MARKER { d }]
-}
 
 // `code` with a local of the body for each such answer, the first being variable `first`, and the
 // record types of those locals.  `lasting` holds the buffers of the arms of a copied choice.
@@ -137,7 +105,7 @@ fn take(b: ir::Bundle, f: ir::Function, k: Keeper, n: ir::Node, releases: boolea
       offered = len([for a in args if names_one(a, k.named) { 1 }]) > 0;
       if copied && offered && (releases || !starts_with(b.data.definitions[def_nr]!.name, "Op")) {
         returned = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
-        match binds::base(returned) {
+        match el_types::base(returned) {
           TyReference { n: record } => if !type_hooks::owns_droppable(b, returned) {
             answer = k.first + len(k.records);
             k.records += [record];
@@ -169,7 +137,7 @@ fn keep_arguments(b: ir::Bundle, f: ir::Function, k: Keeper, def_nr: integer, ar
     return ir::NdCall { def_nr: def_nr, args: args };
   }
   now: vector<ir::Node> = [for a in args { a }];
-  for at in ka_deps(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) {
+  for at in el_types::deps(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) {
     if at >= 0 && at < len(now) {
       now[at] = keep_here(b, f, k, now[at]!);
     }
@@ -195,7 +163,7 @@ fn keep_arm(b: ir::Bundle, f: ir::Function, k: Keeper, arm: ir::Node) -> ir::Nod
     },
     NdVar { n: v } => {
       tp = f.variables[v]!.type_def[0] ?? ir::TyVoid;
-      if binds::base(tp) is TyReference && k.named.contains(v) && starts_with(own::var_label(f, v), "__ref") && !f.variables[v]!.argument && !type_hooks::owns_droppable(b, tp) && !k.lasting.contains(v) {
+      if el_types::base(tp) is TyReference && k.named.contains(v) && starts_with(own::var_label(f, v), "__ref") && !f.variables[v]!.argument && !type_hooks::owns_droppable(b, tp) && !k.lasting.contains(v) {
         k.lasting += [v];
       }
       arm
@@ -261,7 +229,7 @@ pub fn answered_args(b: ir::Bundle, n: ir::Node) -> vector<ir::Node> {
       if starts_with(cd.name, "Op") {
         return res;
       }
-      for dep in ka_deps(cd.returned[0] ?? ir::TyVoid) {
+      for dep in el_types::deps(cd.returned[0] ?? ir::TyVoid) {
         if dep >= 0 && dep < len(args) && dep < len(cd.attributes) {
           res += [args[dep]!];
         }

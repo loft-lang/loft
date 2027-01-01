@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tool:
-        description: 'Tool to self-compile and compare (cgen, lil_vm, lil_middle, lil_elab)'
+        description: 'Tool to self-compile and compare (`self_compile.py --help` lists them)'
         required: false
         default: 'cgen'
       self_source:

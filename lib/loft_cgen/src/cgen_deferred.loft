@@ -105,12 +105,79 @@ pub fn number_function(x: Cx, vd: integer) {
     return;
   }
   counter = [0];
-  x.b.data.bodies[vd].code = [opt_lease::number_into(x.b.data.bodies[vd]!.code[0]!, counter)];
+  x.b.data.bodies[vd].code = [number(x.b.data.bodies[vd]!.code[0]!, counter)];
 }
 
 // `v` with each statement in it carrying its DC ID, from 1 on.
 pub fn numbered(v: ir::Node) -> ir::Node {
-  opt_lease::numbered(v)
+  number(v, [0])
+}
+
+fn dc_span(id: integer, inner: ir::Node) -> ir::Node {
+  ir::NdSpan { pos: ir::Position { file: "", line: 0, pos: opt_lease::DC_BASE - id + 1 }, inner: inner }
+}
+
+fn number(v: ir::Node, c: vector<integer>) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: number(inner, c) },
+    NdBlock { block } => {
+      bl = block[0];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: number_ops(bl.operators, c), result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      ir::NdLoop { block: [ir::Block { name: bl.name, operators: number_ops(bl.operators, c), result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { number(a, c) }] },
+    // An `if`'s arms and an `Insert`'s items are written as statements too.
+    NdIf { cond, t, f } => {
+      nc = number(cond, c);
+      ir::NdIf { cond: nc, t: number_one(t, c), f: number_one(f, c) }
+    },
+    NdInsert { items } => ir::NdInsert { items: number_ops(items, c) },
+    _ => {
+      cs = el_ir::children(v);
+      if len(cs) == 0 {
+        return v;
+      }
+      with_children(v, [for ch in cs { number(ch, c) }])
+    },
+  }
+}
+
+fn number_one(v: ir::Node, c: vector<integer>) -> ir::Node {
+  if loop_shape::unspan(v) is NdNull {
+    return v;
+  }
+  c[0] = c[0]! + 1;
+  id = c[0]!;
+  dc_span(id, number(v, c))
+}
+
+fn number_ops(ops: vector<ir::Node>, c: vector<integer>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for o in ops {
+    c[0] = c[0]! + 1;
+    id = c[0]!;
+    out += [dc_span(id, number(o, c))];
+  }
+  out
+}
+
+fn with_children(node: ir::Node, cs: vector<ir::Node>) -> ir::Node {
+  match node {
+    NdCallRef { var, args: _ } => ir::NdCallRef { var: var, args: cs },
+    NdInsert { items: _ } => ir::NdInsert { items: cs },
+    NdTuple { items: _ } => ir::NdTuple { items: cs },
+    NdParallel { arms: _ } => ir::NdParallel { arms: cs },
+    NdSet { var, inner: _ } => ir::NdSet { var: var, inner: cs[0]! },
+    NdReturn { inner: _ } => ir::NdReturn { inner: cs[0]! },
+    NdDrop { inner: _ } => ir::NdDrop { inner: cs[0]! },
+    NdYield { inner: _ } => ir::NdYield { inner: cs[0]! },
+    NdTuplePut { var, idx, inner: _ } => ir::NdTuplePut { var: var, idx: idx, inner: cs[0]! },
+    NdIter { var, create: _, next: _, init: _ } => ir::NdIter { var: var, create: cs[0]!, next: cs[1]!, init: cs[2]! },
+    _ => node,
+  }
 }
 
 // A walk over every node with the DC ID of the statement it sits in (`id_walk`'s `f(node, id)`):

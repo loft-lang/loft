@@ -2103,7 +2103,7 @@ impl Parser {
             // would be dropped and `- 1` start a statement of its own.  A void block still ends the statement: the operator loop stops at
             // a void left operand, as it does after an `if`.
             // `const x = expr` — mark the resulting local variable as const after initialisation.
-            let const_decl = self.lexer.has_keyword("const");
+            let const_decl = self.has_const();
             let prev_const_decl = self.in_const_decl;
             self.in_const_decl = const_decl;
             let res = self.parse_assign(val);
@@ -4607,6 +4607,14 @@ use a separate collection or add after the loop"
         if !nullable || !Self::is_collection_type(f_type.base()) {
             return ops;
         }
+        #[allow(clippy::cast_possible_wrap)]
+        let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
+        // A captured list is the pointer its closure record keeps, and that pointer names the
+        // variable's own word: the mark goes there, and never over the pointer (loft#3328).
+        if self.is_captured_dbref(to) && crate::keys::captured_list_null_enabled() {
+            ops.push(self.cl("OpSetInt4", &[to.clone(), Value::Int(0), absent]));
+            return ops;
+        }
         // Write into the HOLDER's 4-byte field word, not through the field READ.
         // `to` is `OpGetField(holder, offset, struct_tp)`, and its VALUE is a reference to
         // the collection — writing at offset 0 of that lands in the collection record's own
@@ -4617,8 +4625,6 @@ use a separate collection or add after the loop"
         {
             let holder = args[0].clone();
             let offset = args[1].clone();
-            #[allow(clippy::cast_possible_wrap)]
-            let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
             ops.push(self.cl("OpSetInt4", &[holder, offset, absent]));
         }
         ops
@@ -8362,8 +8368,8 @@ use a separate collection or add after the loop"
             *code = Value::Insert(ls);
             return Type::Void;
         }
-        // Same materialisation, but the LHS is a struct field
-        // (`s.v = slice`) so var_nr is u16::MAX.  Three-step lower:
+        // Same materialisation, but the LHS is a struct field (`s.v = slice`), or a list a
+        // closure captured, so var_nr is u16::MAX.  Three-step lower:
         //  (1) allocate a temp local vector,
         //  (2) materialise the iterator into the temp via the existing
         //      `materialize_iterator` helper,
@@ -8376,7 +8382,9 @@ use a separate collection or add after the loop"
             && var_nr == u16::MAX
             && op == "="
             && !self.first_pass
-            && (self.is_field(to) || Self::open_field_place(to).is_some())
+            && (self.is_field(to)
+                || self.is_captured_dbref(to)
+                || Self::open_field_place(to).is_some())
         {
             let iter_tp = Type::Iterator(
                 Box::new(elm_tp.clone()),
@@ -12680,7 +12688,7 @@ use a separate collection or add after the loop"
             // read-only borrow of the value (mutation through `x` is rejected; a
             // rebind is allowed).  Set the flag AFTER the type parse confirms this
             // is a real annotation (`= …` follows), mirroring the param parser.
-            let is_value_const = self.lexer.has_keyword("const");
+            let is_value_const = self.has_const();
             let mut got_annotation = false;
             self.type_fact = crate::data::AliasFact::Plain;
             if let Some(tp) = self.parse_type_full(u32::MAX, false)
@@ -12858,8 +12866,9 @@ use a separate collection or add after the loop"
                 if !rhs_type.is_unknown() && !self.convert(&mut rhs, &rhs_type, &want) {
                     self.validate_convert("assignment", &rhs_type, &want, &rhs_pos);
                 }
+                let name = self.tuple_write_name(&rhs, "tuple_field_set_via_assign");
                 let ops = self.tuple_place_write(&host_ref, host_field_pos, &elems_vec, rhs);
-                *code = crate::data::v_block(ops, Type::Void, "tuple_field_set_via_assign");
+                *code = crate::data::v_block(ops, Type::Void, name);
                 // P17-R1 stage 1 — the first write of a tuple a closure writes makes its cell.
                 *code = self.maybe_prepend_cell_alloc(code.clone(), &host_ref);
                 return Type::Void;

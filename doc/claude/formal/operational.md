@@ -120,12 +120,16 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
                  2. the other operands of the form are reduced, by (E-Left);
                  3. the ADDRESS of `p` is taken over the values of step 1 and read or written.
              A position of step 1 names the ELEMENT that stood there.  Where step 2 moves that element
-             in its list (an insert, a removal, a reverse), a write to `p`, or to an element of the
+             in its list (an insert, a removal, a reverse, a sort), a write to `p`, or to an element of the
              list as a whole, goes to the element at its new position:
                  `v[1] = f(v)`, `v[1].n = f(v)`, f puts one in front   ⟹   v[2] is written
              Where step 2 removes it, or puts another record in its place that `p` goes deeper into,
              the write goes nowhere, and the author is told where the program names that element.
              A list that is given new contents as a whole keeps the position.
+             Beside a sort the new position is counted before an element is moved, by the comparison the
+             sort makes: an `operator compare` runs more often there.  Of equal elements, the one that
+             stood in front stays in front.  Where the key function of a `sort_by` itself moves a list on
+             the way to `p`, the write goes nowhere, and the author is told.
              Where step 2 inserts into, removes from or reorders a list, and changes only lists that
              lie outside the one the element of `p` stands in, the address is taken in the store as
              step 1 left it.  In every other case it is taken in the store as step 2 left it.
@@ -179,8 +183,8 @@ answered it. A write there, `pick(e, 0).l[grow(e, 1)] = 9`, would go to that cop
 writes a second form of `pick`, which does all `pick` does and hands out the position it found (`0`), and the
 write goes to `e.ds[i].l[…]` by its path (`parser::place_links`). A `pick` that answers one of several places has
 no such path; there the write is refused, and the key is taken first, `k = grow(e, 1);`. A key that only reads, or moves another list, leaves
-the record where it is, and the write lands. One that sorts or reverses the list moves no room: the write
-lands in the position it names, as it does through a link.
+the record where it is, and the write lands. A link is another thing than a written place: `r = &v[0]!` names
+a room, and a sort puts other contents there.
 
 A record filed under a key is searched for in its collection after the value is made, and an element of a
 list that shares its records with a hash is filed there too, so for these the value counts as well:
@@ -229,10 +233,13 @@ hands every such element over in place
   (E-Index)  ⟨e[i], σ⟩ and ⟨e[a..b], σ⟩ over a text
                               reduce e first, then the index or the bounds left to right,
                               each once (E-Left); then read the character or the slice.
-  (E-Is)     ⟨e is [not] [Qual::]V₁ [{ f̄ }] | … | [Qual::]Vₖ [{ f̄ }], σ⟩
+  (E-Is)     ⟨e is [not] [Qual::]V₁ [{ f̄, ḡ: p̄ }] | … | [Qual::]Vₖ [{ f̄, ḡ: p̄ }], σ⟩
                               reduce e once; the answer is whether its variant is in {V₁ … Vₖ}
-                              (inverted under contextual `not`; `Qual::` may name the declaring
-                              library or enum).  Every arm in a capturing `|` alternation binds the
+                              and each pattern p̄ beside that variant matches its field
+                              (matching.md (P-Position)), asked after the variant and in the order
+                              written (inverted under contextual `not`; `Qual::` may name the
+                              declaring library or enum).  A field named alone is bound; a pattern
+                              p̄ binds nothing, and a name in one is refused.  Every arm in a capturing `|` alternation binds the
                               same field set `{ f̄ }` with compatible types (including out-of-line
                               recursive children, binding.md (B-OutOfLine), and closures capturing a
                               narrowed binding, closures.md (L-CapOwn)): in `then` for `if e is …`,
@@ -676,6 +683,14 @@ into the place, as `=` does there. Oracles:
 `loft-suite/rules/operational/E-Asgn-Compound/1819-a-compound-assignment-computes-its-operator-on-both-operand-types.loft`,
 `loft-suite/rules/operational/E-Asgn-Compound/1819b-a-compound-result-the-place-cannot-hold-is-refused.loft`.
 
+**A list literal is worked out whole before its list grows.**  Step 3 reduces every part of
+`v += [e₁, e₂, …]`, in the order written (`E-Left`), and step 5 appends them together.  So what a
+part adds to the same list through another name stands before all of them, and a part written
+ahead of a call has the value from before it, whatever the element type, and whatever the number
+of parts.  Oracles:
+`loft-suite/rules/operational/E-Asgn-Compound/3745-a-literal-is-worked-out-before-its-list-changes-by-another-name.loft`,
+`loft-suite/rules/operational/E-Asgn-Compound/3745-a-literal-keeps-its-order-however-long-it-is.loft`.
+
 **A right side whose body shows a write of the place is refused (@C215)**, with the way out in
 the message: take the value first (`x = f(o); o.n += x;`).  The written-out `place = place op e`
 is the same statement and is refused with it; `place = e op place` reads the place after `e` and
@@ -758,12 +773,16 @@ drift apart; verified both backends —
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
 
-- **D-op-29** *(loft#3532)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
+- **D-op-29** *(loft#3532, loft#3724)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
   the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
-  `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
-  called, is a closure that captured the list, or is a closure handed on that moves the list it is given
-  (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); and where the operand moves the list a member of a linked
-  group is itself written in.  A `-> &τ` call with an effect of its own that answers no one path is refused there.
+  `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort_by` whose key function is not known where it is called; where
+  a literal whose fields are all plain values is written over a whole element (`v[1] = D { n: f(v) }`); beside a call through a function value whose function is not known where it is
+  called, is a closure handed on that captured the list, or one handed on that moves the list it is given
+  (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); in a function that calls itself, or is reached again
+  through others, where more than one level holds such a write: the outermost follows, those below it do not
+  (`e.ds[k - 1]!.n = wr(e, k - 1)` in `wr`); where the operand moves the list a member of a linked
+  group is itself written in; and where the operand reaches the list by another name than the place does, and that
+  name or the place's stands for an element (`d = &h[0]!; d.l[1]!.n = front(h[0]!.l)`).  A `-> &τ` call with an effect of its own that answers no one path is refused there.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

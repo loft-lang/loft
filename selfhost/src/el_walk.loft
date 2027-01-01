@@ -676,7 +676,7 @@ pub fn note_file(e: el::El) {
       return;
     }
   }
-  e.walk_files += [el::WalkFile { source: e.source, p: Syntax { ..e.p }, file: e.file, lines: [for l in e.lines { l }] }];
+  e.walk_files += [el::WalkFile { source: e.source, file: e.file, parsed_idx: e.cur_parsed }];
 }
 
 // A body read ahead in another file: the header sweep's `use` names this pass has not bound

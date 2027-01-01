@@ -244,6 +244,13 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       || !lease_on() {
     return;
   }
+  mk = list_member(r, args);
+  if mk != null {
+    for sk in stores_of(state_pts(st, mk!)) {
+      st.dropped = iset_add(st.dropped, sk);
+    }
+    return;
+  }
   vv = first_var(args, 0);
   if vv == null {
     return;
@@ -406,6 +413,43 @@ fn reads_no_element(name: text, args: vector<ir::Node>) -> boolean {
     || name == "OpConvBoolFromRef" || name == "OpFreeRef" || name == "t_6vector_len"
 }
 
+// The type of the list a hook or a free is given as a tuple's member (`t.0`), or void.
+fn list_member_type(r: Run, args: vector<ir::Node>) -> ir::TypeT {
+  if len(args) == 0 {
+    return ir::TyVoid;
+  }
+  f = r.b.data.bodies[r.d_nr]!.variables;
+  match binds::unspan_node(args[0]!) {
+    NdTupleGet { var: nr, idx } => {
+      if nr >= 0 && nr < len(f.variables) {
+        match binds::base(f.variables[nr]!.type_def[0] ?? ir::TyVoid) {
+          TyTuple { elems } => {
+            if idx < len(elems) {
+              if binds::base(elems[idx]!) is TyVector {
+                return elems[idx]!;
+              }
+            }
+          },
+          _ => {},
+        }
+      }
+    },
+    _ => {},
+  }
+  ir::TyVoid
+}
+
+// The key such a list's stores are recorded under.
+fn list_member(r: Run, args: vector<ir::Node>) -> integer? {
+  if binds::base(list_member_type(r, args)) is TyVector {
+    match binds::unspan_node(args[0]!) {
+      NdTupleGet { var: nr, idx } => { return member_key(nr, idx); },
+      _ => {},
+    }
+  }
+  null
+}
+
 // An `OpFreeRef` of a record or a collection whose type owns a droppable, on a store no path
 // here ran the hook on, releases the resource without its hook (`@FR-H-Drop`; the lease of
 // `@PLN228` P9).
@@ -414,6 +458,21 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       || !any_drop_hook_of(r.b)
       || type_hooks::is_drop_function(r.b.data.definitions[r.d_nr]!)
       || !lease_on() {
+    return;
+  }
+  mk = list_member(r, args);
+  if mk != null {
+    mtp = list_member_type(r, args);
+    mr = type_hooks::copy_reach(r.b, mtp);
+    if (mr.refused || mr.leases) && store_records_unbuilt::release_cascade_nr(r.b, mtp) != type_hooks::NONE {
+      for sk in stores_of(state_pts(st, mk!)) {
+        inf = info_of(st, sk);
+        if sinfo_has(inf, ST_LIVE) && !sinfo_has(inf, ST_HANDED) && !iset_has(st.dropped, sk) {
+          add_finding(r, "copied-lease", UMAX, "the list `{var_name(r, mk!)}` is released by OpFreeRef without the drop hooks of its items: the resource leaks");
+          return;
+        }
+      }
+    }
     return;
   }
   vv = first_var(args, 0);
@@ -751,6 +810,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
   store_records_unbuilt::record_emptied(r, d, args, st);
   store_records_unbuilt::written_over(r, d, args, st);
   store_records_unbuilt::buffer_held(r, d, args, st);
+  store_records_unbuilt::pointer_overwritten(r, d, args);
 
   // An append moves its source's elements and their lease; so does the adoption of a returned answer
   // into the caller's buffer (loft#2984), and a whole write of a list a temporary carries
@@ -1155,6 +1215,34 @@ pub fn finish_put_ref(r: Run, args: vector<ir::Node>, s_in: State, value: Val) -
     store_records_decide::copy_alts(s, dst, sv!);
   }
   StepOut { st: s, val: val_null() }
+}
+
+// Is `place`, which a reference is written into, a variable whose record has one field that can name
+// another record?  Then what it named before is named no more.
+fn writes_its_only_reference(r: Run, place: ir::Node) -> boolean {
+  x = match binds::unspan_node(place) { NdVar { n } => n, _ => -1 };
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
+  if x < 0 || x >= len(vars) {
+    return false;
+  }
+  d = match binds::base(vars[x]!.type_def[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
+  if d < 0 || d >= len(r.b.data.definitions) {
+    return false;
+  }
+  len([for at in r.b.data.definitions[d]!.attributes if may_name_a_record(at.typedef[0] ?? ir::TyVoid) { 1 }]) == 1
+}
+
+fn may_name_a_record(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyInteger => false,
+    TyFloat => false,
+    TySingle => false,
+    TyBoolean => false,
+    TyCharacter => false,
+    TyText => false,
+    TyEnum { is_ref } => is_ref,
+    _ => true
+  }
 }
 
 // The holder a field write's place is rooted at — a field of it, or a struct enum's variant
@@ -2114,7 +2202,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       hroot = if len(args) > 0 { holder_root(r, args[0]!) } else { null };
       if hroot != null {
         uncover_all(s, p_pts);
-        ex_p = vpts_get(s.points, hroot!) ?? [];
+        ex_p = if writes_its_only_reference(r, args[0]!) { [] } else { vpts_get(s.points, hroot!) ?? [] };
         s.points = vpts_put(s.points, hroot!, pts_union(ex_p, p_pts));
         // A parameter's own record written into the holder (`State::linked`).
         if helper_links() {
@@ -2172,9 +2260,10 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       store_records_eval::frame_reads(r, s, reader!, args[2]!);
     }
   }
-  // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`): only the
-  // evaluated argument says which store that is.
-  if nm == "OpAppendVector" && len(args) > 1 && len(vals) > 1 && binds::unspan_node(args[1]!) is NdCall {
+  // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`), and that
+  // of one that replaces a field's list (`H { l: f(2) }`): only the evaluated argument says which
+  // store that is.
+  if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(args) > 1 && len(vals) > 1 && binds::unspan_node(args[1]!) is NdCall {
     for sk in stores_of(vals[1]!.pts) {
       s.dropped = iset_add(s.dropped, sk);
       s.owed = iset_rem(s.owed, sk);

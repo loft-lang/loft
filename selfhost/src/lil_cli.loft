@@ -19,6 +19,7 @@ use file_name;
 use ir;
 use load;
 use per_file;
+use const_off;
 use crt;
 use frontend;
 use backslash_path;
@@ -209,7 +210,8 @@ fn legacy_fail(why: vector<text>) -> integer {
 fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
   if len(raw_args) == 2 && raw_args[0]! == "--std-defs" {
     handled = true;
-    e = frontend::standard_library(raw_args[1]!);
+    pool = frontend::new_pool();
+    e = frontend::standard_library_in(pool, raw_args[1]!);
     print(report::defs_report(e.b, 0));
     for r in e.refused {
       println("refused: {r}");
@@ -233,7 +235,8 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
   }
   if len(raw_args) == 3 && raw_args[0]! == "--slots" {
     handled = true;
-    e = frontend::standard_library(raw_args[1]!);
+    pool = frontend::new_pool();
+    e = frontend::standard_library_in(pool, raw_args[1]!);
     std_refused = len(e.refused);
     if !frontend::program(e, raw_args[2]!) || len(e.refused) > std_refused {
       return legacy_fail(e.refused[std_refused..]);
@@ -249,7 +252,8 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
   }
   if len(raw_args) >= 3 && is_dir(raw_args[0]!) && exists("{raw_args[0]!}/01_code.loft") {
     handled = true;
-    e = frontend::standard_library(raw_args[0]!);
+    pool = frontend::new_pool();
+    e = frontend::standard_library_in(pool, raw_args[0]!);
     std_refused = len(e.refused);
     if !frontend::program(e, raw_args[1]!) || len(e.refused) > std_refused {
       return legacy_fail(e.refused[std_refused..]);
@@ -986,6 +990,11 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if bad_p != "" {
     eprintln("loft: {backslash_path::refusal_message(bad_p)}");
     return 2;
+  }
+  bad_list = const_off::problem();
+  if bad_list != "" {
+    eprintln("loft: {bad_list}");
+    return 1;
   }
 
   if ship_build {

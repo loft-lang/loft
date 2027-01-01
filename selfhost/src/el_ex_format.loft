@@ -41,6 +41,8 @@ use opt_length;
 use el_ex_proof;
 use el_walk_replace;
 use el_ex_call;
+use el_ex_operator;
+use el_compare;
 use el_ex_instance;
 use el_ex_substitute;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
@@ -788,41 +790,68 @@ pub fn append_data(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
   append_spec(e, vars, list, var, val, tp, false, plain_fmt());
 }
 
-// `rendered_tuple_within`: the tuple a rendering of `tp` reaches — a vector's element, a record's
-// field, or one within those — `tp` itself left out, which has a refusal of its own.  `seen`
-// holds the records walked, since one may name itself.
-fn tuple_within(e: el::El, tp: ir::TypeT, seen: &vector<integer>, top: boolean) -> ir::TypeT? {
-  d = -1;
-  match el_types::base(tp) {
-    TyTuple { elems } => {
-      if !top {
-        return el_types::base(tp);
-      }
-      for x in elems {
-        r = tuple_within(e, x, seen, false);
-        if r != null {
-          return r;
-        }
-      }
-    },
-    TyVector { inner } => return tuple_within(e, inner, seen, false),
-    TyReference { n } => { d = n; },
-    TyEnum { n: en } => { d = en; },
-    _ => {}
-  }
-  if d < 0 || seen.contains(d) {
+// Added to the mode of a type variable's hole whose value may be absent: the instance's tuple says so
+// as its twin's does (`tuple_to_render`).
+pub const TV_MAY_MISS = 4;
+
+// What a tuple renders as (`tuple_to_render`): the record `code` of type `tp`.
+struct Shown { code: ir::Node, tp: ir::TypeT }
+
+// `tuple_to_render` (`@FR-F-Render`): a tuple renders as the record it is stored as, so a list and a
+// field of a record write it the same way; what has to be done first is appended to `list`.  An
+// element of a list is that record already, and absent (`@FR-N-Index`) it renders as an absent record
+// does.  Any other tuple is put in a record of its own, which stays absent where the tuple `may_miss`
+// and does (`@FR-T-Absent`).  Null while a member has no type yet, and for a tuple with a `drop` hook
+// below it, whose copy would release it once more.
+fn tuple_to_render(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, val: ir::Node, tp: ir::TypeT, may_miss: boolean, list: vector<ir::Node>) -> Shown? {
+  td = el_types::tuple_def(e, elems, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));
+  if td < 0 {
     return null;
   }
-  seen += [d];
-  for a in el::def(e, d).attributes {
-    if len(a.typedef) > 0 {
-      r = tuple_within(e, a.typedef[0]!, seen, false);
-      if r != null {
-        return r;
-      }
+  record = ir::TyReference { n: td, dep: [] };
+  element = el_ex_null::tuple_element_ref(e, val);
+  if element != null && !el_types::is_open_instance(e, td) {
+    if !e.first_pass {
+      el_schema::lay_out_late(e, td);
     }
+    return Shown { code: element!, tp: record };
   }
-  null
+  if !e.first_pass {
+    if el_types::type_owns(e, record, []) {
+      el::diag_error(e, e.at, "Cannot format type {el_convert::source_type_name(e, tp)} here — a member has an `operator drop`, and a tuple is formatted as a copy; format the members you want (`.0`, `.1`) or give the tuple a named struct");
+      return null;
+    }
+    el_schema::lay_out_late(e, td);
+  }
+  w = el_vars::work_ref(vars, record);
+  list += [el_ir::v_set(w, ir::NdNull)];
+  fill: vector<ir::Node> = [el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }])];
+  if may_miss && !e.first_pass && !el_types::is_open_instance(e, td) {
+    tuple = ir::TyTuple { elems: elems };
+    held = match el_ir::unspan(val) { NdVar { n } => n, _ => el_compare::bind_tuple_operand(e, vars, val, tuple, elems, "__shown", list) };
+    there = el_ex_operator::tuple_not_null(e, vars, held, elems) ?? ir::NdBoolean { b: true };
+    fill += tuple_written(e, vars, elems, w, ir::NdVar { n: held }, tuple);
+    // (In a loop the record of an earlier round is still there.)
+    none = [el::cl(e, "OpFreeRef", [ir::NdVar { n: w }]), el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", []))];
+    list += [el_ir::v_if(there, el_ir::v_block(fill, ir::TyVoid, "shown_tuple"), el_ir::v_block(none, ir::TyVoid, "shown_tuple_none"))];
+  } else {
+    list += fill;
+    list += tuple_written(e, vars, elems, w, val, tp);
+  }
+  Shown { code: ir::NdVar { n: w }, tp: record }
+}
+
+// The writes of the tuple `val` into the record `w` (`emit_tuple_set_ops`).
+fn tuple_written(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, w: integer, val: ir::Node, tp: ir::TypeT) -> vector<ir::Node> {
+  built = el_ex_object::tuple_field_set(e, vars, elems, ir::NdVar { n: w }, 0, val, tp, "tuple_field_set");
+  if built == null {
+    el::refuse(e, "a formatted tuple of these members");
+    return [];
+  }
+  match built! {
+    NdBlock { block } if block[0].name == "tuple_field_set" => block[0].operators,
+    _ => [built!]
+  }
 }
 
 // The schema type a keyed collection is shown by.  The first pass registers none: the records that
@@ -860,22 +889,19 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       el::diag_error(e, -1, "generic type {tvn} cannot be formatted — `\"{{…}}\"` needs a bound that renders it; write `<{tvn}: Printable>` (every built-in satisfies it, and a user type does by defining `operator to_text(self: {tvn}) -> text`)");
       return;
     }
-    tv_db = (if f.note { 1 } else { 0 }) + (if f.radix < 0 { 2 } else { 0 });
+    tv_db = (if f.note { 1 } else { 0 }) + (if f.radix < 0 { 2 } else { 0 }) + (if (tp is TyOptional) { TV_MAY_MISS } else { 0 });
     tv_kt = el::def(e, el_types::type_var(e, b)).known_type;
     list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: tv_kt }, ir::NdInt { n: tv_db }, f.width, ir::NdInt { n: f.pad }, ir::NdInt { n: f.radix }, ir::NdInt { n: f.dir }, ir::NdBoolean { b: f.plus }, ir::NdBoolean { b: f.note }, ir::NdBoolean { b: f.float }, ir::NdText { s: f.spec }])];
     return;
   }
-  spec_checks(e, el_types::peel_link(tp), f);
-  // `@FR-F-Render`: a tuple has no rendering, wherever the walk of a value reaches one; the
-  // DATA form, `:j`, writes it as an object of its members.
-  if !e.first_pass && f.radix >= 0 {
-    seen: vector<integer> = [];
-    inner_tuple = tuple_within(e, tp, seen, true);
-    if inner_tuple != null {
-      el::diag_error(e, -1, "Cannot format type {el_convert::source_type_name(e, tp)} — it reaches the tuple {el_convert::source_type_name(e, inner_tuple!)}, and a tuple has no rendering; format the members you want (`.0`, `.1`) or give that tuple a named struct");
-      return;
+  if b is TyTuple { elems } {
+    shown = tuple_to_render(e, vars, elems, val, b, tp is TyOptional, list);
+    if shown != null {
+      append_spec(e, vars, list, var, shown!.code, shown!.tp, stack, f);
     }
+    return;
   }
+  spec_checks(e, el_types::peel_link(tp), f);
   // (A type with its own `operator to_text` is no such value: its text is appended with the
   // padding, and the operator receives the hole's width, `@FR-F-Spec`, which the scratch
   // rendering would zero.  The DATA form, `:j`, never reaches the operator.)
@@ -1049,11 +1075,6 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     TyNull => {
       if !e.first_pass {
         el::diag_error(e, e.at, "Cannot format type null");
-      }
-    },
-    TyTuple { elems: _ } => {
-      if !e.first_pass {
-        el::diag_error(e, e.at, "Cannot format type {el_convert::source_type_name(e, tp)}");
       }
     },
     TyUnknown { n: _ } => {},
@@ -1302,8 +1323,8 @@ pub fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
   if from < to && from < len(e.p.line) {
     ln = (e.p.line[from] ?? 0) - 1;
     cl = (e.p.col[from] ?? 0) - 1;
-    if ln >= 0 && ln < len(e.lines) && cl > 0 {
-      chars: vector<character> = [for c in e.lines[ln]! { c }];
+    if ln >= 0 && ln < e.cur_lines_len() && cl > 0 {
+      chars: vector<character> = [for c in e.cur_line_at(ln) { c }];
       if cl <= len(chars) && chars[cl - 1] == ':' {
         line_spec = "";
         for i in cl..len(chars) {

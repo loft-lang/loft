@@ -71,6 +71,11 @@ pub fn unique_elm_type(e: el::El, assign: ir::TypeT, was: integer, dep: vector<i
     _ => match el_types::base(assign) {
       TyEnum { n: en, is_ref } => if !is_ref { ir::TyReference { n: was, dep: dep } } else if el::def(e, en).name.starts_with("__nullable<") { ir::TyReference { n: el::variant_of(e, en, "Some"), dep: dep } } else { ir::TyEnum { n: en, is_ref: true, dep: dep } },
       TyVector { inner: vi } => ir::TyVector { inner: vi, dep: dep },
+      // (A tuple is stored as the record of its members, `@FR-H-Move` reads what it releases.)
+      TyTuple { elems } => {
+        td = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
+        ir::TyReference { n: if td >= 0 { td } else { was }, dep: dep }
+      },
       _ => ir::TyReference { n: was, dep: dep }
     }
   }
@@ -1911,10 +1916,30 @@ fn member_may_be_absent(vars: el_vars::Vars, value: ir::Node) -> boolean {
   }
 }
 
+// `LOFT_NO_TUPLE_COLLECT_MOVE=1`: a tuple or a list local written whole into a place is copied out of
+// a local that keeps it.
+pub fn tuple_collect_move_off() -> boolean {
+  env_variable("LOFT_NO_TUPLE_COLLECT_MOVE") != null
+}
+
+// The name of the block that writes the tuple `val` into a place member by member: a tuple local
+// written WHOLE, whose items own a resource, moves there as `u = t` does, and the scope pass and the
+// copy check read the move off the name (`@FR-H-Move`).  A by-value parameter is written from its
+// shadow `__tp_<name>`, whose whole copy the check refuses.
+fn tuple_write_name(e: el::El, vars: el_vars::Vars, val: ir::Node, copy: text) -> text {
+  t = match el_ir::unspan(val) { NdVar { n } => n, _ => -1 };
+  if t < 0 || t >= len(vars.vars) || tuple_collect_move_off() || (el_vars::is_compiler_generated(vars, t) && !el_vars::label(vars, t).starts_with("__tp_")) {
+    return copy;
+  }
+  tt = el_vars::tp(vars, t);
+  if tt is TyTuple && el_types::type_owns(e, tt, []) { "tuple_member_move" } else { copy }
+}
+
 // `emit_tuple_set_ops`: a tuple field written member by member, each at the field's position
 // plus its own in the `__tuple<…>` struct.  Null where the value is no tuple of the field's
 // shape, or a member is no plain scalar or text.
-pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, r: ir::Node, base: integer, val: ir::Node, vt: ir::TypeT, name: text) -> ir::Node? {
+pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, r: ir::Node, base: integer, val: ir::Node, vt: ir::TypeT, copy_name: text) -> ir::Node? {
+  name = tuple_write_name(e, vars, val, copy_name);
   td = el_types::tuple_def_of(e, elems);
   if td < 0 && !e.first_pass {
     td = el_types::tuple_def(e, elems, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));

@@ -2768,6 +2768,7 @@ impl State {
                     let var_pos = stack.var_pos(v);
                     stack.add_op("OpAppendText", self);
                     self.code_add(var_pos);
+                    self.note_bind("text");
                     return;
                 }
             }

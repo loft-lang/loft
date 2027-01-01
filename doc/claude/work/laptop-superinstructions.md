@@ -2,9 +2,8 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your cures of #3667 and #3666 are joined**, and their five cells stand in the language suite.  Merge
-`origin/tuxedo-merger` before you go on.  Your cell of R-LentAnswer stood there already, by `speed`, with its receipt.
-A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`, as that one does.
+Merge `origin/tuxedo-merger` before you go on.
+A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`.
 
 Run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too.  A new `LOFT_NO_` switch
 needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
@@ -23,13 +22,24 @@ issue #3171, an answer that is one record, goes to `speed` with its views for th
 
 | Order | Work | Done when |
 |---|---|---|
-| **now**; #3698 is joined with its cells | **#3320**, one of the five oldest. Decided by the owner, in a comment there: a tuple prints the way it is written, `(1,"a")`, at any depth, also in a list and in a field of a record; `:j` keeps the object with `_0` and `_1`; and the plain form is read back, as for a list. Claim it first. Look for every reader of the old form, the libraries and games among them, and name what you find | the programs of the issue and a round trip, in both halves, with cells; the rule row in `formal/formatting.md`, `TUPLES.md` and `INCONSISTENCIES.md` § 28 say it |
-| then | **#3709**: a function answers differently, or is refused, when it stands in a used file instead of the main one. Every library can meet it, and two of its four cases are silent. Look for the one cause first: who looks a name up from the program's own file (`Data::fn_def_nr` and its like, in the parser and in the passes), where the function at hand has a file of its own. The captures released twice are cured by `projects` in its work for #2749: leave `capture_builds`, `rebound_captures`, `Data::fn_def_nr` in `src/data/lookup.rs` and the cascade lookup in `src/store_records/ends.rs` to it.  With that work 31 of the 55 cells are left, so merge it first; `param_aliases` (case 2) is yours. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart, or case 2 is offered by itself later | the four cases in both halves, with cells that have a library beside them; the 55 cells of the issue run again as a library, and each that still differs is named with its reason |
+| 5 | **#3761**: `x = v[0] ?? d` over a list of lists is no copy, so a later write of `v[0]` shows in `x`.  `x = v[0]` and `x = v[0]!` are right, and so are a record and a tuple in place of the inner list: look at what the `??` does with a list that the other three do not meet | right in both halves, for the element there and absent, with a cell |
+| 6 | **#3762**: a tuple answered out of a tuple (`t = (v[0]!, 1); t.0`) is refused with a message that names one type twice | the program runs in both halves, also with a list and a text in the inner tuple |
+| 7 | **#3335**: the body of a `par` loop inside a closure may write a captured value that its workers read, and nothing says so; outside a closure the same loop is refused | the loop is refused with the message it has outside a closure, also where a captured closure that the body calls writes the value; both halves |
+| waits | **#3709**, what is left: case 2, a walk over a list that another parameter shrinks (`param_aliases`). It needs `Data::fn_def_nr` to find a function in its own file, which is in the work of `projects` for #2749, and so do the captures released twice. Cases 1, 3 and 4 are cured, and a default member that calls another member with them. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart | case 2 in both halves, with a cell that has a library beside it; the cells of the issue run again as a library |
 
 ## Where new cells go
 
 Cells that you cannot push to `loft-suite`:
 `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/<Rule>/`, only the new ones.  All cells you had
 there are in the language suite now; the folder starts empty.
+
+## Rules that hold for every cure
+
+- No second form of a function decides an answer.  Where a caller knows more than the function can see, it hands that in as
+  a hidden value, and the function keeps one body.  A second form for speed alone is fine.
+- No state that loft adds at run time, and no test at run time that decides a release.  A comparison of places that exist
+  already, which releases nothing, is allowed.
+- The plain language is enough for a game or a script: a cure never asks such a program to write `&`, `const`,
+  `reference<T>` or `array<T>` (GOALS.md).
 
 Leave alone: #3317, #3339 to #3343, #3355, #3369 and #3370 (tuples and copies), which others have in hand.

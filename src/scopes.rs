@@ -128,8 +128,10 @@ pub(crate) use written_answers::bind_written;
 pub(crate) use written_releases::release_written;
 mod disturbance;
 mod drops;
+mod exit_lifts;
 mod fn_param_targets;
 mod free_vars;
+mod fresh_passes;
 mod get_free_vars;
 mod handles;
 mod handoff;
@@ -163,14 +165,17 @@ mod move_elide;
 mod move_reach;
 mod move_seen;
 mod nested_ref_args;
+mod own_tail;
 mod owner_handover;
 mod par_safety;
 mod pass_handover;
 mod place_turn;
+pub(crate) use place_turn::KEYED_REMOVAL;
 mod placed_facts;
 mod returned_build;
 pub(crate) use placed_facts::*;
 pub use placed_facts::{FactHooks, snapshot_parse_facts};
+pub(crate) mod made_closures;
 mod outlived_closures;
 mod par_writes;
 mod phase;
@@ -227,6 +232,7 @@ use last_use::{
 };
 use move_elide::{elide_borrows, move_elide};
 pub use par_safety::sub_rule_is_pure;
+pub(crate) use par_writes::functions_taken_as_values;
 pub use par_writes::{
     arm_write_refusals, closure_written_captures, worker_calls_parent_write_deep,
 };
@@ -693,6 +699,9 @@ struct Scopes<'s> {
     /// the source's release (which then skips the hook the move took) and reset by a rebind or
     /// a member write, after which the tuple holds a value of its own again.
     tuple_moved: HashMap<(u16, u16), u16>,
+    /// The tuple members the `return` being scanned copies into its record (`@FR-H-Move`): the
+    /// exit frees them without their hook.
+    tuple_returned: HashSet<(u16, u16)>,
     /// The loop depth a tuple local was first bound at: a move of it under a deeper loop moves
     /// it once per pass, which `@FR-H-Spent` refuses, and takes no per-path flag.
     tuple_depth: HashMap<u16, usize>,
@@ -1128,6 +1137,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.bodies[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.body(d_nr).variables);
+        own_tail::as_statements(&mut orig_code, &orig_vars, data);
         held_places::address_where_used(&mut orig_code, &mut orig_vars, data, disturbed);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         read_beside_wrapper::name_later_reads(&mut orig_code, &mut orig_vars, data);
@@ -1159,7 +1169,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
         tuple_fn_mirror::name_yielded_answers(d_nr, &mut orig_code, &mut orig_vars, data);
-        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars, data);
+        let views = made_closures::own_the_made(&mut orig_code, &mut orig_vars, data);
+        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars, data, &views);
         delivery::release_displaced(d_nr, &mut orig_code, &orig_vars, data);
         replaced_builds::let_go_where_kept(&mut orig_code, &orig_vars, data);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
@@ -1340,6 +1351,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // `@FR-H-RefHome` — a record a parameter's reference names is copied out before its
         // home's store is freed: decided on the settled IR, where the pass placed the frees.
         insert_evacuations(data, d_nr);
+        // `@FR-H-Removed` — a store a loop refills keeps no position where nothing outside names it.
+        fresh_passes::mint_anew(data, d_nr);
         // `@FR-L-CapOwn`, @C180 — a closure that outlives the owner of a parameter it captured
         // takes that store over: decided on the settled IR, where the pass placed the frees.
         crate::capture_takeover::rewrite(data, database, d_nr);
@@ -1482,6 +1495,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `@FR-R-LentAnswer` — an answer inside an argument is handed up as a view where the caller
     // only reads it: decided on every body's settled IR, with every release in place.
     crate::lent_answer::rewrite_program(data, database, &fresh);
+    // `@FR-R-CopyView` — a value only read names the place another name holds it at: what a call
+    // answered out of an argument, or a plain name.
+    crate::copy_view::held_by_another::rewrite_program(data, &fresh);
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);
@@ -1631,8 +1647,9 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     // hwm) covers all slots, so there are no per-block reserves.
     let result = {
         let aliases = crate::slot_alias::range_slot_aliases(data, d_nr);
+        let apart = crate::gen_facts::stopped_slots(data, d_nr);
         let d_body = &data.bodies[d_nr as usize];
-        crate::variables::assign_slots_v2(&d_body.variables, local_start, &aliases)
+        crate::variables::assign_slots_v2(&d_body.variables, local_start, &aliases, &apart)
     };
     if result.frame_end > data.limits.frame {
         data.frame_too_large(d_nr);

@@ -318,6 +318,20 @@ impl Run<'_> {
                 }
                 self.seq(&b.operators, s)
             }
+            // `@FR-H-RefHome` — a home gets null: its references go to null with it.
+            Value::Block(b) if b.name == crate::parser::Parser::HOME_REMOVE => {
+                let home = b.operators.last().and_then(|op| match op.unspan() {
+                    Value::Set(v, _) => Some(Self::stores_of(&Self::pts(&st, *v))),
+                    _ => None,
+                });
+                let out = self.seq(&b.operators, st);
+                out.map(|(mut s, val)| {
+                    if let Some(gone) = home {
+                        self.references_cleared(&mut s, &b.operators, &gone);
+                    }
+                    (s, val)
+                })
+            }
             Value::Block(b) => {
                 let outer = std::mem::replace(&mut self.block_scope, b.scope);
                 let out = self.seq(&b.operators, st);
@@ -2847,6 +2861,7 @@ impl Run<'_> {
         // the loop, never meet the state of a later pass at the head (a lazy buffer's mint, a
         // store rebound away, a closure built per pass).  Their exits — the zero-pass one
         // included — join the others.
+        let around = Self::shapes_operands(&st);
         let mut exits: Option<State> = None;
         let mut from = st;
         let mut head = None;
@@ -2854,7 +2869,10 @@ impl Run<'_> {
             self.loops.push((None, None));
             from.hooked_this_pass.clear();
             let out = self.seq(body, from);
-            let (brk, cont) = self.loops.pop().unwrap_or_default();
+            let (mut brk, mut cont) = self.loops.pop().unwrap_or_default();
+            for left in [&mut brk, &mut cont].into_iter().flatten() {
+                self.shapes_operands_left(left, &around);
+            }
             exits = join_opt(exits, brk);
             head = join_opt(out.map(|(s, _)| s), cont);
             let Some(h) = &head else {
@@ -2872,7 +2890,10 @@ impl Run<'_> {
             let mut pass_in = head.clone();
             pass_in.hooked_this_pass.clear();
             let out = self.seq(body, pass_in);
-            let (brk, cont) = self.loops.pop().unwrap_or_default();
+            let (mut brk, mut cont) = self.loops.pop().unwrap_or_default();
+            for left in [&mut brk, &mut cont].into_iter().flatten() {
+                self.shapes_operands_left(left, &around);
+            }
             exits = join_opt(exits, brk);
             let again = join_opt(join_opt(Some(head.clone()), out.map(|(s, _)| s)), cont)
                 .expect("the head state is a path");
@@ -3279,6 +3300,52 @@ impl Run<'_> {
             .into_iter()
             .filter_map(|(x, h)| h.filter(|&h| h != x).map(|h| (x, h)))
             .collect()
+    }
+
+    /// Is `place`, which a reference is written into, a variable whose record has one field that
+    /// can name another record?  Then what it named before is named no more.
+    pub(super) fn writes_its_only_reference(&self, place: Option<&Value>) -> bool {
+        use crate::data::Type;
+        let Some(Value::Var(x)) = place.map(Value::unspan) else {
+            return false;
+        };
+        if self.elem_hosts.contains_key(x) {
+            return false;
+        }
+        let Type::Reference(d, _) = self.data.body(self.d_nr).variables.tp(*x).base() else {
+            return false;
+        };
+        let holds = |t: &Type| {
+            !matches!(
+                t.base(),
+                Type::Integer(_)
+                    | Type::Float
+                    | Type::Single
+                    | Type::Boolean
+                    | Type::Character
+                    | Type::Text(_)
+                    | Type::Enum(_, false, _)
+            )
+        };
+        let fields = self.data.def(*d).attributes().iter();
+        fields.filter(|a| holds(&a.typedef)).count() == 1
+    }
+
+    /// The holders whose reference a statement of `ops` sets to null point into the stores `gone`
+    /// no more.
+    fn references_cleared(&self, s: &mut State, ops: &[Value], gone: &[SKey]) {
+        for op in ops {
+            if let Value::Call(d, args) = op.unspan()
+                && self.data.def(*d).name() == "OpSetDbRef"
+                && let Some(Value::Call(n, _)) = args.get(2).map(Value::unspan)
+                && self.data.def(*n).name() == "OpNullRefSentinel"
+                && let Some(p) = self
+                    .holder_root(args.first())
+                    .and_then(|h| s.points.get_mut(&h))
+            {
+                p.retain(|x| !matches!(x, Pt::Store(k) if gone.contains(k)));
+            }
+        }
     }
 
     /// The variable a stored reference's HOLDER is rooted at, through field reads and element

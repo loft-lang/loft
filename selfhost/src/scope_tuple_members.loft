@@ -7,6 +7,7 @@
 // tuple owns alone.  Facts keyed by member are kept as `t * 65536 + i` (`scope_scan::TMap`).
 // Part of the scope and lifetime tracker (`@I60`).
 
+use gen_facts;
 use ir;
 use type_hooks;
 use scope_fn;
@@ -15,6 +16,7 @@ use scope_backings;
 use binds;
 use own;
 use yield_hand;
+use store_records_unbuilt;
 
 // What the scan knows about a tuple's members when
 // it releases them; all empty is `MemberFacts::NONE`, the bare release.
@@ -22,11 +24,12 @@ pub struct Facts {
   pub mints: vector<scope_scan::TMap>,
   pub handed: vector<integer>,
   pub moved: vector<scope_scan::TMap>,
+  pub returned: vector<integer>,
   pub claimants: vector<scope_scan::VarList>
 }
 
 pub fn no_facts() -> Facts {
-  Facts { mints: [], handed: [], moved: [], claimants: [] }
+  Facts { mints: [], handed: [], moved: [], returned: [], claimants: [] }
 }
 
 // The scan's facts for tuple `v`.
@@ -36,8 +39,15 @@ pub fn facts_of(s: scope_scan::Scopes, v: integer) -> Facts {
     mints: if at >= 0 { [s.tuple_call_mint[at]!] } else { [] },
     handed: s.drop_transferred,
     moved: s.tuple_moved,
+    returned: s.tuple_returned,
     claimants: s.tuple_claimants
   }
+}
+
+// `LOFT_NO_STEP_LIST_HOOK=1`: a list a generator hands over is bound bare, and its items' hooks
+// are run by nobody.
+pub fn step_list_hook_off() -> boolean {
+  env_variable("LOFT_NO_STEP_LIST_HOOK") != null
 }
 
 fn key(t: integer, i: integer) -> integer {
@@ -63,19 +73,11 @@ fn carries_text(t: ir::TypeT) -> boolean {
   }
 }
 
-// A tuple local the author named (or a parameter's
-// promoted copy, `__tp_<name>`) owns its text members.
-pub fn tuple_owns_text(f: ir::Function, v: integer) -> boolean {
-  v < scope_fn::count(f) && !scope_fn::is_argument(f, v)
-    && (!scope_fn::is_compiler_generated(f, v) || scope_fn::fn_label(f, v).starts_with("__tp_"))
-    && scope_fn::base(scope_fn::tp(f, v)) is TyTuple
-}
-
 // `@FR-T-Record`: one
 // `OpFreeText(TupleGet(v, i))` per member that is text or a tuple carrying text, in reverse.
 pub fn tuple_text_member_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: integer, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
-  if !tuple_owns_text(f, v) || scope_fn::is_skip_free(f, v) {
+  if !gen_facts::tuple_owns_text(f, v) || scope_fn::is_skip_free(f, v) {
     return out;
   }
   free_text = scope_fn::def_nr(b, "OpFreeText");
@@ -96,6 +98,30 @@ fn owned_elements(elems: vector<ir::TypeT>) -> vector<integer> {
     bt = scope_fn::base(e);
     if scope_fn::is_dbref(bt) || bt is TyText {
       out += [e#index];
+    }
+  }
+  out
+}
+
+// `@FR-G-Hold`: a generator may be stopped at a later yield, and the stop releases what the members of
+// its tuples name (`gen_facts::stopped_members`), so each member that `frees` releases is null from
+// there on, as `OpFreeRef(x)` leaves a local.  `LOFT_NO_STOP_OWN_SLOT=1` writes none.
+pub fn nulled_members(b: ir::Bundle, frees: vector<ir::Node>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  if gen_facts::stop_own_slot_off() {
+    return out;
+  }
+  free_ref = scope_fn::def_nr(b, "OpFreeRef");
+  none = scope_fn::def_nr(b, "OpNullRefSentinel");
+  for n in frees {
+    match n {
+      NdCall { def_nr, args } => if def_nr == free_ref && len(args) == 1 {
+        match args[0]! {
+          NdTupleGet { var, idx } => { out += [ir::NdTuplePut { var: var, idx: idx, inner: ir::NdCall { def_nr: none, args: [] } }]; },
+          _ => {}
+        }
+      },
+      _ => {}
     }
   }
   out
@@ -126,14 +152,17 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
     if claim != -2 {
       // loft#1511 / `@FR-H-Drop` — a member its own call minted runs the type's cascade before
       // the free, then the call's buffer is disarmed.
-      handed_off = claim >= 0 && scope_fn::has(facts.handed, claim);
-      d = own::heap_def_nr(scope_fn::base(elems[idx]!));
-      if !handed_off && d != null {
-        cascade = type_hooks::drop_cascade_nr(b, d!);
+      // One the `return` around the release hands to the caller is the caller's.
+      handed_off = claim >= 0 && scope_fn::has(facts.handed, claim) || scope_fn::has(facts.returned, key(v, idx));
+      // A list a step minted has no buffer to run its items' hooks; one a call answered does.
+      listed = own::heap_def_nr(scope_fn::base(elems[idx]!)) == null;
+      if !handed_off && (!listed || (claim < 0 && !step_list_hook_off())) {
+        cascade = store_records_unbuilt::release_cascade_nr(b, elems[idx]!);
         if cascade != type_hooks::NONE {
           hook = ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpConvBoolFromRef"), args: [elem] }, t: ir::NdCall { def_nr: cascade, args: [elem] }, f: ir::NdNull };
           flag = scope_scan::tmap_get(facts.moved, 0, key(v, idx));
-          out += [if flag >= 0 { ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook } } else { hook }];
+          // The next pass of a loop gives the member a value of its own.
+          out += if flag >= 0 { [ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook }, scope_fn::v_set(flag, ir::NdBoolean { b: false })] } else { [hook] };
         }
       }
       out += claimant_disarms(b, facts.claimants, v, idx, claim);

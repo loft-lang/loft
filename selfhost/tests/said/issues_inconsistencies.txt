@@ -842,6 +842,7 @@ fn test() {
 
 fn main() { test(); }
 --- run 0
+Warning[self-assign]: `s.v` is assigned to itself, which changes nothing at p154_vec_field_self_identity_is_noop.loft:4:11
 === p156_vector_element_shadows_constant
 struct E { x: integer }
 struct Big { v: vector<E> }

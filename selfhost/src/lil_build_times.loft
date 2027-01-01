@@ -60,6 +60,11 @@ pub struct FrontCost {
   pub ms: integer
 }
 
+pub struct FileParse {
+  pub file: text,
+  pub parses: integer
+}
+
 pub struct Report {
   pub asked: boolean,
   begun: integer,
@@ -72,7 +77,8 @@ pub struct Report {
   // another checkout.
   pub main_dir: text,
   pub std_dir: text,
-  pub front: vector<FrontCost>
+  pub front: vector<FrontCost>,
+  pub parses: vector<FileParse> = []
 }
 
 pub fn asked() -> boolean {
@@ -82,7 +88,7 @@ pub fn asked() -> boolean {
 
 pub fn start() -> Report {
   t = clock();
-  Report { asked: asked(), begun: t, mark: t, phases: [], dir: "", main_dir: "", std_dir: "", front: [] }
+  Report { asked: asked(), begun: t, mark: t, phases: [], dir: "", main_dir: "", std_dir: "", front: [], parses: [] }
 }
 
 // Milliseconds since the program started.
@@ -225,7 +231,23 @@ pub fn finish(rep: Report, width: integer) {
   }
   total = "total";
   eprintln("  {total:<20} wall {secs(clock() - rep.begun):>9}{own}");
+  for pl in parse_lines(rep.parses) {
+    eprintln(pl);
+  }
   rep.phases = [];
+}
+
+pub fn parse_lines(parses: const vector<FileParse>) -> vector<text> {
+  if len(parses) == 0 {
+    return [];
+  }
+  parsed_n = len([for fp in parses if fp.parses > 0 { 1 }]);
+  placed_n = len(parses) - parsed_n;
+  out: vector<text> = ["  file parses ({parsed_n} parsed, {placed_n} from headers):"];
+  for fp in parses {
+    out += ["    {fp.parses}  {fp.file}"];
+  }
+  out
 }
 
 // The front end's time on the file a unit names `label`: the file read under that name, or under a

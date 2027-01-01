@@ -86,8 +86,8 @@ copy. Operator requirements stay signature-only `operator` members (formal/opera
   (G-Sat-Eq) every type satisfies `Equatable`: one with no `OpEq` of its own is compared by
             (E-Eq)'s content `==` in the monomorph, one with an `OpEq` by that.
   (G-Sat-Print) `Printable` is satisfied by exactly the types a format hole can render: every
-            type (F-Render) formats (a scalar, `text`, a struct with no plain `fn to_text`, an
-            enum, a variant, a `vector`, a keyed collection) and any type with `operator
+            type (F-Render) formats (a scalar, `text`, a struct with no plain `fn to_text`, a
+            tuple, an enum, a variant, a `vector`, a keyed collection) and any type with `operator
             to_text(self: C[, spec: text]) -> text`; the bound and the formatter ask the one
             predicate, so a type the bound admits always renders (a function value satisfies
             neither).  In the monomorph
@@ -267,7 +267,8 @@ but a call in it that depends on the variable is decided per instance, so `wrap<
             a `τ?`'s nullability, a function type's signature, a library's type its library:
             `ma::Fill`).  One key per (template, bound types): two templates of one name, or
             one template at two types, are two keys — a name is unique only within its
-            module, so a library's template adds its library (`…@ma`);
+            module, so a library's template adds its library (`…@ma`), and a program's template
+            of a name the standard library has adds `@` alone (F-Std);
             an instance is never keyed as a METHOD on a bound type.
 ```
 
@@ -313,7 +314,7 @@ The record, and every closed deviation, are in the companion
   default methods (sub-interface defaults overriding superinterface defaults), and `<T: Sub>` vs
   `<T: Base>` specificity (`loft-suite/rules/interfaces/G-Iface/`).
 - **Structural `Printable` (`G-Sat-Print`)** — every scalar, `text`, struct without a plain
-  `fn to_text`, enum, variant, `vector`, and 2-parameter `operator to_text(self, spec: text)`
+  `fn to_text`, tuple, enum, variant, `vector`, and 2-parameter `operator to_text(self, spec: text)`
   satisfies `Printable`, formatting via `(F-Render)` (`"{x}"`, `"{x:j}"`, `x as text`) unless
   overridden by `operator to_text`
   (`loft-suite/rules/interfaces/G-Sat-Print/`).

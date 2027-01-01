@@ -14,13 +14,14 @@ use el_ex_base;
 use scope_fn;
 use opt_length;
 use opt_lease;
+use cgen_deferred;
 use scope_const_fn;
 use diagnostics;
 
 const COPY_MOVED = 32768;
 
 pub struct CopyCand {
-  // The number of the innermost statement the copy stands in (`opt_lease::numbered`).
+  // The number of the innermost statement the copy stands in (`cgen_deferred::numbered`).
   stmt: integer,
   src: integer,
   projection: boolean,
@@ -688,7 +689,7 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
-    body = opt_lease::numbered(body);
+    body = cgen_deferred::numbered(body);
     walk_body(b, w, def, def_body, body, def_file);
 
     if len(w.cands) == 0 {

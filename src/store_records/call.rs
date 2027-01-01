@@ -765,6 +765,10 @@ impl Run<'_> {
         if !self.data.is_drop_function(d) || !super::lease_on() {
             return;
         }
+        if let Some((_, k)) = self.list_member(args) {
+            st.dropped.extend(Self::stores_of(&Self::pts(st, k)));
+            return;
+        }
         let Some(v) = Self::first_var(args, 0) else {
             return;
         };
@@ -1003,6 +1007,22 @@ impl Run<'_> {
         ) || name == "OpSetInt4" && matches!(args.last().map(Value::unspan), Some(Value::Int(0)))
     }
 
+    /// The list a hook or a free is given as a tuple's member (`t.0`): its type, and the key its
+    /// stores are recorded under.
+    fn list_member(&self, args: &[Value]) -> Option<(&crate::data::Type, u16)> {
+        let Value::TupleGet(t, i) = args.first()?.unspan() else {
+            return None;
+        };
+        let function = &self.data.body(self.d_nr).variables;
+        let crate::data::Type::Tuple(elems) = function.tp(*t).base() else {
+            return None;
+        };
+        let tp = elems.get(*i as usize)?;
+        matches!(tp.base(), crate::data::Type::Vector(..))
+            .then(|| super::member_key(*t, *i))?
+            .map(|k| (tp, k))
+    }
+
     /// `@FR-H-Drop`: a record whose type owns a droppable is released with its hook — the hook
     /// (or its cascade) runs, then the store goes.  An `OpFreeRef` of such a variable on a store
     /// no path here ran the hook on releases the resource's record without running it
@@ -1015,6 +1035,27 @@ impl Run<'_> {
             || self.data.is_drop_function(self.d_nr)
             || !super::lease_on()
         {
+            return;
+        }
+        if let Some((tp, k)) = self.list_member(args) {
+            if self.data.type_owns_droppable_anywhere(tp)
+                && self.data.release_cascade_nr(tp) != u32::MAX
+                && Self::stores_of(&Self::pts(st, k)).iter().any(|s| {
+                    info_of(st, *s).has(LIVE)
+                        && !info_of(st, *s).has(HANDED)
+                        && !st.dropped.contains(s)
+                })
+            {
+                let name = self.var_name(k);
+                self.find(
+                    "copied-lease",
+                    u32::MAX,
+                    format!(
+                        "the list `{name}` is released by OpFreeRef without the drop hooks of its \
+                         items: the resource leaks"
+                    ),
+                );
+            }
             return;
         }
         let Some(v) = Self::first_var(args, 0) else {
@@ -1117,6 +1158,7 @@ impl Run<'_> {
         self.record_emptied(d, args, &st);
         self.written_over(d, args, &mut st);
         self.buffer_held(d, args, &mut st);
+        self.pointer_overwritten(d, args);
         // An append moves the source's elements, and their lease with them, into the
         // destination (a tuple member's move, `OpAppendVector(_tupcopy_N, t.0)`): the source's
         // wrapper is freed bare after it.  An adoption is the same move, of a returned answer into
@@ -2096,9 +2138,10 @@ impl Run<'_> {
         {
             Self::carry_points(&mut s, src, dst);
         }
-        // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`):
-        // only the evaluated argument says which store that is.
-        if def.name() == "OpAppendVector"
+        // The lease of what an appended CALL answers moves with its elements too (`q += f(2)`), and
+        // that of one that replaces a field's list (`H { l: f(2) }`): only the evaluated argument
+        // says which store that is.
+        if matches!(def.name(), "OpAppendVector" | "OpReplaceVector")
             && let (Some(Value::Call(..)), Some(answer)) =
                 (args.get(1).map(Value::unspan), vals.get(1))
         {
@@ -2428,6 +2471,9 @@ impl Run<'_> {
                     // struct enum's variant inline in it, is written there too.
                     if let Some(h) = self.holder_root(args.first()) {
                         uncover_all(&mut s, &pointed);
+                        if self.writes_its_only_reference(args.first()) {
+                            s.points.remove(&h);
+                        }
                         s.points.entry(h).or_default().extend(pointed);
                         // A parameter's own record written into the holder: the caller's
                         // argument store is what the holder names (`State::linked`).

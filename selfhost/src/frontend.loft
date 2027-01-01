@@ -6,6 +6,7 @@
 // passes), then a program over it (`Parser::parse_file`), then the steps `after_pass2` runs on
 // the settled IR.  What the elaboration does not carry yet is recorded in `El.refused`.
 
+use const_off;
 use ir;
 use el_loop_walk;
 use lex;
@@ -13,6 +14,7 @@ use syntax;
 use lex_syntax_diag;
 use diagnostics;
 use el;
+pub use el::(SyntaxPool, new_pool);
 use el_rows;
 use el_definitions;
 use el_expressions;
@@ -63,13 +65,10 @@ fn elab_source(e: el::El, f: text) -> boolean {
     el::refuse(e, "a source file that does not parse: {f}");
     return false;
   }
+  const_off::take_out(p, f);
   lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
-  e.p = p;
-  e.file = f;
-  e.lines = [];
-  for ln in src!.split('\n') {
-    e.lines += [ln];
-  }
+  idx = el::register_parsed_file(e, el::place(f), f, p, src!.split('\n'), tree!, !e.default);
+  el::switch_parsed(e, idx, f);
   e.first_pass = true;
   el_rows::start_unit(e);
   e.line = 0;
@@ -154,8 +153,8 @@ pub fn operator_slots(e: el::El) -> vector<integer> {
 }
 
 // The standard library elaborated from its sources in `dir` (`default/`), source 0.
-pub fn standard_library(dir: text) -> el::El {
-  e = el::new_el(syntax::prepare(lex::lex("")), "", true);
+pub fn standard_library_in(pool: el::SyntaxPool, dir: text) -> el::El {
+  e = el::new_el_in(pool, syntax::prepare(lex::lex("")), "", true);
   e.b.types += first_types();
   files = stdlib_files(dir);
   if len(files) == 0 { el::refuse(e, "a standard library: no `.loft` file stands in {dir}"); }

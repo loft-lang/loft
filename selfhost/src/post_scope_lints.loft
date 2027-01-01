@@ -13,6 +13,7 @@ use syntax;
 use lex;
 use el;
 use el_own_files;
+use el_dispatch;
 use el_ir;
 use el_advice;
 use post_scope_double_move;
@@ -1065,6 +1066,11 @@ fn join_loop(moved_vars: &vector<VarMove>, ahead: vector<VarMove>) {
   moved_vars = after;
 }
 
+// A loop's own names end with it: a later loop that uses one again has a value of its own.
+fn forget_names(moved_vars: &vector<VarMove>, names: vector<text>) {
+  moved_vars = [for mv in moved_vars if !names.contains(mv.name) { mv }];
+}
+
 // The names a loop body rebinds on every pass: an unconditional `name = …` among the body's own
 // statements.  A name moved in the pass is refilled before the next pass reads it — `@FR-H-Spent`
 // is read per path, a loop to its fixed point, as the Rust lease pass does.  A `continue` in the
@@ -1124,6 +1130,19 @@ fn add_loop_refills(p: syntax::Syntax, body: integer?, loop_defined: &vector<tex
   }
 }
 
+// `loop_defined` with the names that the statements of a value's block rebind: its tail stands behind
+// them, so it reads the value of this pass whatever jump leaves the block (`@FR-H-Spent`).
+fn with_block_names(p: syntax::Syntax, stmts: vector<integer>, loop_defined: vector<text>) -> vector<text> {
+  names: vector<text> = [for n in loop_defined { n }];
+  for s in stmts {
+    n = refilled_name(p, s);
+    if n != "" && !names.contains(n) {
+      names += [n];
+    }
+  }
+  names
+}
+
 // The value variable `lname` is bound to (`x = …`), read on its own (binding.md D-bind-16).
 // `@FR-H-Copy-Refuse`: a MEMBER chosen by an arm of a join and bound to a variable is not a
 // copy.  An `if` or `match` arm that names one makes the variable a view of its container
@@ -1181,7 +1200,7 @@ fn check_bind_slot(
       te = block_tail_expr(p, stmts);
       if te >= 0 {
         te_at = syn_node_at(p, te);
-        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if te_at > 0 { te_at } else { at }, te, in_loop, lname, lifted, moved_vars);
+        check_bind_slot(e, b, def, def_body, view_owners, loop_vars, with_block_names(p, stmts, loop_defined), caller_records, if te_at > 0 { te_at } else { at }, te, in_loop, lname, lifted, moved_vars);
       }
     }
     SIf { then, other } => {
@@ -1279,7 +1298,7 @@ fn check_structure_slot(
     te = block_tail_expr(p, stmts);
     if te >= 0 {
       te_at = syn_node_at(p, te);
-      check_structure_slot(e, b, def, def_body, view_owners, loop_vars, loop_defined, caller_records, if te_at > 0 { te_at } else { at }, te, allow_local_move, in_loop, moved_vars);
+      check_structure_slot(e, b, def, def_body, view_owners, loop_vars, with_block_names(p, stmts, loop_defined), caller_records, if te_at > 0 { te_at } else { at }, te, allow_local_move, in_loop, moved_vars);
     }
     return;
   }
@@ -1592,6 +1611,7 @@ fn walk_fn_lints(
         loop_defined.remove(len(loop_defined) - 1);
       }
       join_loop(moved_vars, ahead);
+      forget_names(moved_vars, fbinds);
       return;
     }
     SWhile { cond, body } => {
@@ -2173,14 +2193,21 @@ fn walk_expr_structures(
           inner_lv += [VarMove { name: bn, moved_line: 0, owner: src_owner }];
         }
       }
+      // As in a `for`: what the body sets, the loop's own names among them, is new in every pass.
+      ahead: vector<VarMove> = [for mv in moved_vars { mv }];
+      inner_def: vector<text> = [for ld in loop_defined { ld }];
+      add_loop_refills(cx.p, body, inner_def);
+      inner_def += fbinds;
       if filter != null {
-        walk_expr_structures(cx, b, def, def_body, filter!, true, inner_lv, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+        walk_expr_structures(cx, b, def, def_body, filter!, true, inner_lv, inner_def, caller_records, view_owners, moved_vars, superseded_fns);
       }
       if body != null {
         bat = syn_node_at(cx.p, body!);
-        check_structure_slot(cx, b, def, def_body, view_owners, inner_lv, loop_defined, caller_records, bat, body!, true, true, moved_vars);
-        walk_expr_structures(cx, b, def, def_body, body!, true, inner_lv, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+        check_structure_slot(cx, b, def, def_body, view_owners, inner_lv, inner_def, caller_records, bat, body!, true, true, moved_vars);
+        walk_expr_structures(cx, b, def, def_body, body!, true, inner_lv, inner_def, caller_records, view_owners, moved_vars, superseded_fns);
       }
+      join_loop(moved_vars, ahead);
+      forget_names(moved_vars, fbinds);
     }
     _ => {}
   }
@@ -2244,7 +2271,7 @@ fn shown_name(nm: text) -> text {
   if nm.starts_with("n_") { nm[2..] } else { nm }
 }
 
-// Does `n` call `y` — or, for a generic successor, any instance shown as `succ`?
+// Does `n` call `y` — or, for a successor that is generic or has several forms, any one shown as `succ`?
 fn calls_successor(b: ir::Bundle, n: ir::Node, y: integer, generic: boolean, succ: text) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr } => {
@@ -2303,13 +2330,16 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
       }
     }
     pos = def.position;
-    if y < 0 {
+    // (A name with several forms is a set, its free forms under keys of their own.)
+    several = el_dispatch::source_set(e, def.source, succ) >= 0 || el_dispatch::source_set(e, el::STD_SOURCE, succ) >= 0;
+    if y < 0 && !several {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "superseded-unknown-successor", "`#superseded \"{succ}\"` on `{shown}`: no such successor `{succ}` — the steer would ship dangling", pos.file, pos.line, pos.pos);
       diagnostics::fix_last(e.diags, "name a successor that exists, in place of `{succ}`", "`{shown}` really is superseded — the successor is a bare symbol name, so a renamed or not-yet-written `{succ}` reads the same as a wrong one", "superseded · @F109");
       diagnostics::fix_last(e.diags, "drop the `#superseded` attribute from `{shown}`", "`{shown}` is not actually superseded by anything", "superseded · @F109");
       continue;
     }
-    generic = b.data.definitions[y]!.def_type == el::DT_GENERIC;
+    // (A successor with several forms is called by any of them: `y` is the first one only.)
+    generic = several || b.data.definitions[y]!.def_type == el::DT_GENERIC;
     if !calls_successor(b, def_body.code[0] ?? ir::NdNull, y, generic, succ) {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "superseded-not-folded", "`{shown}` is `#superseded` by `{succ}` but its body never calls `{succ}` — two implementations of one idea, and they will drift", pos.file, pos.line, pos.pos);
       diagnostics::fix_last(e.diags, "reimplement `{shown}` as a shim that calls `{succ}`", "`{succ}` can express what `{shown}` does — a successor that CANNOT is not a supersession, and belongs behind a contract bump instead", "superseded · @F109");

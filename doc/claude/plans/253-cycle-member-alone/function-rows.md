@@ -54,7 +54,8 @@ body happens to be there.
   `@swept`, `@buffer`, `@never_mints`, `@closure_params`, `@calls`, `@mentions`, `@declared`, `@bodied`).  What is about the file
   (`@use`, `@import`, `@alias`, `@source`, `@api`) becomes fields of the image's root.  The text file goes.
 - **A callee is a definition number**, of a stub where it is another file's.  Placing a file renumbers it like every other number
-  (`map_definition`), so a fact needs no name of its own for a function.  `@calls` spells keys only because it is text.
+  (`map_definition`), so a fact needs no name of its own for a function.  `@calls` and `@mentions` do not go along: a header
+  lists no function that a function calls (S5).
 - **In the program the same field is read**, whether the function was parsed or placed.  That takes the `*_elsewhere`
   tables away, and the question "placed or parsed" with them.
 - **Still IR in a header today**: a generic's template and the other three bodies that travel (§ The IR stays inside its file).
@@ -95,7 +96,7 @@ Three places hold what one function may know of another:
 
 | Part | Holds | Written by | In the header |
 |---|---|---|---|
-| **Declared** | the signature as the source has it; for a generic, its source text | the declaration sweep | yes |
+| **Declared** | the signature as the source has it; for a generic, its IR in the mapped image (§ A template as IR) | the declaration sweep | yes |
 | **Facts** | per fact: the answer | the compile of this function, from its body and its callees' headers | yes, as fields |
 | **Body** | `code`, `variables` | the parser and the passes | no |
 
@@ -177,12 +178,12 @@ road:
 
 | What | Why it travels | The road |
 |---|---|---|
-| a generic's template | the user's file makes the instance | its SOURCE travels, and the user's file reads it as its own text; the instance is then a function of that file |
+| a generic's template | the user's file makes the instance | its IR lies in the mapped image beside the header, and the user's file makes the instance from it; the instance is then a function of that file |
 | a function its caller makes a version of (a `&text` or a group member handed over) | the version is the caller's | the same, or the version is asked for: the caller's rows name it, and the function's own file writes it |
-| a lambda of a generic's instance | the instance names it | goes with the template's source |
+| a lambda of a generic's instance | the instance names it | goes with the template's IR |
 | a default that may be a constant | the caller wants the value | the value is an answer in the row |
 
-The standard library is no exception: a body every unit has is read as that unit's own text, or not
+The standard library is no exception: a body every unit has comes from its mapped image, or not
 at all.  A copy across files is the C compiler's work, from the header text, in every build.  The
 debugger, live reload and the prompt keep every feature they have; whatever they read of a body is
 listed first (claim 11).
@@ -270,7 +271,7 @@ a result: send the case.
 | 9 | the reader reaches every site | make `code` and `variables` private in a scratch copy and count the errors by kind: own body, another's body, a carried body | the count is the size of the work |
 | 10 | no IR has to be held for another file | on the elaborator: the peak of a whole build today, the share of `code` and `variables` in it, and the largest single file; then that file's visits with its IR kept, packed and parsed again | the visit that needs another file's body: name it |
 | 11 | nothing needs a body after its C or bytecode is written | list every reader after that point: the debugger, `introspect`, live reload, the prompt, `loft test`, the store checker | that reader gets a row of its own, or that mode keeps its bodies |
-| 12 | a template can travel as its source | instances of the suite's and the libraries' generics made from the header's source text against today's, the same C; with names, constants and private functions of its own file in it | the row carries what the text cannot say, or the template's file writes the instance on request |
+| 12 | a template can travel as its IR in the mapped image | instances of the suite's and the libraries' generics made from that image against today's, the same C; with names, constants and private functions of its own file in it | the image lacks a field: add it |
 | 13 | loft copies nothing across files that a program needs for its speed | the rewrites that copy a body (`body_seen`, `(R-InlineLeaf)`, the frame-result and store twins), each with "same file" as its condition, in a `--ship` build: the benches before and after | the routine and its loss go to the owner |
 | 14 | no program needs a copy for its answer | one run of the suite with all switches of § Inlining set at once; afterwards the copying rules' own cells | that program is a defect of its own, cured before the copy across files goes |
 
@@ -528,12 +529,14 @@ body that calls another in a header adds to that.  A changed large body rebuilds
 **Limits.**  One program.  The callers' C was written with the whole program in view, so it is not shown that the facts
 they use can come from rows.  The edits are by hand.  Each unit carries the whole runtime: five take 34 s to compile, the one 18 s.
 
-### A template as source text
+### A template as IR
 
-A body's names mean what they mean in its own file.  Read as the user's own text, `helper(x)` finds the
-user's `helper` where both files have one, and says nothing; a private function or constant, or a name
-the file took with `use`, is not found at all.  So the text needs its file's scope beside it: its `use` lines and the
-declarations of the private names it mentions.  Not probed.
+> "Generics should work from IR, and we can keep those functions around"
+
+(Owner.)  A library gives the IR of its generic functions in the mapped image beside its header (S4), and no user opens
+its source.  A name in that IR is already settled in its own file, where the same text read elsewhere could find the
+user's function of that name.  A private function or constant that a generic names is in the image too.  The image is
+loaded by who makes an instance and can be unloaded after it.
 
 ## What it replaces of steps 6a, 6b, 7 and 8b
 
@@ -609,8 +612,8 @@ again until it settles.
 
 > "I really dislike if a header should include all the functions it calls"
 
-(Owner, passed on by the merger.)  So no header lists what its function calls.  Which functions form a circle is in a file of the
-build's own, which decides the order of compiling and which callee answers by its declaration.  A lone file is handed the same list.
+(Owner, passed on by the merger.)  So no header lists what its function calls.  The functions of a circle stand in one file (S11), so
+the compile of that file sees them, and no list of them is kept.
 
 > "the problem with keeping calls and variable use around, is that is quickly devolves into just keeping the full IR around too
 > (because it gets close to it) and i want a clean design here and that is just too messy"
@@ -638,20 +641,25 @@ header: it counts as changing every field of the circle's sum, unless its signat
 - Whether two functions are on one circle may not hang on the order the functions are written in.
 - The whole build assumes what a lone file assumes, also where the bodies are there.
 
-### A callee whose header is not there yet
+**One fact stands beside a circle's answers: "its own record, if its partners answer theirs".**  Each function is read once, for
+itself (`use_analysis::owns_beside`): is what it answers built here, or what a partner answers?  A partner called through a
+function value is a no, and so is an answer of which nothing is known.  The build puts the facts of one circle together in one
+flat step (`circles_that_own`): all yes, and every member answers its own; one no, and the circle stays as it is.  Nothing goes from
+call to call and nothing is repeated.  A header can hold the fact in one line, and a file compiled alone gets the same circles.
 
-Two files can use each other with no function on a circle: `a.f` calls `b.g`, and `b.h` calls `a.k`.  83 of the elaborator's 137 files that
-use each other are of this kind.  No order of files gives each callee its header first; an order of functions does (`k`, `h`, `g`, `f`).
+What stays open: a circle with a member that may answer a part of a parameter.  78 functions of the compiler in loft
+stand on such a circle, and about 115 on one whose answer has nothing that can be named.  There a local that holds a partner's
+answer may leave it behind.  It is taken up when the circles come out, with the compiler timed before and after.
 
-- **The order of work is that of the functions, across files.**  A file's two texts are put together when its last function is done.
-- **Off a circle nothing is assumed.**  The assumptions above are for a callee on the caller's own circle, and for no other.  A callee that is
-  merely not compiled yet is a mistake of the order: the compile stops and names both functions.  Assuming there would make the
-  answer depend on the order of building.
-- **After an edit the other headers are there, and one may be old**: `h` was compiled when `k` did something else.  A header is read only while
-  each answer on its list still holds.  When one moved, that function is compiled again before its caller, and its file is parsed for it.
-  Each such step goes one call further up, so it ends.
+### Every callee has its header
 
-Not tried yet: how many files such a step opens in the elaborator.  Of 73 edits counted, 54 moved no answer at all (claim 7).
+Files do not `use` each other (S11), so the files a file uses are finished before it starts, and each callee in another file
+has its header.  Inside the file the functions are compiled callees first.  A callee that is not ready and is not on the
+caller's own circle is a mistake of the order: the compile stops and names both functions.
+
+After an edit a file whose header moved is built again before the files that use it.
+
+Until the compiler's own files are untangled, a group of files that use each other is built at once, as it is today.
 
 ### The register: what is assumed on a circle
 

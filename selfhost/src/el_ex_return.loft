@@ -265,7 +265,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if !e.first_pass && el_types::base(v.tp) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(v.tp), el_types::base(result)) {
-      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::present_list_cure(e, v.tp, result)}");
+      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // `validate_convert("return", …)`: a plain scalar or text the result does not take.
@@ -473,7 +473,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
               return ex(ir::NdInsert { items: copy_view_into(e, lvb, v.code, lvrw) + [ir::NdReturn { inner: lvb }] }, ir::TyNever);
             }
           }
-          if vars.vars[opv].argument && !hidden_param(e, vars, opv) && el_types::base(el_vars::tp(vars, opv)) is TyVector {
+          if vars.vars[opv].argument && !hidden_param(e, vars, opv) && stands_for_a_list(e, vars, opv) {
             // (`ref_return(…, MidReturn)` answers `MergeAttr` on the first pass: the result names
             // the parameter until the delivery makes it the buffer.)
             opa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, opv));
@@ -797,7 +797,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           // `clear + append + Return(buf)`).
           buf = vector_buffer(e, vars);
           row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-          if vars.vars[n].argument && !hidden_param(e, vars, n) && el_types::base(el_vars::tp(vars, n)) is TyVector && buf >= 0 && row >= 0 {
+          if vars.vars[n].argument && !hidden_param(e, vars, n) && stands_for_a_list(e, vars, n) && buf >= 0 && row >= 0 {
             // (`set_delivered_vector_return`: the result borrows the buffer alone from here on.)
             dba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, buf));
             if dba >= 0 {
@@ -1067,7 +1067,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     if rc == null {
       if !e.first_pass && el_convert::plain_scalar(el_types::base(v.tp)) && el_convert::plain_scalar(el_types::base(result)) {
-        el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::present_list_cure(e, v.tp, result)}");
+        el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}{el_convert::present_list_cure(e, v.tp, result)}");
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       refuse_known(e, v.tp, "a `return` value its declared type converts: {type_kind(v.tp)} to {type_kind(result)}");

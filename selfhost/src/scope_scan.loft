@@ -24,6 +24,7 @@ use scope_scan_set;
 use scope_branches;
 use scope_convert;
 use scope_args;
+use scope_held_places;
 use scope_inline_returns;
 use scope_free_vars;
 use scope_get_free_vars;
@@ -460,6 +461,9 @@ pub struct Scopes {
   pub tuple_call_mint: vector<TMap>,
   pub tuple_member_now: vector<TMap>,
   pub tuple_moved: vector<TMap>,
+  // The members the `return` being scanned copies into its record (`@FR-H-Move`), keyed as
+  // `tuple_moved`: the exit frees them without their hook.
+  pub tuple_returned: vector<integer>,
   pub tuple_depth: vector<integer>,
   pub written_tuple_members: vector<integer>,
   pub tuple_claimants: vector<VarList>,
@@ -1579,6 +1583,10 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if rwc != null {
         return scan_inner(s, b, rwc!, f);
       }
+      removal = scope_place_turn::turned_removal(b, [val], f);
+      if removal != null {
+        return scan_inner(s, b, ir::NdInsert { items: removal! }, f);
+      }
       scan_call(s, b, def_nr, args, f)
     },
     NdCallRef { var: v_nr, args } => {
@@ -1667,11 +1675,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       scanned = scan(s, b, inner, f);
       lift_preamble = match scanned {
         NdInsert { items } => {
-          first_lift = match items[0] ?? ir::NdNull {
-            NdSet { var } => scope_fn::fn_label(f, var).starts_with("__lift_"),
-            _ => false
-          };
-          first_lift || scope_args::is_null_init_preamble(items, f)
+          scope_held_places::runs_ahead(b, f, items[0] ?? ir::NdNull) || scope_args::is_null_init_preamble(items, f)
         },
         _ => false
       };

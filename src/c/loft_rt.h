@@ -7931,10 +7931,12 @@ static void loft_show_child(loft_cx *cx, loft_text *s, loft_ref r) {
 }
 
 /* write_struct's frame: the opening brace, and whether the body goes on lines of its own. */
+/* `@FR-F-Render` — `any` says whether the record shows a field; with bit 2 set it is a tuple, which
+ * is written `(a,b)` where it is not JSON. */
 static int loft_show_open(loft_cx *cx, loft_text *s, int fmt, int ind, int complex_type, int any) {
     int pretty = fmt & 1, json = (fmt & 2) != 0;
     int c = pretty && (json || complex_type);
-    loft_push_char(cx, s, '{');
+    loft_push_char(cx, s, (any & 2) && !json ? '(' : '{');
     if (c && json && any) loft_nl(cx, s, ind + 1);
     else if (pretty) loft_push_char(cx, s, ' ');
     return c;
@@ -7943,7 +7945,7 @@ static int loft_show_open(loft_cx *cx, loft_text *s, int fmt, int ind, int compl
 static void loft_show_close_now(loft_cx *cx, loft_text *s, int fmt, int ind, int c, int any) {
     if (c && any) loft_nl(cx, s, ind);
     else if ((fmt & 1) && !c) loft_push_char(cx, s, ' ');
-    loft_push_char(cx, s, '}');
+    loft_push_char(cx, s, (any & 2) && !(fmt & 2) ? ')' : '}');
 }
 
 /* `@FR-L-OutOfLine` (ShowDb::write): a chain of out-of-line children renders as a LOOP.  The

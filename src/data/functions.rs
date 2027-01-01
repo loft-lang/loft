@@ -117,7 +117,7 @@ impl Data {
         Some(parts.join("#"))
     }
 
-    /// Does the author's overload set of `name` own its dispatch over the enum `e_nr`, so that
+    /// Does the author's overload set `routines` own its dispatch over the enum `e_nr`, so that
     /// @F20 synthesises no enum-level dispatcher for it (@PLN162)?  It does when the set
     /// carries a definition RECEIVING the enum (`hit(e: Entity, …)`, dense or `Entity?`) —
     /// `Disp-Fallback`'s most general type, the author's to write — or a FREE definition
@@ -127,18 +127,17 @@ impl Data {
     /// ([`Self::dispatches_past_receiver`]).  A `self`/`both` set with none of these keeps
     /// @F20's runtime dispatch.
     #[must_use]
-    pub fn overload_set_owns_dispatch(&self, name: &str, e_nr: u32) -> bool {
-        let routines = self.overload_routines(name);
+    pub fn overload_set_owns_dispatch(&self, routines: &[u32], e_nr: u32) -> bool {
         routines.iter().any(|&r| {
             self.def(r).name.starts_with("f_")
                 || self
                     .visible_params(r)
                     .first()
                     .is_some_and(|t| matches!(t.base(), Type::Enum(e, _, _) if *e == e_nr))
-        }) || self.dispatches_past_receiver(name, e_nr)
+        }) || self.dispatches_past_receiver(routines, e_nr)
     }
 
-    /// Does the overload set of `name` hold two definitions on ONE variant of `e_nr` that
+    /// Does the overload set `routines` hold two definitions on ONE variant of `e_nr` that
     /// differ in a later parameter (`hits(self: Circle, b: Circle)` beside `hits(self: Circle,
     /// b: Rect)`)?  Such a set dispatches past its receiver, which @F20's one-arm-per-variant
     /// dispatcher cannot say: it kept one definition per variant, took the later parameters
@@ -148,9 +147,9 @@ impl Data {
     /// `self: V` / `self: V?` pair is ONE definition per variant for this question, and so is
     /// a pair differing only in a later parameter's nullability, so neither is compared.
     #[must_use]
-    pub fn dispatches_past_receiver(&self, name: &str, e_nr: u32) -> bool {
+    pub fn dispatches_past_receiver(&self, routines: &[u32], e_nr: u32) -> bool {
         let mut seen: Vec<(u32, Option<String>)> = Vec::new();
-        for r in self.overload_routines(name) {
+        for &r in routines {
             let params = self.visible_params(r);
             let Some(Type::Reference(v, _)) = params.first().map(|t| t.base()) else {
                 continue;
@@ -173,8 +172,13 @@ impl Data {
         self.set_members(self.def_nr(name))
     }
 
+    /// The same of the set `name` names in the file of definition `d` ([`Self::def_nr_seen_by`]).
+    pub(crate) fn overload_routines_seen_by(&self, d: u32, name: &str) -> Vec<u32> {
+        self.set_members(self.def_nr_seen_by(d, name))
+    }
+
     /// The members of overload set `main`; none when it is no set.
-    pub(super) fn set_members(&self, main: u32) -> Vec<u32> {
+    pub(crate) fn set_members(&self, main: u32) -> Vec<u32> {
         if main == u32::MAX || self.def(main).def_type != DefType::Dynamic {
             return Vec::new();
         }
@@ -661,7 +665,9 @@ impl Data {
             && self.def(set).def_type == DefType::Dynamic
             && let Some(full) = self.full_spelling(arguments.iter().map(|a| &a.typedef))
         {
-            self.hide_overload_set(fn_name, &full);
+            for own in self.hide_overload_set(fn_name, &full) {
+                self.admit_overload_set(lexer, fn_name, own);
+            }
         }
         let o_nr = own(self, fn_name);
         // A `Dynamic` def under the bare name is the DISPATCHER a `both:`/`self` function registers
@@ -753,19 +759,20 @@ impl Data {
         // `hit(Ice)` answered the library's body).  A definition of ANOTHER spelling joins the
         // dispatch instead, kept live by its argument types — as a free function beside a
         // stdlib `both` set always was.
-        let carried_spelling = o_nr != u32::MAX
-            && self.def(o_nr).def_type == DefType::Dynamic
-            && self
-                .full_spelling(arguments.iter().map(|a| &a.typedef))
-                .is_some_and(|full| {
-                    self.def(o_nr)
-                        .attributes
-                        .iter()
-                        .any(|a| match a.typedef.base() {
-                            Type::Routine(r) => self.def_full_spelling(*r).as_ref() == Some(&full),
-                            _ => false,
-                        })
-                });
+        let carried_spelling = (o_nr != u32::MAX && self.def(o_nr).def_type == DefType::Dynamic)
+            .then(|| self.full_spelling(arguments.iter().map(|a| &a.typedef)))
+            .flatten()
+            .and_then(|full| {
+                self.def(o_nr)
+                    .attributes
+                    .iter()
+                    .find_map(|a| match a.typedef.base() {
+                        Type::Routine(r) if self.def_full_spelling(*r).as_ref() == Some(&full) => {
+                            Some(*r)
+                        }
+                        _ => None,
+                    })
+            });
         if let Some(other) = shadowed_method.or(shadowed_free) {
             let bare = fn_name.strip_prefix("n_").unwrap_or(fn_name);
             diagnostic!(
@@ -778,7 +785,7 @@ impl Data {
                 self.def(other).position
             );
         } else if o_nr != u32::MAX
-            && (self.def(o_nr).def_type != DefType::Dynamic || carried_spelling)
+            && (self.def(o_nr).def_type != DefType::Dynamic || carried_spelling.is_some())
             // `@FR-Op-Std` — a program's `self` method spelled for an operator the stdlib
             // implements as a free function (`fn OpNot(self: D)` beside `OpNot(v1: boolean)`)
             // is an ordinary method under its own key, said where it is written by the
@@ -788,7 +795,7 @@ impl Data {
                 && self.def(o_nr).source == STD_SOURCE
                 && self.def(o_nr).is_operator())
         {
-            let text = self.redefinition_text(lexer, o_nr, fn_name);
+            let text = self.redefinition_text(lexer, carried_spelling.unwrap_or(o_nr), fn_name);
             diagnostic!(lexer, Level::Error, "{text}");
         }
         // loft#940 — the @C97 residual on the FREE-function side, and the only silent corner of
@@ -1861,6 +1868,8 @@ mod key_decoder_tests {
         assert_eq!(def_named("t_11main_vector_len"), "len");
         assert_eq!(def_named("f_10Rock#Paper_beat"), "beat");
         assert_eq!(def_named("n_plain"), "plain");
+        assert_eq!(def_named("i_8integer@_n_pick"), "pick");
+        assert_eq!(def_named("i_10integer@tl_n_pick@st1"), "pick");
         assert!(Data::split_key("n_plain").is_none());
         assert!(Data::split_key("t_x_nolen").is_none());
         assert!(Data::split_key("t_9short_x").is_none());

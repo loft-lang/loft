@@ -152,7 +152,10 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       }
     }
     s.place_operand = is_place && i + 1 == len(ops);
+    around = [for m in s.tuple_returned { m }];
+    s.tuple_returned += returned_members(b, v);
     sv = scope_scan::scan(s, b, v, f);
+    s.tuple_returned = around;
     s.pending_fkeep = outer_fkeep;
     s.keep_build_target = outer_target;
     ls += keep_detach;
@@ -340,7 +343,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
     return;
   }
   if !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) || !fnref_bound(s, v) || !scope_scan::in_scope(s, v)
-    || scope_fn::is_argument(f, v) || binds::is_captured(f, v) || scope_fn::is_compiler_generated(f, v)
+    || scope_fn::is_argument(f, v) || binds::is_captured(f, v) || (scope_fn::is_compiler_generated(f, v) && !binds::is_closure_owner(f, v))
     || scope_fn::is_skip_free(f, v) {
     return;
   }
@@ -358,8 +361,9 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
       frame_records += [r];
     }
   }
+  // A name that views an owner is given its next closure by the statement that fills it.
   for u in 0..count {
-    if u != v && scope_fn::base(scope_fn::tp(f, u)) is TyFunction && scope_fn::has(scope_fn::deps(f, u), v) {
+    if u != v && !binds::is_closure_owner(f, v) && scope_fn::base(scope_fn::tp(f, u)) is TyFunction && scope_fn::has(scope_fn::deps(f, u), v) {
       return;
     }
   }
@@ -940,6 +944,59 @@ fn stash_walk(n: ir::Node, f: ir::Function, out: vector<integer>) {
   }
 }
 
+// The members of a tuple local that the tuple return `v` copies into the record it answers.  The
+// path ends there, so the release the exit places ahead of the `return` must know them: the record
+// owns them (`@FR-H-Move`).
+fn returned_members(b: ir::Bundle, v: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  answer = match scope_fn::unspan(v) { NdReturn { inner } => scope_fn::unspan(inner), _ => scope_fn::unspan(v) };
+  match answer {
+    NdBlock { block } => if block[0]!.name == "synthetic_tuple_return" { returned_walk(b, answer, scope_fn::def_nr(b, "OpCopyRecord"), out); },
+    _ => {}
+  }
+  out
+}
+
+fn returned_walk(b: ir::Bundle, n: ir::Node, copy_d: integer, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => if len(args) > 0 {
+      m = if def_nr == copy_d {
+        match scope_fn::unspan(args[0]!) { NdTupleGet { var: base, idx } => base * 65536 + idx, _ => -1 }
+      } else {
+        step_list_member(b, def_nr, args, [])
+      };
+      if m >= 0 {
+        out += [m];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    returned_walk(b, c, copy_d, out);
+  }
+}
+
+// The member (`base * 65536 + idx`, -1 for none) whose LIST the call `d(args)` copies whole into
+// another place: an append or a replace names the place first and the list after it, where a
+// record's copy names the record first.  A list a generator's step minted has no buffer that
+// carries its items' release, so its move is the member's own (`@FR-H-Move`, loft#3705).
+fn step_list_member(b: ir::Bundle, d: integer, args: vector<ir::Node>, stash: vector<integer>) -> integer {
+  if len(args) < 2 || (d != scope_fn::def_nr(b, "OpAppendVector") && d != scope_fn::def_nr(b, "OpReplaceVector")) {
+    return -1;
+  }
+  match scope_fn::unspan(args[1]!) {
+    NdTupleGet { var: base, idx } => { return base * 65536 + idx; },
+    NdVar { n: t } => for st in stash {
+      if st / 4294967296 == t {
+        return st % 4294967296;
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
 // The tuple half of the hand-offs a statement arms after it is scanned: a
 // call-minted member's release moves only where the copy is certain to run; a whole-tuple move
 // of a tuple bound outside this block takes a per-path flag (loft#1645, the members answered);
@@ -986,12 +1043,20 @@ fn tuple_member_moves(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node, f: ir::
           _ => {}
         }
       }
-      if whole_move && d == copy_d && len(args) >= 3 && member >= 0
-        && scope_scan::tmap_at(certain, member / 65536) < 0
-        && scope_scan::get(s.tuple_depth, member / 65536) == loop_depth
-        && scope_scan::tmap_get(s.tuple_call_mint, member / 65536, member % 65536) != -2
-        && !arm_moved.contains(member) {
-        arm_moved += [member];
+      list = step_list_member(b, d, args, stash);
+      if list >= 0 && scope_scan::tmap_get(s.tuple_call_mint, list / 65536, list % 65536) != -1 {
+        list = -1;
+      }
+      moving = if list >= 0 { list } else if d == copy_d && len(args) >= 3 { member } else { -1 };
+      if whole_move && moving >= 0
+        && scope_scan::tmap_at(certain, moving / 65536) < 0
+        && scope_scan::get(s.tuple_depth, moving / 65536) == loop_depth
+        && scope_scan::tmap_get(s.tuple_call_mint, moving / 65536, moving % 65536) != -2
+        && !arm_moved.contains(moving) {
+        arm_moved += [moving];
+      }
+      if list >= 0 && scope_scan::tmap_at(certain, list / 65536) >= 0 {
+        sole_moved += [list];
       }
       if d == copy_d && len(args) >= 3 && member >= 0 {
         claim = scope_scan::tmap_get(certain, member / 65536, member % 65536);

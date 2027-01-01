@@ -80,15 +80,74 @@ pub fn zone2_size(def_body: &crate::data::Body) -> usize {
     top.saturating_sub(local_start) as usize
 }
 
-/// The slots of the text locals, whose texts an abandoned suspended frame releases.
+/// The slots of the texts an abandoned suspended frame releases: the text locals, and the text
+/// members of a tuple local that owns them (`@FR-T-Record`), in nested tuples too.
 #[must_use]
 pub fn text_local_slots(def_body: &crate::data::Body) -> Vec<u16> {
     let vars = &def_body.variables();
-    (0..vars.count())
-        .filter(|&v| !vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Text(_)))
-        .map(|v| vars.stack(v))
-        .filter(|&slot| slot != u16::MAX)
-        .collect()
+    let mut out: Vec<u16> = Vec::new();
+    for v in (0..vars.count()).filter(|&v| !vars.is_argument(v) && vars.stack(v) != u16::MAX) {
+        match vars.tp(v).base() {
+            Type::Text(_) => out.push(vars.stack(v)),
+            Type::Tuple(elems) if vars.tuple_owns_text(v) && !stop_own_slot_off() => {
+                member_texts(elems, vars.stack(v), &mut out);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The slots of the texts of a tuple at `at` that owns them.
+fn member_texts(elems: &[Type], at: u16, out: &mut Vec<u16>) {
+    let offsets = crate::data::element_stack_offsets_in(elems, true);
+    for (e, off) in elems.iter().zip(offsets) {
+        let slot = at + off as u16;
+        match e.base() {
+            Type::Text(_) => out.push(slot),
+            Type::Tuple(inner) => member_texts(inner, slot, out),
+            _ => {}
+        }
+    }
+}
+
+/// Is `def` a generator: a function whose frame a consumer may stop before its end?
+#[must_use]
+pub fn is_generator(def: &Definition) -> bool {
+    matches!(def.returned().base(), Type::Iterator(..))
+}
+
+/// `LOFT_NO_STOP_OWN_SLOT=1`: the locals a stop releases share their slots as any other's.
+#[must_use]
+pub fn stop_own_slot_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_STOP_OWN_SLOT").is_some())
+}
+
+/// `@FR-G-Hold`, `@FR-H-FreeTwice` — the locals of a generator whose slot is theirs for the whole
+/// frame: those a stop reads to release a store, a closure or a tuple's text.  The stop does not
+/// know which blocks have ended, so a slot that served two locals would be read as the wrong one.
+#[must_use]
+pub fn stopped_slots(data: &crate::data::Data, d: u32) -> Vec<u16> {
+    if !is_generator(data.def(d)) || stop_own_slot_off() {
+        return Vec::new();
+    }
+    let def_body = data.body(d);
+    let vars = &def_body.variables();
+    let mut out = owned_store_locals(data, def_body);
+    out.extend(stopped_members(data, def_body).into_iter().map(|(v, _)| v));
+    out.extend(stopped_fn_locals(data, def_body));
+    out.extend((0..vars.count()).filter(|&v| {
+        let mut texts = Vec::new();
+        if let Type::Tuple(elems) = vars.tp(v).base()
+            && vars.tuple_owns_text(v)
+        {
+            member_texts(elems, 0, &mut texts);
+        }
+        !texts.is_empty()
+    }));
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// The locals whose stores an abandoned suspended frame frees: a heap local or an iterator that
@@ -199,12 +258,10 @@ fn cascade_on(
     if crate::env_once!(std::env::var_os("LOFT_NO_STOPPED_FRAME_CASCADE").is_some()) {
         return None;
     }
-    // A local whose scope does not hold every yield may have ended, its drop run, before the
-    // stop: a discarded value's `_discard_N` runs its hook at its statement's end, and its
-    // slot then holds a sibling scope's value.  Its routine runs only where the scope holds
-    // them all; elsewhere the release frees its store plainly, as before.
+    // What the stop reads is null where the local has ended, its drop run, before the stop, and
+    // the local's slot is its own ([`stopped_slots`]), so the routine runs on what is still held.
     let scope = def_body.variables().scope(v);
-    if !every_yield_inside(def_body.code(), scope, false) {
+    if stop_own_slot_off() && !every_yield_inside(def_body.code(), scope, false) {
         return None;
     }
     let mut found = None;

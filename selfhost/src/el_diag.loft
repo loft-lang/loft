@@ -3081,10 +3081,10 @@ fn check_number_separators(e: el::El) {
     }
     ln = e.p.line[ti] ?? 0;
     cl = e.p.col[ti] ?? 0;
-    if ln <= 0 || ln > len(e.lines) || cl <= 0 {
+    if ln <= 0 || ln > e.cur_lines_len() || cl <= 0 {
       continue;
     }
-    s = e.lines[ln - 1]!;
+    s = e.cur_line_at(ln - 1);
     n = s.size();
     pos = char_col_to_byte(s, cl);
     if pos >= n {
@@ -4064,10 +4064,11 @@ pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
   seen
 }
 
-// `Parser::check_qualifier_reach` (`@FR-F-Reach`, @C209): refuse each noted qualifier whose library its
+// `Parser::check_qualifier_reach` (`@FR-F-Reach`, @C209): each noted qualifier whose library its
 // file does not reach.  Asked after the second pass, when every file's `use`s are applied.
-pub fn check_qualifier_reach(e: el::El) {
+pub fn unreached(e: el::El) -> vector<el::QualNote> {
   said: vector<text> = [];
+  out: vector<el::QualNote> = [];
   for q in e.qualifier_reach {
     key = "{q.file}:{q.line}:{q.pos}";
     if said.contains(key) || reached_from(e, q.from).contains(q.lib) {
@@ -4077,10 +4078,10 @@ pub fn check_qualifier_reach(e: el::El) {
     own = own_module(e, q.from, q.name);
     // (A `use self::` that binds nothing was told where it stands.)
     if own && e.ambiguity_reported.contains("self-binds-nothing\t{q.from}\t{q.name}") { continue; }
-    told = qualifier_refusal(e, q.from, q.name);
-    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", told, q.file, q.line, q.pos);
+    out += [q];
   }
   e.qualifier_reach = [];
+  out
 }
 
 // Is `name` a module of the package that source `from` is a file of, which that file binds with `use self::`?
@@ -4098,12 +4099,13 @@ fn own_module_refusal(e: el::El, name: text) -> text {
   "`{name}` is this package's own module, bound by `use self::{name};` — it has no `{name}::` qualifier.\n  The short qualifier is ONE slot shared by every package in the graph, and staying out of it is what `use self::` is for — so it is withheld on purpose, not missing.\n  fix: drop the qualifier (`use self::{name};` already imports its names bare), or bind one with `use self::{name} as <alias>;` and write `<alias>::`.\n  note: an alias DOES take the shared slot, so choose a name no other package would — `{pkg}_{name}` rather than `{name}`."
 }
 
-// The refusal of qualifier `name` in the file of source `from`, which reaches no library by it.
-pub fn qualifier_refusal(e: el::El, from: integer, name: text) -> text {
-  if own_module(e, from, name) { own_module_refusal(e, name) } else { reach_refusal(name) }
+// The refusal of qualifier `name` in the file of source `from`, which reaches no library by it;
+// `declare` is what its package's manifest still has to say.
+pub fn qualifier_refusal(e: el::El, from: integer, name: text, declare: text) -> text {
+  if own_module(e, from, name) { own_module_refusal(e, name) } else { reach_refusal(name, declare) }
 }
 
 // The `@FR-F-Reach` refusal of qualifier `name`, with its cure.
-pub fn reach_refusal(name: text) -> text {
-  "`{name}::` names a library this file does not `use` — another file of the program loading it does not reach this one\n  fix: add `use {name};` to this file"
+fn reach_refusal(name: text, declare: text) -> text {
+  "`{name}::` names a library this file does not `use` — another file of the program loading it does not reach this one\n  fix: add `use {name};` to this file{declare}"
 }

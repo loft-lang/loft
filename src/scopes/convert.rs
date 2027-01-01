@@ -51,6 +51,52 @@ fn walk_unconditional(v: &Value, f: &mut impl FnMut(&Value)) {
     }
 }
 
+/// The members of a tuple local that the tuple return `v` copies into the record it answers.  The
+/// path ends there, so the release the exit places ahead of the `return` must know them: the
+/// record owns them (`@FR-H-Move`).
+fn returned_members(v: &Value, data: &Data) -> HashSet<(u16, u16)> {
+    let mut out = HashSet::default();
+    let answer = match v.unspan() {
+        Value::Return(answer) => answer.unspan(),
+        tail => tail,
+    };
+    if !matches!(answer, Value::Block(b) if b.name == "synthetic_tuple_return") {
+        return out;
+    }
+    let copy = data.def_nr("OpCopyRecord");
+    v.walk(&mut |n| {
+        let Value::Call(d, args) = n else { return };
+        match args.first().map(Value::unspan) {
+            Some(Value::TupleGet(base, idx)) if *d == copy => {
+                out.insert((*base, *idx));
+            }
+            _ => out.extend(step_list_member(*d, args, &HashMap::default(), data)),
+        }
+    });
+    out
+}
+
+/// The member of a tuple whose LIST the call `d(args)` copies whole into another place: an append
+/// or a replace names the place first and the list after it, where a record's copy names the
+/// record first.  `stash` names the members read into a temporary.  A list a generator's step
+/// minted has no buffer that carries its items' release, so its move is the member's own
+/// (`@FR-H-Move`, loft#3705).
+fn step_list_member(
+    d: u32,
+    args: &[Value],
+    stash: &HashMap<u16, (u16, u16)>,
+    data: &Data,
+) -> Option<(u16, u16)> {
+    if d != data.def_nr("OpAppendVector") && d != data.def_nr("OpReplaceVector") {
+        return None;
+    }
+    match args.get(1)?.unspan() {
+        Value::TupleGet(base, idx) => Some((*base, *idx)),
+        Value::Var(t) => stash.get(t).copied(),
+        _ => None,
+    }
+}
+
 /// The call buffer a whole-value copy of a tuple MEMBER hands the release of, where that member
 /// was minted by its own initializing call (`t = (mk(11), 1)`), or `None`.
 ///
@@ -377,7 +423,10 @@ impl Scopes<'_> {
                 }),
             );
             self.place_operand = is_place && i + 1 == bl.operators.len();
+            let around = std::mem::replace(&mut self.tuple_returned, returned_members(v, data));
+            self.tuple_returned.extend(around.iter().copied());
             let sv = self.scan(v, function, data);
+            self.tuple_returned = around;
             self.pending_fkeep = outer_fkeep;
             self.keep_build_target = outer_target;
             let loop_depth = self.loops.len();
@@ -454,12 +503,14 @@ impl Scopes<'_> {
                             Some(Value::Var(t)) => stash.get(t).copied(),
                             _ => None,
                         };
+                        let list = step_list_member(*d, args, &stash, data).filter(|(t, i)| {
+                            tuple_call_mint.get(t).and_then(|m| m.get(i)) == Some(&None)
+                        });
                         // loft#1645 — the same move of a tuple bound OUTSIDE this block, with no
                         // loop between: it runs on some paths only, so it takes a per-path flag.
                         if whole_move
-                            && *d == copy_d
-                            && args.len() >= 3
-                            && let Some(member) = member
+                            && let Some(member) =
+                                list.or(member.filter(|_| *d == copy_d && args.len() >= 3))
                             && !certain.contains_key(&member.0)
                             && tuple_depth.get(&member.0) == Some(&loop_depth)
                             && tuple_call_mint
@@ -485,6 +536,11 @@ impl Scopes<'_> {
                             {
                                 sole_moved.push(member);
                             }
+                        }
+                        if let Some(member) = list
+                            && certain.contains_key(&member.0)
+                        {
+                            sole_moved.push(member);
                         }
                         // A VECTOR member is copied by an append into the copy's own backing, and
                         // its elements' release moves from the member's backing the same way,

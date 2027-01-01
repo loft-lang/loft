@@ -180,7 +180,7 @@ error: assertion failed: n must be positive
   |
 2 | fn mk<T>(x: T, k: integer) -> Box<T> { Box { v: x, n: k } }
   | ^
-  in fn i_4text_n_mk() ← called from
+  in fn mk() ← called from
         fn main()
 === assert_eq_reports_both_sides_and_halts_at_the_call_site
 fn main() {
@@ -195,7 +195,7 @@ error: assertion failed: math is broken: got 4, want 5
   |
 3 |   assert_eq(2 + 2, 5, "math is broken");
   | ^
-  in fn i_7integer_n_assert_eq() ← called from
+  in fn assert_eq() ← called from
         fn main()
 === assert_eq_without_a_label_reports_the_two_values_alone
 fn main() {
@@ -207,7 +207,7 @@ error: assertion failed: got 7, want 9
   |
 2 |   assert_eq(7, 9);
   | ^
-  in fn i_7integer_n_assert_eq() ← called from
+  in fn assert_eq() ← called from
         fn main()
 === assert_ne_names_the_shared_value
 fn main() {
@@ -219,7 +219,7 @@ error: assertion failed: must differ: both sides are 5
   |
 2 |   assert_ne(5, 5, "must differ");
   | ^
-  in fn i_7integer_n_assert_ne() ← called from
+  in fn assert_ne() ← called from
         fn main()
 === divide_by_zero_with_nullable_rescue_does_not_raise
 fn main() {

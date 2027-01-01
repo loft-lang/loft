@@ -14,7 +14,7 @@
 //!
 //! A call through a function value is handed no buffer, so its bind gets a producer here
 //! (loft#2984): `q = a(1)` is written `q = { __ref_p2_N = a(1); __ref_p2_N }`, the shape the parser
-//! gives such a bind of a local that borrows elsewhere.  Bound bare, `q` owned the store and its
+//! gives such a bind of a local that borrows elsewhere.  So does a generator's step (loft#3705).  Bound bare, `q` owned the store and its
 //! elements' hooks were run by nobody.
 
 //!
@@ -163,7 +163,7 @@ impl Arms<'_> {
         }
         if let Value::Set(q, value) = n
             && self.asks(*q)
-            && self.data.answers_own_list(value)
+            && makes_own_list(self.data, value)
         {
             let w = owned_value_call(&mut self.vars, *q, value);
             self.minted.push(w);
@@ -348,7 +348,7 @@ impl Sink<'_> {
     /// Write `n`, the value of an arm, as the statement that binds it.
     fn arm(&mut self, n: &mut Value) -> bool {
         let n = n.unspan_mut();
-        let value_call = self.data.answers_own_list(n);
+        let value_call = makes_own_list(self.data, n);
         match n {
             // What a `??` already bound, or `q` itself: the arm keeps it.
             Value::Var(v) if *v == self.q => *n = Value::Insert(Vec::new()),
@@ -409,7 +409,7 @@ impl Sink<'_> {
             [first, last] if bl.name == crate::parser::Parser::JOIN_ARM_OWNER => {
                 match (first.unspan(), last.unspan()) {
                     (Value::Set(w, call), Value::Var(t))
-                        if w == t && self.data.answers_own_list(call) =>
+                        if w == t && makes_own_list(self.data, call) =>
                     {
                         Some(*w)
                     }
@@ -463,7 +463,7 @@ impl Sink<'_> {
         // The subject's call fills a producer as an arm's does (loft#3133): uncounted, a literal
         // default was the only one, and the branch was left bound as one value.
         if let Some(Value::Set(_, subject)) = bl.operators.first_mut().map(Value::unspan_mut) {
-            if self.data.answers_own_list(subject) {
+            if makes_own_list(self.data, subject) {
                 let w = owned_value_call(self.vars, self.q, subject);
                 self.minted.push(w);
                 self.calls = true;
@@ -483,6 +483,20 @@ impl Sink<'_> {
             self.producers.push(producer);
         }
     }
+}
+
+/// [`Data::answers_own_list`] for the value of a local that holds a list: a generator's step hands
+/// one over too (`@FR-G-Own`), in a store that no buffer names.
+fn makes_own_list(data: &Data, n: &Value) -> bool {
+    data.answers_own_list(n)
+        || matches!(n.unspan(), Value::Call(d, _) if *d == data.def_nr("OpCoroutineNext"))
+            && !step_list_hook_off()
+}
+
+/// `LOFT_NO_STEP_LIST_HOOK=1`: a list a generator hands over is bound bare, and its items' hooks
+/// are run by nobody.
+pub(super) fn step_list_hook_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_STEP_LIST_HOOK").is_some())
 }
 
 /// `LOFT_NO_OWNED_LIST=1` ([`Data::answers_unnamed_list`]) switches the element's half off too.

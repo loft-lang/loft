@@ -31,12 +31,14 @@ use crate::variables::Function;
 /// What the scan knows about a tuple's members when it releases them: which the tuple's latest
 /// assignment minted (`Scopes::tuple_call_mint`), which buffers a copy took the release from
 /// (`Scopes::drop_transferred`), and which members a move in an arm may have taken
-/// (`Scopes::tuple_moved`).  `NONE` knows nothing: the bare release.
+/// (`Scopes::tuple_moved`), and which the `return` around the release hands to the caller
+/// (`Scopes::tuple_returned`).  `NONE` knows nothing: the bare release.
 #[derive(Clone, Copy)]
 pub(super) struct MemberFacts<'a> {
     pub(super) call_mints: Option<&'a HashMap<u16, Option<u16>>>,
     pub(super) handed: Option<&'a HashSet<u16>>,
     pub(super) moved: Option<&'a HashMap<(u16, u16), u16>>,
+    pub(super) returned: Option<&'a HashSet<(u16, u16)>>,
     pub(super) claimants: Option<&'a HashMap<(u16, u16), Vec<u16>>>,
 }
 
@@ -45,6 +47,7 @@ impl MemberFacts<'_> {
         call_mints: None,
         handed: None,
         moved: None,
+        returned: None,
         claimants: None,
     };
 }
@@ -78,6 +81,28 @@ pub(super) fn tuple_text_member_frees(
         .collect()
 }
 
+/// `@FR-G-Hold` — a generator may be stopped at a later yield, and the stop releases what the
+/// members of its tuples name (`gen_facts::stopped_members`): each member that `frees` releases is
+/// null from there on, as `OpFreeRef(x)` leaves a local.  `LOFT_NO_STOP_OWN_SLOT=1` writes none.
+pub(super) fn nulled_members(frees: &[Value], data: &Data) -> Vec<Value> {
+    if crate::gen_facts::stop_own_slot_off() {
+        return Vec::new();
+    }
+    let (free_ref, null) = (data.def_nr("OpFreeRef"), data.def_nr("OpNullRefSentinel"));
+    frees
+        .iter()
+        .filter_map(|f| match f {
+            Value::Call(d, args) if *d == free_ref => match args.as_slice() {
+                [Value::TupleGet(v, i)] => {
+                    Some(Value::TuplePut(*v, *i, Box::new(Value::Call(null, vec![]))))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn tuple_owned_elem_frees(
     elems: &[Type],
     v: u16,
@@ -90,6 +115,7 @@ pub(super) fn tuple_owned_elem_frees(
         call_mints,
         handed,
         moved,
+        returned,
         claimants,
     } = facts;
     let mut out = Vec::new();
@@ -145,9 +171,13 @@ pub(super) fn tuple_owned_elem_frees(
             let elem = || Value::TupleGet(v, idx as u16);
             // A member whose release a copy took (`call_minted_member_handoff`) keeps its free
             // and loses only the hook: the copy is the member's owner now.
-            let handed_off = buf.is_some_and(|b| handed.is_some_and(|h| h.contains(&b)));
-            if !handed_off && let Some(d) = elems[idx].base().heap_def_nr() {
-                let cascade = data.drop_cascade_nr(d);
+            let handed_off = buf.is_some_and(|b| handed.is_some_and(|h| h.contains(&b)))
+                || returned.is_some_and(|r| r.contains(&(v, idx as u16)));
+            // A list a step minted has no buffer to run its items' hooks; one a call answered does.
+            let list = elems[idx].base().heap_def_nr().is_none();
+            if !handed_off && (!list || (buf.is_none() && !super::arm_binds::step_list_hook_off()))
+            {
+                let cascade = data.release_cascade_nr(&elems[idx]);
                 if cascade != u32::MAX {
                     let hook = v_if(
                         Value::Call(data.def_nr("OpConvBoolFromRef"), vec![elem()]),
@@ -155,10 +185,14 @@ pub(super) fn tuple_owned_elem_frees(
                         Value::Null,
                     );
                     // A move written in an arm took the hook on the path that ran it (loft#1645).
-                    out.push(match moved.and_then(|m| m.get(&(v, idx as u16))) {
-                        Some(&flag) => v_if(Value::Var(flag), Value::Null, hook),
-                        None => hook,
-                    });
+                    // The next pass of a loop gives the member a value of its own.
+                    match moved.and_then(|m| m.get(&(v, idx as u16))) {
+                        Some(&flag) => {
+                            out.push(v_if(Value::Var(flag), Value::Null, hook));
+                            out.push(v_set(flag, Value::Boolean(false)));
+                        }
+                        None => out.push(hook),
+                    }
                 }
             }
             // Any OTHER claimant (a loop's later bind) is retired where it names this store.

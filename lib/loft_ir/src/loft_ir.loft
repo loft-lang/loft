@@ -40,3 +40,4 @@ use lazy_facts;
 use type_json;
 use borrow_reach;
 use yield_hand;
+use function_values;

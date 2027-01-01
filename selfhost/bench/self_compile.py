@@ -59,12 +59,8 @@ STAGE_LIBS = [
     "--lib", "lib/loft_cgen/src",
 ]
 
-TOOLS = {
-    "cgen": ("selfhost/front/cgen.loft", CGEN_LIBS),
-    "lil_vm": ("selfhost/bench/lil_vm.loft", STAGE_LIBS),
-    "lil_middle": ("selfhost/bench/lil_middle.loft", STAGE_LIBS),
-    "lil_elab": ("selfhost/bench/lil_elab.loft", STAGE_LIBS),
-}
+TOOLS = {name: (scratch.tools()[name]["source"], STAGE_LIBS if name in scratch.STAGES else CGEN_LIBS)
+         for name in scratch.workflow_builds()}
 
 CORPUS_SCRIPTS = [
     ("01-integers", "tests/scripts/01-integers.loft"),
@@ -287,7 +283,7 @@ def prove_tool(tool, args, base_env, suite_dir):
         verdict_cache.ensure_std_store(ROOT, loft_bin, env, std_store)
 
         built = {}
-        for t in ("lil_elab", "lil_middle", "lil_vm", "cgen"):
+        for t in TOOLS:
             built[t] = scratch.build_tool(ROOT, loft_bin, t, env)
 
         elab = built["lil_elab"]

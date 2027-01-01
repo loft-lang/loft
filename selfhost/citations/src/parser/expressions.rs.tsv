@@ -3,7 +3,6 @@ port	selfhost/src/el_constant_place.loft
 port	selfhost/src/el_binder_refusal.loft
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_buffer_exits.loft
-port	selfhost/src/scope_buffer_exits.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_assign_link.loft
 port	selfhost/src/el_ex_base.loft
@@ -17,7 +16,6 @@ port	selfhost/src/el_fn_sources.loft
 port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_keyed_assign.loft
 port	selfhost/src/el_refhome.loft
-port	selfhost/src/scope_refhome.loft
 port	selfhost/src/el_ex_frame_release.loft
 port	selfhost/src/el_diag.loft
 port	selfhost/src/el_ex_place_write.loft
@@ -93,3 +91,4 @@ registered	loft#1557	The port builds a destructured record member into a work re
 registered	loft#959	The port refuses a destructure whose arity does not match before lowering it, in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#3370	The port reads the type of the rebuilt tuple in `converted_tuple_type`.	selfhost/src/el_ex_closure.loft
+registered	loft#3328	The port marks the null where it writes a captured list (`plain_capture_write`).	selfhost/src/el_ex_closure.loft

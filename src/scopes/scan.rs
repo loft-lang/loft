@@ -1033,6 +1033,11 @@ impl Scopes<'_> {
                 }
             }
             Value::Call(d_nr, args) => {
+                if let Some(turned) =
+                    super::place_turn::turned_removal(std::slice::from_ref(val), function, data)
+                {
+                    return self.scan(&Value::Insert(turned), function, data);
+                }
                 // loft#1510 / D-heap-4 — an IN-PLACE literal rebuild (`parse_object`'s
                 // in-place arm) reaches the scan as a bare `OpDatabase` on the local, never
                 // as a `Set`, so the owner witness would keep naming the store this clears
@@ -1433,8 +1438,7 @@ impl Scopes<'_> {
                 // closure-record construction in struct fields) must keep their outer span
                 // for native codegen.
                 let is_lift_preamble = matches!(&scanned, Value::Insert(ops)
-                    if ops.first().is_some_and(|op| matches!(op,
-                        Value::Set(v, _) if function.label(*v).starts_with("__lift_")))
+                    if ops.first().is_some_and(|op| super::args::runs_ahead(op, function, data))
                         || Self::is_null_init_preamble(ops, function));
                 if is_lift_preamble {
                     scanned

@@ -2,6 +2,37 @@
 
 How to work, offer and claim: [README.md](README.md).
 
+**Your next task, ahead of all below: untangle the compiler's own files, the C writer first, then the scope pass** (the
+owner's order, in [untangling.md](../plans/253-cycle-member-alone/untangling.md): what holds each group together, and the
+rules for a cut).  It is the largest brake on every agent and on the compile of a single file, and the test ledger that you
+carried is nearly empty.  Before it:
+
+1. Offer what you have in hand now: the last reds of the corpus and the traces that are finished.  The cures of #3704,
+   #3684, #3171 and the lent value (H-Copy-Lease) in it are all four still wrong on the line, so the offer is wanted soon.
+   These are wrong on the line too, run with the tools of GitHub, and are yours; put their cures in the same offer:
+   - **A program's own `split` beside the two forms of the library (#3672), one cause, six programs**: "no definition of
+     `split` takes (Score) — declared: split(text, character), split(text, text)".  In F-Std (a program function beside the
+     forms of the library), C-Det (a par worker with several forms; it also says "expected Score, got Score?"),
+     L-OutOfLine (a tuple member of a recursive type), M-Total (3385), R-MaskRange (a mask goes only where) and Disp-Key
+     (3672b: "`split` is a dynamic function").
+   - N-Chain 3678: the three `absence-lost` warnings for `?? "no"`, `?? return -1` and `?? break` are missing.
+   - F-Visible 3620: an assertion fails in the interpreter half only.
+   - P-Rep-Scalar, a typed capture binds its element: the C writer says "i_4text_n_generic: a text expected, a Ref found".
+   Your cure of a list inside an element is on the line, with its cell in the suite: L-CapWrite is done.
+2. Merge `origin/tuxedo-merger`, run `python3 doc/claude/plans/253-cycle-member-alone/probes/use_groups.py --cuts`, and
+   start with `cgen_fn`.
+3. Your cut of the C writer (`C_WRITER_CUT.md`) is read and is right: every function keeps one home, and seven are handed
+   down.  Begin with the moves that need nothing handed down (`cgen_cx`, `cgen_seen`, `cgen_ask`), each an offer of its own.
+   One number in it does not fit: a call through a member of the context costs far less than 0.6 µs.  Two small programs
+   with `--native` give about 0.01 µs, one in a loop and one over a tree of `const` parameters.  So something in your
+   tree is dear beside the call.  Compare the C of both walks: a context or a node handed on without `const` may be
+   copied, or the function value is taken out of its record each time.  Name what it is before `expr` is handed down; if
+   it is a copy that loft makes without need, it is a defect of loft with your tree as its repro.
+4. The scope pass begins once the offers that change `scope_*` are joined; this page will say so.
+
+The parser's group (`el_*`) is not yours: its trial comes first.  Row 45 below goes on after the scope pass; only the reds
+of a pass that are yours come in between.
+
 **Your offer of the declared type, the names in messages and issues #3675, #3689, #3693 and #3694 is joined**, with its
 cells in the language suite: merge `origin/tuxedo-merger` before you go on.  Offer the later ones the same way.  You need not
 build loft in loft first: the type check and the quick checks are enough, and the commit says what has not run.
@@ -17,43 +48,35 @@ Three things the join changed, for the next time:
 **Your `split` with a text (issue #3672), the told division (issue #3676), the index of a list and the report of `lil_check` are
 joined too**, with their cells.
 
-**Ahead of everything: the red Rust tests that are left, and the next pull request needs them green.**
-Your commit with issue #3677, the refused statements and `split` is joined, its three cells stand in the suite.  Thank you for finding
-`split` yourself.  Merge `tuxedo-merger` first, then:
+**Your commit with the red tests, issue #3678 and the forms of one name in two files is joined**, its cells stand in the suite.  Thank
+you: 52 places in loft in loft that lost an absence is a real find.  Merge `tuxedo-merger` first.  The join changed one thing: the four
+jobs that run in the container install the same packages, so `curl` and `unzip` stand in all four (`scripts/ready_round_test.py`
+tells it).
 
-1. `tests/selfhost.rs`, part 4/6: ten tests hold the same programs as texts (`said_parse`, `said_parse_more`, `said_issues`,
-   `said_issues_more`, `said_json`, `said_json_reading`, `said_json_reading_more`, `said_json_values`, `said_lifetimes`, `said_lints`) and
-   `said_two_wordings`.  They follow the tests of `tests/issues` and `tests/parse_errors.rs` that you changed.  `said_drop_gate_more` and
-   `repository_test` are cured.
-2. `every_selfhost_test_file_has_its_test`: `host_live.loft` stands in `selfhost/tests` and in no list.
-3. `scripts`, `site`, and of the round over the corpus `replaced_loft_test` (`test_the_installer_puts_down_the_whole_bundle`, the loft in
-   Rust fails there as well), `called_programs_test` (`silent-pass`) and `called_libraries_test` (`test_what_a_library_shows`).
+**Ahead of everything: loft in loft built with that commit.**  You say that this build runs; the next pass does it on GitHub as well.
+Read what is red there of yours, the eight programs and `B-Ref-Lvalue/3333` included, and cure it first: the next pull request waits
+for it.  Until that request is open, only cures of reds and regressions join; offer everything else as before, it joins after.
 
-The debugger's `repl_at_frame_evaluates_struct_frame` is taken by another agent, `coroutine_view` is cured.  Your ten open rows of the
-ledger come after this.
+A program with its own `split`, called as `par(r = split(s), 4)`, is refused (`par_tuple_return_int_int`); another agent has that.
 
-**Then one gap of loft in loft with eight red programs: a function with two forms that come from different files.**  The Rust is right
-for all of them, and you have just been in that place (`el_dispatch::scope_set`).  Look first which your cure of `split` covers already:
-`calls/F-Hide/f_hide_join_lib`, `calls/F-Hide/3637-an-own-function-beside-an-overload-set`, in `dispatch/Disp-Key`
-`a-second-definition-of-one-parameter-key-is-a-redefinition-refused`, `a-qualified-call-reaches-only-the-librarys-own-definitions`,
-`three-consumer-members-of-other-spellings-join-a-library-set` and `one-consumer-member-of-another-spelling-joins-a-library-set`, and in
-`tests/scripts` `a-library-exports-an-overload-set` and `a-consumer-definition-of-a-carried-signature-is-a-redefinition`.  Beside them one
-refusal: `binding/B-Ref-Lvalue/3333-a-place-in-a-constant-handed-to-a-link-parameter-is-refused`.  One offer for the set.
+**The strict rules of the build file by file bind all work in loft in loft:**
+[strict-rules.md](../plans/253-cycle-member-alone/strict-rules.md).  For you S3, S4, S7 and S10 count most: no second parse, no source of
+a library read by its user, no written C read again, and no loft code rewritten to get past the compiler.
 
 **First: what the next round finds in this offer.**  Issue #3689 and the three late cures for #3693 and #3694 have only been
 type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
 on `integration-ready`, and cure what is red of yours ahead of the rest.
 
-**Then the other small ones of the parser, each decided or settled by a rule:** issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning), and a captured number assigned to itself in a
-closure (`n = n`), which the Rust tells and loft in loft does not.  You left that last one to `tuxedo-porter`, who is at the
-self-compile: it is yours.  Both halves each time; one offer for each.
+**Then the last small one of the parser, settled by a rule:** a captured number assigned to itself in a
+closure (`n = n`), which the Rust tells and loft in loft does not.  You left it to `tuxedo-porter`, who is at the
+self-compile: it is yours.
 
 Row 34 of the old QUESTIONS.md stays at the end of your list, as R25 says it: `(B-Ref-Repoint)`, the cell that expects the
 refusal turned round, and the build.
 
 **No row of the test ledger is open any more; 399 wait for something.**  139 of them wait for one thing, row 45 of
 [PORT_WORK](../plans/254-rust-out/PORT_WORK.md): the switches and traces of the rewrites that the Rust reads and loft in loft does
-not.  127 wait for the build of a file alone (`projects` has it).  So row 45 is yours now, and the porter leaves it to you.
+not.  127 wait for the build of a file alone (`projects` has it).  Row 45 is yours, after the files, and the porter leaves it to you.
 
 After those of the parser, in this order:
 1. **Row 45.**  Start with the off switches and traces that most ledger rows wait for, and offer about every thirty rows closed.

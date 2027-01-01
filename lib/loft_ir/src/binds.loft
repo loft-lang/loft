@@ -468,6 +468,21 @@ pub fn is_mirror(f: ir::Function, v: integer) -> boolean {
   in_range(f, v) && own::var_label(f, v).starts_with("_") && f.variables[v]!.name.starts_with(MIRROR_PREFIX)
 }
 
+// The prefix of the local that owns a closure made for a name that may hold the caller's
+// (`scope_made_closures`).
+pub OWNER_PREFIX = "__madefn_";
+
+// Is `v` the owner of a closure made for a name that may hold the caller's?  The parser gives one to an arm of a
+// choice that makes its closure (`arm closure n:1:0`).
+pub fn is_closure_owner(f: ir::Function, v: integer) -> boolean {
+  if !in_range(f, v) || f.variables[v]!.argument {
+    return false;
+  }
+  nm = f.variables[v]!.name;
+  arm = nm.starts_with("arm closure ") && !nm.starts_with("arm closure of ") && !nm.starts_with("arm closure first ");
+  arm || own::var_label(f, v).starts_with(OWNER_PREFIX)
+}
+
 // `@FR-F-ParamValue` (@C198): a value-struct
 // parameter's shadow, `__tp_<name>` of a record type beside the argument `<name>`: the
 // parameter's value under another name, no compiler temporary.  (The image carries no
@@ -4174,8 +4189,21 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   if rb.free == "stash" && rb.arm == "R3" && s1_buffer_call(b, v, value) {
     rb.free = "none";
   }
+  // `@FR-H-FreeTwice` — a block that ends in `v` itself answers the store `v` holds there, and a
+  // bind of `v` inside it released what that bind displaced: this one displaces nothing.
+  if rb.free == "stash" && rb.arm == "R3" && ends_in_itself(v, value) && env_variable("LOFT_OWN_ANSWER_STASH") == null {
+    rb.free = "none";
+  }
   rb.fresh = recompute_fresh(rb);
   rb
+}
+
+// Does `value` end in `v` itself?
+fn ends_in_itself(v: integer, value: ir::Node) -> boolean {
+  match delivered_tail(value) {
+    NdVar { n } => n == v,
+    _ => false,
+  }
 }
 
 // Is `value` a call handed `v` at its hidden return buffer, whose callee answers that buffer on

@@ -1038,12 +1038,15 @@ impl Parser {
                     } else if let Some(pkg) = self.method_provider(&field) {
                         // loft#2393 — a library provides the method, and nothing loaded it:
                         // the file declares a method of that name itself (which keeps the
-                        // trigger from firing), or it manages its libraries by hand.
+                        // trigger from firing), it manages its libraries by hand, or its
+                        // package does not declare that one.
+                        let file = self.lexer.pos().file;
+                        let declare = self.declare_too(file.as_str(), &pkg);
                         diagnostic!(
                             self.lexer,
                             Level::Error,
                             "{} has no method `{field}` — the library `{pkg}` provides a \
-                             `{field}` method: write `use {pkg}::*;` to use it",
+                             `{field}` method: write `use {pkg}::*;` to use it{declare}",
                             t.source_name(&self.data)
                         );
                     } else if has_free_hint {
@@ -1284,6 +1287,7 @@ impl Parser {
                 t = t.depending(*nr);
             }
             *code = self.get_field(dnr, fnr, code.clone());
+            self.member_read = Some((dnr, fnr));
             self.refuse_kept_field_closure(dnr, fnr, &t);
             // Plan-07 phase 4h — count this read for the
             // `not null` field-reminder hint.  Skip stdlib (the
