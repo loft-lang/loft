@@ -507,7 +507,8 @@ fn instance_stub(stub: &Definition) -> bool {
 }
 
 /// The template generic instance `d` was made from (`i_<LEN><bindings>_<template>`, a
-/// library's template with `@<library>` in its bindings), or `u32::MAX`.
+/// library's template with `@<library>` in its bindings, a program's of a standard library's name
+/// with `@` alone), or `u32::MAX`.
 fn instance_template(data: &Data, d: u32) -> u32 {
     let Some(k) = Data::split_key(data.def(d).name()) else {
         return u32::MAX;
@@ -523,7 +524,13 @@ fn instance_template(data: &Data, d: u32) -> u32 {
                         def.source,
                         crate::data::STD_SOURCE | crate::data::MAIN_SOURCE
                     ),
-                    |l| data.source_label(def.source) == l,
+                    |l| {
+                        if def.source == crate::data::MAIN_SOURCE {
+                            l.is_empty()
+                        } else {
+                            data.source_label(def.source) == l
+                        }
+                    },
                 )
         })
         .unwrap_or(u32::MAX)

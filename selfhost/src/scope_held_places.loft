@@ -639,6 +639,20 @@ fn presence_test(b: ir::Bundle, bl: ir::Block, at: integer) -> ir::Node? {
   null
 }
 
+// port: runs_ahead — what a nested operand put ahead of its value: the bind of a lift, or the test
+// `presence_test` makes.  Left inside its operand, it runs after the operands before it took their
+// places (`@FR-E-Left`).
+pub fn runs_ahead(b: ir::Bundle, f: ir::Function, op: ir::Node) -> boolean {
+  match scope_fn::unspan(op) {
+    NdSet { var } => scope_fn::fn_label(f, var).starts_with("__lift_"),
+    NdIf { t, f: e } => scope_fn::unspan(e) is NdNull && match scope_fn::unspan(t) {
+      NdCall { def_nr } => b.data.definitions[def_nr]!.name == "n_panic",
+      _ => false
+    },
+    _ => false
+  }
+}
+
 // port: unchecked — `place` with the element itself for each `!` that was tested ahead of it.
 fn unchecked(b: ir::Bundle, place: ir::Node) -> ir::Node {
   match scope_fn::unspan(place) {

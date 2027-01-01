@@ -98,7 +98,7 @@ fn halts_on_null(x: Cx, stmt: ir::Node, ncr: integer) -> boolean {
         _ => false,
       };
       panics = match loop_shape::unspan(arm_value(t)) {
-        NdCall { def_nr: p, args: _ } => cgen_fn::def_name(x.b, p) == "n_panic",
+        NdCall { def_nr: p, args: _ } => p >= 0 && p < len(x.b.data.definitions) && cgen_names::runtime_name(x.b, p) == "n_panic",
         _ => false,
       };
       nothing_else = (loop_shape::unspan(arm_value(f)) is NdNull) || match loop_shape::unspan(f) {
