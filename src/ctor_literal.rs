@@ -22,7 +22,8 @@
 //! nothing they read can change), or a vector literal of such elements, or a vector variable;
 //! when the call DECLARES its target (the target's only assignment, never read by an
 //! argument); and when the call's pooled return buffer is used by nothing else — its prep,
-//! its frees.  The prep goes, and the target's free that skipped the buffer frees the target.
+//! its frees.  The body must release the target, as the buffer holds nothing any more.  The
+//! prep goes, and the target's free that skipped the buffer frees the target.
 //! `LOFT_NO_CTOR_LITERAL=1` keeps every call; `LOFT_TRACE_CTOR_LITERAL=1` names each
 //! rewritten call and each declined constructor.
 use crate::ctor_shape::{Ctor, admit, is_var, literal, mentions, name, runs, scalar_expr};
@@ -213,6 +214,17 @@ fn buffer_only_pooled(data: &Data, body: &Value, buf: u16, target: u16) -> bool 
     let mut ok = true;
     walk(data, body, buf, target, &mut calls, &mut ok);
     ok && calls == 1
+}
+
+/// `@FR-O-Complete` — does `body` release `target`, by its own free or by the one that skips
+/// `buf`?  A record written in place has no other holder.
+fn releases_target(data: &Data, body: &Value, buf: u16, target: u16) -> bool {
+    body.any_node(&mut |n| {
+        matches!(n, Value::Call(op, args)
+        if args.first().is_some_and(|a| is_var(a, target))
+            && crate::opt::writes::RECORD_FREE_OPS.contains(&name(data, *op))
+            && args[1..].iter().all(|a| is_var(a, buf)))
+    })
 }
 
 /// `if OpRefIsNull(buf) { OpDatabase(buf, tp) } else OpClear(buf, tp)` — the scope pass's
@@ -416,6 +428,8 @@ fn admitted_sites(
                 Some("the target is not a plain record local")
             } else if !buffer_only_pooled(data, body, site.buf, site.target) {
                 Some("the return buffer is used elsewhere")
+            } else if !releases_target(data, body, site.buf, site.target) {
+                Some("nothing releases the target")
             } else {
                 None
             };

@@ -272,10 +272,10 @@ fn is_told(b: ir::Bundle, variants: vector<integer>, t: ir::TypeT, types: vector
 }
 
 // Fills `mask`, from `from` on, with the parameters each function of the program tells from a copy:
-// one sum for each circle of calls, callees first.
+// one sum for each circle of calls, callees first.  A function made after `mask` was sized has no place in it.
 pub fn fill(b: ir::Bundle, mask: vector<integer>, from: integer) {
   s = sites_of(b);
-  nd = len(b.data.definitions);
+  nd = len(mask) - from;
   starts: vector<integer> = [];
   callees: vector<integer> = [];
   own_starts: vector<integer> = [];
@@ -296,7 +296,9 @@ pub fn fill(b: ir::Bundle, mask: vector<integer>, from: integer) {
       told = Told { types: [], called: [] };
       body = &b.data.bodies[d]!;
       read(b, s, body.code[0]!, body.variables, told);
-      callees += told.called;
+      for c in told.called {
+        if c < nd { callees += [c]; } else { give(b, c, made_since(b, c), told.types); }
+      }
       own_types += told.types;
     }
   }

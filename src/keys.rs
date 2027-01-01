@@ -3250,6 +3250,8 @@ pub fn element_in_place_enabled() -> bool {
 /// covers the literal's PARTS (loft#1657): a part that hands the destination to a call that
 /// may write it is evaluated into a temp against the destination itself, where without it the
 /// call is handed the read snapshot and its element is lost (`v += [f(v)]`).
+/// And it covers a literal whose calls add to its list by another name: without it each
+/// element is written as its own value is known.
 #[must_use]
 pub fn append_staging_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
