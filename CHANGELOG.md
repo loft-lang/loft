@@ -1348,6 +1348,9 @@ still a copy, and so is every item beside it (loft#3171).
 Where `q` is only read, and nothing that runs meanwhile can change what it was bound to, the record is now
 read where it lies.  Everywhere else `q` is its own copy, as before (loft#3683).
 
+**A file read out of a field has its own position.**  After `g = h.f`, a read through `h.f` moved `g` along, so the next read
+of `g` skipped what the other had read.  Each copy of a file reads on from where it stands itself (loft#3707).
+
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
 element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
