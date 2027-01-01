@@ -6851,6 +6851,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // An element whose own field values make the calls that may change the list is staged:
         // the values are taken, in source order, before the first element is made.
         let named_elsewhere = !self.first_pass
+            && crate::keys::append_staging_enabled()
             && self.written_by_another_name(vec, val, is_var, is_field, &in_t, &res);
         self.stage_before_elements = named_elsewhere && !self.assign_replaces && {
             let root = if is_field {

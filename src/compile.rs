@@ -152,6 +152,12 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/tail_self");
     crate::opt::tail_self::rewrite_program(data);
     laps.lap("tail_self");
+    // `@FR-R-CtorLiteral` — a constructor's call is its literal, after the leaf inlining
+    // that leaves a constructor's scalar fields as operator expressions.  Before the buffer
+    // guards: the guard over the call's answer is the release the written record gets.
+    crate::timeout::checkpoint_phase("close/ctor_literal");
+    crate::ctor_literal::rewrite_program(data, database);
+    laps.lap("ctor_literal");
     // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one
     // answer; after the rewrites that inline a call or reshape a body.
     crate::timeout::checkpoint_phase("close/buffer_guards");
@@ -180,11 +186,6 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/exp_pow");
     crate::exp_pow::rewrite_program(data);
     laps.lap("exp_pow");
-    // `@FR-R-CtorLiteral` — a constructor's call is its literal, after the leaf inlining
-    // that leaves a constructor's scalar fields as operator expressions.
-    crate::timeout::checkpoint_phase("close/ctor_literal");
-    crate::ctor_literal::rewrite_program(data, database);
-    laps.lap("ctor_literal");
     // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at
     // the push.  Before the forward walk, which reshapes the walks it matches.
     crate::timeout::checkpoint_phase("close/stream");
