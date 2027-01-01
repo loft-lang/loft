@@ -132,7 +132,7 @@ fn bound_after(node: &Value, v: u16, bound: bool, early: &mut bool) -> (bool, bo
 
 /// Is `v` a capture that views a heap place?  A scalar and a `text` one hold their value.
 pub(super) fn views_a_place(function: &Function, v: u16) -> bool {
-    (function.pattern_captures.contains(&v) || function.label(v).starts_with("_mv_"))
+    function.is_capture(v)
         && matches!(
             function.tp(v).base(),
             Type::Reference(..)
@@ -435,25 +435,28 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     let removed = super::disturbance::removed_params_map(data);
     let disturbed = crate::keys::callee_disturb_enabled()
         .then(|| super::disturbance::nulled_params_map(data, Some(database)));
-    let mut plans: Vec<(u32, CaptureKeeps)> = Vec::new();
+    let mut plans: Vec<(u32, CaptureKeeps, Option<Function>)> = Vec::new();
     for d in candidates {
         crate::data::checkpoint_def("parse/reshape-refusals/capture-keeps", data, d);
+        let named = NamedCaptures::write(data, database, d);
         let def = data.def(d);
         let def_body = data.body(d);
+        let vars = named.as_ref().map_or(&def_body.variables, |n| &n.vars);
         let found = ViewWalk::capture_keeps(
             &def_body.code,
-            &def_body.variables,
+            vars,
             data,
             &removed,
             disturbed.as_ref(),
             database,
             def.position.line,
         );
+        let names = named.map(|n| n.put_back(data, d));
         if !found.confirmed.is_empty() || !found.past.is_empty() || !found.grouped.is_empty() {
-            plans.push((d, found));
+            plans.push((d, found, names));
         }
     }
-    for (d, mut found) in plans {
+    for (d, mut found, names) in plans {
         let mut plan = write_through_places(data, d, &found);
         if !found.past.is_empty() {
             let past = found.past.iter().copied().collect();
@@ -461,7 +464,8 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
             drop_write_backs(&mut data.bodies[d as usize].code, &past, &mut dropped);
             found.written(&dropped);
         }
-        report_kept(data, d, &found.noted);
+        let vars = names.as_ref().unwrap_or(&data.body(d).variables);
+        report_kept(data, d, vars, &found.noted);
         if !found.grouped.is_empty() {
             let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
             let vars = &data.bodies[d as usize].variables;
@@ -474,10 +478,114 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     }
 }
 
+/// `@FR-L-CapWrite` — a closure's body while the walk reads it: what it captured is read off the
+/// closure's record (`OpGetDbRef(__closure, off)`), and the walk follows a place to a VARIABLE.  So
+/// each captured one stands there by its own name, and so does a temp the lowering reads it into
+/// (a `match`'s subject, what a `&` parameter is handed), which is that variable and no place
+/// inside it.  A node changes where it is, and back.
+struct NamedCaptures {
+    vars: Function,
+    closure: u16,
+    /// The variable and the offset in the record of each captured one.
+    captured: Vec<(u16, i32)>,
+    /// The nodes that named such a temp, each with that temp.
+    temps: HashMap<*const Value, u16>,
+}
+
+impl NamedCaptures {
+    /// `None` where `d` is no closure, or reads nothing it captured.
+    fn write(data: &mut Data, database: &crate::database::Stores, d: u32) -> Option<Self> {
+        let closure = super::disturbance::closure_param(&data.body(d).variables)?;
+        let record = data.def(data.def(d).closure_record());
+        let fields: Vec<(i32, String, Type)> = (0u16..)
+            .zip(record.attributes())
+            .map(|(i, a)| {
+                let at = database.field_position(record.known_type(), i);
+                (i32::from(at), a.name.clone(), a.typedef.clone())
+            })
+            .collect();
+        let mut vars = Function::copy(&data.body(d).variables);
+        let mut captured: Vec<(u16, i32)> = Vec::new();
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        super::disturbance::name_captures(&mut code, closure, data, &mut |off| {
+            if let Some(&(v, _)) = captured.iter().find(|(_, at)| *at == off) {
+                return v;
+            }
+            let none = Type::Unknown(0);
+            let (name, tp) = fields
+                .iter()
+                .find(|(at, _, _)| *at == off)
+                .map_or(("", &none), |(_, name, tp)| (name, tp));
+            let v = vars.add_captured(name, tp);
+            captured.push((v, off));
+            v
+        });
+        let mut temps = HashMap::default();
+        let made: Vec<u16> = (0..data.body(d).variables.count())
+            .filter(|&v| vars.is_compiler_generated(v) && !vars.is_argument(v))
+            .collect();
+        for temp in made {
+            let Some(of) = whole_of(&code, temp, &captured) else {
+                continue;
+            };
+            // What a loop reads its elements from is told by the temp's source.
+            let views = vars.tp(temp).without_deps().depending(of);
+            vars.set_type(temp, views);
+            code.map_nodes(&mut |n| {
+                if matches!(n, Value::Var(v) if *v == temp) {
+                    *n = Value::Var(of);
+                    temps.insert(std::ptr::from_ref(&*n), temp);
+                }
+            });
+        }
+        data.bodies[d as usize].code = code;
+        (!captured.is_empty()).then_some(Self {
+            vars,
+            closure,
+            captured,
+            temps,
+        })
+    }
+
+    /// Write the reads as they were; answers the names the walk's findings speak of.
+    fn put_back(self, data: &mut Data, d: u32) -> Function {
+        let get = data.def_nr("OpGetDbRef");
+        data.bodies[d as usize].code.map_nodes(&mut |n| {
+            let Value::Var(v) = *n else { return };
+            if let Some(&temp) = self.temps.get(&std::ptr::from_ref(&*n)) {
+                *n = Value::Var(temp);
+            } else if let Some(&(_, off)) = self.captured.iter().find(|(c, _)| *c == v) {
+                *n = Value::Call(get, vec![Value::Var(self.closure), Value::Int(off)]);
+            }
+        });
+        self.vars
+    }
+}
+
+/// The captured variable that `temp` is in all of `code`: each bind of it is that one.
+fn whole_of(code: &Value, temp: u16, captured: &[(u16, i32)]) -> Option<u16> {
+    let mut whole = None;
+    let mut only = true;
+    code.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n
+            && *v == temp
+        {
+            match rhs.unspan() {
+                Value::Null => {}
+                Value::Var(c) if captured.iter().any(|(v, _)| v == c) => {
+                    only &= whole.is_none_or(|w| w == *c);
+                    whole = Some(*c);
+                }
+                _ => only = false,
+            }
+        }
+    });
+    whole.filter(|_| only)
+}
+
 /// `@FR-B-View`, `@FR-B-Disturb` — a capture whose place was disturbed holds a copy from there on,
 /// and the author is told where a later write goes to that copy.
-fn report_kept(data: &Data, d: u32, noted: &[(u16, Disturbance, bool)]) {
-    let vars = &data.body(d).variables;
+fn report_kept(data: &Data, d: u32, vars: &Function, noted: &[(u16, Disturbance, bool)]) {
     for (v, cause, written) in noted.iter().filter(|(_, cause, _)| !cause.covers) {
         report_materialised_view(
             data,

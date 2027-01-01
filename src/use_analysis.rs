@@ -9879,7 +9879,7 @@ fn report_lost_capture_write(
 /// Is `v` a pattern capture that holds the value it matched, a scalar or a `text`, and no view of
 /// its place (`@FR-P-Cap-View`)?
 fn captures_a_value(func: &Function, v: u16) -> bool {
-    (func.pattern_captures.contains(&v) || func.label(v).starts_with("_mv_"))
+    func.is_capture(v)
         && !func.is_captured(v)
         && matches!(
             func.tp(v).base(),

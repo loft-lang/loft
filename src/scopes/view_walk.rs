@@ -1704,8 +1704,7 @@ impl ViewWalk<'_> {
         let mut guard_binds = Vec::new();
         cond.walk(&mut |n| {
             if let Value::Set(p, rhs) = n
-                && (self.function.pattern_captures.contains(p)
-                    || self.function.label(*p).starts_with("_mv_")
+                && (self.function.is_capture(*p)
                     || super::places::is_subject_temp(self.function, *p))
                 && !matches!(rhs.unspan(), Value::Null)
             {
@@ -3963,7 +3962,7 @@ impl ViewWalk<'_> {
             // is only inside a container the author can reassign.
             // A match capture is the author's name for a view of the subject's place
             // (`@FR-P-Cap-View`), so a chain through one goes on to that place.
-            let through_capture = self.function.pattern_captures.contains(&outer)
+            let through_capture = self.function.is_capture(outer)
                 && !crate::env_once!(std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some());
             if outer == container || (self.function.is_hidden_container(outer) && !through_capture)
             {

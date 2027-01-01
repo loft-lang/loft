@@ -1398,33 +1398,49 @@ pub(crate) struct CaptureView {
     pub slot_of_var: HashMap<u16, u16>,
 }
 
+/// The parameter a closure reads what it captured from; `None` for any other function.
+pub(super) fn closure_param(function: &Function) -> Option<u16> {
+    (0..function.count()).find(|&v| function.is_argument(v) && function.label(v) == "__closure")
+}
+
+/// Each read of a captured variable in `code` (`OpGetDbRef(closure, off)`) becomes the variable
+/// `named(off)`.  In place, so a statement stays where a walk met it.
+pub(super) fn name_captures(
+    code: &mut Value,
+    closure: u16,
+    data: &Data,
+    named: &mut impl FnMut(i32) -> u16,
+) {
+    let get_dbref = data.def_nr("OpGetDbRef");
+    code.map_nodes(&mut |n| {
+        if let Value::Call(cd, args) = n
+            && *cd == get_dbref
+            && args.len() >= 2
+            && matches!(args[0].unspan(), Value::Var(v) if *v == closure)
+            && let Value::Int(off) = args[1].unspan()
+            && *off >= 0
+            && u16::try_from(*off / 4).is_ok()
+        {
+            *n = Value::Var(named(*off));
+        }
+    });
+}
+
 pub(crate) fn capture_view(data: &Data, d_nr: u32) -> Option<CaptureView> {
     let def_body = data.body(d_nr);
     let function = &def_body.variables;
-    let clos_var = (0..function.count())
-        .find(|&v| function.is_argument(v) && function.label(v) == "__closure")?;
-    let get_dbref = data.def_nr("OpGetDbRef");
+    let clos_var = closure_param(function)?;
     let mut fn_caps = Function::copy(function);
     let mut slot_of_var: HashMap<u16, u16> = HashMap::default();
     let mut var_of_off: HashMap<i32, u16> = HashMap::default();
     let mut code = def_body.code.clone();
     let cap_tp = Type::Sorted(0, Vec::new(), crate::data::Deps::none());
-    code.map_nodes(&mut |n| {
-        if let Value::Call(cd, args) = n
-            && *cd == get_dbref
-            && args.len() >= 2
-            && matches!(args[0].unspan(), Value::Var(v) if *v == clos_var)
-            && let Value::Int(off) = args[1].unspan()
-            && *off >= 0
-            && let Ok(q) = u16::try_from(*off / 4)
-        {
-            let off = *off;
-            let cv = *var_of_off
-                .entry(off)
-                .or_insert_with(|| fn_caps.add_unique("cap", &cap_tp, 0));
-            slot_of_var.insert(cv, CAPTURE_SLOT_BIT | q);
-            *n = Value::Var(cv);
-        }
+    name_captures(&mut code, clos_var, data, &mut |off| {
+        let cv = *var_of_off
+            .entry(off)
+            .or_insert_with(|| fn_caps.add_unique("cap", &cap_tp, 0));
+        slot_of_var.insert(cv, CAPTURE_SLOT_BIT | (off / 4) as u16);
+        cv
     });
     (!slot_of_var.is_empty()).then_some(CaptureView {
         code,

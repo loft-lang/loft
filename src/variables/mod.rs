@@ -2608,10 +2608,14 @@ impl Function {
 
     /// `@FR-P-Cap-View` — the captures of a pattern a name in scope stands for.
     pub fn captures_in_scope(&self) -> impl std::iter::Iterator<Item = u16> + '_ {
-        self.names
-            .values()
-            .copied()
-            .filter(|&v| self.pattern_captures.contains(&v) || self.label(v).starts_with("_mv_"))
+        self.names.values().copied().filter(|&v| self.is_capture(v))
+    }
+
+    /// `@FR-P-Cap-View` — did a pattern bind `v`, in a `match` arm or behind an `is`?  An `is`
+    /// keeps its captures apart ([`Self::is_captures`]), and its names say so (`_mv_`).
+    #[must_use]
+    pub fn is_capture(&self, v: u16) -> bool {
+        self.pattern_captures.contains(&v) || self.label(v).starts_with("_mv_")
     }
 
     /// C23-R7 — whose name variable `var_nr` has.
@@ -4581,6 +4585,15 @@ impl Function {
             created_in_loop: in_loop,
             caller_hidden_buf: false,
         });
+        v
+    }
+
+    /// A stand-in for the variable `name` of the function around a closure, for a walk that reads
+    /// what the closure captured by name (`scopes::capture_keep`).
+    pub fn add_captured(&mut self, name: &str, type_def: &Type) -> u16 {
+        let v = self.add_unique("cap", type_def, 0);
+        self.variables[v as usize].name = name.to_string();
+        self.variables[v as usize].kind = NameKind::Spelled;
         v
     }
 

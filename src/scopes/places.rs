@@ -294,7 +294,7 @@ fn view_place_in<'a>(
                         || (is_subject_temp(function, *c)
                             && !function.tp(*c).depend().is_empty()
                             && super::capture_keep::enabled())
-                        || (function.pattern_captures.contains(c)
+                        || (function.is_capture(*c)
                             && !crate::env_once!(
                                 std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
                             ))
