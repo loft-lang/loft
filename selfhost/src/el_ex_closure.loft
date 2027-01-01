@@ -1412,6 +1412,19 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
       ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{cslot}__clos") }, el::cl(e, "OpFnRefClosure", [ir::NdVar { n: cv }])])];
       continue;
     }
+    // A tuple is held by its members; a local the program also links holds it as its record, which
+    // is copied in whole.
+    cte = match el_types::base(if a >= 0 { el::def(e, rd).attributes[a]!.typedef[0] ?? ir::TyVoid } else { c.tp }) { TyTuple { elems: ce0 } => ce0, _ => [] };
+    if len(cte) > 0 && cv >= 0 {
+      twr = el_ex_object::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, field_position(e, rd, cslot), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
+      if twr == null {
+        el::refuse(e, "a lambda capture written into its closure record");
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      el_vars::in_use(vars, cv, true);
+      ops += [twr!];
+      continue;
+    }
     if record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
       el_vars::in_use(vars, cv, true);
       ops += null_local_slot(e, vars, cv);
@@ -1431,17 +1444,6 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
         continue;
       }
       ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ir::NdVar { n: cv }])];
-      continue;
-    }
-    if c.tp is TyTuple && cv >= 0 {
-      cte = match c.tp { TyTuple { elems: ce0 } => ce0, _ => [] };
-      twr = el_ex_object::tuple_field_set(e, vars, cte, ir::NdVar { n: w }, field_position(e, rd, cslot), ir::NdVar { n: cv }, c.tp, "tuple_field_set");
-      if twr == null {
-        el::refuse(e, "a lambda capture written into its closure record");
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-      }
-      el_vars::in_use(vars, cv, true);
-      ops += [twr!];
       continue;
     }
     rd_node = field_get(e, rd, a, ir::NdVar { n: w });

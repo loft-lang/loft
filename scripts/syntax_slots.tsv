@@ -183,12 +183,15 @@ cn-vector	construct	Col-Cons	once	1	int	q = [i, <S>, j]; s = len(q);
 cn-vector-rec	construct	Col-Cons	once	1	rec	h.ws += [<S>]; s = h.ws[2].n;
 cn-vector-null	construct	N-List	once	1	rec	qn = [<S>, null]; assert(qn[1] == null, "absent"); s = qn[0].n;
 cn-tuple	construct	T-Cons	once	1	int	tp = (j, <S>); s = tp.1;
+cn-tuple-nrec	construct	T-Cons	once	1	nrec	tp = (j, <S>); s = (tp.1 ?? r).n;
 cn-returned-tuple	construct	L-Null-Which	once	1	nrec	gt = give(<ARGS>); s = (gt.0 ?? r).n;	fn give(<ENV>) -> (W?, integer) { return (<S>, 4); }
 cn-format	construct	F-Interp	once	1	int	o = "{ <S> }";
 cn-format-text	construct	F-Interp	once	1	text	o = "<{ <S> }>";
 cn-format-spec	construct	F-Spec	once	1	int	o = "{ <S>:4}";
 cn-format-coll	construct	F-Render	once	1	coll@vector	o = "{ <S> }";
 cn-format-rec	construct	F-Render	once	1	rec	o = "{ <S> }";
+cn-format-tuple	construct	F-Render	once	1	text	o = "{(<S>, j)}";
+cn-format-tuple-rec	construct	F-Render	once	1	rec	o = "{(j, <S>)}";
 fl-add	operator	E-Left	once	1	float	sf = <S> + fl2;
 fl-mul	operator	E-Left	once	1	float	sf = fl2 * <S>;
 fl-sub	operator	E-Left	once	1	float	sf = fl2 - <S>;

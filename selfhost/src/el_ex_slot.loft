@@ -136,6 +136,20 @@ pub fn in_slot_form(e: el::El, vars: el_vars::Vars, syn: integer, val: ir::Node)
   }
 }
 
+// port: use_analysis::projection_root — the local a field, element or tuple-member read (`s.h`,
+// `v[i].h`, `t.0`) reads out of, at any depth; -1 for a bare local or anything else.
+pub fn projection_root(e: el::El, value: ir::Node) -> integer {
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      at = if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 0 } else if nm == "OpStep" || nm == "OpStepKey" { 1 } else { -1 };
+      if at >= 0 && at < len(args) { place_root(e, args[at]!) } else { -1 }
+    },
+    NdTupleGet { var } => var,
+    _ => -1
+  }
+}
+
 // `Parser::stash_views` (`@FR-B-View`): the stash `src` of `value` views the root of a projection
 // (`a.1`, `s.h`), or what the read of a slot through its tag views.  A payload that can hold
 // itself keeps a copy of its own: its source may lie in the slot that is written.
@@ -144,10 +158,8 @@ fn stash_views(e: el::El, vars: el_vars::Vars, src: integer, sd: integer, value:
     return;
   }
   match el_ir::unspan(value) {
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      at = if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 0 } else if nm == "OpStep" || nm == "OpStepKey" { 1 } else { -1 };
-      root = if at >= 0 && at < len(args) { place_root(e, args[at]!) } else { -1 };
+    NdCall { def_nr: _, args: _ } => {
+      root = projection_root(e, value);
       if root >= 0 {
         el_vars::depend(vars, src, root);
       }

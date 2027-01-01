@@ -1612,7 +1612,7 @@ pub fn content_comparable(e: el::El, concrete: integer) -> boolean {
   dt == el::DT_STRUCT || dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
 
-// `@FR-G-Sat-Print`: does `@FR-F-Render` format `concrete` out of the box — a struct that is no
+// `@FR-G-Sat-Print`: does `@FR-F-Render` format `concrete` out of the box — a struct or a
 // tuple, an enum or variant, a vector, a keyed collection, a generator handle (its kind)?  The
 // bound follows the formatter, one predicate (`@C177`).
 fn structurally_printable(e: el::El, concrete: integer) -> boolean {
@@ -1621,10 +1621,7 @@ fn structurally_printable(e: el::El, concrete: integer) -> boolean {
   }
   nm = el::def(e, concrete).name;
   dt = el::def(e, concrete).def_type;
-  if dt == el::DT_STRUCT {
-    return !nm.starts_with("__tuple<");
-  }
-  dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "iterator" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
+  dt == el::DT_STRUCT || dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "iterator" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
 
 fn is_operator_alias(e: el::El, iface: integer, child_nr: integer, method: text) -> boolean {

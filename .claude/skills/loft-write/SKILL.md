@@ -333,8 +333,8 @@ unless a nullable hop or an enum variant ends it.  Building a list by prepending
 ## Tuples
 
 **Read [tuples.md](tuples.md) before writing a tuple** — the type notation, element access and
-assignment, destructuring, nesting, and the five restrictions (no single-element tuple, no
-named fields, no iteration or whole-tuple formatting, non-null scalar elements, no compound
+assignment, destructuring, nesting, printing (`"{t}"` is `(1,"a")`), and the five restrictions (no
+single-element tuple, no named fields, no iteration, non-null scalar elements, no compound
 assignment on a tuple left-hand side).
 
 ---

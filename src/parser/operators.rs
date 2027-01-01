@@ -4777,10 +4777,12 @@ impl Parser {
 
     /// The place of the element a tuple-typed `code` reads out of a vector (`v[5]`), whether
     /// the read stands bare or inside the block that unboxes it; `None` for any other tuple.
-    fn tuple_element_ref(&self, code: &Value) -> Option<Value> {
+    pub(crate) fn tuple_element_ref(&self, code: &Value) -> Option<Value> {
         let read = match code.unspan() {
             Value::Block(b) => match b.operators.first().map(Value::unspan) {
-                Some(Value::Set(_, src)) if b.operators.len() == 2 => src.unspan(),
+                Some(Value::Set(_, src)) if b.name == "tuple_unbox" && b.operators.len() == 2 => {
+                    src.unspan()
+                }
                 _ => return None,
             },
             other => other,
@@ -4829,7 +4831,11 @@ impl Parser {
     fn tuple_subject_is_held(data: &crate::data::Data, code: &Value) -> bool {
         match code.unspan() {
             Value::Var(_) | Value::Tuple(_) | Value::CallRef(..) => true,
-            Value::Call(d, _) => !data.def(*d).is_operator(),
+            // (`t as (integer, text)` is a tuple whatever the text holds.)
+            Value::Call(d, _) => {
+                let op = data.def(*d);
+                !op.is_operator() || op.name() == "OpCastVectorFromText"
+            }
             _ => false,
         }
     }
@@ -8003,6 +8009,8 @@ impl Parser {
                 // (`x as integer as float`) parse left-associatively instead of
                 // stranding the second `as` against an expected `;`.
                 *ctp = rt;
+            } else if self.lexer.peek_token("(") {
+                self.parse_tuple_cast(code, ctp);
             } else {
                 diagnostic!(self.lexer, Level::Error, "Expect type after as");
             }

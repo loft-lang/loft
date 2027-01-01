@@ -1,0 +1,136 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A TAIL CALL BESIDE A `return` OF A LOCAL RECORD IS A JUMP (`@FR-R-TailSelf`, loft#3302).  `return w`
+// makes the local `w` the place the function's answer is written into.  A self-call in tail position
+// answers through that same place, and runs to any depth; so does one in an arm beside a tuple that
+// another arm builds.
+//
+// Axes it MOVES: the kind of answer (a record, a nullable record, a value struct, an enum with
+// fields, a tuple with a text, with a record), where the tail call stands (the last line, a `return`,
+// an arm, a loop), whether a pass that goes on wrote the local too, what the local is made from.
+// HELD: one integer counts down; the depth.  Values by hand.
+//
+// @falsified-at: eae5f7867a — four of the five functions stop at the call depth limit
+//   ARMED: nothing beyond the runner.  CHANNEL: the run's exit, on both backends.
+//   WITNESS: "call stack overflow — exceeded 10000 stack frames".
+//   HOLDS: `test_a_written_bind`, whose written bind is a call on both trees.
+
+const DEEP = 20000;
+
+struct P { x: integer, t: text }
+
+value struct V { x: integer, y: integer }
+
+enum E { A { x: integer }, B { t: text } }
+
+fn same(got: text, want: text, what: text) { assert(got == want, "{what}: {got}, not {want}"); }
+
+fn mk(k: integer) -> P { P { x: k, t: "t{k}" } }
+
+fn told(t: (integer, text)) -> text { "{t.0} {t.1}" }
+
+fn told_deep(t: (integer, P)) -> text { "{t.0} {t.1}" }
+
+fn mv(k: integer) -> V { V { x: k, y: k } }
+
+fn me(k: integer) -> E { if k > 3 { B { t: "b{k}" } } else { A { x: k } } }
+
+fn last(i: integer, k: integer) -> P { if i == 0 { w = mk(k); if k > 1 { return w; } return mk(0); } last(i - 1, k) }
+
+fn returned(i: integer, k: integer) -> P { if i == 0 { w = mk(k); return w; } return returned(i - 1, k); }
+
+fn maybe(i: integer, k: integer) -> P? { if i == 0 { w = mk(k); if k > 9 { return null; } return w; } maybe(i - 1, k) }
+
+fn value_last(i: integer, k: integer) -> V { if i == 0 { w = mv(k); return w; } value_last(i - 1, k) }
+
+fn enum_last(i: integer, k: integer) -> E { if i == 0 { w = me(k); return w; } enum_last(i - 1, k) }
+
+fn pair_last(i: integer, k: integer) -> (integer, text) { if i == 0 { w = (k, "p{k}"); return w; } pair_last(i - 1, k) }
+
+fn test_each_kind() {
+  same("{last(DEEP, 5)} {last(DEEP, 1)}", `{{x:5,t:"t5"}} {{x:0,t:"t0"}}`, "a record");
+  same("{returned(DEEP, 5)}", `{{x:5,t:"t5"}}`, "a returned call");
+  same("{maybe(DEEP, 5)} {maybe(DEEP, 15)}", `{{x:5,t:"t5"}} null`, "a nullable record");
+  same("{value_last(DEEP, 5)}", "{{x:5,y:5}}", "a value struct");
+  same("{enum_last(DEEP, 2)} {enum_last(DEEP, 5)}", `A {{x:2}} B {{t:"b5"}}`, "an enum");
+  same(told(pair_last(DEEP, 5)), "5 p5", "a tuple");
+}
+
+fn mt(k: integer) -> (integer, text) { (k, "m{k}") }
+
+fn mt_deep(k: integer) -> (integer, P) { (k, mk(k)) }
+
+fn built(i: integer, k: integer) -> (integer, text) { if i == 0 { w = mt(k); if k > 1 { return w; } (0, "low{k}") } else { built(i - 1, k) } }
+
+fn built_deep(i: integer, k: integer) -> (integer, P) { match i { 0 => { w = mt_deep(k); if k > 1 { return w; } (0, mk(0)) }, _ => { built_deep(i - 1, k) } } }
+
+fn test_beside_a_tuple_an_arm_builds() {
+  same(told(built(DEEP, 5)) + " " + told(built(DEEP, 1)), "5 m5 0 low1", "a tuple with a text");
+  same(told_deep(built_deep(DEEP, 5)) + " " + told_deep(built_deep(DEEP, 1)), `5 {{x:5,t:"t5"}} 0 {{x:0,t:"t0"}}`, "a tuple with a record");
+}
+
+// Every pass writes the local, and goes on.
+fn each(i: integer, k: integer) -> P { w = mk(i + k); if i == 0 { return w; } each(i - 1, k) }
+
+fn each_value(i: integer, k: integer) -> V { w = mv(i + k); if i == 0 { return w; } each_value(i - 1, k) }
+
+fn each_enum(i: integer, k: integer) -> E { w = me(i + k); if i == 0 { return w; } each_enum(i - 1, k) }
+
+fn each_pair(i: integer, k: integer) -> (integer, text) { w = (k, "t{i}"); if i == 0 { return w; } each_pair(i - 1, k) }
+
+fn grown(i: integer, k: integer) -> P {
+  w = P { x: 0, t: "" };
+  w.x += i;
+  if i == 0 {
+    w.x += k;
+    w.t += "z";
+    return w;
+  }
+  return grown(i - 1, k + 1);
+}
+
+fn carried(i: integer, s: integer) -> P { w = mk(i); if i == 0 { w.x = s; return w; } carried(i - 1, s + w.x) }
+
+fn looped(i: integer, k: integer) -> P {
+  for j in 0..3 {
+    w = mk(j + k);
+    if i == 0 && j == 2 { return w; }
+    if j == 1 && i > 0 { return looped(i - 1, k); }
+  }
+  mk(0)
+}
+
+fn test_a_pass_that_goes_on_wrote_it() {
+  same("{each(DEEP, 5)} {each_value(DEEP, 5)}", `{{x:5,t:"t5"}} {{x:5,y:5}}`, "a record, a value");
+  same("{each_enum(DEEP, 5)} " + told(each_pair(DEEP, 5)), `B {{t:"b5"}} 5 t0`, "an enum, a tuple");
+  same("{grown(DEEP, 5)}", `{{x:20005,t:"z"}}`, "a local written in place");
+  same("{carried(DEEP, 0)}", `{{x:200010000,t:"t0"}}`, "a local read for the next pass");
+  same("{looped(DEEP, 5)}", `{{x:7,t:"t7"}}`, "in a loop");
+}
+
+fn given(i: integer, p: P) -> P { if i == 0 { w = mk(p.x); return w; } given(i - 1, p) }
+
+fn part(i: integer, v: vector<P>) -> P { if i == 0 { w = v[0]; w.x += 1; return w; } part(i - 1, v) }
+
+fn test_what_the_caller_holds() {
+  p = mk(4);
+  q = given(DEEP, p);
+  q.x += 1;
+  v = [mk(3)];
+  r = part(DEEP, v);
+  same("{p} {q}", `{{x:4,t:"t4"}} {{x:5,t:"t4"}}`, "the parameter stays as it was");
+  same("{v} {r}", `[{{x:3,t:"t3"}}] {{x:4,t:"t3"}}`, "so does a list");
+  total = 0;
+  for n in 0..5 {
+    h = returned(DEEP, n);
+    total += h.x;
+  }
+  same("{total}", "10", "called in a loop");
+  l = [for n in 0..3 { returned(DEEP, n).x }];
+  same("{l}", "[0,1,2]", "in a list");
+}
+
+fn bound(i: integer, k: integer) -> P { if i == 0 { w = mk(k); return w; } w = bound(i - 1, k); w }
+
+fn test_a_written_bind() { same("{bound(50, 5)}", `{{x:5,t:"t5"}}`, "a written bind"); }

@@ -486,7 +486,7 @@ fn slice_source(e: el::El, vars: el_vars::Vars, site: integer, t: ir::TypeT) -> 
 
 // port: fn projection_roots — the locals a projection chain can be rooted at, through the block of a
 // `!` or a `??` and both arms of a choice; a chain over any other operand names none.
-fn projection_holders(e: el::El, n: ir::Node, out: vector<integer>) {
+pub fn projection_holders(e: el::El, n: ir::Node, out: vector<integer>) {
   match el_ir::unspan(n) {
     NdVar { n: v } => if !out.contains(v) { out += [v]; },
     NdCall { def_nr, args } => if len(args) > 0 && projection_op(el::def(e, def_nr).name) { projection_holders(e, args[0]!, out); },

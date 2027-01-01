@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A TAIL CALL BESIDE A `return` OF A LOCAL RECORD THAT CANNOT BE A JUMP SAYS SO
+// (`@FR-R-TailSelf`, @C155, loft#3302).  The argument is a value this frame makes, which a jump would
+// release, so the call stays a call, and the warning tells it as it does without the returned local.
+//
+// Axes it MOVES: the kind of answer (a record, a value struct, an enum with fields, a tuple).
+// HELD: the argument is a call's answer.  Values by hand.
+//
+// @falsified-at: eae5f7867a — the file fails: the warnings of `made` and `value_made` do not come
+//   ARMED: nothing beyond the runner.  CHANNEL: expect, the warning of each function.
+//   WITNESS: an `@EXPECT_WARNING` with no warning beside it.
+//   HOLDS: `enum_made` and `pair_made`, which are warned on both trees.
+
+struct P { x: integer }
+
+value struct V { x: integer, y: integer }
+
+enum E { A { x: integer }, B { t: text } }
+
+fn mk(k: integer) -> P { P { x: k } }
+
+// @EXPECT_WARNING: `made` calls itself in tail position, but this call stays an ordinary call
+fn made(i: integer, p: P) -> P { if i == 0 { w = mk(p.x); return w; } made(i - 1, mk(p.x + 1)) }
+
+// @EXPECT_WARNING: `value_made` calls itself in tail position, but this call stays an ordinary call
+fn value_made(i: integer, p: P) -> V { if i == 0 { w = V { x: p.x, y: 1 }; return w; } value_made(i - 1, mk(p.x + 1)) }
+
+// @EXPECT_WARNING: `enum_made` calls itself in tail position, but this call stays an ordinary call
+fn enum_made(i: integer, p: P) -> E { if i == 0 { w = A { x: p.x }; return w; } enum_made(i - 1, mk(p.x + 1)) }
+
+// @EXPECT_WARNING: `pair_made` calls itself in tail position, but this call stays an ordinary call
+fn pair_made(i: integer, p: P) -> (integer, P) { if i == 0 { w = (1, p); if p.x > 1 { return w; } (0, mk(0)) } else { pair_made(i - 1, mk(p.x + 1)) } }
+
+fn main() {
+  got = "{made(3, mk(1))} {value_made(3, mk(1))} {enum_made(3, mk(1))} {pair_made(3, mk(1)).1}";
+  assert(got == "{{x:4}} {{x:4,y:1}} A {{x:4}} {{x:4}}", "the calls' own values: {got}");
+}

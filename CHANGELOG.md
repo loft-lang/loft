@@ -1191,6 +1191,10 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**A tuple prints the way you write it.**  `"{t}"` gives `(1,"a")`, also inside a list, a struct and another tuple, and
+where it was refused before.  `"{t:j}"` still writes the object `{"_0":1,"_1":"a"}`.  The text reads back:
+`s as (integer, text)`, `s as vector<(integer, text)>`, and a struct with a tuple field (#3320).
+
 **A range in a `match` may leave one end open**, as a slice and a loop may: `10.. => "big"`, `..0 => "minus"`,
 `..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
 takes a null, and a number still needs its `_` arm (loft#3666).
@@ -1379,6 +1383,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A nullable record read into a tuple is looked up once.**  In `t = (3, ws[at(c, 0)])`, with `ws` a list of
+records, `at` ran twice; so did a call in an `if`, a `??` or a block that stands there (#3723).
+
+**A tail call beside an early `return` of a local record no longer fills the call stack.**  Such a function
+stopped at 10 000 calls deep without a warning, also where it answers a struct enum or a tuple.  Now it
+runs as a loop, or warns `tail-call-not-jumped` where it cannot (#3302).
 
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.

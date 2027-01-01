@@ -224,11 +224,23 @@ shape closed with @P251.
 
 ---
 
+## Printing and reading back
+
+A tuple prints the way it is written: `"{t}"` and `t as text` answer `(1,"a")`, and so does a
+tuple inside a list, a record or another tuple (`@FR-F-Render`).  `"{t:#}"` adds the spaces a
+pretty list has, `( 1, "a" )`.  `"{t:j}"` writes JSON, where a place needs a name:
+`{"_0":1,"_1":"a"}`.
+
+Both forms read back: `s as (integer, text)`, `s as vector<(integer, text)>`, and a record with a
+tuple field.
+
+---
+
 ## Non-goals
 
-Named tuple fields, single-element tuples, tuple iteration,
-whole-tuple formatting, variadic tuples — all compile errors.  Use
-named structs or element-by-element access instead.
+Named tuple fields, single-element tuples, tuple iteration and
+variadic tuples — all compile errors.  Use named structs or
+element-by-element access instead.
 
 **Tuples in struct fields** were a non-goal in 0.8.3; Plan-06
 phase 4d LIFTED that restriction and Plan-14 phase 05 validated

@@ -3760,6 +3760,9 @@ impl Parser {
     /// The marker a format hole over a bound type variable carries until its instance lowers
     /// it (`append_data`, `@FR-G-Mono`).
     pub(crate) const FORMAT_PENDING: i32 = i32::MIN + 1;
+    /// Set beside the variable a marked format hole appends with, where the hole's value may be
+    /// absent: the instance's tuple says so as its twin's does (`tuple_to_render`).
+    pub(crate) const FORMAT_MAY_MISS: i32 = 1 << 16;
     /// The marker a bound `.to_text()` / `as text` call carries when its concrete type has no
     /// 1-argument `operator to_text` and lowers through `(G-Sat-Print)` / `@FR-F-Render`.
     pub(crate) const TO_TEXT_PENDING: i32 = i32::MIN + 2;

@@ -1,0 +1,56 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// THE TEXT OF A TUPLE READS BACK (`@FR-F-Render`, `@FR-N-Cast`): `(1,"a")` after
+// `as (integer, text)`, in a list, in a field and in a variant, as the object that `:j` writes does.
+//
+// @falsified-at: eae5f7867a — `as (integer, text)` refused on both backends; a field or an element
+//   written `(1,"a")` read as `0` and the empty text.
+//   CHANNEL: compile, and assertion for the list, the record and the variant, on both backends.
+//   WITNESS: each member after the reading, and the value beside the one it was printed from.
+
+struct Holder { t: (integer, text), n: integer }
+struct Loose { t: (integer?, text?), l: vector<(integer, text)> }
+enum Shape { Dot { at: (integer, integer) }, Tag { name: text } }
+
+fn same(got: text, want: text, what: text) { assert(got == want, "{what}: {got}, not {want}"); }
+
+fn read_or_default(s: text?) -> integer { x = s as (integer, text); x.0 + len(x.1) }
+
+fn test_a_tuple_by_itself() {
+  t = `(1,"a")` as (integer, text);
+  assert(t.0 == 1 and t.1 == "a", "with a text: {t}");
+  p = "(3,4)" as (integer, integer);
+  assert(p.0 + p.1 == 7, "of numbers: {p}");
+  (a, b) = " ( 5 , 6 ) " as (integer, integer);
+  assert(a == 5 and b == 6, "with spaces, taken apart: {a} {b}");
+  j = `{{"_0":1,"_1":"a"}}` as (integer, text);
+  assert(j == t, "from JSON: {j}");
+  n = `(1,("x",[1,2]),true)` as (integer, (text, vector<integer>), boolean);
+  same("{n}", `(1,("x",[1,2]),true)`, "a tuple and a list inside");
+  q = `("a(b,c)","d)")` as (text, text);
+  assert(q.0 == "a(b,c)" and q.1 == "d)", "brackets in a text: {q}");
+  assert("{("(1,2)" as (integer, integer)) == (1, 2)}" == "true", "compared where it is read");
+}
+
+fn test_inside_another_value() {
+  v = `[(1,"a"),(2,"b")]` as vector<(integer, text)>;
+  assert(len(v) == 2 and v[0] == (1, "a") and v[1] == (2, "b"), "a list: {v}");
+  h = `{{t:(1,"a"),n:2}}` as Holder;
+  assert(h.t.0 == 1 and h.t.1 == "a" and h.n == 2, "a record: {h}");
+  assert("{h:j}" as Holder == h, "the same from JSON");
+  assert(Holder.parse("{h}") == h, "the same by parse");
+  s = "{Dot { at: (4, 5) }}" as Shape;
+  same("{s}", "Dot {{at:(4,5)}}", "a variant");
+  l = Loose { t: (null, null), l: [] };
+  assert("{l}" as Loose == l, "null members: {l}");
+}
+
+fn test_what_does_not_fit() {
+  same("{"(1)" as (integer, text)}", `(1,"")`, "a member left out");
+  same("{`(1,"a",3)` as (integer, text)}", `(1,"a")`, "a member too many");
+  same("{"nothing" as (integer, text)}", `(0,"")`, "no tuple at all");
+  same("{"nothing" as (integer?, text?)}", "(null,null)", "the same where a member may be null");
+  assert(read_or_default(`(2,"abc")`) == 5, "a text that may be null, there");
+  assert(read_or_default(null) == 0, "and not there");
+}

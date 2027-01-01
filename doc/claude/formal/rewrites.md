@@ -7226,9 +7226,11 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  in a store is DELIVERED as the call would deliver it: through the place the
                  scope pass hands to the `return` — the `&text` buffer, the return buffer,
                  the `__ret_N` temporary, the join's two-step `tmp = E; x = tmp`, where `x`
-                 may be the author's own text local that a `return x` made the buffer — which the
+                 may be the author's own text or record local that a `return x` made the buffer — which the
                  final arm writes, while the jump's path writes nothing (a `Set` on such a
-                 place would release what it holds).  An ORDINARY CALL, with
+                 place would release what it holds).  So is a tuple read out of the record the
+                 call answers and put together again for the `return`: the call in it is the
+                 tail call.  An ORDINARY CALL, with
                  `warning[tail-call-not-jumped]` (@C155) at the call — and for a generic at
                  each INSTANCE — naming the variable, the cost and the cure: a tail
                  self-call in a frame the jump cannot reuse — an argument that MAKES a
