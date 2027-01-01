@@ -143,7 +143,7 @@ while live (no name, argument or slot reaches it, `ShapeRun::lost`), and at ever
 each live one from the answer or a parameter (`exit_live`; `exit_unsure` where an unknown
 target could be it).  An exit leaves the calls it stands in, so the operands they hold are no
 way to reach a store there (`shapes_operands_left`; `LOFT_RECORDS_NO_OPERANDS_LEFT=1` keeps them,
-which vetoed the leak of a copy an operand held, loft#3324).  A store whose local a call may write back over (`f(OpCreateStack(w))`
+and then vetoes the leak of a copy an operand holds).  A store whose local a call may write back over (`f(OpCreateStack(w))`
 with a callee that writes its `&` parameter) is one they cannot vouch for: lost.  Under
 `LOFT_STORE_EXPLAIN` each kept leak says which of these kept it, and a store let go live
 prints its path.  The records keep path precision only where the graphs read it back: the

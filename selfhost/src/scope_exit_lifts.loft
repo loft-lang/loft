@@ -4,7 +4,8 @@
 // port: `exit_lifts`, `@FR-O-Complete` — a temp a call takes for one of its operands after all of
 // them were scanned (`t += if stop { return 7 } else { f(t) }` holds the old `t`) is released on
 // every way out of the operands that run after it: the `return`, `break` or `continue` was written
-// out before the temp was made, so its releases do not name it (loft#3324).
+// out before the temp was made, so its releases do not name it (loft#3324).  Part of the scope and
+// dependency/lifetime tracker (@I60).
 
 use ir;
 use binds;

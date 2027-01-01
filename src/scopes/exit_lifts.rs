@@ -73,7 +73,7 @@ fn leaves(op: &Value, depth: u16) -> bool {
     if is_exit(op, depth) {
         return true;
     }
-    let inner = depth + u16::from(matches!(op, Value::Loop(_)));
+    let inner = depth + u16::from(matches!(op.unspan(), Value::Loop(_)));
     let mut found = false;
     op.for_each_child(&mut |c| found = found || leaves(c, inner));
     found
@@ -89,11 +89,11 @@ fn release_ahead_of_exits(op: &mut Value, frees: &[Value], depth: u16) {
         *op = Value::Insert(ops);
         return;
     }
-    let inner = depth + u16::from(matches!(op, Value::Loop(_)));
-    match op {
+    let inner = depth + u16::from(matches!(op.unspan(), Value::Loop(_)));
+    match op.unspan_mut() {
         Value::Block(bl) | Value::Loop(bl) => in_list(&mut bl.operators, frees, inner),
         Value::Insert(ops) => in_list(ops, frees, inner),
-        _ => op.for_each_child_mut(&mut |c| release_ahead_of_exits(c, frees, inner)),
+        plain => plain.for_each_child_mut(&mut |c| release_ahead_of_exits(c, frees, inner)),
     }
 }
 
