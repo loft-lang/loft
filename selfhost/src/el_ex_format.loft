@@ -1051,8 +1051,9 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         el::diag_error(e, e.at, "Cannot format type null");
       }
     },
-    TyTuple { elems: _ } => {
-      if !e.first_pass {
+    TyTuple { elems: members } => {
+      // (A tuple of one is refused where it is written.)
+      if !e.first_pass && len(members) > 1 {
         el::diag_error(e, e.at, "Cannot format type {el_convert::source_type_name(e, tp)}");
       }
     },
