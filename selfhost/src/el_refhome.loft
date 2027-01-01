@@ -4021,10 +4021,12 @@ fn offered_buffer_call(b: ir::Bundle, val: ir::Node, home: integer) -> vector<in
 }
 
 // `Stores::has_reference_fields`: some struct (or variant) declares a `reference<T>` field —
-// a pointer field, the marker dep.  The compiler's own records (`__…`) are not declarations.
+// a pointer field, the marker dep.  The compiler's own records (`__…`) are not declarations, and
+// the standard library's record of one link (`LentPart`) is written by no source.
 fn has_reference_fields(b: ir::Bundle) -> boolean {
+  link = scope_fn::def_nr(b, "LentPart");
   for d in b.data.definitions {
-    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(d.name, "__") {
+    if d#index == link || !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(d.name, "__") {
       continue;
     }
     for a in d.attributes {
