@@ -998,6 +998,7 @@ fn scope_key(data: &Data, d: u32) -> String {
 pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes");
     data.scoped = true;
+    data.told = crate::data::PassAny::default();
     // The functions this call checks: every rewrite below acts on theirs alone.  A function
     // the pass already settled (`variables.done`: an earlier load's, or one decoded from the
     // program cache's image) holds every rewrite's result, and a second run is not a no-op —
@@ -1138,6 +1139,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             &mut orig_code,
             &mut orig_vars,
             data,
+            d_nr,
             database,
             disturbed,
         );

@@ -115,10 +115,11 @@ pub(super) fn own_copy_per_build(
     code: &mut Value,
     vars: &mut Function,
     data: &Data,
+    d_nr: u32,
     database: &Stores,
     disturbed: Option<&DisturbedParams>,
 ) {
-    let plan = plan(code, vars, data, database, disturbed);
+    let plan = plan(code, vars, data, d_nr, database, disturbed);
     for &x in &plan.owned {
         own_from_bind(x, code, vars, data);
     }
@@ -149,7 +150,7 @@ pub(super) fn refusals(
     }
     let vars = &def_body.variables;
     let mut told = HashSet::default();
-    plan(&def_body.code, vars, data, database, disturbed)
+    plan(&def_body.code, vars, data, d_nr, database, disturbed)
         .refused
         .into_iter()
         .filter(|(line, _, x, _)| told.insert((*line, *x)))
@@ -224,6 +225,7 @@ fn lifted_walks(
     builds: &[Build],
     vars: &Function,
     data: &Data,
+    d_nr: u32,
     database: &Stores,
     disturbed: Option<&DisturbedParams>,
 ) -> HashSet<u16> {
@@ -234,7 +236,7 @@ fn lifted_walks(
     {
         return HashSet::default();
     }
-    let (views, _) = collect_views_to_materialise(code, vars, data, database, disturbed);
+    let (views, _) = collect_views_to_materialise(code, vars, data, d_nr, database, disturbed);
     views.into_keys().filter(|v| walks(*v)).collect()
 }
 
@@ -283,6 +285,7 @@ fn plan(
     code: &Value,
     vars: &Function,
     data: &Data,
+    d_nr: u32,
     database: &Stores,
     disturbed: Option<&DisturbedParams>,
 ) -> Plan {
@@ -305,7 +308,7 @@ fn plan(
     let whole = handed_host_records(data, vars, code);
     let borrowed = borrowed_beside_its_own(data, vars, code, &whole);
     let rebound = rebound_captures(code, data);
-    let lifted = lifted_walks(code, &builds, vars, data, database, disturbed);
+    let lifted = lifted_walks(code, &builds, vars, data, d_nr, database, disturbed);
     let wrapped = super::wrapper_chains::kept_under_a_wrapper(&body, code, vars, data);
     let mut made: HashMap<u16, Vec<At>> = HashMap::default();
     fills(code, &At::default(), &mut 0, data, &mut made);

@@ -32,6 +32,7 @@ use scope_capture_writes;
 use scope_staying_closures;
 use scope_closure_keep;
 use scope_view_walk;
+use scope_told_copies;
 use scope_const_fn;
 use scope_store_flow;
 use ir_pass_tree;
@@ -209,6 +210,10 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
 #long "inherited"
 pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::VWCache, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node, standing: vector<integer> = []) -> Phase {
   s = new_scopes(b, ops, d_nr, orig_code, orig_vars, stale, confined, late, sunk, def_code);
+  // A copy that can be told from its place without a write is no value only read.
+  for v in scope_told_copies::told_binds(b, vw.told, d_nr, orig_code, orig_vars) {
+    s.read_only_locals[v] = false;
+  }
   s.standing_places = standing;
   // @PLN85 `local_source` — read before any dep strip below.  A right-hand side the oracle
   // classified reads a refused callee's summary through the stale-callee guard.

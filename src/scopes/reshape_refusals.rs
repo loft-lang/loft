@@ -1151,7 +1151,7 @@ pub(super) fn def_reshape_hazards(
     // the views the disturbances above did not already end: a view both reach keeps the
     // disturbance's message, which names the act on the container.
     if (0..function.count()).any(|v| data.type_owns_droppable_anywhere(function.tp(v)))
-        && let Some(set) = super::view_walk::copy_rule_locals(&def_body.code, function, data)
+        && let Some(set) = super::view_walk::copy_rule_locals(&def_body.code, function, data, d_nr)
     {
         let seen: HashSet<u16> = views.iter().map(|(v, _)| *v).collect();
         views.extend(walk(Some(set)).into_iter().filter(|(v, d)| {
@@ -1427,7 +1427,7 @@ pub(super) fn def_reshape_hazards(
     // is a plain bind (`view_walk::plain_bind`) and something writes through it, so the copy
     // rule copies it at the bind.  Handed beside its container it names no element of it.
     let own_copies: HashSet<u16> =
-        super::view_walk::copy_rule_locals(&def_body.code, function, data)
+        super::view_walk::copy_rule_locals(&def_body.code, function, data, d_nr)
             .map(|written| {
                 let mut binds: HashMap<u16, bool> = HashMap::default();
                 def_body.code.walk(&mut |n| {

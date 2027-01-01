@@ -972,6 +972,8 @@ pub struct Data {
     pub(crate) buffer_complete_depth: PassCell<u32>,
     /// `@PLN226` — the copy manifest of this compilation (`copy_manifest`).
     pub(crate) copies: PassAny,
+    /// The records a program compares by identity (`copy_view::told_copies`), of one scope pass.
+    pub(crate) told: PassAny,
 }
 
 impl Default for Data {
@@ -1336,6 +1338,7 @@ impl Data {
             refill_traced: PassCell::default(),
             buffer_complete_depth: PassCell::default(),
             copies: PassAny::default(),
+            told: PassAny::default(),
         }
     }
 

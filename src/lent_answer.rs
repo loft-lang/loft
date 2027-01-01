@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::copy_view::told_copies::{ToldCopies, told_by_value};
+use crate::copy_view::told_copies::{told_by_identity, told_by_value};
 use crate::copy_view::{Reach, carries_a_function, operand_reaches, reads_store};
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::database::Stores;
@@ -48,7 +48,6 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores, fresh: &[u32]) {
         masks: HashMap::new(),
         parts: HashMap::new(),
         twins: HashMap::new(),
-        tells: ToldCopies::default(),
     };
     for &d_nr in fresh {
         if data.def_type(d_nr) != DefType::Function {
@@ -116,7 +115,6 @@ struct Callees<'a> {
     parts: HashMap<u32, Result<Vec<usize>, &'static str>>,
     /// By function, and whether the body answers links.
     twins: HashMap<(u32, bool), u32>,
-    tells: ToldCopies,
 }
 
 /// The body `site` calls in place of its function's own; `None` where that body, which this pass
@@ -302,8 +300,9 @@ fn admit(
         let rd = element_of(returned).ok_or("the answer is no list of records")?;
         told_by_value(data, returned, rd)?;
         if let Some(v) = answer {
-            let views = views_of(data.body(d_nr).variables(), v)?;
-            callees.tells.told_by_identity(data, d_nr, &views, rd)?;
+            let body = data.body(d_nr);
+            let views = views_of(body.variables(), v)?;
+            told_by_identity(data, d_nr, (body.code(), body.variables()), &views, rd)?;
         }
     }
     // A body that builds a list of parts answers links to them all, the places it hands up too.

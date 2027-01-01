@@ -454,13 +454,15 @@ fn copy_bind_verdict(
 /// writes through, and the ones whose place another route writes.  A closure built here that
 /// writes one of its captures writes through that local when it is called
 /// (`use_analysis::closure_written_captures`); `LOFT_NO_CLOSURE_WRITE_THROUGH=1` leaves the
-/// closure's writes out.  `None` when the copy rule is switched off (`LOFT_NO_COPY_RULE=1`).
+/// closure's writes out.  And the binds told from their place with nothing written
+/// (`told_copies::told_binds`).  `None` when the copy rule is switched off (`LOFT_NO_COPY_RULE=1`).
 /// The materialise and the droppable refusal (`reshape_refusals`) both ask it, so the two see
 /// one set.
 pub(super) fn copy_rule_locals(
     code: &Value,
     function: &Function,
     data: &Data,
+    d_nr: u32,
 ) -> Option<HashSet<u16>> {
     crate::keys::copy_rule().then(|| {
         let mut w = crate::use_analysis::written_through_locals(code, data);
@@ -472,6 +474,9 @@ pub(super) fn copy_rule_locals(
         // writes through `f`, which takes its copy (`@FR-B-View`).
         crate::use_analysis::links_reach_their_places(function, &mut w);
         identity_compared_locals(code, data, &mut w);
+        w.extend(crate::copy_view::told_copies::told_binds(
+            code, function, data, d_nr,
+        ));
         w.extend(kept_plain_captures(code, function, data));
         w
     })
@@ -548,10 +553,11 @@ pub(super) fn collect_views_to_materialise(
     code: &Value,
     function: &Function,
     data: &Data,
+    d_nr: u32,
     database: &crate::database::Stores,
     disturbed: Option<&DisturbedParams>,
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
-    let copy_rule = copy_rule_locals(code, function, data);
+    let copy_rule = copy_rule_locals(code, function, data, d_nr);
     let (mut out, _, write_backs, spared) = ViewWalk::run_seeded(
         code,
         function,

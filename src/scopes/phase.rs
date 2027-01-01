@@ -165,7 +165,7 @@ pub(super) fn run_scan_phase(
     // overlap inside one initialiser.
     crate::data::checkpoint_def("scopes/scan/views", data, d_nr);
     let (views_to_materialise, write_backs) =
-        collect_views_to_materialise(orig_code, orig_vars, data, database, disturbed);
+        collect_views_to_materialise(orig_code, orig_vars, data, d_nr, database, disturbed);
     // `view-written-back` — told where the walk saw it, as a copied view is.
     for w in write_backs {
         let def = data.def(d_nr);
@@ -256,11 +256,7 @@ pub(super) fn run_scan_phase(
         mentions: var_mentions_in(orig_code),
         sunk: sunk.clone(),
         assigned: assigned_in(orig_code),
-        read_only_locals: crate::use_analysis::read_only_record_locals(
-            orig_code,
-            orig_vars.var_count(),
-            data,
-        ),
+        read_only_locals: read_and_never_told(orig_code, orig_vars, data, d_nr),
         written_through: super::view_walk::frame_writes(orig_code, orig_vars, data),
         // Filled below, from the working copy that records which views are materialised.
         capture_build_backing: crate::variables::CaptureBuilds::default(),
@@ -1709,4 +1705,13 @@ fn starts_unbuilt(function: &Function, buf: u16, code: &Value, data: &Data) -> b
         && data.release_cascade_nr(tp) != u32::MAX
         && may_be_unbuilt(code, buf, data)
         && !crate::env_once!(std::env::var_os("LOFT_NO_UNBUILT_LOCAL_NULL").is_some())
+}
+
+/// The record locals that are only read, and whose copy nobody can tell from its place.
+fn read_and_never_told(code: &Value, vars: &Function, data: &Data, d_nr: u32) -> Vec<bool> {
+    let mut read = crate::use_analysis::read_only_record_locals(code, vars.var_count(), data);
+    for v in crate::copy_view::told_copies::told_binds(code, vars, data, d_nr) {
+        read[usize::from(v)] = false;
+    }
+    read
 }

@@ -20,7 +20,7 @@
 
 use std::collections::HashSet;
 
-use super::told_copies::{ToldCopies, told_by_value};
+use super::told_copies::{told_by_identity, told_by_value};
 use super::{Reach, record_of, strip};
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::lent_answer::{
@@ -46,27 +46,20 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
         return;
     }
     let frees = crate::const_fn::free_ops(data);
-    let mut tells = ToldCopies::default();
     for &d_nr in fresh {
         if data.def_type(d_nr) != DefType::Function {
             continue;
         }
         // A view taken out of `t` is asked first: `t` is only read once it is one.
         let mut said: HashSet<u16> = HashSet::new();
-        while let Some(held) = next_view(data, d_nr, &frees, &mut tells, &mut said) {
+        while let Some(held) = next_view(data, d_nr, &frees, &mut said) {
             name_the_place(data, d_nr, &held, &frees);
         }
     }
 }
 
 /// The first bind of `d_nr` that may be a view.  `said`: the locals whose refusal is noted.
-fn next_view(
-    data: &Data,
-    d_nr: u32,
-    frees: &[u32],
-    tells: &mut ToldCopies,
-    said: &mut HashSet<u16>,
-) -> Option<Held> {
+fn next_view(data: &Data, d_nr: u32, frees: &[u32], said: &mut HashSet<u16>) -> Option<Held> {
     let vars = data.body(d_nr).variables();
     let code = data.body(d_nr).code();
     let mut binds: Vec<(u16, &Value)> = Vec::new();
@@ -87,7 +80,7 @@ fn next_view(
         if again.contains(&t) || !matches!(rhs.unspan(), Value::Var(_) | Value::Call(..)) {
             continue;
         }
-        match admit(data, d_nr, t, rhs, frees, tells) {
+        match admit(data, d_nr, t, rhs, frees) {
             Ok(held) => {
                 crate::rewrite_census::fired("R-CopyView", 1);
                 if crate::keys::trace_copy_view() {
@@ -129,14 +122,7 @@ fn value_of(tp: &Type) -> Option<(u32, &[u16])> {
     }
 }
 
-fn admit(
-    data: &Data,
-    d_nr: u32,
-    t: u16,
-    rhs: &Value,
-    frees: &[u32],
-    tells: &mut ToldCopies,
-) -> Result<Held, &'static str> {
+fn admit(data: &Data, d_nr: u32, t: u16, rhs: &Value, frees: &[u32]) -> Result<Held, &'static str> {
     let vars = data.body(d_nr).variables();
     let rd = owned_value(vars, t).ok_or("it owns no record")?;
     // A stored reference leads to a record in a store no root names.
@@ -166,7 +152,7 @@ fn admit(
     if !uses.reads(&code, false) {
         return Err("used other than by reading");
     }
-    tells.told_by_identity(data, d_nr, &views, rd)?;
+    told_by_identity(data, d_nr, (&code, vars), &views, rd)?;
     let range = live_range(&code, &views, t, &uses).ok_or("read outside the block of its bind")?;
     let kept = kept_by(vars, &roots);
     let ground = Ground {

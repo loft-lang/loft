@@ -47,7 +47,7 @@ pub(super) fn own_backing_per_copy(
     if !(0..vars.count()).any(asked) {
         return;
     }
-    let (mut views, _) = collect_views_to_materialise(code, vars, data, database, disturbed);
+    let (mut views, _) = collect_views_to_materialise(code, vars, data, d_nr, database, disturbed);
     views.retain(|v, _| asked(*v));
     if views.is_empty() {
         return;

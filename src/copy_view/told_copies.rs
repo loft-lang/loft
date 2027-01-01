@@ -23,12 +23,9 @@ use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::variables::Function;
 use crate::variants::in_reach;
 
-/// What tells copies in a program, read off its bodies at the first question.
-#[derive(Default)]
-pub(crate) struct ToldCopies {
-    /// The records identity is asked of, by the file that asks (one entry for a whole build).
-    compared: HashMap<String, Vec<u32>>,
-}
+/// The records identity is asked of, by the file that asks (one entry for a whole build): read off
+/// the bodies at the first question and held in `Data::told` for one scope pass.
+type Compared = HashMap<String, Vec<u32>>;
 
 /// Why a copy of a value of type `tp`, whose records are `rd`, can be told from its place whoever
 /// reads it: by a hook, or by the position of a file.
@@ -36,56 +33,101 @@ pub(crate) fn told_by_value(data: &Data, tp: &Type, rd: u32) -> Result<(), &'sta
     if crate::lease::copy_observed(data, tp) {
         return Err("a copy or a release of it runs a hook");
     }
-    if Reach::new(data, data.def_nr("File")).holds(&Type::Reference(rd, Deps::none())) {
+    if holds_a_file(data, rd) {
         return Err("a file in it is read from a position of its own");
     }
     Ok(())
 }
 
-impl ToldCopies {
-    /// Why an identity test may tell the record `rd`, or a record in it, that `views` name in
-    /// `asker` from a copy.
-    pub(crate) fn told_by_identity(
-        &mut self,
-        data: &Data,
-        asker: u32,
-        views: &HashSet<u16>,
-        rd: u32,
-    ) -> Result<(), &'static str> {
-        let whole = Type::Reference(rd, Deps::none());
-        let meets = |compared: &[u32]| {
-            compared
-                .iter()
-                .any(|&c| c == ANY || Reach::new(data, c).holds(&whole))
-        };
-        let mut own = Vec::new();
-        tests_in(data, asker, &mut own);
-        if meets(&own) {
-            return Err("an identity test may tell it from its copy");
-        }
-        if !handed_on(data, asker, views) {
-            return Ok(());
-        }
-        let file = if data.per_file {
-            data.def(asker).position.file.to_string()
-        } else {
-            String::new()
-        };
-        let compared = self
-            .compared
-            .entry(file)
-            .or_insert_with(|| compared(data, asker));
-        if meets(compared) {
-            return Err("an identity test in a function it is handed to may tell it from its copy");
-        }
-        Ok(())
+fn holds_a_file(data: &Data, rd: u32) -> bool {
+    Reach::new(data, data.def_nr("File")).holds(&Type::Reference(rd, Deps::none()))
+}
+
+/// Why an identity test may tell the record `rd`, or a record in it, that `views` name in `asker`,
+/// whose body is `code`, from a copy.
+pub(crate) fn told_by_identity(
+    data: &Data,
+    asker: u32,
+    (code, vars): (&Value, &Function),
+    views: &HashSet<u16>,
+    rd: u32,
+) -> Result<(), &'static str> {
+    let whole = Type::Reference(rd, Deps::none());
+    let meets = |compared: &[u32]| {
+        compared
+            .iter()
+            .any(|&c| c == ANY || Reach::new(data, c).holds(&whole))
+    };
+    let mut own = Vec::new();
+    tests_in(code, vars, data, &mut own);
+    if meets(&own) {
+        return Err("an identity test may tell it from its copy");
     }
+    if !handed_on(code, data, views) {
+        return Ok(());
+    }
+    let file = if data.per_file {
+        data.def(asker).position.file.to_string()
+    } else {
+        String::new()
+    };
+    let met = data.told.with(|known: &mut Compared| {
+        meets(known.entry(file).or_insert_with(|| compared(data, asker)))
+    });
+    if met {
+        return Err("an identity test in a function it is handed to may tell it from its copy");
+    }
+    Ok(())
+}
+
+/// `@FR-B-View`, `@FR-H-Handle-Copy` — the plain binds of a place in `d_nr`, whose body is `code`, that
+/// take their copy though nothing writes one: a function the name is handed to may ask which record
+/// it is, or reads a file in it from a position that is the copy's own.
+pub(crate) fn told_binds(code: &Value, vars: &Function, data: &Data, d_nr: u32) -> Vec<u16> {
+    let mut binds: Vec<(u16, u32)> = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n
+            && !matches!(rhs.unspan(), Value::Null)
+            && !vars.tp(*v).depend().is_empty()
+            && !binds.iter().any(|(x, _)| x == v)
+            && crate::scopes::plain_bind(vars, *v, rhs)
+            && !data.type_owns_droppable_anywhere(vars.tp(*v))
+        {
+            let mut held = Vec::new();
+            records_in(vars.tp(*v), &mut held);
+            binds.extend(held.first().map(|&rd| (*v, rd)));
+        }
+    });
+    let file = data.def_nr("File");
+    binds.retain(|&(v, rd)| {
+        let views = viewers(vars, v);
+        let reads_a_file = || {
+            let named = |x: &u16| matches!(vars.tp(*x).base(), Type::Reference(d, _) if *d == file);
+            holds_a_file(data, rd) && (views.iter().any(named) || handed_on(code, data, &views))
+        };
+        reads_a_file() || told_by_identity(data, d_nr, (code, vars), &views, rd).is_err()
+    });
+    binds.into_iter().map(|(v, _)| v).collect()
+}
+
+/// `v` and the locals that borrow it, at any depth.
+fn viewers(vars: &Function, v: u16) -> HashSet<u16> {
+    let mut views = HashSet::from([v]);
+    let mut open = vec![v];
+    while let Some(at) = open.pop() {
+        for x in 0..vars.count() {
+            if vars.tp(x).depend().contains(&at) && views.insert(x) {
+                open.push(x);
+            }
+        }
+    }
+    views
 }
 
 /// Is a record that `views` name handed to a function, which may ask who it is?
-fn handed_on(data: &Data, d: u32, views: &HashSet<u16>) -> bool {
+fn handed_on(code: &Value, data: &Data, views: &HashSet<u16>) -> bool {
     let names = |a: &Value| a.any_node(&mut |n| matches!(n, Value::Var(v) if views.contains(v)));
-    data.body(d).code().any_node(&mut |n| match n {
+    code.any_node(&mut |n| match n {
         Value::CallRef(_, args) => args.iter().any(names),
         Value::Call(f, args) => {
             let def = data.def(*f);
@@ -115,7 +157,8 @@ fn compared(data: &Data, asker: u32) -> Vec<u32> {
         {
             continue;
         }
-        tests_in(data, d, &mut out);
+        let body = data.body(d);
+        tests_in(body.code(), body.variables(), data, &mut out);
         if data.per_file {
             handed_apart(data, d, &mut out);
         }
@@ -123,9 +166,9 @@ fn compared(data: &Data, asker: u32) -> Vec<u32> {
     out
 }
 
-/// The records that the identity tests of `d` compare.  A test against null asks presence, which a
+/// The records that the identity tests in `code` compare.  A test against null asks presence, which a
 /// place answers as its copy does.
-fn tests_in(data: &Data, d: u32, out: &mut Vec<u32>) {
+fn tests_in(code: &Value, vars: &Function, data: &Data, out: &mut Vec<u32>) {
     let (eq, ne) = (data.def_nr("OpEqRef"), data.def_nr("OpNeRef"));
     let sentinel = data.def_nr("OpNullRefSentinel");
     let is_null = |x: &Value| match x.unspan() {
@@ -133,8 +176,7 @@ fn tests_in(data: &Data, d: u32, out: &mut Vec<u32>) {
         Value::Call(d, a) => *d == sentinel && a.is_empty(),
         _ => false,
     };
-    let vars = data.body(d).variables();
-    data.body(d).code().walk(&mut |n| {
+    code.walk(&mut |n| {
         if let Value::Call(op, args) = n
             && (*op == eq || *op == ne)
             && let [l, r] = &args[..]

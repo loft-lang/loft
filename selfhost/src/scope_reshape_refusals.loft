@@ -552,8 +552,8 @@ fn collect_plain_binds(n: ir::Node, f: ir::Function, written: vector<integer>, s
 
 // `@C187`, `@FR-B-Copy` — the plain binds that hold their own copy: every bind is a plain bind
 // and something writes through it, so the copy rule copies it at the bind.
-fn own_copies_on(walker: scope_view_walk::VWCache, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
-  written = scope_view_walk::copy_rule_locals_on(walker, b, code, f);
+fn own_copies_on(walker: scope_view_walk::VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<integer> {
+  written = scope_view_walk::copy_rule_locals_on(walker, b, d_nr, code, f);
   if written == null || len(written!) == 0 {
     return [];
   }
@@ -1137,7 +1137,7 @@ pub fn def_reshape_hazards_on(walker: scope_view_walk::VWCache, b: ir::Bundle, d
   }
   code = def_body.code[0]!;
   defs = if has_fn_var(def_body.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
-  cx = Ctx { d_nr: d_nr, file: def.position.file, copies: own_copies_on(walker, b, code, def_body.variables), kept: scope_capture_keep::kept(code, def_body.variables), defs: defs, calls: 0, keep: keep, hazards: [], drop_defs: drop_defs };
+  cx = Ctx { d_nr: d_nr, file: def.position.file, copies: own_copies_on(walker, b, d_nr, code, def_body.variables), kept: scope_capture_keep::kept(code, def_body.variables), defs: defs, calls: 0, keep: keep, hazards: [], drop_defs: drop_defs };
   all: vector<ReshapeRefusal> = [];
   temps: vector<integer> = [];
   called: vector<integer> = [];

@@ -27,6 +27,7 @@ use own;
 use scope_copy_view;
 use scope_fn;
 use scope_lent_answer;
+use scope_told_copies;
 use scope_lent_exits;
 use walk_view;
 
@@ -194,7 +195,7 @@ fn admit(b: ir::Bundle, cx: walk_view::Cx, ops: own::Ops, k: scope_lent_answer::
   if !scope_lent_answer::reads(b, k, views, code, false) {
     return keeps("used other than by reading");
   }
-  why = scope_lent_answer::told_by_identity(b, k, d_nr, views, rd);
+  why = scope_told_copies::told_by_identity(b, k.told, d_nr, code, f, views, rd);
   if why != "" {
     return keeps(why);
   }
