@@ -1543,7 +1543,7 @@ fn told(e: el::El, d: integer, place: text) -> text {
   if !e.forms.told_sources.contains(def.source) {
     e.forms.told_sources += [def.source];
     for g in program_asks::answers_of(per_file::headers_dir(), e.b, e.placed, def.source) {
-      e.forms.told += [el_walk_rec::FormAnswer { key: "{def.source}\t{g.ask}", answer: g.answer }];
+      e.forms.told += [el_walk_rec::ToldAnswer { key: "{def.source}\t{g.ask}", answer: g.answer }];
     }
   }
   said = e.forms.told["{def.source}\t{program_asks::ask_text(def.name, place, e.forms.writes)}"];
@@ -1591,16 +1591,20 @@ fn answer_of_body(e: el::El, d: integer, place: text) -> text {
       e.forms.known += [el_walk_rec::FormAnswer { key: k, answer: said }];
       break;
     }
-    e.forms.found += [el_walk_rec::FormAnswer { key: k, answer: said }];
+    e.forms.found += [el_walk_rec::FoundAnswer { key: k, answer: said }];
     if len(e.forms.open) > 1 {
       break;
     }
     same = len([for f in e.forms.found if (e.forms.assumed[f.key]?.answer ?? "") != f.answer { 1 }]) == 0;
-    round: vector<el_walk_rec::FormAnswer> = [for f in e.forms.found { f }];
+    round: vector<el_walk_rec::FoundAnswer> = [for f in e.forms.found { f }];
     e.forms.found = [];
     e.forms.assumed = [];
     for f in round {
-      if same { e.forms.known += [f]; } else { e.forms.assumed += [f]; }
+      if same {
+        e.forms.known += [el_walk_rec::FormAnswer { key: f.key, answer: f.answer }];
+      } else {
+        e.forms.assumed += [el_walk_rec::AssumedAnswer { key: f.key, answer: f.answer }];
+      }
     }
     if same {
       break;

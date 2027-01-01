@@ -80,8 +80,9 @@ const INERT_ENV = [
 ];
 
 // What a per-file build tells its own front end (`lil_per_file::prepare`).  A unit is stored before they are set and
-// looked up while they are, and no user sets them, so they count for no unit.
-pub const BUILD_ENV = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_C_UNITS", "LOFT_C_LINK_SEED", "LOFT_SOURCE_ROOTS", "LOFT_BUILD_SIG"];
+// looked up while they are, and no user sets them, so they count for no unit.  `LOFT_RUN_OWN` is the number of the
+// process: counted, no unit would ever be found again.
+pub const BUILD_ENV = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_C_UNITS", "LOFT_C_LINK_SEED", "LOFT_SOURCE_ROOTS", "LOFT_BUILD_SIG", "LOFT_RUN_OWN"];
 
 // Every `LOFT_*` variable set that counts for a unit, with its value, sorted by name.
 pub fn unit_signature() -> text {

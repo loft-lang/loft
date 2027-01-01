@@ -161,6 +161,23 @@ pub struct FormAnswer {
   pub answer: text
 }
 
+// The same for each other table of `AskForms`: collections over one element type in one struct are one set of
+// records, and clearing one would clear them all.
+pub struct FoundAnswer {
+  pub key: text,
+  pub answer: text
+}
+
+pub struct AssumedAnswer {
+  pub key: text,
+  pub answer: text
+}
+
+pub struct ToldAnswer {
+  pub key: text,
+  pub answer: text
+}
+
 // What one function asked of another, in which pass, and the answer once the pass is done.
 pub struct AskedForm {
   pub key: text,
@@ -190,12 +207,12 @@ pub struct AskForms {
   pub open: vector<text>,
   // The answers that rest on one still open: where functions call each other in a circle each is read again
   // with what the round before found (`assumed`), until a round finds the same.
-  pub found: hash<FormAnswer[key]>,
-  pub assumed: hash<FormAnswer[key]>,
+  pub found: hash<FoundAnswer[key]>,
+  pub assumed: hash<AssumedAnswer[key]>,
   // What was answered since the innermost open ask began rests on an open one.
   pub rests: boolean,
   // The answers of the placed files read so far.
-  pub told: hash<FormAnswer[key]>,
+  pub told: hash<ToldAnswer[key]>,
   pub told_sources: vector<integer>,
   pub unfilled: vector<UnfilledForm>
 }
