@@ -388,9 +388,8 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   }
   add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
   add_answer(out, FACT_LIST_FORM, program.list_forms, d);
-  reads = scope_held_places::only_reads_fact(b, d);
-  if reads != "" {
-    out += [FactPair { name: FACT_ONLY_READS, answer: reads }];
+  if scope_held_places::only_reads(b, d) {
+    out += [FactPair { name: FACT_ONLY_READS, answer: "1" }];
   }
   exits = el_buffer_exits::callee_buffer_exits(b, null, d, []);
   if exits != null {

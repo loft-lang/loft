@@ -9,10 +9,11 @@
 //!
 //! `LOFT_CARRY_EXE` names the `loft` to score: the suite's own by default.
 //!
-//! @falsified-at: eae5f7867a — every test here fails in its third build.
+//! @falsified-at: eae5f7867a — every test here fails in its second or third build.
 //!   CHANNEL: the program's output; the per-file trace; the strict store check.
 //!   WITNESS: `per-file: refused (the C backend does not carry this program yet: …)`.
 //!   HOLDS: the whole build, which comes first and answers right there.
+//! @falsified-at: 764d36f28b — the closure's test, whose whole build is wrong before that one.
 
 use loft::file_access as fa;
 use std::path::Path;

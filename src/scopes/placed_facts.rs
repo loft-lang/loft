@@ -119,8 +119,8 @@ pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
 /// What the followed form of a function does to the element it follows, and which it removes
 /// (`parser::place_follow::list_forms`, `@FR-E-Place`).
 pub(crate) const FACT_LIST_FORM: &str = "list_form";
-/// Running the function has no effect but its answer (`args::place_call_repeats`, `@FR-E-Place`):
-/// how many calls one under another it runs.  Absent: it may have one.
+/// Running the function has no effect but its answer (`args::place_call_repeats`, `@FR-E-Place`).
+/// Absent: it may have one.
 pub(crate) const FACT_ONLY_READS: &str = "only_reads";
 /// Whether a function may be handed its caller's place as its return buffer, for `(R-Place)`
 /// (`parser::buffer_exits`): `fills` when every exit answers the buffer, `exits` when some exit
@@ -387,7 +387,7 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_ONLY_READS,
-        compute: Compute::One(|cx, d| super::args::only_reads_fact(cx.data, d)),
+        compute: Compute::One(|cx, d| super::args::only_reads(cx.data, d).then(|| "1".to_string())),
     },
     Fact {
         name: FACT_BUFFER_EXITS,

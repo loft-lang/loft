@@ -22,6 +22,10 @@ use std::fmt::Write as _;
 /// What the other units of the link name: the idents of the types and the C names of the
 /// functions used as values.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag for each kind of thing the units ask for, any of which may be there"
+)]
 pub(crate) struct Seed {
     pub(crate) types: Vec<String>,
     /// The types the units parse a text or a JSON value into (`loft_ptp_<ident>`), each in

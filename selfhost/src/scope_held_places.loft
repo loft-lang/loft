@@ -731,33 +731,39 @@ fn starts_at_a_capture(b: ir::Bundle, place: ir::Node, f: ir::Function) -> boole
 // It answers the same place then as where it was written, and running it has no other effect.  One
 // with an effect of its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
 pub fn place_call_repeats(b: ir::Bundle, d: integer) -> boolean {
-  b.data.definitions[d]!.returned_ref && read_height(b, d, 0) >= 0
+  b.data.definitions[d]!.returned_ref && only_reads(b, d)
 }
 
-// The most calls one under another a function may have that is asked whether it only reads.
-const READ_DEPTH = 6;
-
-// port: only_reads_fact — the header's line `only_reads` of `d`, "" for none.
-pub fn only_reads_fact(b: ir::Bundle, d: integer) -> text {
-  h = read_height(b, d, 0);
-  if h < 0 { "" } else { "{h}" }
+// port: only_reads — has running `d` no effect but its answer (the header's line `only_reads`)?
+pub fn only_reads(b: ir::Bundle, d: integer) -> boolean {
+  open: vector<integer> = [];
+  clean: vector<integer> = [];
+  reads(b, d, open, clean)
 }
 
-// port: read_height — how many calls one under another `d` runs, where running it has no effect but
-// its answer; -1 where it has one, or where the calls go deeper than `READ_DEPTH` from the function
-// first asked, `depth` calls above this one.
-fn read_height(b: ir::Bundle, d: integer, depth: integer) -> integer {
+// port: reads — `only_reads` of `d`, which the functions `open` are being asked for; `clean` holds the
+// ones answered.  One that calls itself, straight or through others, may have an effect: that is the
+// same answer from every function of the circle, and from a header.
+fn reads(b: ir::Bundle, d: integer, open: vector<integer>, clean: vector<integer>) -> boolean {
   carried = own::placed_fact(b, d, "only_reads");
   if carried != null {
-    h = if carried! == own::ABSENT { -1 } else { (carried! as integer?) ?? -1 };
-    return if h >= 0 && depth + h <= READ_DEPTH { h } else { -1 };
+    return carried! != own::ABSENT;
   }
-  if depth > READ_DEPTH || !ir_pass_tree::has_body(b.data.definitions[d]!, b.data.bodies[d]!) {
-    return -1;
+  if scope_fn::has(clean, d) {
+    return true;
+  }
+  if scope_fn::has(open, d) || !ir_pass_tree::has_body(b.data.definitions[d]!, b.data.bodies[d]!) {
+    return false;
   }
   def = b.data.definitions[d]!;
   def_body = b.data.bodies[d]!;
-  height_of(b, def_body.code[0]!, def_body.variables, scope_pure::params(def, def_body), depth)
+  open += [d];
+  acts = has_effect(b, def_body.code[0]!, def_body.variables, scope_pure::params(def, def_body), open, clean);
+  open.remove(len(open) - 1);
+  if !acts {
+    clean += [d];
+  }
+  !acts
 }
 
 // A write stays in the call when it goes to a value the call made: not to a parameter, nor to a local
@@ -778,32 +784,28 @@ fn binds_a_link(b: ir::Bundle, value: ir::Node) -> boolean {
   }
 }
 
-// The height of the calls in `n`, part of a body `depth` calls below the one first asked; -1 where `n`
-// has an effect.
-fn height_of(b: ir::Bundle, n: ir::Node, f: ir::Function, ps: vector<integer>, depth: integer) -> integer {
-  height = 0;
+// Has `n`, part of a body that `open` is asked for, an effect?
+fn has_effect(b: ir::Bundle, n: ir::Node, f: ir::Function, ps: vector<integer>, open: vector<integer>, clean: vector<integer>) -> boolean {
   match n {
     NdSet { var: v, inner } => if is_a_link(f, v) && (scope_fn::has(ps, v) || !binds_a_link(b, inner)) {
-      return -1;
+      return true;
     },
     NdTuplePut { var: v } => if given(f, v, ps) || is_a_link(f, v) {
-      return -1;
+      return true;
     },
-    NdCallRef => { return -1; },
-    NdYield => { return -1; },
+    NdCallRef => { return true; },
+    NdYield => { return true; },
     NdCall { def_nr: d, args } => {
       nm = def_name(b, d);
       if !(nm == "n_panic" || scope_pure::reads_only(nm) || names_a_place(b, d) || scope_pure_reuse::pure_native(b, d)) {
         if !nm.starts_with("Op") {
-          under = read_height(b, d, depth + 1);
-          if under < 0 {
-            return -1;
+          if !reads(b, d, open, clean) {
+            return true;
           }
-          height = under + 1;
         } else {
           t = scope_pure::text_write_target(nm);
           if t < 0 || args[t] == null || given(f, scope_pure::root(b, args[t]!), ps) {
-            return -1;
+            return true;
           }
         }
       }
@@ -811,13 +813,11 @@ fn height_of(b: ir::Bundle, n: ir::Node, f: ir::Function, ps: vector<integer>, d
     _ => {}
   }
   for c in scope_fn::children(n) {
-    under = height_of(b, c, f, ps, depth);
-    if under < 0 {
-      return -1;
+    if has_effect(b, c, f, ps, open, clean) {
+      return true;
     }
-    height = max(height, under);
   }
-  height
+  false
 }
 
 // Does the path `place` start at a `-> &T` call that has an effect of its own?
