@@ -20,8 +20,9 @@
 # The weekly night is Saturday's.  It adds what follows the world slowly: the rebuild of the last
 # release, the optimisations of the week on against off, the tools as shipped, and the newest
 # release of each API line of the libraries; and the checks of many minutes that found nothing for
-# weeks (`ordinary` in miri.yml).  With the parts of every night that is all the release gate runs,
-# which itself is started by hand on a release's commit (release-gate.yml).
+# weeks (`ordinary` in miri.yml).  With the parts of every night that is all the release gate runs
+# but the comparison with the last release, which `ready-round.yml` makes more often.
+# The gate itself is started by hand on a release's commit (release-gate.yml).
 #
 # A red library or game is told in the report and does not make this run red: `report_only`.
 name: Nightly

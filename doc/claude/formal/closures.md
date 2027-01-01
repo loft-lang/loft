@@ -547,7 +547,8 @@ with the closure's environment in scope.
 
 **OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(issue #3776)* — `(L-CapOwn)` with `(H-Drop)`: in `r = R { a: 1 }; f = made(2); if c { f = fn() { r.a }; }`
+- **D-clo-54** *(loft#3776)* — `(L-CapOwn)` with `(H-Drop)`, the order of two hooks: <!-- doc-lint: ok -->
+  in `r = R { a: 1 }; f = made(2); if c { f = fn() { r.a }; }`
   the hook of `r` runs ahead of that of what the closure in `f` captured, where the branch is not taken.  The
   locals of a function end in reverse order of declaration, so it is to run after it.  Nothing leaks.  The
   workaround: a name of its own, bound once, for each closure.
