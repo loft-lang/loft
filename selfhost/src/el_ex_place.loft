@@ -225,6 +225,17 @@ fn place_assignment_inner(e: el::El, vars: el_vars::Vars, op: text, target: inte
   ex(out, x.tp)
 }
 
+// Is `pick` the payload read straight out of the local `v` (`if v is null { null } else { v's payload }`)?
+fn picks_out_of(pick: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(pick) {
+    NdIf { t } => match el_ir::unspan(t) {
+      NdCall { args } => len(args) >= 2 && match el_ir::unspan(args[0]!) { NdVar { n } => n == v, _ => false },
+      _ => false
+    },
+    _ => false
+  }
+}
+
 fn peel_bang_place(e: el::El, p: Ex) -> Ex {
   code = p.code;
   tp = p.tp;
@@ -245,6 +256,18 @@ fn peel_bang_place(e: el::El, p: Ex) -> Ex {
   if sd >= 0 {
     syn = el::def_nr(e, "__nullable<{el::def(e, sd).name}>");
     if syn >= 0 {
+      // A slot whose index runs a call is named before it is read: the name was given the slot.
+      match el_ir::unspan(code) {
+        NdBlock { block: nsr } => if nsr[0].name == "nullable_slot_read" && len(nsr[0].operators) == 2 {
+          match el_ir::unspan(nsr[0].operators[0]!) {
+            NdSet { var: nsv, inner: nsi } => if picks_out_of(nsr[0].operators[1]!, nsv) {
+              return ex(nsi, ir::TyEnum { n: syn, is_ref: true, dep: el_types::deps(tp) });
+            },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
       match el_ir::unspan(code) {
         NdIf { t: npt, f: npf } => if calls(e, el_ir::unspan(npf), "OpNullRefSentinel") {
           match el_ir::unspan(npt) {
