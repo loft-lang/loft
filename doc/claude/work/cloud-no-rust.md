@@ -23,6 +23,11 @@ division that goes into a float gets a warning), issue #3677 (`lost-write` for a
 tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
 time; one offer for each.
 
+**A test of yours that is red in the corpus**: `unwritable_place_test.loft`, both tests, with the Rust loft as with yours:
+"no such file: …/p.loft".  The corpus runs as an administrator in a folder that is private to it, and the user that `START`
+becomes cannot go through that folder.  `START` asks only whether that user reaches `loft`; let it ask the same of `$W`, and
+choose a folder it can reach where there is one, so that the test is held there and not only passed over.
+
 **A test that is not steady**: `https_waits_test.loft` (`test_pages_that_do_not_wait_for_one_another_are_asked_for_together`)
 failed once in the Rust tests of `integration-ready` and was right in the second try: `depth=19` for 41 requests where 14 is
 asked, on a busy machine.  Hold what the server decides and not what the clock does: let it answer only when the requests
