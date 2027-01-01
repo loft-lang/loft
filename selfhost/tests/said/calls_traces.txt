@@ -1138,3 +1138,163 @@ hoist: n_main loop 23 declined: it writes a text and also pushes, mints or reser
 hoist: n_main loop 23 growth clause keeps []
 hoist: n_main loop 23 keeps 1 header(s) apart from what declined it: ["_vector_2"]
 hoist: n_main loop 7 declined: it writes a text and also pushes, mints or reserves
+=== lifts_whose_lives_do_not_overlap_share_a_variable
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LIFT_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/lifted-values-whose-lives-do-not-overlap-share-one-variable.loft >out0 2>said0
+--- has said0
+[lift-reuse] fn=n_c1 6 lift(s) share 2 variable(s)
+[lift-reuse] fn=n_c3 4 lift(s) share 2 variable(s)
+[lift-reuse] fn=n_c4 3 lift(s) share 1 variable(s)
+[lift-reuse] fn=n_c5 6 lift(s) share 2 variable(s)
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LIFT_REUSE=1 LOFT_NO_LIFT_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/lifted-values-whose-lives-do-not-overlap-share-one-variable.loft >out1 2>said1
+--- lacks said1
+[lift-reuse]
+--- same out0 out1
+=== a_straight_line_builder_holds_a_variable_per_role
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LIFT_REUSE=1 --no-warnings --interpret <loft>/tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft >out0 2>said0
+--- has said0
+[lift-reuse] fn=n_build 512 lift(s) share 4 variable(s)
+=== a_list_delivered_into_its_own_buffer_is_not_copied
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SELF_REPLACE=1 --no-warnings --interpret <loft>/tests/scripts/a-vector-delivered-into-its-own-buffer-is-not-copied.loft >out0 2>said0
+--- has said0
+self-replace: n_build drops 2
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SELF_REPLACE=1 LOFT_NO_SELF_REPLACE=1 --no-warnings --interpret <loft>/tests/scripts/a-vector-delivered-into-its-own-buffer-is-not-copied.loft >out1 2>said1
+--- lacks said1
+self-replace:
+--- same out0 out1
+=== a_read_a_statement_repeats_is_bound
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-read-a-statement-spells-twice-is-read-once.loft >out0 2>said0
+--- has said0
+same-read: n_twice binds 1 read(s) of one statement
+same-read: n_twice_float binds 1 read(s) of one statement
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 LOFT_NO_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-read-a-statement-spells-twice-is-read-once.loft >out1 2>said1
+--- lacks said1
+same-read:
+--- same out0 out1
+=== a_get_or_insert_looks_up_once
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft >out0 2>said0
+--- has said0
+same-read: n_add binds 1 get-or-insert lookup(s)
+same-read: n_add_index binds 1 get-or-insert lookup(s)
+same-read: n_add_moved binds 1 get-or-insert lookup(s)
+same-read: n_count_absent binds 1 get-or-insert lookup(s)
+same-read: n_main binds 1 get-or-insert lookup(s)
+same-read: n_probe_none binds 1 get-or-insert lookup(s)
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 LOFT_NO_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft >out1 2>said1
+--- lacks said1
+same-read:
+--- same out0 out1
+=== a_count_a_run_of_statements_repeats_is_bound
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-count-a-run-of-statements-repeats-is-made-once.loft >out0 2>said0
+--- has said0
+same-read: n_moved binds 1 computation(s) a sequence of statements repeats
+same-read: n_place binds 1 computation(s) a sequence of statements repeats
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SAME_READ=1 LOFT_NO_SEQUENCE_READ=1 --no-warnings --interpret <loft>/tests/scripts/a-count-a-run-of-statements-repeats-is-made-once.loft >out1 2>said1
+--- lacks said1
+same-read:
+--- same out0 out1
+=== a_computed_start_steps_one_counter
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_START_STEP=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out0 2>said0
+--- has said0
+start-step: n_ends i steps one counter
+start-step: n_first_square i steps one counter
+start-step: n_index_sum i steps one counter
+start-step: n_odd_sum i steps one counter
+start-step: n_range_sum i steps one counter
+start-step: n_rounds ___1 steps one counter
+start-step: n_triangle ___1 steps one counter
+start-step: n_triangle i steps one counter
+start-step: n_written i steps one counter
+start-step: n_written_and_index i declined — the body names a counter
+--- has out0
+done
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_START_STEP=1 LOFT_NO_START_STEP=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out1 2>said1
+--- lacks said1
+start-step:
+--- same out0 out1
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_START_STEP=1 LOFT_NO_LOOP_ROTATE=1 --no-warnings --interpret <loft>/tests/scripts/a-computed-range-start-steps-one-counter.loft >out2 2>said2
+--- lacks said2
+start-step:
+--- same out0 out2
+=== a_loop_record_tells_why_it_is_not_kept
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_IR_VALUE_RECORD=1 LOFT_TRACE_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/157-loop-record.loft >out0 2>said0
+--- has said0
+[loop-record] n_lr_ret_in_loop: r declines: a native op takes it otherwise
+[loop-record] n_main: o keeps its store across iterations of loop 52
+[loop-record] n_main: o#b11 declines: a mint whose literal group the refill cannot see
+[loop-record] n_main: p keeps its store across iterations of loop 52
+[loop-record] n_main: r declines: a native op takes it otherwise
+[loop-record] n_main: r declines: copied to another local
+[loop-record] n_main: r keeps its store across iterations of loop 15
+[loop-record] n_main: r keeps its store across iterations of loop 21
+[loop-record] n_main: r keeps its store across iterations of loop 27
+[loop-record] n_main: r keeps its store across iterations of loop 3
+[loop-record] n_main: r keeps its store across iterations of loop 35
+[loop-record] n_main: r keeps its store across iterations of loop 42
+[loop-record] n_main: r keeps its store across iterations of loop 9
+[loop-record] n_main: r keeps its store across iterations of loop 94
+[loop-record] n_main: r#b15 keeps its store across iterations of loop 100
+[loop-record] n_main: r#b16 declines: handed to a moved parameter
+[loop-record] n_main: r#b16 keeps its store across iterations of loop 113
+[loop-record] n_main: rv declines: handed to a callee whose return borrows it
+--- has out0
+ok
+=== a_loop_record_kept_is_named
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_IR_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/157-loop-record.loft >out0 2>said0
+--- has said0
+[ir-loop-record] fn=n_lt_kept_appended __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_lt_kept_arg __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_lt_kept_return __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_lt_kept_vector __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_lt_kept_walk __ref_p2_1 kept across the passes (literal)
+[ir-loop-record] fn=n_main o kept across the passes
+[ir-loop-record] fn=n_main p kept across the passes
+[ir-loop-record] fn=n_main r kept across the passes
+[ir-loop-record] fn=n_main r#b15 kept across the passes
+[ir-loop-record] fn=n_main r#b16 kept across the passes
+--- has out0
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_IR_LOOP_RECORD=1 LOFT_NO_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/157-loop-record.loft >out1 2>said1
+--- lacks said1
+[ir-loop-record]
+--- same out0 out1
+=== a_loop_record_is_kept_across_its_nest
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LOOP_RECORD=1 --no-warnings --interpret <loft>/tests/scripts/a-loop-record-is-kept-across-its-whole-nest.loft >out0 2>said0
+--- has said0
+[loop-record] n_n1: p keeps its store across iterations of loop 3
+[loop-record] n_n2: p keeps its store across iterations of loop 3
+[loop-record] n_n3: p keeps its store across iterations of loop 3
+[loop-record] n_n4: p keeps its store across iterations of loop 3
+[loop-record] n_n5: p keeps its store across iterations of loop 3
+[loop-record] n_n6: p keeps its store across iterations of loop 3
+[loop-record] n_n6: q keeps its store across iterations of loop 3
+[loop-record] n_n7: v keeps its store and its vectors across iterations of loop 3
+--- has out0
+done
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_LOOP_RECORD=1 LOFT_NO_LOOP_RECORD_NEST=1 --no-warnings --interpret <loft>/tests/scripts/a-loop-record-is-kept-across-its-whole-nest.loft >out1 2>said1
+--- has said1
+[loop-record] n_n1: p keeps its store across iterations of loop 7
+[loop-record] n_n2: p keeps its store across iterations of loop 12
+[loop-record] n_n3: p keeps its store across iterations of loop 7
+[loop-record] n_n4: p keeps its store across iterations of loop 7
+[loop-record] n_n5: p keeps its store across iterations of loop 8
+[loop-record] n_n6: p keeps its store across iterations of loop 7
+[loop-record] n_n6: q keeps its store across iterations of loop 11
+[loop-record] n_n7: v keeps its store and its vectors across iterations of loop 7
+--- lacks said1
+[loop-record] n_n1: p keeps its store across iterations of loop 3
+[loop-record] n_n2: p keeps its store across iterations of loop 3
+[loop-record] n_n3: p keeps its store across iterations of loop 3
+[loop-record] n_n4: p keeps its store across iterations of loop 3
+[loop-record] n_n5: p keeps its store across iterations of loop 3
+[loop-record] n_n6: p keeps its store across iterations of loop 3
+[loop-record] n_n6: q keeps its store across iterations of loop 3
+[loop-record] n_n7: v keeps its store and its vectors across iterations of loop 3
+--- same out0 out1
