@@ -7,6 +7,7 @@
 // scope pass (`scope_check`, Rust's `scopes::scope_order`).  Rust's twin is
 // `frame_calls::sccs_of_all` over `work_buffer::static_calls`.
 use ir;
+use own;
 use per_file;
 
 // One strongly connected group of the call graph.
@@ -180,15 +181,20 @@ pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> v
 // `work_buffer::on_file_circles`: by definition number, is the function on a circle of calls that
 // passes through more than one file, its partners' bodies here or elsewhere?  Its members read each other before the scope pass is done
 // with them (`own::pin_return_classes`).
-pub fn on_file_circles(b: ir::Bundle) -> vector<boolean> {
+pub fn on_file_circles(b: ir::Bundle, groups: vector<Group>) -> vector<boolean> {
   on: vector<boolean> = [for _ in b.data.definitions { false }];
-  for g in callee_first_groups(b) {
+  for g in groups {
     first = b.data.definitions[g.members[0]!]!.source;
     if len([for d in g.members if b.data.definitions[d]!.source != first { 1 }]) > 0 {
       for d in g.members { on[d] = true; }
     }
   }
   on
+}
+
+// The circles of calls of two functions or more (`own::circles_that_own`).
+pub fn circles(groups: vector<Group>) -> vector<own::Circle> {
+  [for g in groups if len(g.members) > 1 { own::Circle { members: [for d in g.members { d }] } }]
 }
 
 // By definition number: does the function, from `from` on, call itself?

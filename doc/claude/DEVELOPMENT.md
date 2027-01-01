@@ -712,6 +712,14 @@ A survey that finds the siblings of the bug you are on:
 
 ---
 
+### A cause behind several issues goes to the owner
+
+When issues share one cause, or a cure needs one more exception to a rule, the cause is a problem of the
+design and not one more issue (owner).  Name it in plain words, with the number of issues that hang on it
+and what was checked.  Then weigh the ways to take it away for good, each one tried on a small program
+first.  New problems that show up later are ordinary development; a blocker that is known is removed
+whole, not worked around case by case.
+
 ## Commits
 
 **Every commit passes the local gate** ([Local CI gate](#local-ci-gate)); a branch may hold any

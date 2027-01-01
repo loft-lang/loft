@@ -290,6 +290,7 @@ mod closure_copy;
 mod closure_depth;
 pub mod compact;
 pub mod const_fn;
+pub mod const_off;
 pub mod copy_manifest;
 pub mod copy_view;
 pub mod crash_report;

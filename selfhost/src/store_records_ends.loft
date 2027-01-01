@@ -1303,7 +1303,7 @@ pub fn normalize_state(r: Run, st: State) {
 pub fn value_answer(r: Run, pts: vector<Pt>) {
   def = r.b.data.definitions[r.d_nr]!;
   def_body = r.b.data.bodies[r.d_nr]!;
-  reached = reached_by_value(def);
+  reached = reached_by_value(r, def);
   // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an answer
   // only where the compiler says it is the queue's (`@FR-O-Opaque`).
   queue_only = def.name.starts_with("__vb___par_destructure_w_") && !binds::worker_answers_its_own(r.b, r.d_nr);
@@ -1383,10 +1383,10 @@ pub fn parameter_answer(r: Run, pts: vector<Pt>) {
   }
 }
 
-// `Run::reached_by_value`: is this body one a call through a function value reaches: a lambda, or a function's value
-// body `__vb_…`?
-fn reached_by_value(def: ir::Definition) -> boolean {
-  def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !per_file::is_copied_body(def))
+// `Run::reached_by_value`: is this body one a call through a function value reaches: a lambda, a function's value
+// body `__vb_…`, or a function some body takes as a value itself (one with a value body is named by that one there)?
+fn reached_by_value(r: Run, def: ir::Definition) -> boolean {
+  def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !per_file::is_copied_body(def)) || r.ops.taken_as_values.contains(r.d_nr)
 }
 
 // `Run::list_beside_buffer` (`@FR-O-Buffer`): a body a call through a value reaches answers its vector in the buffer the
@@ -1394,7 +1394,7 @@ fn reached_by_value(def: ir::Definition) -> boolean {
 // `LOFT_RECORDS_NO_LIST_BESIDE_BUFFER=1` stays silent.
 pub fn list_beside_buffer(r: Run, pts: vector<Pt>) {
   def = r.b.data.definitions[r.d_nr]!;
-  if !reached_by_value(def) || def.returned_ref || binds::hidden_return_buffer_attr(def) == null || !(binds::base(def.returned[0] ?? ir::TyVoid) is TyVector) || env_variable("LOFT_RECORDS_NO_LIST_BESIDE_BUFFER") != null {
+  if !reached_by_value(r, def) || def.returned_ref || binds::hidden_return_buffer_attr(def) == null || !(binds::base(def.returned[0] ?? ir::TyVoid) is TyVector) || env_variable("LOFT_RECORDS_NO_LIST_BESIDE_BUFFER") != null {
     return;
   }
   for p in pts {

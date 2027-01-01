@@ -1481,7 +1481,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           matches: vector<integer> = [];
           match_ifaces: vector<integer> = [];
           for aif in all_ifaces {
-            ad0 = el::def_nr(e, "{el::def(e, aif).name}.{assoc}");
+            ad0 = el::def_nr_seen_by(e, aif, "{el::def(e, aif).name}.{assoc}");
             if ad0 >= 0 && !matches.contains(ad0) {
               matches += [ad0];
               match_ifaces += [aif];
@@ -1509,7 +1509,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         id0 = el::def_nr(e, name);
         if id0 >= 0 && el::def(e, id0).def_type == el::DT_INTERFACE {
           for aif2 in el::expand_interface_bounds(e, [id0]) {
-            ad2 = el::def_nr(e, "{el::def(e, aif2).name}.{assoc}");
+            ad2 = el::def_nr_seen_by(e, aif2, "{el::def(e, aif2).name}.{assoc}");
             if ad2 >= 0 {
               art2 = e.b.data.definitions[ad2]!.returned[0] ?? ir::TyReference { n: ad2, dep: [] };
               return if nullable { ir::TyOptional { inner: art2 } } else { art2 };

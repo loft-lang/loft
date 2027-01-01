@@ -2,6 +2,10 @@
 
 ## Status
 
+**[The strict rules](../253-cycle-member-alone/strict-rules.md) of @PLN253 bind this plan, and its § The order of the work is the
+one order for the plans 249, 250, 251 and 253.**  The order "declarations, then every body after the
+bodies it calls" holds inside one file; between files the tree gives it (S1, S11).
+
 Open — designed and measured, not built.  [design.md](design.md) is the design and
 [steps.md](steps.md) the ordered work; each premise was checked with a probe in
 [probes/](probes/) on `--interpret` and `--native`.  @PLN250's header sweep is this plan's

@@ -255,10 +255,10 @@ impl Parser {
 
 impl Kinds {
     fn only_inserts(self) -> bool {
-        self.insert && !(self.remove || self.reverse || self.renew)
+        self.insert && !(self.remove || self.reverse || self.sort || self.renew)
     }
 
     fn one_removal(self) -> bool {
-        self.remove && !(self.insert || self.reverse || self.renew || self.again)
+        self.remove && !(self.insert || self.reverse || self.sort || self.renew || self.again)
     }
 }

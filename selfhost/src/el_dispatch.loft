@@ -746,10 +746,13 @@ pub fn enum_fn(e: el::El) {
     if en < 0 || enum_answers(e, name, en) || has_attribute(el::def(e, en), name) {
       continue;
     }
-    if overload_set_owns_dispatch(e, name, en) {
-      past = dispatches_past_receiver(e, name, en);
+    // (The scan runs over every file's definitions: the set is the one `d`'s own file names, as the
+    // enum's attribute above is asked of the enum.)
+    routines = set_members(e, el::def_nr_seen_by(e, d#index, name));
+    if overload_set_owns_dispatch(e, routines, en) {
+      past = dispatches_past_receiver(e, routines, en);
       free_member = false;
-      for r in overload_routines(e, name) {
+      for r in routines {
         if el::def(e, r).name.starts_with("f_") {
           free_member = true;
         }
@@ -857,7 +860,7 @@ fn join_enum_lattice_sets(e: el::El) {
   }
   // Rust walks the groups in key order: by name, then by enum.
   for x in sorted_groups(groups) {
-    if !(x.at_variant && (x.at_enum || dispatches_past_receiver(e, x.name, x.en))) {
+    if !(x.at_variant && (x.at_enum || dispatches_past_receiver(e, overload_routines(e, x.name), x.en))) {
       continue;
     }
     main = el::def_nr(e, x.name);
@@ -998,11 +1001,11 @@ pub fn set_members(e: el::El, set: integer) -> vector<integer> {
   out
 }
 
-// Does the overload set `name` on enum `en` dispatch by its own members, so no dispatcher is
+// Does the overload set `routines` on enum `en` dispatch by its own members, so no dispatcher is
 // made beside it: a member is a free function (`f_…`) or takes the enum as its first parameter,
 // or the set dispatches past its receiver.
-fn overload_set_owns_dispatch(e: el::El, name: text, en: integer) -> boolean {
-  for r in overload_routines(e, name) {
+fn overload_set_owns_dispatch(e: el::El, routines: vector<integer>, en: integer) -> boolean {
+  for r in routines {
     if el::def(e, r).name.starts_with("f_") {
       return true;
     }
@@ -1011,15 +1014,15 @@ fn overload_set_owns_dispatch(e: el::El, name: text, en: integer) -> boolean {
       return true;
     }
   }
-  dispatches_past_receiver(e, name, en)
+  dispatches_past_receiver(e, routines, en)
 }
 
 // Two members on one variant of `en` that differ after
 // the receiver.
-fn dispatches_past_receiver(e: el::El, name: text, en: integer) -> boolean {
+fn dispatches_past_receiver(e: el::El, routines: vector<integer>, en: integer) -> boolean {
   seen_v: vector<integer> = [];
   seen_r: vector<text> = [];
-  for r in overload_routines(e, name) {
+  for r in routines {
     ps = visible_params(e, r);
     v = match el_types::peel_link(ps[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
     if v < 0 || el::def(e, v).def_type != el::DT_ENUM_VALUE || el::def(e, v).parent != en {
@@ -1612,7 +1615,7 @@ pub fn content_comparable(e: el::El, concrete: integer) -> boolean {
   dt == el::DT_STRUCT || dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
 
-// `@FR-G-Sat-Print`: does `@FR-F-Render` format `concrete` out of the box — a struct that is no
+// `@FR-G-Sat-Print`: does `@FR-F-Render` format `concrete` out of the box — a struct or a
 // tuple, an enum or variant, a vector, a keyed collection, a generator handle (its kind)?  The
 // bound follows the formatter, one predicate (`@C177`).
 fn structurally_printable(e: el::El, concrete: integer) -> boolean {
@@ -1621,10 +1624,7 @@ fn structurally_printable(e: el::El, concrete: integer) -> boolean {
   }
   nm = el::def(e, concrete).name;
   dt = el::def(e, concrete).def_type;
-  if dt == el::DT_STRUCT {
-    return !nm.starts_with("__tuple<");
-  }
-  dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "iterator" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
+  dt == el::DT_STRUCT || dt == el::DT_ENUM || dt == el::DT_ENUM_VALUE || nm == "vector" || nm == "iterator" || nm == "hash" || nm == "sorted" || nm == "index" || nm == "spatial" || nm == "trie"
 }
 
 fn is_operator_alias(e: el::El, iface: integer, child_nr: integer, method: text) -> boolean {

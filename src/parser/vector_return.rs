@@ -11,6 +11,10 @@ use super::{Parser, Type, Value, v_if};
 use crate::data::Deps;
 use crate::variables::VarName;
 
+fn linked_list_copy_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_LINKED_LIST_COPY").is_some())
+}
+
 impl Parser {
     /// #437 + c5/#448 residual — the fresh-local vector deps of a tail expression
     /// that OWNS a fresh store: a named non-argument local vector (#437), OR a
@@ -598,7 +602,8 @@ impl Parser {
             Value::Var(v)
                 if *v != w
                     && !self.vars.tp(*v).depend().contains(&w)
-                    && matches!(self.vars.tp(*v).base(), Type::Vector(_, _)) =>
+                    && (matches!(self.vars.tp(*v).base(), Type::Vector(_, _))
+                        || self.names_a_linked_list(*v)) =>
             {
                 let local = *v;
                 let deps = self.vars.tp(local).depend();
@@ -780,7 +785,11 @@ impl Parser {
                         // caller's record as much as a dense one's is, and the copy below tests
                         // absence where the answer is nullable (loft#2585).
                         Some(Value::Var(bv)) => {
-                            matches!(self.vars.tp(*bv).peel_optional().0, Type::Reference(_, _))
+                            let tp = self.vars.tp(*bv).peel_optional().0;
+                            matches!(tp, Type::Reference(_, _))
+                                || !linked_list_copy_off()
+                                    && matches!(tp, Type::RefVar(to)
+                                        if matches!(to.base(), Type::Reference(_, _)))
                         }
                         // loft#2585 — an ELEMENT of an argument (`{ h[0] }`, read as
                         // `OpGetField(OpGetVector(h, …), 0, <vector>)`), or a field further
@@ -838,11 +847,41 @@ impl Parser {
                 Value::Insert(ops) => v = ops.last()?,
                 Value::Var(bv) => {
                     return (self.vars.is_argument(*bv)
-                        && matches!(self.vars.tp(*bv).base(), Type::Vector(_, _)))
+                        && (matches!(self.vars.tp(*bv).base(), Type::Vector(_, _))
+                            || self.names_a_linked_list(*bv)))
                     .then_some(*bv);
                 }
                 _ => return None,
             }
+        }
+    }
+
+    /// `@FR-F-Ret` — is `v` a `&` parameter that stands for a list?  Answered by value, the list is
+    /// the caller's as much as a by-value parameter's is, and the function answers a copy of it.
+    /// `LOFT_NO_LINKED_LIST_COPY=1` answers the caller's list.
+    pub(super) fn names_a_linked_list(&self, v: u16) -> bool {
+        !linked_list_copy_off()
+            && self.vars.is_argument(v)
+            && !self.is_hidden_param(v)
+            && matches!(self.vars.tp(v).base(), Type::RefVar(to)
+                if matches!(to.base(), Type::Vector(_, _)))
+    }
+
+    /// Does `v` read a list through a `&` parameter: the parameter itself, or a member of it?
+    pub(super) fn reads_a_linked_list(&self, v: &Value) -> bool {
+        let linked = |r: u16| {
+            self.vars.is_argument(r)
+                && !self.is_hidden_param(r)
+                && matches!(self.vars.tp(r).base(), Type::RefVar(_))
+        };
+        match v.unspan() {
+            Value::Var(p) => self.names_a_linked_list(*p),
+            Value::Call(d, _) if crate::use_analysis::is_projection_op(&self.data, *d) => {
+                !linked_list_copy_off()
+                    && crate::use_analysis::view_root_slots(&self.data, v)
+                        .is_some_and(|roots| !roots.is_empty() && roots.iter().all(|r| linked(*r)))
+            }
+            _ => false,
         }
     }
 

@@ -1595,6 +1595,15 @@ pub struct St {
   // Where the answers are shared: those that hang on nothing but the program, to be kept.
   pub fresh_d: vector<integer>,
   pub fresh_own: vector<Own>,
+  // The circle of calls `owns_beside` asks about: a call by name of one of them answers a record of its own.  And
+  // whether a call was met whose answer nothing is known of, which a join with an owned arm hides.
+  pub partners: vector<integer>,
+  pub doubt: boolean,
+}
+
+// The functions of one circle of calls.
+pub struct Circle {
+  pub members: vector<integer>
 }
 
 // A function and its class.
@@ -1611,7 +1620,7 @@ const ASKER = -1;
 
 // A classifier with nothing memoised.
 pub fn new_state(ops: Ops) -> St {
-  St { ops: ops, memo: [], cut: [], min_cut: NO_CUT, visiting: [], visiting_vars: [], frame_d: [], frame_own: [], fresh_d: [], fresh_own: [] }
+  St { ops: ops, memo: [], cut: [], min_cut: NO_CUT, visiting: [], visiting_vars: [], frame_d: [], frame_own: [], fresh_d: [], fresh_own: [], partners: [], doubt: false }
 }
 
 // The answers this classifier worked out go to the next one, where they are shared.
@@ -1902,7 +1911,7 @@ fn pins_classes() -> boolean {
 // where it was compiled.  The scope pass walks callees first, so every other callee is done when its
 // caller asks; a partner on the circle is part rewritten, and answers by how far the pass got, which
 // a file built alone cannot reproduce.
-pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>) {
+pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>, rings: vector<Circle>) {
   if !pins_classes() {
     return;
   }
@@ -1915,7 +1924,9 @@ pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>
     }
   }
   b.return_classes = [for h in held { h }];
-  parsed = [for p in classes_from(b, from, circles) { if p > 0 { delivered_class(b, p#index, p) } else { 0 } }];
+  owned = circles_that_own(b, from, rings);
+  asked = [for c in circles { c && owned[c#index]! == 0 }];
+  parsed = [for p in classes_from(b, from, asked) { if p > 0 { delivered_class(b, p#index, p) } else { owned[p#index]! } }];
   for p in parsed {
     if p > 0 {
       held[p#index] = p;
@@ -1923,6 +1934,85 @@ pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>
   }
   b.return_classes = held;
   b.parsed_classes = parsed;
+}
+
+// `@FR-O-Owner`, `@FR-F-Ret` — by definition number: the class of the functions on a circle of calls that answers records
+// of its own, packed; 0 for any other.  Each member was read once (`owns_beside`), and one that says no leaves its whole
+// circle as it was.  A member placed from its header answers by the class that stands there.
+// `LOFT_NO_CIRCLE_OWNS=1` finds none.
+fn circles_that_own(b: ir::Bundle, from: integer, rings: vector<Circle>) -> vector<integer> {
+  out: vector<integer> = [for _ in b.data.definitions { 0 }];
+  if env_variable("LOFT_NO_CIRCLE_OWNS") != null {
+    return out;
+  }
+  st = new_state(ops_of(b));
+  for r in rings {
+    if len([for d in r.members if d >= from { 1 }]) == 0 {
+      continue;
+    }
+    owns = true;
+    for d in r.members {
+      code = b.data.bodies[d]!.code;
+      if len(code) == 0 || code[0]! is NdNull {
+        held = b.return_classes[d] ?? 0;
+        owns = owns && (!answers_a_store(b, d) || (held > 0 && unpack_class(held) == Owned));
+      } else {
+        owns = owns && owns_beside(b, st, d, r.members);
+      }
+    }
+    if owns {
+      for d in r.members {
+        if d >= from && answers_a_store(b, d) { out[d] = pack_class(Owned); }
+      }
+    }
+  }
+  out
+}
+
+fn answers_a_store(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  t = def.returned[0] ?? ir::TyVoid;
+  def.returned_ref || match if t is TyOptional { inner } { inner } else { t } {
+    TyVoid => false,
+    TyNever => false,
+    TyNull => false,
+    TyInteger => false,
+    TyBoolean => false,
+    TyCharacter => false,
+    TyFloat => false,
+    TySingle => false,
+    TyText => false,
+    TyEnum { is_ref } => is_ref,
+    _ => true
+  }
+}
+
+// Is what `d` answers a record or a list of its own on every exit, if its partners in `circle` answer theirs?  A fact of
+// its own body, which a header can hold.  A call through a function value names no partner, and an answer of another kind
+// that holds a store (a tuple, a closure, a generator, a link) is not followed: both say no.
+fn owns_beside(b: ir::Bundle, st: St, d: integer, circle: vector<integer>) -> boolean {
+  if !answers_a_store(b, d) {
+    return true;
+  }
+  def = b.data.definitions[d]!;
+  t = def.returned[0] ?? ir::TyVoid;
+  record = match if t is TyOptional { inner } { inner } else { t } {
+    TyVector => true,
+    TyReference => true,
+    TyEnum => true,
+    _ => false
+  };
+  if !record || def.returned_ref {
+    return false;
+  }
+  ask_anew(st);
+  st.partners = [for c in circle { c }];
+  st.doubt = false;
+  defs = new_defs();
+  collect_defs(b, b.data.bodies[d]!.code, st.ops, defs);
+  class = return_ownership_round(b, st, d, Owned, defs, early_return_values(b, st, d));
+  st.partners = [];
+  class == Owned && !st.doubt
 }
 
 // The packed class a CALLER of `d_nr` is given for `class`, read off the body as parsed.  A local's
@@ -2385,6 +2475,11 @@ fn is_tuple(t: ir::TypeT) -> boolean {
 
 // The `Value::CallRef` arm of `classify`.
 fn classify_call_ref(b: ir::Bundle, st: St, fn_var: integer, args: vector<ir::Node>, func: ir::Function, defs: Defs) -> Own {
+  // `owns_beside`: in the body it asks about, a call by value names no partner.
+  if len(st.partners) > 0 && len(st.frame_d) == 1 {
+    st.doubt = true;
+    return Unknown;
+  }
   // `let Some(d) = … .filter(|d| *d != u32::MAX) else { return Own::Unknown }`: two guards, so
   // each proves its fact (`@FR-N-Guard`).
   d = fnref_target(defs, fn_var);
@@ -2414,6 +2509,9 @@ fn classify_call_ref(b: ir::Bundle, st: St, fn_var: integer, args: vector<ir::No
 
 // The class of a call's value, from the callee's return class.
 fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<ir::Node>, func: ir::Function, defs: Defs) -> Own {
+  if has(st.partners, callee_d) {
+    return Owned;
+  }
   callee_own = return_ownership(b, st, callee_d);
   if callee_own == not_yet() {
     return not_yet();
@@ -2422,6 +2520,7 @@ fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<
     return Owned;
   }
   if callee_own == Unknown {
+    st.doubt = st.doubt || len(st.frame_d) == 1;
     return Unknown;
   }
   callee_base = base_of(callee_own)!;

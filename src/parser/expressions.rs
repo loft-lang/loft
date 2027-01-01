@@ -2103,7 +2103,7 @@ impl Parser {
             // would be dropped and `- 1` start a statement of its own.  A void block still ends the statement: the operator loop stops at
             // a void left operand, as it does after an `if`.
             // `const x = expr` — mark the resulting local variable as const after initialisation.
-            let const_decl = self.lexer.has_keyword("const");
+            let const_decl = self.has_const();
             let prev_const_decl = self.in_const_decl;
             self.in_const_decl = const_decl;
             let res = self.parse_assign(val);
@@ -12680,7 +12680,7 @@ use a separate collection or add after the loop"
             // read-only borrow of the value (mutation through `x` is rejected; a
             // rebind is allowed).  Set the flag AFTER the type parse confirms this
             // is a real annotation (`= …` follows), mirroring the param parser.
-            let is_value_const = self.lexer.has_keyword("const");
+            let is_value_const = self.has_const();
             let mut got_annotation = false;
             self.type_fact = crate::data::AliasFact::Plain;
             if let Some(tp) = self.parse_type_full(u32::MAX, false)
@@ -12858,8 +12858,9 @@ use a separate collection or add after the loop"
                 if !rhs_type.is_unknown() && !self.convert(&mut rhs, &rhs_type, &want) {
                     self.validate_convert("assignment", &rhs_type, &want, &rhs_pos);
                 }
+                let name = self.tuple_write_name(&rhs, "tuple_field_set_via_assign");
                 let ops = self.tuple_place_write(&host_ref, host_field_pos, &elems_vec, rhs);
-                *code = crate::data::v_block(ops, Type::Void, "tuple_field_set_via_assign");
+                *code = crate::data::v_block(ops, Type::Void, name);
                 // P17-R1 stage 1 — the first write of a tuple a closure writes makes its cell.
                 *code = self.maybe_prepend_cell_alloc(code.clone(), &host_ref);
                 return Type::Void;

@@ -886,6 +886,15 @@ impl Parser {
         shared
     }
 
+    /// Has function `d` a parameter that holds a function?
+    fn takes_fn_value(&self, d: u32) -> bool {
+        self.data
+            .def(d)
+            .attributes
+            .iter()
+            .any(|a| matches!(a.typedef.peel_link().base(), Type::Function(..)))
+    }
+
     /// `@FR-I-Position` — what each function does with function values (`FnValueCalls`):
     /// the parameter slots whose function it calls, itself or by handing it to a function that
     /// calls that slot, and whether it calls a value no bind resolves and no parameter holds.
@@ -915,9 +924,15 @@ impl Parser {
             let mut opaque = false;
             let mut calls = Vec::new();
             def_body.code.walk(&mut |n| match n {
+                // Only an argument in a slot its callee calls is ever asked about, and such a slot
+                // holds a function.
                 Value::Call(d, args) => calls.push((
                     *d,
-                    args.iter().map(|a| fn_arg(a, &targets, &slot_of)).collect(),
+                    if self.takes_fn_value(*d) {
+                        args.iter().map(|a| fn_arg(a, &targets, &slot_of)).collect()
+                    } else {
+                        Vec::new()
+                    },
                 )),
                 Value::CallRef(fv, args) => match (targets.get(fv), slot_of(*fv)) {
                     (Some(t), _) if !t.is_empty() => {

@@ -1163,11 +1163,19 @@ impl Run<'_> {
         self.list_beside_buffer(pts);
     }
 
-    /// Is this body one a call through a function value reaches: a lambda, or a function's value
-    /// body `__vb_…`?
+    /// Is this body one a call through a function value reaches: a lambda, a function's value
+    /// body `__vb_…`, or a function some body takes as a value itself (one with a value body is
+    /// named by that one there)?
     fn reached_by_value(&self) -> bool {
         let def = self.data.def(self.d_nr);
-        def.name.starts_with("__vb_") || def.name.starts_with("n___lambda") && !def.is_copied_body()
+        def.name.starts_with("__vb_")
+            || def.name.starts_with("n___lambda") && !def.is_copied_body()
+            || self
+                .ops
+                .taken_as_values
+                .get_or_init(|| crate::scopes::functions_taken_as_values(self.data))
+                .binary_search(&self.d_nr)
+                .is_ok()
     }
 
     /// `@FR-O-Buffer` — a body a call through a value reaches answers its vector in the buffer

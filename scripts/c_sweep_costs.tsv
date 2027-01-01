@@ -995,7 +995,6 @@ loft-suite/attic/scripts/a-view-of-a-const-value-is-read-only.loft	0.05
 loft-suite/attic/scripts/a-view-of-a-const-value-leaves-its-copies-writable.loft	12.54
 loft-suite/attic/scripts/a-view-of-a-droppable-member-stays-a-view.loft	12.35
 loft-suite/attic/scripts/a-view-of-a-view-is-a-place-inside-the-outer-container.loft	13.74
-loft-suite/attic/scripts/a-whole-tuple-has-no-rendering-and-says-so.loft	0.02
 loft-suite/attic/scripts/a-write-inside-a-generic-keeps-its-own-row.loft	15.87
 loft-suite/attic/scripts/a-yielded-null-boolean-reaches-the-consumer.loft	3.53
 loft-suite/attic/scripts/a-yielded-null-is-a-value-not-the-end.loft	5.05

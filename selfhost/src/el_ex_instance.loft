@@ -569,7 +569,12 @@ pub fn rebuild_stale(e: el::El) {
     if !has_body(e, st.g) {
       el::refuse(e, "a generic instance whose template has no second-pass body");
     } else {
+      // (Every file is read by now: the instance is filled as it would have been the first time, in
+      // the file that asked for it.)
+      here = e.source;
+      e.source = el::def(e, st.d).source;
       _ = fill_all(e, st.d, st.g, st.holders, st.bounds);
+      e.source = here;
     }
   }
 }
@@ -2096,7 +2101,9 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           pf = el_ex_format::instance_spec(e, pf, bound);
           el_ex_format::check_concrete_format_spec(e, e.at, el_types::base(bound), pf);
           list: vector<ir::Node> = [];
-          el_ex_format::append_spec(e, vars, list, wv, a2[1]!, el_types::base(bound), nm == "OpFormatStackDatabase", pf);
+          missing = match el_ir::unspan(a2[3]!) { NdInt { n: md } => md & el_ex_format::TV_MAY_MISS != 0, _ => false };
+          shown = if missing { ir::TyOptional { inner: el_types::base(bound) } } else { el_types::base(bound) };
+          el_ex_format::append_spec(e, vars, list, wv, a2[1]!, shown, nm == "OpFormatStackDatabase", pf);
           return ir::NdInsert { items: list };
         }
       }

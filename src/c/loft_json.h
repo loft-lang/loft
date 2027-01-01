@@ -141,6 +141,9 @@ typedef struct {
     /* `err_path`: the JSON pointer segments of a failing value, innermost first. */
     loft_text *path;
     size_t npath, path_cap;
+    /* `JParser::tuples`: for each tuple being read, the number of its next member. */
+    uint32_t *tuples;
+    size_t ntuples, tuples_cap;
     /* The line the cursor is on, [line_from, line_end]: no newline lies between them, so a
      * token anywhere in it ends its line at line_end.  A one-line document of N tokens then
      * finds its line end once instead of once per token. */
@@ -404,7 +407,7 @@ static loft_jtok loft_jl_token(loft_cx *cx, const uint8_t *b, size_t len, size_t
         loft_text_free(cx, &lit);
         return t;
     }
-    if (c == '{' || c == '}' || c == '[' || c == ']' || c == ':' || c == ',' || c == '-' || c == '.') {
+    if (c == '{' || c == '}' || c == '[' || c == ']' || c == '(' || c == ')' || c == ':' || c == ',' || c == '-' || c == '.') {
         t.kind = LOFT_JT_TOK;
         t.tok = (char) c;
         t.end = i + 1;
@@ -443,6 +446,13 @@ static void loft_jp_cont(loft_cx *cx, loft_jp *p) {
 static size_t loft_jp_at_token(loft_cx *cx, const loft_jp *p) { return p->pk.at < p->len ? p->pk.at : p->len; }
 
 static int loft_jp_is(loft_cx *cx, const loft_jp *p, char tok) { return p->pk.kind == LOFT_JT_TOK && p->pk.tok == tok; }
+
+/* `JParser::at_object`: an object at the cursor.  In the lenient dialect a tuple `(a,b)` is one,
+ * whose members are named `_0`, `_1`, … by their place (`@FR-F-Render`). */
+static int loft_jp_at_object(loft_cx *cx, const loft_jp *p) { return loft_jp_is(cx, p, '{') || (p->lenient && loft_jp_is(cx, p, '(')); }
+
+/* `JParser::is_tuple`: the object opened at `start` is written as a tuple. */
+static int loft_jp_is_tuple(const loft_jp *p, size_t start) { return start < p->len && p->b[start] == '('; }
 
 static void loft_jp_advance_past(loft_cx *cx, loft_jp *p, size_t end) {
     while (p->pk.kind != LOFT_JT_END && p->pk.kind != LOFT_JT_NONE && loft_jp_at_token(cx, p) < end) loft_jp_cont(cx, p);
@@ -493,6 +503,7 @@ static void loft_jp_close(loft_cx *cx, loft_jp *p) {
     loft_text_free(cx, &p->pk.text);
     for (size_t i = 0; i < p->npath; i++) loft_text_free(cx, &p->path[i]);
     free(p->path);
+    free(p->tuples);
 }
 
 /* `json_string_validate`: the offset past the closing quote, or the first error. */
@@ -770,8 +781,18 @@ static int loft_jp_key(loft_cx *cx, loft_jp *p, loft_text *name, size_t *key_at,
     return loft_jfail(cx, f, loft_jp_at_token(cx, p), "expected string key in object");
 }
 
-/* `JParser::member`: a member's key and its `:`, and where its value is expected. */
-static int loft_jp_member(loft_cx *cx, loft_jp *p, loft_text *name, size_t *key_at, size_t *at, loft_jfault *f) {
+/* `JParser::member`: a member's key and its `:` in the object opened at `start`, and where its
+ * value is expected.  A tuple's member is named by its place. */
+static int loft_jp_member(loft_cx *cx, loft_jp *p, size_t start, loft_text *name, size_t *key_at, size_t *at, loft_jfault *f) {
+    if (loft_jp_is_tuple(p, start) && p->ntuples) {
+        uint32_t nr = p->tuples[p->ntuples - 1]++;
+        char key[16];
+        snprintf(key, sizeof key, "_%u", (unsigned) nr);
+        loft_push(cx, name, key, strlen(key));
+        *at = loft_jl_ws(cx, p->b, p->len, (nr ? loft_jp_after_value(cx, p) : start) + 1);
+        *key_at = *at;
+        return 1;
+    }
     if (!loft_jp_key(cx, p, name, key_at, f)) return 0;
     if (!loft_jp_is(cx, p, ':')) {
         size_t off = p->pk.kind == LOFT_JT_END || p->pk.kind == LOFT_JT_NONE ? p->len : loft_jp_at_token(cx, p);
@@ -783,29 +804,43 @@ static int loft_jp_member(loft_cx *cx, loft_jp *p, loft_text *name, size_t *key_
     return 1;
 }
 
-/* `JParser::next_member`: 1 when another member follows, 0 at `}`, -1 on error. */
+/* `JParser::next_member`: 1 when another member follows, 0 at its `}` (a tuple's `)`), -1 on
+ * error. */
 static int loft_jp_next_member(loft_cx *cx, loft_jp *p, size_t start, loft_jfault *f) {
     size_t d = loft_jp_after_value(cx, p);
-    if (d >= p->len) return loft_jfail(cx, f, start, "unterminated object") - 1;
+    int tuple = loft_jp_is_tuple(p, start);
+    if (d >= p->len) return loft_jfail(cx, f, start, tuple ? "unterminated tuple" : "unterminated object") - 1;
     if (p->b[d] == ',') {
         loft_jp_cont(cx, p);
         return 1;
     }
-    if (p->b[d] == '}') {
+    if (p->b[d] == (tuple ? ')' : '}')) {
         loft_jp_cont(cx, p);
         p->value_end = d + 1;
+        if (tuple && p->ntuples) p->ntuples--;
         LOFT_JP_LEAVE(p);
         return 0;
     }
     char m[64];
-    snprintf(m, sizeof m, "expected `,` or `}` in object, got 0x%x", p->b[d]);
+    snprintf(m, sizeof m, tuple ? "expected `,` or `)` in tuple, got 0x%x" : "expected `,` or `}` in object, got 0x%x", p->b[d]);
     return loft_jfail(cx, f, d, m) - 1;
 }
 
-/* `JParser::open_object`: the object's offset, and whether it has a member. */
+/* `JParser::open_object`: the object's offset, and whether it has a member (a tuple always has
+ * one: `()` is no value). */
 static int loft_jp_open_object(loft_cx *cx, loft_jp *p, size_t *start) {
     *start = loft_jp_at_token(cx, p);
     loft_jp_cont(cx, p);
+    if (loft_jp_is_tuple(p, *start)) {
+        if (p->ntuples == p->tuples_cap) {
+            p->tuples_cap = p->tuples_cap ? p->tuples_cap * 2 : 8;
+            p->tuples = (uint32_t *) realloc(p->tuples, p->tuples_cap * sizeof *p->tuples);
+            if (!p->tuples) { fputs("loft: out of memory\n", stderr); abort(); }
+        }
+        p->tuples[p->ntuples++] = 0;
+        LOFT_JP_ENTER(p);
+        return 1;
+    }
     if (loft_jp_is(cx, p, '}')) {
         size_t close = loft_jp_at_token(cx, p);
         loft_jp_cont(cx, p);
@@ -823,7 +858,7 @@ static int loft_jp_object(loft_cx *cx, loft_jp *p, loft_jv *v, loft_jfault *f) {
     while (more == 1) {
         loft_jv *val = loft_jv_push(cx, v, 1);
         size_t i = v->nkids - 1, at = 0;
-        if (!loft_jp_member(cx, p, &v->keys[i], &v->key_offs[i], &at, f)) return 0;
+        if (!loft_jp_member(cx, p, start, &v->keys[i], &v->key_offs[i], &at, f)) return 0;
         if (!loft_jp_value(cx, p, at, val, f)) {
             loft_jp_path(cx, p, v->keys[i].p ? v->keys[i].p : "", v->keys[i].len);
             return 0;
@@ -892,7 +927,7 @@ static int loft_jp_value(loft_cx *cx, loft_jp *p, size_t at, loft_jv *v, loft_jf
         return loft_jp_ident_value(cx, p, v, f);
     case LOFT_JT_TOK:
         if (p->pk.tok == '-') return loft_jp_number(cx, p, v, f);
-        if (p->pk.tok == '[' || p->pk.tok == '{') {
+        if (p->pk.tok == '[' || loft_jp_at_object(cx, p)) {
             return loft_jp_nested(cx, p, at, v, f);
         }
         /* fall through - a misplaced structural token */

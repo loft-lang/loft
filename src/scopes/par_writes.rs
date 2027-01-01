@@ -637,22 +637,67 @@ fn enclosing_locals(arm: &Value) -> Vec<u16> {
     named
 }
 
-/// The functions some body takes as a value.
-fn functions_taken_as_values(data: &Data) -> Vec<u32> {
+/// The functions some body takes as a value.  A `FnRef` names one; a function without captures is
+/// its bare number as well, where a function is expected: in a bind, a `return`, an argument.
+pub(crate) fn functions_taken_as_values(data: &Data) -> Vec<u32> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
-        data.body(d).code.walk(&mut |n| {
-            if let Value::FnRef(f, ..) = n
-                && let Ok(f) = u32::try_from(*f)
-                && f < data.definitions()
-            {
-                out.push(f);
+        let body = data.body(d);
+        let returned = data.def(d).returned();
+        if let Value::Block(b) = body.code.unspan()
+            && let Some(last) = b.operators.last()
+        {
+            bare_numbers(last, returned, &mut out);
+        }
+        body.code.walk(&mut |n| match n {
+            Value::FnRef(f, ..) => out.extend(u32::try_from(*f)),
+            Value::Set(v, given) => bare_numbers(given, body.variables.tp(*v), &mut out),
+            Value::Return(given) => bare_numbers(given, returned, &mut out),
+            Value::Call(callee, args) => {
+                for (given, a) in args.iter().zip(data.def(*callee).attributes()) {
+                    bare_numbers(given, &a.typedef, &mut out);
+                }
             }
+            Value::CallRef(v, args) => {
+                if let Type::Function(wanted, ..) = body.variables.tp(*v).base() {
+                    for (given, tp) in args.iter().zip(wanted) {
+                        bare_numbers(given, tp, &mut out);
+                    }
+                }
+            }
+            _ => {}
         });
     }
+    out.retain(|f| *f < data.definitions());
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The functions `given` names by their number, where a value of type `wanted` is expected.  Any
+/// other node is a value a bind, a call or a `FnRef` elsewhere brought in, and is found there.
+fn bare_numbers(given: &Value, wanted: &Type, out: &mut Vec<u32>) {
+    if !matches!(wanted.base(), Type::Function(..)) {
+        return;
+    }
+    match given.unspan() {
+        Value::Int(f) => out.extend(u32::try_from(*f)),
+        Value::If(_, yes, no) => {
+            bare_numbers(yes, wanted, out);
+            bare_numbers(no, wanted, out);
+        }
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                bare_numbers(last, wanted, out);
+            }
+        }
+        Value::Insert(steps) => {
+            if let Some(last) = steps.last() {
+                bare_numbers(last, wanted, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// True when the first argument of a `ParentWrite` op/builtin (`OpAppendVector`, `OpPushInt`,

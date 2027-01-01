@@ -161,7 +161,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       // A struct's `__nullable<S>` variants are laid out right after it, so their
       // type numbers follow `S` and precede any later struct that holds one.
       if d.def_type == el::DT_STRUCT {
-        syn = el::def_nr(e, "__nullable<{d.name}>");
+        syn = el::def_nr_seen_by(e, d#index, "__nullable<{d.name}>");
         if syn >= 0 && el::def(e, syn).known_type != NO_TYPE {
           for vn in ["Null", "Some"] {
             v = el::variant_of(e, syn, vn);

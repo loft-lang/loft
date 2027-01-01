@@ -296,6 +296,10 @@ impl Cx<'_> {
             .filter(|(i, _)| Field::is_shown(fields, *i))
             .map(|(_, f)| f)
             .collect();
+        // `@FR-F-Render` — a tuple is written `(a,b)`, its members by their place, where it is not
+        // JSON: no names, and a function without one stays as `null`.
+        let tuple = self.stores.types[tp as usize].is_tuple();
+        let any = i32::from(!shown.is_empty()) | if tuple { 2 } else { 0 };
         let _ = writeln!(
             out,
             "static void loft_showf{}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind, int complex_type) {{",
@@ -303,8 +307,7 @@ impl Cx<'_> {
         );
         let _ = writeln!(
             out,
-            "    int c = loft_show_open(cx, s, fmt, ind, complex_type, {});",
-            i32::from(!shown.is_empty())
+            "    int c = loft_show_open(cx, s, fmt, ind, complex_type, {any});"
         );
         // A field holding a function without a name is left out (`@FR-D-Function`), so which
         // field is the first is known only at the render.
@@ -317,7 +320,8 @@ impl Cx<'_> {
             if is_function(f) {
                 let _ = writeln!(
                     out,
-                    "    if (!loft_fn_nameless(cx, loft_field(cx, r, {}), {})) {{",
+                    "    if ({}!loft_fn_nameless(cx, loft_field(cx, r, {}), {})) {{",
+                    if tuple { "!(fmt & 2) || " } else { "" },
                     f.position,
                     self.functions_of(f.content)
                 );
@@ -331,7 +335,8 @@ impl Cx<'_> {
             }
             let _ = writeln!(
                 out,
-                "    loft_show_name(cx, s, fmt, {});",
+                "    {}loft_show_name(cx, s, fmt, {});",
+                if tuple { "if (fmt & 2) " } else { "" },
                 c_string(&f.name)
             );
             // `@FR-F-Render-Ref` — the field's name is its segment of the reference-render path
@@ -372,11 +377,7 @@ impl Cx<'_> {
                 out.push_str("    }\n");
             }
         }
-        let _ = writeln!(
-            out,
-            "    loft_show_close(cx, s, fmt, ind, c, {});\n}}",
-            i32::from(!shown.is_empty())
-        );
+        let _ = writeln!(out, "    loft_show_close(cx, s, fmt, ind, c, {any});\n}}");
     }
 
     fn show_body(&self, out: &mut String, tp: u16, chains: bool) {

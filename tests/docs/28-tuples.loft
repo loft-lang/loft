@@ -7,6 +7,7 @@
 // @FR-T-Ref: a `&(…)` parameter writes the caller's tuple.
 // @FR-F-ParamTuple: a plain tuple parameter is a copy; the caller's tuple is untouched.
 // @FR-T-Ret: a function returns a tuple as one value.
+// @FR-F-Render: a tuple prints the way it is written, and the text reads back.
 // A tuple groups a fixed number of values of possibly different types.
 // You do not need to give a tuple a name — use it directly where you need
 // to pass or return multiple values together.
@@ -37,6 +38,9 @@
 // This is concise when a function returns a tuple and you need both values.
 // ## Comparing tuples
 // Two tuples of the same shape compare element by element, left to right.
+// ## Printing tuples
+// A tuple prints the way you write it, also inside a list or a struct, and
+// 'as' reads that text back into a tuple.  The ':j' form writes JSON.
 // ## Three or more elements
 // Tuples can have any number of elements.
 
@@ -142,6 +146,15 @@ fn main() {
   assert((1, 9) <= (1, 9), "but it is less-or-equal");
   assert((1, "abc") == (1, "abc"), "text compares by value, not identity");
   assert((1, "abc") != (1, "abd"), "and differing text is not equal");
+
+  // ## Printing tuples
+  point = (1, "a");
+  assert("{point}" == `(1,"a")`, "as you write it: {point}");
+  points = [(1, "a"), (2, "b")];
+  assert("{points}" == `[(1,"a"),(2,"b")]`, "inside a list too: {points}");
+  again = "{point}" as (integer, text);
+  assert(again == point, "the text reads back: {again}");
+  assert("{point:j}" == `{{"_0":1,"_1":"a"}}`, "JSON names each place: {point:j}");
 
   // ## Three or more elements
   u = (1, 2, 3);

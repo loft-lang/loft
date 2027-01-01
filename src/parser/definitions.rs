@@ -447,7 +447,8 @@ impl Parser {
             // beside two on `Circle`) stayed a lone method outside it, so the set's
             // dispatcher named that variant's pairs uncovered and listed the rest as all
             // that was declared (`@FR-Disp-Dynamic`).
-            if !(at_variant && (at_enum || self.data.dispatches_past_receiver(&name, e_nr))) {
+            let set = self.data.overload_routines(&name);
+            if !(at_variant && (at_enum || self.data.dispatches_past_receiver(&set, e_nr))) {
                 continue;
             }
             let main = self.data.def_nr(&name);
@@ -799,17 +800,13 @@ impl Parser {
                 // method, so the enum still carries its NAME — membership, which is what
                 // brings `x.m(…)` to `select_method_def` and so to the set's own dispatcher
                 // (@FR-F-Recv: both spellings resolve alike).
-                if self
-                    .data
-                    .overload_set_owns_dispatch(&d.original_name(), *e_nr)
-                {
-                    let name = d.original_name().clone();
-                    if self.data.dispatches_past_receiver(&name, *e_nr)
-                        && !self
-                            .data
-                            .overload_routines(&name)
-                            .iter()
-                            .any(|r| self.data.def(*r).name.starts_with("f_"))
+                // (The scan runs over every file's definitions: the set is the one `d`'s own file
+                // names, as the enum's attribute above is asked of the enum.)
+                let name = d.original_name().clone();
+                let set = self.data.overload_routines_seen_by(d_nr as u32, &name);
+                if self.data.overload_set_owns_dispatch(&set, *e_nr) {
+                    if self.data.dispatches_past_receiver(&set, *e_nr)
+                        && !set.iter().any(|r| self.data.def(*r).name.starts_with("f_"))
                         && !members.contains(&(*e_nr, name.clone()))
                     {
                         members.push((*e_nr, name));
@@ -1129,7 +1126,7 @@ impl Parser {
                     // @PLN187 (C140) — a variant field is private to its file, as a struct's is.
                     let is_pub = self.lexer.has_token("pub");
                     // @PLN40 — a variant field may also be `const` (write-once).
-                    let is_const = self.lexer.has_keyword("const");
+                    let is_const = self.has_const();
                     let field_pos = *self.lexer.peek_pos();
                     let Some(a_name) = self.lexer.has_identifier() else {
                         diagnostic!(self.lexer, Level::Error, "Expect attribute");
@@ -5170,7 +5167,7 @@ impl Parser {
                 }
                 // Will be the correct def_nr on the second pass
                 let at_const = *self.lexer.peek_pos();
-                if self.lexer.has_keyword("const") {
+                if self.has_const() {
                     constant = true;
                     const_pos = (at_const.line, at_const.pos);
                 }
@@ -5619,7 +5616,7 @@ impl Parser {
             let is_ref = self.lexer.has_token("&");
             // `@FR-Const-Value` — `fn(const T)`: a parameter the function behind the reference may not
             // write, so a value-const value can be handed through it (C124, D-bind-45).
-            let is_const = self.lexer.has_keyword("const");
+            let is_const = self.has_const();
             if is_const && args.len() >= crate::data::ConstParams::LIMIT {
                 diagnostic!(
                     self.lexer,
@@ -5768,7 +5765,7 @@ impl Parser {
             .filter_map(|&sup| {
                 let a_nr = self
                     .data
-                    .def_nr(&format!("{}.{name}", self.data.def(sup).name()));
+                    .def_nr_seen_by(sup, &format!("{}.{name}", self.data.def(sup).name()));
                 (a_nr != u32::MAX).then_some((sup, a_nr))
             })
             .collect();
@@ -5817,7 +5814,7 @@ impl Parser {
             .filter_map(|&iface| {
                 let a_nr = self
                     .data
-                    .def_nr(&format!("{}.{name}", self.data.def(iface).name()));
+                    .def_nr_seen_by(iface, &format!("{}.{name}", self.data.def(iface).name()));
                 (a_nr != u32::MAX).then_some((iface, a_nr))
             })
             .collect();
@@ -6328,14 +6325,20 @@ impl Parser {
         }
     }
 
+    /// Reads a `const`, and answers whether it counts: not in a file `LOFT_NO_CONST` lists
+    /// ([`crate::const_off`]).
+    pub(crate) fn has_const(&mut self) -> bool {
+        self.lexer.has_keyword("const") && !crate::const_off::skipped(&self.lexer.pos().file)
+    }
+
     /// `@FR-B-RefType-Return` — parse a `-> ...` return type, accepting `-> &T`, `-> const &T`,
     /// `-> &const T`, `-> const T`, or `-> T` (`@FR-Const-Foreign`, @C139 when `const`).
     /// Returns `(tp, returned_ref, returned_const, returned_not_null)`.
     pub(crate) fn parse_return_type(&mut self, on_d: u32) -> (Type, bool, bool, bool) {
-        let mut returned_const = self.lexer.has_keyword("const");
+        let mut returned_const = self.has_const();
         let returned_ref = !self.lexer.peek_token("&&") && self.lexer.has_token("&");
         if returned_ref && !returned_const {
-            returned_const = self.lexer.has_keyword("const");
+            returned_const = self.has_const();
         }
         let mut returned_not_null = false;
         let Some(mut tp) = self.parse_type_full(on_d, true) else {
@@ -7577,7 +7580,7 @@ impl Parser {
             // @PLN40 — a `const` field is write-once at construction.  Consume the
             // keyword (if present) and mark the field once it has parsed; see
             // doc/claude/plans/40-const-fields/.
-            let is_const = self.lexer.has_keyword("const");
+            let is_const = self.has_const();
             // The field name is the current token, so this is its START.
             let field_pos = *self.lexer.peek_pos();
             let Some(a_name) = self.lexer.has_identifier() else {
@@ -9551,7 +9554,7 @@ impl Parser {
             // Runs on BOTH passes so the lexer position stays aligned; the flag is
             // recorded onto the attribute below.  Was previously a parse error
             // ("Undefined type const"), so this is purely additive.
-            if self.lexer.has_keyword("const") {
+            if self.has_const() {
                 value_const = true;
             }
             // @PLN25 F2 — `not null` is RETIRED but still ACCEPTED as a no-op (a scalar field

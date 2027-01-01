@@ -18,12 +18,14 @@
 
 use super::{
     DefType, Effect, FOLLOWED_ELSEWHERE, Follow, Given, Handed, HashSet, I32, Kinds, Level,
-    NOT_ANSWERED, OTHER_FILE, Ops, Parser, PlaceStep, REACHES_NOTHING, Stopped, Type, Value, WHY,
+    NOT_ANSWERED, OTHER_FILE, Ops, Parser, PlaceStep, REACHES_NOTHING, Seen, Stopped, Type, Value,
+    WHY,
     called_slot, enabled, report, spelled, written_params,
 };
 use crate::data::Ask;
 use crate::program_asks::UNANSWERED;
 use crate::scopes::{FACT_WALK_EFFECTS, placed_fact};
+use crate::variables::Function;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The answer that a call of the function moves nothing of the place.
@@ -36,6 +38,11 @@ const UNFOLLOWED: &str = "!";
 pub(crate) struct Forms {
     /// The function whose code is being followed.
     caller: u32,
+    /// The function whose own writes are followed now; none while a form is made.
+    pub(super) writer: Option<u32>,
+    /// A function whose body is here is read through its body, its answer left aside
+    /// ([`Parser::goes_round`]).
+    pub(super) through: bool,
     /// The written places are followed, after the walks.
     writes: bool,
     /// What each function asked (of which function, which place, in which pass), and the answer
@@ -346,6 +353,7 @@ impl Parser {
                 insert: has('i'),
                 remove: has('r'),
                 reverse: has('v'),
+                sort: has('s'),
                 renew: has('w'),
                 again,
             },
@@ -477,7 +485,7 @@ impl Parser {
         let mut none = Given::nothing(self.data.def(d).attributes().len());
         none.functions = self.functions_of_ask(d, ask);
         let effect = |given: &Given, handed: &[Handed]| {
-            self.body_effect(d, given, handed, &mut HashSet::new())
+            self.body_effect(d, given, handed, &mut Seen::new())
         };
         let e = match effect(&none, &handed) {
             Ok(e) => e,
@@ -495,6 +503,7 @@ impl Parser {
             insert,
             remove,
             reverse,
+            sort,
             renew,
             again,
         } = e.kinds;
@@ -503,6 +512,7 @@ impl Parser {
             (insert, 'i'),
             (remove, 'r'),
             (reverse, 'v'),
+            (sort, 's'),
             (renew, 'w'),
             (again, 'a'),
             (e.ends, 'e'),
@@ -580,7 +590,13 @@ impl Parser {
         vars: &crate::variables::Function,
         call: &Value,
     ) -> bool {
-        let caller = self.forms.borrow().caller;
+        let (caller, writes) = {
+            let forms = self.forms.borrow();
+            (forms.caller, forms.writes)
+        };
+        if writes {
+            return false;
+        }
         let is_form = |f: u32| self.data.def(f).is_list_form();
         let Value::Call(_, args) = call.unspan() else {
             return false;
@@ -600,11 +616,57 @@ impl Parser {
             && self.calls_on_to(plain, self.plain_of(caller))
     }
 
+    /// Would the form `d` need a form of its own for a write of the function it comes back to?  A
+    /// write in a form follows its element through one more form of each function its value calls;
+    /// where such a call comes back to the function the write stands in, every form asks for a
+    /// next one, and that write gets none.  `seen`: what a call of `d` runs, as far as its bodies
+    /// were read.
+    pub(super) fn goes_round(
+        &self,
+        d: u32,
+        given: &Given,
+        handed: &[Handed],
+        mut seen: Seen,
+    ) -> bool {
+        let writer = self.forms.borrow().writer;
+        let Some(writer) = writer.filter(|_| self.is_followed_form(d)) else {
+            return false;
+        };
+        if self.form_is_shared(d) {
+            self.forms.borrow_mut().through = true;
+            // Where it stops does not matter: what it came by is in `seen`.
+            let _ = self.body_effect(self.plain_of(d), given, handed, &mut seen);
+            self.forms.borrow_mut().through = false;
+        }
+        let writer = self.plain_of(writer);
+        seen.iter().any(|(f, _)| self.plain_of(*f) == writer)
+    }
+
+    /// Is `d` read through its body now, whatever it answers?
+    pub(super) fn read_through(&self, d: u32) -> bool {
+        self.forms.borrow().through && !matches!(self.data.body(d).code.unspan(), Value::Null)
+    }
+
+    /// Is `d` a followed form, a shared one or one of its own file (`<name>@pf…`)?
+    fn is_followed_form(&self, d: u32) -> bool {
+        let def = self.data.def(d);
+        def.is_list_form() || def.name().contains("@pf")
+    }
+
     /// The function the form `d` was made of; `d` itself for any other.
     fn plain_of(&self, d: u32) -> u32 {
         let mut of = d;
-        while self.data.def(of).is_list_form() {
-            of = self.data.twins.origin_of(of);
+        while self.is_followed_form(of) {
+            let origin = self.data.twins.origin_of(of);
+            if origin == of {
+                // A form of a file built apart.
+                let def = self.data.def(of);
+                let plain = def.name().split("@pl_").next().unwrap_or_default();
+                let key = crate::data::made_key(plain, def.made);
+                let found = self.data.source_nr(def.source, &key);
+                return if found == u32::MAX { of } else { found };
+            }
+            of = origin;
         }
         of
     }
@@ -750,6 +812,7 @@ impl Parser {
     /// the written places.  `false` where a file built apart has still to answer.
     pub(in crate::parser) fn follow_writes_from_here(&mut self) -> bool {
         let Some(ops) = Ops::of(&self.data).filter(|_| self.data.per_file && enabled()) else {
+            self.forms.get_mut().writes = true;
             return true;
         };
         self.fill_forms(ops);
@@ -761,13 +824,20 @@ impl Parser {
         !forms.asked.values().any(|answer| answer == UNANSWERED)
     }
 
-    /// Makes the forms the written places asked for, and keeps what was asked for the headers.
-    pub(super) fn finish_forms(&mut self, ops: Ops) {
+    /// Keeps what was asked for the headers; `followed` holds the bodies whose writes were
+    /// followed, which stand in the program from here on.
+    pub(super) fn finish_forms(&mut self, followed: Vec<(u32, Function, Value)>) {
+        if self.data.per_file {
+            self.close_asks();
+        }
+        for (d, vars, code) in followed {
+            let def_body = &mut self.data.bodies[d as usize];
+            def_body.variables = vars;
+            def_body.code = code;
+        }
         if !self.data.per_file {
             return;
         }
-        self.fill_forms(ops);
-        self.close_asks();
         let asked = std::mem::take(&mut self.forms.get_mut().asked);
         let files = self.files_holding(&asked.keys().map(|k| k.0).collect());
         for ((caller, d, place, writes), answer) in asked {

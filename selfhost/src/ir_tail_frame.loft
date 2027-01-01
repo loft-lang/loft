@@ -523,7 +523,57 @@ pub fn delivery(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, in_value:
       return [k, j, tmp];
     }
   }
-  if is_delivery_place(x, f) { [m, j, x] } else { [] }
+  if is_delivery_place(x, f) || chain_writes(ops[m]!, x) { [m, j, x] } else { [] }
+}
+
+// The call that makes a block's value, and the variable `w` it is written into.
+struct WrappedCall { w: integer, call: ir::Node }
+
+// `wrapped_call`: the call in a block the parser wrote around the bare call the source has in value
+// position:
+// - `{ w = f(…, w); w }`, named `one_buffer_chain`: the call written into the function's one buffer.
+//   `w` may be the author's own local, whose own bind (`w = f(…); w`) is no such block;
+// - `{ r = f(…); { b.0 = r.0; …; b } }`, named `tuple_unbox` around a `synthetic_tuple_return`: a
+//   tuple answered as its record, read as its members and put in a record again, where another arm
+//   builds its tuple.
+// Null for any other block, whose statements are the program's own.
+fn wrapped_call(v: ir::Node) -> WrappedCall? {
+  bl = match scope_fn::unspan(v) { NdBlock { block } => block[0]!, _ => return null };
+  if len(bl.operators) != 2 {
+    return null;
+  }
+  after = scope_fn::unspan(bl.operators[1]!);
+  match scope_fn::unspan(bl.operators[0]!) {
+    NdSet { var, inner } => {
+      on = if bl.name == "one_buffer_chain" {
+        after == ir::NdVar { n: var }
+      } else if bl.name == "tuple_unbox" {
+        match after { NdBlock { block: boxed } => boxed[0]!.name == "synthetic_tuple_return", _ => false }
+      } else {
+        false
+      };
+      if on && scope_fn::unspan(inner) is NdCall { WrappedCall { w: var, call: inner } } else { null }
+    },
+    _ => null
+  }
+}
+
+// `wrapped_call` where the call is one of function `d` to itself; null for any other.
+pub fn wrapped_self_call(v: ir::Node, d: integer) -> ir::Node? {
+  wrapped = wrapped_call(v) ?? return null;
+  match scope_fn::unspan(wrapped.call) { NdCall { def_nr } => if def_nr == d { wrapped.call } else { null }, _ => null }
+}
+
+// `chain_writes`: does `v` write `x` by a `one_buffer_chain` block, itself or in an arm?
+fn chain_writes(v: ir::Node, x: integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdIf { t, f: e } => chain_writes(t, x) || chain_writes(e, x),
+    NdBlock { block } => {
+      wrapped = wrapped_call(v);
+      (wrapped != null && wrapped!.w == x) || len([for op in block[0]!.operators if chain_writes(op, x) { 1 }]) > 0
+    },
+    _ => false
+  }
 }
 
 // `two_step`: the temporary of a `tmp = E; x = tmp` starting at `ops[i]`, line markers and
@@ -720,7 +770,10 @@ fn fd_value(b: ir::Bundle, f: ir::Function, v: ir::Node, s: Finder) {
       fd_value(b, f, t, s);
       fd_value(b, f, e, s);
     },
-    NdBlock { block } => fd_ops(b, f, block[0]!.operators, true, s),
+    NdBlock { block } => {
+      wrapped = wrapped_self_call(v, s.d);
+      if wrapped != null { fd_value(b, f, wrapped!, s); } else { fd_ops(b, f, block[0]!.operators, true, s); }
+    },
     NdInsert { items } => fd_ops(b, f, items, true, s),
     NdReturn { inner } => fd_value(b, f, inner, s),
     _ => fd_statement(b, f, v, s)

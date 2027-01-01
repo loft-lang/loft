@@ -59,6 +59,8 @@ const NAMES_NOTHING = 0;
 const NAMES_OWN = 1;
 const NAMES_PLACE = 2;
 const NAMES_UNKNOWN = 3;
+// A record the body just made, which no name leads to yet.
+const NAMES_MADE = 4;
 
 struct NamedPlace {
   kind: integer,
@@ -159,6 +161,7 @@ pub const EV_REMOVE = 3;
 pub const EV_REVERSE = 4;
 pub const EV_RENEW = 5;
 pub const EV_CALL = 6;
+pub const EV_SORT = 7;
 
 // What one node does to a followed place: `EV_UNKNOWN` with the reason, a move of the list of level `level`, a
 // new record over one the place lies in, or a call of `d` that reaches it.
@@ -187,6 +190,7 @@ pub struct FollowEffect {
   pub insert: boolean,
   pub remove: boolean,
   pub reverse: boolean,
+  pub sort: boolean,
   pub renew: boolean,
   // More than one of them, or one that may be made more than once.
   pub again: boolean
@@ -196,16 +200,16 @@ pub fn no_effect() -> FollowEffect {
   FollowEffect { why: "" }
 }
 
-fn moves_nothing(x: FollowEffect) -> boolean {
-  !(x.insert || x.remove || x.reverse || x.renew)
+pub fn moves_nothing(x: FollowEffect) -> boolean {
+  !(x.insert || x.remove || x.reverse || x.sort || x.renew)
 }
 
 pub fn only_inserts(x: FollowEffect) -> boolean {
-  x.insert && !(x.remove || x.reverse || x.renew)
+  x.insert && !(x.remove || x.reverse || x.sort || x.renew)
 }
 
 pub fn one_removal(x: FollowEffect) -> boolean {
-  x.remove && !(x.insert || x.reverse || x.renew || x.again)
+  x.remove && !(x.insert || x.reverse || x.sort || x.renew || x.again)
 }
 
 pub fn write_is_lost(x: FollowEffect) -> boolean {
@@ -221,6 +225,7 @@ pub fn join_effect(x: FollowEffect, o: FollowEffect) {
   x.insert = x.insert || o.insert;
   x.remove = x.remove || o.remove;
   x.reverse = x.reverse || o.reverse;
+  x.sort = x.sort || o.sort;
   x.renew = x.renew || o.renew;
   x.moves = x.moves || o.moves;
   x.ends = x.ends || o.ends;
@@ -479,21 +484,42 @@ pub fn holds_now(e: el::El, f: ir::Function, body: FollowBody, v: integer, n: ir
   }
 }
 
+// `v` is the room a call answers in or a literal is built in, which no name of the program reaches by
+// itself.
+fn is_room(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) || el_walk_places::fn_is_arg(f, v) {
+    return false;
+  }
+  label = scope_fn::fn_label(f, v);
+  label.starts_with("__ref_") || label.starts_with("__rref_") || label.starts_with("__vdb_")
+}
+
+// What `v` holds stands in room made for it.  `a ?? b` keeps its left side in a name of the compiler,
+// which says the same of that side.
+fn names_nothing_else(f: ir::Function, v: integer) -> boolean {
+  for d in el_types::deps(el_walk_places::fn_var_tp(f, v)) {
+    if d != v && !is_room(f, d) && !(scope_fn::fn_label(f, d).starts_with("__ncc_") && names_nothing_else(f, d)) {
+      return false;
+    }
+  }
+  true
+}
+
 fn what_it_names(e: el::El, f: ir::Function, v: integer, rhs: ir::Node) -> NamedPlace {
   made = match el_ir::unspan(rhs) {
     NdCall { def_nr } => op_name(e, def_nr) == "OpNewRecord" || op_name(e, def_nr) == "OpInsertVector",
     _ => false
   };
   if made {
-    return NamedPlace { kind: NAMES_OWN, place: el_walk_places::no_place() };
+    return NamedPlace { kind: NAMES_MADE, place: el_walk_places::no_place() };
   }
   p = el_walk_places::replace_place_of(e, f, rhs);
-  if p.valid && p.root != v {
+  if p.valid && p.root != v && !is_room(f, p.root) {
     return NamedPlace { kind: NAMES_PLACE, place: p };
   }
   tp = el_walk_places::fn_var_tp(f, v);
   // @FR-O-Proxy asks copy: a list that names nothing else is the name's own.
-  own_list = len(el_types::deps(tp)) == 0 && !(el_types::base(tp) is TyRefVar);
+  own_list = names_nothing_else(f, v) && !(el_types::base(tp) is TyRefVar);
   NamedPlace { kind: if own_list { NAMES_OWN } else { NAMES_UNKNOWN }, place: el_walk_places::no_place() }
 }
 
@@ -523,6 +549,12 @@ pub fn past_names(place: el_walk_rec::ReplacePlace, body: FollowBody) -> PastNam
   PastNames { place: el_walk_places::no_place(), past: past }
 }
 
+// Is the list `v` leads to not known: one of several, or one in an element a name keeps?
+fn hides_a_list(body: FollowBody, v: integer) -> boolean {
+  named = past_names(el_walk_rec::ReplacePlace { valid: true, root: v, steps: [] }, body);
+  named.past || !named.place.valid
+}
+
 fn same_step(a: el_walk_rec::PlaceStep, b: el_walk_rec::PlaceStep) -> boolean {
   if a.kind != b.kind {
     return false;
@@ -542,7 +574,13 @@ fn not_known() -> Meeting {
 }
 
 fn meet(e: el::El, p: IndexedPlace, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Meeting {
-  named = past_names(p.place, body);
+  // Of a name that hides its list, only the name itself is sure to lead there.
+  hidden = hides_a_list(body, follow.root);
+  named = if hidden { PastNames { place: p.place, past: false } } else { past_names(p.place, body) };
+  if hidden && p.place.root != follow.root {
+    r = p.place.root;
+    return if r >= 0 && r < len(body.names) && body.names[r]!.kind == NAMES_MADE { apart() } else { not_known() };
+  }
   if !named.place.valid {
     return not_known();
   }
@@ -687,7 +725,6 @@ fn list_meets(e: el::El, f: ir::Function, list: ir::Node, follow: el_walk_rec::F
 }
 
 const DOES_RENEW = 100;
-const DOES_SORT = 101;
 const DOES_WALK_REMOVAL = 102;
 const DOES_CHANGE = 103;
 
@@ -703,8 +740,8 @@ fn list_event(e: el::El, f: ir::Function, args: vector<ir::Node>, at: integer, h
   if m.kind == NOT_KNOWN {
     return stops("a list by an unknown name");
   }
-  if how == DOES_SORT {
-    return stops("a sort");
+  if how == EV_SORT && sorted_type(e, row_of(args)) == null {
+    return stops("a sort of elements of another type");
   }
   if how == DOES_WALK_REMOVAL {
     return stops("a walk's own removal");
@@ -747,6 +784,8 @@ pub fn event_of(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::Fo
       // A plain parameter keeps its record; one by link can be given another.
       if var == follow.root && (el_types::base(el_walk_places::fn_var_tp(f, var)) is TyRefVar) {
         stops("another record behind a link")
+      } else if var == follow.root && hides_a_list(body, var) {
+        stops("another list under the same name")
       } else {
         nothing()
       }
@@ -779,7 +818,7 @@ pub fn event_of(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::Fo
         "OpRemoveVector" => list_event(e, f, args, 0, EV_REMOVE, follow, body),
         "OpReverseVector" => list_event(e, f, args, 0, EV_REVERSE, follow, body),
         "OpCopyRecord" => list_event(e, f, args, 1, DOES_RENEW, follow, body),
-        "OpSortVector" => list_event(e, f, args, 0, DOES_SORT, follow, body),
+        "OpSortVector" => list_event(e, f, args, 0, EV_SORT, follow, body),
         "OpRemove" => list_event(e, f, args, 1, DOES_WALK_REMOVAL, follow, body),
         "OpClear" | "OpKeepRange" | "OpKeepVectorRange" | "OpPrependVector" | "OpHashRemove" | "OpClearKeyed" | "OpSetKeyed" => list_event(e, f, args, 0, DOES_CHANGE, follow, body),
         _ => if nm.starts_with("Op") { nothing() } else { call_event(e, f, def_nr, args, 65535, follow, body) }
@@ -1053,6 +1092,9 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
   if native && scope_pure_reuse::pure_native(e.b, d) {
     return nothing();
   }
+  if is_sort(e, d) {
+    return sort_event(e, f, d, args, follow, body);
+  }
   params = el_walk_places::fn_arguments(def_body.variables);
   handed: vector<Handed> = [];
   for a in args {
@@ -1121,7 +1163,128 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
   if no_body && !shared {
     return stops(OTHER_FILE);
   }
+  calls(d, handed)
+}
+
+fn calls(d: integer, handed: vector<Handed>) -> Event {
   Event { kind: EV_CALL, why: "", level: -1, conds: [], d: d, handed: handed }
+}
+
+// ── A sort (`place_follow/sorts`) ──
+//
+// Where the element lands is counted before the sort puts one element in another's place (`el_place_sort`).
+
+// Is `d` the library's `sort` or `sort_by`, or an instance of one?
+pub fn is_sort(e: el::El, d: integer) -> boolean {
+  el::def(e, d).def_type == el::DT_FUNCTION && el_walk_effects::is_stdlib_sort_fn(e, d)
+}
+
+// A call of the library's sort `d`: the one list it moves, and what its key function does.
+fn sort_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Event {
+  if len(args) == 0 {
+    return stops("no list");
+  }
+  m = list_meets(e, f, args[0]!, follow, body);
+  if m.kind == NOT_KNOWN {
+    return stops("a list by an unknown name");
+  }
+  if len(args) > 1 {
+    moved = key_moves(e, f, args[1]!, if m.kind == HOLDS { m.steps } else { -1 }, follow, body);
+    if moved.why != "" {
+      return stops(moved.why);
+    }
+    // Which element the place would name then is not said by any order of the list.
+    if moved.moves {
+      return Event { kind: EV_RENEW, why: "", level: -1, conds: [], d: -1, handed: [] };
+    }
+  }
+  handed: vector<Handed> = [];
+  if m.kind == HOLDS {
+    below(follow, 0, m.steps, [], m.conds, handed);
+  }
+  if len(handed) == 0 {
+    nothing()
+  } else if el_ir::unspan(body_of(e, d)) is NdNull {
+    stops(OTHER_FILE)
+  } else {
+    calls(d, handed)
+  }
+}
+
+struct KeyEffect { why: text, moves: boolean }
+
+const KEY_NOT_KNOWN = "a key function that is not known";
+
+// Does the key function `key` move a list on the way to `follow`, by what it captured or in the element it is
+// given, where the sorted list is the one `steps` steps along (-1 for none)?
+fn key_moves(e: el::El, f: ir::Function, key: ir::Node, steps: integer, follow: el_walk_rec::FollowPlace, body: FollowBody) -> KeyEffect {
+  may_be: vector<el_walk_places::FnRefPair> = [];
+  given = match el_ir::unspan(key) { NdVar { n } => given_function(body, n), _ => -1 };
+  if given >= 0 {
+    may_be += [el_walk_places::FnRefPair { d_nr: given, clos_var: 65535 }];
+  } else if !functions_of(key, body.targets, may_be) {
+    return KeyEffect { why: KEY_NOT_KNOWN, moves: false };
+  }
+  moves = false;
+  for t in may_be {
+    if t.d_nr == REACHES_NOTHING {
+      continue;
+    }
+    handed: vector<Handed> = [];
+    if t.clos_var != 65535 {
+      ev = call_event(e, f, t.d_nr, [], t.clos_var, follow, body);
+      if ev.kind == EV_CALL {
+        handed = ev.handed;
+      } else if ev.kind != EV_NONE {
+        return KeyEffect { why: if ev.why == "" { KEY_NOT_KNOWN } else { ev.why }, moves: false };
+      }
+    }
+    if len(handed) > 0 {
+      does = effect_handed(e, t.d_nr, handed);
+      if does.why != "" { return KeyEffect { why: does.why, moves: false }; }
+      if does.moves { moves = true; }
+    }
+    // The record it is given may be the one the place lies in.
+    given_record: vector<Handed> = [];
+    if steps >= 0 && el::def(e, t.d_nr).def_type == el::DT_FUNCTION {
+      below(follow, 0, steps + 1, [], [], given_record);
+    }
+    if len(given_record) > 0 {
+      does = effect_handed(e, t.d_nr, given_record);
+      if does.why != "" { return KeyEffect { why: does.why, moves: false }; }
+      if does.moves { moves = true; }
+    }
+  }
+  KeyEffect { why: "", moves: moves }
+}
+
+fn effect_handed(e: el::El, d: integer, handed: vector<Handed>) -> FollowEffect {
+  seen: vector<text> = [];
+  closure = if closure_param(e, d) >= 0 { 1 } else { 0 };
+  callee_effect(e, d, given_nothing(len(el::def(e, d).attributes) - closure), handed, seen)
+}
+
+fn narrow_type(min: integer, span: integer, width: integer) -> ir::TypeT {
+  ir::TyInteger { spec: ir::IntegerSpec { min: min, max: min + span, not_null: false, forced_size: width } }
+}
+
+// The element type a list of store row `row` holds, where the compiler sorts such a list itself.
+pub fn sorted_type(e: el::El, row: integer) -> ir::TypeT? {
+  t = e.b.types[row] ?? return null;
+  match t.parts[0] ?? return null {
+    PtBase => match t.name {
+      "integer" => ir::TyInteger { spec: el_ex_base::wide_spec() },
+      "float" => ir::TyFloat,
+      "single" => ir::TySingle,
+      "text" => ir::TyText { dep: [] },
+      _ => null
+    },
+    PtByte { start, nullable } => if nullable { null } else { narrow_type(start, 255, 1) },
+    PtShortRaw { start, nullable } => if nullable { null } else { narrow_type(start, 65535, 2) },
+    PtInt { start, nullable } => if nullable { null } else { narrow_type(start, 2147483647 - start, 4) },
+    PtIntRaw { start, nullable } => if nullable { null } else { narrow_type(start, 4294967295, 4) },
+    _ => null
+  }
 }
 
 // Does `d` reorder a list of `handed` or put another record in the place of one, as its header says?
@@ -1511,6 +1674,7 @@ fn shared_effect(e: el::El, d: integer, given: Given, handed: vector<Handed>) ->
   out.insert = kinds.contains("i");
   out.remove = kinds.contains("r");
   out.reverse = kinds.contains("v");
+  out.sort = kinds.contains("s");
   out.renew = kinds.contains("w");
   out
 }
@@ -1793,10 +1957,16 @@ pub fn holds_a_loop(n: ir::Node) -> boolean {
   false
 }
 
-// Is every part of `n` run once: no `if` and no loop?
+// Is every part of `n` run once: no `if` and no loop?  (A function value's record is made under a test of the
+// compiler's own.)
 fn runs_as_written(n: ir::Node) -> boolean {
   if n is NdLoop || n is NdIf {
     return false;
+  }
+  if n is NdBlock { block } {
+    if block[0]!.name == "fn_ref_with_closure" {
+      return true;
+    }
   }
   for c in el_ir::children(n) {
     if !runs_as_written(c) {
@@ -1854,6 +2024,7 @@ fn add_effects(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::Fol
         does.shifts = 1;
         does.insert = ev.kind == EV_INSERT;
         does.reverse = ev.kind == EV_REVERSE;
+        does.sort = ev.kind == EV_SORT;
         does.remove = ev.kind == EV_REMOVE;
         if does.remove {
           does.ends = true;
@@ -1885,16 +2056,27 @@ fn stopped(why: text) -> FollowEffect {
   FollowEffect { why: why }
 }
 
+// The function of an entry of `seen`, which starts with its number.
+pub fn seen_function(entry: const text) -> integer { entry[0..entry.find(" ") ?? 0] as integer ?? -1 }
+
 pub fn callee_effect(e: el::El, d: integer, given: Given, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
-  if form_is_shared(e, d) { shared_effect(e, d, given, handed) } else { body_effect(e, d, given, handed, seen) }
+  read_through = e.forms.through && !(el_ir::unspan(body_of(e, d)) is NdNull);
+  if form_is_shared(e, d) && !read_through { shared_effect(e, d, given, handed) } else { body_effect(e, d, given, handed, seen) }
 }
 
 // `callee_effect`, read off the body of `d`.
-fn body_effect(e: el::El, d: integer, given: Given, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
+pub fn body_effect(e: el::El, d: integer, given: Given, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
   def = el::def(e, d);
   def_body = el::body(e, d);
   if el_ir::unspan(body_of(e, d)) is NdNull {
     return stopped(OTHER_FILE);
+  }
+  if is_sort(e, d) && !el_walk_effects::is_def_done(e, d) {
+    counted = no_effect();
+    counted.moves = true;
+    counted.shifts = 1;
+    counted.sort = true;
+    return counted;
   }
   params = el_walk_places::fn_arguments(def_body.variables);
   out = no_effect();
@@ -1977,17 +2159,16 @@ fn answers_beside_a_move(e: el::El, d: integer, handed: vector<Handed>) -> boole
 }
 
 // The followed place `place` names, each index not yet in a variable standing as 65534 and below; not `valid`
-// where no element of it is read by position, or a name on the way is not known.
+// where no element of it is read by position.  A name whose list is not known stands for itself.
 pub fn follow_of(e: el::El, f: ir::Function, place: ir::Node, body: FollowBody) -> el_walk_rec::FollowPlace {
   p = place_with_indices(e, f, place);
   if !p.place.valid {
     return el_walk_rec::no_follow();
   }
   named = past_names(p.place, body);
-  if !named.place.valid {
-    return el_walk_rec::no_follow();
+  if !named.place.valid || named.past {
+    named = PastNames { place: p.place, past: false };
   }
-  hidden = len(named.place.steps) - len(p.place.steps);
   nth = 0;
   counted = false;
   levels: vector<el_walk_rec::FollowLevel> = [];
@@ -1995,8 +2176,7 @@ pub fn follow_of(e: el::El, f: ir::Function, place: ir::Node, body: FollowBody) 
     if s.kind != el_walk_places::STEP_ELEMENT {
       continue;
     }
-    // An element a name was bound to: the name keeps it.
-    if s#index < hidden || nth >= len(p.at) {
+    if nth >= len(p.at) {
       return el_walk_rec::no_follow();
     }
     at = p.at[nth]!;

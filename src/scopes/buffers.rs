@@ -718,13 +718,31 @@ fn iterates_a_call_into(ops: &[Value], av: u16) -> bool {
     })
 }
 
+/// The variables named in the yielded values of `code`; `None` where it yields nothing.
+fn yielded_names(code: &Value) -> Option<HashSet<u16>> {
+    let mut found = None;
+    code.walk(&mut |n| {
+        if let Value::Yield(e) = n {
+            let names = found.get_or_insert_with(HashSet::default);
+            e.walk(&mut |v| {
+                if let Value::Var(x) = v {
+                    names.insert(*x);
+                }
+            });
+        }
+    });
+    found
+}
+
 /// @PLN164 A0 (`@FR-O-LazyBuffer`) — a hidden VECTOR return buffer is minted in front of
 /// the statements that hand it to a callee, behind `OpRefIsNull`, instead of at function
 /// entry: its null-init writes the sentinel (`Function::mark_lazy_buffer` tells both
 /// emitters), and the guarded `Set(av, Null)` is the mint.  A path that never makes the
 /// call never mints the store, and every exit's free already tolerates the sentinel
-/// (`@FR-H-FreeNull`).  Declined for a body that suspends or forks (a generator, `par`),
-/// and for a buffer with a second assignment, which this cannot order.  The type test is
+/// (`@FR-H-FreeNull`).  Declined for a body that forks (`par`), and for a buffer with a second
+/// assignment, which this cannot order.  In a generator it is done for the buffers in a yielded
+/// value alone: the yield hands the store over (`@FR-G-Own`), so the next pass of a loop finds
+/// the sentinel and needs a store again (loft#3705).  The type test is
 /// on the bare `vector<T>` on purpose: a `vector<T>?` buffer's entry init already writes
 /// the ABSENT sentinel and is minted by another route, so it is declined and keeps its
 /// entry-time behaviour, as does every buffer this does not name.
@@ -732,9 +750,10 @@ pub(super) fn lazy_buffer_mints(code: &mut Value, function: &mut Function, data:
     if !crate::keys::lazy_buffer_enabled() {
         return;
     }
-    if code.any_node(&mut |v| matches!(v, Value::Yield(..) | Value::Parallel(..))) {
+    if code.any_node(&mut |v| matches!(v, Value::Parallel(..))) {
         return;
     }
+    let yields = yielded_names(code);
     let Some(bl) = body_block_mut(code) else {
         return;
     };
@@ -765,6 +784,7 @@ pub(super) fn lazy_buffer_mints(code: &mut Value, function: &mut Function, data:
             || function.is_inline_ref(av)
             || function.is_skip_free(av)
             || !function.label(av).starts_with("__ref_")
+            || yields.as_ref().is_some_and(|y| !y.contains(&av))
         {
             continue;
         }

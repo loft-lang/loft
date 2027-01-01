@@ -747,16 +747,20 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
     NdBlock { block } => { ops = block[0].operators; },
     // `body_block_mut`'s `hoisted_ref` arm: `Insert([Set(w, null), Block])`.
     NdInsert { items } => {
-      if len(items) == 2 && hoisted_init(items[0]!) && items[1]! is NdBlock && !suspends_or_forks(code) {
+      if len(items) == 2 && hoisted_init(items[0]!) && items[1]! is NdBlock && !forks(code) {
         return ir::NdInsert { items: [items[0]!, lazy_buffer_mints(s, b, items[1]!, f)] };
       }
       return code;
     },
     _ => { return code; }
   }
-  if suspends_or_forks(code) {
+  if forks(code) {
     return code;
   }
+  // In a generator, the buffers in a yielded value alone: the yield hands the store over
+  // (`@FR-G-Own`), so the next pass of a loop finds the sentinel and needs a store again (loft#3705).
+  yields: vector<integer> = [];
+  suspends = yielded_names(code, yields);
   frees = free_ops(b);
   // One walk for every buffer: how often each is set, and which a loop walks a call's answer in.
   // A guard written below sets its own buffer alone, and can only hide a walk from the second.
@@ -779,7 +783,7 @@ pub fn lazy_buffer_mints(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f
   }
   for av in order {
     x = f.variables[av]!;
-    if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !own::label_of(x).starts_with("__ref_") {
+    if !x.caller_hidden_buf || x.argument || scope_fn::has(f.inline_refs, av) || x.skip_free || !own::label_of(x).starts_with("__ref_") || (suspends && !scope_fn::has(yields, av)) {
       continue;
     }
     t = scope_fn::tp(f, av);
@@ -825,30 +829,47 @@ pub fn hoisted_init(n: ir::Node) -> boolean {
   }
 }
 
-// `code.any_node(|v| matches!(v, Value::Yield(..) | Value::Parallel(..)))`
-fn suspends_or_forks(n: ir::Node) -> boolean {
-  if n is NdYield || n is NdParallel {
+// Does `n` hold a `par` block?
+fn forks(n: ir::Node) -> boolean {
+  if n is NdParallel {
     return true;
   }
-  match n {
-    NdSpan { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdCall { args: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdCallRef { args: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { if suspends_or_forks(kid) { return true; } },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { if suspends_or_forks(kid) { return true; } },
-    NdInsert { items: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdTuple { items: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdParallel { arms: kids } => for kid in kids { if suspends_or_forks(kid) { return true; } },
-    NdSet { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdReturn { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdDrop { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdYield { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdTuplePut { inner: sub } => { if suspends_or_forks(sub) { return true; } },
-    NdIf { cond: when, t: yes, f: no } => { if suspends_or_forks(when) { return true; } if suspends_or_forks(yes) { return true; } if suspends_or_forks(no) { return true; } },
-    NdIter { create: made, next: walked, init: start } => { if suspends_or_forks(made) { return true; } if suspends_or_forks(walked) { return true; } if suspends_or_forks(start) { return true; } },
-    _ => {}
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    if forks(c) {
+      return true;
+    }
   }
   false
+}
+
+// The variables named in the yielded values of `n`, into `out`.  Answers whether `n` yields at all.
+fn yielded_names(n: ir::Node, out: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  found = false;
+  match u {
+    NdYield { inner } => {
+      names_in(inner, out);
+      found = true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if yielded_names(c, out) {
+      found = true;
+    }
+  }
+  found
+}
+
+fn names_in(n: ir::Node, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    names_in(c, out);
+  }
 }
 
 // For each variable, how often `n` sets it, added to `sets_at`, and whether a loop in `n` walks the

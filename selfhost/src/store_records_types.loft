@@ -991,6 +991,8 @@ pub struct SrOps {
   pub unconditional: vector<integer>,
   pub conditional: vector<integer>,
   pub text_free: integer,
+  // The functions some body takes as a value.
+  pub taken_as_values: vector<integer>,
   pub own_ops: own::Ops,
 }
 

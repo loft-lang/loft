@@ -4,6 +4,7 @@
 // @F47, @I77 — Declarations, part: a file's `use` region — the library each `use`
 // names, found beside the program, on the `--lib` path, through the package's `loft.toml`
 // and lock file or in the registry, loaded once — and the imports the region queues.
+use const_off;
 use component_rows;
 use ir;
 use el_vp_census;
@@ -412,6 +413,7 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
     }
     return;
   }
+  const_off::take_out(p, f);
   lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
   // A copy (a record update), not `keep_p = e.p`: a struct field's plain bind views its place,
   // which the library's tree is about to overwrite (`@FR-B-View`).

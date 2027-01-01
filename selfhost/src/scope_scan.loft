@@ -461,6 +461,9 @@ pub struct Scopes {
   pub tuple_call_mint: vector<TMap>,
   pub tuple_member_now: vector<TMap>,
   pub tuple_moved: vector<TMap>,
+  // The members the `return` being scanned copies into its record (`@FR-H-Move`), keyed as
+  // `tuple_moved`: the exit frees them without their hook.
+  pub tuple_returned: vector<integer>,
   pub tuple_depth: vector<integer>,
   pub written_tuple_members: vector<integer>,
   pub tuple_claimants: vector<VarList>,
@@ -1579,6 +1582,10 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       rwc = respelled_group_write(s, b, -1, val, f);
       if rwc != null {
         return scan_inner(s, b, rwc!, f);
+      }
+      removal = scope_place_turn::turned_removal(b, [val], f);
+      if removal != null {
+        return scan_inner(s, b, ir::NdInsert { items: removal! }, f);
       }
       scan_call(s, b, def_nr, args, f)
     },

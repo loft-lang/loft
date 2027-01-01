@@ -241,6 +241,7 @@ fn main() {
   assert("{colour:j}" == `{{"on":{{"Green":{{}}}}}}`, "an enum variant: {colour:j}");
   pair = Pair { p: (7, "seven") };
   assert("{pair:j}" == `{{"p":{{"_0":7,"_1":"seven"}}}}`, "a tuple: {pair:j}");
+  assert("{pair}" == `{{p:(7,"seven")}}`, "and for people it is written as in the source: {pair}");
   nothing = Holder { n: 1, rows: null };
   assert("{nothing:j}" == `{{"n":1,"rows":null}}`, "an absent collection is written null: {nothing:j}");
   something = Holder { n: 1, rows: [] };

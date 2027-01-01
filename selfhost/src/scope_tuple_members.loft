@@ -16,6 +16,7 @@ use scope_backings;
 use binds;
 use own;
 use yield_hand;
+use store_records_unbuilt;
 
 // What the scan knows about a tuple's members when
 // it releases them; all empty is `MemberFacts::NONE`, the bare release.
@@ -23,11 +24,12 @@ pub struct Facts {
   pub mints: vector<scope_scan::TMap>,
   pub handed: vector<integer>,
   pub moved: vector<scope_scan::TMap>,
+  pub returned: vector<integer>,
   pub claimants: vector<scope_scan::VarList>
 }
 
 pub fn no_facts() -> Facts {
-  Facts { mints: [], handed: [], moved: [], claimants: [] }
+  Facts { mints: [], handed: [], moved: [], returned: [], claimants: [] }
 }
 
 // The scan's facts for tuple `v`.
@@ -37,8 +39,15 @@ pub fn facts_of(s: scope_scan::Scopes, v: integer) -> Facts {
     mints: if at >= 0 { [s.tuple_call_mint[at]!] } else { [] },
     handed: s.drop_transferred,
     moved: s.tuple_moved,
+    returned: s.tuple_returned,
     claimants: s.tuple_claimants
   }
+}
+
+// `LOFT_NO_STEP_LIST_HOOK=1`: a list a generator hands over is bound bare, and its items' hooks
+// are run by nobody.
+pub fn step_list_hook_off() -> boolean {
+  env_variable("LOFT_NO_STEP_LIST_HOOK") != null
 }
 
 fn key(t: integer, i: integer) -> integer {
@@ -143,14 +152,17 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
     if claim != -2 {
       // loft#1511 / `@FR-H-Drop` — a member its own call minted runs the type's cascade before
       // the free, then the call's buffer is disarmed.
-      handed_off = claim >= 0 && scope_fn::has(facts.handed, claim);
-      d = own::heap_def_nr(scope_fn::base(elems[idx]!));
-      if !handed_off && d != null {
-        cascade = type_hooks::drop_cascade_nr(b, d!);
+      // One the `return` around the release hands to the caller is the caller's.
+      handed_off = claim >= 0 && scope_fn::has(facts.handed, claim) || scope_fn::has(facts.returned, key(v, idx));
+      // A list a step minted has no buffer to run its items' hooks; one a call answered does.
+      listed = own::heap_def_nr(scope_fn::base(elems[idx]!)) == null;
+      if !handed_off && (!listed || (claim < 0 && !step_list_hook_off())) {
+        cascade = store_records_unbuilt::release_cascade_nr(b, elems[idx]!);
         if cascade != type_hooks::NONE {
           hook = ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpConvBoolFromRef"), args: [elem] }, t: ir::NdCall { def_nr: cascade, args: [elem] }, f: ir::NdNull };
           flag = scope_scan::tmap_get(facts.moved, 0, key(v, idx));
-          out += [if flag >= 0 { ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook } } else { hook }];
+          // The next pass of a loop gives the member a value of its own.
+          out += if flag >= 0 { [ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook }, scope_fn::v_set(flag, ir::NdBoolean { b: false })] } else { [hook] };
         }
       }
       out += claimant_disarms(b, facts.claimants, v, idx, claim);

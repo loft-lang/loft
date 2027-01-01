@@ -23,6 +23,7 @@
 
 mod captures;
 mod list_forms;
+mod sorts;
 mod tuple_writes;
 pub(crate) use list_forms::Forms;
 
@@ -114,8 +115,10 @@ impl Follow {
 /// What a local names.
 #[derive(Clone, Debug)]
 enum Alias {
-    /// A record or list of its own, or one the body just made.
+    /// A record or list of its own.
     Own,
+    /// A record the body just made, which no name leads to yet.
+    Made,
     Place(ReplacePlace),
     Unknown,
 }
@@ -143,6 +146,26 @@ type PlaceParams = (Vec<Option<u16>>, Vec<(usize, usize, u16)>);
 /// In the place of a function's number: one of several, none of which can reach the followed
 /// place, as they take plain values alone.
 const REACHES_NOTHING: u32 = u32::MAX;
+
+/// `v` is the room a call answers in or a literal is built in, which no name of the program reaches
+/// by itself.
+fn is_room(vars: &Function, v: u16) -> bool {
+    let label = vars.label(v);
+    !vars.is_argument(v)
+        && ["__ref_", "__rref_", "__vdb_"]
+            .iter()
+            .any(|room| label.starts_with(room))
+}
+
+/// What `v` holds stands in room made for it.  `a ?? b` keeps its left side in a name of the
+/// compiler, which says the same of that side.
+fn names_nothing_else(vars: &Function, v: u16) -> bool {
+    vars.tp(v).depend().iter().all(|&d| {
+        d == v
+            || is_room(vars, d)
+            || vars.label(d).starts_with("__ncc_") && names_nothing_else(vars, d)
+    })
+}
 
 /// Where a list or a record lies against a followed place.
 enum Meet {
@@ -177,6 +200,7 @@ enum Move {
     Insert,
     Remove,
     Reverse,
+    Sort,
 }
 
 /// A parameter of a callee through which it reaches the followed place.
@@ -251,6 +275,20 @@ impl Effect {
 
 pub(super) type Stopped = &'static str;
 
+/// Has `code` a part that runs under a condition or more than once?  (A function value's record is
+/// made under a test of the compiler's own.)
+fn may_not_run(code: &Value) -> bool {
+    match code.unspan() {
+        Value::If(..) | Value::Loop(_) => true,
+        Value::Block(b) if b.name == "fn_ref_with_closure" => false,
+        code => {
+            let mut found = false;
+            code.for_each_child(&mut |c| found = found || may_not_run(c));
+            found
+        }
+    }
+}
+
 /// The kinds of move that reach a place.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[expect(
@@ -261,6 +299,7 @@ pub(super) struct Kinds {
     pub(super) insert: bool,
     pub(super) remove: bool,
     pub(super) reverse: bool,
+    pub(super) sort: bool,
     pub(super) renew: bool,
     /// More than one of them, or one that may be made more than once.
     pub(super) again: bool,
@@ -268,7 +307,7 @@ pub(super) struct Kinds {
 
 impl Kinds {
     pub(super) fn is_none(self) -> bool {
-        !(self.insert || self.remove || self.reverse || self.renew)
+        !(self.insert || self.remove || self.reverse || self.sort || self.renew)
     }
 
     fn join(&mut self, o: Kinds) {
@@ -276,6 +315,7 @@ impl Kinds {
         self.insert |= o.insert;
         self.remove |= o.remove;
         self.reverse |= o.reverse;
+        self.sort |= o.sort;
         self.renew |= o.renew;
     }
 }
@@ -484,6 +524,9 @@ pub(super) fn unwrapped(v: &Value) -> Option<(u16, &Value, &Value)> {
         .then_some((*tmp, &**read, test))
 }
 
+/// The functions an effect was read in, each with the place it was read for.
+type Seen = HashSet<(u32, String)>;
+
 impl Parser {
     fn op_name(&self, d: u32) -> &str {
         self.data.def(d).name()
@@ -548,12 +591,12 @@ impl Parser {
                 Value::Call(d, _)
                     if matches!(self.op_name(*d), "OpNewRecord" | "OpInsertVector") =>
                 {
-                    Alias::Own
+                    Alias::Made
                 }
                 _ => match self.replace_place_in(vars, rhs) {
-                    Some(p) if p.root != *v => Alias::Place(p),
+                    Some(p) if p.root != *v && !is_room(vars, p.root) => Alias::Place(p),
                     // @FR-O-Proxy asks copy: a list that names nothing else is the name's own.
-                    _ if vars.tp(*v).depend().is_empty()
+                    _ if names_nothing_else(vars, *v)
                         && !matches!(vars.tp(*v).base(), Type::RefVar(_)) =>
                     {
                         Alias::Own
@@ -565,7 +608,7 @@ impl Parser {
                 .entry(*v)
                 .and_modify(|old| {
                     let same = match (&*old, &named) {
-                        (Alias::Own, Alias::Own) => true,
+                        (Alias::Own, Alias::Own) | (Alias::Made, Alias::Made) => true,
                         (Alias::Place(a), Alias::Place(b)) => a == b,
                         _ => false,
                     };
@@ -600,14 +643,35 @@ impl Parser {
                     cur = base.with_suffix(&cur.steps);
                 }
                 Some(Alias::Unknown) => return None,
-                Some(Alias::Own) | None => return Some((cur, past)),
+                Some(Alias::Own | Alias::Made) | None => return Some((cur, past)),
             }
         }
         None
     }
 
+    /// Is the list `v` leads to not known: one of several, or one in an element a name keeps?
+    fn hides_a_list(v: u16, body: &Body) -> bool {
+        let alone = ReplacePlace {
+            root: v,
+            steps: Vec::new(),
+            binds_link: false,
+        };
+        !matches!(Self::past_names(&alone, body), Some((_, false)))
+    }
+
     fn meet(&self, p: &Place, follow: &Follow, body: &Body) -> Meet {
-        let Some((place, past)) = Self::past_names(&p.place, body) else {
+        let (place, past) = if Self::hides_a_list(follow.root, body) {
+            // Only the name itself is sure to lead to the list it stands for.
+            if p.place.root != follow.root {
+                return match body.aliases.get(&p.place.root) {
+                    Some(Alias::Made) => Meet::Apart,
+                    _ => Meet::Unknown,
+                };
+            }
+            (p.place.clone(), false)
+        } else if let Some(named) = Self::past_names(&p.place, body) {
+            named
+        } else {
             return Meet::Unknown;
         };
         // What lies at the followed element or below it holds none of the lists it stands in.
@@ -767,6 +831,9 @@ impl Parser {
                 _ if *v == follow.root && matches!(vars.tp(*v).base(), Type::RefVar(_)) => {
                     Event::Unknown("another record behind a link")
                 }
+                _ if *v == follow.root && Self::hides_a_list(*v, body) => {
+                    Event::Unknown("another list under the same name")
+                }
                 _ => Event::None,
             },
             Value::Yield(_) | Value::Parallel(_) => Event::Unknown("a yield or parallel block"),
@@ -798,9 +865,14 @@ impl Parser {
                     self.list_event(vars, args.first(), follow, body, moved(Move::Reverse))
                 }
                 "OpCopyRecord" => self.list_event(vars, args.get(1), follow, body, renewed),
-                "OpSortVector" => self.list_event(vars, args.first(), follow, body, |_, _| {
-                    Event::Unknown("a sort")
-                }),
+                "OpSortVector" if self.sorted_type(row_of(args)).is_none() => {
+                    self.list_event(vars, args.first(), follow, body, |_, _| {
+                        Event::Unknown("a sort of elements of another type")
+                    })
+                }
+                "OpSortVector" => {
+                    self.list_event(vars, args.first(), follow, body, moved(Move::Sort))
+                }
                 "OpRemove" => self.list_event(vars, args.get(1), follow, body, |_, _| {
                     Event::Unknown("a walk's own removal")
                 }),
@@ -840,6 +912,9 @@ impl Parser {
         let native = data.is_native_callee(d);
         if native && crate::shared_call::pure_native(data, d) {
             return Event::None;
+        }
+        if sorts::is_sort(data, d) {
+            return self.sort_event(vars, d, args, follow, body);
         }
         let params = def_body.variables.arguments();
         let mut handed: Vec<Handed> = Vec::new();
@@ -1148,12 +1223,12 @@ impl Parser {
         code: &Value,
         follow: &Follow,
         body: &Body,
-        seen: &mut HashSet<String>,
+        seen: &mut Seen,
     ) -> Result<Effect, Stopped> {
         let mut out = Effect::default();
         let mut stopped = None;
         // Under a condition it may not run at all.
-        let runs = !code.any_node(&mut |n| matches!(n, Value::If(..) | Value::Loop(_)));
+        let runs = !may_not_run(code);
         let number = |v: &Value| match v.unspan() {
             Value::Int(k) => Some(*k),
             Value::Var(v) => body.numbers.get(v).copied(),
@@ -1196,6 +1271,7 @@ impl Parser {
                             insert: how == Move::Insert,
                             remove: how == Move::Remove,
                             reverse: how == Move::Reverse,
+                            sort: how == Move::Sort,
                             ..Kinds::default()
                         },
                     });
@@ -1248,9 +1324,9 @@ impl Parser {
         d: u32,
         given: &Given,
         handed: &[Handed],
-        seen: &mut HashSet<String>,
+        seen: &mut Seen,
     ) -> Result<Effect, Stopped> {
-        if self.form_is_shared(d) {
+        if self.form_is_shared(d) && !self.read_through(d) {
             self.shared_effect(d, given, handed)
         } else {
             self.body_effect(d, given, handed, seen)
@@ -1263,12 +1339,23 @@ impl Parser {
         d: u32,
         given: &Given,
         handed: &[Handed],
-        seen: &mut HashSet<String>,
+        seen: &mut Seen,
     ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
         let def_body = self.data.body(d);
         if matches!(def_body.code.unspan(), Value::Null) {
             return Err(OTHER_FILE);
+        }
+        if sorts::is_sort(&self.data, d) && !def_body.variables.done {
+            return Ok(Effect {
+                moves: true,
+                shifts: 1,
+                kinds: Kinds {
+                    sort: true,
+                    ..Kinds::default()
+                },
+                ..Effect::default()
+            });
         }
         let mut out = Effect::default();
         let mut facts = None;
@@ -1287,10 +1374,11 @@ impl Parser {
                     }
                 }
             }
-            if !seen.insert(format!(
-                "{d} {} {:?} {:?} {:?}",
+            let place = format!(
+                "{} {:?} {:?} {:?}",
                 h.param, below.steps, below.levels, given.functions
-            )) {
+            );
+            if !seen.insert((d, place)) {
                 // Reached before: what it moves counts, and may be made once more.
                 out.kinds.again = true;
                 continue;
@@ -1372,7 +1460,7 @@ impl Parser {
         let answer = match &event {
             Event::Move(how, _, conds) if open(conds) => match how {
                 Move::Remove => Type::Boolean,
-                Move::Insert | Move::Reverse => Type::Void,
+                Move::Insert | Move::Reverse | Move::Sort => Type::Void,
             },
             Event::Renew(conds) if open(conds) => Type::Void,
             Event::Call(d, handed) if handed.iter().any(|h| open(&h.conds)) => {
@@ -1532,6 +1620,11 @@ impl Parser {
                 let Some(index) = follow.levels[level].index else {
                     return;
                 };
+                if how == Move::Sort {
+                    let sort = std::mem::replace(code, Value::Null);
+                    *code = self.count_before_sort(sort, index, &conds, ops);
+                    return;
+                }
                 let gone = below_level(follow, level);
                 *code = move_with_fix_up(
                     std::mem::replace(code, Value::Null),
@@ -1562,11 +1655,18 @@ impl Parser {
                 if let Value::Call(_, args) | Value::CallRef(_, args) = code.unspan() {
                     of.functions = self.handed_functions(d, args, follow, body);
                 }
-                let by_handed = match self.callee_effect(d, &of, &handed, &mut HashSet::new()) {
+                let mut seen = Seen::new();
+                let by_handed = match self.callee_effect(d, &of, &handed, &mut seen) {
                     Ok(e) if e.moves => e.by_handed,
                     Ok(_) => return,
                     Err(why) => return note_unwritten(vars, why),
                 };
+                if self.goes_round(d, &of, &handed, seen) {
+                    return note_unwritten(
+                        vars,
+                        "a write in a function that calls itself, below another such write",
+                    );
+                }
                 if self.nests_without_end(d, vars, code) {
                     return note_unwritten(vars, "a walk in a function that calls itself");
                 }
@@ -1771,6 +1871,18 @@ impl Parser {
         let at = first + given.iter().flatten().count() + keys.len();
         let mut vars = self.data.body(form).variables.clone();
         let mut code = self.data.body(form).code.clone();
+        let of = self.data.twins.origin_of(form);
+        if sorts::is_sort(&self.data, of)
+            && let Some(Some(index)) = given.first()
+        {
+            if !self.count_in_sort(of, &vars, &mut code, *index) {
+                note_unwritten(&vars, "a sort of another shape");
+            }
+            self.data.bodies[form as usize].code = code;
+            self.follow_for(outer);
+            return;
+        }
+        let writer = self.forms.get_mut().writer.take();
         let mut body = self.body_facts(&vars, &code);
         body.functions =
             given_functions(&vars.arguments(), &functions[..functions.len().min(first)]);
@@ -1790,6 +1902,7 @@ impl Parser {
         let def_body = &mut self.data.bodies[form as usize];
         def_body.variables = vars;
         def_body.code = code;
+        self.forms.get_mut().writer = writer;
         self.follow_for(outer);
     }
 
@@ -1804,9 +1917,13 @@ impl Parser {
             return;
         };
         self.declare_asked_forms();
+        // A form is made of its function as it was before its writes were followed, whichever of
+        // the two comes first.
+        let mut followed = Vec::new();
         let mut d = 0;
         // A form made on the way is a function like the others.
         while d < self.data.definitions() {
+            self.fill_forms(ops);
             self.follow_for(d);
             let def = self.data.def(d);
             let def_body = self.data.body(d);
@@ -1818,6 +1935,7 @@ impl Parser {
                 let mut code = def_body.code.clone();
                 let mut vars = def_body.variables.clone();
                 let body = self.body_facts(&vars, &code);
+                self.forms.get_mut().writer = Some(d);
                 let mut writes = Writes {
                     function: d,
                     line: def.position.line,
@@ -1836,14 +1954,13 @@ impl Parser {
                             def_file(self, d)
                         );
                     }
-                    let def_body = &mut self.data.bodies[d as usize];
-                    def_body.code = code;
-                    def_body.variables = vars;
+                    followed.push((d, vars, code));
                 }
             }
             d += 1;
         }
-        self.finish_forms(ops);
+        self.forms.get_mut().writer = None;
+        self.finish_forms(followed);
     }
 
     /// Does `code` read an element by position, and hold a move or a call that may make one?
@@ -1861,6 +1978,7 @@ impl Parser {
                             "OpInsertVector"
                                 | "OpRemoveVector"
                                 | "OpReverseVector"
+                                | "OpSortVector"
                                 | "OpClearVector"
                                 | "OpCopyRecord"
                         );
@@ -1958,20 +2076,18 @@ impl Parser {
     }
 
     /// The followed place `place` names, its indices not yet in variables; `None` where no
-    /// element of it is read by position, or a name on the way is not known.
+    /// element of it is read by position.  A name whose list is not known stands for itself.
     fn follow_of(&self, vars: &Function, place: &Value, body: &Body) -> Option<Follow> {
         let p = self.place_with_indices(vars, place)?;
-        let (named, _) = Self::past_names(&p.place, body)?;
-        let hidden = named.steps.len() - p.place.steps.len();
+        let named = match Self::past_names(&p.place, body) {
+            Some((named, false)) => named,
+            _ => p.place.clone(),
+        };
         let mut at = p.at.iter();
         let mut levels = Vec::new();
         for (k, s) in named.steps.iter().enumerate() {
             if !matches!(s, PlaceStep::Element) {
                 continue;
-            }
-            if k < hidden {
-                // An element a name was bound to: the name keeps it.
-                return None;
             }
             levels.push(match at.next()? {
                 At::Index(_, x) => Level {
@@ -2012,7 +2128,7 @@ impl Parser {
         vars: &Function,
         place: &Value,
         body: &Body,
-        seen: &mut HashSet<String>,
+        seen: &mut Seen,
     ) -> Result<Effect, Stopped> {
         let mut out = Effect::default();
         let Some(p) = self.place_with_indices(vars, place) else {

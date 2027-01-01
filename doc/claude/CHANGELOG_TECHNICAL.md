@@ -10,6 +10,64 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### `LOFT_NO_CONST=<list>` reads the `const` of listed files as not written
+
+A switch for measuring what a program needs its `const` for, both halves.  Every place that reads the word asks
+`Parser::has_const`, which answers no in a file the list names (`const_off`); the loft half takes the marks out of the
+tree before it is read.  The files are part of every cache key.  Home: BOTH_BACKEND_SWITCHES.md.
+
+### The functions a program takes as a value include those without captures (loft#3725, loft#3716)
+
+`(C-Arms)`, `(O-Opaque)`, both halves.  `functions_taken_as_values` collected each `FnRef`.  A function without captures is
+also written as its bare number, where a function is expected: in a bind, a `return`, an argument.  The helper now reads those
+positions by their type.  The walk over a parallel arm asks it, and so do the store records, which report a function that is
+called through a value and answers a record of its parameter.
+
+### The list behind a `&` parameter is answered as a copy (loft#3716)
+
+`(F-Ret)` copies a by-value list parameter into the return buffer where the body answers it.  The sites that decide this
+(`tail_whole_arg_vector`, `tail_is_struct_field_read`, the arm walk `materialize_vector_arms_into` and `parse_return`)
+compared the name's type with a list, and a `&` parameter's type is a link to one: the caller's list was answered as it
+lay.  `names_a_linked_list` and `reads_a_linked_list` ask it there; `LOFT_NO_LINKED_LIST_COPY=1` switches it off.  A
+function with a `&` parameter that answers a record now has a value body (`@PLN239` P4 S7), which was refused to it while
+every call through a function value trusted the answer to be owned; `LOFT_NO_LINK_VALUE_BODY=1` switches that off.  The
+copies are unconditional: no test at run time was added.
+
+### A removal by key reads its path once (loft#3717)
+
+`OpHashRemove` is handed the collection, and the `OpGetRecord` beside it the same path again; the release of the
+generators a record holds names both once more.  `scopes::place_turn::turned_removal` takes the indices of the path that
+run a call into temps ahead of the statement, with `lift_indices` as the other writes do, and with them every index and
+test where the key runs a call, so that the record is found behind the key.  `LOFT_NO_REMOVAL_PATH_ONCE=1` switches it
+off.
+
+### A closure made for a name that may hold the caller's has an owner (loft#3374)
+
+`(L-CapOwn)`, both halves.  `scopes/made_closures.rs` groups the fn locals and the fn members of tuple locals that hand each
+other closures; where a group is lent one and given a made one, each made one is bound to an owner first
+(`__madefn_N = made(2); n = __madefn_N`), and the names become views of the parameter and of the owners.  The owners start at
+null where the group's block begins to use them, and a rebind in a loop displaces the last closure.  A lambda written in
+place and an arm the parser named have an owner already.  A group whose closure may leave the function is left as it was.
+Two names that hold on across a loop's next closure are refused (`given_answers.rs`, `@C219`).  Nothing is decided at run
+time.  `LOFT_NO_MADE_OWNER=1` adds no owner.
+
+### A circle of calls that answers records of its own says so (loft#3710)
+
+`(O-Owner)`, both halves.  The class of an answer on a circle of calls was "borrows one of several", so a local bound to a
+partner's answer had no release.  `use_analysis::circles_that_own` reads each member once, with its partners taken to
+answer their own, and pins the class "owned" where every member says yes.  Members that may answer a part of a parameter keep
+the class they had.  2026.12.0 left the record behind in one order of the two functions and not in the other.
+`LOFT_NO_CIRCLE_OWNS=1` switches it off.
+
+### A member read off a tuple literal is the tail of a block that runs the others (loft#3317)
+
+`(T-Cons)`, both halves.  The arm for `(a, b).1` answered the built member and left the others out of the code.  Where another
+member does more than read, `member_after_others` writes the block a programmer would: the others as discarded statements, the
+member as the tail, held in a local when something runs behind it.  A closure member loses the local the tuple had bound it to.
+Two older defects stood on that road: `held_discard` binds a discarded closure too, which was released at the end of a block that
+answers a value and again at the function's, and a closure a block holds
+beside another call is bound under one name (`bound_callee`, `closure_bound_once`): called on the spot it was never released.  The C writer takes a member read that stands as a statement (`pair().1;`) for nothing.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement
@@ -17,6 +75,28 @@ list, and `scan_args` recognised them only where each one was the bind of a `__l
 loft#3316 put among them, kept the whole list inside its operand: in `e.ds[0]!.c[grow(e, 1)] = null` the key's call ran
 after the first operand had taken the address of the collection, so the removal was lost, and the C backend refused
 the call.  `runs_ahead` names both kinds, for the hoist and for the span it is peeled out of.
+
+### A list a generator yields is the consumer's (loft#3705)
+
+`(G-Own)`, both halves.  `handed_temps` looked for the callee's buffer under the name `__retbuf`, which a function that
+promotes a local of its own does not have; it asks the definition now (`hidden_return_buffer_attr`), and
+`lazy_buffer_mints` gives the next pass of a loop a new store for a buffer that was handed over.  A step that is a list
+counts as a list of the local's own (`makes_own_list`), so its release runs the cascade; a list member of a tuple runs it
+too, unless the tuple was handed on, which a flag per path says (`step_list_member`).  A tuple local with a resource that is
+put somewhere whole is a move by name (`tuple_write_name`), and a tuple that a `return` copies out keeps its hooks for
+the caller (`returned_members`).
+
+The refusal of an existing value at a `yield` asks whether the type owns a resource anywhere, so a list is judged as a
+record is; loft in loft did so already.
+
+In loft in loft three older gaps close with it, which held back the cells of loft#3700 and loft#3703.  The name of a
+comprehension is new in every pass, as that of a `for` is, so handing it on is no `read-after-move`.  The element of a list
+of tuples is typed as the record of its members, without which the record built for it kept its own release.  And a local
+in a yielded tuple is judged as the local, where the copy the tuple made of it read as new.
+
+The store records gain two things: a call's list that replaces a field's list takes its items' hooks along, which was
+reported as a lost hook, and a list member of a tuple that is released without its hooks is reported.  Switches:
+BOTH_BACKEND_WALK_SWITCHES.md.
 
 ### The records leave a keyed member of a yielded tuple with its generator (loft#3688)
 

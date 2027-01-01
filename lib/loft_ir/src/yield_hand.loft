@@ -121,11 +121,12 @@ fn walk(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<integer>) {
     NdVar { n } => hand(f, n, out),
     NdFnRef { def_nr: _, var } => if var != 65535 { hand(f, var, out); },
     NdCall { def_nr, args } => {
-      attrs = b.data.definitions[def_nr]!.attributes;
-      for a in args {
-        if a#index < len(attrs) && own::attr_label(attrs[a#index]!).starts_with("__retbuf") {
-          hand(f, var_of(a), out);
-        }
+      // By position, not by name: a function that builds a list names the buffer after it.
+      // `LOFT_NO_YIELD_LIST_BUFFER=1` hands over the buffers called `__retbuf` alone.
+      d = b.data.definitions[def_nr]!;
+      at = binds::hidden_return_buffer_attr(d);
+      if at != null && at! < len(args) && (own::attr_label(d.attributes[at!]!).starts_with("__retbuf") || env_variable("LOFT_NO_YIELD_LIST_BUFFER") == null) {
+        hand(f, var_of(args[at!]!), out);
       }
     },
     NdTuple { items } => {

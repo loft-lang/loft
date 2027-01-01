@@ -195,8 +195,23 @@ pub struct UnfilledForm {
   pub place: text
 }
 
+// The body of `d` with its writes followed.
+pub struct FollowedBody {
+  pub d: integer,
+  pub variables: ir::Function,
+  pub code: ir::Node
+}
+
 // What the files of this build asked of each other's functions, and the forms still to fill.
 pub struct AskForms {
+  // The function whose own writes are followed now; -1 while a form is made.
+  pub writer: integer,
+  // A function whose body is here is read through its body, its answer left aside
+  // (`el_place_fixup::goes_round`).
+  pub through: boolean,
+  // A form is made of its function as it was before its writes were followed, whichever of the two comes
+  // first: these stand in the program once all are done.
+  pub followed: vector<FollowedBody>,
   // The function whose code is being followed.
   pub caller: integer,
   // The written places are followed, after the walks.
@@ -218,5 +233,5 @@ pub struct AskForms {
 }
 
 pub fn no_forms() -> AskForms {
-  AskForms { caller: -1, writes: false, asked: [], known: [], open: [], found: [], assumed: [], rests: false, told: [], told_sources: [], unfilled: [] }
+  AskForms { writer: -1, through: false, followed: [], caller: -1, writes: false, asked: [], known: [], open: [], found: [], assumed: [], rests: false, told: [], told_sources: [], unfilled: [] }
 }

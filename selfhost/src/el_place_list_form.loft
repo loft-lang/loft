@@ -83,6 +83,7 @@ fn close_asks(e: el::El) {
 // False where a file built apart has still to answer.
 pub fn follow_writes_from_here(e: el::El) -> boolean {
   if !e.placed.per_file || !follow_enabled() {
+    e.forms.writes = true;
     return true;
   }
   el_place_fixup::fill_forms(e);
@@ -98,11 +99,13 @@ pub fn follow_written_places(e: el::El) {
   el_place_captures::place_captured_writes(e);
   declare_asked_forms(e);
   el_place_fixup::follow_written_places(e);
+  if e.placed.per_file && follow_enabled() {
+    close_asks(e);
+  }
+  el_place_fixup::take_followed(e);
   if !e.placed.per_file || !follow_enabled() {
     return;
   }
-  el_place_fixup::fill_forms(e);
-  close_asks(e);
   callers: vector<integer> = [];
   for a in e.forms.asked {
     if !callers.contains(a.caller) {

@@ -49,13 +49,12 @@ fn main() {
       max_us: integer = 0;
       for i in 0..50 {
         t0 = ticks();
-        ev2 = srv.poll_event();   // expected: null (clients idle)
+        _ = srv.poll_event();   // expected: null (clients idle); a late frame is dropped
         t1 = ticks();
         d = t1 - t0;
         total = total + d;
         if min_us < 0 || d < min_us { min_us = d; }
         if d > max_us { max_us = d; }
-        if ev2 != null { i = i; }  // drained a late frame; keep timing
       }
       println("pump_sweep: clients={clients} sweeps=50 min={min_us}us mean={total / 50}us max={max_us}us");
       last_report_clients = clients;

@@ -8,6 +8,7 @@ use ir;
 use type_hooks;
 use own;
 use binds;
+use function_values;
 use scope_fn;
 use store_records_types::*;
 
@@ -146,6 +147,7 @@ pub fn ops_of(b: ir::Bundle) -> SrOps {
     unconditional: uncond,
     conditional: cond,
     text_free: scope_fn::def_nr(b, "OpFreeText"),
+    taken_as_values: function_values::taken_as_values(b),
     own_ops: own::ops_of(b)
   }
 }
