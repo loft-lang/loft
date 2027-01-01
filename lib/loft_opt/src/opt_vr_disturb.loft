@@ -700,6 +700,11 @@ pub fn call_arg_place(b: ir::Bundle, arg: ir::Node) -> Place {
         match loop_shape::unspan(op) {
           NdSet { var, inner } => {
             if var == found.v {
+              // `@FR-L-CapHeap` — or a captured variable, whole.
+              cap = own::captured_place(b, inner);
+              if cap != null {
+                return Place { v: cap!.v, f: cap!.f, depth: 0 };
+              }
               return projection_place(b, inner);
             }
           },

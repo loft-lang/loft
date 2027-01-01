@@ -146,6 +146,13 @@ pub fn is_pattern_capture(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.pattern_capture }
 }
 
+// port: `Function::is_capture`
+// `@FR-P-Cap-View` — did a pattern bind `v`?  A `match` arm marks its captures; a field that
+// `is` binds has only the made name its branch reads it under (`_mv_<field>_N`).
+pub fn is_capture(f: ir::Function, v: integer) -> boolean {
+  is_pattern_capture(f, v) || fn_label(f, v).starts_with("_mv_")
+}
+
 // port: `places::is_subject_temp` — is `v` the temp a `match` or an `is` reads its subject from?
 pub fn is_subject_temp(f: ir::Function, v: integer) -> boolean {
   label = fn_label(f, v);

@@ -1835,7 +1835,7 @@ fn resolve(w: VW, container: integer, field: integer) -> Root {
     }
     outer = if use_step { w.step_c[0]! } else { w.open[k]!.c };
     outer_field = if use_step { w.step_f[0]! } else { w.open[k]!.f };
-    through_capture = scope_fn::is_pattern_capture(w.f, outer) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
+    through_capture = scope_fn::is_capture(w.f, outer) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
     if outer == c || (scope_fn::is_hidden_container(w.f, outer) && !through_capture) {
       return Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val };
     }
@@ -4049,6 +4049,15 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
         }
       },
       _ => {}
+    }
+  }
+  // `@FR-P-Cap-View`, `@FR-L-CapHeap` — in a closure a `match` reads a captured variable into its
+  // subject's temp, and a `&` parameter is handed one: that temp is the variable, so what it reads
+  // and what is written through it lie there.
+  if len(places) == 0 && w.keeps.on && scope_fn::is_hidden_container(w.f, var) {
+    cap = own::captured_place(b, rhs);
+    if cap != null {
+      places += [scope_view_places::VPlace { v: cap!.v, f: cap!.f, depth: 0 }];
     }
   }
   if len(places) == 0 {

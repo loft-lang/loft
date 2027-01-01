@@ -1855,7 +1855,7 @@ fn report_lost_capture_writes(e: el::El, b: ir::Bundle, d: integer, mat: vector<
 // `captures_a_value`: is `v` a pattern capture that holds the value it matched, a scalar or a `text`,
 // and no view of its place (`@FR-P-Cap-View`)?
 fn captures_a_value(f: ir::Function, v: integer) -> boolean {
-  if !(scope_fn::is_pattern_capture(f, v) || starts_with(scope_fn::fn_label(f, v), "_mv_")) || scope_fn::is_captured(f, v) {
+  if !scope_fn::is_capture(f, v) || scope_fn::is_captured(f, v) {
     return false;
   }
   holds_a_number(scope_fn::tp(f, v)) || (scope_fn::base(scope_fn::tp(f, v)) is TyText)

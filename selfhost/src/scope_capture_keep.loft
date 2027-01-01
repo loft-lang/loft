@@ -200,7 +200,7 @@ pub fn holds_text(f: ir::Function, v: integer) -> boolean {
 
 // Is `v` a capture that views a heap place?  A scalar and a `text` one hold their value.
 pub fn views_a_place(f: ir::Function, v: integer) -> boolean {
-  (scope_fn::is_pattern_capture(f, v) || scope_fn::fn_label(f, v).starts_with("_mv_"))
+  scope_fn::is_capture(f, v)
     && match scope_fn::base(scope_fn::tp(f, v)) {
       TyReference => true,
       TyVector => true,
