@@ -10250,6 +10250,7 @@ use #count instead"
         let grouped = !self.first_pass && self.in_group(&self.group_holders(&opened, None));
         let write = self.insert_at(
             ahead,
+            &list[0],
             &[opened, list[1].clone(), elem.clone()],
             &types[0],
             &elm_tp,
@@ -10264,6 +10265,7 @@ use #count instead"
                 |p| {
                     p.insert_at(
                         Vec::new(),
+                        &place,
                         &[place.clone(), list[1].clone(), elem],
                         &types[0],
                         &elm_tp,
@@ -10279,10 +10281,12 @@ use #count instead"
     }
 
     /// The write of `insert(list, index, elem)`, behind the steps `ahead`: `elem` is converted to the
-    /// element type `elm_tp`.  `grouped` hands the new record to the members that share it.
+    /// element type `elm_tp`.  `grouped` hands the new record to the members that share it; `place` is
+    /// the list as it was written.
     fn insert_at(
         &mut self,
         ahead: Vec<Value>,
+        place: &Value,
         list: &[Value; 3],
         list_tp: &Type,
         elm_tp: &Type,
@@ -10298,8 +10302,7 @@ use #count instead"
             self.type_info(elm_tp)
         };
         let ed_nr = self.data.type_def_nr(elm_tp);
-        let (mut steps, index, elem) =
-            self.stage_insert_arguments(&list[0], &list[1], elem, elm_tp);
+        let (mut steps, index, elem) = self.stage_insert_arguments(place, &list[1], elem, elm_tp);
         // Create a temp var with dependency on the vector to prevent premature free
         let ref_tp = Type::Reference(ed_nr, crate::data::Deps::frame(list_tp.depend()));
         let tmp = self.create_unique("ins", &ref_tp);
@@ -10375,10 +10378,17 @@ use #count instead"
                 crate::use_analysis::projection_container_place(&self.data, other).map(|p| p.0)
             }
         };
-        let Some(root) = root else {
-            return (Vec::new(), index.clone(), elem);
+        let shared = match root {
+            Some(root) => elem.reads_var(root),
+            // A list in what a call answers a link to lies in something the call was handed.
+            None => container.any_node(&mut |n| {
+                matches!(n, Value::Call(d, args) if self.data.def(*d).returned_ref
+                && args.iter().any(|a| {
+                    a.any_node(&mut |v| matches!(v, Value::Var(v) if elem.reads_var(*v)))
+                }))
+            }),
         };
-        if !elem.reads_var(root) {
+        if !shared {
             return (Vec::new(), index.clone(), elem);
         }
         let mut steps = Vec::new();

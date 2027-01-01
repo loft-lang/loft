@@ -22,6 +22,7 @@ use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::use_analysis::ANY_FIELD;
 use crate::variables::Function;
 
+mod captures;
 mod copy_events;
 mod write_back;
 use copy_events::Names;
@@ -1067,91 +1068,6 @@ impl ViewWalk<'_> {
         walk.keeps = Some(super::capture_keep::CaptureKeeps::default());
         walk.walk_block(std::slice::from_ref(code));
         walk.keeps.unwrap_or_default()
-    }
-
-    /// The captures shaken before a statement, taken out so [`Self::captures_shaken`] sees which
-    /// ones the statement itself ends.
-    fn captures_before(&mut self) -> Vec<(u16, Disturbance)> {
-        if self.keeps.is_none() {
-            return Vec::new();
-        }
-        let held: Vec<u16> = self
-            .shaken
-            .keys()
-            .copied()
-            .filter(|&v| super::capture_keep::ends_with_its_place(self.function, v))
-            .collect();
-        held.into_iter()
-            .filter_map(|v| self.shaken.remove(&v).map(|d| (v, d)))
-            .collect()
-    }
-
-    /// `@FR-P-Cap-View` — does `stmt` bind the capture `v` before every read it makes of it?
-    /// Then `v` views nothing that an earlier turn of a loop ended, and in front of `stmt` there
-    /// is nothing to copy (`LOFT_NO_CAPTURE_BOUND_WITHIN=1`).
-    fn capture_bound_within(&self, stmt: &Value, v: u16) -> bool {
-        !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_BOUND_WITHIN").is_some())
-            && super::capture_keep::ends_with_its_place(self.function, v)
-            && super::capture_keep::binds_before_reads(stmt, v)
-    }
-
-    /// Note the captures a closure `stmt` builds holds.
-    fn note_captures_built(&mut self, stmt: &Value) {
-        if self.keeps.is_none() {
-            return;
-        }
-        let mut held: Vec<u16> = Vec::new();
-        if stmt.any_node(
-            &mut |n| matches!(n, Value::Var(v) if self.function.label(*v).starts_with("___clos")),
-        ) {
-            stmt.walk(&mut |n| {
-                if let Value::Var(v) = n
-                    && !held.contains(v)
-                    && self.function.is_captured(*v)
-                    && super::capture_keep::views_a_place(self.function, *v)
-                {
-                    held.push(*v);
-                }
-            });
-        }
-        held.retain(|v| !self.capture_bound_within(stmt, *v));
-        if let Some(keeps) = self.keeps.as_mut() {
-            for v in held {
-                keeps.build(v);
-            }
-        }
-    }
-
-    /// Note the appends to a linked group `stmt` makes through a capture that may have ended.
-    fn note_group_appends(&mut self, stmt: &Value) {
-        let Some(keeps) = self.keeps.as_mut() else {
-            return;
-        };
-        if self.function.group_write_views.is_empty() {
-            return;
-        }
-        stmt.walk(&mut |n| {
-            if let Some((v, opens)) = super::capture_keep::group_append(n, self.function, self.data)
-            {
-                keeps.read(v);
-                keeps.append(v, std::ptr::from_ref(n), opens);
-            }
-        });
-    }
-
-    /// Note the captures the statement at hand ended, and put back what was shaken before it.
-    fn captures_shaken(&mut self, before: Vec<(u16, Disturbance)>) {
-        let Some(keeps) = self.keeps.as_mut() else {
-            return;
-        };
-        for (&v, d) in &self.shaken {
-            if d.provisional == 0 && super::capture_keep::ends_with_its_place(self.function, v) {
-                keeps.end(v);
-            }
-        }
-        for (v, d) in before {
-            self.shaken.entry(v).or_insert(d);
-        }
     }
 
     /// `@FR-P-Cap-View` — the new values `stmt` writes itself: a record copied in whole, a slot
@@ -2279,7 +2195,7 @@ impl ViewWalk<'_> {
         {
             established.insert(t);
         }
-        self.restore_states(written.into_iter());
+        self.keep_written(stmt, written);
         if via_calls {
             self.disturb_callees(stmt);
         }
@@ -2878,10 +2794,13 @@ impl ViewWalk<'_> {
             self.shake_places_deeper(root, depth, None, cause, via, deepest);
         }
         for (view, prior) in before {
+            let ends = self.shaken.contains_key(&view)
+                && (self.through).moves(call, view, cause == ViewCause::Grown, self.keeps.as_ref());
             match prior {
                 Some(d) => {
                     self.shaken.insert(view, d);
                 }
+                None if ends => {}
                 None => {
                     self.shaken.remove(&view);
                 }
