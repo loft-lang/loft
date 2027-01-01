@@ -15,8 +15,9 @@ All notable changes to the loft language and interpreter.
 `scripts/walk_census.py` gives the self-hosted compiler's entry programs, as they are in the tree, to the loft of the
 commit of `main` the tree stands on and to the tree's own.  A walk that only the second leaves on the run-time table fails
 (`@FR-R-WalkPlain`); a loop nobody proves is in both, so new code turns nothing red.  A function the older loft does not
-read, because the source uses a newer rule, is printed as not compared.  Without a change of the compiler there is nothing
-to run.  `bench/portal/walk_census.tsv`, `--bless` and `make walk-census-bless` are gone.
+read, because the source uses a newer rule, is printed as not compared.  The programs are also those of `tools/`, and one that
+the tree's own loft refuses fails, whatever the older one says.  Without a change of the compiler they are only compiled.
+`bench/portal/walk_census.tsv`, `--bless` and `make walk-census-bless` are gone.
 
 ### A closure is handed over through a function value (loft#3441)
 
