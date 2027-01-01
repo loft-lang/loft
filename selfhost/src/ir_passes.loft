@@ -266,7 +266,7 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<i
       }
       niv = scope::intervals_seeded(d_body.code[0]!, d_body.variables, sops, ps, pst, pen);
       ivs[i] = niv;
-      scope::assign_slots(d_body.variables, niv, scope::range_aliases(d_body.code[0]!, d_body.variables, sops), scope::local_start(d_body.variables), b.open_world, gen_facts::stopped_slots(b.data, i));
+      scope::assign_slots(d_body.variables, niv, scope::range_aliases(d_body.code[0]!, d_body.variables, sops, b.data.definitions[i]!.name), scope::local_start(d_body.variables), b.open_world, gen_facts::stopped_slots(b.data, i));
     }
   }
 }

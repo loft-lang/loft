@@ -6483,6 +6483,30 @@ static uint32_t loft_vec_reached(loft_cx *cx, loft_ref v, uint32_t size) {
     return words <= 0 ? 0 : loft_rec_elems(cx, (uint32_t) words, size);
 }
 
+/* What a clear leaves out, and whether it is told (`LOFT_TRACE_CLEAR`): nothing in a compiled
+ * program.  The interpreter's runtime asks its environment (`crt.c`), so one binary shows both
+ * answers of each switch. */
+#define LOFT_CLEAR_NO_SKIP 1u    /* LOFT_NO_EMPTY_CLEAR_SKIP: an empty vector's store is reset too */
+#define LOFT_CLEAR_START_ROOM 2u /* LOFT_NO_RESET_CAPACITY: the start room, not the room reached */
+#define LOFT_CLEAR_NO_ARRAY 4u   /* LOFT_NO_ARRAY_CLEAR_RELEASE */
+#define LOFT_CLEAR_LENGTH 8u     /* LOFT_NO_CLEAR_RELEASE: only the length goes to zero */
+#define LOFT_CLEAR_WALK 16u      /* LOFT_NO_STORE_RESET_CLEAR: every element walked, no store reset */
+#define LOFT_CLEAR_TELL 32u
+#ifndef LOFT_CLEAR_BITS
+#define LOFT_CLEAR_BITS 0u
+#endif
+
+static void loft_clear_tell(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref v, uint16_t kt, uint16_t elem) {
+    (void) cx;
+    fprintf(stderr, "[clear] store=%u rec=%u pos=%u kt=%u elem=%u owns_heap=%s fields(pos,tp)=[", (unsigned) v.store_nr,
+            (unsigned) v.rec, (unsigned) v.pos, (unsigned) kt, (unsigned) elem,
+            elem < nt && T[elem].owns_heap ? "true" : "false");
+    if (kt < nt && T[kt].kind == LOFT_T_STRUCT && T[kt].n > 1)
+        for (uint16_t i = 0; i < T[kt].n; i++)
+            fprintf(stderr, "%s(%u, %u)", i ? ", " : "", (unsigned) T[kt].fields[i].pos, (unsigned) T[kt].fields[i].type);
+    fprintf(stderr, "]\n");
+}
+
 /* OpClearVector (Stores::clear_vector_release): `v` emptied, releasing what its elements own.
  * A vector that is the whole content of its store's root record (a one-field root type) whose
  * elements own heap resets the store instead — made again with the root alone, the vector
@@ -6492,9 +6516,12 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
 /* `v = []`: the common case — a vector already empty, which has nothing to release and whose
  * clear is nothing — answered inline; everything else out of line. */
 LOFT_HOT_INLINE void loft_vec_clear_release(loft_cx *cx, const loft_tdesc *T, uint32_t loft_ntypes, loft_ref v) {
-    if (v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) return;
+    if (v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) {
+        if (LOFT_CLEAR_BITS & LOFT_CLEAR_TELL) loft_clear_tell(cx, T, loft_ntypes, v, 0xFFFF, 0xFFFF);
+        return;
+    }
 #ifndef LOFT_FOREIGN
-    {
+    if (!(LOFT_CLEAR_BITS & LOFT_CLEAR_NO_SKIP)) {
         loft_store_t *s = loft_store_of(cx, v);
         uint32_t cur = loft_u32(cx, s, v.rec, v.pos);
         if (cur == 0) return;
@@ -6514,12 +6541,16 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
     /* A vector already empty — no block, or a block of length 0 — has nothing to release, and its
      * clear is nothing (`v = []` on a vector that holds nothing).  An absent slot still takes the
      * clear, which makes it the empty vector. */
-    uint32_t cur = loft_u32(cx, s, v.rec, v.pos);
-    if (cur == 0) return;
-    if (cur != 0xFFFFFFFFu) {
-        uint32_t r0 = loft_collection_rec(cx, s, v.rec, v.pos);
-        if (r0 != 0 && loft_u32(cx, s, r0, 4) == 0) return;
+    if (LOFT_CLEAR_BITS & LOFT_CLEAR_LENGTH) { loft_vec_clear(cx, v); return; }
+    if (!(LOFT_CLEAR_BITS & LOFT_CLEAR_NO_SKIP)) {
+        uint32_t cur = loft_u32(cx, s, v.rec, v.pos);
+        if (cur == 0) return;
+        if (cur != 0xFFFFFFFFu) {
+            uint32_t r0 = loft_collection_rec(cx, s, v.rec, v.pos);
+            if (r0 != 0 && loft_u32(cx, s, r0, 4) == 0) return;
+        }
     }
+    if (v.rec != 1 && (LOFT_CLEAR_BITS & LOFT_CLEAR_TELL)) loft_clear_tell(cx, T, loft_ntypes, v, 0xFFFF, 0xFFFF);
     if (v.rec == 1) {
         uint16_t kt = LOFT_KNOWN(*s);
         int one_field = kt < loft_ntypes && T[kt].kind == LOFT_T_STRUCT && T[kt].n == 1;
@@ -6537,18 +6568,19 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
          * plain reset for it, which leaves them. */
         int by_ref = 0;
 #ifndef LOFT_NO_ARRAY_CLEAR_RELEASE
-        if (vec_tp < loft_ntypes && T[vec_tp].kind == LOFT_T_ORDERED) {
+        if (vec_tp < loft_ntypes && T[vec_tp].kind == LOFT_T_ORDERED && !(LOFT_CLEAR_BITS & LOFT_CLEAR_NO_ARRAY)) {
             elem = T[vec_tp].elem;
             by_ref = 1;
         }
 #endif
+        if (LOFT_CLEAR_BITS & LOFT_CLEAR_TELL) loft_clear_tell(cx, T, loft_ntypes, v, kt, elem);
         if (elem != 0xFFFF && (by_ref || T[elem].owns_heap)) {
             uint32_t size = by_ref ? 4 : T[elem].size;
-            if (one_field && s->nplaced == 0) {
+            if (one_field && s->nplaced == 0 && !(LOFT_CLEAR_BITS & LOFT_CLEAR_WALK)) {
                 /* `@FR-H-Handle` — the `File`s the elements hold die with the reset: their
                  * descriptors close first, as `Stores::clear_vector_release` releases them. */
                 if (loft_release_file_leases_hook) loft_release_file_leases_hook(cx, v.store_nr);
-                uint32_t reached = loft_vec_reached(cx, v, size);
+                uint32_t reached = LOFT_CLEAR_BITS & LOFT_CLEAR_START_ROOM ? loft_vec_grown(cx, 1, size) : loft_vec_reached(cx, v, size);
                 loft_walk_cleared(cx, v, 1);
                 /* `@FR-H-Removed`: a record a stored reference named is removed with the rest,
                  * and its position stays out of every later claim. */
@@ -6561,6 +6593,9 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
                 loft_st_entomb_kept(cx, s, kept, nkept);
                 free(kept);
                 loft_vec_prealloc(cx, v, reached, size);
+                if (LOFT_CLEAR_BITS & LOFT_CLEAR_TELL)
+                    fprintf(stderr, "[clear] reset store=%u size=%u cap=%u\n", (unsigned) v.store_nr, (unsigned) size,
+                            (unsigned) loft_vec_reached(cx, v, size));
                 return;
             }
             /* A by-reference vector anywhere else keeps the plain reset: as a field beside
@@ -6596,8 +6631,16 @@ static void loft_database_room(loft_cx *cx, const loft_tdesc *T, uint32_t nt, lo
         if (size != 0) {
             uint32_t fpos = T[tp].fields[0].pos;
             uint32_t reached = loft_vec_reached(cx, loft_field(cx, *var, fpos), size);
+            if (reached != 0 && (LOFT_CLEAR_BITS & LOFT_CLEAR_START_ROOM)) reached = loft_vec_grown(cx, 1, size);
             loft_database_wrapper(cx, T, var, bytes, tp);
             if (reached != 0) loft_vec_prealloc(cx, loft_field(cx, *var, fpos), reached, size);
+            if (reached != 0 && (LOFT_CLEAR_BITS & LOFT_CLEAR_TELL)) {
+                loft_ref made = loft_field(cx, *var, fpos);
+                fprintf(stderr, "[clear] store=%u rec=1 pos=%u kt=%u (a mint keeping the room)\n", (unsigned) made.store_nr,
+                        (unsigned) made.pos, (unsigned) tp);
+                fprintf(stderr, "[clear] reset store=%u size=%u cap=%u\n", (unsigned) made.store_nr, (unsigned) size,
+                        (unsigned) loft_vec_reached(cx, made, size));
+            }
             return;
         }
     }

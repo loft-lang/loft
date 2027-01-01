@@ -416,7 +416,8 @@ fn record_discharge(b: ir::Bundle, ops: Ops, node: ir::Node, cn: Counter) -> ir:
   ir::NdNull
 }
 
-struct Count { n: integer }
+// The discharges dropped, how many of them a wrapped index's, and the function they stand in.
+struct Count { n: integer, wrapped: integer, fname: text }
 
 // Every wrapped index's `??` dropped, then every in-range record element's discharge: the first
 // makes the index the second reads.
@@ -424,6 +425,7 @@ fn strip(b: ir::Bundle, ops: Ops, node: ir::Node, cn: Counter, c: Count) -> ir::
   rem = wrapped_discharge(b, ops, node, cn);
   if !(rem is NdNull) {
     c.n += 1;
+    c.wrapped += 1;
     return rem;
   }
   kids = scope_fn::children(node);
@@ -516,16 +518,26 @@ fn rewrite_for(b: ir::Bundle, ops: Ops, f: ir::Function, bl: ir::Block, alias: L
         }
       }
     }
-  } else if field_decline(b, f, r.v.root, r.v.off, r.idx, r.lv, body) != "" {
-    return bl;
+  } else {
+    why = field_decline(b, f, r.v.root, r.v.off, r.idx, r.lv, body);
+    if why != "" {
+      if trace() {
+        eprintln("in-range: {c.fname} {f.variables[r.lv]!.name} declined: {why}");
+      }
+      return bl;
+    }
   }
   cn = Counter { v: r.v, idx: r.idx, lv: r.lv, len_var: if alias.s.ok { alias.n } else { -1 } };
-  k = Count { n: 0 };
+  k = Count { n: 0, wrapped: 0, fname: c.fname };
   nb = [for o in body { strip(b, ops, o, cn, k) }];
   if k.n == 0 {
     return bl;
   }
   c.n += k.n;
+  if trace() {
+    wrapped = if k.wrapped > 0 { ", {k.wrapped} wrapped index(es)" } else { "" };
+    eprintln("in-range: {c.fname} {f.variables[r.lv]!.name} — {k.n - k.wrapped} discharge(s) dropped{wrapped}");
+  }
   lops = [for x in 0..r.first_body { lp.operators[x]! }];
   for o in nb {
     lops += [o];
@@ -597,6 +609,11 @@ fn settle(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, bl: ir
   }
 }
 
+// `LOFT_TRACE_IN_RANGE=1`: each loop whose discharges are dropped, and each field's loop that keeps them.
+fn trace() -> boolean {
+  (env_variable("LOFT_TRACE_IN_RANGE") ?? "0") != "0"
+}
+
 // The discharge of every in-range record element read
 // dropped; answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
@@ -622,7 +639,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
       continue;
     }
     own = opt_length::own_length_locals(b, d#index);
-    c = Count { n: 0 };
+    c = Count { n: 0, wrapped: 0, fname: d.name };
     code = d_body.code[0]!;
     rewrite_in(b, ops, d_body.variables, own, code, c);
     if c.n > 0 {

@@ -4145,6 +4145,10 @@ impl Parser {
                                 && !self.other_members_only_read(members, idx)
                             {
                                 // `(f(), 5).1`: a member that runs code is not dropped.
+                                // The block holds the member asked for alone, and borrows what
+                                // that one does: with the others' buffers in its type a returned
+                                // one left theirs unreleased (`@FR-H-Drop`).
+                                t = elems[idx].clone();
                                 *code =
                                     self.member_after_others(members.clone(), &elems, idx, &mut t);
                             } else if let Value::Tuple(elems_v) = unspanned {

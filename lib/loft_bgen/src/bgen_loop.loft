@@ -260,13 +260,19 @@ fn land(g: bgen::Gen, waiting: vector<integer>, me: integer) {
   }
 }
 
-// `State::gen_loop`.
+// `State::gen_loop`.  `LOFT_NO_LOOP_ROTATE=1` keeps each loop's test at its head, and
+// `LOFT_NO_START_STEP=1` the copy of the counter to the index.
 pub fn loop_of(g: bgen::Gen, bl: ir::Block) -> ir::TypeT {
   ops = bl.operators;
-  r = if len(ops) > 0 { rotation(ops[0]!) } else { none() };
+  r = if len(ops) > 0 && env_variable("LOFT_NO_LOOP_ROTATE") == null { rotation(ops[0]!) } else { none() };
   if r.ok {
-    s = start_step(r);
-    if s.ok && start_step_holds(g, ops, s) {
+    s = if env_variable("LOFT_NO_START_STEP") == null { start_step(r) } else { none() };
+    holds = s.ok && start_step_holds(g, ops, s);
+    if s.ok && env_variable("LOFT_TRACE_START_STEP") != null {
+      verdict = if holds { "steps one counter" } else { "declined — the body names a counter" };
+      eprintln("start-step: {g.b.data.definitions[g.d]!.name} {g.b.data.bodies[g.d]!.variables.variables[s.lv]!.name} {verdict}");
+    }
+    if holds {
       return rotated(g, ops, s);
     }
     return rotated(g, ops, r);

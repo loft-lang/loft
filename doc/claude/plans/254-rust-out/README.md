@@ -575,7 +575,8 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 
 ## Open design questions
 
-The smaller ones, each with what is worked to meanwhile, are in [QUESTIONS.md](QUESTIONS.md).
+The smaller ones, each with what is worked to meanwhile, are in [QUESTIONS.md](QUESTIONS.md).  How the C writer is cut
+apart, which is the next piece of work here: [C_WRITER_CUT.md](C_WRITER_CUT.md).
 
 1. ~~Its name and home.~~  Ruled: R22, `loft-lang/loft-rust`, read-only.
 2. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or

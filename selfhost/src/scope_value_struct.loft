@@ -299,11 +299,11 @@ fn vs_base_vars(b: ir::Bundle, rhs: ir::Node, code: ir::Node, out: vector<intege
 // The variables a write into the place `target` writes (`@FR-B-Copy`): the BASE of a projection —
 // `stack[base + op.a] = x` writes `stack`, and `base` and `op` only choose the element — and every
 // variable of any other shape.  An index's local counted as written is copied where it is bound, once
-// per pass of a loop that only reads it.
-fn collect_write_roots(b: ir::Bundle, target: ir::Node, written: vector<integer>) {
+// per pass of a loop that only reads it.  `LOFT_NO_WRITE_ROOT_INDEX=1` counts every variable of the place.
+pub fn collect_write_roots(b: ir::Bundle, target: ir::Node, written: vector<integer>) {
   match scope_fn::unspan(target) {
     NdCall { def_nr, args } => {
-      if len(args) > 0 && (own::is_projection_op(b, def_nr) || is_element_or_link(b, def_nr)) {
+      if len(args) > 0 && (own::is_projection_op(b, def_nr) || is_element_or_link(b, def_nr)) && env_variable("LOFT_NO_WRITE_ROOT_INDEX") == null {
         collect_write_roots(b, args[0]!, written);
         return;
       }

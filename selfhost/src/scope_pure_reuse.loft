@@ -1469,8 +1469,8 @@ fn collect_needed_variants(b: ir::Bundle, n: ir::Node, key: Key, r: Rules, varia
 
 // Each projection read and sharing-wrapper call of `key` in
 // `v` by its read of `local` (or its variant handed `local`); bare calls are handled by `hand_in`
-// when vector-buffered or left as-is.
-fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules, variants: vector<VariantEntry>) -> ir::Node {
+// when vector-buffered or left as-is.  A wrapper's call so replaced is told in `shared`.
+fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules, variants: vector<VariantEntry>, shared: vector<boolean>) -> ir::Node {
   st = site_of(b, v, r);
   if st != null && same_key(st!.key, key) {
     if st!.kind == SITE_READ {
@@ -1484,6 +1484,7 @@ fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules,
     if st!.kind == SITE_VARIANT {
       vi = find_variant(variants, st!.w);
       if vi >= 0 {
+        shared[0] = true;
         ve = variants[vi]!;
         wargs = match scope_fn::unspan(v) { NdCall { args } => args, _ => [] };
         ins = if ve.at < len(wargs) { ve.at } else { len(wargs) };
@@ -1508,15 +1509,16 @@ fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules,
   }
   nk: vector<ir::Node> = [];
   for c in kids {
-    nc = replace_calls(b, c, key, local, r, variants);
+    nc = replace_calls(b, c, key, local, r, variants, shared);
     nk += [nc];
   }
   ir_pass_tree::with_children(v, nk)
 }
 
 // Bind the call once before statement `i` and replace reads,
-// sharing-wrapper calls, and vector bare calls across `i` and `later`.
-fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integer>, key: Key, vars: ir::Function, r: Rules, variants: vector<VariantEntry>) {
+// sharing-wrapper calls, and vector bare calls across `i` and `later`.  Answers whether a call other than a
+// projection's read was replaced (the shared-call clause).
+fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integer>, key: Key, vars: ir::Function, r: Rules, variants: vector<VariantEntry>) -> boolean {
   inner = b.data.definitions[key.inner]!;
   ret_tp = deep_without_deps(inner.returned[0] ?? ir::TyVoid);
   kbuf = binds::hidden_return_buffer_attr(inner);
@@ -1553,8 +1555,9 @@ fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integ
   prelude += [scope_fn::v_set(local, ir::NdCall { def_nr: key.inner, args: args })];
   at_list: vector<integer> = [i];
   at_list += later;
+  hit: vector<boolean> = [false];
   for at in at_list {
-    nv = replace_calls(b, ops[at]!, key, local, r, variants);
+    nv = replace_calls(b, ops[at]!, key, local, r, variants, hit);
     ops[at] = nv;
   }
   if is_vec && kbuf != null {
@@ -1563,7 +1566,6 @@ fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integ
         tp = ir_fill_loop::vector_element_type(b, content);
         if tp >= 0 {
           counts = buffer_uses(ops, len(vars.variables));
-          hit: vector<boolean> = [false];
           for at in at_list {
             ho = hand_in_at(b, ops[at]!, -1, key, r, ir::NdVar { n: local }, kbuf!, tp, counts, ret_tp, false, hit);
             ops[at] = ho;
@@ -1583,6 +1585,7 @@ fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integ
   }
   ops.clear();
   ops += out;
+  hit[0] ?? false
 }
 
 // Every dep list emptied, a vector's element too.
@@ -1677,7 +1680,11 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, va
       if !ok {
         continue;
       }
-      rewrite(b, ops, i, later, key, b.data.bodies[f]!.variables, r, variants);
+      shared = rewrite(b, ops, i, later, key, b.data.bodies[f]!.variables, r, variants);
+      if env_variable("LOFT_TRACE_PURE_REUSE") != null {
+        told = if shared { ", shared" } else { "" };
+        eprintln("[pure-reuse] {def_name(b, f)}: {def_name(b, key.inner)} computed once{told}");
+      }
       done += [key];
       return true;
     }
