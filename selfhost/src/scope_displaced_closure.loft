@@ -753,7 +753,7 @@ fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
   match n {
     NdBlock { block } => if block[0]!.name == "fn_call_tmp" && len(block[0]!.operators) > 0 {
       match bound_last(block[0]!.operators[0]!) {
-        NdSet { var, inner } => if scope_fn::is_skip_free(f, var) && released_here(b, inner, f) {
+        NdSet { var, inner } => if scope_fn::is_skip_free(f, var) && released_here(b, answered_last(inner), f) {
           out += [var];
         },
         _ => {}
@@ -778,6 +778,39 @@ fn unnamed_answers(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
     NdIf { cond: when, t: yes, f: no } => { unnamed_answers(b, when, f, out); unnamed_answers(b, yes, f, out); unnamed_answers(b, no, f, out); },
     NdIter { create: made, next: walked, init: start } => { unnamed_answers(b, made, f, out); unnamed_answers(b, walked, f, out); unnamed_answers(b, start, f, out); },
     _ => {}
+  }
+}
+
+// What a block answers, where that is the value of its tail or of the local its tail names: `{ g(); mk() }` and
+// `{ m = mk(); g(); m }` answer what `mk()` does.  A local that stands anywhere else in the block as well may have a
+// second holder, and the block itself is answered.
+fn answered_last(n: ir::Node) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      if len(block) == 0 || len(block[0].operators) == 0 {
+        return n;
+      }
+      ops = block[0].operators;
+      tail = ops[len(ops) - 1]!;
+      match scope_fn::unspan(tail) {
+        NdVar { n: m } => {
+          named = [for op in ops if scope_fn::names_var(op, m) { op }];
+          if len(named) == 2 {
+            match scope_fn::unspan(named[0]!) {
+              NdSet { var, inner } => {
+                if var == m {
+                  return answered_last(inner);
+                }
+              },
+              _ => {}
+            }
+          }
+          n
+        },
+        _ => answered_last(tail)
+      }
+    },
+    _ => n
   }
 }
 

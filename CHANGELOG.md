@@ -1363,6 +1363,12 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**Reading one member off a tuple literal runs the other members.**  `(f(), 5).1` answered `5` without calling `f`, in
+silence.  The members are made left to right and then the one is read (loft#3317).
+
+**A closure that a call answers and nothing takes is released once.**  `a = { mk(1); 6 }` released what the closure had
+captured twice, and `(g(), mk(2)).1(3)`, which calls one on the spot, never did.
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 

@@ -11,6 +11,70 @@ use super::{DefType, Level, Parser, Position, Type, Value, diagnostic_format};
 use crate::data::Deps;
 
 impl Parser {
+    /// `@FR-T-Cons` — the members of a tuple literal are made left to right, and then member `idx`
+    /// is read: `(f(), b, g()).1` is the block `{ f(); m = b; g(); m }` a programmer would write.
+    /// A member before or after it that only reads is left out, which nothing can see, and where
+    /// none behind it runs, `b` is the block's tail itself.  `t` is the member's type, and is
+    /// answered as the local's where one holds it.
+    pub(super) fn member_after_others(
+        &mut self,
+        members: Vec<Value>,
+        elems: &[Type],
+        idx: usize,
+        t: &mut Type,
+    ) -> Value {
+        let mut statements = Vec::new();
+        let mut asked = Value::Null;
+        let last_run = members
+            .iter()
+            .enumerate()
+            .rposition(|(i, m)| i != idx && !Self::reads_only_value(&self.data, m));
+        for (i, member) in members.into_iter().enumerate() {
+            let (member, member_tp) = Self::out_of_the_tuple(member, &elems[i]);
+            if i != idx {
+                if !Self::reads_only_value(&self.data, &member) {
+                    self.push_discarded(&mut statements, member, &member_tp);
+                }
+                continue;
+            }
+            if matches!(member_tp.base(), Type::Function(..)) {
+                *t = member_tp;
+            }
+            if last_run.is_some_and(|last| last > idx) {
+                let held_tp = if matches!(member.unspan(), Value::Block(bl) if bl.name == "Object")
+                {
+                    t.without_deps()
+                } else {
+                    t.clone()
+                };
+                let held = self.create_unique("member", &held_tp);
+                self.vars.mark_user_named(held);
+                statements.push(crate::data::v_set(held, member));
+                *t = held_tp.depending(held);
+                asked = Value::Var(held);
+            } else {
+                asked = member;
+            }
+        }
+        statements.push(asked);
+        crate::data::v_block(statements, t.clone(), "block")
+    }
+
+    /// A tuple's member as it is without the tuple.  A closure a call answers is bound to a local
+    /// of its own for the tuple (`tuple_member_fn_local`): the call alone is the value.
+    pub(super) fn out_of_the_tuple(member: Value, tp: &Type) -> (Value, Type) {
+        if matches!(tp.base(), Type::Function(..))
+            && let Value::Block(bl) = member.unspan()
+            && bl.name == "tuple_member_copy"
+            && let [bind, _] = bl.operators.as_slice()
+            && let Value::Set(_, made) = bind.unspan()
+            && matches!(made.unspan(), Value::Call(..))
+        {
+            return ((**made).clone(), tp.without_deps());
+        }
+        (member, tp.clone())
+    }
+
     /// Is this block's tail a value BRANCH handing back TWO OR MORE different parameters
     /// (loft#1368)?
     ///

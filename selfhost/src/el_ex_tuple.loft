@@ -2703,6 +2703,163 @@ fn tuple_subject(e: el::El, n: integer) -> integer {
 // with its `?` on — `v[i]` by a variable index, `h[k]` by a key (`@FR-Col-Lookup`) — still
 // answers its members.
 #long "inherited"
+// A discarded statement value holds a FRESH
+// value on every path (`@FR-H-Move`'s first position): a call that is no projection, a
+// construction, a variable the value's own blocks set from a fresh value, an `if` whose arms
+// are.  Any other shape answers no and keeps the plain `drop` (loft#2861).
+// `@FR-H-Drop` (loft#2861) — a fresh value no structure owns dies at the end of the statement
+// that discarded it: `n`, of type `t`, bound to a hidden local in a block of its own, marked as a
+// name the user wrote, so the bind's own release runs there (`Parser::held_discard`).  Null where
+// it is not bound.
+pub fn held_discard(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::TypeT) -> ir::Node? {
+  // (A closure too, `@FR-L-CapOwn`: lifted in a block that answers a value it was released twice.)
+  if !(el_types::type_owns(e, t, []) || (el_types::base(t) is TyFunction)) || !discards_a_fresh_value(e, n) || (env_variable("LOFT_NO_DISCARD_SCOPE") ?? "") != "" {
+    return null;
+  }
+  // A construction's deps name only its own work ref, which the bind takes over.
+  construction = match el_ir::unspan(n) { NdBlock { block: cb } => len(cb) > 0 && cb[0].name == "Object", _ => false };
+  held = el_vars::create_unique(vars, "discard", if construction { el_types::without_deps(t) } else { t });
+  el_vars::mark_user_named(vars, held, "discard");
+  el_ir::v_block([el_ir::v_set(held, n)], ir::TyVoid, "discard")
+}
+
+pub fn discards_a_fresh_value(e: el::El, n: ir::Node) -> boolean {
+  set_fresh: vector<integer> = [];
+  fresh_on_every_path(e, n, set_fresh)
+}
+
+fn fresh_on_every_path(e: el::El, n: ir::Node, set_fresh: &vector<integer>) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => {
+      !own::is_projection_op(e.b, def_nr)
+    },
+    NdVar { n: v } => set_fresh.contains(v),
+    // A function value answers a store of its own (loft#2984).
+    NdCallRef => env_variable("LOFT_NO_BINDS_IN_ARMS") == null,
+    NdBlock { block } => {
+      if len(block) == 0 {
+        return false;
+      }
+      bl = block[0];
+      if bl.name == "Object" { true } else { fresh_through(e, bl.operators, set_fresh) }
+    },
+    NdInsert { items } => fresh_through(e, items, set_fresh),
+    NdIf { t, f } => fresh_on_every_path(e, t, set_fresh) && (el_ir::unspan(f) is NdNull || fresh_on_every_path(e, f, set_fresh)),
+    _ => false
+  }
+}
+
+fn fresh_through(e: el::El, ops: vector<ir::Node>, set_fresh: &vector<integer>) -> boolean {
+  if len(ops) == 0 {
+    return false;
+  }
+  for op in ops[0..len(ops) - 1] {
+    match el_ir::unspan(op) {
+      NdSet { var, inner } => {
+        if fresh_on_every_path(e, inner, set_fresh) {
+          set_fresh += [var];
+        } else {
+          set_fresh = [for y in set_fresh if y != var { y }];
+        }
+      },
+      _ => {}
+    }
+  }
+  fresh_on_every_path(e, ops[len(ops) - 1], set_fresh)
+}
+
+// The statements a value `n` of type `t` that nothing takes is: a slice's place and bounds, once, and no list; otherwise
+// the value, dropped (`Parser::push_discarded`).
+pub fn discarded(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::TypeT) -> vector<ir::Node> {
+  match el_ir::unspan(n) {
+    NdIter { init: bounds } => match bounds {
+      NdInsert { items } => items,
+      NdNull => [],
+      _ => [bounds]
+    },
+    _ => [held_discard(e, vars, n, t) ?? ir::NdDrop { inner: n }]
+  }
+}
+
+// `@FR-T-Cons` — the members of a tuple literal are made left to right, and then member `idx` is read:
+// `(f(), b, g()).1` is the block `{ f(); m = b; g(); m }` a programmer would write.  A member before or after it that
+// only reads is left out, which nothing can see, and where none behind it runs, `b` is the block's tail itself
+// (`Parser::member_after_others`).
+fn member_after_others(e: el::El, vars: el_vars::Vars, members: vector<ir::Node>, elems: vector<ir::TypeT>, idx: integer, mt: ir::TypeT) -> Ex {
+  statements: vector<ir::Node> = [];
+  last_run = -1;
+  for m in members {
+    if m#index != idx && !el_ex_name::reads_only_value(e, m) {
+      last_run = m#index;
+    }
+  }
+  asked: ir::Node = ir::NdNull;
+  tp = mt;
+  for written in members {
+    i = written#index;
+    m = out_of_the_tuple(ex(written, elems[i] ?? ir::TyVoid));
+    if i != idx {
+      if !el_ex_name::reads_only_value(e, m.code) {
+        statements += discarded(e, vars, m.code, m.tp);
+      }
+      continue;
+    }
+    if el_types::base(m.tp) is TyFunction {
+      tp = m.tp;
+    }
+    if last_run > idx {
+      construction = match el_ir::unspan(m.code) { NdBlock { block: cb } => len(cb) > 0 && cb[0].name == "Object", _ => false };
+      if construction {
+        tp = el_types::without_deps(tp);
+      }
+      held = el_vars::create_unique(vars, "member", tp);
+      el_vars::mark_user_named(vars, held, "member");
+      statements += [el_ir::v_set(held, m.code)];
+      tp = el_types::with_deps(tp, [held]);
+      asked = ir::NdVar { n: held };
+    } else {
+      asked = m.code;
+    }
+  }
+  statements += [asked];
+  ex(el_ir::v_block(statements, tp, "block"), tp)
+}
+
+// A tuple's member as it is without the tuple.  A closure a call answers is bound to a local of its own for the tuple
+// (`tuple_member_fn_local`): the call alone is the value (`Parser::out_of_the_tuple`).
+fn out_of_the_tuple(member: Ex) -> Ex {
+  if !(el_types::base(member.tp) is TyFunction) {
+    return member;
+  }
+  match el_ir::unspan(member.code) {
+    NdBlock { block } => {
+      if len(block) > 0 && block[0].name == "tuple_member_copy" && len(block[0].operators) == 2 {
+        match el_ir::unspan(block[0].operators[0]!) {
+          NdSet { inner: made } => {
+            if el_ir::unspan(made) is NdCall {
+              return ex(made, el_types::without_deps(member.tp));
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  member
+}
+
+// Do the members of a tuple literal other than `idx` only read, so that `(a, b).1` may be `b` alone?
+// One that calls, writes or mints a record is made before the member is read.
+fn other_members_only_read(e: el::El, members: vector<ir::Node>, idx: integer) -> boolean {
+  for m in members {
+    if m#index != idx && !el_ex_name::reads_only_value(e, m) {
+      return false;
+    }
+  }
+  true
+}
+
 // `@FR-T-Paren`: `.<n>` on a scalar is refused with the cure that `(e)` is grouping, not a 1-tuple.
 // loft#1461: `.<n>` on a non-tuple is refused by the receiver's type, with its kind's cure (`[n]`).
 fn read_of_member(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
@@ -3008,10 +3165,14 @@ fn read_of_member(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, 
         },
         _ => {}
       }
-      // Direct tuple literal (`(a, b).1`): short-circuit to its built item.
+      // Direct tuple literal (`(a, b).1`): short-circuit to its built item.  A member that runs code
+      // is not dropped: `(f(), 5).1` makes the tuple, then reads it (`@FR-T-Cons`).
       match el_ir::unspan(x.code) {
         NdTuple { items: elems_v } => {
-          return ex(elems_v[index] ?? ir::NdNull, mt);
+          if !other_members_only_read(e, elems_v, index) {
+            return member_after_others(e, vars, elems_v, ee, index, mt);
+          }
+          return out_of_the_tuple(ex(elems_v[index] ?? ir::NdNull, mt));
         },
         _ => {}
       }
