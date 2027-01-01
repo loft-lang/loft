@@ -137,6 +137,10 @@ operand is left by a `return`, a `break` or a `continue`: `v == (if stop { retur
 leaks the copy of `v`.  The copy is made after the operands were scanned, so the releases of an exit in one
 of them do not name it; with it off `exit_lifts::release_lifts_on_exits` adds its release to each.
 
+**`LOFT_NO_CAPTURED_LIST_NULL=1`** (`@FR-L-CapWrite`, parser) writes the mark of a `null` that a closure
+gives a captured `vector<T>?` into the closure's own record, over its pointer to the list: the function's
+list stays there, empty, and its store is never released.
+
 **`LOFT_NO_PLACE_FOLLOW=1`** (`@FR-E-Place`, before the scope pass, BOTH backends) leaves a written place at the
 position the program wrote, where the right side moves the elements of its list: `v[1]!.n = f(v)`, with `f`
 inserting in front, then writes the element that arrived there.  With it off the position is a local that is

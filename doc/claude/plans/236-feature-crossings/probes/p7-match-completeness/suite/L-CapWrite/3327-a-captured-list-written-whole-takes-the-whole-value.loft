@@ -129,6 +129,9 @@ fn a_number_takes_the_type_of_the_items() {
   f5 = fn() { d = [9] + (d ?? []); };
   f5();
   same("{d}", "[9,1]", "a list that may be absent");
+  w = [2];
+  d = [9] + w;
+  same("{d}", "[9,2]", "a local that may be absent, written outside a closure");
 }
 
 fn lead(v: &vector<integer>) {

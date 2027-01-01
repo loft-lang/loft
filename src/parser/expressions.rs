@@ -4607,6 +4607,14 @@ use a separate collection or add after the loop"
         if !nullable || !Self::is_collection_type(f_type.base()) {
             return ops;
         }
+        #[allow(clippy::cast_possible_wrap)]
+        let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
+        // A captured list is the pointer its closure record keeps, and that pointer names the
+        // variable's own word: the mark goes there, and never over the pointer (loft#3328).
+        if self.is_captured_dbref(to) && crate::keys::captured_list_null_enabled() {
+            ops.push(self.cl("OpSetInt4", &[to.clone(), Value::Int(0), absent]));
+            return ops;
+        }
         // Write into the HOLDER's 4-byte field word, not through the field READ.
         // `to` is `OpGetField(holder, offset, struct_tp)`, and its VALUE is a reference to
         // the collection — writing at offset 0 of that lands in the collection record's own
@@ -4617,8 +4625,6 @@ use a separate collection or add after the loop"
         {
             let holder = args[0].clone();
             let offset = args[1].clone();
-            #[allow(clippy::cast_possible_wrap)]
-            let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
             ops.push(self.cl("OpSetInt4", &[holder, offset, absent]));
         }
         ops
