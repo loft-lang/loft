@@ -516,6 +516,19 @@ fn buffer_only_pooled(b: ir::Bundle, body: ir::Node, buf: integer, target: integ
   st[1]! == 1 && st[0]! == 1
 }
 
+// `@FR-O-Complete` — does `node` release `target`, by its own free or by the one that skips `buf`?
+// A record written in place has no other holder.
+fn releases_target(b: ir::Bundle, node: ir::Node, buf: integer, target: integer) -> boolean {
+  if node is NdCall { def_nr, args } {
+    if len(args) > 0 && is_var(args[0]!, target) {
+      nm = name(b, def_nr);
+      if (len(args) == 1 && nm == "OpFreeRef") || (len(args) == 2 && nm == "OpFreeRefIfDistinct" && is_var(args[1]!, buf)) { return true; }
+    }
+  }
+  for k in scope_fn::children(node) { if releases_target(b, k, buf, target) { return true; } }
+  false
+}
+
 fn pool_walk(b: ir::Bundle, node: ir::Node, buf: integer, target: integer, st: vector<integer>) {
   if st[1]! == 0 {
     return;
@@ -815,6 +828,7 @@ fn sites_walk(b: ir::Bundle, caller: integer, n: ir::Node, body: ir::Node, ctors
         else if tp(f, t) is TyOptional { "the target is nullable" }
         else if f.variables[t]!.captured || !(cgen_types::base(tp(f, t)) is TyReference) { "the target is not a plain record local" }
         else if !buffer_only_pooled(b, body, s!.buf, t) { "the return buffer is used elsewhere" }
+        else if !releases_target(b, body, s!.buf, t) { "nothing releases the target" }
         else { "" };
       if why == "" {
         out.v += [t, s!.buf];
