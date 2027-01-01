@@ -220,3 +220,17 @@ warning[layout-upgrade-refused]: a store written by the last release cannot be u
 2 | pub struct Item { id: integer, note: text, inner: Inner, count: integer, tag: integer }
   |                  ^
   fix  write `fn upgrade(from: Release, old: <the old fields>, item: Item)`, or raise `data_compatible_with` in loft.toml past the releases it cannot read   needs: stores the earlier releases wrote must still open   [packages · @F55]
+=== hides_import
+--- file lib/shp.loft
+pub fn area(n: integer) -> integer { n * n }
+--- file e.loft
+use shp::*;
+fn area(n: integer) -> integer { n }
+fn main() { print("{area(3)}"); }
+--- loft 0 --interpret --check --explain --lib lib e.loft
+ok
+advice[hides-import]: `area` hides the `area` that `use shp::*` brings in: write `shp::area` for that one
+  --> e.loft:2:23
+  |
+2 | fn area(n: integer) -> integer { n }
+  |                       ^

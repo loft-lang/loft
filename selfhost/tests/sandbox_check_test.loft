@@ -91,10 +91,10 @@ fn test_an_undesignated_function_is_refused_beside_a_list_of_a_struct() {
 fn test_a_refusal_is_told_once_and_where_it_is() {
   gated = "capability danger\nfn secret() -> integer danger#read {{ 42 }}\nstruct W {{ n: integer, m: integer }}\n";
   s = checked("\"fn:reads\", \"fn:calls\"", "", "{gated}fn reads() -> integer {{ secret() }}\nfn calls() -> integer {{ reads() }}\n");
-  assert(s.code != 0 && len(s.out.split_text("which needs capability")) == 2, "once: {s.out}");
+  assert(s.code != 0 && len(s.out.split("which needs capability")) == 2, "once: {s.out}");
   assert(s.out.contains("mod.loft:4:14: sandboxed `reads` reaches `secret`"), "its place: {s.out}");
   s = checked("\"fn:writes\"", "", "{gated}fn writes(w: W) {{ w.n = 3; w.m = 4; }}\n");
-  assert(s.code != 0 && len(s.out.split_text("performs a raw write")) == 2, "once: {s.out}");
+  assert(s.code != 0 && len(s.out.split("performs a raw write")) == 2, "once: {s.out}");
   assert(s.out.contains("mod.loft:4:25: sandboxed `writes` performs") && s.out.contains("fix: mutate only through"), "its place and the cure: {s.out}");
 }
 

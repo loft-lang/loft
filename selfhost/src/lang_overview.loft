@@ -226,7 +226,7 @@ pub fn doc(all: const vector<catalogue::Entry>, own: text, query: text) -> text 
   if len(entries) > 0 { return [for e in entries { entry_text(e) }].join("\n"); }
   if own != "" { return own; }
   s = shelf();
-  parts = query.split_text("::");
+  parts = query.split("::");
   if len(parts) == 2 {
     for l in s.libs {
       if l.name != parts[0]! || l.version == "" { continue; }

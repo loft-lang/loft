@@ -14,12 +14,31 @@ Three things the join changed, for the next time:
   `python3 scripts/pr_checks.py doc-lint` and `doc-timeline` tell both.
 - A later base holds the cure of issue #3636 in `selfhost/src/scope_call_writes.loft` and `scope_lent_answer.loft`.
 
+**Your `split` with a text (issue #3672), the told division (issue #3676), the index of a list and the report of `lil_check` are
+joined too**, with their cells.
+
+**Ahead of everything: 56 tests that are red on `integration-ready`, and the next pull request needs them green.**
+Parts 2/6, 4/6 and 5/6 of "Rust tests" in the newest run of `ready-checks.yml`; `gh api repos/loft-lang/loft/actions/jobs/<id>/logs`.
+Offer them by themselves, as soon as they are right:
+1. 39 in `tests/parse_errors.rs` and under `tests/issues` get a warning more than they expect, from issues #3671 and #3675.
+   Where the same statement is refused already (`unknown_var`, `typo_var_name`, `wrong_if`, `wrong_cast`, `unknown_sizeof`, the two
+   `pln87_d_bind_7` and the like), the compiler is what changes: a statement with an error gets no advice on top, in both
+   halves.  Where the program does what the warning says (`v == v` only to use `v`, `x = x`), the test changes: use the
+   value in another way, or expect the warning.  Look in `tests/` and in the cells for more of each, not at these 39 alone.
+2. `tests/debugger.rs::repl_at_frame_evaluates_struct_frame`: seeding a frame, which runs `pt = Point{x:3,y:4}` in a session
+   made from the program's parser, binds nothing, where one pass earlier it bound the name.  Find the change that did it; a name
+   declared a second time, or the declared type of a name, is where I would look first.
+
+3. Part 4/6, `tests/selfhost.rs`: ten of its sixteen hold the same programs as texts (`said_parse`, `said_issues`, `said_json`, their
+   `more` halves, `said_lifetimes`, `said_lints`, `said_two_wordings`).  They follow what you decide under 1, in the same offer, so that the
+   Rust and loft in loft say the same.  `said_drop_gate_more` is cured.  Then `every_selfhost_test_file_has_its_test`:
+   `host_live.loft` stands in `selfhost/tests` and in no list.  And look at `scripts`, `site` and `repository` there.
+
 **First: what the next round finds in this offer.**  Issue #3689 and the three late cures for #3693 and #3694 have only been
 type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
 on `integration-ready`, and cure what is red of yours ahead of the rest.
 
-**Then the other small ones of the parser, each decided or settled by a rule:** issue #3672 (`split` accepts a text), issue
-#3676 (a whole-number division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a tuple
+**Then the other small ones of the parser, each decided or settled by a rule:** issue #3677 (`lost-write` for a text and a tuple
 parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning), and a captured number assigned to itself in a
 closure (`n = n`), which the Rust tells and loft in loft does not.  You left that last one to `tuxedo-porter`, who is at the
 self-compile: it is yours.  Both halves each time; one offer for each.

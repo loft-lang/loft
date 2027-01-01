@@ -184,7 +184,7 @@ fn found_wrong(s: Server, uri: text, lines: const vector<text>, d: const diagnos
   for f in d.fixes {
     for x in f.edit {
       condition = if f.condition == "" { "" } else { ",\"condition\":{said(f.condition)}" };
-      concept = (f.door.split_text(" · ")[0] ?? "").trim();
+      concept = (f.door.split(" · ")[0] ?? "").trim();
       fixes += ["{{\"title\":{said(f.title)},\"range\":{range(max(x.line - 1, 0), max(x.col - 1, 0), max(x.col - 1, 0) + x.len)},\"newText\":{said(x.text)},\"mechanical\":{f.condition == ""},\"concept\":{said(concept)}{condition}}}"];
     }
   }

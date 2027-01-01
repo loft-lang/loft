@@ -11,6 +11,7 @@ network; the published package pins its first commit.
 import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -63,9 +64,9 @@ class ReadUpTo(unittest.TestCase):
               f'advisories = ["osv:commit"]\n{more}')
         return path
 
-    def check(self, main=None):
+    def check(self, main=None, only=None):
         """What `--check` of the published package answers and says."""
-        args = ["thirdparty.py", "--check", "--repo", os.path.join(self.dir, "lib")]
+        args = ["thirdparty.py", "--check", "--repo", os.path.join(self.dir, "lib")] + (["--only", only] if only else [])
         out = io.StringIO()
         with mock.patch.object(sys, "argv", args + (["--main", main] if main else [])), \
                 contextlib.redirect_stdout(out):
@@ -101,6 +102,22 @@ class ReadUpTo(unittest.TestCase):
         self.manifest("lib", self.shas[0])
         code, said = self.check(self.manifest("main", self.shas[0], f'upstream-reviewed = "{"0" * 40}"\n'))
         self.assertEqual(code, 1, said)
+
+    def test_a_newer_version_and_an_advisory_are_asked_apart(self):
+        self.manifest("lib", self.shas[0])
+        self.advisories = {"CVE-1": ("2026-01-01", "a flaw")}
+        code, said = self.check(only="newer")
+        self.assertEqual((code, "upstream changed" in said, "CVE-1" in said), (1, True, False), said)
+        code, said = self.check(only="advisories")
+        self.assertEqual((code, "upstream changed" in said, "CVE-1" in said), (1, False, True), said)
+        self.advisories = {}
+        self.assertEqual(self.check(only="advisories"), (0, ""))
+
+    def test_an_upstream_fix_of_a_security_class_is_an_advisory(self):
+        self.manifest("lib", self.shas[0])
+        with mock.patch.object(tp, "SECURITY_MSG", re.compile("")):
+            self.assertEqual(self.check(only="newer"), (0, ""))
+            self.assertIn("upstream changed", self.check(only="advisories")[1])
 
     def test_an_advisory_that_applies_stays(self):
         self.manifest("lib", self.shas[0], '[thirdparty.up.reviewed]\nCVE-1 = "applies: it is reached"\n')

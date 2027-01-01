@@ -36,7 +36,7 @@ use el_chain_settle;
 use el_refhome;
 use el_closure_flow;
 use el_contract;
-use el_place_fixup;
+use el_place_captures;
 use scope_by_index;
 
 fn main() {
@@ -158,7 +158,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
     el_walk_replace::isolate_replaced_walk_sources(e);
     el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
-    el_place_fixup::follow_written_places(e);
+    el_place_captures::follow_written_places(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     // Then `synth_drop_cascades`: the layout-upgrade drain first, then the drop cascades.
     el_refhome::check_stored_reference_homes(e);

@@ -1559,8 +1559,10 @@ impl Lexer {
         if from.file != to.file || from.line != to.line || from.pos > to.pos {
             return None;
         }
-        let src = self.source_text(from.file.as_str())?;
-        let line = src.lines().nth(from.line.checked_sub(1)? as usize)?;
+        let name = from.file.as_str();
+        let kept = (self.virtual_files.get(name)).or_else(|| self.parse_snapshot.get(name))?;
+        let at = kept.lines().get(from.line.checked_sub(1)? as usize)?;
+        let line = &kept.text[at.from..at.till];
         let (a, b) = (
             from.pos.checked_sub(1)? as usize,
             to.pos.checked_sub(1)? as usize,

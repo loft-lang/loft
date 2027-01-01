@@ -359,7 +359,7 @@ fn group_writes<'v>(ops: &'v [Value], vars: &Function, data: &Data) -> Vec<Group
 
 /// The local that holds the record of a group's list over a key or a value that may move it
 /// (`Parser::hold_calling_place`).
-pub(super) const HELD: &str = "_called_";
+pub(crate) const HELD: &str = "_called_";
 
 /// The node that keeps two forms of a write to a member of a linked group, and what stands beside its place
 /// (`Parser::grouped_or_alone`).

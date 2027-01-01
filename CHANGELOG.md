@@ -32,6 +32,18 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A whole division that becomes a float warns.**  `half: float = 7 / 2` gives 3: the fraction is gone before the
+number is a float.  Such a `/` is now told (`fraction-lost`), also as an argument, a field, a return value or beside a
+float.  Write `7 as float / 2` to keep the fraction, or `(7 / 2) as float` where the whole number is meant.  No answer
+changes (#3676).
+
+**A calculation with a type variable is refused in `field op= x` too.**  `fn f<T>(q: Bag<T>, x: T) { q.n += x; }` was
+accepted, and `q.n = q.n + x` was refused, because `T` may be a type without a `+`.  Both are refused now.  Write the
+bound that has the operator, `<T: Addable>`, or take the type itself: `x: integer` (loft#3664).
+
+**A Windows device name is refused in each spelling Windows takes it in.**  `prn.x` was refused as a file name on every
+platform, but `prn .x`, with a space before the dot, and `com¹.txt`, with a raised digit, were written.  Choose another name (loft#3574).
+
 **A second name for a record inside a function's answer is refused where it is read after that answer ended.**  With a `reference<T>` that
 a function's answer holds into itself, this compiled and printed `35`, the newer record, or read a released one:
 
@@ -136,9 +148,9 @@ A whole number given to a `float` member is converted; it read `0` before (loft#
 `pick(e, 0).l[grow(e, 0)] = 9` and `pick(e, 0).h[4] = R { a: 4, l: grow(e, 9) }` compiled and were lost.  `pick` runs first and
 once, and the write lands in the element it answered, also where the right side inserts in front of it, removes one
 before it or reverses the list.  A `pick` whose answers name different places (`if a { e.ds[0]! } else { e.ds[1]! }`)
-has no such place to follow: a key that moves the list is refused there, and `k = grow(e, 1);` goes first.  So is a
-removal by key, `pick(e, 0).h[grow(e, 1)] = null`, a link to the place, and a write into a list that shares its
-records with a hash, an index or a sorted, for its key and for its value.  A read,
+has no such place to follow: a key that moves the list is refused there, and `k = grow(e, 1);` goes first.  A
+removal by key, a link to the place, `r = &pick(e, 0).c[grow(e, 1)]!`, and a write into a list that shares its
+records with a hash, an index or a sorted go the same way.  A read,
 `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found.  Beside a `sort` a write lands in the element that
 stands there afterwards: take the value first, `v = f(e);`.
 
@@ -303,15 +315,16 @@ for a removal, a reverse and an insert, in the line itself or in the functions i
 removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
 an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
-Not covered yet: a function that is handed a function value and calls it, `v[1].n = g(v, one)`.  There the write still
-lands in the record that stands at position 1 afterwards.  Take the value first there too.
+A function that is handed a function and calls it, `v[1].n = g(v, one)`, is followed where the call names that function.
+Not covered: a function value the program does not name there (`g` inside `g(v, one)` itself), and a closure that captured
+the list.  There the write still lands in the record that stands at position 1 afterwards.  Take the value first.
 
 **A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
 with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
 `d#index` now follow their element, as they do beside an insert in the body itself, whatever the function was
 handed: the list, the record that holds it, or a function value.  A function that removes one element through
 the record is followed too; one that sorts, reverses, or both inserts and removes is not, nor is one that calls a
-function value it was handed: `d` is a copy after it.  A program that
+closure that captured the list: `d` is a copy after it.  A program that
 relied on `d` being a copy says so with a name: `c = d; f(e); c.n = 9;`.
 
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
@@ -1163,6 +1176,15 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 `..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
 takes a null, and a number still needs its `_` arm (loft#3666).
 
+**`null` may be one of an arm's alternatives.**  `1 | null => …`, `Red | null => …` and
+`(Point { x: 0 } | null) => …` take the absent value as well as what stands beside it, at an arm and
+inside a field, a tuple or a list.  `w: null` and `w: Red | null` give it a name that may be null, a
+`null` arm may have a guard, and a group may stand around a record's or a list's pattern.  `null | [1]` in a
+tuple no longer misses `[1]`, and `l: ([1])` no longer frees a list twice (loft#3698).
+
+**`split` takes a text as its separator.**  `"a, b".split(", ")` gives `a` and `b`; a character still works as it
+did.  `split_text` is the older name of the same and keeps working (#3672).
+
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
 With `over: true` the new file takes the place of the old one by the rename of the operating system.
@@ -1332,12 +1354,24 @@ released the closure the caller still had, or left the made one behind in memory
 closure the function makes now ends with the function, and the caller's is left alone.  Two names that hand such closures
 on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
 
+**A call to a library on a server that holds another layout of its types runs in the program.**  Loft warned that the
+call runs in-process, and then stopped with a panic.  `LOFT_REQUIRE_PLACEMENT=1` refuses the program (loft#3608).
+
+**A large source with many divisions compiles in less time.**  For each `/` and `%` the compiler looked up its line from
+the first line of the source on, so the time grew with the square of the length: for a file of 20,000 lines with 4,000 of
+them it takes 38 % fewer instructions now.
+
 `insert` of a tuple that holds a hash leaves the elements it moves as they are.  `d.insert(0, (2, h))` emptied the hash of
 the element behind the new one, and a second `insert` stopped the program (#3696).
 
 A closure that ends in the name of a list a call filled no longer loses a list at every call.  `fn() -> vector<integer> {
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
+
+A write to an element of a list behind a key goes to the element it named, whatever form the key has.
+`g.nums[4]!.items[0]!.n = num(g, 4)`, where `num` inserts at `g.nums[i]!.items`, wrote to the element that had arrived at
+0 unless both keys were the same literal.  It holds for a key in a variable, a computed one, a text, an enum or any other
+key type, a compound key, and keys at two levels; a move of the list under another key changes nothing (#3690).
 
 A tuple written into a list goes whole to the element its index named, also where making one of its members moves that
 list.  `v.pairs[0] = (add_in_front(v), 7)` wrote both members to the element that had arrived at 0, or one member there
@@ -1374,6 +1408,17 @@ when `T` was `text` (#3658).
 **A name whose block ended takes any type again, also when it was written with one.**  After `{ v: integer = 1; }` a
 `v = "a"` in a later block was refused with *"Variable 'v' cannot change type"*, and so was a list of another kind.  The
 later one is a variable of its own, as it was already for a name bound without a type (loft#3661).
+
+**A link can name a place below an element read with `!`.**  `r = &e.ds[0]!.c[1]!` and `n = &e.ds[0]!.id` were refused as
+"not an addressable operand"; they link the field, and stop the program where the element is missing (loft#3532).
+
+**A function can answer a field behind an optional field.**  `fn one(h: H) -> &integer { h.one!.v }` was refused as "a
+temporary or computed value", with the `!` and without it; it answers the field.  Where the optional field is missing and no
+`!` stands there, a read gives null and a write goes nowhere, as for a missing element (loft#3697).
+
+**A function that answers a place read with `!` answers that place.**  With
+`fn second(h: H) -> &integer { h.l[1]! }`, `second(h) = 9` wrote into another field of `h`; it writes the element now, as
+without the `!`.  The same holds for a text, a float, a field of `h.r[i]!` and `h.o!` (loft#3580).
 
 **A `for` directly over a `filter` or `map` reads items that are tuples.**  `for t in v.filter(|y| { y.1 > 0 })` over
 a list of tuples stopped in a panic or gave garbage, with `--native` the program was refused, and the same held for a
@@ -1434,9 +1479,15 @@ be released twice, which stopped the program (loft#3660).
 **A part of a list's element that a pattern captured keeps the value it matched when the list moves.**  In
 `if ds[0]!.s is Box { c } { ds += […]; … }`, with a `!` in the subject, `c` went on naming the room the list had: it read
 an empty list or other records' bytes, and a write through it afterwards changed them.  So did a `match` whose arm calls a
-function that moves the list.  `c` is a copy from the move on now, as it was without the `!`.  Not covered yet is one
-statement that both moves the list and writes to the place the pattern found, `c += [grow(e)]` or `r.l = grow(e)`: write
-`x = grow(e);` before the pattern (loft#3533).
+function that moves the list.  `c` is a copy from the move on now, as it was without the `!`.  A statement that both moves the
+list and writes through the capture, `c += [grow(e)]` or `r.l = grow(e)`, reaches the element the pattern found, as
+`e.ds[0].l += [grow(e)]` does; where `grow` takes that element out of the list the write goes nowhere and `c` keeps what
+it matched (loft#3533).  A link names that place too: `r = &c[grow(e)]!`, and `l = &e.ds[0].c[grow(e)].vs` to a whole
+list, which led to the element that stands at the old position.
+
+**A record a call answers, written over an element of a linked group behind a key that moves the list, is released once.**
+`e.ds[0]!.c[front(e, 0)] = mkr(3, 9)`, where `D` holds `c` beside a hash of the same records, wrote the right record and then
+released the one of the call a second time, which stopped the compiled program with *"a store was freed twice"*.
 
 **A page built a second time keeps the fonts and files of its libraries.**  `--html` on an unchanged program left out
 what a library declares with `[[font]]` and `[[embed]]`, and said nothing; the first build had them (loft#3662).

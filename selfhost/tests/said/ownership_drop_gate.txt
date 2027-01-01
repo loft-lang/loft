@@ -771,6 +771,7 @@ R22003
 D22003
 D22001
 Cend
+Warning[self-assign]: `a` is assigned to itself, which changes nothing at every_cell_releases_each_resource_once_1.loft:32:30
 === every_cell_releases_each_resource_once_2
 struct H { id: integer }
 struct S { h: H }

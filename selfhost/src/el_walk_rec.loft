@@ -100,12 +100,13 @@ pub struct WalkReplaceFn {
 }
 
 // `@FR-E-Place` — one element read of a followed place: its step's position, and the variable that holds its
-// index (-1 for one read by key, whose keys are `keys`).  `written` where `is_written`: the number the program
-// wrote as the index.
+// index (-1 for one read by key, whose keys are `keys`, in a collection of row `row`).  `written` where
+// `is_written`: the number the program wrote as the index.
 pub struct FollowLevel {
   pub pos: integer,
   pub index: integer,
   pub keys: vector<ir::Node>,
+  pub row: integer,
   pub is_written: boolean,
   pub written: integer
 }

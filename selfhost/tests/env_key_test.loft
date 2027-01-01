@@ -16,7 +16,7 @@ fn top() -> text { "{source_dir()}/../.." }
 fn names_set(path: text, mark: character) -> vector<text> {
   out: vector<text> = [];
   whole = file("{top()}/{path}").content() ?? "";
-  parts = whole.split_text("LOFT_");
+  parts = whole.split("LOFT_");
   for i in 1..len(parts) {
     p = parts[i]!;
     name = "LOFT_";
