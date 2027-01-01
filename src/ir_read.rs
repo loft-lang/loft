@@ -37,6 +37,7 @@ use crate::database::{Field as SchemaField, Parts, Stores, Type as SchemaType};
 use crate::keys::{Content, DbRef, Key, Str};
 use crate::lexer::Position;
 use crate::variables::{Function, PlaceLiteral, RestoredVar};
+use std::collections::HashMap;
 use std::num::NonZeroU8;
 
 /// Rebuild a native [`Value`] from one store `Node` record.
@@ -655,14 +656,40 @@ pub fn open_bundle(path: &str) -> std::io::Result<(Data, Vec<SchemaType>)> {
         rec: ds::IR_ROOT_REC,
         pos: ds::IR_ROOT_POS,
     };
+    let (_, mut data) = read_image(&stores, root);
+    data.c_libraries = read_c_libraries(&stores, Record::new(root));
+    let schema = read_schema(&stores, Record::new(root), ds::BUNDLE_TYPES);
+    Ok((data, schema))
+}
+
+/// The `Data` of the bundle at `root`, and where its record stands, with the classes the scope
+/// pass settled for the functions' answers.  Those are no fact of the lowered bodies: a function
+/// on a circle of calls keeps the class its body had as parsed, so a loaded program that read them
+/// off its bodies again would answer another (`@FR-O-Oracle`, `use_analysis::unpin_return_classes`).
+#[cfg(any(feature = "mmap", test))]
+pub(crate) fn read_image(stores: &Stores, root: DbRef) -> (DbRef, Data) {
     let data_root = DbRef {
         pos: root.pos + ds::BUNDLE_DATA,
         ..root
     };
-    let mut data = read_data(&stores, data_root);
-    data.c_libraries = read_c_libraries(&stores, Record::new(root));
-    let schema = read_schema(&stores, Record::new(root), ds::BUNDLE_TYPES);
-    Ok((data, schema))
+    let mut data = read_data(stores, data_root);
+    let record = Record::new(root);
+    data.settled_classes = read_classes(stores, &record, ds::BUNDLE_RETURN_CLASSES);
+    data.pinned_classes = read_classes(stores, &record, ds::BUNDLE_PARSED_CLASSES);
+    (data_root, data)
+}
+
+/// One table of return classes as `materialize_call_facts` packs it: by definition number, 0 for
+/// none, else 1 + the kind + 4 times the base.
+#[cfg(any(feature = "mmap", test))]
+fn read_classes(stores: &Stores, root: &Record, at: u32) -> HashMap<u32, (u8, u16)> {
+    let list = root.field_recvec(at, ds::INT_STRIDE);
+    (0..list.len(stores))
+        .filter_map(|d| {
+            let held = list.get(d, stores).field_int(stores, 0) - 1;
+            (held >= 0).then_some((d, ((held % 4) as u8, (held / 4) as u16)))
+        })
+        .collect()
 }
 
 /// The program's C libraries a bundle carries (`ImageCLib`, `materialize_bundle`).
@@ -720,11 +747,7 @@ pub fn open_program_store(path: &str) -> std::io::Result<(Stores, DbRef, Data, V
         rec: ds::IR_ROOT_REC,
         pos: ds::IR_ROOT_POS,
     };
-    let data_root = DbRef {
-        pos: root.pos + ds::BUNDLE_DATA,
-        ..root
-    };
-    let data = read_data(&stores, data_root);
+    let (data_root, data) = read_image(&stores, root);
     let schema = read_schema(&stores, Record::new(root), ds::BUNDLE_TYPES);
     Ok((stores, data_root, data, schema))
 }

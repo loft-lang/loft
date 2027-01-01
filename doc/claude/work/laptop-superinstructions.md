@@ -22,7 +22,6 @@ issue #3171, an answer that is one record, goes to `speed` with its views for th
 
 | Order | Work | Done when |
 |---|---|---|
-| 4, before the next offer if it is small | **A red of the join, from the tail call of #3302**: the Rust test `a_decoded_program_compiles_to_the_bytecode_of_its_parse_7` (`src/compile.rs`) says that `tests/scripts/158-guard-free.loft` compiles differently from its decoded image, first in `n_even_big`.  My reading, not tried: what `src/tail_frame.rs` decides from is not in the image that is written and read back | the test is green, and a function with such a tail call is among the programs it reads back |
 | waits | **#3709**, what is left: case 2, a walk over a list that another parameter shrinks (`param_aliases`). It needs `Data::fn_def_nr` to find a function in its own file, which is in the work of `projects` for #2749, and so do the captures released twice. Cases 1, 3 and 4 are cured, and a default member that calls another member with them. The issue warns that the check of case 2 then refuses ten places of right code: those places stay as they are, and the check learns to tell them apart | case 2 in both halves, with a cell that has a library beside it; the cells of the issue run again as a library |
 
 ## Where new cells go
