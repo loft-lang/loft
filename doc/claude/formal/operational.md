@@ -769,7 +769,7 @@ drift apart; verified both backends —
   a literal whose fields are all plain values is written over a whole element (`v[1] = D { n: f(v) }`); beside a call through a function value whose function is not known where it is
   called, is a closure handed on that captured the list, or one handed on that moves the list it is given
   (`run(e, fn(e: E) -> integer { e.ds.insert(0, new(k)); 9 })`, with `k` from outside); in a function that calls itself, or is reached again
-  through others, where more than one level holds such a write: the outermost follows, those below it do not
+  through others, where more than one level holds such a write to one list: the outermost follows, those below it do not
   (`e.ds[k - 1]!.n = wr(e, k - 1)` in `wr`); where the operand moves the list a member of a linked
   group is itself written in; and where the operand reaches the list by another name than the place does, and that
   name or the place's stands for an element (`d = &h[0]!; d.l[1]!.n = front(h[0]!.l)`).  A `-> &τ` call with an effect of its own that answers no one path is refused there.

@@ -19,8 +19,7 @@
 use super::{
     DefType, Effect, FOLLOWED_ELSEWHERE, Follow, Given, Handed, HashSet, I32, Kinds, Level,
     NOT_ANSWERED, OTHER_FILE, Ops, Parser, PlaceStep, REACHES_NOTHING, Seen, Stopped, Type, Value,
-    WHY,
-    called_slot, enabled, report, spelled, written_params,
+    WHY, called_slot, enabled, report, spelled, written_params,
 };
 use crate::data::Ask;
 use crate::program_asks::UNANSWERED;
@@ -484,9 +483,8 @@ impl Parser {
         };
         let mut none = Given::nothing(self.data.def(d).attributes().len());
         none.functions = self.functions_of_ask(d, ask);
-        let effect = |given: &Given, handed: &[Handed]| {
-            self.body_effect(d, given, handed, &mut Seen::new())
-        };
+        let effect =
+            |given: &Given, handed: &[Handed]| self.body_effect(d, given, handed, &mut Seen::new());
         let e = match effect(&none, &handed) {
             Ok(e) => e,
             Err(OTHER_FILE) => return Err(OTHER_FILE),
@@ -619,8 +617,8 @@ impl Parser {
     /// Would the form `d` need a form of its own for a write of the function it comes back to?  A
     /// write in a form follows its element through one more form of each function its value calls;
     /// where such a call comes back to the function the write stands in, every form asks for a
-    /// next one, and that write gets none.  `seen`: what a call of `d` runs, as far as its bodies
-    /// were read.
+    /// next one.  A write of a place `d` follows already gets none; a program has so many places,
+    /// so there is a last form.  `seen`: what a call of `d` runs, as far as its bodies were read.
     pub(super) fn goes_round(
         &self,
         d: u32,
@@ -629,7 +627,7 @@ impl Parser {
         mut seen: Seen,
     ) -> bool {
         let writer = self.forms.borrow().writer;
-        let Some(writer) = writer.filter(|_| self.is_followed_form(d)) else {
+        let Some(writer) = writer.filter(|_| self.follows_already(d, handed)) else {
             return false;
         };
         if self.form_is_shared(d) {
@@ -640,6 +638,17 @@ impl Parser {
         }
         let writer = self.plain_of(writer);
         seen.iter().any(|(f, _)| self.plain_of(*f) == writer)
+    }
+
+    /// Is `d` a form that follows the place it is `handed`?
+    fn follows_already(&self, d: u32, handed: &[Handed]) -> bool {
+        let place: String = handed.iter().map(spelled).collect();
+        let name = self.data.def(d).name();
+        name.split('@').skip(1).any(|form| {
+            (form.strip_prefix("pf").or(form.strip_prefix("pl")))
+                .and_then(|f| f.strip_prefix(place.as_str()))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with("_g"))
+        })
     }
 
     /// Is `d` read through its body now, whatever it answers?

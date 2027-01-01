@@ -3642,6 +3642,95 @@ fn a_place_behind_a_running_key_is_followed_through_a_function_of_another_file()
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-E-Place` — a function of another file that calls itself in a write to one list, called
+/// beside a write to another: both writes go to the element their index named, in a file built
+/// alone too.  By hand: `three` inserts twice in `xs` and `ys` and once in `ds`, and 5 lands in the
+/// element that held 1; `even` and `odd` insert 51 in `ds` and 40 in `xs`, and 7 lands where 4 stood.
+/// @falsified-at 9d300ee36d: the program prints `[5,1,2,3]` first.
+#[test]
+fn a_function_that_calls_itself_is_followed_from_another_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("calls_itself");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/rec.loft",
+            r#"pub struct D { pub n: integer }
+pub struct E { pub ds: vector<D>, pub xs: vector<D>, pub ys: vector<D> }
+pub fn three(e: E, k: integer) -> integer {
+  e.xs.insert(0, D { n: 70 + k });
+  e.ys.insert(0, D { n: 60 + k });
+  if k <= 0 { e.ds.insert(0, D { n: 90 }); return 5; }
+  e.ds[k - 1]!.n = three(e, k - 1);
+  k * 10
+}
+pub fn even(e: E, k: integer) -> integer {
+  e.ds.insert(0, D { n: 50 + k });
+  if k <= 0 { return 8; }
+  e.xs[0]!.n = odd(e, k - 1);
+  9
+}
+pub fn odd(e: E, k: integer) -> integer {
+  e.xs.insert(0, D { n: 40 + k });
+  if k <= 0 { return 7; }
+  e.ds[0]!.n = even(e, k - 1);
+  6
+}
+pub fn lists() -> E {
+  E { ds: [D { n: 1 }, D { n: 2 }, D { n: 3 }], xs: [D { n: 4 }, D { n: 5 }], ys: [D { n: 6 }, D { n: 7 }] }
+}
+"#,
+        ),
+        (
+            "lib/user.loft",
+            r#"use rec;
+
+fn shown(v: vector<rec::D>) -> text { "{[for x in v { x.n }]}" }
+
+fn all(e: rec::E) -> text { "{shown(e.ds)}{shown(e.xs)}{shown(e.ys)}" }
+
+pub fn run() -> text {
+  e = rec::lists();
+  e.xs[1]!.n = rec::three(e, 1);
+  g = rec::lists();
+  g.ys[0]!.n = rec::even(g, 1);
+  h = rec::lists();
+  h.ds[1]!.n = rec::even(h, 1);
+  "{all(e)} {all(g)} {all(h)}"
+}
+"#,
+        ),
+        (
+            "whole.loft",
+            "use user;\n\nfn main() { println(user::run()); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "[90,5,2,3][70,71,4,10][60,61,6,7] [51,1,2,3][40,7,5][9,7] [51,1,9,3][40,7,5][6,7]",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["user", "rec"] {
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `(R-Place)` (@PLN249 B10) — a callee placed from its header answers whether it may be
 /// handed its caller's place as its return buffer, as its body did: `user::refill` fills
 /// `h.v` straight from `fill::evens`, in a file built apart as in the whole program.

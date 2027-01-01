@@ -538,10 +538,11 @@ pub fn fill_forms(e: el::El) {
 
 // Would the form `d` need a form of its own for a write of the function it comes back to?  A write in a form
 // follows its element through one more form of each function its value calls; where such a call comes back to the
-// function the write stands in, every form asks for a next one, and that write gets none.  `seen`: what a call of
-// `d` runs, as far as its bodies were read.
+// function the write stands in, every form asks for a next one.  A write of a place `d` follows already gets none; a
+// program has so many places, so there is a last form.  `seen`: what a call of `d` runs, as far as its bodies were
+// read.
 fn goes_round(e: el::El, d: integer, gives: Given, handed: vector<Handed>, seen: &vector<text>) -> boolean {
-  if e.forms.writer < 0 || !is_followed_form(el::def(e, d)) {
+  if e.forms.writer < 0 || !follows_already(el::def(e, d).name, handed) {
     return false;
   }
   if form_is_shared(e, d) {
@@ -554,6 +555,22 @@ fn goes_round(e: el::El, d: integer, gives: Given, handed: vector<Handed>, seen:
   for s in seen {
     if base_of(e, el_place_follow::seen_function(s)) == writer {
       return true;
+    }
+  }
+  false
+}
+
+// Is `name` that of a form that follows the place it is `handed`?
+fn follows_already(name: const text, handed: vector<Handed>) -> boolean {
+  place = [for h in handed { spelled(h) }].join("");
+  parts = name.split('@');
+  for k in 1..len(parts) {
+    form = parts[k]!;
+    if form.starts_with("pf{place}") || form.starts_with("pl{place}") {
+      rest = form[2 + place.size()..form.size()];
+      if rest == "" || rest.starts_with("_g") {
+        return true;
+      }
     }
   }
   false
