@@ -300,4 +300,4 @@ struct LentWhole { n: integer }
 struct LentPart { at: reference<LentWhole> }
 
 // Names the list, so that its type is there for the compiler.
-fn lent_parts(parts: const vector<LentPart>) -> integer { len(parts) }
+struct LentParts { parts: vector<LentPart> }

@@ -2801,6 +2801,11 @@ pub fn variant_of(el: El, d: integer, name: text) -> integer {
 // is not `pub` is the compiler's, so it wins over a definition of the same name the current
 // source made for itself.
 pub fn def_nr(el: El, name: text) -> integer {
+  // `@FR-F-Std` — a struct or enum it keeps without `pub` is in no program's namespace, and
+  // nothing is lowered to it by its name.
+  if el.source != STD_SOURCE && std_private_type(el, name) {
+    return source_nr(el, el.source, name);
+  }
   d = own_or_std(el, name);
   if d < 0 && len(env_variable("LOFT_NAME_KIND") ?? "") > 0 && made_family(name) && own_or_std(el, made_key(name, true)) >= 0 {
     name_kind(el, "written lookup of a made definition", name);
@@ -2812,6 +2817,22 @@ pub fn def_nr(el: El, name: text) -> integer {
     }
   }
   d
+}
+
+// `Data::is_std_private_type`: is `name` a struct or an enum the standard library declares
+// without `pub`?  One the compiler made (`main_vector<T>`) has a name that no declaration can
+// give.
+fn std_private_type(el: El, name: text) -> boolean {
+  d = source_nr(el, STD_SOURCE, name);
+  if d < 0 || def(el, d).pub_visible || (def(el, d).def_type != DT_STRUCT && def(el, d).def_type != DT_ENUM) {
+    return false;
+  }
+  for c in name {
+    if !c.is_alphanumeric() {
+      return false;
+    }
+  }
+  true
 }
 
 // `Data::own_or_std`: the current source's own binding of `name`, else the standard library's.

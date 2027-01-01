@@ -39,7 +39,7 @@ pub(crate) struct LinkTypes {
 
 impl LinkTypes {
     pub(crate) fn new(data: &Data, stores: &Stores) -> Option<Self> {
-        let def = data.def_nr("LentPart");
+        let def = data.source_nr(crate::data::STD_SOURCE, "LentPart");
         if def == u32::MAX {
             return None;
         }
@@ -480,8 +480,8 @@ impl<'a> Parts<'a> {
                 if last_local(&args[1]).is_some_and(|x| self.lists.contains(&x)) {
                     if let Value::Block(b) = args[1].unspan_mut() {
                         b.result = self.links.list_like(&b.result);
-                        let last = b.operators.len() - 1;
-                        self.link_each(&mut b.operators[..last], false)?;
+                        let answer = b.operators.len() - 1;
+                        self.link_each(&mut b.operators[..answer], false)?;
                     }
                     args[2] = Value::Int(self.links.record);
                 } else {
