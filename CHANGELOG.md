@@ -1163,6 +1163,12 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 `..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
 takes a null, and a number still needs its `_` arm (loft#3666).
 
+**`null` may be one of an arm's alternatives.**  `1 | null => …`, `Red | null => …` and
+`(Point { x: 0 } | null) => …` take the absent value as well as what stands beside it, at an arm and
+inside a field, a tuple or a list.  `w: null` and `w: Red | null` give it a name that may be null, a
+`null` arm may have a guard, and a group may stand around a record's or a list's pattern.  `null | [1]` in a
+tuple no longer misses `[1]`, and `l: ([1])` no longer frees a list twice (loft#3698).
+
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
 With `over: true` the new file takes the place of the old one by the rename of the operating system.
