@@ -585,18 +585,22 @@ fn advanced_members(r: Run, x: integer, val: ir::Node, nid: integer, st: State) 
         return;
       }
       count = match binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => len(elems), _ => 0 };
-      // A closure in a tuple the yield does not hand over stays the generator's: the member names the cursor's own.
+      // What a tuple that the yield does not hand over holds (one with a closure or a keyed collection) stays the
+      // generator's: the member names the cursor's own.  `LOFT_RECORDS_NO_KEPT_ADVANCE=1` reads it as no store.
       cursor = first_var(args, 0);
-      if cursor != null && !env_on("LOFT_RECORDS_NO_KEPT_ADVANCE") {
+      if cursor != null {
         kept = match binds::base(f.variables[cursor!]!.type_def[0] ?? ir::TyVoid) {
           TyIterator { step } => !yield_hand::handed_over(step),
           _ => false
         };
-        for i in 0..count {
-          k = member_key(x, i);
-          if kept && k != null && member_is_fn(r, x, i) {
-            bind_var(r, st, k!, Val { pts: [pt_param(cursor!)], corr: [] });
+        if kept {
+          for i in 0..count {
+            k = member_key(x, i);
+            if k != null && !env_on("LOFT_RECORDS_NO_KEPT_ADVANCE") && (member_is_fn(r, x, i) || member_is_heap(r, x, i)) {
+              bind_var(r, st, k!, Val { pts: [pt_param(cursor!)], corr: [] });
+            }
           }
+          return;
         }
       }
       for i in 0..count {

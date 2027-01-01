@@ -1423,10 +1423,11 @@ impl Run<'_> {
 
     /// `@FR-G-Own`, `@FR-T-Record` — an advance that answers a tuple hands the consumer each store
     /// its members hold, fresh, or null once the cursor is exhausted: the member is released by
-    /// whoever took the tuple.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as no store.  A closure
-    /// in a tuple the yield does not hand over (`yield_handed_over`) stays the generator's: the
-    /// member names the cursor's own (`Pt::Param`), and a release of it here is the second one.
-    /// `LOFT_RECORDS_NO_KEPT_ADVANCE=1` reads that member as no store.
+    /// whoever took the tuple.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as no store.  What
+    /// a tuple that the yield does not hand over (`yield_handed_over`: one with a closure or a keyed
+    /// collection) holds stays the generator's: the member names the cursor's own (`Pt::Param`),
+    /// and a release of it here is the second one.  `LOFT_RECORDS_NO_KEPT_ADVANCE=1` reads that
+    /// member as no store.
     fn advanced_members(&mut self, x: u16, val: &Value, st: &mut State) {
         if let Value::Block(b) = val.unspan()
             && b.name == "next_tuple"
@@ -1449,10 +1450,14 @@ impl Run<'_> {
         if let Some(g) = Self::first_var(args, 0)
             && matches!(function.tp(g).base(), crate::data::Type::Iterator(item, ..)
                 if !crate::coroutine_layout::yield_handed_over(item))
-            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_KEPT_ADVANCE").is_some())
         {
+            if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_KEPT_ADVANCE").is_some()) {
+                return;
+            }
             for i in 0..elems.len().min(16) as u16 {
-                if let Some(k) = member_key(x, i).filter(|_| self.member_is_fn(x, i)) {
+                if let Some(k) = member_key(x, i)
+                    .filter(|_| self.member_is_fn(x, i) || self.member_is_heap(x, i))
+                {
                     let value = Val {
                         pts: [Pt::Param(g)].into(),
                         corr: BTreeSet::new(),
@@ -1460,6 +1465,7 @@ impl Run<'_> {
                     self.bind(st, k, &value);
                 }
             }
+            return;
         }
         // A key of its own per member, beside the advance's: the node's address and up.
         let node = std::ptr::from_ref(val.unspan()) as usize;
