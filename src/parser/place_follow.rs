@@ -899,20 +899,25 @@ impl Parser {
         if handed.is_empty() {
             return Event::None;
         }
-        if matches!(def_body.code.unspan(), Value::Null) {
-            if native {
-                return Event::Unknown("a native function");
-            }
-            handed.retain(|h| self.placed_moves(d, h));
-            return if handed.is_empty() {
-                Event::None
-            } else if self.list_form_serves(d, &handed).is_some() {
-                Event::Call(d, handed)
-            } else {
-                Event::Unknown(OTHER_FILE)
-            };
+        if !matches!(def_body.code.unspan(), Value::Null) {
+            return Event::Call(d, handed);
         }
-        Event::Call(d, handed)
+        if native {
+            return Event::Unknown("a native function");
+        }
+        self.bodyless_event(d, handed)
+    }
+
+    /// A call of `d`, whose body is in another file: what its header says of the lists it is handed.
+    fn bodyless_event(&self, d: u32, mut handed: Vec<Handed>) -> Event {
+        handed.retain(|h| self.placed_moves(d, h));
+        if handed.is_empty() {
+            Event::None
+        } else if self.list_form_serves(d, &handed).is_some() {
+            Event::Call(d, handed)
+        } else {
+            Event::Unknown(OTHER_FILE)
+        }
     }
 
     /// The parameter by which `d` gets the record of what it captured.
