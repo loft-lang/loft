@@ -96,8 +96,8 @@ record leaks, and a function answering the local releases the answer twice
 (`heap/H-FreeAll/3499-…`).
 
 **`LOFT_NO_DISCHARGED_LITERAL_MOVE=1`** (`@FR-H-Move`, scope pass, BOTH backends) leaves the buffer of
-a record written out behind `!` or `?? return` naming the store the bound local took: both release it
-(`heap/H-FreeTwice/3525-…`).
+a record written out behind `!` or `?? return`, by itself or as the argument a call hands back, naming the
+store the bound local took: both release it (`heap/H-FreeTwice/3525-…`, `heap/H-FreeTwice/3589-…`).
 
 **`LOFT_NO_TEMP_PART_COPY=1`** (`@FR-O-Move`, parse time, BOTH backends) answers what a call with
 no loft body reads out of a temporary (`json_parse(raw).item(1)`) as the view it is again: the

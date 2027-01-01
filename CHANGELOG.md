@@ -1656,6 +1656,8 @@ absent and `keep` was given a record written out before, left that record behind
 `if ok { t } else { null }`, left one record behind per call when two or more elements had been written into a list
 of `t` (loft#3500).  `y = (if ok { R { id: 1 } } else { null })!`, or with `?? return`, `?? break` or `?? continue`
 in place of `!`, stopped with that same message (loft#3525).
+So did a record that a function hands back, checked before it got its name: `t = same(R { id: 7 })!`, where `same`
+answers its own argument, in an arm of an `if` or as the default of a `??` too (loft#3589).
 
 **A list and the hash beside it stay in step.**  With `struct Shop { items: vector<Item>, by_id: hash<Item[id]> }`,
 these changed `items` and not `by_id`: `insert`, `remove`, `clear` and `x#remove` on a list read through `!`, `?` or

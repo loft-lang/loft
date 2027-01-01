@@ -3167,6 +3167,13 @@ pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
   match unspan_node(value) {
     NdBlock { block } => {
       ops = block[0]!.operators;
+      if block[0]!.name == "ncr" && len(ops) > 0 {
+        // A discharge whose temporary took the store of a record written out.
+        held = match unspan_node(ops[-1]!) { NdVar { n } => n, _ => -1 };
+        if held >= 0 && in_range(f, held) && f.variables[held]!.join_moved {
+          return true;
+        }
+      }
       if block[0]!.name != "ncc" {
         return a_statement_binds_a_moved_join(f, ops);
       }
