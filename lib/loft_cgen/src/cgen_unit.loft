@@ -40,6 +40,8 @@ use lib_ids;
 use cgen_units;
 use cgen_link;
 use cgen_seen;
+use cgen_ask;
+use cgen_typedefs;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -588,7 +590,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   p.protos += ["{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n"];
   x.gen_bodies += [if sfile != null { wrap_split_fn(sfile, wr.text) } else { "\n{wr.text}" }];
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };
-  dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.bodies[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_fn::c_ranks(x, t.d)[dv_root]!) };
+  dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.bodies[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_ask::c_ranks(x, t.d)[dv_root]!) };
   wbody = "{wr.storage} {wr.ret} {wr.name}({wr.list}) {{\n{wrapper(x, t.d, wr, dv_frame)}}}\n";
   p.bodies += [if sfile != null { wrap_split_fn(sfile, wbody) } else { "\n{wbody}" }];
   ""
@@ -908,7 +910,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
   chooser = if x.split_units { "" } else { cgen_store::sidecar_chooser(x) };
   // `@FR-R-Transient`'s structs before the unit's types (a tuple may point at one), its twins'
   // prototypes after them.
-  typedefs = cgen_transient::typedefs(x) + cgen_tables::typedefs(x, names) + chooser + x.tr.protos.join("");
+  typedefs = cgen_transient::typedefs(x) + cgen_typedefs::typedefs(x, names) + chooser + x.tr.protos.join("");
   // The parse table after the type tables it names (`parse_table`, `main_vector_test`).
   if x.split_units || cgen_parse::parses(x) || reaches(b, reached, "n_parse_errors_of") {
     if x.split_units && cgen_parse::parses(x) {

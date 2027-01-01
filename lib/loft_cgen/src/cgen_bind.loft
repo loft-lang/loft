@@ -17,9 +17,9 @@ use bgen_set;
 use lower;
 use loop_shape;
 use cgen_fn;
-use cgen_ref;
 use cgen_lazy;
 use cgen_tables;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -55,52 +55,6 @@ fn call_moves_var_in(b: ir::Bundle, bare_value: ir::Node, var: integer) -> boole
     }
     _ => false
   }
-}
-
-// `Cx::swap_safe`: may a record of type `tp` take a call's result by swapping the stores —
-// nothing in it names a record by reference?
-fn swap_safe(b: ir::Bundle, tp: integer, seen: vector<integer>) -> boolean {
-  for s in seen {
-    if s == tp {
-      return true;
-    }
-  }
-  seen += [tp];
-  if tp < 0 || tp >= len(b.types) {
-    return false;
-  }
-  match b.types[tp].parts[0] {
-    PtStruct { fields } => fields_swap_safe(b, fields, seen),
-    PtEnumValue { value: _, fields } => fields_swap_safe(b, fields, seen),
-    PtEnum { values } => {
-      for v in values {
-        if v.nr != 65535 && !swap_safe(b, v.nr, seen) {
-          return false;
-        }
-      }
-      true
-    },
-    PtVector { content } => swap_safe(b, content, seen),
-    PtSorted { content, keys: _ } => swap_safe(b, content, seen),
-    PtArray { content } => swap_safe(b, content, seen),
-    PtOrdered { content, keys: _ } => swap_safe(b, content, seen),
-    PtHash { content, fields: _ } => swap_safe(b, content, seen),
-    PtIndex { content, keys: _ } => swap_safe(b, content, seen),
-    PtRadix { content, fields: _ } => swap_safe(b, content, seen),
-    PtTrie { content, key: _ } => swap_safe(b, content, seen),
-    PtChildRec { content } => swap_safe(b, content, seen),
-    PtDbRef => false,
-    _ => true,
-  }
-}
-
-fn fields_swap_safe(b: ir::Bundle, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
-  for f in fields {
-    if f.target != 65535 || !swap_safe(b, f.content, seen) {
-      return false;
-    }
-  }
-  true
 }
 
 // The record a non-optional record or struct-enum shape names; -1 for any other.
@@ -345,7 +299,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         line(w, ind, "loft_database(cx, &{name}, 8);");
       } else {
         cgen_tables::describe_type(x, keyed!);
-        line(w, ind, "loft_database_typed(cx, &{name}, {cgen_ref::enum_parent_size(b, keyed!)}, {type_number(x, keyed!)});");
+        line(w, ind, "loft_database_typed(cx, &{name}, {cgen_ask::enum_parent_size(b, keyed!)}, {type_number(x, keyed!)});");
       }
     }
     return;
@@ -371,7 +325,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     };
     if mints {
       known = lower::main_vector_of(b, [base]) ?? 65535;
-      size = cgen_ref::enum_parent_size(b, known);
+      size = cgen_ask::enum_parent_size(b, known);
       line(w, ind, "{name} = loft_ref_null(cx);");
       cgen_tables::describe_type(x, known);
       line(w, ind, "loft_database_typed(cx, &{name}, {size}, {type_number(x, known)});");
@@ -593,7 +547,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     // `@FR-H-SwapRebind`: a call's result the bind gives up is exchanged into the destination
     // where the type allows it.
     bytes_c = type_number(x, bytes);
-    if is_call && swap_safe(b, bytes, []) {
+    if is_call && cgen_ask::swap_safe(b, bytes, []) {
       cgen_tables::copy_type(x, bytes);
       line(w, ind, "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes_c}, {r}, &{name}))) {{ loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
     } else {

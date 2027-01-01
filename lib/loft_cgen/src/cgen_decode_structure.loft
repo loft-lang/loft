@@ -36,6 +36,7 @@ use opt_decode_structure_scan::(Consumer, R_NONE, R_T, R_D);
 use opt_decode_structure_scan;
 use cgen_decode_view;
 use cgen_unit;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -1127,7 +1128,7 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
 // the frame this body was handed — each name, and a parameter's declaration ("" a local's).
 fn closure_copies(x: Cx, w: W, body: text, elem: integer, temps_before: integer, decls_before: integer, names: vector<text>, decls: vector<text>) {
   f = x.b.data.bodies[w.index]!.variables;
-  ranks = cgen_fn::c_ranks(x, w.index);
+  ranks = cgen_ask::c_ranks(x, w.index);
   skip = if elem < 0 || elem == 65535 { "" } else { var_name(f.variables[elem]!.name, elem, ranks[elem]!) };
   ids = cgen_parallel::identifiers(body);
   for sh in w.shapes {
@@ -1307,7 +1308,7 @@ pub fn twin_params(x: Cx, w: W, mode: integer, d: integer) -> vector<text> {
     dropped = c.retbuf;
     params += ["loft_ref loft_psb"];
   }
-  ranks = cgen_fn::c_ranks(x, d);
+  ranks = cgen_ask::c_ranks(x, d);
   for v in f.variables {
     if !v.argument {
       continue;

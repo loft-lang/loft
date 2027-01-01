@@ -11,6 +11,7 @@ use cgen_ref;
 use cgen_tables;
 use loop_shape;
 use opt_keyed_place;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -108,7 +109,7 @@ fn stage_literal_writes(x: Cx, w: W, site: opt_keyed_place::Site, ind: integer) 
     staged = false;
     match loop_shape::unspan(op) {
       NdCall { def_nr, args } => {
-        name = cgen_fn::def_name(x.b, def_nr);
+        name = cgen_ask::def_name(x.b, def_nr);
         if name.starts_with("OpSet") && len(args) > 0 && loop_shape::var_of(loop_shape::unspan(args[0])) == site.buf {
           staged = true;
           operands: vector<ir::Node> = [];

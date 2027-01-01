@@ -19,9 +19,9 @@ use opt_apart_value;
 use cgen_types;
 use cgen_names;
 use cgen_tables;
-use cgen_ref;
 use opt_length;
 use binds;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -816,7 +816,7 @@ pub fn av_return(x: Cx, w: W, inner: ir::Node, ind: integer) -> boolean {
   }
   l = p.layouts[p.layout_of[rec]!]!;
   cgen_tables::describe_type(x, l.rec_tp);
-  bytes = cgen_ref::enum_parent_size(x.b, l.rec_tp);
+  bytes = cgen_ask::enum_parent_size(x.b, l.rec_tp);
   offs: vector<text> = [for f in l.fields { "{f.off}u" }];
   vals: vector<text> = [for f in l.fields { "{dest}.f{f#index}" }];
   lens: vector<text> = [for f in l.fields { "{f.len}u" }];

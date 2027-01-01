@@ -6,13 +6,13 @@
 // (`destination_site`, `destination_level`, `destination_names`) and the `__d` twin's half
 // (`destination`, `ds_decls`, `dest_scalar_set`, `dest_return`).
 
-use cgen_transient;
 use ir;
 use cgen_fn;
 use cgen_tables;
 use loop_shape;
 use opt_destination;
 use cgen_seen;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -125,7 +125,7 @@ fn names_block(w: W, bl: ir::Block, names: vector<text>, shapes: vector<text>) -
 // mint comes before the first call and the element is finished only where the plain form moved: an
 // element minted and not finished is no member (`@FR-R-PushRec`).
 pub fn destination_site(x: Cx, w: W, ops: vector<ir::Node>, i: integer, ind: integer) -> integer {
-  if !opt_destination::enabled() || w.gen_elem != "" || cgen_transient::lean(w) {
+  if !opt_destination::enabled() || w.gen_elem != "" || cgen_ask::lean(w) {
     return -1;
   }
   site = opt_destination::site(x.b, ops, i, w.index, x.dest_memo);
@@ -163,7 +163,7 @@ fn level(x: Cx, w: W, levels: vector<opt_destination::Level>, at: integer, names
     return;
   }
   if w.ds_site >= 0 {
-    refuse(w, "@FR-R-Destination: the rewritten call of {cgen_fn::def_name(x.b, lv.callee)} was written without its twin");
+    refuse(w, "@FR-R-Destination: the rewritten call of {cgen_ask::def_name(x.b, lv.callee)} was written without its twin");
     return;
   }
   shape = opt_destination::tuple_shape(lv.shape);

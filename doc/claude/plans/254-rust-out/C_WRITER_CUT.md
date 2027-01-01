@@ -47,8 +47,8 @@ The other way, moving the callers up, was looked at first: 27 files call `expr`,
 
 ## In what order
 
-`cgen_cx`, `cgen_seen` and `cgen_ask` need nothing handed down and go first, each in an offer of its own.  The rest goes
-with the seven.
+`cgen_cx`, `cgen_seen` and `cgen_ask` (with `cgen_typedefs`, which keeps `cgen_tables` below it) need nothing handed
+down and go first, each in an offer of its own.  The rest goes with the seven.
 
 ## Which functions go to which file
 

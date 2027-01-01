@@ -5,14 +5,12 @@
 // @PLN91 strand 12 — the push window of the function writer (`open_window`, `windowed`): a
 // counted push loop reserves its trips once and writes its pushes through a window.
 
-use cgen_transient;
 use ir;
 use cgen_tables;
 use cgen_fn;
 use cgen_apart;
 use cgen_names;
 use cgen_hoist;
-use cgen_ref;
 use opt_push;
 use opt_non_sentinel;
 use opt_window;
@@ -20,7 +18,7 @@ use opt_fill;
 use el_ir;
 use loop_shape;
 use own;
-use cgen_scalar;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -62,7 +60,7 @@ fn window_record_flag(w: W, win: text, ind: integer) {
 
 // `open_window`: opens the window of push loop `lp`; answers whether it did.
 pub fn open_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
-  if w.gen_elem != "" || cgen_transient::lean(w) || cgen_apart::av_any(w) || (env_variable("LOFT_NO_PUSH_FILL") ?? "0") != "0" || (env_variable("LOFT_NO_PUSH_WINDOW") ?? "0") != "0" {
+  if w.gen_elem != "" || cgen_ask::lean(w) || cgen_apart::av_any(w) || (env_variable("LOFT_NO_PUSH_FILL") ?? "0") != "0" || (env_variable("LOFT_NO_PUSH_WINDOW") ?? "0") != "0" {
     return false;
   }
   p = window_loop(x, w, lp) ?? return deep_window(x, w, lp, ind);
@@ -108,7 +106,7 @@ pub fn open_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
 // `deep_window`: one window for the pushes onto the single path a loop pushes to at any
 // depth — no reservation, the pushes grow the record through the window.
 fn deep_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
-  if (env_variable("LOFT_NO_DEEP_WINDOW") ?? "0") != "0" || cgen_transient::lean(w) {
+  if (env_variable("LOFT_NO_DEEP_WINDOW") ?? "0") != "0" || cgen_ask::lean(w) {
     return false;
   }
   paths: vector<text> = [];
@@ -204,8 +202,8 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
       refuse(w, "OpPreAllocVector without its count and size");
       return none();
     }
-    n = cgen_scalar::literal(w, args[1], "count") ?? return none();
-    size = cgen_scalar::literal(w, args[2], "element size") ?? return none();
+    n = cgen_ask::literal(w, args[1], "count") ?? return none();
+    size = cgen_ask::literal(w, args[2], "element size") ?? return none();
     wn = w.windows[at].name;
     call = "loft_win_prealloc(cx, &{wn}, {w.windows[at].pv}, {n}, {size})";
     has_flag = false;
@@ -240,11 +238,11 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
       PtVector { content } => content,
       _ => -1,
     };
-    ptp = cgen_scalar::literal(w, args[1], "type") ?? return none();
+    ptp = cgen_ask::literal(w, args[1], "type") ?? return none();
     msite = "{cgen_names::original_name(x.b.data.definitions[w.index]!)}:{mw}";
     made = temp(w, "ref");
     line(w, ind, "{made} = (LOFT_PROVED(loft_win_same(cx, {mw}, {mv}, {msize}), {c_string(msite)}), loft_win_slot(cx, &{mw}, {mv}, {msize}));");
-    if !(name == "OpNewRecordNP" || cgen_ref::mint_complete(x.b, w, ptp)) && elem >= 0 {
+    if !(name == "OpNewRecordNP" || cgen_ask::mint_complete(x.b, w, ptp)) && elem >= 0 {
       line(w, ind, "loft_fill(cx, {made}, {cgen_tables::default_name(x, elem)}, {x.b.types[elem].size});");
     }
     return E { code: made, kind: K_REF };
@@ -283,7 +281,7 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
   } else if name == "OpPushEnum" {
     bits = as_enum(w, val);
   } else {
-    min = cgen_scalar::literal(w, args[1], "byte minimum") ?? return none();
+    min = cgen_ask::literal(w, args[1], "byte minimum") ?? return none();
     bits = "loft_byte_raw(cx, {min}, {as_int(w, val)})";
   }
   site = "{cgen_names::original_name(x.b.data.definitions[w.index]!)}:{win}";
@@ -380,7 +378,7 @@ fn loop_statements(v: ir::Node, depth: integer, out: vector<ir::Node>, leaves: &
 fn char_push_var(b: ir::Bundle, v: ir::Node) -> integer {
   match loop_shape::unspan(v) {
     NdCall { def_nr, args } => {
-      name = cgen_fn::def_name(b, def_nr);
+      name = cgen_ask::def_name(b, def_nr);
       if (name == "OpAppendCharacter" || name == "OpAppendStackCharacter") && len(args) == 2 {
         return loop_shape::var_of(loop_shape::unspan(args[0]));
       }
@@ -447,7 +445,7 @@ fn mentions_outside(b: ir::Bundle, v: ir::Node, reach: vector<boolean>, skip_sit
 // after the loop's end.  The loop may leave only by its own end.  A text an enclosing loop
 // holds a window for keeps that one.  `LOFT_NO_TEXT_WINDOW=1`.
 pub fn open_text_windows(x: Cx, w: W, lp: ir::Block, ind: integer) -> integer {
-  if w.gen_elem != "" || cgen_transient::lean(w) || (env_variable("LOFT_NO_TEXT_WINDOW") ?? "0") != "0" {
+  if w.gen_elem != "" || cgen_ask::lean(w) || (env_variable("LOFT_NO_TEXT_WINDOW") ?? "0") != "0" {
     return 0;
   }
   leaves = false;

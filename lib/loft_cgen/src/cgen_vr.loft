@@ -16,7 +16,6 @@ use loop_shape;
 use cgen_fn;
 use cgen_types;
 use cgen_tables;
-use cgen_ref;
 use types;
 use opt_push;
 use opt_view;
@@ -27,6 +26,7 @@ use opt_vr_sites;
 use opt_vr_facts;
 use opt_vr;
 use own;
+use cgen_ask;
 use cgen_cx::*;
 use cgen_w::*;
 
@@ -383,7 +383,7 @@ fn fresh_null_arm(x: Cx, args: vector<ir::Node>, dst: text) -> text {
   }
   tp = raw & 16383;
   is_struct = len(x.b.types[tp].parts) > 0 && (x.b.types[tp].parts[0]! is PtStruct);
-  if !is_struct || cgen_ref::default_is_zero_registered(x, tp) {
+  if !is_struct || cgen_ask::default_is_zero_registered(x, tp) {
     return "";
   }
   "loft_fill(cx, {dst}, {cgen_tables::default_name(x, tp)}, {x.b.types[tp].size});"
@@ -1125,7 +1125,7 @@ pub fn forward(x: Cx, w: W, call: text, key: integer, buf: integer, ind: integer
   line(w, ind, "{t} = {call};");
   b = w.names[buf]!;
   tp = opt_vr_layout::layout_record(key);
-  size = cgen_ref::enum_parent_size(x.b, tp);
+  size = cgen_ask::enum_parent_size(x.b, tp);
   cgen_tables::describe_type(x, tp);
   line(w, ind, "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {type_number(x, tp)});");
   write_fields(x, w, key, b, t, 0, 9223372036854775807, "", ind);
