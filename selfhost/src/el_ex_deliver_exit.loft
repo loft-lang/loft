@@ -201,6 +201,16 @@ pub fn peel_tail_blocks(n: ir::Node) -> ir::Node {
   }
 }
 
+// Every statement of `bl` and of the plain blocks at its tail.
+pub fn tail_statements(bl: ir::Block) -> vector<ir::Node> {
+  out = [for o in bl.operators { o }];
+  match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) {
+    NdBlock { block } => if block[0].name == "block" { out += tail_statements(block[0]); },
+    _ => {}
+  }
+  out
+}
+
 pub fn peel_block_insert(n: ir::Node) -> ir::Node {
   u = el_ir::unspan(n);
   match u {
