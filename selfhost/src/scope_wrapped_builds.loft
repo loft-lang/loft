@@ -11,6 +11,7 @@
 // `LOFT_NO_WRAPPED_BUILD_MOVE=1` does neither.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use binds;
 use scope_fn;
 use scope_scan;
 use scope_closure_keep;
@@ -305,7 +306,7 @@ fn call_builds(b: ir::Bundle, vars: ir::Function, n: ir::Node, one_deep: boolean
   // A call through a value takes over the closure it is handed (`scope_by_value`).
   c = scope_by_value::called(n);
   if c.value >= 0 {
-    if scope_by_value::taken_through(vars, c.value) != 0 {
+    if binds::taken_through(vars, c.value) != 0 {
       for a in c.args {
         r = build_record(b, a);
         if r < 0 {

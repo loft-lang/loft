@@ -655,6 +655,7 @@ pub(crate) fn lists_read(
     v: u16,
     views: &HashSet<u16>,
 ) -> Result<HashSet<u16>, &'static str> {
+    let is_list = |x: u16| matches!(vars.tp(x).base(), Type::Vector(..));
     let lists: HashSet<u16> = views
         .iter()
         .copied()
@@ -663,10 +664,9 @@ pub(crate) fn lists_read(
                 let mut same = false;
                 code.walk(&mut |n| {
                     same |= matches!(n, Value::Set(y, rhs) if *y == x
-                        && var_of(rhs).is_some_and(|r| views.contains(&r)
-                            && matches!(vars.tp(r).base(), Type::Vector(..))));
+                        && var_of(rhs).is_some_and(|r| views.contains(&r) && is_list(r)));
                 });
-                same && matches!(vars.tp(x).base(), Type::Vector(..))
+                same && is_list(x)
             }
         })
         .collect();

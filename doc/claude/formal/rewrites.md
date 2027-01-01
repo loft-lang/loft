@@ -6133,6 +6133,10 @@ answered here rather than decided in the code.
                  parameter judged by what it writes rather than by `const`, and no local the
                  lent places lie in gets a new value.  A local that holds nothing those
                  borrow is apart: a call may fill it as its buffer, and it may be released.
+                 A part of such a record written under a name of its own (`x = &h.one.k;
+                 x = 9`, `setn(h.one.k)`) writes the record, and a `&` parameter is taken to
+                 be written.  A local of a part's type that is no link and borrows from no
+                 other name is no part: the caller may write its own number, list or record.
                  In a per-file build a body is asked for only of the caller's own file or of
                  the standard library, and a function of another file reads none of its
                  parameters.  A place whose holder is absent reads as the empty list its copy
@@ -6157,7 +6161,9 @@ answered here rather than decided in the code.
                  `…/3171-an-answer-the-caller-could-see-change-stays-a-copy.loft`,
                  `…/3171-a-list-of-parts-is-read-where-the-parts-lie.loft`,
                  `…/3171-a-list-of-parts-the-caller-could-see-change-stays-a-copy.loft`,
-                 `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`.
+                 `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`,
+                 `…/3171-a-part-written-under-another-name-while-the-list-lives.loft`,
+                 `…/3171-a-value-of-the-reader-is-no-part-of-the-answer.loft`.
   (R-ValueLocal) a plain local bound from a call R-ValueRecord admits — the result a
                  no-heap record of at most eight scalars, nested or flat — carries the
                  record's fields as its TUPLE in the binding frame too, where every use

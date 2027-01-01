@@ -1855,6 +1855,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     }
     return ex(ir::NdNull, bt1);
   }
+  // `@FR-N-Coal`: a record that an inner `!` has asked about (`(ident(V { … })!)!`) is present.  Asked
+  // again, its store went through a second temporary, and the buffer behind the first released it too.
+  if (record || el_convert::struct_enum(b)) && el_ex_binary::is_asked_about(x.code) {
+    el_vars::set_skip_free(vars, el_vars::create_unique(vars, "ncr", b), "null_coalesce_exit");
+    return ex(x.code, b);
+  }
   // A vector or keyed collection is tested with `OpVectorIsNull`, held as read.
   vec = b is TyVector || keyed_kind(b);
   // A struct enum is tested by its own null test (`null_test`'s enum arm), held as read.

@@ -395,7 +395,8 @@ fn yielded_var(data: &Data, yielded: &Value) -> Option<u16> {
 /// what it calls, write nothing through that parameter, and it is no `&` link.  A function
 /// without a loft body is taken to write: every fallback here keeps the copy.  So is one handed
 /// a value that can carry a function: calling it is no write through the parameter, and its
-/// captures are written.
+/// captures are written.  And so is one that hands the argument to a function value, or to a
+/// closure of its own that writes it.
 fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
     let def = data.def(f);
     let def_body = data.body(f);
@@ -412,6 +413,7 @@ fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
     !matches!(tp.base(), Type::RefVar(_))
         && !crate::copy_view::carries_a_function(data, tp)
         && !crate::use_analysis::params_written_through(data, f).contains(&p)
+        && !crate::use_analysis::hands_to_a_value_call(data, f, p, &mut Vec::new())
 }
 
 /// The variable whose value expression `e` is: itself, or a block of that one expression (a
@@ -1885,6 +1887,8 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
         return 0;
     }
     let mut total = 0;
+    // What a function writes of its parameters, a closure it builds included ([`reads_argument`]).
+    let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     for d in 0..data.definitions() {
         let def = data.def(d);
         let def_body = data.body(d);
@@ -1943,6 +1947,7 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
         };
         let n = rewrite_in(&pass, &mut vars, &root_counts, &mut code);
         if n > 0 {
+            crate::use_analysis::settle_written_params(data);
             data.bodies[d as usize].code = code;
             data.set_body(d, vars);
             if !early {

@@ -461,7 +461,9 @@ pub struct OpenAssign {
   pub root: integer,
   pub steps: vector<integer>,
   pub compound: boolean,
-  pub written: boolean
+  pub written: boolean,
+  // The right side is the place again: its node, else -1.
+  pub same: integer = -1
 }
 
 // `Parser::answer_flows`: how a body's answer comes about.  Step 0 is the return, and each edge
@@ -3007,6 +3009,12 @@ pub fn written_nr(el: El, name: text) -> integer {
   }
   s = source_nr(el, STD_SOURCE, name);
   if s >= 0 && def(el, s).pub_visible { s } else { -1 }
+}
+
+// The function that the program names `name`, -1 for none (`@FR-F-Std`): its own before a library routine of that name that is
+// not `pub`, which `def_nr` answers, the lookup of the compiler for a routine of its own (loft#3689).
+pub fn named_fn(el: El, name: text) -> integer {
+  written_nr(el, "n_{name}")
 }
 
 // `Parser::written_def` (`@FR-F-Std`): a lookup of a name the source WROTE, in `source` when

@@ -875,7 +875,7 @@ fn resolve_callee(e: el::El, lib: text, name: text, is_method: boolean, first_fa
       return rm;
     }
   }
-  fn_d = el::def_nr(e, "n_{name}");
+  fn_d = el::named_fn(e, name);
   if fn_d >= 0 && el::def(e, fn_d).def_type != el::DT_DYNAMIC {
     return fn_d;
   }

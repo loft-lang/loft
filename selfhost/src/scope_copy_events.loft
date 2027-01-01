@@ -968,7 +968,8 @@ fn peel_link_type(tp: ir::TypeT) -> ir::TypeT {
 // walk (`view_elision_bind`, a call's answer read as a view of its argument): the locals written
 // through by name, and with them every variable a link written whole stands for, whatever a
 // function value or a generator of another frame may write, and a generator's own arguments,
-// which its consumer writes between two steps (`@FR-G-Arg-Share`).
+// which its consumer writes between two steps (`@FR-G-Arg-Share`), and what a closure built here
+// writes of its captures.
 pub fn frame_writes(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written = scope_call_writes::frame_written_through(b, code, cw_done: cw_done, cw_mask: cw_mask);
   if (env_variable("LOFT_NO_COPY_RULE") ?? "") != "" {
@@ -976,6 +977,17 @@ pub fn frame_writes(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function
   }
   names = names_of(b, facts, code, f, scope_view_places::loop_step_view_places(b, code, f));
   frame_events(b, facts, f, names, code, written);
+  scope_call_writes::closure_written_captures(b, code, cw_done, cw_mask, written);
+  // `@FR-B-View` — a link handed to a callee that writes it writes the place it was bound to, which
+  // the type of one to a number or a text does not name.
+  links = [for v in written if !scope_fn::is_argument(f, v) && (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) { v }];
+  for v in links {
+    for r in vars_of(names, v) {
+      if !scope_fn::has(written, r) {
+        written += [r];
+      }
+    }
+  }
   written
 }
 

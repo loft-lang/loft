@@ -2394,7 +2394,7 @@ fn gives_to_a_writer(e: el::El, vars: el_vars::Vars, n: integer, name: text, pla
     SLambda => { return false; },
     SCall { f, args } => {
       fname = if f == null { "" } else { match e.p.nodes[f!] { SName { name: fn0, member } => if member == "" { fn0 } else { "" }, _ => "" } };
-      callee = if fname != "" { el::def_nr(e, "n_{fname}") } else { -1 };
+      callee = if fname != "" { el::named_fn(e, fname) } else { -1 };
       for a in args {
         if names_place(e, vars, a, name, place, true) {
           if callee >= 0 {

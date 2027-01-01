@@ -56,7 +56,7 @@ use el_place_write;
 
 // `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
 // copy takes a lease (its type, or a member's, declares `operator copy`).
-fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
+pub fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
   hd = match el_types::base(tp) {
     TyReference { n } => n,
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
@@ -501,9 +501,21 @@ pub fn hold_unowned_members(e: el::El, vars: el_vars::Vars, x: Ex, nested: boole
   }
   // @FR-O-Proxy asks free — a VALUE that names an owner is released by it: a `??`'s temporary, a branch that
   // joins one, a member held already by the literal inside this one.  A call names what it was
-  // handed, which is no owner of what it answers.
+  // handed, which is no owner of what it answers.  So a choice of calls may answer a view on one
+  // path and a record of its own on another: it is bound to a view local, and the member is a copy
+  // of that, as `k = if …; (k, 1)` writes it.
   if !direct && len(el_types::deps(b)) > 0 {
-    return null;
+    if !(held_record || el_convert::struct_enum(b)) || el_types::type_owns(e, x.tp, []) || !ends_in_calls(e, x.code) {
+      return null;
+    }
+    k = el_vars::create_unique(vars, "__tuple_src", x.tp);
+    el_vars::set_defined(vars, k);
+    copy = tuple_member_copy(e, vars, ex(ir::NdVar { n: k }, x.tp));
+    if copy == null {
+      return null;
+    }
+    made = match copy!.code { NdBlock { block } => block[0].operators, _ => [] };
+    return ex(el_ir::respan(x.code, el_ir::v_block([el_ir::v_set(k, ux)] + made, copy!.tp, "tuple_member_copy")), copy!.tp);
   }
   own = el_types::without_deps(x.tp);
   // The bind below copies a record a call only hands back; a keyed collection is copied here, as
@@ -514,6 +526,42 @@ pub fn hold_unowned_members(e: el::El, vars: el_vars::Vars, x: Ex, nested: boole
   w = el_vars::work_ref_p2(vars, own);
   member = el_types::with_deps(own, [w]);
   ex(el_ir::respan(x.code, el_ir::v_block([el_ir::v_set(w, ux), ir::NdVar { n: w }], member, "tuple_member_copy")), member)
+}
+
+// port: ends_in_calls
+// Is `v` a branch whose every arm ends in a call, a record written out, or null?  What its type
+// names is then what the calls were handed.  An arm that ends in a local names an owner.
+fn ends_in_calls(e: el::El, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdNull => true,
+    NdCallRef { args: _ } => true,
+    NdCall { def_nr: d, args } => binds::is_loft_defined(el::def(e, d), el::body(e, d)) || (len(args) == 0 && el::def(e, d).name == "OpNullRefSentinel"),
+    NdIf { t, f } => ends_in_calls(e, t) && ends_in_calls(e, f),
+    NdInsert { items } => len(items) > 0 && ends_in_calls(e, el_ir::last(items)),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      // A record written out; a call bound to the buffer its arm was given, or copied out.
+      if block[0].name == "Object" || block[0].name == "join-arm-owner" || block[0].name == "materialized_view_return" {
+        return true;
+      }
+      // `a ?? b`: the temporary that holds `a`, or `b`.
+      if block[0].name == "ncc" {
+        return len(ops) == 2 && discharged_calls(e, ops[0]!, ops[1]!);
+      }
+      len(ops) > 0 && ends_in_calls(e, el_ir::last(ops))
+    },
+    _ => false
+  }
+}
+
+fn discharged_calls(e: el::El, bind: ir::Node, choice: ir::Node) -> boolean {
+  match bind {
+    NdSet { var: held, inner: a } => match choice {
+      NdIf { t, f } => (match el_ir::unspan(t) { NdVar { n } => n == held, _ => false }) && ends_in_calls(e, a) && ends_in_calls(e, f),
+      _ => false
+    },
+    _ => false
+  }
 }
 
 // port: brings_an_unowned_value
@@ -3604,7 +3652,19 @@ fn copy_source_in(e: el::El, ops: vector<ir::Node>) -> ir::Node? {
 pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
   match el_ir::unspan(val) {
     NdBlock { block: b } => if b[0].name == "tuple_member_copy" || b[0].name == "tuple_member_move" || b[0].name == "yield_copy" {
-      copy_source_in(e, b[0].operators)
+      copied = copy_source_in(e, b[0].operators);
+      if copied == null {
+        return null;
+      }
+      // A source bound in the block itself (`{ k = if c { f(x) } else { x }; … }`) is what it was
+      // bound to: the block goes, and the bind with it.
+      match el_ir::unspan(copied!) {
+        NdVar { n: k } => match el_ir::unspan(b[0].operators[0]!) {
+          NdSet { var: bound, inner: made } => if k == bound { made } else { copied },
+          _ => copied
+        },
+        _ => copied
+      }
     } else {
       null
     },
