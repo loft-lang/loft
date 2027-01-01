@@ -1,0 +1,165 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @F2 — `absence-lost`: a null test or a `??` behind a chain whose `?` answered the absence before
+// it (`@FR-N-Chain`, loft#3678).
+use diagnostics;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_types;
+use el_ex_base;
+use el_ex_null;
+
+// `Parser::chain_read`: the `?`s inside the chain `n`, first to last; none where nothing stands behind the last one.  An
+// index and a `!` have an absence of their own, so what stands before them is no matter.
+pub fn links(e: el::El, n: integer) -> vector<integer> {
+  found: vector<integer> = [];
+  if e.first_pass { return found; }
+  cur: integer? = n;
+  behind = false;
+  #ends "each round takes the node a step stands on, and the syntax is a finite tree"
+  while cur != null {
+    cur = match e.p.nodes[cur!] {
+      SMember { e: on } => { behind = true; on },
+      STupleGet { e: on } => { behind = true; on },
+      SPostfix { at, op, e: on } => {
+        if op != "?" || !behind { return found; }
+        found = [at] + found;
+        on
+      },
+      _ => { return found; }
+    };
+  }
+  found
+}
+
+// `Parser::warn_absence_lost`: the chain `n`, read as `x`, stands on one side of `op` and `other` on the other side.
+pub fn lost(
+  e: el::El,
+  op: text,
+  n: integer,
+  marks: vector<integer>,
+  x: el_ex_base::Ex,
+  other: integer
+) {
+  if len(marks) == 0 || x.tp is TyOptional || el_types::is_unknown(x.tp) { return; }
+  if x.tp is TyVoid || x.tp is TyNever || x.tp is TyNull { return; }
+  if match el_ir::unspan(x.code) {
+    NdCall { def_nr } => (el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyOptional, _ => false
+  } { return; }
+  if op == "??" && gives_the_same(e, n, x.tp, other) { return; }
+  from = el_ex_null::node_start(e, n);
+  mark = marks[-1]!;
+  absent = el_ex_null::source_between(e, from, mark);
+  where = if absent == "a value" { "where the value before it is absent" } else {
+    "where `{absent}` is absent"
+  };
+  without = "";
+  for i in 0..=len(marks) {
+    a = if i == 0 { from } else { marks[i - 1]! + 1 };
+    part = if i == len(marks) { to_the_end(e, a, el::past_node(e, n) - 1) } else {
+      el_ex_null::source_between(e, a, marks[i]!)
+    };
+    if part == "a value" {
+      without = ""; break;
+    }
+    without += part;
+  }
+  dflt = if op != "??" { "" } else {
+    to_the_end(e, other, el::past_node(e, other) - 1, whole: true)
+  };
+  written = if dflt == "a value" { "" } else { dflt };
+  sees = if op != "??" { "this test never sees that it is" } else if written == "" {
+    "this `??` is not reached"
+  } else { "this `?? {written}` is not reached" };
+  cure = if without == "" || (op == "??" && written == "") { "leave that `?` out" } else if op == "??" {
+    "write `{without} ?? {written}`"
+  } else { "write `{without} {op} null`" };
+  el::diag_warn(
+    e,
+    "absence-lost",
+    mark,
+    "This `?` gives an empty value {where}, so {sees} — {cure}"
+  );
+  diagnostics::fix_last(
+    e.diags,
+    cure,
+    "an absent value should be seen here",
+    "null coalescing · @F2"
+  );
+}
+
+// The program's text from token `a` (from the start of the node `a` where `whole`) up to the end of token `b`, where they
+// stand on one line.
+fn to_the_end(e: el::El, a: integer, b: integer, whole: boolean = false) -> text {
+  from = if whole { el_ex_null::node_start(e, a) } else { a };
+  l = e.p.line[from] ?? 0;
+  c1 = e.p.col[from] ?? 0;
+  c2 = e.p.ecol[b] ?? 0;
+  if l < 1 || l != (e.p.eline[b] ?? 0) || l > len(e.lines) || c1 < 1 || c2 < c1 {
+    return "a value";
+  }
+  e.lines[l - 1]![c1 - 1..c2 - 1].trim()
+}
+
+// Is `other` what the chain `n` gives for an absent value anyway: the default its field declares, or its type's?
+fn gives_the_same(e: el::El, n: integer, tp: ir::TypeT, other: integer) -> boolean {
+  gives = match e.p.nodes[n] {
+    SMember { call } => if call || e.read_record < 0 { ir::NdNull } else {
+      el_ir::unspan(el::def(e, e.read_record).attributes[e.read_member]!.value[0] ?? ir::NdNull)
+    },
+    _ => ir::NdNull
+  };
+  base = el_types::base(tp);
+  match gives {
+    NdNull => {},
+    NdInt { n: v } => { return number(e, other) == v as float; },
+    NdLong { n: v } => { return number(e, other) == v as float?; },
+    NdFloat { f } => { return number(e, other) == f; },
+    NdSingle { f } => { return number(e, other) == f as float; },
+    NdBoolean { b } => {
+      return match e.p.nodes[other] {
+        SBool { b: o } => o == b, _ => false
+      };
+    },
+    NdText { s } => {
+      return match e.p.nodes[other] {
+        SText { s: o } => o == s, _ => false
+      };
+    },
+    _ => { return false; }
+  }
+  match base {
+    TyInteger => number(e, other) == 0.0,
+    TyFloat => number(e, other) == 0.0,
+    TySingle => number(e, other) == 0.0,
+    TyText => match e.p.nodes[other] {
+      SText { s: o } => o == "", _ => false
+    },
+    TyBoolean => match e.p.nodes[other] {
+      SBool { b: o } => !o, _ => false
+    },
+    TyEnum { n: en, is_ref } => !is_ref && match e.p.nodes[other] {
+      SName { name, member } => (if member != "" { member } else { name }) == (
+        el::def(e, en).attributes[0].name ?? ""
+      ), _ => false
+    },
+    TyReference => match e.p.nodes[other] {
+      SStructLit { fields } => len(fields) == 0, _ => false
+    },
+    _ => match e.p.nodes[other] {
+      SVecLit { items } => len(items) == 0, _ => false
+    }
+  }
+}
+
+fn number(e: el::El, n: integer) -> float? {
+  match e.p.nodes[n] {
+    SInt { v } => v as float,
+    SFloat { v } => v,
+    SSingle { v } => v as float,
+    _ => null
+  }
+}

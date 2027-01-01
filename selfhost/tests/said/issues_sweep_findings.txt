@@ -309,6 +309,7 @@ pub fn test() {
 
 fn main() { test(); }
 --- run 0
+Warning[self-assign]: `x` is assigned to itself, which changes nothing at issue_330_degenerate_self_assignment.loft:4:9
 === issue_330_self_reading_literal_reassignment
 struct S { v: integer }
 fn run() -> integer {

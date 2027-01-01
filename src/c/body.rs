@@ -5166,8 +5166,7 @@ impl FnWriter<'_> {
             && matches!(a[0].unspan(), Value::Call(conv, b) if b.len() == 1
                 && named(*conv, "OpConvBoolFromRef")
                 && matches!(b[0].unspan(), Value::Var(v) if *v == ncr)));
-        let panics =
-            matches!(Self::arm_value(hit).unspan(), Value::Call(p, _) if named(*p, "n_panic"));
+        let panics = matches!(Self::arm_value(hit).unspan(), Value::Call(p, _) if super::runtime_name(data, *p) == "n_panic");
         let nothing_else = matches!(Self::arm_value(miss).unspan(), Value::Null)
             || matches!(miss.unspan(), Value::Block(b) if b.operators.iter().all(|o| matches!(o.unspan(), Value::Line(_))));
         tests_null && panics && nothing_else

@@ -2369,13 +2369,14 @@ pub fn tuple_def_of(e: el::El, elems: vector<ir::TypeT>) -> integer {
   el::def_nr(e, tuple_name(e, elems))
 }
 
-// An iterator element this port carries: a plain scalar (no narrow width), a plain enum, a text, a
-// record, a vector, or a tuple of plain scalars, texts and records.
+// An iterator element this port carries: a scalar, an enum, a text, a record, a collection, a
+// function, or a tuple of those but the function, tuples inside it included.
 pub fn carried_step(t: ir::TypeT) -> boolean {
   match t {
     TyTuple { elems } => {
+      // (A function inside the tuple is not carried: its closure would need an owner of its own.)
       for m in elems {
-        if tuple_member(m) == "" && !(m is TyInteger) && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) && !(m is TyVector) && !(m is TyHash) && !(m is TySorted) && !(m is TyIndex) && !(m is TyRadix) && !(m is TyTrie) {
+        if (base(m) is TyFunction) || !carried_step(m) {
           return false;
         }
       }
@@ -3211,22 +3212,37 @@ fn fill_enum_instance(e: el::El, template: integer, d: integer, bindings: vector
   }
 }
 
+// Does a value of this type own or borrow a store: text, a
+// record, a collection, a struct enum, a `&`, through `?` and a nested tuple.  A fn value is not
+// one: a tuple of fns and scalars keeps the bare tuple ABI.
+pub fn has_lifetime_concern(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner } => has_lifetime_concern(inner),
+    TyText { dep: _ } => true,
+    TyReference { n: _, dep: _ } => true,
+    TyVector { inner: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    TySorted { n: _ } => true,
+    TyHash { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    TyRefVar { inner: _ } => true,
+    TyTuple { elems } => len([for m in elems if has_lifetime_concern(m) { 1 }]) > 0,
+    _ => false
+  }
+}
+
 // `boxed_tuple_return` for a function TYPE's result (`parse_type_full`'s `-> τ`): a tuple whose
 // members carry a lifetime is the synthetic `__tuple<…>` record; a tuple of plain values, one a
 // type variable shapes, and one with a member not resolved yet stay the tuple they are.
 fn boxed_fn_result(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => {
-      concern = false;
-      for m in elems {
-        b = base(m);
-        if type_var(e, b) >= 0 {
-          return t;
-        }
-        if b is TyText || b is TyReference || b is TyVector || b is TyHash || b is TySorted || b is TyIndex || (b is TyEnum && struct_enum_def(b) >= 0) {
-          concern = true;
-        }
+      if len([for m in elems if type_var(e, base(m)) >= 0 { 1 }]) > 0 {
+        return t;
       }
+      concern = len([for m in elems if has_lifetime_concern(m) { 1 }]) > 0;
       td = if concern { tuple_def(e, [for m in elems { without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
       if td < 0 { t } else { ir::TyReference { n: td, dep: [] } }
     },

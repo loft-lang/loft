@@ -327,6 +327,48 @@ fn repl_at_frame_evaluates_struct_frame() {
     );
 }
 
+/// `@FR-F-Std`, `@FR-F-Visible` — every local that holds a value of the program's own types is at hand in the
+/// session, since the session reads in the scope the program was declared in: a parameter, a
+/// record read out of one, a list, a list a function answers of its argument, an enum.
+#[test]
+fn every_local_of_the_programs_own_types_seeds() {
+    let mut p = repl();
+    let hits = run_with_breakpoint(
+        &mut p,
+        &[
+            "struct Point { x: integer, y: integer }",
+            "enum Mood { Calm, Loud }",
+            "struct Shape { at: Point, m: Mood }",
+            "fn points(v: vector<Point>) -> vector<Point> { v }",
+            "fn look(s: Shape, v: vector<Point>) -> integer {\n  q = s;\n  a = s.at;\n  l = points(v);\n  m = s.m;\n  \
+             n = if m == Loud { 1 } else { 0 };\n  q.at.x + a.y + len(l) + n\n}",
+        ],
+        "look(Shape { at: Point { x: 3, y: 4 }, m: Loud }, [Point { x: 5, y: 6 }])",
+        "look",
+        7,
+    );
+    let hit = hits[0].clone();
+    let mut s = ReplSession::from_parser(p);
+    s.seed_frame(&hit);
+    for cond in [
+        "s.at.x == 3",
+        "q.at.y == 4",
+        "a.y == 4",
+        "v[0]!.x == 5",
+        "l[0]!.y == 6",
+        "m == Loud",
+        "n == 1",
+    ] {
+        assert!(
+            matches!(
+                s.eval(&format!("assert({cond}, \"at the stop\")")),
+                Eval::Ran
+            ),
+            "{cond} at the stop: {hit:?}"
+        );
+    }
+}
+
 /// @PLN16 E — conditional / test breakpoint: a condition evaluated against each
 /// captured frame selects which hits to keep ("break when `n > 1`").
 #[test]

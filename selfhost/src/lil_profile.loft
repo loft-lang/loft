@@ -466,13 +466,13 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer, t: Tot
 
 // ── Names ──
 
-// A function as its author wrote it: `name`, or `Type.name` of a method.
+// A function as its author wrote it: `name`, or `Type.name` of a method; an instance as its template.
 fn function_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) {
     return "<worker>";
   }
   n = b.data.definitions[d]!.name;
-  if n.starts_with("n_") || n.starts_with("t_") { ir::reader_name_of_key(n) } else { n }
+  if n.starts_with("n_") || n.starts_with("t_") || n.starts_with("i_") { ir::reader_name_of_key(n) } else { n }
 }
 
 fn function_at(starts: const vector<u32>, b: ir::Bundle, pc: integer) -> integer {

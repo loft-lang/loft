@@ -12,7 +12,6 @@ registered	loft#1817	The port's `bound_op_member` picks among the receiver's ope
 registered	loft#813	The port refuses a method stub at an enum variant binding: nothing answers it, and `instantiate` refuses "a generic body calling a bound's method this binding answers with no builtin".
 registered	@PLN25	The port refuses a method stub at a `__nullable<S>` binding: nothing answers it, and `instantiate` refuses "a generic body calling a bound's method this binding answers with no builtin".
 registered	loft#1033	The port expands a template's `par` loop per instance (`el_par::expand_deferred_par`), so no template worker number is left to retarget.	selfhost/src/el_par.loft
-registered	@FR-F-Std	The port has no par-worker retarget (a template's `par` is expanded per instance); the stdlib-only test on `n_parallel_…` is kept in `el_buffers`.	selfhost/src/el_buffers.loft
 registered	@PLN235	The hidden return buffers of a monomorph's calls are reconciled by the port's `reconcile_monomorph_call_abis`.	selfhost/src/el_ex_base.loft
 registered	loft#2269	The port's `substitute_code` re-resolves only a stub of the variable it substitutes (`stub_call`).	selfhost/src/el_ex_base.loft
 registered	@FR-H-TextReplace	A text field written in a generic releases the text it replaces in the port's `lower_open_field_set`.	selfhost/src/el_ex_name.loft

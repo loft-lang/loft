@@ -24,6 +24,7 @@ use cgen;
 use cgen::(Cx);
 use loop_shape;
 use cgen_fn;
+use cgen_names;
 use cgen_bind;
 use cgen_hoist;
 use cgen_table;
@@ -2230,7 +2231,7 @@ fn calls_bind_lazy(b: ir::Bundle, code: ir::Node) -> boolean {
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
       NdCall { def_nr, args: _ } => {
-        if def_nr >= 0 && def_nr < len(b.data.definitions) && cgen::is_lazy_native(b.data.definitions[def_nr]!.name) {
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && cgen::is_lazy_native(cgen_names::runtime_name(b, def_nr)) {
           hit[0] = true;
         }
       },

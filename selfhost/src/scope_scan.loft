@@ -24,6 +24,7 @@ use scope_scan_set;
 use scope_branches;
 use scope_convert;
 use scope_args;
+use scope_held_places;
 use scope_inline_returns;
 use scope_free_vars;
 use scope_get_free_vars;
@@ -1667,11 +1668,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       scanned = scan(s, b, inner, f);
       lift_preamble = match scanned {
         NdInsert { items } => {
-          first_lift = match items[0] ?? ir::NdNull {
-            NdSet { var } => scope_fn::fn_label(f, var).starts_with("__lift_"),
-            _ => false
-          };
-          first_lift || scope_args::is_null_init_preamble(items, f)
+          scope_held_places::runs_ahead(b, f, items[0] ?? ir::NdNull) || scope_args::is_null_init_preamble(items, f)
         },
         _ => false
       };

@@ -1102,6 +1102,9 @@ pub struct El {
   pub whole_divisions: vector<WholeDivision> = [],
   // A candidate of an operator is being tried (`el_fraction::tried`).
   pub trying_operator: boolean = false,
+  // The field read last: its record and its number (`Parser::member_read`).
+  pub read_record: integer = -1,
+  pub read_member: integer = -1,
   pub compound_checks: vector<CompoundCheck> = [],
   pub key_write_checks: vector<KeyWriteCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],

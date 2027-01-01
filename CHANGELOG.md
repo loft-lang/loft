@@ -32,6 +32,11 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
+the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
+`v[i]?.n ?? return`.  They are told now (`absence-lost`).  Leave the `?` out: the plain `.` carries the absence, so
+`v[i].n ?? 7` gives 7.  No answer changes (#3678).
+
 **A write into a text or a tuple parameter that nothing reads warns.**  `fn log(out: text, line: text) { out += line; }`
 changes nothing for its caller: the parameter is the argument's value.  It is told now (`lost-write`), as for a value struct;
 so is `t.0 = 9` for a tuple.  Declare the parameter `&text` or `&(…)`, or answer the new value.  No answer changes (#3677).
@@ -1352,6 +1357,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
+showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
+
+**A generator left in an inner block runs the drop hooks of what it holds there.**  With `{ s = D { n: 1 }; yield s.n; }
+yield 5;`, leaving the walk at the first `yield` released `s` without its hook; so did a walk inside the generator.  And
+the interpreter now releases a text that such a generator holds in a tuple (loft#3713, loft#3714).
 
 **A call to a library on a server that holds another layout of its types runs in the program.**  Loft warned that the
 call runs in-process, and then stopped with a panic.  `LOFT_REQUIRE_PLACEMENT=1` refuses the program (loft#3608).

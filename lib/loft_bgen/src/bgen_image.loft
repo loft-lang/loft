@@ -516,7 +516,7 @@ fn trace_name_of(d: ir::Definition) -> text {
   if d.def_type != 1 {
     return "";
   }
-  if d.name.starts_with("t_") {
+  if d.name.starts_with("t_") || d.name.starts_with("i_") {
     return ir::reader_name_of_key(d.name);
   }
   if !d.name.starts_with("n_") {
@@ -669,8 +669,12 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
       if end > top {
         top = end;
       }
-      if t is TyText {
-        g.text_locals += [v.stack_pos];
+      match gen_facts::peel(t) {
+        TyText => { g.text_locals += [v.stack_pos]; },
+        TyTuple { elems } => if gen_facts::tuple_owns_text(f, v#index) && !gen_facts::stop_own_slot_off() {
+          bgen_tuple::member_texts(elems, v.stack_pos, g.text_locals);
+        },
+        _ => {}
       }
     }
     // `owned_store_local_slots`: the slots of the stores an abandoned suspended frame frees

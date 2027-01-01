@@ -1,5 +1,7 @@
 # 253 — A file of a `use` cycle builds alone
 
+**The rules that no step may break: [strict-rules.md](strict-rules.md).**
+
 ## Status
 
 Open, [@PLN253](https://github.com/loft-lang/plans/issues/253).  Built in Rust: P0, P2 (behind

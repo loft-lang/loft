@@ -3214,10 +3214,10 @@ impl Parser {
         // to `pre_defs`, freeing the number for the next statement.
         let wrapper = format!("n_repl_{pre_defs}");
         if is_def {
-            self.parse_str(input, "<repl>", false);
+            self.parse_input(input, "<repl>");
         } else {
             let src = format!("fn repl_{pre_defs}() {{\n{input}\n}}");
-            self.parse_str(&src, "<repl>", false);
+            self.parse_input(&src, "<repl>");
         }
         // Only diagnostics this statement produced — `Diagnostics::level` is
         // monotonic, so a prior error would otherwise mask a now-clean parse.
