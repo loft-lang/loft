@@ -359,6 +359,20 @@ static int loft_eh_write_all(loft_cx *cx, int fd, const char *p, size_t n) {
  * as it liked.  `cx->eh_by` is when the message being read must be whole; 0 outside one. */
 #define LOFT_EH_MESSAGE_US 5000000
 
+/* The program ends behind what it just wrote to `fd`: the peer is told that nothing follows, and has a
+ * second to read it and close.  Windows resets the connections of a process that ends, and a reset takes
+ * away what the peer has not read yet. */
+static void loft_eh_read_before_the_end(loft_cx *cx, int fd) {
+    if (fd < 0) return;
+    loft_word by = loft_now_us(cx) + 1000000;
+    char rest[256];
+    loft_sock_end_write(cx, fd);
+    for (loft_word left = 1000000; left > 0; left = by - loft_now_us(cx)) {
+        loft_pollfd p = { fd, POLLIN, 0 };
+        if (loft_sock_poll(cx, &p, 1, (int) (left / 1000) + 1) > 0 && loft_sock_recv(cx, fd, rest, sizeof rest, 0) <= 0) return;
+    }
+}
+
 /* Exactly `n` bytes, within the socket's read timeout and the message's budget, or 0. */
 static int loft_eh_read_exact(loft_cx *cx, int fd, void *buf, size_t n) {
     int prof = loft_net_prof_enabled();
@@ -1176,6 +1190,7 @@ static void loft_ehk_debug(loft_cx *cx, size_t cid, const char *cmd, size_t n) {
     if (loft_eh_debug_dispatch(cx, cmd, n, &r)) loft_ehk_deliver(cx, cid, r.p, r.len, 0);
     free(r.p);
     if (loft_eh_quit) {
+        if (cid < loft_ehk.nconns) loft_eh_read_before_the_end(cx, loft_ehk.conns[cid].fd);
         fflush(0);
         LOFT_EXIT(0);
     }
@@ -1634,6 +1649,7 @@ static void loft_ehc_pump_ctl(loft_cx *cx) {
                 if (!loft_eh_live_take(cx, (loft_word) i, cmd, n) && loft_eh_debug_dispatch(cx, cmd, n, &r)) loft_eh_write_frame(cx, loft_ehc.ctl_conns[i], 1, r.p, r.len, 0);
                 free(r.p);
                 if (loft_eh_quit) {
+                    loft_eh_read_before_the_end(cx, loft_ehc.ctl_conns[i]);
                     fflush(0);
                     LOFT_EXIT(0);
                 }
