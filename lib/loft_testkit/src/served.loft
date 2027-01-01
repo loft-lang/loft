@@ -67,12 +67,13 @@ s.serve_forever()
 
 pub struct Case { pub out: text, pub err: text, pub seen: vector<text> }
 
-pub fn made(program: text, wrote: text) -> text {
+// `names` are the shell's, and hold for the writing alone.
+pub fn made(program: text, wrote: text, names: text = ":") -> text {
   d = "{temp_dir() ?? "."}/loft-https-{now()}-{ticks()}";
   assert(mkdir_all(d).ok(), d);
   _ = file("{d}/p.loft").write(program);
   _ = file("{d}/server.py").write(SERVER);
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cd \"$1\" && unset BASE && \"$2\" --no-warnings --lib \"$3\" p.loft", "sh", d, said::beside(), "{top()}/lib"])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cd \"$1\" && unset BASE && {names} && \"$2\" --no-warnings --lib \"$3\" p.loft", "sh", d, said::beside(), "{top()}/lib"])}";
   r = c.run(timeout: 250000);
   assert(r.stdout.contains(wrote), "{r.stdout}{r.stderr}");
   d
