@@ -7,13 +7,15 @@
 //
 // VARIED: what such a step looks up — the wrapper type of an item that may be absent, the functions
 // of one name on the variants of an enum, the function a tuple is handed to (one, and one of two of
-// that name), the function a loop's cursor is handed on to, the interface another one extends.
-// HELD: the library is used whole, by `use`, and everything but the five answers is its own.
+// that name), the function a loop's cursor is handed on to, the interface another one extends, the
+// member a default calls.
+// HELD: the library is used whole, by `use`, and everything but the six answers is its own.
 // Values hand-computed; each is what the same text answers in the program's own file.
 //
 // @ARGS: --lib rules/calls/F-Order
-// @falsified-at: eae5f7867a — `shelf` answers `3 1 null`, and the other four are refused.
-//   CHANNEL: the assert on `shelf`; the refusals at compile, on both backends.
+// @falsified-at: eae5f7867a — `shelf` answers `3 1 null` on both backends; `defaulted` answers `by null` on
+//   the interpreter and does not compile on native; the other four are refused.
+//   CHANNEL: the asserts on those two; the refusals at compile, on both backends.
 //   WITNESS: the text of each answer.
 use f_order_answers_lib as part;
 
@@ -40,4 +42,9 @@ fn a_loop_ended_by_a_function_it_calls() {
 #test
 fn an_interface_above_the_one_it_extends() {
   assert_eq(part::bounded(), "c3:6", "a member of each");
+}
+
+#test
+fn a_default_that_calls_a_member_of_the_type() {
+  assert_eq(part::defaulted(), "by z", "the type's own member");
 }

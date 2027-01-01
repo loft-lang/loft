@@ -569,7 +569,12 @@ pub fn rebuild_stale(e: el::El) {
     if !has_body(e, st.g) {
       el::refuse(e, "a generic instance whose template has no second-pass body");
     } else {
+      // (Every file is read by now: the instance is filled as it would have been the first time, in
+      // the file that asked for it.)
+      here = e.source;
+      e.source = el::def(e, st.d).source;
       _ = fill_all(e, st.d, st.g, st.holders, st.bounds);
+      e.source = here;
     }
   }
 }

@@ -86,3 +86,18 @@ fn label(self: Crate) -> text { "c{self.n}" }
 fn size(self: Crate) -> integer { self.n * 2 }
 
 pub fn bounded() -> text { both(Crate { n: 3 }) }
+
+// A default of an interface declared below the function that reaches it, which calls a member the
+// type has of its own.
+struct Named { name: text }
+
+fn called(self: const Named) -> text { self.name }
+
+fn told<T: Telling>(x: const T) -> text { x.told_by() }
+
+pub fn defaulted() -> text { told(Named { name: "z" }) }
+
+interface Telling {
+  fn called(self: const Self) -> text;
+  fn told_by(self: const Self) -> text { "by {self.called()}" }
+}
