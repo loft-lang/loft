@@ -91,6 +91,8 @@ fn test_vector_generics() {
 //   Walkable   — the method `children() -> vector<Self>`.  The standard library's
 //                `tree_walk` is bounded by it, so defining `children` on your own
 //                type gets you a breadth-first walk without writing one
+//   Steps      — `operator next`: `for x in c` and `c#next` over your own iterator type;
+//                the type of its items is `T.Item`
 //
 // Reach for `Ordered + Addable` when you want `+` and a comparison.
 //
@@ -151,9 +153,9 @@ fn test_combined_bounds() {
 //   Numeric      operator times(self: T, other: T) -> T           (`*`)
 //                operator negate(self: T) -> T                    (unary `-`)
 //   Scalable     fn scale(self: T, factor: integer) -> integer
-//   Printable    every scalar, struct, enum and vector has it structurally (`"{x}"` and
-//                `"{x:j}"`) — a `hash` or a `sorted` does not; `operator to_text(self: T)
-//                -> text` replaces the `"{x}"` and `x as text` form, never `"{x:j}"`
+//   Printable    every type that `"{x}"` can print has it: scalars, structs, enums, tuples
+//                and collections; `operator to_text(self: T) -> text` replaces the
+//                `"{x}"` and `x as text` form, never `"{x:j}"`
 //   Walkable     fn children(self: T) -> vector<T>
 //
 // `compare` answers `Less`, `Equal` or `Greater`, and `a <=> b` is that answer; every
