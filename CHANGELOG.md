@@ -1200,6 +1200,11 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**`is` tests a field.**  `a is Val { v: 3 }` asks for the variant and the value in it, with any pattern a `match` takes
+for a field: a range, `1 | 2`, `null`, a variant, a record, a list.  A field named alone is still bound, so
+`if s is Rect { width, height: 3.0..9.0 } { … }` binds the width where the height is in the range.  Without a field
+named alone the test is a `boolean` like any other, beside `and`, `or` and `!`.
+
 **A tuple prints the way you write it.**  `"{t}"` gives `(1,"a")`, also inside a list, a struct and another tuple, and
 where it was refused before.  `"{t:j}"` still writes the object `{"_0":1,"_1":"a"}`.  The text reads back:
 `s as (integer, text)`, `s as vector<(integer, text)>`, and a struct with a tuple field (#3320).

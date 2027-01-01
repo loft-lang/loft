@@ -68,6 +68,24 @@ fn test_is_inside_a_loop_sums_one_variant() {
   assert(total == 4.0, "the filter binds the radius for the body");
 }
 
+fn widths(shape: Shape) -> float {
+  area = 0.0;
+  unit = Circle { radius: 1.0 };
+  assert(unit is Circle { radius: 1.0 });           // the variant, and the value in it
+  assert(shape is not Rect { width: 0.0..1.0 });
+  if shape is Rect { width, height: 3.0..9.0 } {    // `width` bound, `height` tested
+    area = width;
+  }
+  area
+}
+
+#test
+fn test_a_field_is_tested() {
+  assert(widths(Rect { width: 2.0, height: 3.0 }) == 2.0, "the height is in the range");
+  assert(widths(Rect { width: 2.0, height: 9.0 }) == 0.0, "the end of the range is left out");
+  assert(widths(Circle { radius: 3.0 }) == 0.0, "a Circle is no Rect");
+}
+
 enum Solid { Dot, Pin, Ball { r: float }, Orb { r: float } }
 
 fn round_radius(s: Solid) -> float {
