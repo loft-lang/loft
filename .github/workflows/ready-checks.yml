@@ -570,7 +570,7 @@ jobs:
       # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
       # where a CI run builds its own.
       CI: ''
-      PACKAGES: ca-certificates gcc git jq libc6-dev make python3
+      PACKAGES: ca-certificates curl gcc git jq libc6-dev make python3 unzip
     steps:
       # The mirror gives these 96 MB in two seconds or in seven minutes.  They are kept under the
       # list of files apt asks for, so a newer version of one is fetched and kept anew.

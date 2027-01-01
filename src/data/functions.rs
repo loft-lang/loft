@@ -1864,6 +1864,8 @@ mod key_decoder_tests {
         assert_eq!(def_named("t_11main_vector_len"), "len");
         assert_eq!(def_named("f_10Rock#Paper_beat"), "beat");
         assert_eq!(def_named("n_plain"), "plain");
+        assert_eq!(def_named("i_8integer@_n_pick"), "pick");
+        assert_eq!(def_named("i_10integer@tl_n_pick@st1"), "pick");
         assert!(Data::split_key("n_plain").is_none());
         assert!(Data::split_key("t_x_nolen").is_none());
         assert!(Data::split_key("t_9short_x").is_none());

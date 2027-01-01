@@ -721,7 +721,12 @@ pub fn instance_name(e: el::El, d: integer, b: Binding, open: boolean = false) -
   // `instance_key`: a library's template names its library (`@<library>`) — a template's name
   // is unique only within its source, the instance lookup program-wide (loft#2435).
   src = el::def(e, d).source;
-  if src != el::STD_SOURCE && src != el::MAIN_SOURCE {
+  if src == el::MAIN_SOURCE {
+    // A program may take a name the library keeps private (`@FR-F-Std`).
+    if el::source_nr(e, el::STD_SOURCE, el::def(e, d).name) >= 0 {
+      spelling = "{spelling}@";
+    }
+  } else if src != el::STD_SOURCE {
     spelling = "{spelling}@{el::source_label(e, src)}";
   }
   "i_{len(spelling)}{spelling}_{el::def(e, d).name}"
