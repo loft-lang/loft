@@ -23,6 +23,7 @@
 
 mod captures;
 mod list_forms;
+mod sorts;
 mod tuple_writes;
 
 use super::{Data, DefType, Parser, Type, Value, v_block, v_if, v_set};
@@ -186,6 +187,7 @@ enum Move {
     Insert,
     Remove,
     Reverse,
+    Sort,
 }
 
 /// A parameter of a callee through which it reaches the followed place.
@@ -260,6 +262,20 @@ impl Effect {
 
 pub(super) type Stopped = &'static str;
 
+/// Has `code` a part that runs under a condition or more than once?  (A function value's record is
+/// made under a test of the compiler's own.)
+fn may_not_run(code: &Value) -> bool {
+    match code.unspan() {
+        Value::If(..) | Value::Loop(_) => true,
+        Value::Block(b) if b.name == "fn_ref_with_closure" => false,
+        code => {
+            let mut found = false;
+            code.for_each_child(&mut |c| found = found || may_not_run(c));
+            found
+        }
+    }
+}
+
 /// The kinds of move that reach a place.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[expect(
@@ -270,6 +286,7 @@ pub(super) struct Kinds {
     pub(super) insert: bool,
     pub(super) remove: bool,
     pub(super) reverse: bool,
+    pub(super) sort: bool,
     pub(super) renew: bool,
     /// More than one of them, or one that may be made more than once.
     pub(super) again: bool,
@@ -277,7 +294,7 @@ pub(super) struct Kinds {
 
 impl Kinds {
     pub(super) fn is_none(self) -> bool {
-        !(self.insert || self.remove || self.reverse || self.renew)
+        !(self.insert || self.remove || self.reverse || self.sort || self.renew)
     }
 
     fn join(&mut self, o: Kinds) {
@@ -285,6 +302,7 @@ impl Kinds {
         self.insert |= o.insert;
         self.remove |= o.remove;
         self.reverse |= o.reverse;
+        self.sort |= o.sort;
         self.renew |= o.renew;
     }
 }
@@ -862,9 +880,14 @@ impl Parser {
                     self.list_event(vars, args.first(), follow, body, moved(Move::Reverse))
                 }
                 "OpCopyRecord" => self.list_event(vars, args.get(1), follow, body, renewed),
-                "OpSortVector" => self.list_event(vars, args.first(), follow, body, |_, _| {
-                    Event::Unknown("a sort")
-                }),
+                "OpSortVector" if self.sorted_type(row_of(args)).is_none() => {
+                    self.list_event(vars, args.first(), follow, body, |_, _| {
+                        Event::Unknown("a sort of elements of another type")
+                    })
+                }
+                "OpSortVector" => {
+                    self.list_event(vars, args.first(), follow, body, moved(Move::Sort))
+                }
                 "OpRemove" => self.list_event(vars, args.get(1), follow, body, |_, _| {
                     Event::Unknown("a walk's own removal")
                 }),
@@ -904,6 +927,9 @@ impl Parser {
         let native = data.is_native_callee(d);
         if native && crate::shared_call::pure_native(data, d) {
             return Event::None;
+        }
+        if sorts::is_sort(data, d) {
+            return self.sort_event(vars, d, args, follow, body);
         }
         let params = def_body.variables.arguments();
         let mut handed: Vec<Handed> = Vec::new();
@@ -1210,7 +1236,7 @@ impl Parser {
         let mut out = Effect::default();
         let mut stopped = None;
         // Under a condition it may not run at all.
-        let runs = !code.any_node(&mut |n| matches!(n, Value::If(..) | Value::Loop(_)));
+        let runs = !may_not_run(code);
         let number = |v: &Value| match v.unspan() {
             Value::Int(k) => Some(*k),
             Value::Var(v) => body.numbers.get(v).copied(),
@@ -1253,6 +1279,7 @@ impl Parser {
                             insert: how == Move::Insert,
                             remove: how == Move::Remove,
                             reverse: how == Move::Reverse,
+                            sort: how == Move::Sort,
                             ..Kinds::default()
                         },
                     });
@@ -1312,6 +1339,17 @@ impl Parser {
         if matches!(def_body.code.unspan(), Value::Null) {
             let out = self.placed_effect(d, &given.numbers, handed)?;
             return Self::answer_beside_a_move(def, handed).map(|()| out);
+        }
+        if sorts::is_sort(&self.data, d) && !def_body.variables.done {
+            return Ok(Effect {
+                moves: true,
+                shifts: 1,
+                kinds: Kinds {
+                    sort: true,
+                    ..Kinds::default()
+                },
+                ..Effect::default()
+            });
         }
         let mut out = Effect::default();
         let mut facts = None;
@@ -1416,7 +1454,7 @@ impl Parser {
         let answer = match &event {
             Event::Move(how, _, conds) if open(conds) => match how {
                 Move::Remove => Type::Boolean,
-                Move::Insert | Move::Reverse => Type::Void,
+                Move::Insert | Move::Reverse | Move::Sort => Type::Void,
             },
             Event::Renew(conds) if open(conds) => Type::Void,
             Event::Call(d, handed) if handed.iter().any(|h| open(&h.conds)) => {
@@ -1572,6 +1610,11 @@ impl Parser {
                 let Some(index) = follow.levels[level].index else {
                     return;
                 };
+                if how == Move::Sort {
+                    let sort = std::mem::replace(code, Value::Null);
+                    *code = self.count_before_sort(sort, index, &conds, ops);
+                    return;
+                }
                 let gone = below_level(follow, level);
                 *code = move_with_fix_up(
                     std::mem::replace(code, Value::Null),
@@ -1773,7 +1816,6 @@ impl Parser {
         );
         let base = self.followed_forms.base(d);
         self.followed_forms.of.insert(form, base);
-        let writer = self.followed_forms.writer.take();
         let by_ref = Type::RefVar(Box::new(I32.clone()));
         let first = written_params(self.data.def(form));
         let mut at = first;
@@ -1795,6 +1837,16 @@ impl Parser {
             .collect();
         let mut vars = self.data.body(form).variables.clone();
         let mut code = self.data.body(form).code.clone();
+        if sorts::is_sort(&self.data, d)
+            && let Some(Some(index)) = given.first()
+        {
+            if !self.count_in_sort(d, &vars, &mut code, *index) {
+                note_unwritten(&vars, "a sort of another shape");
+            }
+            self.data.bodies[form as usize].code = code;
+            return form;
+        }
+        let writer = self.followed_forms.writer.take();
         let mut body = self.body_facts(&vars, &code);
         body.functions =
             given_functions(&vars.arguments(), &functions[..functions.len().min(first)]);
@@ -1884,6 +1936,7 @@ impl Parser {
                             "OpInsertVector"
                                 | "OpRemoveVector"
                                 | "OpReverseVector"
+                                | "OpSortVector"
                                 | "OpClearVector"
                                 | "OpCopyRecord"
                         );

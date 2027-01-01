@@ -153,6 +153,7 @@ pub const EV_REMOVE = 3;
 pub const EV_REVERSE = 4;
 pub const EV_RENEW = 5;
 pub const EV_CALL = 6;
+pub const EV_SORT = 7;
 
 // What one node does to a followed place: `EV_UNKNOWN` with the reason, a move of the list of level `level`, a
 // new record over one the place lies in, or a call of `d` that reaches it.
@@ -181,6 +182,7 @@ pub struct FollowEffect {
   pub insert: boolean,
   pub remove: boolean,
   pub reverse: boolean,
+  pub sort: boolean,
   pub renew: boolean,
   // More than one of them, or one that may be made more than once.
   pub again: boolean
@@ -190,16 +192,16 @@ pub fn no_effect() -> FollowEffect {
   FollowEffect { why: "" }
 }
 
-fn moves_nothing(x: FollowEffect) -> boolean {
-  !(x.insert || x.remove || x.reverse || x.renew)
+pub fn moves_nothing(x: FollowEffect) -> boolean {
+  !(x.insert || x.remove || x.reverse || x.sort || x.renew)
 }
 
 pub fn only_inserts(x: FollowEffect) -> boolean {
-  x.insert && !(x.remove || x.reverse || x.renew)
+  x.insert && !(x.remove || x.reverse || x.sort || x.renew)
 }
 
 pub fn one_removal(x: FollowEffect) -> boolean {
-  x.remove && !(x.insert || x.reverse || x.renew || x.again)
+  x.remove && !(x.insert || x.reverse || x.sort || x.renew || x.again)
 }
 
 pub fn write_is_lost(x: FollowEffect) -> boolean {
@@ -215,6 +217,7 @@ pub fn join_effect(x: FollowEffect, o: FollowEffect) {
   x.insert = x.insert || o.insert;
   x.remove = x.remove || o.remove;
   x.reverse = x.reverse || o.reverse;
+  x.sort = x.sort || o.sort;
   x.renew = x.renew || o.renew;
   x.moves = x.moves || o.moves;
   x.ends = x.ends || o.ends;
@@ -714,7 +717,6 @@ fn list_meets(e: el::El, f: ir::Function, list: ir::Node, follow: el_walk_rec::F
 }
 
 const DOES_RENEW = 100;
-const DOES_SORT = 101;
 const DOES_WALK_REMOVAL = 102;
 const DOES_CHANGE = 103;
 
@@ -730,8 +732,8 @@ fn list_event(e: el::El, f: ir::Function, args: vector<ir::Node>, at: integer, h
   if m.kind == NOT_KNOWN {
     return stops("a list by an unknown name");
   }
-  if how == DOES_SORT {
-    return stops("a sort");
+  if how == EV_SORT && sorted_type(e, row_of(args)) == null {
+    return stops("a sort of elements of another type");
   }
   if how == DOES_WALK_REMOVAL {
     return stops("a walk's own removal");
@@ -808,7 +810,7 @@ pub fn event_of(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::Fo
         "OpRemoveVector" => list_event(e, f, args, 0, EV_REMOVE, follow, body),
         "OpReverseVector" => list_event(e, f, args, 0, EV_REVERSE, follow, body),
         "OpCopyRecord" => list_event(e, f, args, 1, DOES_RENEW, follow, body),
-        "OpSortVector" => list_event(e, f, args, 0, DOES_SORT, follow, body),
+        "OpSortVector" => list_event(e, f, args, 0, EV_SORT, follow, body),
         "OpRemove" => list_event(e, f, args, 1, DOES_WALK_REMOVAL, follow, body),
         "OpClear" | "OpKeepRange" | "OpKeepVectorRange" | "OpPrependVector" | "OpHashRemove" | "OpClearKeyed" | "OpSetKeyed" => list_event(e, f, args, 0, DOES_CHANGE, follow, body),
         _ => if nm.starts_with("Op") { nothing() } else { call_event(e, f, def_nr, args, 65535, follow, body) }
@@ -1082,6 +1084,9 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
   if native && scope_pure_reuse::pure_native(e.b, d) {
     return nothing();
   }
+  if is_sort(e, d) {
+    return sort_event(e, f, d, args, follow, body);
+  }
   params = el_walk_places::fn_arguments(def_body.variables);
   handed: vector<Handed> = [];
   for a in args {
@@ -1138,16 +1143,142 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
     if native {
       return stops("a native function");
     }
-    // Placed from its header, which says whether it reorders such a list or puts another record in the
-    // place of one.
-    if len([for h in handed if placed_moves(e, d, h) { 1 }]) == 0 {
-      return nothing();
+    return bodyless_event(e, d, handed);
+  }
+  calls(d, handed)
+}
+
+fn calls(d: integer, handed: vector<Handed>) -> Event {
+  Event { kind: EV_CALL, why: "", level: -1, conds: [], d: d, handed: handed }
+}
+
+// A call of `d`, whose body is in another file: its header says whether it reorders a list it is handed or puts
+// another record in the place of one.
+fn bodyless_event(e: el::El, d: integer, handed: vector<Handed>) -> Event {
+  if len([for h in handed if placed_moves(e, d, h) { 1 }]) == 0 {
+    nothing()
+  } else if list_form_serves(e, d, handed) == null {
+    stops(OTHER_FILE)
+  } else {
+    calls(d, handed)
+  }
+}
+
+// ── A sort (`place_follow/sorts`) ──
+//
+// Where the element lands is counted before the sort puts one element in another's place (`el_place_sort`).
+
+// Is `d` the library's `sort` or `sort_by`, or an instance of one?
+pub fn is_sort(e: el::El, d: integer) -> boolean {
+  el::def(e, d).def_type == el::DT_FUNCTION && el_walk_effects::is_stdlib_sort_fn(e, d)
+}
+
+// A call of the library's sort `d`: the one list it moves, and what its key function does.
+fn sort_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Event {
+  if len(args) == 0 {
+    return stops("no list");
+  }
+  m = list_meets(e, f, args[0]!, follow, body);
+  if m.kind == NOT_KNOWN {
+    return stops("a list by an unknown name");
+  }
+  if len(args) > 1 {
+    moved = key_moves(e, f, args[1]!, if m.kind == HOLDS { m.steps } else { -1 }, follow, body);
+    if moved.why != "" {
+      return stops(moved.why);
     }
-    if list_form_serves(e, d, handed) == null {
-      return stops(OTHER_FILE);
+    // Which element the place would name then is not said by any order of the list.
+    if moved.moves {
+      return Event { kind: EV_RENEW, why: "", level: -1, conds: [], d: -1, handed: [] };
     }
   }
-  Event { kind: EV_CALL, why: "", level: -1, conds: [], d: d, handed: handed }
+  handed: vector<Handed> = [];
+  if m.kind == HOLDS {
+    below(follow, 0, m.steps, [], m.conds, handed);
+  }
+  if len(handed) == 0 {
+    nothing()
+  } else if el_ir::unspan(body_of(e, d)) is NdNull {
+    bodyless_event(e, d, handed)
+  } else {
+    calls(d, handed)
+  }
+}
+
+struct KeyEffect { why: text, moves: boolean }
+
+const KEY_NOT_KNOWN = "a key function that is not known";
+
+// Does the key function `key` move a list on the way to `follow`, by what it captured or in the element it is
+// given, where the sorted list is the one `steps` steps along (-1 for none)?
+fn key_moves(e: el::El, f: ir::Function, key: ir::Node, steps: integer, follow: el_walk_rec::FollowPlace, body: FollowBody) -> KeyEffect {
+  may_be: vector<el_walk_places::FnRefPair> = [];
+  given = match el_ir::unspan(key) { NdVar { n } => given_function(body, n), _ => -1 };
+  if given >= 0 {
+    may_be += [el_walk_places::FnRefPair { d_nr: given, clos_var: 65535 }];
+  } else if !functions_of(key, body.targets, may_be) {
+    return KeyEffect { why: KEY_NOT_KNOWN, moves: false };
+  }
+  moves = false;
+  for t in may_be {
+    if t.d_nr == REACHES_NOTHING {
+      continue;
+    }
+    handed: vector<Handed> = [];
+    if t.clos_var != 65535 {
+      ev = call_event(e, f, t.d_nr, [], t.clos_var, follow, body);
+      if ev.kind == EV_CALL {
+        handed = ev.handed;
+      } else if ev.kind != EV_NONE {
+        return KeyEffect { why: if ev.why == "" { KEY_NOT_KNOWN } else { ev.why }, moves: false };
+      }
+    }
+    if len(handed) > 0 {
+      does = effect_handed(e, t.d_nr, handed);
+      if does.why != "" { return KeyEffect { why: does.why, moves: false }; }
+      if does.moves { moves = true; }
+    }
+    // The record it is given may be the one the place lies in.
+    given_record: vector<Handed> = [];
+    if steps >= 0 && el::def(e, t.d_nr).def_type == el::DT_FUNCTION {
+      below(follow, 0, steps + 1, [], [], given_record);
+    }
+    if len(given_record) > 0 {
+      does = effect_handed(e, t.d_nr, given_record);
+      if does.why != "" { return KeyEffect { why: does.why, moves: false }; }
+      if does.moves { moves = true; }
+    }
+  }
+  KeyEffect { why: "", moves: moves }
+}
+
+fn effect_handed(e: el::El, d: integer, handed: vector<Handed>) -> FollowEffect {
+  seen: vector<text> = [];
+  closure = if closure_param(e, d) >= 0 { 1 } else { 0 };
+  callee_effect(e, d, given_nothing(len(el::def(e, d).attributes) - closure), handed, seen)
+}
+
+fn narrow_type(min: integer, span: integer, width: integer) -> ir::TypeT {
+  ir::TyInteger { spec: ir::IntegerSpec { min: min, max: min + span, not_null: false, forced_size: width } }
+}
+
+// The element type a list of store row `row` holds, where the compiler sorts such a list itself.
+pub fn sorted_type(e: el::El, row: integer) -> ir::TypeT? {
+  t = e.b.types[row] ?? return null;
+  match t.parts[0] ?? return null {
+    PtBase => match t.name {
+      "integer" => ir::TyInteger { spec: el_ex_base::wide_spec() },
+      "float" => ir::TyFloat,
+      "single" => ir::TySingle,
+      "text" => ir::TyText { dep: [] },
+      _ => null
+    },
+    PtByte { start, nullable } => if nullable { null } else { narrow_type(start, 255, 1) },
+    PtShortRaw { start, nullable } => if nullable { null } else { narrow_type(start, 65535, 2) },
+    PtInt { start, nullable } => if nullable { null } else { narrow_type(start, 2147483647 - start, 4) },
+    PtIntRaw { start, nullable } => if nullable { null } else { narrow_type(start, 4294967295, 4) },
+    _ => null
+  }
 }
 
 fn placed_moves(e: el::El, d: integer, handed: Handed) -> boolean {
@@ -1261,7 +1392,7 @@ fn effect_below(e: el::El, d: integer, h: Handed) -> FollowEffect {
 
 fn same_effect(a: FollowEffect, b: FollowEffect) -> boolean {
   a.why == b.why && a.moves == b.moves && a.ends == b.ends && a.takes == b.takes && a.shifts == b.shifts && a.insert == b.insert && a.remove == b.remove
-    && a.reverse == b.reverse && a.renew == b.renew && a.again == b.again && a.by_handed == b.by_handed
+    && a.reverse == b.reverse && a.sort == b.sort && a.renew == b.renew && a.again == b.again && a.by_handed == b.by_handed
 }
 
 // The form of `d`, placed from its header, that follows an element of `list`; -1 for none.
@@ -1313,6 +1444,7 @@ fn placed_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vecto
   out.insert = kinds.contains("i");
   out.remove = kinds.contains("r");
   out.reverse = kinds.contains("v");
+  out.sort = kinds.contains("s");
   out.renew = kinds.contains("w");
   out.again = kinds.contains("a");
   out
@@ -1400,10 +1532,16 @@ pub fn holds_a_loop(n: ir::Node) -> boolean {
   false
 }
 
-// Is every part of `n` run once: no `if` and no loop?
+// Is every part of `n` run once: no `if` and no loop?  (A function value's record is made under a test of the
+// compiler's own.)
 fn runs_as_written(n: ir::Node) -> boolean {
   if n is NdLoop || n is NdIf {
     return false;
+  }
+  if n is NdBlock { block } {
+    if block[0]!.name == "fn_ref_with_closure" {
+      return true;
+    }
   }
   for c in el_ir::children(n) {
     if !runs_as_written(c) {
@@ -1461,6 +1599,7 @@ fn add_effects(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::Fol
         does.shifts = 1;
         does.insert = ev.kind == EV_INSERT;
         does.reverse = ev.kind == EV_REVERSE;
+        does.sort = ev.kind == EV_SORT;
         does.remove = ev.kind == EV_REMOVE;
         if does.remove {
           does.ends = true;
@@ -1501,6 +1640,13 @@ pub fn callee_effect(e: el::El, d: integer, given: Given, handed: vector<Handed>
   if el_ir::unspan(body_of(e, d)) is NdNull {
     does = placed_effect(e, d, given.numbers, handed);
     return if does.why == "" && answers_beside_a_move(e, d, handed) { stopped(BESIDE_A_MOVE) } else { does };
+  }
+  if is_sort(e, d) && !el_walk_effects::is_def_done(e, d) {
+    counted = no_effect();
+    counted.moves = true;
+    counted.shifts = 1;
+    counted.sort = true;
+    return counted;
   }
   params = el_walk_places::fn_arguments(def_body.variables);
   out = no_effect();

@@ -13,6 +13,7 @@ use el;
 use el_ex_base;
 use el_ir;
 use el_place_follow::*;
+use el_place_sort;
 use el_types;
 use el_walk_effects;
 use el_walk_places;
@@ -288,6 +289,10 @@ fn fix_up_event(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow: 
   if index < 0 {
     return node;
   }
+  if ev.kind == EV_SORT {
+    count = el_place_sort::count_of_sort(e, node, index);
+    return if count == null { node } else { ir::NdInsert { items: [where_all(e, ev.conds, [count!]), node] } };
+  }
   move_with_fix_up(e, f, node, ev.kind, index, below_level(follow, ev.level), ev.conds)
 }
 
@@ -438,8 +443,6 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
   }
   form = el_walk_places::add_form(e, d, name, WHY);
   e.followed_forms += [el_walk_rec::FollowedForm { form: form, of: base_of(e, d) }];
-  writer = e.form_writer;
-  e.form_writer = -1;
   first = written_params(el::def(e, form));
   at = first;
   given: vector<integer> = [];
@@ -459,6 +462,16 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
   }
   code = el_ir::clone_node(body_of(e, form));
   vars = scope_fn::copy_function(el::body(e, form).variables);
+  if is_sort(e, d) && len(given) > 0 && given[0]! >= 0 {
+    counted = el_place_sort::count_in_sort(e, d, vars, code, given[0]!);
+    if counted == null {
+      note_unwritten(vars, "a sort of another shape");
+    }
+    e.b.data.bodies[form].code = [counted ?? code];
+    return form;
+  }
+  writer = e.form_writer;
+  e.form_writer = -1;
   body = body_facts(e, vars, code);
   body.functions = given_functions(el_walk_places::fn_arguments(vars)[0..first], functions);
   for h in handed {
@@ -548,7 +561,7 @@ fn look_for_both(e: el::El, n: ir::Node, s: ReadsAndMoves) {
         s.moves = true;
       } else if nm.starts_with("OpGetVector") || nm.starts_with("OpVectorRef") {
         s.reads = true;
-      } else if nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReverseVector" || nm == "OpClearVector" || nm == "OpCopyRecord" {
+      } else if nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReverseVector" || nm == "OpSortVector" || nm == "OpClearVector" || nm == "OpCopyRecord" {
         s.moves = true;
       }
     },
