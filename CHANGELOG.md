@@ -1476,6 +1476,9 @@ new value in one arm of an `if`, a record stayed behind (loft#3647).
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And
 such a value is copied less often: a call that only keeps a function value, or hands it on, costs no copy.
+The same holds where the called function hands the place on under another name, a link, a loop's variable or a
+pattern's capture, or to a function that takes it with `&`, and where a closure writes through a link it captured.
+The list or the record a call answered, and the item of a generator, keep what they held too (loft#3636).
 
 **An assignment that is left writes nothing.**  `v += [x, if x == 3 { continue; } else { 9 }]` left a lone 3 in
 `v`, and `break`, `return` and `?? continue` did the same, in a text, a list, a record, a tuple and a keyed list, with

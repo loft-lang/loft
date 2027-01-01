@@ -561,7 +561,8 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 - **R24 — the standard library does not say where a symbolic link leads (owner).**  Links are the
   platform's own; a program that wants to be specific to a platform calls that platform's tool.
   The tools of loft in loft keep the function they use themselves (`crt_os::real_path`).
-- **R25 — each arm of an `if` is a block, for a link to a text too (owner).**  With no `p` from
+- **R25 — each arm of an `if` is a block, for a link to a text too.**  By `(B-Scope)`, as it
+  stands; the owner has been told and may still decide otherwise.  With no `p` from
   before the `if`, `if c { p = &loc; } else { p = &o.a; }` is two links, each of its own kind, and
   compiles; a `p` that stands before the `if` keeps its kind in both arms.  Not built yet: it ends
   the list of this stream, with `(B-Ref-Repoint)` and the cell that expects the refusal.
