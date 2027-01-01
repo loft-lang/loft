@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A removal by key reads its path once (loft#3717)
+
+`OpHashRemove` is handed the collection, and the `OpGetRecord` beside it the same path again; the release of the
+generators a record holds names both once more.  `scopes::place_turn::turned_removal` takes the indices of the path that
+run a call into temps ahead of the statement, with `lift_indices` as the other writes do, and with them every index and
+test where the key runs a call, so that the record is found behind the key.  `LOFT_NO_REMOVAL_PATH_ONCE=1` switches it
+off.
+
 ### A `!` test lifted out of an operand goes ahead of the whole call (loft#3316)
 
 `(E-Left)`, both halves.  The lifts a nested operand puts ahead of its value are hoisted into the enclosing statement

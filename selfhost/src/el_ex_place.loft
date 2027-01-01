@@ -1370,7 +1370,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           if !e.first_pass && el_types::holds_generator(e, pt, []) {
             frel = el_ex_frame_release::element_frame_release(e, vars, el_types::base(pt), gr) ?? ir::NdNull;
             if !(frel is NdNull) {
-              return ex(ir::NdInsert { items: [frel, rem] }, ir::TyVoid);
+              // (Both name the record by its lookup, which the scope pass runs once, `@FR-E-Once`.)
+              return ex(if calls(e, rem, "OpHashRemove") { el_ir::v_block([frel, rem], ir::TyVoid, "keyed_removal") } else { ir::NdInsert { items: [frel, rem] } }, ir::TyVoid);
             }
           }
           return ex(rem, ir::TyVoid);

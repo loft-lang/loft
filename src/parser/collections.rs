@@ -1237,8 +1237,15 @@ impl Parser {
         if self.data.type_holds_generator(f_type)
             && let Some(release) = self.element_frame_release(f_type, &rec)
         {
+            let looked_up = matches!(rec.unspan(), Value::Call(..));
             let remove = self.cl("OpHashRemove", &[coll.clone(), rec, Value::Int(db_tp)]);
-            return Value::Insert(vec![release, remove]);
+            let steps = vec![release, remove];
+            // Both name the record by its lookup, which the scope pass runs once (`@FR-E-Once`).
+            return if looked_up {
+                crate::data::v_block(steps, Type::Void, crate::scopes::KEYED_REMOVAL)
+            } else {
+                Value::Insert(steps)
+            };
         }
         self.cl("OpHashRemove", &[coll.clone(), rec, Value::Int(db_tp)])
     }
