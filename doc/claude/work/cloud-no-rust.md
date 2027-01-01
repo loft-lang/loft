@@ -32,6 +32,14 @@ Your commit with issue #3677, the refused statements and `split` is joined, its 
 The debugger's `repl_at_frame_evaluates_struct_frame` is taken by another agent, `coroutine_view` is cured.  Your ten open rows of the
 ledger come after this.
 
+**Then one gap of loft in loft with eight red programs: a function with two forms that come from different files.**  The Rust is right
+for all of them, and you have just been in that place (`el_dispatch::scope_set`).  Look first which your cure of `split` covers already:
+`calls/F-Hide/f_hide_join_lib`, `calls/F-Hide/3637-an-own-function-beside-an-overload-set`, in `dispatch/Disp-Key`
+`a-second-definition-of-one-parameter-key-is-a-redefinition-refused`, `a-qualified-call-reaches-only-the-librarys-own-definitions`,
+`three-consumer-members-of-other-spellings-join-a-library-set` and `one-consumer-member-of-another-spelling-joins-a-library-set`, and in
+`tests/scripts` `a-library-exports-an-overload-set` and `a-consumer-definition-of-a-carried-signature-is-a-redefinition`.  Beside them one
+refusal: `binding/B-Ref-Lvalue/3333-a-place-in-a-constant-handed-to-a-link-parameter-is-refused`.  One offer for the set.
+
 **First: what the next round finds in this offer.**  Issue #3689 and the three late cures for #3693 and #3694 have only been
 type-checked in loft in loft, and the suite has not run on `--native`.  The next pass builds the tools from it: read its round
 on `integration-ready`, and cure what is red of yours ahead of the rest.
