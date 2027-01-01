@@ -1,0 +1,80 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-T-Cons — `(a(), b()).0` holds what `a` answers while `b` runs.  Two of them in one function hold two values, each
+// of its own type.
+//
+// Axes it MOVES:         what the first and the second read hold: a member of a tuple that a call answers, a function, a
+//                        list, a record, a number; and whether the functions stand above or below the one that reads.
+// Axes it HOLDS FIXED:   the other member is a call, so that the one asked for is held.
+//
+// Values hand-computed.  Cross-backend; `main` runs every cell twice so the leak gate reads the file.
+//
+// @falsified-at: 1f65681b70 — loft in loft: interpret stops -> 0, native refused -> 0
+// CHANNEL: a program that stops in the interpreter, or that the C writer refuses.
+// ARMED: every call writes its number in the log, so a member that is left out shows.
+// WITNESS: on the receipt's build of loft in loft `tuple_then_list` stops with a corrupt reference on the stack.
+// HOLDS: the Rust gives every pair right; the fault was only in loft in loft.
+struct H { log: text }
+struct P { n: integer, why: text }
+
+fn tu(h: H, n: integer) -> (integer, text) { h.log += "{n}"; (n, "t{n}") }
+fn f(h: H, n: integer) -> integer { h.log += "{n}"; n }
+
+fn tuple_then_function(h: H) -> text {
+  a = (tu(h, 1), f(h, 2)).0.1;
+  b = (mk(h, 3), f(h, 4)).0(3);
+  "{a} {b}"
+}
+
+fn tuple_then_list(h: H) -> text {
+  a = (tu(h, 1), f(h, 2)).0.1;
+  b = (li(h, 3), f(h, 4)).0;
+  "{a} {b}"
+}
+
+fn tuple_then_record(h: H) -> text {
+  a = (tu(h, 1), f(h, 2)).0.1;
+  b = (pr(h, 3), f(h, 4)).0.why;
+  "{a} {b}"
+}
+
+fn tuple_then_number(h: H) -> text {
+  a = (tu(h, 1), f(h, 2)).0.1;
+  b = (f(h, 3), f(h, 4)).0;
+  "{a} {b}"
+}
+
+fn list_then_tuple(h: H) -> text {
+  a = (li(h, 1), f(h, 2)).0;
+  b = (tu(h, 3), f(h, 4)).0.1;
+  "{a} {b}"
+}
+
+fn three(h: H) -> text {
+  a = (tu(h, 1), f(h, 2)).0.1;
+  b = (li(h, 3), f(h, 4)).0;
+  c = (pr(h, 5), f(h, 6)).0.n;
+  "{a} {b} {c}"
+}
+
+fn said(h: H) -> text { r = "[{h.log}]"; h.log = ""; r }
+
+fn run() {
+  h = H { log: "" };
+  assert("{tuple_then_function(h)} {said(h)}" == "t1 6 [1234]", "a tuple, then a function");
+  assert("{tuple_then_list(h)} {said(h)}" == "t1 [3,3] [1234]", "a tuple, then a list");
+  assert("{tuple_then_record(h)} {said(h)}" == "t1 w3 [1234]", "a tuple, then a record");
+  assert("{tuple_then_number(h)} {said(h)}" == "t1 3 [1234]", "a tuple, then a number");
+  assert("{list_then_tuple(h)} {said(h)}" == "[1,1] t3 [1234]", "a list, then a tuple");
+  assert("{three(h)} {said(h)}" == "t1 [3,3] 5 [123456]", "three types");
+}
+
+fn main() {
+  run();
+  run();
+}
+
+fn mk(h: H, n: integer) -> fn(integer) -> integer { h.log += "{n}"; q = [n]; fn(k: integer) -> integer { k + q[0]! } }
+fn li(h: H, n: integer) -> vector<integer> { h.log += "{n}"; [n, n] }
+fn pr(h: H, n: integer) -> P { h.log += "{n}"; P { n: n, why: "w{n}" } }
