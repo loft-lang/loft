@@ -1856,9 +1856,15 @@ fn walk_fn_syn_diags(
           break;
         }
       }
+      given: vector<text> = [];
       for fi in fields {
         match cx.p.nodes[fi]! {
-          SFieldInit { name: fnm, e: fe } => {
+          SFieldInit { at: fat, name: fnm, e: fe } => {
+            // `Parser::refuse_field_given_twice` (`@FR-E-Record`): a literal gives each field once.
+            if given.contains(fnm) {
+              el::diag_error(cx, fat, "the field `{fnm}` is given twice in this literal — keep one of the two");
+            }
+            given += [fnm];
             // `@FR-B-Ref-StoredRef`: a `&` is a field's value on the strength of the field's type
             // alone (a `reference<τ>`), whichever field of the literal it is.
             allow_ref = sd < 0;

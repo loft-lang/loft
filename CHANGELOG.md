@@ -37,6 +37,10 @@ answered with `A`, `f(-5)` with no character at all, and `"a1b2".split(1)` split
 a field, an element, a key, an index, a default and an answer refuse it now, as a declared name did, and the message
 writes the cast: `65 as character`, `c as integer`.  `'a' + 1` and `c < 128` stay as they are (loft#3673).
 
+**A record literal gives each field once.**  `P { a: 1, a: 2 }` kept the last value, and a list field given twice held
+both lists joined, without a word.  The second one is refused now, also in an update (`P { a: 1, a: 2, ..p }`).  A JSON
+text with a key twice is read as before: its last value counts (loft#3674).
+
 **Your own name wins over the one `use lib::*` brings in.**  A function, a type or a constant that a file declares hides
 the library's of that name in that file, and an advice says so; it was refused, or accepted when the files happened to be
 read in another order.  Write `lib::name` for the library's.  An own function with exactly the parameters of one of the

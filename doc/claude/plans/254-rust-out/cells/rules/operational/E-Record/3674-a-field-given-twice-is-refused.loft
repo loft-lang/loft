@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Record` (loft#3674): a literal gives each field once.  Refused is the second value of a field in a literal of
+// a struct, a value struct, a variant, a generic struct, a record inside another, one whose type its place gives (a
+// declared local), an update, an element of a list; with the name in quotes, by the name alone, and where
+// the field holds a list, whose second value joined the first.  Three times is refused twice.
+//
+// The literals that stay are `3674b-a-field-is-given-once-and-taken-over-once.loft`.
+//
+// @EXPECT_ERROR: the field `a` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `v` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `x` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `t` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `g` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `in_list` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `quoted` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `alone` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `inner` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `changed` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `placed` is given twice in this literal — keep one of the two
+// @EXPECT_ERROR: the field `thrice` is given twice in this literal — keep one of the two
+// @falsified-at: f460269edc
+//   CHANNEL: both compilers, on both backends
+//   WITNESS: `P { a: 1, a: 2, v: [1], v: [2, 3] }` compiled and was `{a:2,v:[1,2,3]}`.
+//   HOLDS: a field that does not exist, and one left out, are answered as before.
+struct P { a: integer, v: vector<integer> }
+value struct V { x: integer, n: integer }
+enum E { A { t: text }, B }
+struct G<T> { g: T }
+struct L { in_list: integer }
+struct Q { quoted: integer }
+struct S { alone: integer }
+struct I { inner: integer }
+struct O { i: I }
+struct C { changed: integer, n: integer }
+struct D { placed: integer }
+struct T { thrice: integer }
+
+fn main() {
+  println("{P { a: 1, a: 2, v: [1], v: [2, 3] }}");
+  println("{V { x: 1, n: 1, x: 2 }}");
+  println("{A { t: "a", t: "b" }}");
+  println("{G { g: 1, g: 2 }}");
+  println("{[L { in_list: 1 }, L { in_list: 1, in_list: 2 }]}");
+  println("{Q { "quoted": 1, quoted: 2 }}");
+  alone = 4;
+  println("{S { alone, alone: 5 }}");
+  println("{O { i: I { inner: 1, inner: 2 } }}");
+  c = C { changed: 1, n: 1 };
+  println("{C { changed: 5, changed: 6, ..c }}");
+  d: D = { placed: 1, placed: 2 };
+  println("{d}");
+  println("{T { thrice: 1, thrice: 2, thrice: 3 }}");
+}

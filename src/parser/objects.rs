@@ -7692,6 +7692,20 @@ impl Parser {
         )
     }
 
+    /// `@FR-E-Record` — a literal gives each field once: a second value under the same name
+    /// replaced the first, or joined it in a list, without a word (loft#3674).
+    fn refuse_field_given_twice(&mut self, given: bool, field: &str, pos: &crate::lexer::Position) {
+        if given && !self.first_pass {
+            self.lexer.pos_diagnostic(
+                Level::Error,
+                pos,
+                &format!(
+                    "the field `{field}` is given twice in this literal — keep one of the two"
+                ),
+            );
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_object_field(
         &mut self,
@@ -7705,6 +7719,7 @@ impl Parser {
         // Accept bare identifiers (`field: expr` and `@FR-E-Record` shorthand `field`) and
         // JSON-style quoted strings (`"field": expr`) as field names.
         let field_link = self.lexer.link();
+        let field_pos = self.lexer.peek().position;
         let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
             (id, true)
         } else if let Some(s) = self.lexer.has_cstring() {
@@ -7726,6 +7741,7 @@ impl Parser {
         if nr != usize::MAX {
             self.check_visibility("literal-field", td_nr, nr);
         }
+        self.refuse_field_given_twice(found_fields.contains(&field), &field, &field_pos);
         if nr == usize::MAX {
             if self.default_awaits_field_of(td_nr) {
                 self.default_reads_later = true;
@@ -9811,6 +9827,7 @@ impl Parser {
         let mut staged_values: Vec<Value> = Vec::new();
         let mut stage_temps: Vec<u16> = Vec::new();
         let mut reads_dest = false;
+        let mut named: HashSet<String> = HashSet::new();
         loop {
             if self.lexer.peek_token("..") {
                 break;
@@ -9830,6 +9847,7 @@ impl Parser {
                 return Type::Never;
             }
             let field_link = self.lexer.link();
+            let field_pos = self.lexer.peek().position;
             let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
                 (id, true)
             } else if let Some(s) = self.lexer.has_cstring() {
@@ -9850,6 +9868,7 @@ impl Parser {
                 self.lexer.token(":");
                 false
             };
+            self.refuse_field_given_twice(!named.insert(field.clone()), &field, &field_pos);
             let nr = self.data.attr(td_nr, &field);
             if nr == usize::MAX {
                 if !self.first_pass {
