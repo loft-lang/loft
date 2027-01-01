@@ -94,6 +94,14 @@ person with no age and `p.age >= 18` is false.  Say which answer a missing value
 - **The fraction belongs to the answer:** `s as float / len(v)` — one side a float is enough, and `7.0 / 2` for a literal.
 - **The whole number is meant:** `(s / len(v)) as float`, or `as float?` where the divisor may be 0.
 
+### A `??` or a null test that an earlier `?` makes useless
+
+`absence-lost`: in `v[i]?.n ?? 7` the `?` gives an empty record for a missing one, so the answer is 0 and never 7.
+
+- **The absence should be seen:** leave the `?` out, `v[i].n ?? 7`, `v[i].n == null`, `v[i].n ?? return`.  The plain `.`
+  carries the absence to the end of the chain.
+- **The empty record is right:** drop the `?? 7`, or end the chain with the `?`: `v[i].n?`.
+
 ### The null comes from a field of a nullable read
 
 `v[nr].name` warns about the `.name` because `v[nr]` was `τ?`.  Fix the read, not the field:

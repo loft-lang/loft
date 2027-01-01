@@ -1695,7 +1695,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
 
 // `@FR-F-Default` — a parameter's default is a value of the parameter's type.
 fn default_does_not_fit(e: el::El, init: integer, wants: ir::TypeT, has: ir::TypeT) {
-  el::error_past(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, wants)}, got {el_convert::source_type_name(e, has)} on default value");
+  el::error_past(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, wants)}, got {el_convert::source_type_name(e, has)} on default value{el_convert::enum_number_cure(e, has, wants)}");
 }
 
 // A value of literals and calls alone: no block, no branch, no local beyond `param_count`.

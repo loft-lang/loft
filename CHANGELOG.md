@@ -32,6 +32,11 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
+the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
+`v[i]?.n ?? return`.  They are told now (`absence-lost`).  Leave the `?` out: the plain `.` carries the absence, so
+`v[i].n ?? 7` gives 7.  No answer changes (#3678).
+
 **A write into a text or a tuple parameter that nothing reads warns.**  `fn log(out: text, line: text) { out += line; }`
 changes nothing for its caller: the parameter is the argument's value.  It is told now (`lost-write`), as for a value struct;
 so is `t.0 = 9` for a tuple.  Declare the parameter `&text` or `&(…)`, or answer the new value.  No answer changes (#3677).

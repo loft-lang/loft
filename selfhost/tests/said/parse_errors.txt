@@ -699,7 +699,7 @@ Error: Cannot redefine 'dup_m' (already defined at a_self_amp_method_and_free_fu
 fn bad_m<T>(self: &T, x: T) { self = x; }
 
 pub fn test() {
-    0;
+    _ = 0;
 }
 --- check 3
 Error: a method's receiver cannot be the type variable T itself — a method is found on the receiver's type, and T is not a type until it is instantiated; write `fn bad_m<T>(x: T)` and call it as `bad_m(x)` at a_self_amp_method_cannot_name_a_type_variable_receiver.loft:1:30|1
@@ -1562,7 +1562,7 @@ fn main() { test(); }
 === c61_local_shadow_renamed_ok
 fn run() -> integer {
   x = 99;
-  for loop_x in 0..3 { x + loop_x; }
+  for loop_x in 0..3 { _ = x + loop_x; }
   x
 }
 
@@ -2282,12 +2282,12 @@ pub fn test() {
 Error: 'float' does not satisfy interface 'Reader': 'show_r' takes '&float' where the interface declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self.loft:6:21|9
 === interface_satisfaction_distinguishes_amp_self_from_plain_self.2
 interface Resettable { fn reset_r(self: &Self) }
-fn reset_r(self: float) { assert(self == self); }
+fn reset_r(self: float) { assert(self > 0.0); }
 fn do_reset<T: Resettable>(x: &T) { x.reset_r(); }
 fn call_it() { f = 1.5; do_reset(f); }
 
 pub fn test() {
-    0;
+    _ = 0;
 }
 --- check 3
 Error: 'float' does not satisfy interface 'Resettable': 'reset_r' takes 'float' where the interface declares '&float' at interface_satisfaction_distinguishes_amp_self_from_plain_self.2.loft:4:36|25
@@ -3102,7 +3102,7 @@ enum Shape {
 }
 fn area(self: Circle) -> float { self.r * self.r }
 fn area(self: Rect) -> float { }
-fn test() { 1 + 1; }
+fn test() { _ = 1 + 1; }
 
 fn main() { test(); }
 --- run 0

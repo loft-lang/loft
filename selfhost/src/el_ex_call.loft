@@ -1022,7 +1022,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && !(display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(pt))) {
+    } else if !e.first_pass && !(display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(el_types::base(pt)))) {
       // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -1084,7 +1084,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       } else {
         conv += [arg];
       }
-    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(pt))) {
+    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(el_types::base(pt)) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || ((el_types::base(at) is TyTuple) && (el_types::base(pt) is TyTuple)) || (record_enum(e, at) && plain_kind(el_types::base(pt)))) {
       // `validate_convert`: a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry

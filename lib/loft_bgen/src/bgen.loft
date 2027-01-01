@@ -76,7 +76,7 @@ pub fn op_named(b: ir::Bundle, name: text) -> integer {
 
 // The name of definition `d`, for a report.
 pub fn name_of(b: ir::Bundle, d: integer) -> text {
-  b.data.definitions[d]?.name ?? "?"
+  b.data.definitions[d].name ?? "?"
 }
 
 // `emit_op`: an operator's number — one byte, or 255 and a second for a number past 254.
@@ -276,8 +276,8 @@ pub fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyBoolean => 4,
     TyText { dep: _ } => 5,
     TyCharacter => 6,
-    TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
-    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
+    TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n].known_type ?? 65535,
+    TyReference { n, dep: _ } => b.data.definitions[n].known_type ?? 65535,
     TyVector { inner, dep: _ } => {
       narrow_row = narrow_element_name(inner);
       elem_tp = if narrow_row != "" { type_row(b, narrow_row) } else { known_type_of(b, inner) };
@@ -318,10 +318,10 @@ fn type_def_known(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyText { dep: _ } => 5,
     TySingle => 2,
     TyCharacter => 6,
-    TyRoutine { n } => b.data.definitions[n]?.known_type ?? 65535,
-    TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
-    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
-    TyUnknown { n } => b.data.definitions[n]?.known_type ?? 65535,
+    TyRoutine { n } => b.data.definitions[n].known_type ?? 65535,
+    TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n].known_type ?? 65535,
+    TyReference { n, dep: _ } => b.data.definitions[n].known_type ?? 65535,
+    TyUnknown { n } => b.data.definitions[n].known_type ?? 65535,
     TyVector { inner: _, dep: _ } => 7,
     TyRefVar { inner } => {
       if record_like(base(inner)) { type_def_known(b, inner) } else { 65535 }
@@ -1744,8 +1744,8 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
         note_type(g, last_tp);
       } else if anm == "OpVarEnum" {
         match arg0_tp {
-          TyEnum { n, is_ref: _, dep: _ } => note_type(g, g.b.data.definitions[n]?.known_type ?? 65535),
-          TyReference { n, dep: _ } => note_type(g, g.b.data.definitions[n]?.known_type ?? 65535),
+          TyEnum { n, is_ref: _, dep: _ } => note_type(g, g.b.data.definitions[n].known_type ?? 65535),
+          TyReference { n, dep: _ } => note_type(g, g.b.data.definitions[n].known_type ?? 65535),
           _ => {}
         }
       }
@@ -3017,8 +3017,8 @@ fn slot_kind(t: ir::TypeT) -> boolean {
 
 fn return_known_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match base(tp) {
-    TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
-    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]?.known_type ?? 65535 } else {
+    TyReference { n, dep: _ } => b.data.definitions[n].known_type ?? 65535,
+    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n].known_type ?? 65535 } else {
       nm = type_names::type_key(b, tp) ?? "";
       if nm == "" { 65535 } else { types::named(b.types, nm) ?? 65535 }
     },

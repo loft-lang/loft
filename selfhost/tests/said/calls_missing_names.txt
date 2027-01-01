@@ -1236,3 +1236,24 @@ Error: Unknown variable 'C' at e.loft:9:%%
 Error: Expect a variable or type after sizeof at e.loft:9:%%
 Warning[dropped-result]: this statement does nothing: its value is dropped, and nothing reads it — write `count = 2` to change `count` at e.loft:10:3
 Warning[dropped-result]: the result of `two` is dropped: nothing reads it at e.loft:11:3
+=== a_question_mark_in_a_chain_that_hides_nothing
+--- file e.loft
+struct Ba { k: integer = 3, l: vector<integer> }
+
+enum Hue { Red, Green }
+
+struct Aa { n: integer, m: integer = 5, o: integer?, t: text, b: Ba, on: boolean, f: float, h: Hue, l: vector<integer> }
+
+fn first(v: vector<Aa>, i: integer) -> integer {
+  v[i]?.n ?? 0
+}
+
+fn main() {
+  v: vector<Aa> = [];
+  i = 5;
+  print("{first(v, i)} {v[i]?.m ?? 5} {v[i]?.o ?? 7} {v[i]?.t ?? ""} {v[i]?.b.k ?? 3} {v[i]?.on ?? false}");
+  print(" {v[i]?.f ?? 0.0} {v[i]?.h ?? Red} {v[i]?.l[0] ?? 7} {len(v[i]?.l ?? [])} {v[i]?.l.len() ?? 0}");
+  print(" {v[i].n ?? 7} {v[i].n?} {v[i]?.n == 0} {v[i]?.o == null} {(v[i]?.n ?? 0) + 1}");
+}
+--- loft 0 --interpret --errors=compact e.loft
+0 5 7  3 false 0 Red 7 0 0 7 0 true true 1

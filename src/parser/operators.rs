@@ -3757,6 +3757,17 @@ impl Parser {
                         *self.lexer.peek_pos(),
                     )
                 });
+                let asks_absence = !self.first_pass && matches!(operator, "??" | "==" | "!=");
+                let left_chain = self
+                    .take_defaulted_chain(&operand_pos, op_start)
+                    .filter(|_| asks_absence);
+                let right_from = *self.lexer.peek_pos();
+                // (A text's own position is behind its quote.)
+                let sign_end = Position {
+                    line: op_start.0,
+                    pos: op_start.1 + operator.len() as u32,
+                    ..operand_pos
+                };
                 let handled = self.handle_operator(
                     var_tp,
                     code,
@@ -3769,6 +3780,29 @@ impl Parser {
                 let right_fact = std::mem::take(&mut self.operand_fact);
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
                 self.warn_compared_with_itself(operator, code);
+                if asks_absence {
+                    let right_to = *self.lexer.peek_pos();
+                    let right = self
+                        .lexer
+                        .text_between(&sign_end, &self.lexer.consumed_end());
+                    if let Some(chain) = left_chain {
+                        if operator == "??" || right.as_deref() == Some("null") {
+                            self.warn_absence_lost(&chain, operator, right.as_deref());
+                        }
+                    } else if operator != "??"
+                        && let Some(chain) =
+                            self.take_defaulted_chain(&right_from, (right_to.line, right_to.pos))
+                    {
+                        let sign = Position {
+                            line: op_start.0,
+                            pos: op_start.1,
+                            ..operand_pos
+                        };
+                        if self.lexer.text_between(&operand_pos, &sign).as_deref() == Some("null") {
+                            self.warn_absence_lost(&chain, operator, None);
+                        }
+                    }
+                }
                 if let Some((left, right_start)) = divided {
                     if operator == "/" {
                         let sign = Position {
@@ -3875,6 +3909,7 @@ impl Parser {
         // --show-types --trace: log the type after the initial
         // `parse_single` (variable, literal, parenthesised expr).
         self.record_type_trace(&t);
+        let mut links = super::absence_lost::DefaultLinks::default();
         while self.lexer.peek_token(".")
             // `[` postfix-indexes a VALUE, and a `Void` subject produced none — so the
             // bracket opens the next expression instead.  `if` is the construct that
@@ -3935,6 +3970,7 @@ impl Parser {
                 self.lexer.revert(saved);
             }
             self.last_called = u32::MAX;
+            self.member_read = None;
             // @PLN116 — postfix default-fallback `x?`.  Handled first (a default-
             // fallback never faults, so it skips the `.`/`[]` span-wrapping below),
             // then re-enter the loop so a following `.`/`[]` chains onto the
@@ -3945,10 +3981,12 @@ impl Parser {
                 self.handle_default_fallback(var_tp, code, &mut t);
                 let after = *self.lexer.peek_pos();
                 self.defaulted = Some((operand_start, mark, after, t.without_deps()));
+                links.defaulted(mark);
                 self.check_postfix(&recv, step, false, &Value::Null);
                 self.record_type_trace(&t);
                 continue;
             }
+            links.step(self.lexer.peek_token("."));
             if self.lexer.peek_token("!") {
                 let at = *self.lexer.peek_pos();
                 let shown = self
@@ -4595,6 +4633,7 @@ impl Parser {
             // like `a.v.0` — the shape that hid the P197 dep loss.
             self.record_type_trace(&t);
         }
+        self.chain_read(&links, operand_start, code, &t);
         // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
         // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
         // A capture is a field of the closure record: on pass 1 its name is a placeholder
@@ -4940,7 +4979,7 @@ impl Parser {
     /// specific site (`sqrt(a*a + b*b)`), but a `??` / `== null` guarding it is still a
     /// real defense of a declared-nullable op, never "redundant".  Distinct from a bare
     /// non-null field (`s.nn ?? d`), which IS redundant and still warns.
-    fn call_declares_nullable(&self, code: &Value) -> bool {
+    pub(super) fn call_declares_nullable(&self, code: &Value) -> bool {
         matches!(code.unspan(), Value::Call(d, _)
             if matches!(self.data.def(*d).returned(), Type::Optional(_)))
     }
