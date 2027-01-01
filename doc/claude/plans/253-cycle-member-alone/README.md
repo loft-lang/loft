@@ -69,7 +69,7 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 5m | loft in loft: what a build cost, `times.tsv` beside the headers and the report of `LOFT_BUILD_TIMES`, and `loft --measure`, which starts a program so that its peak memory is its own | `a_timed_build_keeps_the_cost_of_each_file`, `a_child_of_a_large_process_reports_its_own_peak` and `a_per_file_build_keeps_one_row_for_each_file` in `per_file_tests.py` | built | building |
 | 5n | a unit holds the body of a function its generic's instance calls, so the instance takes the function's twin (`__wr`) again: a unit built apart sees no other file's body (`Cx::body_seen`) and makes an ordinary call.  The design says which units an edit of that body then builds again.  What it wins, in instructions of a per-file `--native` build: 8.5% where the function also builds a list, 21.7% where the loop does little but the call; `--ship` builds one unit and has the twin | units built alone equal their cut, and both programs are back at the lower count | open | open: loft in loft makes no difference between files here |
 | 5o | a closure that captures, written into a record another file declares, is ordinary code, and the per-file build carries it: each header names the closures its file writes, the build adds them up, and every file lays the record out from that sum ([the design](function-rows.md#a-function-field-filled-from-another-file)). `lil_compat::tools_over` keeps the front of loft in loft out of that shape and can go | `a_function_field_holds_the_closures_of_every_file_that_writes_one` and `the_room_for_a_closure_follows_every_edit_of_the_files_that_write_one` in `tests/per_file_carried.rs`: the same answers as the whole build, and after each edit the units of a fresh build | built | built, not run |
-| 5q | a written place whose list a function of another file moves (`@FR-E-Place`): the owner's header holds one form of the function for each list in plain fields of a parameter that its own body moves; what is left is built whole, [counted below](#a-list-moved-further-down-is-built-whole) | guard `a_written_place_is_followed_through_a_function_of_another_file`: the lone unit equals its cut | built | built, not run |
+| 5q | a written place whose list a function of another file moves (`@FR-E-Place`): the caller's file asks for the form of that place and the owner's file makes it, [on request](#a-list-moved-further-down-gets-its-form-on-request) | guards `a_written_place_is_followed_through_a_function_of_another_file` and `a_place_behind_a_running_key_is_followed_through_a_function_of_another_file`: the lone unit equals its cut | built | built, not run |
 | 5s | nothing falls back: a build is whole only where it is asked for (`LOFT_PER_FILE=0`, `--ship`, `--production`), and a file that cannot be built alone stops the build at once with the file, the function and the reason; the test runner likewise | the tests that rest on the fallback today ask for the message; a library with a compile error reads as in a whole build, said once | open | open |
 | 5t | a nightly check builds programs of several files three ways (fresh, with each library in a job of its own, whole) and holds them against each other.  It closes this plan: step 13 waits for it to be there and green | no build stops, the units of the first two are the same text, all three print the same; red on the build before `resume_range` was cured; its programs and its time are measured first (the 464 programs of several files in the suite and the libraries take 15 minutes for two of the three ways, five at a time) | open | open |
 | 5u | the test files of a package share one state.  A file's header and unit are one and the same for all of them as long as the program's sums (`program.links`, `program.fills`, `program.asks`) agree on its types and forms, so the shared state keeps a unit under those sums, and a test file adds only its own.  A build that leaves no state behind writes no headers, since nothing reads them.  Two runs at once each finish a file under another name and then move it into place, so neither reads half of one | the instructions of `loft test --native` over a package of many test files against `LOFT_PER_FILE=0`; two runs at once give what one gives | open | open |
@@ -158,7 +158,7 @@ whole build cuts for it, byte for byte, so the per-file build's job is one file 
 of loft's tree meets the 2-minute bar ([PERFORMANCE.md § What makes a slow compile a
 bug](../../PERFORMANCE.md#what-makes-a-slow-compile-a-bug)).
 
-## A list moved further down is built whole
+## A list moved further down gets its form on request
 
 A form for every function that may move a list, itself or through its calls, is too much C. Over the elaborator's
 program:
@@ -168,10 +168,13 @@ program:
 | those whose own body moves a list of a parameter | 7 | 0.71 % |
 | those that move one, themselves or through a call | 309 | 20.5 % |
 
-The second row is that large because of two lists in `el_vars::Vars` that nearly every parser function reaches. So a
-caller in another file follows the first row's functions alone. A program that writes a place beside a function of the
-second row is built whole: the same answers, from a slower build. **Open:** whether a build alone needs more of that
-row, or those two lists another home.
+So a form is made where a caller asks for it. A file notes beside its header (`<file>.hdr.asks`) which place it reaches
+through which function of another file, with the type of each key that only the running program knows and the function it
+hands on. The function's own file makes the form and notes what the call does to the element. The build goes on until no
+file has an ask that is not answered, and a request that no one makes any more takes its form with it
+(`src/program_asks.rs`, `src/parser/place_follow/list_forms.rs`).
+
+**Open:** a handed function of a third file that itself moves the list is not followed in any build (#3532).
 
 ## Effort + design
 

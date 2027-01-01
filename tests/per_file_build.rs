@@ -3571,8 +3571,8 @@ fn a_written_place_is_followed_through_a_function_of_another_file() {
 /// is handed on.  By hand: 5 lands in the element `add` pushed to position 1, `[9,5,2]`; the
 /// insert under key 5 leaves the list of key 4 alone, and 5 lands at 0; the text and the enum
 /// key likewise; `first` pushes again and 6 lands at 1; `still` moves nothing and 7 lands at 1.
-/// @falsified-at e70a9cb6b2: `user`'s unit is refused, "a written place whose list a function of
-/// another file moves".
+/// @falsified-at e70a9cb6b2: the program prints `[5,1,2] [6,7,1,2][9,1,2][9,5,2][9,5,2]`, each
+/// write behind a number key in the element that stands at the old position.
 #[test]
 fn a_place_behind_a_running_key_is_followed_through_a_function_of_another_file() {
     let loft = env!("CARGO_BIN_EXE_loft");

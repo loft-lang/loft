@@ -17,7 +17,6 @@ port	lib/loft_opt/src/cgen_types.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-R-FnRefValue	the port declines the plan with a function-value dispatch answering a tuple in the value-record plan itself	lib/loft_opt/src/opt_vr.loft
 registered	NATIVE.md	an open program takes no whole-program rewrite: the port asks it where each plan is made, the value-record plan among them	lib/loft_opt/src/opt_vr.loft
-registered	@FR-L-Escape	the per-file build refuses a capturing closure in a field another file declares; the port builds a program whole and meets no such unit
 registered	@FR-O-ViewField	it labels the rewrite census counter of the value-record functions with a view leaf; the port keeps no rewrite census
 registered	@PLN211	it names the plan step whose measure the rewrite census counter is; the port keeps no rewrite census
 registered	@PLN206	the port writes program units only, never a hosted one (cgen_clibs.loft), so it has no hosted unit, bridge or loop-head hand-over
@@ -32,3 +31,4 @@ registered	loft#2239	it belongs to the call of a prebuilt library's #native func
 registered	@C153	the port owes it: a C generator that names no sibling writer (`cgen_bind` reads the bytecode writer's `re_bind_of`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2620	the port owes it: a unit-wide memo of callee facts (compile speed on a deep call chain); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule (`cgen_fn::ranks_by_code`).
+registered	@FR-L-CapOwn	the release of a shared closure record stands in the link unit; the port says so at its own rule for such records	selfhost/src/program_fills.loft
