@@ -572,7 +572,7 @@ pub fn finish_deferred_imports(e: el::El) {
   // `@FR-F-Reach` — after the second pass every file's `use`s are applied, so the `use` graph
   // is whole: each elaboration's sequence ends its second pass here (`Parser::after_pass2`).
   if !e.first_pass {
-    el_diag::check_qualifier_reach(e);
+    el_def_package::refuse_unreached(e);
     el_own_names::advise(e);
   }
 }

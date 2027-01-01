@@ -1,0 +1,167 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@FR-H-Move`: a rebind whose value, or an arm of it, ends in the local itself:
+// `v = { v = mk(2); v }`, `l = if c { l } else { mk(3) }`.
+//
+// On such a path the local holds what the block left in it, so the bind moves nothing, displaces
+// nothing and releases nothing.  It is written as the block's own statements, ahead of every
+// analysis: each of them reads an `NdSet` as a value that replaces another one.  Part of the scope
+// and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_inline_returns;
+use ir_pass_tree;
+
+// Every such rebind of `code` as its statements.  Only a local that an earlier statement around it
+// bound: a first bind is the block's, and has the block's scope.
+// `LOFT_NO_OWN_TAIL_STATEMENTS=1` keeps the binds.
+pub fn as_statements(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_OWN_TAIL_STATEMENTS") != null || !any_own(b, code) {
+    return code;
+  }
+  bound: vector<integer> = [];
+  written_out(b, code, bound, f) ?? code
+}
+
+// Does any bind in `n` have a path that ends in the local it binds?  Most bodies have none, and a
+// body is copied only where one is written out.
+fn any_own(b: ir::Bundle, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => any_own(b, inner),
+    NdCall { args } => any_in(b, args),
+    NdCallRef { args } => any_in(b, args),
+    NdBlock { block } => any_in(b, block[0].operators),
+    NdLoop { block } => any_in(b, block[0].operators),
+    NdInsert { items } => any_in(b, items),
+    NdTuple { items } => any_in(b, items),
+    NdSet { var, inner } => ends_in(b, var, inner) || any_own(b, inner),
+    NdReturn { inner } => any_own(b, inner),
+    NdDrop { inner } => any_own(b, inner),
+    NdYield { inner } => any_own(b, inner),
+    NdIf { cond, t, f } => any_own(b, cond) || any_own(b, t) || any_own(b, f),
+    NdIter { create, next, init } => any_own(b, create) || any_own(b, next) || any_own(b, init),
+    NdTuplePut { inner } => any_own(b, inner),
+    NdParallel { arms } => any_in(b, arms),
+    _ => false
+  }
+}
+
+fn any_in(b: ir::Bundle, items: vector<ir::Node>) -> boolean {
+  for n in items {
+    if any_own(b, n) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does a path of `value` end in `v`?
+fn ends_in(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
+  match value {
+    NdSpan { inner } => ends_in(b, v, inner),
+    NdVar { n } => n == v,
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && ends_in(b, v, block[0].operators[k - 1]!)
+    },
+    NdIf { t, f } => {
+      copied = scope_inline_returns::copied_arm_value(b, value);
+      if copied != null { ends_in(b, v, copied!) } else { ends_in(b, v, t) || ends_in(b, v, f) }
+    },
+    NdInsert => {
+      copied = scope_inline_returns::copied_arm_value(b, value);
+      copied != null && ends_in(b, v, copied!)
+    },
+    _ => false
+  }
+}
+
+// `as_statements` for `node`, where `bound` holds the locals that are bound ahead of it; null where
+// nothing in it changes.
+fn written_out(b: ir::Bundle, node: ir::Node, bound: vector<integer>, f: ir::Function) -> ir::Node? {
+  around = len(bound);
+  kids = scope_fn::children(node);
+  changed = false;
+  for i in 0..len(kids) {
+    now = written_out(b, kids[i]!, bound, f);
+    if now != null {
+      kids[i] = now!;
+      changed = true;
+    }
+    match scope_fn::unspan(kids[i]!) {
+      NdSet { var } => { bound += [var]; },
+      _ => {}
+    }
+  }
+  if (node is NdBlock) || (node is NdLoop) {
+    for _ in around..len(bound) {
+      bound.remove(len(bound) - 1);
+    }
+  }
+  if node is NdSet {
+    own = own_value(b, node, kids[0]!, bound, f);
+    if own != null {
+      return own;
+    }
+  }
+  if changed { ir_pass_tree::with_children(node, kids) } else { null }
+}
+
+// The statements of the bind `set`, whose value is `value`, or null where it stays a bind.
+fn own_value(b: ir::Bundle, set: ir::Node, value: ir::Node, bound: vector<integer>, f: ir::Function) -> ir::Node? {
+  match set {
+    NdSet { var: v } => {
+      tp = scope_fn::base(scope_fn::tp(f, v));
+      if !bound.contains(v) || !(scope_fn::is_dbref(tp) || tp is TyTuple) {
+        return null;
+      }
+      statements(b, v, value, tp is TyVector)
+    },
+    _ => null
+  }
+}
+
+// The statements of `v = value`, or null where no path of `value` ends in `v`.  An arm that ends
+// elsewhere is a bind of its own.  `list`: is `v` a vector?  A choice that answers a record stays
+// one value here: the scan writes it out per arm (`scope_scan_set`).
+fn statements(b: ir::Bundle, v: integer, value: ir::Node, list: boolean) -> ir::Node? {
+  copied = scope_inline_returns::copied_arm_value(b, value);
+  match scope_fn::unspan(copied ?? value) {
+    NdVar { n } => if n == v { ir::NdInsert { items: [] } } else { null },
+    NdBlock { block } => {
+      bl = block[0]!;
+      k = len(bl.operators);
+      if k == 0 || !(bl.name == "block" || bl.name == "match" || bl.name == "scalar_match") {
+        return null;
+      }
+      tail = statements(b, v, bl.operators[k - 1]!, list);
+      if tail == null {
+        return null;
+      }
+      ops: vector<ir::Node> = [for i in 0..k - 1 { bl.operators[i]! }];
+      ops += [tail!];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdIf { cond, t, f } => {
+      if !list {
+        return null;
+      }
+      yes = statements(b, v, t, list);
+      no = statements(b, v, f, list);
+      if yes == null && no == null {
+        return null;
+      }
+      ir::NdIf { cond: cond, t: own_or_bound(v, yes, t), f: own_or_bound(v, no, f) }
+    },
+    _ => null
+  }
+}
+
+// The arm `arm` of a written-out choice: its own statements `own`, or the bind of its value.
+fn own_or_bound(v: integer, own: ir::Node?, arm: ir::Node) -> ir::Node {
+  ops: vector<ir::Node> = if own != null { [own!] } else { [scope_fn::v_set(v, arm)] };
+  ir::NdBlock { block: [ir_pass_tree::block("sunk arm", ops, ir::TyVoid, 0)] }
+}

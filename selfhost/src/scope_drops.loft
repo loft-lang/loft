@@ -1109,7 +1109,9 @@ pub fn producer_owned_vectors(s: scope_scan::Scopes, b: ir::Bundle, code: ir::No
     lit = scope_scan::list_of(backings, v);
     deps_ok = true;
     for d in scope_fn::deps(f, v) {
-      if !scope_fn::has(bufs, d) && !scope_fn::has(lit, d) {
+      // `v` itself among them: a choice with an arm that leaves `v` as it was names no other store.
+      itself = d == v && env_variable("LOFT_NO_OWN_TAIL_STATEMENTS") == null;
+      if !itself && !scope_fn::has(bufs, d) && !scope_fn::has(lit, d) {
         deps_ok = false;
       }
     }

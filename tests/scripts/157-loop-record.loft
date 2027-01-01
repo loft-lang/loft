@@ -166,10 +166,11 @@ fn main() {
   for i in 0..5 { t = LrT { name: "n{i}", n: i * 3 }; l10 += t.n; l10n = t.name; }
   assert(l10 == 30 && l10n == "n4", "l10: {l10} {l10n}");
 
-  // l11 — a copy to another local (declines): sums through the copy, 660.
+  // l11 — a copy to another local, written while the record is still read (declines: a copy only
+  //       read is a view of the record): (i * 10 + 5) + i * 10 over the passes, 1380.
   l11 = 0;
-  for i in 0..12 { r = Lr { a: i * 10, b: i, s: 0.0f, f: 0.0, flag: false }; c = r; l11 += c.a; }
-  assert(l11 == 660, "l11: {l11}");
+  for i in 0..12 { r = Lr { a: i * 10, b: i, s: 0.0f, f: 0.0, flag: false }; c = r; c.a += 5; l11 += c.a + r.a; }
+  assert(l11 == 1380, "l11: {l11}");
 
   // l12 — handed to a callee whose return BORROWS the parameter (a view of its field): declines;
   //       the view reads 7 each pass, 12 * 7 = 84.

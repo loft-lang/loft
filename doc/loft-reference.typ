@@ -5480,6 +5480,7 @@ Five encodings a reader interoperating with another system needs, none of which 
   assert("{colour:j}" == `{{"on":{{"Green":{{}}}}}}`, "an enum variant: {colour:j}");
   pair = Pair { p: (7, "seven") };
   assert("{pair:j}" == `{{"p":{{"_0":7,"_1":"seven"}}}}`, "a tuple: {pair:j}");
+  assert("{pair}" == `{{p:(7,"seven")}}`, "and for people it is written as in the source: {pair}");
   nothing = Holder { n: 1, rows: null };
   assert("{nothing:j}" == `{{"n":1,"rows":null}}`, "an absent collection is written null: {nothing:j}");
   something = Holder { n: 1, rows: [] };
@@ -6394,6 +6395,10 @@ Assign a tuple to multiple names in one step using the '(a, b) = expr' form. Thi
 
 Two tuples of the same shape compare element by element, left to right.
 
+=== Printing tuples
+
+A tuple prints the way you write it, also inside a list or a struct, and 'as' reads that text back into a tuple.  The ':j' form writes JSON.
+
 === Three or more elements
 
 Tuples can have any number of elements.
@@ -6554,6 +6559,18 @@ The first element decides; later elements are consulted only while the earlier o
   assert((1, 9) <= (1, 9), "but it is less-or-equal");
   assert((1, "abc") == (1, "abc"), "text compares by value, not identity");
   assert((1, "abc") != (1, "abd"), "and differing text is not equal");
+```
+
+=== Printing tuples
+
+```rust
+  point = (1, "a");
+  assert("{point}" == `(1,"a")`, "as you write it: {point}");
+  points = [(1, "a"), (2, "b")];
+  assert("{points}" == `[(1,"a"),(2,"b")]`, "inside a list too: {points}");
+  again = "{point}" as (integer, text);
+  assert(again == point, "the text reads back: {again}");
+  assert("{point:j}" == `{{"_0":1,"_1":"a"}}`, "JSON names each place: {point:j}");
 ```
 
 === Three or more elements

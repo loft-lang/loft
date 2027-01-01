@@ -330,7 +330,8 @@ A run of over a minute says every minute how many programs it has checked and wh
 for a minute or more, and prints a program that is not right when it finds it.  `--budget SECONDS`
 ends a run with the verdicts it has and prints `NOT REACHED` for the others, which is a failure.  Such a run
 takes the ordinary programs first and the compiler's own tests (`selfhost/`) after them, and its end
-counts the two apart.  A program over a minute is named with its time (`TIME`), the slowest first, and
+counts the two apart.  Where the own tests begin changes each day, so what one day does not reach another
+one does; the run prints the call that repeats its order (`--day N`).  A program over a minute is named with its time (`TIME`), the slowest first, and
 under a `FAIL` stand the first lines each half, and the Rust loft, said about the failure.  The CI
 jobs give it five minutes less than their own limit, past which GitHub stops a job without a result.
 The table of `--timings-tsv` grows while the run goes on.

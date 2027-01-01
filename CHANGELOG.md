@@ -16,6 +16,15 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your setup
 
+**Two packages that name one library by two different paths are refused.**  Both got the copy that was read first,
+so one of them called a library it did not declare, and nothing said so.  Give both the same path, or choose the copy
+with `--lib`.  In 2026.12.0 the interpreter gave each package its own copy and `--native` did not (loft#3754).
+
+**A package's dependencies are its own.**  A library that one package declares with a `path` was found for every other
+file of the program too, also before the copy in a `LOFT_LIB` directory, and which one depended on the order of the
+`use` lines.  A file that is no longer given such a library says so, and names the `loft.toml` to declare it in
+(loft#3751).
+
 **The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
 which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
 file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
@@ -40,6 +49,9 @@ function answers or adds to, in a tuple, and for two holders of one copy.  To na
 **A reference taken over from a parameter's field no longer names a freed record.**  `rt.r = &p; s.r = rt.r` with `rt` and `s`
 parameters left `s.r` on `p`'s record, which ends with the function.  A second field of `rt` names the record where it goes; another
 holder is refused, also by way of a function, a list or the answer (#3722).
+
+**A loop that makes a value with references again stays fast.**  With `reference` fields between the records of `g`, each pass of
+`for i in 0..n { g = G { … }; fill(g); }` was slower than the one before, and so was a pass that empties such a list with `ns = []` (#3752).
 
 **A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
 the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
@@ -1392,6 +1404,22 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A block that ends in the variable it is assigned to keeps its value.**  With `v = { v = D { id: 2 }; v }` the
+`drop` of the new record ran at once and again at the end, a list was released while `v` still named it, and a
+record that may be null stopped the interpreter.  Each value is released once (#3732).
+
+**A list whose value may leave the statement runs each `drop` once.**  In `v = { if stop { return; } w }` and
+`v += [maybe(k) ?? return 0]` the `drop` of an item ran twice: for the value that was being built and for the list
+that took it.  The item now moves to the list (#3739, #3741).
+
+**A used file without a `use` loads the library it names.**  A program without a `use` could write
+`regex::…` or `line.matches(p)` and have the library loaded; the same lines in a file the program uses were
+refused.  Both load now.  In a library package that holds for its own modules and for what its `loft.toml`
+declares; another library is refused, and the message says to declare it.
+
+**A library that loads by itself may start with a `use`.**  It was refused with "use statements must appear
+before all definitions", so a program had to write the `use` itself.
 
 **A function answers the same when it stands in a library.**  Moved from the program's own file to a file it
 uses, a few functions were refused or answered otherwise: a `hash` field filled from a list that may hold

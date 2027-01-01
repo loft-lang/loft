@@ -4189,8 +4189,21 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   if rb.free == "stash" && rb.arm == "R3" && s1_buffer_call(b, v, value) {
     rb.free = "none";
   }
+  // `@FR-H-FreeTwice` — a block that ends in `v` itself answers the store `v` holds there, and a
+  // bind of `v` inside it released what that bind displaced: this one displaces nothing.
+  if rb.free == "stash" && rb.arm == "R3" && ends_in_itself(v, value) && env_variable("LOFT_OWN_ANSWER_STASH") == null {
+    rb.free = "none";
+  }
   rb.fresh = recompute_fresh(rb);
   rb
+}
+
+// Does `value` end in `v` itself?
+fn ends_in_itself(v: integer, value: ir::Node) -> boolean {
+  match delivered_tail(value) {
+    NdVar { n } => n == v,
+    _ => false,
+  }
 }
 
 // Is `value` a call handed `v` at its hidden return buffer, whose callee answers that buffer on

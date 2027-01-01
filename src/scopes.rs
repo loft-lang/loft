@@ -130,6 +130,7 @@ mod disturbance;
 mod drops;
 mod fn_param_targets;
 mod free_vars;
+mod fresh_passes;
 mod get_free_vars;
 mod handles;
 mod handoff;
@@ -163,6 +164,7 @@ mod move_elide;
 mod move_reach;
 mod move_seen;
 mod nested_ref_args;
+mod own_tail;
 mod owner_handover;
 mod par_safety;
 mod pass_handover;
@@ -1134,6 +1136,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.bodies[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.body(d_nr).variables);
+        own_tail::as_statements(&mut orig_code, &orig_vars, data);
         held_places::address_where_used(&mut orig_code, &mut orig_vars, data, disturbed);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         read_beside_wrapper::name_later_reads(&mut orig_code, &mut orig_vars, data);
@@ -1347,6 +1350,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // `@FR-H-RefHome` — a record a parameter's reference names is copied out before its
         // home's store is freed: decided on the settled IR, where the pass placed the frees.
         insert_evacuations(data, d_nr);
+        // `@FR-H-Removed` — a store a loop refills keeps no position where nothing outside names it.
+        fresh_passes::mint_anew(data, d_nr);
         // `@FR-L-CapOwn`, @C180 — a closure that outlives the owner of a parameter it captured
         // takes that store over: decided on the settled IR, where the pass placed the frees.
         crate::capture_takeover::rewrite(data, database, d_nr);
