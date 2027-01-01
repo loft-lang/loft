@@ -22,6 +22,7 @@ use scope_witness;
 use opt_lease;
 use scope_join_rewrite;
 use scope_handles;
+use yield_hand;
 
 // A `(destination, source)` pair as `per_path_pairs` holds it.
 pub fn pair(dst: integer, src: integer) -> integer {
@@ -861,6 +862,12 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
           }
         },
         _ => {}
+      }
+    },
+    NdYield { inner } => {
+      emptied = yield_hand::emptied_by_yield(b, inner);
+      if emptied >= 0 {
+        scope_scan::set_add(out, emptied);
       }
     },
     _ => {}

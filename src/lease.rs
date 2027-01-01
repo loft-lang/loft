@@ -743,6 +743,12 @@ pub fn whole_tuple_source(func: &Function, rhs: &Value) -> Option<u16> {
     }
 }
 
+/// The tuple the member writes of `block` read.
+#[must_use]
+pub fn moved_tuple(block: &Value) -> Option<u16> {
+    member_read(block).map(|(base, _)| base)
+}
+
 /// The `(base, index)` a tuple literal item reads: a bare `t.i`, or the member-copy block the
 /// parser builds around one (its `OpCopyRecord` source).
 fn member_read(item: &Value) -> Option<(u16, u16)> {

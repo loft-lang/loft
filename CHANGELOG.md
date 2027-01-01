@@ -1356,6 +1356,20 @@ call runs in-process, and then stopped with a panic.  `LOFT_REQUIRE_PLACEMENT=1`
 the first line of the source on, so the time grew with the square of the length: for a file of 20,000 lines with 4,000 of
 them it takes 38 % fewer instructions now.
 
+**`map` takes a callback that answers a record with a drop hook.**  `[1, 2].map(mk)` was refused where `mk` answers such
+a record, although the answer is new.  It is handed on now, and its hook runs once (loft#3695).
+
+**A list built from a generator keeps its records, and runs each hook once.**  `[for x in g() { D { n: x.n + 4 } }]` gave
+a list of records whose fields were all zero when `D` has a drop hook, and `[for x in g() { x }]` ran each hook twice: at
+the end of its turn and with the list (loft#3695, loft#3700).
+
+**A generator may yield the tuple a call answers.**  `yield p(1)`, with `p` answering a tuple that holds a record, stopped
+the program with "a store was freed twice" (loft#3701).
+
+**A tuple taken with `#next`, and a list of tuples, run the drop hooks of their records.**  `t = c#next` never ran them.  For
+`v = [(D { n: 1 }, 1)]` in a function that answers `v`, they ran in that function, while the caller still used the records.
+They run once now, where the tuple or the list ends (loft#3702, loft#3703).
+
 `insert` of a tuple that holds a hash leaves the elements it moves as they are.  `d.insert(0, (2, h))` emptied the hash of
 the element behind the new one, and a second `insert` stopped the program (#3696).
 
