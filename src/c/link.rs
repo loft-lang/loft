@@ -40,6 +40,9 @@ pub(crate) struct Seed {
     pub(crate) drops: bool,
     /// A unit looks a type up by its name ([`TYPE_NAMED`]).
     pub(crate) named: bool,
+    /// A unit loads, persists or verifies a store named by an untyped `reference`
+    /// ([`SIDECAR_OPEN`]).
+    pub(crate) open: bool,
     /// A unit loads over a URL or pages an image ([`NET_DEFINE`]): the link unit, which defines
     /// the runtime's functions the other units call, defines those of `loft_net.h` too.
     pub(crate) net: bool,
@@ -51,6 +54,11 @@ pub const DROP_CLOSURE: &str = "void loft_drop_closure(loft_cx *cx, loft_fn f);"
 /// The prototype a unit that looks a type up by its name declares: the link unit's table has
 /// every type of the program.
 pub const TYPE_NAMED: &str = "loft_ref loft_type_named(loft_cx *cx, loft_str name);";
+
+/// How the prototype opens that a unit declares which loads, persists or verifies a store named by
+/// an untyped `reference`: which layout the store has is read off the store, whichever file minted
+/// it.
+pub const SIDECAR_OPEN: &str = "const loft_sidecar *loft_sidecar_open(";
 
 /// The line a unit that fetches over a URL opens with (`c::fetch_defines`).
 pub const NET_DEFINE: &str = "#define LOFT_NET 1";
@@ -86,6 +94,8 @@ pub(crate) fn seed_of(text: &str) -> Seed {
             seed.drops = true;
         } else if line == TYPE_NAMED {
             seed.named = true;
+        } else if line.starts_with(SIDECAR_OPEN) {
+            seed.open = true;
         } else if line == NET_DEFINE {
             seed.net = true;
         }
@@ -154,6 +164,9 @@ pub(crate) fn seeded_kept() -> Vec<String> {
     if s.named {
         names.push("loft_type_named".to_string());
     }
+    if s.open {
+        names.push("loft_sidecar_open".to_string());
+    }
     names
 }
 
@@ -202,7 +215,12 @@ fn seed_sidecar(cx: &Cx, tp: u16) {
 /// fails on it, naming it.
 pub(crate) fn seed_link(cx: &Cx) {
     let s = seed();
-    if s.types.is_empty() && s.fns.is_empty() && s.calls.is_empty() && s.sidecars.is_empty() {
+    if s.types.is_empty()
+        && s.fns.is_empty()
+        && s.calls.is_empty()
+        && s.sidecars.is_empty()
+        && !s.open
+    {
         return;
     }
     let types = u16::try_from(cx.stores.types.len()).unwrap_or(u16::MAX);
@@ -236,6 +254,12 @@ pub(crate) fn seed_link(cx: &Cx) {
                 seed_sidecar(cx, tp);
             }
         }
+    }
+    if s.open {
+        // A unit that mints a store names its type, so the types the units name hold every root.
+        let mut roots = crate::ir_store::minted_types(cx.data, cx.stores);
+        roots.extend(s.types.iter().filter_map(|t| by_ident.get(t)));
+        cx.open_sidecars_of(roots);
     }
     for code in &s.calls {
         // The result is one shape, so a `b` behind it is the buffer variant's mark (`0l_b`

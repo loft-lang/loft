@@ -151,8 +151,8 @@ pub fn is_link_form(def: ir::Definition) -> boolean {
 }
 
 // `Definition::is_link_place`: the place a `-> &T` function answers, written with those positions
-// and keys as parameters (`<key>@at`).  Its body is that one place, which a caller writes where it
+// and keys as parameters (`<key>@At`).  Its body is that one place, which a caller writes where it
 // stands: no code is made of it.
 pub fn is_link_place(def: ir::Definition) -> boolean {
-  def.def_type == 1 && def.name.ends_with("@at")
+  def.def_type == 1 && def.name.ends_with("@At")
 }

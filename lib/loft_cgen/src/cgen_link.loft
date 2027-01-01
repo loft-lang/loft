@@ -19,6 +19,10 @@ pub struct RecipeEntry {
 // type of the program.
 pub const TYPE_NAMED = "loft_ref loft_type_named(loft_cx *cx, loft_str name);";
 
+// How the prototype opens that a unit declares which loads, persists or verifies a store named by an
+// untyped `reference`: which layout the store has is read off the store, whichever file minted it.
+pub const SIDECAR_OPEN = "const loft_sidecar *loft_sidecar_open(";
+
 // Parsed contents of the `LOFT_C_LINK_SEED` file handed to the link unit's build (@PLN249 B9).
 pub struct LinkSeed {
   pub active: boolean,
@@ -31,12 +35,14 @@ pub struct LinkSeed {
   pub drops: boolean,
   // A unit looks a type up by its name (`TYPE_NAMED`).
   pub named: boolean,
+  // A unit loads, persists or verifies a store named by an untyped `reference` (`SIDECAR_OPEN`).
+  pub open: boolean,
   pub net: boolean,
   pub recipes: hash<RecipeEntry[ident]>,
 }
 
 pub fn empty_seed() -> LinkSeed {
-  LinkSeed { active: false, types: [], parses: [], fns: [], sidecars: [], calls: [], drops: false, named: false, net: false, recipes: [] }
+  LinkSeed { active: false, types: [], parses: [], fns: [], sidecars: [], calls: [], drops: false, named: false, open: false, net: false, recipes: [] }
 }
 
 // Read and parse `LOFT_C_LINK_SEED` when set.
@@ -88,6 +94,8 @@ pub fn read_seed() -> LinkSeed {
       }
     } else if t == TYPE_NAMED {
       s.named = true;
+    } else if t.starts_with(SIDECAR_OPEN) {
+      s.open = true;
     } else if t.find("loft_call_") != null {
       pos = t.find("loft_call_")!;
       after = t[pos + 10..t.size()];
@@ -388,6 +396,9 @@ pub fn seeded_kept(seed: LinkSeed) -> vector<text> {
   }
   if seed.named {
     out += ["loft_type_named"];
+  }
+  if seed.open {
+    out += ["loft_sidecar_open"];
   }
   out
 }

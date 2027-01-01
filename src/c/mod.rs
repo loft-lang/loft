@@ -35,7 +35,9 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
-pub use link::{DROP_CLOSURE, NET_DEFINE, TYPE_NAMED, adopt_seed_types, dispatcher_code};
+pub use link::{
+    DROP_CLOSURE, NET_DEFINE, SIDECAR_OPEN, TYPE_NAMED, adopt_seed_types, dispatcher_code,
+};
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -941,17 +943,20 @@ impl<'a> Cx<'a> {
     /// Prepare the sidecar of every root a store named by an untyped `reference` can have
     /// (`ir_store::sidecar_roots`), so the store's own type picks among them at run time as the
     /// interpreter reads it.  A root whose layout this backend cannot copy is left out, and
-    /// `loft_sidecar_open` refuses a store of it aloud.  A per-file build cannot name them: the
-    /// store may be minted in a file it does not see, so the whole build answers.
-    pub(crate) fn open_roots(&self) -> Result<(), String> {
-        if self.data.per_file {
-            return Err("a store whose type only the whole program knows".into());
+    /// `loft_sidecar_open` refuses a store of it aloud.  The store may be minted in another file,
+    /// so in a split build the link unit's chooser answers (`link::SIDECAR_OPEN`).
+    pub(crate) fn open_roots(&self) {
+        if self.open_sidecars.borrow().is_none() {
+            self.open_sidecars_of(crate::ir_store::sidecar_roots(self.data, self.stores));
         }
-        if self.open_sidecars.borrow().is_some() {
-            return Ok(());
-        }
+    }
+
+    /// [`Self::open_roots`] for the root types `roots`.
+    pub(crate) fn open_sidecars_of(&self, roots: Vec<u16>) {
+        // The load or write reads the type table, whatever types this file knows itself.
+        self.name_types();
         let mut open = std::collections::BTreeSet::new();
-        for tp in crate::ir_store::sidecar_roots(self.data, self.stores) {
+        for tp in roots {
             self.name_types();
             self.describe_type(tp);
             if self.copy_type(tp).is_err() {
@@ -962,8 +967,10 @@ impl<'a> Cx<'a> {
             let _ = self.sidecar_of(tp);
             open.insert(tp);
         }
-        *self.open_sidecars.borrow_mut() = Some(open);
-        Ok(())
+        self.open_sidecars
+            .borrow_mut()
+            .get_or_insert_default()
+            .extend(open);
     }
 
     /// The C name of the sidecar a `store_persist_copy` of a store minted as `tp` writes.
@@ -1144,6 +1151,14 @@ impl<'a> Cx<'a> {
                 }
             );
         }
+        out
+    }
+
+    /// The chooser of a store named by an untyped `reference`: the sidecar of the store's own
+    /// type, among every root the program can mint; empty where nothing asks for one.  A split
+    /// build's is the link unit's (`link::SIDECAR_OPEN`).
+    fn sidecar_chooser(&self) -> String {
+        let mut out = String::new();
         if let Some(open) = self.open_sidecars.borrow().as_ref() {
             out.push_str(
                 "static const loft_sidecar *loft_sidecar_open(loft_cx *cx, loft_ref r, const char *who) {\n    \
@@ -3109,6 +3124,9 @@ fn emit_unit_with(
     out.push_str(&c_libraries(data, &cx.ffi_libs.borrow(), cx.open));
     out.push_str(&cx.tr_typedefs()); // runtime types alone; a tuple may point at one
     out.push_str(&cx.typedefs());
+    if !split {
+        out.push_str(&cx.sidecar_chooser());
+    }
     out.push_str(&cx.tr_protos());
     if parses {
         if split && !cx.parse_types.borrow().is_empty() {
@@ -3197,6 +3215,7 @@ fn emit_unit_with(
         if reflects {
             out.push_str(REFLECT_NAMED);
         }
+        out.push_str(&cx.sidecar_chooser());
     }
     out.push_str(&dispatch);
     // The closure release only where something calls it: a unit with no function value

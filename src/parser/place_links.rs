@@ -305,13 +305,13 @@ impl Parser {
         Ok(link)
     }
 
-    /// The path `d`, placed from its header, answers, as its file wrote it in `d@at`
+    /// The path `d`, placed from its header, answers, as its file wrote it in `d@At`
     /// ([`Self::link_place`]); `None` where it has no one path.
     fn placed_link_path(&self, d: u32) -> Option<LinkPath> {
         let def = self.data.def(d);
         let at = self.data.source_nr(
             def.source,
-            &crate::data::made_key(&format!("{}@at", def.name()), def.made),
+            &crate::data::made_key(&format!("{}@At", def.name()), def.made),
         );
         let (code, _) = self.data.bodies_elsewhere.get(&at)?;
         let Value::Block(b) = code.unspan() else {
@@ -332,7 +332,7 @@ impl Parser {
     }
 
     /// For the callers in other files of the `-> &T` function `d`: its form `d@pl`
-    /// ([`Self::link_form`]), and `d@at`, whose body is the place `d` answers with the positions
+    /// ([`Self::link_form`]), and `d@At`, whose body is the place `d` answers with the positions
     /// and keys that form hands out as parameters.
     pub(super) fn make_link_forms(&mut self, d: u32, ops: Ops) {
         if !self.data.def(d).returned_ref {
@@ -346,7 +346,7 @@ impl Parser {
     }
 
     fn link_place(&mut self, d: u32, link: &LinkPath) {
-        let name = format!("{}@at", self.data.def(d).name());
+        let name = format!("{}@At", self.data.def(d).name());
         let at = self.data.add_ir_twin(
             d,
             crate::twins::Assumption::PlaceFollowed(link.param),

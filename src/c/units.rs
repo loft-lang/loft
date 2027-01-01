@@ -497,7 +497,7 @@ fn unit_head<'a>(
 /// numbers, which only the unit that owns the type table may write, so that unit defines it
 /// and every other declares it (@PLN249 B10a).
 fn sidecar(item: &Item) -> bool {
-    item.defines.iter().any(|d| d.starts_with("loft_sidecar_"))
+    item.defines.iter().any(|d| d.starts_with("loft_sidecar__"))
 }
 
 /// The names of the program's type table (`Cx::type_table`), which one unit of a split build

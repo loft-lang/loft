@@ -1871,11 +1871,11 @@ impl Definition {
     }
 
     /// Is this the place a `-> &T` function answers, written with those positions and keys as
-    /// parameters (`<key>@at`, `parser/place_links.rs`)?  Its body is that one place, which a
+    /// parameters (`<key>@At`, `parser/place_links.rs`)?  Its body is that one place, which a
     /// caller writes where it stands: no code is made of it.
     #[must_use]
     pub fn is_link_place(&self) -> bool {
-        self.def_type == DefType::Function && self.name.ends_with("@at")
+        self.def_type == DefType::Function && self.name.ends_with("@At")
     }
 
     /// Is this a copy of another function's body, whose calls are those of the function it was
