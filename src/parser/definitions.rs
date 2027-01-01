@@ -8,6 +8,7 @@ use super::{
     is_op, is_upper, rename, v_block, v_if,
 };
 use crate::data::AliasFact;
+use crate::program_fills::STAND_IN;
 use crate::variables::VarName;
 
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.
@@ -760,11 +761,13 @@ impl Parser {
         let mut members: Vec<(u32, String)> = Vec::new();
         for (d_nr, d) in self.data.definitions.iter().enumerate() {
             // `@FR-F-Recv` — a function the program named: what the compiler made (a
-            // lambda, the function of a default) implements no method.
+            // lambda, the function of a default, the release of a variant that a placed
+            // file's header brings) implements no method.
             if d.def_type != DefType::Function
                 || d.attributes.is_empty()
                 || d.made
                 || d.is_compiler_written_fn()
+                || self.data.is_synthesized_cascade(d_nr as u32)
             {
                 continue;
             }
@@ -12122,6 +12125,11 @@ impl Parser {
             let Some((fd, read_tp)) = self.cascade_field_target(&a.typedef) else {
                 continue;
             };
+            // What another file's closure captured is released by the record's own release, which
+            // the process that reads every file writes.
+            if self.data.def(fd).label().starts_with(STAND_IN) {
+                continue;
+            }
             // A shared VECTOR capture wears its element's `Reference` spelling; it is walked by
             // `cascade_shared_vectors`, never released as one record.
             if self
@@ -12773,6 +12781,9 @@ impl Parser {
                     .or_else(|| name.strip_suffix("__own"))
                 && let a = self.data.attr(t, base)
                 && a != usize::MAX
+                // A function another file's closure captured is a plain number where that file
+                // is not read (`field_fills`): the program's own file writes its release.
+                && matches!(self.data.attr_type(t, a).base(), Type::Function(..))
                 && let dnr_off = self.database.position(kt, base)
                 && dnr_off != u16::MAX
                 && self.data.any_closure_drop()

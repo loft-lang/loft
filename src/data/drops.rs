@@ -8,6 +8,7 @@
 use super::{
     Attribute, Data, DefType, Deps, RETIRED, STD_SOURCE, ScopedSpan, Type, Value, made_key,
 };
+use crate::program_fills::Holds;
 use std::collections::{HashMap, HashSet};
 
 impl Data {
@@ -478,7 +479,10 @@ impl Data {
         if !path.insert(d_nr) {
             return false; // already on this path — see the cycle note above
         }
-        if self.drop_hook_nr(d_nr) != u32::MAX || d_nr == self.iterator_def() {
+        if self.drop_hook_nr(d_nr) != u32::MAX
+            || d_nr == self.iterator_def()
+            || Holds::of_record(self.def(d_nr).label()).hook
+        {
             return true;
         }
         if self.def(d_nr).attributes().iter().any(|a| {
@@ -557,11 +561,12 @@ impl Data {
                 | Type::Radix(d, _, _)
                 | Type::Trie(d, _, _) => {
                     path.insert(*d)
-                        && (data
-                            .def(*d)
-                            .attributes
-                            .iter()
-                            .any(|a| walk(data, &a.typedef, path))
+                        && (Holds::of_record(data.def(*d).label()).generator
+                            || data
+                                .def(*d)
+                                .attributes
+                                .iter()
+                                .any(|a| walk(data, &a.typedef, path))
                             || data
                                 .children_of(*d)
                                 .filter(|&c| data.def_type(c) == DefType::EnumValue)
@@ -647,7 +652,9 @@ impl Data {
             matches!(
                 d.def_type,
                 DefType::Struct | DefType::EnumValue | DefType::Vector
-            ) && (d.attributes.iter().any(|a| holds(&a.typedef)) || holds(&d.returned))
+            ) && (d.attributes.iter().any(|a| holds(&a.typedef))
+                || holds(&d.returned)
+                || Holds::of_record(d.label()).generator)
         })
     }
 }

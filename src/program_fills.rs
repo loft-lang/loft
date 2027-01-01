@@ -15,10 +15,14 @@
 use crate::data::{Data, EXIT_SLOT, Type};
 use crate::database::Stores;
 use crate::headers::FileKeys;
+use crate::parser::vectors::FN_RECORD;
 use std::fmt::Write as _;
 
 /// The program's sum, in the directory of its headers.
 const FILLS: &str = "program.fills";
+
+/// The name of the record of a variable that closures share starts so.
+pub const CELL: &str = "__cell_";
 
 /// One closure written into a function field, in a program whose files are read or placed here.
 #[derive(Clone, Debug)]
@@ -43,6 +47,10 @@ pub enum Slot {
     Exit,
     /// A store without one.
     Store,
+    /// The record of a captured function, released by the function the slot before it holds.
+    Function,
+    /// A variable that closures share.
+    Cell,
     /// A value of this size and alignment.
     Inline(u16, u8),
 }
@@ -54,8 +62,56 @@ pub struct Given {
     pub field: String,
     pub file: String,
     pub frame: String,
-    pub slots: Vec<(String, Slot)>,
+    pub slots: Vec<(String, Slot, Holds)>,
 }
+
+/// What a capture holds that decides how the field's record is filled and released, wherever a
+/// closure of the field is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Holds {
+    /// Something with a release of its own (`Data::type_owns_droppable_anywhere`).
+    pub hook: bool,
+    /// A generator (`Data::type_holds_generator`).
+    pub generator: bool,
+}
+
+impl Holds {
+    /// The ending that says so, in the sum and in the name of a record that stands for one of a
+    /// file not read here.
+    #[must_use]
+    pub fn mark(self) -> String {
+        let marks = [(self.hook, 'h'), (self.generator, 'g')];
+        (marks.iter().filter(|(holds, _)| *holds).map(|(_, m)| *m)).collect()
+    }
+
+    /// What a value of type `tp` holds.
+    #[must_use]
+    pub fn of_type(data: &Data, tp: &Type) -> Holds {
+        Holds {
+            hook: data.type_owns_droppable_anywhere(tp),
+            generator: data.type_holds_generator(tp),
+        }
+    }
+
+    fn of_mark(mark: &str) -> Holds {
+        Holds {
+            hook: mark.contains('h'),
+            generator: mark.contains('g'),
+        }
+    }
+
+    /// What the record named `name` stands for, [`STAND_IN`] and a mark at its end.
+    #[must_use]
+    pub fn of_record(name: &str) -> Holds {
+        match name.strip_prefix(STAND_IN) {
+            Some(rest) => Self::of_mark(rest.rsplit('_').next().unwrap_or_default()),
+            None => Holds::default(),
+        }
+    }
+}
+
+/// The name of a record that stands for a capture of a file that is not read here starts so.
+pub const STAND_IN: &str = "__unread_";
 
 /// The key of struct or variant `d`: the same in every process of a build.
 #[must_use]
@@ -71,10 +127,15 @@ pub fn host_key(data: &Data, files: &FileKeys, d: u32) -> String {
 
 fn slot_of(data: &Data, stores: &Stores, record: u32, slot: &str) -> Slot {
     let a = data.attr(record, slot);
-    let held =
-        matches!(data.attr_type(record, a).base(), Type::Reference(_, deps) if !deps.is_empty());
-    if held {
-        if data.attr(record, &format!("{slot}{EXIT_SLOT}")) == usize::MAX {
+    if let Type::Reference(held, deps) = data.attr_type(record, a).base()
+        && !deps.is_empty()
+    {
+        let held = data.def(*held).label();
+        if held == FN_RECORD {
+            return Slot::Function;
+        } else if held.starts_with(CELL) {
+            return Slot::Cell;
+        } else if data.attr(record, &format!("{slot}{EXIT_SLOT}")) == usize::MAX {
             return Slot::Store;
         }
         return Slot::Exit;
@@ -103,11 +164,16 @@ pub fn store(dir: &str, data: &Data, stores: &Stores) -> std::io::Result<()> {
             data.def(f.frame).name(),
         );
         for (own, slot) in &f.slots {
+            let tp = data.attr_type(f.record, data.attr(f.record, slot));
+            let holds = Holds::of_type(data, &tp);
             let _ = match slot_of(data, stores, f.record, slot) {
                 Slot::Exit => write!(text, "\t{own} x"),
                 Slot::Store => write!(text, "\t{own} r"),
+                Slot::Function => write!(text, "\t{own} f"),
+                Slot::Cell => write!(text, "\t{own} c"),
                 Slot::Inline(size, align) => write!(text, "\t{own} {size}/{align}"),
             };
+            text.push_str(&holds.mark());
         }
         text.push('\n');
     }
@@ -118,17 +184,21 @@ pub fn store(dir: &str, data: &Data, stores: &Stores) -> std::io::Result<()> {
     crate::file_access::write(&path, text)
 }
 
-fn read_slot(text: &str) -> Option<(String, Slot)> {
-    let (name, how) = text.rsplit_once(' ')?;
+fn read_slot(text: &str) -> Option<(String, Slot, Holds)> {
+    let (name, marked) = text.rsplit_once(' ')?;
+    let how = marked.trim_end_matches(['h', 'g']);
     let slot = match how {
         "x" => Slot::Exit,
         "r" => Slot::Store,
+        "f" => Slot::Function,
+        "c" => Slot::Cell,
         _ => {
             let (size, align) = how.split_once('/')?;
             Slot::Inline(size.parse().ok()?, align.parse().ok()?)
         }
     };
-    Some((name.to_string(), slot))
+    let holds = Holds::of_mark(&marked[how.len()..]);
+    Some((name.to_string(), slot, holds))
 }
 
 /// The closures of the program whose headers lie in `dir`, in the order of the sum.

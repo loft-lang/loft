@@ -2954,8 +2954,19 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
         &p.keys,
         &p.made,
     )?;
-    data.closure_shared_vectors
-        .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
+    for (own, attr, tp) in shared {
+        // The record the closure is built as holds the same vector in the closure's slot of it.
+        for f in &data.field_fills {
+            if f.own == own
+                && f.record != own
+                && let Some((_, slot)) = f.slots.iter().find(|(a, _)| *a == attr)
+            {
+                data.closure_shared_vectors
+                    .insert((f.record, slot.clone()), tp.clone());
+            }
+        }
+        data.closure_shared_vectors.insert((own, attr), tp);
+    }
     for ((decl, mut decl_body), &d) in decls.into_iter().zip(&p.defs) {
         let def = &mut data.definitions[d as usize];
         let def_body = &mut data.bodies[d as usize];

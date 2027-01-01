@@ -168,16 +168,25 @@ impl Data {
     }
 
     /// Install `function` as the body of definition `d`, carrying `d`'s kind
-    /// ([`Function::made_def`]), so [`Self::fn_def_nr`] finds `d` again from the body alone.
+    /// ([`Function::made_def`]) and file ([`Function::def_source`]), so [`Self::fn_def_nr`] finds `d` again from the body alone.
     pub fn set_body(&mut self, d: u32, mut function: Function) {
         function.made_def = self.definitions[d as usize].made;
+        function.def_source = self.definitions[d as usize].source;
         self.bodies[d as usize].variables = function;
     }
 
-    /// C23-R7 — the definition `function` is the body of, found by its kind.
+    /// C23-R7 — the definition `function` is the body of, found by its kind in the file that
+    /// declares it, whichever file is active.  A table that names no file, or whose name is not
+    /// its definition's (an instance carries its template's), is looked up from the active file.
     #[must_use]
     #[track_caller]
     pub fn fn_def_nr(&self, function: &Function) -> u32 {
+        if function.def_source != u16::MAX {
+            let key = made_key(&function.name, function.made_def);
+            if let Some(d) = self.def_names.get(&key, function.def_source) {
+                return d;
+            }
+        }
         if function.made_def {
             self.made_nr(&function.name)
         } else {

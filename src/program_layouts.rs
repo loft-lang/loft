@@ -13,9 +13,10 @@
 //! process that links the program compares those with its own ([`disagreements`]); a file whose
 //! unit disagrees was generated for another program than this one, and is built again.
 
-use crate::data::{Data, DefType};
+use crate::data::{Data, DefType, Deps, Type};
 use crate::database::{Parts, Stores};
 use crate::headers::{FileKeys, type_names};
+use crate::program_fills::Holds;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -189,8 +190,13 @@ fn layouts(data: &Data, stores: &Stores) -> BTreeMap<String, (u16, String)> {
                     let _ = write!(text, " #{tag}");
                 }
                 // A slot of a record that closures of several files share has another name and
-                // type in a process that does not read its file (`field_fills`).
+                // type in a process that does not read its file (`field_fills`).  Whether any of
+                // them holds a hook decides how each file fills and drops the record.
                 let shared = defs[t].is_some_and(|d| data.def(d).is_program_record());
+                if shared && let Some(d) = defs[t] {
+                    let of = Type::Reference(d, Deps::none());
+                    let _ = write!(text, " ={}", Holds::of_type(data, &of).mark());
+                }
                 for f in fields {
                     if shared {
                         let _ = write!(text, " @{}/{}", f.position, stores.size(f.content));

@@ -15,7 +15,7 @@
 use super::Parser;
 use crate::data::{Attribute, DefType, Deps, EXIT_SLOT, IntegerSpec, PROGRAM_RECORD, Type};
 use crate::headers::FileKeys;
-use crate::program_fills::{FieldFill, Given, Slot, host_key};
+use crate::program_fills::{CELL, FieldFill, Given, Holds, STAND_IN, Slot, host_key};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The numbers that stand for the functions of files this process does not read: no definition
@@ -92,15 +92,14 @@ impl Parser {
         }
         for ((d, f_nr), by_file) in fields {
             let home = files.of(&self.data, self.data.def(d).source);
-            let field = self.data.attr_name(d, f_nr);
             if by_file.keys().all(|f| *f == home) {
-                self.fill_from_its_own_file(d, f_nr, by_file.into_values().flatten());
+                self.fill_from_its_own_file(d, f_nr, &files, by_file.into_values().flatten());
             } else {
                 self.fill_from_other_files(d, f_nr, &files, by_file);
             }
-            self.assign_to_every_variant(d, f_nr, &field);
+            self.assign_to_every_variant(d, f_nr);
         }
-        self.note_fill_slots(&files);
+        self.note_fill_slots();
     }
 
     /// What the program's sum says of the files this process does not read.
@@ -163,10 +162,9 @@ impl Parser {
             .collect()
     }
 
-    fn assign_to_every_variant(&mut self, d: u32, f_nr: usize, field: &str) {
+    fn assign_to_every_variant(&mut self, d: u32, f_nr: usize) {
         let lambda = self.data.def(d).attributes()[f_nr].assigned_lambda_d_nr;
         for (v, a) in self.same_field_of_variants(d, f_nr) {
-            debug_assert_eq!(self.data.attr_name(v, a), field);
             self.data.definitions[v as usize].attributes[a].assigned_lambda_d_nr = lambda;
         }
     }
@@ -176,6 +174,7 @@ impl Parser {
         &mut self,
         d: u32,
         f_nr: usize,
+        files: &FileKeys,
         fillers: impl Iterator<Item = Filler>,
     ) {
         let mut first = u32::MAX;
@@ -183,7 +182,7 @@ impl Parser {
             let Filler::Read { lambda, own, .. } = filler else {
                 continue;
             };
-            self.note_fill(d, f_nr, &filler);
+            self.note_fill(d, f_nr, files, &filler);
             if first == u32::MAX {
                 first = lambda;
             } else if own != self.data.def(first).closure_record() {
@@ -211,10 +210,10 @@ impl Parser {
         let record = self.data.add_made_def(&name, &pos, DefType::Struct);
         self.data.source = parsing;
         let mut unread = UNREAD;
-        for (file, fillers) in by_file {
+        for fillers in by_file.into_values() {
             let mut frames: HashMap<String, u32> = HashMap::new();
             for filler in fillers {
-                self.note_fill(d, f_nr, &filler);
+                self.note_fill(d, f_nr, files, &filler);
                 match filler {
                     Filler::Read { lambda, own, frame } => {
                         let attrs = self.own_capture_slots(own);
@@ -228,13 +227,12 @@ impl Parser {
                         });
                         unread += 1;
                         let attrs = (g.slots.into_iter())
-                            .map(|(slot, how)| (slot, self.unread_slot(record, how), false))
+                            .map(|(slot, how, holds)| (slot, self.unread_slot(how, holds), false))
                             .collect();
                         self.merge_closure_slots(record, attrs, unread, frame, u32::MAX);
                     }
                 }
             }
-            debug_assert!(!file.is_empty());
         }
         // The record answers for the closures of the field, those of files not read here too.
         self.data.definitions[record as usize].closure_record = record;
@@ -265,42 +263,54 @@ impl Parser {
         }
     }
 
-    /// The type a slot of a closure that is not read here has in `record`: one that lies there as
-    /// the closure's own does.
-    fn unread_slot(&mut self, record: u32, how: Slot) -> Type {
+    /// The type a slot of a closure that is not read here has in the record: one that lies there
+    /// as the closure's own does.
+    fn unread_slot(&mut self, how: Slot, holds: Holds) -> Type {
+        let plain = holds == Holds::default();
         match how {
-            Slot::Exit => Type::Reference(record, Deps::share_sentinel()),
-            Slot::Store => Type::Reference(self.fn_record_def(), Deps::share_sentinel()),
-            Slot::Inline(size, align) if size == u16::from(align) => word(align),
+            Slot::Exit | Slot::Store => {
+                let d = self.unread_record(&format!("{STAND_IN}{}", holds.mark()), 1, 1);
+                Type::Reference(d, Deps::share_sentinel())
+            }
+            Slot::Function => Type::Reference(self.fn_record_def(), Deps::share_sentinel()),
+            Slot::Cell => {
+                let cell = self.unread_record(&format!("{CELL}unread"), 1, 1);
+                Type::Reference(cell, Deps::share_sentinel())
+            }
+            Slot::Inline(size, align) if plain && size == u16::from(align) => word(align),
             Slot::Inline(size, align) => {
-                let name = format!("__inline_{size}_{align}");
-                let d = self.data.made_nr(&name);
-                let d = if d == u32::MAX {
-                    let pos = *self.lexer.pos();
-                    let d = self.data.add_made_def(&name, &pos, DefType::Struct);
-                    let words = size / u16::from(align.max(1));
-                    for i in 0..words {
-                        let slot = format!("w{i}");
-                        self.data
-                            .add_attribute(&mut self.lexer, d, &slot, word(align));
-                    }
-                    for i in 0..size % u16::from(align.max(1)) {
-                        let slot = format!("b{i}");
-                        self.data.add_attribute(&mut self.lexer, d, &slot, word(1));
-                    }
-                    d
-                } else {
-                    d
-                };
+                let name = format!("{STAND_IN}{size}_{align}_{}", holds.mark());
+                let d = self.unread_record(&name, size, align);
                 Type::Reference(d, Deps::none())
             }
         }
     }
 
-    fn note_fill(&mut self, d: u32, f_nr: usize, filler: &Filler) {
+    /// A record of `size` bytes at `align`, standing for one whose file is not read here.
+    fn unread_record(&mut self, name: &str, size: u16, align: u8) -> u32 {
+        let known = self.data.made_nr(name);
+        if known != u32::MAX {
+            return known;
+        }
+        let pos = *self.lexer.pos();
+        let d = self.data.add_made_def(name, &pos, DefType::Struct);
+        let width = u16::from(align.max(1));
+        for i in 0..size / width {
+            let slot = format!("w{i}");
+            self.data
+                .add_attribute(&mut self.lexer, d, &slot, word(align));
+        }
+        for i in 0..size % width {
+            let slot = format!("b{i}");
+            self.data.add_attribute(&mut self.lexer, d, &slot, word(1));
+        }
+        d
+    }
+
+    fn note_fill(&mut self, d: u32, f_nr: usize, files: &FileKeys, filler: &Filler) {
         if let Filler::Read { lambda, own, frame } = *filler {
             let fill = FieldFill {
-                host: host_key(&self.data, &FileKeys::new(&self.data), d),
+                host: host_key(&self.data, files, d),
                 field: self.data.attr_name(d, f_nr),
                 lambda,
                 own,
@@ -313,7 +323,7 @@ impl Parser {
     }
 
     /// Where each closure's own slots lie in the record it is built as.
-    fn note_fill_slots(&mut self, _files: &FileKeys) {
+    fn note_fill_slots(&mut self) {
         for i in 0..self.data.field_fills.len() {
             let (lambda, own) = {
                 let f = &self.data.field_fills[i];

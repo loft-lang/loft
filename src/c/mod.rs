@@ -41,7 +41,7 @@ pub use link::{
 pub use units::COPY_MARK;
 mod wide_ledger;
 
-use crate::data::{Data, DefType, Type, Value};
+use crate::data::{Data, DefType, PROGRAM_RECORD, Type, Value};
 use crate::database::Stores;
 use std::fmt::Write as _;
 
@@ -1189,10 +1189,17 @@ impl<'a> Cx<'a> {
 
     /// The C name of record type `tp`'s default bytes — what the interpreter's default walk
     /// writes into a new record of it (`Stores::set_default_value`), computed by running that
-    /// walk on a copy of the stores, so the two cannot disagree.
+    /// walk on a copy of the stores, so the two cannot disagree.  The record closures of several
+    /// files share starts as zeroes: a file knows of another's capture where it lies, not its
+    /// null, and the closure that reads a number has written it.
     pub(crate) fn default_image(&self, tp: u16) -> (String, u32) {
         let size = u32::from(self.stores.size(tp));
-        if !self.defaults.borrow().contains_key(&tp) {
+        let shared = self.stores.types[tp as usize].name.contains(PROGRAM_RECORD);
+        if shared {
+            (self.defaults.borrow_mut())
+                .entry(tp)
+                .or_insert_with(|| vec![0; size as usize]);
+        } else if !self.defaults.borrow().contains_key(&tp) {
             let mut scratch = self.scratch.borrow_mut();
             // The clone keeps the schema and no stores; `max` still counts the original's.
             let s = scratch.get_or_insert_with(|| {

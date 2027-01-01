@@ -1821,6 +1821,7 @@ impl Data {
         self.definitions.push(new_def);
         let mut body = Body::none(name, position.file.as_str());
         body.variables.made_def = self.minting_made;
+        body.variables.def_source = self.source;
         self.bodies.push(body);
         self.note_kind(rec);
         rec
@@ -1877,7 +1878,8 @@ impl Data {
     ) {
         let old = &self.definitions[into as usize];
         let (name, source, position, made) = (old.name.clone(), old.source, old.position, old.made);
-        let (mut def, body) = self.twin_image(of, &name, why);
+        let (mut def, mut body) = self.twin_image(of, &name, why);
+        body.variables.def_source = source;
         def.source = source;
         def.position = position;
         def.made = made;
