@@ -2157,13 +2157,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         }
         amp_addr_ok = true;
         if el_types::is_pointer(at) && amp_operand != null {
-          amp_addr_ok = match e.p.nodes[amp_operand!] {
-            SName => el_ir::unspan(x.code) is NdVar,
-            SMember { call: mc } => !mc || el_ex_link::is_place_return_call(e, vars, el_ir::unspan(x.code)),
-            SIndex { range: irg } => !irg,
-            SCall => el_ex_link::is_place_return_call(e, vars, el_ir::unspan(x.code)),
-            _ => false
-          };
+          amp_addr_ok = el_ex_link::names_place(e, vars, amp_operand!, x.code);
         }
         // @PLN236 value-or-place census: a `&` stored into a `reference<T>` field.
         if el_types::is_pointer(at) && amp_operand != null && amp_addr_ok {
@@ -2197,9 +2191,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             return null;
           }
           if amp_operand != null && !amp_addr_ok {
-            if !e.first_pass && ptr_td >= 0 {
-              el::diag_error(e, e.p.nodes[fi].at, "Cannot assign {el_dispatch::source_type_name(e, x.tp)} to field {def.name}.{fname} of type reference<{el::def(e, ptr_td).name}>");
-            }
+            el_ex_link::refuse_no_place(e);
             fc = el::cl(e, "OpNullRefSentinel", []);
           } else if x.tp is TyNull {
             if !e.first_pass && !(at is TyOptional) {
