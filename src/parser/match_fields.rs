@@ -1073,15 +1073,19 @@ impl Parser {
         let mut covers: Vec<Cover> = Vec::new();
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
+        let mut absent_left = subject_nullable;
+
         let mut arm_at = None;
         while self.arm_follows(&mut arm_at) {
             let arm_pos = *self.lexer.peek_pos();
             let cover = self.peek_scalar_cover(subject_type);
+            let null_head = self.lexer.peek_token("null");
 
             // Parse pattern: literal, `true`, `false`, `_`, `name @ pattern`, or string.
             let mut pattern_val: Option<Value> = None;
             let mut is_wildcard = false;
             let mut arm_bindings: Vec<Value> = Vec::new();
+            let mut whole = None;
 
             // null pattern — matches when subject is null.  `!` is the null test of every
             // scalar but one: on a boolean it is the negation, so a `null` arm took `false`
@@ -1125,11 +1129,12 @@ impl Parser {
                     // @FR-P-Cap at the arm root — `name: pattern` (and the older `name @ pattern`)
                     // binds the subject and the sub-pattern still tests it; `name: _` is the
                     // catch-all that binds it.
-                    let bind_nr = self.pattern_binding(&id, subject_type);
+                    let absent = absent_left && self.at_wildcard();
+                    let bind_nr = self.subject_binding(&id, subject_type, absent);
+                    whole = absent.then_some(bind_nr);
                     self.vars.defined(bind_nr);
                     arm_bindings.push(v_set(bind_nr, Value::Var(v)));
-                    if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
-                    {
+                    if self.at_wildcard() {
                         self.lexer.has_identifier();
                         is_wildcard = true;
                     } else {
@@ -1138,7 +1143,8 @@ impl Parser {
                     }
                 } else {
                     // Bare identifier without `@` — wildcard binding (binds subject to name).
-                    let bind_nr = self.pattern_binding(&id, subject_type);
+                    let bind_nr = self.subject_binding(&id, subject_type, absent_left);
+                    whole = Some(bind_nr);
                     self.vars.defined(bind_nr);
                     arm_bindings.push(v_set(bind_nr, Value::Var(v)));
                     is_wildcard = true;
@@ -1173,6 +1179,7 @@ impl Parser {
             if guard_opt.is_none() {
                 covers.push(cover);
             }
+            absent_left &= !self.takes_absent(null_head, whole, guard_opt.as_ref());
 
             self.expect_match_arm_arrow();
             let mut arm_code = Value::Null;

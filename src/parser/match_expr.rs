@@ -490,6 +490,7 @@ impl Parser {
         let mut total = false;
         // A `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
         let mut null_pattern_arm = false;
+        let mut absent_left = subject_nullable;
         // An arm read as a catch-all only to recover from a bare lowercase name: it covers the
         // rest for the exhaustiveness check, but arms after it are not reported unreachable.
         let mut recovered_catch_all = false;
@@ -548,6 +549,7 @@ impl Parser {
                     self.warn_unreachable(&absent, &absent, &arm_pos);
                 }
                 null_pattern_arm = true;
+                absent_left = false;
                 self.match_takes_null = true;
                 self.expect_match_arm_arrow();
                 let mut arm_body = Value::Null;
@@ -652,8 +654,12 @@ impl Parser {
             }
             // `@FR-P-Cap` at the arm root — `whole: Rect { w, h } => …` binds the matched subject
             // beside the pattern's own names; `other: _ => …` is the catch-all that binds it.
-            let root_capture =
-                self.root_capture(&subject_val, &subject_type, &mut hoisted_bindings);
+            let root_capture = self.root_capture(
+                &subject_val,
+                &subject_type,
+                absent_left,
+                &mut hoisted_bindings,
+            );
             let arm_names = self.pattern_names.clone();
             // `@FR-G-Pat-Group` — `(A | B) =>`: the parentheses group the arm's alternatives.
             let grouped = self.lexer.has_token("(");
@@ -727,6 +733,7 @@ impl Parser {
                     || matches!(result_type.base(), Type::Integer(_) | Type::Single))
                 .then(|| result_type.clone());
                 let (arm, is_exhaustive) = self.parse_match_wildcard_arm(&mut result_type);
+                absent_left &= !self.takes_absent(false, root_capture, arm.guard.as_ref());
                 recovered_catch_all |= recovering;
                 let is_exhaustive = is_exhaustive && !recovering;
                 if before.is_some_and(|b| !b.is_equal(&result_type)) {
@@ -2201,6 +2208,7 @@ impl Parser {
         &mut self,
         subject_val: &Value,
         subject_type: &Type,
+        absent: bool,
         hoisted: &mut Vec<Value>,
     ) -> Option<u16> {
         let name = self.lexer.peek_named_arg()?;
@@ -2209,7 +2217,44 @@ impl Parser {
         }
         self.lexer.has_identifier();
         self.lexer.token(":");
-        self.bind_root_capture(&name, subject_val, subject_type, hoisted)
+        let held = if absent && self.at_wildcard() {
+            Type::optional(subject_type.clone())
+        } else {
+            subject_type.clone()
+        };
+        self.bind_root_capture(&name, subject_val, &held, hoisted)
+    }
+
+    /// Does the pattern at the cursor take every value (`_`)?
+    pub(super) fn at_wildcard(&self) -> bool {
+        matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
+    }
+
+    /// `@FR-N-Match` — the name a catch-all gives a match's subject.  `absent` says that the
+    /// subject may be null and that no arm before this one took the null: the name then holds
+    /// what the subject holds, a `τ?`.  Behind a `null` arm it is a `τ`.
+    pub(super) fn subject_binding(&mut self, name: &str, tp: &Type, absent: bool) -> u16 {
+        if absent {
+            self.pattern_binding(name, &Type::optional(tp.clone()))
+        } else {
+            self.pattern_binding(name, tp)
+        }
+    }
+
+    /// Does an arm take the absent subject, so that a later catch-all's name is a `τ`?  A `null`
+    /// arm does, and so does a name of the whole subject under `if x == null`: where that guard
+    /// fails the subject is present (`@FR-N-Guard`).  Any other guard may refuse the null.
+    pub(super) fn takes_absent(
+        &self,
+        null_head: bool,
+        whole: Option<u16>,
+        guard: Option<&Value>,
+    ) -> bool {
+        match (guard, whole) {
+            (None, _) => null_head,
+            (Some(g), Some(v)) => self.narrowings_from_condition(g).contains(&(v, false)),
+            (Some(_), None) => false,
+        }
     }
 
     /// Binds `name` to the matched subject itself — the binding half of [`Self::root_capture`].

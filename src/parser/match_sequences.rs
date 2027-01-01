@@ -80,6 +80,7 @@ impl Parser {
         let mut has_wildcard = false;
         // An unguarded `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
         let mut null_arm_unguarded = false;
+        let mut absent_left = subject_nullable;
         // `(M-Total)`'s vector clause — each arm's length shape beside whether it is guarded, in
         // the arms' order, so the set can be asked whether it covers every length.
         let mut shapes: Vec<(Option<SliceShape>, bool)> = Vec::new();
@@ -113,6 +114,7 @@ impl Parser {
             // (loft#2427).  The null arm tests the subject's sentinel; on a dense subject it
             // never matches.
             let mut null_head = false;
+            let mut whole = None;
             // A pattern already refused is no rest-only arm (`[..a, ..b]`): its arms after it
             // are not reported a second time.
             let errors_before_pattern = self.lexer.diagnostics().error_count();
@@ -190,7 +192,8 @@ impl Parser {
                 } else {
                     // bare name — wildcard binding; `name: _` is the same capture spelled with
                     // its pattern (`@FR-P-Cap`).
-                    let bind_nr = self.pattern_binding(&id, subject_type);
+                    let bind_nr = self.subject_binding(&id, subject_type, absent_left);
+                    whole = Some(bind_nr);
                     self.vars.defined(bind_nr);
                     self.mark_capture_view(bind_nr);
                     // A KEYED subject's capture is a view of its store, bound once ahead of the
@@ -288,6 +291,7 @@ impl Parser {
                     })]
                 );
             null_arm_unguarded |= null_head && guard_opt.is_none();
+            absent_left &= !self.takes_absent(null_head, whole, guard_opt.as_ref());
             // The arm's shapes, one per alternative, in the order the arms are pushed below.
             if arm_shapes.is_empty() {
                 shapes.push((None, guard_opt.is_some()));
