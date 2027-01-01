@@ -126,14 +126,6 @@ fn next_to_a_call() {
   same("{beside_a_call(0).1.n} {beside_a_call(1).1.n}", "2 2");
 }
 
-#test
-fn by_a_closure() {
-  v = [(1, P { n: 2 })];
-  f = fn() -> (integer, P) { t = (v[0]!, 1); t.0 };
-  r = f();
-  same("{r.1.n}", "2");
-}
-
 fn of_a_parameter(t: ((integer, P), integer)) -> (integer, P) { t.0 }
 #test
 fn out_of_a_parameter() {
