@@ -20,6 +20,16 @@ write, then the writes.  `scopes::tuple_slots` says what a tuple's write comes a
 a record that may be absent); a write of another shape is left whole.  Port: `scope_tuple_slots`, `el_place_fixup`.
 `LOFT_NO_PLACE_FOLLOW=1` is the bisect step.
 
+### A closure out of a tuple names the record it holds (loft#3441)
+
+`(L-CapOwn)`, both halves.  A tuple's fn member is released by a mirror of it (`scopes::tuple_fn_mirror`), and a mirror's
+type names no closure record.  The walks that ask which records an answer hands out (`captured_record`,
+`possible_records`, `arm_value_delivers_record`, `returned_closure_records`, the writes through a link) read the type, so
+a member was taken to hold none.  They ask `given_to` now: what the tuple was written with, through other tuples, names
+and arms.  `LOFT_NO_MEMBER_RECORDS=1` is the bisect step.  The store records read a tuple local that one arm answers as
+they read a tuple literal, and take the mirror as the holder of the member's record, so that the cell is clean there and
+is reported with the cure off.
+
 ### A tuple's write runs its place once (loft#3681)
 
 `(E-Once)`, both halves.  A tuple is written member by member, each write with a copy of the place, and only the last

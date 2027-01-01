@@ -184,6 +184,7 @@ mod text_replace;
 mod text_return_check;
 mod tuple_binds;
 mod tuple_fn_mirror;
+pub(crate) use tuple_fn_mirror::is_mirror;
 mod tuple_members;
 pub(crate) mod tuple_slots;
 mod unnamed_vectors;

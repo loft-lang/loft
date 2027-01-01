@@ -1255,6 +1255,10 @@ A tuple written into a list goes whole to the element its index named, also wher
 list.  `v.pairs[0] = (add_in_front(v), 7)` wrote both members to the element that had arrived at 0, or one member there
 and the other to the right one (#3684).
 
+A closure read out of a tuple keeps what it captured where a function answers it.  `t = (<closure>, 1); t.0` at the end of
+a function, or `t.0` in one arm of an `if` or a `match`, let go of the captured values while the closure left with them,
+so a later call read whatever had taken their place (#3441).
+
 A tuple written into a place reached through a list or a key runs each index once. `v.rows[next(v)]![0] = (8, 9)`
 ran `next` for every member, so the members of one tuple went to different elements; a tuple that is a field,
 `v.rows[next(v)]!.at = (8, 9)`, did the same (#3681).

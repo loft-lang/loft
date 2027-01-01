@@ -343,6 +343,13 @@ impl Run<'_> {
                     Self::read_into(&mut st, x0, ret);
                 }
                 self.shapes_value(&mut st, |_, g| vec![g.get_pub(x0)]);
+                // A branch arm answering another tuple local for a tuple local: its members.
+                if let Some(t) = self.tuple_target
+                    && is_tuple_local(&self.data.body(self.d_nr).variables, x0)
+                {
+                    self.bind_members_of(&mut st, t, x0);
+                    return Some((st, Val::null()));
+                }
                 let mut val = Self::read(&st, *x);
                 // A tuple carries its members: handed on, copied or returned, they go with it.
                 for (_, p) in Self::members(&st, *x) {
@@ -1303,7 +1310,7 @@ impl Run<'_> {
         if !matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
             || matches!(val.unspan(), Value::Tuple(_))
             || self.tail_is_tuple(val)
-            || branch_ends_in_tuples(self.data, val)
+            || branch_ends_in_tuples(self.data, function, val)
         {
             return st;
         }
@@ -1329,13 +1336,67 @@ impl Run<'_> {
         val: &Value,
         st: State,
     ) -> Option<(State, Val)> {
+        // A bind inside a branch arm is no tail of that arm.
+        let target = self.tuple_target.take();
         let viewed = self.viewed_members(x, val, &st);
         let st = self.forget_members(x, val, st);
-        let (mut s, out) = self.assign_bound(node, x, val, st)?;
+        let bound = self.assign_bound(node, x, val, st);
+        self.tuple_target = target;
+        let (mut s, out) = bound?;
         for (k, value) in &viewed {
             self.bind(&mut s, *k, value);
         }
+        self.mirror_takes_over(&mut s, x, val);
         Some((s, out))
+    }
+
+    /// Each member of tuple local `t` named as the same member of tuple local `from` is.
+    fn bind_members_of(&mut self, st: &mut State, t: u16, from: u16) {
+        let crate::data::Type::Tuple(ms) =
+            self.data.body(self.d_nr).variables.tp(from).base().clone()
+        else {
+            return;
+        };
+        for i in 0..ms.len() {
+            let Ok(i) = u16::try_from(i) else { return };
+            let (Some(k), Some(f)) = (member_key(t, i), member_key(from, i)) else {
+                return;
+            };
+            let value = if st.vars.contains_key(&f) {
+                Self::read(st, f)
+            } else {
+                Val::unknown()
+            };
+            self.bind(st, k, &value);
+        }
+    }
+
+    /// `@FR-L-CapOwn` — a tuple's fn member is released by its mirror (`__tfn_2_0 = t.0`), so from
+    /// that bind on the mirror holds the closure record and the member only names it: held by
+    /// both, a release of the mirror on some paths (`if c { out = t.0 }`) ended the record on none.
+    fn mirror_takes_over(&self, st: &mut State, x: u16, val: &Value) {
+        let Value::TupleGet(t, i) = val.unspan() else {
+            return;
+        };
+        let function = &self.data.body(self.d_nr).variables;
+        let Some(k) = member_key(*t, *i).filter(|_| crate::scopes::is_mirror(function, x)) else {
+            return;
+        };
+        for info in st.stores.values_mut() {
+            if info.live.remove(&k) {
+                info.live.insert(x);
+            }
+            for a in &mut info.alts {
+                if a.remove(&k) {
+                    a.insert(x);
+                }
+            }
+            if let Some(c) = info.cover.as_mut()
+                && c.remove(&k)
+            {
+                c.insert(x);
+            }
+        }
     }
 
     /// `@FR-B-Copy` — a tuple local bound from another one (`__ref_1 = t`, what a destructure
@@ -1460,7 +1521,7 @@ impl Run<'_> {
         if !matches!(lit.unspan(), Value::Tuple(_))
             && matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
             && member_key(x, 15).is_some()
-            && branch_ends_in_tuples(self.data, val)
+            && branch_ends_in_tuples(self.data, function, val)
         {
             let prev = self.tuple_target.replace(x);
             let out = self.eval(val, st);
