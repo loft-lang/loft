@@ -27,7 +27,7 @@ nothing else.  Work that serves no line of it goes to another hand.
 
 | # | What | Who | Done when |
 |---|---|---|---|
-| L1 | Each file compiles on its own, in any order the tree of files allows | `tuxedo-loft2`, @PLN253 | that plan is closed, and [the strict rules](../253-cycle-member-alone/strict-rules.md) hold: L2 needs S3 and S7, L3 needs S3, S6 and S7 for its memory |
+| L1 | Each file compiles on its own, in any order the tree of files allows | four lines side by side, [the order of the work](../253-cycle-member-alone/README.md#the-order-of-the-work): `tuxedo-loft2` (circles and headers), the merger's `tools` (the tree), `cloud-no-rust` (the compiler's own files), `tuxedo-porter` (one parse, no C read again) | that plan is closed, and [the strict rules](../253-cycle-member-alone/strict-rules.md) hold: L2 needs S3 and S7, L3 needs S3, S6 and S7 for its memory |
 | L2 | Loft in loft is fast enough | the speed work; circles of calls after L1 | every program of the corpus is reached within the job's time, and S6 below holds |
 | L3 | Loft in loft compiles itself | `tuxedo-porter` | P1 below: its own sources give the C it was built from |
 | L4 | One `loft` program, no script around the stages | `tuxedo-porter`, after L3 | P2 below |

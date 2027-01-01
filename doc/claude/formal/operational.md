@@ -680,6 +680,14 @@ into the place, as `=` does there. Oracles:
 `loft-suite/rules/operational/E-Asgn-Compound/1819-a-compound-assignment-computes-its-operator-on-both-operand-types.loft`,
 `loft-suite/rules/operational/E-Asgn-Compound/1819b-a-compound-result-the-place-cannot-hold-is-refused.loft`.
 
+**A list literal is worked out whole before its list grows.**  Step 3 reduces every part of
+`v += [e₁, e₂, …]`, in the order written (`E-Left`), and step 5 appends them together.  So what a
+part adds to the same list through another name stands before all of them, and a part written
+ahead of a call has the value from before it, whatever the element type, and whatever the number
+of parts.  Oracles:
+`loft-suite/rules/operational/E-Asgn-Compound/3745-a-literal-is-worked-out-before-its-list-changes-by-another-name.loft`,
+`loft-suite/rules/operational/E-Asgn-Compound/3745-a-literal-keeps-its-order-however-long-it-is.loft`.
+
 **A right side whose body shows a write of the place is refused (@C215)**, with the way out in
 the message: take the value first (`x = f(o); o.n += x;`).  The written-out `place = place op e`
 is the same statement and is refused with it; `place = e op place` reads the place after `e` and

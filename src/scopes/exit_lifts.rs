@@ -30,7 +30,8 @@ impl Scopes<'_> {
         {
             return;
         }
-        for lift in self.var_order[from..].to_vec() {
+        for at in from..self.var_order.len() {
+            let lift = self.var_order[at];
             if self.var_scope.get(&lift) != Some(&self.scope) {
                 continue;
             }
