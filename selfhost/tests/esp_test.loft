@@ -7,19 +7,15 @@
 // CHANNEL: the loft beside this program, run with `--native-esp` over a stand-in ESP-IDF made here: an
 // `idf.py` that leaves a map and an app, and an `objdump` that prints a disassembly.  Read are the files of
 // the project, the report, the exit code and what is said.
-use lil_bash;
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
 use process;
+use shell;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
   dir = program_directory();
   for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
   "{dir}/../../release/loft"
-}
-
-fn shell() -> boolean {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
-  c.run().ok
 }
 
 fn here(name: text) -> text {
@@ -68,16 +64,13 @@ fn project(name: text) -> text {
 
 // A device is 32 bits wide unless the build says otherwise.  Through a shell, which starts words with `-`.
 fn build(dir: text, idf: text, options: text) -> process::Run {
-  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["IDF_PATH=\"$1\" HOME=\"$2\" exec \"$3\" --no-warnings {options} --native-esp \"$2/out\" \"$2/app/game.loft\"", "sh", idf, dir, beside()])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["IDF_PATH=\"$1\" HOME=\"$2\" exec \"$3\" --no-warnings {options} --native-esp \"$2/out\" \"$2/app/game.loft\"", "sh", idf, dir, beside()])}";
   c.run(timeout: 280000)
 }
 
 fn read(path: text) -> text { file(path).content() ?? "no file {path}" }
 
 fn test_the_project_the_app_and_the_report() {
-  if !shell() {
-    return;
-  }
   dir = project("whole");
   r = build(dir, "{dir}/idf", "--width 64");
   assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
@@ -104,9 +97,6 @@ fn test_the_project_the_app_and_the_report() {
 }
 
 fn test_files_that_are_asked_for() {
-  if !shell() {
-    return;
-  }
   dir = project("asked");
   r = build(dir, "{dir}/idf", "--width 64 --assets other.txt");
   assert(r.ok, "{r.code}: {r.stdout}{r.stderr}");
@@ -115,9 +105,6 @@ fn test_files_that_are_asked_for() {
 }
 
 fn test_a_32_bit_app_does_64_bit_work_only_where_it_is_allowed() {
-  if !shell() {
-    return;
-  }
   dir = project("width");
   r = build(dir, "{dir}/idf", "");
   assert(r.code == 1, "{r.code}: {r.stdout}{r.stderr}");
@@ -137,9 +124,6 @@ fn test_a_32_bit_app_does_64_bit_work_only_where_it_is_allowed() {
 }
 
 fn test_what_stops_a_build() {
-  if !shell() {
-    return;
-  }
   dir = project("stops");
   r = build(dir, "{dir}/nowhere", "");
   assert(r.code == 1, "{r.code}: {r.stdout}{r.stderr}");
@@ -156,9 +140,6 @@ fn test_what_stops_a_build() {
 // An app of a device carries the files its program names too (@C164): not the manifest or the source the
 // runtime names, and nothing the `[android]` table signs with.
 fn test_only_what_the_program_names_is_packed() {
-  if !shell() {
-    return;
-  }
   dir = project("named");
   put("{dir}/app/loft.toml", "[package]\nname = \"app\"\n\n[android]\nkeystore = \"release.jks\"\nkey_alias = \"r\"\nks_pass = \"env:PASS\"\n");
   put("{dir}/app/release.jks", "key");

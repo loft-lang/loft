@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — the bash that runs the script of a test.
+use lil_bash;
+use process;
+
+// The bash of this machine (`lil_bash::program`), for a test whose script it is to run.  One that does not start
+// fails the test: a test that passed would say that its script had run.
+pub fn bash() -> text {
+  found = lil_bash::program();
+  c: process::Command = "x";
+  c.argv = [found, "-c", "exec 3<>/dev/null"];
+  c.refused = "";
+  r = c.run(timeout: 20000);
+  assert(r.ok, "this test runs a script, and `{found}` does not start here, {r.code}: {r.stdout}{r.stderr}");
+  found
+}
+
+// Is this Windows, where the test is left out because `why`?  It says so, for a test that returns has passed.
+pub fn left_out_on_windows(why: text) -> boolean {
+  if (env_variable("OS") ?? "") != "Windows_NT" { return false; }
+  println("not run on Windows: {why}");
+  true
+}
