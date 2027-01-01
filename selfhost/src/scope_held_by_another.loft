@@ -141,9 +141,11 @@ fn owned_value(f: ir::Function, v: integer) -> integer {
   if d >= 0 && len(scope_fn::depend(scope_fn::tp(f, v))) == 0 && !scope_fn::is_argument(f, v) && !scope_fn::is_captured(f, v) { d } else { -1 }
 }
 
-// The definition of a plain record or struct-enum type; -1 for any other, a nullable one included.
+// The definition of a record or struct-enum type; -1 for any other.  An absent value of a nullable one
+// is a name without a record, and the place it is read from answers the same one.
 fn value_of(t: ir::TypeT) -> integer {
   match t {
+    TyOptional { inner } => value_of(inner),
     TyReference { n } => n,
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
     _ => -1
