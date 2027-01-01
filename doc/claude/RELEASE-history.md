@@ -149,3 +149,19 @@ three hours into a run, and every run was cancelled for the next fix, so no run 
 until the morning.  `ci.yml` was dispatched beside the gate each time, running its 48 jobs twice
 on shared runners, and cancelled runs held the gate's concurrency group until force-cancelled.
 The rules this produced are RELEASE.md § Running the gate: once, to the end.
+
+## 2027-01-01 — a release is better than the last one, not free of known bugs
+
+The rule was that a release fixes every issue known when it starts, and that an open crash or leak
+stops it.  From 2026-12-27 to 2027-01-01 567 bugs were opened and 530 closed, 564 of the 567 our own
+finds, so the list had no end in sight.  The owner asked for new criteria: "we cannot halt making releases",
+"We are just better in finding them."
+
+What the checks reached at that moment, on 86b46abbe3 against 2026.12.0:
+
+- `release_compare.py` ran 4562 programs: 2460 answered the same, 2 were changed on purpose, 0 otherwise,
+  and 2100 were refused or wrong on the release, so they say nothing.
+- Four of the five open regressions would have passed it: #3749, #3756 and #3757 fail on `--native` only, and
+  #3710 answers right and leaves records behind.
+- A record left behind by a constructor's call in a loop came in after 2026.12.0.  It changed no output, so
+  the comparison was green; the lifetime scan found it.

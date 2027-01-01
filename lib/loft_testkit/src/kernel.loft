@@ -7,6 +7,7 @@
 
 use process;
 use said;
+use shell;
 
 // `open <fd> <target>` a connection, `say <fd> <text>` a frame, `hear <fd>` the next one's text, `up <tool…>` a
 // tool under a time bound.  `ask <fd> <text>` says and hears; `ready <fd> <question> <building> <done>` asks until the
@@ -28,13 +29,6 @@ told() {{ for k in $(seq 300); do grep -qF "$1" out && return; sleep 0.1; done; 
 edit() {{ cat "$1" >p.loft; }}
 `;
 
-pub fn shell() -> boolean {
-  c: process::Command = "x";
-  c.argv = ["bash", "-c", "exec 3<>/dev/null"];
-  c.refused = "";
-  c.run(timeout: 20000).ok
-}
-
 // Ends what still runs of the program in the folder of this shell: a build it handed over to is no child of it.
 const ENDS = `for p in $(ps axeww -o pid=,command= 2>/dev/null | grep -F "$1/" | grep -v 'seq 900' | awk '{{print $1}}'); do
   [ "$p" = $$ ] || kill -9 "$p" 2>/dev/null
@@ -51,7 +45,7 @@ pub fn heard(src: text, road: text, env: text, script: text, others: vector<text
   for o in others { _ = file("{d}/v{o#index + 1}.loft").write(o.replace("PORT", "{port}")); }
   start = "P={port}\n{env} \"$2\" --no-warnings --lib \"$3\" {road} p.loft > out 2>&1 &\nG=$!\nfor k in $(seq 600); do (exec 9<>/dev/tcp/127.0.0.1/$P) 2>/dev/null && break; kill -0 $G 2>/dev/null || break; sleep 0.1; done\n";
   c: process::Command = "x";
-  c.argv = ["bash", "-c", "{KNOWS}\n{start}{script}\nkill $G 2>/dev/null; wait $G 2>/dev/null\n{ENDS}\ncat out", "sh", d, said::beside(), "{source_dir()}/../../lib"];
+  c.argv = [shell::bash(), "-c", "{KNOWS}\n{start}{script}\nkill $G 2>/dev/null; wait $G 2>/dev/null\n{ENDS}\ncat out", "sh", d, said::beside(), "{source_dir()}/../../lib"];
   c.refused = "";
   r = c.run(timeout: 250000);
   said::clear_dir(d);

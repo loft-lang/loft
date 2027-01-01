@@ -1413,6 +1413,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
+showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
+also in an arm and in a block (#3761).
+
+**A function may answer a tuple that is a member of another tuple.**  `t = ((1, p), 2); t.0` was refused with a
+message that named the same type twice, where the tuple holds a record, a list or a text (#3762).
+
 **A closure that writes a captured list whole writes the whole value.**  In `v = [9] + w` only the `[9]` was kept,
 `v += [9] + v` added it twice, and `v = [3, 4].map(…)` left the list empty.  `v = w[1..]` was refused (#3327).  And `v = null` changed the closure's own
 copy only; the function's `v` is null now too (#3328).

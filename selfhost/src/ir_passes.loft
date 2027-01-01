@@ -317,13 +317,13 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
   run_seeded_gen_inline(b, upto, sops, observes_entries, ivs);
   sd = snap_digests(b, upto); _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   sd = snap_digests(b, upto); ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_ctor_literal::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   _ = ir_buffer_guards::rewrite_program(b);
   _ = ir_param_rebind::rewrite_program(b);
   ir_prebuild_guards::rewrite_program(b);
   _ = ir_alias_guards::rewrite_program(b);
   ir_zero_count::rewrite_program(b);
   ir_exp_pow::rewrite_program(b);
-  sd = snap_digests(b, upto); _ = ir_ctor_literal::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   run_seeded_stream(b, upto, sops, ivs);
   sd = snap_digests(b, upto); _ = ir_quiet_log::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   run_seeded_loop_kernel(b, upto, sops, ivs);
@@ -368,8 +368,8 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
 pub fn close_program(b: ir::Bundle, observes_entries: boolean = false, filled: vector<integer> = []) -> vector<text> {
   refused: vector<text> = [];
   // Transcribed passes are called here, in `close_program`'s order: sync_capture_ownership,
-  // ledger_sites, arg_copy, value_record, gen_inline, leaf_inline, tail_self, zero_count, exp_pow,
-  // ctor_literal, stream, quiet_log, forward_walk, same_read, self_replace, in_range, single_use, discharge_into,
+  // ledger_sites, arg_copy, value_record, gen_inline, leaf_inline, tail_self, ctor_literal, zero_count,
+  // exp_pow, stream, quiet_log, forward_walk, same_read, self_replace, in_range, single_use, discharge_into,
   // fill_loop, keyed_entry, elem_first, text_len, loop_buffer, complete_write, loop_record,
   // rebind_buffer, viewer_let_go, witness_null, lift_reuse.
   // A closure record's borrowed capture laid out as the borrowed pointer shape.
@@ -392,6 +392,9 @@ pub fn close_program(b: ir::Bundle, observes_entries: boolean = false, filled: v
   _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries);
   // `@FR-R-TailSelf` — a self-call in tail position of a function is a jump to its entry.
   ir_tail_self::rewrite_program(b);
+  // `@FR-R-CtorLiteral` — a constructor's call is its literal.  Before the buffer guards: the
+  // guard over the call's answer is the release the written record gets.
+  _ = ir_ctor_literal::rewrite_program(b, observes_entries: observes_entries);
   // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one answer.
   _ = ir_buffer_guards::rewrite_program(b);
   // @PLN239 P4 S2 — a rebound parameter's store, owned by its entry witness.
@@ -404,8 +407,6 @@ pub fn close_program(b: ir::Bundle, observes_entries: boolean = false, filled: v
   ir_zero_count::rewrite_program(b);
   // `@FR-R-ExpPow` — `pow(E, x)` is `exp(x)`.
   ir_exp_pow::rewrite_program(b);
-  // `@FR-R-CtorLiteral` — a constructor's call is its literal.
-  _ = ir_ctor_literal::rewrite_program(b, observes_entries: observes_entries);
   // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at the
   // push.  Before the forward walk, which reshapes the walks it matches.
   _ = ir_stream::rewrite_program(b);

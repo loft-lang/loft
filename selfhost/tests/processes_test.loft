@@ -11,6 +11,7 @@
 use lil_bash;
 use process;
 use said;
+use shell;
 
 // (Each in a folder of its own, where it may write.)
 fn holds(backend: text, name: text, host: text) {
@@ -31,9 +32,10 @@ fn test_a_started_program_and_its_tree() { for b in ["--interpret", "--native"] 
 
 // The files of `tests-unix` ask the system by a process id, which the shell on Windows keeps for itself: there
 // `stopped_programs_test.loft` and `tests/windows_rules.rs` ask the same.
-fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
-
-fn unix_holds(backend: text, name: text, host: text) { if !on_windows() { holds(backend, "tests-unix/{name}", host); } }
+fn unix_holds(backend: text, name: text, host: text) {
+  if shell::left_out_on_windows("its shell keeps the process ids for itself ({name})") { return; }
+  holds(backend, "tests-unix/{name}", host);
+}
 
 fn test_a_stop_takes_the_tree() { for b in ["--interpret", "--native"] { unix_holds(b, "tree.loft", ""); } }
 fn test_programs_that_were_forgotten() { for b in ["--interpret", "--native"] { unix_holds(b, "many.loft", ""); } }

@@ -10,6 +10,14 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Loft in loft: a closure that ends in a list by name fills the list it was handed (loft#3692, loft#3319, loft#3688)
+
+`@FR-O-Buffer`, the loft half only.  The buffer of a closure takes the name of the local its body ends in, so the code
+that asked for it by the name `__retbuf` found none: `el_ex_deliver_lambda::named_list_calls` asks for it by what it
+is, and `lambda_grow` reads through a plain block at the end.  A list that a branch or loop binds again, and one
+bound again to a call that reads it, keep a list of their own, which `lambda_exits` copies in.
+`el_ex_loop::comprehension_into` makes a generator's cursor on the second pass alone, as the statement does.
+
 ### A value that ends in the local it is bound to is its statements (loft#3732)
 
 `(H-Move)`, both halves.  `v = { v = mk(2); v }` was scanned as a bind, and every release a bind owes read `v` as the

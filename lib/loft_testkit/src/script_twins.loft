@@ -6,8 +6,8 @@
 // `scripts/script_twins.sh`: the same program run twice, once each way, over the cases of `tests/comparisons/scripts/`.
 
 use process;
-use kept_files;
 use said;
+use shell;
 
 // Every one of these is run by a test; the cases of the last are all `slow`.
 const NAMED = ["check_bundle_fresh", "check_contract_goldens", "gen_probes", "opl_points", "dump_ignored_tests", "rule_predicate_audit", "wasm_bundle_stamp", "seed_program_source"];
@@ -21,11 +21,17 @@ fn found(tool: text) -> boolean {
 
 // Every case of each script `names` leaves what the original leaves.
 pub fn hold(names: const vector<text>) {
-  if kept_files::on_windows() || !found("python3") || !found("bash") || !found("cc") { return; }
+  if shell::left_out_on_windows("the scripts of the repository run on a POSIX host") { return; }
+  for tool in ["python3", "cc"] {
+    if !found(tool) {
+      println("not run: this machine has no {tool}");
+      return;
+    }
+  }
   loft = said::beside();
   for n in names {
     c: process::Command = "x";
-    c.argv = ["bash", "-c", "cd '{root()}' && PATH=\"$(cd \"$(dirname '{loft}')\" && pwd):$PATH\" LOFT_TIMEOUT=300 bash scripts/script_twins.sh --only {n}"];
+    c.argv = [shell::bash(), "-c", "cd '{root()}' && PATH=\"$(cd \"$(dirname '{loft}')\" && pwd):$PATH\" LOFT_TIMEOUT=300 bash scripts/script_twins.sh --only {n}"];
     c.refused = "";
     r = c.run(timeout: 600000);
     assert(r.ok && r.stdout.contains(" twin run(s), 0 red") && !r.stdout.contains(" 0 twin run(s)"), "{n}:\n{r.stdout}{r.stderr}");

@@ -270,7 +270,12 @@ impl Parser {
         let (held, v) = if let Value::Var(v) = tail.unspan() {
             (None, *v)
         } else {
-            let v = self.create_unique("_tret", &Type::Tuple(elems.clone()));
+            let mut held = Type::Tuple(elems.clone());
+            // `@FR-T-Proj` — a member of another tuple stays that tuple's: the local only names it.
+            if let Value::TupleGet(whole, _) = tail.unspan() {
+                held = held.depending(*whole);
+            }
+            let v = self.create_unique("_tret", &held);
             self.vars.defined(v);
             (Some(v_set(v, tail.clone())), v)
         };

@@ -6,10 +6,11 @@
 //
 // CHANNEL: the loft beside this program, run over programs whose work is where it can only be in one place.
 // Read is what it says on standard error; shares are held to an order, never to a figure.
-// @ARGS: --lib selfhost/src
+// @ARGS: --lib selfhost/src --lib lib/loft_testkit/src
 use crt;
 use process;
 use lil_sampling;
+use shell;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` or `.loft/cache`
 // checks `LOFT_SELFHOST_LOFT` and the surrounding `target/release` directories.
@@ -33,22 +34,6 @@ fn beside() -> text {
 
 // Git for Windows' `bash.exe` when present (avoiding `C:\Windows\System32\bash.exe`, the WSL
 // launcher `CreateProcessW` finds first on Windows even when Git Bash is on `PATH`).
-fn bash_bin() -> text {
-  for p in [
-    "C:/Program Files/Git/bin/bash.exe",
-    "C:/Program Files/Git/usr/bin/bash.exe",
-    "C:/Program Files (x86)/Git/bin/bash.exe"
-  ] {
-    if exists(p) { return p; }
-  }
-  "bash"
-}
-
-fn shell() -> boolean {
-  c: process::Command = "{process::path(bash_bin())} {process::flag("--version")}";
-  c.run().ok
-}
-
 fn here(name: text) -> text {
   dir = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_profile_test_{ticks()}_{name}";
   assert(mkdir_all(dir).ok(), dir);
@@ -56,7 +41,7 @@ fn here(name: text) -> text {
 }
 
 fn away(dir: text) {
-  c: process::Command = "{process::path(bash_bin())} {process::flag("-c")} {process::args(["rm -rf \"$1\"", "sh", dir])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["rm -rf \"$1\"", "sh", dir])}";
   assert(c.run().ok, dir);
 }
 
@@ -64,7 +49,7 @@ fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
 
 // The loft run in `dir` with the switches `env` and the arguments `args`.
 fn loft_in(dir: text, env: text, args: text) -> text {
-  c: process::Command = "{process::path(bash_bin())} {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, beside()])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, beside()])}";
   r = c.run(timeout: 280000);
   "{r.stdout}{r.stderr}".replace("\r\n", "\n")
 }
@@ -116,10 +101,6 @@ fn micros(said: text) -> float {
 }
 
 fn test_the_hot_function_and_its_line() {
-  if !shell() {
-    assert((env_variable("CI") ?? "") == "", "CI runner must have a working bash shell");
-    return;
-  }
   out = told("hot", TWO, "LOFT_PROFILE=1");
   has(out, "result: 1817992");
   has(out, "loft CPU profile — ");
@@ -143,7 +124,6 @@ fn test_the_hot_function_and_its_line() {
 }
 
 fn test_a_long_operation_is_its_own_lines() {
-  if !shell() { return; }
   out = told("long", "fn sorter(v: vector<integer>) {{\n  sort(v);\n}}\nfn after(n: integer) -> integer {{\n  t = 0;\n  for i in 0..n {{ t += i % 3; }}\n  t\n}}\nfn main() {{\n  v = [for i in 0..400000 {{ (i * 7919) % 1000003 }}];\n  sorter(v);\n  println(\"{{after(2000)}} {{v[0]}}\");\n}}\n", "LOFT_PROFILE=1");
   by_fn = rows(out, "── by function");
   assert(share(by_fn, "sorter") > share(by_fn, "after"), out);
@@ -157,7 +137,6 @@ fn test_a_long_operation_is_its_own_lines() {
 }
 
 fn test_a_recursion_is_seen_in_the_path() {
-  if !shell() { return; }
   out = told("path", "fn fib(n: integer) -> integer {{\n  if n <= 1 {{ n }} else {{ fib(n - 1) + fib(n - 2) }}\n}}\nfn main() {{ println(\"result: {{fib(20)}}\"); }}\n", "LOFT_PROFILE=1");
   has(out, "result: 6765");
   has(rows(out, "── hottest paths")[0] ?? "", "… → fib → fib");
@@ -165,7 +144,6 @@ fn test_a_recursion_is_seen_in_the_path() {
 
 // After a frame the program goes on, and is measured on.
 fn test_a_program_of_frames() {
-  if !shell() { return; }
   out = told("frames", "fn work(n: integer) -> integer {{\n  t = 0;\n  for i in 0..n {{ t += i % 7; }}\n  t\n}}\nfn main() {{\n  total = 0;\n  for _f in 0..30 {{\n    total += work(20000);\n    yield_frame();\n  }}\n  println(\"{{total}}\");\n}}\n", "LOFT_PROFILE=1");
   has(out, "1799910");
   n = (out.split("loft CPU profile — ")[1] ?? "").split(' ')[0]! as integer ?? 0;
@@ -200,7 +178,6 @@ const PATHS = "struct Cell {{ v: integer }}\nfn make(n: integer) -> vector<Cell>
 
 // One line allocates and two paths lead to it, nine times the one for each time the other.
 fn test_both_paths_to_an_allocation() {
-  if !shell() { return; }
   out = told("paths", PATHS, "LOFT_ALLOC_PATHS=1");
   has(out, "allocating ops");
   ls = out.split('\n');
@@ -216,7 +193,6 @@ fn test_both_paths_to_an_allocation() {
 
 // All of it is given back before the end, where a report would find nothing.
 fn test_the_heap_at_its_peak() {
-  if !shell() { return; }
   out = told("heap", "fn build(n: integer) -> vector<integer> {{\n  return [for i in 0..n {{ i * 3 }}];\n}}\nfn main() {{\n  v = build(400000);\n  println(\"result: {{len(v)}}\");\n}}\n", "LOFT_ALLOC_SITES=1");
   has(out, "allocation hot spots — peak ");
   row = rows(out, "════ allocation hot spots")[0] ?? "";
@@ -228,7 +204,6 @@ fn test_the_heap_at_its_peak() {
 const OP_CENSUS_PROG = "struct Bag {{ label: text, a: vector<integer>, b: vector<integer> }}\nfn leaf(x: integer) -> integer {{ x + 1 }}\nfn note(x: integer) {{ if x < 0 {{ println(\"negative\"); }} }}\nfn copy_it(v: const vector<integer>) -> integer {{\n  w = v;\n  w[0] = 7;\n  len(w) + (w[0] ?? 0)\n}}\nfn churn() -> integer {{\n  b = Bag {{ label: \"seed\", a: [], b: [] }};\n  for i in 0..80 {{ b.a += [i]; b.b += [i]; }}\n  b.label = \"grown_text_payload\";\n  len(b.a) + len(b.b) + b.label.size()\n}}\nfn main() {{\n  v = [for i in 0..1000 {{ i }}];\n  a = 0; for i in 0..10 {{ a += leaf(i); }}\n  note(a);\n  b = copy_it(v);\n  c = churn();\n  println(\"{{a}} {{b}} {{c}}\");\n}}\n";
 
 fn test_the_operators_that_ran() {
-  if !shell() { return; }
   out = told("census", "fn main() {{ println(\"ok\"); }}\n", "LOFT_OP_CENSUS=1");
   has(out, "# bytes: ");
   has(out, "1\tn_main\tOp");
@@ -280,7 +255,6 @@ fn check_ngrams_text(ng: text) {
 }
 
 fn test_the_operator_ngrams() {
-  if !shell() { return; }
   dir = here("ngrams");
   assert(mkdir_all("{dir}/prog").ok(), dir);
   put("{dir}/prog/p.loft", TWO);
@@ -293,7 +267,6 @@ fn test_the_operator_ngrams() {
 }
 
 fn test_the_network_profile() {
-  if !shell() { return; }
   quiet = told("net_off", "fn main() {{ println(\"plain\"); }}\n", "");
   has(quiet, "plain");
   lacks(quiet, "[net-profile]");
@@ -334,7 +307,6 @@ fn test_the_network_profile() {
 
 // Two tests hot at the same line of two files stay two rows.
 fn test_a_suite_is_one_profile() {
-  if !shell() { return; }
   dir = here("suite");
   put("{dir}/a_file.loft", "fn work_a(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn test_a() {{ assert(work_a(800000) > 0); }}\n");
   put("{dir}/b_file.loft", "fn work_b(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn test_b() {{ assert(work_b(200000) > 0); }}\n");
@@ -351,7 +323,6 @@ fn test_a_suite_is_one_profile() {
 }
 
 fn test_a_compiled_program_says_that_it_is_not_followed() {
-  if !shell() { return; }
   dir = here("native");
   put("{dir}/p.loft", "fn main() {{ println(\"x\"); }}\n");
   out = loft_in(dir, "LOFT_PROFILE=1", "--native p.loft");
@@ -363,7 +334,6 @@ const ENDLESS = "fn grind(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n
 
 // A server ends by a signal: it is profiled while it runs.
 fn test_a_program_without_an_end() {
-  if !shell() { return; }
   out = told("endless", ENDLESS, "LOFT_PROFILE=1 LOFT_PROFILE_EVERY=1 LOFT_TIMEOUT=8");
   assert(len(out.split("loft CPU profile")) >= 3, out);
   lacks(out, "never reached");
@@ -371,11 +341,11 @@ fn test_a_program_without_an_end() {
 }
 
 fn test_a_signal_asks_for_the_report() {
-  if !shell() || env_variable("OS") == "Windows_NT" { return; }
+  if shell::left_out_on_windows("the report is asked for by a POSIX signal") { return; }
   dir = here("signal");
   put("{dir}/p.loft", ENDLESS);
   put("{dir}/go.sh", "LOFT_PROFILE=1 \"$1\" --no-warnings --interpret p.loft > out 2>&1 &\nfor i in $(seq 300); do [ -f up ] && break; sleep 0.2; done\nfor i in $(seq 100); do sleep 0.2; kill -USR1 $! ; grep -q 'loft CPU profile' out && break; done\nkill -TERM $!\nwait $!\necho \"code $?\"\ncat out\n");
-  c: process::Command = "{process::path(bash_bin())} {process::flag("-c")} {process::args(["cd \"$1\" && exec \"$3\" go.sh \"$2\"", "sh", dir, beside(), bash_bin()])}";
+  c: process::Command = "{process::path(shell::bash())} {process::flag("-c")} {process::args(["cd \"$1\" && exec \"$3\" go.sh \"$2\"", "sh", dir, beside(), shell::bash()])}";
   r = c.run(timeout: 120000);
   away(dir);
   has(r.stdout, "code 143");

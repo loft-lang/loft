@@ -918,15 +918,18 @@ fn vec_copy_bind_code(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::
 }
 
 // The "ncc" block of a `??` over a field, its arms bound to `v`: the held view copied where
-// present, the default set where not.  Null for any other value.
-pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? {
+// present, the default set where not.  Null for any other value.  `in_arm`: the block is an arm of
+// a branch whose local owns its list, so a list that stands in an element is copied as well; alone
+// (`x = v[0] ?? d`) the value views either list, and the scope pass copies it where something
+// disturbs one of them (`@FR-B-Copy`, `@FR-B-View`).
+pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: boolean = false) -> ir::Node? {
   match el_ir::unspan(x.code) {
     NdBlock { block } => {
       bl = block[0];
       if bl.name != "ncc" || len(bl.operators) != 2 {
         return null;
       }
-      held = match bl.operators[0] { NdSet { var, inner } => if copies_whole_vector(e, vars, inner) { var } else { -1 }, _ => -1 };
+      held = match bl.operators[0] { NdSet { var, inner } => if copies_whole_vector(e, vars, inner) || in_arm && views_a_list(e, vars, inner) { var } else { -1 }, _ => -1 };
       // (A `??` holding a loft call's answer — its buffer the call's own — whose default is a
       // LOCAL (`pick(h, 9) ?? d`) sinks too: the present arm adopts the held answer, the absent
       // one copies the local into a store of the bound local's own (`sink_vec_bind_into_arms`).)
@@ -978,6 +981,12 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
     },
     _ => null
   }
+}
+
+// Does `n` read a list out of a place the program can write?
+fn views_a_list(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  root = if el_ir::unspan(n) is NdCall { el_ex_base::place_root(e, n) } else { -1 };
+  root >= 0 && !el_vars::is_compiler_generated(vars, root)
 }
 
 // A `match` block (the subject held, the selecting `if` its tail) or a value block: a join the
@@ -1131,6 +1140,10 @@ pub fn sink_arm(e: el::El, vars: el_vars::Vars, v: integer, n: ir::Node, t: ir::
     // A block yielding its own buffer (a literal's `_vec_N`) is the arm's value as it stands,
     // bound whole; any other block binds its last operator and stops yielding a value.
     NdBlock { block } => {
+      held = sink_ncc(e, vars, v, ex(el_ir::clone_node(n), el_ir::clone_type(t)), in_arm: true);
+      if held != null {
+        return held!;
+      }
       if len(block[0].operators) == 0 || match el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) { NdVar { n: x } => el_vars::is_compiler_generated(vars, x), _ => false } {
         cn = el_ir::clone_node(n);
         return el_ir::v_set(v, cn);
