@@ -25,7 +25,6 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds: `LOFT_STRICT_STORES` has it now (`src/c/tests/strict.c`).  Measured at the one place most reads and writes go through, it would take 7 to 20 % more instructions in every program (`bench/` 16 +7 %, 15 +15 %, 21 +19 %, 23 +20 %) |
 | 23 | One call too many in a production run: @C66 says such a run never aborts, but the refused call has no answer.  The interpreter went on with whatever stood on the stack (loft#3146). | Logged, then the run ends, on every road |
 | 24 | A field, a return and a `??` declared `boolean`: Rust takes a number, a text, an enum or a record there and asks whether it is one; through a `&` link and in a tuple it refuses.  Loft in loft refuses in a field (loft#3162 is the tuple). | Refused everywhere: `as boolean` says it |
-| 34 | A `&text` link keeps the kind of place it names "across the arms of an `if`" (`(B-Ref-Repoint)`), but each arm's name is a variable of its own (`(B-Scope)`): `if c { p = &loc; } else { p = &o.a; }` is refused, where the same with two numbers, or with `p: &text` in each arm, compiles. | Refused, as the rule says; accept it if `(B-Scope)` is to hold here too |
 
 ## Tool and release
 
