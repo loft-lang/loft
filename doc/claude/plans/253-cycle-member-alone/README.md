@@ -29,8 +29,19 @@ because it changes what a build concludes, not only how it is scheduled.
 
 ### The order of the work
 
-Each step is made in both halves, gives the same C as before or has each difference explained, and brings its own
-check into the nightly run or the gate.
+Each step is made in both halves, but for what is [built in loft only](strict-rules.md#built-in-loft-only), gives the
+same C as before or has each difference explained, and brings its own check into the nightly run or the gate.
+
+**Four lines go side by side (owner)**, for they do not wait for each other:
+
+| Line | By | Steps |
+|---|---|---|
+| The circle of calls and the facts in a header | `tuxedo-loft2` | 1, 2, 3, then 7 to 10 |
+| The tree of files | the agent `tools` of the merger | 4; the driver and the front end ask it for the order, and nothing else of the build changes with it |
+| The compiler's own files | `cloud-no-rust` for the C writer and the scope pass, [untangling.md](untangling.md) | 5, without the parser's group |
+| A source parsed once, the C not read again, in loft in loft | `tuxedo-porter` | 8 (S3) and S7 |
+
+The parser's group of step 5 is not moved before the trials of step 3 are shown to the owner.
 
 1. The sum for a circle and the written places, as they are being finished.
 2. The inventory: for each strict rule, every place that breaks it, in both halves; and each second form of a
