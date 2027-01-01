@@ -126,6 +126,26 @@ pub fn taken_by(b: ir::Bundle, d: integer) -> integer {
   closures_taken(shown, b.data.definitions[d]!.returned[0] ?? ir::TyVoid)
 }
 
+// The closures any function read here can be handed, each way a call may hand them (every mask
+// within [`taken_by`]), in order.  A per-file build makes those versions whether a call here asks
+// for them or not: the call may stand in another file.
+pub fn masks_taken(b: ir::Bundle, from: integer) -> vector<integer> {
+  found: vector<integer> = [];
+  for d in b.data.definitions if d#index >= from && d.def_type == 1 && !d.name.contains("@") && len(b.data.bodies[d#index]!.code) > 0 {
+    taken = taken_by(b, d#index);
+    mask = taken;
+    #decreases mask
+    while mask > 0 {
+      if !found.contains(mask) {
+        found += [mask];
+      }
+      mask = (mask - 1) & taken;
+    }
+  }
+  found.sort();
+  found
+}
+
 // The closures a call of the function value `w` takes, as a mask, where it answers one.
 pub fn taken_through(f: ir::Function, w: integer) -> integer {
   match scope_fn::base(tp(f, w)) {

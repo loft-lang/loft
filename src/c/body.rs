@@ -10477,11 +10477,6 @@ impl FnWriter<'_> {
                 values.push(i);
                 // A closure handed over reaches each function's owning version (3).
                 let handed = crate::variants::by_value::is_handed(&args[i]);
-                if handed && crate::variants::by_value::beyond_reach(self.cx.data, self.d) {
-                    return Err("a closure handed over through a function value, \
-                         which another file may have made"
-                        .to_string());
-                }
                 modes.push((*c, if handed { 3 } else { 0 }));
             }
         }
@@ -10837,6 +10832,17 @@ impl FnWriter<'_> {
             "OpLeInt" | "OpLeLong" => Some("<="),
             _ => None,
         };
+        // Which function a value names: the number is the whole program's, so it is written as a
+        // function value is, by the name a unit compiled apart can use (`Cx::fn_number`).
+        if let Some(op) = cmp
+            && let [f, n] = args
+            && let (Value::FnRefDnr(v), Value::Int(n)) = (f.unspan(), n.unspan())
+            && self.cx.is_function(*n)
+            && self.cx.split_units.get()
+        {
+            let number = self.cx.fn_number(n.unsigned_abs());
+            return Ok(compare(&format!("{}.d", self.var(*v)), op, &number));
+        }
         if let Some(op) = cmp {
             let (a, b) = self.two32(name, args, ind)?;
             // Two 32-bit operands compare as they are: the null is the lowest value in
