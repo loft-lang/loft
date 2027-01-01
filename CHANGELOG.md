@@ -1367,6 +1367,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A nullable record read into a tuple is looked up once.**  In `t = (3, ws[at(c, 0)])`, with `ws` a list of
+records, `at` ran twice; so did a call in an `if`, a `??` or a block that stands there (#3723).
+
+**A tail call beside an early `return` of a local record no longer fills the call stack.**  Such a function
+stopped at 10 000 calls deep without a warning, also where it answers a struct enum or a tuple.  Now it
+runs as a loop, or warns `tail-call-not-jumped` where it cannot (#3302).
+
 **A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
 showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
 
