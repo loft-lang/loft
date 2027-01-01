@@ -1546,6 +1546,11 @@ A closure that ends in the name of a list a call filled no longer loses a list a
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
 
+A function that stores the function it is given (`fn keep(f: fn() -> integer) { h = H { h: f }; … }`) can no longer be used
+as a value, and a lambda cannot store one.  A call by name already refused a closure that captures; through a value
+nothing did, and the closure was read after it had been released.  Call the function by its name, or store a closure that
+calls it: `H { h: fn() -> integer { f() } }` (#3441).
+
 A write to an element of a list behind a key goes to the element it named, whatever form the key has.
 `g.nums[4]!.items[0]!.n = num(g, 4)`, where `num` inserts at `g.nums[i]!.items`, wrote to the element that had arrived at
 0 unless both keys were the same literal.  It holds for a key in a variable, a computed one, a text, an enum or any other

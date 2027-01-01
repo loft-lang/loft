@@ -383,6 +383,19 @@ fn placed_keeps(fact: text, f: integer, ks: Keeps) {
   }
 }
 
+// The first parameter function `d` keeps; -1 where it keeps none.
+pub fn first_kept(b: ir::Bundle, d: integer) -> integer {
+  ks = closure_keeps(b, [d]);
+  first = -1;
+  for f in ks.kept_fn {
+    p = ks.kept_param[f#index]!;
+    if f == d && (first < 0 || p < first) {
+      first = p;
+    }
+  }
+  first
+}
+
 // `closure_keeps_fact` — `closure_keeps` of function `d` as a header carries it, "" for none.
 pub fn closure_keeps_fact(b: ir::Bundle, d: integer) -> text {
   ks = closure_keeps(b, [d]);

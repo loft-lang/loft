@@ -35,6 +35,12 @@ producers (`producer_owned_vectors`).  Switches: `LOFT_NO_OWN_TAIL_STATEMENTS=1`
 source, so the held list and `v` both ran the hooks.  The list `v += [maybe(k) ?? return 0]` appends is held
 the same way.  Switch: `LOFT_NO_HELD_VALUE_MOVE=1`.
 
+### A function that keeps what it is given is no value (loft#3441)
+
+`(L-Escape)`, both halves.  `check_closure_keeps` judges a call whose callee is known; a call through a function value has
+none.  `check_given_answers` asks `closure_keeps` of each function used as a value and of each lambda that takes a
+function, and refuses one that keeps it.  `LOFT_NO_GIVEN_ANSWER_REFUSAL=1` is the bisect step.
+
 ### `LOFT_NO_CONST=<list>` reads the `const` of listed files as not written
 
 A switch for measuring what a program needs its `const` for, both halves.  Every place that reads the word asks
