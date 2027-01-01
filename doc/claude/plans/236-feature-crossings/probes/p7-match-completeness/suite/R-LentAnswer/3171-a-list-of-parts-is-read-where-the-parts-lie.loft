@@ -1,0 +1,110 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3171, `@FR-R-LentAnswer`, the list of parts — a function that builds its list out of parts of its
+// argument answers a link to each part where the caller only reads the list, so that a walk over the
+// children of a node copies no tree below it.
+//
+// A list of fields, a comprehension with and without a filter, a list grown by `+=`, two lists joined,
+// an early `return`, a list handed up as it is; a walk, a nested walk, an index, a length, a filter and a
+// number of the round; in the tree, in plain records and in an empty answer.
+//
+// HOLDS: the items, their order and their number are those of the copies.
+// CHANNEL: the asserts, on both backends and through both halves of loft in loft.
+// RECEIPT: the values are the same without the links; what the cell catches is a wrong rewrite.  With
+// every link made to the first item of a list handed up, the first three tests fail on both backends.
+
+enum T { Leaf { v: integer }, Bin { l: T, r: T }, Node { kids: vector<T>, first: T }, Two { a: vector<T>, b: vector<T> } }
+struct P { x: integer, name: text }
+struct Box { p: P, q: P, rest: vector<P> }
+
+fn parts(n: T) -> vector<T> { match n { Bin { l, r } => [l, r], Node { kids } => kids, _ => [] } }
+fn leaves(n: T) -> vector<T> { match n { Node { kids } => [for k in kids if (k is Leaf) { k }], Two { a, b } => a + b, _ => [] } }
+fn joined(n: T) -> vector<T> { match n { Node { kids, first } => [first] + kids, Two { a, b } => [for x in a { x }] + b, _ => [] } }
+fn grown(n: T) -> vector<T> {
+  res: vector<T> = [];
+  if n is Node { kids, first } { res += [first]; for k in kids { res += [k]; } }
+  if n is Bin { l, r } { res += [r]; res += [l]; }
+  res
+}
+fn early(n: T, one: boolean) -> vector<T> {
+  s = "{one}";
+  if n is Bin { l, r } { if one { return [l]; } return [r, l]; }
+  if len(s) > 100 { println(s); }
+  []
+}
+fn ends(b: Box) -> vector<P> { [b.p, b.q] }
+fn some(b: Box, more: boolean) -> vector<P> { if more { [b.p] + b.rest } else { b.rest } }
+
+fn size(t: T) -> integer {
+  n = match t { Leaf { v } => v, _ => 100 };
+  for k in parts(t) { n += size(k); }
+  n
+}
+fn tree() -> T {
+  Node { first: Leaf { v: 9 }, kids: [Leaf { v: 1 }, Bin { l: Leaf { v: 4 }, r: Leaf { v: 5 } }, Leaf { v: 6 }] }
+}
+fn box() -> Box {
+  Box { p: P { x: 1, name: "one" }, q: P { x: 2, name: "two" }, rest: [P { x: 3, name: "three" }, P { x: 4, name: "four" }] }
+}
+
+fn test_a_tree_is_walked_by_the_lists_of_its_parts() {
+  n = tree();
+  b = Bin { l: Leaf { v: 3 }, r: n };
+  assert(size(b) == 319, "3 + 1 + 4 + 5 + 6, and a hundred for each of three nodes: {size(b)}");
+  assert(size(Leaf { v: 3 }) == 3, "a node without parts");
+}
+
+fn test_every_way_to_build_the_list_gives_its_parts_in_order() {
+  n = tree();
+  b = Bin { l: Leaf { v: 3 }, r: n };
+  w = Two { a: [Leaf { v: 1 }, Leaf { v: 2 }], b: [n] };
+  o = "";
+  for k in leaves(n) { o += " {size(k)}"; }
+  for k in leaves(w) { o += " {size(k)}"; }
+  assert(o == " 1 6 1 2 216", "a filter, and two lists joined:{o}");
+  o = "";
+  for k in joined(n) { o += " {size(k)}"; }
+  for k in joined(w) { o += " {size(k)}"; }
+  assert(o == " 9 1 109 6 1 2 216", "a part ahead of a list, and a comprehension ahead of one:{o}");
+  o = "";
+  for k in grown(n) { o += " {size(k)}"; }
+  for k in grown(b) { o += " {size(k)}"; }
+  for k in grown(w) { o += " {size(k)}"; }
+  assert(o == " 9 1 109 6 216 3", "a list that grew:{o}");
+  o = "";
+  for k in early(b, true) { o += " {size(k)}"; }
+  for k in early(b, false) { o += " {size(k)}"; }
+  for k in early(n, false) { o += " {size(k)}"; }
+  assert(o == " 3 216 3", "a return on the way:{o}");
+  assert(len(parts(b)) == 2 and len(grown(n)) == 4 and len(parts(w)) == 0, "the lengths");
+}
+
+fn test_every_way_to_read_the_list_reads_the_parts() {
+  b = box();
+  o = "";
+  for p in ends(b) { o += " {p#index}{p.name}"; }
+  for p in some(b, true) { o += " {p.name}"; }
+  for p in some(b, false) if p.x > 3 { o += " {p.name}"; }
+  assert(o == " 0one 1two one three four four", "walks:{o}");
+  v = ends(b);
+  i = 5;
+  assert(len(v) == 2 and v[0]!.name == "one" and v[-1]!.x == 2 and v[i] == null, "by an index");
+  n = 0;
+  for p in ends(b) { for q in some(b, true) { n += p.x * q.x; } }
+  assert(n == 24, "a walk in a walk: {n}");
+}
+
+struct Blk { ops: vector<I>, mark: integer }
+enum I { Num { v: integer }, Set { inner: I }, Body { block: vector<Blk> } }
+
+// A list handed up beside built ones, whose holder may be absent.
+fn steps(n: I) -> vector<I> { match n { Set { inner } => [inner], Body { block } => block[0].ops, _ => [] } }
+fn total(n: I) -> integer { s = if n is Num { v } { v } else { 1 }; for c in steps(n) { s += total(c); } s }
+
+fn test_a_list_with_an_absent_holder_has_no_items() {
+  none = Body { block: [] };
+  two = Body { block: [Blk { ops: [Num { v: 5 }, Set { inner: Num { v: 7 } }], mark: 1 }] };
+  assert(total(none) == 1 && len(steps(none)) == 0, "an absent holder: {total(none)}");
+  assert(total(two) == 14 && len(steps(two)) == 2, "a holder that is there: {total(two)}");
+}

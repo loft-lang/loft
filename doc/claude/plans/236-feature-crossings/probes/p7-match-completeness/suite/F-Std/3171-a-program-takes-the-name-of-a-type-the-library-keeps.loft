@@ -1,0 +1,45 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3171, `@FR-F-Std` — a struct that the standard library keeps without `pub` is in no program's
+// namespace: the program declares a struct and an enum of that name for itself and reaches its own.
+// The compiler reaches the library's in the same program: the list of parts of `walk` is one of its
+// links (`@FR-R-LentAnswer`).
+//
+// A struct and an enum; built, compared, in a list, as a parameter and as an answer; and the library's
+// own record of that name in use beside them.
+//
+// HOLDS: every value is the program's own, with its own fields.
+// CHANNEL: the asserts, on both backends and through both halves of loft in loft.
+// RECEIPT: refused on 9c0fbb306, where the library had these types and a declaration asked for them
+// by the lookup of the compiler: "struct 'LentPart' conflicts with a struct of the same name".
+
+struct LentPart { name: text, weight: integer }
+enum LentWhole { None, Some { part: LentPart } }
+enum T { Leaf { v: integer }, Bin { l: T, r: T } }
+
+fn lighter(a: LentPart, b: LentPart) -> LentPart { if a.weight < b.weight { a } else { b } }
+fn weigh(v: vector<LentPart>) -> integer { n = 0; for p in v { n += p.weight; } n }
+fn parts(n: T) -> vector<T> { match n { Bin { l, r } => [l, r], _ => [] } }
+fn walk(n: T) -> integer { s = if n is Leaf { v } { v } else { 0 }; for p in parts(n) { s += walk(p); } s }
+
+fn test_a_struct_of_the_program() {
+  a = LentPart { name: "a", weight: 3 };
+  b = LentPart { name: "b", weight: 4 };
+  assert("{lighter(b, a)}" == "{{name:\"a\",weight:3}}", "{lighter(b, a)}");
+  assert(weigh([a, b]) == 7 && a != b, "{weigh([a, b])}");
+  v: vector<LentPart> = [];
+  v += [b];
+  assert(len(v) == 1 && v[0]!.name == "b", "{v}");
+}
+
+fn test_an_enum_of_the_program() {
+  w = Some { part: LentPart { name: "c", weight: 5 } };
+  got = match w { Some { part } => part.weight, None => 0 };
+  assert(got == 5, "{got}");
+}
+
+fn test_the_compiler_reaches_the_library() {
+  t = Bin { l: Bin { l: Leaf { v: 1 }, r: Leaf { v: 2 } }, r: Leaf { v: 4 } };
+  assert(walk(t) == 7, "{walk(t)}");
+}

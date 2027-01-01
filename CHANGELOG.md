@@ -1275,7 +1275,9 @@ fifth to the load, where it added up to half again; a small file is unchanged.
 `fn kids(t: Tree) -> vector<Tree> { t.kids }`, the loop `for c in kids(t) { … }` copied the whole list,
 and everything below it, at every node.  Where the caller only reads the answer, and nothing it runs
 meanwhile can change what the list holds, the list is now read where it lies.  A function that builds its
-answer (`[l, r]`) still hands over a list of its own (loft#3171).
+answer of parts of its argument (`Bin { l, r } => [l, r]`, a comprehension, `a + b`) hands over a list
+that says where each part lies, and nothing below a part is copied.  An item made in the function is
+still a copy, and so is every item beside it (loft#3171).
 
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
@@ -1316,6 +1318,10 @@ can say no for `Blue`, which then has no arm.  The match compiled and answered n
 variant only.  It is given now for a number, text, character, boolean, decimal or `null` an earlier arm already
 takes, a value or range inside an earlier range, and the same in a tuple, a record or a variant's fields.  The
 message names the pattern: `an earlier arm already takes `2..=4`` (loft#3669).
+
+**The answer of `f(x) is A | B` can be stored.**  A test for several variants was right in a condition, and
+wrong where its answer was bound or stored while the value tested was a call or an item: `ok = false;
+ok = f(x) is A | B` stayed `false`, a list got `null`, and a new local stopped the compiler (loft#3691).
 
 **A list taken out of a field and cut to a part leaves the field alone.**  After
 `cut = way.steps`, the line `cut = cut[1..2]` also shortened `way.steps`, and
