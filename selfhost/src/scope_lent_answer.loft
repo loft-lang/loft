@@ -17,8 +17,11 @@
 // write, move or free a record the answer holds: asked of what the operands' types can hold, as
 // `@FR-R-CopyView` asks it, and of what a called function writes through its parameters.
 //
+// A body that builds its list of parts of its argument answers links to them (`scope_lent_parts`),
+// admitted here by the same questions.
+//
 // Run by `scope_check` after `scope_host_store`, on the settled bodies.  `LOFT_NO_LENT_ANSWER=1`
-// keeps every copy; `LOFT_TRACE_LENT_ANSWER=1` names each call lent and each one that keeps its
+// keeps every copy, `LOFT_NO_LENT_PARTS=1` those of a list of parts; `LOFT_TRACE_LENT_ANSWER=1` names each call lent and each one that keeps its
 // copy, with the reason.  Part of the scope and lifetime tracker (`@I60`).
 
 use binds;
@@ -28,6 +31,8 @@ use own;
 use scope_call_writes;
 use scope_fn;
 use scope_held_places;
+use scope_lent_exits;
+use scope_lent_parts;
 use scope_variants;
 use type_hooks;
 use walk_view;
@@ -50,7 +55,10 @@ struct Site {
   callee: integer,
   buffer: integer,
   answer: integer,
-  roots: vector<integer>
+  roots: vector<integer>,
+  // For an answer of links, the locals that are the list.
+  links: boolean,
+  lists: vector<integer>
 }
 
 struct Verdict {
@@ -75,7 +83,12 @@ struct Known {
   hooks: vector<integer>,
   hooks_known: boolean,
   lends: vector<Lends>,
+  // The record of a link, and what each function called can answer links to.
+  link_types: scope_lent_parts::Links,
+  parts: vector<Lends>,
+  // The bodies made: of which function, whether it answers links, and its number.
   twin_of: vector<integer>,
+  twin_links: vector<boolean>,
   twin: vector<integer>
 }
 
@@ -84,7 +97,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -
   if (env_variable("LOFT_NO_LENT_ANSWER") ?? "0") != "0" {
     return [];
   }
-  k = Known { masks: [], variants: [], read_key: [], read_ans: [], hooks: [], hooks_known: false, lends: [], twin_of: [], twin: [] };
+  k = Known { masks: [], variants: [], read_key: [], read_ans: [], hooks: [], hooks_known: false, lends: [], link_types: link_types(b), parts: [], twin_of: [], twin_links: [], twin: [] };
   for d_nr in from..len(b.data.definitions) {
     if !(settled[d_nr] ?? false) || b.data.definitions[d_nr]!.def_type != 1 || len(b.data.bodies[d_nr]!.code) == 0 {
       continue;
@@ -94,11 +107,15 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -
     if len(found) == 0 {
       continue;
     }
-    sites: vector<Site> = [];
-    lent_calls(b, d_nr, found, k, sites);
+    asked: vector<Site> = [];
+    lent_calls(b, d_nr, found, k, asked);
+    // Made while this body is as it was: a function may walk an answer of its own.
+    sites = [for site in asked if twin_for(b, k, site) >= 0 { site }];
     for site in sites {
-      t = twin_for(b, k, site.callee);
-      b.data.bodies[d_nr].code = [retarget(b.data.bodies[d_nr]!.code[0]!, site, t)];
+      b.data.bodies[d_nr].code = [retarget(b.data.bodies[d_nr]!.code[0]!, site, twin_for(b, k, site))];
+      if site.links {
+        follow_links(b, d_nr, k, site);
+      }
       if site.answer >= 0 {
         old = scope_fn::tp(b.data.bodies[d_nr]!.variables, site.answer);
         b.data.bodies[d_nr].variables.variables[site.answer].type_def = [with_roots(old, site.roots)];
@@ -106,6 +123,23 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -
     }
   }
   k.twin
+}
+
+// The record of a link, `def` -1 where a list of parts keeps its copies.
+fn link_types(b: ir::Bundle) -> scope_lent_parts::Links {
+  if (env_variable("LOFT_NO_LENT_PARTS") ?? "0") != "0" {
+    return scope_lent_parts::Links { def: -1, record: -1, list: -1, main: -1, main_def: -1 };
+  }
+  scope_lent_parts::links_of(b)
+}
+
+// The reads of the lists of `site` in the caller follow the links they find.
+fn follow_links(b: ir::Bundle, d_nr: integer, k: Known, site: Site) {
+  b.data.bodies[d_nr].code = [scope_lent_parts::follow(b, b.data.bodies[d_nr]!.code[0]!, site.lists)];
+  for x in site.lists + [site.buffer] {
+    old = scope_fn::tp(b.data.bodies[d_nr]!.variables, x);
+    b.data.bodies[d_nr].variables.variables[x].type_def = [scope_lent_parts::list_like(k.link_types, old)];
+  }
 }
 
 fn tracing() -> boolean { (env_variable("LOFT_TRACE_LENT_ANSWER") ?? "0") != "0" }
@@ -121,83 +155,15 @@ fn with_roots(t: ir::TypeT, roots: vector<integer>) -> ir::TypeT {
   ir_pass_tree::with_deps(t, deps)
 }
 
-// The record a list holds, for a list that can be lent; -1 for none.
-fn element_of(t: ir::TypeT) -> integer {
-  match t {
-    TyVector { inner } => match inner {
-      TyReference { n } => n,
-      TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-      _ => -1
-    },
-    _ => -1
-  }
-}
-
 fn answered(b: ir::Bundle, f: integer) -> integer {
-  element_of(b.data.definitions[f]!.returned[0] ?? ir::TyVoid)
-}
-
-fn var_of(n: ir::Node) -> integer {
-  match n {
-    NdSpan { inner } => var_of(inner),
-    NdVar { n: x } => x,
-    _ => -1
-  }
-}
-
-fn is_null(n: ir::Node) -> boolean {
-  match n {
-    NdSpan { inner } => is_null(inner),
-    NdNull => true,
-    _ => false
-  }
-}
-
-// The attribute position of `f`'s hidden return buffer, -1 for none.
-fn buffer_at(b: ir::Bundle, f: integer) -> integer {
-  binds::hidden_return_buffer_attr(b.data.definitions[f]!) ?? -1
-}
-
-// Does `f` answer true for `n` or a node below it?  Each node before its children, in order, up to
-// the first yes.  The tree is read in place.
-fn any_node(n: ir::Node, f: fn(ir::Node) -> boolean) -> boolean {
-  if f(n) {
-    return true;
-  }
-  match n {
-    NdSpan { inner } => any_node(inner, f),
-    NdSet { inner } => any_node(inner, f),
-    NdReturn { inner } => any_node(inner, f),
-    NdDrop { inner } => any_node(inner, f),
-    NdYield { inner } => any_node(inner, f),
-    NdTuplePut { inner } => any_node(inner, f),
-    NdIf { cond, t, f: other } => any_node(cond, f) || any_node(t, f) || any_node(other, f),
-    NdIter { create, next, init } => any_node(create, f) || any_node(next, f) || any_node(init, f),
-    NdCall { args } => any_of(args, f),
-    NdCallRef { args } => any_of(args, f),
-    NdInsert { items } => any_of(items, f),
-    NdTuple { items } => any_of(items, f),
-    NdParallel { arms } => any_of(arms, f),
-    NdBlock { block } => any_of(block[0]!.operators, f),
-    NdLoop { block } => any_of(block[0]!.operators, f),
-    _ => false
-  }
-}
-
-fn any_of(ops: vector<ir::Node>, f: fn(ir::Node) -> boolean) -> boolean {
-  for o in ops {
-    if any_node(o, f) {
-      return true;
-    }
-  }
-  false
+  scope_lent_exits::element_of(b.data.definitions[f]!.returned[0] ?? ir::TyVoid)
 }
 
 // ----- the caller's side ------------------------------------------------------------------------
 
 // Each call answering a list of records that a local is bound to or whose length is read.
 fn find_calls(b: ir::Bundle, code: ir::Node, out: vector<Found>) {
-  _ = any_node(code, fn(n: ir::Node) -> boolean {
+  _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
     match n {
       NdSet { var, inner } => note_call(b, var, inner, out),
       NdCall { def_nr, args } => if len(args) == 1 && reads_length(b, def_nr) { note_call(b, -1, args[0]!, out); },
@@ -242,7 +208,7 @@ fn lent_calls(b: ir::Bundle, d_nr: integer, found: vector<Found>, k: Known, out:
 }
 
 fn refuse(why: text) -> Verdict {
-  Verdict { why: why, site: Site { callee: -1, buffer: -1, answer: -1, roots: [] } }
+  Verdict { why: why, site: Site { callee: -1, buffer: -1, answer: -1, roots: [], links: false, lists: [] } }
 }
 
 // May this call hand up a view?  The clauses of the caller's side, in order.
@@ -250,14 +216,27 @@ fn admit(b: ir::Bundle, d_nr: integer, c: Found, k: Known) -> Verdict {
   if !scope_variants::in_reach(b, d_nr, c.callee) {
     return refuse("the function lies in a file compiled apart");
   }
-  l = lends_of(b, c.callee, k);
-  if l.why != "" {
-    return refuse(l.why);
+  by_place = lends_of(b, c.callee, k);
+  by_links = parts_lent(b, c.callee, k);
+  // A body that builds a list of parts answers links to them all, the places it hands up too.
+  if by_links.why == "" {
+    v = admit_from(b, d_nr, c, k, by_links.mask, true);
+    if v.why == "" || by_place.why != "" {
+      return v;
+    }
   }
+  if by_place.why == "" {
+    return admit_from(b, d_nr, c, k, by_place.mask, false);
+  }
+  refuse(if by_place.why == NO_PLACE && by_links.why != "-" { by_links.why } else { by_place.why })
+}
+
+// The caller's side for a body that lends from the parameters in `mask`, a place or `links`.
+fn admit_from(b: ir::Bundle, d_nr: integer, c: Found, k: Known, mask: vector<integer>, links: boolean) -> Verdict {
   f = b.data.bodies[d_nr]!.variables;
   code = b.data.bodies[d_nr]!.code[0]!;
-  at = buffer_at(b, c.callee);
-  buffer = if at >= 0 && at < len(c.args) { var_of(c.args[at]!) } else { -1 };
+  at = scope_lent_exits::buffer_at(b, c.callee);
+  buffer = if at >= 0 && at < len(c.args) { scope_lent_exits::var_of(c.args[at]!) } else { -1 };
   if buffer < 0 {
     return refuse("the call hands no buffer of its own");
   }
@@ -268,7 +247,7 @@ fn admit(b: ir::Bundle, d_nr: integer, c: Found, k: Known) -> Verdict {
     return refuse("the buffer is handed to more than one call");
   }
   roots: vector<integer> = [];
-  for p in l.mask {
+  for p in mask {
     root = if p < len(c.args) { place_root(b, c.args[p]!) } else { -1 };
     if root < 0 {
       return refuse("an argument is a value made for the call");
@@ -280,17 +259,19 @@ fn admit(b: ir::Bundle, d_nr: integer, c: Found, k: Known) -> Verdict {
       roots += [root];
     }
   }
+  lists: vector<integer> = [];
   if c.answer >= 0 {
-    why = only_read(b, f, code, c, k, buffer, roots);
+    why = only_read(b, f, code, c, k, buffer, roots, links, lists);
     if why != "" {
       return refuse(why);
     }
   }
-  Verdict { why: "", site: Site { callee: c.callee, buffer: buffer, answer: c.answer, roots: roots } }
+  Verdict { why: "", site: Site { callee: c.callee, buffer: buffer, answer: c.answer, roots: roots, links: links, lists: lists } }
 }
 
 // Why the local bound to the answer may see it change, or be used other than by reading; "" for no.
-fn only_read(b: ir::Bundle, f: ir::Function, code: ir::Node, c: Found, k: Known, buffer: integer, roots: vector<integer>) -> text {
+// For an answer of links `lists` gets the locals that are the list.
+fn only_read(b: ir::Bundle, f: ir::Function, code: ir::Node, c: Found, k: Known, buffer: integer, roots: vector<integer>, links: boolean, lists: vector<integer>) -> text {
   views: vector<integer> = [c.answer];
   why = views_of(f, views);
   if why != "" {
@@ -298,6 +279,9 @@ fn only_read(b: ir::Bundle, f: ir::Function, code: ir::Node, c: Found, k: Known,
   }
   if !reads(b, k, views, code, false) {
     return "the answer is used other than by reading";
+  }
+  if links && !scope_lent_parts::lists_read(b, f, code, c.answer, views, lists) {
+    return "the answer is used other than by its length and its elements";
   }
   range: vector<ir::Node> = [];
   if !live_range(b, k, code, views, c.answer, range) {
@@ -317,7 +301,7 @@ fn only_read(b: ir::Bundle, f: ir::Function, code: ir::Node, c: Found, k: Known,
 // How many calls are handed `buffer`.
 fn calls_handed(code: ir::Node, buffer: integer) -> integer {
   hits: vector<integer> = [];
-  _ = any_node(code, fn(n: ir::Node) -> boolean {
+  _ = scope_lent_exits::any_node(code, fn(n: ir::Node) -> boolean {
     match n {
       NdCall { def_nr, args } => if len(args) > 1 && hands(args, buffer) { hits += [def_nr]; },
       _ => {}
@@ -329,7 +313,7 @@ fn calls_handed(code: ir::Node, buffer: integer) -> integer {
 
 fn hands(args: vector<ir::Node>, v: integer) -> boolean {
   for a in args {
-    if var_of(a) == v {
+    if scope_lent_exits::var_of(a) == v {
       return true;
     }
   }
@@ -583,9 +567,9 @@ fn sets(n: ir::Node, v: integer) -> boolean {
 }
 
 fn binds_local(n: ir::Node, v: integer) -> boolean {
-  any_node(n, fn(c: ir::Node) -> boolean {
+  scope_lent_exits::any_node(n, fn(c: ir::Node) -> boolean {
     match c {
-      NdSet { var, inner } => var == v && !is_null(inner),
+      NdSet { var, inner } => var == v && !scope_lent_exits::is_null(inner),
       _ => false
     }
   })
@@ -593,10 +577,10 @@ fn binds_local(n: ir::Node, v: integer) -> boolean {
 
 fn mentions(n: ir::Node, views: vector<integer>) -> integer {
   hits: vector<integer> = [];
-  _ = any_node(n, fn(c: ir::Node) -> boolean {
+  _ = scope_lent_exits::any_node(n, fn(c: ir::Node) -> boolean {
     match c {
       NdVar { n: x } => if scope_fn::has(views, x) { hits += [x]; },
-      NdSet { var, inner } => if scope_fn::has(views, var) && !is_null(inner) { hits += [var]; },
+      NdSet { var, inner } => if scope_fn::has(views, var) && !scope_lent_exits::is_null(inner) { hits += [var]; },
       _ => {}
     }
     false
@@ -635,7 +619,7 @@ fn innermost_here(b: ir::Bundle, k: Known, ops: vector<ir::Node>, views: vector<
 // `kept`?  Why, "" for no.
 fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, rd: integer, views: vector<integer>, kept: vector<integer>, buffer: integer) -> text {
   whys: vector<text> = [];
-  _ = any_node(s, fn(n: ir::Node) -> boolean {
+  _ = scope_lent_exits::any_node(s, fn(n: ir::Node) -> boolean {
     why = match n {
       // The call handed `buffer` is the one whose answer this is.
       NdCall { def_nr, args } => if len(args) > 1 && hands(args, buffer) { "" } else { call_disturbs(b, f, k, def_nr, args, rd, views, kept) },
@@ -644,7 +628,7 @@ fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, rd: integer, 
       NdParallel => "the function suspends or forks before its last read",
       // @FR-O-Proxy asks copy: a local that borrows nothing may release what it held, and the call
       // then keeps its copy.
-      NdSet { var, inner } => if !scope_fn::has(views, var) && (scope_fn::has(kept, var) || (!is_null(inner) && len(scope_fn::depend(scope_fn::tp(f, var))) == 0 && walk_view::reaches(b, k.variants, scope_fn::tp(f, var), rd))) {
+      NdSet { var, inner } => if !scope_fn::has(views, var) && (scope_fn::has(kept, var) || (!scope_lent_exits::is_null(inner) && len(scope_fn::depend(scope_fn::tp(f, var))) == 0 && walk_view::reaches(b, k.variants, scope_fn::tp(f, var), rd))) {
         "a record of its type is given a new value before its last read"
       } else {
         ""
@@ -685,7 +669,7 @@ fn call_disturbs(b: ir::Bundle, f: ir::Function, k: Known, op: integer, args: ve
 // A local that holds nothing the roots borrow holds no record of the answer: a call fills it as
 // its buffer, or it is released.
 fn apart(f: ir::Function, a: ir::Node, views: vector<integer>, kept: vector<integer>) -> boolean {
-  x = var_of(a);
+  x = scope_lent_exits::var_of(a);
   x >= 0 && !scope_fn::has(kept, x) && !scope_fn::has(views, x) && !scope_fn::is_argument(f, x)
 }
 
@@ -706,27 +690,78 @@ fn lends_of(b: ir::Bundle, f: integer, k: Known) -> Lends {
   l
 }
 
-// Fill `masked` with the parameters some exit of `f` copies a place in into the return buffer; why
-// `f` lends none, "" where it does.
-fn lendable(b: ir::Bundle, k: Known, f: integer, masked: vector<integer>) -> text {
+NO_PLACE = "no exit answers a place in a parameter";
+
+// The parameters whose parts `f` builds its answer of, asked once; `why` is "-" where no list of
+// links is made.
+fn parts_lent(b: ir::Bundle, f: integer, k: Known) -> Lends {
+  if k.link_types.def < 0 {
+    return Lends { callee: f, why: "-", mask: [] };
+  }
+  for l in k.parts {
+    if l.callee == f {
+      return l;
+    }
+  }
+  l = links_parts(b, f, k);
+  k.parts += [l];
+  l
+}
+
+fn links_parts(b: ir::Bundle, f: integer, k: Known) -> Lends {
+  why = plain_body(b, f);
+  if why != "" {
+    return Lends { callee: f, why: why, mask: [] };
+  }
+  e = exits_in(b, f);
+  p = scope_lent_parts::parts_of(b, f, e, k.link_types);
+  if p.why == "" {
+    _ = scope_lent_parts::linked_code(b, f, e, p);
+  }
+  Lends { callee: f, why: if p.why != "" { p.why } else { leaves_be(b, k, f) }, mask: p.mask }
+}
+
+// What the exits of `f`, whose body builds its answer in a buffer, are judged with.
+fn exits_in(b: ir::Bundle, f: integer) -> scope_lent_exits::Exits {
+  nm = b.data.definitions[f]!.attributes[scope_lent_exits::buffer_at(b, f)]!.name;
+  scope_lent_exits::exits_of(b, f, binds::var_named(b.data.bodies[f]!.variables, nm))
+}
+
+// Why this pass may not read and copy the body of `f`, "" where it may.
+fn plain_body(b: ir::Bundle, f: integer) -> text {
   def = &b.data.definitions[f]!;
   if def.def_type != 1 || len(b.data.bodies[f]!.code) == 0 || (b.data.bodies[f]!.code[0]! is NdNull) || def.rust != "" || def.native != "" || len(def.type_params) > 0 || (def.closure_record != 4294967295 && def.closure_record >= 0) || def.returned_ref || (b.data.answers_elsewhere[f] ?? 0) > 0 || def.name.contains("@") {
     return "the function has no plain body of its own";
   }
-  rd = answered(b, f);
-  if rd < 0 {
+  if answered(b, f) < 0 {
     return "the answer is no list of records";
   }
-  at = buffer_at(b, f);
-  if at < 0 {
+  if scope_lent_exits::buffer_at(b, f) < 0 {
     return "the function builds its answer in no buffer";
   }
-  e = exits_of(b, f, binds::var_named(b.data.bodies[f]!.variables, def.attributes[at]!.name));
-  _ = lend_exits(b, b.data.bodies[f]!.code[0]!, true, e, masked);
-  if len(masked) == 0 {
-    return "no exit answers a place in a parameter";
+  ""
+}
+
+// Fill `masked` with the parameters some exit of `f` copies a place in into the return buffer; why
+// `f` lends none, "" where it does.
+fn lendable(b: ir::Bundle, k: Known, f: integer, masked: vector<integer>) -> text {
+  why = plain_body(b, f);
+  if why != "" {
+    return why;
   }
-  if any_node(b.data.bodies[f]!.code[0]!, fn(n: ir::Node) -> boolean { n is NdYield | NdParallel | NdCallRef | NdFnRef }) {
+  _ = lend_exits(b, b.data.bodies[f]!.code[0]!, true, exits_in(b, f), masked);
+  if len(masked) == 0 {
+    return NO_PLACE;
+  }
+  leaves_be(b, k, f)
+}
+
+// Why the body of `f` may write a record its answer holds, "" where it does not.
+fn leaves_be(b: ir::Bundle, k: Known, f: integer) -> text {
+  def = &b.data.definitions[f]!;
+  rd = answered(b, f);
+  at = scope_lent_exits::buffer_at(b, f);
+  if scope_lent_exits::any_node(b.data.bodies[f]!.code[0]!, fn(n: ir::Node) -> boolean { n is NdYield | NdParallel | NdCallRef | NdFnRef }) {
     return "the function suspends, forks or calls a function value";
   }
   for a in def.attributes {
@@ -770,125 +805,13 @@ fn hook_reaches(b: ir::Bundle, k: Known, rd: integer) -> boolean {
   false
 }
 
-// What an exit is judged with: the return buffer, and per local (`local[i]`) the parameters its
-// every bind is a place in (`home[i]`).
-struct Exits {
-  clear: integer,
-  append: integer,
-  replace: integer,
-  buf: integer,
-  local: vector<integer>,
-  home: vector<Home>
-}
-
-struct Home { params: vector<integer> }
-
-// A bind of `var` in the body.
-struct Bound {
-  var: integer,
-  value: ir::Node
-}
-
-fn exits_of(b: ir::Bundle, f: integer, buf: integer) -> Exits {
-  def = &b.data.definitions[f]!;
-  body = &b.data.bodies[f]!;
-  vars = &body.variables;
-  e = Exits { clear: scope_fn::def_nr(b, "OpClearVector"), append: scope_fn::def_nr(b, "OpAppendVector"), replace: scope_fn::def_nr(b, "OpReplaceVector"), buf: buf, local: [], home: [] };
-  bound: vector<Bound> = [];
-  _ = any_node(body.code[0]!, fn(n: ir::Node) -> boolean {
-    match n {
-      NdSet { var, inner } => if !is_null(inner) { bound += [Bound { var: var, value: inner }]; },
-      _ => {}
-    }
-    false
-  });
-  names: vector<integer> = [];
-  for x in bound {
-    if !scope_fn::has(names, x.var) {
-      names += [x.var];
-    }
-  }
-  // A parameter given a new value names another record from there on.
-  for a in def.attributes? {
-    v = binds::var_named(vars, a.name);
-    if !a.hidden && !(scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar) && !scope_fn::has(names, v) {
-      e.local += [v];
-      e.home += [Home { params: [a#index] }];
-    }
-  }
-  grew = true;
-  #ends "a round that places no local is the last"
-  while grew {
-    grew = false;
-    for x in names {
-      // @FR-O-Proxy asks copy: a local that borrows nothing has no home in a parameter, and its
-      // exit builds the answer in the buffer.
-      if scope_fn::has(e.local, x) || scope_fn::is_argument(vars, x) || len(scope_fn::depend(scope_fn::tp(vars, x))) == 0 {
-        continue;
-      }
-      from: vector<integer> = [];
-      if all_at_home(b, bound, x, e, from) {
-        e.local += [x];
-        e.home += [Home { params: from }];
-        grew = true;
-      }
-    }
-  }
-  e
-}
-
-fn all_at_home(b: ir::Bundle, bound: vector<Bound>, x: integer, e: Exits, from: vector<integer>) -> boolean {
-  for y in bound {
-    if y.var == x && !home_of(b, y.value, e, from) {
-      return false;
-    }
-  }
-  true
-}
-
-// Is `v` a place in a parameter?  The parameters are added to `from`.
-fn home_of(b: ir::Bundle, v: ir::Node, e: Exits, from: vector<integer>) -> boolean {
-  match v {
-    NdSpan { inner } => home_of(b, inner, e, from),
-    NdVar { n: x } => {
-      for l in e.local {
-        if l == x {
-          for p in e.home[l#index]!.params {
-            if !scope_fn::has(from, p) {
-              from += [p];
-            }
-          }
-          return true;
-        }
-      }
-      false
-    },
-    NdCall { def_nr, args } => len(args) > 0 && scope_held_places::names_a_place(b, def_nr) && home_of(b, args[0]!, e, from),
-    // `{ x = <place>; if !x { panic }; x }`, an element that must be there.
-    NdBlock { block } => {
-      n = len(block[0]!.operators);
-      n > 0 && var_of(block[0]!.operators[n - 1]!) >= 0 && home_of(b, block[0]!.operators[n - 1]!, e, from)
-    },
-    _ => false
-  }
-}
-
-// `op(buf, …)`.
-fn on_buffer(e: Exits, n: ir::Node, op: integer) -> boolean {
-  match n {
-    NdSpan { inner } => on_buffer(e, inner, op),
-    NdCall { def_nr, args } => def_nr == op && len(args) > 0 && var_of(args[0]!) == e.buf,
-    _ => false
-  }
-}
-
 // `n` with every exit that empties the buffer, copies a place into it and answers it answering the
 // place; the parameters they lie in are added to `masked`.
 //
 // `answers`: the value of `n` is the function's answer.  A body that releases a local of its own at
 // its end runs its arms as a statement and then answers the buffer, and an arm there that left the
 // buffer empty would answer nothing.
-fn lend_exits(b: ir::Bundle, n: ir::Node, answers: boolean, e: Exits, masked: vector<integer>) -> ir::Node {
+fn lend_exits(b: ir::Bundle, n: ir::Node, answers: boolean, e: scope_lent_exits::Exits, masked: vector<integer>) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lend_exits(b, inner, answers, e, masked) },
     NdBlock { block } => {
@@ -919,32 +842,32 @@ fn lend_exits(b: ir::Bundle, n: ir::Node, answers: boolean, e: Exits, masked: ve
 }
 
 // The statements of a list, the last of which answers what the list does.
-fn lend_each(b: ir::Bundle, ops: vector<ir::Node>, answers: boolean, e: Exits, masked: vector<integer>) -> vector<ir::Node> {
+fn lend_each(b: ir::Bundle, ops: vector<ir::Node>, answers: boolean, e: scope_lent_exits::Exits, masked: vector<integer>) -> vector<ir::Node> {
   [for o in ops { lend_exits(b, o, answers && o#index + 1 == len(ops), e, masked) }]
 }
 
-fn below(b: ir::Bundle, n: ir::Node, e: Exits, masked: vector<integer>) -> ir::Node {
+fn below(b: ir::Bundle, n: ir::Node, e: scope_lent_exits::Exits, masked: vector<integer>) -> ir::Node {
   ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { lend_exits(b, c, false, e, masked) }])
 }
 
-fn lend_list(b: ir::Bundle, ops: vector<ir::Node>, answers: boolean, e: Exits, masked: vector<integer>) -> vector<ir::Node> {
+fn lend_list(b: ir::Bundle, ops: vector<ir::Node>, answers: boolean, e: scope_lent_exits::Exits, masked: vector<integer>) -> vector<ir::Node> {
   at = -1;
   for o in ops {
-    if on_buffer(e, o, e.append) || on_buffer(e, o, e.replace) {
+    if scope_lent_exits::on_buffer(e, o, e.append) || scope_lent_exits::on_buffer(e, o, e.replace) {
       at = o#index;
     }
   }
   if at < 0 {
     return ops;
   }
-  clears = !on_buffer(e, ops[at]!, e.append);
-  if !clears && !(at > 0 && on_buffer(e, ops[at - 1]!, e.clear)) {
+  clears = !scope_lent_exits::on_buffer(e, ops[at]!, e.append);
+  if !clears && !(at > 0 && scope_lent_exits::on_buffer(e, ops[at - 1]!, e.clear)) {
     return ops;
   }
   args = ir_pass_tree::args_of(scope_fn::unspan(ops[at]!));
   place = args[1] ?? ir::NdNull;
   from: vector<integer> = [];
-  if !home_of(b, place, e, from) {
+  if !scope_lent_exits::home_of(b, place, e, from) {
     return ops;
   }
   after = answers_after(b, ops[at + 1..len(ops)], answers, e, place);
@@ -961,7 +884,7 @@ fn lend_list(b: ir::Bundle, ops: vector<ir::Node>, answers: boolean, e: Exits, m
 
 // `after` releases what the body made and answers the buffer: with `place` as its answer; null
 // where it does anything else.
-fn answers_after(b: ir::Bundle, after: vector<ir::Node>, answers: boolean, e: Exits, place: ir::Node) -> vector<ir::Node>? {
+fn answers_after(b: ir::Bundle, after: vector<ir::Node>, answers: boolean, e: scope_lent_exits::Exits, place: ir::Node) -> vector<ir::Node>? {
   n = len(after);
   if n == 0 {
     return null;
@@ -988,7 +911,7 @@ fn releases(b: ir::Bundle, n: ir::Node) -> boolean {
   }
 }
 
-fn answer_place(b: ir::Bundle, n: ir::Node, answers: boolean, e: Exits, place: ir::Node) -> ir::Node? {
+fn answer_place(b: ir::Bundle, n: ir::Node, answers: boolean, e: scope_lent_exits::Exits, place: ir::Node) -> ir::Node? {
   match n {
     NdSpan { pos, inner } => {
       at = answer_place(b, inner, answers, e, place);
@@ -998,37 +921,73 @@ fn answer_place(b: ir::Bundle, n: ir::Node, answers: boolean, e: Exits, place: i
       ops = answers_after(b, items, answers, e, place);
       if ops == null { null } else { ir::NdInsert { items: ops! } }
     },
-    NdReturn { inner } => if var_of(inner) == e.buf { ir::NdReturn { inner: place } } else { null },
+    NdReturn { inner } => if scope_lent_exits::var_of(inner) == e.buf { ir::NdReturn { inner: place } } else { null },
     NdVar { n: x } => if answers && x == e.buf { place } else { null },
     _ => null
   }
 }
 
-// `f`'s twin that lends, made once: its exits answer the places, and its return names the
-// parameters they lie in beside the buffer.
-fn twin_for(b: ir::Bundle, k: Known, f: integer) -> integer {
+// The body `site` calls in place of its function's own, made once; -1 where that body, which this
+// pass may have changed since it was asked, answers no links now.
+fn twin_for(b: ir::Bundle, k: Known, site: Site) -> integer {
   for x in k.twin_of {
-    if x == f {
+    if x == site.callee && k.twin_links[x#index] == site.links {
       return k.twin[x#index]!;
     }
   }
-  mask = lends_of(b, f, k).mask;
+  t = if site.links { linked_body(b, k, site.callee) } else { lent_body(b, k, site.callee) };
+  if t >= 0 {
+    k.twin_of += [site.callee];
+    k.twin_links += [site.links];
+    k.twin += [t];
+  }
+  t
+}
+
+fn bits_of(mask: vector<integer>) -> integer {
   bits = 0;
   for p in mask {
     bits = bits | (1 << min(p, 59));
   }
-  t = scope_variants::add_twin(b, f, "{b.data.definitions[f]!.name}@ln{bits}", "an answer lent from a parameter (@FR-R-LentAnswer)");
-  at = buffer_at(b, f);
+  bits
+}
+
+// `f`'s twin that lends: its exits answer the places, and its return names the parameters they lie
+// in beside the buffer.
+fn lent_body(b: ir::Bundle, k: Known, f: integer) -> integer {
+  mask = lends_of(b, f, k).mask;
+  t = scope_variants::add_twin(b, f, "{b.data.definitions[f]!.name}@ln{bits_of(mask)}", "an answer lent from a parameter (@FR-R-LentAnswer)");
+  at = scope_lent_exits::buffer_at(b, f);
   def = &b.data.definitions[t]!;
   buf = binds::var_named(b.data.bodies[t]!.variables, def.attributes[at]!.name);
   params = [for p in mask { binds::var_named(b.data.bodies[t]!.variables, def.attributes[p]!.name) }];
   moved: vector<integer> = [];
-  code = name_parameters(lend_exits(b, b.data.bodies[t]!.code[0]!, true, exits_of(b, f, buf), moved), buf, params);
+  code = name_parameters(lend_exits(b, b.data.bodies[t]!.code[0]!, true, scope_lent_exits::exits_of(b, f, buf), moved), buf, params);
   b.data.bodies[t].code = [code];
   returned = b.data.definitions[t]!.returned[0] ?? ir::TyVoid;
   b.data.definitions[t].returned = [ir_pass_tree::with_deps(returned, [at] + mask)];
-  k.twin_of += [f];
-  k.twin += [t];
+  t
+}
+
+// `f`'s twin that answers links to parts of the parameters in its mask.
+fn linked_body(b: ir::Bundle, k: Known, f: integer) -> integer {
+  e = exits_in(b, f);
+  p = scope_lent_parts::parts_of(b, f, e, k.link_types);
+  if p.why != "" {
+    return -1;
+  }
+  code = scope_lent_parts::linked_code(b, f, e, p);
+  if p.why != "" {
+    return -1;
+  }
+  t = scope_variants::add_twin(b, f, "{b.data.definitions[f]!.name}@lp{bits_of(p.mask)}", "an answer of links to parts of a parameter (@FR-R-LentAnswer)");
+  at = scope_lent_exits::buffer_at(b, f);
+  held = b.data.definitions[t]!.attributes[at]!.typedef[0] ?? ir::TyVoid;
+  b.data.definitions[t].attributes[at].typedef = [scope_lent_parts::list_like(k.link_types, held)];
+  returned = scope_lent_parts::list_like(k.link_types, b.data.definitions[t]!.returned[0] ?? ir::TyVoid);
+  b.data.definitions[t].returned = [ir_pass_tree::with_deps(returned, [at] + p.mask)];
+  scope_lent_parts::declare(b, t, e, p);
+  b.data.bodies[t].code = [code];
   t
 }
 

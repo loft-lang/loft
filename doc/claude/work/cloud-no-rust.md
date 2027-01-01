@@ -7,6 +7,16 @@ job: merge `origin/tuxedo-merger` before you go on.  Your cells stand in the lan
 join gave four variables of `attic/scripts/interpolation-hook.loft` names of their own, and two documents and a row of
 `src-ledger-judged.tsv` named cells by their place on your branch: name them as `loft-suite/rules/...` from the start.
 
+**Offer the cure of the declared type now, with issues #3675, #3693 and #3694 on it: you need not build loft in loft first.**
+The next pass waits for this cure, and GitHub builds the tools from it.  The type check of loft in loft and the quick checks are
+enough: merge `origin/tuxedo-merger`, put the `Ready-to-merge:` line on the last commit, and say there what has not run.  The same
+holds for your later offers.  Two cures you call cured in a commit also get their whole description there: the one for the
+declared type still says "to be told whole".
+
+Your row 34 of QUESTIONS.md: each arm of an `if` is a block, so `(B-Scope)` holds.  `if c { p = &loc; } else { p = &o.a; }`, with
+no `p` from before the `if`, is two links, each of its own kind, and compiles; a `p` that stands before the `if` keeps its kind in
+both arms.  Write that in `(B-Ref-Repoint)`, turn the cell that expects the refusal round, and build it at the end of your list.
+
 **First: two faults of the joined cures**, which the language suite found; the next pull request waits for the first.
 - A name declared with a type in a second comprehension loses that type, and nothing says so:
   ```loft

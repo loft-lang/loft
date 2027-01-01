@@ -896,6 +896,8 @@ pub struct Refill {
 }
 
 pub struct HostedIn { record: integer, h: integer, slot: integer }
+// The site of the store member `member` of the tuple that advance `nid` hands over.
+pub struct AdvanceSite { nid: integer, member: integer, site: integer }
 pub struct FieldTook { h: integer, slot: integer, sk: integer, ends: boolean }
 
 pub struct SiteRec {
@@ -1051,6 +1053,7 @@ pub struct Run {
   // The struct and field each closure record built in a field stands in, and the stores those
   // records hold, with whether the record releases each.
   pub hosted_in: vector<HostedIn>,
+  pub advance_sites: vector<AdvanceSite>,
   // `Run::refilled`: what the last call left in the buffer it was handed (`@FR-H-RefHome`), or
   // none.
   pub refilled: vector<Refill>,

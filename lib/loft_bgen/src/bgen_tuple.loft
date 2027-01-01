@@ -32,7 +32,10 @@ fn owned(g: bgen::Gen, v: integer) -> boolean {
   if v < 0 {
     return false;
   }
-  f = g.b.data.bodies[g.d]!.variables;
+  owns_texts(g.b.data.bodies[g.d]!.variables, v)
+}
+
+fn owns_texts(f: ir::Function, v: integer) -> boolean {
   var = f.variables[v]!;
   tuple = match bgen::base(var.type_def[0] ?? ir::TyVoid) {
     TyTuple { elems: _ } => true,
@@ -50,6 +53,14 @@ fn offset(elems: vector<ir::TypeT>, idx: integer, own: boolean) -> integer {
     }
   }
   at
+}
+
+// Where member `idx` of tuple local `v` of `f` stands in the local's slot.
+pub fn local_member_offset(f: ir::Function, v: integer, idx: integer) -> integer {
+  match bgen::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
+    TyTuple { elems } => offset(elems, idx, owns_texts(f, v)),
+    _ => 0
+  }
 }
 
 // `NarrowSlot::of_type`: could this member be held in fewer than eight bytes?

@@ -139,6 +139,12 @@ impl Data {
         if d == u32::MAX {
             return self.crossed(name, true);
         }
+        // `@FR-F-Std` — a struct or enum the stdlib keeps without `pub` is in no program's
+        // namespace, and nothing is lowered to it by its name: the compiler asks the stdlib's
+        // own names for it ([`Self::source_nr`]).
+        if self.source != STD_SOURCE && self.is_std_private_type(name) {
+            return self.source_nr(self.source, name);
+        }
         // `@FR-F-Std` (C23-R6) — a stdlib item that is not `pub` is the compiler's: a program
         // or library may define the same name for itself ([`Self::written_nr`] reaches that),
         // and the compiler's lookup still answers the stdlib's.
@@ -234,6 +240,16 @@ impl Data {
         let key = made_key(&def.name, def.made);
         def.source = home;
         self.def_names.insert(&key, home, d);
+    }
+
+    /// Is `name` a struct or an enum the stdlib declares without `pub`?  One the compiler made
+    /// (`main_vector<T>`) has a name that no declaration can give.
+    fn is_std_private_type(&self, name: &str) -> bool {
+        name.bytes().all(|c| c.is_ascii_alphanumeric())
+            && self.def_names.get(name, STD_SOURCE).is_some_and(|d| {
+                let def = &self.definitions[d as usize];
+                !def.pub_visible && matches!(def.def_type, DefType::Struct | DefType::Enum)
+            })
     }
 
     /// `@FR-F-Std` (C23-R6) — the definition a name a PROGRAM wrote reaches: the current

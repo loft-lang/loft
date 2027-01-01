@@ -6134,10 +6134,26 @@ answered here rather than decided in the code.
                  the standard library, and a function of another file reads none of its
                  parameters.  A place whose holder is absent reads as the empty list its copy
                  was.  Decided after every body is settled, on the final IR
-                 (`lent_answer::rewrite_program`).  `LOFT_NO_LENT_ANSWER=1`,
+                 (`lent_answer::rewrite_program`).
+                 THE LIST OF PARTS: an exit that builds its answer out of PLACES inside its
+                 parameters (`Bin { l, r } => [l, r]`, `[for k in kids if … { k }]`, `a + b`)
+                 has no place to answer.  A body every exit of which builds such a list, or
+                 answers one that lies in a parameter, gets the other body `f@lp<mask>`: its
+                 buffer holds one LINK to each part, and the caller's loop or index follows
+                 the link where it read the element.  The parameters, the writes and the reads
+                 are asked as above, so no part moves or ends while a link to it is read.  An
+                 element links only where it is a place that is there: a made value
+                 (`[l, Leaf { v: 7 }]`), an element read by an index that no walk gave, and a
+                 nullable member keep the copy of the whole answer, since one list holds
+                 either links or records.  A LIST handed up beside them may have an absent
+                 holder (`b[0].ops`): it gives no links, as its copy gave no elements.
+                 `LOFT_NO_LENT_PARTS=1`.
+                 Switches `LOFT_NO_LENT_ANSWER=1` (both parts),
                  `LOFT_TRACE_LENT_ANSWER=1`; guards
                  `loft-suite/rules/rewrites/R-LentAnswer/3171-an-answer-inside-an-argument-is-read-where-it-lies.loft`,
                  `…/3171-an-answer-the-caller-could-see-change-stays-a-copy.loft`,
+                 `…/3171-a-list-of-parts-is-read-where-the-parts-lie.loft`,
+                 `…/3171-a-list-of-parts-the-caller-could-see-change-stays-a-copy.loft`,
                  `…/3171-a-body-that-releases-something-of-its-own-answers-its-items.loft`.
   (R-ValueLocal) a plain local bound from a call R-ValueRecord admits — the result a
                  no-heap record of at most eight scalars, nested or flat — carries the
