@@ -359,6 +359,38 @@ fn inc31_open_start_range_matches() {
     .result(Value::str("below-ten other"));
 }
 
+#[test]
+fn inc31_a_range_without_bounds_is_rejected() {
+    code!(
+        "fn bucket_e(n_e: integer) -> text {
+    match n_e {
+        .. => \"any\",
+        _  => \"other\"
+    }
+}"
+    )
+    .error(
+        "`..` alone is no range — write `_` for any value, \
+or give the range a start or an end at inc31_a_range_without_bounds_is_rejected:3:9",
+    );
+}
+
+#[test]
+fn inc31_a_closed_range_without_an_end_is_rejected() {
+    code!(
+        "fn bucket_f(n_f: integer) -> text {
+    match n_f {
+        10..= => \"ten-plus\",
+        _  => \"other\"
+    }
+}"
+    )
+    .error(
+        "`..=` needs the value the range ends with — \
+write `lo..` for a range without an end at inc31_a_closed_range_without_an_end_is_rejected:3:11",
+    );
+}
+
 // ── INC#28: slice grammar + supported forms ────────────────────────────
 //
 // The grammar summary previously listed `v[2..-1]` as "negative

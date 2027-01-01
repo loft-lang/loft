@@ -873,32 +873,18 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           aliases = bnames;
           wild = true;
           binding_arm = true;
-        } else if (scalar_subject || enum_subject) && len(pats) == 1 && capture_of(e, pats[0]!) >= 0 {
+        } else {
           // `v @ <pattern>` / `v: <pattern>`: the pattern's test, the subject bound in a
           // `binding_arm` for scalars (`parse_match_pattern`'s capture) or hoisted into the
-          // match block for plain enums (`bind_root_capture`).
-          cpat = capture_of(e, pats[0]!);
-          c = el_ex_pattern::pattern_cond(e, vars, cpat, v, st, enum_subject);
-          if c == null {
-            if !(e.p.nodes[cpat] is PWild) {
-              return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-            }
-            wild = true;
+          // match block for plain enums (`bind_root_capture`).  Before alternatives the name holds
+          // whichever one matched (`@FR-P-Cap`).
+          held = if (scalar_subject || enum_subject) && len(pats) > 0 { capture_of(e, pats[0]!) } else { -1 };
+          tests = pats;
+          if held >= 0 {
+            tests = [held];
+            tests += pats[1..];
           }
-          cond = c;
-          bnames: vector<el_vars::VarName> = [];
-          bvar = pattern_bind(vars, match e.p.nodes[pats[0]!] { PCap { name: cpn } => cpn, _ => "" }, held_type(e, st, cpat, absent_left), bnames);
-          whole = bvar;
-          if enum_subject {
-            collect_plain_enum_cov(e, st, cpat, arm_cov);
-            hoisted_caps += [el_ir::v_set(bvar, ir::NdVar { n: v })];
-          } else {
-            binds = [el_ir::v_set(bvar, ir::NdVar { n: v })];
-            binding_arm = true;
-          }
-          aliases = bnames;
-        } else {
-          for pn in pats {
+          for pn in tests {
             c = el_ex_pattern::pattern_cond(e, vars, pn, v, st, enum_subject);
             if c == null {
               if !(e.p.nodes[pn] is PWild) {
@@ -913,6 +899,18 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
             if enum_subject {
               collect_plain_enum_cov(e, st, pn, arm_cov);
             }
+          }
+          if held >= 0 {
+            bnames: vector<el_vars::VarName> = [];
+            bvar = pattern_bind(vars, match e.p.nodes[pats[0]!] { PCap { name: cpn } => cpn, _ => "" }, held_type(e, st, held, absent_left), bnames);
+            whole = bvar;
+            if enum_subject {
+              hoisted_caps += [el_ir::v_set(bvar, ir::NdVar { n: v })];
+            } else {
+              binds = [el_ir::v_set(bvar, ir::NdVar { n: v })];
+              binding_arm = true;
+            }
+            aliases = bnames;
           }
         }
         if wild {

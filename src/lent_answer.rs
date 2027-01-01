@@ -367,8 +367,16 @@ fn admit_from(
     }
     let range = live_range(code, &views, v, &uses).ok_or("a read of it lies outside the block")?;
     let kept = kept_by(vars, &site.roots);
+    let parts = PartsWritten {
+        data,
+        vars,
+        record: data.def(rd).returned(),
+        views: &views,
+        kept: &kept,
+        buffers: hidden_parameters(data, d_nr),
+    };
     for s in range {
-        disturbs(s, vars, data, &reach, &views, &kept, buffer)?;
+        disturbs(s, &parts, &reach, buffer)?;
     }
     Ok(site)
 }
@@ -582,13 +590,17 @@ fn live_range<'a>(
 /// Can statement `s` write, move or free a record of the reach, or end one of `kept`?
 fn disturbs(
     s: &Value,
-    vars: &Function,
-    data: &Data,
+    parts: &PartsWritten,
     reach: &Reach,
-    views: &HashSet<u16>,
-    kept: &HashSet<u16>,
     buffer: u16,
 ) -> Result<(), &'static str> {
+    let &PartsWritten {
+        data,
+        vars,
+        views,
+        kept,
+        ..
+    } = parts;
     let mut why = Ok(());
     s.walk(&mut |n| {
         if why.is_err() {
@@ -616,9 +628,10 @@ fn disturbs(
                 let loft_fn = data.loft_defined(*op) && !name.starts_with("Op");
                 for (i, a) in args.iter().enumerate() {
                     let hidden = data.def(*op).attributes().get(i).is_some_and(|p| p.hidden);
-                    if operand_reaches(a, vars, data, reach)
-                        && !(loft_fn && reads_parameter(data, *op, i))
-                        && !(loft_fn && hidden && apart(a))
+                    if parts.handed(*op, i, a, loft_fn)
+                        || operand_reaches(a, vars, data, reach)
+                            && !(loft_fn && reads_parameter(data, *op, i))
+                            && !(loft_fn && hidden && apart(a))
                     {
                         why = Err(if loft_fn {
                             "a call before its last read can write a record of its type"
@@ -644,10 +657,140 @@ fn disturbs(
             {
                 why = Err("a record of its type is given a new value before its last read");
             }
+            Value::Set(x, rhs) if parts.through_a_link(*x, rhs) => {
+                why = Err("a `&` link is written before its last read");
+            }
             _ => {}
         }
     });
     why
+}
+
+/// Is `tp` a `&` type, so that a value of it names a place?
+fn links_a_place(tp: &Type) -> bool {
+    matches!(tp.base(), Type::RefVar(_))
+}
+
+/// Can a value of type `tp` lie inside a record of type `record`?  Asked of what is written under a
+/// name of its own: a number by a `&` link, a record or a list by its handle.  A type that is not
+/// named here may.
+fn holds(data: &Data, record: &Type, tp: &Type) -> bool {
+    match tp.base() {
+        Type::Reference(d, _) | Type::Enum(d, true, _) => Reach::new(data, *d).reaches(record),
+        Type::Vector(elem, _) | Type::RefVar(elem) => holds(data, record, elem),
+        Type::Null | Type::Void | Type::Never => false,
+        _ => true,
+    }
+}
+
+/// What may write a part of a record of the answer, whose type holds no such record itself
+/// (`@FR-R-LentAnswer`): `x = 9` through a link to a field, `setn(h.one.k)`, `l += [7]` under a name of
+/// the list.  Asked by name: a local that nothing borrows holds no part.
+struct PartsWritten<'a> {
+    data: &'a Data,
+    vars: &'a Function,
+    record: &'a Type,
+    views: &'a HashSet<u16>,
+    kept: &'a HashSet<u16>,
+    /// The function's own buffers among its parameters, the one of its answer with them.
+    buffers: HashSet<u16>,
+}
+
+fn hidden_parameters(data: &Data, f: u32) -> HashSet<u16> {
+    let all = data.def(f).attributes().iter().enumerate();
+    all.filter(|(_, a)| a.hidden)
+        .map(|(i, _)| i as u16)
+        .collect()
+}
+
+impl PartsWritten<'_> {
+    /// Is what `x` names its own, and no place in a value that another name holds?  The answer's
+    /// own views are read only, which [`Uses`] has asked; a buffer of the function is its own.
+    fn own(&self, x: u16) -> bool {
+        let mut seen = HashSet::from([x]);
+        let mut open = vec![x];
+        while let Some(x) = open.pop() {
+            if self.buffers.contains(&x) {
+                continue;
+            }
+            let tp = self.vars.tp(x);
+            if links_a_place(tp) {
+                return false;
+            }
+            if is_scalar(tp) {
+                continue;
+            }
+            if self.vars.is_argument(x) || self.kept.contains(&x) {
+                return false;
+            }
+            open.extend(tp.depend().into_iter().filter(|d| seen.insert(*d)));
+        }
+        true
+    }
+
+    /// Does `a` name a place in a value of another name, of a type that a record of the answer may
+    /// hold?  A place that no local starts is judged by every name in it.
+    fn names_a_part(&self, a: &Value) -> bool {
+        a.any_node(&mut |n| {
+            matches!(n, Value::Var(x) if !self.views.contains(x)
+                && !self.own(*x)
+                && holds(self.data, self.record, self.vars.tp(*x)))
+        })
+    }
+
+    /// Is operand `i` of `op` such a place, and may `op` write it?  A `&` parameter is written: one
+    /// that is not is refused where it is declared.
+    fn handed(&self, op: u32, i: usize, a: &Value, loft_fn: bool) -> bool {
+        let def = self.data.def(op);
+        let Some(p) = def.attributes().get(i) else {
+            return self.names_a_part(a);
+        };
+        if p.hidden {
+            return false;
+        }
+        if links_a_place(&p.typedef) {
+            return !self.own_place(a);
+        }
+        !is_scalar(&p.typedef)
+            && !(loft_fn && reads_parameter(self.data, op, i))
+            && self.names_a_part(a)
+    }
+
+    /// Is `a` a local's own place, which a `&` parameter may write?
+    fn own_place(&self, a: &Value) -> bool {
+        match a.unspan() {
+            Value::Var(x) => self.own(*x),
+            Value::Call(op, args) if self.data.def(*op).name() == "OpCreateStack" => {
+                args.first().and_then(var_of).is_some_and(|x| self.own(x))
+            }
+            Value::Call(op, _) if names_a_place(self.data, *op) => {
+                place_root(a, self.data).is_some_and(|x| self.own(x))
+            }
+            _ => false,
+        }
+    }
+
+    /// Does `x = rhs` write the place that the link `x` names?  Its first value binds it, to a place.
+    fn through_a_link(&self, x: u16, rhs: &Value) -> bool {
+        links_a_place(self.vars.tp(x))
+            && !self.own(x)
+            && !matches!(rhs.unspan(), Value::Null)
+            && !matches!(rhs.unspan(), Value::Call(op, _)
+                if names_a_place(self.data, *op) || self.data.def(*op).name() == "OpCreateStack")
+    }
+}
+
+fn is_scalar(tp: &Type) -> bool {
+    matches!(
+        tp.base(),
+        Type::Integer(_)
+            | Type::Boolean
+            | Type::Float
+            | Type::Single
+            | Type::Character
+            | Type::Text(_)
+            | Type::Enum(_, false, _)
+    )
 }
 
 /// The parameters a body can lend from: those with a place that some exit copies into the
@@ -714,8 +857,14 @@ fn leaves_be(data: &Data, f: u32, buf_at: usize) -> Result<(), &'static str> {
         return Err("the function suspends, forks or calls a function value");
     }
     let reach = Reach::new(data, rd);
+    let record = data.def(rd).returned();
     for (i, a) in def.attributes().iter().enumerate() {
-        if i != buf_at && !a.hidden && reach.reaches(&a.typedef) && !reads_parameter(data, f, i) {
+        let writes = || links_a_place(&a.typedef) || !reads_parameter(data, f, i);
+        if i != buf_at
+            && !a.hidden
+            && (reach.reaches(&a.typedef) || holds(data, record, &a.typedef))
+            && writes()
+        {
             return Err("the function writes what a parameter reaches");
         }
     }

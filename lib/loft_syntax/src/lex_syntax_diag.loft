@@ -334,16 +334,20 @@ fn known_shape(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagno
   false
 }
 
+fn refuse_range(p: syntax::Syntax, k: integer, file: text, d: diagnostics::Diagnostics, said: text) {
+  diagnostics::add_at(d, diagnostics::DG_ERROR, said, file, p.line[k] ?? 1, p.col[k] ?? 1);
+}
+
 // A range without the value it needs as a `match` pattern, and a typed parameter of a `|x|` lambda.
 fn known_pattern(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagnostics) -> boolean {
   for k in max(0, f - 2)..min(len(p.src), f + 4) {
     if !(p.src[k]! is DotDot) || !in_match(p, k) { continue; }
     if tok_at(p, k + 1) is FatArrow | Pipe | KwIf && tok_at(p, k - 1) is LBrace | Comma | Pipe {
-      after(p, k, file, d, "`..` alone is no range — write `_` for any value, or give the range a start or an end");
+      refuse_range(p, k, file, d, "`..` alone is no range — write `_` for any value, or give the range a start or an end");
       return true;
     }
     if tok_at(p, k + 1) is Assign && tok_at(p, k + 2) is FatArrow | Pipe | KwIf | Comma | RParen | RBracket | RBrace {
-      after(p, k + 1, file, d, "`..=` needs the value the range ends with — write `lo..` for a range without an end");
+      refuse_range(p, k, file, d, "`..=` needs the value the range ends with — write `lo..` for a range without an end");
       return true;
     }
   }

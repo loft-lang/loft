@@ -836,19 +836,11 @@ impl Parser {
     fn parse_match_pattern(&mut self, subject_type: &Type, subject_var: u16) -> (Value, Type) {
         // `@FR-P-Range` — `..hi` and `..=hi`: every value up to the end, an absent one not among
         // them (a null orders below every value).
+        let at = self.lexer.peek().clone();
         if self.lexer.has_token("..") {
             let inclusive = self.lexer.has_token("=");
-            if inclusive && self.at_range_end() {
-                self.refuse_closed_without_end();
-                return (Value::Boolean(false), Type::Boolean);
-            }
             if self.at_range_end() {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "`..` alone is no range — write `_` for any value, or give the range a start \
-                     or an end"
-                );
+                self.refuse_range_without_end(&at, inclusive);
                 return (Value::Boolean(false), Type::Boolean);
             }
             let (hi, _, incompatible) = self.pattern_value(subject_type);
@@ -899,11 +891,12 @@ impl Parser {
         }
         let (lit, lit_type, incompatible) = self.pattern_value(subject_type);
         // `@FR-P-Range` — `lo..hi`, `lo..=hi`, and `lo..`, which takes the largest value too.
+        let at = self.lexer.peek().clone();
         if self.lexer.has_token("..") {
             let inclusive = self.lexer.has_token("=");
             if self.at_range_end() {
                 if inclusive {
-                    self.refuse_closed_without_end();
+                    self.refuse_range_without_end(&at, true);
                 }
                 return self.range_pattern(
                     Some(lit),
@@ -931,11 +924,17 @@ impl Parser {
         }
     }
 
-    fn refuse_closed_without_end(&mut self) {
-        diagnostic!(
-            self.lexer,
+    /// A range pattern that opens `at` and lacks the value it needs: a `..=` its end, and a `..`
+    /// with no start an end.
+    fn refuse_range_without_end(&mut self, at: &crate::lexer::LexResult, inclusive: bool) {
+        self.lexer.specific(
+            at,
             Level::Error,
-            "`..=` needs the value the range ends with — write `lo..` for a range without an end"
+            if inclusive {
+                "`..=` needs the value the range ends with — write `lo..` for a range without an end"
+            } else {
+                "`..` alone is no range — write `_` for any value, or give the range a start or an end"
+            },
         );
     }
 
