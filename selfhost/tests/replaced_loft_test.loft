@@ -150,7 +150,11 @@ fn test_the_installer_puts_down_the_whole_bundle() {
   assert(len(numbers) >= 3, "the version: {version}");
   // (With the day in it, it would be a daily build, which is served elsewhere.)
   version = "{numbers[0]!}.{numbers[1]!}.0";
-  name = "loft-{version}-x86_64-unknown-linux-gnu";
+  // The installer asks for the package of the machine it runs on.
+  machine: process::Command = "sh -c {"uname -sm"}";
+  on = machine.run().stdout.trim();
+  arch = if on.ends_with("arm64") || on.ends_with("aarch64") { "aarch64" } else { "x86_64" };
+  name = "loft-{version}-{arch}-{if on.starts_with("Darwin") { "apple-darwin" } else { "unknown-linux-gnu" }}";
   names = own_loft("{base}/{name}");
   for f in file("{top()}/default").files() {
     if !f.path.ends_with(".loft") { continue; }
