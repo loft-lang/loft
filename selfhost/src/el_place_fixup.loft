@@ -35,6 +35,9 @@ const ABSENT = -2147483647;
 // never before the operands (`scope_args::lift_indices`).
 const FOLLOW_AT = "follow_at";
 
+// The prefix of the variable that holds the index a capture was found by.
+pub const HELD_INDEX = "_follow_at_held_";
+
 const WHY = "a place-followed form (@FR-E-Place)";
 
 struct Writes {
@@ -444,7 +447,7 @@ fn has_a_moved_place(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) 
 }
 
 fn is_link(f: ir::Function, v: integer) -> boolean {
-  (el_types::base(el_walk_places::fn_var_tp(f, v)) is TyRefVar) || (f.variables[v]?.amp_link ?? false)
+  (el_types::base(el_walk_places::fn_var_tp(f, v)) is TyRefVar) || (f.variables[v]?.amp_link ?? false) || (f.variables[v]?.amp_container_link ?? false)
 }
 
 fn write_may_move(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) -> boolean {
@@ -566,9 +569,9 @@ fn follow_list(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes) -
 }
 
 // A place with its indices in variables, or the reason it has none.
-struct Settled {
-  node: ir::Node,
-  why: text
+pub struct Settled {
+  pub node: ir::Node,
+  pub why: text
 }
 
 fn not_settled(node: ir::Node, why: text) -> Settled {
@@ -578,7 +581,7 @@ fn not_settled(node: ir::Node, why: text) -> Settled {
 // Puts each index of `place` in a variable on `front`, in the order they are written, each later one followed
 // over the earlier.  With `ends`, `x!` is asked there as well, and the place itself then answers an absent
 // element.  `given`: the variable of each element read, -1 for one by key.
-fn settle(e: el::El, f: &ir::Function, place: ir::Node, ends: boolean, front: &vector<ir::Node>, given: &vector<integer>, body: FollowBody) -> Settled {
+pub fn settle(e: el::El, f: &ir::Function, place: ir::Node, ends: boolean, front: &vector<ir::Node>, given: &vector<integer>, body: FollowBody) -> Settled {
   if is_unwrapped(place) {
     ops = match el_ir::unspan(place) { NdBlock { block: b } => b[0]!.operators, _ => [] };
     return settle_unwrapped(e, f, place, ops, ends, front, given, body);
@@ -636,7 +639,7 @@ fn settle_unwrapped(e: el::El, f: &ir::Function, place: ir::Node, ops: vector<ir
 }
 
 // `read`, an element read under `x!`, as the read an absent element may answer.
-fn plain_read(e: el::El, read: ir::Node) -> ir::Node {
+pub fn plain_read(e: el::El, read: ir::Node) -> ir::Node {
   match el_ir::unspan(read) {
     NdCall { def_nr, args } => {
       nm = op_name(e, def_nr);
@@ -689,6 +692,15 @@ fn settle_call(e: el::El, f: &ir::Function, place: ir::Node, d: integer, args: v
   x = new[at]!;
   if over.valid {
     x = fix_up(e, f, x, over, body);
+  }
+  // The index a capture was found by keeps its name: a later write through the capture reads it too.
+  match el_ir::unspan(x) {
+    NdVar { n: held } => if scope_fn::is_compiler_generated(f, held) && scope_fn::fn_label(f, held).starts_with(HELD_INDEX) {
+      given += [held];
+      new[at] = x;
+      return not_settled(el_ir::respan(place, ir::NdCall { def_nr: d, args: new }), "");
+    },
+    _ => {}
   }
   i = new_var(f, FOLLOW_AT, scope_by_index::i32_type());
   front += [el_ir::v_set(i, x)];
@@ -860,7 +872,7 @@ pub fn needs_whole(e: el::El, function: text, why: text) {
 }
 
 // A write that keeps naming its element by the position it had.
-fn note(e: el::El, f: ir::Function, why: text) {
+pub fn note(e: el::El, f: ir::Function, why: text) {
   needs_whole(e, f.name, why);
   if follow_report() {
     eprintln("[place follow] {f.name}: not followed: {why}");
@@ -1000,7 +1012,7 @@ fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes
         }
         first = value_first(f, value, el_var);
         made = [first.op];
-        new[s#index] = with_value(s, first.record);
+        new[s#index] = with_value(s, first);
       }
       break;
     }
@@ -1027,8 +1039,19 @@ fn value_of(e: el::El, s: ir::Node, el_var: integer) -> ir::Node {
   ir::NdNull
 }
 
-fn with_value(s: ir::Node, value: ir::Node) -> ir::Node {
-  match el_ir::unspan(s) { NdCall { def_nr, args } => el_ir::respan(s, ir::NdCall { def_nr: def_nr, args: with_arg(args, 0, value) }), _ => s }
+// The copy `s`, which reads what `value_first` made.  A value that got a name is released at that name's end, so the
+// copy does not release it (`@FR-H-FreeTwice`).
+fn with_value(s: ir::Node, made: GroupSlot) -> ir::Node {
+  match el_ir::unspan(s) {
+    NdCall { def_nr, args } => {
+      copy = with_arg(args, 0, made.record);
+      if len(copy) > 2 && (made.op is NdSet) {
+        match el_ir::unspan(args[2]!) { NdInt { n } => { copy[2] = ir::NdInt { n: n & 32767 }; }, _ => {} }
+      }
+      el_ir::respan(s, ir::NdCall { def_nr: def_nr, args: copy })
+    },
+    _ => s
+  }
 }
 
 // The statement that makes `value`, in `op`, and what the copy into the element `el_var` then reads.
@@ -1323,9 +1346,9 @@ fn no_link(why: text) -> LinkPath {
   LinkPath { param: -1, path: ir::NdNull, holes: [], why: why }
 }
 
-struct LinkCall {
-  def_nr: integer,
-  args: vector<ir::Node>
+pub struct LinkCall {
+  pub def_nr: integer,
+  pub args: vector<ir::Node>
 }
 
 fn no_call() -> LinkCall {
@@ -1354,7 +1377,7 @@ fn held_call(e: el::El, n: ir::Node) -> LinkCall {
 }
 
 // The link call the place `n` starts at.
-fn root_call(e: el::El, n: ir::Node) -> LinkCall {
+pub fn root_call(e: el::El, n: ir::Node) -> LinkCall {
   held = held_call(e, n);
   if held.def_nr >= 0 {
     return held;
@@ -1515,7 +1538,7 @@ fn link_acts_beside(e: el::El, path: ir::Node, beside: vector<ir::Node>) -> bool
 
 // `path` with the link call it starts at written as a path of its own.  With `makes`, the call's form is made and
 // its call put on `front`; without, only the path is wanted.
-fn past_link_call(e: el::El, f: &ir::Function, path: ir::Node, makes: boolean, front: &vector<ir::Node>, depth: integer) -> Settled {
+pub fn past_link_call(e: el::El, f: &ir::Function, path: ir::Node, makes: boolean, front: &vector<ir::Node>, depth: integer) -> Settled {
   call = root_call(e, path);
   if call.def_nr < 0 {
     return not_settled(path, "");

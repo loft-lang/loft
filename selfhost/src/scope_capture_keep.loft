@@ -9,7 +9,7 @@
 //
 //   __keep_capture_1 = k;  k = __keep_capture_1;  b.k = mk(50)
 //
-// The view walk finds the statements (`scope_view_walk::rewrite_capture_keeps`): the ones that
+// The view walk finds the statements (`scope_capture_ends::rewrite_capture_keeps`): the ones that
 // end a capture a later statement reads.  An arm that gives the place no new value, or reads the
 // capture no more, gets nothing.
 //
@@ -335,6 +335,11 @@ pub fn end(k: Keeps, v: integer) {
     }
     k.ended[v].always = true;
   }
+}
+
+// The statements that ended `v` on a path to this point.
+pub fn enders(k: Keeps, v: integer) -> vector<integer> {
+  if k.on { k.ended[v]!.at } else { [] }
 }
 
 // A bind of `v` starts it anew.
@@ -713,7 +718,7 @@ fn write_back_to(n: ir::Node, idt: scope_link_reaim::IdTree, v: integer, place: 
 }
 
 // The capture a `text_mirror` block writes back, -1 for another node.
-fn mirrored(n: ir::Node) -> integer {
+pub fn mirrored(n: ir::Node) -> integer {
   match n {
     NdBlock { block } => if len(block[0]!.operators) == 1 {
       match block[0]!.operators[0]! {

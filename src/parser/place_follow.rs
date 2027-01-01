@@ -21,6 +21,7 @@
 //! `LOFT_NO_PLACE_FOLLOW=1` leaves every place as it was; `LOFT_PLACE_FOLLOW=report` names, on
 //! stderr, each write that a move reached and what stopped the follow.
 
+mod captures;
 mod list_forms;
 
 use super::walk_replace::collect_fnref_targets;
@@ -1350,7 +1351,7 @@ impl Parser {
                 }
             }
             Value::Set(x, value) => {
-                let link = matches!(vars.tp(*x).base(), Type::RefVar(_)) || vars.is_amp_link(*x);
+                let link = vars.is_written_link(*x);
                 self.follow_writes_in(vars, value, before, whole, w);
                 if link && whole {
                     self.follow_place_alone(vars, value, before, w);
@@ -1520,6 +1521,16 @@ impl Parser {
                     let mut x = std::mem::replace(&mut args[at], Value::Null);
                     if let Some(f) = &follow {
                         self.fix_up(vars, &mut x, f, body, ops);
+                    }
+                    // The index a capture was found by keeps its name: a later write through the
+                    // capture reads it too.
+                    if let Value::Var(held) = x.unspan()
+                        && vars.is_compiler_generated(*held)
+                        && vars.label(*held).starts_with(captures::HELD_INDEX)
+                    {
+                        given.push(Some(*held));
+                        args[at] = x;
+                        return Ok(());
                     }
                     let i = vars.add_unique(&FOLLOWED[1..FOLLOWED.len() - 1], &I32, u16::MAX);
                     vars.defined(i);
@@ -1957,28 +1968,35 @@ impl Parser {
                 if self.op_name(*d) == "OpCopyRecord"
                     && matches!(args[1].unspan(), Value::Var(x) if *x == el) =>
             {
-                Some(&mut args[0])
+                Some(args)
             }
             _ => None,
         });
-        let Some(value) = made.filter(|v| !simple(v)) else {
+        let Some(args) = made.filter(|args| !simple(&args[0])) else {
             return Ok(None);
         };
         if !fixed {
             return Err("a group write of another shape");
         }
-        if let Value::Block(b) = value.unspan_mut()
+        if let Value::Block(b) = args[0].unspan_mut()
             && matches!(b.operators.last().map(Value::unspan), Some(Value::Var(_)))
         {
             let answer = b.operators.pop().unwrap_or(Value::Null);
             let steps = std::mem::take(&mut b.operators);
-            *value = answer;
+            args[0] = answer;
             return Ok(Some(Value::Insert(steps)));
         }
         let tp = vars.tp(el).without_deps();
         let v = vars.add_unique("follow_value", &tp, u16::MAX);
         vars.defined(v);
-        Ok(Some(v_set(v, std::mem::replace(value, Value::Var(v)))))
+        // `@FR-H-FreeTwice`: the name releases the value at its own end, so the copy does not.
+        if let Some(Value::Int(tp)) = args.get_mut(2) {
+            *tp &= !i32::from(crate::keys::COPY_FREE_SOURCE);
+        }
+        Ok(Some(v_set(
+            v,
+            std::mem::replace(&mut args[0], Value::Var(v)),
+        )))
     }
 
     /// The record a statement of a group write names its member in.

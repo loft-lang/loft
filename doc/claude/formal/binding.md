@@ -693,7 +693,8 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
                  from there on reaches that kept value only.  A disturbance of the container
                  (B-Disturb) ends the capture in the same way, and there the author is told
                  where a later write through the capture misses the subject
-                 (`advice[view-copied]`); a write ahead of the disturbance reaches it.
+                 (`advice[view-copied]`); a write ahead of the disturbance reaches it, and one in
+                 the statement that disturbs is (E-Place)'s.
                  A new value given through the
                  capture (`k ⊕= e`) is the subject's too, and the capture answers it.  A scalar
                  or `text` capture holds
