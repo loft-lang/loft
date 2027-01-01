@@ -824,6 +824,16 @@ pub fn split_body(storage: text, ret: text, name: text, params: text, body: text
   if bud == 0 { "" } else { split_at(bud, storage, ret, name, params, body) }
 }
 
+// `LOFT_TRACE_C_SPLIT=1` tells each function over the budget: into what it was split, or why it stays whole.
+fn traced() -> boolean { (env_variable("LOFT_TRACE_C_SPLIT") ?? "0") != "0" }
+
+fn kept_whole(name: text, sites: integer, why: text) -> text {
+  if traced() {
+    eprintln("[c-split] {name}: {sites} sites, kept whole: {why}");
+  }
+  ""
+}
+
 // `split_body` at the budget `bud`: the function in parts, or "" where it stays whole.
 #long "inherited"
 pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text, body: text) -> text {
@@ -832,6 +842,13 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
   sok = false;
   stmts0 = statements(lines, sok);
   if !sok {
+    if traced() {
+      sites = 0;
+      for l in lines { sites += call_sites(strip(l) ?? ""); }
+      if sites > bud {
+        eprintln("[c-split] {name}: {sites} sites, kept whole: a body it cannot read line by line (a block comment over lines, a directive it does not follow, an unbalanced conditional)");
+      }
+    }
     return "";
   }
   cost0: vector<integer> = [for s in stmts0 { call_sites(bare_text(s)) }];
@@ -843,10 +860,10 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
     return "";
   }
   if storage != "static" && !storage.starts_with("static /*loft_hot:") {
-    return "";
+    return kept_whole(name, total, "an inline function");
   }
   if params.contains("(") || params.contains("...") {
-    return "";
+    return kept_whole(name, total, "a function-pointer or variadic parameter");
   }
   for s in stmts0 {
     bt = bare_text(s);
@@ -855,7 +872,7 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
       if a#index % 2 == 0 {
         w = bt[a..ids[a#index + 1]!];
         if w == "setjmp" || w == "_setjmp" || w == "sigsetjmp" {
-          return "";
+          return kept_whole(name, total, "a setjmp");
         }
       }
     }
@@ -874,7 +891,7 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
       p = p0.trim();
       pn = last_ident(p);
       if pn == "" {
-        return "";
+        return kept_whole(name, total, "a parameter without a name");
       }
       mnames += [pn];
       mdecls += [p];
@@ -896,11 +913,11 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
     if directive_led(s) {
       rg = region(s);
       if !rg.ok {
-        return "";
+        return kept_whole(name, total, "a conditional region with an #else or #elif");
       }
       for st in rg.inner {
         if directive_led(st) {
-          return "";
+          return kept_whole(name, total, "a conditional region inside another");
         }
       }
       rdecls: vector<Decl> = [];
@@ -922,7 +939,7 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
         for st in rg.inner {
           rt = bare_text(st).trim_start();
           if rt.starts_with("static ") || rt.starts_with("LOFT_REF_IN(") {
-            return "";
+            return kept_whole(name, total, "a conditional region holding a static or a LOFT_REF_IN");
           }
         }
         stmts += [s];
@@ -930,7 +947,7 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
         continue;
       }
       if !all_decl {
-        return "";
+        return kept_whole(name, total, "a conditional region that declares a local beside other statements");
       }
       guard_lines: vector<text> = [for l in rg.head if !is_line_marker(l) { l }];
       guard = guard_lines.join("\n");
@@ -968,7 +985,7 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
       v = trim_trailing(trim_trailing(t["LOFT_REF_IN(".size()..t.size()], 59), 41).trim();
       for i in 0..v.size() {
         if !ident_char(v.byte_at(i)) {
-          return "";
+          return kept_whole(name, total, "an unreadable LOFT_REF_IN");
         }
       }
       mnames += [v];
@@ -984,7 +1001,7 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
       dok = false;
       ds = declaration(decl, decl, dok);
       if !dok {
-        return "";
+        return kept_whole(name, total, "an unreadable static");
       }
       for d in ds {
         slot_from += [d.name];
@@ -1070,7 +1087,7 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
           }
         }
         if tl < 0 {
-          return "";
+          return kept_whole(name, total, "a goto to a label it cannot place");
         }
         lo = if k < tl { k } else { tl };
         hi = if k < tl { tl } else { k };
@@ -1155,7 +1172,7 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
   }
   // One part holding nearly everything moves the size, it does not cut it.
   if len(parts) == 0 || (len(parts) == 1 && parent_cost < bud / 4) {
-    return "";
+    return kept_whole(name, total, "no statement boundary to split at");
   }
   in_part: vector<integer> = [for _ in 0..n { -1 }];
   for p in parts {
@@ -1316,5 +1333,16 @@ pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text
     out += "    return loft_fr->loft_split_ret;\n";
   }
   out += "}}\n";
+  if traced() {
+    costs: vector<text> = [];
+    locals = 0;
+    for p in parts {
+      pc = 0;
+      for u in p { pc += units[u]!.cost; }
+      costs += ["{pc}"];
+      locals += len(part_locals[p#index]!);
+    }
+    eprintln("[c-split] {name}: {total} sites into {len(parts)} parts ({costs.join(", ")}), {parent_cost} left in the function, {len(frame_members)} frame members, {locals} part locals");
+  }
   out
 }

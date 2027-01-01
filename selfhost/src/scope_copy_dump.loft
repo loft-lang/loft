@@ -28,7 +28,7 @@ fn tell(tally: Tally, d: text, v: integer, name: text, src: integer, borrow: boo
 
 // `LOFT_COPY_SURVIVAL=1`: what a construction, an append to a field or a record copy takes stands in the bucket its source's
 // fate gives it, with its place.
-fn tell_fates(b: ir::Bundle, w: &scope_survival::SurvivalWalk, tally: Tally, def: ir::Definition, d_body: ir::Body, record: boolean) {
+fn tell_fates(b: ir::Bundle, w: scope_survival::SurvivalWalk, tally: Tally, def: ir::Definition, d_body: ir::Body, record: boolean) {
   f = d_body.variables;
   for c in w.cands {
     if c.record != record {

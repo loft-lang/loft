@@ -2936,6 +2936,36 @@ pub fn ownership_lines(b: ir::Bundle, ops: Ops, d_nr: integer) -> vector<text> {
   out
 }
 
+// The oracle's verdict on local `v` and what it rests on (`ownership_evidence_with`), as the traces
+// write the two.
+pub fn evidence_shown(b: ir::Bundle, d_nr: integer, defs: Defs, v: integer) -> text {
+  func = b.data.bodies[d_nr]!.variables;
+  has_def = false;
+  for k in 0..len(defs.rhs_var) {
+    if defs.rhs_var[k]! == v && !holds_no_store(b, defs.rhs[k]!) {
+      has_def = true;
+    }
+  }
+  by = if has_def {
+    "Derived"
+  } else if has(defs.db_vars, v) {
+    "Minted"
+  } else if func.variables[v]!.argument {
+    "Parameter"
+  } else if is_synth_buffer(var_label(func, v)) {
+    "SynthBuffer"
+  } else {
+    "Fallback"
+  };
+  class = match ownership_of_with(b, ops_of(b), d_nr, ir::NdVar { n: v }, defs) {
+    Owned => "Owned",
+    Unknown => "Unknown",
+    Borrowed { base } => "Borrowed {{ base: {base} }}",
+    Join { base } => "Join {{ base: {base} }}"
+  };
+  "{class} by {by}"
+}
+
 fn own_kind(own: Own) -> text {
   match own { Owned => "Owned", Unknown => "Unknown", Borrowed => "Borrowed", Join => "Join" }
 }

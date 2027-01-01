@@ -44,6 +44,7 @@ use scope_confinement;
 use scope_last_use;
 use scope_bound_append;
 use scope_copy_dump;
+use scope_var_table;
 use scope_buffer_detach;
 use scope_take_local;
 use scope_byte_copy;
@@ -594,6 +595,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
   lay_out_closure_frames(b, from, settled, ivs_out);
+  scope_var_table::dump(b);
   own::unpin_return_classes(b, from, call_groups::self_callers(b, from));
   if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
     store_records::populate_store_facts(b, from, settled);

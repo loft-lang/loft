@@ -8,4 +8,4 @@
 
 use called;
 
-fn test_what_the_traces_tell() { called::holds("calls_traces", 13); }
+fn test_what_the_traces_tell() { called::holds("calls_traces", 43); }
