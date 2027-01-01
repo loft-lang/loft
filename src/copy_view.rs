@@ -403,9 +403,12 @@ fn live_range<'a>(code: &'a Value, t: u16, frees: &[u32]) -> Option<Vec<&'a Valu
     (inside == non_free_mentions(code, t, frees)).then(|| ops[i + 1..=j].iter().collect())
 }
 
-/// Which types can hold a record of type `rd`: `typedef::type_reaches`, the one walk that knows
-/// what a type can hold.  It follows an enum into its variants, and a type it does not know — a
-/// function, whose captures it does not name — holds any record.
+/// Can a write through a value of some type be seen through a record of type `rd`?  It can where
+/// the value holds such a record, and where it names a part of one: an inner record, a list of
+/// it, a `&` link to one of its fields, at any depth.  Both directions are asked of
+/// `typedef::type_reaches`, the one walk that knows what a type can hold.  It follows an enum into
+/// its variants, and a type it does not know — a function, whose captures it does not name —
+/// holds any record.
 pub(crate) struct Reach<'a> {
     data: &'a Data,
     rd: u32,
@@ -418,6 +421,7 @@ impl<'a> Reach<'a> {
 
     pub(crate) fn reaches(&self, tp: &Type) -> bool {
         crate::typedef::type_reaches(self.data, tp, self.rd, &mut HashSet::new())
+            || crate::typedef::names_a_part(self.data, tp, self.rd)
     }
 }
 
@@ -458,10 +462,23 @@ fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'
             Value::Yield(_) | Value::Parallel(_) => {
                 why = Some("its live range suspends or forks");
             }
+            _ if writes_through_link(n, vars, reach) => why = Some(LINK_WRITE),
             _ => {}
         }
     });
     why
+}
+
+const LINK_WRITE: &str = "a link that may name its record is written in its live range";
+
+/// Does node `n` itself write through a `&` link that may name the reach's record or a part of
+/// it (`i = 5` with `i: &integer`)?  That write is a `Set` of the link, and no operation.
+pub(crate) fn writes_through_link(n: &Value, vars: &Function, reach: &Reach) -> bool {
+    let (Value::Set(x, _) | Value::TuplePut(x, ..)) = n else {
+        return false;
+    };
+    let tp = vars.tp(*x);
+    matches!(tp.base(), Type::RefVar(_)) && reach.reaches(tp)
 }
 
 /// [`disturbs`] of one call, its operands not descended into (the walks around it visit them).
@@ -880,7 +897,9 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
         if why.is_some() {
             return;
         }
-        if let Value::Call(op, args) = n {
+        if writes_through_link(n, vars, reach) {
+            why = Some(LINK_WRITE);
+        } else if let Value::Call(op, args) = n {
             let name = data.def(*op).name();
             // A step's child read, and the cursor's own witness and frees, which the rewrite
             // removes: none writes a record.

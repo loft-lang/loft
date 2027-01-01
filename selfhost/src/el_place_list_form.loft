@@ -15,12 +15,13 @@ use el_place_follow::*;
 use el_walk_effects;
 use el_walk_places;
 use el_walk_rec;
+use ir_keys;
 use per_file;
 
 // A number no program is likely to write: it stands for the argument.
 const ANY_NUMBER = 2147483646;
 
-// In a per-file build: the forms of each function of a file read here that another file can call.
+// In a per-file build: the forms (and `el_place_fixup::make_link_forms`) of each function of a file read here that another file can call.
 pub fn make_list_forms(e: el::El) {
   if !e.placed.per_file || !follow_enabled() {
     return;
@@ -32,9 +33,10 @@ pub fn make_list_forms(e: el::El) {
     if def.def_type != el::DT_FUNCTION || el_walk_effects::is_def_done(e, d) || (el_ir::unspan(body_of(e, d)) is NdNull) {
       continue;
     }
-    if len(def.type_params) > 0 || per_file::is_made_for_calls(def) || !per_file::callable_elsewhere(e.b, e.placed, d) {
+    if ir_keys::is_link_place(def) || len(def.type_params) > 0 || per_file::is_made_for_calls(def) || !per_file::callable_elsewhere(e.b, e.placed, d) {
       continue;
     }
+    el_place_fixup::make_link_forms(e, d);
     for list in own_moved_lists(e, d) {
       does = effect_with(e, d, list, -1, 0);
       if does.why != "" {

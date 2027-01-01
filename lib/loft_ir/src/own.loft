@@ -1214,16 +1214,21 @@ fn multi_assigned_in(b: ir::Bundle, code: vector<ir::Node>, ops: Ops, defs: Defs
 
 // A function's definitions, fn-ref targets and closure captures, collected over its body.
 pub fn function_defs(b: ir::Bundle, d_nr: integer, ops: Ops) -> Defs {
+  def = &b.data.bodies[d_nr]!;
+  defs_of(b, def.code, def.variables, ops)
+}
+
+// The definitions of `code` alone, a part of a body whose variables are `vars`.
+pub fn defs_of(b: ir::Bundle, code: vector<ir::Node>, vars: ir::Function, ops: Ops) -> Defs {
   defs = new_defs();
-  def = b.data.bodies[d_nr]!;
-  collect_defs(b, def.code, ops, defs);
+  collect_defs(b, code, ops, defs);
   wt = new_walk();
-  wt.vars = fn_vars(def.variables);
-  walk_code(b, def.code, ops, defs, wt, VISIT_FNREF_TARGETS);
+  wt.vars = fn_vars(vars);
+  walk_code(b, code, ops, defs, wt, VISIT_FNREF_TARGETS);
   wc = new_walk();
-  wc.vars = fn_vars(def.variables);
-  walk_code(b, def.code, ops, defs, wc, VISIT_FNREF_CAPTURES);
-  defs.multi_assigned = multi_assigned_in(b, def.code, ops, defs);
+  wc.vars = fn_vars(vars);
+  walk_code(b, code, ops, defs, wc, VISIT_FNREF_CAPTURES);
+  defs.multi_assigned = multi_assigned_in(b, code, ops, defs);
   defs
 }
 
@@ -3836,4 +3841,147 @@ fn def_reaches(b: ir::Bundle, idx: vector<integer>, d: integer, target: integer,
     }
   }
   false
+}
+
+// Can a value of `t` name a part of a record of definition `whole`, at any depth: a record in it, a
+// list in it, or through a `&` link one of its fields?  The other direction of `type_reaches`, and
+// as careful: what the walk does not know is a part.
+pub fn names_a_part(b: ir::Bundle, idx: vector<integer>, t: ir::TypeT, whole: integer) -> boolean {
+  if whole < 0 || whole >= len(b.data.definitions) {
+    return false;
+  }
+  match t {
+    TyReference { n } => holds_part(b, idx, whole, n),
+    TyEnum { n, is_ref } => is_ref && holds_part(b, idx, whole, n),
+    TySorted { n } => holds_part(b, idx, whole, n),
+    TyIndex { n } => holds_part(b, idx, whole, n),
+    TyRadix { n } => holds_part(b, idx, whole, n),
+    TyTrie { n } => holds_part(b, idx, whole, n),
+    TyHash { n } => holds_part(b, idx, whole, n),
+    TyOptional { inner } => names_a_part(b, idx, inner, whole),
+    TyRewritten { inner } => names_a_part(b, idx, inner, whole),
+    TyVector { inner } => place_is_a_part(b, idx, inner, whole, true),
+    TyRefVar { inner } => place_is_a_part(b, idx, inner, whole, false),
+    TyTuple { elems } => {
+      for e in elems {
+        if names_a_part(b, idx, e, whole) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `names_a_part` of a place of type `t`: an element (`listed`), or what a `&` link names.
+fn place_is_a_part(b: ir::Bundle, idx: vector<integer>, t: ir::TypeT, whole: integer, listed: boolean) -> boolean {
+  if t is TyTuple { elems } {
+    for e in elems {
+      if place_is_a_part(b, idx, e, whole, false) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if held_by_value(t) { def_has_plain(b, idx, whole, t, listed, []) } else { names_a_part(b, idx, t, whole) }
+}
+
+// Does a record of `whole` hold one of `d`, or of a variant of `d`?
+fn holds_part(b: ir::Bundle, idx: vector<integer>, whole: integer, d: integer) -> boolean {
+  if def_reaches(b, idx, whole, d, []) {
+    return true;
+  }
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  // A record holds a tuple as its members, whatever a name of the tuple itself is typed as.
+  boxed = b.data.definitions[d]!;
+  if boxed.name.starts_with("__tuple<") {
+    for a in boxed.attributes {
+      if len(a.typedef) > 0 && !(a.typedef[0]! is TyRoutine) && place_is_a_part(b, idx, a.typedef[0]!, whole, false) {
+        return true;
+      }
+    }
+  }
+  for k in idx[d]!..idx[d + 1]! {
+    if def_reaches(b, idx, whole, idx[k]!, []) {
+      return true;
+    }
+  }
+  false
+}
+
+// A type whose value lies in the slot that holds it, with no record of its own.
+fn held_by_value(t: ir::TypeT) -> boolean {
+  plain_kind(t) > 0
+}
+
+// The kind of such a type, 0 for any other.
+fn plain_kind(t: ir::TypeT) -> integer {
+  match t {
+    TyInteger => 1,
+    TyBoolean => 2,
+    TyFloat => 3,
+    TySingle => 4,
+    TyCharacter => 5,
+    TyText => 6,
+    TyEnum { is_ref } => if is_ref { 0 } else { 7 },
+    TyOptional { inner } => plain_kind(inner),
+    _ => 0
+  }
+}
+
+// Does a record of `d` hold, at any depth, a field or an element of the kind of `plain` (`listed`:
+// an element only)?
+fn def_has_plain(b: ir::Bundle, idx: vector<integer>, d: integer, plain: ir::TypeT, listed: boolean, seen: vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in b.data.definitions[d]!.attributes {
+    if len(a.typedef) > 0 && !(a.typedef[0]! is TyRoutine) && type_has_plain(b, idx, a.typedef[0]!, plain, listed, seen) {
+      return true;
+    }
+  }
+  for k in idx[d]!..idx[d + 1]! {
+    if def_has_plain(b, idx, idx[k]!, plain, listed, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn type_has_plain(b: ir::Bundle, idx: vector<integer>, t: ir::TypeT, plain: ir::TypeT, listed: boolean, seen: vector<integer>) -> boolean {
+  if held_by_value(t) {
+    return !listed && plain_kind(t) == plain_kind(plain);
+  }
+  match t {
+    TyReference { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyEnum { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TySorted { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyIndex { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyRadix { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyTrie { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyHash { n } => def_has_plain(b, idx, n, plain, listed, seen),
+    TyVector { inner } => type_has_plain(b, idx, inner, plain, listed && !held_by_value(inner), seen),
+    TyOptional { inner } => type_has_plain(b, idx, inner, plain, listed, seen),
+    TyRefVar { inner } => type_has_plain(b, idx, inner, plain, listed, seen),
+    TyRewritten { inner } => type_has_plain(b, idx, inner, plain, listed, seen),
+    TyTuple { elems } => {
+      for e in elems {
+        if type_has_plain(b, idx, e, plain, listed, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    _ => true
+  }
 }

@@ -385,6 +385,15 @@ being released beside the answer itself.
 With one of them on, the store is released twice or read after its release; the switches exist so
 the store checker can be shown to report that (`own_sweep.py --cell`).
 
+## Runtime: a generator stopped early
+
+**`LOFT_NO_STOP_TUPLE_MEMBERS=1`** (`@FR-G-Hold`, `@FR-T-Record`, default-ON, run time and the C
+writer, BOTH backends) leaves the records and lists that the tuple locals of a stopped generator
+hold allocated, where each member the body's own end releases is released at the stop too, after
+its drop routine (`gen_facts::stopped_members`): the first bisect step for a store freed twice when
+a consumer stops a generator that takes tuples early (guard:
+`loft-suite/rules/coroutines/G-Hold/3688-a-generator-left-early-releases-what-its-tuples-hold.loft`).
+
 ## Instrument: the test ledger
 
 **`LOFT_LEDGER=<file>`** makes a run record, per fault site, how often it ran and how often the

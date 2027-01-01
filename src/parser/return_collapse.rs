@@ -298,7 +298,32 @@ impl Parser {
     /// `OpCopyRecord` as a no-op, so the IR shape stays uniform with the
     /// direct-return path.
     pub(crate) fn nrvo_collapse_tail_set(&mut self, l: &mut [Value], ls: &[u16]) {
+        // The body's first statement may stand behind the buffer's clear on entry
+        // (`{ clear(r); r = upto(3) }`, `ref_return`): it is the statement this reads, so it is
+        // taken out of that wrapper and put back.  Read as it stands, the one bind of a lambda on
+        // one line was no bind, and its call filled a buffer nobody freed.
+        // `LOFT_NO_COLLAPSE_BEHIND_CLEAR=1` leaves it in the wrapper.
+        let clear = self.data.def_nr("OpClearVector");
+        let first = match l.first_mut() {
+            Some(Value::Insert(ops))
+                if ops.len() == 2
+                    && matches!(&ops[0], Value::Call(d, _) if *d == clear)
+                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_COLLAPSE_BEHIND_CLEAR")) =>
+            {
+                ops.pop()
+            }
+            _ => None,
+        };
+        let Some(first) = first else {
+            self.nrvo_collapse_tail_set_held(l, ls, false);
+            return;
+        };
+        let entry = std::mem::replace(&mut l[0], first);
         self.nrvo_collapse_tail_set_held(l, ls, false);
+        let first = std::mem::replace(&mut l[0], entry);
+        if let Value::Insert(ops) = &mut l[0] {
+            ops.push(first);
+        }
     }
 
     /// [`Self::nrvo_collapse_tail_set`] over the statements `l`, `held` saying whether a
@@ -384,6 +409,15 @@ impl Parser {
             let collapsed = self.nrvo_collapse_defining_call(l, cv);
             self.suppress_collapsed_workrefs(l, collapsed);
             return;
+        }
+        // Calls that bind `cv` with other statements between them (`r = f(3); n = len(r);
+        // r = f(n); r`) fill the buffer each in turn, as the chain in step (6) does.
+        if Self::count_cv_assignments_in(l, cv) > 1 {
+            let collapsed = self.nrvo_collapse_defining_call(l, cv);
+            if !collapsed.is_empty() {
+                self.suppress_collapsed_workrefs(l, collapsed);
+                return;
+            }
         }
         let held = held || mentions(&l[..pen]);
         let prev = l[pen].unspan_mut();
@@ -691,6 +725,10 @@ impl Parser {
         })
     }
 
+    fn count_cv_assignments_in(l: &[Value], cv: u16) -> usize {
+        l.iter().map(|op| Self::count_cv_assignments(op, cv)).sum()
+    }
+
     /// Recursively count assignments to slot `cv` — every `Set(cv, _)` /
     /// `TuplePut(cv, …)`, with ANY right-hand side, anywhere in `node`
     /// (including nested `if`/loop arms).  In-place mutation of `cv` (vector
@@ -700,11 +738,11 @@ impl Parser {
     fn count_cv_assignments(node: &Value, cv: u16) -> usize {
         let here = matches!(node.unspan(), Value::Set(s, _) | Value::TuplePut(s, _, _) if *s == cv);
         let children = match node {
-            Value::Set(_, b)
-            | Value::TuplePut(_, _, b)
-            | Value::Return(b)
-            | Value::Drop(b)
-            | Value::Yield(b) => Self::count_cv_assignments(b, cv),
+            Value::Set(_, b) | Value::TuplePut(_, _, b) | Value::Drop(b) | Value::Yield(b) => {
+                Self::count_cv_assignments(b, cv)
+            }
+            // What an earlier exit binds (`return { r = f(1, r); r }`) never reaches the tail.
+            Value::Return(_) => 0,
             Value::Span(b) => Self::count_cv_assignments(&b.1, cv),
             Value::Call(_, a)
             | Value::CallRef(_, a)

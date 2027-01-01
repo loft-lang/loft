@@ -796,39 +796,62 @@ impl Parser {
                     .entry(c)
                     .or_insert(before);
             }
-            let saved_ctx = self.context;
-            std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
-            self.context = c;
-            let before: std::collections::HashSet<u16> =
-                self.vars.work_texts().into_iter().collect();
-            // The caller was parsed against the UNPROMOTED callee, and storing it reset the
-            // pooling counters, so they lag the work names already in `names`.  Sync them
-            // ALL first — every retbuf `add_defaults` mints below has to be a FRESH buffer,
-            // never an alias of a live buffer in the same call: a stale `__work_N` collides
-            // with a format-arg buffer (on native), and a stale `__work_cN` hands
-            // the callee the very buffer holding its own argument (loft#671).
-            self.vars.sync_work_counters();
-            let mut code = std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
-            self.patch_tret_call(&mut code, &force);
-            // `add_defaults` minted the caller-side retbuf as a fresh work-text but did
-            // NOT declare it at the caller's top level; without a top-level first-def
-            // `scopes::check` scopes it to the arg block and frees it there — before the
-            // callee fills it — orphaning the delivered text (@FR-F-Ret).  Re-parse hoists
-            // these decls in `expression_value`; post-parse we replay that hoist here for
-            // ONLY the newly-minted work-texts, so each frees at the caller's scope exit.
-            if let Value::Block(bl) = &mut code {
-                for wt in self.vars.work_texts() {
-                    if !before.contains(&wt) {
-                        bl.operators
-                            .insert(0, v_set(wt, Value::Text(String::new())));
-                    }
-                }
-            }
-            self.data.bodies[c as usize].code = code;
-            std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
-            self.context = saved_ctx;
+            self.patch_tret_caller(c, &force);
         }
         callers
+    }
+
+    /// Push the retbuf arg at each call the def `c` makes of one in `force`.
+    fn patch_tret_caller(&mut self, c: u32, force: &crate::fxhash::FxHashSet<u32>) {
+        let saved_ctx = self.context;
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
+        self.context = c;
+        let before: std::collections::HashSet<u16> = self.vars.work_texts().into_iter().collect();
+        // The caller was parsed against the UNPROMOTED callee, and storing it reset the
+        // pooling counters, so they lag the work names already in `names`.  Sync them
+        // ALL first — every retbuf `add_defaults` mints below has to be a FRESH buffer,
+        // never an alias of a live buffer in the same call: a stale `__work_N` collides
+        // with a format-arg buffer (on native), and a stale `__work_cN` hands
+        // the callee the very buffer holding its own argument (loft#671).
+        self.vars.sync_work_counters();
+        let mut code = std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
+        self.patch_tret_call(&mut code, force);
+        // `add_defaults` minted the caller-side retbuf as a fresh work-text but did
+        // NOT declare it at the caller's top level; without a top-level first-def
+        // `scopes::check` scopes it to the arg block and frees it there — before the
+        // callee fills it — orphaning the delivered text (@FR-F-Ret).  Re-parse hoists
+        // these decls in `expression_value`; post-parse we replay that hoist here for
+        // ONLY the newly-minted work-texts, so each frees at the caller's scope exit.
+        if let Value::Block(bl) = &mut code {
+            for wt in self.vars.work_texts() {
+                if !before.contains(&wt) {
+                    bl.operators
+                        .insert(0, v_set(wt, Value::Text(String::new())));
+                }
+            }
+        }
+        self.data.bodies[c as usize].code = code;
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
+        self.context = saved_ctx;
+    }
+
+    /// `@FR-O-Buffer`, `@FR-G-Mono` — the calls noted in `unbuffered_calls` whose callee has its
+    /// hidden `&text` buffer by now hand it one, as every later caller's do.  A callee that still has
+    /// none keeps its place: it may be promoted with the program's own functions.
+    pub(super) fn complete_unbuffered_calls(&mut self) {
+        let mut force: std::collections::BTreeMap<u32, crate::fxhash::FxHashSet<u32>> =
+            std::collections::BTreeMap::new();
+        let noted = std::mem::take(&mut self.unbuffered_calls);
+        for (caller, callee) in noted {
+            if self.data.def(callee).text_work_buffers() == 0 {
+                self.unbuffered_calls.insert((caller, callee));
+            } else {
+                force.entry(caller).or_default().insert(callee);
+            }
+        }
+        for (caller, callees) in force {
+            self.patch_tret_caller(caller, &callees);
+        }
     }
 
     /// Recurse `node`, appending the retbuf arg to every `Call(d, …)` with `d ∈ force`.
@@ -1261,7 +1284,7 @@ impl Parser {
             let def = self.data.def(op);
             // `D-Key` — an instance's key names its template outright.
             if def.def_type() == DefType::Function {
-                let tmpl = self.data.instance_key_target(op);
+                let tmpl = self.instance_template(op);
                 if tmpl != u32::MAX && self.data.def_type(tmpl) == DefType::Generic {
                     return tmpl;
                 }

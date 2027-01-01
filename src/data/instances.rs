@@ -774,6 +774,11 @@ impl Data {
         if let Some(nr) = self.def_names.get(&name, self.source) {
             return nr;
         }
+        // The tuples inside come first, whoever asks: a member without a record of its own has no
+        // layout, and the field was left out of this one.
+        for t in types {
+            self.ensure_tuple_defs(lexer, t);
+        }
         let d = self.add_def(&name, lexer.pos(), DefType::Struct);
         // Register globally (source 0) so other files referencing the
         // same tuple shape resolve to the same def.  Stamp `source = 0` too so
@@ -1446,12 +1451,14 @@ impl Data {
     /// Does a header carry `d`'s body: one a caller copies ([`Self::body_travels`]), or a lambda
     /// of a generic's instance?  A function value names that lambda, and the dispatcher that
     /// calls it is the link unit's, so the program that places the file writes a copy of its own.
-    /// So too a default that may be a constant ([`Self::is_plain_default_fn`]).
+    /// So too a default that may be a constant ([`Self::is_plain_default_fn`]), and the place a
+    /// link answers (`Definition::is_link_place`).
     #[must_use]
     pub fn body_carried(&self, d_nr: u32) -> bool {
         self.body_travels(d_nr)
             || self.def(d_nr).synthetic == Some("lambda_instance")
             || self.is_plain_default_fn(d_nr)
+            || self.def(d_nr).is_link_place()
     }
 
     /// Is `d` a field's or parameter's default lowered into a function that answers a number or

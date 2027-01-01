@@ -2219,6 +2219,13 @@ pub fn lent_answer_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LENT_ANSWER"))
 }
 
+/// `LOFT_NO_LENT_PARTS=1` — a function that builds a list of parts of its argument answers copies
+/// of them also where the caller only reads it (`@FR-R-LentAnswer`, `src/lent_parts.rs`).
+pub fn lent_parts_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LENT_PARTS"))
+}
+
 /// `LOFT_TRACE_LENT_ANSWER=1` — name each call whose answer is lent, and each one that keeps
 /// its copy with the reason.
 pub fn trace_lent_answer() -> bool {
@@ -4463,6 +4470,13 @@ pub fn frame_capture_slots() -> bool {
 #[must_use]
 pub fn handed_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
+}
+
+/// `@FR-H-Drop` — `LOFT_NO_ANSWER_HOLDER=1` holds no list a call answers as an owner while a part of
+/// it is read (`f()[0]!.l`): its records run no hook, and one a choice answers is released as the part.
+#[must_use]
+pub fn answer_holder_enabled() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_ANSWER_HOLDER").is_some())
 }
 
 /// `@FR-H-Drop` — `LOFT_NO_COMP_SOURCE_SCOPE=1` leaves the walk of a comprehension over a value no

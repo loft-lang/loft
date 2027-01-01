@@ -132,7 +132,7 @@ pub(super) fn producer_owned_vectors(
         if data.drop_cascade_nr(data.collection_def_nr(elem)) == u32::MAX
             || function.is_argument(v)
             || function.is_captured(v)
-            || function.is_compiler_generated(v)
+            || function.is_compiler_generated(v) && !function.holds_answer(v)
         {
             continue;
         }
@@ -371,7 +371,9 @@ pub(super) fn outer_collection_backing(
     on_this_path: Option<u16>,
 ) -> Option<u16> {
     if !matches!(function.tp(v).base(), Type::Vector(_, _))
-        || function.is_compiler_generated(v) && !function.is_captured(v)
+        || function.is_compiler_generated(v)
+            && !function.is_captured(v)
+            && !function.holds_answer(v)
     {
         return None;
     }

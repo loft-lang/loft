@@ -23,6 +23,7 @@ use own;
 use borrow_reach;
 use scope_capture_builds;
 use scope_scan;
+use scope_tuple_fn_mirror;
 use scope_free_vars;
 use scope_phase;
 use ir_pass_tree;
@@ -1237,6 +1238,16 @@ pub fn arm_value_delivers_record(b: ir::Bundle, leaf: ir::Node, r: integer, f: i
     NdVar { n: v } => if v < scope_fn::count(f) {
       match scope_fn::base(scope_fn::tp(f, v)) {
         TyFunction { dep } => scope_fn::has(dep, r) || (env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") == null && scope_fn::has(scope_arm_release::possible_records(f, code, v), r)),
+        // A tuple local hands out what its function members hold.
+        TyTuple => {
+          names = scope_tuple_fn_mirror::mirrors_of(f, v);
+          for m in names {
+            if scope_fn::has(scope_arm_release::possible_records(f, code, m), r) {
+              return true;
+            }
+          }
+          len(names) == 0 && !scope_free_vars::is_value_return_type(scope_fn::tp(f, v))
+        },
         // A member of a tuple that is no function hands out no closure.
         _ => !scope_free_vars::is_value_return_type(scope_fn::tp(f, v))
       }
@@ -1254,6 +1265,15 @@ pub fn arm_value_delivers_record(b: ir::Bundle, leaf: ir::Node, r: integer, f: i
         }
       }
       false
+    },
+    // A member that is built where it stands hands out what the building ends in.
+    NdBlock { block } => {
+      n = len(block[0].operators);
+      n == 0 || arm_value_delivers_record(b, block[0].operators[n - 1]!, r, f, code)
+    },
+    NdInsert { items: steps } => {
+      n = len(steps);
+      n == 0 || arm_value_delivers_record(b, steps[n - 1]!, r, f, code)
     },
     NdFloat => false,
     NdSingle => false,
@@ -2896,11 +2916,15 @@ fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
       } else {
         scope_free_vars::collect_return_sources(b, s, leaf, sources);
       },
-      _ => scope_free_vars::collect_return_sources(b, s, leaf, sources)
+      _ => {
+        scope_scan::set_add(sources, scope_tuple_fn_mirror::mirror_read(f, leaf));
+        scope_free_vars::collect_return_sources(b, s, leaf, sources);
+      }
     }
   }
   for v in sources {
     closure_records_of_source(b, f, v, out);
+    records_of_mirror(s, f, v, out);
   }
   out
 }
@@ -3044,6 +3068,32 @@ fn hoisted_walk(n: ir::Node, hoisted: vector<integer>, delivered: vector<ir::Nod
   }
 }
 
+// Is the fn local `v` typed after a tuple that has mirrors (`g = t.0`), so that no closure record stands in its type?
+fn names_a_member(f: ir::Function, v: integer) -> boolean {
+  match scope_fn::base(scope_fn::tp(f, v)) {
+    TyFunction { dep } => {
+      for d in dep {
+        if d >= 0 && d < scope_fn::count(f) && len(scope_tuple_fn_mirror::mirrors_of(f, d)) > 0 {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `@FR-L-CapOwn` — the records the mirror `v` of a tuple's member, each mirror of the tuple `v`, or the fn local `v`
+// that was given one may hold, added to `out`.  Its type names none: what the tuple was written with does.
+fn records_of_mirror(s: scope_scan::Scopes, f: ir::Function, v: integer, out: vector<integer>) {
+  if v < 0 || v >= scope_fn::count(f) {
+    return;
+  }
+  for m in if scope_tuple_fn_mirror::is_mirror(f, v) || names_a_member(f, v) { [v] } else { scope_tuple_fn_mirror::mirrors_of(f, v) } {
+    for w in scope_arm_release::possible_records(f, s.def_code, m) { scope_scan::set_add(out, w); }
+  }
+}
+
 // The closure records a source variable
 // stands for: a fn-ref local's own type deps, or the record itself.
 pub fn closure_records_of_source(b: ir::Bundle, f: ir::Function, v: integer, out: vector<integer>) {
@@ -3168,11 +3218,15 @@ fn records_of_link_write(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, 
         delivered += [t];
         delivered += [e];
       },
-      _ => scope_free_vars::collect_return_sources(b, s, cur, sources)
+      _ => {
+        scope_scan::set_add(sources, scope_tuple_fn_mirror::mirror_read(f, cur));
+        scope_free_vars::collect_return_sources(b, s, cur, sources);
+      }
     }
   }
   for v in sources {
     closure_records_of_source(b, f, v, out);
+    records_of_mirror(s, f, v, out);
   }
 }
 
