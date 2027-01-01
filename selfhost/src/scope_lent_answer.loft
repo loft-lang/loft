@@ -626,8 +626,8 @@ fn innermost_here(b: ir::Bundle, k: Known, ops: vector<ir::Node>, views: vector<
   true
 }
 
-// Can statement `s` write, move or free a record that holds one of type `rd`, or end one of
-// `kept`?  Why, "" for no.
+// Can statement `s` write, move or free a record that holds one of the answer's or a part of one, or
+// end one of `kept`?  Why, "" for no.
 fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, at: Ground, buffer: integer) -> text {
   whys: vector<text> = [];
   _ = scope_lent_exits::any_node(s, fn(n: ir::Node) -> boolean {
@@ -639,13 +639,14 @@ fn disturbs(b: ir::Bundle, f: ir::Function, k: Known, s: ir::Node, at: Ground, b
       NdParallel => "the function suspends or forks before its last read",
       // @FR-O-Proxy asks copy: a local that borrows nothing may release what it held, and the call
       // then keeps its copy.
-      NdSet { var, inner } => if !scope_fn::has(at.views, var) && (scope_fn::has(at.kept, var) || (!scope_lent_exits::is_null(inner) && len(scope_fn::depend(scope_fn::tp(f, var))) == 0 && walk_view::reaches(b, k.variants, scope_fn::tp(f, var), at.rd))) {
+      NdSet { var, inner } => if !scope_fn::has(at.views, var) && (scope_fn::has(at.kept, var) || (!scope_lent_exits::is_null(inner) && len(scope_fn::depend(scope_fn::tp(f, var))) == 0 && walk_view::holds(b, k.variants, scope_fn::tp(f, var), at.rd))) {
         "a record of its type is given a new value before its last read"
-      } else if through_a_link(b, f, at, var, inner) {
+      } else if writes_a_link(b, f, k, n, at) {
         "a `&` link is written before its last read"
       } else {
         ""
       },
+      NdTuplePut => if writes_a_link(b, f, k, n, at) { "a `&` link is written before its last read" } else { "" },
       _ => ""
     };
     if why != "" {
@@ -667,14 +668,14 @@ fn call_disturbs(b: ir::Bundle, f: ir::Function, k: Known, op: integer, args: ve
   loft_fn = binds::loft_defined(b, op) && !nm.starts_with("Op");
   for a in args {
     i = a#index;
-    if !handed(b, f, k, op, i, a, at, loft_fn) {
-      if !walk_view::arg_reaches(b, f, k.variants, a, at.rd) || (loft_fn && reads_parameter(b, k, op, i)) {
-        continue;
-      }
-      hidden = b.data.definitions[op]!.attributes[i];
-      if loft_fn && hidden != null && hidden!.hidden && apart(f, a, at) {
-        continue;
-      }
+    p = b.data.definitions[op]!.attributes[i];
+    // A `&` parameter is written: one that is not is refused where it is declared.
+    linked = p != null && links_a_place(p!.typedef[0] ?? ir::TyVoid);
+    if !walk_view::arg_reaches(b, f, k.variants, a, at.rd) || (loft_fn && !linked && reads_parameter(b, k, op, i)) {
+      continue;
+    }
+    if (loft_fn && p != null && p!.hidden && apart(f, a, at)) || own_part(b, f, k, a, at) {
+      continue;
     }
     return if loft_fn { "a call before its last read can write a record of its type" } else { "an operation before its last read can write a record of its type" };
   }
@@ -688,42 +689,24 @@ fn apart(f: ir::Function, a: ir::Node, at: Ground) -> boolean {
   x >= 0 && !scope_fn::has(at.kept, x) && !scope_fn::has(at.views, x) && !scope_fn::is_argument(f, x)
 }
 
-// ----- a part written under a name of its own -----------------------------------------------------
-
-// What may write a part of a record of the answer, whose type holds no such record itself
-// (`@FR-R-LentAnswer`): `x = 9` through a link to a field, `setn(h.one.k)`, `l += [7]` under a name of
-// the list.  Asked by name: a local that nothing borrows holds no part.
-
 // Is `t` a `&` type, so that a value of it names a place?
 fn links_a_place(t: ir::TypeT) -> boolean {
   binds::base(t) is TyRefVar
 }
 
-fn is_scalar(t: ir::TypeT) -> boolean {
-  match binds::base(t) {
-    TyInteger | TyBoolean | TyFloat | TySingle | TyCharacter | TyText => true,
-    TyEnum { is_ref } => !is_ref,
-    _ => false
-  }
+// Is `a` a place in a local of a type that holds no record of the answer, such as a number or a list
+// that the function builds?  Its type may be that of a part (`@FR-R-LentAnswer`), and a local that
+// nothing borrows is none.
+fn own_part(b: ir::Bundle, f: ir::Function, k: Known, a: ir::Node, at: Ground) -> boolean {
+  x = match walk_view::unspan(a) {
+    NdCall { def_nr, args } if makes_a_link(b, def_nr) => if len(args) > 0 { scope_lent_exits::var_of(args[0]!) } else { -1 },
+    _ => place_root(b, a)
+  };
+  x >= 0 && !walk_view::holds(b, k.variants, scope_fn::tp(f, x), at.rd) && own_value(b, f, k, at, x)
 }
 
-// Can a value of type `t` lie inside a record of type `rd`?  Asked of what is written under a name of
-// its own: a number by a `&` link, a record or a list by its handle.  A type that is not named here
-// may.
-fn holds(b: ir::Bundle, k: Known, rd: integer, t: ir::TypeT) -> boolean {
-  match binds::base(t) {
-    TyReference { n } => walk_view::reaches(b, k.variants, b.data.definitions[rd]!.returned[0] ?? ir::TyVoid, n),
-    TyEnum { n, is_ref } => !is_ref || walk_view::reaches(b, k.variants, b.data.definitions[rd]!.returned[0] ?? ir::TyVoid, n),
-    TyVector { inner } => holds(b, k, rd, inner),
-    TyRefVar { inner } => holds(b, k, rd, inner),
-    TyNull | TyVoid | TyNever => false,
-    _ => true
-  }
-}
-
-// Is what `x` names its own, and no place in a value that another name holds?  The answer's own views
-// are read only, which `reads` has asked; a buffer of the function is its own.
-fn own_value(f: ir::Function, at: Ground, x: integer) -> boolean {
+// Is what `x` names its own, and no place in a value that another name holds?
+fn own_value(b: ir::Bundle, f: ir::Function, k: Known, at: Ground, x: integer) -> boolean {
   open = [x];
   i = 0;
   #ends "each round reads one more of `open`, which holds a local once"
@@ -737,7 +720,8 @@ fn own_value(f: ir::Function, at: Ground, x: integer) -> boolean {
     if links_a_place(t) {
       return false;
     }
-    if is_scalar(t) {
+    // A number, a text and the tag of an enum lie in the local.
+    if !walk_view::has_heap_dep(t) && !walk_view::reaches(b, k.variants, t, at.rd) {
       continue;
     }
     if scope_fn::is_argument(f, y) || scope_fn::has(at.kept, y) {
@@ -752,58 +736,21 @@ fn own_value(f: ir::Function, at: Ground, x: integer) -> boolean {
   true
 }
 
-// Does `a` name a place in a value of another name, of a type that a record of the answer may hold?
-// A place that no local starts is judged by every name in it.
-fn names_a_part(b: ir::Bundle, f: ir::Function, k: Known, a: ir::Node, at: Ground) -> boolean {
-  scope_lent_exits::any_node(a, fn(n: ir::Node) -> boolean {
-    match n {
-      NdVar { n: x } => !scope_fn::has(at.views, x) && !own_value(f, at, x) && holds(b, k, at.rd, scope_fn::tp(f, x)),
-      _ => false
-    }
-  })
-}
-
-// Is operand `i` of `op` such a place, and may `op` write it?  A `&` parameter is written: one that is
-// not is refused where it is declared.
-fn handed(b: ir::Bundle, f: ir::Function, k: Known, op: integer, i: integer, a: ir::Node, at: Ground, loft_fn: boolean) -> boolean {
-  p = b.data.definitions[op]!.attributes[i];
-  if p == null {
-    return names_a_part(b, f, k, a, at);
-  }
-  if p!.hidden {
-    return false;
-  }
-  t = p!.typedef[0] ?? ir::TyVoid;
-  if links_a_place(t) {
-    return !own_place(b, f, at, a);
-  }
-  !is_scalar(t) && !(loft_fn && reads_parameter(b, k, op, i)) && names_a_part(b, f, k, a, at)
-}
-
-// Is `a` a local's own place, which a `&` parameter may write?
-fn own_place(b: ir::Bundle, f: ir::Function, at: Ground, a: ir::Node) -> boolean {
-  x = match walk_view::unspan(a) {
-    NdVar { n } => n,
-    NdCall { def_nr, args } => if makes_a_link(b, def_nr) { if len(args) > 0 { scope_lent_exits::var_of(args[0]!) } else { -1 } } else { place_root(b, a) },
-    _ => -1
-  };
-  x >= 0 && own_value(f, at, x)
-}
-
 fn makes_a_link(b: ir::Bundle, op: integer) -> boolean {
   b.data.definitions[op]!.name == "OpCreateStack"
 }
 
-// Does `x = inner` write the place that the link `x` names?  Its first value binds it, to a place.
-fn through_a_link(b: ir::Bundle, f: ir::Function, at: Ground, x: integer, inner: ir::Node) -> boolean {
-  if !links_a_place(scope_fn::tp(f, x)) || own_value(f, at, x) {
-    return false;
-  }
-  match walk_view::unspan(inner) {
-    NdNull => false,
-    NdCall { def_nr } => !scope_held_places::names_a_place(b, def_nr) && !makes_a_link(b, def_nr),
-    _ => true
-  }
+// Does `n` write the place that a link names?  The value that binds the link is a place.
+fn writes_a_link(b: ir::Bundle, f: ir::Function, k: Known, n: ir::Node, at: Ground) -> boolean {
+  binds = match n {
+    NdSet { var, inner } => own_value(b, f, k, at, var) || match walk_view::unspan(inner) {
+      NdNull => true,
+      NdCall { def_nr } => scope_held_places::names_a_place(b, def_nr) || makes_a_link(b, def_nr),
+      _ => false
+    },
+    _ => false
+  };
+  !binds && walk_view::writes_through_link(b, f, k.variants, n, at.rd)
 }
 
 // ----- the callee's side ------------------------------------------------------------------------
@@ -899,7 +846,7 @@ fn leaves_be(b: ir::Bundle, k: Known, f: integer) -> text {
   }
   for a in def.attributes {
     t = a.typedef[0] ?? ir::TyVoid;
-    if a#index != at && !a.hidden && (walk_view::reaches(b, k.variants, t, rd) || holds(b, k, rd, t)) && (links_a_place(t) || !reads_parameter(b, k, f, a#index)) {
+    if a#index != at && !a.hidden && walk_view::reaches(b, k.variants, t, rd) && (links_a_place(t) || !reads_parameter(b, k, f, a#index)) {
       return "the function writes what a parameter reaches";
     }
   }
