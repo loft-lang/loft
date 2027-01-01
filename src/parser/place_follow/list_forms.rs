@@ -91,7 +91,8 @@ impl Parser {
         if self.data.bodied_elsewhere.contains(&of) {
             return placed_fact(&self.data, of, FACT_WALK_EFFECTS).map(Option::unwrap_or_default);
         }
-        Some(self.data.walk_effects.get(&of).map_or("", String::as_str))
+        // Only a per-file build works them out.
+        (self.data.per_file).then(|| self.data.walk_effects.get(&of).map_or("", String::as_str))
     }
 
     /// The place below the parameters `handed`, as an ask spells it: for each parameter its
@@ -411,10 +412,7 @@ impl Parser {
     /// `=<position>`, or `@<parameter>` that gives it.
     fn answer_of_body(&self, d: u32, ask: &str) -> Result<String, Stopped> {
         // A form moves what its function moves; its own body may not be there yet.
-        let mut of = d;
-        while self.data.def(of).is_list_form() {
-            of = self.data.twins.origin_of(of);
-        }
+        let of = self.plain_of(d);
         if matches!(self.data.body(of).code.unspan(), Value::Null) {
             return Err(OTHER_FILE);
         }
@@ -570,6 +568,67 @@ impl Parser {
     ) -> Option<u32> {
         let ask = self.ask_of(d, functions, handed);
         self.asked_form(d, &ask)
+    }
+
+    /// `@FR-I-Index` — would the form of the form `d` lead to a form of that one, and so on?  A
+    /// function that calls itself inside its own walk hands on the walk's position; each level
+    /// has one more, and a form has a fixed number.  Such a call keeps the positions it has: the
+    /// place followed here stays where it was, as in a form read with its caller (loft#3724).
+    pub(super) fn nests_without_end(
+        &self,
+        d: u32,
+        vars: &crate::variables::Function,
+        call: &Value,
+    ) -> bool {
+        let caller = self.forms.borrow().caller;
+        let is_form = |f: u32| self.data.def(f).is_list_form();
+        let Value::Call(_, args) = call.unspan() else {
+            return false;
+        };
+        let own = |a: &Value| match a.unspan() {
+            Value::Call(op, of) if self.op_name(*op) == "OpCreateStack" => {
+                matches!(of[0].unspan(), Value::Var(v) if !vars.is_argument(*v))
+            }
+            _ => false,
+        };
+        let plain = self.plain_of(d);
+        is_form(d)
+            && is_form(caller)
+            && args[written_params(self.data.def(plain))..written_params(self.data.def(d))]
+                .iter()
+                .any(own)
+            && self.calls_on_to(plain, self.plain_of(caller))
+    }
+
+    /// The function the form `d` was made of; `d` itself for any other.
+    fn plain_of(&self, d: u32) -> u32 {
+        let mut of = d;
+        while self.data.def(of).is_list_form() {
+            of = self.data.twins.origin_of(of);
+        }
+        of
+    }
+
+    /// Does a call in `from`, or in a function it calls, call `to`?  A form counts as its function.
+    fn calls_on_to(&self, from: u32, to: u32) -> bool {
+        let mut seen = HashSet::from([from]);
+        let mut work = vec![from];
+        let mut found = false;
+        while let Some(f) = work.pop() {
+            self.data.body(f).code.walk(&mut |n| {
+                if let Value::Call(c, _) = n {
+                    let c = self.plain_of(*c);
+                    found |= c == to;
+                    if seen.insert(c) {
+                        work.push(c);
+                    }
+                }
+            });
+            if found {
+                return true;
+            }
+        }
+        false
     }
 
     /// [`Self::shared_form`] of the place `ask` spells.

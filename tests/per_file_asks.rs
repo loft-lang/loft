@@ -37,11 +37,22 @@ pub fn down(h: low::Hall, depth: integer) -> integer {
   if depth == 0 { h.rows.insert(0, low::Row { n: 600 }); return 7; }
   ringb::up(h.halls[0]!, depth - 1)
 }
+pub fn again(h: low::Hall, depth: integer) -> integer {
+  if depth == 0 { return low::push(h); }
+  for r in h.rows { if r.n == 11 { _ = again(h, depth - 1); r.n = 50 + depth; } }
+  8
+}
+pub fn round(h: low::Hall, depth: integer) -> integer {
+  if depth == 0 { return low::push(h); }
+  for r in h.rows { if r.n == 11 { _ = ringb::back(h, depth); r.n = 60 + depth; } }
+  8
+}
 ";
 
 const RINGB: &str = "use low;
 use ring;
 pub fn up(h: low::Hall, depth: integer) -> integer { ring::down(h, depth) }
+pub fn back(h: low::Hall, depth: integer) -> integer { ring::round(h, depth - 1) }
 ";
 
 /// `main.loft`: `body` stands between a hall of halls, whose lists hold `10,11`, `20,21` and `30,31`,
@@ -106,6 +117,16 @@ const PLACES: &[(&str, &str)] = &[
         "h = deep(); h.halls[0]!.rows[1]!.n = ring::down(h, 1) + 50; \
          println(\"h {show(h.halls[0]!.rows)}\");",
         "h [600,20,57]",
+    ),
+    // A function that calls itself inside its own walk, and two that do so through each other: the
+    // forms of their forms come to an end.
+    (
+        "h = deep(); _ = ring::again(h, 1); println(\"y {show(h.rows)}\");",
+        "y [500,10,51]",
+    ),
+    (
+        "h = deep(); _ = ring::round(h, 1); println(\"z {show(h.rows)}\");",
+        "z [500,10,61]",
     ),
     (
         "h = deep(); h.halls[0]!.halls[0]!.rows[0]!.n = ring::down(h, 2) + 50; \

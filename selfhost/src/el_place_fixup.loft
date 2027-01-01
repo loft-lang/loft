@@ -314,6 +314,10 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
     },
     _ => {}
   }
+  if nests_without_end(e, f, ev.d, args) {
+    note_unwritten(f, "a walk in a function that calls itself");
+    return node;
+  }
   from = len(follow.levels);
   for h in ev.handed {
     if h.from < from {
@@ -332,6 +336,64 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
     eprintln("[place follow] {op_name(e, form)} of {el::def(e, form).position.file}");
   }
   call_form(e, f, form, args[0..behind], args[behind..len(args)], given, keys, ev.handed[0]!.conds)
+}
+
+// `@FR-I-Index` — would the form of the form `d` lead to a form of that one, and so on?  A function that calls
+// itself inside its own walk hands on the walk's position; each level has one more, and a form has a fixed
+// number.  Such a call keeps the positions it has: the place followed here stays where it was, as in a form read
+// with its caller (loft#3724).
+fn nests_without_end(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>) -> boolean {
+  if !ir_keys::is_list_form(el::def(e, d)) || !ir_keys::is_list_form(el::def(e, e.forms.caller)) {
+    return false;
+  }
+  plain = plain_of(e, d);
+  caller = plain_of(e, e.forms.caller);
+  if plain < 0 || caller < 0 {
+    return false;
+  }
+  own = [for a in args if a#index >= written_params(el::def(e, plain)) && a#index < written_params(el::def(e, d)) && names_a_local(e, f, a) { 1 }];
+  len(own) > 0 && calls_on_to(e, plain, caller)
+}
+
+fn names_a_local(e: el::El, f: ir::Function, a: ir::Node) -> boolean {
+  match el_ir::unspan(a) {
+    NdCall { def_nr, args } => op_name(e, def_nr) == "OpCreateStack" && len(args) > 0
+      && match el_ir::unspan(args[0]!) { NdVar { n } => !el_walk_places::fn_is_arg(f, n), _ => false },
+    _ => false
+  }
+}
+
+// Does a call in `from`, or in a function it calls, call `to`?  A form counts as its function.
+fn calls_on_to(e: el::El, from: integer, to: integer) -> boolean {
+  seen: vector<integer> = [from];
+  at = 0;
+  #ends "each round looks at the next function found, and a function is added once"
+  while at < len(seen) {
+    called: vector<integer> = [];
+    plain_calls(e, body_of(e, seen[at]!), called);
+    if called.contains(to) {
+      return true;
+    }
+    seen += [for c in called if !seen.contains(c) { c }];
+    at += 1;
+  }
+  false
+}
+
+// The functions `n` calls, each once.
+fn plain_calls(e: el::El, n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdCall { def_nr } => {
+      c = plain_of(e, def_nr);
+      if c >= 0 && !out.contains(c) {
+        out += [c];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    plain_calls(e, c, out);
+  }
 }
 
 fn by_link(e: el::El, f: ir::Function, v: integer) -> ir::Node {

@@ -1236,7 +1236,7 @@ pub fn form_is_shared(e: el::El, d: integer) -> boolean {
 }
 
 // The function a form was made of; `d` itself for any other, -1 where it is not known here.
-fn plain_of(e: el::El, d: integer) -> integer {
+pub fn plain_of(e: el::El, d: integer) -> integer {
   def = el::def(e, d);
   if !ir_keys::is_list_form(def) {
     return d;
@@ -1256,6 +1256,10 @@ fn moves_fact(e: el::El, d: integer) -> text? {
     return placed;
   }
   if el_ir::unspan(body_of(e, of)) is NdNull && e.placed.placed_sources.contains(el::def(e, of).source) {
+    return null;
+  }
+  // Only a per-file build works them out.
+  if !e.placed.per_file {
     return null;
   }
   own_line = e.placed.walk_effects[of] ?? "";

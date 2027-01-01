@@ -1567,6 +1567,9 @@ impl Parser {
                     Ok(_) => return,
                     Err(why) => return note_unwritten(vars, why),
                 };
+                if self.nests_without_end(d, vars, code) {
+                    return note_unwritten(vars, "a walk in a function that calls itself");
+                }
                 let from = handed.iter().map(|h| h.from).min().unwrap_or(0);
                 let form = if self.form_is_shared(d) {
                     self.shared_form(d, &handed, &of.functions)
