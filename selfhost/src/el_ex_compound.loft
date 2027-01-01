@@ -72,11 +72,11 @@ fn link_param(e: el::El, callee: integer, param: integer) -> boolean {
 
 // Does `callee` change anything of what its parameter `param` is handed?  A `&` parameter is
 // declared to: one that is not is `const`, or reported as a `&` without a use.
-fn changes_any(e: el::El, callee: integer, param: integer, memo: &vector<written_params::WrittenParamsMemo>) -> boolean {
+fn changes_any(e: el::El, callee: integer, param: integer, memo: written_params::WrittenParamsMemo) -> boolean {
   if link_param(e, callee, param) && !el::def(e, callee).attributes[param]!.constant {
     return true;
   }
-  written_params::callee_written_params(e.b, callee, memo, []).contains(param)
+  written_params::callee_written_params(e.b, callee, memo.done, memo.mask).contains(param)
 }
 
 fn int_of(n: ir::Node) -> integer? {
@@ -100,7 +100,7 @@ fn owned_field(e: el::El, name: text, args: vector<ir::Node>) -> integer? {
 }
 
 // The places `n` writes of parameter `param`, or hands to a call that changes them.
-fn written_places(e: el::El, n: ir::Node, param: integer, link: boolean, memo: &vector<written_params::WrittenParamsMemo>, out: &vector<Path>) {
+fn written_places(e: el::El, n: ir::Node, param: integer, link: boolean, memo: written_params::WrittenParamsMemo, out: &vector<Path>) {
   u = el_ir::unspan(n);
   match u {
     NdSet { var: x } => if x == param && link { out += [Path { root: param, steps: [] }]; },
@@ -143,7 +143,7 @@ fn written_places(e: el::El, n: ir::Node, param: integer, link: boolean, memo: &
 // that call changes anything of it.  Of a function in another file only its header is known
 // wherever a file is built alone, so there any change of the parameter counts: the answer may
 // not depend on how the program is built.
-fn changes(e: el::El, from: integer, callee: integer, param: integer, rest: vector<integer>, memo: &vector<written_params::WrittenParamsMemo>) -> boolean {
+fn changes(e: el::El, from: integer, callee: integer, param: integer, rest: vector<integer>, memo: written_params::WrittenParamsMemo) -> boolean {
   if !changes_any(e, callee, param, memo) {
     return false;
   }
@@ -302,7 +302,7 @@ pub fn close_assign(e: el::El, vars: el_vars::Vars, op: text, rhs: integer?, cod
 pub fn check_compound_writes(e: el::El) {
   checks = e.compound_checks;
   e.compound_checks = [];
-  memo: vector<written_params::WrittenParamsMemo> = [];
+  memo = written_params::new_memo(e.b);
   for c in checks {
     if c.def_nr < 0 || c.def_nr >= len(e.b.data.definitions) {
       continue;

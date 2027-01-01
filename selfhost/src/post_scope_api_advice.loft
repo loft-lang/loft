@@ -362,7 +362,7 @@ fn visit_intermediate_reader(
   node: ir::Node,
   params: const vector<ApiParam>,
   std_end: integer,
-  wm: &vector<written_params::WrittenParamsMemo>,
+  wm: written_params::WrittenParamsMemo,
   out_g: &integer,
   out_p: &integer
 ) {
@@ -386,7 +386,7 @@ fn visit_intermediate_reader(
           && !(el_types::base(op_ret) is TyVoid);
         writes_visible = false;
         if scalar_call {
-          written = written_params::callee_written_params(b, op, wm, []);
+          written = written_params::callee_written_params(b, op, wm.done, wm.mask);
           for wp in written {
             if wp >= 0 && wp < len(op_def.attributes) && !op_def.attributes[wp]!.hidden {
               writes_visible = true;
@@ -442,7 +442,7 @@ pub fn advise_api_per_call_work(e: el::El, b: ir::Bundle, std_end: integer) {
   if env_variable("LOFT_NO_API_ADVICE") != null {
     return;
   }
-  wm: vector<written_params::WrittenParamsMemo> = [];
+  wm = written_params::new_memo(b);
   nd = len(b.data.definitions);
   for d_nr in std_end..nd {
     def = b.data.definitions[d_nr]!;
