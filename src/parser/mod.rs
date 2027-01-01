@@ -2293,6 +2293,9 @@ pub struct Parser {
     /// an operator over two values of one enum, which the standard library answers through
     /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
     pub(crate) enum_number_asked: bool,
+    /// `@FR-C-Only` — an operator of the standard library reads a character among numbers by its
+    /// code point (`'a' + 1`, `c < 128`).  Elsewhere a character and a number are not each other's.
+    pub(crate) character_number_asked: bool,
     pub(crate) init_dollar_field_reads: u32,
     /// `@FR-F-Default-Field` — how the last `$` below a lambda in that default reads the record:
     /// there it is a capture, where anywhere else it is `Var(0)`.
@@ -3432,6 +3435,7 @@ impl Parser {
             init_reads_record: false,
             init_dollar_uses: 0,
             enum_number_asked: false,
+            character_number_asked: false,
             init_dollar_field_reads: 0,
             init_captured_record: None,
             dollar_record: None,

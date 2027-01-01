@@ -32,6 +32,11 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A number is not taken where a `character` belongs, nor the other way round.**  `f(65)` for a `character` parameter
+answered with `A`, `f(-5)` with no character at all, and `"a1b2".split(1)` split nowhere, all without a word.  An argument,
+a field, an element, a key, an index, a default and an answer refuse it now, as a declared name did, and the message
+writes the cast: `65 as character`, `c as integer`.  `'a' + 1` and `c < 128` stay as they are (loft#3673).
+
 **Your own name wins over the one `use lib::*` brings in.**  A function, a type or a constant that a file declares hides
 the library's of that name in that file, and an advice says so; it was refused, or accepted when the files happened to be
 read in another order.  Write `lib::name` for the library's.  An own function with exactly the parameters of one of the

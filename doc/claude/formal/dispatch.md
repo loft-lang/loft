@@ -45,7 +45,7 @@ pairs of `Disp-Specific` and `D-Rank`, `Disp-Exhaustive` and `Disp-Hint` are thi
   (Disp-Applicable) a definition takes a call when every argument may satisfy its parameter, as
                     the call's own argument check decides for a lone definition — the
                     conversions that emit nothing and the stdlib's implicit ones (`integer` into
-                    `float`, `single`, `character` or `boolean`, …) alike — after (F-Recv)'s
+                    `float` or `single`, a `τ?` into `boolean`, …) alike — after (F-Recv)'s
                     nullability routing, so a nullable argument reaches the `τ?` member where
                     one is declared.  A trailing parameter with a default may be omitted.
                     An argument the call names is held against the parameter of that name: a

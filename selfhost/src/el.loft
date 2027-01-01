@@ -945,6 +945,9 @@ pub struct El {
   // number here — an operator over two values of one enum, which the standard library answers
   // through their numbers.  Anywhere else a plain enum is no integer (`el_convert::convert_value`).
   pub enum_number_asked: boolean = false,
+  // `Parser::character_number_asked` (`@FR-C-Only`): an operator of the standard library reads a
+  // character among numbers by its code point (`'a' + 1`, `c < 128`).
+  pub character_number_asked: boolean = false,
   // `Parser::header_sweep` (`@FR-F-Order`, @PLN250): pass 1 walks the program twice — 1 the
   // header sweep, which declares every item and steps over each function body; 2 the body
   // sweep, which reads each body into the definition the header sweep made; 0 otherwise.
