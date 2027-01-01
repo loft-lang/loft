@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what stops a run that goes on: its bounds of time, of depth and of memory.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// What the bound of a run stops (`LOFT_TIMEOUT`): a run, one file of a test run, a compiled program.
+fn test_what_a_time_bound_stops() { called::holds("calls_timeouts", 3); }
+
+// What ends a program that recurses or nests too deep, faults inside a loop, or overflows without a word.
+fn test_what_ends_a_program_that_goes_too_deep() { called::holds("calls_depths", 11); }
+
+// A test that crosses the ceiling of the heap fails alone, and is told what filled it.
+fn test_the_ceiling_of_the_heap() { called::holds("calls_ceiling", 2); }
+
+// Nested calls in deep loops hold no more than they need.
+fn test_values_that_wait_in_nested_calls() { called::holds("calls_pending", 2); }
+fn test_a_buffer_that_is_filled_again_stays_small() { called::holds("calls_bounded", 1); }

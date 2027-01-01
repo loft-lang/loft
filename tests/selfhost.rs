@@ -314,6 +314,8 @@ const PORT_CHECK_FILES: &[&str] = &[
     "called_bound_test.loft",
     "called_placed_test.loft",
     "called_ends_test.loft",
+    "called_stops_test.loft",
+    "called_whole_test.loft",
     "called_emitted_test.loft",
     "called_emitted_second_test.loft",
     "called_emitted_third_test.loft",

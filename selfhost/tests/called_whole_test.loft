@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a whole run answers, and what it leaves: its log and its stores.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// Whole runs: with and without `main`, a path in every spelling, `par` over what it hands out, a store file under a
+// later type, a policy over a library, and what is told of a field left out or a null put where none may be.
+fn test_what_whole_runs_answer() { called::part_holds("calls_runs", 35, 0, 2); }
+fn test_what_whole_runs_answer_too() { called::part_holds("calls_runs", 35, 1, 2); }
+
+// Which faults a program's log tells, at which line, and which a test of the value keeps out of it.
+fn test_what_a_fault_writes_to_the_log() { called::holds("calls_fault_log", 10); }
+
+// What a tuple, a rebound answer and a projection of an answer release, over memory that is overwritten when it is freed
+// (loft#1506, loft#1511, loft#1512, loft#1513).
+fn test_a_release_reads_no_freed_memory() { called::holds("calls_poison", 4); }
+
+// What the store records say of programs that are right, and of a release left out or made on purpose.
+fn test_the_store_records_can_speak() { called::holds("calls_store_records", 10); }
+
+// Programs that once left a store behind: none does.
+fn test_nothing_is_left_behind() { called::holds("calls_leaks", 3); }
