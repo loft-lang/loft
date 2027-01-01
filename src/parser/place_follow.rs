@@ -813,8 +813,7 @@ impl Parser {
         let Some(fact) = self.moves_fact(d) else {
             return true;
         };
-        fact.iter()
-            .flat_map(|t| t.split(' '))
+        fact.split(' ')
             .any(|token| self.effect_meets(token, handed))
     }
 

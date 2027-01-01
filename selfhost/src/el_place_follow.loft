@@ -1109,7 +1109,7 @@ fn read_answer(e: el::El, d: integer, place: text) -> text {
       return "{out} @{p}";
     }
   }
-  for k in written_positions(e, body_of(e, d)) {
+  for k in written_positions(e, body_facts(e, el::body(e, d).variables, body_of(e, d)), body_of(e, d)) {
     if takes(effect_with(e, d, written_at(handed, k), -1, 0)) {
       return "{out} ={k}";
     }
@@ -1139,7 +1139,7 @@ fn takes(does: FollowEffect) -> boolean {
 }
 
 // The positions `n` removes or reads an element at, where the program wrote them as numbers.
-fn written_positions(e: el::El, n: ir::Node) -> vector<integer> {
+fn written_positions(e: el::El, body: FollowBody, n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   match n {
     NdCall { def_nr, args } => {
@@ -1149,13 +1149,16 @@ fn written_positions(e: el::El, n: ir::Node) -> vector<integer> {
         _ => -1
       };
       if nth >= 0 && len(args) > nth {
-        match el_ir::unspan(args[nth]!) { NdInt { n: k } => { out += [k]; }, _ => {} }
+        k = number_of(body, el_ir::unspan(args[nth]!));
+        if k != null {
+          out += [k!];
+        }
       }
     },
     _ => {}
   }
   for c in el_ir::children(n) {
-    out += written_positions(e, c);
+    out += written_positions(e, body, c);
   }
   out
 }

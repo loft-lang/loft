@@ -336,6 +336,37 @@ fn recorded_looks(state: &Path) -> Option<Vec<String>> {
     )
 }
 
+/// Adds to `dirty` the files that are built again for the asks (`program_asks`): a form asked of a
+/// file it was not built with is made, and the file that asked is built with the answer, one round
+/// for each file a call goes through.  The first of them after `round` rounds, as a failure says it.
+fn open_asks(
+    hdr: &Path,
+    labels: &[String],
+    round: usize,
+    dirty: &mut HashSet<usize>,
+) -> Option<String> {
+    let mut first = None;
+    for u in loft::program_asks::unsettled(&hdr.to_string_lossy(), labels) {
+        if u.label.is_empty() {
+            continue;
+        }
+        if trace() {
+            eprintln!(
+                "per-file: round {round}: {} is built again: {}",
+                u.label, u.why
+            );
+        }
+        dirty.extend(labels.iter().position(|l| *l == u.label));
+        first.get_or_insert_with(|| {
+            format!(
+                "loft: {} still has to be built again after {round} rounds: {}",
+                u.label, u.why
+            )
+        });
+    }
+    first
+}
+
 pub(crate) fn prepare(
     abs_file: &str,
     lib_flags: &[String],
@@ -380,36 +411,18 @@ pub(crate) fn prepare(
     let mut round = 0;
     for level in (0..levels).cycle() {
         if level == 0 {
-            // A form asked of a file it was not built with is made, and the file that asked is
-            // built with the answer (`program_asks`): one round for each file a call goes through.
-            let unsettled = loft::program_asks::unsettled(&hdr.to_string_lossy(), &labels);
-            let again = unsettled.iter().filter(|u| !u.label.is_empty());
-            for u in again.clone() {
-                if trace() {
-                    eprintln!(
-                        "per-file: round {round}: {} is built again: {}",
-                        u.label, u.why
-                    );
-                }
-                dirty.extend(labels.iter().position(|l| *l == u.label));
-            }
+            let open = open_asks(&hdr, &labels, round, &mut dirty);
             if dirty.is_empty() {
                 break;
             }
-            if round > 2 * labels.len() + 4
-                && let Some(u) = again.clone().next()
-            {
-                return Err(Stop::Failed(format!(
-                    "loft: {} still has to be built again after {round} rounds: {}",
-                    u.label, u.why
-                )));
+            if let Some(why) = open.filter(|_| round > 2 * labels.len() + 4) {
+                return Err(Stop::Failed(why));
             }
             round += 1;
         }
         let jobs: Vec<usize> = (0..groups.len())
             .filter(|&g| level_of[g] == level && groups[g].iter().any(|i| dirty.contains(i)))
             .collect();
-        let built_now: Vec<usize> = jobs.iter().flat_map(|&g| groups[g].clone()).collect();
         if jobs.is_empty() {
             continue;
         }
@@ -446,33 +459,33 @@ pub(crate) fn prepare(
             }
             built => built?,
         };
-        // A header whose `@api` moved rebuilds the files that use it.
-        for (&i, old) in &before {
-            let label = libs[i].label.clone();
-            libs[i].keys = read_keys(&with_ext(&header_file(&hdr, &label), "keys"));
-            let new = libs[i]
-                .keys
-                .as_ref()
-                .map(|k| k.api.clone())
-                .unwrap_or_default();
-            if &new != old {
-                let path = libs[i].path.clone();
-                for (j, l) in libs.iter().enumerate() {
-                    if l.keys
-                        .as_ref()
-                        .is_some_and(|k| k.uses.iter().any(|(_, p)| *p == path))
-                    {
-                        dirty.insert(j);
-                    }
-                }
-            }
-        }
-        for i in &built_now {
-            dirty.remove(i);
-        }
+        dirty_users(&hdr, &mut libs, &before, &mut dirty);
     }
     crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
     Ok(prepared)
+}
+
+/// After a level's files were built, `before` holding the `@api` each had: they are `dirty` no more,
+/// and one whose `@api` moved makes the files that use it so.
+fn dirty_users(
+    hdr: &Path,
+    libs: &mut [Lib],
+    before: &HashMap<usize, String>,
+    dirty: &mut HashSet<usize>,
+) {
+    for (&i, old) in before {
+        let keys = read_keys(&with_ext(&header_file(hdr, &libs[i].label), "keys"));
+        let new = keys.as_ref().map(|k| k.api.clone()).unwrap_or_default();
+        libs[i].keys = keys;
+        if &new != old {
+            let path = &libs[i].path;
+            dirty.extend((0..libs.len()).filter(|&j| {
+                let keys = libs[j].keys.as_ref();
+                keys.is_some_and(|k| k.uses.iter().any(|(_, p)| p == path))
+            }));
+        }
+    }
+    dirty.retain(|i| !before.contains_key(i));
 }
 
 /// Empty the state: every header and unit is the whole build's to write again.

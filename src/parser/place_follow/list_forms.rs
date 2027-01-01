@@ -71,9 +71,9 @@ impl Parser {
         std::mem::replace(&mut self.forms.get_mut().caller, d)
     }
 
-    /// What `d` does to the lists in its parameters, as its header says it: `None` where nothing
-    /// says so.
-    pub(super) fn moves_fact(&self, d: u32) -> Option<Option<&str>> {
+    /// What `d` does to the lists in its parameters, as its header says it, empty where it moves
+    /// none: `None` where nothing says so.
+    pub(super) fn moves_fact(&self, d: u32) -> Option<&str> {
         // A form moves what its function moves.
         let mut of = d;
         if self.data.def(of).is_list_form() {
@@ -85,9 +85,9 @@ impl Parser {
             }
         }
         if self.data.bodied_elsewhere.contains(&of) {
-            return placed_fact(&self.data, of, FACT_WALK_EFFECTS);
+            return placed_fact(&self.data, of, FACT_WALK_EFFECTS).map(Option::unwrap_or_default);
         }
-        Some(self.data.walk_effects.get(&of).map(String::as_str))
+        Some(self.data.walk_effects.get(&of).map_or("", String::as_str))
     }
 
     /// The place below the parameters `handed`, as an ask spells it: for each parameter its
@@ -97,12 +97,12 @@ impl Parser {
         let first = handed.iter().map(|h| h.from).min().unwrap_or(0);
         let one = |h: &Handed| {
             let levels: Vec<String> = (h.below.levels.iter())
-                .map(|l| match l.index {
-                    Some(_) => "i".to_string(),
-                    None => {
-                        let keys: Vec<String> = l.keys.iter().map(|k| self.key_text(k)).collect();
-                        format!("k{}", keys.join(","))
+                .map(|l| {
+                    if l.index.is_some() {
+                        return "i".to_string();
                     }
+                    let keys: Vec<String> = l.keys.iter().map(|k| self.key_text(k)).collect();
+                    format!("k{}", keys.join(","))
                 })
                 .collect();
             format!(
@@ -128,8 +128,8 @@ impl Parser {
             },
             Value::Boolean(b) => format!("b{}", u8::from(*b)),
             Value::Text(t) => {
-                let hex: String = t.bytes().map(|b| format!("{b:02x}")).collect();
-                format!("t{hex}")
+                let hex: Vec<String> = t.bytes().map(|b| format!("{b:02x}")).collect();
+                format!("t{}", hex.concat())
             }
             _ => "x".to_string(),
         }
@@ -152,7 +152,7 @@ impl Parser {
                     .collect();
                 bytes
                     .and_then(|b| String::from_utf8(b).ok())
-                    .map(|t| Value::Text(t.into()))
+                    .map(Value::Text)
             }
             _ => None,
         };
@@ -421,7 +421,7 @@ impl Parser {
             let mut given = none.clone();
             given[p] = Some(i32::MAX - 1);
             if takes(i32::MAX - 1, &given) {
-                out.push_str(&format!(" @{p}"));
+                out = format!("{out} @{p}");
                 return Ok(out);
             }
         }
@@ -447,7 +447,7 @@ impl Parser {
             }
         });
         if let Some(k) = at {
-            out.push_str(&format!(" ={k}"));
+            out = format!("{out} ={k}");
         }
         Ok(out)
     }
@@ -576,7 +576,7 @@ impl Parser {
         self.fill_forms(ops);
         self.close_asks();
         let asked = std::mem::take(&mut self.forms.get_mut().asked);
-        let files = self.files_holding(asked.keys().map(|k| k.0).collect());
+        let files = self.files_holding(&asked.keys().map(|k| k.0).collect());
         for ((caller, d, place, writes), answer) in asked {
             let of = self.data.def(d).source;
             let ask = Ask {
@@ -594,9 +594,9 @@ impl Parser {
 
     /// The files whose units hold the code of each of `callers`: its own, and for a function made
     /// for the calls that need it each file with such a call.
-    fn files_holding(&self, callers: HashSet<u32>) -> HashMap<u32, HashSet<u16>> {
+    fn files_holding(&self, callers: &HashSet<u32>) -> HashMap<u32, HashSet<u16>> {
         let mut out: HashMap<u32, HashSet<u16>> = HashMap::new();
-        for &d in &callers {
+        for &d in callers {
             if !self.data.def(d).is_made_for_calls() {
                 out.entry(d).or_default().insert(self.data.def(d).source);
             }
