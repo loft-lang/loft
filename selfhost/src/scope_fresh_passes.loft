@@ -1,0 +1,475 @@
+#package
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-Removed`, `@FR-R-Reuse` — a store that a loop refills, and the references in it.  Part of the
+// scope and lifetime tracker (@I60).
+//
+// A store made again in place keeps the position of every record a stored reference named, so that
+// a reference from outside it reads null.  Where no variable of the function but the store's own can
+// hold such a reference, all of them end with what the store held, and nothing can read a kept
+// position: the store is released and a new one minted, which keeps none.
+//
+// The question is asked of the types: the record types that lie in the store, against those a
+// `reference<T>` field of another variable points to.  A view of the store is no other variable; a
+// closure, a generator, or an unknown type may hold anything.
+//
+// Run by `check` on the settled body, after `insert_evacuations`.
+use ir;
+use own;
+use scope_fn;
+use ir_pass_tree;
+
+// The release's type operand asks for a reset of the store (`POOL_RESET`).
+RESET = 32768;
+
+struct Ops {
+  clear: integer,
+  database: integer,
+  free: integer,
+  is_null: integer,
+  copy_record: integer,
+  set_ref: integer,
+  frees: vector<integer>,
+  clear_vector: integer,
+  get_field: integer,
+  set_length: integer,
+  // The locals that are the vector of a store of their own (`find_roots`).
+  roots: vector<Root>,
+}
+
+// Local `v` is the vector of store `store`, which the statements `mint` make; `binds` counts the
+// values bound to it.
+struct Root {
+  v: integer,
+  store: integer,
+  mint: vector<ir::Node>,
+  binds: integer,
+}
+
+// The record types that lie in a value of a type, and those its stored references point to; `open`
+// when it may hold what its type does not say.
+struct Shape {
+  holds: vector<integer>,
+  names: vector<integer>,
+  open: boolean,
+}
+
+// What the body does with its variables: `owners` have a store of their own (released, minted or
+// copied into as a whole), `given` may take a value of another (bound to one, or handed to a call that
+// may put a reference in it).
+struct Uses {
+  owners: vector<integer>,
+  given: vector<integer>,
+  // The bound variables, each with the ones that every call bound to it was handed.
+  bound: vector<integer>,
+  handed: vector<Handed>,
+}
+
+struct Handed { vars: vector<integer> }
+
+// Refills that keep the marks of a store nothing outside names become a release and a mint.
+pub fn mint_anew(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
+  ops = Ops {
+    clear: scope_fn::def_nr(b, "OpClear"),
+    database: scope_fn::def_nr(b, "OpDatabase"),
+    free: scope_fn::def_nr(b, "OpFreeRef"),
+    is_null: scope_fn::def_nr(b, "OpRefIsNull"),
+    copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
+    set_ref: scope_fn::def_nr(b, "OpSetDbRef"),
+    frees: [for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefTag", "OpStoreTag", "OpDistinctStore"] { scope_fn::def_nr(b, nm) }],
+    clear_vector: scope_fn::def_nr(b, "OpClearVector"),
+    get_field: scope_fn::def_nr(b, "OpGetField"),
+    set_length: scope_fn::def_nr(b, "OpSetInt4"),
+    roots: [],
+  };
+  find_roots(code, ops);
+  count_binds(code, ops);
+  found: vector<integer> = [];
+  refills(code, false, ops, found);
+  // `@FR-O-Proxy` asks free: a borrowed store is not released here.
+  // A closure's record links what it captured, and lives as long as the closure does.
+  found = [for v in found if !scope_fn::is_argument(f, v) && !scope_fn::is_skip_free(f, v) && !starts_with(scope_fn::fn_label(f, v), "___clos_") && scope_fn::has_no_deps(scope_fn::tp(f, v)) && names_itself(shape(b, scope_fn::tp(f, v))) { v }];
+  if len(found) == 0 || leaves_midway(code) {
+    return code;
+  }
+  uses = Uses { owners: [], given: [], bound: [], handed: [] };
+  gather(b, f, code, ops, uses);
+  found = [for v in found if !named_outside(b, f, v, uses) { v }];
+  if len(found) == 0 { code } else { rewrite(code, false, found, ops) }
+}
+
+fn names_itself(s: Shape) -> boolean {
+  for n in s.names {
+    if s.holds.contains(n) {
+      return true;
+    }
+  }
+  false
+}
+
+// A generator or a parallel block: other code runs between two statements of the body.
+fn leaves_midway(n: ir::Node) -> boolean {
+  match n {
+    NdParallel => { return true; },
+    NdYield => { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if leaves_midway(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn var_at(args: vector<ir::Node>, i: integer) -> integer {
+  if i < len(args) { ir_pass_tree::var_of(args[i]!) ?? -1 } else { -1 }
+}
+
+// The variable `n` refills in place on a later pass of a loop, -1 for none.
+fn refilled_by(n: ir::Node, looped: boolean, ops: Ops) -> integer {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr == ops.clear && len(args) > 1 {
+        tp = ir_pass_tree::int_of(args[1]!) ?? 0;
+        return if tp >= RESET { var_at(args, 0) } else { -1 };
+      }
+      if looped && def_nr == ops.database {
+        return var_at(args, 0);
+      }
+      // `v = []`: the vector's own store is refilled.
+      at = if looped && def_nr == ops.clear_vector { root_of(ops, var_at(args, 0)) } else { -1 };
+      if at >= 0 { ops.roots[at]!.store } else { -1 }
+    },
+    NdIf => minted_once(n, ops),
+    _ => -1
+  }
+}
+
+// Where `v` stands in `ops.roots`, -1 for a local that is no such vector or is bound more than once.
+fn root_of(ops: Ops, v: integer) -> integer {
+  for x in ops.roots {
+    if x.v == v && x.binds == 1 {
+      return x#index;
+    }
+  }
+  -1
+}
+
+// The locals bound to the vector of a store minted for it: `OpDatabase(s)`, `v = OpGetField(s, 0)`,
+// its length set to 0.
+fn find_roots(n: ir::Node, ops: Ops) {
+  list = match n {
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => []
+  };
+  for i in 0..len(list) - 2 {
+    store = called_on(list[i]!, ops.database);
+    if store < 0 {
+      continue;
+    }
+    v = match scope_fn::unspan(list[i + 1]!) {
+      NdSet { var, inner } => if called_on(inner, ops.get_field) == store && zero_at(inner, 1) { var } else { -1 },
+      _ => -1
+    };
+    if v >= 0 && called_on(list[i + 2]!, ops.set_length) == store && zero_at(list[i + 2]!, 1) && zero_at(list[i + 2]!, 2) {
+      ops.roots += [Root { v: v, store: store, mint: [list[i]!, list[i + 1]!, list[i + 2]!], binds: 0 }];
+    }
+  }
+  for c in scope_fn::children(n) {
+    find_roots(c, ops);
+  }
+}
+
+fn count_binds(n: ir::Node, ops: Ops) {
+  match n {
+    NdSet { var, inner } => if !scope_fn::is_null(scope_fn::unspan(inner)) {
+      for x in ops.roots if x.v == var {
+        ops.roots[x#index].binds += 1;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    count_binds(c, ops);
+  }
+}
+
+// The variable a call of `d` has for its first argument, -1 for any other node.
+fn called_on(n: ir::Node, d: integer) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if def_nr == d { var_at(args, 0) } else { -1 },
+    _ => -1
+  }
+}
+
+fn zero_at(n: ir::Node, i: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { args } => i < len(args) && ir_pass_tree::int_of(args[i]!) == 0,
+    _ => false
+  }
+}
+
+// The list buffer a call fills, in `if OpRefIsNull(b) { b = null }`: its callee empties it.
+fn minted_once(n: ir::Node, ops: Ops) -> integer {
+  match n {
+    NdIf { cond, t, f } => {
+      if !first_mint(n, ops) || !scope_fn::is_null(scope_fn::unspan(f)) {
+        return -1;
+      }
+      v = match scope_fn::unspan(cond) { NdCall { args } => var_at(args, 0), _ => -1 };
+      minted = match scope_fn::unspan(t) { NdInsert { items } => items, _ => [] };
+      if len(minted) != 1 {
+        return -1;
+      }
+      match scope_fn::unspan(minted[0]!) {
+        NdSet { var, inner } => if var == v && scope_fn::is_null(scope_fn::unspan(inner)) { v } else { -1 },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+// The mint of a buffer on the first pass: it takes a fresh store.
+fn first_mint(n: ir::Node, ops: Ops) -> boolean {
+  match n {
+    NdIf { cond } => match scope_fn::unspan(cond) { NdCall { def_nr } => def_nr == ops.is_null, _ => false },
+    _ => false
+  }
+}
+
+fn refills(n: ir::Node, looped: boolean, ops: Ops, out: vector<integer>) {
+  v = refilled_by(n, looped, ops);
+  if v >= 0 && !out.contains(v) {
+    out += [v];
+  }
+  if first_mint(n, ops) {
+    match n {
+      NdIf { f } => { refills(f, looped, ops, out); },
+      _ => {}
+    }
+    return;
+  }
+  inside = looped || n is NdLoop;
+  for c in scope_fn::children(n) {
+    refills(c, inside, ops, out);
+  }
+}
+
+fn rewrite(n: ir::Node, looped: boolean, found: vector<integer>, ops: Ops) -> ir::Node {
+  v = refilled_by(n, looped, ops);
+  if v >= 0 && found.contains(v) {
+    release = ir::NdCall { def_nr: ops.free, args: [ir::NdVar { n: v }] };
+    return match n {
+      NdIf { cond, t } => ir::NdIf { cond: cond, t: t, f: ir::NdInsert { items: [release, t] } },
+      NdCall { def_nr, args } => {
+        if def_nr == ops.clear_vector {
+          return ir::NdInsert { items: [release] + ops.roots[root_of(ops, var_at(args, 0))]!.mint };
+        }
+        tp = if def_nr == ops.clear { ir::NdInt { n: (ir_pass_tree::int_of(args[1]!) ?? RESET) - RESET } } else { args[1]! };
+        ir::NdInsert { items: [release, ir::NdCall { def_nr: ops.database, args: [ir::NdVar { n: v }, tp] }] }
+      },
+      _ => n
+    };
+  }
+  if first_mint(n, ops) {
+    return match n {
+      NdIf { cond, t, f } => ir::NdIf { cond: cond, t: t, f: rewrite(f, looped, found, ops) },
+      _ => n
+    };
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  inside = looped || n is NdLoop;
+  ir_pass_tree::with_children(n, [for c in kids { rewrite(c, inside, found, ops) }])
+}
+
+fn place_of(v: vector<integer>, x: integer) -> integer {
+  for y in v {
+    if y == x {
+      return y#index;
+    }
+  }
+  -1
+}
+
+fn add(v: integer, out: vector<integer>) {
+  if v >= 0 && !out.contains(v) {
+    out += [v];
+  }
+}
+
+fn give(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdVar { n: v } => { add(v, out); },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    give(c, out);
+  }
+}
+
+// Can the call put a reference into a store it is handed?  Not an operation on one store, which has no
+// other to take it from, and not a null written into a reference field.
+fn may_hand_on(b: ir::Bundle, d: integer, args: vector<ir::Node>, ops: Ops) -> boolean {
+  if d == ops.set_ref {
+    return len(args) < 3 || !scope_fn::is_null(scope_fn::unspan(args[2]!));
+  }
+  if !starts_with(b.data.definitions[d]!.name, "Op") {
+    return true;
+  }
+  stores = 0;
+  for a in b.data.definitions[d]!.attributes {
+    t = a.typedef[0] ?? ir::TyVoid;
+    if t is TyRefVar || scope_fn::holds_dbref(t) {
+      stores += 1;
+    }
+  }
+  stores > 1
+}
+
+fn gather(b: ir::Bundle, f: ir::Function, n: ir::Node, ops: Ops, uses: Uses) {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr == ops.free || def_nr == ops.database {
+        add(var_at(args, 0), uses.owners);
+      } else if def_nr == ops.copy_record {
+        add(var_at(args, 1), uses.owners);
+      }
+      if !ops.frees.contains(def_nr) && def_nr != ops.is_null && may_hand_on(b, def_nr, args, ops) {
+        for a in args {
+          give(a, uses.given);
+        }
+      }
+    },
+    NdCallRef { args } => for a in args {
+      give(a, uses.given);
+    },
+    NdSet { var, inner } => if !scope_fn::is_null(scope_fn::unspan(inner)) {
+      add(var, uses.given);
+      if scope_fn::holds_dbref(scope_fn::tp(f, var)) {
+        give(inner, uses.given);
+      }
+      vars = match scope_fn::unspan(inner) {
+        NdCall { args } => [for a in args { ir_pass_tree::var_of(a) ?? -1 }],
+        _ => []
+      };
+      at = place_of(uses.bound, var);
+      if at < 0 {
+        uses.bound += [var];
+        uses.handed += [Handed { vars: vars }];
+      } else {
+        uses.handed[at].vars = [for a in uses.handed[at]!.vars if vars.contains(a) { a }];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    gather(b, f, c, ops, uses);
+  }
+}
+
+// Can a variable of the function beside `v` and its views hold a stored reference to a record type
+// that lies in `v`'s store?  A `&` link to a place in there counts too: it outlives the pass.
+fn named_outside(b: ir::Bundle, f: ir::Function, v: integer, uses: Uses) -> boolean {
+  lies_in = shape(b, scope_fn::tp(f, v)).holds;
+  for w in 0..scope_fn::count(f) {
+    if w == v || !(scope_fn::is_argument(f, w) || uses.given.contains(w)) {
+      continue;
+    }
+    if !uses.owners.contains(w) && reaches(f, w, v, uses) {
+      if f.variables[w]!.amp_link && !scope_fn::was_loop_var(f, w) {
+        return true;
+      }
+      continue;
+    }
+    other = shape(b, scope_fn::tp(f, w));
+    if other.open {
+      return true;
+    }
+    for n in other.names {
+      if lies_in.contains(n) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// Does `w` name what lies in `v`'s store: by its dependencies, or as the answer of calls that were
+// handed `v` to build it in?
+fn reaches(f: ir::Function, w: integer, v: integer, uses: Uses) -> boolean {
+  seen = [w];
+  at = 0;
+  #ends "a variable joins seen once, and a body has finitely many"
+  while at < len(seen) {
+    k = place_of(uses.bound, seen[at]!);
+    if k >= 0 && uses.handed[k]!.vars.contains(v) {
+      return true;
+    }
+    for d in scope_fn::deps(f, seen[at]!) {
+      if d == v {
+        return true;
+      }
+      if d >= 0 && d < scope_fn::count(f) && !seen.contains(d) {
+        seen += [d];
+      }
+    }
+    at += 1;
+  }
+  false
+}
+
+fn shape(b: ir::Bundle, from: ir::TypeT) -> Shape {
+  out = Shape { holds: [], names: [], open: false };
+  work: vector<ir::TypeT> = [from];
+  at = 0;
+  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met"
+  while at < len(work) {
+    t = work[at]!;
+    at += 1;
+    d = -1;
+    match t {
+      TyRefVar { inner } => { work += [inner]; },
+      TyRewritten { inner } => { work += [inner]; },
+      TyOptional { inner } => { work += [inner]; },
+      TyReference { n, dep } => {
+        // A stored reference: its type carries the share marker.
+        if dep.contains(own::MAX) {
+          add(n, out.names);
+        } else {
+          d = n;
+        }
+      },
+      TyVector { inner } => { work += [inner]; },
+      TyTuple { elems } => { work += elems; },
+      TyEnum { n, is_ref } => if is_ref { d = n; },
+      TySorted { n } => { d = n; },
+      TyIndex { n } => { d = n; },
+      TyHash { n } => { d = n; },
+      TyRadix { n } => { d = n; },
+      TyTrie { n } => { d = n; },
+      TyUnknown => { out.open = true; },
+      TyFunction => { out.open = true; },
+      TyIterator => { out.open = true; },
+      _ => {}
+    }
+    if d >= 0 && d < len(b.data.definitions) && !out.holds.contains(d) {
+      out.holds += [d];
+      scope_fn::add_field_types(b, d, work);
+      for cd in b.data.definitions {
+        if cd.parent == d {
+          add(cd#index, out.holds);
+          scope_fn::add_field_types(b, cd#index, work);
+        }
+      }
+    }
+  }
+  out
+}
