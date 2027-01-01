@@ -3178,7 +3178,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     held_elm = match el_types::base(el_vars::tp(vars, dest)) { TyVector { inner: he } => if he is TyInteger { ir::TyUnknown { n: 0 } } else { he }, _ => ir::TyUnknown { n: 0 } };
     flit = if appending { el_ex_literal::vector_append(e, vars, dest, first) } else { el_ex_literal::vector_into(e, vars, dest, first, held_elm) };
     // (A literal is there, also where the local it is built into may be absent.)
-    ex(flit.code, match el_vars::tp(vars, dest) { TyOptional { inner: fli } => fli, flt => flt })
+    ex(flit.code, match el_vars::tp(vars, dest) { TyOptional { inner: fli } => fli, flt: _ => flt })
   } else {
     el_ex_assign::expression(e, vars, first)
   };
