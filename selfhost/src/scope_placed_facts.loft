@@ -8,9 +8,9 @@ use ir;
 use per_file;
 use written_params;
 use call_groups;
-use el_buffer_exits;
-use el_closure_flow;
-use el_refhome;
+use scope_buffer_exits;
+use scope_closure_keeps;
+use scope_refhome;
 use binds;
 use opt_native_refusal;
 use opt_non_sentinel;
@@ -299,7 +299,7 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     walk_effects: st.walk_effects,
     list_forms: st.list_forms,
     compound: st.compound,
-    stored_pairs: el_refhome::pair_facts(b),
+    stored_pairs: scope_refhome::pair_facts(b),
     unseen: unseen_code::of_program(b, scope_fn::kids_of(b)).runs,
     walker: scope_view_walk::new_walker(b, opt_vr_disturb::callee_places(b)),
   }
@@ -332,7 +332,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if scope_link_reaim::callee_appends_only(b, d, seen) {
     out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
   }
-  if el_buffer_exits::callee_forwards_foreign_store(b, d) {
+  if scope_buffer_exits::callee_forwards_foreign_store(b, d) {
     out += [FactPair { name: FACT_FORWARDS_FOREIGN, answer: "" }];
   }
   add_answer(out, FACT_SWAPS, program.swaps, d);
@@ -389,7 +389,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if scope_held_places::only_reads(b, d) {
     out += [FactPair { name: FACT_ONLY_READS, answer: "1" }];
   }
-  exits = el_buffer_exits::callee_buffer_exits(b, null, d, []);
+  exits = scope_buffer_exits::callee_buffer_exits(b, d, []);
   if exits != null {
     out += [FactPair { name: FACT_BUFFER_EXITS, answer: if exits! { "exits" } else { "fills" } }];
   }
@@ -400,7 +400,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "" }];
   }
   add_answer(out, FACT_TUPLE_READS, program.tuple_reads, d);
-  kept = el_closure_flow::closure_keeps_fact(b, d);
+  kept = scope_closure_keeps::closure_keeps_fact(b, d);
   if kept != "" {
     out += [FactPair { name: FACT_KEEPS_CLOSURE, answer: kept }];
   }
