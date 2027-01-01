@@ -102,6 +102,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   // each member as elaborated, before a copy wraps it: what `@FR-L-CapTuple` reads (null for
   // a member that is no closure — a call answering a plain value keeps nothing of its lambdas)
   raws: vector<ir::Node> = [];
+  unboxed: vector<ir::Node> = [];
   for n in elems {
     if n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!) {
       tsyn = el_types::struct_enum_def(want_elems[n#index]!);
@@ -113,6 +114,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
         }
         items += [nb!];
         tps += [ir::TyOptional { inner: ir::TyReference { n: tpay, dep: [] } }];
+        unboxed += [ir::NdNull];
         continue;
       }
     }
@@ -187,6 +189,11 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       _ => {}
     }
     raws += [if el_types::base(x.tp) is TyFunction || el_types::base(x.tp) is TyTuple { x.code } else { ir::NdNull }];
+    // (A list's element is a record: the member is the tuple of its reads.)
+    unboxed += [match el_types::base(x.tp) {
+      TyTuple { elems: be } => (el_ex_null::unbox_tuple_element(e, vars, x.code, be) ?? ex(ir::NdNull, ir::TyVoid)).code,
+      _ => ir::NdNull
+    }];
     vars.in_tuple_member = saved_itm;
     vars.expect_node = saved_expect_node;
     vars.expect = saved_expect.tp;
@@ -248,7 +255,9 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (A tuple literal's own members were copied where it was built.)
     comp_place = comp_copy_ok && !(el_ir::unspan(x.code) is NdVar) && !(el_ir::unspan(x.code) is NdTuple) && !field_member && !child_member && !local_tup_get && compound_answers_place(e, vars, x.code);
     copies_here = !in_boxed_tail || xb is TyTuple || (!e.first_pass && !boxed_tagged);
-    if copies_here && copyable_local && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
+    // (A tuple read by an index that may miss is held by its members as they are read.)
+    may_miss = (x.tp is TyOptional) && !(unboxed[-1]! is NdNull);
+    if copies_here && copyable_local && !may_miss && ((el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get) && !param_member || comp_place) {
       copy_idxs += [len(items)];
       items += [x.code];
       tps += [x.tp];
@@ -335,7 +344,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // A tuple of plain values as a member (`((1, 2), 3)`) is held as the tuple it is.
     // (A text member of it was handled where the inner literal was built: `((1, "a1"), 2)`.)
     // (An inner tuple LITERAL had each of its members built here already: `((a, 1), 2)`.)
-    plain_inner = match x.tp { TyTuple { elems: ie } => len(ie) > 0 && (len([for it in ie if !is_scalar(it) { it }]) == 0 || el_ir::unspan(x.code) is NdTuple || (e.first_pass && !(e.p.nodes[unparen(e, n)] is STupleLit)) || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "tuple_unbox", _ => false }), _ => false };
+    plain_inner = !(unboxed[-1]! is NdNull) || match x.tp { TyTuple { elems: ie } => len(ie) > 0 && (len([for it in ie if !is_scalar(it) { it }]) == 0 || el_ir::unspan(x.code) is NdTuple || (e.first_pass && !(e.p.nodes[unparen(e, n)] is STupleLit)) || match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "tuple_unbox", _ => false }), _ => false };
     // `@FR-T-Cons`, `@FR-B-Copy`: a tuple read off a record a local reaches is the tuple of its
     // members' copies.  (Off a parameter each member keeps the parameter's view.)
     if plain_inner && !e.first_pass && !(e.p.nodes[unparen(e, n)] is STupleLit) {
@@ -423,6 +432,9 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     refuse_shared_capture_in_tuple(e, vars, raws);
   }
   for ti in 0..len(tps) {
+    if !e.first_pass && !(unboxed[ti]! is NdNull) && (el_types::base(tps[ti]!) is TyTuple) {
+      items[ti] = unboxed[ti]!;
+    }
     if fn_idxs.contains(ti) {
       wx = ex(el_ex_match::widen_bare_fn_ref(items[ti]!, el_types::base(tps[ti]!)), tps[ti]!);
       fl = tuple_member_fn_local(e, vars, wx);
@@ -1298,8 +1310,29 @@ pub fn eval_tuple_member_rhs(e: el::El, vars: el_vars::Vars, op: text, mt: ir::T
   vars.lambda_hint = saved_lh.tp;
   // The record a call answers a tuple in is the tuple a written one is (`t.0 = pair(6)`), as it is
   // where a literal takes it (`@FR-T-Record`).
-  written = if op == "=" && (el_types::base(mt) is TyTuple) && (tx.tp is TyReference) { record_as_tuple(e, vars, tx) } else { null };
+  written = if op != "=" || !(el_types::base(mt) is TyTuple) { null } else if tx.tp is TyReference { record_as_tuple(e, vars, tx) } else { element_as_tuple(e, vars, tx) };
   written ?? tx
+}
+
+// A list's element written into a tuple member is the tuple of its reads.
+fn element_as_tuple(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
+  read = el_ex_null::unbox_tuple_element(e, vars, x.code, match el_types::base(x.tp) { TyTuple { elems } => elems, _ => [] }) ?? return null;
+  ex(read.code, x.tp)
+}
+
+// The local whose element the tuple `code` was read out of (`element_as_tuple`), -1 for any other.
+pub fn element_source(e: el::El, code: ir::Node) -> integer {
+  match el_ir::unspan(code) {
+    NdBlock { block } => if block[0].name == "tuple_unbox" {
+      match el_ir::unspan(block[0].operators[0]!) {
+        NdSet { inner } => match el_ir::unspan(inner) { NdCall { args } => if len(args) > 0 { place_root(e, el_ir::unspan(args[0])) } else { -1 }, _ => -1 },
+        _ => -1
+      }
+    } else {
+      -1
+    },
+    _ => -1
+  }
 }
 
 // `@FR-B-Ref-Uniform` (`1673`): evaluate a tuple literal against `wtd`'s member types.
