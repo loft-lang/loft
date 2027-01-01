@@ -306,8 +306,11 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                       (a field set, a record copied in, in this frame or by a callee);
                     - a closure that may outlive it captured it (closures.md L-CapOne): the
                       closure keeps the copy, and shares nothing with the place;
-                    - it holds a file, and is the file or is handed on: the position the
-                      file is read from is the copy's own ((H-Handle-Copy)); or
+                    - something TELLS it from the place with nothing written, here or in a
+                      function that is handed a value it may reach: `&a == &b`, which finds
+                      two records; a file operation, since the position a file is read
+                      from is the copy's own ((H-Handle-Copy)); a native that is given the
+                      record itself (`tells_copy`); or
                     - its container is DISTURBED (B-Disturb).
                   A call counts as one the walk cannot see into only where the function called,
                   or one below it, runs a function value or a generator, or where neither its
@@ -315,6 +318,10 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   value, or hands it on, writes nothing by that: the call that runs it does.  A
                   function that runs a parameter of its own counts, also where each caller names
                   the function it hands over: what that one writes is not looked up.
+                  What a function is HANDED is judged finer: a place that goes only to a function
+                  the call gives it, written out at the call, is written where that one writes
+                  its parameter (`walk(s.list, |x| { n += [x.k] })` writes nothing of `s`); a
+                  place that goes to any other function value counts as written.
                   A drop hook that runs a function value (`(H-Drop)`) is such code too: where the
                   block that binds its value ends, where a new value takes its place, and in the
                   function called.  A parameter that a closure made in the function captured,

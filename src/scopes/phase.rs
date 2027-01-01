@@ -1708,11 +1708,13 @@ fn starts_unbuilt(function: &Function, buf: u16, code: &Value, data: &Data) -> b
         && !crate::env_once!(std::env::var_os("LOFT_NO_UNBUILT_LOCAL_NULL").is_some())
 }
 
-/// The record locals that are only read, and whose copy no file position tells from its place.
+/// The record locals that are only read, and whose copy nothing tells from its place.
 fn read_and_never_told(code: &Value, vars: &Function, data: &Data) -> Vec<bool> {
     let mut read = crate::use_analysis::read_only_record_locals(code, vars.var_count(), data);
-    for v in crate::copy_view::told_copies::file_binds(code, vars, data) {
-        read[usize::from(v)] = false;
+    for v in crate::use_analysis::told_locals(code, vars, data) {
+        if let Some(only) = read.get_mut(usize::from(v)) {
+            *only = false;
+        }
     }
     read
 }

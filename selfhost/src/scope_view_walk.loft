@@ -55,7 +55,6 @@ use scope_write_back;
 use opt_vr_leaves;
 use vp_census;
 use scope_call_writes;
-use scope_told_copies;
 use scope_view_places;
 use scope_copy_events;
 use scope_call_writes::(Env, StepPlace);
@@ -115,9 +114,7 @@ pub struct VWCache {
   // What the walk of definition `plain_of` condemns with no parameter seeded, -1 for none kept.
   pub plain_of: integer = -1, pub plain_out: vector<integer> = [],
   // The children of every definition, read at the first question that needs them.
-  pub kids: scope_fn::Kids,
-  // What tells a copy of a record from its place where neither is written.
-  pub told: scope_told_copies::Told
+  pub kids: scope_fn::Kids
 }
 
 struct VW {
@@ -447,9 +444,10 @@ pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<op
   view_ends_on(c, b, -1, code, f, defs, line, copy_on)
 }
 
-// The locals `@FR-B-Copy` copies at a plain bind (@C181): written through, written by a closure,
-// reached by a link's write, compared by identity, read as a file from a position of their own, or
-// named by a stored reference (`@FR-H-RefSet`: that record is the local's own, now and later).
+// The locals `@FR-B-Copy` copies at a plain bind (@C181):
+// written through, written by a closure, reached by a link's write, compared by identity, told from
+// their place with nothing written, or named by a stored reference (`@FR-H-RefSet`: that record is the
+// local's own, now and later).
 fn copy_rule_set(cache: VWCache, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   wt = scope_call_writes::written_through_locals(b, code, cache.cw_done, cache.cw_mask);
   if env_variable("LOFT_NO_CLOSURE_WRITE_THROUGH") == null {
@@ -457,8 +455,13 @@ fn copy_rule_set(cache: VWCache, b: ir::Bundle, code: ir::Node, f: ir::Function)
   }
   scope_call_writes::links_reach_their_places(f, wt);
   scope_view_tree::identity_compared_locals(b, code, wt);
+  for v in scope_call_writes::told_locals(b, code, f, cache.cw_done, cache.cw_mask) {
+    if !scope_fn::has(wt, v) {
+      wt += [v];
+    }
+  }
   // `@FR-L-CapOwn` (loft#3007): a kept closure's captures hold copies.
-  for v in scope_call_writes::kept_plain_captures(b, code, f) + scope_told_copies::file_binds(b, cache.told, code, f) {
+  for v in scope_call_writes::kept_plain_captures(b, code, f) {
     if !scope_fn::has(wt, v) {
       wt += [v];
     }
@@ -618,7 +621,7 @@ pub fn new_walker(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>) -> VWCach
     rr_done: [for _ in 0..nd { false }], rr_mask: [for _ in 0..nd { 0 }],
     holds: [], pd_memo: [],
     ss_done: [for _ in 0..nd { false }], ss_start: [for _ in 0..nd { 0 }], ss_end: [for _ in 0..nd { 0 }],
-    ss_p: [], ss_q: [], ev: scope_copy_events::no_facts(), kids: scope_fn::no_kids(), told: scope_told_copies::nothing_told(b)
+    ss_p: [], ss_q: [], ev: scope_copy_events::no_facts(), kids: scope_fn::no_kids()
   }
 }
 
