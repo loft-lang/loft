@@ -704,6 +704,10 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
 pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   ux = el_ex_format::un_ref(e, vars, x);
   utp = el_types::peel_link(ux.tp);
+  // (A tuple that may be absent says so as a hole of it does, `tuple_to_render`.)
+  if x.tp is TyOptional && el_types::base(utp) is TyTuple {
+    utp = ir::TyOptional { inner: el_types::base(utp) };
+  }
   w = el_vars::work_text(vars);
   wt = ir::TyText { dep: [w] };
   ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];

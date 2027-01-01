@@ -31,6 +31,7 @@ use std::collections::HashSet;
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::variables::Function;
 
+pub mod held_by_another;
 pub(crate) mod told_copies;
 
 /// Rewrite every admitted copy in `d_nr`; a no-op under the switch.

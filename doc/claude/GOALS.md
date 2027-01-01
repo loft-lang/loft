@@ -92,6 +92,24 @@ already done.*
   removal.  The register of the ones still in the tree, and the audit every PR runs:
   [RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md).
 
+## The plain language is enough for a game or a script
+
+loft has forms that say how a value is held or handed over: `&`, `const`, `reference<T>`, `array<T>` and the
+like.  **A programmer of the logic of a game or of a small script never has to write one** (owner).  With plain
+`vector` and plain parameters the program is right and fast; the compiler works out the rest.
+
+Those forms are for who writes a library, and for a program that has grown so large that the borders between
+its files matter, as in loft's own compiler.  There the compiler cannot see everything, and the form says what
+it cannot see.
+
+What follows for every design:
+
+- a rule may ask for such a form only at a border the compiler cannot look across: a `pub` item, another file,
+  a library.  Inside one file it is worked out;
+- a diagnostic that sends a programmer to such a form is wrong where the plain program could have been
+  compiled right;
+- a library chooses these forms for its users, so that the program that uses it stays plain.
+
 ## The goals
 
 Each goal is a promise and a **Check** — something to run or observe — so progress is

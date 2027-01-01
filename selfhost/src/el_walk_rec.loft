@@ -144,6 +144,12 @@ pub fn no_walk_calls() -> WalkCalls {
   WalkCalls { valid: false, index: -1, follow: no_follow(), at: -1, calls: [] }
 }
 
+// A followed form, and the function it is a form of.
+pub struct FollowedForm {
+  pub form: integer,
+  pub of: integer
+}
+
 // A followed call that waits for its form: the function it stands in, the copy of the index, and what the copy
 // follows.
 pub struct MarkedCall {

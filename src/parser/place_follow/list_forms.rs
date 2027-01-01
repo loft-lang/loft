@@ -124,6 +124,7 @@ impl Parser {
                 insert: has('i'),
                 remove: has('r'),
                 reverse: has('v'),
+                sort: has('s'),
                 renew: has('w'),
                 again: has('a'),
             },
@@ -138,6 +139,7 @@ impl Parser {
             insert,
             remove,
             reverse,
+            sort,
             renew,
             again,
         } = e.kinds;
@@ -145,6 +147,7 @@ impl Parser {
             (insert, 'i'),
             (remove, 'r'),
             (reverse, 'v'),
+            (sort, 's'),
             (renew, 'w'),
             (again, 'a'),
             (e.ends, 'e'),
@@ -203,8 +206,9 @@ impl Parser {
             let Value::Call(op, args) = n else { return };
             if !matches!(
                 self.op_name(*op),
-                "OpInsertVector" | "OpRemoveVector" | "OpReverseVector"
-            ) {
+                "OpInsertVector" | "OpRemoveVector" | "OpReverseVector" | "OpSortVector"
+            ) && !super::sorts::is_sort(&self.data, *op)
+            {
                 return;
             }
             let place = (args.first())

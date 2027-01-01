@@ -693,6 +693,9 @@ struct Scopes<'s> {
     /// the source's release (which then skips the hook the move took) and reset by a rebind or
     /// a member write, after which the tuple holds a value of its own again.
     tuple_moved: HashMap<(u16, u16), u16>,
+    /// The tuple members the `return` being scanned copies into its record (`@FR-H-Move`): the
+    /// exit frees them without their hook.
+    tuple_returned: HashSet<(u16, u16)>,
     /// The loop depth a tuple local was first bound at: a move of it under a deeper loop moves
     /// it once per pass, which `@FR-H-Spent` refuses, and takes no per-path flag.
     tuple_depth: HashMap<u16, usize>,
@@ -1482,6 +1485,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `@FR-R-LentAnswer` — an answer inside an argument is handed up as a view where the caller
     // only reads it: decided on every body's settled IR, with every release in place.
     crate::lent_answer::rewrite_program(data, database, &fresh);
+    // `@FR-R-CopyView` — a value only read names the place another name holds it at: what a call
+    // answered out of an argument, or a plain name.
+    crate::copy_view::held_by_another::rewrite_program(data, &fresh);
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);
