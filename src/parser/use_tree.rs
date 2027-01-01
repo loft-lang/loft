@@ -242,6 +242,8 @@ impl Parser {
         swap(&mut self.auto_use_maps_of, &mut other.auto_use_maps_of);
         swap(&mut self.auto_use_maps_kept, &mut other.auto_use_maps_kept);
         swap(&mut self.resolution_inputs, &mut other.resolution_inputs);
+        // (A manifest that is read once says once what is wrong with it.)
+        swap(&mut self.manifest_errors, &mut other.manifest_errors);
         #[cfg(feature = "registry")]
         {
             swap(&mut self.auto_installed, &mut other.auto_installed);

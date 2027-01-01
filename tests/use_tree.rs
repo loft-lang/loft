@@ -100,6 +100,41 @@ fn files_that_use_each_other_are_advised_once() {
     p.advises("flat.loft", "20", &[]);
 }
 
+/// What is wrong with a manifest that the tree is the first to read is still said: here
+/// `web`'s, read to see that `server` does not declare `trig`, which answers `pulled`.
+#[test]
+fn each_manifest_says_what_is_wrong_with_it() {
+    const SERVER: &str = "[package]\nname = \"server\"\nversion = \"0.1.0\"\n[library]\nentry = \"src/server.loft\"\nnative = \"own\"\n[dependencies]\nweb = \">=0.1.0\"\n";
+    const WEB: &str = "[package]\nname = \"web\"\nversion = \"0.1.0\"\n[library]\nentry = \"src/web.loft\"\nnative = \"own\"\n";
+    let p = Project::new(
+        "manifests",
+        &[
+            ("lib/server/loft.toml", SERVER),
+            (
+                "lib/server/src/server.loft",
+                "fn main() { println(\"{\"a\".pulled()}\"); }\n",
+            ),
+            ("lib/web/loft.toml", WEB),
+            (
+                "lib/trig/loft.toml",
+                "[package]\nname = \"trig\"\nversion = \"0.1.0\"\n[triggers]\nenabled = true\n",
+            ),
+            (
+                "lib/trig/src/trig.loft",
+                "pub fn pulled(self: text) -> integer { len(self) }\n",
+            ),
+            ("lib/web/src/web.loft", "pub fn get() -> integer { 7 }\n"),
+        ],
+    );
+    for backend in ["--interpret", "--native"] {
+        let (ok, stdout, said) = p.run(backend, "lib/server/src/server.loft");
+        assert!(!ok, "[{backend}] {stdout}\n{said}");
+        for at in ["server/loft.toml:6", "web/loft.toml:6"] {
+            assert!(said.contains(at), "[{backend}] {at}:\n{said}");
+        }
+    }
+}
+
 /// The shortest circle of a larger group, which is not the one the files are read in.
 #[test]
 fn the_shortest_circle_is_written_out() {
