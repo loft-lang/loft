@@ -222,11 +222,8 @@ fn releases_target(data: &Data, body: &Value, buf: u16, target: u16) -> bool {
     body.any_node(&mut |n| {
         matches!(n, Value::Call(op, args)
         if args.first().is_some_and(|a| is_var(a, target))
-            && match args.len() {
-                1 => name(data, *op) == "OpFreeRef",
-                2 => name(data, *op) == "OpFreeRefIfDistinct" && is_var(&args[1], buf),
-                _ => false,
-            })
+            && crate::opt::writes::RECORD_FREE_OPS.contains(&name(data, *op))
+            && args[1..].iter().all(|a| is_var(a, buf)))
     })
 }
 
