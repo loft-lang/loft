@@ -19,6 +19,7 @@ use own;
 use el;
 use el_ex_base;
 use el_ir;
+use el_schema;
 use el_types;
 use el_walk_effects;
 use el_walk_places;
@@ -34,6 +35,8 @@ pub const OTHER_FILE = "a function of another file";
 pub struct PlaceAt {
   pub by_index: boolean,
   pub list: ir::Node,
+  // The row of a keyed collection, -1 for a list.
+  pub row: integer,
   pub keys: vector<ir::Node>
 }
 
@@ -87,11 +90,34 @@ pub struct FollowBody {
   pub functions: vector<KnownNumber>
 }
 
-// `at` (counted from the end of `list` where negative) names the element `index` follows.
+// What must hold at run time for a move to meet the followed place: `at` (counted from the end of `list` where
+// negative) names the element `index` follows; or, where `by_key`, `at` is the key the place was found by, `named`,
+// both of type `tp`.
 pub struct Cond {
+  pub by_key: boolean,
   pub list: ir::Node,
   pub at: ir::Node,
-  pub index: integer
+  pub index: integer,
+  pub named: ir::Node,
+  pub tp: vector<ir::TypeT>
+}
+
+fn at_cond(list: ir::Node, at: ir::Node, index: integer) -> Cond {
+  Cond { by_key: false, list: list, at: at, index: index, named: ir::NdNull, tp: [] }
+}
+
+fn key_cond(here: ir::Node, named: ir::Node, tp: ir::TypeT) -> Cond {
+  Cond { by_key: true, list: ir::NdNull, at: here, index: -1, named: named, tp: [tp] }
+}
+
+// Does one of `conds` hold a key that has to be worked out first (`hoist_keys`)?
+pub fn holds_open(conds: vector<Cond>) -> boolean {
+  for c in conds {
+    if c.by_key && !simple(c.at) {
+      return true;
+    }
+  }
+  false
 }
 
 // In the place of a function's number: one of several, none of which can reach the followed place, as they take
@@ -225,21 +251,96 @@ pub fn all_simple(l: vector<ir::Node>) -> boolean {
 }
 
 // A key known here that a form's name can spell.
-fn known_key(v: ir::Node) -> boolean {
+pub fn known_key(v: ir::Node) -> boolean {
   u = el_ir::unspan(v);
   literal(u) && !(u is NdFloat) && !(u is NdSingle)
 }
 
-fn same_nodes(a: vector<ir::Node>, b: vector<ir::Node>) -> boolean {
-  if len(a) != len(b) {
-    return false;
+// The row of the collection a keyed read `args` looks in; -1 for none.
+pub fn row_of(args: vector<ir::Node>) -> integer {
+  match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 }
+}
+
+// The types of the keys of the collection of row `row`, as a variable holds them; empty where its records are not a
+// struct's.
+pub fn key_types(e: el::El, row: integer) -> vector<ir::TypeT> {
+  none: vector<ir::TypeT> = [];
+  if row < 0 || row >= len(e.b.types) {
+    return none;
   }
-  for x in a {
-    if !el_walk_places::nodes_equal_unspanned(x, b[x#index]!) {
-      return false;
+  content = -1;
+  nrs: vector<integer> = [];
+  match e.b.types[row]!.parts[0] ?? ir::PtBase {
+    PtHash { content: hc, fields } => { content = hc; nrs = fields; },
+    PtRadix { content: rc, fields } => { content = rc; nrs = fields; },
+    PtTrie { content: tc, key } => { content = tc; nrs = [key]; },
+    PtSorted { content: sc, keys } => { content = sc; nrs = [for k in keys { k.nr }]; },
+    PtOrdered { content: oc, keys } => { content = oc; nrs = [for k in keys { k.nr }]; },
+    PtIndex { content: ic, keys } => { content = ic; nrs = [for k in keys { k.nr }]; },
+    _ => return none
+  }
+  // The record a `T?` element holds.
+  owner = el_schema::key_owner(e, content);
+  members = el_schema::struct_fields(e, owner);
+  of = -1;
+  for d in e.b.data.definitions {
+    if d.def_type == el::DT_STRUCT && d.known_type == owner {
+      of = d#index;
+      break;
     }
   }
-  true
+  if of < 0 {
+    return none;
+  }
+  out: vector<ir::TypeT> = [];
+  for nr in nrs {
+    at = el_ex_base::attr_nr(el::def(e, of), members[nr]?.name ?? "");
+    if at < 0 {
+      return none;
+    }
+    tp = el_types::base(el::def(e, of).attributes[at]!.typedef[0] ?? ir::TyVoid);
+    held = match tp {
+      TyInteger => ir::TyInteger { spec: el_ex_base::wide_spec() },
+      TyText => el_types::without_deps(tp),
+      TyFloat => tp,
+      TySingle => tp,
+      TyBoolean => tp,
+      TyCharacter => tp,
+      TyEnum { is_ref } => if is_ref { ir::TyVoid } else { tp },
+      _ => ir::TyVoid
+    };
+    if held is TyVoid {
+      return none;
+    }
+    out += [held];
+  }
+  out
+}
+
+// A key of a followed place that a form's name does not spell: key `nth` of level `level`, of type `tp`.  It arrives
+// behind the indices.
+pub struct OpenKey {
+  pub level: integer,
+  pub nth: integer,
+  pub key: ir::Node,
+  pub tp: ir::TypeT
+}
+
+// The open keys of `levels` from `from` on, `level` counted from there.
+pub fn open_keys(e: el::El, levels: vector<el_walk_rec::FollowLevel>, from: integer) -> vector<OpenKey> {
+  out: vector<OpenKey> = [];
+  for l in levels {
+    if l#index < from || known_keys(l.keys) {
+      continue;
+    }
+    types = key_types(e, l.row);
+    for k in l.keys {
+      if k#index < len(types) && !known_key(k) {
+        out += [OpenKey { level: l#index - from, nth: k#index, key: k, tp: types[k#index]! }];
+      }
+    }
+  }
+  out
 }
 
 pub fn op_name(e: el::El, d: integer) -> text {
@@ -316,15 +417,15 @@ fn element_reads(e: el::El, n: ir::Node, out: &vector<PlaceAt>) {
       element_reads(e, args[0]!, out);
       nm = op_name(e, def_nr);
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3 {
-        out += [PlaceAt { by_index: true, list: args[0]!, keys: [el_ir::unspan(args[2]!)] }];
+        out += [PlaceAt { by_index: true, list: args[0]!, row: -1, keys: [el_ir::unspan(args[2]!)] }];
       } else if (nm == "OpVectorRef" || nm == "OpVectorRefNullable") && len(args) == 2 {
-        out += [PlaceAt { by_index: true, list: args[0]!, keys: [el_ir::unspan(args[1]!)] }];
+        out += [PlaceAt { by_index: true, list: args[0]!, row: -1, keys: [el_ir::unspan(args[1]!)] }];
       } else if nm == "OpGetRecord" {
         keys: vector<ir::Node> = [];
         for k in 3..len(args) {
           keys += [el_ir::unspan(args[k]!)];
         }
-        out += [PlaceAt { by_index: false, list: args[0]!, keys: keys }];
+        out += [PlaceAt { by_index: false, list: args[0]!, row: row_of(args), keys: keys }];
       }
     },
     _ => {}
@@ -500,14 +601,29 @@ fn meet(e: el::El, p: IndexedPlace, follow: el_walk_rec::FollowPlace, body: Foll
       at = p.at[i]!;
       if at.by_index && level.index >= 0 && simple(at.keys[0]!) {
         if match at.keys[0]! { NdVar { n } => n != level.index, _ => true } {
-          conds += [Cond { list: at.list, at: at.keys[0]!, index: level.index }];
+          conds += [at_cond(at.list, at.keys[0]!, level.index)];
         }
-      } else if !at.by_index && level.index < 0 {
-        known = known_keys(at.keys) && known_keys(level.keys);
-        if !same_nodes(at.keys, level.keys) && known {
-          return apart();
+      } else if !at.by_index && level.index < 0 && len(at.keys) == len(level.keys) {
+        types: vector<ir::TypeT> = [];
+        for here in at.keys {
+          n = here#index;
+          wanted = level.keys[n]!;
+          if known_key(here) && known_key(wanted) {
+            if !el_walk_places::nodes_equal_unspanned(here, wanted) {
+              return apart();
+            }
+            continue;
+          }
+          // Which of them is the same is asked beside the move.
+          if len(types) == 0 {
+            types = key_types(e, at.row);
+          }
+          if n < len(types) {
+            conds += [key_cond(here, wanted, types[n]!)];
+          } else {
+            unsure = true;
+          }
         }
-        unsure = unsure || !known;
       } else {
         unsure = true;
       }
@@ -987,6 +1103,9 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
       return stops("an argument by an unknown name");
     }
     if m.kind == HOLDS {
+      if holds_open(m.conds) && !all_simple(args[0..i]) {
+        return stops("a key behind another argument");
+      }
       below(follow, params[i] ?? i, m.steps, [], m.conds, handed);
     }
   }
@@ -1075,7 +1194,7 @@ pub fn spelled(h: Handed) -> text {
   out
 }
 
-// A key in a form's name; one whose value is not known here is `x`, as no move is judged by it.
+// A key in a form's name; one whose value is not known here is `x`, and arrives in a parameter.
 fn spelled_key(key: ir::Node) -> text {
   match el_ir::unspan(key) {
     NdInt { n } => "_{n}",
@@ -1249,6 +1368,12 @@ fn holds_as_written(conds: vector<Cond>, follow: el_walk_rec::FollowPlace, body:
     if at == null {
       return false;
     }
+    if c.by_key {
+      if number_of(body, c.named) != at {
+        return false;
+      }
+      continue;
+    }
     found = false;
     for l in follow.levels {
       if l.index == c.index {
@@ -1384,6 +1509,12 @@ pub fn callee_effect(e: el::El, d: integer, given: Given, handed: vector<Handed>
       if under.levels[l]!.index >= 0 {
         under.levels[l]!.index = 65534 - l;
       }
+      // A key its name does not spell arrives in a parameter too.
+      for k in 0..len(under.levels[l]!.keys) {
+        if !known_key(under.levels[l]!.keys[k]!) {
+          under.levels[l]!.keys[k] = ir::NdVar { n: 64535 - 50 * l - k };
+        }
+      }
     }
     key = "{d} {h.param} {under.steps} {under.levels} {given.functions}";
     if seen.contains(key) {
@@ -1474,9 +1605,9 @@ pub fn follow_of(e: el::El, f: ir::Function, place: ir::Node, body: FollowBody) 
     if at.by_index {
       counted = true;
       wrote = match at.keys[0]! { NdInt { n } => n, _ => null };
-      levels += [el_walk_rec::FollowLevel { pos: s#index, index: 65534 - len(levels), keys: [], is_written: wrote != null, written: wrote ?? 0 }];
+      levels += [el_walk_rec::FollowLevel { pos: s#index, index: 65534 - len(levels), keys: [], row: -1, is_written: wrote != null, written: wrote ?? 0 }];
     } else {
-      levels += [el_walk_rec::FollowLevel { pos: s#index, index: -1, keys: at.keys, is_written: false, written: 0 }];
+      levels += [el_walk_rec::FollowLevel { pos: s#index, index: -1, keys: at.keys, row: at.row, is_written: false, written: 0 }];
     }
   }
   if !counted {

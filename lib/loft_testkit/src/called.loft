@@ -101,7 +101,7 @@ fn cases_of(name: text) -> vector<Case> {
 
 // Does the line `got` say what `want` holds?
 fn line_holds(got: text, want: text) -> boolean {
-  parts = want.split_text("%%");
+  parts = want.split("%%");
   if len(parts) < 2 { return said::same_line(got, want); }
   at = 0;
   for p in parts {
@@ -215,7 +215,7 @@ fn root() -> text { source_dir().dir().dir() }
 
 fn with_digests(body: text, d: text) -> text {
   out = "";
-  parts = body.split_text("<sha256 ");
+  parts = body.split("<sha256 ");
   for part in parts {
     if part#index == 0 { out += part; continue; }
     end = part.find(">") ?? return body;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 — the compiled standard-library bodies that work on RECORDS (`src/c/bodies.rs`,
-// compiled into the C runtime shim): `split` and `split_text` fill the vector the caller's
+// compiled into the C runtime shim): both forms of `split` fill the vector the caller's
 // destination names, `join` reads one.  Each is called through the runner's stack as
 // the bytecode's call leaves it, on a program's own type table, and answers what this
 // program's own call of the same function answers.  Such a body does not answer before the
@@ -77,8 +77,8 @@ fn split_compiled(s: const Machine, t: text, sep: character) -> vector<text>? {
   out
 }
 
-fn split_text_compiled(s: const Machine, t: text, sep: text) -> vector<text>? {
-  e = crt::body_find("loft_shared_t_4text_split_text");
+fn split_by_text_compiled(s: const Machine, t: text, sep: text) -> vector<text>? {
+  e = crt::body_find("loft_shared_t_9text#text_split");
   crt::set_slot_arg(s.stk, BASE, t);
   crt::set_slot_arg(s.stk, BASE + 16, sep);
   crt::set_slot_ref(s.stk, BASE + 32, 65535, 0, 0);
@@ -86,7 +86,7 @@ fn split_text_compiled(s: const Machine, t: text, sep: text) -> vector<text>? {
   if top < 0 {
     return null;
   }
-  assert(top == BASE + 16, "split_text leaves one reference: top {top}");
+  assert(top == BASE + 16, "split by a text leaves one reference: top {top}");
   out = texts_at(s, BASE);
   drop_at(s, BASE);
   out
@@ -170,9 +170,9 @@ fn test_the_compiled_splits_answer_what_the_loft_bodies_answer() {
       n += 1;
     }
     for sep in [",", ",,", "", "b,", "é"] {
-      got = split_text_compiled(s, t, sep);
-      assert(got != null, "split_text({t}, {sep}) answers");
-      assert("{got}" == "{t.split_text(sep)}", "split_text({t}, {sep}): compiled {got}, loft {t.split_text(sep)}");
+      got = split_by_text_compiled(s, t, sep);
+      assert(got != null, "split({t}, \"{sep}\") answers");
+      assert("{got}" == "{t.split(sep)}", "split({t}, \"{sep}\"): compiled {got}, loft {t.split(sep)}");
       n += 1;
     }
   }

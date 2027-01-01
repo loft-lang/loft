@@ -3027,7 +3027,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 self.lexer,
                 Level::Error,
                 "Invalid index type {} on vector{cure}",
-                index_t.show(&self.data, &self.vars)
+                index_t.source_name(&self.data)
             );
         }
         // Linked structs: array stores 4-byte record pointers → OpVectorRef dereferences correctly.

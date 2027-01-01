@@ -228,6 +228,7 @@ impl Parser {
                         pos,
                         index: Some(u16::MAX - 1),
                         keys: Vec::new(),
+                        row: u16::MAX,
                         written: None,
                     }],
                 },

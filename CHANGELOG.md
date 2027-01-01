@@ -32,6 +32,11 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A whole division that becomes a float warns.**  `half: float = 7 / 2` gives 3: the fraction is gone before the
+number is a float.  Such a `/` is now told (`fraction-lost`), also as an argument, a field, a return value or beside a
+float.  Write `7 as float / 2` to keep the fraction, or `(7 / 2) as float` where the whole number is meant.  No answer
+changes (#3676).
+
 **A calculation with a type variable is refused in `field op= x` too.**  `fn f<T>(q: Bag<T>, x: T) { q.n += x; }` was
 accepted, and `q.n = q.n + x` was refused, because `T` may be a type without a `+`.  Both are refused now.  Write the
 bound that has the operator, `<T: Addable>`, or take the type itself: `x: integer` (loft#3664).
@@ -306,7 +311,8 @@ value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> inte
 **A write follows its element when the right side moves the list.**  In `v[1].n = f(v)`, with `f` inserting a record
 in front, the write landed in the record that stood at position 1 afterwards; it goes to the record that
 stood there when the line began.  `v[1] = f(v)`, `v[1].n += f(v)` and `v[1].l.insert(0, f(v))` go the same way,
-for a removal, a reverse and an insert, in the line itself or in the functions it calls.  Where the right side
+for a removal, a reverse and an insert, in the line itself or in the functions it calls.  It does not
+matter how the function got the list: a parameter, a local a call filled, the name of a `for`, a link.  Where the right side
 removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
 an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
 1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
@@ -1171,6 +1177,9 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 `..=0 => "at most zero"`, for numbers, decimals and characters, also in a field, a tuple and a list element.  No such range
 takes a null, and a number still needs its `_` arm (loft#3666).
 
+**`split` takes a text as its separator.**  `"a, b".split(", ")` gives `a` and `b`; a character still works as it
+did.  `split_text` is the older name of the same and keeps working (#3672).
+
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
 With `over: true` the new file takes the place of the old one by the rename of the operating system.
@@ -1335,13 +1344,6 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
-**A link can name a place below an element read with `!`.**  `r = &e.ds[0]!.c[1]!` and `n = &e.ds[0]!.id` were refused as
-"not an addressable operand"; they link the field, and stop the program where the element is missing (loft#3532).
-
-**A function that answers a place read with `!` answers that place.**  With
-`fn second(h: H) -> &integer { h.l[1]! }`, `second(h) = 9` wrote into another field of `h`; it writes the element now, as
-without the `!`.  The same holds for a text, a float, a field of `h.r[i]!` and `h.o!` (loft#3580).
-
 **A call to a library on a server that holds another layout of its types runs in the program.**  Loft warned that the
 call runs in-process, and then stopped with a panic.  `LOFT_REQUIRE_PLACEMENT=1` refuses the program (loft#3608).
 
@@ -1355,6 +1357,11 @@ the element behind the new one, and a second `insert` stopped the program (#3696
 A closure that ends in the name of a list a call filled no longer loses a list at every call.  `fn() -> vector<integer> {
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
+
+A write to an element of a list behind a key goes to the element it named, whatever form the key has.
+`g.nums[4]!.items[0]!.n = num(g, 4)`, where `num` inserts at `g.nums[i]!.items`, wrote to the element that had arrived at
+0 unless both keys were the same literal.  It holds for a key in a variable, a computed one, a text, an enum or any other
+key type, a compound key, and keys at two levels; a move of the list under another key changes nothing (#3690).
 
 A tuple written into a list goes whole to the element its index named, also where making one of its members moves that
 list.  `v.pairs[0] = (add_in_front(v), 7)` wrote both members to the element that had arrived at 0, or one member there
@@ -1391,6 +1398,17 @@ when `T` was `text` (#3658).
 **A name whose block ended takes any type again, also when it was written with one.**  After `{ v: integer = 1; }` a
 `v = "a"` in a later block was refused with *"Variable 'v' cannot change type"*, and so was a list of another kind.  The
 later one is a variable of its own, as it was already for a name bound without a type (loft#3661).
+
+**A link can name a place below an element read with `!`.**  `r = &e.ds[0]!.c[1]!` and `n = &e.ds[0]!.id` were refused as
+"not an addressable operand"; they link the field, and stop the program where the element is missing (loft#3532).
+
+**A function can answer a field behind an optional field.**  `fn one(h: H) -> &integer { h.one!.v }` was refused as "a
+temporary or computed value", with the `!` and without it; it answers the field.  Where the optional field is missing and no
+`!` stands there, a read gives null and a write goes nowhere, as for a missing element (loft#3697).
+
+**A function that answers a place read with `!` answers that place.**  With
+`fn second(h: H) -> &integer { h.l[1]! }`, `second(h) = 9` wrote into another field of `h`; it writes the element now, as
+without the `!`.  The same holds for a text, a float, a field of `h.r[i]!` and `h.o!` (loft#3580).
 
 **A `for` directly over a `filter` or `map` reads items that are tuples.**  `for t in v.filter(|y| { y.1 > 0 })` over
 a list of tuples stopped in a panic or gave garbage, with `--native` the program was refused, and the same held for a

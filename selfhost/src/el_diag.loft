@@ -2735,7 +2735,7 @@ fn method_receiver(key: text, name: text) -> text {
   #decreases size(key) - i
   while i < size(key) && (key[i] ?? 'x').is_numeric() { i += 1; }
   n = key[2..i] as integer? ?? 0;
-  if n > 0 && i + n < size(key) && key[i + n..] == "_{name}" { key[i..i + n] } else { "" }
+  if n > 0 && i + n < size(key) && key[i + n..] == "_{name}" { key[i..i + n].split('#')[0] ?? "" } else { "" }
 }
 
 pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) {
