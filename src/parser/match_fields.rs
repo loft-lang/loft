@@ -829,10 +829,6 @@ impl Parser {
 
     /// Parse a match pattern literal (integer, float, text, boolean) and optionally
     /// a range suffix `..` or `..=`. Returns the pattern Value and its type.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one literal grammar: each literal kind and its optional range suffix share the type check and the diagnostics"
-    )]
     fn parse_match_pattern(&mut self, subject_type: &Type, subject_var: u16) -> (Value, Type) {
         // `@FR-P-Range` — `..hi` and `..=hi`: every value up to the end, an absent one not among
         // them (a null orders below every value).

@@ -15,7 +15,8 @@
 // The callee writes none of the records its parameters reach.  The caller only reads the answer
 // and the locals that view it, and from the call to the last of those reads nothing it runs can
 // write, move or free a record the answer holds: asked of what the operands' types can hold, as
-// `@FR-R-CopyView` asks it, and of what a called function writes through its parameters.
+// `@FR-R-CopyView` asks it, and of what a called function writes through its parameters.  A part of
+// such a record written under a name of its own (`x = &h.one.k; x = 9`) is asked by that name.
 //
 // A body that builds its list of parts of its argument answers links to them (`scope_lent_parts`),
 // admitted here by the same questions.
@@ -298,7 +299,7 @@ fn only_read(b: ir::Bundle, d_nr: integer, f: ir::Function, code: ir::Node, c: F
     return "a read of it lies outside the block";
   }
   kept = kept_by(f, roots);
-  at = Ground { rd: answered(b, c.callee), views: views, kept: kept, buffers: [for a in b.data.definitions[d_nr]!.attributes if a.hidden { a#index }] };
+  at = Ground { rd: answered(b, c.callee), views: views, kept: kept, buffers: [for a in b.data.definitions[d_nr]!.attributes if a.hidden { scope_fn::var(f, a.name) }] };
   for s in range {
     why = disturbs(b, f, k, s, at, buffer);
     if why != "" {

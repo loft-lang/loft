@@ -16,7 +16,8 @@
 //! The callee writes none of the records its parameters reach.  The caller only reads the answer
 //! and the locals that view it, and from the call to the last of those reads nothing it runs can
 //! write, move or free a record the answer holds: asked of what the operands' types can hold, as
-//! `@FR-R-CopyView` asks it, and of what a called function writes through its parameters.
+//! `@FR-R-CopyView` asks it, and of what a called function writes through its parameters.  A part
+//! of such a record written under a name of its own (`x = &h.one.k; x = 9`) is asked by that name.
 //!
 //! Decided after every body is settled, on the final IR.  `LOFT_NO_LENT_ANSWER=1` keeps every
 //! copy; `LOFT_TRACE_LENT_ANSWER=1` names each call lent and each one that keeps its copy, with
@@ -697,9 +698,10 @@ struct PartsWritten<'a> {
 }
 
 fn hidden_parameters(data: &Data, f: u32) -> HashSet<u16> {
-    let all = data.def(f).attributes().iter().enumerate();
-    all.filter(|(_, a)| a.hidden)
-        .map(|(i, _)| i as u16)
+    let vars = data.body(f).variables();
+    let all = data.def(f).attributes().iter();
+    all.filter(|a| a.hidden)
+        .map(|a| vars.var(a.var_name()))
         .collect()
 }
 
@@ -751,9 +753,8 @@ impl PartsWritten<'_> {
         if links_a_place(&p.typedef) {
             return !self.own_place(a);
         }
-        !is_scalar(&p.typedef)
-            && !(loft_fn && reads_parameter(self.data, op, i))
-            && self.names_a_part(a)
+        let read = is_scalar(&p.typedef) || loft_fn && reads_parameter(self.data, op, i);
+        !read && self.names_a_part(a)
     }
 
     /// Is `a` a local's own place, which a `&` parameter may write?
