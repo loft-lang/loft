@@ -7496,6 +7496,10 @@ fn main() {
     // loft#665 piece 3 — render an internal panic as a loft diagnostic pointing at
     // the user's source, then fall through to the normal Rust report.
     loft::crash_report::install_panic_hook();
+    if let Some(wrong) = loft::const_off::problem() {
+        eprintln!("loft: {wrong}");
+        std::process::exit(1);
+    }
     // Arm the execution-timeout watchdog from `LOFT_TIMEOUT=<secs>` BEFORE parsing
     // argv.  An explicit `--timeout` later in argv re-arms (idempotent), with the env
     // value as the floor.  Must call this binary's `loft::timeout` module so the

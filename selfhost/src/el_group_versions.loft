@@ -8,6 +8,7 @@
 // write in it keeps the other members right by the rules a written link has.  One version for each
 // function and field in a file that calls it, made after the last pass over the bodies, when every signature is final; a
 // version's own calls ask for theirs in turn.  Part of the parser (`@I58`).
+use const_off;
 use syntax::*;
 use ir;
 use el;
@@ -401,17 +402,19 @@ fn written_as(e: el::El, d: integer) -> integer {
   name = ir::source_name_of_key(def.name);
   for n in e.p.nodes {
     match n {
-      SFn { name: fname, ret, ret_const, ret_amp, body } => if fname == name && body != null {
+      SFn { name: fname, ret, body } => if fname == name && body != null {
         after = if ret != null {
           match e.p.nodes[ret!] {
             STy { at } => at,
             STyFn { at } => at,
             STyTuple { at } => at,
             _ => 0
-          } - 1 - (if ret_const { 1 } else { 0 }) - (if ret_amp { 1 } else { 0 })
+          } - 1
         } else {
           match e.p.nodes[body!] { SBlock { at } => at, _ => 0 }
         };
+        // Before the type stand the arrow and what is written between the two (`const`, `&`).
+        for _ in 0..2 { if ret != null && !(e.p.src[after] is Arrow) { after -= 1; } }
         p = el::pos_at(e, after);
         if p.line == def.position.line && p.pos == def.position.pos {
           return n#index;
@@ -438,6 +441,7 @@ fn enter_file(e: el::El, d: integer) -> boolean {
   if syntax::parse_file(p) == null {
     return false;
   }
+  const_off::take_out(p, path);
   e.p = p;
   e.file = path;
   e.lines = src.split('\n');
