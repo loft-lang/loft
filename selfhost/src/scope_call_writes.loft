@@ -559,8 +559,19 @@ pub fn told_params(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_
 // The locals of `code` that name a place, and that it can tell from a copy of it with nothing
 // written, here or in a function it calls.
 pub fn told_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
-  memo_ready(b, cw_done, cw_mask);
-  tells_copy::told_locals(b, code, f, cw_mask, 3 * (len(cw_mask) / 4))
+  names = tells_copy::names_of_places(b, f);
+  if len(names) == 0 {
+    return [];
+  }
+  told = tells_copy::told_by(b, code, f);
+  // The memo is of the whole program, so it is filled only where a callee can matter.  Filled
+  // already, it is asked: a function made since counts as telling.
+  nd = len(cw_mask) / 4;
+  if nd == 0 || cw_done[nd]! || tells_copy::callees_matter(b, f, names, told, nd) {
+    memo_ready(b, cw_done, cw_mask);
+    tells_copy::add_callees(b, told, cw_mask, 3 * nd);
+  }
+  tells_copy::told_among(b, f, names, told)
 }
 
 // Fills a memo that is not filled yet: what each function writes and hands to value calls, closed
