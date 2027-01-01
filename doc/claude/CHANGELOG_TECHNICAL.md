@@ -46,6 +46,13 @@ goes through a `!`, a `?` or the pick of a slot that may be absent.  The indices
 the value on the element those temps name (`presence_test`), and the place is found again behind the value, as the value
 may move the list.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.
 
+### The slot an insert opens for a tuple is set to its defaults (loft#3696)
+
+Both halves.  `insert_at` handed `OpInsertVector` the row `type_info` has, and a tuple has none there, so
+`insert_vector_element` left the slot as the move had left it: the bytes of the element now one further on.  A hash
+written over them (`OpReplaceKeyed`) released that element's hash.  The row is `append_elem_tp`'s, the one an append of
+the same tuple uses.
+
 ### The call a one-line lambda opens with fills its buffer (loft#3692)
 
 `(O-Buffer)`, both halves.  The buffer's clear on entry is wrapped around the body's first statement, so where that

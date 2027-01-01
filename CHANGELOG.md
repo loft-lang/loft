@@ -1297,6 +1297,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+`insert` of a tuple that holds a hash leaves the elements it moves as they are.  `d.insert(0, (2, h))` emptied the hash of
+the element behind the new one, and a second `insert` stopped the program (#3696).
+
 A closure that ends in the name of a list a call filled no longer loses a list at every call.  `fn() -> vector<integer> {
 r = f(3); r }` on one line kept one list per call until the memory limit stopped the program; so did a function that
 fills such a list twice with a statement between (`r = f(3); n = len(r); r = f(n); r`) (#3692).
