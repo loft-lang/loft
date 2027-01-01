@@ -228,6 +228,16 @@ class CutOff(unittest.TestCase):
         self.assertEqual(said, ["FAIL c.loft::t — assertion failed: 1 of the 2 of calls_x differ: one",
                                 "== one: --native p.loft: exit 1, not 0", "said:", "no clang", "not:", "ok"])
 
+    def test_a_held_call_keeps_the_lines_that_are_said_twice(self):
+        text = "FAIL t\n== one: p.loft\nsaid:\nfree 1\nfree 1\nnot:\nfree 1\n"
+        lil_check.SAID.begin()
+        for _ in range(2):
+            lil_check.SAID.note("interpreter", 1, text, "")
+        self.assertEqual(lil_check.SAID.lines(), [f"interpreter: {x}" for x in text.splitlines()])
+        cut = lil_check.SAID.told("== one: p.loft\n" + "free 1\n" * 60)
+        self.assertEqual(len(cut), lil_check.SAID.HELD + 1)
+        self.assertEqual(cut[-1], "… cut here, 21 more lines")
+
     def test_the_table_of_steps_is_there_while_the_run_goes_on(self):
         steps = lil_check.step_timings
         with tempfile.TemporaryDirectory() as d, mock.patch.object(steps, "_ON", True), \
