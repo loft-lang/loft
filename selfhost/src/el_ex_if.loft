@@ -16,6 +16,7 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
+use el_fraction;
 use frame;
 use el_length;
 use el_par;
@@ -1769,14 +1770,23 @@ pub fn widen_numeric_code(e: el::El, vars: el_vars::Vars, code: ir::Node, from_t
   if !((fb is TyInteger && (tb is TyFloat || tb is TySingle)) || (fb is TyCharacter && tb is TyInteger) || (fb is TySingle && tb is TyFloat)) {
     return code;
   }
+  // (`Parser::convert` is handed the arm whole.)
+  if fb is TyInteger { el_fraction::lost(e, if tb is TyFloat { "OpConvFloatFromInt" } else { "OpConvSingleFromInt" }, code); }
+  widen_within(e, vars, code, from_tp, target)
+}
+
+fn widen_within(e: el::El, vars: el_vars::Vars, code: ir::Node, from_tp: ir::TypeT, target: ir::TypeT) -> ir::Node {
+  if el_ir::is_null(code) || ends_in_halt(e, code) {
+    return code;
+  }
   match code {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: widen_numeric_code(e, vars, inner, from_tp, target) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: widen_numeric_code(e, vars, t, from_tp, target), f: widen_numeric_code(e, vars, f, from_tp, target) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: widen_within(e, vars, inner, from_tp, target) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: widen_within(e, vars, t, from_tp, target), f: widen_within(e, vars, f, from_tp, target) },
     NdBlock { block } => {
       bl = block[0];
       if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
-        bl.operators[-1] = widen_numeric_code(e, vars, bl.operators[-1]!, from_tp, target);
-        bl.result = [if (from_tp is TyOptional) || (target is TyOptional) { target } else { tb }];
+        bl.operators[-1] = widen_within(e, vars, bl.operators[-1]!, from_tp, target);
+        bl.result = [if (from_tp is TyOptional) || (target is TyOptional) { target } else { el_types::base(target) }];
         return ir::NdBlock { block: [bl] };
       }
       code

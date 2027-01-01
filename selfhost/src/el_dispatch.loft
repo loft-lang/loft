@@ -426,6 +426,13 @@ pub fn own_set(e: el::El, name: text) -> integer {
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC { set } else { -1 }
 }
 
+// The overload set a call of the bare `name` chooses from, or -1: the program's own, else the standard library's, whose
+// sets are in every scope (`Data::has_overload_set`).
+pub fn scope_set(e: el::El, name: text) -> integer {
+  own = own_set(e, name);
+  if own >= 0 || el::source_nr(e, e.source, name) >= 0 { own } else { source_set(e, el::STD_SOURCE, name) }
+}
+
 // `Data::add_fn`'s `Disp-Key` arm: the key a free definition `key` of `name` is registered under.
 // The first pass makes the set when a definition of this program already holds `key` with another
 // spelling (`admit_overload_set`): the dispatcher is made, the incumbent moved to its own full key
@@ -455,13 +462,15 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
     return key;
   }
   set = own_set(e, name);
-  if set < 0 && e.first_pass && el::def_nr(e, name) >= 0 && el::def(e, el::def_nr(e, name)).def_type == el::DT_DYNAMIC {
-    lib_set = el::def_nr(e, name);
+  // (A set this source imported is bound here, and may have been joined by its own definitions already.)
+  lib_set = if set >= 0 && el::def(e, set).source != e.source { set } else if set < 0 { el::def_nr(e, name) } else { -1 };
+  if e.first_pass && lib_set >= 0 && el::def(e, lib_set).def_type == el::DT_DYNAMIC {
     full_chk = full_spelling(e, types);
     if full_chk != "" || len(types) == 0 {
       for la in el::def(e, lib_set).attributes {
         if la.name == full_chk {
           prev_d = match la.typedef[0] ?? ir::TyVoid { TyRoutine { n: r_nr } => r_nr, _ => lib_set };
+          if el::def(e, prev_d).source == e.source { continue; }
           ppos = el::def(e, prev_d).position;
           diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "Cannot redefine '{name}' (already defined at {ppos.file}:{ppos.line}:{ppos.pos})", pos.file, pos.line, pos.pos);
           return "";
@@ -888,7 +897,7 @@ fn sorted_groups(groups: vector<LatticeGroup>) -> vector<LatticeGroup> {
 // receiver spelling when it is that receiver's own method, else by its full spelling.  A free
 // incumbent moves to its full key, which this port reaches only through `definition_key`:
 // refused by name here.
-fn admit_overload_set(e: el::El, name: text, incumbent: integer, pos: ir::Position) {
+pub fn admit_overload_set(e: el::El, name: text, incumbent: integer, pos: ir::Position) {
   set = el::def_nr(e, name);
   if set < 0 {
     set = el::add_def(e, name, pos, el::DT_DYNAMIC);

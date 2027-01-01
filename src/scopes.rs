@@ -1633,8 +1633,9 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     // hwm) covers all slots, so there are no per-block reserves.
     let result = {
         let aliases = crate::slot_alias::range_slot_aliases(data, d_nr);
+        let apart = crate::gen_facts::stopped_slots(data, d_nr);
         let d_body = &data.bodies[d_nr as usize];
-        crate::variables::assign_slots_v2(&d_body.variables, local_start, &aliases)
+        crate::variables::assign_slots_v2(&d_body.variables, local_start, &aliases, &apart)
     };
     if result.frame_end > data.limits.frame {
         data.frame_too_large(d_nr);

@@ -24,6 +24,7 @@ use scope_pure_reuse;
 use scope_view_walk;
 use opt_vr_disturb;
 use ir_param_value_copy;
+use post_scope_lost_parameter;
 use scope_capture_keep;
 use vp_census;
 use written_params::(def_name, is_proj_op, is_write_first_arg, place_root, arg_roots, callee_written_params, new_memo, WrittenParamsMemo);
@@ -2020,6 +2021,15 @@ fn print_accesses(fn_name: text, f: ir::Function, acc: const vector<ReadWrite>) 
   }
 }
 
+// `lost-write` for a value-struct, `text` or tuple parameter (`kind`) that is written and never read.
+fn report_lost_parameter(e: el::El, f: ir::Function, param: integer, kind: text, vpos: vector<VarDeclPos>, def: ir::Definition, def_file: text) {
+  pnm = scope_fn::written_name(f, param);
+  ppos = lookup_var_pos(vpos, pnm, def.position);
+  pmsg = "'{pnm}' is written but never read — the write is LOST. A {kind} parameter is the argument's value, so the write stays in this function and the caller's value does not change.";
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", pmsg, def_file, ppos.a, ppos.b);
+  diagnostics::fix_last(e.diags, "declare the parameter `&`: `{pnm}: &…`", "the write is meant to reach the caller's `{pnm}`", "reference · @F21");
+}
+
 fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integer, walker: scope_view_walk::VWCache, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: WrittenParamsMemo) {
   dumps = env_variable("LOFT_DUMP_READS") != null;
   nd = len(b.data.definitions);
@@ -2039,15 +2049,14 @@ fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integ
     if dumps { print_accesses(def.name, f, raw); }
     acc = with_view_groups(b, body, f, mat, raw);
     vpos = collect_fn_var_positions(e, tree, def.name, def.position);
+    for w in post_scope_lost_parameter::lost_writes(b, body, f) {
+      report_lost_parameter(e, f, w.param, w.kind, vpos, def, def_file);
+    }
     for v in 0..n {
       param = ir_param_value_copy::param_copy_of(b, f, v);
       if param >= 0 {
         if acc[v]!.reads == 0 && acc[v]!.writes > 0 {
-          pnm = scope_fn::written_name(f, param);
-          ppos = lookup_var_pos(vpos, pnm, def.position);
-          pmsg = "'{pnm}' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change.";
-          diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", pmsg, def_file, ppos.a, ppos.b);
-          diagnostics::fix_last(e.diags, "declare the parameter `&`: `{pnm}: &…`", "the write is meant to reach the caller's `{pnm}`", "reference · @F21");
+          report_lost_parameter(e, f, param, "value-struct", vpos, def, def_file);
         }
         continue;
       }

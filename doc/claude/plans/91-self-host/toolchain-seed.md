@@ -150,6 +150,32 @@ defects cured, `selfhost/front/cgen.loft` builds end-to-end through loft-in-loft
 | `S2` corpus parity (`cgen_self` vs Rust-built `cgen`, plus `cc` + run) | 10 programs (`01-integers`, `05-enums`, `06-structs`, `09-lambdas`, `11-vectors`, `1001-any-all-count-if-closure-predicate`, `1026-generic-discharged-null-return`, `Slice-Value`, `H-Stride`, `F-Ret`) | `~68 s` total | `< 200 MiB` | **10 / 10 byte-for-byte identical (`0` differing bytes), all 10 compile & run (`rc=0`)** |
 | **`C(S2) = C(S1)` self-emit fixpoint** | `cgen_self --ship cgen.closed.store` (`507.5 s`, `3,460.4 MiB`) vs Rust-built `cgen --ship cgen.closed.store` (`376.3 s`, `3,407.4 MiB`) | `507.5 s` vs `376.3 s` | `3,460.4 MiB` vs `3,407.4 MiB` | **Byte-for-byte identical: `1,065,196` lines, `51,967,851` bytes (`0` differing bytes)** |
 
+#### Per-stage peak RSS and memory holders across the four tools (semantics build without `--ship`, 8 GiB cap)
+
+Measured per stage on the decoupled check tools (without `--ship`, `LOFT_C_UNITS=1` for `cgen`):
+
+| Program compiled | Reachable modules (source size) | `lil_elab` peak RSS (wall) | `lil_middle --close` peak RSS (wall) | `cgen` peak RSS (wall) |
+|---|---|---|---|---|
+| `cgen` (`selfhost/front/cgen.loft`) | `161` modules (`3.77 MiB`) | `2,988.3 MiB` (`455.0 s`, `rc=0`) | `6,972.7 MiB` (`927.6 s`, `rc=0`) | `4,133.5 MiB` (`470.3 s`, `rc=0`) |
+| `lil_vm` (`selfhost/bench/lil_vm.loft`) | `296` modules (`8.61 MiB`) | `6,318.6 MiB` (`1,014.0 s`, `rc=4` at `scope_loop_names::rename_all`) | `1,036.2 MiB` in `scope_check` (`>1,800 s` before `close_program_live`) | `4,652.3 MiB` (`336.9 s`, `rc=0`) |
+| `lil_middle` (`selfhost/bench/lil_middle.loft`) | `526` modules (`17.93 MiB`) | `7,339.2 MiB` (`>1,800 s` in `post_scope_lints` / `fill_hand_ons`) | `1,603.2 MiB` in `scope_check` (`>8,192 MiB` once `close_program_live` runs) | `5,361.1 MiB` (`>1,200 s` in `cgen_tidy::drop_unnamed_keeping`) |
+| `lil_elab` (`selfhost/bench/lil_elab.loft`) | `519` modules (`18.04 MiB`) | `7,310.4 MiB` (`>900 s` in `post_scope_lints` / `fill_hand_ons`) | `1,667.8 MiB` in `scope_check` (`>8,192 MiB` once `close_program_live` runs) | `6,985.1 MiB` (`>1,200 s` in `cgen_tidy::drop_unnamed_keeping` / `into_units_exporting`) |
+
+What holds the memory in each stage, ordered by size:
+
+1. **`lil_middle --close` (`6,972.7 MiB` on `161`-module `cgen`, `>8,192 MiB` on `519–526` modules, while `scope_check` itself holds `358 MiB` on `cgen` and `1,603–1,668 MiB` on `lil_middle`/`lil_elab`)**:
+   - `selfhost/src/ir_passes.loft` `close_program_live`: binds **19 live `s0..s17 = snap_codes(b, upto)` `vector<text>` locals** in one `LOFT_HOLD_MARK` frame (`38` full-program `"{len(vars)}:{d_body.code[0]!}"` AST text serialisations across `snap_codes` and `refresh_live`), alongside **3 simultaneous `snap_nodes(b, upto)` full-program `vector<ir::Node>` clones** (`ng`, `n4`, `n6`) held until `close_program_live` returns (`~6.4 GiB` on `cgen`, `>15 GiB` on `520`-module bundles).
+2. **Cross-stage accidental module closures (`lil_middle`: `526 -> 281` modules, `-56%` source; `lil_vm`: `296 -> 214` modules; `lil_elab`: `519 -> 440` modules)**:
+   - `selfhost/src/lil_tls.loft` carries unused `use loft_ir; use loft_cgen;`, pulling all `61` `cgen*` modules into `lil_vm`.
+   - `selfhost/src/post_scope_avoidable_copy.loft` imports `cgen_deferred` solely for the 25-line pure-IR `numbered(body)` helper, pulling `58` `cgen*` + `8` `bgen*` modules into `lil_elab` and `lil_middle`.
+   - `selfhost/src/scope_placed_facts.loft` imports `el_buffer_exits`, `el_closure_flow`, and `el_refhome` for four `ir::Bundle`-only queries, pulling `147` `el*` / `lex` / `syntax` modules into `lil_middle`.
+3. **`lil_elab` (`7,310–7,339 MiB` on `519–526` modules, of which `e.b` + `b_for_lint` + `lint_snapshot` are `~312 MiB` per `ir::Bundle` copy)**:
+   - `~5.4–6.2 GiB` (`6,233.0 MiB` reached in the first `60 s` on `lil_middle`, before pass-2 bodies add `794 MiB`): `El.p` (`Syntax`: `vector<Tok>`, `vector<Syn>`, and five token-position vectors) and `El.lines` live inline inside `e`'s single store arena, so every file switch in `el_def_package::load_library_labeled` (which also re-lexes and re-parses every module on all three sweeps), `el_definitions::read_ahead_batch`, and `el_own_files::enter`/`leave` copies `Syntax` + `lines` into `e`'s unreclaimed store arena (`>4,000` copies across `526` modules).
+   - `~312 MiB`: `post_scope_lints::bind_and_lint` allocates a third `ir::Bundle` store via `front_bundle::lint_snapshot(b_for_lint)` even when `b_for_lint = front_bundle::graft(base, e.b)` is already in its own store apart from `e.b`.
+4. **`cgen` (`5,361 MiB` on `lil_middle`, `6,985 MiB` on `lil_elab` without `--ship`)**:
+   - `lib/loft_cgen/src/cgen_tidy.loft` `drop_unnamed_keeping`: runs up to 8 rounds in one `LOFT_HOLD_MARK` frame, retaining every round's `all`, `lines_of(written)`, `lines_of(all)`, `counts`, `decls`, and `own` stores, and calling `identifier_counts(lines[k + 1..end].join("\n"))` (`~20,000` substring joins + hash-table allocations per round, spending `>600 s` in `drop_unnamed_keeping`).
+   - `lib/loft_cgen/src/cgen.loft` formats `"{cgen_tidy::RUNTIME_END}{prog_body}"` (`~150–180 MB`) unconditionally for `cgen_wide_ledger::write` even when `LOFT_WIDTH != "32"`, and `lib/loft_cgen/src/cgen_unit.loft` `resolve_hot` splits the entire C text into lines even when `code.find(HOT_MARKER) == null`.
+
 ### P1 — `make seed --tools`: the whole toolchain as C (S)
 
 Extend the runner seed to the toolchain.  Nothing of the runner seed changes; `--tools` adds

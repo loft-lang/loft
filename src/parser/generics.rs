@@ -1064,8 +1064,10 @@ impl Parser {
     /// within its source, and the instance lookup is program-wide, so a library's template adds
     /// its library to the spelling (`@<library>`): two modules each declaring a private
     /// `pick<T>` and calling it at `integer` minted one key, and the second module's call ran
-    /// the first module's body (loft#2435).  The template's own name stays the key's rest, the
-    /// part every decoder reads back (`Data::split_key`).
+    /// the first module's body (loft#2435).  A program's template adds `@` alone, which no
+    /// library's name can be (one may be called `main`), where the standard library has one of that
+    /// name: its `sort` ran the program's `null_first_less`.  The template's own name stays the
+    /// key's rest, the part every decoder reads back (`Data::split_key`).
     pub(super) fn instance_key(&self, g_nr: u32, var_bindings: &[(u32, Type)]) -> String {
         let mut spelling = var_bindings
             .iter()
@@ -1073,12 +1075,19 @@ impl Parser {
             .collect::<Vec<_>>()
             .join("#");
         let template = self.data.def(g_nr);
-        if !matches!(
-            template.source,
-            crate::data::STD_SOURCE | crate::data::MAIN_SOURCE
-        ) {
-            spelling.push('@');
-            spelling.push_str(&self.data.source_label(template.source));
+        match template.source {
+            crate::data::STD_SOURCE => {}
+            // A program may take a name the library keeps private (`@FR-F-Std`).
+            crate::data::MAIN_SOURCE => {
+                let std = crate::data::STD_SOURCE;
+                if self.data.source_nr(std, template.name()) != u32::MAX {
+                    spelling.push('@');
+                }
+            }
+            library => {
+                spelling.push('@');
+                spelling.push_str(&self.data.source_label(library));
+            }
         }
         crate::data::Data::mangle_instance(&spelling, template.name())
     }

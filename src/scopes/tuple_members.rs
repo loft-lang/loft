@@ -78,6 +78,28 @@ pub(super) fn tuple_text_member_frees(
         .collect()
 }
 
+/// `@FR-G-Hold` — a generator may be stopped at a later yield, and the stop releases what the
+/// members of its tuples name (`gen_facts::stopped_members`): each member that `frees` releases is
+/// null from there on, as `OpFreeRef(x)` leaves a local.  `LOFT_NO_STOP_OWN_SLOT=1` writes none.
+pub(super) fn nulled_members(frees: &[Value], data: &Data) -> Vec<Value> {
+    if crate::gen_facts::stop_own_slot_off() {
+        return Vec::new();
+    }
+    let (free_ref, null) = (data.def_nr("OpFreeRef"), data.def_nr("OpNullRefSentinel"));
+    frees
+        .iter()
+        .filter_map(|f| match f {
+            Value::Call(d, args) if *d == free_ref => match args.as_slice() {
+                [Value::TupleGet(v, i)] => {
+                    Some(Value::TuplePut(*v, *i, Box::new(Value::Call(null, vec![]))))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn tuple_owned_elem_frees(
     elems: &[Type],
     v: u16,
@@ -321,6 +343,17 @@ pub(super) fn tuple_call_mints(
         && crate::coroutine_layout::yield_handed_over(inner)
     {
         return Some((0..elems.len() as u16).map(|i| (i, None)).collect());
+    }
+    // `t = g#next` holds the advance's answer in a pass-through temp, and binds that or nulls.
+    // `LOFT_NO_NEXT_TUPLE_MINT=1` reads no mint there: the members' hooks never ran.
+    if let Value::Block(b) = rhs.unspan()
+        && b.name == "next_tuple"
+        && !crate::env_once!(std::env::var_os("LOFT_NO_NEXT_TUPLE_MINT").is_some())
+    {
+        return b.operators.iter().find_map(|op| match op.unspan() {
+            Value::Set(_, advance) => tuple_call_mints(advance, function, data),
+            _ => None,
+        });
     }
     let members = literal_members(rhs)?;
     let mut out = HashMap::default();

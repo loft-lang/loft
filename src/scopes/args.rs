@@ -942,6 +942,20 @@ fn presence_test(b: &crate::data::Block, at: usize, data: &Data) -> Option<Value
     (read && matches!(test.unspan(), Value::If(..))).then_some(test)
 }
 
+/// What a nested operand put ahead of its value: the bind of a lift, or the test [`presence_test`]
+/// makes.  Left inside its operand, it runs after the operands before it took their places
+/// (`@FR-E-Left`).
+pub(super) fn runs_ahead(op: &Value, function: &Function, data: &Data) -> bool {
+    match op.unspan() {
+        Value::Set(v, _) => function.label(*v).starts_with("__lift_"),
+        Value::If(_, t, e) => {
+            matches!(t.unspan(), Value::Call(d, _) if data.def(*d).name() == "n_panic")
+                && matches!(e.unspan(), Value::Null)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn replace_name(v: &mut Value, name: u16, by: &Value, read: &mut bool) {
     if matches!(v, Value::Var(x) if *x == name) {
         *v = by.clone();
@@ -1377,12 +1391,11 @@ impl Scopes<'_> {
                 let is_a56_hoisted = Self::is_null_init_preamble(&ops, function);
                 // hoist Set(__lift_N, ...) preamble from nested scan_args.
                 // These are produced when an inner call's arguments contained
-                // inline struct-returning calls that were already lifted.
+                // inline struct-returning calls that were already lifted, or a path whose
+                // indices run calls: those come with the test of each `!` they pass.
                 let n = ops.len();
-                let is_p135_hoisted = n >= 2
-                    && ops[..n - 1].iter().all(|v| {
-                        matches!(v, Value::Set(v_nr, _) if function.label(*v_nr).starts_with("__lift_"))
-                    });
+                let is_p135_hoisted =
+                    n >= 2 && ops[..n - 1].iter().all(|v| runs_ahead(v, function, data));
                 // hoist Set(__ref_N, expr) preamble produced by the
                 // parser's `&T`-conversion path for non-Var sources.  The
                 // final op is always OpCreateStack(Var(__ref_N)); after

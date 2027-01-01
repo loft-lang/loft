@@ -98,6 +98,8 @@ of `integer` and `float` everywhere else) keep 64 bits, and `now()` answers an `
   (`integer?`, `text?`, `vector<T>?`).  Storing null into a plain slot warns.
 - **`x ?? d`** supplies the default you give; **`x?`** supplies the type's own (`0`, `""`,
   empty, every field defaulted, an enum's first variant).  `?` binds tightest, `??` loosest.
+- **A `?` inside a chain hides the absence from what follows** (`absence-lost`): `v[i]?.n ?? 7` is 0
+  for a missing element.  There is no `?.`: the plain `.` carries the null, so write `v[i].n ?? 7`.
 - **A text parse is a cast that asserts**: a bare `s as integer` is refused; write
   `s as integer ?? 0`, `(s as integer?)?`, or `s as integer?` to keep it nullable.
   `(s as integer)?` is refused.
@@ -212,6 +214,8 @@ Parameter modifiers:
 (`@FR-F-ParamNoAssign`), and no whole link is made of one (`l = &p`).  Give the new value a name of
 its own (`next = n + 1`), or declare the parameter `&T` where the caller's value is meant to change.
 A compound write (`n += 1`, `v += [x]`) and a write to a part (`p.x = 7`) are allowed.
+**A by-value text, tuple or value struct that is written and never read warns** (`lost-write`):
+`fn log(out: text) { out += "x"; }` changes nothing for its caller.  Write `out: &text`.
 
 A local reference is bound with `a = &b` (or `a: &T = b`); the operand must be addressable (a
 variable / struct field / vector element / `-> &T` call). Full model: [LOFT_DECLARATIONS.md § References](../../../doc/claude/LOFT_DECLARATIONS.md).

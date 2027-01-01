@@ -6,6 +6,7 @@
 // program in Rust's order; a pass not transcribed yet runs as no pass, and the passes gate
 // (`selfhost/bench/passes_survey.py`) shows each definition it would have changed as a
 // difference.
+use gen_facts;
 use ir;
 use ir_arg_copy;
 use ir_param_value_copy;
@@ -45,14 +46,187 @@ use sidecars;
 use scope;
 use ir_pass_tree;
 
-fn snap_codes(b: ir::Bundle, upto: integer) -> vector<text> {
-  out: vector<text> = [];
+DIGEST_MASK: i64 = 9007199254740991l;
+
+fn mix_raw(h: i64, x: i64) -> i64 {
+  (((h & DIGEST_MASK) * 131l) ^ (x & DIGEST_MASK)) & DIGEST_MASK
+}
+
+fn mix_opt_i64(h: i64, x: i64?) -> i64 {
+  if x == null {
+    mix_raw(mix_raw(h, 999983l), 7919l)
+  } else {
+    mix_raw(h, x!)
+  }
+}
+
+fn mix_int(h: i64, x: integer?) -> i64 {
+  if x == null {
+    mix_raw(mix_raw(h, 999979l), 7907l)
+  } else {
+    mix_raw(h, x! as i64)
+  }
+}
+
+fn mix_bool(h: i64, b: boolean) -> i64 {
+  mix_raw(h, if b { 2l } else { 1l })
+}
+
+fn mix_text(h: i64, s: text) -> i64 {
+  n = s.size();
+  r = mix_int(h, n);
+  for i in 0..n {
+    r = mix_raw(r, s.byte_at(i) as i64);
+  }
+  r
+}
+
+fn mix_ints(h: i64, xs: const vector<integer>) -> i64 {
+  r = mix_int(h, len(xs));
+  for x in xs {
+    r = mix_int(r, x);
+  }
+  r
+}
+
+fn mix_sort_keys(h: i64, ks: const vector<ir::SortKey>) -> i64 {
+  r = mix_int(h, len(ks));
+  for k in ks {
+    r = mix_bool(mix_text(r, k.name), k.asc);
+  }
+  r
+}
+
+fn mix_name_refs(h: i64, ns: const vector<ir::NameRef>) -> i64 {
+  r = mix_int(h, len(ns));
+  for nr in ns {
+    r = mix_text(r, nr.name);
+  }
+  r
+}
+
+fn mix_type(h: i64, tp: const ir::TypeT) -> i64 {
+  match tp {
+    TyUnknown { n } => mix_int(mix_raw(h, 1l), n),
+    TyNull => mix_raw(h, 2l),
+    TyVoid => mix_raw(h, 3l),
+    TyNever => mix_raw(h, 4l),
+    TyInteger { spec } => mix_int(mix_bool(mix_int(mix_int(mix_raw(h, 5l), spec.min), spec.max), spec.not_null), spec.forced_size),
+    TyBoolean => mix_raw(h, 6l),
+    TyFloat => mix_raw(h, 7l),
+    TySingle => mix_raw(h, 8l),
+    TyCharacter => mix_raw(h, 9l),
+    TyText { dep } => mix_ints(mix_raw(h, 10l), dep),
+    TyKeys => mix_raw(h, 11l),
+    TyEnum { n, is_ref, dep } => mix_ints(mix_bool(mix_int(mix_raw(h, 12l), n), is_ref), dep),
+    TyReference { n, dep } => mix_ints(mix_int(mix_raw(h, 13l), n), dep),
+    TyRefVar { inner } => mix_type(mix_raw(h, 14l), inner),
+    TyVector { inner, dep } => mix_ints(mix_type(mix_raw(h, 15l), inner), dep),
+    TyRoutine { n } => mix_int(mix_raw(h, 16l), n),
+    TyIterator { step, inner, keeps } => mix_int(mix_type(mix_type(mix_raw(h, 17l), step), inner), keeps),
+    TySorted { n, keys, dep } => mix_ints(mix_sort_keys(mix_int(mix_raw(h, 18l), n), keys), dep),
+    TyIndex { n, keys, dep } => mix_ints(mix_sort_keys(mix_int(mix_raw(h, 19l), n), keys), dep),
+    TyRadix { n, names, dep } => mix_ints(mix_name_refs(mix_int(mix_raw(h, 20l), n), names), dep),
+    TyHash { n, names, dep } => mix_ints(mix_name_refs(mix_int(mix_raw(h, 21l), n), names), dep),
+    TyFunction { args, result, dep, consts } => {
+      r = mix_int(mix_raw(h, 22l), len(args));
+      for a in args {
+        r = mix_type(r, a);
+      }
+      mix_int(mix_ints(mix_type(r, result), dep), consts)
+    },
+    TyRewritten { inner } => mix_type(mix_raw(h, 23l), inner),
+    TyTuple { elems } => {
+      r = mix_int(mix_raw(h, 24l), len(elems));
+      for e in elems {
+        r = mix_type(r, e);
+      }
+      r
+    },
+    TyOptional { inner } => mix_type(mix_raw(h, 25l), inner),
+    TyTrie { n, key, dep } => mix_ints(mix_text(mix_int(mix_raw(h, 26l), n), key), dep),
+  }
+}
+
+fn mix_types(h: i64, ts: const vector<ir::TypeT>) -> i64 {
+  r = mix_int(h, len(ts));
+  for t in ts {
+    r = mix_type(r, t);
+  }
+  r
+}
+
+fn mix_nodes(h: i64, ns: const vector<ir::Node>) -> i64 {
+  r = mix_int(h, len(ns));
+  for nd in ns {
+    r = mix_node(r, nd);
+  }
+  r
+}
+
+fn mix_blocks(h: i64, bs: const vector<ir::Block>) -> i64 {
+  r = mix_int(h, len(bs));
+  for bl in bs {
+    r = mix_int(mix_int(mix_types(mix_nodes(mix_text(r, bl.name), bl.operators), bl.result), bl.scope), bl.var_size);
+  }
+  r
+}
+
+fn mix_node(h: i64, nd: const ir::Node) -> i64 {
+  match nd {
+    NdNull => mix_raw(h, 1l),
+    NdLine { n } => mix_int(mix_raw(h, 2l), n),
+    NdSpan { pos, inner } => mix_node(mix_int(mix_int(mix_text(mix_raw(h, 3l), pos.file), pos.line), pos.pos), inner),
+    NdInt { n } => mix_int(mix_raw(h, 4l), n),
+    NdEnum { ord, tp } => mix_int(mix_int(mix_raw(h, 5l), ord), tp),
+    NdBoolean { b } => mix_bool(mix_raw(h, 6l), b),
+    NdFloat { f } => mix_opt_i64(mix_raw(h, 7l), f.bits()),
+    NdLong { n } => mix_int(mix_raw(h, 8l), n),
+    NdSingle { f } => mix_int(mix_raw(h, 9l), f.bits()),
+    NdText { s } => mix_text(mix_raw(h, 10l), s),
+    NdCall { def_nr, args } => mix_nodes(mix_int(mix_raw(h, 11l), def_nr), args),
+    NdCallRef { var, args } => mix_nodes(mix_int(mix_raw(h, 12l), var), args),
+    NdBlock { block } => mix_blocks(mix_raw(h, 13l), block),
+    NdInsert { items } => mix_nodes(mix_raw(h, 14l), items),
+    NdVar { n } => mix_int(mix_raw(h, 15l), n),
+    NdSet { var, inner } => mix_node(mix_int(mix_raw(h, 16l), var), inner),
+    NdReturn { inner } => mix_node(mix_raw(h, 17l), inner),
+    NdBreak { n } => mix_int(mix_raw(h, 18l), n),
+    NdContinue { n } => mix_int(mix_raw(h, 19l), n),
+    NdIf { cond, t, f } => mix_node(mix_node(mix_node(mix_raw(h, 20l), cond), t), f),
+    NdLoop { block } => mix_blocks(mix_raw(h, 21l), block),
+    NdDrop { inner } => mix_node(mix_raw(h, 22l), inner),
+    NdIter { var, create, next, init } => mix_node(mix_node(mix_node(mix_int(mix_raw(h, 23l), var), create), next), init),
+    NdKeys { keys } => {
+      r = mix_int(mix_raw(h, 24l), len(keys));
+      for k in keys {
+        r = mix_int(mix_int(mix_int(r, k.type_nr), k.position), k.start);
+      }
+      r
+    },
+    NdTuple { items } => mix_nodes(mix_raw(h, 25l), items),
+    NdTupleGet { var, idx } => mix_int(mix_int(mix_raw(h, 26l), var), idx),
+    NdTuplePut { var, idx, inner } => mix_node(mix_int(mix_int(mix_raw(h, 27l), var), idx), inner),
+    NdYield { inner } => mix_node(mix_raw(h, 28l), inner),
+    NdFnRef { def_nr, var, t } => mix_types(mix_int(mix_int(mix_raw(h, 29l), def_nr), var), t),
+    NdFnRefDnr { n } => mix_int(mix_raw(h, 30l), n),
+    NdParallel { arms } => mix_nodes(mix_raw(h, 31l), arms),
+    NdRawExpr { s } => mix_text(mix_raw(h, 32l), s),
+  }
+}
+
+fn body_digest(d_body: const ir::Body) -> i64 {
+  mix_node(mix_int(1469598103934665l, len(d_body.variables.variables)), d_body.code[0]!)
+}
+
+fn snap_digests(b: ir::Bundle, upto: integer) -> vector<i64> {
+  out: vector<i64> = [];
   for d in b.data.definitions {
     d_body = &b.data.bodies[d#index]!;
     if d#index < upto || !ir_pass_tree::has_body(d, d_body) {
-      out += [""];
+      out += [-1l];
     } else {
-      out += ["{len(d_body.variables.variables)}:{d_body.code[0]!}"];
+      out += [body_digest(d_body)];
     }
   }
   out
@@ -71,15 +245,15 @@ fn snap_nodes(b: ir::Bundle, upto: integer) -> vector<ir::Node> {
   out
 }
 
-fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<text>, pre_nodes: vector<ir::Node>, seeded: boolean, ivs: &vector<scope::Intervals>) {
+fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<i64>, pre_nodes: vector<ir::Node>, seeded: boolean, ivs: &vector<scope::Intervals>) {
   for d in b.data.definitions {
     d_body = &b.data.bodies[d#index]!;
     i = d#index;
     if i < upto || !ir_pass_tree::has_body(d, d_body) {
       continue;
     }
-    cur = "{len(d_body.variables.variables)}:{d_body.code[0]!}";
-    if i >= len(before) || cur != (before[i] ?? "") {
+    cur = body_digest(d_body);
+    if i >= len(before) || cur != (before[i] ?? -1l) {
       prev_iv = if i < len(ivs) { ivs[i]! } else { scope::intervals(ir::NdNull, d_body.variables, sops) };
       ps = prev_iv.loop_scope;
       pst = prev_iv.loop_start;
@@ -92,9 +266,30 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<t
       }
       niv = scope::intervals_seeded(d_body.code[0]!, d_body.variables, sops, ps, pst, pen);
       ivs[i] = niv;
-      scope::assign_slots(d_body.variables, niv, scope::range_aliases(d_body.code[0]!, d_body.variables, sops), scope::local_start(d_body.variables), b.open_world);
+      scope::assign_slots(d_body.variables, niv, scope::range_aliases(d_body.code[0]!, d_body.variables, sops), scope::local_start(d_body.variables), b.open_world, gen_facts::stopped_slots(b.data, i));
     }
   }
+}
+
+fn run_seeded_gen_inline(b: ir::Bundle, upto: integer, sops: scope::Ops, observes_entries: boolean, ivs: &vector<scope::Intervals>) {
+  sg = snap_digests(b, upto);
+  ng = snap_nodes(b, upto);
+  _ = ir_gen_inline::rewrite_program(b, observes_entries: observes_entries);
+  refresh_live(b, upto, sops, sg, ng, true, ivs);
+}
+
+fn run_seeded_stream(b: ir::Bundle, upto: integer, sops: scope::Ops, ivs: &vector<scope::Intervals>) {
+  s4 = snap_digests(b, upto);
+  n4 = snap_nodes(b, upto);
+  _ = ir_stream::rewrite_program(b);
+  refresh_live(b, upto, sops, s4, n4, true, ivs);
+}
+
+fn run_seeded_loop_kernel(b: ir::Bundle, upto: integer, sops: scope::Ops, ivs: &vector<scope::Intervals>) {
+  s6 = snap_digests(b, upto);
+  n6 = snap_nodes(b, upto);
+  _ = scope_loop_kernel::rewrite_program(b);
+  refresh_live(b, upto, sops, s6, n6, true, ivs);
 }
 
 pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_ivs: vector<scope::Intervals> = [], observes_entries: boolean = false) -> vector<text> {
@@ -118,37 +313,37 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
   ir_capture_ownership::rewrite_program(b);
   ir_arg_copy::rewrite_program(b);
   ir_param_value_copy::rewrite_program(b);
-  s0 = snap_codes(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, s0, non_node, false, ivs);
-  sg = snap_codes(b, upto); ng = snap_nodes(b, upto); _ = ir_gen_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sg, ng, true, ivs);
-  s1 = snap_codes(b, upto); _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, s1, non_node, false, ivs);
-  s2 = snap_codes(b, upto); ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
+  sd = snap_digests(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  run_seeded_gen_inline(b, upto, sops, observes_entries, ivs);
+  sd = snap_digests(b, upto); _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  sd = snap_digests(b, upto); ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   _ = ir_buffer_guards::rewrite_program(b);
   _ = ir_param_rebind::rewrite_program(b);
   ir_prebuild_guards::rewrite_program(b);
   _ = ir_alias_guards::rewrite_program(b);
   ir_zero_count::rewrite_program(b);
   ir_exp_pow::rewrite_program(b);
-  s3 = snap_codes(b, upto); _ = ir_ctor_literal::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, s3, non_node, false, ivs);
-  s4 = snap_codes(b, upto); n4 = snap_nodes(b, upto); _ = ir_stream::rewrite_program(b); refresh_live(b, upto, sops, s4, n4, true, ivs);
-  s5 = snap_codes(b, upto); _ = ir_quiet_log::rewrite_program(b); refresh_live(b, upto, sops, s5, non_node, false, ivs);
-  s6 = snap_codes(b, upto); n6 = snap_nodes(b, upto); _ = scope_loop_kernel::rewrite_program(b); refresh_live(b, upto, sops, s6, n6, true, ivs);
-  s7 = snap_codes(b, upto); _ = ir_forward_walk::rewrite_program(b); refresh_live(b, upto, sops, s7, non_node, false, ivs);
-  s8 = snap_codes(b, upto); _ = ir_same_read::rewrite_program(b); refresh_live(b, upto, sops, s8, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_ctor_literal::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  run_seeded_stream(b, upto, sops, ivs);
+  sd = snap_digests(b, upto); _ = ir_quiet_log::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  run_seeded_loop_kernel(b, upto, sops, ivs);
+  sd = snap_digests(b, upto); _ = ir_forward_walk::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_same_read::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   ir_self_replace::rewrite_program(b);
-  s9 = snap_codes(b, upto); _ = ir_in_range::rewrite_program(b); refresh_live(b, upto, sops, s9, non_node, false, ivs);
-  s10 = snap_codes(b, upto); _ = ir_single_use::rewrite_program(b); refresh_live(b, upto, sops, s10, non_node, false, ivs);
-  s11 = snap_codes(b, upto); _ = ir_discharge_into::rewrite_program(b); refresh_live(b, upto, sops, s11, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_in_range::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_single_use::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_discharge_into::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   _ = ir_fill_loop::rewrite_program(b);
-  s12 = snap_codes(b, upto); _ = ir_keyed_entry::rewrite_program(b); refresh_live(b, upto, sops, s12, non_node, false, ivs);
-  s13 = snap_codes(b, upto); refused += ir_elem_first::rewrite_program(b); refresh_live(b, upto, sops, s13, non_node, false, ivs);
-  s14 = snap_codes(b, upto); ir_text_len::rewrite_program(b); refresh_live(b, upto, sops, s14, non_node, false, ivs);
-  s15 = snap_codes(b, upto); _ = ir_loop_buffer::rewrite_program(b); refresh_live(b, upto, sops, s15, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_keyed_entry::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  sd = snap_digests(b, upto); refused += ir_elem_first::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  sd = snap_digests(b, upto); ir_text_len::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_loop_buffer::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   ir_complete_write::rewrite_program(b);
-  s16 = snap_codes(b, upto); _ = ir_loop_record::rewrite_program(b); refresh_live(b, upto, sops, s16, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_loop_record::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   ir_rebind_buffer::rewrite_program(b);
   ir_viewer_let_go::rewrite_program(b);
   ir_witness_null::rewrite_program(b);
-  s17 = snap_codes(b, upto); _ = ir_lift_reuse::rewrite_program(b); refresh_live(b, upto, sops, s17, non_node, false, ivs);
+  sd = snap_digests(b, upto); _ = ir_lift_reuse::rewrite_program(b); refresh_live(b, upto, sops, sd, non_node, false, ivs);
   sidecars::populate(b);
   rows = "";
   for d in b.data.definitions {

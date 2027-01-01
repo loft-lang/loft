@@ -1476,6 +1476,9 @@ fn test() {
     assert(s.v[1] == 20, \"[1] {s.v[1]}\");
 }"
     )
+    .warning(
+        "`s.v` is assigned to itself, which changes nothing at p154_vec_field_self_identity_is_noop:4:11",
+    )
     .result(Value::Null);
 }
 

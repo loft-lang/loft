@@ -1,5 +1,6 @@
 uncarried	0
 port	lib/loft_ir/src/held.loft
+port	lib/loft_ir/src/yield_hand.loft
 port	selfhost/src/scope_tuple_members.loft
 registered	@FR-Col-Store	the port classifies only a record or a struct enum as a reference member (`yield_slot`) and refuses a generator element it does not carry (`for`: "a `for` over a generator of this element type")	selfhost/src/el_ex_loop.loft
 registered	@FR-N-Shape	the port refuses a generator of a `τ?` element (`el_types::carried_step`; `for`: "a `for` over a generator of this element type")	selfhost/src/el_ex_loop.loft
@@ -7,5 +8,4 @@ registered	formal/IMPLEMENTATIONS.md	the port lists the element kinds it carries
 registered	formal/types.md	the port lists the element kinds it carries (`el_types::carried_step`) and refuses the rest (`for`: "a `for` over a generator of this element type"), so it asks no scalar/heap test	selfhost/src/el_ex_loop.loft
 registered	loft#1032	the port re-derives a generator advance's operands per instance in the elaborator's loop file (`retarget_steps`)	selfhost/src/el_ex_loop.loft
 registered	loft#1132	the port answers no operands, and refuses, for a generator element no slot classifies (`next_operands`)	selfhost/src/el_ex_loop.loft
-registered	loft#1676	the port forgets a yielded lambda's closure copies in the bytecode writer's yield file (`walk`, `scopes_in`)	lib/loft_bgen/src/bgen_yield.loft
 registered	loft#401	the port derives a generator advance's channel tag in one home in the elaborator's loop file (`next_operands`)	selfhost/src/el_ex_loop.loft

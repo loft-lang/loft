@@ -32,6 +32,15 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A `??` or a null test that an earlier `?` makes useless warns.**  `v[i]?.n ?? 7` gives 0 for a missing element, not 7:
+the `?` gives an empty record, and nothing is absent after it.  The same holds for `v[i]?.n == null` and
+`v[i]?.n ?? return`.  They are told now (`absence-lost`).  Leave the `?` out: the plain `.` carries the absence, so
+`v[i].n ?? 7` gives 7.  No answer changes (#3678).
+
+**A write into a text or a tuple parameter that nothing reads warns.**  `fn log(out: text, line: text) { out += line; }`
+changes nothing for its caller: the parameter is the argument's value.  It is told now (`lost-write`), as for a value struct;
+so is `t.0 = 9` for a tuple.  Declare the parameter `&text` or `&(…)`, or answer the new value.  No answer changes (#3677).
+
 **A whole division that becomes a float warns.**  `half: float = 7 / 2` gives 3: the fraction is gone before the
 number is a float.  Such a `/` is now told (`fraction-lost`), also as an argument, a field, a return value or beside a
 float.  Write `7 as float / 2` to keep the fraction, or `(7 / 2) as float` where the whole number is meant.  No answer
@@ -1185,6 +1194,10 @@ tuple no longer misses `[1]`, and `l: ([1])` no longer frees a list twice (loft#
 **`split` takes a text as its separator.**  `"a, b".split(", ")` gives `a` and `b`; a character still works as it
 did.  `split_text` is the older name of the same and keeps working (#3672).
 
+**A `par` worker may have several forms.**  `par(r = w(s), 4)` takes the form of `w` that `w(s)` takes in an
+ordinary loop, chosen by the element and the other arguments; a name with more than one form was refused there
+(`'w' is not a function`).
+
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
 With `over: true` the new file takes the place of the old one by the rename of the operating system.
@@ -1354,12 +1367,33 @@ released the closure the caller still had, or left the made one behind in memory
 closure the function makes now ends with the function, and the caller's is left alone.  Two names that hand such closures
 on in a loop (`e = n; n = made(i)`) are refused, with what to write instead (loft#3374).
 
+**A stack trace names a generic function as it was written.**  `stack_trace()`, a fault's list of calls and `loft profile`
+showed the compiler's own name of its instance, such as `i_7integer_n_pick`; they say `pick`.
+
+**A generator left in an inner block runs the drop hooks of what it holds there.**  With `{ s = D { n: 1 }; yield s.n; }
+yield 5;`, leaving the walk at the first `yield` released `s` without its hook; so did a walk inside the generator.  And
+the interpreter now releases a text that such a generator holds in a tuple (loft#3713, loft#3714).
+
 **A call to a library on a server that holds another layout of its types runs in the program.**  Loft warned that the
 call runs in-process, and then stopped with a panic.  `LOFT_REQUIRE_PLACEMENT=1` refuses the program (loft#3608).
 
 **A large source with many divisions compiles in less time.**  For each `/` and `%` the compiler looked up its line from
 the first line of the source on, so the time grew with the square of the length: for a file of 20,000 lines with 4,000 of
 them it takes 38 % fewer instructions now.
+
+**`map` takes a callback that answers a record with a drop hook.**  `[1, 2].map(mk)` was refused where `mk` answers such
+a record, although the answer is new.  It is handed on now, and its hook runs once (loft#3695).
+
+**A list built from a generator keeps its records, and runs each hook once.**  `[for x in g() { D { n: x.n + 4 } }]` gave
+a list of records whose fields were all zero when `D` has a drop hook, and `[for x in g() { x }]` ran each hook twice: at
+the end of its turn and with the list (loft#3695, loft#3700).
+
+**A generator may yield the tuple a call answers.**  `yield p(1)`, with `p` answering a tuple that holds a record, stopped
+the program with "a store was freed twice" (loft#3701).
+
+**A tuple taken with `#next`, and a list of tuples, run the drop hooks of their records.**  `t = c#next` never ran them.  For
+`v = [(D { n: 1 }, 1)]` in a function that answers `v`, they ran in that function, while the caller still used the records.
+They run once now, where the tuple or the list ends (loft#3702, loft#3703).
 
 `insert` of a tuple that holds a hash leaves the elements it moves as they are.  `d.insert(0, (2, h))` emptied the hash of
 the element behind the new one, and a second `insert` stopped the program (#3696).

@@ -146,11 +146,23 @@ struct Site<'v> {
     value: &'v Value,
 }
 
+/// Does the program declare a `reference<T>` field?  The standard library's record of one link
+/// (`LentPart`) is not asked: no source writes one, and the lists of them are made after the
+/// homes are judged (`lent_parts`), so a program with no other field has nothing to judge.
+fn stores_references(data: &Data, database: &Stores) -> bool {
+    let link = data.source_nr(crate::data::STD_SOURCE, "LentPart");
+    database.has_reference_fields(if link == u32::MAX {
+        u16::MAX
+    } else {
+        data.def(link).known_type()
+    })
+}
+
 /// Every stored-reference write, copy or call in the program whose holder outlives the
 /// record's home: the home moved out to the holder's block, or the write refused.
 #[must_use]
 pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
-    if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
+    if crate::keys::ref_home_disabled() || !stores_references(data, database) {
         return StoredRefs::default();
     }
     crate::timeout::checkpoint_phase("parse/stored-reference-homes");
@@ -217,7 +229,7 @@ fn param_pairs(data: &Data, database: &Stores) -> (Vec<u32>, HashMap<u32, Vec<Pa
 /// The callee summaries as a header carries them, per function with a body: one pair per
 /// entry, `holder,home,root,carried,field`, entries apart by a space.
 pub(super) fn pair_facts(data: &Data, database: &Stores) -> std::collections::HashMap<u32, String> {
-    if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
+    if crate::keys::ref_home_disabled() || !stores_references(data, database) {
         return std::collections::HashMap::new();
     }
     let (functions, pairs) = param_pairs(data, database);
@@ -827,6 +839,9 @@ struct Hold {
     kept_in: Option<u16>,
     /// `home` took over an answer that holds this reference to a record of its own.
     own: bool,
+    /// The function parameter that answered it, where only the caller knows whether the answer holds
+    /// one ([`Walk::asked_of_caller`]).
+    answered_by: Option<u16>,
 }
 
 /// How long a place lasts: past this frame (a parameter's), or for a block path.
@@ -2369,6 +2384,7 @@ impl Walk<'_> {
                 evacuated_from: None,
                 kept_in: None,
                 own: false,
+                answered_by: None,
                 carried: false,
             });
         }
@@ -2383,6 +2399,7 @@ impl Walk<'_> {
             evacuated_from: None,
             kept_in: None,
             own: false,
+            answered_by: None,
             carried: false,
         })
     }
@@ -2414,6 +2431,7 @@ impl Walk<'_> {
                 evacuated_from: None,
                 kept_in: None,
                 own: false,
+                answered_by: None,
                 carried: true,
             }],
             Ok(_) => self.holds.get(&v).cloned().unwrap_or_default(),
@@ -2553,6 +2571,10 @@ impl Walk<'_> {
                         let mut kept_in = hold.kept_in;
                         match self.resolve(h, lasts, &hold, site) {
                             Resolution::Refuse => {
+                                if let Some(f) = hold.answered_by {
+                                    self.asked_of_caller(f, &hold.field);
+                                    continue;
+                                }
                                 let msg = self.message(h, &hold, lasts, via, direct);
                                 self.refuse(line, msg);
                                 return;
@@ -2791,6 +2813,15 @@ impl Walk<'_> {
             else {
                 continue;
             };
+            let of_function = self
+                .param_type(callee, link.home)
+                .is_some_and(|t| matches!(t.base(), Type::Function(..)));
+            if of_function && link.holder == link.home {
+                if !self.answer_fits(callee, ma, line) {
+                    return;
+                }
+                continue;
+            }
             let Some(h) = self.root(ha) else {
                 continue;
             };
@@ -2804,10 +2835,7 @@ impl Walk<'_> {
                 .filter_map(|m| self.home(m))
                 .collect();
             let mut holds: Vec<Hold> = Vec::new();
-            if self
-                .param_type(callee, link.home)
-                .is_some_and(|t| matches!(t.base(), Type::Function(..)))
-            {
+            if of_function {
                 if !self.handed_own(h, &lasts, ma, line) {
                     return;
                 }
@@ -2865,8 +2893,7 @@ impl Walk<'_> {
     }
 
     fn callee_name(&self, d: u32) -> String {
-        let n = self.data.def(d).name();
-        n.strip_prefix("n_").unwrap_or(n).to_string()
+        self.data.def(d).display_name().to_string()
     }
 
     /// How a hold that outlives its home is kept, if it can be: a named local's store moves
