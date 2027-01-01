@@ -2,14 +2,12 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your cures of #3639, #3640, #3609 and #3516 are joined**, and the four cells stand in the language suite.  Merge
-`origin/tuxedo-merger` before you go on.
+**Your cures of #3667 and #3666 are joined**, and their five cells stand in the language suite.  Merge
+`origin/tuxedo-merger` before you go on.  Your cell of R-LentAnswer stood there already, by `speed`, with its receipt.
+A new cell gives its receipt as `@falsified-at: <commit>` with `CHANNEL` and `WITNESS`, as that one does.
 
-**Your five cures (#3517, #3518, #3519, #3575, #3601) are joined**, and their cells stand in the language suite.  Merge
-`origin/tuxedo-merger` before you go on.  Two things changed on the way: the comparison of two reads of a place is
-`crate::data::same_read_place` now, since `src/data` may not name the parser, and the port cites the rules it carries.
-So run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too; both were red.  A new
-`LOFT_NO_` switch needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
+Run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too.  A new `LOFT_NO_` switch
+needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
 
 Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_walker_audit.py optional
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
@@ -20,15 +18,8 @@ cures.
 lives.  `speed` makes them visible and builds on them.  Go on changing what is inside as your work needs, and keep what they
 answer; where that has to change, say so in the offer.
 
-**A wrong answer of the lent answers, and `speed` cures it now (issue #3636):** a write through a `&` link to a field is taken for a read.
-```loft
-fn all(h: H) -> vector<P> { h.l }
-fn setn(n: &integer) { n = 9; }
-fn by_link(h: H, x: &integer) -> integer { v = all(h); setn(x); v[0]!.k }   // 9 where x lies in h.l[0]; must be 1
-```
-It lies in `reads_parameter` (`src/lent_answer.rs`) and `callee_written_params` (`src/use_analysis.rs`), with `reads_parameter_now`
-in loft in loft: leave those three to it.  The last form of issue #3171, an answer that is
-one record (`same(n)`, `first(n)`), goes to `speed` with its views for the answers of calls: you need not build it.
+`speed` has your list of programs whose answer stayed lent in your form; `own_part` holds most of them now.  The last form of
+issue #3171, an answer that is one record, goes to `speed` with its views for the answers of calls: you need not build it.
 
 | Order | Work | Done when |
 |---|---|---|
