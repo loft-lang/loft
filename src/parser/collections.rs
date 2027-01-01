@@ -1939,6 +1939,26 @@ impl Parser {
             && bl.name == Self::TV_FIELD
             && let [Value::Int(open), Value::Int(f_nr), receiver] = &bl.operators[..]
         {
+            // `@FR-G-Gen` — the instances store what the body wrote, so what `q.n += x` may ask
+            // of a `T` is judged here, as the written-out `q.n + x` is.  An element added to a
+            // list asks nothing of it.
+            if !self.first_pass
+                && op != "="
+                && !crate::data::is_collection(f_type.base())
+                && [f_type, src_tp]
+                    .iter()
+                    .any(|t| self.generic_type_name(t.base()).is_some())
+            {
+                let step = op.trim_end_matches('=');
+                let read = [to.clone(), val.clone()];
+                self.call_op_as(
+                    &mut Value::Null,
+                    step,
+                    op,
+                    &read,
+                    &[f_type.clone(), src_tp.clone()],
+                );
+            }
             return v_block(
                 vec![
                     Value::Int(*open),
