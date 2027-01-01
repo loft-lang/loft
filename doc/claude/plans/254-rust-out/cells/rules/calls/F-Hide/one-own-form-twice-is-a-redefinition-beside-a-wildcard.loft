@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Hide` with `@FR-Disp-Key`: a form that the file declares twice is a redefinition of its own first one, also where the
+// first one had joined the forms that a wildcard brings in.
+//
+// @EXPECT_ERROR: Cannot redefine 'hit' (already defined at
+// @falsified-at: a39102978
+//   CHANNEL: the compile.
+//   WITNESS: "Unknown variable 'x'" was told, and no redefinition.
+//   HOLDS: nothing else is refused.
+use own_forms_lib::*;
+
+fn hit(x: u8) -> text {
+  "own {x}"
+}
+
+fn hit(y: u8) -> text {
+  "again {y}"
+}
+
+fn main() {
+  b: u8 = 3;
+  println(hit(b));
+}

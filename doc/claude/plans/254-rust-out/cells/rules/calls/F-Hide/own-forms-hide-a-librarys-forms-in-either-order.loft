@@ -1,0 +1,45 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Hide` with `@FR-Disp-Key`: a file's own forms of a name hide a wildcard's forms of it once one of them has the same
+// parameters, and all of the file's own forms stay.  The order in which they are declared decides nothing: `hit` declares the
+// form of its own first, `cut` the one that hides, and `mix` has only a form of its own, which joins the library's.
+//
+// @falsified-at: a39102978
+//   CHANNEL: the asserts.
+//   WITNESS: `hit(b)` answered "own 1": the form declared before the one that hides was lost.
+//   HOLDS: `cut` and `mix` answered right in the compiler in Rust.
+use own_forms_lib::*;
+
+fn hit(x: u8) -> text {
+  "own u8 {x}"
+}
+
+fn hit(x: integer) -> text {
+  "own {x}"
+}
+
+fn cut(x: integer) -> text {
+  "own {x}"
+}
+
+fn cut(x: u8) -> text {
+  "own u8 {x}"
+}
+
+fn mix(x: u8) -> text {
+  "own u8 {x}"
+}
+
+fn same(a: text, b: text) {
+  assert(a == b, "{a}, not {b}");
+}
+
+fn main() {
+  b: u8 = 1;
+  same("{hit(b)}, {hit(3)}", "own u8 1, own 3");
+  same("{cut(b)}, {cut(3)}", "own u8 1, own 3");
+  same("{mix(b)}, {mix(3)}, {mix("s")}", "own u8 1, lib mix 3, lib mix text s");
+  same("{own_forms_lib::hit(3)}, {own_forms_lib::hit("s")}", "lib integer 3, lib text s");
+  same("{own_forms_lib::cut("s")}", "lib cut text s");
+}
