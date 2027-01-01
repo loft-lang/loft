@@ -1698,6 +1698,7 @@ impl ViewWalk<'_> {
     /// only as part of the condition, `inner` named no place, and a whole write of the subject
     /// from it copied the record it had just released (`null`).  The temp an `is` reads its
     /// subject from is bound there too (`if v[0]!.s is B { k }`), and `k` views what it views.
+    /// So is the capture of an `is` in a guard (`1 if b is Lst { l } => …`).
     fn open_guard_captures(&mut self, cond: &Value) {
         if crate::env_once!(std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()) {
             return;
@@ -1706,6 +1707,7 @@ impl ViewWalk<'_> {
         cond.walk(&mut |n| {
             if let Value::Set(p, rhs) = n
                 && (self.function.pattern_captures.contains(p)
+                    || self.function.label(*p).starts_with("_mv_")
                     || super::places::is_subject_temp(self.function, *p))
                 && !matches!(rhs.unspan(), Value::Null)
             {

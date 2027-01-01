@@ -1,0 +1,111 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3335, `@FR-C-ParInput` — what the body of a `par` loop may still do, in a closure and outside
+// one: write a value no worker reads, write the value once the workers have a copy of it, write the
+// element of the round, and read what the workers read, as an index too.
+//
+// Axes this file MOVES:  what the body writes, by which name, whether the loop stands in a closure.
+// Axes it HOLDS FIXED:   two workers, two elements.
+//
+// @falsified-at: 014d89304 — by hand, on both backends.
+//   CHANNEL: a refusal, on the control, of two right programs.
+//   WITNESS: `as_an_index_outside_a_closure` and `a_closure_that_writes_nothing_beside_one_that_did`; the
+//     other eight ran there too, and the cell holds that they stay.
+//   HOLDS: `3335-a-par-body-in-a-closure-writes-nothing-its-workers-read`, the refused ones.
+
+struct P { hp: integer }
+struct Bag { n: integer, xs: vector<integer>, ps: vector<P> }
+
+fn work(i: integer, b: Bag) -> integer { i + b.n }
+fn plus(i: integer, k: integer) -> integer { i + k }
+fn hp(p: P) -> integer { p.hp }
+fn bag() -> Bag { Bag { n: 1, xs: [1, 2], ps: [P { hp: 1 }, P { hp: 2 }] } }
+
+fn another_record() -> text {
+  b = bag(); o = bag(); s = "";
+  bump = fn(k: integer) { o.n += k; };
+  go = fn() { for i in [1, 2] par(r = work(i, b), 2) { bump(r); s += "{r} {o.n},"; } };
+  go();
+  s
+}
+
+fn after_a_copy() -> text {
+  b = bag(); s = "";
+  go = fn() { before = b; for i in [1, 2] par(r = work(i, before), 2) { b.n += r; s += "{r} {b.n},"; } };
+  go();
+  s
+}
+
+fn a_copy_in_the_body() -> text {
+  b = bag(); s = "";
+  go = fn() { for i in [1, 2] par(r = work(i, b), 2) { c = b; c.n += r; s += "{r} {c.n} {b.n},"; } };
+  go();
+  s
+}
+
+fn the_element() -> text {
+  b = bag();
+  go = fn() { for p in b.ps par(r = hp(p), 2) { p.hp = r * 3; } };
+  go();
+  "{b.ps}"
+}
+
+fn the_element_after_a_loop_of_the_same_name() -> text {
+  b = bag();
+  for p in b.ps { p.hp += 1; }
+  for p in b.ps par(r = hp(p), 2) { p.hp = r * 3; }
+  "{b.ps}"
+}
+
+fn a_loop_over_another_list() -> text {
+  b = bag(); o = bag();
+  go = fn() { for i in [1, 2] par(r = work(i, b), 2) { for p in o.ps { p.hp += r; } } };
+  go();
+  "{o.ps} {b.ps}"
+}
+
+fn as_an_index() -> text {
+  b = bag(); o = [0, 0, 0];
+  go = fn() { for i in [1, 2] par(r = work(i, b), 2) { o[b.n] = r; } };
+  go();
+  "{o}"
+}
+
+fn as_an_index_outside_a_closure() -> text {
+  k = 1; o = [0, 0, 0];
+  for i in [1, 2] par(r = plus(i, k), 2) { o[k] = r; }
+  "{o}"
+}
+
+fn a_closure_that_writes_nothing_beside_one_that_did() -> text {
+  k = 2; s = "";
+  c = fn() { k += 1; };
+  d = fn(x: integer) -> integer { x + 1 };
+  c();
+  for i in [1, 2] par(r = plus(i, k), 2) { s += "{d(r)},"; }
+  s
+}
+
+fn a_captured_closure_that_reads() -> text {
+  b = bag(); s = "";
+  show = fn(k: integer) -> integer { b.n + k };
+  go = fn() { for i in [1, 2] par(r = work(i, b), 2) { s += "{r} {show(r)},"; } };
+  go();
+  s
+}
+
+fn main() {
+  for _ in 0..2 {
+    assert_eq(another_record(), "2 3,3 6,", "another record");
+    assert_eq(after_a_copy(), "2 3,3 6,", "after a copy");
+    assert_eq(a_copy_in_the_body(), "2 3 1,3 4 1,", "a copy in the body");
+    assert_eq(the_element(), "[{{hp:3}},{{hp:6}}]", "the element of the round");
+    assert_eq(the_element_after_a_loop_of_the_same_name(), "[{{hp:6}},{{hp:9}}]", "a name an earlier loop had");
+    assert_eq(a_loop_over_another_list(), "[{{hp:6}},{{hp:7}}] [{{hp:1}},{{hp:2}}]", "a loop over another list");
+    assert_eq(as_an_index(), "[0,3,0]", "as an index");
+    assert_eq(as_an_index_outside_a_closure(), "[0,3,0]", "as an index, outside a closure");
+    assert_eq(a_closure_that_writes_nothing_beside_one_that_did(), "5,6,", "a closure that writes nothing");
+    assert_eq(a_captured_closure_that_reads(), "2 3,3 4,", "a captured closure that reads");
+  }
+}

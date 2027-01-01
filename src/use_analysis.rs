@@ -11985,6 +11985,32 @@ fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Va
     Some((*d_nr as u32, fills))
 }
 
+/// What each build in `body` of the closure of lambda `d_nr` puts into the fields of its record: a
+/// captured place, and for a function value the function's number beside its closure.
+pub(crate) fn closure_fills(body: &Value, d_nr: u32, data: &Data) -> Vec<Vec<(i32, Value)>> {
+    let mut builds = Vec::new();
+    body.any_node(&mut |n| {
+        if let Some((built, _)) = closure_build(n, data)
+            && built == d_nr
+            && let Value::Block(bl) = n.unspan()
+        {
+            let mut fills = Vec::new();
+            for op in &bl.operators {
+                if let Value::Call(set, args) = op.unspan()
+                    && matches!(data.def(*set).name(), "OpSetDbRef" | "OpSetInt4")
+                    && let [_, off, fill] = args.as_slice()
+                    && let Value::Int(off) = off.unspan()
+                {
+                    fills.push((*off, fill.clone()));
+                }
+            }
+            builds.push(fills);
+        }
+        false
+    });
+    builds
+}
+
 /// Does lambda `d_nr` only read what it captured: no write through a capture or into its record,
 /// no view of one written, none handed on in a closure of its own?  A copy of its closure then
 /// answers what the closure does, whoever calls either (loft#2929).

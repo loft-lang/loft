@@ -1,0 +1,49 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3768, `@FR-E-Is` — a field that an `is` binds is read only where that test held.  Behind `or` and
+// `??` the body also runs where it did not, so such a condition is refused on either side; behind `and`
+// the fields are there for what follows and for the body, and nowhere else.
+//
+// Axes this file MOVES:  what joins the tests (`or`, `??`, `and`), the side the binding test stands on,
+//                        the place of the condition (`if`, `while`, a filter, a guard, a bind), where
+//                        the field is read (the body, the `else`, after it, the next arm).
+// Axes it HOLDS FIXED:   one `integer` field of one variant; every function is refused, once.
+//
+// @EXPECT_ERROR: a field capture cannot be combined with `or` — `{ v }` is bound only where its test holds, and what stands behind the `or` also runs where it does not.  Nest the tests, or use a `match`
+// @EXPECT_ERROR: a field capture cannot be combined with `or` — `{ v }` is bound only where its test holds, and what stands behind the `or` also runs where it does not.  Nest the tests, or use a `match`
+// @EXPECT_ERROR: `is not … { v }` cannot stand behind `and` — it binds its fields where the condition fails, and that is also where the other side of the `and` fails.  Nest the tests, or write the condition the other way round with `is` and its fields for the body
+// @EXPECT_ERROR: `v` is bound twice in one condition — use a `match`, which names a field itself: `match (a, b) { (V { v }, V { v: other }) => …, _ => … }`
+// @EXPECT_ERROR: a field capture cannot be combined with `??` — `{ v }` is bound only where its test holds, and what stands behind the `??` also runs where it does not.  Nest the tests, or use a `match`
+// @EXPECT_ERROR: a field capture cannot be combined with `??` — `{ v }` is bound only where its test holds, and what stands behind the `??` also runs where it does not.  Nest the tests, or use a `match`
+// @EXPECT_ERROR: a field capture cannot be combined with `??` — `{ v }` is bound only where its test holds, and what stands behind the `??` also runs where it does not.  Nest the tests, or use a `match`
+// @EXPECT_ERROR: a field capture cannot be combined with `or` — `{ v }` is bound only where its test holds, and what stands behind the `or` also runs where it does not.  Nest the tests, or use a `match`
+// @EXPECT_ERROR: Unknown variable 'v'
+// @EXPECT_ERROR: Unknown variable 'v'
+// @EXPECT_ERROR: Unknown variable 'v'
+// @EXPECT_ERROR: Unknown variable 'v'
+// @EXPECT_ERROR: Unknown variable 'v'
+//
+// @falsified-at: 014d89304 — by hand, on both backends.
+//   CHANNEL: the expected errors.
+//   WITNESS: `or_before`, `not_behind_and`, `a_default`, `a_default_in_a_while` and `a_default_in_a_filter`,
+//     which the control compiles alone; on a `Txt` they print `0`, a field the value has not.
+//   HOLDS: `a-field-bound-by-is-stands-in-the-rest-of-the-condition`, the programs that are right.
+
+enum E { Val { v: integer }, Txt { t: text }, Nope }
+
+fn or_before(a: E, ok: boolean) { if ok or a is Val { v } { println("{v}"); } }
+fn or_after(a: E, ok: boolean) { if a is Val { v } or ok { println("{v}"); } }
+fn not_behind_and(a: E, ok: boolean) { if ok and a is not Val { v } { println("x"); } else { println("{v}"); } }
+fn a_name_twice(a: E, b: E) { if a is Val { v } and b is Val { v } { println("{v}"); } }
+fn a_default(a: E, o: boolean?) { if o ?? a is Val { v } { println("{v}"); } }
+fn a_default_in_a_while(a: E, o: boolean?) { while o ?? a is Val { v } { println("{v}"); break; } }
+fn a_default_in_a_filter(a: E, o: boolean?) { for _ in 0..1 if o ?? a is Val { v } { println("{v}"); } }
+fn or_in_a_guard(a: E, ok: boolean) -> integer { match a { _ if ok or a is Val { v } => v, _ => 0 } }
+fn in_brackets_before_or(a: E, ok: boolean) { if (a is Val { v } and v > 1) or ok { println("{v}"); } }
+fn read_in_the_else(a: E, ok: boolean) { if a is Val { v } and ok { println("x"); } else { println("{v}"); } }
+fn read_after(a: E, ok: boolean) { if a is Val { v } and ok { println("x"); } println("{v}"); }
+fn read_after_a_bind(a: E) { x = a is Val { v } and v > 1; println("{x} {v}"); }
+fn read_in_the_next_arm(a: E) -> integer { match a { Nope if a is Val { v } => 1, _ => v } }
+
+fn main() {}

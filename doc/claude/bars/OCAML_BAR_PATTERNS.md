@@ -51,7 +51,7 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C19 a capture shadows inside its arm | **PASS** | the outer `r` is 5 after the match | `floor` | `(B-Scope)` |
 | C20 write through a capture | **PASS** | a scalar capture is a copy, and a write to it that nothing reads (`r += 1`) is `warning[lost-write]`; a `text`, vector or record capture is a view and the write reaches the subject | `shipped` | [LOFT_CONTROL.md § Match expressions](../LOFT_CONTROL.md#match-expressions) |
 | C21 test, bind or leave | **PASS** | `if o is Val { v } { … }`, `if o is not Val { v } { return -1; }`, `a is Val \| Nope` | `floor` | [LOFT_CONTROL.md § `is`](../LOFT_CONTROL.md#is-variant-check) |
-| C21b two tests in one condition | FAIL | refused, naming the cure: *"a field capture cannot be combined with a condition … Nest the test … or use a `match` guard"* | `low` | — |
+| C21b two tests in one condition | **PASS** | `if a is Val { v } and b is Txt { t } and v > 2 { … }`: a bound field stands in what follows the `and` and in the body; behind `or` and `??` it is refused.  Two values of one variant need a `match`, which names a field itself (`Val { v: w }`) | `shipped` | `(E-Is)` |
 | C22 destructure outside `match` | **PASS** | `(a, b) = pair` and `for (n, s) in pairs` | `floor` | `(T-Destr)` |
 | C22b destructure a record | FAIL | `P { x, y } = p` is *"Unknown variable 'x'"*; a nested tuple, `((a, b), c) = t`, is *"Tuple destructuring requires plain variable names"* | `low` | — |
 | C23 `match` where an expression stands | **PASS** | an operand, an argument, a format hole, an arm of another match | `floor` | `(M-Expr)` |
@@ -62,11 +62,11 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C28 a tuple of three, a tuple inside | **PASS** | three elements, and a tuple pattern as a tuple element | `shipped` | `(P-Position)` |
 | C29 a pattern in a parameter | FAIL | `fn add((a, b): (integer, integer))` is *"Expect attribute"* and a lambda's `\|(a, b)\|` is *"Expect token \|"*; the tuple is taken apart in the body | `low` | — |
 | C30 loop while a pattern matches | **PASS** | `while cur is Cell { v, rest } { … }` | `floor` | [LOFT_CONTROL.md § `is`](../LOFT_CONTROL.md#is-variant-check) |
-| C31 a binding test in a guard | FAIL | refused: *"`{ v }` after `is Val` is the field-capture list, not the body — a block has to follow it"*; a guard takes a test that binds nothing | `low` | — |
+| C31 a binding test in a guard | **PASS** | `k if b is Val { v } and v > k => v + k`: the field holds in the rest of the guard and in its arm | `shipped` | `(E-Is)`, `(P-Guard)` |
 | C32 an integer range covered | FAIL | refused, *"missing: any value the arms do not name"*: two ranges that are every `u8` are not seen to be; `_` as the last arm in place of the second range works | `low` | `(M-Total)` |
 | C33 a literal test in `is` | **PASS** | `a is Val { v: 3 }` tests the field with any pattern an arm takes there, and is a `boolean` anywhere; a name inside the pattern is refused, naming `match` | `shipped` | `(E-Is)`, `(P-Position)` |
 
-**Score (C9–C33, capability, both backends):** 20 pass · 2 partial · 7 fail, of
+**Score (C9–C33, capability, both backends):** 22 pass · 2 partial · 5 fail, of
 29 probes.
 
 ### Open defects
@@ -82,8 +82,8 @@ None: every defect these probes found is closed, and what is left is a missing f
   from its cells.
 - **A hole is refused over an enum and advised over a tuple or a struct**, where Rust refuses
   both and OCaml warns of both (C16).
-- **Writable today, each with a guard, a nested test or a line in the body**: two tests in one condition (C21b, C31), a record
-  or a nested tuple taken apart in a bind or a parameter (C22b, C29).
+- **Writable today, each with a line in the body**: a record or a nested tuple taken apart in a bind or a
+  parameter (C22b, C29).
 - **Coverage is not counted over a scalar's ranges** (C32), nor over arms that cover a nested
   value or a vector's lengths together (C17, C6): `([], _)` and `([a, ..], _)` are advised of a hole.
 
@@ -568,12 +568,15 @@ fn main() {
 Rust expresses: `if let Val { v } = a && let Val { v: w } = b { … }` (a let chain).
 
 ```
-// @BAR: refuse "a field capture cannot be combined with a condition"
+// @BAR: pass
 enum Opt { Nope, Val { v: integer } }
+enum Word { Blank, Said { w: integer } }
 fn main() {
   a = Val { v: 3 };
-  b = Val { v: 4 };
-  if a is Val { v } and b is Val { v: w } { assert(v + w == 7, "both bound"); }
+  b = Said { w: 4 };
+  seen = 0;
+  if a is Val { v } and v > 2 and b is Said { w } { seen = v + w; }
+  assert(seen == 7, "both bound");
 }
 ```
 
@@ -738,9 +741,9 @@ Rust expresses: `Val { v } if let Val { v: w } = b => v + w` (an `if let` guard)
 // @BAR: pass
 enum Opt { Nope, Val { v: integer } }
 fn f(a: Opt, b: Opt) -> integer {
-  match a { Val { v } if b is Val { v: w } => v + w, Val { v } => v, Nope => 0 }
+  match a { Val { v: w } if b is Val { v } => v + w, Val { v } => v, Nope => 0 }
 }
-fn main() { assert(f(Val { v: 1 }, Val { v: 2 }) == 3 and f(Val { v: 1 }, Nope) == 1, "the guard binds `w`"); }
+fn main() { assert(f(Val { v: 1 }, Val { v: 2 }) == 3 and f(Val { v: 1 }, Nope) == 1, "the guard binds `v`"); }
 ```
 
 ### C32_an_integer_range_covered

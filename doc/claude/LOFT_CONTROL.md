@@ -918,6 +918,18 @@ if shape is Rect { width, height: 3.0..9.0 } {    // `width` bound, `height` tes
 }
 ```
 
+**A bound field stands in the rest of the condition** behind `and`, and in the body; a guard binds
+for its arm:
+
+<!-- from tests/reference/is-check.loft -->
+```loft
+if shape is Rect { width, height } and width > height { area = width * height; }
+if shape is Rect { width } and unit is Circle { radius } { area += width * radius; }
+```
+
+Behind `or` or `??` the body would also run where the test did not hold, so a test that binds is
+refused there, and one name bound by two tests is refused: nest the tests, or use a `match`.
+
 A test without a field named alone is a `boolean` like any other, so it stands beside `and`,
 `or` and `!`.  A name inside the pattern of a field (`is Box { s: Circle { r } }`) is refused: a
 `match` binds it.

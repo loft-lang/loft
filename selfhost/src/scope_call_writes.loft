@@ -845,7 +845,8 @@ fn walk_written_calls(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_m
   }
 }
 
-fn closure_build_lambda(n: ir::Node, nd: integer) -> integer {
+// The lambda `n` builds a closure of, -1 for any other node.
+pub fn closure_build_lambda(n: ir::Node, nd: integer) -> integer {
   match scope_fn::unspan(n) {
     NdBlock { block } => {
       bl = block[0]!;

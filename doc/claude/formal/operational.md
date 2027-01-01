@@ -239,7 +239,13 @@ hands every such element over in place
                               (matching.md (P-Position)), asked after the variant and in the order
                               written (inverted under contextual `not`; `Qual::` may name the
                               declaring library or enum).  A field named alone is bound; a pattern
-                              p̄ binds nothing, and a name in one is refused.  Every arm in a capturing `|` alternation binds the
+                              p̄ binds nothing, and a name in one is refused.  The bound fields
+                              f̄ hold wherever the test held: in `e₁ and e₂` those of e₁ hold in
+                              e₂, and those of both where the whole holds — the body of an `if` or a
+                              `while`, what a filter lets through, the arm a guard stands before
+                              (matching.md (P-Guard)).  Under `or` or `??`, and behind an `and` for
+                              `is not`, the body runs where the test did not hold as well: refused,
+                              as is one name bound by two tests.  Every arm in a capturing `|` alternation binds the
                               same field set `{ f̄ }` with compatible types (including out-of-line
                               recursive children, binding.md (B-OutOfLine), and closures capturing a
                               narrowed binding, closures.md (L-CapOwn)): in `then` for `if e is …`,

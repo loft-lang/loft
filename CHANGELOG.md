@@ -41,6 +41,16 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A field that `is` binds behind `or` or `??` is refused.**  `if ok or a is Val { v } { … v … }` ran the body where `a` was
+no `Val` too, and read `v` out of another variant; so did `if o ?? a is Val { v }`, and `if ok and a is not Val { v } { … }
+else { … v … }`.  Nest the tests, or use a `match` (#3768).
+
+**The body of a `par` loop in a closure may not write what the workers read.**  A loop in a function was refused and
+the same loop in a closure ran, where no worker saw the write.  It is refused now with the same message, also where the
+body calls a captured closure that writes the value.  In a function three ways to write were missed and are refused
+too: by the variable of a loop (`for e in bag.l { e.hp += 1; }`), by a name that a `match` binds, and by the element of
+the loop where a worker is handed the whole list.  Take a copy before the loop, as the message says (#3335).
+
 **A `reference<T>` to a name that holds a copy names that copy.**  `q = h.c` is a copy, yet `r = R { r: &q }` stored a reference to
 `h.c`, so a write through `r.r` changed `h.c` too.  The reference names `q`'s own record now, and the copy goes along with the holder
 that a function answers.  Where it cannot go along the program is refused, as it is for a record the function makes: in a list the
@@ -1212,6 +1222,10 @@ beside such a lambda or handed the answer, is refused (let it take an `S`), and 
 
 ### New
 
+**A field that `is` binds stands in the rest of the condition.**  `if a is Val { v } and v > 3 { … }` and `if a is Val { v } and
+b is Txt { t } { … }` work, in an `if`, a `while`, the filter of a loop and a `boolean` of its own.  A guard binds for its
+arm: `match n { k if a is Val { v } and v > k => v + k, _ => 0 }`.  Before, the tests had to be nested.
+
 **`is` tests a field.**  `a is Val { v: 3 }` asks for the variant and the value in it, with any pattern a `match` takes
 for a field: a range, `1 | 2`, `null`, a variant, a record, a list.  A field named alone is still bound, so
 `if s is Rect { width, height: 3.0..9.0 } { … }` binds the width where the height is in the range.  Without a field
@@ -1413,6 +1427,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 **A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
 showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
 also in an arm and in a block (#3761).
+
+**A `par` body may read what its workers read.**  `o[k] = r` counted as a write of `k`, and a call of any closure as a
+write of every value that some closure writes, so right programs were refused (#3335).
 
 **A function may answer a tuple that is a member of another tuple.**  `t = ((1, p), 2); t.0` was refused with a
 message that named the same type twice, where the tuple holds a record, a list or a text (#3762).

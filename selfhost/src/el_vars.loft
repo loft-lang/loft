@@ -2495,7 +2495,7 @@ pub fn links_a_local(v: Vars, nr: integer) -> boolean {
 
 // The place key `same_place_names` compares two `&` parameters' declared types by: the type's
 // kind, and for a record or an enum its definition.
-fn place_key(t: ir::TypeT) -> text {
+pub fn place_key(t: ir::TypeT) -> text {
   b = el_types::base(t);
   match b {
     TyReference { n } => "R{n}",

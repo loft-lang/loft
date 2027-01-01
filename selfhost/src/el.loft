@@ -436,13 +436,14 @@ pub struct CarrierArg {
   pub at: ir::Position
 }
 
-// `@FR-C-ParInput` — the body of one `par` loop that runs a closure: every name of a place its
-// workers read, and the refusal a write of each gets.
+// `@FR-C-ParInput` — the body of one `par` loop with what its workers read: the source and the
+// context arguments.  `element` is the variable that stands for the element of the round.
 pub struct ParBodyCheck {
   pub def_nr: integer,
   pub body: ir::Node,
-  pub names: vector<integer>,
-  pub refusals: vector<text>,
+  pub source: ir::Node,
+  pub extras: vector<ir::Node>,
+  pub element: integer,
   pub at: integer
 }
 

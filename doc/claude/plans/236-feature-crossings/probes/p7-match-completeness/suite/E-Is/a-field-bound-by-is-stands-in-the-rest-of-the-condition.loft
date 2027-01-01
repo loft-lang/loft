@@ -1,0 +1,169 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Is` — a field that `is V { f }` binds stands in what follows an `and` and in the body, and a test
+// that does not hold ends the condition there, so what follows is not run.  A later write of the value
+// does not change what the name holds (`@FR-P-Cap-View`).
+//
+// Axes this file MOVES:  the field (a number, a text, a list, a record, one that may be absent, a part of a
+//                        nested enum), what follows (a test of the field, a second binding test, a call,
+//                        a write of the value), the place (`if`, `else if`, `while`, a filter, a
+//                        comprehension, a bind, an argument, an answer, a closure), the value (a local,
+//                        a parameter, a field, the answer of a call).
+// Axes it HOLDS FIXED:   the tests are joined by `and`; each name is bound once.
+//
+// @falsified-at: 014d89304 — by hand, on both backends.
+//   CHANNEL: a refusal, "a field capture cannot be combined with a condition".
+//   WITNESS: every function but `a_plain_test_first`, which the control compiles alone.
+//   HOLDS: `3768-a-field-bound-by-is-is-read-where-the-test-held`, the programs that are refused.
+
+struct S { n: integer, l: vector<integer> }
+struct Box { e: E }
+enum F { In { l: vector<integer> }, Out }
+enum E {
+  Val { v: integer }, Txt { t: text }, Lst { l: vector<integer> }, Rec { r: S },
+  Sub { e: F }, Opt { o: integer?, p: S? }, Two { l: vector<integer>, t: text }, Nope
+}
+
+fn val(n: integer) -> E { Val { v: n } }
+fn lst(n: integer) -> E { Lst { l: [n, n + 1] } }
+fn txt(n: integer) -> E { Txt { t: "t{n}" } }
+fn rec(n: integer) -> E { Rec { r: S { n: n, l: [n] } } }
+fn clear(e: &E) -> boolean { e = Nope; true }
+fn grow(l: vector<integer>) -> boolean { l += [9]; true }
+
+fn a_test_of_the_field(a: E) -> text { if a is Val { v } and v > 3 { "big {v}" } else { "no" } }
+
+fn a_plain_test_first(a: E, ok: boolean) -> text { if ok and a is Val { v } { "{v}" } else { "no" } }
+
+fn two_binding_tests(a: E, b: E) -> text {
+  if a is Lst { l } and b is Txt { t } { "{l}{t}" } else if b is Txt { t } and a is Nope { t } else { "none" }
+}
+
+fn nothing_runs_behind_a_test_that_fails(a: E) -> text {
+  ran = 0;
+  see = fn(n: integer) -> boolean { ran += 1; n > 0 };
+  got = if a is Val { v } and see(v) { "{v}" } else { "no" };
+  "{got} {ran}"
+}
+
+fn in_a_while() -> text {
+  a = val(3); s = "";
+  #bound 9
+  while a is Val { v } and v > 0 { s += "{v},"; a = val(v - 1); }
+  s
+}
+
+fn in_a_filter() -> text {
+  xs = [lst(1), Nope, lst(5), txt(1)]; s = "";
+  for x in xs if x is Lst { l } and l[0] > 2 { s += "{l}"; }
+  "{s} {[for x in xs if x is Lst { l } and l[1] < 6 { l }]} {[for x in xs if x is Txt { t } and t != "t2" { t }]}"
+}
+
+fn in_an_answer(a: E) -> boolean { a is Lst { l } and len(l) == 2 }
+
+fn a_list_that_is_answered(a: E) -> vector<integer> { if a is Lst { l } and len(l) == 2 { l } else { [] } }
+
+fn in_a_bind_and_an_argument() -> text {
+  a = lst(1); l = 7;
+  ok = a is Lst { l } and len(l) == 2;
+  no = a is Lst { l } and len(l) == 3;
+  assert(a is Lst { l } and len(l) == 2, "as an argument");
+  "{ok} {no} {l}"
+}
+
+fn in_a_closure() -> text {
+  a = lst(1);
+  f = fn(k: integer) -> integer { if a is Lst { l } and len(l) > k { l[k] ?? -2 } else { -1 } };
+  "{f(1)} {f(7)}"
+}
+
+fn a_closure_in_the_body() -> text {
+  a = lst(1); s = "";
+  if a is Lst { l } and len(l) == 2 { f = fn() -> integer { l[1] }; s = "{f()}"; }
+  s
+}
+
+fn a_record_and_its_fields(a: E) -> text { if a is Rec { r } and r.n == 3 and r.l[0] == 3 { "{r.n}{r.l}" } else { "no" } }
+
+fn a_part_of_a_nested_enum() -> text {
+  a = Sub { e: In { l: [4, 5] } };
+  if a is Sub { e } and e is In { l } and l[0] == 4 { "{l}" } else { "no" }
+}
+
+fn fields_that_may_be_absent(a: E) -> text {
+  if a is Opt { o, p } and p != null and o != null { "{p.n + o}" } else { "no" }
+}
+
+fn of_two_variants(a: E) -> text { if a is Two { l } | Lst { l } and len(l) == 1 { "{l}" } else { "no" } }
+
+fn of_a_call_in_a_loop() -> text {
+  s = "";
+  for i in 0..4 { if rec(i) is Rec { r } and lst(i) is Lst { l } and r.n > 1 { s += "{r.l}{l}"; } }
+  s
+}
+
+fn of_a_field() -> text {
+  b = Box { e: val(9) };
+  n = if b.e is Val { v } and v == 9 { v * 2 } else { 0 };
+  "{n}"
+}
+
+fn a_name_from_outside() -> text {
+  v = 100; a = val(7); s = "";
+  if a is Val { v } and v < 10 { s = "{v}"; }
+  "{s} {v}"
+}
+
+fn a_write_through_the_field() -> text {
+  a = lst(1); b = val(2); s = "";
+  if a is Lst { l } and grow(l) { s = "{l} {a}"; }
+  if b is Val { v } and v == 2 { v += 5; s += " {v} {b}"; }
+  s
+}
+
+fn a_later_write_of_the_value() -> text {
+  a = lst(1); b = rec(2); c = txt(3); s = "";
+  if a is Lst { l } and b is Rec { r } and clear(a) and clear(b) { s = "{l}{r.n}{r.l}"; }
+  if c is Txt { t } and clear(c) { s += t; }
+  d = lst(4);
+  if d is Lst { l } and len(l) == 2 { d = Nope; s += "{l}"; }
+  "{s} {a} {b} {c} {d}"
+}
+
+fn a_later_write_in_a_loop() -> text {
+  s = "";
+  for i in 0..3 { a = lst(i); if a is Lst { l } and clear(a) { s += "{l}"; } }
+  xs = [lst(1), lst(5)];
+  ys = [for x in xs if x is Lst { l } and clear(x) { l }];
+  "{s} {ys} {xs}"
+}
+
+fn main() {
+  for _ in 0..2 {
+    assert_eq("{a_test_of_the_field(val(7))} {a_test_of_the_field(val(2))} {a_test_of_the_field(Nope)}", "big 7 no no", "a test of the field");
+    assert_eq("{a_plain_test_first(val(7), true)} {a_plain_test_first(val(7), false)} {a_plain_test_first(Nope, true)}", "7 no no", "a plain test first");
+    assert_eq("{two_binding_tests(lst(1), txt(4))} {two_binding_tests(Nope, txt(4))} {two_binding_tests(lst(1), Nope)}", "[1,2]t4 t4 none", "two binding tests");
+    assert_eq("{nothing_runs_behind_a_test_that_fails(val(1))}, {nothing_runs_behind_a_test_that_fails(Nope)}", "1 1, no 0", "nothing runs behind a test that fails");
+    assert_eq(in_a_while(), "3,2,1,", "in a while");
+    assert_eq(in_a_filter(), "[5,6] [[1,2]] [\"t1\"]", "in a filter");
+    assert_eq("{in_an_answer(lst(1))} {in_an_answer(Nope)}", "true false", "in an answer");
+    given = lst(4);
+    answered = a_list_that_is_answered(given);
+    answered += [1];
+    assert_eq("{answered} {given}", "[4,5,1] Lst {{l:[4,5]}}", "a list that is answered");
+    assert_eq(in_a_bind_and_an_argument(), "true false 7", "in a bind and an argument");
+    assert_eq(in_a_closure(), "2 -1", "in a closure");
+    assert_eq(a_closure_in_the_body(), "2", "a closure in the body");
+    assert_eq("{a_record_and_its_fields(rec(3))} {a_record_and_its_fields(rec(4))}", "3[3] no", "a record and its fields");
+    assert_eq(a_part_of_a_nested_enum(), "[4,5]", "a part of a nested enum");
+    assert_eq("{fields_that_may_be_absent(Opt { o: 3, p: S { n: 5, l: [] } })} {fields_that_may_be_absent(Opt { o: 3, p: null })}", "8 no", "fields that may be absent");
+    assert_eq("{of_two_variants(Two { l: [1], t: "q" })} {of_two_variants(lst(1))} {of_two_variants(Nope)}", "[1] no no", "of two variants");
+    assert_eq(of_a_call_in_a_loop(), "[2][2,3][3][3,4]", "of a call in a loop");
+    assert_eq(of_a_field(), "18", "of a field");
+    assert_eq(a_name_from_outside(), "7 100", "a name from outside");
+    assert_eq(a_write_through_the_field(), "[1,2,9] Lst {{l:[1,2,9]}} 7 Val {{v:2}}", "a write through the field");
+    assert_eq(a_later_write_of_the_value(), "[1,2]2[2]t3[4,5] Nope {{}} Nope {{}} Nope {{}} Nope {{}}", "a later write of the value");
+    assert_eq(a_later_write_in_a_loop(), "[0,1][1,2][2,3] [[1,2],[5,6]] [Nope {{}},Nope {{}}]", "a later write in a loop");
+  }
+}

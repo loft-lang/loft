@@ -414,8 +414,9 @@ row carries the stack value's `null`).
 Extra context arguments are forwarded to workers: `par(b = scale(a, cfg), N)` — here `cfg` is an
 extra argument beyond the element `a`.  They are evaluated once, before the workers run, and the
 loop's body may not write them, nor the source (`@FR-C-ParInput`, by any name: a link, a `&`
-hand-off, a field, a closure it calls): every worker has run before the body, so none would see
-the write.  The refusal names the cure, a copy taken before the loop.  Any read-only context value may cross (`integer`, `float`,
+hand-off, a field, the variable of a loop over it, a closure it calls), in a closure as in a
+function: every worker has run before the body, so none would see the write.  The element of the
+round may be written, unless a worker is handed the whole source.  The refusal names the cure, a copy taken before the loop.  Any read-only context value may cross (`integer`, `float`,
 `single`, `boolean`, `character`, inline or struct `enum`, `text`, `struct`, `vector<T>`, keyed
 collections, `tuple` up to 64 bytes, non-capturing `fn(...)`, and `τ?` of each): `par_facts::worker_extra_kinds`
 derives each parameter's `InputKind` once from the worker's `Definition`, the interpreter pops

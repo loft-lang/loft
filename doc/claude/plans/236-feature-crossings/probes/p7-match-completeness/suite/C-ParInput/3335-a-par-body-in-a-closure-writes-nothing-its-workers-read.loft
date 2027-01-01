@@ -1,0 +1,199 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3335, `@FR-C-ParInput` — the body of a `par` loop writes nothing its workers read, in a
+// closure as in a function: a captured value is written by its own name, by another name the body
+// makes of it, or by a closure that was captured beside it.  Each function below is refused, once.
+//
+// Axes this file MOVES:  what is written (a record, a number, a text, a tuple, a list, the source), how
+//                        (a field, whole, an element, a function, a link, a loop's variable, a
+//                        `match` capture), who writes it (the body, a captured closure, one in a
+//                        record, one over another), how deep the loop stands.
+// Axes it HOLDS FIXED:   two workers; every program is refused.
+//
+// @EXPECT_ERROR: the body of this `par` loop writes `a_bag`, which its workers read: every worker runs before the body, so none would see the write — copy it before the loop (`a_bag_start = a_bag`) and hand the workers the copy
+// @EXPECT_ERROR: the body of this `par` loop writes `b_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `c_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `d_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `e_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `f_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `g_k`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `h_s`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `i_t`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `j_items`, which its workers read: every worker runs before the body, so none would see the write — copy it before the loop (`j_items_start = j_items`) and walk the copy
+// @EXPECT_ERROR: the body of this `par` loop writes `k_bag`, which its workers read: every worker runs before the body, so none would see the write — copy it before the loop (`k_bag_start = k_bag`) and walk the copy
+// @EXPECT_ERROR: the body of this `par` loop writes `l_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `m_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `n_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `o_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `p_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `q_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `r_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `s_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `t_bag`, which its workers read
+// @EXPECT_ERROR: the body of this `par` loop writes `u_bag`, which its workers read
+//
+// @falsified-at: 014d89304 — by hand, on both backends.
+//   CHANNEL: the expected errors.
+//   WITNESS: the control refuses `q_bag` alone, a parameter of the closure, and compiles the other twenty.
+//   HOLDS: `3335-what-a-par-body-may-write-in-a-closure` for the programs that are right.
+
+struct P { hp: integer }
+struct Bag { n: integer, xs: vector<integer>, ps: vector<P> }
+struct Held { f: fn(integer) }
+
+fn work(i: integer, b: Bag) -> integer { i + b.n }
+fn plus(i: integer, k: integer) -> integer { i + k }
+fn first(p: P, all: vector<P>) -> integer { p.hp + all[0].hp }
+fn add(b: Bag, k: integer) { b.n += k; }
+fn bag() -> Bag { Bag { n: 1, xs: [1, 2], ps: [P { hp: 1 }, P { hp: 2 }] } }
+
+fn a_field() {
+  a_bag = bag();
+  go = fn() { for i in [1, 2] par(r = work(i, a_bag), 2) { a_bag.n += 1; println("{r}"); } };
+  go();
+}
+
+fn whole() {
+  b_bag = bag();
+  go = fn() { for i in [1, 2] par(r = work(i, b_bag), 2) { b_bag = bag(); println("{r}"); } };
+  go();
+}
+
+fn an_element() {
+  c_bag = bag();
+  go = fn() { for i in [1, 2] par(r = work(i, c_bag), 2) { c_bag.xs[0] = r; } };
+  go();
+}
+
+fn handed_to_a_function() {
+  d_bag = bag();
+  go = fn() { for i in [1, 2] par(r = work(i, d_bag), 2) { add(d_bag, r); } };
+  go();
+}
+
+fn through_a_link() {
+  e_bag = bag();
+  go = fn() { for i in [1, 2] par(r = work(i, e_bag), 2) { l = &e_bag; l.n += r; } };
+  go();
+}
+
+fn through_a_loop() {
+  f_bag = bag();
+  go = fn() { for i in [1, 2] par(r = work(i, f_bag), 2) { for p in f_bag.ps { p.hp += r; } } };
+  go();
+}
+
+fn a_number() {
+  g_k = 3;
+  go = fn() { for i in [1, 2] par(r = plus(i, g_k), 2) { g_k += r; } };
+  go();
+}
+
+fn a_text() {
+  h_s = "a";
+  go = fn() { for i in [1, 2] par(r = plus(i, len(h_s)), 2) { h_s += "{r}"; } };
+  go();
+}
+
+fn a_tuple() {
+  i_t = (1, 2);
+  go = fn() { for i in [1, 2] par(r = plus(i, i_t.0), 2) { i_t.1 = r; } };
+  go();
+}
+
+fn the_source() {
+  j_items = [1, 2];
+  go = fn() { for i in j_items par(r = plus(i, 1), 2) { j_items += [r]; } };
+  go();
+}
+
+fn a_field_of_the_source() {
+  k_bag = bag();
+  go = fn() { for i in k_bag.xs par(r = plus(i, 1), 2) { k_bag.n += r; } };
+  go();
+}
+
+fn a_captured_closure() {
+  l_bag = bag();
+  bump = fn(k: integer) { l_bag.n += k; };
+  go = fn() { for i in [1, 2] par(r = work(i, l_bag), 2) { bump(r); } };
+  go();
+}
+
+fn a_closure_in_a_record() {
+  m_bag = bag();
+  h = Held { f: fn(k: integer) { m_bag.n += k; } };
+  go = fn() { for i in [1, 2] par(r = work(i, m_bag), 2) { h.f(r); } };
+  go();
+}
+
+fn a_closure_over_a_captured_one() {
+  n_bag = bag();
+  bump = fn(k: integer) { n_bag.n += k; };
+  go = fn() { for i in [1, 2] par(r = work(i, n_bag), 2) { again = fn() { bump(r); }; again(); } };
+  go();
+}
+
+fn two_closures_deep() {
+  o_bag = bag();
+  bump = fn(k: integer) { o_bag.n += k; };
+  go = fn() { deep = fn() { for i in [1, 2] par(r = work(i, o_bag), 2) { bump(r); } }; deep(); };
+  go();
+}
+
+fn in_a_function_in_a_body() {
+  p_bag = bag();
+  fn go(k: integer) { for i in [1, 2] par(r = work(i, p_bag), 2) { p_bag.n += k + r; } }
+  go(1);
+}
+
+fn a_parameter_of_the_closure() {
+  go = fn(q_bag: Bag) { for i in [1, 2] par(r = work(i, q_bag), 2) { q_bag.n += r; } };
+  go(bag());
+}
+
+fn the_element_and_the_whole_list() {
+  r_bag = bag();
+  go = fn() { for p in r_bag.ps par(r = first(p, r_bag.ps), 2) { p.hp = r; } };
+  go();
+}
+
+fn a_loop_outside_a_closure() {
+  s_bag = bag();
+  for i in [1, 2] par(r = work(i, s_bag), 2) { for p in s_bag.ps { p.hp += r; } }
+}
+
+fn a_capture_outside_a_closure() {
+  t_bag = bag();
+  for i in [1, 2] par(r = work(i, t_bag), 2) { match t_bag { Bag { ps } => { ps[0] = P { hp: r }; } } }
+}
+
+fn the_element_outside_a_closure() {
+  u_bag = bag();
+  for p in u_bag.ps par(r = first(p, u_bag.ps), 2) { p.hp = r; }
+}
+
+fn main() {
+  a_field();
+  whole();
+  an_element();
+  handed_to_a_function();
+  through_a_link();
+  through_a_loop();
+  a_number();
+  a_text();
+  a_tuple();
+  the_source();
+  a_field_of_the_source();
+  a_captured_closure();
+  a_closure_in_a_record();
+  a_closure_over_a_captured_one();
+  two_closures_deep();
+  in_a_function_in_a_body();
+  a_parameter_of_the_closure();
+  the_element_and_the_whole_list();
+  a_loop_outside_a_closure();
+  a_capture_outside_a_closure();
+  the_element_outside_a_closure();
+}

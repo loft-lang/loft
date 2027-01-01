@@ -1,0 +1,70 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-P-Guard`, `@FR-E-Is` — a binding test `b is V { f }` in the guard of an arm binds `f` for the rest of
+// the guard and for that arm's body, beside what the arm's own pattern binds.  Where it does not hold
+// the next arm is tried.
+//
+// Axes this file MOVES:  the pattern before the guard (a name, a variant, a list, a tuple, a number), the
+//                        field (a number, a text, a list), what follows in the guard, whether the guard
+//                        or the body writes the value, two arms that bind one name.
+// Axes it HOLDS FIXED:   the tests are joined by `and`.
+//
+// @falsified-at: 014d89304 — by hand, on both backends.
+//   CHANNEL: a refusal, "`{ v }` after `is Val` is the field-capture list, not the body".
+//   WITNESS: every function.
+//   HOLDS: `3768-a-field-bound-by-is-is-read-where-the-test-held`, the guards that are refused.
+
+enum E { Val { v: integer }, Txt { t: text }, Lst { l: vector<integer> }, Nope }
+
+fn lst(n: integer) -> E { Lst { l: [n, n + 1] } }
+fn txt(n: integer) -> E { Txt { t: "t{n}" } }
+fn clear(e: &E) -> boolean { e = Nope; true }
+
+fn alone(a: E, n: integer) -> integer { match n { k if a is Val { v } => v + k, k => k } }
+
+fn with_a_test(a: E, n: integer) -> integer { match n { k if a is Val { v } and v > k => v + k, _ => 0 } }
+
+fn one_name_in_two_arms(a: E, n: integer) -> text {
+  match n {
+    k if a is Lst { l } and len(l) == k + 9 => "nine",
+    k if a is Lst { l } and len(l) == k => "{l}",
+    _ => "no"
+  }
+}
+
+fn behind_a_list(xs: vector<integer>) -> text {
+  match xs { [x, ..r] if lst(x) is Lst { l } and len(l) == 2 => "{l}{r}", _ => "no" }
+}
+
+fn behind_a_tuple(p: (integer, integer)) -> text { match p { (x, y) if txt(y) is Txt { t } => "{t}{x}", _ => "no" } }
+
+fn behind_a_variant(a: E, b: E) -> text {
+  match a { Lst { l: m } if b is Lst { l } and len(l) == len(m) => "{l}{m}", Lst { l } => "{l}", _ => "no" }
+}
+
+fn the_guard_writes_the_value() -> text {
+  b = lst(3); c = txt(3);
+  k = match 1 { 1 if b is Lst { l } and clear(b) => "{l}", _ => "no" };
+  m = match 1 { 1 if c is Txt { t } and clear(c) => t, _ => "no" };
+  "{k} {m} {b} {c}"
+}
+
+fn the_body_writes_the_value() -> text {
+  b = lst(3);
+  k = match 1 { 1 if b is Lst { l } => { b = Nope; "{l}" }, _ => "no" };
+  "{k} {b}"
+}
+
+fn main() {
+  for _ in 0..2 {
+    assert_eq("{alone(Val { v: 7 }, 4)} {alone(Nope, 4)}", "11 4", "alone");
+    assert_eq("{with_a_test(Val { v: 7 }, 4)} {with_a_test(Val { v: 3 }, 4)} {with_a_test(Nope, 4)}", "11 0 0", "with a test");
+    assert_eq("{one_name_in_two_arms(lst(1), 2)} {one_name_in_two_arms(lst(1), 3)}", "[1,2] no", "one name in two arms");
+    assert_eq("{behind_a_list([1, 2])} {behind_a_list([])}", "[1,2][2] no", "behind a list");
+    assert_eq(behind_a_tuple((1, 2)), "t21", "behind a tuple");
+    assert_eq("{behind_a_variant(lst(1), lst(3))} {behind_a_variant(lst(1), Nope)} {behind_a_variant(Nope, lst(3))}", "[3,4][1,2] [1,2] no", "behind a variant");
+    assert_eq(the_guard_writes_the_value(), "[3,4] t3 Nope {{}} Nope {{}}", "the guard writes the value");
+    assert_eq(the_body_writes_the_value(), "[3,4] Nope {{}}", "the body writes the value");
+  }
+}

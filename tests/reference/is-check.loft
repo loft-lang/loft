@@ -86,6 +86,21 @@ fn test_a_field_is_tested() {
   assert(widths(Circle { radius: 3.0 }) == 0.0, "a Circle is no Rect");
 }
 
+fn in_one_condition(shape: Shape) -> float {
+  area = 0.0;
+  unit = Circle { radius: 2.0 };
+  if shape is Rect { width, height } and width > height { area = width * height; }
+  if shape is Rect { width } and unit is Circle { radius } { area += width * radius; }
+  area
+}
+
+#test
+fn test_a_bound_field_in_the_rest_of_the_condition() {
+  assert(in_one_condition(Rect { width: 3.0, height: 2.0 }) == 12.0, "both conditions hold");
+  assert(in_one_condition(Rect { width: 2.0, height: 3.0 }) == 4.0, "the first asks for a wide one");
+  assert(in_one_condition(Circle { radius: 3.0 }) == 0.0, "a Circle has no width");
+}
+
 enum Solid { Dot, Pin, Ball { r: float }, Orb { r: float } }
 
 fn round_radius(s: Solid) -> float {

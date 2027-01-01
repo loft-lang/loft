@@ -1,0 +1,22 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Is` — `is not V { f }` binds its fields where the test FAILS, so nothing that follows an `and` or
+// an `or` could read them, and the condition is refused.  `is V { f } and …` is right
+// (`a-field-bound-by-is-stands-in-the-rest-of-the-condition`).
+//
+// Axes this file MOVES:  `and` or `or` behind the test; an `else` that reads the field, a body that leaves.
+// Axes it HOLDS FIXED:   the test stands first.
+//
+// @EXPECT_ERROR: a field capture cannot be combined with a condition — `is not Val { v }` binds its fields for the body that follows it, and nowhere else.
+// @EXPECT_ERROR: a field capture cannot be combined with a condition — `is not Val { v }` binds its fields for the body that follows it, and nowhere else.
+//
+// @falsified-at: none — the control `014d89304` refuses both too; the cell holds that they stay refused now that
+//   `is V { f } and …` compiles.
+
+enum E { Val { v: integer }, Txt { t: text } }
+
+fn with_and(a: E, ok: boolean) { if a is not Val { v } and ok { println("x"); } else { println("{v}"); } }
+fn with_or(a: E, ok: boolean) { if a is not Val { v } or ok { return; } println("{v}"); }
+
+fn main() {}
