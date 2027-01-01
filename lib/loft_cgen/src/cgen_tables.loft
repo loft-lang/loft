@@ -10,9 +10,6 @@
 
 use ir;
 use types;
-use cgen;
-use cgen::(Cx, type_ident);
-use cgen_w::*;
 use cgen_show;
 use cgen_eq;
 use cgen_ser;
@@ -22,26 +19,8 @@ use crt;
 use cgen_store;
 use cgen_deliver;
 use cgen_apart;
-
-// What the bodies registered (`Cx::copy_types`, `described`, `names_types`, `defaults`,
-// `enum_names`, `key_types`): per type number whether it is in the set.
-pub struct Tables {
-  pub copy: vector<boolean>,
-  pub described: vector<boolean>,
-  pub names: boolean,
-  pub defaults: vector<boolean>,
-  // The default of no type (`u16::MAX`: a value-record element an insert fills), its own table.
-  pub default_none: boolean,
-  pub enums: vector<boolean>,
-  pub keys: vector<boolean>,
-  // The types a parse reaches (`Cx::parse_types`), each a row of `loft_ptypes`.
-  pub parse: vector<boolean>,
-}
-
-pub fn new_tables(b: ir::Bundle) -> Tables {
-  n = len(b.types);
-  Tables { copy: [for _ in 0..n { false }], described: [for _ in 0..n { false }], names: false, defaults: [for _ in 0..n { false }], default_none: false, enums: [for _ in 0..n { false }], keys: [for _ in 0..n { false }], parse: [for _ in 0..n { false }] }
-}
+use cgen_cx::*;
+use cgen_w::*;
 
 // `copy_type`: type `tp` and every type it reaches, in the copy table.
 pub fn copy_type(x: Cx, tp: integer) {
@@ -108,12 +87,12 @@ pub fn name_functions(x: Cx, tp: integer) {
   name_types(x);
   describe_type(x, tp);
   // (Declared with the unit's types: the render that names it is written after them.)
-  _ = cgen::type_number(x, tp);
+  _ = type_number(x, tp);
 }
 
 // `functions_of`: the functions a text can name in a slot of type `tp`, in the type table.
 pub fn functions_of(x: Cx, tp: integer) -> text {
-  "loft_types[{cgen::type_number(x, tp)}].fns"
+  "loft_types[{type_number(x, tp)}].fns"
 }
 
 // `function_rows`: those functions, as the slot's row points at them.
@@ -138,7 +117,7 @@ pub fn enum_name(x: Cx, tp: integer) -> text {
   if tp >= 0 && tp < len(x.b.types) {
     x.tables.enums[tp] = true;
   }
-  "loft_enum{cgen::table_suffix(x, tp)}"
+  "loft_enum{table_suffix(x, tp)}"
 }
 
 // `keys_of`'s name half: the C name of keyed type `tp`'s key parts, registered for the unit.
@@ -244,10 +223,10 @@ pub fn typedefs(x: Cx, names: text) -> text {
   out += table;
   out += cgen_store::sidecar_table(x);
   out += names;
-  for etp in cgen::table_order(x, x.tables.enums) {
+  for etp in table_order(x, x.tables.enums) {
     vals = types::enum_names(x.b.types, etp) ?? [];
     quoted = [for v in vals { c_string(v) }].join(", ");
-    out += "static const char *const loft_enum{cgen::table_suffix(x, etp)}[] = {{ \"\", {quoted} }};\n";
+    out += "static const char *const loft_enum{table_suffix(x, etp)}[] = {{ \"\", {quoted} }};\n";
   }
   // In the order of the lines, not of the type numbers: a type's number follows the order the
   // build met it in, and a file built alone meets its types in another order than the whole
@@ -413,7 +392,7 @@ fn const_code(x: Cx) -> text {
     from_image = false;
     for c in x.b.consts {
       if c.d == d {
-        ci = cgen::const_ident(x, d);
+        ci = const_ident(x, d);
         out += "static const uint32_t loft_cwords_{ci}[] = {{ {c.words} }};\nLOFT_STATE loft_ref loft_const_{ci};\n";
         init += "    loft_const_{ci} = loft_const_store(cx, loft_cwords_{ci}, {c.n});\n";
         from_image = true;
@@ -437,7 +416,7 @@ fn const_code(x: Cx) -> text {
     for i in 1..n {
       words += ["{word(bytes, i, 0)}u", "{word(bytes, i, 4)}u"];
     }
-    ci = cgen::const_ident(x, d);
+    ci = const_ident(x, d);
     out += "static const uint32_t loft_cwords_{ci}[] = {{ {words.join(", ")} }};\nLOFT_STATE loft_ref loft_const_{ci};\n";
     init += "    loft_const_{ci} = loft_const_store(cx, loft_cwords_{ci}, {n});\n";
   }

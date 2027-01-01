@@ -10,10 +10,10 @@
 
 use cgen_apart;
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use opt_hand_over;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `rotate_site`: the index of the range's last statement, or -1 where `ops[at]` opens no site.
 // An apart source (`@FR-R-Apart` instance 4, `apr_rotate`) comes with `LOFT_NO_APART`.

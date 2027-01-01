@@ -10,7 +10,6 @@
 use cgen_transient;
 use ir;
 use cgen_tables;
-use cgen::(Cx);
 use loop_shape;
 use opt_hoist;
 use opt_apart;
@@ -28,8 +27,9 @@ use opt_non_sentinel;
 use cgen_fn;
 use cgen_ref;
 use cgen_names;
-use cgen_w::*;
 use cgen_scalar;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_VECTOR_HOIST") ?? "0") == "0"

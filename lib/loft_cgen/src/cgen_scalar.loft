@@ -6,11 +6,11 @@
 // `cgen_fn` writes a function and asks here for the operators whose operands are plain values: the
 // checked and the comparing macros, the float operators and conversions, and the character ones.
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_gen;
 use loop_shape;
 use cgen_fn;
+use cgen_cx::*;
+use cgen_w::*;
 
 // The checked helper of an integer operator, "" for any other operator.  `@FR-E-Report`: the
 // undefended forms report an overflow under `--dev-soft-halt` (`loft_add_r` …); the `Nullable`

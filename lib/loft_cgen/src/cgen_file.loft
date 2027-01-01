@@ -8,11 +8,11 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use loop_shape;
 use opt_non_sentinel;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn def_named(b: ir::Bundle, name: text) -> integer {
   for d in b.data.definitions {

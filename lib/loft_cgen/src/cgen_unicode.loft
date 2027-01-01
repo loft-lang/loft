@@ -12,7 +12,7 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
+use cgen_cx::*;
 use cgen_w::*;
 
 // `unicode_case`: the case table of `upper` registered for the unit, and the function that

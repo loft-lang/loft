@@ -16,10 +16,6 @@
 
 use cgen_transient;
 use ir;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
-use cgen_fn;
 use loop_shape;
 use el_ir;
 use own;
@@ -31,21 +27,8 @@ use opt_hoist;
 use opt_lease;
 use opt_writes;
 use opt_non_sentinel;
-
-// One deferred local.
-pub struct DcVar {
-  pub x: integer,
-  pub own: integer,
-  pub derived: vector<integer>,
-  pub tp: integer,
-  pub sources: vector<integer>,
-  pub binds: vector<integer>,
-  pub dead: vector<integer>,
-  // The top-level statements ahead of the first deferred bind: everything inside them is dead.
-  pub early: vector<integer>,
-  pub elem_v: integer,
-  pub elem_size: integer,
-}
+use cgen_cx::*;
+use cgen_w::*;
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_DEFERRED_COPY") ?? "0") == "0"
@@ -1323,10 +1306,10 @@ fn materialise(x: Cx, w: W, dv: DcVar, ind: integer, ks: vector<ir::Node>, index
   }
   line(w, ind, "if ({cond}) {{");
   line(w, ind + 1, "loft_ref loft_dcc = loft_ref_null(cx);");
-  line(w, ind + 1, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, dv.tp)}, &loft_dcc, {name});");
+  line(w, ind + 1, "loft_bind_copy(cx, loft_types, {type_number(x, dv.tp)}, &loft_dcc, {name});");
   for dd in moved {
     dn = w.names[dd]!;
-    line(w, ind + 1, "{dn} = loft_dc_remap(cx, loft_types, {cgen::type_number(x, dv.tp)}, {name}, loft_dcc, {dn});");
+    line(w, ind + 1, "{dn} = loft_dc_remap(cx, loft_types, {type_number(x, dv.tp)}, {name}, loft_dcc, {dn});");
   }
   line(w, ind + 1, "{name} = loft_dcc;");
   line(w, ind + 1, "{own} = loft_dcc;");

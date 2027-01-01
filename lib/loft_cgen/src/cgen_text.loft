@@ -13,7 +13,6 @@
 
 use ir;
 use el_ir;
-use cgen::(Cx);
 use loop_shape;
 use cgen_types;
 use cgen_win;
@@ -24,10 +23,11 @@ use opt_non_sentinel;
 use cgen_fn;
 use own;
 use cgen_hoist;
-use cgen_w::*;
 use cgen_decode_view;
 use cgen_decode_structure;
 use cgen_scalar;
+use cgen_cx::*;
+use cgen_w::*;
 
 // One operand read as a text (`text_read`): a text field with nothing written after it is a
 // view of the field in place; anything else is evaluated as `arg_with` does.

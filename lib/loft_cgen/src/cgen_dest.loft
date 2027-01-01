@@ -9,12 +9,12 @@
 use cgen_transient;
 use ir;
 use cgen;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_tables;
 use loop_shape;
 use opt_destination;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `destination`: a `__d` twin's return buffer is the caller's fresh element; a write to one of
 // its scalar fields is the local the twin answers (`loft_ds<k>`), and the result never adopts
@@ -203,7 +203,7 @@ fn level(x: Cx, w: W, levels: vector<opt_destination::Level>, at: integer, names
     w.no_memo += 1;
     r = cgen_fn::expr(x, w, filled[k]!, ind + 1);
     w.no_memo -= 1;
-    line(w, ind + 1, "loft_remove_claims(cx, loft_types, {cgen::type_number(x, vt)}, {as_ref(w, r)});");
+    line(w, ind + 1, "loft_remove_claims(cx, loft_types, {type_number(x, vt)}, {as_ref(w, r)});");
   }
   cgen_fn::stmt(x, w, lv.else_v, ind + 1);
   line(w, ind, "}}");

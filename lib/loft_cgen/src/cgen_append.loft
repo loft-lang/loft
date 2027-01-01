@@ -10,8 +10,6 @@
 use cgen_transient;
 use ir;
 use cgen;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_fn;
 use cgen_win;
 use binds;
@@ -20,6 +18,8 @@ use opt_append_twin;
 use opt_non_sentinel;
 use cgen_ref;
 use el_ir;
+use cgen_cx::*;
+use cgen_w::*;
 
 // `LOFT_NO_APPEND_TWIN=1` — `X += f(args)` builds f's result in a buffer of its own and copies
 // it into X again.

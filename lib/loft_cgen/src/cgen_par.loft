@@ -13,9 +13,6 @@ use ir;
 use binds;
 use own;
 use lower;
-use cgen;
-use cgen::(Cx);
-use cgen_w::*;
 use cgen_types;
 use cgen_names;
 use cgen_tables;
@@ -26,6 +23,8 @@ use cgen_gen;
 use narrow;
 use loop_shape;
 use cgen_scalar;
+use cgen_cx::*;
+use cgen_w::*;
 
 fn stored_value(x: Cx, at: text, tp: ir::TypeT) -> text {
   bt = binds::base(tp);
@@ -215,7 +214,7 @@ fn par_packed(x: Cx, name: text, shape: text, d: integer) -> text {
     return "";
   }
   cgen_tables::describe_type(x, kt);
-  "loft_par_pack(cx, loft_types, {cgen::type_number(x, kt)}, {cgen_ref::enum_parent_size(x.b, kt)}, loft_r, &loft_pack, &loft_b[loft_i]);"
+  "loft_par_pack(cx, loft_types, {type_number(x, kt)}, {cgen_ref::enum_parent_size(x.b, kt)}, loft_r, &loft_pack, &loft_b[loft_i]);"
 }
 
 // `par_discard`'s row: the worker's result dropped with what it owns (a record only where it is
@@ -490,7 +489,7 @@ fn threaded_site(x: Cx, w: W, name: text, input: text, esz: integer, threads: ir
     cgen_tables::describe_type(x, kt);
     // A worker's record answer is moved into the caller's stores by the runtime
     // (`loft_par_move_rows`, `loft_par_move.h`).
-    body += "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    loft_par_move_rows(cx, loft_types, loft_ntypes, {if packed == "" { cgen::type_number(x, kt) } else { "0xFFFF" }}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n";
+    body += "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    loft_par_move_rows(cx, loft_types, loft_ntypes, {if packed == "" { type_number(x, kt) } else { "0xFFFF" }}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n";
   }
   worker_body = resolve_tuples(x, body);
   x.gen_bodies += [worker_body];

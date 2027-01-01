@@ -8,11 +8,10 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
-use cgen::(Cx);
-use cgen_w::*;
 use el_ir;
 use loop_shape;
 use opt_push;
+use cgen_cx::*;
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" }
