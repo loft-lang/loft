@@ -1149,7 +1149,14 @@ struct Check {
   nrs: vector<integer>,
   rec_tp: integer,
   minted: boolean,
-  declined: boolean,
+  // Why it is no loop record, the first reason found; "" while none is.
+  why: text,
+}
+
+fn decline(c: Check, why: text) {
+  if c.why == "" {
+    c.why = why;
+  }
 }
 
 fn is_v(n: ir::Node, v: integer) -> boolean {
@@ -1224,23 +1231,23 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
     _ => node
   };
   if binds::moves_in(b, moved_call, v) {
-    c.declined = true;
+    decline(c, "handed to a moved parameter");
     return;
   }
   match node {
     NdVar { n: w } => if w == v {
-      c.declined = true;
+      decline(c, "a mention outside its init family");
       return;
     },
     NdSet { var: w, inner: rhs } => {
       if w == v {
         if !(scope_fn::is_null(rhs)) {
-          c.declined = true;
+          decline(c, "a second binding");
         }
         return;
       }
       if is_v(rhs, v) {
-        c.declined = true;
+        decline(c, "copied to another local");
         return;
       }
       if call_bind_owns_store(b, f, sets, w, rhs) {
@@ -1258,7 +1265,7 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
       }
     },
     NdReturn { inner } => if is_v(inner, v) {
-      c.declined = true;
+      decline(c, "returned");
       return;
     },
     NdCall { def_nr: g, args } => {
@@ -1295,7 +1302,7 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
             ok = fld_lit && (in_list(SCALAR_GETTERS, name) || in_list(IN_PLACE_SET_OPS, name));
           }
           if !ok {
-            c.declined = true;
+            decline(c, "a native op takes it otherwise");
             return;
           }
           for a in args {
@@ -1309,7 +1316,7 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
           deps = own::depend_of(gd.returned[0] ?? ir::TyVoid);
           for a in args {
             if is_v(a, v) && has(deps, a#index) {
-              c.declined = true;
+              decline(c, "handed to a callee whose return borrows it");
               return;
             }
           }
@@ -1365,7 +1372,7 @@ pub fn loop_records(b: ir::Bundle, d: integer) -> vector<LoopRecord> {
   non_null_sets(body, sets);
   for rec in decls.recs {
     v = rec.v;
-    declined = false;
+    declined = "";
     offs: vector<integer> = [];
     nrs: vector<integer> = [];
     rec_tp = -1;
@@ -1380,15 +1387,22 @@ pub fn loop_records(b: ir::Bundle, d: integer) -> vector<LoopRecord> {
           nrs = vector_field_numbers(b, tp);
           rec_tp = tp;
         } else {
-          declined = true;
+          declined = "a mint whose literal group the refill cannot see";
         }
       } else {
-        declined = true;
+        declined = "a heap-owning type";
       }
     }
-    c = Check { v: v, offs: offs, nrs: nrs, rec_tp: rec_tp, minted: false, declined: false };
+    c = Check { v: v, offs: offs, nrs: nrs, rec_tp: rec_tp, minted: false, why: declined };
     check(b, f, sets, body, c);
-    if declined || c.declined || !c.minted {
+    if !c.minted {
+      decline(c, "never minted by a literal");
+    }
+    if env_variable("LOFT_TRACE_LOOP_RECORD") != null {
+      verdict = if c.why != "" { "declines: {c.why}" } else { "keeps its store{if rec.refill { " and its vectors" } else { "" }} across iterations of loop {rec.loop_scope}" };
+      eprintln("[loop-record] {def.name}: {f.variables[v]!.name} {verdict}");
+    }
+    if c.why != "" {
       continue;
     }
     out += [LoopRecord { v: v, loop_scope: rec.loop_scope, decl_block: rec.decl_block, refill: rec.refill && len(zeros) > 0 }];

@@ -94,14 +94,25 @@ pub fn lost(
 // The program's text from token `a` (from the start of the node `a` where `whole`) up to the end of token `b`, where they
 // stand on one line.
 fn to_the_end(e: el::El, a: integer, b: integer, whole: boolean = false) -> text {
-  from = if whole { el_ex_null::node_start(e, a) } else { a };
+  first = if whole { el_ex_null::node_start(e, a) } else { a };
+  // (A `return`, a `break` or a `continue` starts at its own word.)
+  from = if first > 0 { first } else { e.p.nodes[a].at };
   l = e.p.line[from] ?? 0;
   c1 = e.p.col[from] ?? 0;
   c2 = e.p.ecol[b] ?? 0;
   if l < 1 || l != (e.p.eline[b] ?? 0) || l > len(e.lines) || c1 < 1 || c2 < c1 {
     return "a value";
   }
-  e.lines[l - 1]![c1 - 1..c2 - 1].trim()
+  ln = e.lines[l - 1]!;
+  // (A text's token stands behind its opening quote.)
+  quoted = whole && c1 > 1 && (ln[c1 - 2] ?? ' ') == '"';
+  ln[c1 - (if quoted { 2 } else { 1 })..c2 - 1].trim()
+}
+
+// What a text literal of these parts says, null where a value stands in it.
+fn plain_text(e: el::El, parts: vector<integer>) -> text? {
+  if len(parts) != 1 { return null; }
+  match e.p.nodes[parts[0]!] { SText { s } => s, _ => null }
 }
 
 // Is `other` what the chain `n` gives for an absent value anyway: the default its field declares, or its type's?
@@ -126,7 +137,7 @@ fn gives_the_same(e: el::El, n: integer, tp: ir::TypeT, other: integer) -> boole
     },
     NdText { s } => {
       return match e.p.nodes[other] {
-        SText { s: o } => o == s, _ => false
+        SString { parts } => plain_text(e, parts) == s, _ => false
       };
     },
     _ => { return false; }
@@ -136,7 +147,7 @@ fn gives_the_same(e: el::El, n: integer, tp: ir::TypeT, other: integer) -> boole
     TyFloat => number(e, other) == 0.0,
     TySingle => number(e, other) == 0.0,
     TyText => match e.p.nodes[other] {
-      SText { s: o } => o == "", _ => false
+      SString { parts } => plain_text(e, parts) == "", _ => false
     },
     TyBoolean => match e.p.nodes[other] {
       SBool { b: o } => !o, _ => false

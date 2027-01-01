@@ -46,7 +46,7 @@ fn owner_witness(f: ir::Function, v: integer) -> integer {
 // The facts every check reads: the free ops and `OpGetField`.
 pub fn new_cx(b: ir::Bundle) -> Cx {
   gf = own::def_nr(b, "OpGetField");
-  Cx { frees: free_ops(b), get_field: if gf < len(b.data.definitions) { gf } else { -1 }, variants: [] }
+  Cx { frees: free_ops(b), get_field: if gf < len(b.data.definitions) { gf } else { -1 }, variants: [], why: "" }
 }
 
 // (The bundle and the frame are handed as parameters: a struct field takes a COPY of what it is
@@ -55,7 +55,9 @@ pub struct Cx {
   pub frees: vector<integer>,
   pub get_field: integer,
   // `own::variant_index`, built when a type is first asked what it can hold.
-  pub variants: vector<integer>
+  pub variants: vector<integer>,
+  // Why the last verdict asked kept the copy (`walk_verdict`).
+  pub why: text
 }
 
 // The ops that release a buffer, by def number: a mention inside one is not a use.
@@ -693,6 +695,50 @@ pub fn mine(a: ir::Node, wx: WalkCx) -> boolean {
   }
 }
 
+// The local an operand names a record through: itself, or the root of a field read, a child
+// read or a linked tagged child's payload read (`@C182`) rooted at it; -1 for anything else.
+pub fn operand_root(b: ir::Bundle, a: ir::Node) -> integer {
+  match unspan(a) {
+    NdVar { n } => n,
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if (nm == "OpGetField" || nm == "OpRefFromChildRec") && len(args) > 0 { operand_root(b, args[0]!) } else { -1 }
+    },
+    NdIf { cond, t, f } => if binds::tag_read_payload(b, cond, t, f) { operand_root(b, t) } else { -1 },
+    _ => -1
+  }
+}
+
+// A local of the frame that is neither the cursor, a step nor a source, and no parameter.
+fn other_local(f: ir::Function, x: integer, wx: WalkCx, sources: vector<integer>) -> boolean {
+  x != wx.t && !own::has(wx.steps, x) && !own::has(sources, x) && !own::is_argument(f, x)
+}
+
+fn other_owner(f: ir::Function, x: integer, wx: WalkCx, sources: vector<integer>) -> boolean {
+  other_local(f, x, wx, sources) && walk_record(tp(f, x)) >= 0 && len(walk_deps(tp(f, x))) == 0
+}
+
+// Is `a` rooted at an owner of another store, or at a view whose every dep is one?  Then what the call writes lands there.
+fn foreign_owner(b: ir::Bundle, f: ir::Function, a: ir::Node, wx: WalkCx, sources: vector<integer>) -> boolean {
+  x = operand_root(b, a);
+  if x < 0 {
+    return false;
+  }
+  if other_owner(f, x, wx, sources) {
+    return true;
+  }
+  if !other_local(f, x, wx, sources) || walk_record(tp(f, x)) < 0 {
+    return false;
+  }
+  deps = walk_deps(tp(f, x));
+  for d in deps {
+    if !other_owner(f, d, wx, sources) {
+      return false;
+    }
+  }
+  len(deps) > 0
+}
+
 pub fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args: vector<ir::Node>, wx: WalkCx, sources: vector<integer>) -> text {
   def = b.data.definitions[op]!;
   nm = def.name;
@@ -709,11 +755,7 @@ pub fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, a
   if owners_only && len(reaching) > 0 {
     all = true;
     for a in reaching {
-      foreign = match unspan(a) {
-        NdVar { n: x } => x != wx.t && !own::has(wx.steps, x) && !own::has(sources, x) && !own::is_argument(f, x) && walk_record(tp(f, x)) >= 0 && len(walk_deps(tp(f, x))) == 0,
-        _ => false
-      };
-      if !foreign {
+      if !foreign_owner(b, f, a, wx, sources) {
         all = false;
       }
     }
@@ -721,8 +763,15 @@ pub fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, a
       return "";
     }
   }
-  disturbs_call(b, f, cx, op, args, wx.rd)
+  why = disturbs_call(b, f, cx, op, args, wx.rd);
+  if why != "" && traced() {
+    eprintln("[copy-view]   disturbed by {nm}");
+  }
+  why
 }
+
+// `LOFT_TRACE_COPY_VIEW=1`: each record copy the rewrite asked about, and what it decided.
+pub fn traced() -> boolean { env_variable("LOFT_TRACE_COPY_VIEW") != null }
 
 pub struct Walk {
   pub rd: integer,
@@ -730,32 +779,38 @@ pub struct Walk {
   pub steps: vector<integer>
 }
 
+// The verdict of a walk that keeps its copy, its reason left in `cx.why`.
+fn kept(cx: Cx, why: text) -> Walk? {
+  cx.why = why;
+  null
+}
+
 pub fn walk_verdict(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer) -> Walk? {
   if own::is_argument(f, t) || binds::is_captured(f, t) {
-    return null;
+    return kept(cx, "a parameter or a captured local");
   }
   rd = walk_record(tp(f, t));
   if rd < 0 {
-    return null;
+    return kept(cx, "not a record");
   }
   steps = step_locals(b, f, cx, code, t, rd);
   if steps == null {
-    return null;
+    return kept(cx, "a local bound to its child is not only read");
   }
   srcs = walk_sources(b, f, cx, code, t, steps!);
   if srcs == null {
-    return null;
+    return kept(cx, "not a walk: a set that is not a bind or a self step");
   }
   w = owner_witness(f, t);
   if !walk_only_read(b, f, cx, code, t, w, -1, false) {
-    return null;
+    return kept(cx, "written, returned, stored or handed on");
   }
   range = live_range(b, f, cx, code, t);
   if range == null {
-    return null;
+    return kept(cx, "mentioned outside the block that binds it");
   }
   if !steps_inside(b, f, cx, code, range!, steps!) {
-    return null;
+    return kept(cx, "a local bound to its child is mentioned outside the walk");
   }
   // Each bind is judged on its own segment — from it to the next bind of `t` — against its
   // own source.
@@ -782,18 +837,19 @@ pub fn walk_verdict(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: i
   seg_src += [current];
   segs += [segment];
   if at + 1 != len(srcs!) {
-    return null;
+    return kept(cx, "a bind nested below the block that binds it");
   }
   wx = WalkCx { t: t, w: w, steps: steps!, rd: rd };
   for k in 0..len(seg_src) {
     src = seg_src[k];
     seg = segs[k];
     if !walk_source_ok(b, f, cx, rd, src, seg) {
-      return null;
+      return kept(cx, "a source that is neither the caller's nor an undisturbed owner");
     }
     for s in seg {
-      if walk_disturbs(b, f, cx, s, wx, [src]) != "" {
-        return null;
+      why = walk_disturbs(b, f, cx, s, wx, [src]);
+      if why != "" {
+        return kept(cx, why);
       }
     }
   }

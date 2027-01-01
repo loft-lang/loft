@@ -4282,7 +4282,7 @@ fn note_plain_bind(w: VW, b: ir::Bundle, v: integer, rhs: ir::Node) {
 }
 
 fn call_writes_below(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) -> boolean {
-  w.copy_rule_on && (len(w.closure_written) > 0 && call_reaches_a_closure(w, b, n) || w.names.ready && scope_copy_events::call_runs_foreign(b, cache.ev, w.names, n) || len(scope_call_writes::call_written_roots(b, n, cache.cw_done, cache.cw_mask)) > 0)
+  w.copy_rule_on && env_variable("LOFT_NO_WRITE_CALL_ORDER") == null && (len(w.closure_written) > 0 && call_reaches_a_closure(w, b, n) || w.names.ready && scope_copy_events::call_runs_foreign(b, cache.ev, w.names, n) || len(scope_call_writes::call_written_roots(b, n, cache.cw_done, cache.cw_mask)) > 0)
 }
 
 // May the call `n` run a closure built here: a call through a function value, or one handed a

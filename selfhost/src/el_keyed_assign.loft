@@ -254,7 +254,10 @@ pub fn declared_place_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kc
 pub fn keyed_join_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: ir::TypeT, kg: vector<ir::Node>) -> Ex? {
   jarms: vector<ir::Node> = [];
   el_ex_bind::join_arms(e, x.code, jarms);
-  if len(jarms) >= 2 {
+  // (A block that runs something first and then answers one value is copied in as a whole too:
+  // `k = (f(), ks(2)).1`, `k = { f(); ks(2) }`.)
+  of_a_run = match el_ir::unspan(x.code) { NdBlock { block: rb } => rb[0].name == "block" && len(rb[0].operators) >= 2, _ => false };
+  if len(jarms) >= 2 || len(jarms) == 1 && of_a_run {
     el_vars::drop_use(vars, v);
     jkt = el_schema::keyed_type(e, el_types::base(kcur));
     jdefs = own::new_defs();

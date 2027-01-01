@@ -242,6 +242,16 @@ fn picks_out_of(pick: ir::Node, v: integer) -> boolean {
 fn peel_bang_place(e: el::El, p: Ex) -> Ex {
   code = p.code;
   tp = p.tp;
+  // (A tuple is written member by member at the element itself, not at the copy a `!` read makes.)
+  match el_ir::unspan(code) {
+    NdBlock { block: tub } => if tub[0].name == "tuple_unbox" && len(tub[0].operators) == 2 {
+      match el_ir::unspan(tub[0].operators[0]!) {
+        NdSet { inner: tus } => { code = tus; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
   match el_ir::unspan(code) {
     NdBlock { block: ncrb } => if (ncrb[0].name == "ncr" || ncrb[0].name == "ncc") && len(ncrb[0].operators) > 0 {
       match el_ir::unspan(ncrb[0].operators[0]!) {

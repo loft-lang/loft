@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-T-Chk-Lam — a tuple literal written into a place hands each member the type declared there: a short lambda
+// reads its parameter off it, a name with more than one definition is the one of that type, and a list given to
+// a keyed member is that keyed list.
+//
+// Axes this file MOVES:  the place (an element, an item of `+=`, an `insert`, a local bound before, an element
+//                        behind `!`); the member (a short lambda, a name of two definitions, a list for a hash);
+//                        a function that is an item itself.
+// Axes it HOLDS FIXED:   the tuple has two members, the first a number.
+//
+// @falsified-at: c9aacebd8 — loft in loft: refused ("Cannot infer type for lambda parameter", "has 2 definitions").
+// CHANNEL: the compile in loft in loft, and the answers of the functions and the lookup.
+// WITNESS: the file is refused whole before the cure; the refusals above are the first it meets.
+// HOLDS: the Rust compiler answers every test, before and after; so does a local bound before.
+
+struct K { k: text, n: integer }
+struct Named { log: text }
+struct Q { l: vector<(integer, hash<K[k]>)>, f: vector<(integer, fn(integer) -> integer)>, p: vector<(integer, integer)>, g: vector<fn(integer) -> integer> }
+
+fn one(n: integer) -> integer { n }
+fn two(n: integer) -> integer { n * 2 }
+fn two(v: Named) -> (integer, integer) { v.log += "v"; (8, 9) }
+fn made() -> Q { Q { l: [(1, [K { k: "a", n: 1 }])], f: [(1, one)], p: [(1, 2)], g: [one] } }
+
+fn test_an_element() {
+  q = made();
+  q.f[0] = (2, |x| { x + 1 });
+  assert("{q.f[0]!.0} {q.f[0]!.1(3)}" == "2 4", "a lambda, got {q.f[0]!.0} {q.f[0]!.1(3)}");
+  q.f[0] = (3, two);
+  assert("{q.f[0]!.0} {q.f[0]!.1(3)}" == "3 6", "a name, got {q.f[0]!.0} {q.f[0]!.1(3)}");
+  q.l[0] = (4, [K { k: "b", n: 5 }]);
+  assert("{q.l[0]!.0} {q.l[0]!.1["b"]!.n} {len(q.l[0]!.1)}" == "4 5 1", "a hash, got {q.l[0]!.0} {len(q.l[0]!.1)}");
+}
+
+fn test_an_item_added() {
+  q = made();
+  q.f += [(2, |x| { x + 1 })];
+  q.f += [(3, two)];
+  q.l += [(4, [K { k: "b", n: 5 }])];
+  assert("{q.f[0]!.1(3)} {q.f[1]!.1(3)} {q.f[2]!.1(3)}" == "3 4 6", "got {q.f[0]!.1(3)} {q.f[1]!.1(3)} {q.f[2]!.1(3)}");
+  assert("{q.l[0]!.1["a"]!.n} {q.l[1]!.1["b"]!.n}" == "1 5", "got {q.l[0]!.1["a"]!.n} {q.l[1]!.1["b"]!.n}");
+}
+
+fn test_a_function_added() {
+  q = made();
+  q.g += [|x| { x + 1 }];
+  q.g += [two];
+  assert("{q.g[0]!(3)} {q.g[1]!(3)} {q.g[2]!(3)}" == "3 4 6", "got {q.g[0]!(3)} {q.g[1]!(3)} {q.g[2]!(3)}");
+}
+
+fn test_an_insert() {
+  q = made();
+  q.f.insert(0, (2, |x| { x + 1 }));
+  q.f.insert(1, (3, two));
+  insert(q.l, 0, (4, [K { k: "b", n: 5 }]));
+  assert("{q.f[0]!.1(3)} {q.f[1]!.1(3)} {q.f[2]!.1(3)}" == "4 6 3", "got {q.f[0]!.1(3)} {q.f[1]!.1(3)} {q.f[2]!.1(3)}");
+  assert("{q.l[0]!.1["b"]!.n} {q.l[1]!.1["a"]!.n}" == "5 1", "got {q.l[0]!.1["b"]!.n} {q.l[1]!.1["a"]!.n}");
+}
+
+fn test_a_local_bound_before() {
+  g = (1, one);
+  first = g.1(4);
+  g = (2, |x| { x + 3 });
+  second = g.1(4);
+  g = (3, two);
+  assert("{first} {second} {g.1(4)}" == "4 7 8", "got {first} {second} {g.1(4)}");
+}
+
+fn test_an_element_behind_an_unwrap() {
+  q = made();
+  q.p[0]! = (9, 7);
+  assert("{q.p[0]!.0} {q.p[0]!.1}" == "9 7", "got {q.p[0]!.0} {q.p[0]!.1}");
+  q.f[0]! = (2, |x| { x + 1 });
+  assert("{q.f[0]!.1(3)}" == "4", "got {q.f[0]!.1(3)}");
+}

@@ -48,9 +48,10 @@ pub fn copy_bound(e: el::El, code: ir::Node, v: integer) -> boolean {
 // parts into `t` — its leading text appended, each write retargeted — where every part is a write
 // of the format family into the work text that reads neither `t` nor the work text.  Null where
 // the format keeps its buffer, as it does for a `t` that may be absent (`absent`): an absent text
-// stays absent, and only the append of the whole value asks (loft#3310).
+// stays absent, and only the append of the whole value asks (loft#3310).  `LOFT_NO_FORMAT_APPEND=1`
+// keeps every buffer.
 pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean, absent: boolean) -> ir::Node? {
-  if absent {
+  if absent || env_variable("LOFT_NO_FORMAT_APPEND") != null {
     return null;
   }
   ops: vector<ir::Node> = [];

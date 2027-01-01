@@ -1,0 +1,165 @@
+// A record field of a literal written into a place takes its value from the record that WAS there.
+//
+// `(R-InPlaceLiteral)`'s staging clause, `(E-Record)`, `(E-Asgn)`: the literal is built in the place
+// it is assigned to, so every field value that reads that place is evaluated before the first field
+// is written.  A record the value makes is such a value as much as a number is: a nested literal,
+// what a call answers, and a choice between them.  `t.mid = Mid { m: 7, leaf: Leaf { v: t.mid.m } }`
+// puts the `m` that was into `v`.
+//
+// Axes it MOVES: what makes the record (a nested literal, a call, an `if`, a `match`, a `??`, a
+// block), the place (a field, an element, a field of an element, a parameter's field, a whole local),
+// how the value names the old record (by the place, through a link), once and in a loop.
+//
+// @falsified-at: 37fa98e3c (loft in loft built from it, `loft test` and `loft test --native`) —
+// 3 failed -> 0 on both backends; the Rust answers right before and after.
+// CHANNEL: value, on both backends of loft in loft
+// WITNESS: `lit(): 7 7 old` where `7 2 old` is right: the value read the `m` just written.
+// HOLDS: records of an integer and a text; no drop hook, no nullable field.
+struct Leaf { v: integer, name: text }
+struct Mid { m: integer, leaf: Leaf }
+struct Top { o: integer, mid: Mid, spare: Leaf }
+fn mk() -> Top { Top { o: 1, mid: Mid { m: 2, leaf: Leaf { v: 3, name: "old" } }, spare: Leaf { v: 30, name: "spare" } } }
+fn twice(l: Leaf) -> Leaf { Leaf { v: l.v * 2, name: "{l.name}{l.name}" } }
+fn of_mid(m: Mid) -> Leaf { Leaf { v: m.m * 10 + m.leaf.v, name: m.leaf.name } }
+fn show(t: Top) -> text { "{t.mid.m} {t.mid.leaf.v} {t.mid.leaf.name}" }
+fn lit() -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: Leaf { v: t.mid.m, name: t.mid.leaf.name } };
+  show(t)
+}
+fn call() -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: of_mid(t.mid) };
+  show(t)
+}
+fn call2() -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: twice(t.mid.leaf) };
+  show(t)
+}
+fn choice(c: boolean) -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: if c { Leaf { v: t.mid.m, name: "c" } } else { of_mid(t.mid) } };
+  show(t)
+}
+fn matched() -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: match t.mid.m { 2 => Leaf { v: t.mid.m + t.mid.leaf.v, name: "two" }, _ => t.mid.leaf } };
+  show(t)
+}
+fn swap() -> text {
+  t = mk();
+  t.mid = Mid { leaf: Leaf { v: t.mid.m, name: "s" }, m: t.mid.leaf.v };
+  show(t)
+}
+fn whole() -> text {
+  t = mk();
+  t = Top { spare: t.spare, o: 9, mid: Mid { m: t.o, leaf: Leaf { v: t.mid.m, name: t.mid.leaf.name } } };
+  "{t.o} {show(t)}"
+}
+fn element() -> text {
+  v = [mk(), mk()];
+  v[1] = Top { spare: v[1].spare, o: 5, mid: Mid { m: v[1].o + 10, leaf: Leaf { v: v[1].mid.m, name: v[1].mid.leaf.name } } };
+  "{v[1].o} {show(v[1])}"
+}
+fn elem_field() -> text {
+  v = [mk(), mk()];
+  i = 1;
+  v[i].mid = Mid { m: 8, leaf: Leaf { v: v[i].mid.m, name: v[i].mid.leaf.name } };
+  show(v[i])
+}
+fn through(t: Top) {
+  t.mid = Mid { m: 7, leaf: Leaf { v: t.mid.m, name: t.mid.leaf.name } };
+}
+fn param() -> text {
+  t = mk();
+  through(t);
+  show(t)
+}
+fn viewed() -> text {
+  t = mk();
+  q = &t.mid;
+  t.mid = Mid { m: 7, leaf: Leaf { v: q.m, name: q.leaf.name } };
+  show(t)
+}
+fn looped() -> text {
+  t = mk();
+  for i in 0..3 { t.mid = Mid { m: i + 10, leaf: Leaf { v: t.mid.m, name: "{t.mid.leaf.name}{i}" } }; } show(t)
+}
+fn apart() -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: Leaf { v: t.o, name: "free" } };
+  show(t)
+}
+fn both(t: Top) -> text { "{show(t)} / {t.spare.v} {t.spare.name}" }
+fn arm(c: boolean) -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: if c { t.mid.leaf } else { t.spare } };
+  both(t)
+}
+fn arm_new(c: boolean) -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: if c { t.mid.leaf } else { Leaf { v: t.mid.m, name: "n" } } };
+  both(t)
+}
+fn guard() -> text {
+  t = mk();
+  v = [Leaf { v: 40, name: "el" }];
+  t.mid = Mid { m: 7, leaf: v[t.mid.m] ?? t.mid.leaf };
+  both(t)
+}
+fn guard2() -> text {
+  t = mk();
+  v = [Leaf { v: 40, name: "el" }];
+  t.mid = Mid { m: 7, leaf: v[t.mid.m - 2] ?? t.mid.leaf };
+  v[0].v = 41;
+  both(t)
+}
+fn first(a: Leaf, n: integer) -> Leaf { if n == 2 { a } else { Leaf { v: n, name: "first" } } }
+fn handed() -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: first(t.spare, t.mid.m) };
+  t.spare.v = 31;
+  both(t)
+}
+fn block() -> text {
+  t = mk();
+  t.mid = Mid { m: 7, leaf: { k = t.mid.m + 1; Leaf { v: k, name: "{k}" } } };
+  both(t)
+}
+fn many() -> text {
+  t = mk();
+  for i in 0..50 { t.mid = Mid { m: i, leaf: first(t.mid.leaf, t.mid.m) }; } both(t)
+}
+
+fn test_a_literal_a_call_and_a_choice() {
+  assert(lit() == "7 2 old", "lit(): {lit()}");
+  assert(call() == "7 23 old", "call(): {call()}");
+  assert(call2() == "7 6 oldold", "call2(): {call2()}");
+  assert(choice(true) == "7 2 c", "choice(true): {choice(true)}");
+  assert(choice(false) == "7 23 old", "choice(false): {choice(false)}");
+  assert(matched() == "7 5 two", "matched(): {matched()}");
+}
+
+fn test_every_place_it_is_written_to() {
+  assert(swap() == "3 2 s", "swap(): {swap()}");
+  assert(whole() == "9 1 2 old", "whole(): {whole()}");
+  assert(element() == "5 11 2 old", "element(): {element()}");
+  assert(elem_field() == "8 2 old", "elem_field(): {elem_field()}");
+  assert(param() == "7 2 old", "param(): {param()}");
+  assert(viewed() == "7 2 old", "viewed(): {viewed()}");
+  assert(looped() == "12 11 old012", "looped(): {looped()}");
+  assert(apart() == "7 1 free", "apart(): {apart()}");
+}
+
+fn test_a_record_read_out_of_a_place() {
+  assert(arm(true) == "7 3 old / 30 spare", "arm(true): {arm(true)}");
+  assert(arm(false) == "7 30 spare / 30 spare", "arm(false): {arm(false)}");
+  assert(arm_new(true) == "7 3 old / 30 spare", "arm_new(true): {arm_new(true)}");
+  assert(arm_new(false) == "7 2 n / 30 spare", "arm_new(false): {arm_new(false)}");
+  assert(guard() == "7 3 old / 30 spare", "guard(): {guard()}");
+  assert(guard2() == "7 40 el / 30 spare", "guard2(): {guard2()}");
+  assert(handed() == "7 30 spare / 31 spare", "handed(): {handed()}");
+  assert(block() == "7 3 3 / 30 spare", "block(): {block()}");
+  assert(many() == "49 48 first / 30 spare", "many(): {many()}");
+}

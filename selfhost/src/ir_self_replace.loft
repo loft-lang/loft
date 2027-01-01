@@ -217,6 +217,9 @@ pub fn rewrite_program(b: ir::Bundle) {
     c = Count { n: 0 };
     drop_in(b, ops, replace, field, c);
     if c.n > 0 {
+      if (env_variable("LOFT_TRACE_SELF_REPLACE") ?? "0") != "0" {
+        eprintln("self-replace: {d.name} drops {c.n}");
+      }
       nc = replace_body(code, ops);
       b.data.bodies[d#index].code = [nc];
     }
