@@ -57,7 +57,7 @@ SRC = ROOT / "src"
 LAYERS: list[tuple[str, list[str]]] = [
     ("core", [
         "api_diff", "api_surface", "arena", "base64", "bound_append", "btree", "build_phase",
-        "byte_copy", "c_libs", "c_shim", "c_signature", "cache", "cache_gc", "calc",
+        "byte_copy", "c_libs", "c_shim", "c_signature", "cache", "cache_gc", "calc", "const_off",
         "call_frames", "call_graph", "cargo_layout", "compact", "components", "const_eval",
         "coroutine_host", "coroutine_layout", "crash_report", "cs_census", "data", "data_ref",
         "data_store", "database", "debug_token", "develop", "diagnostic_render", "diagnostics",
@@ -147,7 +147,7 @@ BUDGET: dict[tuple[str, str], int] = {
 # ratchet that only falls.  A module leaves the set only when nothing in the set names it.
 RUNTIME: list[str] = [
     "arena", "base64", "btree", "c_libs", "cache", "calc", "call_frames", "cargo_layout",
-    "coroutine_host", "crash_report", "database", "debug_token", "diagnostic_render",
+    "const_off", "coroutine_host", "crash_report", "database", "debug_token", "diagnostic_render",
     "diagnostics", "engine_host", "exit_code", "fault_log", "file_access", "fxhash", "git_query",
     "hash", "host_abi", "host_print", "integrity", "json", "keys", "ledger", "lexer", "limits",
     "live_control", "live_rebuild", "lockfile", "log_config", "logger", "loop_kernels",
