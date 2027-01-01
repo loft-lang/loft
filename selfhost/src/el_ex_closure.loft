@@ -852,7 +852,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             // it is written in holds the capture.)
             rfr = el::lambda_frame(e, e.context);
             if rfr < 0 {
-              rfr = el::def_nr(e, "n_{el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made)}");
+              rfr = el::named_fn(e, el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made));
             }
             if rfr >= 0 {
               written += [mc];

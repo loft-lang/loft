@@ -3172,7 +3172,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (`OpSetTextReplace(OpVarRef(t), 0, …)`, `formal/binding.md`'s text link kinds).  A `&text`
   // parameter, and a text local promoted to the return buffer, keep the text road below.
   text_link = vars.text_links.contains(v);
-  if text_link && !(match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false }) {
+  if text_link && ended_bind != v && !(match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false }) {
     x = expression(e, vars, rhs!);
     if x.tp is TyNull {
       return el_ex_tuple::assign_text_link_null(e, vars, v);

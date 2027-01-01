@@ -510,6 +510,13 @@ fn frame_ids(b: ir::Bundle, f: ir::Function) -> vector<integer> {
 
 // The definition whose name the variable table `f` carries, -1 for none.
 pub fn frame_def(b: ir::Bundle, f: ir::Function) -> integer {
+  // (Of two functions of one name, the one of the file the table is from: a program may take the name of a library's
+  // private function, `@FR-F-Std`.)
+  for dn in b.data.definitions {
+    if !dn.made && dn.name == "n_{f.name}" && dn.position.file == f.file {
+      return dn#index;
+    }
+  }
   d = scope_fn::def_nr(b, "n_{f.name}");
   if d >= 0 {
     return d;

@@ -4444,7 +4444,7 @@ impl Parser {
                                 key.clear();
                                 key.push_str("n_");
                                 key.push_str(f);
-                                self.data.def_nr(&key) == u32::MAX
+                                self.written_def(&key) == u32::MAX
                             })
                             .map(str::to_string)
                             .collect();

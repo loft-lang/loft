@@ -1817,7 +1817,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     return rf;
   }
-  if e.first_pass && source < 0 && name != "" && el_vars::var(vars, name) >= 0 && el_types::is_unknown(el_vars::tp(vars, el_vars::var(vars, name))) && el::def_nr(e, "n_{name}") < 0 && el_dispatch::own_set(e, name) < 0 && len(el::possible(e, name)) == 0 && !el_dispatch::file_has_pending_fn(e, name) && !(name == "type_of" || name == "field_value" || name == "type_name" || name == "typedef" || name == "clear" || name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "par_fold" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") {
+  if e.first_pass && source < 0 && name != "" && el_vars::var(vars, name) >= 0 && el_types::is_unknown(el_vars::tp(vars, el_vars::var(vars, name))) && el::named_fn(e, name) < 0 && el_dispatch::own_set(e, name) < 0 && len(el::possible(e, name)) == 0 && !el_dispatch::file_has_pending_fn(e, name) && !(name == "type_of" || name == "field_value" || name == "type_name" || name == "typedef" || name == "clear" || name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "par_fold" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") {
     lv_unk = el_vars::var(vars, name);
     el_vars::in_use(vars, lv_unk, true);
     for ua in args {
@@ -1915,7 +1915,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   named_fit: vector<integer> = if len(given_names) > 0 { el_ex_named::fitting(e, fset, given_names, source) } else { [] };
   pre_hd = if source >= 0 && fset < 0 { look(e, source, "n_{name}") } else if fset < 0 {
-    phd0 = el::def_nr(e, "n_{name}");
+    phd0 = el::named_fn(e, name);
     if phd0 >= 0 { phd0 } else {
       pposs = el::possible(e, name);
       if len(pposs) == 1 { pposs[0]! } else { -1 }
@@ -2253,7 +2253,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if el_dispatch::report_failed_generic_bounds(e, source, set, name, types, at) {
       return ex(ir::NdNull, ir::TyNever);
     }
-    if len([for t0 in types if el_types::base(t0) is TyNever { 1 }]) > 0 && (set >= 0 || el::def_nr(e, "n_{name}") >= 0) {
+    if len([for t0 in types if el_types::base(t0) is TyNever { 1 }]) > 0 && (set >= 0 || el::named_fn(e, name) >= 0) {
       return ex(ir::NdNull, ir::TyNever);
     }
     el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
@@ -3765,7 +3765,7 @@ fn unknown_member(e: el::El, at: integer, t: ir::TypeT, name: text) {
 
 // The advice for `v.sum_of()` where `sum_of` is a free function that takes such a receiver first; "" for none.
 fn free_function_hint(e: el::El, recv: ir::TypeT, name: text) -> text {
-  d = el::def_nr(e, "n_{name}");
+  d = el::named_fn(e, name);
   if d < 0 || len(el::def(e, d).attributes) == 0 { return ""; }
   first = el::def(e, d).attributes[0]!.typedef[0] ?? ir::TyVoid;
   if !el_types::is_equal(e, first, recv) { return ""; }

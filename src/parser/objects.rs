@@ -196,7 +196,7 @@ impl Parser {
     /// wrapped in a lambda is.  The cure is the `fn(…)` form, because naming a type inside
     /// the `|x|` shorthand is refused (@C62).
     pub(crate) fn generic_value_refusal(&self, name: &str) -> Option<String> {
-        let g = self.data.def_nr(&format!("n_{name}"));
+        let g = self.called_def(u16::MAX, name);
         (g != u32::MAX && self.data.def_type(g) == DefType::Generic).then(|| {
             format!(
                 "`{name}` is a generic function, and a generic is not a function VALUE — it has \
@@ -331,7 +331,7 @@ impl Parser {
             return None;
         };
         let nm = self.vars.name(*v);
-        let d_nr = self.data.def_nr(&format!("n_{nm}"));
+        let d_nr = self.called_def(u16::MAX, nm);
         if d_nr == u32::MAX || !matches!(self.data.def_type(d_nr), DefType::Function) {
             return None;
         }
@@ -5408,7 +5408,7 @@ impl Parser {
                         || self.names_a_variable(s)
                         || self.capture_context.iter().any(|(n, _)| n == s)
                         || self.data.def_nr(s) != u32::MAX
-                        || self.data.def_nr(&format!("n_{s}")) != u32::MAX)
+                        || self.called_def(u16::MAX, s) != u32::MAX)
             }
             LexItem::Integer(_, _) | LexItem::Float(..) => true,
             _ => false,

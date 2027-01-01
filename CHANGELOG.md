@@ -86,6 +86,11 @@ again, and two arms of an `if` or a `match` may each declare it (loft#3668).
 stayed the link, and what was added to the copy landed in `r`.  A name that was `const` in an ended block may be bound
 again; it was refused (loft#3693, loft#3694).
 
+**A function of yours may have the name of one the standard library keeps for itself.**  The name is not in your
+program, so it is free, but several places read the library's function there: a list literal or a lambda given to yours
+was refused, two functions of that name were, and a generic `null_first_less` was the library's, in silence.  Your own
+`map(1, more: "k")` with an argument by name was taken for the list's `map` (loft#3689).
+
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
 With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes

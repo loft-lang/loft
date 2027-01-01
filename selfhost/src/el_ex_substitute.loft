@@ -330,7 +330,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
       return m;
     }
   }
-  if el::def_nr(e, "n_{fname}") >= 0 {
+  if el::named_fn(e, fname) >= 0 {
     return -1;
   }
   for c in el::possible(e, fname) {

@@ -127,7 +127,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   // `@FR-B-Scope`: after the name's block ended the link is a binding of its own.
   if ended >= 0 && ended == v {
     vars.loop_split.old = -1;
-    v = el_rebind::rebind_after_block(e, vars, v, declared!, equals_token(e, tn, rhs));
+    v = el_rebind::rebind_after_block(e, vars, v, el_rebind::type_before_link(e, declared!), equals_token(e, tn, rhs));
   }
   el_vars::record_binding(vars, v);
   el_rebind::note_spelled_link(vars, v);

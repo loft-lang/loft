@@ -236,15 +236,6 @@ impl Data {
         self.def_names.insert(&key, home, d);
     }
 
-    /// The current source's own binding of `name`, else the standard library's — what
-    /// [`Self::def_nr`] answered before a private stdlib item became the compiler's.
-    #[must_use]
-    pub fn own_or_std(&self, name: &str) -> u32 {
-        self.def_names
-            .get_or_std(name, self.source)
-            .unwrap_or(u32::MAX)
-    }
-
     /// `@FR-F-Std` (C23-R6) — the definition a name a PROGRAM wrote reaches: the current
     /// source's own first, then the standard library's only when it is `pub`.  The stdlib's
     /// private items (its operator functions, the targets the compiler lowers to) are not in a

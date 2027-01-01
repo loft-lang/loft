@@ -2304,7 +2304,7 @@ fn arms_call_for(e: el::El, n: integer, td: integer) -> boolean {
     SParen { e: pe } => pe != null && arms_call_for(e, pe!, td),
     SCall { f } => {
       nm = if f == null { "" } else { match e.p.nodes[f!] { SName { name, member } => if member == "" { name } else { "" }, _ => "" } };
-      d = if nm == "" { -1 } else { el::def_nr(e, "n_{nm}") };
+      d = if nm == "" { -1 } else { el::named_fn(e, nm) };
       d >= 0 && match el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) { TyReference { n: rd } => rd == td, _ => false }
     },
     _ => false

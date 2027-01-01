@@ -123,6 +123,13 @@ fn spelled_apart(vars: el_vars::Vars, old: integer, amp: boolean, t: ir::TypeT) 
   env_variable("LOFT_NO_LINK_SPLIT") == null && !vars.vars[old].argument && (vars.loop_split.links.contains(old) != amp || amp && !texts || vars.const_bindings.contains(old) || vars.vars[old].value_const)
 }
 
+// `Parser::type_before_link`: the type a binding of its own starts with where a `&` binds a `t`: a record's, and none for
+// anything else, a link whose own type its bind makes.
+pub fn type_before_link(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  tb = el_types::base(t);
+  if struct_ref(e, tb) >= 0 || el_convert::struct_enum(tb) { t } else { ir::TyUnknown { n: 0 } }
+}
+
 // The local `v` is bound with a `&`.
 pub fn note_spelled_link(vars: el_vars::Vars, v: integer) {
   if v >= 0 && !vars.loop_split.links.contains(v) { vars.loop_split.links += [v]; }
