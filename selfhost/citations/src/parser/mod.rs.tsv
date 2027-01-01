@@ -82,7 +82,6 @@ registered	@FR-L-CapTuple	Two members of a tuple literal sharing one capture are
 registered	@FR-L-CapFields	A second closure field over a shared capture is refused at the port's struct-literal fields.	selfhost/src/el_ex_object.loft
 registered	loft#1862	A keyed rebind asking the closure records built over a local is the port's `rebound_capture_slots`, beside the issue.	selfhost/src/scope_capture_builds.loft
 registered	@FR-L-CapRebind	A keyed rebind asking the closure records built over a local is the port's `rebound_capture_slots`.	selfhost/src/scope_capture_builds.loft
-registered	@FR-H-RefHome	A local collection a stored reference names is emptied in place when reassigned in the port's assignment.	selfhost/src/el_ex_assign.loft
 registered	@FR-H-Removed	A local collection a stored reference names is emptied in place when reassigned in the port's assignment, so the reference reads null.	selfhost/src/el_ex_assign.loft
 registered	loft#1816	The target of the `=` being lowered is taken back from its uses in the port's place module, beside the issue.	selfhost/src/el_ex_place_compound.loft
 registered	loft#931	The implicit-narrowing warning stands down for an explicit cast in the port's conversion, beside the issue.	selfhost/src/el_convert.loft

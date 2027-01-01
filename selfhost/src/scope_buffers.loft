@@ -151,7 +151,8 @@ fn hands_over(c: ir::Node, t: integer) -> boolean {
 // rebind keeps what it displaces; one handed to a `&` parameter whose write-back can rebind it
 // (`@FR-B-Ref-Write`); and a witnessed one, whose witness releases by identity, never against
 // the buffer (`@FR-O-Witness`).  A buffer refilled releases what the previous call left in it
-// first (`@FR-H-ClearRelease`).
+// first (`@FR-H-ClearRelease`).  One whose record a stored reference names is copied out to the
+// holder, once in the life of its store (`@FR-H-RefHome`).
 #long "inherited"
 pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   ops: vector<ir::Node> = [];
@@ -190,6 +191,7 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   frees = free_ops(b);
   amp_rebound = amp_rebound_locals(b, s.ops.create_stack, ops);
   captured = captured_with_its_sources(ops, f);
+  evacuations = b.data.definitions[s.d_nr]!.ref_evacuations;
   lazy_av: vector<integer> = [];
   lazy_guard: vector<ir::Node> = [];
   for av in guarded {
@@ -218,6 +220,16 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       }
     }
     skip = false;
+    // `@FR-H-RefHome` — a record copied out to the holder that names it is copied once in the
+    // life of its store: the next call's record in the same store would be taken for it.
+    for ev in evacuations {
+      if ev#index % 4 == 2 && (ev == av || scope_fn::has(fed, ev)) {
+        skip = true;
+      }
+    }
+    if skip {
+      continue;
+    }
     for v in fed {
       y = f.variables[v];
       if scope_fn::has(reassigned, v) && !(y != null && y!.buffer_witnessed) {
