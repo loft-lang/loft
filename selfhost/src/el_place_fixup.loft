@@ -390,8 +390,6 @@ fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_
   form_named(e, d, name, handed, follow, from, functions)
 }
 
-}
-
 // The form of the shared function `d` that follows `place`: declared here where its file is read here, its body
 // to come (`fill_forms`).  -1 where its file is built apart and has not made it yet.
 pub fn shared_form(e: el::El, d: integer, place: text) -> integer {
