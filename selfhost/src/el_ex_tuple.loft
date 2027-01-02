@@ -1689,21 +1689,43 @@ fn record_as_tuple(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 
 // The work-refs the unboxes `n` answers bind, one per arm of a branch.
 pub fn unbox_sources(n: ir::Node, out: vector<integer>) -> vector<integer> {
+  binds: vector<ir::Node> = [];
+  unbox_sources_in(n, binds, out)
+}
+
+// `binds` are the binds of the blocks around `n`: `{ x = <unbox>; …; x }` (`v[1]!`) answers that unbox.
+fn unbox_sources_in(n: ir::Node, binds: vector<ir::Node>, out: vector<integer>) -> vector<integer> {
   match el_ir::unspan(n) {
     NdBlock { block } => {
-      bl = block[0]!;
-      if len(bl.operators) == 0 {
-        return out;
+      ops = block[0].operators;
+      if block[0].name == "tuple_unbox" && len(ops) > 0 {
+        return match el_ir::unspan(ops[0]!) { NdSet { var } => out + [var], _ => out };
       }
-      if bl.name == "tuple_unbox" {
-        return match el_ir::unspan(bl.operators[0]!) { NdSet { var } => out + [var], _ => out };
-      }
-      unbox_sources(el_ir::last(bl.operators), out)
+      unbox_sources_last(ops, binds, out)
     },
-    NdInsert { items } => if len(items) == 0 { out } else { unbox_sources(el_ir::last(items), out) },
-    NdIf { cond: _, t, f } => unbox_sources(f, unbox_sources(t, out)),
+    NdInsert { items } => unbox_sources_last(items, binds, out),
+    NdIf { cond: _, t, f } => unbox_sources_in(f, binds, unbox_sources_in(t, binds, out)),
+    NdVar { n: x } => {
+      for o in rev(binds) {
+        match o {
+          // (Only the names bound before it can stand in what it was bound to.)
+          NdSet { var, inner } => if var == x {
+            return unbox_sources_in(inner, binds[0..o#index], out);
+          },
+          _ => {}
+        }
+      }
+      out
+    },
     _ => out
   }
+}
+
+fn unbox_sources_last(ops: vector<ir::Node>, binds: vector<ir::Node>, out: vector<integer>) -> vector<integer> {
+  if len(ops) == 0 {
+    return out;
+  }
+  unbox_sources_in(el_ir::last(ops), binds + [for o in ops if (el_ir::unspan(o) is NdSet) { el_ir::unspan(o) }], out)
 }
 
 // `t` as a read of the records `held` name; a tuple in a tuple reads its members there.
@@ -3478,12 +3500,16 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
   }
 }
 
+// `is_deferred_null`: a template's null of a type variable, in either of its marks — the one a
+// conversion of `null` leaves, or the one a `match` gives its arms and its fallback.
+fn is_deferred_null(name: text) -> boolean { name == "tvnull" || name == "tvnullvalue" }
+
 // An `if` arm that answers `null`: a bare `null`, the template's deferred null of `T`, or a block
 // ending in either.  (`return null` answers the sentinel already, and is none: every read then mints.)
 fn is_absent_tuple_arm(e: el::El, arm: ir::Node) -> boolean {
   match el_ir::unspan(arm) {
     NdNull => true,
-    NdBlock { block } => block[0].name == "tvnull" || (len(block[0].operators) > 0 && is_absent_tuple_arm(e, block[0].operators[-1]!)),
+    NdBlock { block } => is_deferred_null(block[0].name) || (len(block[0].operators) > 0 && is_absent_tuple_arm(e, block[0].operators[-1]!)),
     _ => false
   }
 }
@@ -3499,7 +3525,7 @@ fn retype_absent_tuple_arm(e: el::El, arm: ir::Node, ret: ir::TypeT) -> ir::Node
       if el_types::base(bl.result[0] ?? ir::TyVoid) is TyTuple {
         bl.result = [ret];
       }
-      if bl.name != "tvnull" && len(bl.operators) > 0 {
+      if !is_deferred_null(bl.name) && len(bl.operators) > 0 {
         bl.operators[len(bl.operators) - 1] = retype_absent_tuple_arm(e, bl.operators[-1]!, ret);
       }
       ir::NdBlock { block: [bl] }
@@ -3521,7 +3547,7 @@ pub fn every_result_is_a_tuple_read(e: el::El, v: ir::Node, tail: boolean) -> bo
       if tail && bl.name == "tvtupleread" {
         return true;
       }
-      if bl.name == "tvnull" {
+      if is_deferred_null(bl.name) {
         return tail;
       }
       n = len(bl.operators);
@@ -3566,6 +3592,11 @@ pub fn every_result_is_a_tuple_read(e: el::El, v: ir::Node, tail: boolean) -> bo
 struct KeptTupleRead { pub code: ir::Node, pub yields: boolean }
 
 fn keep_tuple_reads_rec(e: el::El, v: ir::Node, tail: boolean, ret: ir::TypeT) -> KeptTupleRead {
+  // A `null` that is a result of its own (`if c { return v[1]; } null`) is that reference absent,
+  // as an arm's is.
+  if tail && is_absent_tuple_arm(e, v) {
+    return KeptTupleRead { code: retype_absent_tuple_arm(e, v, ret), yields: true };
+  }
   match v {
     NdSpan { pos, inner } => {
       r = keep_tuple_reads_rec(e, inner, tail, ret);
@@ -3618,10 +3649,7 @@ fn keep_tuple_reads_rec(e: el::El, v: ir::Node, tail: boolean, ret: ir::TypeT) -
       rc = keep_tuple_reads_rec(e, cond, false, ret);
       rt = keep_tuple_reads_rec(e, t, tail, ret);
       rf = keep_tuple_reads_rec(e, f, tail, ret);
-      yields = tail && (rt.yields || rf.yields) && (rt.yields || is_absent_tuple_arm(e, rt.code)) && (rf.yields || is_absent_tuple_arm(e, rf.code));
-      nt = if yields { retype_absent_tuple_arm(e, rt.code, ret) } else { rt.code };
-      nf = if yields { retype_absent_tuple_arm(e, rf.code, ret) } else { rf.code };
-      KeptTupleRead { code: ir::NdIf { cond: rc.code, t: nt, f: nf }, yields: yields }
+      KeptTupleRead { code: ir::NdIf { cond: rc.code, t: rt.code, f: rf.code }, yields: tail && rt.yields && rf.yields }
     },
     NdSet { var, inner } => KeptTupleRead { code: ir::NdSet { var: var, inner: keep_tuple_reads_rec(e, inner, false, ret).code }, yields: false },
     NdDrop { inner } => KeptTupleRead { code: ir::NdDrop { inner: keep_tuple_reads_rec(e, inner, false, ret).code }, yields: false },

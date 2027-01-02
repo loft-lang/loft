@@ -1233,13 +1233,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if !e.first_pass && op == "=" && e.p.nodes[rhs] is SStructLit && el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) {
     vars.lit_root = place_root(e, el_ir::unspan(p.code));
   }
+  stores_ref = op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null;
   // (`@FR-I-Comp` into a keyed field: built in a vector of its own, then filed by key.)
   keyed_comp = e.p.nodes[rhs] is SComprehension && keyed_kind(el_types::base(p.tp)) && !(el_types::base(p.tp) is TyVector) && calls(e, el_ir::unspan(p.code), "OpGetField");
   x = if keyed_comp {
     kc_root = place_root(e, el_ir::unspan(p.code));
     el_ex_loop::comprehension_apart(e, vars, rhs, ir::TyReference { n: el_types::keyed_elem(el_types::base(p.tp)), dep: [] }, deps: if kc_root >= 0 { [kc_root] } else { [] })
   } else {
-    el_ex_assign::expression(e, vars, if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null { amp_operand! } else { rhs })
+    el_ex_assign::expression(e, vars, if stores_ref { amp_operand! } else { rhs })
   };
   vars.lit_root = outer_call_root;
   vars.wide_lit_ok = prev_pa_wlo;
@@ -1255,6 +1256,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   vars.self_read = outer_self;
   vars.self_stage = outer_stage;
   pt = p.tp;
+  if !e.first_pass && stores_ref && !el_ex_link::names_place(e, vars, amp_operand!, x.code) {
+    el_ex_link::refuse_no_place(e);
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   // A DENSE record place is no slot of `S?`: a tagged value stored there is the pointer, as a
   // local's is (`@FR-L-Null-Which`), and the store below reports it (`@FR-N-Store`, @C163).
   if op == "=" {

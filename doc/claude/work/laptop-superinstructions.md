@@ -4,12 +4,17 @@ How to work, offer and claim: [README.md](README.md).
 
 Merge `origin/tuxedo-merger` before you go on.
 
-**Two things for the January release, as soon as what you have open now (issues #3335, #3771, #3768, #3769, #3770) is
-offered:**
+**Offer what you have now.**  The two reviews for the January release are written on your branch, with issues #3335 and #3769 to #3771:
+merge `origin/tuxedo-merger`, run the quick checks below, and offer.  If the issues are not ready, offer the reviews by themselves
+first, since the release waits for them.
 
-1. `make reference-review`: the chapters that owe a read, held against the language as it answers now.  Run what a chapter
-   claims; cure the chapter, and report a wrong answer of the language instead of describing it.
-2. `make skills-review`: the same for the skills in `.claude/skills/`, by `doc/claude/SKILLS_REVIEW.md`.
+**After that offer, in this order:**
+
+1. The patch updates in `Cargo.lock` that `scripts/thirdparty.py` counts, in one offer with the tests that read them.
+2. **Tree copies that need not be made.**  A third of what loft in loft does is copying trees.  `speed` makes the copy itself
+   cheaper and writes down which routines make the copies, in the commit text of its offer.  Yours is the step after it: which of those
+   copies can go, by your own rule for a lent answer.  Measure `lil_elab` and `lil_middle` before and after.
+3. Issue #3778 (sealed datagrams on Windows).
 
 Offer them in parts: a few chapters each are joined the same evening.  A chapter you did not finish stays unticked.
 What blocks a release stands in `doc/claude/RELEASE.md` § What a release must hold.

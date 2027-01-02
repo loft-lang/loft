@@ -32,7 +32,6 @@ registered	loft#1157	The `??` join's arms, its holder read as its assignment, ar
 registered	tests/use_analysis.rs	A Rust test of the Rust's `use_analysis` fixture, run against the Rust only.
 registered	@FR-Op-Std	The port elaborates `default/` in an `El` of its own (`frontend.loft`'s `new_el(…, true)`) before any program's definition exists, so the stdlib's bodies have no user operator to reach and `operator_member` needs no `default` early-out.
 registered	@C77	The `&` placement check (only a bind's whole right-hand side) is the port's syntax-diagnostics walk, its `SUnary` arm.	selfhost/src/el_diag.loft
-registered	@FR-B-Ref-StoredRef	A `&` as a struct-literal field's value is admitted by the field's type alone in the port's syntax-diagnostics walk, its `SStructLit` arm.	selfhost/src/el_diag.loft
 registered	@FR-Disp-Hint	The port reports `Unknown variable` only for a name no variable holds (`el_diag::unknown_variable`, from `el_ex_name`), never for a read of an untyped parameter, so it adds nothing per read.
 registered	loft#2085	The port reports `Unknown variable` only for a name no variable holds (`el_diag::unknown_variable`, from `el_ex_name`), never for a read of an untyped parameter, so it adds nothing per read.
 registered	loft#1008	The port refuses a method named as a value in `el_diag::unknown_variable` ("a name that is not a variable"), so it owes no message of its own here.

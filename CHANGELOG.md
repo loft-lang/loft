@@ -1415,6 +1415,20 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A generic function at a tuple type keeps and answers what it should.**  In `fn f<T>(v: &vector<T>, d: T)`, called for a
+list of tuples, `v[1] = d` wrote garbage and `--native` refused it (loft#3758).  A name given an element, `x = v[0]!`, or a
+tuple made of one, `t = (v[0]!, 1)`, showed what was written to the list later; it now keeps what it was given
+(loft#3759).  The `null` arm of a `match` read as a tuple that is there (loft#3747), and a function that answers an element
+or `null` freed it twice (loft#3748).
+
+**A generic function over lists leaves the caller's list alone.**  `x = v[1]!; y = x; x = d` released the element in the
+list, and the program stopped later because it was freed twice (loft#3766).  `match e { A { l } => { r = l; r }, … }` no longer
+leaves a list behind on the interpreter (loft#3750).
+
+**A field read straight out of a list that a call answers is read before the list ends.**  In `mk(1)[0]!.name` and
+`(find(n) ?? mk(9))[0]!.id` the `drop` of the elements ran first, so a `drop` that changes its record changed the answer.
+And `(find(n) ?? make(9)).items[0]!.id` never ran the `drop` of the record that was found (#3775).
+
 **A list taken with a default is a copy.**  With `x = v[0] ?? d` over a list of lists, a later write of `v[0]`
 showed in `x`, and a write through `x` changed the list.  `x` now keeps what the line read, as `x = v[0]` does,
 also in an arm and in a block (#3761).

@@ -25,12 +25,17 @@ use loft::file_access as fa;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// What the headers call the program's own file (`headers::files_of`).
+const MAIN: &str = "main";
+
 /// Where a program's per-file state lies.
 pub(crate) struct Prepared {
     /// The program's roots as a library process is handed them (`LOFT_SOURCE_ROOTS`): a file is
     /// named from them in a function's C name and an assert's text, so each process names it as
     /// the program does.
     roots: String,
+    /// The program's own file, which is no library of it where a library `use`s it.
+    own: String,
     state: PathBuf,
     pub(crate) hdr: PathBuf,
     units: PathBuf,
@@ -214,6 +219,23 @@ fn fresh(hdr: &Path, lib: &Lib) -> bool {
         && keys.components == Some(loft::headers::components_of_file(&lib.path))
 }
 
+/// Is the program's own file another than the last build read?  Asked for the libraries that `use` it.
+fn own_file_moved(prepared: &Prepared) -> bool {
+    let main = header_file(&prepared.hdr, MAIN);
+    read_keys(&with_ext(&main, "keys")).is_none_or(|k| {
+        !loft::headers::source_unchanged(
+            &main.to_string_lossy(),
+            &prepared.own,
+            k.source_len,
+            k.source_hash,
+        )
+    })
+}
+
+fn uses_own(lib: &Lib, prepared: &Prepared) -> bool {
+    (lib.keys.as_ref()).is_some_and(|k| k.uses.iter().any(|(_, p)| *p == prepared.own))
+}
+
 /// Does the store hold what the build of `lib` wrote: its code, or [`NO_CODE`]?  An empty unit of
 /// a file that declares functions (`@bodied`) is one an earlier loft stored over the good one
 /// ([`store_absent_unit`]), and every link against it fails.
@@ -377,6 +399,7 @@ pub(crate) fn prepare(
     let units = state.join("units");
     let mut prepared = Prepared {
         roots: format!("{}\n{std_dir}", loft::source_name::program_dir(abs_file)),
+        own: fa::plain_canonical_str(abs_file),
         state: state.clone(),
         hdr: hdr.clone(),
         units,
@@ -390,18 +413,23 @@ pub(crate) fn prepare(
             let _ = fa::remove_dir_all(&left);
         }
     }
-    let mut libs = known_libs(&state, &hdr);
+    let mut libs = known_libs(&prepared);
     if state_is_old(&prepared, &libs) {
         start_over(&prepared)?;
         return Ok(prepared);
     }
     libs.retain(|l| fa::exists(&l.path));
+    let own_moved = own_file_moved(&prepared);
     forget_unknown_headers(&hdr, &libs);
     let groups = ordered_groups(&libs);
     // A file with no stored unit is built again too: a build that failed may have written its
     // header and nothing else.
     let mut dirty: HashSet<usize> = (0..libs.len())
-        .filter(|&i| !fresh(&hdr, &libs[i]) || !has_unit(&prepared.units, &libs[i]))
+        .filter(|&i| {
+            !fresh(&hdr, &libs[i])
+                || !has_unit(&prepared.units, &libs[i])
+                || (own_moved && uses_own(&libs[i], &prepared))
+        })
         .collect();
     // Each level's groups use only groups of earlier levels: a level's jobs run at once.
     let level_of = levels_of(&libs, &groups);
@@ -718,8 +746,10 @@ fn with_ext(p: &Path, ext: &str) -> PathBuf {
 }
 
 /// Every library file the state knows: those its headers' `@use` lines and the program's own
-/// (`main.uses`) name, each with its header's `.keys` where it has one.
-fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
+/// (`main.uses`) name, each with its header's `.keys` where it has one.  The program's own file is
+/// none of them, also where one of them `use`s it: it is compiled with the program, as `main`.
+fn known_libs(prepared: &Prepared) -> Vec<Lib> {
+    let (state, hdr, own) = (&prepared.state, &prepared.hdr, prepared.own.as_str());
     let places = places(hdr);
     let mut named: BTreeMap<String, String> = BTreeMap::new();
     if let Ok(text) = fa::read_to_string(state.join("main.uses")) {
@@ -738,7 +768,7 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
         }
         let keys = read_keys(&with_ext(&header_file(hdr, &label), "keys"));
         if let Some(k) = &keys {
-            for (l, p) in &k.uses {
+            for (l, p) in k.uses.iter().filter(|(_, p)| p != own) {
                 named.entry(p.clone()).or_insert_with(|| l.clone());
                 todo.push((l.clone(), p.clone()));
             }
@@ -770,7 +800,10 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
 /// Remove each header in `hdr` of a file no library of `libs` is: one a failed build wrote, which
 /// has no stored unit, would be placed and leave the link without the file's code.
 fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
-    let known: HashSet<PathBuf> = libs.iter().map(|l| header_file(hdr, &l.label)).collect();
+    let known: HashSet<PathBuf> = (libs.iter().map(|l| l.label.as_str()))
+        .chain([MAIN])
+        .map(|label| header_file(hdr, label))
+        .collect();
     let Ok(entries) = fa::read_dir(hdr) else {
         return;
     };
@@ -1262,7 +1295,7 @@ fn asks_open(prepared: &Prepared, data: &Data) -> Layouts {
     if let Err(e) = loft::program_asks::store_main(&hdr, data) {
         return Layouts::Missing(format!("{hdr}: what the program asks is not written: {e}"));
     }
-    let labels: Vec<String> = (known_libs(&prepared.state, &prepared.hdr).into_iter())
+    let labels: Vec<String> = (known_libs(prepared).into_iter())
         .map(|l| l.label)
         .collect();
     let open: Vec<String> = (loft::program_asks::unsettled(&hdr, &labels).into_iter())
@@ -1311,7 +1344,7 @@ pub(crate) fn layouts_moved(
     let path_of = |s: u16| loft::headers::source_path(data, s).map(fa::plain_canonical_str);
     let mut uses: HashMap<String, Vec<String>> = HashMap::new();
     if !moved.is_empty() {
-        for lib in known_libs(&prepared.state, &prepared.hdr) {
+        for lib in known_libs(prepared) {
             let of = lib.keys.map(|k| k.uses).unwrap_or_default();
             uses.insert(lib.path, of.into_iter().map(|(_, p)| p).collect());
         }
@@ -1477,7 +1510,7 @@ pub(crate) fn splice(
     // A library with no function body has no unit in the C: its unit says so, as a job stores
     // such a member's, or the next build takes the file for one a failed build left
     // with a header and no unit, and runs its front end again.
-    for lib in known_libs(&prepared.state, &prepared.hdr) {
+    for lib in known_libs(prepared) {
         if lib.keys.as_ref().is_some_and(|k| !k.bodied)
             && !fa::exists(unit_file(&prepared.units, &lib.path))
         {

@@ -1000,12 +1000,26 @@ impl Scopes<'_> {
                             data,
                         )
                     };
+                    // What the block's own result says it views: a read through a field of the `??`
+                    // (`(f() ?? g()).list[0]!`) names no variable, and the block's end leaves the
+                    // temp to its reader (loft#3775).
+                    let answered: Vec<u16> = if bl.name == "ncr" && reader_keeps_holder() {
+                        bl.result.depend()
+                    } else {
+                        Vec::new()
+                    };
                     // A `??` temp whose home lies further out (a `read` block's) is carried
                     // out whether or not this block's result borrows it.
                     let hoisted: Vec<u16> = fresh
                         .into_iter()
                         .filter(|v| {
-                            borrowed.contains(v) || self.ncc_home.get(v).is_some_and(|h| *h < scope)
+                            borrowed.contains(v)
+                                || answered.contains(v)
+                                || self.ncc_home.get(v).is_some_and(|h| *h < scope)
+                                || self
+                                    .ncc_holder_of
+                                    .get(v)
+                                    .is_some_and(|t| borrowed.contains(t) || answered.contains(t))
                         })
                         .collect();
                     for v in &hoisted {
@@ -1614,7 +1628,11 @@ impl Scopes<'_> {
         // end, after the call that reads it — not at the end of a format string's block or of
         // another value block between.  `LOFT_NO_READ_SCOPE=1` makes no such block.
         let home = self.read_blocks.last().copied().unwrap_or(self.scope);
-        for t in std::iter::once(t).chain(holders) {
+        let subject = t;
+        for t in std::iter::once(subject).chain(holders) {
+            if t != subject && reader_keeps_holder() {
+                self.ncc_holder_of.insert(t, subject);
+            }
             self.var_scope.remove(&t);
             self.var_order.retain(|x| *x != t);
             self.ncc_lifts.push(t);
@@ -2206,6 +2224,12 @@ impl Scopes<'_> {
             _ => None,
         }
     }
+}
+
+/// `LOFT_NO_READ_HOLDER=1` ends what a subscript reads from with the block that checks the element,
+/// ahead of the read behind it (loft#3775).
+pub(super) fn reader_keeps_holder() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_READ_HOLDER").is_some())
 }
 
 /// Drop the block-exit frees of `hoisted` from a value block's operators — at its own level and

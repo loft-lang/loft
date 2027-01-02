@@ -358,7 +358,8 @@ fn branch_ends_in_tuples_rec(r: Run, v: ir::Node, branched: boolean) -> integer 
       ops = block[0]!.operators;
       at = value_statement(r, ops);
       if at < 0 { return -1; }
-      branch_ends_in_tuples_rec(r, ops[at]!, branched)
+      // (A block inside a block counts too, `x = { k = 1; v[k]! }`: the bind opens one itself.)
+      branch_ends_in_tuples_rec(r, ops[at]!, branched || (binds::unspan_node(ops[at]!) is NdBlock))
     }
     NdTuple { items: _ } => if branched { 1 } else { 0 },
     NdVar { n: t } => if !is_tuple_local(r, t) { -1 } else if branched { 1 } else { 0 },

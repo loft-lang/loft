@@ -283,6 +283,11 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
         if !is_collection(scope_fn::tp(f, v)) {
           continue;
         }
+        // A list that is its own owner (the copy a generic's instance answers from, loft#3750) is
+        // that backing itself.
+        if len(scope_fn::deps(f, v)) == 0 && !scope_fn::is_skip_free(f, v) && !scope_fn::is_argument(f, v) && scope_fn::has(live_here, v) && !scope_fn::has(null_arm, v) {
+          null_arm += [v];
+        }
         for d in scope_fn::deps(f, v) {
           if d != v && !scope_fn::is_argument(f, d) && !scope_fn::has(null_arm, d) {
             null_arm += [d];
