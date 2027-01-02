@@ -12,6 +12,18 @@ relative to the folder it runs in.
 **Owed by the cut, in one line of your next offer:** the copies in the C of `cgen` and `lil_middle` before and after, as `SCOPE_CUT.md`
 promises, and the instructions of both where you can count them.
 
+**First, seven programs that only loft in loft gets wrong** (the corpus jobs of pull request #3792: 164918022382, 164918022431,
+164918022446, 164918022454).  Four others of those jobs have their cure on `tuxedo-merger` already, three of them yours.
+- `B-Copy/3706-a-copy-is-told-from-its-place-wherever-the-test-stands`: refused, interpreted and compiled.
+- `O-Opaque/3716-a-function-that-answers-its-linked-parameter-answers-a-value-of-its-own`: four stores left.
+- `O-Owner/3643-a-choice-with-a-call-that-copies-what-it-names-has-one-owner`, the test on a circle of calls: six stores left, and compiled
+  a wrong number of records.  The cure of #3710 gave such functions a copy of their own; see whether its loft half does the same.
+- `R-LentAnswer/3171-an-answer-whose-copy-can-be-told-is-copied`, compiled only: the test of a copy hook.
+- `selfhost/tests/called_parsed_once_test.loft`: "unexpected 'use'" in the library `pairpkg`, on its second line.
+- `selfhost/tests/called_prompt_test.loft`, the test of what a policy refuses, and `called_pages_test.loft`, one page of 48: these two may
+  be the texts that were recorded or the machine, and not the compiler.
+Run them on today's line first; offer what you have as one cure, and leave a hard one out of it.
+
 **Your next task: issues #3347, #3349 and #3356, looked at as one set**, both halves: each is a
 choice with a part or a `??` in an arm, bound to a local or a field.  Of #3347:  A bind whose `if` has a part of a record in one
 arm and a literal in the other leaves the literal with its hidden buffer, so the buffer runs the drop hook one pass late and for
