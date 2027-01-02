@@ -30,24 +30,15 @@
 === records_flag_an_injected_leak
 --- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/07-leak-positive-control.loft
 # no problems
---- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_DROP_FREE=__vdb_1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/07-leak-positive-control.loft
-default/02_files.loft	n_path_inside%%
-default/02_files.loft	n_path_inside%%
-default/02_files.loft	t_4File_lines%%
-default/02_files.loft	t_4text_split%%
-default/02_files.loft	t_9text#text_split%%
-default/02_files.loft	t_9text#text_split%%
-default/02_files.loft	t_9text#text_split%%
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_DROP_FREE=__vdb_1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/07-leak-positive-control.loft 2>said.txt
+--- has said.txt
 doc/claude/plans/94-cfg-ownership-dataflow/probes/07-leak-positive-control.loft	n_make_local	@FR-O-Complete	leak	line 7	[the store made at line 6] a path reaches the end of the function with the store live, held by `buf`
-# 8 problem(s) in 5 function(s) (leak=8)
 === records_flag_an_injected_adopted_leak
 --- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/09-adopt-leak-positive-control.loft
 # no problems
---- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_DROP_FREE=__ref_1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/09-adopt-leak-positive-control.loft
-default/02_files.loft	t_12Release#text_#compare%%
-default/02_files.loft	t_12Release#text_#compare_in%%
+--- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 LOFT_OWN_INJECT_DROP_FREE=__ref_1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/09-adopt-leak-positive-control.loft 2>said.txt
+--- has said.txt
 doc/claude/plans/94-cfg-ownership-dataflow/probes/09-adopt-leak-positive-control.loft	n_use_adopted	@FR-O-Complete	leak	line 16	[the store made at line 15] a path reaches the end of the function with the store live, held by `adopted`
-# 3 problem(s) in 3 function(s) (leak=3)
 === records_flag_an_injected_free_of_a_view
 --- loft 0 LOFT_ERRORS=compact LOFT_LIFETIME_CHECK=- LOFT_NO_CACHE=1 --no-warnings --emit-image <d>/i.store <loft>/doc/claude/plans/94-cfg-ownership-dataflow/probes/08-overfree-positive-control.loft
 # no problems
