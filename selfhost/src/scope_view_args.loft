@@ -1,5 +1,6 @@
 // Copyright (c) 2027 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
 //
 // What a call hands its callee, as the view walk asks it (`scope_view_walk`): whether a parameter of
 // some type can name an element of a container (`@FR-B-Ref-Reshape`), what a place of a holder can
