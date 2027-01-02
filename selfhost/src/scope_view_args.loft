@@ -1,0 +1,229 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a call hands its callee, as the view walk asks it (`scope_view_walk`): whether a parameter of
+// some type can name an element of a container (`@FR-B-Ref-Reshape`), what a place of a holder can
+// hold, and the value an argument passes once the blocks and the link around it are taken off.
+
+use ir;
+use scope_fn;
+use scope_args;
+use own;
+use opt_vr_disturb;
+
+pub fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {
+  match arg { NdSpan { inner } => { return peel_stack_ref(b, inner); }, _ => {} }
+  match arg {
+    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpCreateStack" && len(args) > 0 { scope_fn::unspan(args[0]!) } else { arg },
+    _ => arg
+  }
+}
+
+// `reshape_refusals::place_holds` (`@FR-B-Ref-Reshape`: disturbing a container ends the `&`
+// references INTO it) — can place `(slot, fld)` of a parameter typed `holder` hold an element a
+// parameter typed `param` names?  The place is the field at byte offset `fld` of the holder's
+// record, or the whole holder at `ANY`; the holder's field with the largest position at or
+// below the offset holds every field nested at it, so its type bounds what the place holds.
+// Anything this cannot read — a parameter naming no record, a struct-enum holder — answers yes.
+pub fn place_holds(b: ir::Bundle, holder: ir::TypeT, fld: integer, param: ir::TypeT) -> boolean {
+  rec = element_record(param);
+  if rec < 0 {
+    return true;
+  }
+  own::type_reaches(b, place_type(b, holder, fld), rec, [])
+}
+
+// The record an element parameter of type `param` names, -1 for none.
+pub fn element_record(param: ir::TypeT) -> integer {
+  rec = own::heap_def_nr(scope_fn::base(param));
+  if rec == null {
+    rec = match scope_fn::base(param) {
+      TyRefVar { inner } => own::heap_def_nr(inner),
+      _ => null
+    };
+  }
+  rec ?? -1
+}
+
+// The record a parameter of type `holder` is, through one `&`; -1 for none.
+pub fn holder_record(holder: ir::TypeT) -> integer {
+  match scope_fn::base(holder) {
+    TyReference { n, dep: _ } => n,
+    TyRefVar { inner } => match scope_fn::base(inner) {
+      TyReference { n, dep: _ } => n,
+      _ => -1
+    },
+    _ => -1
+  }
+}
+
+// The type of place `fld` of a holder typed `holder`: the holder's field with the largest
+// position at or below the offset, or the whole holder at `ANY` or when it is no struct.
+pub fn place_type(b: ir::Bundle, holder: ir::TypeT, fld: integer) -> ir::TypeT {
+  record = holder_record(holder);
+  if record < 0 || record >= len(b.data.definitions) || fld == opt_vr_disturb::ANY {
+    return holder;
+  }
+  rd = b.data.definitions[record]!;
+  kt = rd.known_type;
+  if rd.def_type != 5 || kt < 0 || kt >= len(b.types) || len(b.types[kt].parts) == 0 {
+    return holder;
+  }
+  fields: vector<ir::DbField> = match b.types[kt].parts[0]! { PtStruct { fields } => fields, _ => [] };
+  // Each attribute's position, read from one table of the fields by name.
+  at: hash<FieldAt[name]> = [];
+  for fl in fields {
+    if at[fl.name] == null {
+      at += [FieldAt { name: fl.name, position: fl.position }];
+    }
+  }
+  best = -1;
+  tp = holder;
+  for a in rd.attributes {
+    p = at[a.name];
+    if p != null && len(a.typedef) > 0 && p!.position <= fld && p!.position > best {
+      best = p!.position;
+      tp = a.typedef[0]!;
+    }
+  }
+  tp
+}
+
+struct FieldAt {
+  name: text,
+  position: integer
+}
+
+// `reshape_refusals::may_name_element`: can a parameter of type `ptype` name an element of a
+// container, whatever it is handed?
+pub fn may_name_element(ptype: ir::TypeT) -> boolean {
+  match scope_fn::base(ptype) {
+    TyRefVar { inner } => (scope_fn::base(inner) is TyText) || is_scalar_param_type(inner) || own::heap_def_nr(inner) != null,
+    _ => own::heap_def_nr(scope_fn::base(ptype)) != null
+  }
+}
+
+// `reshape_refusals::param_names_an_element` — can a parameter of type `ptype`, handed `arg`,
+// NAME an element, the only kind of parameter a callee's growth or removal pins to a position?
+// A plain scalar or a text copies.  A scalar `&` parameter links to the element itself
+// (@FR-B-Ref-Lvalue), and a `&text` parameter handed a text field or element links that place
+// too (@PLN167 C3).  A collection parameter names its container, not an element.
+pub fn param_names_an_element(b: ir::Bundle, ptype: ir::TypeT, arg: ir::Node) -> boolean {
+  is_link = scope_fn::base(ptype) is TyRefVar;
+  ref_inner = match scope_fn::base(ptype) {
+    TyRefVar { inner } => inner,
+    _ => ir::TyVoid
+  };
+  text_place_link = is_link && (scope_fn::base(ref_inner) is TyText) && is_store_text_arg(b, arg);
+  scalar_link = text_place_link || (is_link && is_scalar_param_type(ref_inner));
+  ptp = if is_link { ref_inner } else { ptype };
+  // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or struct-enum
+  // parameter aliases its element exactly as the dense one does.
+  own::heap_def_nr(ptp) != null || scalar_link
+}
+
+// A text handed as a place in a store.
+fn is_store_text_arg(b: ir::Bundle, arg: ir::Node) -> boolean {
+  match scope_fn::unspan(arg) {
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name != "OpCreateStack" && (scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyReference),
+    _ => false
+  }
+}
+
+// `reshape_refusals::tail` — the last statement of a block or a list, `Line` markers skipped.
+pub fn tail(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => tail(inner),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for i in 0..len(ops) {
+        o = ops[len(ops) - 1 - i]!;
+        if !(scope_fn::is_line(o)) {
+          return tail(o);
+        }
+      }
+      n
+    },
+    NdInsert { items } => {
+      for i in 0..len(items) {
+        o = items[len(items) - 1 - i]!;
+        if !(scope_fn::is_line(o)) {
+          return tail(o);
+        }
+      }
+      n
+    },
+    _ => n
+  }
+}
+
+pub fn is_stack_wrap(b: ir::Bundle, d: integer) -> boolean {
+  nm = scope_args::def_name(b, d);
+  nm == "OpCreateStack" || nm == "OpVarRef"
+}
+
+// `reshape_refusals::arg_target` — the value an argument ultimately passes: the tail of any
+// lifting preamble, with the `OpCreateStack` or `OpVarRef` wrapper a `&` parameter adds peeled.
+pub fn arg_target(b: ir::Bundle, arg: ir::Node) -> ir::Node {
+  inner = scope_fn::unspan(tail(arg));
+  match inner {
+    NdCall { def_nr: gf, args: gargs } => {
+      if scope_args::def_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
+        cand = scope_fn::unspan(tail(gargs[0]!));
+        match cand {
+          NdCall { def_nr: cs } => if is_stack_wrap(b, cs) { inner = cand; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  match inner {
+    NdCall { def_nr: cs, args: cargs } => if is_stack_wrap(b, cs) && len(cargs) > 0 {
+      return scope_fn::unspan(tail(cargs[0]!));
+    },
+    _ => {}
+  }
+  inner
+}
+
+fn is_scalar_param_type(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyBoolean => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+// Can argument `i` of a call to `d_nr` hand the callee nothing that names a container's
+// storage: a scalar parameter, or a record literal building its own fresh record (loft#2349)?
+pub fn argument_cannot_carry_a_view(b: ir::Bundle, d_nr: integer, i: integer, arg: ir::Node) -> boolean {
+  d = b.data.definitions[d_nr];
+  if d != null && i >= 0 && i < len(d!.attributes) {
+    at = d!.attributes[i]!.typedef[0] ?? ir::TyVoid;
+    if !(scope_fn::base(at) is TyRefVar) && is_scalar_param_type(at) {
+      return true;
+    }
+  }
+  match scope_fn::unspan(arg) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "Object" && len(bl.operators) > 0 {
+        match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) {
+          NdVar { n: wv } => {
+            deps = scope_fn::depend(bl.result[0] ?? ir::TyVoid);
+            len(deps) == 1 && deps[0]! == wv
+          },
+          _ => false
+        }
+      } else {
+        false
+      }
+    },
+    _ => false
+  }
+}
