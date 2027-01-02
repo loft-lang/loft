@@ -10,6 +10,35 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A generic at a tuple: absent answers, copies and element writes (loft#3747, loft#3748, loft#3749, loft#3750, loft#3758, loft#3759, loft#3766)
+
+`(G-Mono)`, `(B-Copy)`, `(H-FreeTwice)`, `(H-FreeAll)`, both halves, one body for each function.  A template treats `T` as a record, so
+five of its decisions have to be taken again once `T` is known:
+
+- A null in an answer is marked (`TV_NULL_BLOCK`) wherever it can stand, in an arm of a `match`, behind an early `return` and
+  as the last value, and becomes a tuple whose members are all absent.  `returns::is_null_terminal` knows that tuple.
+- A name the program wrote that takes an element owns copies of its heap members (`own_unboxed_binds`, `own_tuple_tails`),
+  also inside a tuple made there.  Names the compiler makes still read the element.  An element may be absent, so a
+  member is copied only when it is there (`copy_members_kept`): one test of the place in front of that copy, which
+  decides no release.
+- `v[i] = d` is deferred (`TV_TUPLE_ELEM`) and written member by member.
+- A list name with a store of its own, because it is given another list later, copies the element an unwrap answers
+  (`own_handed_binds`).
+- A pattern's name (`[_, x]`) was marked a view while it read as a record.  Bound to a tuple with a text it holds that
+  text, and releases it: the interpreter kept one text per call.
+
+A name bound to a captured list (`r = l; r`) is released on every exit (`scopes/free_vars.rs`).  On the
+build without the cures the store records report each of these faults.  They follow a tuple out of a block inside a
+block now (`x = { k = 1; v[k]! }`): its members were read as handed on, and their release as a wrong one.
+
+### What a subscript reads from ends after the read (loft#3775)
+
+`(H-Drop)`, both halves.  `mk(1)[0]!.nm` holds the list in a local of the block that checks the element; the block answers a
+view of it, and its end ran the elements' hooks and emptied the list ahead of the read.  `unnamed_vectors::list_holder` names
+that local: a reader of a number declares it in its `read answer` block, also where the list is a choice, and
+`home_match_subjects` homes it around the block for every other reader.  A `??` record read through a field goes out of the
+block with the holder of its default, by the block's own result type.  Switch: `LOFT_NO_READ_HOLDER=1`.
+
 ### Loft in loft: a closure that ends in a list by name fills the list it was handed (loft#3692, loft#3319, loft#3688)
 
 `@FR-O-Buffer`, the loft half only.  The buffer of a closure takes the name of the local its body ends in, so the code

@@ -16,21 +16,19 @@ the last reds of the corpus is joined, with its cells in the language suite.
 3. A copy of both operands at each level, which you found in your measured tree, is a cost that a plain program pays too.
    Say in the offer with which smallest program it shows, and whether `const` on the parameter takes it away.  If the
    compiler can see that the copy is not needed and makes it all the same, file it as a performance defect.
-4. The scope pass begins once the offers that change `scope_*` are joined; this page will say so.  The other agents are
-   told to offer what they have in those files now, and to leave them alone while you cut.
+4. The scope pass, as said below.
 
-**The cut of the C writer is joined**, with the traces, the recorded answers and `called_prompt_test`; the next integration
-pass builds the tools from it, and a red of it is yours first.  The scope pass waits for two offers that are close, the large
-one of `projects` and the generics of `fixer`.  Until this page says that both are in: read the scope group by the rules of
-the cut and write its list, as you did in `C_WRITER_CUT.md`, and change no file of `scope_*` yet.
+**The scope cut may start: this is your first task now.**  The large offer of `projects` and the generics of `fixer` are both on
+`tuxedo-merger`; merge it and cut by `SCOPE_CUT.md`, in small offers, the moves that hand nothing down first, each joined the same
+day.  The other agents leave `scope_*` alone, with one exception: a cure of a regression for the January release may still change a
+few lines there.  Where such a cure meets your cut, I carry it over in the join.  The issues and the tree of files below come after it.
 
-**The list of the scope cut, `SCOPE_CUT.md`, is joined.**  While the cut waits, three issues that touch no `scope_*` file, in this
+**The list of the scope cut, `SCOPE_CUT.md`, is joined.**  After the tree of files, the issues that touch no `scope_*` file, in this
 order, both halves each, offered together: issue #3780 (`:j` writes an enum value without fields as a bare name, which
 is no JSON), issue #3781 (`:j` in a generic bounded by `Printable` is refused), issue #3345 (a refused constant
 gives a second, untrue error at each use), issue #3782 (the error for printing a companion type names a bound that can not be
 written), issue #3786 (the `if` of a `for` takes a loop variable for a `&` parameter: the rule refuses it and loft
-in loft does too, so only the Rust changes).  Claim each before you begin.  The scope cut goes before them the moment this page
-says that it may start.
+in loft does too, so only the Rust changes).  Claim each before you begin.
 
 **Your cure of the copied program is joined**, and the next integration pass builds the tools from it: measure the writing of
 `tools/fmt/fmt.loft` on those, and say whether it is back at what it took before the cut.  The cause is wider than your file: naming a
@@ -41,7 +39,7 @@ the fast one.  File it as a performance defect with the smallest program, unless
 from the tree of files.  `nouse.py` lists them and `--add` writes the lines; it comes into `scripts/` with the next offer of
 `projects`.  Yours are `scope_*` and the C writer.
 
-**While the scope cut waits, and ahead of the issues above: the tree of files.**  Step 4 of the plan in
+**After the scope cut, and ahead of the issues above: the tree of files.**  Step 4 of the plan in
 [253-cycle-member-alone](../plans/253-cycle-member-alone/README.md), rule S1 of its strict rules: the order of the files comes from their
 `use` lines alone.  With it comes a check that refuses a module that is named without a `use` line, in both halves, with a message
 that names the file and the line to write.  Write the design first, in at most a page, and offer that on its own; nobody else has

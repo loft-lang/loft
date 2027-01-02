@@ -12024,7 +12024,7 @@ use a separate collection or add after the loop"
 
     /// `@FR-B-Copy` — each heap member of the tuple `code` reads off a record is copied, `tp` its
     /// type after it.
-    fn copy_unboxed_members(&mut self, code: &mut Value, tp: &mut Type) {
+    pub(super) fn copy_unboxed_members(&mut self, code: &mut Value, tp: &mut Type) {
         let Type::Tuple(mut types) = tp.base().clone() else {
             return;
         };
@@ -12213,7 +12213,7 @@ use a separate collection or add after the loop"
         }
     }
 
-    fn tuple_carries_text(tp: &Type) -> bool {
+    pub(super) fn tuple_carries_text(tp: &Type) -> bool {
         match tp.base() {
             Type::Tuple(members) => members
                 .iter()

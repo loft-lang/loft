@@ -62,7 +62,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 Push each part as soon as it is finished, also one row or one step of a row: only what is pushed can be joined, and the
 next pass shows what it does on GitHub.  The January release runs beside this work and does not change the order here.
-`cloud-no-rust` cuts the files of the scope pass (`selfhost/src/scope_*`) soon: push what you have in them first.
+`cloud-no-rust` cuts the files of the scope pass (`selfhost/src/scope_*`) now: leave them alone, and push at once what you still have in them.
 
 The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
 the offer.  When fewer than three are left, say that too.

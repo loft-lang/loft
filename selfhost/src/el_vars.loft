@@ -2375,6 +2375,28 @@ pub fn is_active_loop_var(v: Vars, nr: integer) -> boolean {
   false
 }
 
+// A table read back after the passes numbers its compiler locals on (`Function::unique` is kept with the
+// table there): the count of each `_<name>_<n>` is the highest `n` it holds.
+pub fn number_on(v: Vars) {
+  for x in v.vars {
+    if !x.made || !starts_with(x.name, "_") || starts_with(x.name, "__") {
+      continue;
+    }
+    cut = rfind(x.name, "_") ?? 0;
+    n = (x.name[cut + 1..] as integer?) ?? 0;
+    if cut < 2 || n < 1 {
+      continue;
+    }
+    family = x.name[1..cut];
+    e = v.unique[family];
+    if e == null {
+      v.unique += [UniqueCount { name: family, n: n }];
+    } else if e!.n < n {
+      v.unique[family].n = n;
+    }
+  }
+}
+
 // `Function::create_unique`: a compiler local `_<name>_<n>`, the same one met again by name on
 // the second pass (the counter restarts with each pass).
 pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {

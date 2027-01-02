@@ -191,7 +191,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       cb0 = el_types::base(concrete);
       tagged = nullable_form(e, concrete);
       primitive = !(cb0 is TyReference) && !(cb0 is TyVector) && !(cb0 is TyTuple) && el_types::struct_enum_def(cb0) < 0;
-      if (primitive || tagged) && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
+      if (primitive || tagged || (cb0 is TyTuple)) && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
         // (The substitution read the element as the bound value: the write names the element.)
         picked = match el_ir::unspan(a2[1]!) {
           NdBlock { block: dsb } => if (dsb[0].name == "tvelemread" || dsb[0].name == "tvtupleread") && len(dsb[0].operators) == 1 { el_ir::unspan(dsb[0].operators[0]!) } else { el_ir::unspan(a2[1]!) },
@@ -212,6 +212,10 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
         if !(elem is NdNull) {
           if tagged {
             return ir::NdInsert { items: nullable_element_write(e, vars, concrete, elem, a2[0]!, false) };
+          }
+          // A tuple is written member by member, in the instance's own frame, as an append's is.
+          if cb0 is TyTuple {
+            return el_ir::v_block([elem, a2[0]!], concrete, "tvtupleelem");
           }
           if cb0 is TyFunction {
             fw0 = el_ex_object::fn_number_write(e, vars, elem, ir::NdInt { n: 0 }, a2[0]!, concrete);

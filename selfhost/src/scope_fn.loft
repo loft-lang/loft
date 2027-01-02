@@ -1587,6 +1587,9 @@ fn is_null_terminal(n: ir::Node, null_nr: integer) -> boolean {
       k > 0 && is_null_terminal(block[0].operators[k - 1]!, null_nr)
     },
     NdInsert { items } => len(items) > 0 && is_null_terminal(items[len(items) - 1]!, null_nr),
+    // Null on both of its ways: the last variant of an exhaustive `match`, whose fallback no run
+    // reaches (loft#3748).
+    NdIf { t, f } => is_null_terminal(t, null_nr) && is_null_terminal(f, null_nr),
     NdReturn { inner } => is_null_terminal(inner, null_nr),
     NdDrop { inner } => is_null_terminal(inner, null_nr),
     _ => false

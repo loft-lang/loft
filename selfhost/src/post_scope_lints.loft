@@ -43,6 +43,8 @@ use post_scope_api_advice;
 use scope_view_walk;
 use scope_fn;
 use vp_census;
+use c_signature;
+use el_ex_base;
 
 struct VarMove {
   name: text,
