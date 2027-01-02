@@ -2077,6 +2077,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
                   materialize_view_route(e, vars);
                   vars.mv_tail = true;
                 }
+              } else if tv != buf && !vars.vars[tv].argument && !el_ex_copy::views_local(vars, tv) && el_ex_copy::refers_into_its_own_store(e, vars, tv, result) {
+                // (Such a local is handed back in the store it has, `SkipJoinArm`.)
+                el_trace::retpromo(e, vars, tv, "SkipJoinArm");
               } else if tv != buf && heap_def(el_vars::tp(vars, tv)) >= 0 {
                 // (`RetPromotion::Bind` for a named local: it keeps its own store and is copied
                 // into the buffer at the return — one that views a local, and one that owns
@@ -2113,6 +2116,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             // nested branches included — is copied into the renamed buffer arm by arm
             // (`materialize_return_into`): 2525's `if pos.line != 0 { pos } else { null }` after
             // `return deeper`.
+            NdInsert { items: _ } if arms_keep_their_stores(e, vars, el_ir::last(bl.operators), buf, result) => {},
+            NdIf { cond: _, t: _, f: _ } if arms_keep_their_stores(e, vars, el_ir::last(bl.operators), buf, result) => {},
             NdInsert { items: _ } if el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)) is NdIf => {
               rtd_i = heap_def(el_types::base(result));
               if rtd_i >= 0 && (branch_locals(e, vars, el_ex_deliver_exit::peel_block_insert(el_ir::last(bl.operators)), buf) > 0 || (!(result is TyOptional) && el_ex_copy::if_tail_params(e, vars, ir::NdBlock { block: [bl] }) == null && views_or_apart(e, vars, el_ir::last(bl.operators), buf)) || (!(result is TyOptional) && unsettled_copies(e, vars, el_ir::last(bl.operators), buf))) {
@@ -3006,6 +3011,13 @@ fn views_or_apart(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer) -> 
     return views > 0 && len([for v in leaves if v != buf && len(el_types::deps(el_vars::tp(vars, v))) > 0 { 1 }]) > 0;
   }
   views >= 0
+}
+
+// Does each record the branch `n` answers stay in the store it has (`refers_into_its_own_store`), after an
+// earlier exit took the buffer `buf`?
+fn arms_keep_their_stores(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ret: ir::TypeT) -> boolean {
+  leaves = leaf_locals(vars, el_ex_deliver_exit::peel_block_insert(n));
+  len(leaves) > 0 && len([for v in leaves if v == buf || vars.vars[v].argument || !el_ex_copy::refers_into_its_own_store(e, vars, v, ret) { 1 }]) == 0
 }
 
 // `@FR-O-Borrow-Final` — does a branch whose site read a return nobody had settled go into the

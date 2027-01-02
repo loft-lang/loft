@@ -759,7 +759,7 @@ fn chosen_is_left_to_the_return(
 }
 
 /// Does no free in `pending` release `x` or a local it views, and is none of them the caller's?
-fn left_to_the_return(
+pub(super) fn left_to_the_return(
     x: u16,
     pending: &[&Value],
     d_nr: u32,

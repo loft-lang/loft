@@ -1790,3 +1790,17 @@ fn is_null_value(e: el::El, n: ir::Node) -> boolean {
     _ => false
   }
 }
+
+// `@FR-H-RefHome`, `@FR-F-Ret` — does local `v`, whose own record a return of `ret` answers beside
+// an earlier one that took the buffer, hold a reference that may name a part of that record
+// (`a = made(1); b = made(2); if c { return a; } b`, a `Bag { doc: reference<Doc> }`)?  A copy in
+// the buffer would name the original, which ends here: `v` is handed back in the store it has.  A
+// view is copied, and the scope pass judges what it refers to.
+pub fn refers_into_its_own_store(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
+  for d in el_types::deps(el_vars::tp(vars, v)) {
+    if d < 0 || d >= len(vars.vars) || vars.vars[d].argument || !el_vars::is_compiler_generated(vars, d) {
+      return false;
+    }
+  }
+  own::type_holds_stored_ref(e.b, ret)
+}
