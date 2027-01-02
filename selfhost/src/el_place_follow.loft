@@ -14,7 +14,6 @@
 // each write that a move reached and what stopped the follow.
 
 use ir;
-use ir_keys;
 use binds;
 use own;
 use per_file;

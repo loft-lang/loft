@@ -10,7 +10,6 @@
 // (`program_fills`); the record comes out the same.
 
 use ir;
-use binds;
 use el;
 use el_types;
 use el_ex_base;
