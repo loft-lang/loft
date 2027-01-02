@@ -28,6 +28,7 @@ use el_walk_places;
 use el_walk_rec;
 use scope_fn;
 use scope_pure_reuse;
+use ir_keys;
 
 // The callee's body is in a file built apart: such a program is built whole (`PlacedState::whole_only`).
 pub const OTHER_FILE = "a function of another file";

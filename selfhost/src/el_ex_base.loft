@@ -35,6 +35,8 @@ use el_ex_tail_view;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_slot;
+use el_ex_call;
+use el_ex_member;
 
 // An expression's IR and type.
 pub struct Ex {

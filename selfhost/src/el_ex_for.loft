@@ -36,6 +36,7 @@ use el_ex_proof;
 use el_ex_iter_attr;
 use el_ex_literal;
 use el_ex_substitute;
+use el_ex_pattern;
 
 // `Parser::literal_walk` (`@FR-R-LiteralWalk`): a `for` over a literal of 1 to 16 scalar items
 // walks them without the vector — each item into its own `_lit_N` before the loop, the index

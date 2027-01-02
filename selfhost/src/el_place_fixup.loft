@@ -27,6 +27,7 @@ use scope_fn;
 use scope_held_places;
 use scope_tuple_slots;
 use scope_pure_reuse;
+use ir_keys;
 
 // The index of an element that is gone: below every position from either end.
 const GONE = -2147483648;

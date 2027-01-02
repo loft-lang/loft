@@ -31,6 +31,8 @@ use el_definitions;
 use diagnostics;
 use el_diag;
 use el_ex_substitute;
+use el_ex_instance;
+use own;
 
 // `identity` for an OPEN instance, bound to another template's variable: that variable is spelled by
 // its placeholder's name, `U#2`, alone (`i_3U#2_n_hole`) or as a tuple's member (`__tuple<integer,T#4>`).

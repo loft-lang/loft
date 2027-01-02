@@ -20,6 +20,7 @@ use el_ex_closure;
 use el_ex_tuple;
 use el_fraction;
 use scope_fn;
+use el_ex_into;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either
 // full template's bounds (`signed32`, or the `wide` one ending at u32::MAX), the two bound

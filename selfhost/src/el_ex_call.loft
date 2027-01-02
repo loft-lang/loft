@@ -69,6 +69,8 @@ use param_walk;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_ex_slot;
+use diagnostics;
+use el_ex_closure;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).

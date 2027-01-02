@@ -57,6 +57,9 @@ use opt_length;
 use scope_fn;
 use el_ex_slot;
 use opt_vr_disturb;
+use diagnostics;
+use el_def_fields;
+use el_displaced_closures;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in

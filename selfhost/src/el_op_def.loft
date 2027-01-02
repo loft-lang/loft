@@ -13,6 +13,8 @@ use el;
 use el_types;
 use el_convert;
 use el_definitions;
+use diagnostics;
+use el_dispatch;
 
 // The table's names not built yet, and the form each will back.
 fn form_not_built(name: text) -> text {
