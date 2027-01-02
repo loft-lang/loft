@@ -2,7 +2,7 @@
 // Copyright (c) 2027 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// A `&` parameter of a plain value, handed over between files.
+// A `&` parameter of a plain value, handed over between files (`@FR-B-Ref-Uniform`, `@F21`).
 // A part of the C generator in loft, `@I68`.
 //
 // Such a parameter is a C pointer to the caller's variable, and a field or an element is no
