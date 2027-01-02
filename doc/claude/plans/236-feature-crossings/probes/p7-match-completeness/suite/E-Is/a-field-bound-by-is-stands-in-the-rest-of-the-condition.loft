@@ -135,7 +135,7 @@ fn a_later_write_in_a_loop() -> text {
   s = "";
   for i in 0..3 { a = lst(i); if a is Lst { l } and clear(a) { s += "{l}"; } }
   xs = [lst(1), lst(5)];
-  ys = [for x in xs if x is Lst { l } and clear(x) { l }];
+  ys = [for i in 0..2 if xs[i]! is Lst { l } and clear(xs[i]) { l }];
   "{s} {ys} {xs}"
 }
 
