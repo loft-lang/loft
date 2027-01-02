@@ -17,9 +17,9 @@ held up by it.
 
 | # | State on 2027-01-01 | What ends it |
 |---|---|---|
-| 1. Nothing got worse | One open regression: #3441; #3710, #3749, #3756, #3757, #3775, #3779 and #3787 are cured on the line.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | It cured; the examples of the open issues run on `2026.12.0` |
+| 1. Nothing got worse | No regression is open that we know: #3441 (what was worse in it), #3710, #3749, #3756, #3757, #3775, #3779 and #3787 are cured on the line.  Beside the last release: 4562 programs on `86b46abbe3`, none changed but two on purpose | The examples of the open issues run on `2026.12.0` |
 | 2. Every check is green | The nightly on `main` has red jobs, and `integration-ready` too; each has a holder | The release gate on the candidate |
-| 3. An old bug in the three cases | Cures are being checked | They are in the release |
+| 3. An old bug in the three cases | The cures are on the line, both halves | They are in the release |
 | 4. The known bugs are told | Not begun | The release text, last |
 | 5. The list is fixed at the start | Not started: the start is the merge of the next pull request | Its commit is written here |
 
@@ -35,7 +35,7 @@ held up by it.
 
 | Row of the checklist | By |
 |---|---|
-| The regressions | `fixer` |
+| A regression that the examples below still show | `fixer` |
 | The examples of the open issues on `2026.12.0`; the reds of the nightly | `tester` |
 | `A-reference-review` (16 chapters), `A-skills-review` (12 skills) | `laptop-superinstructions` |
 | `A-thirdparty`, `A-docs-lint`, `A-deviations`, `M-file-split`, the reports, the release text, the gate, the tag | the merger |
