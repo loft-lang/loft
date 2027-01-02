@@ -290,6 +290,14 @@ pub fn install_one(got: const Source, name: text, range: text, o: const Options)
   install_in_line(got, name, range, "", true, o)
 }
 
+fn keep_archive(dir: text, name: text, release: const lil_release::Release) {
+  eprintln("[registry] downloading {name} {release.version}");
+  a = lil_registry_cache::ask(release.url, dir, 60);
+  wrong = if a.problem != "" { a.problem } else { lil_integrity::sha256_problem(a.bytes, release.sha256) };
+  at = "{dir}/{name}-{release.version}.tar.gz";
+  if wrong != "" { eprintln("[registry] {wrong}"); } else if !lil_registry_cache::replace_file(at, a.bytes) { eprintln("[registry] writing {at} failed"); }
+}
+
 // `line` keeps `name` in the line of an earlier release (`lil_release::plan`); without `records` the
 // lock is held to and left as it is.
 pub fn install_in_line(got: const Source, name: text, range: text, line: text, records: boolean, o: const Options) -> Report {
@@ -316,6 +324,8 @@ pub fn install_in_line(got: const Source, name: text, range: text, line: text, r
       return failed("`{t.name}-{v}` is no name for a package directory");
     }
     if exists("{dir}/{t.name}-{v}/loft.toml") {
+      // A copy from before the archive was kept gets it when the user installs the package.
+      if records && !o.offline && !exists("{dir}/{t.name}-{v}.tar.gz") { keep_archive(dir, t.name, t.release); }
       out.there += ["{t.name} {v}"];
       continue;
     }

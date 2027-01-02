@@ -41,6 +41,20 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A sandboxed script reads a field that holds a function only where you marked it.**  Which function `b.act` is, is known
+as the program runs, so its effects cannot be judged.  Mark the field (`act: fn(integer) ui#read`) and grant the mark, or
+hand the function to the script as a parameter.
+
+**A granted mark of a library is taken from the host and from the registry.**  For a library from a `--lib` directory, a
+`path` in `loft.toml` or the program's `lib/` folder, a sandboxed call of a marked function is admitted when what the
+function does is within the profile too.  The refusal names what it does and the grant that is missing; `allow_libs`
+takes the whole library as before.
+
+**A `[sandbox]` policy judges native functions, generic fields and stored references by the same rights.**  A function the
+policy names that is bound with `#native` or `#c` needs `native_ffi`.  A mark on a field of a generic type holds in every
+instance, and a pattern that names a field reads it.  What a `reference<T>` leads to is the host's, also where the script
+made the record that holds the reference; a record put into a built one is read as what was put in.
+
 **A `reference<T>` to a name that holds a copy names that copy.**  `q = h.c` is a copy, yet `r = R { r: &q }` stored a reference to
 `h.c`, so a write through `r.r` changed `h.c` too.  The reference names `q`'s own record now, and the copy goes along with the holder
 that a function answers.  Where it cannot go along the program is refused, as it is for a record the function makes: in a list the
@@ -1414,6 +1428,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A sandboxed script calls a library function that carries no mark, when it does no harm.**  `pub fn plain(n: integer) ->
+integer { n + 1 }` is called as it is, from any library.  One that writes into what it is handed, reaches a right the
+profile does not grant, runs native code or has a loop without a bound is refused, and the message says which.
 
 **A policy that names a generic function covers it for every type.**  A sandboxed function could not call a generic
 function of its own program, nor a method that an enum's variants each have, or an overload chosen at run time, even

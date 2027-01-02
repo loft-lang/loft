@@ -707,3 +707,139 @@ fn a_program_is_judged_by_the_policy_of_its_package() {
     let _ = fa::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n---\n"));
 }
+
+/// The library `hl` of a game, whose marked function `act` holds `body`, called by a sandboxed
+/// function under a profile that grants `grants`; `at` is where the library stands.
+fn through_a_library(name: &str, at: &str, lib: &str, grants: &str) -> (bool, String) {
+    const TYPES: &str = "capability game\npub struct Ent { pub n: integer, pub l: vector<integer>, \
+                         pub hp: integer game#update, pub act: fn(integer) -> integer }\n";
+    const PROG: &str = "use hl;\nfn scripted(e: hl::Ent) { hl::act(e); }\n\
+                        fn inc(n: integer) -> integer { n + 1 }\n\
+                        fn main() { e = hl::Ent { n: 1, l: [1], hp: 1, act: inc }; scripted(e); \
+                        println(\"ran {e.n} {len(e.l)} {e.hp}\"); }\n";
+    let root = std::env::temp_dir().join(format!("loft_sbmark_{}_{name}", std::process::id()));
+    let _ = fa::remove_dir_all(&root);
+    let game = root.join("game");
+    fa::create_dir_all(&game).unwrap();
+    fa::create_dir_all(root.join(at)).unwrap();
+    fa::create_dir_all(root.join("home")).unwrap();
+    fa::write(game.join("prog.loft"), PROG).unwrap();
+    fa::write(root.join(at).join("hl.loft"), format!("{TYPES}{lib}")).unwrap();
+    fa::write(
+        game.join("loft.toml"),
+        format!("[package]\nname = \"game\"\nversion = \"0.1.0\"\n[sandbox]\nmod = [\"fn:scripted\"]\n[profile.mod]\n{grants}\n"),
+    )
+    .unwrap();
+    let out = loft::platform::process::harness_command(loft_bin())
+        .env("LOFT_HOME", root.join("home"))
+        .arg("--interpret")
+        .arg("--lib")
+        .arg(root.join(at))
+        .arg(game.join("prog.loft"))
+        .current_dir(workspace_root())
+        .output()
+        .expect("failed to invoke loft binary");
+    let _ = fa::remove_dir_all(&root);
+    let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
+    said.push_str(&String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), said)
+}
+
+/// `@FR-Cap-Call` — a granted function of a library beside the program runs when what it does is
+/// within its mark and the profile.
+#[test]
+fn a_marked_library_function_within_the_profile_runs() {
+    let rows = [
+        (
+            "update",
+            "pub fn act(e: Ent) game#update { e.n = 5; e.l += [2]; e.hp = 7; }",
+            "ran 5 2 7",
+        ),
+        (
+            "append",
+            "pub fn act(e: Ent) game#append { e.l += [2]; }",
+            "ran 1 2 1",
+        ),
+        (
+            "own",
+            "pub fn act(e: Ent) game#read { c = [e.n]; c += [3]; _ = c[0]; }",
+            "ran 1 1 1",
+        ),
+        (
+            "says",
+            "fn say(n: integer) { println(\"n {n}\"); }\npub fn act(e: Ent) game#read { say(e.n); }",
+            "n 1",
+        ),
+    ];
+    for (name, lib, want) in rows {
+        let grants = "allow = [\"io#append\", \"game#read\", \"game#append\", \"game#update\"]";
+        let (ok, said) = through_a_library(name, "libs", lib, grants);
+        assert!(ok && said.contains(want), "{name}: {said}");
+    }
+}
+
+/// `@FR-Cap-Call` — a function of a library that carries no mark is judged by what it does: one that
+/// computes is called as it is, and a refusal names the function and what the profile does not allow.
+#[test]
+fn an_unmarked_library_function_is_judged_by_what_it_does() {
+    let half = "fn half(n: integer) -> integer { n / 2 }\n";
+    let rows = [
+        ("plain", "pub fn act(e: Ent) { _ = e.n + 1; }", None),
+        ("second", "pub fn act(e: Ent) { _ = half(e.n); }", None),
+        (
+            "loop",
+            "pub fn act(e: Ent) { for i in 0..3 { _ = i + e.n; } }",
+            None,
+        ),
+        (
+            "file",
+            "pub fn act(e: Ent) { _ = e.n; _ = delete(\"no such file\"); }",
+            Some("`delete`"),
+        ),
+        (
+            "endless",
+            "pub fn act(e: Ent) { k = e.n; while k != 0 { k = half(k) + 1; } }",
+            Some("loop"),
+        ),
+    ];
+    for (name, lib, refusal) in rows {
+        let at = format!("un{name}");
+        let (ok, said) = through_a_library(&at, "libs", &format!("{half}{lib}"), "allow = []");
+        match refusal {
+            None => assert!(ok && said.contains("ran 1 1 1"), "{name}: {said}"),
+            Some(what) => assert!(
+                !ok && said.contains("calls `act` of the library `hl`, which carries no mark")
+                    && said.contains(what),
+                "{name}: {said}"
+            ),
+        }
+    }
+}
+
+/// `@FR-Cap-Read` — a field that holds a function asks for a mark and its grant; a function that is
+/// handed over as an argument is the script's to call.
+#[test]
+fn a_field_that_holds_a_function_is_read_under_its_mark() {
+    let prog = |mark: &str, body: &str| {
+        format!(
+            "capability game\nstruct Host {{ n: integer, act: fn(integer) -> integer {mark} }}\n\
+             fn scripted(h: Host, f: fn(integer) -> integer) -> integer {{ {body} }}\n\
+             fn inc(n: integer) -> integer {{ n + 1 }}\n\
+             fn main() {{ assert(scripted(Host {{ n: 4, act: inc }}, inc) == 5, \"the answer\"); }}\n"
+        )
+    };
+    let policy = format!("{POLICY}allow = [\"game#read\"]\n");
+    let (ok, err) = run("fnfield", &prog("", "h.act(h.n)"), &policy, false);
+    assert!(
+        !ok && err.contains("reads `Host.act`, a host field that holds a function")
+            && err.contains("fix: mark the field where it is declared"),
+        "{err}"
+    );
+    for (name, mark, body) in [
+        ("fnmarked", "game#read", "h.act(h.n)"),
+        ("fnparam", "", "f(h.n)"),
+    ] {
+        let (ok, err) = run(name, &prog(mark, body), &policy, false);
+        assert!(ok, "{name}: {err}");
+    }
+}

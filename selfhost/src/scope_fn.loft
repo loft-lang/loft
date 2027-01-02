@@ -1285,6 +1285,17 @@ pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -
   type_may_hold_in(b, from, goals, no_kids())
 }
 
+// Can a stored reference inside a value of type `from` lead to a value of type `to`?  What is
+// reached through it lies in no store the value owns (`@FR-B-Ref-StoredRef`).
+pub fn stored_ref_leads_to(b: ir::Bundle, from: ir::TypeT, to: ir::TypeT) -> boolean {
+  for target in own::stored_refs_in(b, from) {
+    if type_may_hold(b, target, [to]) {
+      return true;
+    }
+  }
+  false
+}
+
 // The children of every definition (`Data::children_of`: an enum's variants), those of `d` at
 // `list[start[d]..start[d + 1]]`, for a caller that asks `type_may_hold` often.
 pub struct Kids { pub start: vector<integer>, pub list: vector<integer> }

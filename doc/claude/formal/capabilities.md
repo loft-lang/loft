@@ -68,15 +68,26 @@ gated.
 ```
   (Cap-Trusted)  ctx = trusted                                           ⟹  P ; ctx ⊢ e ✓
   (Cap-Own)      owned(e) ;  e ≠ call f with gate(f) ≠ ⊥                  ⟹  P ; ctx ⊢ e ✓
-  (Cap-Call)     e = call f ;  gate(f) = g#r ;  ( g#r ∈ P  ∨  lib(f) ∈ P.libs )
+  (Cap-Call)     e = call f ;  gate(f) = g#r ;
+                 lib(f) ∈ P.libs  ∨  ( g#r ∈ P  ∧  ( vouched(f)  ∨  within(f, r) ) )
                                                                           ⟹  P ; restricted ⊢ e ✓
+                 where vouched(f) iff f is of the standard library, of the program's own package, or
+                 of a library whose copy is, file for file, a release the registry signed;
+                 and within(f, r) iff P ; restricted ⊢ body(f) ✓, a write into what f was handed
+                 counting as granted for r = update, and a `+=` to a collection there for
+                 r = append too.  A function without a gate that body(f) calls is judged as part of it.
+                 The same holds of f ∉ stdlib with gate(f) = ⊥ that is not of the program's own package,
+                 by lib(f) ∈ P.libs ∨ ( within(f, read) ∧ total(f) ), total(f) being
+                 what the totality gate asks of sandboxed code: it ends, and it does not end the program.
   (Cap-Safe)     e = call f ;  f ∈ stdlib ;  gate(f) = ⊥                  ⟹  P ; restricted ⊢ e ✓
   (Cap-Set)      e = pass arg a to param p of host f ;
                  a ≡ default(p)  ∨  lock(p) = ⊥  ∨  lock(p) ∈ P           ⟹  P ; restricted ⊢ e ✓
                  where a ≡ d iff a is omitted or FOLDS at compile time to d's value (`1`,
                  `2 - 1`, a named constant); a local or a parameter never does, whatever it holds.
-  (Cap-Read)     e = read host field m ;   readcap(m) = ⊥  ∨  readcap(m) ∈ P
-                                                                          ⟹  P ; restricted ⊢ e ✓
+  (Cap-Read)     e = read host field m ;
+                 ( readcap(m) = ⊥ ∧ ¬ function(m) )  ∨  readcap(m) ∈ P    ⟹  P ; restricted ⊢ e ✓
+                 where function(m) iff a value of m's type is a function, or a list or a tuple
+                 holding one.
   (Cap-Write)    e = write host field m, right r ∈ {update, append} ;
                  cap(m, r) = g#r ∈ P ;   ( r = append ⟹ m : collection ) ⟹  P ; restricted ⊢ e ✓
   (Cap-Deny)     no rule above applies                                   ⟹  e is REJECTED at load
@@ -108,10 +119,22 @@ part of the function that calls it.  A load of a
 whole store runs the computed defaults and the `upgrade` routines of the types it holds
 ((L-Upgrade-Routine)), so the function that loads is judged as if it called them itself: a default that
 only computes needs nothing beside `fs#read`, one that reads the clock needs `time#read`.  To **call** any
-other host function you need its gate granted, or its whole library allowed (`Cap-Call`); once you may call it, you may pass any **argument** — except a parameter the
+other host function you need its gate granted, or its whole library allowed (`Cap-Call`).  A gate is
+the word of who wrote the function, and it is taken from the host itself and from the registry, whose
+releases are signed; of any other library the profile's grants must also cover what the function does,
+through the functions it calls too, and native code has no body to hold against them.  A library function
+without a gate is judged by what it does in the same way, wherever it came from: one that only computes on
+what it is handed is called as it is, and one that writes there, reaches a gate the profile does not grant,
+or runs native code is refused.  A function of the program's own package has no gate because the host gave
+it none, so it stays the host's to grant.  Once you may call it, you may pass any **argument** — except a parameter the
 host **locked** to its default, which needs the lock (`Cap-Set`). **Reading** a host field is
-free unless the host marked it private (`Cap-Read`); **updating or appending** to one needs
-the field's grant, and *append* is only meaningful on a collection (`Cap-Write`). Anything
+free unless the host marked it private (`Cap-Read`), and a pattern that names a field reads it.  A
+field that holds a function (`act: fn(integer)`, a list or a tuple of functions) is read only where the
+host marked it and the profile grants the mark: which function it is, is known as the program runs, so
+no rule can judge a call of it.  A function that is an argument the host passes is the script's to call.
+**Updating or appending** to one needs
+the field's grant, and *append* is only meaningful on a collection (`Cap-Write`).  A field of a generic type has the
+links its template declares, in every instance. Anything
 with no admitting rule is rejected **at load** — deny-by-default for the write side,
 allow-by-default for reads and for argument-passing.
 
@@ -125,6 +148,12 @@ is spelled (`=`, `+=`, an element, a member of an unpacked tuple), and wherever 
 was made.  `x#remove` in a loop writes the collection the loop walks; no right names a removal, so a
 script removes from its own data alone.  A copy of a parameter (`c = v`), a by-value tuple and what
 a function builds for its answer are the script's own.
+
+What a `reference<T>` leads to is the host's, whoever owns the record the reference stands in: a write
+of `w.r.z`, or through a name bound to what lies behind `w.r`, is a write to the host's data.  Setting
+`w.r` itself writes `w`.  A record a script built is its own in its plain fields; a record or a list
+put into one (`w = N { o: b }`) may be the host's, so reading it, alone or as a part of `"{w}"` and
+`w == c`, is judged as reading `b` is (`Cap-Read`).
 
 The record an `upgrade` routine fills, its parameter `item` (`L-Upgrade-Routine`), is the routine's own
 as well: the load makes it for the routine.  A designated routine writes it and what it holds, by any

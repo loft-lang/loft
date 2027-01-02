@@ -81,7 +81,28 @@ use el_held_args;
 // `kept`: false where the read is the callee of a call made here (`h.f(…)`, `@FR-L-FieldCall`).
 pub fn member(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false, kept: boolean = true) -> Ex {
   x = member_inner(e, vars, at, re, name, args, call, more: more, kept: kept);
-  if call { el_ex_call::width32_call_result(e, x) } else { x }
+  if call {
+    return el_ex_call::width32_call_result(e, x);
+  }
+  // `@FR-Cap-Own`, for the admission of a sandboxed function.
+  if e.sandboxed && !e.first_pass && (match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name == "OpGetDbRef", _ => false }) {
+    e.ref_steps += [el::RefStep { file: e.file, at: at }];
+  }
+  x
+}
+
+// `@FR-Cap-Read`, for the admission of a sandboxed function: the read at `at` of member `a` of the
+// structure or variant `d`, where it gives a function.
+fn note_function_read(e: el::El, vars: el_vars::Vars, d: integer, a: integer, at: integer) {
+  if !e.sandboxed || e.first_pass || d < 0 || a < 0 || at == vars.field_place_at {
+    return;
+  }
+  member = el::def(e, d).attributes[a]!;
+  tp = member.typedef[0] ?? ir::TyVoid;
+  hands = el_types::hands_a_function(tp);
+  if hands || el_types::names_type_var(e, tp) {
+    e.function_reads += [el::FunctionRead { file: e.file, at: at, holder: el::def(e, d).name, field: member.name, open: !hands }];
+  }
 }
 
 #long "inherited"
@@ -265,6 +286,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     ha = if hd >= 0 && el_ex_object::literal_def(e, hd) { attr_nr(el::def(e, hd), name) } else { -1 };
     hft = if ha >= 0 { el::def(e, hd).attributes[ha]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
     if ha >= 0 && el_types::base(hft) is TyFunction {
+      note_function_read(e, vars, hd, ha, at);
       return if is_idx_recv { field_of_held(e, vars, hx, hd, hft, name, args, true) } else { field_of_value(e, vars, hx, hd, hft, name, args) };
     }
     // Anything else was read once already: answered as a method call of that receiver is.
@@ -353,6 +375,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     f = enum_field(e, vars, ex(x.code, rt), ed, name);
     // (`@FR-L-FieldCall`: a variant's closure field, as a struct's, is called where it is read.)
     fvd = first_variant_with(e, ed, name);
+    if fvd >= 0 { note_function_read(e, vars, fvd, attr_nr(el::def(e, fvd), name), at); }
     if kept && !call && !e.first_pass && at != vars.field_place_at && el_types::base(f.tp) is TyFunction && fvd >= 0 && el_ex_object::fn_field_split(e, fvd, name) {
       el::diag_error(e, -1, "the closure in field `{name}` can only be called where it is read (`.{name}(…)`): kept, returned, yielded or passed on, it would outlive the record the struct holds it in — call it here, or pass the struct itself");
     }
@@ -457,6 +480,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     vars.field_place_host = d;
   }
   _ = el_diag::check_visibility(e, "field", d, a, at);
+  note_function_read(e, vars, d, a, at);
   e.read_record = d;
   e.read_member = a;
   // A computed field (`constant`) reads its expression with the receiver in `$`'s place
@@ -2612,7 +2636,7 @@ pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, nam
 // The call through a function field a variant declares (`@FR-L-FieldCall`), off a value of that
 // variant or of its enum: the field is read as any field of a variant is, and called there.  The
 // field is found before a method of the enum with its name.  Null where no variant has such a field.
-fn variant_field_call(e: el::El, vars: el_vars::Vars, x: Ex, name: text, args: vector<integer>) -> Ex? {
+fn variant_field_call(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, name: text, args: vector<integer>) -> Ex? {
   if x.tp is TyOptional {
     return null;
   }
@@ -2635,6 +2659,7 @@ fn variant_field_call(e: el::El, vars: el_vars::Vars, x: Ex, name: text, args: v
   if !(el_types::base(ftp) is TyFunction) {
     return null;
   }
+  note_function_read(e, vars, vd, fa, at);
   if !whole {
     return field_of_value(e, vars, x, vd, ftp, name, args);
   }
@@ -2783,10 +2808,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if fa >= 0 && find_fn(e, name, x.tp) < 0 {
     ftp = el::def(e, fd).attributes[fa]!.typedef[0] ?? ir::TyVoid;
     if el_types::base(ftp) is TyFunction {
+      note_function_read(e, vars, fd, fa, at);
       return field_of_value(e, vars, x, fd, ftp, name, args);
     }
   }
-  vf = variant_field_call(e, vars, x, name, args);
+  vf = variant_field_call(e, vars, at, x, name, args);
   if vf != null {
     return vf!;
   }

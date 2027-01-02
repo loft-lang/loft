@@ -3153,8 +3153,7 @@ impl Parser {
         }
         self.note_item_write(place);
         if self.place_is_the_hosts(place) {
-            let pos = *self.lexer.peek_pos();
-            self.sandbox_raw_writes.entry(self.context).or_insert(pos);
+            self.note_raw_write(false);
         }
     }
 

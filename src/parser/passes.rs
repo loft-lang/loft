@@ -151,13 +151,16 @@ impl Parser {
         self.def_sandbox.clear();
         self.sandbox_unbounded_loops.clear();
         self.sandbox_raw_writes.clear();
+        self.sandbox_raw_changes.clear();
         self.sandbox_list_writes.clear();
         self.sandbox_links.clear();
+        self.sandbox_views.clear();
         self.sandbox_fn_refs.clear();
         self.declared_capabilities.clear();
         self.member_access.clear();
         self.sandbox_field_reads.clear();
         self.sandbox_open_reads.clear();
+        self.sandbox_open_fields.clear();
         self.sandbox_item_writes.clear();
         self.upgrades_as_values.clear();
         self.sandbox_lambda_forms.clear();
@@ -3083,6 +3086,7 @@ impl Parser {
         self.member_access.clear();
         self.sandbox_field_reads.clear();
         self.sandbox_open_reads.clear();
+        self.sandbox_open_fields.clear();
         self.sandbox_item_writes.clear();
         self.upgrades_as_values.clear();
         self.sandbox_lambda_forms.clear();

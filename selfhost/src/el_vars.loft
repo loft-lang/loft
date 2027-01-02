@@ -2375,6 +2375,19 @@ pub fn is_active_loop_var(v: Vars, nr: integer) -> boolean {
   false
 }
 
+// `@FR-Cap-Read`, for the admission of a sandboxed function: `value`, of type `t`, is read whole.
+pub fn note_whole_read(e: el::El, v: Vars, value: ir::Node, t: ir::TypeT) {
+  if !e.sandboxed || e.first_pass || e.context < 0 { return; }
+  name = "";
+  made = false;
+  match el_ir::unspan(value) {
+    NdVar { n } => { name = name_of(v, n); },
+    NdBlock { block } => { made = block[0]!.name == "Object"; },
+    _ => {}
+  }
+  e.whole_reads += [el::WholeRead { d: e.context, name: name, made: made, tp: [t] }];
+}
+
 // `Function::create_unique`: a compiler local `_<name>_<n>`, the same one met again by name on
 // the second pass (the counter restarts with each pass).
 pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {

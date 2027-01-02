@@ -151,7 +151,7 @@ pub fn named_in(b: ir::Bundle, nr: integer) -> vector<integer> {
   out
 }
 
-fn refs_of(b: ir::Bundle, nr: integer) -> vector<integer> {
+pub fn refs_of(b: ir::Bundle, nr: integer) -> vector<integer> {
   out = named_in(b, nr);
   for made in upgrade_names::judged_with(b, nr) {
     for r in named_in(b, made) {

@@ -324,3 +324,81 @@ fn test_a_library_does_not_vouch_for_the_code_it_holds() {
   s = checked_by("\"code\", \"main\"", "", "\"fn:f\"", "", source);
   assert(s.code == 1 && s.out.contains("`helper`") && !s.out.contains("allow-lists"), "no library of this program: {s.out}");
 }
+
+// A function of the policy that is bound to native code runs where the profile permits `native_ffi`.
+fn test_a_permitted_native_function_of_the_policy_is_admitted() {
+  for source in ["fn below(s: text) -> integer fs#read;\n#c \"strlen\" \"size_t(const char*)\"\nfn f() -> integer {{ below(\"abc\") }}\n", "fn below() -> i64;\n#native \"n_now\"\nfn f() -> integer {{ 3 }}\n"] {
+    s = checked_with("\"fs#read\"", "\"fn:f\", \"fn:below\"", "native_ffi = true\n", "capability fs\n{source}");
+    assert(s.code == 0, "permitted: {s.out}");
+  }
+}
+
+// A field that holds a function asks for a mark and its grant; a function handed over is the script's to call
+// (@FR-Cap-Read).
+fn test_a_field_that_holds_a_function_is_read_under_its_mark() {
+  host = "capability game\nstruct Host {{ n: integer, act: fn(integer) -> integer";
+  s = checked_with("\"game#read\"", "\"fn:f\"", "", "{host} }}\nfn f(h: Host) -> integer {{ h.act(h.n) }}\n");
+  assert(s.code == 1 && s.out.contains("reads `Host.act`, a host field that holds a function"), "no mark: {s.out}");
+  s = checked_with("\"game#read\"", "\"fn:f\"", "", "{host} game#read }}\nfn f(h: Host) -> integer {{ h.act(h.n) }}\n");
+  assert(s.code == 0, "marked: {s.out}");
+  s = checked_with("\"game#read\"", "\"fn:f\"", "", "{host} }}\nfn f(h: Host, g: fn(integer) -> integer) -> integer {{ g(h.n) }}\n");
+  assert(s.code == 0, "handed over: {s.out}");
+}
+
+// A right granted on a field of a generic type holds in each of its instances, and a pattern reads the fields it
+// names, freely in a value the function built (@FR-Cap-Read, @FR-Cap-Write).
+fn test_a_grant_on_a_field_of_a_generic_type_holds_in_every_instance() {
+  bag = "struct Bag<T> {{ item: T, secret: integer game#read game#update, items: vector<integer> game#append }}\n";
+  plain = "enum Opt {{ Some {{ item: integer, secret: integer game#read }}, None }}\n";
+  rows = [
+    ("integer {{ b.secret }}", "read"),
+    ("text {{ \"{{b}}\" }}", "read"),
+    ("integer {{ b.secret = 5; 1 }}", "update"),
+    ("integer {{ b.items += [4]; 1 }}", "append")
+  ];
+  for (rest, right) in rows {
+    source = "capability game\n{bag}fn f(b: Bag<integer>) -> {rest}\n";
+    s = checked_with("\"game#{right}\"", "\"fn:f\"", "", source);
+    assert(s.code == 0, "granted: {source}: {s.out}");
+  }
+  // A pattern reads the fields it names, and a value the function built is its own.
+  for body in ["match b {{ Some {{ item }} => item, None => 0 }}", "if b is Some {{ item }} {{ item }} else {{ 0 }}"] {
+    s = checked("\"fn:f\"", "", "capability game\n{plain}fn f(b: Opt) -> integer {{ {body} }}\n");
+    assert(s.code == 0, "{body}: {s.out}");
+  }
+  s = checked("\"fn:f\"", "", "capability game\n{plain}fn f() -> integer {{ b: Opt = Some {{ item: 1, secret: 2 }}; if b is Some {{ secret }} {{ secret }} else {{ 0 }} }}\n");
+  assert(s.code == 0, "built here: {s.out}");
+}
+
+BEHIND = "capability game\nstruct Other {{ z: integer, zs: vector<integer>, sec: integer game#read }}\nstruct W {{ n: integer, m: integer = 0, r: reference<Other>, own: Other }}\nstruct H {{ ws: hash<W[n]> }}\nstruct G<T> {{ v: T, r: reference<Other> }}\nenum E {{ A {{ r: reference<Other> }}, Nil }}\nstruct N {{ o: Other }}\nfn lent(w: W) -> &Other {{ w.r }}\nfn other() -> Other {{ Other {{ z: 5, zs: [], sec: 1 }} }}\n";
+
+// A function writes the record it built, what that holds, and the reference in it (@FR-Cap-Own).
+fn test_a_built_record_is_written_in_its_own_places() {
+  policy = "\"fn:f\", \"fn:lent\", \"fn:other\"";
+  head = "{BEHIND}fn f(b: Other) {{ w = W {{ n: 1, r: b, own: other() }}; ";
+  for own in [
+    "w.m = 9;",
+    "w.own.z = 9;",
+    "w.own.zs += [9];",
+    "q = &w.own; q.z = 9;",
+    "w.r = other();",
+    "ws = [w]; for x in ws {{ x.m = 9; }}"
+  ] {
+    s = checked(policy, "", "{head}{own} }}\n");
+    assert(s.code == 0, "{own}: {s.out}");
+  }
+}
+
+// A record the function built from values of its own is read whole (@FR-Cap-Read, @FR-Cap-Own).
+fn test_a_built_record_is_read_whole() {
+  policy = "\"fn:f\", \"fn:other\"";
+  head = "{BEHIND}fn f(b: Other) -> text {{ ";
+  for body in [
+    "w = Other {{ z: 1, zs: [], sec: 2 }}; \"{{w}}\"",
+    "w = Other {{ z: b.z, zs: b.zs, sec: 2 }}; \"{{w}} {{w.sec}}\"",
+    "w = N {{ o: b }}; \"{{w.o.z}}\""
+  ] {
+    s = checked(policy, "", "{head}{body} }}\n");
+    assert(s.code == 0, "{body}: {s.out}");
+  }
+}

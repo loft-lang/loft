@@ -118,7 +118,6 @@ impl Parser {
         let field_type = self.data.def(variant_def_nr).attributes()[attr]
             .typedef
             .clone();
-        self.sandbox_read_member(variant_def_nr, field, &subject.place);
         let read = self.get_field(variant_def_nr, attr, subject.place.clone());
         let mut stmts = Vec::new();
         let mut conds = Vec::new();

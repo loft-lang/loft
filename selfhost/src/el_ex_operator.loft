@@ -815,6 +815,9 @@ fn compare_or_call(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::No
       return call_op(e, vars, op, list, types, spelled: spelled);
     }
   }
+  if op == "==" || op == "!=" {
+    for t in types { el_vars::note_whole_read(e, vars, list[t#index]!, t); }
+  }
   tc = el_compare::tuple_compare(e, vars, op, list, types);
   tc ?? call_op(e, vars, op, list, types, spelled: spelled)
 }

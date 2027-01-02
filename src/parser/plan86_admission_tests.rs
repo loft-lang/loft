@@ -113,6 +113,7 @@ fn viol_symbol(v: &CapViolation) -> u32 {
         | CapViolation::UntaggedSymbol { symbol, .. }
         | CapViolation::ExternalFfi { symbol, .. }
         | CapViolation::CBinding { symbol, .. } => *symbol,
+        CapViolation::OwnNative { from, .. } => *from,
     }
 }
 
@@ -1763,6 +1764,110 @@ fn field_append_gates_collection_grow() {
         "granted bag#append must admit the grow: {:?}",
         p2.sandbox_admission_errors()
     );
+}
+
+/// `@FR-Cap-Read`, `@FR-Cap-Write`, `@FR-G-Type` — an instance of a generic type is that type at
+/// its arguments, so a right that is granted on a field of the template is granted on that field of
+/// every instance.
+#[test]
+fn a_grant_on_a_field_of_a_generic_type_holds_in_every_instance() {
+    const TYPES: &str = "capability game\n\
+        struct Bag<T> { item: T, secret: integer game#read game#update, items: vector<integer> game#append }\n\
+        struct Two<T, K> { item: T, other: K, secret: integer game#read game#update, items: vector<integer> game#append }\n";
+    for param in ["Bag<integer>", "Bag<text>", "Two<integer, text>"] {
+        for (rest, right) in [
+            ("integer { b.secret }", "read"),
+            ("text { \"{b}\" }", "read"),
+            ("integer { b.secret = 5; 1 }", "update"),
+            ("integer { b.items += [4]; 1 }", "append"),
+        ] {
+            let src = format!("{TYPES}fn f(b: {param}) -> {rest}\n");
+            let p = parse_admit_libs(&["fn:f"], &["code"], &[&format!("game#{right}")], &src);
+            assert!(
+                p.diagnostics.level() < crate::diagnostics::Level::Error,
+                "{src}: {:?}",
+                p.diagnostics.lines()
+            );
+            let errs = p.sandbox_admission_errors();
+            assert!(errs.is_empty(), "{src}: {errs:?}");
+        }
+    }
+}
+
+/// `@FR-Cap-Own` — a field that a pattern names is free to read in a value the function built.
+#[test]
+fn a_pattern_over_an_own_value_reads_no_host_field() {
+    for body in [
+        "if b is Some { secret } { secret } else { 0 }",
+        "if b is Some { secret: 2 } { 1 } else { 0 }",
+        "match b { Some { secret } => secret, None => 0 }",
+    ] {
+        let src = format!(
+            "capability game\nenum Opt {{ Some {{ secret: integer game#read }}, None }}\n\
+             fn f() -> integer {{ b: Opt = Some {{ secret: 2 }}; {body} }}\n"
+        );
+        let p = parse_admit_libs(&["fn:f"], &["code"], &[], &src);
+        let errs = p.sandbox_admission_errors();
+        assert!(errs.is_empty(), "{body}: {errs:?}");
+    }
+}
+
+/// The types of the tests on records that a function builds.
+const BEHIND: &str = "capability game\n\
+    struct Other { z: integer, zs: vector<integer>, sec: integer game#read }\n\
+    struct W { n: integer, m: integer = 0, r: reference<Other>, own: Other }\nstruct H { ws: hash<W[n]> }\n\
+    struct G<T> { v: T, r: reference<Other> }\nenum E { A { r: reference<Other> }, Nil }\n\
+    struct N { o: Other }\nfn lent(w: W) -> &Other { w.r }\n\
+    fn other() -> Other { Other { z: 5, zs: [], sec: 1 } }\n";
+
+/// `@FR-Cap-Own` — a function writes the record it built, what that holds, and the reference in it.
+#[test]
+fn a_built_record_is_written_in_its_own_places() {
+    let w = "w = W { n: 1, r: b, own: other() };";
+    let errors = |body: &str| {
+        let src = format!("{BEHIND}fn f(b: Other) {{ {w} {body} }}\n");
+        let p = parse_admit_libs(&["fn:f", "fn:lent", "fn:other"], &["code"], &[], &src);
+        assert!(
+            p.diagnostics.level() < crate::diagnostics::Level::Error,
+            "{body}: {:?}",
+            p.diagnostics.lines()
+        );
+        p.sandbox_admission_errors()
+    };
+    for own in [
+        "w.m = 9;",
+        "w.own.z = 9;",
+        "w.own.zs += [9];",
+        "q = &w.own; q.z = 9;",
+        "w.r = other();",
+        "ws = [w]; for x in ws { x.m = 9; }",
+        "q = lent(w); _ = q.z;",
+        "_ = w.r.z;",
+    ] {
+        assert!(errors(own).is_empty(), "{own}: {:?}", errors(own));
+    }
+}
+
+/// `@FR-Cap-Read`, `@FR-Cap-Own` — a record the function built from values of its own is read whole.
+#[test]
+fn a_built_record_is_read_whole() {
+    let errors = |body: &str| {
+        let src = format!("{BEHIND}fn f(b: Other) -> text {{ {body} }}\n");
+        let p = parse_admit_libs(&["fn:f", "fn:other"], &["code"], &[], &src);
+        assert!(
+            p.diagnostics.level() < crate::diagnostics::Level::Error,
+            "{body}: {:?}",
+            p.diagnostics.lines()
+        );
+        p.sandbox_admission_errors()
+    };
+    for body in [
+        "w = Other { z: 1, zs: [], sec: 2 }; \"{w}\"",
+        "w = Other { z: b.z, zs: b.zs, sec: 2 }; \"{w} {w.sec}\"",
+        "w = N { o: b }; \"{w.o.z}\"",
+    ] {
+        assert!(errors(body).is_empty(), "{body}: {:?}", errors(body));
+    }
 }
 
 /// @PLN86 §7.2 (F7) — a parameter the host pinned with `…#default` is forced to its

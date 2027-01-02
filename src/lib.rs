@@ -525,6 +525,8 @@ pub mod interp;
 pub mod introspect;
 pub mod layout_schema;
 pub mod lib_ids;
+#[cfg(feature = "registry")]
+pub mod library_origin;
 pub mod libscan;
 pub mod lockfile;
 pub mod log_config;
@@ -556,6 +558,7 @@ pub mod registry_signing;
 pub mod runtime_error;
 /// @PLN86 — sandbox policy model (capability-group allow-lists + the loft.toml parser).
 pub mod sandbox;
+pub mod sandbox_library;
 /// @PLN97 Phase D — the schema-description sidecar (a store's self-describing layout identity).
 pub mod schema_sidecar;
 #[cfg(feature = "registry")]

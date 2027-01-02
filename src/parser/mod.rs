@@ -565,12 +565,19 @@ pub struct Parser {
     /// A sandboxed script may mutate host data only via allow-listed `*.write`
     /// ops, never a raw field/element assignment.  Keyed by def_nr (idempotent).
     pub(crate) sandbox_raw_writes: HashMap<u32, crate::lexer::Position>,
+    /// The first of those that does more than add to a collection with `+=`, which an `append`
+    /// right does not cover (`@FR-Cap-Write`).
+    pub(crate) sandbox_raw_changes: HashMap<u32, crate::lexer::Position>,
     /// `@FR-Cap-Write` — the first call in a sandboxed def of a library function that writes the
     /// host's list it is called on (`v.sort()`): the function's name and where.
     pub(crate) sandbox_list_writes: HashMap<u32, (String, crate::lexer::Position)>,
     /// `@FR-Cap-Own` — in a sandboxed def, each local bound with `&` and the variable the place
     /// lies in, `(def, link, root)`: a write of the link is a write there (`Parser::note_link`).
     pub(crate) sandbox_links: HashSet<(u32, u16, u16)>,
+    /// The locals of a sandboxed function bound to the record a stored reference leads to, which
+    /// no copy is made of (`w = h.r`), `(def, local)`.  In a loop a write of the name may stand
+    /// before the bind; a whole assignment binds the name anew.
+    pub(crate) sandbox_views: HashSet<(u32, u16)>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -611,6 +618,9 @@ pub struct Parser {
     /// compared) of a type that names a type variable, keyed by the template: which fields
     /// that reads is known per instance (`Parser::all_field_reads`).
     pub(crate) sandbox_open_reads: HashMap<u32, Vec<crate::lexer::Position>>,
+    /// The same for a member a template reads whose type is a type variable, by the member's name:
+    /// an instance may hold a function there (`Parser::note_open_field`).
+    pub(crate) sandbox_open_fields: HashMap<u32, Vec<(String, crate::lexer::Position)>>,
     /// The instances of a template's lambdas, as `instance_origins` keeps those of the template:
     /// each with the lambda it was made of and what the type variables are.
     pub(crate) sandbox_lambda_forms: crate::fxhash::FxHashMap<u32, (u32, Vec<(u32, Type)>)>,
@@ -3093,8 +3103,10 @@ impl Parser {
             def_sandbox: HashMap::new(),
             sandbox_unbounded_loops: HashMap::new(),
             sandbox_raw_writes: HashMap::new(),
+            sandbox_raw_changes: HashMap::new(),
             sandbox_list_writes: HashMap::new(),
             sandbox_links: HashSet::new(),
+            sandbox_views: HashSet::new(),
             sandbox_fn_refs: HashMap::new(),
             declared_capabilities: HashSet::new(),
             member_access: HashMap::new(),
@@ -3102,6 +3114,7 @@ impl Parser {
             sandbox_item_writes: HashMap::new(),
             upgrades_as_values: HashSet::new(),
             sandbox_open_reads: HashMap::new(),
+            sandbox_open_fields: HashMap::new(),
             sandbox_lambda_forms: crate::fxhash::FxHashMap::default(),
             sandbox_built: HashMap::new(),
             sandbox_field_updates: HashMap::new(),
