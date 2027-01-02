@@ -1047,7 +1047,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   saved_tvs = e.type_vars;
   e.type_vars = [el::TypeVar { spelling: "Self", holder: holder }];
   vars = el_vars::new_vars(method, e.file);
-  arguments: vector<el_definitions::Argument> = [];
+  arguments: vector<el_types::Argument> = [];
   for pn in params {
     match e.p.nodes[pn] {
       SParam { name: an, amp, fixed, tp, init } => {
@@ -1070,7 +1070,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
             dv = dval!;
           }
         }
-        arguments += [el_definitions::Argument { name: an, typedef: pt_val, constant: fixed, dflt: dv }];
+        arguments += [el_types::Argument { name: an, typedef: pt_val, constant: fixed, dflt: dv }];
       },
       _ => {}
     }

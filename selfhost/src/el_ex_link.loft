@@ -29,6 +29,7 @@ use el_ex_slot;
 use el_ex_compound;
 use el_type_text;
 use el_expr::*;
+use el_field_places;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail
@@ -282,7 +283,7 @@ pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
   }
   for a in el::def(e, rd).attributes {
     t = el_types::base(a.typedef[0] ?? ir::TyVoid);
-    ok = a.constant || t is TyRoutine || el_ex_call::scalar(t) || t is TyText || (struct_ref(e, t) >= 0 && fields_placeable(e, struct_ref(e, t), depth + 1));
+    ok = a.constant || t is TyRoutine || el_ex_call::scalar(t) || t is TyText || (el_types::struct_ref(e, t) >= 0 && fields_placeable(e, el_types::struct_ref(e, t), depth + 1));
     if !ok {
       return false;
     }
@@ -298,11 +299,11 @@ pub fn takes_record_buffer(e: el::El, d: integer, rd: integer) -> boolean {
   if !starts_with(def.name, "n_") || len(def.attributes) == 0 || def.returned[0] is TyOptional {
     return false;
   }
-  if struct_ref(e, el_types::base(def.returned[0])) != rd || len(el_types::deps(def.returned[0])) > 0 {
+  if el_types::struct_ref(e, el_types::base(def.returned[0])) != rd || len(el_types::deps(def.returned[0])) > 0 {
     return false;
   }
   last = def.attributes[-1];
-  last.hidden && struct_ref(e, last.typedef[0] ?? ir::TyVoid) == rd
+  last.hidden && el_types::struct_ref(e, last.typedef[0] ?? ir::TyVoid) == rd
 }
 
 // Is local `v` a link to a plain scalar (`n: &integer`)?
@@ -660,13 +661,13 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // (And a record element at an index loft cannot prove in range, `rep(v[nxt(k)])`: read as
     // `S?`, it is the same record place — Rust's general road links it, with the nullable-store
     // warning the call already gives.)
-    opt_record = at is TyOptional && !(inner is TyOptional) && !el_types::is_nullable_wrapper(e, at) && struct_ref(e, el_types::base(at)) >= 0 && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
+    opt_record = at is TyOptional && !(inner is TyOptional) && !el_types::is_nullable_wrapper(e, at) && el_types::struct_ref(e, el_types::base(at)) >= 0 && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     // (And a nullable record place handed to a `&S?` parameter, `zap(t.left, …)`: the slot
     // matches, the work ref holds what the place holds.)
     opt_both = at is TyOptional && inner is TyOptional && base_same;
     // (And a collection of such an element, `add(xs[nxt(k)].es)`.)
     opt_list = at is TyOptional && base_same && !el_types::is_nullable_wrapper(e, at) && (el_types::base(at) is TyVector || el_types::keyed_kind(el_types::base(at)));
-    if (same || senum_opt_slot || opt_record || opt_both || opt_list) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || el_types::keyed_kind(el_types::base(at))) {
+    if (same || senum_opt_slot || opt_record || opt_both || opt_list) && is_place && (el_types::struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || el_types::keyed_kind(el_types::base(at))) {
       // (Typed as the place's read with its `?` peeled: `convert` peels a nullable source
       // before it reaches the link arm, so the work ref is `ref(S)["t"]`, never `…?`.)
       return place_carrier(e, vars, arg, at, reason);
@@ -2545,7 +2546,7 @@ pub fn tuple_field_record(e: el::El, place: ir::Node, td: integer) -> ir::Node? 
     if hp < 0 || !(hr is NdVar) {
       return null;
     }
-    mb = hp - field_position(e, td, attrs[it0#index]!.name);
+    mb = hp - el_field_places::field_position(e, td, attrs[it0#index]!.name);
     if it0#index == 0 {
       host = hr;
       base = mb;

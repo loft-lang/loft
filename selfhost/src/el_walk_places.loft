@@ -131,21 +131,6 @@ pub fn with_suffix(base: ReplacePlace, suffix: vector<PlaceStep>) -> ReplacePlac
   ReplacePlace { valid: true, root: base.root, steps: steps }
 }
 
-pub fn db_field_position(b: ir::Bundle, struct_tp: integer, fld_idx: integer) -> integer {
-  if struct_tp < 0 || struct_tp >= len(b.types) || fld_idx < 0 {
-    return 65535;
-  }
-  parts = b.types[struct_tp]!.parts;
-  if len(parts) == 0 {
-    return 65535;
-  }
-  match parts[0]! {
-    PtStruct { fields } => if fld_idx < len(fields) { fields[fld_idx]!.position } else { 65535 },
-    PtEnumValue { fields } => if fld_idx < len(fields) { fields[fld_idx]!.position } else { 65535 },
-    _ => 65535
-  }
-}
-
 pub fn db_key_owner(b: ir::Bundle, ptp: integer) -> integer {
   if ptp < 0 || ptp >= len(b.types) {
     return ptp;

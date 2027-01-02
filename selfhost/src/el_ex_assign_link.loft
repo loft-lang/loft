@@ -119,17 +119,17 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
   // (A `&S?` link whose `S` is held out of line names a link word — a `&S?` parameter,
   // the `_plink_N` of a `-> &S?` call: `t = S {…}` and `t = null` are the variable's own write,
   // which lands in the slot it links.  Only a dense `&S` copies into its record.)
-  if binds::slot_link_def(e.b, vt) != null && struct_ref(e, el_types::base(el_types::peel_link(vt))) >= 0 && match el_types::base(vt) { TyRefVar { inner: li } => li is TyOptional, _ => false } {
+  if binds::slot_link_def(e.b, vt) != null && el_types::struct_ref(e, el_types::base(el_types::peel_link(vt))) >= 0 && match el_types::base(vt) { TyRefVar { inner: li } => li is TyOptional, _ => false } {
     return null;
   }
   vb = el_types::base(el_types::peel_link(vt));
   if op == "=" && el_types::is_nullable_wrapper(e, vb) {
     return assign_nullable_link_var(e, vars, v, vb, rhs);
   }
-  if op == "=" && el_convert::struct_enum(vb) && !el_types::is_nullable_wrapper(e, vb) {
+  if op == "=" && el_types::struct_enum(vb) && !el_types::is_nullable_wrapper(e, vb) {
     return assign_struct_enum_link_var(e, vars, v, vt, vb, rhs);
   }
-  ar_rd = if struct_ref(e, vb) >= 0 { struct_ref(e, vb) } else if el_types::variant_parent(e, vb) >= 0 { match vb { TyReference { n: avn } => avn, _ => -1 } } else { -1 };
+  ar_rd = if el_types::struct_ref(e, vb) >= 0 { el_types::struct_ref(e, vb) } else if el_types::variant_parent(e, vb) >= 0 { match vb { TyReference { n: avn } => avn, _ => -1 } } else { -1 };
   if ar_rd >= 0 && op == "=" {
     // `@FR-B-Copy`, `parse_object_update` with the link as its destination: an update whose
     // named fields do not read the link is `l = base; l.f = v;` through it — the base copied

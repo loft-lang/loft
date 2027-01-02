@@ -23,6 +23,7 @@ use el_place_node;
 use el_displaced_closures;
 use el_ex_place_type;
 use el_expr::*;
+use el_field_places;
 
 // `@FR-G-Mono`, `@FR-L-Null-Tag` — `v[i] = x` over a template's `vector<T?>`: `x` is stored as the
 // `T?` it is, at the row of the element's holder, and each instance says how the slot holds it
@@ -45,16 +46,16 @@ pub fn template_element_write(e: el::El, vars: el_vars::Vars, place: ir::Node, p
 
 pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
   place = el_ir::unspan(raw_place);
-  rd = struct_ref(e, pt);
+  rd = el_types::struct_ref(e, pt);
   // (An element of a LINKED vector — any keyed collection over the record exists — is read
   // through `OpVectorRef`: the same place.)
   if !el_ex_link::is_place_return_call(e, vars, place) && (!(place is NdCall) || !(calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpGetVectorNullable") || calls(e, place, "OpVectorRef") || calls(e, place, "OpVectorRefNullable") || calls(e, place, "OpGetRecord"))) {
     el::refuse(e, "an assignment to a place that is not a plain local: {el_ex_place_type::place_read(e, place)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  src = struct_ref(e, el_types::base(x.tp));
+  src = el_types::struct_ref(e, el_types::base(x.tp));
   if src < 0 || !el_ex_bind::copies_as(e, rd, src) {
-    if calls(e, place, "OpGetField") && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && struct_ref(e, el_types::peel_link(x.tp)) == rd) {
+    if calls(e, place, "OpGetField") && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::struct_ref(e, el_types::peel_link(x.tp)) == rd) {
       if !e.first_pass {
         el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
@@ -186,7 +187,7 @@ pub fn group_elem_end(e: el::El, vars: el_vars::Vars, g: GroupWrite, write: vect
 }
 
 fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node, bit: integer) -> ir::Node? {
-  rd = struct_ref(e, pt);
+  rd = el_types::struct_ref(e, pt);
   kt = el::def(e, rd).known_type;
   g = group_elem_begin(e, vars, place, pt, val: val);
   if g == null {
@@ -196,17 +197,6 @@ fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: 
   src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);
   dst_place = el_displaced_closures::release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
   group_elem_end(e, vars, g!, [el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }])], true)
-}
-
-// `use_analysis::place_root`: the variable itself, or the root of an `OpGet…` read's first
-// argument; -1 for anything else.
-pub fn use_place_root(e: el::El, n: ir::Node) -> integer {
-  match n {
-    NdSpan { inner } => use_place_root(e, inner),
-    NdVar { n: v } => v,
-    NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { use_place_root(e, args[0]) } else { -1 },
-    _ => -1
-  }
 }
 
 // `Parser::stage_source_inside_place` (`@FR-H-Copy`): a source that may lie inside the place —
@@ -220,7 +210,7 @@ pub fn use_place_root(e: el::El, n: ir::Node) -> integer {
 // staged (loft#3014): a condition reads the place before the write, and an arm that makes its record
 // has nothing in the place.  `LOFT_NO_ARM_STAGE=1` asks the choice as one source.
 pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer) -> ir::Node {
-  root = use_place_root(e, place);
+  root = el_field_places::use_place_root(e, place);
   if root < 0 {
     return code;
   }

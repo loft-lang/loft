@@ -338,12 +338,12 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
   }
   b = el_types::base(x.tp);
   record = is_record(e, b);
-  boxed = if struct_ref(e, b) >= 0 && starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<") { struct_ref(e, b) } else { -1 };
+  boxed = if el_types::struct_ref(e, b) >= 0 && starts_with(el::def(e, el_types::struct_ref(e, b)).name, "__tuple<") { el_types::struct_ref(e, b) } else { -1 };
   vec = b is TyVector || el_types::keyed_kind(b);
   // A text is tested by its own truth (`OpConvBoolFromText`), held as read.
   txt = b is TyText;
   // A struct enum is tested by its own null test (`null_test`'s enum arm), as `!` tests it.
-  senum = el_convert::struct_enum(b);
+  senum = el_types::struct_enum(b);
   if e.first_pass && el_types::is_unknown(b) {
     if !(el_ir::unspan(x.code) is NdVar) {
       _ = el_vars::create_unique(vars, "ncr", b);
@@ -432,7 +432,7 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
         for ri in 0..len(elems) {
           idx = len(elems) - 1 - ri;
           mb = el_types::base(elems[idx]!);
-          mrec = (mb is TyReference && el_types::type_var(e, mb) < 0) || el_convert::struct_enum(mb);
+          mrec = (mb is TyReference && el_types::type_var(e, mb) < 0) || el_types::struct_enum(mb);
           mc = present_check(e, vars, ir::NdTupleGet { var: tv, idx: idx }, mb, mrec, mb is TyVector);
           if mc == null {
             return null;
@@ -551,7 +551,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // destination typed as a record, so a fresh local's first-pass bind still borrows the
   // subject (`@FR-B-Copy`) — and its answer stands.
   strip_into = l == vars.read_into && !vars.reads_part && l != vars.copy_into;
-  if strip_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !el_types::is_nullable_wrapper(e, x.tp))) {
+  if strip_into && x.code is NdVar && (el_types::struct_ref(e, el_types::base(x.tp)) >= 0 || (el_types::struct_enum(el_types::base(x.tp)) && !el_types::is_nullable_wrapper(e, x.tp))) {
     x.tp = el_types::with_deps(x.tp, []);
   }
   // An `S?` slot's subject is the `S?` it holds (`read_through_tag`) — off a call's answer, a
@@ -570,7 +570,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   if e.p.nodes[r] is SJump {
     // (A struct-enum local read first into a bind's destination borrows nothing either, as a
     // plain struct's above.)
-    if strip_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
+    if strip_into && x.code is NdVar && el_types::struct_enum(el_types::base(x.tp)) {
       x.tp = el_types::with_deps(x.tp, []);
     }
     match e.p.nodes[r] {
@@ -679,7 +679,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   labelled = match e.p.nodes[r] { SPostfix { op: lop } => lop == "#break" || lop == "#continue", _ => false };
   if (d.tp is TyVoid || d.tp is TyNever) && ((e.first_pass && !labelled) || el_ex_if::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
     // (A struct-enum local read first into a bind's destination borrows nothing, as at a jump.)
-    if strip_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
+    if strip_into && x.code is NdVar && el_types::struct_enum(el_types::base(x.tp)) {
       x.tp = el_types::with_deps(x.tp, []);
     }
     return coalesce_jump(e, vars, x, d);

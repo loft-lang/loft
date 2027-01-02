@@ -80,6 +80,7 @@ use abstract_alias;
 use el_ex_return;
 use el_link_records;
 use el_type_text;
+use el_closure_slots;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -1229,18 +1230,6 @@ fn claim_declared_type_names(e: el::El, items: vector<integer>) {
   }
 }
 
-// One parameter as `parse_arguments` collects it (`Argument`).
-pub struct Argument {
-  pub name: text,
-  pub typedef: ir::TypeT,
-  pub constant: boolean,
-  // the declared `= default`, converted to the parameter's type; NdNull for none
-  pub dflt: ir::Node = ir::NdNull,
-  // C23-R7 — the compiler made this parameter (a dispatcher's, a hidden buffer's copy): its
-  // attribute's `name_made` (`Argument::name_made`)
-  pub name_made: boolean = false
-}
-
 // `Parser::bind_own_name`: the bind of a nested `fn`'s own name, ahead of the body that reads it.
 fn with_own_name(code: ir::Node, bind: ir::Node) -> ir::Node {
   match code {
@@ -1254,7 +1243,7 @@ fn with_own_name(code: ir::Node, bind: ir::Node) -> ir::Node {
   }
 }
 
-pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = [], made: boolean = false) -> text {
+pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<el_types::Argument> = [], made: boolean = false) -> text {
   reserved_fn = !e.default && !is_op && !made && (name_in == "assert" || name_in == "panic" || name_in == "sizeof" || name_in == "debug_assert");
   kw_fn = !e.default && !is_op && !made && starts_with(name_in, "#kw#");
   if reserved_fn && el::declares(e) {
@@ -1293,7 +1282,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // the bind says what kind of collection it is (`@C168`).
   // `@C168` — a fresh table per pass: a type pass 1's append gave an untyped local never binds pass 2.
   vars = el_vars::new_vars(name, e.file);
-  arguments: vector<Argument> = pre_args;
+  arguments: vector<el_types::Argument> = pre_args;
   // A short lambda's parameters: each typed as the hint's argument at its place, `const` where
   // the hint's is.
   hint_args: vector<ir::TypeT> = [];
@@ -1319,10 +1308,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           el::diag_error(e, at, "Cannot infer type for lambda parameter '{sn}'; pass the lambda where the expected type is known, or use fn(name: <type>) {{ ... }} (add `-> <ret>` only for non-void returns)");
         }
       }
-      arguments += [Argument { name: sn, typedef: ir::TyUnknown { n: 0 }, constant: ((hint_consts >> sn#index) & 1) == 1, dflt: ir::NdNull }];
+      arguments += [el_types::Argument { name: sn, typedef: ir::TyUnknown { n: 0 }, constant: ((hint_consts >> sn#index) & 1) == 1, dflt: ir::NdNull }];
       continue;
     }
-    arguments += [Argument { name: sn, typedef: ht!, constant: ((hint_consts >> sn#index) & 1) == 1, dflt: ir::NdNull }];
+    arguments += [el_types::Argument { name: sn, typedef: ht!, constant: ((hint_consts >> sn#index) & 1) == 1, dflt: ir::NdNull }];
   }
   saved_pps = e.pending_param_stubs;
   e.pending_param_stubs = [];
@@ -1433,7 +1422,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               }
               _ = el_ex_assign::expression(e, pvars, init!);
             }
-            used_args: vector<Argument> = [];
+            used_args: vector<el_types::Argument> = [];
             call_args: vector<ir::Node> = [];
             over_var = el_types::names_type_var(e, t!);
             // The second pass takes the first pass's decision and signature, so a name declared
@@ -1453,7 +1442,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               if md >= 0 {
                 for ha in el::def(e, md).attributes {
                   if !ha.hidden {
-                    used_args += [Argument { name: ha.name, typedef: ha.typedef[0] ?? ir::TyVoid, constant: ha.value_const, dflt: ir::NdNull, name_made: ha.name_made }];
+                    used_args += [el_types::Argument { name: ha.name, typedef: ha.typedef[0] ?? ir::TyVoid, constant: ha.value_const, dflt: ir::NdNull, name_made: ha.name_made }];
                     ai = -1;
                     for ea in arguments {
                       if ea.name == ha.name {
@@ -1468,7 +1457,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               for ea in arguments {
                 // (A value of type `vector<T>` names its `T` through them.)
                 if (forward_call && !names_fn && !el_types::is_unknown(ea.typedef)) || el_def_fields::names_any(e, init!, [ea.name]) || (over_var && el_types::names_type_var(e, ea.typedef)) {
-                  used_args += [Argument { name: ea.name, typedef: ea.typedef, constant: ea.constant, dflt: ir::NdNull, name_made: ea.name_made }];
+                  used_args += [el_types::Argument { name: ea.name, typedef: ea.typedef, constant: ea.constant, dflt: ir::NdNull, name_made: ea.name_made }];
                   call_args += [ir::NdVar { n: ea#index }];
                 }
               }
@@ -1521,7 +1510,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if e.first_pass && len(arguments) == limit_count(e) {
           el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "`{name}` takes more than {limit_count(e)} parameters — pass a struct instead");
         }
-        arguments += [Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
+        arguments += [el_types::Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
       },
       _ => {}
     }
@@ -2108,7 +2097,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       ib = el_types::base(it);
       // (A short lambda answering a record parameter merges that parameter's attribute index into
       // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs`.)
-      if el_convert::struct_enum(ib) || (ib is TyReference) && !starts_with(el::def(e, match ib { TyReference { n: rdn } => rdn, _ => 0 }).name, "__tuple<") {
+      if el_types::struct_enum(ib) || (ib is TyReference) && !starts_with(el::def(e, match ib { TyReference { n: rdn } => rdn, _ => 0 }).name, "__tuple<") {
         ds: vector<integer> = [];
         for tv in el_types::deps(vars.tail_tp[0] ?? ir::TyVoid) {
           pa = if tv >= 0 && tv < len(vars.vars) && vars.vars[tv]!.argument { el_types::attr_nr(el::def(e, e.context), el_vars::name_of(vars, tv)) } else { -1 };
@@ -2118,7 +2107,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         it = el_types::with_deps(it, ds);
       }
-      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !el_convert::struct_enum(ib) && !(ib is TyVector) && !(ib is TyTuple) && !(it is TyVoid) && !(it is TyNever) && !el_types::is_unknown(it) && !(it is TyNull) {
+      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !el_types::struct_enum(ib) && !(ib is TyVector) && !(ib is TyTuple) && !(it is TyVoid) && !(it is TyNever) && !el_types::is_unknown(it) && !(it is TyNull) {
         el::refuse(e, "a short lambda answering a tuple, a keyed collection or a function its position does not name");
       }
       inferred_ret = if it is TyNever && len(vars.invalid_short_return_tp) > 0 {
@@ -2464,13 +2453,6 @@ fn c_binding(e: el::El, d: integer, name: text, args: vector<text>, at: integer)
   }
 }
 
-// The number of parameters a `#c` signature lists, null where it does not parse as one.
-pub fn c_param_count(sig: text) -> integer? {
-  why = "";
-  s = c_signature::parse("", sig, c_signature::host(), why);
-  if s == null { null } else { len(s.params) }
-}
-
 // `finalize_capture_storage`'s last step (`@FR-L-CapOwn`), at a function's pass-1 body end: where a
 // captured fn-ref local holds no ONE lambda of this function — it was bound again later, or bound to
 // what a call answered — the closure half beside its capture (`<name>__clos`) is typed
@@ -2502,7 +2484,7 @@ fn widen_captured_fn_halves(e: el::El, vars: el_vars::Vars) {
         }
       }
       if !one {
-        fr = el_ex_closure::fn_record_def(e, ir::Position { ..el::def(e, rec).position });
+        fr = el_closure_slots::fn_record_def(e, ir::Position { ..el::def(e, rec).position });
         e.b.data.definitions[rec].attributes[a#index].typedef = [ir::TyReference { n: fr, dep: [el_types::MARKER] }];
       }
     }
@@ -3248,7 +3230,7 @@ pub fn takes_ret_buffer(e: el::El, t: ir::TypeT) -> boolean {
 // `Data::fn_key`: a function's definition key — `n_<name>`, or for a method (a first `self`
 // parameter) `t_<LEN><receiver>_<name>`, the receiver spelled `T?` when it is nullable.  A
 // receiver that is a variant, a generic instance or a bound holder is refused by name ("").
-pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
+pub fn fn_key(e: el::El, name: text, arguments: vector<el_types::Argument>) -> text {
   if len(arguments) == 0 || (arguments[0].name != "self" && arguments[0].name != "both") {
     return "n_{name}";
   }
@@ -3283,7 +3265,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
 // in silence (@C95, loft#863) — is refused, and so is a `self` method declared after a plain
 // function of its name on that type.  `@FR-N-Shape`: `τ` and `τ?` are one receiver here.  A
 // library's names are module-scoped (@C97), so there only its own source is asked.
-fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, after: integer) {
+fn one_body_per_receiver(e: el::El, name: text, arguments: vector<el_types::Argument>, after: integer) {
   if len(arguments) == 0 {
     return;
   }
@@ -3294,13 +3276,13 @@ fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, aft
   other = -1;
   if !is_self {
     for tp in [first, twin] {
-      key = fn_key(e, name, [Argument { name: "self", typedef: tp, constant: false, dflt: ir::NdNull }]);
+      key = fn_key(e, name, [el_types::Argument { name: "self", typedef: tp, constant: false, dflt: ir::NdNull }]);
       if other < 0 && key != "" {
         other = if scoped { el::source_nr(e, e.source, key) } else { el::written_nr(e, key) };
       }
     }
   } else {
-    key = fn_key(e, name, [Argument { name: "self", typedef: first, constant: false, dflt: ir::NdNull }]);
+    key = fn_key(e, name, [el_types::Argument { name: "self", typedef: first, constant: false, dflt: ir::NdNull }]);
     if key == "" {
       return;
     }
@@ -3322,7 +3304,7 @@ fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, aft
           pt = p.typedef[0] ?? ir::TyVoid;
           ptwin = if el_types::unlink(pt) is TyOptional { el_types::peel_link(pt) } else { ir::TyOptional { inner: el_types::peel_link(pt) } };
           for q in [pt, ptwin] {
-            if fn_key(e, name, [Argument { name: "self", typedef: q, constant: false, dflt: ir::NdNull }]) == key {
+            if fn_key(e, name, [el_types::Argument { name: "self", typedef: q, constant: false, dflt: ir::NdNull }]) == key {
               other = c;
             }
           }
@@ -3332,7 +3314,7 @@ fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, aft
   }
   if other < 0 {
     if scoped && !is_self && (env_variable("LOFT_NO_SHADOWED_BY_METHOD") ?? "") == "" {
-      mkey = fn_key(e, name, [Argument { name: "self", typedef: first, constant: false, dflt: ir::NdNull }]);
+      mkey = fn_key(e, name, [el_types::Argument { name: "self", typedef: first, constant: false, dflt: ir::NdNull }]);
       m_nr = if mkey != "" && mkey.starts_with("t_") { el::def_nr(e, mkey) } else { -1 };
       if m_nr >= 0 {
         mbody = mkey[2..];
@@ -3373,7 +3355,7 @@ fn op_name(name: text) -> boolean {
 
 // `Data::add_op`: a standard-library operator, its parameters as declared (`const` ones not
 // mutable).  `el::possible` finds it by its name.
-fn add_op(e: el::El, name: text, arguments: vector<Argument>, pos: ir::Position) -> integer {
+fn add_op(e: el::El, name: text, arguments: vector<el_types::Argument>, pos: ir::Position) -> integer {
   d = el::add_def(e, name, pos, el::DT_FUNCTION);
   for a in arguments {
     at = el::attribute(a.name, a.typedef);
@@ -3387,7 +3369,7 @@ fn add_op(e: el::El, name: text, arguments: vector<Argument>, pos: ir::Position)
 }
 
 // C23-R7 — `Data::add_made_fn`: `add_fn` for a function the compiler makes.
-pub fn add_made_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos: ir::Position) -> integer {
+pub fn add_made_fn(e: el::El, key: text, name: text, arguments: vector<el_types::Argument>, pos: ir::Position) -> integer {
   outer = e.minting_made;
   e.minting_made = true;
   d = add_fn(e, key, name, arguments, pos);
@@ -3411,7 +3393,7 @@ fn stdlib_method_error(e: el::El, name: text, tn: integer) {
   el::diag_error(e, -1, "`{name}` is a stdlib method on `{el::def(e, tn).name}` — a type's methods are global, so `x.{name}(…)` can't be two things; rename yours, or drop it (the stdlib already provides it)");
 }
 
-pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos: ir::Position) -> integer {
+pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<el_types::Argument>, pos: ir::Position) -> integer {
   tn = -1;
   // The receiver's slot this definition takes over, as the nullability twin's dense half.
   take_slot = -1;

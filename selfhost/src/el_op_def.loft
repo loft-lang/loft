@@ -11,7 +11,6 @@
 use ir;
 use el;
 use el_types;
-use el_definitions;
 use diagnostics;
 use el_type_text;
 
@@ -70,7 +69,7 @@ fn named_def(t: ir::TypeT) -> integer {
 }
 
 // `@FR-Op-Def` — the whole check of one `operator` definition, `name` as written (@PLN182).
-pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: vector<el_definitions::Argument>, result: ir::TypeT) {
+pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: vector<el_types::Argument>, result: ir::TypeT) {
   if refuse_operator_name(e, at, name) {
     return;
   }
@@ -235,7 +234,7 @@ fn check_operator_shape(e: el::El, at: integer, name: text, symbol: text, params
 // `@FR-Op-Shape` for the forms a single value reaches: `next(self) -> E?` drives `for e in x`,
 // and `to_text(self) -> text`, `to_text(self, spec: text) -> text` or `to_text(self, spec: text,
 // width: integer) -> text` drives `"{x}"` and `"{x:spec}"`.
-fn check_unary_operator_shape(e: el::El, at: integer, name: text, visible: vector<el_definitions::Argument>, result: ir::TypeT) {
+fn check_unary_operator_shape(e: el::El, at: integer, name: text, visible: vector<el_types::Argument>, result: ir::TypeT) {
   // `next` answers the item and null when the walk is done; a non-null `boolean` never ends a
   // `for` (a cursor's advance, which is a plain `fn next`).  A non-null `integer`, `text` or
   // record still ends it through its null sentinel, so it is not refused here (loft#1310).
@@ -313,7 +312,7 @@ pub fn conversion_name(e: el::El, tp: ir::TypeT) -> text {
 
 // `@FR-Op-Conv` — `operator to_<name>(self: S) -> T` drives `x as T`: the suffix is `T`'s
 // conversion name, `self` is the only parameter, and S or T is a type of this source (@PLN182).
-fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: vector<el_definitions::Argument>, result: ir::TypeT) {
+fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: vector<el_types::Argument>, result: ir::TypeT) {
   visible = [for a in arguments if !a.name.starts_with("__") { a }];
   named = conversion_name(e, result);
   rn = el_type_text::source_type_name(e, result);
@@ -397,7 +396,7 @@ fn retired_operator_cure(name: text, arity: integer) -> (text, text) {
 // function name is lower case, `Op…` included.  `fn OpDrop` / `fn OpCopy` on `self` is no hook
 // and is told the `operator` to write; a name written for an operator is told its `operator`.
 // The declaration starts at token `start`.
-pub fn refuse_op_named_function(e: el::El, start: integer, name: text, arguments: vector<el_definitions::Argument>) {
+pub fn refuse_op_named_function(e: el::El, start: integer, name: text, arguments: vector<el_types::Argument>) {
   visible = [for a in arguments if !(a.name_made && a.name.starts_with("__")) { a }];
   at = el::name_tok(e, start, name);
   on_self = len(visible) > 0 && visible[0].name == "self";

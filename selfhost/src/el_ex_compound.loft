@@ -10,12 +10,12 @@ use el;
 use el_ir;
 use el_types;
 use el_vars;
-use el_walk_places;
 use scope_par_writes;
 use written_params;
 use el_self;
 use el_syntax_text;
 use el_type_text;
+use el_field_places;
 
 // A step into a collection: which element is no fact of the code.
 const ELEMENT = -1;
@@ -96,7 +96,7 @@ fn owned_field(e: el::El, name: text, args: vector<ir::Node>) -> integer? {
   if tp < 0 || field == 65535 {
     return null;
   }
-  off = el_walk_places::db_field_position(e.b, tp, field);
+  off = el_field_places::db_field_position(e.b, tp, field);
   if off == 65535 { ELEMENT } else { off }
 }
 

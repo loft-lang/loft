@@ -35,6 +35,7 @@ use el_drop;
 use el_tret;
 use el_ex_substitute;
 use el_expr::*;
+use el_closure_slots;
 
 // `argument_hint` of `callee_param_hint(d, i)`, for a short lambda: the `fn(…)` parameter `i` of
 // `d` declares types a `|…|` argument there.  A template's parameter (closed over its bindings,
@@ -1220,7 +1221,7 @@ pub fn instantiate_closure_record(e: el::El, vars: el_vars::Vars, rec: integer, 
     ca.value_const = a.value_const;
     ca.hidden = a.hidden;
     e.b.data.definitions[r].attributes += [ca];
-    el_ex_closure::note_shared_vector(e, r, a.name, f_tp);
+    el_closure_slots::note_shared_vector(e, r, a.name, f_tp);
   }
   el_schema::lay_out_late(e, r);
   r

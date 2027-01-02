@@ -222,7 +222,7 @@ fn returned_value(e: el::El, vars: el_vars::Vars, x: integer?, v_read: Ex, resul
     // `convert`'s tagged arm (`@FR-L-Null-Tag`, `@FR-L-Null-Which`) at a `return`, as at a body's
     // tail: a `__nullable<S>` value leaving for a non-slot return (`-> S?`, `-> S`, `-> &S`) is
     // read through its tag, absence the reference null sentinel (`return h.a;` with `a: R?`).
-    if el_types::is_nullable_wrapper(e, v.tp) && !el_types::is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_types::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
+    if el_types::is_nullable_wrapper(e, v.tp) && !el_types::is_nullable_wrapper(e, result) && el_types::struct_ref(e, el_types::base(result)) == el_types::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
       tagged = el_ex_slot::read_through_tag(e, vars, v);
       if tagged == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2103,7 +2103,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     // ref is minted, substituted out, and the buffer itself takes the copy (`Bind`).  When an
     // earlier exit renamed `__retbuf` onto a struct-enum local `evb`, `lv == evb` copies into
     // `ew` and `lv != evb` copies into `evb`.
-    if el_convert::struct_enum(el_types::base(result)) {
+    if el_types::struct_enum(el_types::base(result)) {
       ew = el_vars::work_ref(vars, ir::TyReference { n: heap_def(el_types::base(result)), dep: [] });
       evb = return_buffer(e, vars);
       if e.first_pass {
@@ -2228,11 +2228,11 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     pw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
     if e.first_pass {
       // (A struct enum's buffer is bound, never renamed: `wrong_shape_for_buffer`.)
-      if unrenamed && !el_expressions::buffer_bound(e) && !el_convert::struct_enum(el_types::base(result)) {
+      if unrenamed && !el_expressions::buffer_bound(e) && !el_types::struct_enum(el_types::base(result)) {
         rename_onto_at_return(e, vars, rb, pw);
       } else {
         el_vars::unregister_work_ref(vars, pw);
-        if unrenamed && el_convert::struct_enum(el_types::base(result)) {
+        if unrenamed && el_types::struct_enum(el_types::base(result)) {
           fba = el_types::attr_nr(el::def(e, d), "__retbuf");
           fret = el::def(e, d).returned[0];
           if fba >= 0 && !el_types::deps(fret).contains(fba) {
@@ -2246,7 +2246,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     // second alone: the rename happens here, and a struct enum's buffer — which no work ref
     // can be — joins the result's borrows.
     if unrenamed && !el_expressions::buffer_bound(e) {
-      if el_convert::struct_enum(el_types::base(result)) {
+      if el_types::struct_enum(el_types::base(result)) {
         lba = el_types::attr_nr(el::def(e, d), "__retbuf");
         lret = el::def(e, d).returned[0];
         if !el_types::deps(lret).contains(lba) {
@@ -2264,7 +2264,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     td = heap_def(el_types::base(result));
     // (A struct enum's buffer stays `__retbuf` and takes the copy itself.  The copy is tested
     // unless its source is proven present, `copy_needs_test`: a loop's own element is there.)
-    if mb >= 0 && (!unrenamed || el_convert::struct_enum(el_types::base(result))) {
+    if mb >= 0 && (!unrenamed || el_types::struct_enum(el_types::base(result))) {
       kt = ir::NdInt { n: el::def(e, td).known_type };
       b = ir::NdVar { n: mb };
       owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [mb]);
@@ -2283,7 +2283,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // (So is a slot read off a source held first, `return v[0]!.out`: its block ends in the pick.)
   jbranch = x is NdIf || match x { NdBlock { block: jsb } => jsb[0].name == "nullable_slot_read" || jsb[0].name == "enum_slot_read_named", _ => false } || (branch_value(x) && !(match x { NdBlock { block: jvmb } => jvmb[0].name == "vector_match", _ => false }));
   if jbranch && (el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0)) && el::def(e, d).def_type != el::DT_GENERIC && (el_ex_tail_view::bind_leaves(e, vars, x) > 0 || member_leaves(e, vars, x) > 0 || (len(el_types::deps(v.tp)) > 0 && el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)))) {
-    jenum = el_convert::struct_enum(el_types::base(result));
+    jenum = el_types::struct_enum(el_types::base(result));
     jtd = heap_def(el_types::base(result));
     // (`return_views_local`: the work ref is minted only where an arm views a store of the
     // frame; arms read off locals that own their records bind the buffer, no work ref.)
@@ -2333,9 +2333,9 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     }
     stored = ncc_ncr && el_ex_tail_view::reads_stored_reference(e, x, []);
     // (…or one that cannot be the buffer: the container an element was read out of.)
-    deep = stored || slot_named || el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)) || (ncc_ncr && views && !el_convert::struct_enum(el_types::base(result)) && !el_ex_tail_view::ls_can_be_record_buffer(e, vars, el_types::deps(v.tp), result));
+    deep = stored || slot_named || el_ex_tail_view::ls_views_local(e, vars, el_types::deps(v.tp)) || (ncc_ncr && views && !el_types::struct_enum(el_types::base(result)) && !el_ex_tail_view::ls_can_be_record_buffer(e, vars, el_types::deps(v.tp), result));
     if slot_named || (ncc_ncr && (views || stored)) || (view_call && deep) {
-      nenum = el_convert::struct_enum(el_types::base(result));
+      nenum = el_types::struct_enum(el_types::base(result));
       ntd = heap_def(el_types::base(result));
       nw = -1;
       if deep {
@@ -2783,7 +2783,7 @@ fn member_of_a_run(e: el::El, x: integer) -> boolean {
 // block.  (A `vector<T>?` is delivered through the block itself.)
 fn returned_of_a_block(e: el::El, vars: el_vars::Vars, x: integer, v: Ex, result: ir::TypeT, jump_at: integer) -> Ex? {
   kept = el_types::base(result);
-  if !((kept is TyVector) && !(result is TyOptional) || (kept is TyReference) || el_types::keyed_kind(kept) || el_convert::struct_enum(kept)) || el::def(e, e.context).returned_ref {
+  if !((kept is TyVector) && !(result is TyOptional) || (kept is TyReference) || el_types::keyed_kind(kept) || el_types::struct_enum(kept)) || el::def(e, e.context).returned_ref {
     return null;
   }
   match el_ir::unspan(v.code) {
@@ -2985,7 +2985,7 @@ pub fn copy_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, v: integer,
 // (`wrong_shape_for_buffer`: a work ref typed as a record cannot be the enum's buffer), so the
 // exit's work ref is minted and substituted out (`unregister_work_ref`) — on both passes.
 pub fn enum_exit_work_ref(e: el::El, vars: el_vars::Vars, result: ir::TypeT) {
-  if !el_convert::struct_enum(el_types::base(result)) {
+  if !el_types::struct_enum(el_types::base(result)) {
     return;
   }
   ew = el_vars::work_ref(vars, ir::TyReference { n: heap_def(el_types::base(result)), dep: [] });

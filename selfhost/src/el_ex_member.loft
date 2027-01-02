@@ -64,6 +64,7 @@ use el_type_text;
 use el_syntax_text;
 use el_expr::*;
 use el_fn_sources;
+use el_field_places;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -209,7 +210,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   if call {
     fv = match e.p.nodes[re!] { SName { name: rn, member: rm, made: rmade } => if rm == "" { el_vars::var(vars, rn, el_vars::node_kind(rmade)) } else { -1 }, _ => -1 };
     // (A local link `k = &s` is the record it names.)
-    fd = if fv >= 0 { struct_ref(e, el_types::base(el_types::peel_link(el_vars::tp(vars, fv)))) } else { -1 };
+    fd = if fv >= 0 { el_types::struct_ref(e, el_types::base(el_types::peel_link(el_vars::tp(vars, fv)))) } else { -1 };
     // (…and of a record a lambda captured, `h.f(n)` inside `fn(n) { … }`: the capture is the
     // record the frame holds, `@FR-L-CapHeap`, typed as the capture.)
     if fv < 0 {
@@ -217,7 +218,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
         SName { name: cn, member: cm } => if cm == "" {
           for c in e.captures {
             if c.name == cn && fd < 0 {
-              fd = struct_ref(e, el_types::base(c.tp));
+              fd = el_types::struct_ref(e, el_types::base(c.tp));
             }
           }
         },
@@ -226,7 +227,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     }
     if fv < 0 && fd < 0 && field_path_of_local(e, vars, re!) {
       fpx = el_ex_slot::read_through_tag(e, vars, el_ex_assign::expression(e, vars, re!));
-      fd = if fpx == null { -1 } else { struct_ref(e, el_types::base(fpx!.tp)) };
+      fd = if fpx == null { -1 } else { el_types::struct_ref(e, el_types::base(fpx!.tp)) };
     }
     // (…and of a struct-enum local, the field of the first variant declaring it, `e.f()`; the
     // read is `enum_field`'s, which guards an absent variant.)
@@ -274,7 +275,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
         hx = rth!;
       }
     }
-    hd = if (hx.tp is TyOptional) && !is_idx_recv { -1 } else { struct_ref(e, el_types::base(hx.tp)) };
+    hd = if (hx.tp is TyOptional) && !is_idx_recv { -1 } else { el_types::struct_ref(e, el_types::base(hx.tp)) };
     ha = if hd >= 0 && el_ex_object::literal_def(e, hd) { el_types::attr_nr(el::def(e, hd), name) } else { -1 };
     hft = if ha >= 0 { el::def(e, hd).attributes[ha]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
     if ha >= 0 && el_types::base(hft) is TyFunction {
@@ -508,7 +509,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     if kept && !call && !e.first_pass && at != vars.field_place_at && el_ex_object::fn_field_split(e, d, name) {
       el::diag_error(e, -1, "the closure in field `{name}` can only be called where it is read (`.{name}(…)`): kept, returned, yielded or passed on, it would outlive the record the struct holds it in — call it here, or pass the struct itself");
     }
-    fpos = if e.first_pass { 0 } else { field_position(e, d, name) };
+    fpos = if e.first_pass { 0 } else { el_field_places::field_position(e, d, name) };
     half2 = if !e.first_pass && el_ex_object::fn_field_split(e, d, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [x.code, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
     fread = el_ir::v_block([el::cl(e, "OpGetInt4", [x.code, ir::NdInt { n: fpos }]), half2], el_types::with_deps(t, []), "fn_ref_field_read");
     // `wrap_chain`: wrapped in the `.`'s position on the second pass, as every other step is.
@@ -631,7 +632,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
         }
         return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
       }
-      uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
+      uniform = len(owning) == total && len([for ov in owning if el_field_places::field_position(e, ov, name) != el_field_places::field_position(e, found, name) { 1 }]) == 0;
       slot_read = match place { NdCall { def_nr: spd } => own::is_projection_op(e.b, spd), _ => false };
       non_place_call = not_a_place(e, place);
       // (A tuple member is read twice without an effect, so its tag may be asked beside its field.)
@@ -654,7 +655,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   // The declaring variants by offset, in declaration order.
   offsets: vector<integer> = [];
   for v in owning {
-    o = field_position(e, v, name);
+    o = el_field_places::field_position(e, v, name);
     if !offsets.contains(o) {
       offsets += [o];
     }
@@ -675,7 +676,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       settled = true;
       poffs: vector<integer> = [];
       for pv_v2 in proven_vs {
-        po = field_position(e, pv_v2, name);
+        po = el_field_places::field_position(e, pv_v2, name);
         if !poffs.contains(po) {
           poffs += [po];
         }
@@ -723,7 +724,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   groups = len(offsets);
   for oi in 0..groups {
     o = offsets[groups - 1 - oi]!;
-    vs = [for v in owning if field_position(e, v, name) == o { v }];
+    vs = [for v in owning if el_field_places::field_position(e, v, name) == o { v }];
     arm = field_get(e, vs[0]!, el_types::attr_nr(el::def(e, vs[0]!), name), place) ?? ir::NdNull;
     chain = if !partial && oi == 0 { arm } else { el_ir::v_if(tag_in(e, place, vs), arm, chain) };
   }
@@ -1185,7 +1186,7 @@ pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
       if block[0].name != "inline ref copy" {
         return x;
       }
-      d = struct_ref(e, el_types::base(x.tp));
+      d = el_types::struct_ref(e, el_types::base(x.tp));
       src = match el_ir::unspan(block[0].operators[2] ?? ir::NdNull) { NdCall { args } => args[0] ?? ir::NdNull, _ => ir::NdNull };
       if d < 0 || el_ir::is_null(src) {
         return x;
@@ -1353,7 +1354,7 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   cr = e.closure_rec;
   cl = ir::NdVar { n: e.closure_var };
   ftp = el_types::without_deps(el::def(e, cr).attributes[ca]!.typedef[0] ?? ir::TyVoid);
-  load = el_ir::v_block([el::cl(e, "OpGetInt4", [cl, ir::NdInt { n: field_position(e, cr, cslot) }]), el::cl(e, "OpGetDbRef", [cl, ir::NdInt { n: field_position(e, cr, "{cslot}__clos") }])], ftp, "fn_ref_field_read");
+  load = el_ir::v_block([el::cl(e, "OpGetInt4", [cl, ir::NdInt { n: el_field_places::field_position(e, cr, cslot) }]), el::cl(e, "OpGetDbRef", [cl, ir::NdInt { n: el_field_places::field_position(e, cr, "{cslot}__clos") }])], ftp, "fn_ref_field_read");
   // (A list answered by value is in a store of its own: it borrows nothing from the capture.)
   rtp = if el_ex_base::calls_through_a_value(vars, r.code) { el_types::with_deps(r.tp, []) } else { r.tp };
   ex(el_ir::v_block([el_ir::v_set(v, load), r.code], rtp, "captured_fn_ref_call"), rtp)
@@ -1928,7 +1929,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
   rfi = "";
-  fset = if source >= 0 { el_dispatch::source_set(e, source, name) } else { el_dispatch::scope_set(e, name) };
+  fset = if source >= 0 { el_types::source_set(e, source, name) } else { el_dispatch::scope_set(e, name) };
   // (A call of a set that gives names: `el_ex_named` puts the arguments in order once their types are known.)
   given_names: vector<text> = if fset >= 0 { el_ex_named::written(e, args, 0) } else { [] };
   if fset >= 0 && len(given_names) == 0 && el_ex_named::wrongly(e, args) {
@@ -2165,7 +2166,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   // `@FR-Disp-Select` (@PLN162): a name that is an overload set reaches the member its argument
   // types select; any other name, the definition `find_fn` resolves.  A qualified call reaches
   // the overload set of the package it names alone (`source_set`, `@FR-Disp-Key`).
-  set = if source < 0 { el_dispatch::scope_set(e, name) } else { el_dispatch::source_set(e, source, name) };
+  set = if source < 0 { el_dispatch::scope_set(e, name) } else { el_types::source_set(e, source, name) };
   if e.unhinted_set_refused {
     e.unhinted_set_refused = false;
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2697,7 +2698,7 @@ fn field_of_call_member(e: el::El, vars: el_vars::Vars, hx: Ex, hd: integer, hft
   ft = el_types::with_deps(hft, []);
   first: vector<ir::Node> = [];
   at = host_statements(hx.code, first);
-  fpos = if e.first_pass { 0 } else { field_position(e, hd, name) };
+  fpos = if e.first_pass { 0 } else { el_field_places::field_position(e, hd, name) };
   half = if !e.first_pass && el_ex_object::fn_field_split(e, hd, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [at, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
   read = el_ir::v_block([el::cl(e, "OpGetInt4", [at, ir::NdInt { n: fpos }]), half], ft, "fn_ref_field_read");
   fw = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
@@ -2748,8 +2749,8 @@ fn field_of_held(e: el::El, vars: el_vars::Vars, hx: Ex, hd: integer, hft: ir::T
   }
   el_vars::set_skip_free(vars, fw, "parse_part_inner");
   // (A split field's closure half is its child record, read where it lies.)
-  half = if el_ex_object::fn_field_split(e, hd, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [ir::NdVar { n: hw }, ir::NdInt { n: field_position(e, hd, name) + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
-  read = el_ir::v_block([el::cl(e, "OpGetInt4", [ir::NdVar { n: hw }, ir::NdInt { n: field_position(e, hd, name) }]), half], ft, "fn_ref_field_read");
+  half = if el_ex_object::fn_field_split(e, hd, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [ir::NdVar { n: hw }, ir::NdInt { n: el_field_places::field_position(e, hd, name) + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
+  read = el_ir::v_block([el::cl(e, "OpGetInt4", [ir::NdVar { n: hw }, ir::NdInt { n: el_field_places::field_position(e, hd, name) }]), half], ft, "fn_ref_field_read");
   base = el_ir::v_block([el_ir::v_set(hw, hx.code), read], ft, "fn_ref_field_base");
   ex(el_ir::v_block([el_ir::v_set(fw, base), cr.code], cr.tp, "fn_call_tmp"), cr.tp)
 }
@@ -2795,7 +2796,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   orig_opt = x.tp is TyOptional || el_types::is_nullable_wrapper(e, x.tp);
   // `@FR-L-FieldCall` — a function field of a record any expression makes (`(s as T).f()`,
   // `T { … }.f()`), where the type has no method of that name.
-  fd = if x.tp is TyOptional { -1 } else { struct_ref(e, el_types::base(x.tp)) };
+  fd = if x.tp is TyOptional { -1 } else { el_types::struct_ref(e, el_types::base(x.tp)) };
   fa = if fd >= 0 && el_ex_object::literal_def(e, fd) { el_types::attr_nr(el::def(e, fd), name) } else { -1 };
   if fa >= 0 && find_fn(e, name, x.tp) < 0 {
     ftp = el::def(e, fd).attributes[fa]!.typedef[0] ?? ir::TyVoid;
@@ -3039,7 +3040,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if mset < 0 && mslot_ok {
     mrdef = match el_types::base(el_types::unlink(mrecv)) { TyReference { n: mrn } => mrn, TyEnum { n: men } => men, _ => -1 };
     if mrdef >= 0 {
-      mset = el_dispatch::source_set(e, el::def(e, el::method_family(e, mrdef)).source, name);
+      mset = el_types::source_set(e, el::def(e, el::method_family(e, mrdef)).source, name);
     }
   }
   peeled_recv = match x.tp { TyRefVar { inner: pri } => pri, _ => x.tp };

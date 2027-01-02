@@ -16,7 +16,6 @@ use el_ex_base;
 use el_ex_link;
 use el_ir;
 use own;
-use el_convert;
 use el_definitions;
 use el_type_text;
 use el_syntax_text;
@@ -243,7 +242,7 @@ fn collect_return_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector
 
 pub fn tuple_elem_carries_heap(t: ir::TypeT) -> boolean {
   b = el_types::base(t);
-  if b is TyVector || b is TyReference || b is TyFunction || el_definitions::keyed(b) || el_convert::struct_enum(b) {
+  if b is TyVector || b is TyReference || b is TyFunction || el_definitions::keyed(b) || el_types::struct_enum(b) {
     return true;
   }
   match b {

@@ -45,6 +45,7 @@ use el_ex_report;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_field_places;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
 // enum or text link is typed as its referent, a struct or list link as the referent borrowing the
@@ -58,7 +59,7 @@ pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
         lt = if opt && !(li is TyOptional) { ir::TyOptional { inner: li } } else { li };
         return ex(x.code, lt);
       }
-      lsd = struct_ref(e, lb);
+      lsd = el_types::struct_ref(e, lb);
       if lb is TyVector || lsd >= 0 && el::def(e, lsd).def_type == el::DT_STRUCT {
         lcv = match el_ir::unspan(x.code) { NdVar { n: lv } => lv, _ => -1 };
         li_ref = if lcv >= 0 { el_types::with_deps(li, [lcv]) } else { li };
@@ -796,7 +797,7 @@ pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex 
     return ex(el::cl(e, "OpSizeFile", [f]), el::def(e, el::def_nr(e, "OpSizeFile")).returned[0]);
   }
   if attr == "offset" || attr == "after" {
-    return ex(el::cl(e, "OpGetInt", [f, ir::NdInt { n: field_position(e, fd, if attr == "offset" { "current" } else { "next" }) }]), el::def(e, el::def_nr(e, "OpSizeFile")).returned[0]);
+    return ex(el::cl(e, "OpGetInt", [f, ir::NdInt { n: el_field_places::field_position(e, fd, if attr == "offset" { "current" } else { "next" }) }]), el::def(e, el::def_nr(e, "OpSizeFile")).returned[0]);
   }
   if attr == "index" || attr == "next" {
     return ex(ir::NdInt { n: 0 }, el::def(e, el::def_nr(e, "OpSizeFile")).returned[0]);
@@ -804,7 +805,7 @@ pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex 
   if attr == "format" || attr == "exists" {
     fmt_d = el::def_nr(e, "Format");
     et = ir::TyEnum { n: fmt_d, is_ref: false, dep: [] };
-    fmt = el::cl(e, "OpGetEnum", [f, ir::NdInt { n: field_position(e, fd, "format") }]);
+    fmt = el::cl(e, "OpGetEnum", [f, ir::NdInt { n: el_field_places::field_position(e, fd, "format") }]);
     if attr == "format" {
       return ex(fmt, et);
     }
@@ -841,7 +842,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
   f = ir::NdVar { n: fv };
   fd = match match el_vars::tp(vars, fv) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, fv) } { TyReference { n } => n, _ => -1 };
   if attr == "format" {
-    return ex(el::cl(e, "OpSetEnum", [f, ir::NdInt { n: field_position(e, fd, "format") }, v]), ir::TyVoid);
+    return ex(el::cl(e, "OpSetEnum", [f, ir::NdInt { n: el_field_places::field_position(e, fd, "format") }, v]), ir::TyVoid);
   }
   // (The position is evaluated ONCE, into a `__next_N` — loft#2575: a seek on a file with no
   // handle moves `#next` itself; a literal or a variable reads the same twice and stands.)
@@ -856,7 +857,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
     }
     // The operator is `seek`'s other spelling: a negative (or null) position changes nothing
     // (loft#2874).
-    seek = [el::cl(e, "OpSeekFile", [f, pos]), el::cl(e, "OpSetInt", [f, ir::NdInt { n: field_position(e, fd, "next") }, pos])];
+    seek = [el::cl(e, "OpSeekFile", [f, pos]), el::cl(e, "OpSetInt", [f, ir::NdInt { n: el_field_places::field_position(e, fd, "next") }, pos])];
     steps += [el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdInt { n: 0 }, pos]), el_ir::v_block(seek, ir::TyVoid, "seek"), ir::NdNull)];
     return ex(ir::NdInsert { items: steps }, ir::TyVoid);
   }
@@ -936,7 +937,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
         }
         el_schema::make_vector_def(e, inner, nm, el::pos_at(e, ci + 1), true, narrow_early: false);
       }
-      if arg == null || !(el_types::plain_scalar(inner) || el_convert::plain_enum(inner) || struct_ref(e, inner) >= 0) || nm == "" {
+      if arg == null || !(el_types::plain_scalar(inner) || el_convert::plain_enum(inner) || el_types::struct_ref(e, inner) >= 0) || nm == "" {
         el::refuse(e, "a file read of a vector with no size, or of this element type: {el_types::type_kind(inner)}");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -964,7 +965,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
     },
     _ => {}
   }
-  rd_read = struct_ref(e, rt);
+  rd_read = el_types::struct_ref(e, rt);
   if rd_read >= 0 && el::def(e, rd_read).def_type == el::DT_STRUCT {
     vf_read = if e.first_pass { "" } else { el_ex_vector::first_variable_field(e, rd_read, []) };
     if vf_read != "" {
@@ -1504,7 +1505,7 @@ pub fn halts_before(e: el::El, vars: el_vars::Vars, present: Ex, done: ir::Node)
   match read[0]! {
     NdSet { var: held, inner: at } => {
       where = at;
-      if place >= 0 && (struct_ref(e, el_types::base(present.tp)) >= 0 || el_types::struct_enum_def(el_types::base(present.tp)) >= 0) {
+      if place >= 0 && (el_types::struct_ref(e, el_types::base(present.tp)) >= 0 || el_types::struct_enum_def(el_types::base(present.tp)) >= 0) {
         // (A record's `__place_N` is the record, any other value's the holder it is read from.)
         where = ir::NdVar { n: place };
       } else {
@@ -1806,11 +1807,11 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   // subject is refused by name.
   record = is_record(e, b);
   // (A tuple's record is absent where every member is null, `@FR-T-Absent`.)
-  boxed = if struct_ref(e, b) >= 0 && starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<") { struct_ref(e, b) } else { -1 };
+  boxed = if el_types::struct_ref(e, b) >= 0 && starts_with(el::def(e, el_types::struct_ref(e, b)).name, "__tuple<") { el_types::struct_ref(e, b) } else { -1 };
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_types::plain_scalar(b) && !(b is TyVector) && !el_types::keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_convert::struct_enum(b) && !el_convert::plain_enum(b) {
+  } else if !el_types::plain_scalar(b) && !(b is TyVector) && !el_types::keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_types::struct_enum(b) && !el_convert::plain_enum(b) {
     // (An enum without fields is tested by its own truth, `OpConvBoolFromEnum`.)
     // (A tuple is absent where every member is null, `present_check`'s tuple arm.)
     // (A function value is tested by its definition's number.)
@@ -1843,7 +1844,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this
     // function made before its body is done already reads it as handing its argument back.
     bt1 = ncr_type(e, x.code, b, held1);
-    if record || el_convert::struct_enum(b) || b is TyVector || el_types::keyed_kind(b) {
+    if record || el_types::struct_enum(b) || b is TyVector || el_types::keyed_kind(b) {
       ops1: vector<ir::Node> = if held1 >= 0 && (el_types::keyed_kind(b) || b is TyVector) { [el_ir::v_set(held1, x.code), ir::NdVar { n: held1 }] } else if held1 >= 0 { [x.code, ir::NdVar { n: held1 }] } else { [x.code] };
       return ex(el_ir::v_block(ops1, bt1, "ncr"), bt1);
     }
@@ -1851,14 +1852,14 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   }
   // `@FR-N-Coal`: a record that an inner `!` has asked about (`(ident(V { … })!)!`) is present.  Asked
   // again, its store went through a second temporary, and the buffer behind the first released it too.
-  if (record || el_convert::struct_enum(b)) && el_ex_binary::is_asked_about(x.code) {
+  if (record || el_types::struct_enum(b)) && el_ex_binary::is_asked_about(x.code) {
     el_vars::set_skip_free(vars, el_vars::create_unique(vars, "ncr", b), "null_coalesce_exit");
     return ex(x.code, b);
   }
   // A vector or keyed collection is tested with `OpVectorIsNull`, held as read.
   vec = b is TyVector || el_types::keyed_kind(b);
   // A struct enum is tested by its own null test (`null_test`'s enum arm), held as read.
-  senum = el_convert::struct_enum(b);
+  senum = el_types::struct_enum(b);
   code = x.code;
   // The reads on the way to the subject are silent: the `!` answers its absence (`@FR-E-Report`).
   // (A struct enum's `E?` FIELD is read through its slot's tag (`read_through_enum_slot`,
@@ -2095,7 +2096,7 @@ pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT, held: integer) -> ir
   if held >= 0 && keyed_answer(e, subject, b) {
     return el_types::with_deps(el_types::without_deps(b), [held]);
   }
-  heap = is_record(e, b) || el_convert::struct_enum(b);
+  heap = is_record(e, b) || el_types::struct_enum(b);
   match el_ir::unspan(subject) {
     NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && !el::def(e, def_nr).returned_ref && (binds::loft_defined(e.b, def_nr) || def_nr == e.context) { el_types::without_deps(b) } else { b },
     _ => b

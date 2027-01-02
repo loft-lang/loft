@@ -13,13 +13,11 @@ use syntax;
 use lex;
 use el;
 use el_own_files;
-use el_dispatch;
 use el_ir;
 use el_advice;
 use post_scope_double_move;
 use post_scope_linked_group;
 use el_types;
-use el_definitions;
 use el_standard;
 use binds;
 use type_hooks;
@@ -2434,7 +2432,7 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
     }
     pos = def.position;
     // (A name with several forms is a set, its free forms under keys of their own.)
-    several = el_dispatch::source_set(e, def.source, succ) >= 0 || el_dispatch::source_set(e, el::STD_SOURCE, succ) >= 0;
+    several = el_types::source_set(e, def.source, succ) >= 0 || el_types::source_set(e, el::STD_SOURCE, succ) >= 0;
     if y < 0 && !several {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "superseded-unknown-successor", "`#superseded \"{succ}\"` on `{shown}`: no such successor `{succ}` — the steer would ship dangling", pos.file, pos.line, pos.pos);
       diagnostics::fix_last(e.diags, "name a successor that exists, in place of `{succ}`", "`{shown}` really is superseded — the successor is a bare symbol name, so a renamed or not-yet-written `{succ}` reads the same as a wrong one", "superseded · @F109");
@@ -2574,7 +2572,7 @@ fn c_binding_uncovered(def: ir::Definition, def_body: ir::Body) -> text {
     return "";
   }
   // A signature that did not parse was reported where it was written.
-  n = el_definitions::c_param_count(def.c_sig);
+  n = c_signature::c_param_count(def.c_sig);
   if n == null || n! <= MAX_C_ARITY {
     return "";
   }

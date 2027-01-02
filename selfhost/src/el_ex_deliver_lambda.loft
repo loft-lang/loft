@@ -12,7 +12,6 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
-use el_convert;
 use el_trace;
 use el_ex_if;
 use el_ex_return;
@@ -490,7 +489,7 @@ fn grow_exit(e: el::El, vars: el_vars::Vars, x: ir::Node, result: ir::TypeT) -> 
 // pass 2 a call handed the parameter grown for it answers that parameter (`chain_site`), and null
 // is any other exit, which stands as it is.
 pub fn lambda_return(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node? {
-  if !plain_lambda(e) || !(el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) {
+  if !plain_lambda(e) || !(el_types::base(result) is TyReference || el_types::struct_enum(el_types::base(result))) {
     return null;
   }
   x = el_ir::unspan(code);

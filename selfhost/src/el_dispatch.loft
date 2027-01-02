@@ -397,7 +397,7 @@ pub fn own_set(e: el::El, name: text) -> integer {
 // sets are in every scope (`Data::has_overload_set`).
 pub fn scope_set(e: el::El, name: text) -> integer {
   own = own_set(e, name);
-  if own >= 0 || el::source_nr(e, e.source, name) >= 0 { own } else { source_set(e, el::STD_SOURCE, name) }
+  if own >= 0 || el::source_nr(e, e.source, name) >= 0 { own } else { el_types::source_set(e, el::STD_SOURCE, name) }
 }
 
 // `Data::add_fn`'s `Disp-Key` arm: the key a free definition `key` of `name` is registered under.
@@ -1424,7 +1424,7 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   } else if el_types::base(p) is TyBoolean && !arg_nullable && !el_types::is_unknown(a) {
     // `@FR-E-Truthy`: only a value with a `?` becomes a `boolean` by itself.
     return -1;
-  } else if el_convert::converts(e, a, p) || el_types::base(p) is TyBoolean && (a is TyReference || a is TyVector || el_types::keyed_kind(a) || el_convert::struct_enum(a)) {
+  } else if el_convert::converts(e, a, p) || el_types::base(p) is TyBoolean && (a is TyReference || a is TyVector || el_types::keyed_kind(a) || el_types::struct_enum(a)) {
     // (`@FR-C-Only`: a character and a number are no such pair.)
     CONVERTED
   } else {
@@ -2703,12 +2703,6 @@ fn position_bounds(e: el::El, t: ir::TypeT, out: &vector<text>) {
 // name — Rust answers it with a diagnostic.  Where an argument held at a struct enum meets a
 // member naming one of its variants, the call reaches the run-time dispatcher instead
 // (`dynamic_dispatcher`), made at `pos`, the call's position.
-// The overload set `name` is in library `source` (a qualified call's), or -1.
-pub fn source_set(e: el::El, source: integer, name: text) -> integer {
-  set = el::source_nr(e, source, name);
-  if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC { set } else { -1 }
-}
-
 pub fn type_var_spelling(nm: text) -> text {
   cut = nm.find("#") ?? len(nm);
   nm[0..cut]
@@ -2766,7 +2760,7 @@ pub fn unhinted_set_names(e: el::El, name: text, recv: ir::TypeT? = null) -> tex
     rd = match el_types::base(el_types::unlink(recv!)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
     if rd >= 0 {
       rsrc = el::def(e, el::method_family(e, rd)).source;
-      main = source_set(e, rsrc, name);
+      main = el_types::source_set(e, rsrc, name);
     }
   }
   if main < 0 {
@@ -3061,7 +3055,7 @@ pub fn program_declares_fn(e: el::El, name: text) -> boolean {
 // Does a definition the program declares take a call of `name` with `types`?
 pub fn program_definition_applies(e: el::El, source: integer, name: text, types: vector<ir::TypeT>) -> boolean {
   r = routed(types);
-  set = if source < 0 { own_set(e, name) } else { source_set(e, source, name) };
+  set = if source < 0 { own_set(e, name) } else { el_types::source_set(e, source, name) };
   has_dflt = len(types) > 0 && len(el_ex_substitute::visible_iface_defaults(e, source, name)) > 0;
   d = -1;
   if set >= 0 || has_dflt {
@@ -3779,15 +3773,15 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   self_t = if raw_self_t is TyRefVar { ir::TyRefVar { inner: base_self_t } } else { base_self_t };
   // `@FR-Const-Value` (C124) — a dispatcher's parameter is `const` exactly when every variant's
   // implementation declares it so: it hands what it is given to one of them.
-  args: vector<el_definitions::Argument> = [el_definitions::Argument { name: "self", typedef: self_t, constant: all_impls_const(e, nrs, ""), dflt: ir::NdNull }];
+  args: vector<el_types::Argument> = [el_types::Argument { name: "self", typedef: self_t, constant: all_impls_const(e, nrs, ""), dflt: ir::NdNull }];
   for a in visible[..common] {
-    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: all_impls_const(e, nrs, a.name), dflt: a.value[0] ?? ir::NdNull, name_made: a.name_made }];
+    args += [el_types::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: all_impls_const(e, nrs, a.name), dflt: a.value[0] ?? ir::NdNull, name_made: a.name_made }];
   }
   // (The arms write into the caller's buffers: the first implementation's hidden ones are the
   // dispatcher's own parameters, a text result's `___tret_N` added as any text function's is.)
   // C23-R7 — the parameters from here on are the compiler's names.
   for a in hidden {
-    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull, name_made: true }];
+    args += [el_types::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull, name_made: true }];
   }
   pos = el::pos_at(e, len(e.p.src) - 1);
   key = el_definitions::fn_key(e, name, args);

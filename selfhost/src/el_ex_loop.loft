@@ -54,6 +54,7 @@ use el_ex_member;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_captures;
 
 STEP_ITEM = "tvstepitem";
 
@@ -462,7 +463,7 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         _ = el_vars::pop_loop(vars);
         return ex(el_ir::v_block([], ir::TyVoid, "par (clause not parsed)"), ir::TyVoid);
       }
-      if el_types::plain_scalar(el_types::base(x.tp)) || el_convert::plain_enum(el_types::base(x.tp)) || struct_ref(e, el_types::base(x.tp)) >= 0 {
+      if el_types::plain_scalar(el_types::base(x.tp)) || el_convert::plain_enum(el_types::base(x.tp)) || el_types::struct_ref(e, el_types::base(x.tp)) >= 0 {
         if !e.first_pass {
           el::diag_error(e, -1, "cannot iterate over {el_type_text::source_type_name(e, x.tp)}; expected vector, sorted, index, hash, text, or range");
         }
@@ -512,7 +513,7 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // (`stack_trace()`) has had no other reason for.
   if vec >= 0 && in_type is TyVector && !el_types::has_unknown(elem) && el_types::type_var(e, el_types::base(elem)) < 0 {
     enm = el_types::elem_name(e, elem);
-    if enm != "" && struct_ref(e, elem) >= 0 && el_schema::wants_vector_def(e, enm, elem) {
+    if enm != "" && el_types::struct_ref(e, elem) >= 0 && el_schema::wants_vector_def(e, enm, elem) {
       el_schema::make_vector_def(e, elem, enm, el::pos_at(e, e.p.nodes[source].at), true);
       if !e.first_pass && el_schema::wrapper_def_of(e, elem, enm) >= 0 {
         el_schema::lay_out_late(e, el_schema::wrapper_def_of(e, elem, enm));
@@ -1447,7 +1448,7 @@ pub fn yield_record_copy(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Ty
     }
     return el_ir::v_block([el_ir::v_set(eo, ir::NdNull), efill, ir::NdVar { n: eo }], eown, "yield_copy");
   }
-  rd = struct_ref(e, step);
+  rd = el_types::struct_ref(e, step);
   kt = el::def(e, rd).known_type;
   o = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
   k = ir::NdInt { n: kt };
@@ -2888,7 +2889,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     wk = ir::NdInt { n: el_ex_base::made_row(e, r) };
     steps += [el_ir::v_set(comp, cbody_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, wk, ir::NdInt { n: 65535 }])), el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp }), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, wk, ir::NdInt { n: 65535 }])];
   } else if fn_el {
-    if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, cbody_code) {
+    if !e.first_pass && el_captures::fn_ref_source_captures(e, vars, cbody_code) {
       el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3824,7 +3825,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   el_vars::set_defined(vars, idx);
   // (What the walk reads is the element as the list stores it.)
   slot_elem = match in_b { TyVector { inner: sle } => sle, _ => in_elem };
-  in_borrow = !(slot_elem is TyOptional) && ((el_types::base(slot_elem) is TyText) || struct_ref(e, el_types::base(slot_elem)) >= 0 || el_convert::struct_enum(el_types::base(slot_elem)) || (el_types::base(slot_elem) is TyVector));
+  in_borrow = !(slot_elem is TyOptional) && ((el_types::base(slot_elem) is TyText) || el_types::struct_ref(e, el_types::base(slot_elem)) >= 0 || el_types::struct_enum(el_types::base(slot_elem)) || (el_types::base(slot_elem) is TyVector));
   elm_t = if is_hash_snap {
     el_types::with_deps(slot_elem, if len(el_types::deps(in_b)) == 0 && !(el_ir::unspan(list[0]!) is NdVar) { [scratch] } else { el_types::deps(in_b) })
   } else if (in_b is TyVector) {
@@ -4008,7 +4009,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     if !el_ex_literal::is_empty_literal(init_code) && kkt >= 0 {
       ops += [el::cl(e, "OpReplaceKeyed", [init_code, ir::NdVar { n: acc }, ir::NdInt { n: kkt }])];
     }
-  } else if (ab is TyReference) || el_convert::struct_enum(ab) {
+  } else if (ab is TyReference) || el_types::struct_enum(ab) {
     rec_d = match ab { TyReference { n: rdn } => rdn, TyEnum { n: edn } => edn, _ => -1 };
     db_tp = el::def(e, rec_d).known_type;
     if (acc_type is TyOptional) {
@@ -4679,9 +4680,9 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   in_tup_def = if len(in_tup_elems) > 0 { el_types::tuple_def_of(e, in_tup_elems) } else { -1 };
   in_tup = !(in_elem is TyOptional) && in_tup_def >= 0;
   in_text = el_types::base(in_elem) is TyText && !(in_elem is TyOptional);
-  in_rec = !(in_elem is TyOptional) && struct_ref(e, el_types::base(in_elem)) >= 0 && el::def(e, struct_ref(e, el_types::base(in_elem))).def_type == el::DT_STRUCT;
+  in_rec = !(in_elem is TyOptional) && el_types::struct_ref(e, el_types::base(in_elem)) >= 0 && el::def(e, el_types::struct_ref(e, el_types::base(in_elem))).def_type == el::DT_STRUCT;
   // (`S?` of an enum with fields holds its own tag, and an absent one is a tag of nothing.)
-  in_enum = el_convert::struct_enum(el_types::base(in_elem));
+  in_enum = el_types::struct_enum(el_types::base(in_elem));
   in_vec = !(in_elem is TyOptional) && el_types::base(in_elem) is TyVector && element_vector_known(e, in_elem) >= 0;
   in_fn = !(in_elem is TyOptional) && (el_types::base(in_elem) is TyFunction);
   opt_scalar_in = in_elem is TyOptional && el_types::plain_scalar(el_types::base(in_elem));

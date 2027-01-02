@@ -85,6 +85,7 @@ use el_ex_slot;
 use el_type_text;
 use el_syntax_text;
 use el_expr::*;
+use el_field_places;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -878,7 +879,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   discharged = false;
   // `convert`'s tagged arm (`@FR-L-Null-Tag`, `@FR-L-Null-Which`): a `__nullable<S>` tail of a
   // non-slot return (`-> S?`, `-> S`, `-> &S`) is read through its tag, absence the reference null sentinel.
-  if context == "return from block" && len(l) > 0 && el_types::is_nullable_wrapper(e, t) && !el_types::is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_types::nullable_payload(e, el_types::struct_enum_def(t)) {
+  if context == "return from block" && len(l) > 0 && el_types::is_nullable_wrapper(e, t) && !el_types::is_nullable_wrapper(e, result) && el_types::struct_ref(e, el_types::base(result)) == el_types::nullable_payload(e, el_types::struct_enum_def(t)) {
     rx = el_ex_slot::read_through_tag(e, vars, ex(l[-1] ?? ir::NdNull, t));
     if rx == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1033,7 +1034,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       stmt_arm = vars.stmt_construct && (t is TyVoid || result is TyVoid);
       tuple_join_ok = (el_types::base(t) is TyTuple && el_types::base(result) is TyTuple && el_ex_if::join_tuple_arms(e, result, t) != null) || el_ex_if::widens_record(e, result, t);
       vec_empty_ok = el_types::base(result) is TyVector && el_ex_literal::syntax_tail_empty(e, n);
-      nullable_slot_join = (el_types::is_nullable_wrapper(e, result) != el_types::is_nullable_wrapper(e, t)) && struct_ref(e, el_types::base(if el_types::is_nullable_wrapper(e, result) { t } else { result })) == el_types::nullable_payload(e, el_types::struct_enum_def(if el_types::is_nullable_wrapper(e, result) { result } else { t }));
+      nullable_slot_join = (el_types::is_nullable_wrapper(e, result) != el_types::is_nullable_wrapper(e, t)) && el_types::struct_ref(e, el_types::base(if el_types::is_nullable_wrapper(e, result) { t } else { result })) == el_types::nullable_payload(e, el_types::struct_enum_def(if el_types::is_nullable_wrapper(e, result) { result } else { t }));
       if !(t is TyNull || t is TyNever || el_types::is_unknown(t) || el_ex_if::ends_in_halt(e, l[-1]!) || el_ex_match::sibling_variants(e, t, result) || num_widen || (el_types::base(t) is TyRefVar) || (el_types::base(result) is TyRefVar) || stmt_arm || tuple_join_ok || vec_empty_ok || nullable_slot_join) {
         ca = el_truth::convert_joined(e, vars, l[-1]!, t, result, "this arm", el_truth::tail_start(e, n));
         if ca != null {
@@ -2241,7 +2242,7 @@ fn keyed_group_member(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
         return false;
       }
       r = place_root(e, el_ir::unspan(args[0]!));
-      sd = if r >= 0 { struct_ref(e, el_types::base(el_vars::tp(vars, r))) } else { -1 };
+      sd = if r >= 0 { el_types::struct_ref(e, el_types::base(el_vars::tp(vars, r))) } else { -1 };
       if sd < 0 {
         return false;
       }
@@ -2370,7 +2371,7 @@ fn discharged_field_is_collection(e: el::El, vars: el_vars::Vars, din: integer) 
   match e.p.nodes[din] {
     SMember { e: dme, name: dmn, call: dmc } => if !dmc && dme != null {
       dmv = match e.p.nodes[dme!] { SName { name: dmbn, member: dmbm } => if dmbm == "" { el_vars::var(vars, dmbn) } else { -1 }, _ => -1 };
-      dmd = if dmv >= 0 { struct_ref(e, el_types::base(el_types::peel_link(el_vars::tp(vars, dmv)))) } else { -1 };
+      dmd = if dmv >= 0 { el_types::struct_ref(e, el_types::base(el_types::peel_link(el_vars::tp(vars, dmv)))) } else { -1 };
       dma = if dmd >= 0 { el_types::attr_nr(el::def(e, dmd), dmn) } else { -1 };
       dma >= 0 && el_types::is_collection(el_types::base(el::def(e, dmd).attributes[dma]!.typedef[0] ?? ir::TyVoid))
     } else { false },
@@ -2622,7 +2623,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // filled in, `OpFillKeyed`: not this road.)
     if kfo >= 0 && kown != "" && !el_ex_into::syntax_names(e, rhs!, kown) {
       kfrv = match e.p.nodes[match e.p.nodes[target] { SMember { e: kbe } => kbe ?? -1, _ => -1 }] { SName { name: kbn, made: kbm } => el_vars::var(vars, kbn, el_vars::node_kind(kbm)), _ => -1 };
-      kfd = struct_ref(e, el_types::base(el_vars::tp(vars, kfrv)));
+      kfd = el_types::struct_ref(e, el_types::base(el_vars::tp(vars, kfrv)));
       // (`child_allocs`: each append with items makes a record through the owner — counted on
       // the first pass, where the owner's promotion onto the return buffer is decided.)
       if e.first_pass && !vars.vars[kfrv].argument {
@@ -2639,7 +2640,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       // (`record_replace_write` of the `+=`: a same-key insert may replace a walked element.)
       if !e.first_pass {
         kftp = el::def(e, kfd).attributes[kfo]!.typedef[0] ?? ir::TyVoid;
-        kpos = el_ex_base::field_position(e, kfd, el::def(e, kfd).attributes[kfo]!.name);
+        kpos = el_field_places::field_position(e, kfd, el::def(e, kfd).attributes[kfo]!.name);
         el_walk_replace::record_write(e, vars, el::cl(e, "OpGetField", [ir::NdVar { n: kfrv }, ir::NdInt { n: kpos }, ir::NdInt { n: 0 }]), "+=", kftp);
       }
       kops = el_ex_vector::keyed_items(e, vars, kfrv, rhs!, fd: kfd, fnr: kfo, link: via_link);
@@ -3256,7 +3257,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (`p = &l; p = &h[k]`) names a place of another kind, which no link of a variable's kind
     // can name: refused, where the bind's expression ends.
     rk_cur = match el_vars::tp(vars, v) { TyRefVar { inner: rki } => el_types::base(rki), _ => ir::TyVoid };
-    if !e.first_pass && calls(e, el_ir::unspan(x.code), "OpGetRecord") && (rk_cur is TyReference || el_convert::struct_enum(rk_cur)) && env_variable("LOFT_NO_RECORD_LINK_KIND") == null {
+    if !e.first_pass && calls(e, el_ir::unspan(x.code), "OpGetRecord") && (rk_cur is TyReference || el_types::struct_enum(rk_cur)) && env_variable("LOFT_NO_RECORD_LINK_KIND") == null {
       rkp = el::pos_at(e, el_ex_for::statement_end(e, at));
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "record-link-kind", "`{el_vars::name_of(vars, v)}` links a record of another kind of place, so it cannot also link this one — a link to a variable and a link to an element of a keyed collection are different places to a link. Use a second link for it", rkp.file, rkp.line, rkp.pos);
       diagnostics::fix_last(e.diags, "bind a second `&` link for the element: `{el_vars::name_of(vars, v)}_elem = &…`", "both places are wanted: a link keeps the kind of place it was first bound to (a record variable, a field or vector element, or an element of a keyed collection), so one link cannot serve both", "references · @F21");
@@ -3279,7 +3280,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     to = match x.tp { TyRefVar { inner } => inner, _ => ir::TyVoid };
     // (A link to a record re-pointed at the record's out-of-line CHILD — `cur = &cur.next`, the
     // field `N?` — names the child's record, absent where none: the link keeps its type.)
-    child = calls(e, el_ir::unspan(x.code), "OpRefFromChildRec") && match x.tp { TyOptional { inner: ci } => struct_ref(e, el_types::base(ci)) >= 0 && struct_ref(e, el_types::base(ci)) == struct_ref(e, el_types::base(cur)), _ => false };
+    child = calls(e, el_ir::unspan(x.code), "OpRefFromChildRec") && match x.tp { TyOptional { inner: ci } => el_types::struct_ref(e, el_types::base(ci)) >= 0 && el_types::struct_ref(e, el_types::base(ci)) == el_types::struct_ref(e, el_types::base(cur)), _ => false };
     // (`@FR-N-Decl` one link in: a local link that may name an absent place is bound to one a
     // guard proved there, `if v[i] != null { t = &v[i].n; }`, and keeps its type.)
     proved = !vars.vars[v].argument && match cur { TyOptional { inner: proved_in } => el_types::is_equal(e, el_types::without_deps(proved_in), el_types::without_deps(to)), _ => false };
@@ -4289,7 +4290,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       e.nstore_what = prev_dw;
       if c == null && x.tp is TyNull {
         db = el_types::base(slot);
-        c = if db is TyVector || el_convert::struct_enum(db) { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, el_types::without_deps(db)) };
+        c = if db is TyVector || el_types::struct_enum(db) { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, el_types::without_deps(db)) };
       }
       if c != null {
         was_null = x.tp is TyNull;
@@ -4310,7 +4311,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       TyRefVar { inner } => {
         lsrc = match el_ir::unspan(x.code) { NdVar { n: lsn } => lsn, _ => -1 };
         ib = el_types::base(inner);
-        has_heap = struct_ref(e, ib) >= 0 || el_convert::struct_enum(ib) || el_types::is_collection(ib);
+        has_heap = el_types::struct_ref(e, ib) >= 0 || el_types::struct_enum(ib) || el_types::is_collection(ib);
         x.tp = if lsrc >= 0 && vars.vars[lsrc].argument && !vars.vars[v].argument && !has_heap {
           el_types::with_deps(el_types::without_deps(inner), [lsrc])
         } else {
@@ -4582,7 +4583,7 @@ fn variant_group_member(e: el::El, vd: integer, read: ir::Node) -> boolean {
   for a in el::def(e, vd).attributes {
     if el_types::field_position(e, el::def(e, vd).known_type, a.name) == pos {
       at = el_types::base(a.typedef[0] ?? ir::TyVoid);
-      me = match at { TyVector { inner: ai } => struct_ref(e, ai), _ => if el_types::keyed_kind(at) { el_types::keyed_elem(at) } else { -1 } };
+      me = match at { TyVector { inner: ai } => el_types::struct_ref(e, ai), _ => if el_types::keyed_kind(at) { el_types::keyed_elem(at) } else { -1 } };
     }
   }
   if me < 0 {
@@ -4595,7 +4596,7 @@ fn variant_group_member(e: el::El, vd: integer, read: ir::Node) -> boolean {
     if el_types::keyed_kind(at) && el_types::keyed_elem(at) == me {
       same += 1;
       keyed += 1;
-    } else if match at { TyVector { inner: ai } => struct_ref(e, ai) == me, _ => false } {
+    } else if match at { TyVector { inner: ai } => el_types::struct_ref(e, ai) == me, _ => false } {
       same += 1;
     }
   }

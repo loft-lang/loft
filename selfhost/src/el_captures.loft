@@ -1,0 +1,139 @@
+// Copyright (c) 2027 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Which captures come along with a value that holds a function: read from the expression and the types of
+// the locals it names.  Part of the parser (`@I58`).
+
+use ir;
+use el;
+use el_ir;
+use el_types;
+use el_vars;
+
+pub fn has_closure_record(e: el::El, d: integer) -> boolean {
+  r = el::def(e, d).closure_record;
+  r >= 0 && r != el::NONE
+}
+
+// `find_capturing_fn_ref`: a capturing lambda's value — a fn-ref naming its closure record, or
+// (the first pass builds none yet) a lambda whose definition has one, bare or as its number — at
+// the value's tail, in a block's operators or an assignment's value.
+pub fn capturing_fn_ref(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdFnRef { def_nr: d, var: w } => (w >= 0 && w != el::NO_TYPE) || (d >= 0 && d < len(e.b.data.definitions) && has_closure_record(e, d)),
+    NdInt { n: d } => d >= 0 && d < len(e.b.data.definitions) && has_closure_record(e, d),
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        if capturing_fn_ref(e, op) {
+          return true;
+        }
+      }
+      false
+    },
+    NdSet { var: _, inner } => capturing_fn_ref(e, inner),
+    _ => false
+  }
+}
+
+// `@FR-L-Escape`, @C116: did fn local `v` ever hold a
+// closure record: one this frame built (`clos_fn`), one a call minted (the callee-frame note,
+// a dep with the 32768 bit), or one read out of a tuple local its type depends on.  A dep on a
+// parameter is the caller's, checked at the call; a fn read out of a struct is plain or
+// refused at the read (`@FR-L-FieldCall`).
+pub fn fn_local_captures(vars: el_vars::Vars, v: integer, depth: integer) -> boolean {
+  for cf in vars.clos_fn {
+    if cf == v {
+      return true;
+    }
+  }
+  deps: vector<integer> = match el_types::base(el_vars::tp(vars, v)) { TyFunction { dep } => dep, _ => [] };
+  for d in deps {
+    if d != 65535 && (d / 32768) % 2 == 1 {
+      return true;
+    }
+    if d != v && d >= 0 && d < len(vars.vars) && !vars.vars[d].argument {
+      db = el_types::base(el_vars::tp(vars, d));
+      if (db is TyReference && vars.vars[d].name.starts_with("___clos")) || db is TyTuple || (db is TyFunction && depth < 8 && fn_local_captures(vars, d, depth + 1)) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// May this fn value bring a closure (@C116)?  A fn-ref
+// naming its record, a call whose returned fn carries one, and a fn read out of a struct field
+// whose closure half is a record read rather than the null sentinel (a field that can hold a
+// capture), and a fn local that ever held a closure (`fn_local_captures`).
+pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  if capturing_fn_ref(e, code) {
+    return true;
+  }
+  match el_ir::unspan(code) {
+    NdVar { n: v } => fn_local_captures(vars, v, 0),
+    NdFnRef { def_nr: _, var, t: _ } => var >= 0 && var != el::NO_TYPE,
+    NdCall { def_nr: cd, args: _ } => match el_types::base(el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 }) {
+      TyFunction { args: _, result: _, dep, consts: _ } => len(dep) > 0,
+      _ => false
+    },
+    NdTupleGet { var: _ } => stored_tuple_member_captures(e, vars, code),
+    // A call through a function value: the value's own type says what its answer brings.
+    NdCallRef { var: cv } => match el_types::base(el_vars::tp(vars, cv)) {
+      TyFunction { result: cr } => match el_types::base(cr) { TyFunction { dep: crd } => len(crd) > 0, _ => false },
+      _ => false
+    },
+    // A block hands on its last value, and a choice the value of either arm.
+    NdBlock { block: cb } => el_types::base(cb[0].result[0] ?? ir::TyVoid) is TyFunction && len(cb[0].operators) > 0 && fn_ref_source_captures(e, vars, cb[0].operators[-1]!),
+    NdIf { cond: _, t: ct, f: cf } => fn_ref_source_captures(e, vars, ct) || fn_ref_source_captures(e, vars, cf),
+    // (A fn read out of a struct field that can hold a closure is refused where it is read
+    // unless it is called there, `@FR-L-FieldCall`; a plain one brings no record.)
+    _ => false
+  }
+}
+
+// port: stored_tuple_member_captures — does `src`, the value of a tuple's fn member, bring a
+// closure's captures?  A member read out of a tuple local is asked by its type, which notes the
+// record it came with; a dep on a collection or a record it was read out of is no closure.
+pub fn stored_tuple_member_captures(e: el::El, vars: el_vars::Vars, src: ir::Node) -> boolean {
+  match el_ir::unspan(src) {
+    NdTupleGet { var: t, idx } => {
+      members = match el_types::base(el_vars::tp(vars, t)) { TyTuple { elems } => elems, _ => [] };
+      deps = match el_types::base(members[idx] ?? ir::TyVoid) { TyFunction { dep } => dep, _ => [] };
+      for d in deps {
+        if d != 65535 && (d / 32768) % 2 == 1 {
+          return true;
+        }
+        if d >= 0 && d < len(vars.vars) && (vars.vars[d].name.starts_with("___clos") || fn_local_captures(vars, d, 0)) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => fn_ref_source_captures(e, vars, src)
+  }
+}
+
+// port: tuple_captures — does the tuple `p` bring a closure's captures in one of its members,
+// however deep?
+pub fn tuple_captures(e: el::El, vars: el_vars::Vars, p: ir::Node) -> boolean {
+  match el_ir::unspan(p) {
+    NdTuple { items } => {
+      for m in items {
+        if fn_ref_source_captures(e, vars, m) || tuple_captures(e, vars, m) {
+          return true;
+        }
+      }
+      false
+    },
+    NdVar { n: t } => {
+      members = match el_types::base(el_vars::tp(vars, t)) { TyTuple { elems } => elems, _ => [] };
+      for m in members {
+        if stored_tuple_member_captures(e, vars, ir::NdTupleGet { var: t, idx: m#index }) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}

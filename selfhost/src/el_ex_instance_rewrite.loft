@@ -56,7 +56,7 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   if bound is TyOptional && !el_types::plain_scalar(b) && !(b is TyText) && !(b is TyEnum) {
     return false;
   }
-  el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && (struct_ref(e, b) >= 0 || match b { TyReference { n: vdn } => vdn > 0 && el::def(e, vdn).def_type == el::DT_ENUM_VALUE && len(el::def(e, vdn).attributes) > 0, _ => false })) || b is TyVector || b is TyTuple || b is TyFunction
+  el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && (el_types::struct_ref(e, b) >= 0 || match b { TyReference { n: vdn } => vdn > 0 && el::def(e, vdn).def_type == el::DT_ENUM_VALUE && len(el::def(e, vdn).attributes) > 0, _ => false })) || b is TyVector || b is TyTuple || b is TyFunction
 }
 
 // `Parser::nullable_element_binding`: is `t` an element whose null asks for more than its value's own
@@ -662,9 +662,9 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
   }
   if tail_promotable || early_promotable {
     tv = el_vars::create_unique(vars, "__tret", ir::TyText { dep: [] });
-    ops = [for o in l[0..n - 1] { el_ex_substitute::into_buffer(o, tv) }];
+    ops = [for o in l[0..n - 1] { el_ir::into_buffer(o, tv) }];
     if el_ir::unspan(tail) is NdReturn {
-      ops += [el_ir::v_set(tv, peel_return(tail)), ir::NdReturn { inner: ir::NdVar { n: tv } }];
+      ops += [el_ir::v_set(tv, el_ir::peel_return(tail)), ir::NdReturn { inner: ir::NdVar { n: tv } }];
     } else {
       ops += [el_ir::v_set(tv, tail), ir::NdVar { n: tv }];
     }
@@ -674,7 +674,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
     av = el_vars::create_unique(vars, "__acc", if ret is TyOptional { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
     is_ret = el_ir::unspan(tail) is NdReturn;
     if is_ret {
-      tail = peel_return(tail);
+      tail = el_ir::peel_return(tail);
     }
     tail = push_text_arms(e, tail, av);
     bl.operators = l[0..n - 1] + [el_ir::v_set(av, ir::NdText { s: "" }), tail, if is_ret { ir::NdReturn { inner: ir::NdVar { n: av } } } else { ir::NdVar { n: av } }];
